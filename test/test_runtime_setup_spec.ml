@@ -577,12 +577,12 @@ max-context = 8192
   List.iter (fun row -> Alcotest.(check (float 0.)) "declared transport timeout is projected" 824.5
     (row |> member "provider_timeout_s" |> to_float)) [provider; runtime]
 
-let named_catalog_spec ?(declared=false) ?(provider="glm-coding") ?endpoint ?image ?(model_key="glm-5-3-flash") ?(model="glm-5.3-flash") () =
+let named_catalog_spec ?(declared=false) ?(provider="glm-coding") ?endpoint ?image ?(model_key="glm-5-3-flash") ?(model="glm-5.3-flash") ?(context=1000000) () =
   let connection = Agent_core.Provider_runtime_binding.find "glm-coding" |> Option.get in
   `Assoc (["choice",`String "openai_compatible"; "provider_id",`String provider;
     "provider_display_name",`String "Selected coding account";
     "provider_declared",`Bool declared; "model_key",`String model_key;
-    "model",`String model; "max_context",`Int 1000000;
+    "model",`String model; "max_context",`Int context;
     "tools",`Bool true; "streaming",`Bool true;
     "endpoint",`String (Option.value endpoint ~default:connection.base_url);
     "api_key_env",`String "SETUP_NAMED_TEST_KEY"; "reasoning_effort",`String "high"]
@@ -669,6 +669,30 @@ wizard-default = true
     (Result.is_error (Runtime_setup_spec.resolve_provider spec
       [{provider with credentials=Some (Runtime_schema.Env "DIFFERENT_SETUP_KEY")}]))
 
+let test_named_catalog_selection_inherits_image_input () =
+  let selection ?image () =
+    named_catalog_spec ?image ~model_key:"glm-5-4" ~model:"glm-5.4" ~context:1048576 ()
+    |> parse_setup
+  in
+  let stored ?image () = selection ?image () |> Runtime_setup_spec.render |> parse_rendered in
+  let inherited = stored () in
+  let overridden = stored ~image:false () in
+  let matches ?image config =
+    let resolved = Runtime_setup_spec.resolve_provider (selection ?image ()) config.Runtime_schema.providers
+      |> Result.get_ok in
+    Runtime_setup_spec.matches_existing_selection resolved config
+  in
+  Alcotest.(check bool) "saved model without an image setting matches catalog support" true
+    (matches ~image:true inherited);
+  Alcotest.(check bool) "catalog inheritance still rejects a conflicting selection" false
+    (matches ~image:false inherited);
+  Alcotest.(check bool) "stored opt-out matches an explicit false selection" true
+    (matches ~image:false overridden);
+  Alcotest.(check bool) "stored opt-out takes precedence over catalog support" false
+    (matches ~image:true overridden);
+  Alcotest.(check bool) "omitting the image setting accepts the stored opt-out" true
+    (matches overridden)
+
 let test_named_provider_identity_cannot_claim_an_unrelated_endpoint () =
   let changed = parse_setup (named_catalog_spec ~endpoint:"https://unrelated.invalid/v1" ()) in
   Alcotest.(check bool) "catalog provider cannot be transplanted onto another endpoint" true
@@ -752,6 +776,7 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "named model membership is exact without restricting custom selections" `Quick test_named_selection_requires_exact_provider_model_membership;
   Alcotest.test_case "named catalog selection reaches native rendering" `Quick test_named_catalog_selection_reaches_native_rendering;
   Alcotest.test_case "named selection revalidates the configured provider" `Quick test_named_catalog_selection_revalidates_existing_provider;
+  Alcotest.test_case "named selection inherits catalog image input" `Quick test_named_catalog_selection_inherits_image_input;
   Alcotest.test_case "named provider cannot claim an unrelated endpoint" `Quick test_named_provider_identity_cannot_claim_an_unrelated_endpoint;
   Alcotest.test_case "existing inline account selection is revalidated without exporting secrets" `Quick test_existing_inline_selection;
   Alcotest.test_case "Antigravity inventory preserves declared timeout" `Quick test_antigravity_inventory_keeps_declared_timeout;

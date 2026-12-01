@@ -239,8 +239,7 @@ let desired_inspector_graphic ~(probe : Probe.observation) ~term_program
             | Some _ | None -> None)
       | _ -> None)
 
-let plan_inspector_graphic_clear ~active ~probe ~term_program ~in_tmux ~model =
-  let desired = desired_inspector_graphic ~probe ~term_program ~in_tmux ~model in
+let plan_inspector_graphic_clear_with ~active ~in_tmux ~desired =
   match active, desired with
   | None, _ -> ("", false, None)
   | Some prev, Some (next, _) when equal_inspector_graphic_state prev next ->
@@ -256,9 +255,7 @@ let plan_inspector_graphic_clear ~active ~probe ~term_program ~in_tmux ~model =
       let bytes = teardown_inspector_graphic_bytes ~in_tmux (Some prev) in
       (bytes, true, None)
 
-let plan_inspector_graphic_place ~active ~probe ~term_program ~in_tmux ~model
-    ~full_repaint =
-  let desired = desired_inspector_graphic ~probe ~term_program ~in_tmux ~model in
+let plan_inspector_graphic_place_with ~active ~in_tmux ~desired ~full_repaint =
   match active, desired with
   | _, None -> ("", None)
   | Some prev, Some (next, _)
@@ -375,8 +372,7 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
               None)
       | (Some _ | None), (Some _ | None) -> None)
 
-let plan_memory_graphic_clear ~active ~probe ~term_program ~in_tmux ~model =
-  let desired = desired_memory_graphic ~probe ~term_program ~in_tmux ~model in
+let plan_memory_graphic_clear_with ~active ~in_tmux ~desired =
   match active, desired with
   | None, _ -> ("", false, None)
   | Some prev, Some (next, _, _) when equal_memory_graphic_state prev next ->
@@ -385,9 +381,8 @@ let plan_memory_graphic_clear ~active ~probe ~term_program ~in_tmux ~model =
       let bytes = teardown_memory_graphic_bytes ~in_tmux (Some prev) in
       (bytes, true, None)
 
-let plan_memory_graphic_place ~active ~probe ~term_program ~in_tmux ~model
-    ~full_repaint =
-  let desired = desired_memory_graphic ~probe ~term_program ~in_tmux ~model in
+let plan_memory_graphic_place_with ~active ~(probe : Probe.observation) ~in_tmux
+    ~desired ~full_repaint =
   match active, desired with
   | _, None -> ("", None)
   | Some prev, Some (next, _, _)
@@ -417,12 +412,13 @@ let plan_memory_graphic_place ~active ~probe ~term_program ~in_tmux ~model
 
 let step_memory_graphic ~active ~probe ~term_program ~in_tmux ~model
     ~full_repaint =
+  let desired = desired_memory_graphic ~probe ~term_program ~in_tmux ~model in
   let pre_present_bytes, invalidate_presenter, after_clear =
-    plan_memory_graphic_clear ~active ~probe ~term_program ~in_tmux ~model
+    plan_memory_graphic_clear_with ~active ~in_tmux ~desired
   in
   let post_present_bytes, next_state =
-    plan_memory_graphic_place ~active:after_clear ~probe ~term_program ~in_tmux
-      ~model ~full_repaint:(full_repaint || invalidate_presenter)
+    plan_memory_graphic_place_with ~active:after_clear ~probe ~in_tmux ~desired
+      ~full_repaint:(full_repaint || invalidate_presenter)
   in
   {
     pre_present_bytes;
@@ -1801,6 +1797,10 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                       desired_inspector_graphic ~probe:probe_obs ~term_program
                         ~in_tmux ~model:!model
                     in
+                    let desired_memory =
+                      desired_memory_graphic ~probe:probe_obs ~term_program
+                        ~in_tmux ~model:!model
+                    in
                     (match desired_inspector with
                     | Some (insp_st, _) ->
                         Cell_grid.fill_rect grid ~rect:insp_st.rect
@@ -1810,14 +1810,15 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                           ()
                     | None -> ());
                     let pre_bytes, invalidate_for_graphic, remaining_graphic =
-                      plan_memory_graphic_clear ~active:!active_memory_graphic
-                        ~probe:probe_obs ~term_program ~in_tmux ~model:!model
+                      plan_memory_graphic_clear_with
+                        ~active:!active_memory_graphic ~in_tmux
+                        ~desired:desired_memory
                     in
                     active_memory_graphic := remaining_graphic;
                     let insp_pre, insp_invalidate, remaining_insp =
-                      plan_inspector_graphic_clear
-                        ~active:!active_inspector_graphic ~probe:probe_obs
-                        ~term_program ~in_tmux ~model:!model
+                      plan_inspector_graphic_clear_with
+                        ~active:!active_inspector_graphic ~in_tmux
+                        ~desired:desired_inspector
                     in
                     active_inspector_graphic := remaining_insp;
                     let invalidate_for_graphic =
@@ -1855,16 +1856,17 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                       Option.map (fun target -> frame_model.epoch, target)
                         (Update_nav.queue_run_next_target frame_model);
                     let post_bytes, next_graphic =
-                      plan_memory_graphic_place ~active:!active_memory_graphic
-                        ~probe:probe_obs ~term_program ~in_tmux ~model:!model
+                      plan_memory_graphic_place_with
+                        ~active:!active_memory_graphic ~probe:probe_obs ~in_tmux
+                        ~desired:desired_memory
                         ~full_repaint:
                           (diff_stats.full_repaint || invalidate_for_graphic)
                     in
                     active_memory_graphic := next_graphic;
                     let insp_post, next_insp =
-                      plan_inspector_graphic_place
-                        ~active:!active_inspector_graphic ~probe:probe_obs
-                        ~term_program ~in_tmux ~model:!model
+                      plan_inspector_graphic_place_with
+                        ~active:!active_inspector_graphic ~in_tmux
+                        ~desired:desired_inspector
                         ~full_repaint:
                           (diff_stats.full_repaint || invalidate_for_graphic)
                     in

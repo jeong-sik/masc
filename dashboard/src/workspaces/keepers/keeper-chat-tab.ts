@@ -281,6 +281,7 @@ interface ObserverOperationStream {
   executionId: string
   readonly assistantId: string
   dispatcher: ChatStreamFrameDispatcher | null
+  cancelPendingDeltas: (() => void) | null
   // Insertion order; the oldest positions leave first and raise the watermark.
   readonly seenPositions: Map<string, ChatFramePosition>
   evictedWatermark: ChatFramePosition | null
@@ -860,10 +861,16 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const ownerKeeper = keeper.name
     setMessagesState((prev) => {
       if (prev.keeperName !== ownerKeeper) return prev
-      if (!prev.entries.some((m) => m.id === entryId)) return prev
+      const idx = prev.entries.findIndex((m) => m.id === entryId)
+      if (idx < 0) return prev
+      const cur = prev.entries[idx]!
+      const next = updater(cur)
+      if (next === cur) return prev
+      const nextEntries = prev.entries.slice()
+      nextEntries[idx] = next
       return {
         keeperName: prev.keeperName,
-        entries: prev.entries.map((m) => (m.id === entryId ? updater(m) : m)),
+        entries: nextEntries,
       }
     })
   }, [keeper.name])
@@ -885,6 +892,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       if (stream.operationId === executionId || stream.executionId === executionId) {
         stream.shadowed = true
         stream.terminal = true
+        stream.cancelPendingDeltas?.()
         if (stream.entryCreated) removedAssistantIds.push(stream.assistantId)
       }
     }
@@ -914,25 +922,88 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     ) => void
     readonly onBatchBound?: (memberId: string, executionId: string) => void
     readonly onServerAccepted?: () => void
-  }): StreamKeeperChatCallbacks => {
+  }): {
+    readonly callbacks: StreamKeeperChatCallbacks
+    readonly flushAndCancel: () => void
+    readonly cancelPending: () => void
+  } => {
     const { assistantId, userId, updateAssistant, updateExistingAssistant } = opts
     let acceptedByServer = opts.initialAcceptedByServer
+    let userMarkedDelivered = false
     const thinkingByBlock = new Map<string, string>()
     let liveTools: readonly ChatToolBlock[] = []
+    let pendingTextDelta = ''
+    let pendingThinkingDirty = false
+    let deltaRafId: number | null = null
+    let disposed = false
     const promoteStreaming = (cur: ChatDeliveryState | undefined): ChatDeliveryState =>
-      cur === 'Failed' || cur === 'Delivered' ? cur : 'Streaming'
+      cur === 'Failed' || cur === 'Delivered' || cur === 'Cut_recovered' || cur === 'Confirming_delivery'
+        ? cur
+        : 'Streaming'
+    const cancelDeltaRaf = () => {
+      if (deltaRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(deltaRafId)
+      }
+      deltaRafId = null
+    }
+    const flushPendingDeltas = () => {
+      cancelDeltaRaf()
+      if (disposed || (pendingTextDelta === '' && !pendingThinkingDirty)) return
+      const textChunk = pendingTextDelta
+      const thinkingDirty = pendingThinkingDirty
+      pendingTextDelta = ''
+      pendingThinkingDirty = false
+      const combinedThinking = thinkingDirty ? joinThinkingMap(thinkingByBlock) : undefined
+      updateAssistant((m) => {
+        if (m.deliveryState === 'Cut_recovered' || m.deliveryState === 'Confirming_delivery') {
+          return m
+        }
+        return {
+          ...m,
+          content: textChunk ? m.content + textChunk : m.content,
+          providerRetry: textChunk ? undefined : m.providerRetry,
+          thinking: thinkingDirty ? combinedThinking : m.thinking,
+          deliveryState: promoteStreaming(m.deliveryState),
+        }
+      }, 'Streaming')
+    }
+    const flushAndCancel = () => {
+      flushPendingDeltas()
+      disposed = true
+    }
+    const cancelPending = () => {
+      disposed = true
+      cancelDeltaRaf()
+      pendingTextDelta = ''
+      pendingThinkingDirty = false
+    }
+    const scheduleDeltaFlush = () => {
+      if (disposed) return
+      if (typeof requestAnimationFrame !== 'function') {
+        flushPendingDeltas()
+        return
+      }
+      if (deltaRafId !== null) return
+      deltaRafId = requestAnimationFrame(() => {
+        deltaRafId = null
+        flushPendingDeltas()
+      })
+    }
     const markUserDelivered = () => {
       acceptedByServer = true
       opts.onServerAccepted?.()
+      if (userMarkedDelivered) return
+      userMarkedDelivered = true
       updateEntryById(userId, (m) =>
         m.deliveryState === 'Delivered' ? m : { ...m, deliveryState: 'Delivered' },
       )
     }
 
-    return {
+    const callbacks: StreamKeeperChatCallbacks = {
       onBatchBound: opts.onBatchBound,
       onAccepted: (info) => {
         acceptedByServer = true
+        userMarkedDelivered = info.state !== 'Queued'
         opts.onServerAccepted?.()
         if (info.controlToken) setControlToken(info.controlToken)
         const accepted = acceptedReplyState(info.state)
@@ -956,6 +1027,12 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       },
       onAttemptStarted: (attempt) => {
         markUserDelivered()
+        if (deltaRafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(deltaRafId)
+        }
+        deltaRafId = null
+        pendingTextDelta = ''
+        pendingThinkingDirty = false
         thinkingByBlock.clear()
         liveTools = []
         updateAssistant((m) => ({
@@ -1007,22 +1084,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       },
       onTextDelta: (delta) => {
         markUserDelivered()
-        updateAssistant((m) => ({
-          ...m,
-          content: m.content + delta,
-          providerRetry: undefined,
-          deliveryState: 'Streaming',
-        }), 'Streaming')
+        pendingTextDelta += delta
+        scheduleDeltaFlush()
       },
       onThinkingDelta: (delta, blockKey = '0:0:0') => {
         markUserDelivered()
         thinkingByBlock.set(blockKey, (thinkingByBlock.get(blockKey) ?? '') + delta)
-        const combined = joinThinkingMap(thinkingByBlock)
-        updateAssistant((m) => ({
-          ...m,
-          thinking: combined,
-          deliveryState: promoteStreaming(m.deliveryState),
-        }), 'Streaming')
+        pendingThinkingDirty = true
+        scheduleDeltaFlush()
       },
       onAttachment: (event) => {
         markUserDelivered()
@@ -1062,6 +1131,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       onThinkingSnapshot: (snapshot, blockKey = '0:0:0') => {
         markUserDelivered()
         thinkingByBlock.set(blockKey, snapshot)
+        pendingThinkingDirty = false
+        flushPendingDeltas()
         const combined = joinThinkingMap(thinkingByBlock)
         updateAssistant((m) => ({
           ...m,
@@ -1087,6 +1158,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             status: 'running',
           }),
         )
+        if (liveTools.length > 1) {
+          autoOpenedGroupsRef.current.add(`turn-tools:${assistantId}`)
+        }
         const snapshotTools = liveTools
         updateAssistant((m) => ({
           ...m,
@@ -1352,6 +1426,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       },
       onReplyDetails: (reply, turnRef, turnOutcome) => {
         markUserDelivered()
+        flushPendingDeltas()
         // Terminal_effect_settled (wire label "external_effect_completed") and
         // No_visible_reply ("no_visible_reply") never persist an assistant text
         // row; do not copy discarded diagnostic prose into the live bubble.
@@ -1364,6 +1439,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         }), 'Streaming')
       },
       onError: (msg) => {
+        flushPendingDeltas()
         const settleOnError = (tc: ChatToolBlock): ChatToolBlock =>
           tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
             ? { ...tc, status: 'error' }
@@ -1383,6 +1459,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       },
       onFinished: () => {
         markUserDelivered()
+        flushPendingDeltas()
         const settleOnFinish = (tc: ChatToolBlock): ChatToolBlock =>
           tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
             ? { ...tc, status: tc.executionId || tc.result !== undefined ? 'completed' : 'interrupted' }
@@ -1396,6 +1473,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         }))
       },
     }
+    return { callbacks, flushAndCancel, cancelPending }
   }, [updateEntryById, setCardExpanded, requestToolResult])
 
   useEffect(() => {
@@ -1598,6 +1676,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             executionId: operationId,
             assistantId: `obs-asst-${operationId}`,
             dispatcher: null,
+            cancelPendingDeltas: null,
             seenPositions: new Map<string, ChatFramePosition>(),
             evictedWatermark: null,
             entryCreated: false,
@@ -1624,6 +1703,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               executionId: boundExecId,
               assistantId: `obs-asst-${operationId}`,
               dispatcher: null,
+              cancelPendingDeltas: null,
               seenPositions: new Map<string, ChatFramePosition>(),
               evictedWatermark: null,
               entryCreated: false,
@@ -1647,6 +1727,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           executionId: operationId,
           assistantId,
           dispatcher: null,
+          cancelPendingDeltas: null,
           seenPositions: new Map<string, ChatFramePosition>(),
           evictedWatermark: null,
           entryCreated: false,
@@ -1703,53 +1784,56 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           updateEntryById(assistantId, updater)
         }
 
+        const createdObserverCallbacks = createAssistantStreamCallbacks({
+          assistantId,
+          userId,
+          initialAcceptedByServer: true,
+          updateAssistant: updateObserverAssistant,
+          updateExistingAssistant: updateExistingObserverAssistant,
+          onBatchBound: (memberId, executionId) => {
+            if (memberId !== operationId || nextStream.shadowed) return
+            if (
+              isOwnedLocally(executionId)
+              || hasOtherStreamForExecution(executionId, operationId)
+              || isOperationSettledInEntries(
+                messagesStateRef.current.keeperName === targetKeeper
+                  ? messagesStateRef.current.entries
+                  : [],
+                executionId,
+              )
+            ) {
+              nextStream.shadowed = true
+              nextStream.terminal = true
+              nextStream.cancelPendingDeltas?.()
+              if (nextStream.entryCreated) {
+                setMessagesState((prev) => {
+                  if (prev.keeperName !== targetKeeper) return prev
+                  if (!prev.entries.some((m) => m.id === assistantId)) return prev
+                  return {
+                    keeperName: prev.keeperName,
+                    entries: prev.entries.filter((m) => m.id !== assistantId),
+                  }
+                })
+              }
+              return
+            }
+            nextStream.executionId = executionId
+            if (nextStream.entryCreated) {
+              updateEntryById(assistantId, (entry) => ({
+                ...entry,
+                replyOperationId: executionId,
+              }))
+            }
+          },
+        })
         const dispatcher = createChatStreamFrameDispatcher({
           operationId,
           startEpoch: streamEpoch,
-          callbacks: createAssistantStreamCallbacks({
-            assistantId,
-            userId,
-            initialAcceptedByServer: true,
-            updateAssistant: updateObserverAssistant,
-            updateExistingAssistant: updateExistingObserverAssistant,
-            onBatchBound: (memberId, executionId) => {
-              if (memberId !== operationId || nextStream.shadowed) return
-              if (
-                isOwnedLocally(executionId)
-                || hasOtherStreamForExecution(executionId, operationId)
-                || isOperationSettledInEntries(
-                  messagesStateRef.current.keeperName === targetKeeper
-                    ? messagesStateRef.current.entries
-                    : [],
-                  executionId,
-                )
-              ) {
-                nextStream.shadowed = true
-                nextStream.terminal = true
-                if (nextStream.entryCreated) {
-                  setMessagesState((prev) => {
-                    if (prev.keeperName !== targetKeeper) return prev
-                    if (!prev.entries.some((m) => m.id === assistantId)) return prev
-                    return {
-                      keeperName: prev.keeperName,
-                      entries: prev.entries.filter((m) => m.id !== assistantId),
-                    }
-                  })
-                }
-                return
-              }
-              nextStream.executionId = executionId
-              if (nextStream.entryCreated) {
-                updateEntryById(assistantId, (entry) => ({
-                  ...entry,
-                  replyOperationId: executionId,
-                }))
-              }
-            },
-          }),
+          callbacks: createdObserverCallbacks.callbacks,
         })
 
         nextStream.dispatcher = dispatcher
+        nextStream.cancelPendingDeltas = createdObserverCallbacks.cancelPending
         stream = nextStream
         if (position !== null) recordObserverPosition(stream, position)
         setBoundedObserverStream(streams, operationId, stream)
@@ -1807,6 +1891,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const unsubscribeEpoch = sessionEpoch.subscribe((nextEpoch) => {
       if (nextEpoch === epoch) return
       epoch = nextEpoch
+      for (const s of observerStreamsRef.current.values()) s.cancelPendingDeltas?.()
       observerStreamsRef.current.clear()
       localOwnedOpIdsRef.current.clear()
       setMessagesState({ keeperName: keeper.name, entries: [] })
@@ -1834,6 +1919,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       unsubscribeResync()
       unsubscribeConnection()
       unsubscribeEpoch()
+      for (const s of observerStreamsRef.current.values()) s.cancelPendingDeltas?.()
       observerStreamsRef.current.clear()
       localOwnedOpIdsRef.current.clear()
       refreshChatRef.current = () => {}
@@ -2350,6 +2436,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       terminal: false,
       error: null,
     }
+    let streamCallbackHandle: {
+      readonly flushAndCancel: () => void
+      readonly cancelPending: () => void
+    } | null = null
     try {
       let submitMode:
         | { readonly kind: 'queue' }
@@ -2372,6 +2462,22 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       abortController = new AbortController()
       streamAbortRef.current = abortController
 
+      const createdStreamCallbacks = createAssistantStreamCallbacks({
+        assistantId,
+        userId,
+        initialAcceptedByServer: false,
+        onServerAccepted: () => { acceptedByServer = true },
+        updateAssistant: (updater) => updateAssistantEntry(assistantId, updater),
+        updateExistingAssistant: (updater) => updateAssistantEntry(assistantId, updater),
+        onBatchBound: (memberId, executionId) => {
+          if (memberId !== operationId) return
+          sendingOperationRef.current = { operationId, executionId }
+          recordLocalOwnedOp(executionId)
+          shadowObserverStreamsForExecution(executionId)
+          updateAssistantEntry(assistantId, (entry) => ({ ...entry, replyOperationId: executionId }))
+        },
+      })
+      streamCallbackHandle = createdStreamCallbacks
       outcome = await streamKeeperChat({
         keeper: targetKeeper,
         message: trimmed,
@@ -2379,23 +2485,20 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         mode: submitMode,
         attachments: currentAttachments,
         signal: abortController.signal,
-        callbacks: createAssistantStreamCallbacks({
-          assistantId,
-          userId,
-          initialAcceptedByServer: false,
-          onServerAccepted: () => { acceptedByServer = true },
-          updateAssistant: (updater) => updateAssistantEntry(assistantId, updater),
-          updateExistingAssistant: (updater) => updateAssistantEntry(assistantId, updater),
-          onBatchBound: (memberId, executionId) => {
-            if (memberId !== operationId) return
-            sendingOperationRef.current = { operationId, executionId }
-            recordLocalOwnedOp(executionId)
-            shadowObserverStreamsForExecution(executionId)
-            updateAssistantEntry(assistantId, (entry) => ({ ...entry, replyOperationId: executionId }))
-          },
-        }),
+        callbacks: createdStreamCallbacks.callbacks,
       })
     } finally {
+      const stillCurrent =
+        mountedRef.current
+        && activeKeeperRef.current === targetKeeper
+        && isEpochCurrent(startEpoch)
+        && streamRunIdRef.current === runId
+        && !abortController?.signal.aborted
+      if (stillCurrent) {
+        streamCallbackHandle?.flushAndCancel()
+      } else {
+        streamCallbackHandle?.cancelPending()
+      }
       if (streamRunIdRef.current === runId) {
         sendingRef.current = false
         sendingOperationRef.current = null
@@ -2855,7 +2958,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 
   const renderToolCard = (tb: ChatToolBlock, idx: number, keyPrefix: string) => {
     const cachedRes = tb.executionId ? toolResultCache[tb.executionId] : undefined
-    const displayArgs = tb.args ? prettyFormatPayload(tb.args) : undefined
+    const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
+    const isExpanded =
+      expandedCardKeys[cardKey]
+      ?? (tb.executionId ? expandedCardKeys[`exec:${tb.executionId}`] : undefined)
+      ?? (blockPrefs.tools === 'full')
+    renderedOpenRef.current.set(cardKey, isExpanded)
+    const displayArgs = tb.args ? (isExpanded ? prettyFormatPayload(tb.args) : tb.args) : undefined
     const displayResult = tb.result ?? (cachedRes?.status === 'loaded' ? cachedRes.displayContent : undefined)
     const effectiveStatus =
       cachedRes?.status === 'loaded'
@@ -2864,15 +2973,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const statusMeta = toolStatusMeta(effectiveStatus)
     const delegateInfo = extractDelegateCardInfo({
       ...tb,
-      args: displayArgs ?? tb.args,
+      args: tb.args,
       result: displayResult ?? tb.result,
     })
-    const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
-    const isExpanded =
-      expandedCardKeys[cardKey]
-      ?? (tb.executionId ? expandedCardKeys[`exec:${tb.executionId}`] : undefined)
-      ?? (blockPrefs.tools === 'full')
-    renderedOpenRef.current.set(cardKey, isExpanded)
 
     const handleToggle = (e: Event) => {
       const el = e.currentTarget as HTMLDetailsElement

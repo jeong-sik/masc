@@ -289,20 +289,23 @@ export function parseSseBlock(block: string): ObserverFrame | null {
   return { id, event, data, raw }
 }
 
-function addTopic(out: Set<string>, candidate: unknown): void {
+function addTopic(out: string[], candidate: unknown): void {
   if (typeof candidate === 'string') {
     const trimmed = candidate.trim()
     if (trimmed.length > 0 && trimmed !== 'message') {
-      out.add(trimmed)
+      if (!out.includes(trimmed)) out.push(trimmed)
       const aliases = SERVER_TOPIC_ALIASES[trimmed]
       if (aliases) {
-        for (let i = 0; i < aliases.length; i++) out.add(aliases[i]!)
+        for (let i = 0; i < aliases.length; i++) {
+          const alias = aliases[i]!
+          if (!out.includes(alias)) out.push(alias)
+        }
       }
     }
   }
 }
 
-function addTopicList(out: Set<string>, candidate: unknown): void {
+function addTopicList(out: string[], candidate: unknown): void {
   if (!Array.isArray(candidate)) return
   for (let i = 0; i < candidate.length; i++) addTopic(out, candidate[i])
 }
@@ -310,7 +313,7 @@ function addTopicList(out: Set<string>, candidate: unknown): void {
 export function extractObserverTopics(frame: ObserverFrame): readonly string[] {
   const cached = topicsCache.get(frame)
   if (cached !== undefined) return cached
-  const topics = new Set<string>()
+  const topics: string[] = []
   addTopic(topics, frame.event)
   if (typeof frame.data === 'object' && frame.data !== null) {
     const rec = frame.data as Record<string, unknown>
@@ -342,9 +345,8 @@ export function extractObserverTopics(frame: ObserverFrame): readonly string[] {
       addTopicList(topics, params.datasets)
     }
   }
-  const result = Array.from(topics)
-  topicsCache.set(frame, result)
-  return result
+  topicsCache.set(frame, topics)
+  return topics
 }
 
 function dispatchNormalSegment(

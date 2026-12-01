@@ -77,35 +77,31 @@ type cache_key = {
   k_unicode : bool;
 }
 
-let opt_str_equal s = function
-  | Some v -> String.equal s v
-  | None -> String.equal s ""
+module Cache_key_tbl = Hashtbl.Make (struct
+  type t = cache_key
 
-let matches_spec_key ~width (spec : spec) (k : cache_key) =
-  Int.equal k.k_width width
-  && Bool.equal k.k_unicode spec.unicode_borders
-  && String.equal k.k_title spec.title
-  && opt_str_equal k.k_subtitle spec.subtitle
-  && opt_str_equal k.k_hotkey spec.hotkey
-  && opt_str_equal k.k_footer spec.footer_hint
-  &&
-  match spec.badge with
-  | None -> String.equal k.k_badge_text "" && String.equal k.k_badge_prefix ""
-  | Some b -> (
-      String.equal k.k_badge_text b.text
-      &&
-      match b.glyph with
-      | None -> String.equal k.k_badge_prefix ""
-      | Some g ->
-          let pfx =
-            if spec.unicode_borders then Glyph.to_utf8 g
-            else Glyph.to_ascii_fallback g
-          in
-          String.equal k.k_badge_prefix pfx)
+  let equal a b =
+    Int.equal a.k_width b.k_width
+    && Bool.equal a.k_unicode b.k_unicode
+    && String.equal a.k_title b.k_title
+    && String.equal a.k_subtitle b.k_subtitle
+    && String.equal a.k_badge_prefix b.k_badge_prefix
+    && String.equal a.k_badge_text b.k_badge_text
+    && String.equal a.k_hotkey b.k_hotkey
+    && String.equal a.k_footer b.k_footer
+
+  let hash k =
+    let h = (k.k_width * 31) + (if k.k_unicode then 1 else 0) in
+    let h = (h * 31) + Hashtbl.hash k.k_title in
+    let h = (h * 31) + Hashtbl.hash k.k_subtitle in
+    let h = (h * 31) + Hashtbl.hash k.k_badge_prefix in
+    let h = (h * 31) + Hashtbl.hash k.k_badge_text in
+    let h = (h * 31) + Hashtbl.hash k.k_hotkey in
+    (h * 31) + Hashtbl.hash k.k_footer
+end)
 
 module Cache = struct
   type entry = {
-    key : cache_key;
     geom : prepared_geometry;
     mutable last_used : int;
   }
@@ -124,19 +120,20 @@ module Cache = struct
     mutable hits : int;
     mutable misses : int;
     mutable evictions : int;
-    mutable entries : entry list;
+    table : entry Cache_key_tbl.t;
   }
 
   let default_capacity = 64
 
   let create ?(capacity = default_capacity) () =
+    let cap = Int.max 1 capacity in
     {
-      capacity = Int.max 1 capacity;
+      capacity = cap;
       tick = 0;
       hits = 0;
       misses = 0;
       evictions = 0;
-      entries = [];
+      table = Cache_key_tbl.create cap;
     }
 
   let clear t =
@@ -144,54 +141,45 @@ module Cache = struct
     t.hits <- 0;
     t.misses <- 0;
     t.evictions <- 0;
-    t.entries <- []
+    Cache_key_tbl.clear t.table
 
   let stats t =
     {
       capacity = t.capacity;
-      entries = List.length t.entries;
+      entries = Cache_key_tbl.length t.table;
       hits = t.hits;
       misses = t.misses;
       evictions = t.evictions;
     }
 
-  let find_or_build_spec t ~width ~(spec : spec) ~make_key ~build =
+  let find_or_build t ~key ~build =
     t.tick <- t.tick + 1;
-    let rec scan = function
-      | [] -> None
-      | e :: rest ->
-          if matches_spec_key ~width spec e.key then Some e else scan rest
-    in
-    match scan t.entries with
+    match Cache_key_tbl.find_opt t.table key with
     | Some e ->
         e.last_used <- t.tick;
         t.hits <- t.hits + 1;
         e.geom
     | None ->
         t.misses <- t.misses + 1;
-        let key = make_key () in
         let geom = build () in
-        let fresh = { key; geom; last_used = t.tick } in
-        if List.length t.entries >= t.capacity then begin
+        if Cache_key_tbl.length t.table >= t.capacity then begin
           (* Evict strict least-recently-used entry. *)
-          let min_tick =
-            List.fold_left (fun acc e -> Int.min acc e.last_used) max_int t.entries
-          in
-          let removed = ref false in
-          let kept =
-            List.filter
-              (fun e ->
-                if (not !removed) && Int.equal e.last_used min_tick then begin
-                  removed := true;
-                  false
-                end
-                else true)
-              t.entries
-          in
-          t.evictions <- t.evictions + 1;
-          t.entries <- fresh :: kept
-        end
-        else t.entries <- fresh :: t.entries;
+          let victim_key = ref None in
+          let min_tick = ref max_int in
+          Cache_key_tbl.iter
+            (fun k e ->
+              if e.last_used < !min_tick then begin
+                min_tick := e.last_used;
+                victim_key := Some k
+              end)
+            t.table;
+          (match !victim_key with
+          | Some k ->
+              Cache_key_tbl.remove t.table k;
+              t.evictions <- t.evictions + 1
+          | None -> ())
+        end;
+        Cache_key_tbl.replace t.table key { geom; last_used = t.tick };
         geom
 end
 
@@ -345,22 +333,23 @@ let draw ?cache grid ~(rect : Rect.t) ~(theme : Theme.t) (spec : spec) =
     let geom =
       match cache with
       | Some c ->
-          Cache.find_or_build_spec c ~width:rect.w ~spec
-            ~make_key:(fun () ->
-              {
-                k_width = rect.w;
-                k_title = spec.title;
-                k_subtitle = (match spec.subtitle with Some s -> s | None -> "");
-                k_badge_prefix =
-                  (match spec.badge with
-                   | Some { glyph = Some g; _ } -> glyph_str ~unicode g
-                   | Some { glyph = None; _ } | None -> "");
-                k_badge_text =
-                  (match spec.badge with Some b -> b.text | None -> "");
-                k_hotkey = (match spec.hotkey with Some h -> h | None -> "");
-                k_footer = (match spec.footer_hint with Some f -> f | None -> "");
-                k_unicode = unicode;
-              })
+          let key =
+            {
+              k_width = rect.w;
+              k_title = spec.title;
+              k_subtitle = (match spec.subtitle with Some s -> s | None -> "");
+              k_badge_prefix =
+                (match spec.badge with
+                 | Some { glyph = Some g; _ } -> glyph_str ~unicode g
+                 | Some { glyph = None; _ } | None -> "");
+              k_badge_text =
+                (match spec.badge with Some b -> b.text | None -> "");
+              k_hotkey = (match spec.hotkey with Some h -> h | None -> "");
+              k_footer = (match spec.footer_hint with Some f -> f | None -> "");
+              k_unicode = unicode;
+            }
+          in
+          Cache.find_or_build c ~key
             ~build:(fun () -> build_geometry ~width:rect.w spec)
       | None -> build_geometry ~width:rect.w spec
     in

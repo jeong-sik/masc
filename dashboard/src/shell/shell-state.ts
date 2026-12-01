@@ -744,8 +744,11 @@ export const hasFastApprovalStripContent = computed<boolean>(
     || (canAccessMemberWorkspace(authSession.value) && inboxUncheckedSources.value.length > 0),
 )
 
+const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
 let hitlRefreshSeq = 0
 let hitlAbortCtrl: AbortController | null = null
+let inflightHitlEpoch: number | null = null
+const inflightHitlSources = new Set<HitlSourceKey>()
 const hitlIncidentLastSig = new Map<string, string>()
 let hitlParsersPromise: Promise<typeof import('./hitl-parsers')> | null = null
 
@@ -776,13 +779,20 @@ async function loadHitlParsersSafe(): Promise<HitlParsersLoadResult> {
 
 export async function refreshPendingHitl(
   fetchImpl?: typeof fetch,
-  opts?: { readonly timeoutMs?: number },
+  opts?: { readonly timeoutMs?: number; readonly sources?: readonly HitlSourceKey[] },
 ): Promise<void> {
+  const startEpoch = currentSessionEpoch()
+  const carriedSources =
+    hitlAbortCtrl !== null && inflightHitlEpoch === startEpoch
+      ? Array.from(inflightHitlSources)
+      : []
   hitlAbortCtrl?.abort()
   const seq = ++hitlRefreshSeq
   const session = authSession.peek()
   if (!canAccessMemberWorkspace(session)) {
     hitlAbortCtrl = null
+    inflightHitlEpoch = null
+    inflightHitlSources.clear()
     batch(() => {
       hitlLoading.value = false
       pendingApprovals.value = []
@@ -795,9 +805,20 @@ export async function refreshPendingHitl(
     return
   }
   const sessionKind = session.kind
+  const requestedSources =
+    opts?.sources && opts.sources.length > 0
+      ? new Set<HitlSourceKey>([...carriedSources, ...opts.sources])
+      : new Set<HitlSourceKey>(ALL_HITL_SOURCES)
+  inflightHitlSources.clear()
+  if (sessionKind === 'multi_account_signed_in') {
+    inflightHitlSources.add('planning')
+  } else {
+    for (const key of requestedSources) inflightHitlSources.add(key)
+  }
+  inflightHitlEpoch = startEpoch
+  const wantsSource = (key: HitlSourceKey): boolean => requestedSources.has(key)
   const ctrl = new AbortController()
   hitlAbortCtrl = ctrl
-  const startEpoch = currentSessionEpoch()
   const workspaceId = activeWorkspaceId.peek()
   const reqOpts = { fetchImpl, signal: ctrl.signal, timeoutMs: opts?.timeoutMs ?? HITL_POLL_TIMEOUT_MS }
   const isCurrent = (): boolean => seq === hitlRefreshSeq && isEpochCurrent(startEpoch)
@@ -889,7 +910,7 @@ export async function refreshPendingHitl(
 
     // Apply each HITL source independently as soon as it settles so one slow
     // or hung endpoint never blocks the other 4 sources from updating.
-    const approvalsJob = apiGet<unknown>('/api/v1/keepers/tool-approvals', reqOpts).then(async (approvalsRes) => {
+    const approvalsJob = !wantsSource('approvals') ? Promise.resolve() : apiGet<unknown>('/api/v1/keepers/tool-approvals', reqOpts).then(async (approvalsRes) => {
       if (!isCurrent()) return
       const parsersRes = approvalsRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -930,9 +951,11 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('approvals')
     })
 
-    const asksJob = apiGet<unknown>('/api/v1/keepers/asks?include_resolved=false', reqOpts).then(async (asksRes) => {
+    const asksJob = !wantsSource('asks') ? Promise.resolve() : apiGet<unknown>('/api/v1/keepers/asks?include_resolved=false', reqOpts).then(async (asksRes) => {
       if (!isCurrent()) return
       const parsersRes = asksRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -972,9 +995,11 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('asks')
     })
 
-    const gateJob = apiGet<unknown>('/api/v1/dashboard/gate', reqOpts).then(async (gateRes) => {
+    const gateJob = !wantsSource('gate') ? Promise.resolve() : apiGet<unknown>('/api/v1/dashboard/gate', reqOpts).then(async (gateRes) => {
       if (!isCurrent()) return
       const parsersRes = gateRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -1020,9 +1045,11 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('gate')
     })
 
-    const planningJob = apiGet<unknown>('/api/v1/dashboard/planning', reqOpts).then(async (planRes) => {
+    const planningJob = !wantsSource('planning') ? Promise.resolve() : apiGet<unknown>('/api/v1/dashboard/planning', reqOpts).then(async (planRes) => {
       if (!isCurrent()) return
       const parsersRes = planRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -1059,9 +1086,11 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('planning')
     })
 
-    const verificationJob = apiGet<unknown>('/api/v1/verification/requests?view=awaiting', reqOpts).then(async (verifRes) => {
+    const verificationJob = !wantsSource('verification') ? Promise.resolve() : apiGet<unknown>('/api/v1/verification/requests?view=awaiting', reqOpts).then(async (verifRes) => {
       if (!isCurrent()) return
       const parsersRes = verifRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -1120,12 +1149,19 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('verification')
     })
 
     await Promise.all([approvalsJob, asksJob, gateJob, planningJob, verificationJob])
   } finally {
     if (seq === hitlRefreshSeq && isEpochCurrent(startEpoch)) {
       hitlLoading.value = false
+      if (hitlAbortCtrl === ctrl) {
+        hitlAbortCtrl = null
+        inflightHitlEpoch = null
+        inflightHitlSources.clear()
+      }
     }
   }
 }
@@ -1301,35 +1337,48 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     })
   })
 
-  const hitlTopics = new Set([
-    'approval',
-    'approvals',
-    'approval:pending',
-    'tool_approval',
-    'tool_approvals',
-    'ask',
-    'asks',
-    'keeper_ask',
-    'keeper_asks',
-    'gate',
-    'gate_approval',
-    'goal',
-    'goals',
-    'goal_projection_changed',
-    'planning',
-    'verification',
-    'verification_requests',
-    'pending_confirms_changed',
-  ])
+  const hitlTopicSources: Readonly<Record<string, readonly HitlSourceKey[]>> = {
+    approval: ['approvals', 'gate'],
+    approvals: ['approvals', 'gate'],
+    'approval:pending': ['approvals', 'gate'],
+    tool_approval: ['approvals'],
+    tool_approvals: ['approvals'],
+    ask: ['asks'],
+    asks: ['asks'],
+    keeper_ask: ['asks'],
+    keeper_asks: ['asks'],
+    gate: ['gate'],
+    gate_approval: ['gate'],
+    goal: ['planning'],
+    goals: ['planning'],
+    goal_projection_changed: ['planning'],
+    planning: ['planning'],
+    verification: ['verification'],
+    verification_requests: ['verification'],
+    pending_confirms_changed: ['approvals', 'planning'],
+  }
   let hitlDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  const pendingHitlSources = new Set<HitlSourceKey>()
 
   const unsubFrames = subscribeObserverFrames((frame) => {
     const topics = extractObserverTopics(frame)
-    if (!topics.some((t) => hitlTopics.has(t))) return
+    let matched = false
+    for (let i = 0; i < topics.length; i++) {
+      const mapped = hitlTopicSources[topics[i]!]
+      if (mapped) {
+        matched = true
+        for (let j = 0; j < mapped.length; j++) {
+          pendingHitlSources.add(mapped[j]!)
+        }
+      }
+    }
+    if (!matched) return
     if (hitlDebounceTimer) return
     hitlDebounceTimer = setTimeout(() => {
       hitlDebounceTimer = null
-      void refreshPendingHitl(fetchImpl)
+      const sources = Array.from(pendingHitlSources)
+      pendingHitlSources.clear()
+      void refreshPendingHitl(fetchImpl, { sources })
     }, 350)
   })
 
@@ -1342,6 +1391,9 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       hitlDebounceTimer = null
     }
     hitlAbortCtrl?.abort()
+    hitlAbortCtrl = null
+    inflightHitlEpoch = null
+    inflightHitlSources.clear()
     hitlIncidentLastSig.clear()
     batch(() => {
       const overlay = activeOverlay.peek()
@@ -1394,6 +1446,10 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
 }
 
 export function resetShellStateForTests(): void {
+  hitlAbortCtrl?.abort()
+  hitlAbortCtrl = null
+  inflightHitlEpoch = null
+  inflightHitlSources.clear()
   hitlIncidentLastSig.clear()
   for (const id of [...shellToastTimers.keys()]) {
     clearShellToastTimer(id)

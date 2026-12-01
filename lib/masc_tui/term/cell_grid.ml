@@ -685,6 +685,77 @@ let rec put_simple_loop (t : t) (glyphs : int_buf) (styles : int_buf) text len y
         link_id (i + 3) (if next_cx > cx1 then cx1 else next_cx)
     end
 
+(* Fast unclipped, no-link, no-prior-wide specialization of [put_simple_loop].
+   Eliminates per-character clip, hyperlink, and wide-partner checks on the
+   >99% common case of writing simple ASCII / UI symbols / Hangul / CJK onto a
+   fresh row. *)
+let rec put_simple_fast_loop (row_has_wide : bool array) (glyphs : int_buf)
+    (styles : int_buf) text len y row_base cx1 ps i cx =
+  if i >= len || cx >= cx1 then cx
+  else
+    let b0 = Char.code (String.unsafe_get text i) in
+    if b0 < 0x80 then begin
+      let idx = row_base + cx in
+      Ba1.unsafe_set glyphs idx (if b0 > 0x20 then b0 else glyph_empty);
+      Ba1.unsafe_set styles idx ps;
+      put_simple_fast_loop row_has_wide glyphs styles text len y row_base cx1 ps
+        (i + 1) (cx + 1)
+    end
+    else if b0 = 0xC2 || b0 = 0xC3 then begin
+      let b1 = Char.code (String.unsafe_get text (i + 1)) in
+      let cp = ((b0 land 0x1F) lsl 6) lor (b1 land 0x3F) in
+      let idx = row_base + cx in
+      Ba1.unsafe_set glyphs idx (glyph_utf8_w1_base lor cp);
+      Ba1.unsafe_set styles idx ps;
+      put_simple_fast_loop row_has_wide glyphs styles text len y row_base cx1 ps
+        (i + 2) (cx + 1)
+    end
+    else if b0 = 0xE2 then begin
+      let b1 = Char.code (String.unsafe_get text (i + 1)) in
+      let b2 = Char.code (String.unsafe_get text (i + 2)) in
+      let cp =
+        ((b0 land 0x0F) lsl 12)
+        lor ((b1 land 0x3F) lsl 6)
+        lor (b2 land 0x3F)
+      in
+      let idx = row_base + cx in
+      Ba1.unsafe_set glyphs idx (glyph_utf8_w1_base lor cp);
+      Ba1.unsafe_set styles idx ps;
+      put_simple_fast_loop row_has_wide glyphs styles text len y row_base cx1 ps
+        (i + 3) (cx + 1)
+    end
+    else begin
+      let idx = row_base + cx in
+      if cx + 1 < cx1 then begin
+        let b1 = Char.code (String.unsafe_get text (i + 1)) in
+        let b2 = Char.code (String.unsafe_get text (i + 2)) in
+        let cp =
+          ((b0 land 0x0F) lsl 12)
+          lor ((b1 land 0x3F) lsl 6)
+          lor (b2 land 0x3F)
+        in
+        Array.unsafe_set row_has_wide y true;
+        Ba1.unsafe_set glyphs idx (glyph_utf8_w2_base lor cp);
+        Ba1.unsafe_set styles idx ps;
+        Ba1.unsafe_set glyphs (idx + 1) glyph_continuation;
+        Ba1.unsafe_set styles (idx + 1) ps;
+        put_simple_fast_loop row_has_wide glyphs styles text len y row_base cx1
+          ps (i + 3) (cx + 2)
+      end
+      else begin
+        Ba1.unsafe_set glyphs idx glyph_ellipsis;
+        Ba1.unsafe_set styles idx ps;
+        cx1
+      end
+    end
+
+let rec find_first_non_ascii text len i =
+  if i >= len then len
+  else
+    let c = Char.code (String.unsafe_get text i) in
+    if c >= 0x20 && c <= 0x7E then find_first_non_ascii text len (i + 1)
+    else i
+
 let put_text ?clip t ~x ~y ~style text =
   let cx0 = match clip with None -> 0 | Some (c : Rect.t) -> Int.max 0 c.x in
   let cy0 = match clip with None -> 0 | Some (c : Rect.t) -> Int.max 0 c.y in
@@ -708,7 +779,8 @@ let put_text ?clip t ~x ~y ~style text =
       let row_base = y * t.cols in
       let glyphs = t.glyphs in
       let styles = t.styles in
-      if Grapheme.is_all_printable_ascii text then begin
+      let first_non_ascii = find_first_non_ascii text len 0 in
+      if first_non_ascii = len then begin
         let start_i = Int.max 0 (cx0 - x) in
         let stop_i = Int.min len (cx1 - x) in
         if start_i < stop_i then begin
@@ -741,8 +813,23 @@ let put_text ?clip t ~x ~y ~style text =
       else if Grapheme.is_simple_ascii_or_cjk_hangul text then
         let had_wide = Array.unsafe_get t.row_has_wide y in
         let end_cx =
-          put_simple_loop t glyphs styles text len y row_base cx0 cx1 had_wide ps
-            link_id 0 x
+          if x >= cx0 && (not had_wide) && link_id = 0 then begin
+            let ascii_stop = Int.min first_non_ascii (cx1 - x) in
+            let base = row_base + x in
+            for i = 0 to ascii_stop - 1 do
+              let idx = base + i in
+              let c = Char.code (String.unsafe_get text i) in
+              Ba1.unsafe_set glyphs idx (if c > 0x20 then c else glyph_empty);
+              Ba1.unsafe_set styles idx ps
+            done;
+            if ascii_stop < first_non_ascii then x + ascii_stop
+            else
+              put_simple_fast_loop t.row_has_wide glyphs styles text len y
+                row_base cx1 ps first_non_ascii (x + first_non_ascii)
+          end
+          else
+            put_simple_loop t glyphs styles text len y row_base cx0 cx1 had_wide
+              ps link_id 0 x
         in
         end_cx - x
       else begin

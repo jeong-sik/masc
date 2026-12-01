@@ -527,6 +527,14 @@ let truncate_to_width ~max_width ?(ellipsis = default_ellipsis) text =
 let pad_right ~width text =
   if width <= 0 then ""
   else
-    let fitted = truncate_to_width ~max_width:width text in
-    let w = display_width fitted in
-    if w >= width then fitted else fitted ^ String.make (width - w) ' '
+    let len = String.length text in
+    if len = 0 then String.make width ' '
+    else
+      let fast_w = fast_display_width_loop text len 0 0 in
+      if fast_w >= 0 && fast_w <= width then
+        if fast_w = width then text
+        else text ^ String.make (width - fast_w) ' '
+      else
+        let fitted = truncate_to_width ~max_width:width text in
+        let w = display_width fitted in
+        if w >= width then fitted else fitted ^ String.make (width - w) ' '

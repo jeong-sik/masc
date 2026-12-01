@@ -543,6 +543,7 @@ visibilities = ["public"]
     ignore (unwrap (load_in_repository ~path));
     following ~since:"since = 1794441600.5\n" "scenes";
     ignore (unwrap (load_in_repository ~path));
+    let unmatched = "lane binding must match exactly one schema alternative" in
     following ~since:"" "scenes";
     check_refusal ~load:load_in_repository "a quiz that follows a lesson without since is refused" path unmatched;
     following ~since:"since = \"yesterday\"\n" "scenes";

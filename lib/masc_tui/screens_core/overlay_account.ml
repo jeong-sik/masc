@@ -387,7 +387,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               | Rbac.Requires_admin
               | Rbac.Pat_cannot_admin
               | Rbac.Token_auth_not_enabled
-              | Rbac.Service_cannot_manage_own_provider
+              | Rbac.Human_credential_required
               | Rbac.Requires_worker_or_admin
               | Rbac.Single_user_only_in_multi_account ->
                   Say.resolve lang (Rbac.deny_reason_say reason)

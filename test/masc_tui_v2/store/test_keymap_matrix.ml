@@ -4440,8 +4440,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       artifact = List.hd many_artifacts;
       content = "";
       revisions = [];
-      shared = false;
-      share_version = 0;
+      sharing = Some { shared = false; version = 0 };
     }
   in
   let m_art_tall =
@@ -4957,8 +4956,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       artifact = mv_art;
       content = mv_preview;
       revisions = [];
-      shared = false;
-      share_version = 0;
+      sharing = Some { shared = false; version = 0 };
     }
   in
   let m_mv =

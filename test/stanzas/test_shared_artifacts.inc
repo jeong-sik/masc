@@ -6,4 +6,4 @@
 (test
  (name test_shared_artifacts)
  (modules test_shared_artifacts)
- (libraries masc_test_deps masc.server alcotest yojson httpun otoml eio eio_main unix))
+ (libraries masc_test_deps masc.server masc_tui_protocol alcotest yojson httpun otoml eio eio_main unix))

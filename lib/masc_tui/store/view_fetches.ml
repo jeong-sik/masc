@@ -945,16 +945,13 @@ let fetches_for_workspace ~force (m : Model.t) =
             | Some a ->
                 let detail_matches =
                   match m.knowledge.active_artifact_detail with
-                  | Observed.Value { data; freshness = Observed.Fresh; _ } ->
-                      (String.equal data.artifact.id a.id
-                       || String.equal data.artifact.body.sha256 a.body.sha256)
-                      && not force
-                  | Observed.Failed { retryable = false; _ } when not force -> (
-                      match m.knowledge.active_artifact_detail_target with
-                      | Some failed_id ->
-                          String.equal failed_id a.id
-                          || String.equal failed_id a.body.sha256
-                      | None -> false)
+                  | Observed.Value { freshness = Observed.Fresh; _ } ->
+                      not force
+                      && Option.is_some
+                        (Knowledge_store.artifact_detail_for_entry a m.knowledge)
+                  | Observed.Failed { retryable = false; _ } when not force ->
+                      Option.is_some
+                        (Knowledge_store.artifact_detail_failure_for_entry a m.knowledge)
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent

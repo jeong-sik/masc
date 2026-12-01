@@ -502,7 +502,7 @@ val apply_artifact_detail :
   t ->
   t
 val mark_artifact_detail_failed :
-  ?target:string ->
+  target:string ->
   at:Clock.Mono.t ->
   reason:string ->
   retryable:bool ->
@@ -650,6 +650,8 @@ val artifact_detail_for_entry :
   Wire_knowledge.artifact_entry ->
   t ->
   Wire_knowledge.published_artifact_detail option
+(** Look up the observed detail for the same publication ID. Revisions of
+    that publication may share content with other publications. *)
 val artifact_detail_failure_for_entry :
   Wire_knowledge.artifact_entry -> t -> string option
 val memory_flow_input_of_diff :

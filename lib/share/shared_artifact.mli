@@ -22,5 +22,5 @@ val created_at : t -> string
 val to_yojson : t -> Yojson.Safe.t
 (** The artifact object of the published-artifact routes: [id], [url] (the
     dashboard path), [revision], [title], [summary], [format], [author],
-    [created_at] and [body] with the SHA-256 and byte count of the content.
+    [created_at] and [body] with the SHA-256, byte count and MIME type of the content.
     [task_id] and [goal_id] are always [null]: the screens ask for them. *)

@@ -10,6 +10,7 @@ open Alcotest
 open Masc
 module U = Yojson.Safe.Util
 module Store = Published_artifact_store
+module Wire = Masc_tui_protocol.Wire_knowledge
 
 let () = Random.self_init ()
 
@@ -23,7 +24,7 @@ let broken_id = "artifact-" ^ String.make 32 'b'
 let missing_id = "artifact-" ^ String.make 32 'c'
 let current_content = "The release went out in two steps."
 
-let publish ~base_path ~author ?update ~title content =
+let publish ~base_path ~author ?update ?(format = Published_artifact.Markdown) ~title content =
   let revision =
     match update with
     | None -> []
@@ -37,7 +38,7 @@ let publish ~base_path ~author ?update ~title content =
           (revision
            @ [ "title", `String title
              ; "summary", `String (title ^ " summary")
-             ; "format", `String "markdown"
+             ; "format", `String (Published_artifact.format_name format)
              ; "content", `String content
              ; "task_id", `String task_marker
              ; "goal_id", `String goal_marker
@@ -86,7 +87,8 @@ let write_fixture base_path =
   in
   check string "a revision keeps its id" report revised;
   let second =
-    publish ~base_path ~author:"bob" ~title:"Second report" "One more thing."
+    publish ~base_path ~author:"bob" ~format:Published_artifact.Html
+      ~title:"Second report" "<p>One more thing.</p>"
   in
   let hidden =
     publish
@@ -187,7 +189,7 @@ let row_keys =
 let check_row row =
   check (list string) "the columns of an artifact" row_keys (keys row);
   let blob = U.member "_blob" (U.member "body" row) in
-  check (list string) "the body names its content only" [ "bytes"; "sha256" ] (keys blob);
+  check (list string) "the body names its content only" [ "bytes"; "mime"; "sha256" ] (keys blob);
   check bool "no task" true (U.member "task_id" row = `Null);
   check bool "no goal" true (U.member "goal_id" row = `Null)
 ;;
@@ -218,6 +220,15 @@ let test_the_list_holds_the_chosen_artifacts_that_read fixture =
     (List.sort String.compare [ fixture.report; fixture.second ])
     (List.sort String.compare ids);
   List.iter check_row rows;
+  (match Wire.decode_artifacts_list json with
+   | Error message -> fail message
+   | Ok entries ->
+     check
+       (list (pair string string))
+       "the TUI reads both shared artifact formats"
+       (List.sort compare [ fixture.report, "text/markdown"; fixture.second, "text/html" ])
+       (List.sort compare
+          (List.map (fun (entry : Wire.artifact_entry) -> entry.id, entry.body.mime) entries)));
   let order_key row =
     U.to_string (U.member "created_at" row), U.to_string (U.member "id" row)
   in
@@ -244,6 +255,14 @@ let test_a_document_holds_the_latest_revision fixture =
   check string "the content" current_content (U.to_string (U.member "content" json));
   let artifact = U.member "artifact" json in
   check_row artifact;
+  (match Wire.decode_published_artifact_detail json with
+   | Error message -> fail message
+   | Ok detail ->
+     check bool "external sharing observation was withheld" true
+       (Option.is_none detail.sharing);
+     check (pair string string) "the TUI reads the shared document and its MIME"
+       (current_content, "text/markdown")
+       (detail.content, detail.artifact.body.mime));
   check string "the id" fixture.report (U.to_string (U.member "id" artifact));
   check int "the latest revision" 2 (U.to_int (U.member "revision" artifact));
   check string "the author" "alice" (U.to_string (U.member "author" artifact));

@@ -335,17 +335,29 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           keeper_memory_facts = Knowledge_store.String_map.empty;
           keeper_memory_activity = Knowledge_store.String_map.empty;
           keeper_memory_journal = Observed.unreported;
-          artifacts = Observed.unreported;
-          active_artifact_detail = Observed.unreported;
-          active_artifact_detail_target = None;
-          pending_artifact_revision = None;
           artifact_checks = Observed.unreported;
         }
     in
-    if Rbac.is_allowed session Rbac.Single_user_read then k1
+    let k2 =
+      if Rbac.is_allowed session (Rbac.Published_artifact_read Rbac.Catalog)
+      then k1
+      else { k1 with artifacts = Observed.unreported }
+    in
+    let k3 =
+      if Rbac.is_allowed session (Rbac.Published_artifact_read Rbac.Detail)
+      then k2
+      else
+        {
+          k2 with
+          active_artifact_detail = Observed.unreported;
+          active_artifact_detail_target = None;
+          pending_artifact_revision = None;
+        }
+    in
+    if Rbac.is_allowed session Rbac.Single_user_read then k3
     else
       {
-        k1 with
+        k3 with
         workspace_memory_ledger = Observed.unreported;
         workspace_memory_context = Observed.unreported;
       }
@@ -3937,21 +3949,16 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_artifact_detail { id; result = Ok detail } ->
       (* Guard against stale out-of-order responses after selection changed. *)
       let matches_active =
-        let matches_target t =
-          String.equal t id
-          || String.equal t detail.artifact.id
-          || String.equal t detail.artifact.body.sha256
-        in
         match Knowledge_store.selected_artifact m.knowledge with
-        | Some sel ->
-            matches_target sel.id || matches_target sel.body.sha256
+        | Some sel -> String.equal sel.id id
         | None -> true
       in
       let matches_rev =
         Knowledge_store.matches_pending_artifact_revision
           ~id:detail.artifact.id ~revision:detail.artifact.revision m.knowledge
       in
-      if not (matches_active && matches_rev) then (m, [])
+      if not (String.equal id detail.artifact.id && matches_active && matches_rev)
+      then (m, [])
       else
         ( {
             m with
@@ -3963,8 +3970,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_artifact_detail { id; result = Error err } ->
       let matches_active =
         match Knowledge_store.selected_artifact m.knowledge with
-        | Some sel ->
-            String.equal sel.id id || String.equal sel.body.sha256 id
+        | Some sel -> String.equal sel.id id
         | None -> false
       in
       if not matches_active then (m, [])

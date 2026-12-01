@@ -10,6 +10,8 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_auth_keepers | Cmd.Get_auth_keeper_conversation _ ->
       Rbac.Multi_account_own_keeper
   | Cmd.Get_dashboard_shell -> Rbac.Single_user_shell_probe
+  | Cmd.Get_artifacts _ -> Rbac.Published_artifact_read Rbac.Catalog
+  | Cmd.Get_artifact_detail _ -> Rbac.Published_artifact_read Rbac.Detail
   (* Bridged Workspace_read (SU Public_read/CanReadState + MA Workspace_read) *)
   | Cmd.Get_planning
   | Cmd.Get_schedules _
@@ -67,7 +69,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_goal_confirmation _
   | Cmd.Get_verification_evidence _
   | Cmd.Get_late_approval_attempts
-  | Cmd.Get_artifacts _
   | Cmd.Get_artifact_checks
   | Cmd.Get_runtime_config_raw
   | Cmd.Get_setup_inventory
@@ -109,7 +110,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_board_feed _
   | Cmd.Get_board_hearths
   | Cmd.Get_board_thread _
-  | Cmd.Get_artifact_detail _
   | Cmd.Get_workspace_memory_ledger
   | Cmd.Get_workspace_memory_context
   | Cmd.Get_provider_usage _
@@ -313,7 +313,7 @@ let route_access_of_knowledge_tab : Nav.knowledge_tab -> Rbac.route_access =
   function
   | Nav.Knowledge_wiki | Nav.Knowledge_memory -> Rbac.Workspace_read
   | Nav.Knowledge_board -> Rbac.Single_user_read
-  | Nav.Knowledge_artifacts -> Rbac.Single_user_token_admin_only
+  | Nav.Knowledge_artifacts -> Rbac.Published_artifact_read Rbac.Catalog
 
 let route_access_of_keeper_tab : Nav.keeper_tab -> Rbac.route_access = function
   | Nav.Keeper_chat | Nav.Keeper_trace | Nav.Keeper_memory

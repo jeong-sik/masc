@@ -1110,7 +1110,7 @@ let apply_artifact_share_result ~observed_at
     | Some d when String.equal d.artifact.id res.id ->
         Observed.settle
           (Observed.answer ~observed_at
-             { d with shared = res.shared; share_version = res.version })
+             { d with sharing = Some { shared = res.shared; version = res.version } })
           t.active_artifact_detail
     | Some _ | None -> t.active_artifact_detail
   in
@@ -2423,21 +2423,15 @@ let select_artifact_by_id ~id_or_sha t =
 
 let artifact_detail_for_entry (a : Wire_knowledge.artifact_entry) t =
   match Observed.to_option t.active_artifact_detail with
-  | Some detail
-    when String.equal detail.artifact.id a.id
-         || String.equal detail.artifact.body.sha256 a.body.sha256 ->
-      Some detail
+  | Some detail when String.equal detail.artifact.id a.id -> Some detail
   | Some _ | None -> None
 
 let artifact_detail_failure_for_entry (a : Wire_knowledge.artifact_entry) t =
   match t.active_artifact_detail with
-  | Observed.Failed { reason; _ } -> (
-      match t.active_artifact_detail_target with
-      | None -> Some reason
-      | Some target
-        when String.equal target a.id || String.equal target a.body.sha256 ->
-          Some reason
-      | Some _ -> None)
+  | Observed.Failed { reason; _ }
+    when Option.equal String.equal t.active_artifact_detail_target (Some a.id) ->
+      Some reason
+  | Observed.Failed _
   | Observed.Loading _
   | Observed.Value _
   | Observed.Absent
@@ -2459,7 +2453,8 @@ let apply_artifact_detail ~observed_at detail t =
     pending_artifact_revision = None;
   }
 
-let mark_artifact_detail_failed ?target ~at ~reason ~retryable t =
+let mark_artifact_detail_failed ~target ~at ~reason ~retryable t =
+  let target = Some target in
   {
     t with
     active_artifact_detail =

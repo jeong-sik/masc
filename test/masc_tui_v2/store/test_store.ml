@@ -5121,8 +5121,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       artifact = art1;
       content = "<!doctype html><h1>Full Report</h1>";
       revisions = [];
-      shared = false;
-      share_version = 0;
+      sharing = Some { shared = false; version = 0 };
     }
   in
   let m_mv_loaded =
@@ -9904,6 +9903,44 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
   let landed, cmds = page_lands on_wiki_tab with_artifact in
   Alcotest.(check bool) "a page that embeds an artifact asks for the artifact list"
     true (asks_for_artifacts cmds);
+  let member : Rbac.auth_session =
+    Rbac.Multi_account_signed_in
+      {
+        principal = { kind = Rbac.Human; id = "usr-wiki-reader" };
+        role = Rbac.Worker;
+        binding = { kind = Rbac.Pat; id = "pat-wiki" };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  let member_landed, member_cmds =
+    page_lands { on_wiki_tab with auth_session = member } with_artifact
+  in
+  let generation =
+    match
+      List.filter_map
+        (function
+          | Cmd.Http_get { req = Cmd.Get_artifacts { generation }; _ } ->
+              Some generation
+          | _ -> None)
+        (Cmd.flatten member_cmds)
+    with
+    | [ generation ] -> generation
+    | _ -> Alcotest.fail "the selected Wiki page must request the member catalog once"
+  in
+  let member_listed, _ =
+    Update.step ~now:t1 member_landed
+      (Msg.Http_reply
+         {
+           epoch = member_landed.epoch;
+           reply = Msg.Reply_artifacts { generation; result = Ok [ entry ] };
+         })
+  in
+  Alcotest.(check (option (list (pair string string))))
+    "the Wiki lookup stores the member catalog entry"
+    (Some [ (entry.id, entry.title) ])
+    (Observed.to_option member_listed.knowledge.artifacts
+     |> Option.map
+          (List.map (fun (item : Wire_knowledge.artifact_entry) -> (item.id, item.title))));
   let _, cmds_other = page_lands ~slug:"other" on_wiki_tab with_artifact in
   Alcotest.(check bool)
     "another page landing asks for neither the selected page nor the list" false
@@ -10844,7 +10881,6 @@ let test_feature_wave1_store_and_polish_nits () =
       art_a with
       id = "art-beta";
       title = "Beta Note";
-      body = { sha256 = "sha-beta-222"; bytes = 128; mime = "text/markdown" };
     }
   in
   let m_art =
@@ -10868,14 +10904,13 @@ let test_feature_wave1_store_and_polish_nits () =
              true
          | _ -> false)
        cmds_move);
-  (* Stale detail for art-alpha must be ignored while art-beta is selected *)
+  (* A content digest can be shared by two publications. *)
   let stale_detail : Wire_knowledge.published_artifact_detail =
     {
       artifact = art_a;
       content = "<h1>STALE ALPHA</h1>";
       revisions = [];
-      shared = false;
-      share_version = 0;
+      sharing = Some { shared = false; version = 0 };
     }
   in
   let m_art_after_stale, _ =
@@ -10886,7 +10921,7 @@ let test_feature_wave1_store_and_polish_nits () =
            reply = Msg.Reply_artifact_detail { id = "art-alpha"; result = Ok stale_detail };
          })
   in
-  Alcotest.(check bool) "stale Reply_artifact_detail ignored" true
+  Alcotest.(check bool) "stale detail with the same body digest is ignored" true
     (Option.is_none (Observed.to_option m_art_after_stale.knowledge.active_artifact_detail));
   let _, cmds_e =
     Update.step ~now:t1 m_art (Msg.Key_event (char_key "e"))
@@ -13765,8 +13800,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       artifact = art_dive;
       content = "<h1>Dive</h1>";
       revisions = [];
-      shared = false;
-      share_version = 1;
+      sharing = Some { shared = false; version = 1 };
     }
   in
   let m_with_ws =
@@ -13807,10 +13841,63 @@ let test_media_viewer_follows_artifact_dive_target () =
     true
     (List.exists
        (function
-         | Cmd.Http_post { req = Cmd.Post_artifact_share { id; _ }; _ } ->
+         | Cmd.Http_post
+             { req = Cmd.Post_artifact_share { id; expected_version = 1; _ }; _ } ->
              String.equal id art_dive.id
          | _ -> false)
        (Cmd.flatten cmds_share));
+  let same_body_entry = { art_list with body = art_dive.body } in
+  let other_publication =
+    {
+      dive_detail with
+      artifact = same_body_entry;
+      sharing = Some { shared = true; version = 7 };
+    }
+  in
+  let m_wrong_detail =
+    {
+      m_with_ws with
+      knowledge =
+        m_with_ws.knowledge
+        |> Knowledge_store.apply_artifacts ~observed_at:t1 [ same_body_entry; art_dive ]
+        |> Knowledge_store.select_artifact_by_id ~id_or_sha:art_dive.id
+        |> Knowledge_store.apply_artifact_detail ~observed_at:t1 other_publication;
+    }
+  in
+  let _, cmds_wrong_detail =
+    Update_actions.execute_action ~now:t1 m_wrong_detail Keymap.Toggle_artifact_share
+  in
+  Alcotest.(check bool) "sharing requests the selected publication's detail" true
+    (List.exists
+       (function
+         | Cmd.Http_get { req = Cmd.Get_artifact_detail { id; revision = Some 2 }; _ } ->
+             String.equal id art_dive.id
+         | _ -> false)
+       (Cmd.flatten cmds_wrong_detail));
+  Alcotest.(check bool) "an equal digest cannot share a different publication" false
+    (List.exists
+       (function
+         | Cmd.Http_post { req = Cmd.Post_artifact_share _; _ } -> true
+         | _ -> false)
+       (Cmd.flatten cmds_wrong_detail));
+  let withheld_detail = { dive_detail with sharing = None } in
+  let m_withheld =
+    {
+      m_with_ws with
+      knowledge =
+        Knowledge_store.apply_artifact_detail ~observed_at:t1 withheld_detail
+          m_with_ws.knowledge;
+    }
+  in
+  let _, cmds_withheld =
+    Update_actions.execute_action ~now:t1 m_withheld Keymap.Toggle_artifact_share
+  in
+  Alcotest.(check bool) "a withheld share version cannot authorize an update" false
+    (List.exists
+       (function
+         | Cmd.Http_post { req = Cmd.Post_artifact_share _; _ } -> true
+         | _ -> false)
+       (Cmd.flatten cmds_withheld));
   (* Historical revision detail takes precedence over latest list metadata for [H] and [e]. *)
   let art_hist : Wire_knowledge.artifact_entry =
     {
@@ -22645,8 +22732,7 @@ let test_layer1_input_esc_focus_traps () =
       artifact = art;
       content = "needle line 1\n\nfiller\n\nneedle line 2";
       revisions = [];
-      shared = false;
-      share_version = 1;
+      sharing = Some { shared = false; version = 1 };
     }
   in
   let m_art_n =
@@ -29657,8 +29743,7 @@ let () =
                 {
                   artifact = art_entry;
                   content = "# Rev 2";
-                  shared = false;
-                  share_version = 0;
+                  sharing = Some { shared = false; version = 0 };
                   revisions =
                     [
                       mk_rev 1 "Rev 1" '1' 64 1_795_253_900.0;
@@ -31927,8 +32012,7 @@ let () =
                   artifact = art;
                   content = art_body;
                   revisions = [];
-                  shared = false;
-                  share_version = 1;
+                  sharing = Some { shared = false; version = 1 };
                 }
               in
               let base0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in

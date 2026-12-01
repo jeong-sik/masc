@@ -529,12 +529,13 @@ type artifact_revision_summary = {
   goal_id : string option;
 }
 
+type artifact_sharing = { shared : bool; version : int }
+
 type published_artifact_detail = {
   artifact : artifact_entry;
   content : string;
   revisions : artifact_revision_summary list;
-  shared : bool;
-  share_version : int;
+  sharing : artifact_sharing option;
 }
 
 val artifact_extension : artifact_format -> string

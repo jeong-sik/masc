@@ -461,6 +461,11 @@ module For_testing : sig
     operations:Keeper_chat_operation.t list ->
     execution:Keeper_owner.operation_execution ->
     unit
+  val on_queued_operation_cancelled :
+    base_path:string ->
+    keeper_name:string ->
+    operations:Keeper_chat_operation.t list ->
+    unit
   val register_operation_live_sink :
     base_path:string ->
     keeper_name:string ->

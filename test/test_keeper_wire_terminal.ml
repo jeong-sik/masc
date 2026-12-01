@@ -416,7 +416,8 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
     ~operation_store_path:(Filename.concat base_path "operations.sqlite3") ~session_root:(Filename.concat (Filename.dirname (Filename.concat base_path "operations.sqlite3")) "traces")
     ~now:(fun () -> 42.)
     ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> true);
-      execute; on_execution_settled })
+      execute; on_execution_settled
+      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path })
     ~keeper_name ~initial_meta:(Some meta)) in
   ignore (owner_ok (Owner.submit_operation owner ~operation_id
     ~source:(operation_source keeper_name)
@@ -499,7 +500,8 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
       ~claimed_operation_id ~operations ~execution in
   Registry.install_from_store ~sw
     ~operation_runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true);
-      execute; on_execution_settled}) config
+      execute; on_execution_settled
+      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
   |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
   let owner = Registry.get ~base_path ~keeper_name
     |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
@@ -1098,6 +1100,49 @@ let observer_op_events ~keeper_name events =
          else None
        | Some _ | None -> None)
 
+(* A queue cancel ran no turn. The runner's cancel hook sends each cancelled
+   member only the run's end its record builds, RUN_FINISHED cancelled
+   without a position, to its live sinks and to observers, and journals
+   nothing. *)
+let test_a_queue_cancel_sends_each_member_its_cancelled_end () =
+  with_workspace @@ fun base_path ->
+  let ids = [ "op-queue-cancel-a"; "op-queue-cancel-b" ] in
+  let observed = ref [] in
+  let sub_id = "test-queue-cancel-observer" in
+  Sse.subscribe_external ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
+  let sinks =
+    List.map (fun operation_id ->
+      let received, sink = collect_sink () in
+      ( operation_id
+      , received
+      , Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id
+          sink ))
+      ids
+  in
+  Fun.protect ~finally:(fun () ->
+    Sse.unsubscribe_external sub_id;
+    List.iter (fun (_, _, unregister) -> unregister ()) sinks)
+  @@ fun () ->
+  Stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
+    ~operations:
+      (List.map (fun id ->
+         operation_record keeper_name (op_id id) (Cancelled { completed_at = 44. }))
+         ids);
+  List.iter (fun (operation_id, received, _) ->
+    check (list (pair string string))
+      (operation_id ^ " hears only RUN_FINISHED, without a position")
+      [ "-", "RUN_FINISHED" ] (received_frames received);
+    check bool (operation_id ^ " journals nothing") false
+      (Sys.file_exists (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id)))
+    sinks;
+  let open Yojson.Safe.Util in
+  check (list (pair string string)) "observers get each member's cancelled end, in batch order"
+    (List.map (fun id -> id, "cancelled") ids)
+    (observer_op_events ~keeper_name !observed
+     |> List.map (fun json ->
+       ( json |> member "operation_id" |> to_string
+       , json |> member "ag_ui_event" |> member "outcome" |> member "type" |> to_string )))
+
 let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   with_workspace @@ fun base_path ->
   let keeper_name = "connector-live" in
@@ -1428,6 +1473,8 @@ let () =
             test_settle_sends_the_journaled_failure_then_the_record_end
         ; test_case "a succeeded settlement sends RUN_FINISHED" `Quick
             test_a_succeeded_settlement_sends_run_finished
+        ; test_case "a queue cancel sends each member its cancelled end" `Quick
+            test_a_queue_cancel_sends_each_member_its_cancelled_end
         ; test_case "settle sends the record's end when the journal reads no frame" `Quick
             test_settle_sends_the_record_end_when_the_journal_reads_no_frame
         ; test_case "settle persists without audience" `Quick

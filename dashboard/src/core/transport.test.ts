@@ -47,6 +47,7 @@ describe('core/transport', () => {
           user_id: 'acct-1',
           expires_at_ms: 1_800_000_000_000,
           csrf_token: `csrf-r${csrfRev++}`,
+          reads_shared_source: false,
         })
       }
       if (url === '/api/v1/auth/whoami') {
@@ -93,7 +94,7 @@ describe('core/transport', () => {
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') {
         sessionFetches += 1
-        return jsonResponse({ user_id: 'acct-worker', expires_at_ms: 1, csrf_token: 'csrf-fixed' })
+        return jsonResponse({ user_id: 'acct-worker', expires_at_ms: 1, csrf_token: 'csrf-fixed', reads_shared_source: false })
       }
       if (url === '/api/v1/auth/whoami') {
         return jsonResponse({ principal: { kind: 'human', id: 'acct-worker' }, role: 'worker' })
@@ -141,7 +142,7 @@ describe('core/transport', () => {
         if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
         if (url === '/auth/session') {
           sessionFetches += 1
-          if (sessionFetches === 1) return jsonResponse({ user_id: 'acct-1', csrf_token: 'csrf-1' })
+          if (sessionFetches === 1) return jsonResponse({ user_id: 'acct-1', csrf_token: 'csrf-1', reads_shared_source: false })
           if (failure === 'network failure') throw new TypeError('Failed to fetch')
           return new Response('{ invalid json')
         }
@@ -261,7 +262,7 @@ describe('core/transport', () => {
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') {
         sessionFetches += 1
-        return jsonResponse({ user_id: 'acct-403', csrf_token: 'csrf-403' })
+        return jsonResponse({ user_id: 'acct-403', csrf_token: 'csrf-403', reads_shared_source: false })
       }
       if (url === '/api/v1/auth/whoami') {
         whoamiFetches += 1

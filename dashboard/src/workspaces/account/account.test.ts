@@ -104,6 +104,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       csrfToken: 'csrf-xyz',
       authMethods: AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     const fetchMock = vi.fn<typeof fetch>(async () =>
       jsonResp({ user_id: 'u-2', role: 'member', cause: 'security_incident' }),
@@ -163,6 +164,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       csrfToken: 'csrf-w',
       authMethods: AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
 
     await act(async () => {
@@ -245,6 +247,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       csrfToken: 'csrf-admin',
       authMethods: AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
 
     await act(async () => {
@@ -330,6 +333,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       csrfToken: 'csrf-admin',
       authMethods: AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
 
     await act(async () => {
@@ -391,6 +395,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       csrfToken: 'csrf-admin',
       authMethods: AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
 
     await act(async () => {
@@ -495,6 +500,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       csrfToken: 'csrf-pat',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     vi.stubGlobal('fetch', vi.fn(async () =>
       new Response(JSON.stringify({ error: 'pat store offline' }), {

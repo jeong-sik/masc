@@ -54,6 +54,7 @@ function makeMaSession(
     role,
     csrfToken,
     workspaceId: 'default',
+    readsSharedSource: false,
     authMethods: { google: true, github: true, dev_token: false },
   }
 }

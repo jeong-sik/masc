@@ -1096,6 +1096,7 @@ candidates = ["safe.model"]
       csrfToken: 'csrf-123',
       authMethods: { google: true, github: true, dev_token: false },
       workspaceId: 'ws-default',
+      readsSharedSource: false,
     }
     render(
       html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,

@@ -133,6 +133,7 @@ describe('Proposal A+ Shell components', () => {
       csrfToken: 'csrf-1',
       authMethods: AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     viewportWidth.value = 1440
 
@@ -639,6 +640,7 @@ describe('Proposal A+ Shell components', () => {
       csrfToken: 'csrf-1',
       authMethods: AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     const requestedUrls: string[] = []
     const maFetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -1158,6 +1160,7 @@ describe('Proposal A+ Shell components', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: AUTH_METHODS,
     }
     navigate('/account/profile')
@@ -1356,6 +1359,7 @@ describe('Proposal A+ Shell components', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: AUTH_METHODS,
     }
     const seenUrls: string[] = []
@@ -1396,6 +1400,7 @@ describe('Proposal A+ Shell components', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: AUTH_METHODS,
     }
     document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', bubbles: true }))

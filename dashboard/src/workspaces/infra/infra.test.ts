@@ -602,6 +602,7 @@ describe('workspaces/infra', () => {
       csrfToken: 'fixture-csrf',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     setObserverSseInstanceId('account-observer.1')
     const request = vi.fn(async (input: RequestInfo | URL) => {
@@ -1022,6 +1023,7 @@ describe('workspaces/infra', () => {
       csrfToken: 'csrf-infra',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(25)
@@ -1079,6 +1081,7 @@ describe('workspaces/infra', () => {
       csrfToken: 'csrf-worker',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     render(null, container)
     resourceCache.clearAll()
@@ -1107,6 +1110,7 @@ describe('workspaces/infra', () => {
       csrfToken: 'csrf-admin',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     let logFetchCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

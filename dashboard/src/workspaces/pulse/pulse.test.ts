@@ -615,6 +615,7 @@ describe('PulseWorkspace DOM Integration', () => {
       csrfToken: 'csrf-tok-1',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     const requestedUrls: string[] = []
     let keeperHealth: 'healthy' | 'failing' = 'healthy'
@@ -716,6 +717,7 @@ describe('PulseWorkspace DOM Integration', () => {
       csrfToken: 'csrf-pulse',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

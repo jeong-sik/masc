@@ -78,6 +78,10 @@ export type AuthSession =
       readonly csrfToken: string
       readonly authMethods: AuthMethods
       readonly workspaceId: string
+      /** The account server shows the records of another installation (`/auth/session`
+       * `reads_shared_source`), read only. The dashboard hides what that source does not show
+       * (RFC accounts-read-a-running-installation 3.6). */
+      readonly readsSharedSource: boolean
     }
   | {
       readonly kind: 'account_changed'
@@ -242,6 +246,11 @@ export function canAccessMemberWorkspace(session: AuthSession): boolean {
     case 'single_user_auth_required':
       return false
   }
+}
+
+/** Whether the dashboard is showing another installation's records, read only. */
+export function isReadingSharedSource(session: AuthSession): boolean {
+  return session.kind === 'multi_account_signed_in' && session.readsSharedSource
 }
 
 /**
@@ -630,6 +639,7 @@ interface AuthSessionWirePayload {
   readonly user_id?: unknown
   readonly expires_at_ms?: unknown
   readonly csrf_token?: unknown
+  readonly reads_shared_source?: unknown
   readonly workspace_id?: unknown
 }
 
@@ -654,7 +664,8 @@ async function readMultiAccountSession(
   timeoutMs: number = DEFAULT_BOOTSTRAP_TIMEOUT_MS,
   isCurrent: () => boolean = () => true,
 ): Promise<AuthSession> {
-  // 1. Live OCaml Server_login_http route: GET /auth/session -> { user_id, expires_at_ms, csrf_token }
+  // 1. Live OCaml Server_login_http route: GET /auth/session
+  //    -> { user_id, expires_at_ms, csrf_token, reads_shared_source }
   const res = await fetchWithBootstrapTimeout(
     fetchImpl,
     '/auth/session',
@@ -687,7 +698,11 @@ async function readMultiAccountSession(
   if (!isCurrent()) return authSession.peek()
   const userId = nonEmptyString(sessionBody?.user_id)
   const csrfToken = nonEmptyString(sessionBody?.csrf_token)
-  if (sessionBody === null || userId === null || csrfToken === null) {
+  const readsSharedSource = sessionBody?.reads_shared_source
+  if (
+    sessionBody === null || userId === null || csrfToken === null
+    || typeof readsSharedSource !== 'boolean'
+  ) {
     activeCsrfToken = null
     return { kind: 'unavailable', reason: 'GET /auth/session returned malformed payload' }
   }
@@ -780,6 +795,7 @@ async function readMultiAccountSession(
     csrfToken,
     authMethods,
     workspaceId,
+    readsSharedSource,
   }
 }
 

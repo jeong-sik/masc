@@ -148,6 +148,7 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
             csrfToken: 'csrf-token',
             authMethods: { google: true, github: false, dev_token: false },
             workspaceId: 'default',
+            readsSharedSource: false,
           },
         }),
         container,

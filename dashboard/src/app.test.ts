@@ -92,6 +92,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           display_name: 'worker',
           role: 'worker',
           csrf_token: 'csrf-1',
+          reads_shared_source: false,
           expires_at_ms: Date.now() + 3_600_000,
         })
       }

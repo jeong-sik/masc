@@ -2401,7 +2401,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it('reads only workspace tasks and sandbox in multi-account mode and offers no local note or Memory actions', async () => {
     authSession.value = {
       kind: 'multi_account_signed_in', mode: 'multi_account', accountId: 'acct-1', displayName: 'Operator',
-      email: null, role: 'admin', csrfToken: 'csrf-test', workspaceId: 'default',
+      email: null, role: 'admin', csrfToken: 'csrf-test', workspaceId: 'default', readsSharedSource: false,
       authMethods: { google: true, github: false, dev_token: false },
     }
     const paths: string[] = []
@@ -3252,6 +3252,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       role: 'worker',
       csrfToken: 'csrf-w',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: { google: true, github: true, dev_token: false },
     }
     const workerView = render(html`<${KeeperWorkSandboxTab} keeperName="wkbl/front" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -4066,6 +4067,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: { google: true, github: false, dev_token: false },
     }
     const seenUrls: string[] = []
@@ -4152,6 +4154,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       role: 'admin' as const,
       csrfToken: 'csrf-ma',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: { google: true, github: false, dev_token: false },
     }
     authSession.value = maAdmin

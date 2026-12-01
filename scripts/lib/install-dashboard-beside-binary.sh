@@ -1,109 +1,210 @@
 # shellcheck shell=bash
-# Sourced by scripts/install-local-build.sh.
-#
-# Puts the dashboard bundle this checkout built beside the installed binaries,
-# in <prefix>/assets/dashboard. The release install keeps its bundle beside its
-# binary too, in <prefix>/.masc-releases/<identity>/assets/dashboard.
-# <prefix>/masc links to that release binary (scripts/release-dashboard-bundle.py).
-#
-# A server started from <prefix>/masc reads the assets beside its binary
-# before the assets of its working directory, which masc start makes the base
-# path (Web_dashboard.select_assets_root). The bundle used to go into the
-# workspace the install judged, so a second workspace served from the same
-# binary, such as an account server, found none and answered /dashboard with
-# 503 (#55405). Beside the binary, every workspace that binary serves reads
-# the bundle of the same install.
-#
-# An older bundle there is replaced and kept as dashboard-backup-<UTC time>,
-# and a prefix with no bundle is given one. An assets directory this step made
-# is taken away again when the copy fails, since the server reads an empty one
-# before the assets of the base path. A checkout with no built bundle
-# installs nothing; that is a warning only when it leaves an older bundle
-# beside the new binaries. Every
-# refusal is a line and a zero status, because the binaries are installed by
-# the time this runs.
-#
-# Newer means the .build-stamp mtime, which build-dashboard-if-needed.sh
-# writes and which cp -p keeps. A copy made from an older checkout is
-# therefore never replaced by an even older build.
-#
-# usage: install_dashboard_beside_binary CHECKOUT_BUNDLE_DIR PREFIX
-install_dashboard_beside_binary() {
-  # An assets directory made by this call holds nothing of anyone else's, so
-  # rmdir takes it away; one that is not empty is left as it is.
-  take_back_made_root() {
-    if [ "$made_root" = true ]; then
-      rmdir "$dest_root" 2>/dev/null || true
-    fi
+# Sourced by install-local-build.sh. The local server and the prefix Dashboard
+# are selected together, using the exact staged binary's source declaration.
+# The release installer has its own manifest-bound publication path.
+
+# Print the declared source. Exit 2 means no bundle, and 1 means an existing
+# or unobservable bundle cannot prove its source.
+dashboard_bundle_commit() {
+  python3 -I - "$1" "${2:-installed}" <<'PY'
+import json
+import pathlib
+import stat
+import sys
+
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate build identity field")
+    return result
+
+root = pathlib.Path(sys.argv[1])
+try:
+    try:
+        mode = root.lstat().st_mode
+    except FileNotFoundError:
+        sys.exit(2)
+    if not stat.S_ISDIR(mode):
+        sys.exit(1)
+    markers = []
+    for name in ("index.html", ".build-stamp", ".build-identity.json"):
+        try:
+            markers.append((root / name).lstat().st_mode)
+        except FileNotFoundError:
+            markers.append(None)
+    if sys.argv[2] == "checkout" and all(mode is None for mode in markers):
+        sys.exit(2)
+    if not all(mode is not None and stat.S_ISREG(mode) for mode in markers):
+        sys.exit(1)
+    marker = json.loads((root / ".build-identity.json").read_text(encoding="utf-8"),
+                        object_pairs_hook=unique_keys)
+    commit = marker.get("source_commit") if isinstance(marker, dict) else None
+    if (not isinstance(commit, str) or len(commit) != 40
+            or not all(c in "0123456789abcdef" for c in commit)
+            or marker.get("schema") != "masc.dashboard-build.v1"):
+        sys.exit(1)
+    print(commit)
+except (OSError, ValueError):
+    sys.exit(1)
+PY
+}
+
+dashboard_install_replace() {
+  # A destination directory or a symlink to one must never turn into a
+  # request to move the source *into* that directory (as with portable mv).
+  python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+}
+
+# Hold the containing directory open so the lock survives even if an
+# unsuccessful first install removes its own empty prefix. The inherited
+# descriptor keeps the lock after Python exits.
+lock_local_install_prefix() {
+  local location=$1 parent
+  if [ -d "$location" ]; then
+    location=$(cd "$location" && pwd -P) || return 1
+  fi
+  parent=$(dirname "$location") || return 1
+  mkdir -p "$parent" &&
+    local_install_lock_dir=$(cd "$parent" && pwd -P) &&
+    exec 9<"$local_install_lock_dir" &&
+    python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+}
+
+# install_server_and_dashboard CHECKOUT_BUNDLE_DIR PREFIX BUILT_SERVER WORKSPACE
+# The caller supplies source_identity_of, which reads the binary declaration.
+# The prefix lock must be held. WORKSPACE prepares dependencies after staging,
+# then receives either rollback or finish when the transaction ends.
+install_server_and_dashboard() {
+  local bundle=$1 prefix=$2 binary=$3 workspace=$4
+  local assets="$prefix/assets" dest="$prefix/assets/dashboard"
+  local staged_server="" staged_dashboard="" staged_assets="" backup=""
+  local workspace_prepared=false made_prefix=false
+  local source="" checkout_commit="" installed_commit="" install_bundle=false
+  local checkout_status=0 installed_status=0 reservation
+
+  refuse() {
+    printf '%s\n' "install-local-build: $*" >&2
+    exit 1
   }
 
-  local bundle=$1 prefix=$2
-  local dest_root="$prefix/assets"
-  local dest="$dest_root/dashboard"
-  local tag="install-local-build"
-  local stamp staged backup="" made_root=false
+  cleanup_server_pair() {
+    trap '' HUP INT TERM
+    # The binary rename commits the pair. If it didn't happen, put the old
+    # Dashboard back even when a signal arrived just after an asset rename.
+    if [ -n "$staged_server" ] && [ -e "$staged_server" ]; then
+      if [ -n "$staged_assets" ] && [ ! -e "$staged_assets" ]; then
+        dashboard_install_replace "$assets" "$staged_assets" ||
+          printf '%s\n' "install-local-build: could not remove the staged assets from $assets" >&2
+      elif [ -z "$staged_assets" ] && [ -n "$staged_dashboard" ] && [ ! -e "$staged_dashboard" ]; then
+        dashboard_install_replace "$dest" "$staged_dashboard" ||
+          printf '%s\n' "install-local-build: could not remove the staged Dashboard from $dest" >&2
+      fi
+      if [ -n "$backup" ] && [ -e "$backup" ]; then
+        dashboard_install_replace "$backup" "$dest" ||
+          printf '%s\n' "install-local-build: the previous Dashboard remains at $backup" >&2
+      fi
+      if [ "$workspace_prepared" = true ]; then "$workspace" rollback; fi
+    elif [ "$workspace_prepared" = true ]; then
+      "$workspace" finish
+    fi
+    if [ -n "$staged_server" ]; then rm -f "$staged_server" || true; fi
+    if [ -n "$staged_assets" ]; then
+      rm -rf "$staged_assets" || true
+    elif [ -n "$staged_dashboard" ]; then
+      rm -rf "$staged_dashboard" || true
+    fi
+    if [ "$made_prefix" = true ]; then rmdir "$prefix" 2>/dev/null || true; fi
+  }
+  trap cleanup_server_pair EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
-  if [ -L "$dest_root" ] || [ -L "$dest" ]; then
-    echo "$tag: dashboard bundle in $dest left as it is: a symlink leads to it, and the install does not replace what a symlink points at"
-    return 0
-  fi
-  if [ ! -f "$bundle/index.html" ] || [ ! -f "$bundle/.build-stamp" ]; then
-    if [ -e "$dest" ]; then
-      echo "$tag: WARN dashboard bundle in $dest left as it is: $bundle holds no built bundle (scripts/build-dashboard-if-needed.sh builds one)" >&2
-    else
-      echo "$tag: no dashboard bundle in $bundle; none installed into $dest (scripts/build-dashboard-if-needed.sh builds one)"
-    fi
-    return 0
-  fi
-  if [ -f "$dest/.build-stamp" ] && [ ! "$bundle/.build-stamp" -nt "$dest/.build-stamp" ]; then
-    echo "$tag: dashboard bundle in $dest is already as new as the one in $bundle"
-    return 0
+  if [ ! -d "$prefix" ]; then
+    made_prefix=true
+    mkdir "$prefix" || refuse "could not prepare $prefix"
   fi
 
-  if [ ! -d "$dest_root" ]; then
-    if mkdir "$dest_root" 2>/dev/null; then
-      made_root=true
-    elif [ ! -d "$dest_root" ]; then
-      echo "$tag: WARN no dashboard bundle installed into $dest: $dest_root could not be made" >&2
-      return 0
-    fi
+  if [ -L "$assets" ] || [ -L "$dest" ]; then
+    refuse "Dashboard path $dest is a symlink; the installed pair was not changed"
   fi
-  if [ -e "$dest" ]; then
-    stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    backup="$dest_root/dashboard-backup-$stamp"
-    if [ -e "$backup" ]; then
-      echo "$tag: WARN dashboard bundle in $dest left as it is: $backup already exists" >&2
-      return 0
-    fi
+  if { [ -e "$assets" ] && [ ! -d "$assets" ]; } ||
+     { [ -e "$dest" ] && [ ! -d "$dest" ]; } ||
+     { [ -d "$prefix/masc" ] && [ ! -L "$prefix/masc" ]; }; then
+    refuse "the server or Dashboard destination in $prefix has an unexpected type"
   fi
-  if ! staged=$(mktemp -d "$dest_root/.dashboard.partial.XXXXXX" 2>/dev/null); then
-    take_back_made_root
-    echo "$tag: WARN dashboard bundle in $dest left as it is: no staging directory could be made in $dest_root" >&2
-    return 0
-  fi
-  if ! chmod 755 "$staged" || ! cp -Rp "$bundle/." "$staged/"; then
-    rm -rf "$staged"
-    take_back_made_root
-    echo "$tag: WARN dashboard bundle in $dest left as it is: $bundle could not be copied" >&2
-    return 0
-  fi
-  if [ -n "$backup" ] && ! mv "$dest" "$backup"; then
-    rm -rf "$staged"
-    echo "$tag: WARN dashboard bundle in $dest left as it is: it could not be moved to $backup" >&2
-    return 0
-  fi
-  if ! mv "$staged" "$dest"; then
-    if [ -n "$backup" ]; then
-      mv "$backup" "$dest" || echo "$tag: WARN the previous dashboard bundle is in $backup; move it back to $dest" >&2
-    fi
-    rm -rf "$staged"
-    take_back_made_root
-    echo "$tag: WARN dashboard bundle in $dest left as it was: the new copy could not be put in place" >&2
-    return 0
-  fi
-  if [ -n "$backup" ]; then
-    echo "$tag: installed the dashboard bundle of $bundle into $dest (the previous one is kept as $backup)"
+
+  staged_server=$(mktemp "$prefix/.masc.partial.XXXXXX") ||
+    refuse "could not stage the server in $prefix"
+  install -m 755 "$binary" "$staged_server" ||
+    refuse "could not stage the server from $binary"
+
+  installed_commit=$(dashboard_bundle_commit "$dest") || installed_status=$?
+  checkout_commit=$(dashboard_bundle_commit "$bundle" checkout) || checkout_status=$?
+  if [ "$installed_status" -eq 2 ] && [ "$checkout_status" -eq 2 ]; then
+    printf '%s\n' "install-local-build: no built Dashboard; installing the server without a prefix bundle"
   else
-    echo "$tag: installed the dashboard bundle of $bundle into $dest"
+    source=$(source_identity_of "$staged_server") ||
+      refuse "the selected server has no unique source identity; the installed pair was not changed"
+    if [ -n "$installed_commit" ] && [ "$installed_commit/clean" = "$source" ]; then
+      printf '%s\n' "install-local-build: kept Dashboard at $dest for server source $source"
+    else
+      if [ -z "$checkout_commit" ] || [ "$checkout_commit/clean" != "$source" ]; then
+        refuse "no Dashboard bundle matches server source $source; the installed pair was not changed. Build the Dashboard and server from the same clean checkout."
+      fi
+      install_bundle=true
+    fi
   fi
+
+  if [ "$install_bundle" = true ]; then
+    if [ -d "$assets" ]; then
+      staged_dashboard=$(mktemp -d "$assets/.dashboard.partial.XXXXXX") ||
+        refuse "could not stage the Dashboard in $assets"
+    else
+      staged_assets=$(mktemp -d "$prefix/.assets.partial.XXXXXX") ||
+        refuse "could not stage the assets in $prefix"
+      staged_dashboard="$staged_assets/dashboard"
+      if ! chmod 755 "$staged_assets" || ! mkdir "$staged_dashboard"; then
+        refuse "could not prepare the staged assets"
+      fi
+    fi
+    if ! chmod 755 "$staged_dashboard" || ! cp -Rp "$bundle/." "$staged_dashboard/"; then
+      refuse "could not copy the Dashboard from $bundle"
+    fi
+    [ "$(dashboard_bundle_commit "$staged_dashboard")" = "$checkout_commit" ] ||
+      refuse "the staged Dashboard does not declare the selected server source"
+    if [ -e "$dest" ]; then
+      reservation=$(mktemp -d "$assets/dashboard-backup-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") ||
+        refuse "could not reserve a Dashboard backup in $assets"
+      rmdir "$reservation" || refuse "could not prepare the Dashboard backup at $reservation"
+      backup="$reservation"
+    fi
+  fi
+
+  workspace_prepared=true
+  "$workspace" prepare "$staged_server" || exit "$?"
+  if [ "$install_bundle" = true ]; then
+    if [ -n "$backup" ]; then
+      dashboard_install_replace "$dest" "$backup" ||
+        refuse "could not back up the Dashboard at $dest"
+    fi
+    if [ -n "$staged_assets" ]; then
+      dashboard_install_replace "$staged_assets" "$assets" ||
+        refuse "could not publish the assets at $assets"
+    else
+      dashboard_install_replace "$staged_dashboard" "$dest" ||
+        refuse "could not publish the Dashboard at $dest"
+    fi
+  fi
+  dashboard_install_replace "$staged_server" "$prefix/masc" ||
+    refuse "could not publish the server at $prefix/masc"
+
+  if [ "$install_bundle" = true ]; then
+    printf '%s\n' "install-local-build: installed the Dashboard at $dest for server source $source"
+    if [ -n "$backup" ]; then
+      printf '%s\n' "install-local-build: the previous Dashboard is kept at $backup"
+    fi
+  fi
+  cleanup_server_pair
+  trap - EXIT HUP INT TERM
 }

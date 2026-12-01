@@ -30,10 +30,9 @@
 # the server refuses a shim whose sidecar names other bytes. All of this happens
 # before any binary is replaced. A failed build (build-shim.sh needs Docker), an architecture
 # this cannot build or a built shim of another source stops the install with
-# exit status 1. The shim and the binaries are then as they were, and the
-# error gives the command that builds the shim by hand; only a rename that
-# fails after masc-exec-shim.previous was written leaves that file holding a
-# copy of the shim still in place. A shim that already declares this build's
+# exit status 1. Until the server is published, rollback restores the shim,
+# its checksum sidecar and the previous-shim file. A build refusal gives
+# the command that builds the shim by hand. A shim that declares this build's
 # identity is kept, with its sidecar when that names the shim's sha256; a
 # sidecar that names other bytes is removed, because the server refuses the
 # pair. A workspace with no shim is given none.
@@ -49,14 +48,11 @@
 # scripts/install.sh places a release shim. This script only rebuilds a shim
 # from the checkout.
 #
-# The dashboard bundle goes beside the binaries, in <prefix>/assets/dashboard,
-# as the release install keeps its own beside its binary
-# (scripts/lib/install-dashboard-beside-binary.sh, #49980, #55405). A server
-# reads it before the assets of its base path, so every workspace served from
-# the prefix gets the bundle of this install. An older bundle there is kept as
-# dashboard-backup-<UTC time>. The checkout's bundle is the one
-# build-dashboard-if-needed.sh (make build) last built; this script does not
-# build it.
+# A Dashboard beside the installed server must declare the same clean source
+# commit as the staged binary. The install keeps a matching bundle, installs a
+# matching checkout bundle with a backup, or stops before replacing the pair.
+# If neither location has a built bundle, a binary-only install is allowed.
+# This script uses the output from build-dashboard-if-needed.sh (make build).
 #
 # Pele, the TUI's Mermaid and SVG renderer, goes with masc-tui (#47301). A
 # prefix that holds masc-pele gets this checkout's tools/pele through
@@ -77,7 +73,8 @@
 #                   scripts/install-local-build.sh --from origin/main`. The
 #                   worktree is detached and only --from moves it, so the
 #                   server and the guest exec shim are built from one source
-#                   while other sessions pull or edit this checkout. Not with
+#                   while other sessions pull or edit this checkout. The
+#                   selected revision supplies its own installer. Not with
 #                   --skip-build or --build-dir, which install another build
 #   --skip-build    install what --build-dir already holds
 #   --build-dir     directory holding main_eio.exe, masc_tui.exe,
@@ -525,7 +522,7 @@ checkout_guest_shim() (
   # A release shim (one with a sidecar) is judged like any other: the sidecar
   # says where the bytes came from, and whether this build's server runs them
   # is the identity they declare, read below.
-  if ! required_source=$(source_identity_of "$build_dir/main_eio.exe"); then
+  if ! required_source=$(source_identity_of "$1"); then
     echo "install-local-build: $build_dir/main_eio.exe does not declare exactly one source identity (found: $required_source), so its server refuses every guest exec shim, $shim too; nothing installed" >&2
     exit 1
   fi
@@ -673,11 +670,68 @@ checkout_guest_shim() (
   fi
   echo "installed the $guest_arch guest exec shim built from $repo into $shim_dir (source identity $required_source; the previous one is kept as $previous).$sidecar_note The running server refuses it until masc restart."
 )
-checkout_guest_shim
-step_done "exec shim check or rebuild"
 
-mkdir -p "$prefix"
-install -m 755 "$build_dir/main_eio.exe" "$prefix/masc"
+# Preparing the workspace can replace the live shim and invalidate its hash
+# receipt. Keep those exact inputs until the staged prefix commits, including
+# a previous-shim file that the preparation might replace.
+workspace_shim_dir="$workspace_root/.masc/microvm/shim"
+workspace_shim_backup=""
+workspace_shim_captured=false
+workspace_shim_locked=false
+workspace_shim_files=(masc-exec-shim masc-exec-shim.sha256 masc-exec-shim.previous)
+prepare_server_workspace() {
+  local member saved live restore_failed=false
+  case "$1" in
+    prepare)
+      [ -e "$workspace_shim_dir/masc-exec-shim" ] || return 0
+      if [ ! "$workspace_shim_dir" -ef "$local_install_lock_dir" ]; then
+        exec 8<"$workspace_shim_dir" || return 1
+        workspace_shim_locked=true
+        python3 -I -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)' || return 1
+      fi
+      workspace_shim_backup=$(mktemp -d "$workspace_shim_dir/.install-shim.partial.XXXXXX") || return 1
+      for member in "${workspace_shim_files[@]}"; do
+        live="$workspace_shim_dir/$member"
+        if [ -e "$live" ] || [ -L "$live" ]; then
+          cp -pP "$live" "$workspace_shim_backup/$member" || return 1
+        fi
+      done
+      workspace_shim_captured=true
+      checkout_guest_shim "$2"
+      return
+      ;;
+    rollback)
+      if [ "$workspace_shim_captured" = true ]; then
+        for member in "${workspace_shim_files[@]}"; do
+          saved="$workspace_shim_backup/$member"
+          live="$workspace_shim_dir/$member"
+          if [ -e "$saved" ] || [ -L "$saved" ]; then
+            dashboard_install_replace "$saved" "$live" || restore_failed=true
+          else
+            rm -f "$live" || restore_failed=true
+          fi
+        done
+      fi
+      ;;
+    finish) ;;
+  esac
+  if [ "$restore_failed" = true ]; then
+    printf '%s\n' "install-local-build: the workspace shim could not be restored; recovery files remain at $workspace_shim_backup" >&2
+  elif [ -n "$workspace_shim_backup" ]; then
+    rm -rf "$workspace_shim_backup" ||
+      printf '%s\n' "install-local-build: could not remove $workspace_shim_backup" >&2
+  fi
+  if [ "$workspace_shim_locked" = true ]; then exec 8<&-; fi
+}
+
+# shellcheck source=lib/install-dashboard-beside-binary.sh
+. "$repo/scripts/lib/install-dashboard-beside-binary.sh"
+if ! lock_local_install_prefix "$prefix"; then
+  echo "install-local-build: could not lock $prefix; the installed programs were not changed" >&2
+  exit 1
+fi
+install_server_and_dashboard "$repo/assets/dashboard" "$prefix" "$build_dir/main_eio.exe" prepare_server_workspace
+step_done "server, Dashboard and exec shim"
 install -m 755 "$build_dir/masc_tui.exe" "$prefix/masc-tui"
 install -m 755 "$build_dir/masc_antigravity_path_hook.exe" "$prefix/masc-antigravity-path-hook"
 if [ "$browser_addon" = true ]; then
@@ -723,15 +777,6 @@ else
   echo "install-local-build: no Pele in $prefix; none installed (scripts/install-pele.sh installs it)"
 fi
 step_done Pele
-
-# The dashboard bundle is not part of the binaries, and a running server picks
-# it up on the next request without a restart (#49980). It goes beside the
-# binaries whether or not the workspace exists, since every workspace served
-# from the prefix reads it there (#55405). The step never fails the install.
-# shellcheck source=lib/install-dashboard-beside-binary.sh
-. "$repo/scripts/lib/install-dashboard-beside-binary.sh"
-install_dashboard_beside_binary "$repo/assets/dashboard" "$prefix"
-step_done "dashboard bundle"
 
 # The masc just installed writes the browser Add-on package it carries into
 # the workspace and declares it when the workspace has none, so the server

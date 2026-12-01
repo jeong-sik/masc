@@ -32,7 +32,7 @@ a new folder, the judges decide that folder's off-label drops and absorbs in new
 runs are counted. After any other change of the pass lines, or a change of the model or the
 template, the model runs again first.
 
-The template of the baseline is config/prompts/librarian.md as the pass lines pin it. A file that
+The template of the baseline is baseline_template.md as the pass lines pin it. A file that
 names another template is refused (`pinned_lines`), so pass lines pinned again for a new template
 leave the file refused until it names that template and its baselines are counted again.
 
@@ -311,7 +311,7 @@ def as_written(written: bytes, name: str) -> object:
 
 def pinned_lines() -> Lines:
     """prompt_lines.json, read once it pins the present files of the comparison, was fixed under the
-    present pass lines and names the present config/prompts/librarian.md as the template of the
+    present pass lines and names the present baseline_template.md as the template of the
     baseline. The pass lines pin that template, and `eval_admission.load_pass_lines` holds the file to
     their pin. SystemExit otherwise."""
     lines = lines_of(as_written(PROMPT_LINES.read_bytes(), "prompt_lines.json"))

@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tinker" / "librari
 import eval_admission as V
 import prompt_counts as C
 import prompt_lines as L
+import synth_render
 from tinker_librarian_prompt_fixtures import BASE_T, FILES, OTHER_T, PIN, calls, sha
 
 type Raw = dict[str, object]
@@ -335,7 +336,7 @@ class PinnedLinesTest(unittest.TestCase):
         self.assertEqual(lines.files_sha256, {name: C.sha256_file(L.HERE / name) for name in L.PINNED_FILES})
         self.assertEqual(lines.pass_lines_sha256, C.sha256_file(V.PASS_LINES))
         self.assertEqual(lines.baseline_template_sha256,
-                         cast(dict[str, str], V.load_pass_lines()["files_sha256"])["../../../config/prompts/librarian.md"])
+                         cast(dict[str, str], V.load_pass_lines()["files_sha256"])[synth_render.TEMPLATE.name])
 
     def test_the_lines_read_with_every_baseline_pinned(self) -> None:
         lines = self.read(json.dumps(self.states["every baseline pinned"]))
@@ -373,7 +374,7 @@ class PinnedLinesTest(unittest.TestCase):
             with self.subTest(state=state):
                 lines = counted_under(raw | {"baseline_template_sha256": earlier}, {"template_sha256": earlier})
                 self.assertEqual(self.refusal_of(lines), "prompt_lines.json names another template of the baseline "
-                                                         "than the present librarian.md")
+                                                         "than the present baseline_template.md")
 
     def test_a_file_that_is_not_json_is_refused(self) -> None:
         text = L.PROMPT_LINES.read_text(encoding="utf-8")

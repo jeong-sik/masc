@@ -3,7 +3,7 @@
 # dependencies = ["openai==3.46.0"]
 # ///
 # pyright: strict
-"""Whether a draft of config/prompts/librarian.md goes in (RFC-0517 §2.3).
+"""Whether a draft of baseline_template.md goes in (RFC-0517 §2.3).
 
     uv run scripts/tinker/librarian/prompt_compare.py compare --runs <runs.json> --out <compare.json>
     uv run scripts/tinker/librarian/prompt_compare.py baseline --runs <runs.json>

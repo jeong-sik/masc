@@ -590,18 +590,7 @@ let test_l6g_corpus_via_librarian_question_make () =
 let test_prompt_contract () =
   let contains_substring ~needle haystack = Astring.String.is_infix ~affix:needle haystack in
   let ask_path = Masc_test_deps.source_path "config/prompts/librarian.ask.md" in
-  let old_l6_path = Masc_test_deps.source_path "config/prompts/librarian-l6.md" in
-  let legacy_path = Masc_test_deps.source_path "config/prompts/librarian.md" in
-  check bool "config/prompts/librarian.ask.md exists" true (Sys.file_exists ask_path);
-  check bool "old config/prompts/librarian-l6.md removed" false (Sys.file_exists old_l6_path);
-  check bool "config/prompts/librarian.md exists" true (Sys.file_exists legacy_path);
   let ask_text = Masc_test_deps.read_file ask_path in
-  let legacy_text = Masc_test_deps.read_file legacy_path in
-  List.iter
-    (fun legacy_token ->
-       check bool ("legacy librarian.md retains " ^ legacy_token) true
-         (contains_substring ~needle:legacy_token legacy_text))
-    [ "new_claims"; "supersedes"; "absorbs"; "working_contexts"; "admission_policy" ];
   List.iter
     (fun wire_or_rule_token ->
        check bool ("librarian.ask.md documents contract token " ^ wire_or_rule_token) true

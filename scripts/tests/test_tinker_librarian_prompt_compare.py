@@ -526,7 +526,7 @@ class CommandTest(unittest.TestCase):
         for change, refusal in (
                 ({"files_sha256": files}, "prompt_lines.json pins another version of prompt_compare.py"),
                 ({"baseline_template_sha256": BASE_T},
-                 "prompt_lines.json names another template of the baseline than the present librarian.md")):
+                 "prompt_lines.json names another template of the baseline than the present baseline_template.md")):
             self.lines.write_text(json.dumps(raw | change), encoding="utf-8")
             for argv in (("baseline", "--runs", runs), ("compare", "--runs", runs, "--out", str(out))):
                 with self.subTest(change=sorted(change), command=argv[0]):

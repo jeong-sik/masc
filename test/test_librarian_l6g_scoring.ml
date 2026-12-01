@@ -29,10 +29,8 @@
         code-reviewer 0/925 recall).
       - Paired unknowing-reply non-erasure vs explicit operator retraction
         with original claim language preserved (Ollama 18936 regression).
-   2. Legacy prompt guard: leaves [config/prompts/librarian.md] untouched and
-      confirms removed [librarian-l6.md] stays absent without asserting on
-      [librarian.ask.md] (owned by PR #53583, so both PRs can land in any
-      order). *)
+   2. Prompt registry keeps the working-context slots after retiring the
+      standalone admission prompt. *)
 
 open Alcotest
 module Answer = Masc.Librarian_answer
@@ -831,39 +829,33 @@ let test_corpus_tally_pinned () =
     tally.merge_expected tally.merge_kept
 ;;
 
-let test_legacy_prompt_untouched () =
-  let old_l6_path = Masc_test_deps.source_path "config/prompts/librarian-l6.md" in
-  let legacy_path = Masc_test_deps.source_path "config/prompts/librarian.md" in
-  check bool "old config/prompts/librarian-l6.md removed" false (Sys.file_exists old_l6_path);
-  check bool "config/prompts/librarian.md exists" true (Sys.file_exists legacy_path);
-  let legacy_text = Masc_test_deps.read_file legacy_path in
-  (* Verify legacy prompt remains untouched with legacy wire schema tokens. *)
-  List.iter
-    (fun legacy_token ->
-       check bool ("legacy librarian.md retains " ^ legacy_token) true
-         (contains_substring ~needle:legacy_token legacy_text))
-    [ "new_claims"; "supersedes"; "absorbs"; "working_contexts"; "admission_policy" ];
-  (* Verify Prompt_registry loads the legacy prompt cleanly and keeps librarian-l6 absent. *)
+let test_librarian_prompt_registration () =
   Prompt_registry.clear ();
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   Masc.Prompt_defaults.init ();
   Fun.protect
     ~finally:Prompt_registry.clear
     (fun () ->
-       check bool "old librarian-l6 key is Missing" true
-         (match Prompt_registry.prompt_source "librarian-l6" with
-          | Prompt_registry.Missing -> true
-          | Prompt_registry.File | Prompt_registry.Override -> false);
-       check bool "legacy librarian key resolves from File source" true
-         (match Prompt_registry.prompt_source "librarian" with
-          | Prompt_registry.File -> true
-          | Prompt_registry.Override | Prompt_registry.Missing -> false);
-       let legacy_issues =
-         Prompt_registry.validate_prompt_templates ()
-         |> List.filter (fun (key, (_ : string)) -> String.equal key "librarian")
+       let listed name =
+         Prompt_registry.list_prompts ()
+         |> List.exists (fun entry ->
+           Yojson.Safe.Util.member "key" entry = `String name)
        in
-       check int "legacy librarian prompt has zero undeclared template variables" 0
-         (List.length legacy_issues))
+       check bool "retired admission prompt is absent from the catalog" false
+         (listed "librarian");
+       (match Prompt_registry.render_prompt_template "librarian" [] with
+        | Error _ -> ()
+        | Ok _ -> fail "retired admission prompt must not render");
+       List.iter
+         (fun name ->
+            check bool (name ^ " resolves from the prompt files") true
+              (match Prompt_registry.prompt_source name with
+               | Prompt_registry.File -> true
+               | Prompt_registry.Override | Prompt_registry.Missing -> false))
+         [ "librarian.continuity"
+         ; Prompt_names.librarian_working_context
+         ; Prompt_names.librarian_working_contexts_rule
+         ])
 ;;
 
 let () =
@@ -890,9 +882,9 @@ let () =
         ; test_case "synthetic corpus tally pinned via Librarian_scoring" `Quick
             test_corpus_tally_pinned
         ] )
-    ; ( "legacy_prompt_guard"
-      , [ test_case "legacy librarian.md untouched and librarian-l6 removed"
-            `Quick test_legacy_prompt_untouched
+    ; ( "prompt_registry"
+      , [ test_case "the retired admission prompt is absent and active slots load"
+            `Quick test_librarian_prompt_registration
         ] )
     ]
 ;;

@@ -334,6 +334,324 @@ let test_lineage_mermaid_roundtrip_into_mermaid_render () =
   check_render "transition_mermaid" (Lineage.transition_mermaid ~ko:true chart);
   check_render "full lineage mermaid" (Lineage.mermaid ~ko:true chart)
 
+let test_multi_node_category_merge_world_and_charts () =
+  let f1 : Lineage.category_fact =
+    {
+      memory_id = "sha256:0001";
+      claim = "Stacked PRs use gh stack rebase";
+      category = "validated_approach";
+      origin = "injected";
+      first_seen = 1_794_600_000.;
+      last_seen = 1_794_700_000.;
+      retrieved_count = 7;
+      basis = Lineage.Basis_observed;
+      revised_from = [ "sha256:0000" ];
+      merged_from = [ "sha256:000a"; "sha256:000b" ];
+    }
+  in
+  let f2 : Lineage.category_fact =
+    {
+      memory_id = "sha256:0002";
+      claim = "Wire contracts stay strictly additive";
+      category = "constraint";
+      origin = "authored";
+      first_seen = 1_794_650_000.;
+      last_seen = 1_794_700_000.;
+      retrieved_count = 3;
+      basis =
+        Lineage.Basis_derived
+          [ { rule_id = "compat_rule"; premise_ids = [ "sha256:0001" ] } ];
+      revised_from = [];
+      merged_from = [];
+    }
+  in
+  let inv : Lineage.support_invalidation =
+    {
+      memory_id = "sha256:0009";
+      claim = "Deprecated single-box assumption";
+      missing_premise_ids = [ "sha256:dead" ];
+    }
+  in
+  let cat_graph =
+    Lineage.build_category_graph ~keeper:"atlas" ~revision:48 ~focus_id:f2.memory_id
+      ~pending_molt_categories:[ "constraint" ] ~invalidations:[ inv ] [ f1; f2 ]
+  in
+  Alcotest.(check int) "2 category clusters" 2 (List.length cat_graph.clusters);
+  Alcotest.(check int) "5 typed provenance/derivation/invalidation edges" 5
+    (List.length cat_graph.edges);
+  let cat_json = Yojson.Safe.from_string (Lineage.category_graph_json ~ko:false cat_graph) in
+  let open Yojson.Safe.Util in
+  let cat_clusters = cat_json |> member "clusters" |> to_list in
+  let cat_nodes = cat_json |> member "nodes" |> to_list in
+  let cat_edges = cat_json |> member "edges" |> to_list in
+  Alcotest.(check bool) "category_graph_json includes clusters, nodes, edges" true
+    (cat_clusters <> [] && cat_nodes <> [] && cat_edges <> []);
+  let find_cat_node mem_tag =
+    List.find_opt
+      (fun n -> String.equal (n |> member "memoryId" |> to_string) mem_tag)
+      cat_nodes
+  in
+  (* Merged/revised precursors belong to C_prior (status=consumed, badge=Prior) *)
+  (match find_cat_node "000a" with
+  | None -> Alcotest.fail "expected merged precursor node 000a in category_graph_json"
+  | Some n ->
+      Alcotest.(check string) "merged precursor cluster is C_prior" "C_prior"
+        (n |> member "cluster" |> to_string);
+      Alcotest.(check string) "merged precursor status is consumed" "consumed"
+        (n |> member "status" |> to_string);
+      Alcotest.(check string) "merged precursor badge is Prior" "Prior"
+        (n |> member "badge" |> to_string));
+  (* Missing premise sha256:dead must NOT be misclassified as C_prior / consumed *)
+  (match find_cat_node "dead" with
+  | None -> Alcotest.fail "expected missing premise node dead in category_graph_json"
+  | Some n ->
+      Alcotest.(check string) "missing premise cluster is C_missing_premises"
+        "C_missing_premises" (n |> member "cluster" |> to_string);
+      Alcotest.(check string) "missing premise status is unconfirmed" "unconfirmed"
+        (n |> member "status" |> to_string);
+      Alcotest.(check string) "missing premise badge is Missing premise"
+        "Missing premise" (n |> member "badge" |> to_string);
+      let joined_lines =
+        n |> member "lines" |> to_list |> List.map to_string |> String.concat " "
+      in
+      Alcotest.(check bool) "missing premise lines do not claim merged/superseded" false
+        (contains ~needle:"Merged or superseded" joined_lines);
+      Alcotest.(check bool) "missing premise lines mention Missing premise" true
+        (contains ~needle:"Missing premise" joined_lines));
+
+  let check_adaptive label src =
+    match Mermaid.render_adaptive ~cols:200 src with
+    | Ok rows -> Alcotest.(check bool) (label ^ " non-empty") true (rows <> [])
+    | Error (Mermaid.Unsupported what) ->
+        Alcotest.failf "%s Unsupported: %s\n%s" label what src
+    | Error (Mermaid.Parse_error { line; what }) ->
+        Alcotest.failf "%s Parse_error line %d: %s\n%s" label line what src
+    | Error (Mermaid.Too_wide { cells; cols; _ }) ->
+        Alcotest.failf "%s Too_wide (%d > %d)" label cells cols
+  in
+  (* Cross-category derivation edges must NOT fail Mermaid subgraph boundary checks,
+     and missing premises must render in CatMissing (not CatPrior) *)
+  let cat_mm = Lineage.category_mermaid ~ko:false cat_graph in
+  check_adaptive "category_mermaid" cat_mm;
+  Alcotest.(check bool) "category_mermaid emits CatMissing subgraph for missing premise" true
+    (contains ~needle:"subgraph CatMissing" cat_mm
+    && contains ~needle:"Missing premise" cat_mm);
+
+  (* Unseen Edge_derives premise (not in facts list) must also classify as unconfirmed, not consumed *)
+  let f_unseen_drv : Lineage.category_fact =
+    {
+      f2 with
+      memory_id = "sha256:0004";
+      claim = "Derived from external unseen premise";
+      basis =
+        Lineage.Basis_derived
+          [ { rule_id = "ext_rule"; premise_ids = [ "sha256:unseen99" ] } ];
+    }
+  in
+  let unseen_graph =
+    Lineage.build_category_graph ~keeper:"atlas" ~revision:50 [ f_unseen_drv ]
+  in
+  let unseen_nodes =
+    Yojson.Safe.from_string (Lineage.category_graph_json ~ko:true unseen_graph)
+    |> member "nodes" |> to_list
+  in
+  (match
+     List.find_opt
+       (fun n -> String.equal (n |> member "memoryId" |> to_string) "unseen99")
+       unseen_nodes
+   with
+  | None -> Alcotest.fail "expected unseen derives premise node unseen99"
+  | Some n ->
+      Alcotest.(check string) "unseen derives premise status is unconfirmed" "unconfirmed"
+        (n |> member "status" |> to_string);
+      Alcotest.(check string) "unseen derives premise ko badge is 누락 전제" "누락 전제"
+        (n |> member "badge" |> to_string));
+
+  (* Overlapping invalidation (memory_id already present in clusters) + duplicate invalidation
+     must NOT duplicate a node across two subgraphs or emit an empty C_invalidated cluster *)
+  let overlap_inv : Lineage.support_invalidation =
+    {
+      memory_id = f2.memory_id;
+      claim = f2.claim;
+      missing_premise_ids = [ f1.memory_id ];
+    }
+  in
+  let f2_same_cat_child : Lineage.category_fact =
+    {
+      f2 with
+      memory_id = "sha256:0003";
+      claim = "Child in same constraint cluster";
+      basis =
+        Lineage.Basis_derived
+          [ { rule_id = "same_cat"; premise_ids = [ f2.memory_id ] } ];
+    }
+  in
+  let overlap_graph =
+    Lineage.build_category_graph ~keeper:"atlas" ~revision:49
+      ~invalidations:[ overlap_inv; overlap_inv ] [ f1; f2; f2_same_cat_child ]
+  in
+  check_adaptive "category_mermaid_overlapping_invalidation"
+    (Lineage.category_mermaid ~ko:false overlap_graph);
+  (match Yojson.Safe.from_string (Lineage.category_graph_json ~ko:false overlap_graph) with
+  | `Assoc fields ->
+      let clusters =
+        match List.assoc_opt "clusters" fields with
+        | Some (`List xs) -> xs
+        | Some _ | None -> []
+      in
+      let has_empty_inv =
+        List.exists
+          (function
+            | `Assoc cf ->
+                (match List.assoc_opt "id" cf with
+                | Some (`String "C_invalidated") -> true
+                | Some _ | None -> false)
+            | _ -> false)
+          clusters
+      in
+      Alcotest.(check bool) "overlapping invalidations omit empty C_invalidated cluster"
+        false has_empty_inv
+  | _ -> Alcotest.fail "expected JSON object for overlap category_graph_json");
+
+  let ev1 =
+    event ~kind:Lineage.Absorbed ~reason:"Consolidated 2 raw notes" "ev-merge"
+      [ fact ~claim:"Raw A" "sha256:000a"; fact ~claim:"Raw B" "sha256:000b" ]
+      [ fact ~claim:f1.claim f1.memory_id ]
+  in
+  let ev2 =
+    event ~kind:Lineage.Retracted ~reason:"Outdated" "ev-retract"
+      [ fact ~claim:"Old assumption" "sha256:dead" ] []
+  in
+  let act = activity [ ev1; ev2 ] in
+  let mg =
+    Lineage.build_merge_pipeline ~keeper:"atlas" ~selected_event_id:"ev-merge"
+      ~fact_categories:[ (f1.memory_id, "validated_approach") ] act
+  in
+  Alcotest.(check int) "merge pipeline spans all events" 2 (List.length mg.events);
+  check_adaptive "merge_pipeline_mermaid" (Lineage.merge_pipeline_mermaid ~ko:false mg);
+  let _ = Yojson.Safe.from_string (Lineage.merge_pipeline_json ~ko:false mg) in
+
+  let mc_cat =
+    Lineage.build_merge_metrics_chart ~keeper:"atlas" ~kind:Lineage.Chart_categories
+      ~facts:[ f1; f2 ] ~activity:(Some act)
+  in
+  let mc_vel =
+    Lineage.build_merge_metrics_chart ~keeper:"atlas"
+      ~kind:Lineage.Chart_merge_velocity ~facts:[ f1; f2 ] ~activity:(Some act)
+  in
+  let _ = Yojson.Safe.from_string (Lineage.merge_metrics_chart_json ~ko:false mc_cat) in
+  let _ = Yojson.Safe.from_string (Lineage.merge_metrics_chart_json ~ko:false mc_vel) in
+  check_adaptive "metrics_mermaid"
+    (Lineage.multi_mermaid ~ko:false (Lineage.Merge_metrics_chart mc_vel));
+
+  Alcotest.(check bool) "strict world_edge_kind_of_string rejects unknown" true
+    (Option.is_none (Lineage.world_edge_kind_of_string "guessed_link"));
+  Alcotest.(check bool) "strict world_claim_stage_of_string rejects unknown" true
+    (Option.is_none (Lineage.world_claim_stage_of_string "draft_stage"));
+  Alcotest.(check bool) "world_claim_stage_of_string parses canonical" true
+    (match Lineage.world_claim_stage_of_string "canonical" with
+    | Some s -> Lineage.equal_world_claim_stage s Lineage.World_canonical
+    | None -> false);
+  let wg =
+    Lineage.build_world_graph
+      ~claims:
+        [
+          {
+            claim_id = "wf-1";
+            claim = "Policy A";
+            category = "constraint";
+            scope = "workspace";
+            stage = Lineage.World_canonical;
+            supporting_keepers = [ "atlas" ];
+            support_count = 1;
+            has_source_bound = true;
+          };
+          {
+            claim_id = "wf-2";
+            claim = "Policy B";
+            category = "validated_approach";
+            scope = "tui";
+            stage = Lineage.World_working;
+            supporting_keepers = [ "ocaml-dev" ];
+            support_count = 1;
+            has_source_bound = false;
+          };
+        ]
+      ~edges:
+        [
+          { from_id = "wf-1"; to_id = "wf-2"; kind = Lineage.World_contradicts; reason = "conflict" };
+          { from_id = "wf-1"; to_id = "wf-dangling"; kind = Lineage.World_refines; reason = "drop" };
+        ]
+  in
+  Alcotest.(check int) "dangling world edge filtered out" 1 (List.length wg.edges);
+  Alcotest.(check int) "conflict count tracks contradicts" 1 wg.conflict_count;
+  let _ = Yojson.Safe.from_string (Lineage.world_graph_json ~ko:false wg) in
+  check_adaptive "world_graph_mermaid" (Lineage.world_graph_mermaid ~ko:false wg);
+
+  (* Exercise multi-mode Formation Tree, Category/Merge Charts, and Merge Velocity Flow *)
+  let cat_tree = Tree.render_multi_lines ~ko:false ~max_width:80 (Lineage.Category_graph cat_graph) in
+  let merge_tree = Tree.render_multi_lines ~ko:false ~max_width:80 (Lineage.Merge_pipeline mg) in
+  let world_tree = Tree.render_multi_lines ~ko:false ~max_width:80 (Lineage.World_graph wg) in
+  Alcotest.(check bool) "all multi-node trees emit non-empty lines" true
+    (cat_tree <> [] && merge_tree <> [] && world_tree <> []);
+  let grid = Cell_grid.create ~cols:80 ~rows:12 in
+  let theme = Theme.of_preset Theme.Midnight in
+  let caps = Masc_tui_term.Presenter.default_capabilities in
+  let lang = Masc_tui_core.Say.Lang_en in
+  let module Charts = Masc_tui_ui.Memory_charts in
+  let module Flow = Masc_tui_ui.Memory_flow in
+  let rows_cat =
+    Charts.draw_category_distribution grid
+      ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:6) ~theme ~caps ~lang
+      [
+        {
+          Charts.category = "constraint";
+          observed = 1;
+          derived = 1;
+          pending_molt = true;
+        };
+      ]
+  in
+  let rows_mix =
+    Charts.draw_merge_breakdown grid
+      ~rect:(Rect.make ~x:0 ~y:6 ~w:80 ~h:4) ~theme ~caps ~lang
+      {
+        Charts.created = 2;
+        reobserved = 1;
+        revised = 1;
+        absorbed = 3;
+        retracted = 1;
+        removed = 0;
+        invalidated = 1;
+        unconfirmed = 0;
+      }
+  in
+  Alcotest.(check bool) "category & merge charts consume rows" true (rows_cat > 0 && rows_mix > 0);
+  let vel =
+    Flow.build_merge_velocity ~now_unix:1_794_700_000.
+      {
+        Flow.ticks =
+          [
+            {
+              Flow.rev = 1;
+              at_unix = 1_794_680_000.;
+              consolidated = 2;
+              removed_or_invalidated = 1;
+            };
+            {
+              Flow.rev = 2;
+              at_unix = 1_794_695_000.;
+              consolidated = 3;
+              removed_or_invalidated = 0;
+            };
+          ];
+        from_unix = None;
+        to_unix = None;
+        window = Flow.Window_24h;
+      }
+  in
+  Alcotest.(check int) "merge velocity observed count" 2 vel.observed_count
+
 let () =
   Alcotest.run "masc_tui_v2_memory_lineage"
     [
@@ -351,5 +669,7 @@ let () =
             `Quick test_sanitization_and_fact_status_consistency;
           Alcotest.test_case "transition_mermaid & mermaid round-trip into Mermaid.render"
             `Quick test_lineage_mermaid_roundtrip_into_mermaid_render;
+          Alcotest.test_case "multi-node category, merge, world graphs & charts"
+            `Quick test_multi_node_category_merge_world_and_charts;
         ] );
     ]

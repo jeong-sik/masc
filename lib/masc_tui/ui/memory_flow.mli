@@ -68,3 +68,33 @@ val draw :
   unit
 (** Render the observed Memory Flow chart (or honest empty/single-point notice)
     into [rect]. *)
+
+type merge_tick = {
+  rev : int;
+  at_unix : float;
+  consolidated : int;
+  removed_or_invalidated : int;
+}
+
+type merge_velocity_input = {
+  ticks : merge_tick list;
+  from_unix : float option;
+  to_unix : float option;
+  window : window_kind;
+}
+
+val build_merge_velocity : now_unix:float -> merge_velocity_input -> built
+(** Build a mirrored {!Chart.Spec.Dual_inverted} Braille chart showing
+    Librarian merges/revisions UP ([Ai_flow]) vs retractions/invalidations DOWN
+    ([Warm_flow]), preserving explicit empty and single-point honesty. *)
+
+val draw_merge_velocity :
+  Cell_grid.t ->
+  rect:Rect.t ->
+  theme:Theme.t ->
+  caps:Presenter.capabilities ->
+  lang:Say.lang ->
+  now_unix:float ->
+  merge_velocity_input ->
+  unit
+(** Render the observed Librarian merge-velocity mirrored chart into [rect]. *)

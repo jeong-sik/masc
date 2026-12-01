@@ -15,53 +15,55 @@ describe('ActionButton', () => {
     document.body.removeChild(container)
   })
 
-  it('renders a <button type="button"> by default', () => {
+  it('renders a <button type="button"> by default with canonical OKLCH classes', () => {
     render(html`<${ActionButton}>Click me<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn).toBeTruthy()
     expect(btn.getAttribute('type')).toBe('button')
     expect(btn.textContent).toBe('Click me')
     expect(btn.hasAttribute('data-action-button')).toBe(true)
-    expect(btn.getAttribute('data-action-button-variant')).toBe('primary')
-    expect(btn.getAttribute('data-action-button-size')).toBe('md')
-    expect(btn.getAttribute('data-action-button-type')).toBe('button')
-    expect(btn.getAttribute('data-action-button-pressed-state')).toBe('unset')
-    expect(btn.getAttribute('data-action-button-has-children')).toBe('true')
+    expect(btn.getAttribute('data-variant')).toBe('primary')
+    expect(btn.getAttribute('data-size')).toBe('md')
+    expect(btn.className).toContain('btn-primary')
+    expect(btn.className).toContain('btn-md')
+    expect(btn.className).not.toContain('bg-brand')
+    expect(btn.hasAttribute('data-action-button-class-length')).toBe(false)
   })
 
   it('type="submit" is forwarded (form-wiring escape hatch)', () => {
     render(html`<${ActionButton} type="submit">Go<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.getAttribute('type')).toBe('submit')
-    expect(btn.getAttribute('data-action-button-type')).toBe('submit')
   })
 
-  it('variant defaults to primary + classes include the brand token', () => {
+  it('variant defaults to primary + uses canonical btn-primary class', () => {
     render(html`<${ActionButton}>p<//>`, container)
     const cn = container.querySelector('button')!.className
-    expect(cn).toContain('bg-brand')
+    expect(cn).toContain('btn-primary')
+    expect(cn).not.toContain('bg-brand')
   })
 
-  it('variant=danger includes the destructive token classes', () => {
+  it('variant=danger uses canonical btn-danger class without dead Tailwind tokens', () => {
     render(html`<${ActionButton} variant="danger">x<//>`, container)
-    expect(container.querySelector('button')!.className).toContain('text-destructive')
+    const cn = container.querySelector('button')!.className
+    expect(cn).toContain('btn-danger')
+    expect(cn).not.toContain('text-destructive')
   })
 
-  it('size=sm uses the smaller padding tier', () => {
+  it('size=sm uses the smaller size tier class', () => {
     render(html`<${ActionButton} size="sm">s<//>`, container)
-    expect(container.querySelector('button')!.className).toContain('py-1 px-2')
+    expect(container.querySelector('button')!.className).toContain('btn-sm')
   })
 
-  it('size=lg uses the larger padding tier', () => {
+  it('size=lg uses the larger size tier class', () => {
     render(html`<${ActionButton} size="lg">l<//>`, container)
-    expect(container.querySelector('button')!.className).toContain('py-2 px-4')
+    expect(container.querySelector('button')!.className).toContain('btn-lg')
   })
 
-  it('block=true adds w-full', () => {
+  it('block=true adds btn-block', () => {
     render(html`<${ActionButton} block=${true}>b<//>`, container)
     const btn = container.querySelector('button')!
-    expect(btn.className).toContain('w-full')
-    expect(btn.getAttribute('data-action-button-block')).toBe('true')
+    expect(btn.className).toContain('btn-block')
   })
 
   it('disabled=true sets the attribute and adds the muted opacity class', () => {
@@ -70,14 +72,12 @@ describe('ActionButton', () => {
     expect(btn.disabled).toBe(true)
     expect(btn.className).toContain('opacity-50')
     expect(btn.className).toContain('pointer-events-none')
-    expect(btn.getAttribute('data-action-button-disabled')).toBe('true')
   })
 
   it('onClick fires when clicked', () => {
     const spy = vi.fn()
     render(html`<${ActionButton} onClick=${spy}>go<//>`, container)
     const btn = container.querySelector('button') as HTMLButtonElement
-    expect(btn.getAttribute('data-action-button-has-click-handler')).toBe('true')
     btn.click()
     expect(spy).toHaveBeenCalledOnce()
   })
@@ -86,23 +86,18 @@ describe('ActionButton', () => {
     render(html`<${ActionButton} ariaLabel="cancel task">×<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.getAttribute('aria-label')).toBe('cancel task')
-    expect(btn.getAttribute('data-action-button-has-aria-label')).toBe('true')
-    expect(btn.getAttribute('data-action-button-aria-label-length')).toBe('11')
   })
 
   it('id is forwarded (label-for / programmatic focus contract)', () => {
     render(html`<${ActionButton} id="save-btn">Save<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.id).toBe('save-btn')
-    expect(btn.getAttribute('data-action-button-has-id')).toBe('true')
-    expect(btn.getAttribute('data-action-button-id-length')).toBe('8')
   })
 
   it('ariaBusy=true is forwarded as aria-busy="true" for AT announcements', () => {
     render(html`<${ActionButton} ariaBusy=${true} disabled=${true}>Saving...<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.getAttribute('aria-busy')).toBe('true')
-    expect(btn.getAttribute('data-action-button-busy')).toBe('true')
   })
 
   it('ariaBusy=false / unset does NOT render the aria-busy attribute', () => {
@@ -114,38 +109,30 @@ describe('ActionButton', () => {
     render(html`<${ActionButton} title="Delete connector">✕<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.getAttribute('title')).toBe('Delete connector')
-    expect(btn.getAttribute('data-action-button-has-title')).toBe('true')
-    expect(btn.getAttribute('data-action-button-title-length')).toBe('16')
   })
 
   it('testId is forwarded as data-testid (E2E stable hook)', () => {
     render(html`<${ActionButton} testId="connector-save">save<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.getAttribute('data-testid')).toBe('connector-save')
-    expect(btn.getAttribute('data-action-button-has-test-id')).toBe('true')
-    expect(btn.getAttribute('data-action-button-test-id-length')).toBe('14')
   })
 
   it('extra `class` prop is appended to the variant/size/base classes', () => {
     render(html`<${ActionButton} class="extra-hook">x<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.className).toContain('extra-hook')
-    expect(btn.getAttribute('data-action-button-has-custom-class')).toBe('true')
-    expect(btn.getAttribute('data-action-button-class-length')).toBe('10')
   })
 
   it('pressed=true renders aria-pressed="true" for AT (toggle/tab semantic)', () => {
     render(html`<${ActionButton} pressed=${true}>Filter<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.getAttribute('aria-pressed')).toBe('true')
-    expect(btn.getAttribute('data-action-button-pressed-state')).toBe('true')
   })
 
   it('pressed=false renders aria-pressed="false" (button is in toggle group, currently inactive)', () => {
     render(html`<${ActionButton} pressed=${false}>Filter<//>`, container)
     const btn = container.querySelector('button')!
     expect(btn.getAttribute('aria-pressed')).toBe('false')
-    expect(btn.getAttribute('data-action-button-pressed-state')).toBe('false')
   })
 
   it('pressed unset does NOT render aria-pressed (plain action button)', () => {
@@ -153,9 +140,12 @@ describe('ActionButton', () => {
     expect(container.querySelector('button')!.hasAttribute('aria-pressed')).toBe(false)
   })
 
-  it('pressed=true with ghost variant swaps bg to surface-muted (visual selected state)', () => {
+  it('pressed=true with ghost variant keeps canonical btn-ghost + aria-pressed="true"', () => {
     render(html`<${ActionButton} variant="ghost" pressed=${true}>Active<//>`, container)
-    expect(container.querySelector('button')!.className).toContain('bg-surface-muted')
+    const btn = container.querySelector('button')!
+    expect(btn.className).toContain('btn-ghost')
+    expect(btn.getAttribute('aria-pressed')).toBe('true')
+    expect(btn.className).not.toContain('bg-surface-muted')
   })
 
   it('summarizes default button state', () => {

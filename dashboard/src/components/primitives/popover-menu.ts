@@ -244,7 +244,7 @@ export function PopoverMenu(props: PopoverMenuProps): VNode {
         <div
           ref=${popoverRef}
           id=${popoverId}
-          class=${`pm-popover ${props.popoverClassName ?? ''}`.trim()}
+          class=${`pm-popover ap-scroll-shadow ${props.popoverClassName ?? ''}`.trim()}
           role=${menuRole}
           aria-label=${props.ariaLabel}
           data-align=${align}

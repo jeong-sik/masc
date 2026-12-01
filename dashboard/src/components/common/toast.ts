@@ -2,6 +2,13 @@ import { html } from 'htm/preact'
 import { signal } from '@preact/signals'
 import type { ComponentChildren } from 'preact'
 import { CheckCircle2, AlertTriangle, XCircle, X } from 'lucide-preact'
+import { tCommon } from '../../lib/copy'
+import {
+  dismissShellToast,
+  pauseShellToastTimer,
+  pushShellToast,
+  resumeShellToastTimer,
+} from '../../shell/shell-state'
 
 type ToastType = 'success' | 'warning' | 'error'
 
@@ -12,6 +19,7 @@ interface ToastAction {
 
 interface Toast {
   id: number
+  shellToastId?: number
   message: string
   type: ToastType
   action?: ToastAction
@@ -47,7 +55,10 @@ function enqueueToast(toast: Toast) {
     : [...current, toast]
   const retained = new Set(next.map(t => t.id))
   for (const t of current) {
-    if (!retained.has(t.id)) cancelToastTimer(t.id)
+    if (!retained.has(t.id)) {
+      cancelToastTimer(t.id)
+      if (t.shellToastId !== undefined) dismissShellToast(t.shellToastId)
+    }
   }
   toasts.value = next
 }
@@ -107,6 +118,8 @@ function scheduleToastDismiss(id: number, ms: number): void {
 }
 
 function finalizeDismiss(id: number): void {
+  // Let shell-state.ts own the live ShellToast's auto-dismiss timer so hovering
+  // or focusing a live ShellToast is never force-dismissed by this timer.
   toasts.value = toasts.value.filter(t => t.id !== id)
   toastTimers.delete(id)
 }
@@ -124,6 +137,8 @@ export function pauseToastTimer(id: number): void {
   const elapsed = Date.now() - t.startedAt
   const remaining = Math.max(0, t.remainingMs - elapsed)
   toastTimers.set(id, { remainingMs: remaining, startedAt: 0, timerId: -1, paused: true })
+  const item = toasts.value.find(entry => entry.id === id)
+  if (item?.shellToastId !== undefined) pauseShellToastTimer(item.shellToastId, 'hover')
 }
 
 /** Resume a previously-paused dismiss. If the remaining time has
@@ -132,6 +147,8 @@ export function pauseToastTimer(id: number): void {
 export function resumeToastTimer(id: number): void {
   const t = toastTimers.get(id)
   if (t === undefined || !t.paused) return
+  const item = toasts.value.find(entry => entry.id === id)
+  if (item?.shellToastId !== undefined) resumeShellToastTimer(item.shellToastId, 'hover')
   if (t.remainingMs <= 0) { finalizeDismiss(id); return }
   scheduleToastDismiss(id, t.remainingMs)
 }
@@ -139,18 +156,22 @@ export function resumeToastTimer(id: number): void {
 export function showToast(message: string, type: ToastType = 'success', durationMs?: number) {
   const id = ++_nextId
   const dismissMs = durationMs ?? defaultToastDuration(type)
-  enqueueToast({ id, message, type })
+  const shellToastId = pushShellToast(message, type, dismissMs)
+  enqueueToast({ id, shellToastId, message, type })
   scheduleToastDismiss(id, dismissMs)
 }
 
 export function showActionToast(message: string, action: ToastAction, type: ToastType = 'error', durationMs = 12000) {
   const id = ++_nextId
-  enqueueToast({ id, message, type, action })
+  const shellToastId = pushShellToast(message, type, durationMs)
+  enqueueToast({ id, shellToastId, message, type, action })
   scheduleToastDismiss(id, durationMs)
 }
 
 function dismissToast(id: number) {
   cancelToastTimer(id)
+  const target = toasts.value.find(t => t.id === id)
+  if (target?.shellToastId !== undefined) dismissShellToast(target.shellToastId)
   toasts.value = toasts.value.filter(t => t.id !== id)
 }
 
@@ -158,6 +179,10 @@ function dismissToast(id: number) {
     from earlier tests. Not a public reset — the sequence id counter
     is deliberately left intact so ids remain unique across tests. */
 export function _testResetToasts() {
+  for (const t of toasts.value) {
+    cancelToastTimer(t.id)
+    if (t.shellToastId !== undefined) dismissShellToast(t.shellToastId)
+  }
   toasts.value = []
 }
 
@@ -170,10 +195,11 @@ export function _testGetToasts(): ReadonlyArray<{ id: number; message: string; t
 export function ToastContainer() {
   const items = toasts.value
   if (items.length === 0) return null
+  const closeLabel = tCommon('close')
 
   return html`
     <div
-      class="fixed top-5 right-5 z-[var(--z-overlay-toast,3070)] flex flex-col gap-2 pointer-events-none"
+      class="fixed top-5 right-5 z-[var(--z-toast)] flex flex-col gap-2 pointer-events-none"
       aria-live="polite"
       aria-atomic="true"
     >
@@ -181,7 +207,7 @@ export function ToastContainer() {
         <div
           key=${t.id}
           role=${t.type === 'error' ? 'alert' : 'status'}
-          class="pointer-events-auto flex items-center gap-2.5 py-2 px-3 min-w-55 max-w-90 rounded-[var(--r-1)] border-l-[3px] border-l-solid border border-solid border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] shadow-[var(--shadow-2)] animate-[slideInRight_var(--enter-duration)_var(--enter-easing)] ${BORDER_COLOR[t.type]}"
+          class="pointer-events-auto flex items-center gap-2.5 py-2 px-3 min-w-55 max-w-90 rounded-[var(--r-1)] border-l-[3px] border-l-solid border border-solid border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] shadow-[var(--shadow-2)] animate-[masc-slide-in-right_var(--enter-duration)_var(--enter-easing)] ${BORDER_COLOR[t.type]}"
           onMouseEnter=${() => pauseToastTimer(t.id)}
           onMouseLeave=${() => resumeToastTimer(t.id)}
           onFocusIn=${() => pauseToastTimer(t.id)}
@@ -193,7 +219,7 @@ export function ToastContainer() {
           ${t.action ? html`
             <button
               type="button"
-              class="shrink-0 text-2xs px-2 py-1 rounded-[var(--r-1)] border border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] text-[var(--color-accent-fg)] hover:bg-[var(--color-bg-hover)] cursor-pointer transition-colors duration-[var(--t-fast)]"
+              class="btn-ghost btn-sm shrink-0"
               onClick=${(e: Event) => {
                 e.stopPropagation()
                 t.action!.onClick()
@@ -205,9 +231,9 @@ export function ToastContainer() {
           ` : null}
           <button
             type="button"
-            class="shrink-0 text-[var(--color-fg-muted)] hover:text-[var(--color-fg-primary)] cursor-pointer p-1 rounded-[var(--r-1)] hover:bg-[var(--color-bg-elevated)] transition-colors duration-[var(--t-fast)] flex items-center justify-center"
-            aria-label="닫기"
-            title="닫기"
+            class="ap-toast-close shrink-0 text-[var(--color-fg-muted)] hover:text-[var(--color-fg-primary)] cursor-pointer p-1 rounded-[var(--r-1)] hover:bg-[var(--color-bg-hover)] transition-colors duration-[var(--t-fast)] flex items-center justify-center"
+            aria-label=${closeLabel}
+            title=${closeLabel}
             onClick=${(e: Event) => {
               e.stopPropagation()
               dismissToast(t.id)

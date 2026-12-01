@@ -133,11 +133,6 @@ export function InlineSpinner({
     data-inline-spinner-size=${summary.size}
     data-inline-spinner-tone=${summary.tone}
     data-inline-spinner-has-semantic-label=${summary.hasSemanticLabel}
-    data-inline-spinner-has-custom-class=${summary.hasCustomClass}
-    data-inline-spinner-has-test-id=${summary.hasTestId}
-    data-inline-spinner-aria-label-length=${summary.ariaLabelLength}
-    data-inline-spinner-class-length=${summary.classNameLength}
-    data-inline-spinner-test-id-length=${summary.testIdLength}
     data-testid=${testId}
   ></span>`
 }

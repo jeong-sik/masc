@@ -58,6 +58,46 @@ function clampRangesToLabel(rawRanges: number[] | undefined, labelLen: number): 
   return out
 }
 
+export type CommandTriggerChar = '/' | '@'
+
+export interface CommandTriggerMatch {
+  readonly trigger: CommandTriggerChar
+  readonly query: string
+  /** Character index of the trigger char inside `text`. */
+  readonly start: number
+  /** Exclusive end index (equals clamped `cursor`). */
+  readonly end: number
+}
+
+/**
+ * Pure: detect an active `/` slash or `@` mention command token at `cursor`.
+ * Requires the trigger to sit at index 0 or immediately after whitespace, with
+ * no whitespace between the trigger and `cursor`.
+ */
+export function extractCommandTrigger(
+  text: string,
+  cursor: number,
+  triggers: readonly CommandTriggerChar[] = ['/', '@'],
+): CommandTriggerMatch | null {
+  const end = Math.max(0, Math.min(text.length, cursor))
+  let tokenStart = end
+  while (tokenStart > 0) {
+    const ch = text.charCodeAt(tokenStart - 1)
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13) break
+    tokenStart -= 1
+  }
+  if (tokenStart >= end) return null
+  const first = text[tokenStart]
+  if (first !== '/' && first !== '@') return null
+  if (!triggers.includes(first)) return null
+  return {
+    trigger: first,
+    query: text.slice(tokenStart + 1, end),
+    start: tokenStart,
+    end,
+  }
+}
+
 export interface CommandSearcher<T extends CommandSearchItem> {
   search(query: string, limit?: number): readonly CommandSearchMatch<T>[]
 }

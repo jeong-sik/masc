@@ -13,6 +13,7 @@
 import { html } from 'htm/preact'
 import type { Signal } from '@preact/signals'
 import { useCallback, useEffect, useRef } from 'preact/hooks'
+import { tCommon } from '../../lib/copy'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 
 export type SplitOrientation = 'vertical' | 'horizontal'
@@ -274,7 +275,7 @@ export function SplitHandle(props: SplitHandleProps) {
       data-split-id=${id}
       data-testid=${testId ?? `split-handle-${id}`}
       class=${`split-handle ${className ?? ''}`.trim()}
-      title=${`${label} (드래그 또는 방향키로 조절, 더블클릭/Enter로 기본값 복원)`}
+      title=${`${label} (${tCommon('splitHandleHint')})`}
       onPointerDown=${handlePointerDown}
       onKeyDown=${handleKeyDown}
       onDblClick=${handleDoubleClick}

@@ -106,6 +106,7 @@ export function DialogOverlay({
   return html`
     <div
       class=${overlayCls}
+      data-dialog-overlay=""
       data-state=${state}
       onClick=${(event: Event) => {
         if (event.target === event.currentTarget) {

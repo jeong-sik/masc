@@ -951,7 +951,7 @@ let test_fifo_open_waits_and_holds_up_no_other_path () =
           (Some
              (match Fs_compat.append_lines path row with
               | () -> Ok ()
-              | exception Sys_error message -> Error message)))
+              | exception Fs_compat.Append_io_error { detail = message; _ } -> Error message)))
       ()
   in
   let finished result = Option.is_some (Atomic.get result) in
@@ -1002,7 +1002,7 @@ let test_interrupted_fifo_open_is_made_again () =
           (Some
              (match Fs_compat.append_lines fifo row_a with
               | () -> Ok ()
-              | exception Sys_error message -> Error message)))
+              | exception Fs_compat.Append_io_error { detail = message; _ } -> Error message)))
       ()
   in
   (* The signal is sent while the append is inside the open. Its handler
@@ -1252,7 +1252,7 @@ let test_failed_open_gives_its_place_back () =
   for _ = 1 to cache_bound do
     match Fs_compat.append_lines (Filename.concat plain_file "x.jsonl") row_a with
     | () -> fail "the append was expected to fail"
-    | exception Sys_error _ -> ()
+    | exception Fs_compat.Append_io_error _ -> ()
   done;
   let before = open_descriptors () in
   fill_cache dir;
@@ -1566,7 +1566,7 @@ let descriptor_limit_two_opens_probe dir =
                 (Some
                    (match Fs_compat.append_lines fifo row_a with
                     | () -> Ok ()
-                    | exception Sys_error message -> Error message)))
+                    | exception Fs_compat.Append_io_error { detail = message; _ } -> Error message)))
             ()
         in
         thread, outcome)

@@ -63,12 +63,6 @@ val append_path_mutex_count_for_testing : unit -> int
 
 val canonical_append_mutex_path_for_testing : string -> string
 
-(** Append complete lines, putting a newline before them when the file
-    ends in an unfinished line. A failed write either removes the bytes
-    it wrote or reports which remain (see [Fs_compat_internal.Fd_append_whole]).
-    @raise Sys_error when the path cannot be examined, opened, read or written. *)
-val append_lines_unix : string -> string -> unit
-
 type append_io_error =
   { errno : Unix.error option
   ; detail : string
@@ -76,8 +70,11 @@ type append_io_error =
 
 exception Append_io_error of append_io_error
 
-val append_lines_unix_typed : string -> string -> unit
-(** The same line append, raising [Append_io_error] for writer I/O failures. *)
+(** Append complete lines, putting a newline before them when the file
+    ends in an unfinished line. A failed write either removes the bytes
+    it wrote or reports which remain (see [Fs_compat_internal.Fd_append_whole]).
+    @raise Append_io_error when the path cannot be examined, opened, read or written. *)
+val append_lines_unix : string -> string -> unit
 
 val append_lines_unix_with_io_for_testing
   :  io:Fs_compat_internal.Fd_append_whole.io

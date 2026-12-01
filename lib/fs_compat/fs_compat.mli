@@ -1249,6 +1249,16 @@ val cleanup_atomic_orphans
   -> unit
   -> atomic_orphan_cleanup_report
 
+(** An append could not examine, open, read or write the file.
+    [errno] is absent when the writer returned without making progress.
+    [detail] retains the path and any partial-write rollback outcome. *)
+type append_io_error =
+  { errno : Unix.error option
+  ; detail : string
+  }
+
+exception Append_io_error of append_io_error
+
 (** Append whole lines to file. [lines] contains one or more complete
     lines, each ending in a newline. If an earlier writer left unfinished
     bytes, a newline is written first so the new lines can be read whole.
@@ -1261,8 +1271,8 @@ val cleanup_atomic_orphans
     as this call alone would have left it. The error reports whether
     any bytes remain. See [Fd_append_whole] for concurrent writers using
     another descriptor. A regular file must be readable and writable.
-    @raise Sys_error when the path cannot be examined, opened, read or
-    written. The message starts with the canonical path. *)
+    @raise Append_io_error when the path cannot be examined, opened,
+    read or written. The detail starts with the canonical path. *)
 val append_lines : string -> string -> unit
 
 (** Check if path exists (follows symlinks via [Eio.Path.stat] when Eio fs
@@ -2472,16 +2482,6 @@ val append_fd_durable_for_testing :
   original_length:int ->
   string ->
   (unit, durable_append_error) result
-
-(** A JSONL append could not examine, open, read or write the file.
-    [errno] is absent when the writer returned without making progress.
-    [detail] retains the path and any partial-write rollback outcome. *)
-type append_io_error =
-  { errno : Unix.error option
-  ; detail : string
-  }
-
-exception Append_io_error of append_io_error
 
 (** Append JSON value as line to JSONL file.
 

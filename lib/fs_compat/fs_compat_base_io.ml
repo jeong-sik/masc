@@ -354,23 +354,14 @@ let append_lines_unix_result ~io path content =
       Error { errno = Some error; detail = canonical ^ ": " ^ Unix.error_message error })
 ;;
 
-let append_lines_unix path lines =
-  match append_lines_unix_result ~io:Fd_append_whole.unix_io path lines with
-  | Ok () -> ()
-  | Error { detail; _ } -> raise (Sys_error detail)
-;;
-
-let append_lines_unix_typed_with_io ~io path lines =
+let append_lines_unix_with_io ~io path lines =
   match append_lines_unix_result ~io path lines with
   | Ok () -> ()
   | Error error -> raise (Append_io_error error)
 ;;
 
-let append_lines_unix_typed =
-  append_lines_unix_typed_with_io ~io:Fd_append_whole.unix_io
-;;
-
-let append_lines_unix_with_io_for_testing = append_lines_unix_typed_with_io
+let append_lines_unix = append_lines_unix_with_io ~io:Fd_append_whole.unix_io
+let append_lines_unix_with_io_for_testing = append_lines_unix_with_io
 
 let mkdir_p_unix (path : string) : unit =
   let require_directory p =

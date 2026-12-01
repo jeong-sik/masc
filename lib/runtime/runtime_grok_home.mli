@@ -16,24 +16,24 @@
     Answering a permission request with a refusal ends the whole turn
     ([stopReason: "cancelled"]), so a [none] Keeper whose model tried
     [read_file] lost the turn and the MCP call it had planned after it. The
-    agent profile therefore lists the tools the host offers the model for
-    what it is started for ({!allowed_tools}). Measured on grok 1.0.92 (2026-12-01) with the
-    same prompt: without the list the read was refused and the turn ended
-    [cancelled]; with the [none] list the model said it had no file or shell
-    tool, called the MCP tool through [use_tool] and ended [end_turn]. With
-    the [read] list it searched with [grep], read the file, said it could not
-    list the folder or run a command, and ended [end_turn]. A name the host
-    does not know makes it ignore the whole list and keep every tool (its log:
-    "tools allowlist had unmappable entries; keeping full grok toolset"); the
-    [ask] rule [*] still holds then, and a refused call ends the turn as
+    agent profile therefore lists the tools the host offers the model for what
+    it is started for ({!allowed_tools}). Measured on grok 1.0.92 (2026-12-01)
+    with the same prompt: without the list the read was refused and the turn
+    ended [cancelled]; with the [none] list the model said it had no file or
+    shell tool, called the MCP tool through [use_tool] and ended [end_turn].
+    With the [read] list it searched with [grep], read the file, said it could
+    not list the folder or run a command, and ended [end_turn]. A name the
+    host does not know makes it ignore the whole list and keep every tool (its
+    log: "tools allowlist had unmappable entries; keeping full grok toolset");
+    the [ask] rule [*] still holds then, and a refused call ends the turn as
     before.
 
     Grok reads a bundled skill file before it draws ([imagine/SKILL.md]), and
     a refused call ends the whole turn ([stopReason: "cancelled"]). The agent
-    profile turns skill discovery off, so the host calls [image_gen] without
-    that read. With the profile a one-word turn took 13,429 input tokens
-    against 16,568 without it: the skill list is gone and the default system
-    prompt stays.
+    profile turns skill discovery off, so in an image run, whose profile
+    offers [image_gen] alone, the host calls it without that read. With the
+    profile a one-word turn took 13,429 input tokens against 16,568 without
+    it: the skill list is gone and the default system prompt stays.
 
     The host's Grok home holds Grok's own configuration: [config.toml] with
     its [[ui] permission_mode], permission rules, hooks, MCP servers and

@@ -60,7 +60,7 @@ let step_of_frame frame =
      | Some "RUN_STARTED" -> Ok Start_run
      | Some "RUN_FINISHED" -> Ok Finish_run
      | Some "RUN_ERROR" -> Ok Fail_run
-     | Some "CUSTOM" -> Ok Other
+     | Some "CUSTOM" | Some "MESSAGES_SNAPSHOT" -> Ok Other
      | Some "TEXT_MESSAGE_START" -> item Text_message "messageId" (fun i -> Open i)
      | Some "TEXT_MESSAGE_CONTENT" -> item Text_message "messageId" (fun i -> Extend i)
      | Some "TEXT_MESSAGE_END" -> item Text_message "messageId" (fun i -> Close i)

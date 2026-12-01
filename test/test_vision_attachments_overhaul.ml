@@ -10,7 +10,7 @@ let attachment_payload description (event : Ag_ui.event) =
   | Text_message_content _ | Text_message_end _ | Reasoning_start _
   | Reasoning_message_start _ | Reasoning_message_content _ | Reasoning_message_end _
   | Reasoning_end _ | Tool_call_start _ | Tool_call_args _
-  | Tool_call_end _ -> fail description
+  | Tool_call_end _ | Messages_snapshot _ -> fail description
 
 let sample_png =
   (* Minimal valid 2x1 PNG header + trailer (real magic bytes & IHDR dims). *)

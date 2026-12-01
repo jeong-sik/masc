@@ -37,6 +37,9 @@ let accepted =
   ; accepts "RUN_ERROR after RUN_FINISHED" [ started; finished; failed ]
   ; accepts "a new run after a closed one" [ started; finished; started; failed; started; finished ]
   ; accepts "a failed run may leave items open" [ started; tool "START" "t1"; failed ]
+  ; accepts "a MESSAGES_SNAPSHOT inside a run, before and after live items"
+      [ started; frame "MESSAGES_SNAPSHOT" []; message "START" "m1"; message "END" "m1"
+      ; frame "MESSAGES_SNAPSHOT" []; finished ]
   ; accepts "ids are per family" [ started; message "START" "x"; tool "START" "x"
                                    ; tool "END" "x"; message "END" "x"; finished ]
   ]
@@ -62,8 +65,12 @@ let refused =
   ; refuses "RUN_FINISHED after RUN_ERROR" ~index:2 After_run_error [ started; failed; finished ]
   ; refuses "a response cut before its end" ~index:2 Ends_with_run_open [ started; custom ]
   ; refuses "an empty response" ~index:0 Ends_with_run_open []
-  ; refuses "a type with no order rule" ~index:1 (Unknown_type "MESSAGES_SNAPSHOT")
-      [ started; frame "MESSAGES_SNAPSHOT" []; finished ]
+  ; refuses "a MESSAGES_SNAPSHOT first" ~index:0 Starts_with_another_event
+      [ frame "MESSAGES_SNAPSHOT" []; started; finished ]
+  ; refuses "a MESSAGES_SNAPSHOT after RUN_FINISHED" ~index:2 After_run_finished
+      [ started; finished; frame "MESSAGES_SNAPSHOT" [] ]
+  ; refuses "a type with no order rule" ~index:1 (Unknown_type "STATE_SNAPSHOT")
+      [ started; frame "STATE_SNAPSHOT" []; finished ]
   ; refuses "an item frame without its id" ~index:1 Missing_id
       [ started; frame "TOOL_CALL_START" []; finished ]
   ; refuses "a JSON value that is not a frame" ~index:0 Not_a_frame [ `List [] ]

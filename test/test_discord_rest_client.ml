@@ -1064,13 +1064,15 @@ let () =
             test_truncate_to_limit_korean_valid_utf8
         ] )
     ; ( "upload_timeout"
-      , [ test_case "an empty body gets the ordinary request budget" `Quick
+      , [ test_case "each MiB adds 8 s to the empty-body budget" `Quick
             (fun () ->
                check
-                 (float 0.0)
-                 "empty body"
-                 Masc_http_client.default_request_timeout_sec
-                 (Discord_rest_client.upload_timeout_sec ~body_bytes:0))
+                 (float 0.001)
+                 "one MiB"
+                 8.0
+                 (Discord_rest_client.upload_timeout_sec
+                    ~body_bytes:(1024 * 1024)
+                  -. Discord_rest_client.upload_timeout_sec ~body_bytes:0))
         ; test_case "a 10 MiB body is allowed 90 s at 128 KiB/s" `Quick
             (fun () ->
                check

@@ -63,8 +63,10 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 
 ### 2.1 Pulse 의 runtime/resolved
 
-- Pulse 화면은 runtime/resolved 에서 `List.length rr.runtimes` 하나만 써요(`screen_pulse.ml:338`).
-- 그 숫자는 24시간 턴 수가 없을 때만 보여요. 그다음 대체값은 shell 의 `counts.total_runtimes` 예요(`screen_pulse.ml:338-343`). 두 값은 같은 「슬롯 N」 문구로 그려요.
+- Pulse 화면은 runtime/resolved 에서 runtime 선택지 개수(`List.length rr.runtimes`) 하나만 써요(`screen_pulse.ml:338`).
+- 그 숫자는 턴 수를 모를 때만 턴 칸에 보여요. 24시간 지표와 Keeper 목록 합계를 둘 다 모를 때예요.
+- 그다음 대체값은 shell 의 `counts.total_runtimes` 예요(`screen_pulse.ml:338-343`). 두 값은 같은 「슬롯 N」 문구로 그려요.
+- 두 값은 다른 것을 세요. `total_runtimes` 는 일반 에이전트 수와 활동 중 Keeper 수의 합이에요(`server_dashboard_http_core.ml:596`).
 - provider 상태·사용량 알림이 오면 Pulse 는 209 KB 를 다시 읽어요(`update_sse.ml:346`). Pulse 계획도 이 칸이 stale 이면 다시 읽어요(`view_fetches.ml:829-830`).
 
 ### 2.2 모델 지표와 `telemetry`
@@ -87,7 +89,7 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 
 - provider 알림 갈래(`update_sse.ml:346`)에서 `Nav.Pulse` 를 뺀다. Keepers 는 그대로 둔다(3.4).
 - Pulse 계획(`view_fetches.ml:829-830`)에서 runtime/resolved 를 뺀다.
-- `screen_pulse.ml` 의 대체값은 「24시간 턴 수 → shell `total_runtimes`」 두 단계가 된다.
+- `screen_pulse.ml` 의 대체값은 「턴 수 → shell `total_runtimes`」 두 단계가 된다. 「슬롯 N」은 늘 shell 의 수를 보인다.
 - Runtime 화면은 지금처럼 읽는다.
 
 ### 3.2 2층: 모델 지표는 `model_metrics` 알림에만 다시 읽는다

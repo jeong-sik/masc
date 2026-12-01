@@ -71,6 +71,37 @@ function observeViewportRect<TScrollElement extends Element>(
   })
 }
 
+interface WindowSnapshot {
+  readonly totalSize: number
+  readonly items: readonly {
+    readonly index: number
+    readonly key: string | number | bigint
+    readonly start: number
+    readonly size: number
+  }[]
+}
+
+function sameWindowSnapshot(prev: WindowSnapshot | null, totalSize: number, items: readonly VirtualItem[]): boolean {
+  if (prev === null || prev.totalSize !== totalSize || prev.items.length !== items.length) {
+    return false
+  }
+  for (let i = 0; i < items.length; i++) {
+    const a = prev.items[i]!
+    const b = items[i]!
+    if (a.index !== b.index || a.key !== b.key || a.start !== b.start || a.size !== b.size) {
+      return false
+    }
+  }
+  return true
+}
+
+function captureWindowSnapshot(totalSize: number, items: readonly VirtualItem[]): WindowSnapshot {
+  return {
+    totalSize,
+    items: items.map((item) => ({ index: item.index, key: item.key, start: item.start, size: item.size })),
+  }
+}
+
 /**
  * Windows a long list over `getScrollElement()`. To have a row measured, give
  * its element `data-index` and `ref=${measureElement}`; a row drawn without them
@@ -81,6 +112,19 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
 ): UseVirtualListResult {
   const [, setTick] = useState(0)
   const virtualizerRef = useRef<Virtualizer<TScrollElement, Element> | null>(null)
+  const lastWindowRef = useRef<WindowSnapshot | null>(null)
+
+  // Stable callback: skips re-renders triggered solely by `isScrolling` state
+  // flips when neither the visible item window nor row geometry changed.
+  const handleChange = useCallback((instance: Virtualizer<TScrollElement, Element>) => {
+    const nextTotalSize = instance.getTotalSize()
+    const nextItems = instance.getVirtualItems()
+    if (sameWindowSnapshot(lastWindowRef.current, nextTotalSize, nextItems)) {
+      return
+    }
+    lastWindowRef.current = captureWindowSnapshot(nextTotalSize, nextItems)
+    setTick((n) => (n + 1) % 1_000_000)
+  }, [])
 
   const resolvedOptions = {
     count: opts.count,
@@ -92,10 +136,9 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
     measureElement: measureRow,
     observeElementRect: observeViewportRect,
     observeElementOffset,
+    useAnimationFrameWithResizeObserver: true,
     ...(opts.getItemKey ? { getItemKey: opts.getItemKey } : {}),
-    onChange: () => {
-      setTick((n) => (n + 1) % 1_000_000)
-    },
+    onChange: handleChange,
   }
 
   if (!virtualizerRef.current) {
@@ -116,11 +159,28 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
     virtualizer._willUpdate()
   })
 
+  const scrollToIndex = useCallback(
+    (index: number, options?: ScrollToOptions) => {
+      virtualizerRef.current?.scrollToIndex(index, options)
+    },
+    [],
+  )
+  const scrollToOffset = useCallback(
+    (offset: number, options?: ScrollToOptions) => {
+      virtualizerRef.current?.scrollToOffset(offset, options)
+    },
+    [],
+  )
+
+  const virtualItems = virtualizer.getVirtualItems()
+  const totalSize = virtualizer.getTotalSize()
+  lastWindowRef.current = captureWindowSnapshot(totalSize, virtualItems)
+
   return {
-    virtualItems: virtualizer.getVirtualItems(),
-    totalSize: virtualizer.getTotalSize(),
-    scrollToIndex: (index, options) => virtualizer.scrollToIndex(index, options),
-    scrollToOffset: (offset, options) => virtualizer.scrollToOffset(offset, options),
+    virtualItems,
+    totalSize,
+    scrollToIndex,
+    scrollToOffset,
     // One function for the life of the list: a ref that changes identity is
     // called again for every drawn row on every render.
     measureElement: virtualizer.measureElement,
@@ -170,42 +230,47 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     getItemKey: props.getItemKey ? stableGetItemKey : undefined,
   })
 
-  if (props.items.length === 0 && props.empty !== undefined) {
-    return html`<div class=${props.className ?? ''}>${props.empty}</div>`
-  }
-
   const containerStyle = props.height === '100%'
     ? HEIGHT_100_STYLE
     : props.height !== undefined
       ? { height: typeof props.height === 'number' ? `${props.height}px` : props.height }
       : undefined
 
+  // Keep the `.vlist` scroll container mounted across transient empty states so
+  // the virtualizer does not tear down ResizeObserver and remount from scratch
+  // when filters clear or data arrives.
+  const showEmpty = props.items.length === 0 && props.empty !== undefined
+
   return html`
     <div
       ref=${scrollRef}
       class=${`vlist ${props.className ?? ''}`.trim()}
-      role="list"
-      aria-label=${props.ariaLabel}
+      role=${showEmpty ? undefined : 'list'}
+      aria-label=${showEmpty ? undefined : props.ariaLabel}
       style=${containerStyle}
     >
-      <div class="vlist-inner" style=${{ height: `${totalSize}px` }}>
-        ${virtualItems.map((vItem) => {
-          const item = props.items[vItem.index]
-          if (item === undefined) return null
-          return html`
-            <div
-              key=${String(vItem.key)}
-              ref=${measureRowElement}
-              role="listitem"
-              class="vlist-row"
-              data-index=${vItem.index}
-              style=${{ transform: `translateY(${vItem.start}px)` }}
-            >
-              ${props.renderItem(item, vItem.index)}
+      ${showEmpty
+        ? props.empty
+        : html`
+            <div class="vlist-inner" style=${{ height: `${totalSize}px` }}>
+              ${virtualItems.map((vItem) => {
+                const item = props.items[vItem.index]
+                if (item === undefined) return null
+                return html`
+                  <div
+                    key=${String(vItem.key)}
+                    ref=${measureRowElement}
+                    role="listitem"
+                    class="vlist-row"
+                    data-index=${vItem.index}
+                    style=${{ transform: `translateY(${vItem.start}px)` }}
+                  >
+                    ${props.renderItem(item, vItem.index)}
+                  </div>
+                `
+              })}
             </div>
-          `
-        })}
-      </div>
+          `}
     </div>
   `
 }

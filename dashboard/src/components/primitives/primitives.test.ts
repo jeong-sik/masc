@@ -608,4 +608,90 @@ describe('components/primitives', () => {
     expect(hangulHits[0]!.item.id).toBe('approvals')
     expect(hangulHits[0]!.labelRanges).toEqual([[0, 2]])
   })
+
+  it('VirtualList skips redundant re-renders on isScrolling-only flips and preserves scroll container across empty states', async () => {
+    const restore = layOut({ viewport: 320, row: 32 })
+    try {
+      const items = Array.from({ length: 100 }, (_, i) => `Row #${i}`)
+      let renderItemCalls = 0
+      const renderRow = (item: string) => {
+        renderItemCalls += 1
+        return html`<span>${item}</span>`
+      }
+      render(
+        html`
+          <${VirtualList}
+            items=${items}
+            estimateSize=${32}
+            height=${320}
+            ariaLabel="작업 목록"
+            empty=${html`<div data-testid="empty-msg">비어 있음</div>`}
+            renderItem=${renderRow}
+          />
+        `,
+        container,
+      )
+      await new Promise((r) => setTimeout(r, 0))
+      const scroller = container.querySelector<HTMLElement>('.vlist')!
+      expect(scroller).not.toBeNull()
+      expect(scroller.getAttribute('role')).toBe('list')
+      expect(scroller.getAttribute('aria-label')).toBe('작업 목록')
+
+      // First nudge into row 0 (4px) so row 10 enters the viewport, then wait for
+      // `isScrolling` to settle back to false without triggering a trailing re-render.
+      scroller.scrollTop = 4
+      scroller.dispatchEvent(new Event('scroll'))
+      await new Promise((r) => setTimeout(r, 200))
+      const settledCalls = renderItemCalls
+
+      // Sub-row scroll within the exact same visible window (4px -> 8px):
+      // `isScrolling` flips false -> true -> false while the visible rows & geometry
+      // stay identical, so VirtualList must trigger ZERO extra re-renders.
+      scroller.scrollTop = 8
+      scroller.dispatchEvent(new Event('scroll'))
+      await new Promise((r) => setTimeout(r, 200))
+      expect(renderItemCalls).toBe(settledCalls)
+
+      // Transition to empty and back to populated: the `.vlist` scroll container
+      // element must stay mounted (no teardown/remount churn) and omit both
+      // `role` and `aria-label` while empty (avoiding aria-prohibited-attr on generic).
+      render(
+        html`
+          <${VirtualList}
+            items=${[] as readonly string[]}
+            estimateSize=${32}
+            height=${320}
+            ariaLabel="작업 목록"
+            empty=${html`<div data-testid="empty-msg">비어 있음</div>`}
+            renderItem=${renderRow}
+          />
+        `,
+        container,
+      )
+      expect(container.querySelector('.vlist')).toBe(scroller)
+      expect(scroller.getAttribute('role')).toBeNull()
+      expect(scroller.getAttribute('aria-label')).toBeNull()
+      expect(container.querySelector('[data-testid="empty-msg"]')).not.toBeNull()
+
+      render(
+        html`
+          <${VirtualList}
+            items=${items}
+            estimateSize=${32}
+            height=${320}
+            ariaLabel="작업 목록"
+            empty=${html`<div data-testid="empty-msg">비어 있음</div>`}
+            renderItem=${renderRow}
+          />
+        `,
+        container,
+      )
+      expect(container.querySelector('.vlist')).toBe(scroller)
+      expect(scroller.getAttribute('role')).toBe('list')
+      expect(scroller.getAttribute('aria-label')).toBe('작업 목록')
+      expect(container.querySelectorAll('.vlist-row').length).toBeGreaterThan(0)
+    } finally {
+      restore()
+    }
+  })
 })

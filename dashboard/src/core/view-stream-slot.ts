@@ -63,33 +63,31 @@ function startSlotConnection(slot: ActiveSlot): void {
     return
   }
   const nextGen = generationSignal.peek() + 1
+  const controller = new AbortController()
   batch(() => {
     pausedSignal.value = false
     generationSignal.value = nextGen
-  })
-  slot.generation = nextGen
-  const controller = new AbortController()
-  slot.controller = controller
-  try {
-    const maybeCleanup = slot.connect(controller.signal, nextGen)
-    if (typeof maybeCleanup === 'function') {
-      slot.cleanup = maybeCleanup
-    }
-  } catch (err) {
-    slot.controller = null
-    slot.cleanup = null
-    if (!controller.signal.aborted) {
-      controller.abort('view_stream_connect_failed')
-    }
-    if (activeSlot === slot) {
-      activeSlot = null
-      batch(() => {
+    slot.generation = nextGen
+    slot.controller = controller
+    try {
+      const maybeCleanup = slot.connect(controller.signal, nextGen)
+      if (typeof maybeCleanup === 'function') {
+        slot.cleanup = maybeCleanup
+      }
+    } catch (err) {
+      slot.controller = null
+      slot.cleanup = null
+      if (!controller.signal.aborted) {
+        controller.abort('view_stream_connect_failed')
+      }
+      if (activeSlot === slot) {
+        activeSlot = null
         activeKeySignal.value = null
         pausedSignal.value = false
-      })
+      }
+      throw err
     }
-    throw err
-  }
+  })
 }
 
 function ensureGuards(): void {
@@ -106,8 +104,11 @@ function ensureGuards(): void {
     document.addEventListener('visibilitychange', () => {
       if (!activeSlot) return
       if (document.hidden) {
-        stopSlotConnection(activeSlot)
-        pausedSignal.value = true
+        const slot = activeSlot
+        batch(() => {
+          stopSlotConnection(slot)
+          pausedSignal.value = true
+        })
       } else if (activeSlot.controller === null) {
         startSlotConnection(activeSlot)
       }
@@ -124,11 +125,6 @@ export function acquireViewStream(
   connect: ViewStreamConnector,
 ): ViewStreamHandle {
   ensureGuards()
-  if (activeSlot) {
-    stopSlotConnection(activeSlot)
-    activeSlot = null
-  }
-
   const slot: ActiveSlot = {
     key,
     connect,
@@ -137,8 +133,12 @@ export function acquireViewStream(
     controller: null,
     cleanup: null,
   }
-  activeSlot = slot
   batch(() => {
+    if (activeSlot) {
+      stopSlotConnection(activeSlot)
+      activeSlot = null
+    }
+    activeSlot = slot
     activeKeySignal.value = key
     startSlotConnection(slot)
   })
@@ -151,9 +151,9 @@ export function acquireViewStream(
     paused: pausedSignal,
     release() {
       if (activeSlot !== slot) return
-      stopSlotConnection(slot)
-      activeSlot = null
       batch(() => {
+        stopSlotConnection(slot)
+        activeSlot = null
         activeKeySignal.value = null
         pausedSignal.value = false
       })
@@ -162,11 +162,11 @@ export function acquireViewStream(
 }
 
 export function releaseAllViewStreams(): void {
-  if (activeSlot) {
-    stopSlotConnection(activeSlot)
-    activeSlot = null
-  }
   batch(() => {
+    if (activeSlot) {
+      stopSlotConnection(activeSlot)
+      activeSlot = null
+    }
     activeKeySignal.value = null
     pausedSignal.value = false
   })

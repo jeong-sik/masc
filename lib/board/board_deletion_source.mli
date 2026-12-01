@@ -6,6 +6,13 @@ val path : store -> string
 val load : store -> (deletion_plan option, board_error) result
 (** Missing/empty means no decision. Otherwise exactly one current-format row
     with canonical, unique fixed IDs is required. No torn-tail repair. *)
+val refusal : store -> Board_source_file.refusal
+(** A failed marker read may be read again. A refused write or unsettled
+    decision retains its existing recovery authority. *)
+val reobserve : store -> asked:Board_source_file.refusal -> (unit, board_error) result
+(** Re-read a still-due refusal under persistence. Only an empty marker
+    admits the ordinary source reloads. An observed decision remains for
+    fresh-store recovery. *)
 val require_empty : store -> (unit, board_error) result
 (** Fresh marker admission for delete and ordinary snapshot flush. An observed
     foreign decision is preserved for fresh-store initialization. *)

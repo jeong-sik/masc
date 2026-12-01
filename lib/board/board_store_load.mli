@@ -27,8 +27,11 @@ val reobserve_posts : Board_types.store -> (unit, Board_types.board_error) resul
 
 val reobserve :
   Board_types.store -> (Board_paths.persisted_file * Board_types.board_error) list
-(** One fresh read for each source that is due, in the order startup loads
-    them: posts, comments, votes, reactions, sub-board policy.
+(** Reobserve a refused deletion-marker read first. Its read must establish
+    an empty marker before the dependent sources can be read again. A
+    recorded decision, refused write or unknown write keeps its recovery
+    authority. Reobserve due sources in startup order: posts, comments,
+    votes, reactions, sub-board policy.
 
     A refused source is due in one of three cases ({!Board_source_file}):
     - the directory entries do not hold its cause

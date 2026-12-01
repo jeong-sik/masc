@@ -1081,6 +1081,7 @@ type deletion_state =
     }
   | Deletion_refused of {
       last_observed : deletion_observation option;
+      read_entries : Source_file.seen option;
       failure : deletion_failure;
       diagnostics : deletion_diagnostic list;
     }

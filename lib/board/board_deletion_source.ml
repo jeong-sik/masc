@@ -132,54 +132,80 @@ let read_file store = match store.deletion_source_io with
   | None -> Fs_compat.read_private_jsonl_durable_locked_result (path store) ~after:None
   | Some io -> Fs_compat.read_private_jsonl_durable_locked_with_io_for_testing ~io (path store) ~after:None
 
+let read_marker store ~previous =
+  let diagnostics = ref [] and observed = ref previous in
+  let read_entries = ref Source_file.Unread in
+  let refuse failure =
+    store.deletion_state <- Deletion_refused {
+      last_observed = !observed; read_entries = Some !read_entries; failure; diagnostics = !diagnostics };
+    finish_diagnostics !diagnostics (Error (unavailable ())) in
+  let read () =
+    read_entries := Source_file.Read_at (Board_source_file.inspect ~path:(path store));
+    match observe_workspace store with
+    | Error rejection -> diagnostics := [Deletion_workspace_diagnostic rejection];
+      refuse (Deletion_workspace_refused rejection)
+    | Ok before ->
+      match Fs_compat.private_jsonl_snapshot_success_receipt (read_file store) with
+      | Error error -> diagnostics := [Deletion_file_diagnostic error];
+        refuse (Deletion_transaction_failed error)
+      | Ok receipt ->
+        diagnostics := receipt_diagnostics receipt.settlement_error;
+        match reserved !diagnostics with
+        | Some (exception_, backtrace) -> refuse (Deletion_raised { exception_; backtrace })
+        | None ->
+          match finish_workspace store before with
+          | Error rejection -> diagnostics := !diagnostics @ [Deletion_workspace_diagnostic rejection];
+            refuse (Deletion_workspace_refused rejection)
+          | Ok decision_workspace ->
+            let observation = { decision_path = path store; decision_snapshot = receipt.value; decision_workspace } in
+            let missing = Fs_compat.Private_jsonl_cursor.is_missing receipt.value.cursor in
+            let disappeared = match previous with
+              | None -> false
+              | Some old -> missing && not (Fs_compat.Private_jsonl_cursor.is_missing old.decision_snapshot.cursor) in
+            if disappeared then refuse Deletion_marker_missing
+            else (
+              observed := Some observation;
+              match decode receipt.value.bytes with
+              | Error failure -> refuse failure
+              | Ok plan ->
+                store.deletion_state <- Deletion_readable { observation; plan; diagnostics = !diagnostics };
+                Ok plan) in
+  (* The shared carrier must leave this scope unchanged, after publication. *)
+  try read () with
+  | Board_posts_source.Reserved_settlement _ as deferred -> raise deferred
+  | exception_ ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    diagnostics := !diagnostics @ [Deletion_raised_diagnostic { exception_; backtrace }];
+    refuse (Deletion_raised { exception_; backtrace })
+
 let load store = match store.deletion_state with
+  | Deletion_unobserved -> read_marker store ~previous:None
+  | Deletion_readable { observation; _ } -> read_marker store ~previous:(Some observation)
   | Deletion_pending _ | Deletion_unsettled _ | Deletion_refused _ | Deletion_projection_failed _ ->
     Error (unavailable ())
-  | Deletion_unobserved | Deletion_readable _ ->
-    let previous = match store.deletion_state with
-      | Deletion_readable { observation; _ } -> Some observation
-      | Deletion_unobserved -> None
-      | Deletion_pending _ | Deletion_unsettled _ | Deletion_refused _ | Deletion_projection_failed _ -> None in
-    let diagnostics = ref [] and observed = ref previous in
-    let refuse failure =
-      store.deletion_state <- Deletion_refused { last_observed = !observed; failure; diagnostics = !diagnostics };
-      finish_diagnostics !diagnostics (Error (unavailable ())) in
-    let read () =
-      match observe_workspace store with
-      | Error rejection -> diagnostics := [Deletion_workspace_diagnostic rejection];
-        refuse (Deletion_workspace_refused rejection)
-      | Ok before ->
-        match Fs_compat.private_jsonl_snapshot_success_receipt (read_file store) with
-        | Error error -> diagnostics := [Deletion_file_diagnostic error];
-          refuse (Deletion_transaction_failed error)
-        | Ok receipt ->
-          diagnostics := receipt_diagnostics receipt.settlement_error;
-          match reserved !diagnostics with
-          | Some (exception_, backtrace) -> refuse (Deletion_raised { exception_; backtrace })
-          | None ->
-            match finish_workspace store before with
-            | Error rejection -> diagnostics := !diagnostics @ [Deletion_workspace_diagnostic rejection];
-              refuse (Deletion_workspace_refused rejection)
-            | Ok decision_workspace ->
-              let observation = { decision_path = path store; decision_snapshot = receipt.value; decision_workspace } in
-              observed := Some observation;
-              let missing = Fs_compat.Private_jsonl_cursor.is_missing receipt.value.cursor in
-              let disappeared = match previous with
-                | None -> false
-                | Some old -> missing && not (Fs_compat.Private_jsonl_cursor.is_missing old.decision_snapshot.cursor) in
-              if disappeared then refuse Deletion_marker_missing
-              else match decode receipt.value.bytes with
-                | Error failure -> refuse failure
-                | Ok plan ->
-                  store.deletion_state <- Deletion_readable { observation; plan; diagnostics = !diagnostics };
-                  Ok plan in
-    (* The shared carrier must leave this scope unchanged, after publication. *)
-    try read () with
-    | Board_posts_source.Reserved_settlement _ as deferred -> raise deferred
-    | exception_ ->
-      let backtrace = Printexc.get_raw_backtrace () in
-      diagnostics := !diagnostics @ [Deletion_raised_diagnostic { exception_; backtrace }];
-      refuse (Deletion_raised { exception_; backtrace })
+
+let cause_of_failure = function
+  | Deletion_transaction_failed error -> Board_source_file.transaction_cause error
+  | Deletion_workspace_refused rejection -> Board_source_file.workspace_cause rejection
+  | Deletion_raised { exception_; _ } -> Board_source_file.exception_cause exception_
+  | Deletion_invalid_decision _ | Deletion_marker_missing
+  | Deletion_binding_mismatch | Deletion_projection_rejected _ -> Board_source_file.Lasts_while_unchanged
+
+let refusal store = match store.deletion_state with
+  | Deletion_refused { read_entries = Some seen; failure; _ } ->
+    Board_source_file.refusal_for (cause_of_failure failure) ~seen
+  | Deletion_unobserved | Deletion_readable _ | Deletion_pending _ | Deletion_unsettled _
+  | Deletion_refused { read_entries = None; _ } | Deletion_projection_failed _ ->
+    Board_source_file.Not_refused
+
+let reobserve store ~asked = match store.deletion_state with
+  | Deletion_refused { last_observed; _ } ->
+    if Board_source_file.still_due ~asked (refusal store) then
+      let* plan = read_marker store ~previous:last_observed in
+      match plan with None -> Ok () | Some _ -> Error (unavailable ())
+    else Ok ()
+  | Deletion_unobserved | Deletion_readable _ | Deletion_pending _
+  | Deletion_unsettled _ | Deletion_projection_failed _ -> Ok ()
 
 let require_empty store = match store.deletion_state with
   | Deletion_readable { plan = Some _; _ } | Deletion_pending _
@@ -250,7 +276,7 @@ let perform store ~before ~attempt ~bytes operation =
       Unknown diagnostics)
     else (
       let refused () = store.deletion_state <- Deletion_refused {
-        last_observed = Some before; failure; diagnostics } in
+        last_observed = Some before; read_entries = None; failure; diagnostics } in
       (match attempt with
        | Recording_decision _ -> refused ()
        | Retiring_decision receipt ->

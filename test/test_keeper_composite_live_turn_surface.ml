@@ -235,7 +235,13 @@ let test_chat_turn_clears_live_turn_on_finish () =
   check bool "live_turn cleared" true
     (match J.member "live_turn" json with `Null -> true | _ -> false);
   check string "run_state falls back to waiting" "waiting"
-    (J.member "run_state" json |> J.member "kind" |> J.to_string)
+    (J.member "run_state" json |> J.member "kind" |> J.to_string);
+  let module Audit = Masc.Keeper_transition_audit in
+  match Audit.recent_completed_turns ~keeper_name:name ~limit:1 with
+  | [ turn ] ->
+    check bool "the terminal audit retains the chat wake" true
+      (turn.Audit.wake = Some Audit.Chat_request)
+  | turns -> failf "expected one completed audit turn, got %d" (List.length turns)
 ;;
 
 (* #37334: the runtime that answered survives the turn. A lane assigned to one

@@ -259,6 +259,9 @@ type wake_reason =
           — collapsing the two would report an operator's message as autonomous
           activity. *)
 
+val observe_turn_wake : wake_reason -> Keeper_transition_audit_types.turn_wake
+(** Keep the cause chosen at turn start. Retain stimulus kind labels only. *)
+
 type turn_measurement = {
   tm_captured_at : float;
   tm_context_actions : Keeper_state_machine.context_actions;

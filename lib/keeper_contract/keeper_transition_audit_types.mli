@@ -15,11 +15,22 @@ type completed_turn_outcome =
   | Turn_substantive
   | Turn_failed
 
+type turn_wake =
+  | Proactive_tick
+  | Woken of string list
+  | Chat_request
+
+val wake_kind_and_stimuli : turn_wake -> string * string list
+(** The operator-facing kind and stimulus labels. [Woken []] records a wake
+    whose source supplied no stimuli. *)
+
 type completed_turn_record =
   { turn_id : int
   ; started_at : float
   ; ended_at : float
   ; outcome : completed_turn_outcome
+  ; wake : turn_wake option
+      (** [None] means the audit row has no decodable wake observation. *)
   }
 
 type turn_fsm_transition_record =

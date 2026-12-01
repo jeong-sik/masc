@@ -229,22 +229,13 @@ let run_state_of_entry (entry : Keeper_registry.registry_entry) ~last_skip
     | Offline | Failing | Draining | Paused | Stopped | Crashed | Restarting ->
       Suspended entry.phase
 
-(* [wake_kind] + [stimulus_kinds] pair for [run_state_to_json]'s
-   [In_turn] arm. *)
-let wake_reason_kind_and_stimuli (wake : Keeper_registry.wake_reason) : string * string list =
-  match wake with
-  | Keeper_registry.Proactive_tick -> "proactive_tick", []
-  | Keeper_registry.Woken stimuli ->
-    "woken", List.map Keeper_event_queue.payload_kind_label stimuli
-  (* A chat turn is claimed from the Owner's durable operation ledger, not
-     selected from the event queue, so it carries no stimuli. The empty list is
-     the accurate answer, not a placeholder. *)
-  | Keeper_registry.Chat_request -> "chat_request", []
-
 let run_state_to_json (rs : run_state) : Yojson.Safe.t =
   match rs with
   | In_turn { rs_wake; rs_started_at; rs_active_tool_count } ->
-    let wake_kind, stimulus_kinds = wake_reason_kind_and_stimuli rs_wake in
+    let wake_kind, stimulus_kinds =
+      Keeper_registry.observe_turn_wake rs_wake
+      |> Keeper_transition_audit_types.wake_kind_and_stimuli
+    in
     `Assoc
       [
         "kind", `String "in_turn";

@@ -147,6 +147,7 @@ let test_record_and_read_multiple_turns () =
         started_at = float_of_int (i * 10);
         ended_at = float_of_int (i * 10 + 5);
         outcome = Audit.Turn_failed;
+        wake = None;
       }
   done;
   let turns = Audit.recent_completed_turns ~keeper_name ~limit:5 in
@@ -186,6 +187,7 @@ let test_store_branch_filters_by_keeper () =
                   started_at = float_of_int (turn_id * 10);
                   ended_at = float_of_int ((turn_id * 10) + 5);
                   outcome = Audit.Turn_failed;
+                  wake = Some (Audit.Woken ["tool_result_ready"]);
                 }
             in
             (* Interleaved, so a reader that ignores the filter cannot pass by
@@ -200,7 +202,10 @@ let test_store_branch_filters_by_keeper () =
             Audit.For_testing.reset_state ();
             let ids keeper_name =
               Audit.recent_completed_turns ~keeper_name ~limit:10
-              |> List.map (fun turn -> turn.Audit.turn_id)
+              |> List.map (fun turn ->
+                check bool "wake survives the durable read" true
+                  (turn.Audit.wake = Some (Audit.Woken ["tool_result_ready"]));
+                turn.Audit.turn_id)
               |> List.sort compare
             in
             check (list int) "store branch returns only keeper-a's turns"
@@ -220,6 +225,7 @@ let test_completed_turns_are_filtered_by_keeper () =
         started_at = float_of_int (turn_id * 10);
         ended_at = float_of_int ((turn_id * 10) + 5);
         outcome = Audit.Turn_failed;
+        wake = None;
       }
   in
   (* Interleaved so a reader that ignores the filter cannot pass by ordering
@@ -246,6 +252,7 @@ let test_ring_capacity_limit () =
         started_at = float_of_int i;
         ended_at = float_of_int (i + 1);
         outcome = Audit.Turn_failed;
+        wake = None;
       }
   done;
   let turns = Audit.recent_completed_turns ~keeper_name ~limit:100 in
@@ -259,9 +266,9 @@ let test_ring_ordering_is_newest_first () =
   Audit.For_testing.reset_state ();
   let keeper_name = "order-keeper" in
   Audit.record_completed_turn ~keeper_name
-    { Audit.turn_id = 1; started_at = 1.0; ended_at = 2.0; outcome = Audit.Turn_substantive };
+    { Audit.turn_id = 1; started_at = 1.0; ended_at = 2.0; outcome = Audit.Turn_substantive; wake = None };
   Audit.record_completed_turn ~keeper_name
-    { Audit.turn_id = 2; started_at = 3.0; ended_at = 4.0; outcome = Audit.Turn_failed };
+    { Audit.turn_id = 2; started_at = 3.0; ended_at = 4.0; outcome = Audit.Turn_failed; wake = None };
   let turns = Audit.recent_completed_turns ~keeper_name ~limit:2 in
   check int "first is newest" 2 (List.hd turns).Audit.turn_id;
   check int "second is older" 1 (List.nth turns 1).Audit.turn_id
@@ -276,6 +283,7 @@ let test_limit_respected () =
         started_at = float_of_int i;
         ended_at = float_of_int (i + 1);
         outcome = Audit.Turn_substantive;
+        wake = None;
       }
   done;
   let turns = Audit.recent_completed_turns ~keeper_name ~limit:3 in
@@ -491,6 +499,7 @@ let enqueue_audit_turn turn_id =
     ; started_at = float_of_int turn_id
     ; ended_at = float_of_int turn_id +. 0.5
     ; outcome = Audit.Turn_failed
+    ; wake = None
     }
 
 (* Read the real store, rather than the live ring or an Audit reader that
@@ -721,6 +730,7 @@ let test_default_completed_append_failure_is_observed_and_ring_retained () =
           started_at = 1.0;
           ended_at = 2.0;
           outcome = Audit.Turn_failed;
+          wake = None;
         };
       let after =
         transition_audit_failure_count "default_completed_append"
@@ -773,6 +783,7 @@ let test_completed_turn_sink_failure_is_observed_and_ring_retained () =
               started_at = 1.0;
               ended_at = 2.0;
               outcome = Audit.Turn_failed;
+              wake = None;
             };
           let after =
             transition_audit_failure_count "sink_completed_append"

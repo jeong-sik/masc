@@ -173,6 +173,35 @@ val preflight_operator_keepers
   :  base_path:string
   -> (Authz_types.Engine_name.t list, keeper_migration_refusal) result
 
+type operator_registration =
+  | Registered of Authz_types.Engine_name.t
+  | Already_registered of Authz_types.Engine_name.t
+
+type operator_registration_error =
+  | Migration_preflight_refused of keeper_migration_refusal
+  | Registration_zone_refused of refusal
+  | Definition_not_found of Authz_types.Engine_name.t
+  | Name_owned_by_person of Authz_types.Engine_name.t
+  | Registration_body_refused of Authz_body.error
+  | Registration_write_failed of
+      { engine_name : Authz_types.Engine_name.t
+      ; registered_before_failure : int
+      ; error : Authz_zone.error
+      }
+
+val operator_registration_error_to_string : operator_registration_error -> string
+
+(** Registers explicitly selected, validated definitions as operator Keepers.
+    The host caller must hold the workspace lease and open this workspace's
+    active authorization zone. All selections are checked before any record
+    is appended. Each append is durable independently, so the same selection
+    can be retried if a later append fails. *)
+val register_operator_keepers
+  :  base_path:string
+  -> zone:Authz_zone.t
+  -> Authz_types.Engine_name.t list
+  -> (operator_registration list, operator_registration_error) result
+
 (** Registers what a person reaches from a browser or an MCP client: the
     login routes of [login] ({!Server_login_http.add_routes}), the routes of
     a person ({!Server_login_http.add_person_routes}), the page at [/] among

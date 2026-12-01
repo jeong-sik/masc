@@ -59,6 +59,10 @@ val service_credential_list : base_path:string -> int
     Keeper definitions under the workspace lease, without registering them. *)
 val preflight_operator_keepers : base_path:string -> int
 
+(** [masc auth register-operator-keepers]: records ownership of the selected
+    existing Keeper definitions under the workspace lease. *)
+val register_operator_keepers : base_path:string -> names:string list -> int
+
 (** [masc auth off]: turns the accounts of an activated workspace off with
     {!Authz_off.turn_off}, under the lease of {!bootstrap}, and prints the
     workspace (design 10.5, plan F3a-2). It reads neither the base URL

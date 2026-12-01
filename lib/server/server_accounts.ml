@@ -316,6 +316,94 @@ let preflight_operator_keepers ~base_path =
   Result.map List.rev (List.fold_left read (Ok []) paths)
 ;;
 
+type operator_registration =
+  | Registered of Authz_types.Engine_name.t
+  | Already_registered of Authz_types.Engine_name.t
+
+type operator_registration_error =
+  | Migration_preflight_refused of keeper_migration_refusal
+  | Registration_zone_refused of refusal
+  | Definition_not_found of Authz_types.Engine_name.t
+  | Name_owned_by_person of Authz_types.Engine_name.t
+  | Registration_body_refused of Authz_body.error
+  | Registration_write_failed of
+      { engine_name : Authz_types.Engine_name.t
+      ; registered_before_failure : int
+      ; error : Authz_zone.error
+      }
+
+module Engine_name = Authz_types.Engine_name
+module Engine_name_set = Set.Make (Engine_name)
+
+let operator_registration_error_to_string = function
+  | Migration_preflight_refused error -> keeper_migration_refusal_to_string error
+  | Registration_zone_refused error -> refusal_to_string error
+  | Definition_not_found name ->
+    Printf.sprintf "no validated Keeper definition for %S" (Engine_name.to_string name)
+  | Name_owned_by_person name ->
+    Printf.sprintf "Keeper engine name %S already belongs to a user" (Engine_name.to_string name)
+  | Registration_body_refused error -> Authz_body.error_to_string error
+  | Registration_write_failed { engine_name; registered_before_failure; error } ->
+    Printf.sprintf
+      "registration of %S stopped after %d confirmed registrations: %s"
+      (Engine_name.to_string engine_name)
+      registered_before_failure
+      (Authz_zone.error_detail error)
+;;
+
+let register_operator_keepers ~base_path ~zone names =
+  let* state = Result.map_error (fun error -> Registration_zone_refused error) (judged_again zone) in
+  let* definitions =
+    Result.map_error
+      (fun error -> Migration_preflight_refused error)
+      (preflight_operator_keepers ~base_path)
+  in
+  let definitions = Engine_name_set.of_list definitions in
+  let check name =
+    if not (Engine_name_set.mem name definitions)
+    then Error (Definition_not_found name)
+    else (
+      match Authz_keeper_state.engine_owner state.Authz_state.keepers (Engine_name.to_string name) with
+      | Some (Authz_keeper_state.Person _) -> Error (Name_owned_by_person name)
+      | Some Authz_keeper_state.Operator -> Ok (name, None)
+      | None ->
+        let event = Authz_keeper_event.Operator_registered name in
+        let* body =
+          Result.map_error
+            (fun error -> Registration_body_refused error)
+            (Authz_keeper_event.to_body event)
+        in
+        let draft =
+          { Authz_zone.author = Authz_records.Author.Local_operator
+          ; kind = Authz_keeper_event.record_kind event
+          ; body
+          }
+        in
+        Ok (name, Some draft))
+  in
+  let rec plan checked = function
+    | [] -> Ok (List.rev checked)
+    | name :: rest ->
+      let* entry = check name in
+      plan (entry :: checked) rest
+  in
+  let rec write registered results = function
+    | [] -> Ok (List.rev results)
+    | (name, None) :: rest ->
+      write registered (Already_registered name :: results) rest
+    | (name, Some draft) :: rest ->
+      (match Authz_zone.commit zone draft with
+       | Ok (_ : Authz_zone.committed) ->
+         write (registered + 1) (Registered name :: results) rest
+       | Error error ->
+         Error
+           (Registration_write_failed
+              { engine_name = name; registered_before_failure = registered; error }))
+  in
+  let* checked = plan [] (List.sort_uniq Engine_name.compare names) in
+  write 0 [] checked
+;;
+
 (* The port the CLI of the workspace reads when none is given
    ([Workspace_connection.resolve]): what was asked for, not a readiness. *)
 let record_port ~base_path (config : Http.config) =

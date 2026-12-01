@@ -603,6 +603,15 @@ let test_allows_authz_named_keeper_definition_and_stops_on_unnamed () =
      | Error e -> Alcotest.fail (Authz_keeper.error_detail e));
     let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
     write_file (Filename.concat folder "kp-alice.toml") "[keeper]\n";
+    let name = ok_exn (Authz_types.Engine_name.of_string "kp-alice") in
+    (match Server_accounts.register_operator_keepers ~base_path:base ~zone [ name ] with
+     | Error (Server_accounts.Name_owned_by_person refused) ->
+       Alcotest.(check string)
+         "an existing person Keeper cannot be registered by the operator"
+         "kp-alice"
+         (Authz_types.Engine_name.to_string refused)
+     | Error error -> Alcotest.fail (Server_accounts.operator_registration_error_to_string error)
+     | Ok _ -> Alcotest.fail "registered an existing person Keeper as operator");
     write_file (Filename.concat folder "stray.toml") "[keeper]\n";
     Alcotest.(check string)
       "named authz keeper TOML allowed while unnamed stray.toml stops boot"
@@ -693,6 +702,54 @@ let test_operator_keeper_migration_preflight () =
     match preflight () with
     | Error (Server_accounts.Boot_check_refused (Server_accounts.Keeper_configuration_change_left _)) -> ()
     | Error _ | Ok _ -> Alcotest.fail "a pending config change must prevent preflight")
+;;
+
+let test_operator_keeper_registration () =
+  with_installation (fun _env { base; config = _; store; multi_account = _ } ->
+    let open_zone () =
+      match
+        Authz_zone.open_at_start
+          ~now_ms:(fun () -> at_ms + 1)
+          ~log_path:(Authz_log.path_of_base_path ~base_path:base)
+          ~store_path:store
+      with
+      | Ok zone -> zone
+      | Error error -> Alcotest.fail (Authz_zone.open_error_to_string error)
+    in
+    let engine_name raw =
+      match Authz_types.Engine_name.of_string raw with
+      | Ok name -> name
+      | Error error -> Alcotest.fail (Authz_id.error_to_string error)
+    in
+    let owner zone raw =
+      match Authz_zone.read zone with
+      | Error error -> Alcotest.fail (Authz_zone.uncertain_detail error)
+      | Ok trusted ->
+        let state = (trusted :> Authz_zone.snapshot).state in
+        Authz_keeper_state.engine_owner state.Authz_state.keepers raw
+    in
+    let zone = open_zone () in
+    let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
+    let existing = engine_name "fleet-a" in
+    let missing = engine_name "fleet-missing" in
+    write_file (Filename.concat folder "fleet-a.toml") "[keeper]\n";
+    (match Server_accounts.register_operator_keepers ~base_path:base ~zone [ existing; missing ] with
+     | Error (Server_accounts.Definition_not_found _) -> ()
+     | Error error -> Alcotest.fail (Server_accounts.operator_registration_error_to_string error)
+     | Ok _ -> Alcotest.fail "registration with an undefined Keeper was not refused");
+    Alcotest.(check bool) "a refused selection appends no earlier name" true
+      (Option.is_none (owner zone "fleet-a"));
+    (match Server_accounts.register_operator_keepers ~base_path:base ~zone [ existing; existing ] with
+     | Ok [ Server_accounts.Registered _ ] -> ()
+     | Error error -> Alcotest.fail (Server_accounts.operator_registration_error_to_string error)
+     | Ok _ -> Alcotest.fail "a duplicated selection did not write exactly one record");
+    let reopened = open_zone () in
+    Alcotest.(check bool) "operator ownership survives reopening the zone" true
+      (owner reopened "fleet-a" = Some Authz_keeper_state.Operator);
+    match Server_accounts.register_operator_keepers ~base_path:base ~zone:reopened [ existing ] with
+    | Ok [ Server_accounts.Already_registered _ ] -> ()
+    | Error error -> Alcotest.fail (Server_accounts.operator_registration_error_to_string error)
+    | Ok _ -> Alcotest.fail "retry was not recognised as already registered")
 ;;
 
 let recorded_port ~base =
@@ -1869,6 +1926,10 @@ let () =
             "operator Keeper migration validates the existing definitions"
             `Quick
             test_operator_keeper_migration_preflight
+        ; Alcotest.test_case
+            "operator Keeper registration validates every selection and is idempotent"
+            `Quick
+            test_operator_keeper_registration
         ; Alcotest.test_case
             "the boot stops when a login client is refused"
             `Quick

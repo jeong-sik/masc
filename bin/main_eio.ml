@@ -1512,6 +1512,27 @@ let auth_cmd =
             ~base_path:(Env_config.normalize_masc_base_path_input base_path))
         $ base_path)
   in
+  let register_operator_keepers_cmd =
+    let names =
+      let doc = "Engine name of an existing Keeper definition. Repeat for each Keeper." in
+      Arg.(non_empty & opt_all string [] & info [ "keeper" ] ~docv:"NAME" ~doc)
+    in
+    let doc = "Register selected, existing operator Keepers in an active account workspace." in
+    let man =
+      [ `S Manpage.s_description
+      ; `P "Stop the server first. This command only writes ownership records; it does not enable operator turn execution."
+      ]
+    in
+    Cmd.v
+      (Cmd.info "register-operator-keepers" ~doc ~man)
+      Term.(
+        const (fun base_path names ->
+          Masc_cli_auth.register_operator_keepers
+            ~base_path:(Env_config.normalize_masc_base_path_input base_path)
+            ~names)
+        $ base_path
+        $ names)
+  in
   let preview_cmd =
     let doc =
       "Serve a localhost preview of multi-account login on 127.0.0.1, while no \
@@ -1616,6 +1637,7 @@ let auth_cmd =
     ; preview_cmd
     ; service_credential_cmd
     ; preflight_operator_keepers_cmd
+    ; register_operator_keepers_cmd
     ]
 
 let login_cmd =

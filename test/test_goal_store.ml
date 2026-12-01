@@ -922,7 +922,7 @@ let test_criterion_edits_invalidate_proof_phase () =
     last_review_note = Some "proved"; last_review_at = Some (iso_now ()) } in
   Goal_store.write_state config { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [completed] };
   let same = upsert_exn config ~id:original.id ~title:original.title ~measure:(Goal_measure_fixture.done_when "400ms")
-      ~procedure:"p99" ~priority:1 ~due_date:"2027-09-23" () in
+      ~procedure:"p99" ~priority:1 ~due_date:(Goal_store.Set_due_date "2027-09-23") () in
   check string "priority, due date and no-op criterion preserve revision" original.criterion_revision same.criterion_revision;
   check bool "unrelated edit preserves completion" true (same.phase = Goal_phase.Completed);
   let changed = upsert_exn config ~id:original.id ~measure:(Goal_measure_fixture.done_when "200ms") () in
@@ -958,7 +958,7 @@ let test_upsert_refuses_a_due_date_that_is_not_a_calendar_day () =
     (fun raw ->
       match
         Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Dated" ~measure:(Goal_measure_fixture.done_when "1")
-          ~procedure:"m" ~due_date:raw ()
+          ~procedure:"m" ~due_date:(Goal_store.Set_due_date raw) ()
       with
       | Error (Goal_store.Rejected message) ->
         check bool (Printf.sprintf "%S: the refusal says what a due date is" raw) true
@@ -979,7 +979,7 @@ let test_upsert_accepts_a_real_calendar_day () =
     (fun raw ->
       let goal =
         upsert_exn config ~title:("Due " ^ raw) ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m"
-          ~due_date:raw ()
+          ~due_date:(Goal_store.Set_due_date raw) ()
       in
       check (option string) (raw ^ " is stored as written") (Some raw)
         goal.due_date)
@@ -1024,7 +1024,7 @@ let test_upsert_refuses_a_blank_title_at_creation () =
   (* A due date already past is stored as written. *)
   let goal =
     upsert_exn config ~title:"Late" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m"
-      ~due_date:"2026-09-21" ()
+      ~due_date:(Goal_store.Set_due_date "2026-09-21") ()
   in
   check (option string) "the past date is stored" (Some "2026-09-21") goal.due_date
 ;;
@@ -1034,10 +1034,10 @@ let test_upsert_keeps_the_stored_due_date_when_the_new_one_is_refused () =
   with_workspace ~now:calendar_fixture_now @@ fun config ->
   let goal =
     upsert_exn config ~title:"Dated" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m"
-      ~due_date:"2026-09-23" ()
+      ~due_date:(Goal_store.Set_due_date "2026-09-23") ()
   in
   let before = available config in
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~due_date:"TBD" () with
+  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~due_date:(Goal_store.Set_due_date "TBD") () with
    | Error (Goal_store.Rejected _) -> ()
    | Error other -> fail ("TBD refused as " ^ write_error_msg other)
    | Ok _ -> fail "an update to TBD was accepted");
@@ -1055,10 +1055,10 @@ let test_upsert_returns_the_row_as_it_was_before_an_update () =
   with_workspace ~now:calendar_fixture_now @@ fun config ->
   let created =
     upsert_exn config ~title:"Dated" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m"
-      ~due_date:"2026-09-23" ~priority:2 ()
+      ~due_date:(Goal_store.Set_due_date "2026-09-23") ~priority:2 ()
   in
   match
-    Goal_store.upsert_goal_with_events ~actor:"test" config ~id:created.id ~due_date:"2026-10-15" ~priority:5 ()
+    Goal_store.upsert_goal_with_events ~actor:"test" config ~id:created.id ~due_date:(Goal_store.Set_due_date "2026-10-15") ~priority:5 ()
   with
   | Ok (updated, `updated previous, _) ->
     check (option string) "the due date it held" (Some "2026-09-23") previous.due_date;
@@ -2021,7 +2021,7 @@ let test_refused_audited_upserts_preserve_store_and_outbox () =
   let mirror_bytes = Fs_compat.load_file mirror in
   let invalid_update () =
     Goal_store.upsert_goal_with_events config ~actor:"rejected"
-      ~id:goal.id ~due_date:"TBD" () in
+      ~id:goal.id ~due_date:(Goal_store.Set_due_date "TBD") () in
   List.iter (fun attempt ->
     refused (attempt ());
     check string "rejection preserves primary and its outbox" primary_bytes
@@ -2035,7 +2035,7 @@ let test_identical_audited_upsert_still_commits () =
   with_workspace ~now:calendar_fixture_now @@ fun config ->
   let created = match Goal_store.upsert_goal_with_events config ~actor:"creator"
       ~title:"Confirmed criterion" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m"
-      ~due_date:"2026-09-23" ~priority:2 () with
+      ~due_date:(Goal_store.Set_due_date "2026-09-23") ~priority:2 () with
     | Ok (goal, `created, _) -> goal
     | Ok (_, `updated _, _) -> fail "expected a creation"
     | Error error -> fail (write_error_msg error) in
@@ -2051,7 +2051,7 @@ let test_identical_audited_upsert_still_commits () =
           ~id:created.id ());
       (fun () -> Goal_store.upsert_goal_with_events config ~actor:"editor"
           ~id:created.id ~title:"Confirmed criterion" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m"
-          ~due_date:"2026-09-23" ~priority:2 ()) ] in
+          ~due_date:(Goal_store.Set_due_date "2026-09-23") ~priority:2 ()) ] in
   List.iter (fun attempt ->
     let before = available config in
     let previous = List.hd before.goals in

@@ -380,9 +380,11 @@ val validate_state_json : Yojson.Safe.t -> (unit, string) result
     store revision assigned under the Goal lock and survive every mutation. *)
 type upsert_precondition = Unconditional | Require_absent
 
+type due_date_update = Keep_due_date | Clear_due_date | Set_due_date of string
+
 val upsert_goal_with_events :
   Workspace_utils.config -> actor:string -> ?id:string -> ?title:string ->
-  ?measure:Goal_measure.t -> ?procedure:string -> ?due_date:string -> ?priority:int ->
+  ?measure:Goal_measure.t -> ?procedure:string -> ?due_date:due_date_update -> ?priority:int ->
   ?precondition:upsert_precondition ->
   unit -> (goal * [ `created | `updated of goal ] * pending_event list, write_error) result
 (** Creates a new goal when [id] is omitted (mints [goal-<ms>-<4 hex digits>]
@@ -399,9 +401,9 @@ val upsert_goal_with_events :
 
     {!Rejected}:
     - [title] required for new goals (omit / blank on a new goal id).
-    - [due_date] that {!Goal_due.read} cannot read, on a create and on an
-      update alike. Nothing is written. [None] leaves the stored due date as
-      it is; there is no way to clear one here.
+    - [Set_due_date] with a value that {!Goal_due.read} cannot read, on both
+      creation and update. Nothing is written. [Keep_due_date] (the default)
+      preserves the stored date, and [Clear_due_date] removes it.
     - [measure] and a non-blank [procedure] are both required
       whenever the upsert creates a new row — including an explicit
       previously-unknown [id]. The create/update split is decided inside the

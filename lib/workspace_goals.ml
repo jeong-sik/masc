@@ -393,6 +393,14 @@ let goal_upsert_precondition args =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Error ()
 ;;
 
+let goal_upsert_due_date args =
+  match Json_util.assoc_member_opt "due_date" args with
+  | None -> Ok Goal_store.Keep_due_date
+  | Some `Null -> Ok Goal_store.Clear_due_date
+  | Some (`String raw) -> Ok (Goal_store.Set_due_date raw)
+  | Some _ -> Error "due_date must be a calendar date written YYYY-MM-DD or null"
+;;
+
 let handle_goal_upsert_validated ~tool_name ~start_time (ctx : context) args : Tool_result.result =
   (* Lifecycle fields are rejected as soon as they are supplied, before any value
      validation. Validating the value first answered "in_progress" with the enum
@@ -408,6 +416,9 @@ let handle_goal_upsert_validated ~tool_name ~start_time (ctx : context) args : T
   match parse_optional_priority args "priority" with
   | Error err -> validation_error_result ~tool_name ~start_time [ err ]
   | Ok priority ->
+  match goal_upsert_due_date args with
+  | Error detail -> error_result_typed ~tool_name ~start_time ~code:Validation_error detail
+  | Ok due_date ->
   (* RFC a-goal-states-its-measure-as-a-typed-value §2.1: a supplied measure
      is read through Goal_measure's constructors; a malformed one is refused
      here, never defaulted. *)
@@ -426,7 +437,6 @@ let handle_goal_upsert_validated ~tool_name ~start_time (ctx : context) args : T
        validates the merged condition under its authoritative write lock. *)
     let title = Safe_ops.json_string_opt "title" args in
     let procedure = Safe_ops.json_string_opt "procedure" args in
-    let due_date = get_string_opt args "due_date" in
     (match
           Goal_store.upsert_goal_with_events
             ctx.config ~actor:ctx.agent_name ~precondition
@@ -434,7 +444,7 @@ let handle_goal_upsert_validated ~tool_name ~start_time (ctx : context) args : T
             ?title
             ?measure
             ?procedure
-            ?due_date
+            ~due_date
             ?priority
             ()
         with

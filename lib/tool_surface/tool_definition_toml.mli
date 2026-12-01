@@ -135,7 +135,8 @@ val load
     [prompt_hints] / [examples] / [alternatives] string lists, at least one
     of which must be present).
     Accepted param keys: [name], [type] (string | integer | number |
-    boolean | object | array), [required] (bool), [role] ("path", on the
+    boolean | object | array), [nullable] (bool, adds [null] to the JSON
+    Schema type when true), [required] (bool), [role] ("path", on the
     tool's top-level string params only — a projection or nested param
     declaring one is an error; collected into [path_params] and never
     emitted into the schema), [description], [enum]

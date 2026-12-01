@@ -203,10 +203,18 @@ and schema_json ~context pairs =
 
 and typed_schema_json ~context pairs =
   let* declared = find_param_type ~context pairs in
+  let* nullable =
+    match List.assoc_opt "nullable" pairs with
+    | None -> Ok false
+    | Some value -> as_bool ~context:(context ^ ".nullable") value
+  in
+  let base_type = `String (param_type_to_string declared) in
+  let schema_type = if nullable then `List [ base_type; `String "null" ] else base_type in
   let field key value =
     let key_context = sprintf "%s.%s" context key in
     match key with
-    | "type" -> Ok (Some ("type", `String (param_type_to_string declared)))
+    | "type" -> Ok (Some ("type", schema_type))
+    | "nullable" -> Ok None
     | "description" ->
       let* text = as_non_empty_string ~context:key_context value in
       Ok (Some ("description", `String text))

@@ -6,8 +6,9 @@
 
 (** Severity and grep tag for an exception logged via {!log_mcp_exn}.
 
-    Recognised exceptions ([Sys_error] / [Failure] / [Not_found] /
-    [End_of_file] / [Yojson.Json_error] / [Yojson.Safe.Util.Type_error]) are
+    Recognised exceptions ([Sys_error] / [Fs_compat.Append_io_error] /
+    [Failure] / [Not_found] / [End_of_file] / [Yojson.Json_error] /
+    [Yojson.Safe.Util.Type_error]) are
     expected I/O / parse / control-flow outcomes in best-effort side channels
     (telemetry, identity resolution, activity-graph emit) and stay at [Info].
     Any other exception is unrecognised: tagged ["[UNEXPECTED] "] and raised to
@@ -17,7 +18,7 @@
     unrecoverable faults (docs/spec/18-log-severity-taxonomy.md § 2 / § 3.6). *)
 let mcp_exn_level_and_tag exn : Log.level * string =
   match exn with
-  | Sys_error _ | Failure _ | Not_found | End_of_file
+  | Sys_error _ | Fs_compat.Append_io_error _ | Failure _ | Not_found | End_of_file
   | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> (Log.Info, "")
   | _ -> (Log.Warn, "[UNEXPECTED] ")
 

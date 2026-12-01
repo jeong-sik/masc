@@ -24,6 +24,8 @@ let mcp_exn_cases () =
   Alcotest.check pair "Failure → Info" (Log.Info, "") (f (Failure "boom"));
   Alcotest.check pair "Not_found → Info" (Log.Info, "") (f Not_found);
   Alcotest.check pair "Sys_error → Info" (Log.Info, "") (f (Sys_error "fd"));
+  Alcotest.check pair "append I/O → Info" (Log.Info, "")
+    (f (Fs_compat.Append_io_error { errno = Some Unix.ENOSPC; detail = "activity.jsonl" }));
   Alcotest.check pair "End_of_file → Info" (Log.Info, "") (f End_of_file);
   (* Anything else is unrecognised: tagged + raised to Warn (not Error — the
      side channel still recovers). *)

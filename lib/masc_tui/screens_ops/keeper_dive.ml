@@ -126,16 +126,10 @@ let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
     if String.equal (String.trim text) "" then
       if is_partial then redacted_row () else []
     else
-      let approx_toks = Int.max 1 (String.length text / 4) in
-      let partial_suffix =
-        if is_partial then
-          say_in lang ~ko:" · 일부 비공개" ~en:" · partially redacted"
-        else ""
-      in
       let lbl =
-        say_in lang
-          ~ko:(Printf.sprintf "추론 · %d tok%s" approx_toks partial_suffix)
-          ~en:(Printf.sprintf "Thinking · %d tok%s" approx_toks partial_suffix)
+        if is_partial then
+          say_in lang ~ko:"추론 · 일부 비공개" ~en:"Thinking · partially redacted"
+        else say_in lang ~ko:"추론" ~en:"Thinking"
       in
       match mode with
       | Fleet_store.Thinking_hidden -> []
@@ -1057,38 +1051,28 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
   | None -> ());
   (* 1. Keeper Thinking / Reasoning: Violet ▎ (status_ai) + ✦ (Ai_spark) + Tier-4 italic! *)
   if sp.show_thinking then begin
-    let approx_toks = Int.max 1 (String.length buf.thinking / 4) in
+    let label = Ops_common.say model ~ko:"추론" ~en:"Thinking" in
     match model.fleet.chat_thinking_mode with
     | Fleet_store.Thinking_hidden -> ()
     | Fleet_store.Thinking_folded ->
-        let lbl =
-          Ops_common.say model
-            ~ko:(Printf.sprintf "추론 · %d tok" approx_toks)
-            ~en:(Printf.sprintf "Thinking · %d tok" approx_toks)
-        in
         push
           (single_span_row ~rail_rgb:theme.status_ai
              ~prefix:
                (Glyph.to_utf8 Glyph.Expand_closed ^ " "
                 ^ Glyph.to_utf8 Glyph.Ai_spark ^ " ")
-             ~prefix_fg:theme.status_ai ~prefix_attrs:Attr.bold ~text:lbl
+             ~prefix_fg:theme.status_ai ~prefix_attrs:Attr.bold ~text:label
              ~text_fg:theme.text_muted ~attrs:Attr.italic
              ~right_meta:
                (Ops_common.say model ~ko:"[Alt+T] 펼치기" ~en:"[Alt+T] expand")
              ~right_meta_fg:theme.text_muted ~right_meta_attrs:Attr.italic
              ~bg_rgb:base_bg ())
     | Fleet_store.Thinking_full ->
-        let hdr =
-          Ops_common.say model
-            ~ko:(Printf.sprintf "추론 · %d tok" approx_toks)
-            ~en:(Printf.sprintf "Thinking · %d tok" approx_toks)
-        in
         push
           (single_span_row ~rail_rgb:theme.status_ai
              ~prefix:
                (Glyph.to_utf8 Glyph.Expand_open ^ " "
                 ^ Glyph.to_utf8 Glyph.Ai_spark ^ " ")
-             ~prefix_fg:theme.status_ai ~prefix_attrs:Attr.bold ~text:hdr
+             ~prefix_fg:theme.status_ai ~prefix_attrs:Attr.bold ~text:label
              ~text_fg:theme.status_ai ~attrs:Attr.bold ~bg_rgb:base_bg ());
         let think_lines =
           Chat_transcript.thinking_body_lines ~theme ~width buf.thinking

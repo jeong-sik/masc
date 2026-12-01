@@ -2963,7 +2963,8 @@ let test_broadcast_records_external_credential_origin () =
     let result =
       Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
         ~bearer:(Masc_test_deps.door_bearer ~base_path (Some token)) state
-        ~name:"masc_broadcast" ~arguments:(`Assoc [ "content", `String content ])
+        ~name:"masc_broadcast"
+        ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
     in
     if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
     match Masc.Workspace.get_messages_matching config ~since_seq:0 ~limit:2

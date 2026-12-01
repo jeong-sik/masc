@@ -19,6 +19,8 @@ type reader_failure =
   | Stt_failed of Voice_bridge.transcription_error
   | Empty_transcript
   | Pdf_failed of Verification_pdf_inspection.error
+  | Document_refused of Document_renderer.refusal
+  | Document_unavailable of Document_renderer.unavailable
   | Empty_extraction
   | Empty_reading
 
@@ -33,16 +35,21 @@ val reader :
 type resolution_failure =
   | No_matching_reader
   | Stt_unavailable of Voice_bridge.transcription_error
+  | Document_renderer_unavailable of Document_renderer.unavailable
 
 type resolver =
   kind:kind -> media_type:string -> (reader, resolution_failure) result
 
 val production_readers : base_path:string -> resolver
-(** Resolves the current built-in STT or PDF reader. STT captures its endpoint
-    and model declaration before cache lookup and executes that same snapshot.
-    Its identity does not pin credential values, remote implementations or
-    local executable/model file contents. Other document formats have no
-    matching reader. This is not the external-service reader registry. *)
+(** Resolves the current built-in STT, PDF ([builtin.pdf_text]), or 8-format
+    Office/HWP document ([builtin.document_text]) reader. STT and
+    [builtin.document_text] capture their declaration/renderer identity before
+    cache lookup and execute that same snapshot. *)
+
+val production_readers_with_runner :
+  document_runner:Document_renderer.runner -> base_path:string -> resolver
+(** Like {!production_readers}, using an explicit {!Document_renderer.runner}
+    for deterministic verification. *)
 
 type original_reference = private
   { request_id : string; original_digest : string; execution_id : string }

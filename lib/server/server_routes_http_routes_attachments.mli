@@ -25,7 +25,24 @@
       permitted, while non-admin [Bearer] callers must hold an active ephemeral
       pin for the attachment ([403 Forbidden] otherwise).
     - [GET /api/v1/attachments/<id>/meta] ([CanReadState], same ephemeral scope):
-      returns [200 OK] [{ "ok": true, "data": <meta_wire_json> }]. *)
+      returns [200 OK] [{ "ok": true, "data": <meta_wire_json> }].
+    - [GET /api/v1/attachments/<id>/rendition] ([CanReadState], same ephemeral
+      scope): returns [200 OK] [{ "ok": true, "data": <outcome_json> }] for any
+      supported document attachment ([415 not_a_document] otherwise).
+      [Rendered] and [Refused] carry [Cache-Control: private, no-cache] and a
+      renderer-bound [ETag] with conditional [304 Not Modified]; [Unavailable]
+      carries [Cache-Control: no-store] and no [ETag].
+    - [GET /api/v1/attachments/<id>/pages/<n>] ([CanReadState], optional
+      [?max_px=N]): returns page [n] PNG ([image/png]) with renderer-bound
+      [ETag], [Cache-Control: private, no-cache], and conditional [304].
+    - [GET /api/v1/attachments/<id>/rendition.pdf] ([CanReadState], optional
+      [?download=1]): returns rendered [application/pdf] (appending [.pdf] to
+      non-PDF filenames on download) with renderer-bound [ETag] and [304].
+    - [GET /api/v1/attachments/<id>/text] ([CanReadState]): returns extracted
+      [text/markdown; charset=utf-8] for non-PDF documents ([404
+      pdf_text_not_served] for PDF). Every rendition route attaches
+      [X-Content-Type-Options: nosniff] and
+      [Content-Security-Policy: default-src 'none'; sandbox]. *)
 
 (** Who a response with stored attachment bytes goes to. It decides the cache
     and CORS headers, errors included. *)
@@ -95,12 +112,24 @@ val serve_get_subpath :
   Httpun.Request.t ->
   Http_reqd.t ->
   unit
-(** [GET /api/v1/attachments/<id>] and [<id>/meta] for a caller the route has
-    already admitted. [may_read] decides each attachment found; a refusal
-    answers [403 forbidden_ephemeral_scope]. The single-user route passes the
-    token rule above; {!Server_account_dashboard_bridge} passes its own.
-    [extra_headers] go on every byte response and its [304]; the account
-    server adds [Vary: Cookie] so that a browser asks again once the session
-    cookie changes. *)
+(** [GET /api/v1/attachments/<id>], [<id>/meta], [<id>/rendition],
+    [<id>/pages/<n>], [<id>/rendition.pdf], and [<id>/text] for a caller the
+    route has already admitted. [may_read] decides each attachment found; a
+    refusal answers [403 forbidden_ephemeral_scope]. The single-user route
+    passes the token rule above; {!Server_account_dashboard_bridge} passes its
+    own. [extra_headers] go on every byte/rendition response and its [304]; the
+    account server adds [Vary: Cookie] so that a browser asks again once the
+    session cookie changes. *)
+
+val serve_get_subpath_with_runner :
+  ?runner:Document_renderer.runner ->
+  may_read:(Attachment_store.t -> Attachment_store.meta -> bool) ->
+  extra_headers:(string * string) list ->
+  base_path:string ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+(** Same as {!serve_get_subpath}, with an injectable {!Document_renderer.runner}
+    for deterministic tests. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

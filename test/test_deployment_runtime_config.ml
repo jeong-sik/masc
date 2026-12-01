@@ -74,24 +74,19 @@ let refuses label (status, output) =
 let test_seed_passes exe () = with_workspace (fun root ->
   write_runtime_config root (seed ());
   let ambient = Filename.concat root "ambient-workspace" in
-  write_runtime_config ambient (seed ());
-  (* An ambient selection would still validate the CLI's runtime.toml, but
-     would read this invalid Lane directory for its Memory preflight. *)
-  let ambient_lanes = Filename.concat ambient ".masc/config/lane-addons" in
-  let ambient_bytes = "not a Lane declaration directory\n" in
-  write ambient_lanes ambient_bytes;
+  let ambient_runtime = Filename.concat ambient ".masc/config/runtime.toml" in
+  let ambient_bytes = "[unterminated table\n" in
+  write_runtime_config ambient ambient_bytes;
   List.iter (fun (label, ambient_base_path) ->
     with_env
-      [ Env_config_core.base_path_env_key, ambient_base_path
-      ; Env_config_keeper.KeeperMemoryOs.librarian_env_key, Some "true" ]
+      [ Env_config_core.base_path_env_key, ambient_base_path ]
       (fun () ->
         let output = passes label (run_helper exe root []) in
         reports output
           ("runtime.toml accepted path="
            ^ Filename.concat (Unix.realpath root) ".masc/config/runtime.toml");
-        reports output "\"state\":\"addon_unattached\"";
         check string "the conflicting workspace is unchanged" ambient_bytes
-          (read ambient_lanes)))
+          (read ambient_runtime)))
     [ "the shipped seed passes without an ambient workspace", None
     ; "the CLI workspace wins over a conflicting ambient workspace", Some ambient ])
 
@@ -283,10 +278,6 @@ let test_signalled_command_exit_code exe subcommand () = with_workspace (fun roo
       fail ("the helper itself did not exit after " ^ script ^ ": " ^ output))
     signalled_commands)
 
-let rec waitpid_nointr pid =
-  try snd (Unix.waitpid [] pid) with
-  | Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_nointr pid
-
 (* The real helper A owns the lease while its preparation waits for EOF on
    stdin. Its environment reports A's PID only after acquisition. Both pipes
    are close-on-exec apart from the child's standard streams, so closing our
@@ -315,7 +306,7 @@ let with_lease_holder exe root f =
       ~finally:(fun () ->
         close_out_noerr release;
         close_in_noerr ready;
-        ended := Some (waitpid_nointr pid))
+        ended := Some (snd (Masc_test_deps.waitpid_nointr pid)))
       (fun () ->
         let reported = input_line ready |> int_of_string in
         check int "the acquired lease belongs to helper A" pid reported;

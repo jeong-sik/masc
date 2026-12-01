@@ -298,6 +298,8 @@ related: []
   - 닫는 때: 턴 끝(`masc.KEEPER_TURN_FINISHED`·`_FAILED` 앞), provider 재시도(`masc.KEEPER_PROVIDER_RETRY` 앞), run 끝 앞.
     - 끝이 journal 에 남지 않은 턴의 item 은 다음 `RUN_STARTED` 앞에서 닫는다. 그 item 은 앞 턴의 것이라 새 턴 안에서 닫지 않는다.
       - 다음 턴 없이 run 이 끝나면(재시작이 큐로 되돌린 operation 의 취소) run 끝 앞에서 닫는다(`operation_run_close`).
+      - live 도 같다. 새 턴의 live projection(observer 와 Dashboard·Gate adapter)은 그 턴의 첫 seq 앞까지 journal 을 fold 한 상태에서 시작한다(`resumed_projections`). 그래서 재시작 뒤 다시 실행된 턴의 `Run_started` 가 live 에서도 재생과 같은 `_END` 를 같은 위치로 낸다. 첫 seq 뒤의 줄은 fold 에 넣지 않으므로, 새 턴이 journal 에 쓰기 시작한 뒤에 읽어도 같다.
+      - run 끝의 `_END` 와 끝은 모든 live sink 에 먼저 넣고 observer 에 보낸다. live push 는 멈추지 않으므로 heartbeat 의 끝이 그 사이에 끼지 않는다.
     - 다른 응답의 글이나 thinking 이 오면 열린 message·reasoning 을 먼저 닫는다. block 의 `masc.KEEPER_CONTENT_BLOCK_STOP` 은 그 block 의 reasoning 을 닫는다. journal 의 `Text_message_end` 는 열린 message 를 닫는다.
     - 닫는 순서는 reasoning, message, tool call(시작한 순서)이다.
     - Owner 가 settle 때 journal 에 쓴 오류는 재생이 그 seq 에 내는 frame 을 journal 에서 다시 읽어 보낸다. 닫는 `_END` 들과 `masc.KEEPER_TURN_FAILED` 가 live·observer·재생에서 같은 위치를 가진다(`publish_settled_operation`). 그 뒤의 `RUN_ERROR` 는 기록에서 만들고 위치가 없다.
@@ -499,6 +501,7 @@ related: []
      - 다섯째 PR: run 끝을 보내는 모든 길이 journal 에 열린 채 남은 item 을 먼저 닫는다(#55930·#55963 리뷰 P2). 기록한 응답에 「끊긴 턴 뒤 큐 취소」를 더한다.
      - 여섯째 PR: 첨부 fixture 를 store meta 길로 만들고, projection 과 같은 손 case 를 지운다(#55964 리뷰 P2·P3-2).
      - 일곱째 PR: `masc.MASC_EVENT` fixture 를 `/ag-ui/events` 의 frame 함수로 만든다(#55964 리뷰 P3-1).
+     - 여덟째 PR: 재시작 뒤 다시 실행된 operation 의 live projection 을 journal fold 에서 시작한다(#55970 리뷰 P2).
      - TUI `fleet_store` 는 run 끝(`Chunk_turn_done`·`Chunk_run_cancelled`·`Chunk_error`)에서 stream 을 닫는다. 응답 머리의 끝 상태(`Succeeded`·`Failed`·`Cancelled`)로는 닫지 않으므로, 끝난 operation 에 붙어도 재생 frame 과 실패 메시지를 받는다. 이 RFC 전에는 머리로 닫았다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**

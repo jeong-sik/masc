@@ -425,13 +425,23 @@ let test_openai_normal_finish_stays_a_chunk () =
     Alcotest.fail "a stop finish must stay a chunk"
 ;;
 
-let test_parse_invalid_json () =
-  match Agent_core.Llm_provider.Streaming.parse_sse_event None "not json at all" with
-  | Some (SSEParseFailed { raw; reason }) ->
-    Alcotest.(check string) "raw" "not json at all" raw;
-    Alcotest.(check bool) "reason is present" true (String.length reason > 0)
-  | Some _ -> Alcotest.fail "expected SSEParseFailed for invalid JSON"
-  | None -> Alcotest.fail "parse returned None"
+let test_parse_invalid_payloads () =
+  let check_failure (event_type, payload, expected_reason) =
+    match Agent_core.Llm_provider.Streaming.parse_sse_event event_type payload with
+    | Some (SSEParseFailed { raw; reason }) ->
+      Alcotest.(check string) "raw frame" payload raw;
+      (match expected_reason with
+       | Some expected -> Alcotest.(check string) "reason" expected reason
+       | None -> Alcotest.(check bool) "JSON decoder supplied a reason" true (reason <> ""))
+    | Some _ | None -> Alcotest.failf "invalid frame was not reported: %s" payload
+  in
+  List.iter check_failure
+    [ None, "not json at all", None
+    ; None, {|{"id":"foo"}|}, Some "sse_event_type_missing"
+    ; Some "  ", "{}", Some "sse_event_type_blank"
+    ; None, {|{"type":42}|}, Some "sse_event_type_not_string"
+    ; Some "ping", "[]", Some "sse_payload_must_be_object"
+    ]
 ;;
 
 let test_parse_unknown_event_type () =
@@ -805,7 +815,7 @@ let () =
         ; test_case "message_stop" `Quick test_parse_message_stop
         ; test_case "ping" `Quick test_parse_ping
         ; test_case "error_event" `Quick test_parse_error_event
-        ; test_case "invalid_json" `Quick test_parse_invalid_json
+        ; test_case "invalid frames preserve payload and reason" `Quick test_parse_invalid_payloads
         ; test_case "unknown_event_type" `Quick test_parse_unknown_event_type
         ; test_case "message_start_with_cache" `Quick test_parse_message_start_with_cache
         ; test_case "explicit_event_type" `Quick test_parse_with_explicit_event_type

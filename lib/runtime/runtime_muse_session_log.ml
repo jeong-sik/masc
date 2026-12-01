@@ -91,7 +91,7 @@ let rec error_to_string = function
       marked_at
   | Slice_too_large { bytes } ->
     Printf.sprintf
-      "the prompt added %d bytes to the journal, over the %d byte read limit"
+      "the journal read needs %d bytes, over the %d byte read limit"
       bytes
       max_slice_bytes
   | Unsupported_schema { record; found; supported } ->
@@ -202,8 +202,23 @@ let mark root ~session_id =
 (* Returns the file offset of the first byte read and the bytes up to the end
    of the file as it is now. One byte before the mark is read as well: it
    tells whether the mark fell between two records. *)
+let read_range ~path ic ~start ~bytes =
+  In_channel.seek ic (Int64.of_int start);
+  match In_channel.really_input_string ic bytes with
+  | Some contents -> Ok contents
+  | None ->
+    Error
+      (Read_failed { path; detail = "the file ended before the length it had when read" })
+;;
+
+let read_journal ~path reader =
+  match In_channel.with_open_bin path reader with
+  | result -> result
+  | exception Sys_error detail -> Error (Read_failed { path; detail })
+;;
+
 let read_slice { path; offset } =
-  let read ic =
+  read_journal ~path (fun ic ->
     let size = Int64.to_int (In_channel.length ic) in
     if size < offset
     then Error (Journal_shrank { path; marked_at = offset; size })
@@ -211,16 +226,8 @@ let read_slice { path; offset } =
     then Error (Slice_too_large { bytes = size - offset })
     else (
       let start = max 0 (offset - 1) in
-      In_channel.seek ic (Int64.of_int start);
-      match In_channel.really_input_string ic (size - start) with
-      | Some slice -> Ok (start, slice)
-      | None ->
-        Error
-          (Read_failed { path; detail = "the file ended before the length it had when read" }))
-  in
-  match In_channel.with_open_bin path read with
-  | result -> result
-  | exception Sys_error detail -> Error (Read_failed { path; detail })
+      let* slice = read_range ~path ic ~start ~bytes:(size - start) in
+      Ok (start, slice)))
 ;;
 
 (* The newline-terminated lines of [slice] that begin at or after [offset],
@@ -429,22 +436,23 @@ let decode_record ~byte_offset json =
   | Some _ | None -> Ok None
 ;;
 
+let decode_line ~byte_offset line =
+  if String.equal line "" then Ok None
+  else
+    match Yojson.Safe.from_string line with
+    | json -> decode_record ~byte_offset json
+    | exception Yojson.Json_error detail -> Error (Malformed_record { byte_offset; detail })
+;;
+
 let decode_lines lines =
   List.fold_left
     (fun records (byte_offset, line) ->
        let* records = records in
-       if line = ""
-       then Ok records
-       else (
-         match Yojson.Safe.from_string line with
-         | exception Yojson.Json_error detail ->
-           Error (Malformed_record { byte_offset; detail })
-         | json ->
-           let* decoded = decode_record ~byte_offset json in
-           Ok
-             (match decoded with
-              | Some record -> record :: records
-              | None -> records)))
+       let* decoded = decode_line ~byte_offset line in
+       Ok
+         (match decoded with
+          | Some record -> record :: records
+          | None -> records))
     (Ok [])
     lines
   |> Result.map List.rev
@@ -656,25 +664,59 @@ let read_turn m =
 
 (* ── What the session held when it was left ──────────────────────────────── *)
 
-(* How much of a journal's end {!last_request} reads. After a prompt's last
-   model request the host writes that run's end, its hooks, reminders and
-   observer links: at most 279,592 bytes, and at most 17,996 for half of them,
-   in 47 journals of muse acp 1.4.25 on 2026-11-26. *)
-let last_request_window_bytes = 4 * 1024 * 1024
+(* Bound each I/O read while looking for separators. A record crossing a
+   block is read by its exact byte range once both ends are known. *)
+let last_request_block_bytes = 64 * 1024
 
-let last_request root ~session_id =
-  let* { path; offset = size } = mark root ~session_id in
-  let* records = read_records { path; offset = max 0 (size - last_request_window_bytes) } in
-  Ok
-    (List.fold_left
-       (fun newest record ->
-          match record with
-          | Model_completed { counts; _ } -> Some counts
-          | Run_started _
-          | Run_terminal _
-          | Review_completed _
-          | Observer_linked _
-          | Compaction_installed _ -> newest)
-       None
-       records)
+let last_request_in_journal ~between_reads ~path ic =
+  let read ~start ~bytes =
+    between_reads ();
+    read_range ~path ic ~start ~bytes
+  in
+  let read_request ~block_start ~block ~start ~stop =
+    let bytes = stop - start in
+    let* line =
+      if bytes > max_slice_bytes then Error (Slice_too_large { bytes })
+      else if stop <= block_start + String.length block
+      then Ok (String.sub block (start - block_start) bytes)
+      else read ~start ~bytes
+    in
+    let* record = decode_line ~byte_offset:start line in
+    match record with
+    | Some (Model_completed { counts; _ }) -> Ok (Some counts)
+    | Some
+        (Run_started _ | Run_terminal _ | Review_completed _
+        | Observer_linked _ | Compaction_installed _)
+    | None -> Ok None
+  in
+  let rec read_block ~before ~record_end =
+    let block_start = max 0 (before - last_request_block_bytes) in
+    let* block = read ~start:block_start ~bytes:(before - block_start) in
+    let rec scan ~index ~record_end =
+      match String.rindex_from_opt block index '\n' with
+      | Some newline ->
+        let separator = block_start + newline in
+        let* request =
+          match record_end with
+          | None -> Ok None
+          | Some stop -> read_request ~block_start ~block ~start:(separator + 1) ~stop
+        in
+        (match request with
+         | Some _ -> Ok request
+         | None -> scan ~index:(newline - 1) ~record_end:(Some separator))
+      | None when block_start > 0 -> read_block ~before:block_start ~record_end
+      | None ->
+        (match record_end with
+         | None -> Ok None
+         | Some stop -> read_request ~block_start ~block ~start:0 ~stop)
+    in
+    scan ~index:(String.length block - 1) ~record_end
+  in
+  let size = Int64.to_int (In_channel.length ic) in
+  read_block ~before:size ~record_end:None
+;;
+
+let last_request ?(between_reads = fun () -> ()) root ~session_id =
+  let* path = locate root ~session_id in
+  read_journal ~path (last_request_in_journal ~between_reads ~path)
 ;;

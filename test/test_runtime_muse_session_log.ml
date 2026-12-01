@@ -1190,6 +1190,38 @@ let test_last_request_is_the_newest_request_at_the_end_of_the_journal () =
       (Result.map ignore (Log.last_request root ~session_id:"no-such-session")))
 ;;
 
+let test_last_request_searches_past_later_records () =
+  with_data_home (fun data_home ->
+    let root = root_of data_home in
+    let path = journal_path data_home ~day:"2026/11/25" ~id:session_id in
+    let initial = "{\n" ^ text ~first:0 ~last:last_line in
+    write_file path initial;
+    let expected =
+      Some (counts ~input:23654 ~output:20 ~cache_read:23412 ~reasoning:4)
+    in
+    let review = fixture_lines.(run_2_review) in
+    let large_review = String.make (128 * 1024) ' ' ^ review ^ "\n" in
+    append_file path large_review;
+    let review_row = review ^ "\n" in
+    let review_count = (4 * 1024 * 1024 / String.length review_row) + 1 in
+    let later_reviews = String.concat "" (List.init review_count (fun _ -> review_row)) in
+    append_file path later_reviews;
+    check (option counts_t) "later reviews leave the model request visible"
+      expected (last_request_ok root ~id:session_id);
+    let unfinished_start =
+      String.length initial + String.length large_review + String.length later_reviews
+    in
+    append_file path ("{" ^ String.make (128 * 1024) ' ');
+    check (option counts_t) "an unfinished final row is ignored"
+      expected (last_request_ok root ~id:session_id);
+    append_file path "\n";
+    match Log.last_request root ~session_id with
+    | Error (Log.Malformed_record { byte_offset; _ }) ->
+      check int "the failure reports the row's file offset" unfinished_start byte_offset
+    | Error err -> failf "expected a malformed record: %s" (Log.error_to_string err)
+    | Ok _ -> fail "a malformed complete row hides the newest request")
+;;
+
 let () =
   run
     "runtime_muse_session_log"
@@ -1259,6 +1291,10 @@ let () =
             "reads the newest request at the end of the journal"
             `Quick
             test_last_request_is_the_newest_request_at_the_end_of_the_journal
+        ; test_case
+            "resume finds the last model request beyond later journal records"
+            `Quick
+            test_last_request_searches_past_later_records
         ] )
     ; ( "observers"
       , [ test_case

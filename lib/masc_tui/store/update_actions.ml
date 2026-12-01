@@ -8491,6 +8491,8 @@ and execute_action ~now (m : Model.t) action =
                  ~en:"Reset pane split and sidebar width to defaults")
               next
           , [] )
+  | Keymap.Cycle_doc_tab dir -> Update_nav.cycle_knowledge_doc_tab dir m
+  | Keymap.Close_doc_tab -> Update_nav.close_knowledge_doc_tab m
   | Keymap.Step_context_item dir -> (
       let delta = match dir with Keymap.Prev -> -1 | Keymap.Next -> 1 in
       match active_keeper_for_context m with

@@ -187,6 +187,15 @@ type keeper_memory_subview =
   | Kmem_facts_tree
   | Kmem_journal
 
+type doc_tab_key =
+  | Tab_wiki of string
+  | Tab_artifact of string
+
+type doc_tabs = {
+  open_tabs : doc_tab_key list;
+  active : doc_tab_key option;
+}
+
 type t = {
   active_tab : Nav.knowledge_tab;
   board_recovery : Board_recovery.t;
@@ -223,6 +232,8 @@ type t = {
   artifact_checks : Wire_knowledge.artifact_check list Observed.t;
   artifact_search_query : string;
   artifact_search_match_idx : int;
+  wiki_doc_tabs : doc_tabs;
+  artifact_doc_tabs : doc_tabs;
   world_memory : Wire_knowledge.world_memory Observed.t;
   memory_diffs : Wire_knowledge.memory_diff Observed.t Memory_diff_map.t;
   memory_os_internals :
@@ -271,6 +282,126 @@ type t = {
   filter_query : string;
 }
 
+let max_open_doc_tabs = 6
+
+let empty_doc_tabs = { open_tabs = []; active = None }
+
+let equal_doc_tab_key a b =
+  match (a, b) with
+  | Tab_wiki x, Tab_wiki y -> String.equal x y
+  | Tab_artifact x, Tab_artifact y -> String.equal x y
+  | Tab_wiki _, Tab_artifact _ | Tab_artifact _, Tab_wiki _ -> false
+
+let doc_tab_id = function
+  | Tab_wiki slug -> slug
+  | Tab_artifact id -> id
+
+let doc_tabs_for tab t =
+  match tab with
+  | Nav.Knowledge_wiki -> t.wiki_doc_tabs
+  | Nav.Knowledge_artifacts -> t.artifact_doc_tabs
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> empty_doc_tabs
+
+let open_doc_tabs_for tab t = (doc_tabs_for tab t).open_tabs
+
+let active_doc_tab_for tab t = (doc_tabs_for tab t).active
+
+let has_open_doc_tabs_for tab t = (doc_tabs_for tab t).open_tabs <> []
+
+let rec trim_doc_tabs_to_cap xs =
+  if List.length xs <= max_open_doc_tabs then xs
+  else
+    match xs with
+    | [] -> []
+    | _ :: rest -> trim_doc_tabs_to_cap rest
+
+let record_doc_tab_in (tabs : doc_tabs) (key : doc_tab_key) : doc_tabs =
+  if String.equal (String.trim (doc_tab_id key)) "" then tabs
+  else if List.exists (equal_doc_tab_key key) tabs.open_tabs then
+    { tabs with active = Some key }
+  else
+    let open_tabs = trim_doc_tabs_to_cap (tabs.open_tabs @ [ key ]) in
+    { open_tabs; active = Some key }
+
+let record_doc_tab (key : doc_tab_key) t =
+  match key with
+  | Tab_wiki _ ->
+      { t with wiki_doc_tabs = record_doc_tab_in t.wiki_doc_tabs key }
+  | Tab_artifact _ ->
+      { t with artifact_doc_tabs = record_doc_tab_in t.artifact_doc_tabs key }
+
+let clear_artifact_doc_tabs t =
+  { t with artifact_doc_tabs = empty_doc_tabs }
+
+let index_of_doc_tab key xs =
+  let rec loop i = function
+    | [] -> None
+    | x :: rest ->
+        if equal_doc_tab_key x key then Some i else loop (i + 1) rest
+  in
+  loop 0 xs
+
+let doc_exists_in_backing_list t = function
+  | Tab_wiki slug -> (
+      match Observed.to_option t.wiki_index with
+      | None -> true
+      | Some idx ->
+          List.exists
+            (fun (p : Wire_knowledge.wiki_page_summary) ->
+              String.equal p.slug slug)
+            idx.pages)
+  | Tab_artifact id -> (
+      match Observed.to_option t.artifacts with
+      | None -> true
+      | Some items ->
+          List.exists
+            (fun (a : Wire_knowledge.artifact_entry) -> String.equal a.id id)
+            items)
+
+let prune_doc_tabs ~exists (tabs : doc_tabs) : doc_tabs =
+  let kept = List.filter exists tabs.open_tabs in
+  if List.length kept = List.length tabs.open_tabs then tabs
+  else
+    let next_active =
+      match tabs.active with
+      | None -> None
+      | Some a -> (
+          if exists a && List.exists (equal_doc_tab_key a) kept then Some a
+          else
+            match index_of_doc_tab a tabs.open_tabs with
+            | None -> List.nth_opt kept 0
+            | Some old_idx -> (
+                let after =
+                  tabs.open_tabs
+                  |> List.mapi (fun i k -> (i, k))
+                  |> List.find_map (fun (i, k) ->
+                         if i > old_idx && exists k then Some k else None)
+                in
+                match after with
+                | Some _ -> after
+                | None -> (
+                    match List.rev kept with
+                    | last :: _ -> Some last
+                    | [] -> None)))
+    in
+    { open_tabs = kept; active = next_active }
+
+let prune_domain_tabs tab t =
+  match tab with
+  | Nav.Knowledge_wiki ->
+      let wiki_doc_tabs =
+        prune_doc_tabs ~exists:(doc_exists_in_backing_list t) t.wiki_doc_tabs
+      in
+      if wiki_doc_tabs == t.wiki_doc_tabs then t else { t with wiki_doc_tabs }
+  | Nav.Knowledge_artifacts ->
+      let artifact_doc_tabs =
+        prune_doc_tabs ~exists:(doc_exists_in_backing_list t)
+          t.artifact_doc_tabs
+      in
+      if artifact_doc_tabs == t.artifact_doc_tabs then t
+      else { t with artifact_doc_tabs }
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
+
 let empty =
   {
     active_tab = Nav.Knowledge_board;
@@ -307,6 +438,8 @@ let empty =
     artifact_checks = Observed.unreported;
     artifact_search_query = "";
     artifact_search_match_idx = 0;
+    wiki_doc_tabs = empty_doc_tabs;
+    artifact_doc_tabs = empty_doc_tabs;
     world_memory = Observed.unreported;
     memory_diffs = Memory_diff_map.empty;
     memory_os_internals = String_map.empty;
@@ -778,7 +911,59 @@ let index_of_wiki_slug slug (pages : Wire_knowledge.wiki_page_summary list) =
   in
   find 0 pages
 
-let set_tab active_tab t =
+let sync_wiki_selection_to_slug ~allow_clear_filter slug t =
+  if not (Nav.equal_knowledge_tab t.active_tab Nav.Knowledge_wiki) then t
+  else
+    let already_selected =
+      Option.equal String.equal
+        (Option.map
+           (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+           (selected_wiki_page t))
+        (Some slug)
+    in
+    if already_selected then t
+    else
+      match Observed.to_option t.wiki_index with
+      | None ->
+          {
+            t with
+            detail_scroll_offset = 0;
+            pending_wiki_jump_slug = Some slug;
+            pending_wiki_edit_slug = None;
+            wiki_reading = None;
+          }
+      | Some _ -> (
+          if not (doc_exists_in_backing_list t (Tab_wiki slug)) then t
+          else
+            let apply_idx base idx =
+              let header_row, vis_row =
+                visual_row_for_selection base ~selected_index:idx
+              in
+              let scroll_offset =
+                adjust_grouped_scroll ~scroll:base.scroll_offset ~header_row
+                  vis_row
+              in
+              {
+                base with
+                selected_index = idx;
+                scroll_offset;
+                detail_scroll_offset = 0;
+                pending_wiki_jump_slug = None;
+                pending_wiki_edit_slug = None;
+                wiki_reading = None;
+              }
+            in
+            match index_of_wiki_slug slug (wiki_display_pages t) with
+            | Some idx -> apply_idx t idx
+            | None -> (
+                if not allow_clear_filter then t
+                else
+                  let cleared = { t with filter_query = "" } in
+                  match index_of_wiki_slug slug (wiki_display_pages cleared) with
+                  | Some idx -> apply_idx cleared idx
+                  | None -> t))
+
+let set_tab_raw active_tab t =
   let memory_diff_window, prev_window_before_pin =
     if Nav.equal_knowledge_tab active_tab Nav.Knowledge_memory then
       (t.memory_diff_window, t.prev_window_before_pin)
@@ -814,14 +999,6 @@ let set_tab active_tab t =
     memory_diagram = None;
     pending_wiki_edit_slug = None;
   }
-
-let cycle_tab dir t =
-  let next_tab =
-    match dir with
-    | Keymap.Next -> Nav.next_knowledge_tab t.active_tab
-    | Keymap.Prev -> Nav.prev_knowledge_tab t.active_tab
-  in
-  set_tab next_tab t
 
 let toggle_signal_only t =
   {
@@ -1985,6 +2162,7 @@ let mark_thread_failed ?target ~at ~reason ~retryable t =
 
 let apply_wiki_index ~observed_at idx t =
   let on_wiki = Nav.equal_knowledge_tab t.active_tab Nav.Knowledge_wiki in
+  let was_unloaded = Option.is_none (Observed.to_option t.wiki_index) in
   let prev_slug =
     if on_wiki then
       Option.map
@@ -1997,6 +2175,7 @@ let apply_wiki_index ~observed_at idx t =
       t with
       wiki_index = Observed.settle (Observed.answer ~observed_at idx) t.wiki_index;
     }
+    |> prune_domain_tabs Nav.Knowledge_wiki
   in
   if not on_wiki then next
   else
@@ -2020,18 +2199,41 @@ let apply_wiki_index ~observed_at idx t =
     let scroll_offset =
       adjust_grouped_scroll ~scroll:next.scroll_offset ~header_row vis_row
     in
+    let next_slug =
+      Option.map
+        (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+        (List.nth_opt display selected_index)
+    in
     let detail_scroll_offset =
       match jumped with
       | Some _ -> 0
-      | None -> next.detail_scroll_offset
+      | None ->
+          if Option.equal String.equal prev_slug next_slug then
+            next.detail_scroll_offset
+          else 0
     in
-    {
-      next with
-      selected_index;
-      scroll_offset;
-      detail_scroll_offset;
-      pending_wiki_jump_slug = None;
-    }
+    let updated =
+      {
+        next with
+        selected_index;
+        scroll_offset;
+        detail_scroll_offset;
+        pending_wiki_jump_slug = None;
+      }
+    in
+    let should_record =
+      Option.is_some jumped
+      || (was_unloaded && updated.wiki_doc_tabs.open_tabs = [])
+    in
+    if should_record then
+      match selected_wiki_page updated with
+      | Some p -> record_doc_tab (Tab_wiki p.slug) updated
+      | None -> updated
+    else
+      match active_doc_tab_for Nav.Knowledge_wiki updated with
+      | Some (Tab_wiki slug) ->
+          sync_wiki_selection_to_slug ~allow_clear_filter:false slug updated
+      | Some (Tab_artifact _) | None -> updated
 
 let apply_wiki_log ~observed_at log t =
   { t with wiki_log = Observed.settle (Observed.answer ~observed_at log) t.wiki_log }
@@ -2050,15 +2252,6 @@ let invalidate_artifacts t =
   { t with
     artifacts = Observed.invalidate t.artifacts;
     artifact_list_generation = t.artifact_list_generation + 1 }
-
-let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
-  let settled = Observed.settle (Observed.answer ~observed_at artifacts) t.artifacts in
-  let artifacts =
-    match freshness with
-    | Observed.Fresh -> settled
-    | Observed.Stale -> Observed.invalidate settled
-  in
-  { t with artifacts }
 
 let apply_world_memory ~observed_at mem t =
   {
@@ -2137,8 +2330,120 @@ let selected_artifact t =
   let items = artifacts_filtered t in
   List.nth_opt items (clamp_index (List.length items) t.selected_index)
 
+let index_of_artifact_id id (items : Wire_knowledge.artifact_entry list) =
+  let rec loop i = function
+    | [] -> None
+    | (a : Wire_knowledge.artifact_entry) :: rest ->
+        if String.equal a.id id then Some i else loop (i + 1) rest
+  in
+  loop 0 items
+
+let sync_artifact_selection_to_id ~allow_clear_filter id t =
+  if not (Nav.equal_knowledge_tab t.active_tab Nav.Knowledge_artifacts) then t
+  else
+    let already_selected =
+      Option.equal String.equal
+        (Option.map
+           (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+           (selected_artifact t))
+        (Some id)
+    in
+    if already_selected then t
+    else
+      match Observed.to_option t.artifacts with
+      | None -> t
+      | Some _ -> (
+          if not (doc_exists_in_backing_list t (Tab_artifact id)) then t
+          else
+            let apply_idx base idx =
+              let scroll_offset =
+                Store_scroll.adjust_scroll
+                  ~viewport_rows:Store_scroll.default_viewport_rows
+                  ~scroll:base.scroll_offset idx
+              in
+              {
+                base with
+                selected_index = idx;
+                scroll_offset;
+                detail_scroll_offset = 0;
+                artifact_search_query = "";
+                artifact_search_match_idx = 0;
+                pending_artifact_revision = None;
+              }
+            in
+            match index_of_artifact_id id (artifacts_filtered t) with
+            | Some idx -> apply_idx t idx
+            | None -> (
+                if not allow_clear_filter then t
+                else
+                  let cleared = { t with filter_query = "" } in
+                  match index_of_artifact_id id (artifacts_filtered cleared) with
+                  | Some idx -> apply_idx cleared idx
+                  | None -> t))
+
+let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
+  let on_artifacts =
+    Nav.equal_knowledge_tab t.active_tab Nav.Knowledge_artifacts
+  in
+  let was_unloaded = Option.is_none (Observed.to_option t.artifacts) in
+  let prev_art_id =
+    if on_artifacts then
+      Option.map
+        (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+        (selected_artifact t)
+    else None
+  in
+  let settled =
+    Observed.settle (Observed.answer ~observed_at artifacts) t.artifacts
+  in
+  let artifacts =
+    match freshness with
+    | Observed.Fresh -> settled
+    | Observed.Stale -> Observed.invalidate settled
+  in
+  let next =
+    { t with artifacts } |> prune_domain_tabs Nav.Knowledge_artifacts
+  in
+  if not on_artifacts then next
+  else
+    let visible = artifacts_filtered next in
+    let selected_index =
+      match
+        Option.bind prev_art_id (fun id -> index_of_artifact_id id visible)
+      with
+      | Some idx -> idx
+      | None -> clamp_index (List.length visible) next.selected_index
+    in
+    let scroll_offset =
+      Store_scroll.adjust_scroll
+        ~viewport_rows:Store_scroll.default_viewport_rows
+        ~scroll:next.scroll_offset selected_index
+    in
+    let next_art_id =
+      Option.map
+        (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+        (List.nth_opt visible selected_index)
+    in
+    let detail_scroll_offset =
+      if Option.equal String.equal prev_art_id next_art_id then
+        next.detail_scroll_offset
+      else 0
+    in
+    let updated =
+      { next with selected_index; scroll_offset; detail_scroll_offset }
+    in
+    if was_unloaded && updated.artifact_doc_tabs.open_tabs = [] then
+      match selected_artifact updated with
+      | Some a -> record_doc_tab (Tab_artifact a.id) updated
+      | None -> updated
+    else
+      match active_doc_tab_for Nav.Knowledge_artifacts updated with
+      | Some (Tab_artifact id) ->
+          sync_artifact_selection_to_id ~allow_clear_filter:false id updated
+      | Some (Tab_wiki _) | None -> updated
+
 let select_post_by_id ~read ~post_id t =
-  let base0 = set_tab Nav.Knowledge_board t in
+  let base0 = set_tab_raw Nav.Knowledge_board t in
   let base1 =
     match Observed.to_option base0.board with
     | Some feed -> (
@@ -2188,8 +2493,49 @@ let select_post_by_id ~read ~post_id t =
   |> reset_thread_view
   |> mark_thread_loading ~post_id ~read
 
+let sync_active_doc_tab_to_selection t =
+  match t.active_tab with
+  | Nav.Knowledge_wiki ->
+      if t.wiki_doc_tabs.open_tabs = [] then t
+      else
+        let next_active =
+          match selected_wiki_page t with
+          | Some p
+            when List.exists
+                   (equal_doc_tab_key (Tab_wiki p.slug))
+                   t.wiki_doc_tabs.open_tabs ->
+              Some (Tab_wiki p.slug)
+          | Some _ | None -> None
+        in
+        if Option.equal equal_doc_tab_key t.wiki_doc_tabs.active next_active
+        then t
+        else
+          { t with wiki_doc_tabs = { t.wiki_doc_tabs with active = next_active } }
+  | Nav.Knowledge_artifacts ->
+      if t.artifact_doc_tabs.open_tabs = [] then t
+      else
+        let next_active =
+          match selected_artifact t with
+          | Some a
+            when List.exists
+                   (equal_doc_tab_key (Tab_artifact a.id))
+                   t.artifact_doc_tabs.open_tabs ->
+              Some (Tab_artifact a.id)
+          | Some _ | None -> None
+        in
+        if
+          Option.equal equal_doc_tab_key t.artifact_doc_tabs.active next_active
+        then t
+        else
+          {
+            t with
+            artifact_doc_tabs =
+              { t.artifact_doc_tabs with active = next_active };
+          }
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
+
 let select_wiki_slug ~slug t =
-  let base0 = set_tab Nav.Knowledge_wiki t in
+  let base0 = set_tab_raw Nav.Knowledge_wiki t in
   let base1 =
     match index_of_wiki_slug slug (wiki_display_pages base0) with
     | Some _ -> base0
@@ -2209,14 +2555,19 @@ let select_wiki_slug ~slug t =
   let scroll_offset =
     adjust_grouped_scroll ~scroll:base1.scroll_offset ~header_row vis_row
   in
-  {
-    base1 with
-    selected_index;
-    scroll_offset;
-    detail_scroll_offset = 0;
-    pending_wiki_jump_slug;
-    wiki_reading = None;
-  }
+  let updated =
+    {
+      base1 with
+      selected_index;
+      scroll_offset;
+      detail_scroll_offset = 0;
+      pending_wiki_jump_slug;
+      wiki_reading = None;
+    }
+  in
+  if doc_exists_in_backing_list updated (Tab_wiki slug) then
+    record_doc_tab (Tab_wiki slug) updated
+  else sync_active_doc_tab_to_selection updated
 
 let wiki_index_lists ~slug t =
   match Observed.to_option t.wiki_index with
@@ -2418,7 +2769,7 @@ let wiki_link_back ~slug t =
         (select_listed_wiki_slug ~slug:stop.stop_page t)
 
 let select_artifact_by_id ~id_or_sha t =
-  let base0 = set_tab Nav.Knowledge_artifacts t in
+  let base0 = set_tab_raw Nav.Knowledge_artifacts t in
   let find_idx items =
     let rec loop i = function
       | [] -> None
@@ -2443,14 +2794,168 @@ let select_artifact_by_id ~id_or_sha t =
     Store_scroll.adjust_scroll ~viewport_rows:Store_scroll.default_viewport_rows
       ~scroll:base1.scroll_offset selected_index
   in
-  {
-    base1 with
-    selected_index;
-    scroll_offset;
-    detail_scroll_offset = 0;
-    artifact_search_query = "";
-    artifact_search_match_idx = 0;
-  }
+  let updated =
+    {
+      base1 with
+      selected_index;
+      scroll_offset;
+      detail_scroll_offset = 0;
+      artifact_search_query = "";
+      artifact_search_match_idx = 0;
+    }
+  in
+  match
+    List.find_opt
+      (fun (a : Wire_knowledge.artifact_entry) ->
+        String.equal a.id id_or_sha || String.equal a.body.sha256 id_or_sha)
+      (artifacts_filtered base1)
+  with
+  | Some a -> record_doc_tab (Tab_artifact a.id) updated
+  | None -> (
+      match active_doc_tab_for Nav.Knowledge_artifacts updated with
+      | Some (Tab_artifact act) ->
+          sync_artifact_selection_to_id ~allow_clear_filter:false act updated
+      | Some (Tab_wiki _) | None -> updated)
+
+let doc_tab_label t = function
+  | Tab_wiki slug -> (
+      let title_opt =
+        Option.bind (Observed.to_option t.wiki_index)
+          (fun (idx : Wire_knowledge.wiki_index) ->
+            List.find_map
+              (fun (p : Wire_knowledge.wiki_page_summary) ->
+                if String.equal p.slug slug then Some p.title else None)
+              idx.pages)
+      in
+      match title_opt with
+      | Some title when not (String.equal (String.trim title) "") -> title
+      | Some _ | None -> slug)
+  | Tab_artifact id -> (
+      match artifact_by_id t id with
+      | Some a when not (String.equal (String.trim a.title) "") -> a.title
+      | Some _ | None -> id)
+
+let sync_selection_to_doc_tab ~allow_clear_filter (key : doc_tab_key) t =
+  match (key, t.active_tab) with
+  | Tab_wiki slug, Nav.Knowledge_wiki ->
+      sync_wiki_selection_to_slug ~allow_clear_filter slug t
+  | Tab_artifact id, Nav.Knowledge_artifacts ->
+      sync_artifact_selection_to_id ~allow_clear_filter id t
+  | Tab_wiki _, (Nav.Knowledge_board | Nav.Knowledge_artifacts | Nav.Knowledge_memory)
+  | Tab_artifact _, (Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory) ->
+      t
+
+let set_tab active_tab t =
+  let next0 = set_tab_raw active_tab t in
+  let next1 = prune_domain_tabs active_tab next0 in
+  match active_doc_tab_for active_tab next1 with
+  | Some key -> sync_selection_to_doc_tab ~allow_clear_filter:true key next1
+  | None -> sync_active_doc_tab_to_selection next1
+
+let cycle_tab dir t =
+  let next_tab =
+    match dir with
+    | Keymap.Next -> Nav.next_knowledge_tab t.active_tab
+    | Keymap.Prev -> Nav.prev_knowledge_tab t.active_tab
+  in
+  set_tab next_tab t
+
+let open_doc_tab (key : doc_tab_key) t =
+  if
+    String.equal (String.trim (doc_tab_id key)) ""
+    || not (doc_exists_in_backing_list t key)
+  then t
+  else
+    let t1 = record_doc_tab key t in
+    sync_selection_to_doc_tab ~allow_clear_filter:true key t1
+
+let close_doc_tab (key : doc_tab_key) t =
+  let domain, tabs =
+    match key with
+    | Tab_wiki _ -> (Nav.Knowledge_wiki, t.wiki_doc_tabs)
+    | Tab_artifact _ -> (Nav.Knowledge_artifacts, t.artifact_doc_tabs)
+  in
+  match index_of_doc_tab key tabs.open_tabs with
+  | None -> t
+  | Some idx -> (
+      let remaining =
+        List.filter (fun k -> not (equal_doc_tab_key k key)) tabs.open_tabs
+      in
+      let closing_active =
+        Option.equal equal_doc_tab_key tabs.active (Some key)
+      in
+      let next_active =
+        if not closing_active then tabs.active
+        else if remaining = [] then None
+        else if idx < List.length remaining then List.nth_opt remaining idx
+        else List.nth_opt remaining (idx - 1)
+      in
+      let next_tabs = { open_tabs = remaining; active = next_active } in
+      let t1 =
+        match key with
+        | Tab_wiki _ -> { t with wiki_doc_tabs = next_tabs }
+        | Tab_artifact _ -> { t with artifact_doc_tabs = next_tabs }
+      in
+      let t2 = prune_domain_tabs domain t1 in
+      if closing_active then
+        match active_doc_tab_for domain t2 with
+        | Some fallback ->
+            sync_selection_to_doc_tab ~allow_clear_filter:true fallback t2
+        | None -> t2
+      else t2)
+
+let activate_doc_tab (key : doc_tab_key) t =
+  let tabs =
+    match key with
+    | Tab_wiki _ -> t.wiki_doc_tabs
+    | Tab_artifact _ -> t.artifact_doc_tabs
+  in
+  if not (List.exists (equal_doc_tab_key key) tabs.open_tabs) then t
+  else if not (doc_exists_in_backing_list t key) then close_doc_tab key t
+  else
+    let t1 =
+      if Option.equal equal_doc_tab_key tabs.active (Some key) then t
+      else
+        let next_tabs = { tabs with active = Some key } in
+        match key with
+        | Tab_wiki _ -> { t with wiki_doc_tabs = next_tabs }
+        | Tab_artifact _ -> { t with artifact_doc_tabs = next_tabs }
+    in
+    sync_selection_to_doc_tab ~allow_clear_filter:true key t1
+
+let cycle_doc_tab dir t =
+  match t.active_tab with
+  | Nav.Knowledge_wiki | Nav.Knowledge_artifacts -> (
+      let t0 = prune_domain_tabs t.active_tab t in
+      let tabs = doc_tabs_for t0.active_tab t0 in
+      let len = List.length tabs.open_tabs in
+      if len = 0 then t0
+      else
+        let next_idx =
+          match tabs.active with
+          | Some act ->
+              let cur_idx =
+                Option.value ~default:0 (index_of_doc_tab act tabs.open_tabs)
+              in
+              let delta = match dir with Keymap.Next -> 1 | Keymap.Prev -> -1 in
+              ((cur_idx + delta) mod len + len) mod len
+          | None -> (
+              match dir with
+              | Keymap.Next -> 0
+              | Keymap.Prev -> len - 1)
+        in
+        match List.nth_opt tabs.open_tabs next_idx with
+        | Some target -> activate_doc_tab target t0
+        | None -> t0)
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
+
+let close_active_doc_tab t =
+  match t.active_tab with
+  | Nav.Knowledge_wiki | Nav.Knowledge_artifacts -> (
+      match active_doc_tab_for t.active_tab t with
+      | Some key -> close_doc_tab key t
+      | None -> t)
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
 
 let artifact_detail_for_entry (a : Wire_knowledge.artifact_entry) t =
   match Observed.to_option t.active_artifact_detail with
@@ -3070,29 +3575,43 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
           | Some _ when not same_selection -> None
           | Some _ | None -> t.active_thread_target
         in
-        {
-          t with
-          selected_index;
-          active_thread_target;
-          pending_wiki_jump_slug =
-            (if same_selection then t.pending_wiki_jump_slug else None);
-          wiki_reading = (if same_selection then t.wiki_reading else None);
-          scroll_offset;
-          detail_scroll_offset;
-          pending_wiki_edit_slug;
-          pending_artifact_revision =
-            (if same_selection then t.pending_artifact_revision else None);
-          armed_vote = (if same_selection then t.armed_vote else None);
-          thread_view = (if same_selection then t.thread_view else Thread_post);
-          thread_selected_comment =
-            (if same_selection then t.thread_selected_comment else None);
-          thread_comment_scroll =
-            (if same_selection then t.thread_comment_scroll else 0);
-          artifact_search_query =
-            (if same_selection then t.artifact_search_query else "");
-          artifact_search_match_idx =
-            (if same_selection then t.artifact_search_match_idx else 0);
-        }
+        let updated =
+          {
+            t with
+            selected_index;
+            active_thread_target;
+            pending_wiki_jump_slug =
+              (if same_selection then t.pending_wiki_jump_slug else None);
+            wiki_reading = (if same_selection then t.wiki_reading else None);
+            scroll_offset;
+            detail_scroll_offset;
+            pending_wiki_edit_slug;
+            pending_artifact_revision =
+              (if same_selection then t.pending_artifact_revision else None);
+            armed_vote = (if same_selection then t.armed_vote else None);
+            thread_view = (if same_selection then t.thread_view else Thread_post);
+            thread_selected_comment =
+              (if same_selection then t.thread_selected_comment else None);
+            thread_comment_scroll =
+              (if same_selection then t.thread_comment_scroll else 0);
+            artifact_search_query =
+              (if same_selection then t.artifact_search_query else "");
+            artifact_search_match_idx =
+              (if same_selection then t.artifact_search_match_idx else 0);
+          }
+        in
+        if same_selection then updated
+        else (
+          match updated.active_tab with
+          | Nav.Knowledge_wiki -> (
+              match selected_wiki_page updated with
+              | Some p -> record_doc_tab (Tab_wiki p.slug) updated
+              | None -> updated)
+          | Nav.Knowledge_artifacts -> (
+              match selected_artifact updated with
+              | Some a -> record_doc_tab (Tab_artifact a.id) updated
+              | None -> updated)
+          | Nav.Knowledge_board | Nav.Knowledge_memory -> updated)
   | Nav.Knowledge_memory ->
       if pane_index = 1 then
         match t.memory_diagram with
@@ -3176,6 +3695,7 @@ let set_filter filter_query t =
     memory_diagram = None;
     pending_wiki_edit_slug = None;
   }
+  |> sync_active_doc_tab_to_selection
 
 let mark_stale_all t =
   let t = invalidate_artifacts t in

@@ -3859,11 +3859,35 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           || Option.is_some m.nav.overlay
                         then None
                         else
-                          let replayed = Keymap.replay_ime_event norm in
-                          if not (is_printable_key replayed) then None
+                          let is_knowledge_doc_surface =
+                            Option.is_none (Model.active_inspector m)
+                            && Nav.equal_workspace m.nav.workspace Nav.Knowledge
+                            &&
+                            match m.knowledge.active_tab with
+                            | Nav.Knowledge_wiki | Nav.Knowledge_artifacts ->
+                                true
+                            | Nav.Knowledge_board | Nav.Knowledge_memory -> false
+                          in
+                          let is_ctrl_w =
+                            norm.mods.ctrl && (not norm.mods.alt)
+                            && (not norm.mods.shift)
+                            && Option.equal String.equal (key_char_opt norm.key)
+                                 (Some "w")
+                          in
+                          if is_ctrl_w && is_knowledge_doc_surface then
+                            Some Keymap.Close_doc_tab
                           else
-                            match key_char_opt replayed.key with
-                            | Some "s"
+                            let replayed = Keymap.replay_ime_event norm in
+                            if not (is_printable_key replayed) then None
+                            else
+                              match key_char_opt replayed.key with
+                              | Some "(" when is_knowledge_doc_surface ->
+                                  Some (Keymap.Cycle_doc_tab Keymap.Prev)
+                              | Some ")" when is_knowledge_doc_surface ->
+                                  Some (Keymap.Cycle_doc_tab Keymap.Next)
+                              | Some "w" when is_knowledge_doc_surface ->
+                                  Some Keymap.Close_doc_tab
+                              | Some "s"
                               when Option.is_none (Model.active_inspector m)
                                    && ((Nav.equal_workspace m.nav.workspace
                                           Nav.Knowledge
@@ -4026,6 +4050,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Toggle_artifact_share
                       | Keymap.Step_revision _
                       | Keymap.Reset_pane_sizes
+                      | Keymap.Cycle_doc_tab _
+                      | Keymap.Close_doc_tab
                       | Keymap.Step_context_item _
                       | Keymap.Launch_fusion
                       | Keymap.Toggle_unreported

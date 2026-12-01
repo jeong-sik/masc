@@ -36045,5 +36045,360 @@ let () =
               Alcotest.(check bool)
                 "stale alpha schema error does not fail beta schema slot" false
                 (match m3.config.schema with Observed.Failed _ -> true | _ -> false));
+          Alcotest.test_case
+            "Knowledge_store multi-doc tabs: closed-sum identity, FIFO cap, dedup, cycling, neighbor fallback, layout rect"
+            `Quick
+            (fun () ->
+              let mk_wiki slug title : Wire_knowledge.wiki_page_summary =
+                { slug; file = slug ^ ".md"; title; summary = "Summary " ^ slug;
+                  source = Wire_knowledge.Source_direct_experience; author = "alpha";
+                  created = "2026-12-01"; updated = "2026-12-01"; revision = 1;
+                  tags = [ "docs" ]; backlink_count = 0; outgoing_link_count = 0;
+                  sources_count = 1; hearsay_count = 0; sha256 = "sha-" ^ slug }
+              in
+              let empty_lint : Wire_knowledge.wiki_index_lint =
+                { total_findings = 0;
+                  counts =
+                    { broken_link = 0; unsupported_link = 0; broken_media_embed = 0;
+                      broken_wiki_embed = 0; broken_artifact_embed = 0;
+                      invalid_embed = 0; unsupported_embed = 0; orphan = 0;
+                      orphan_unconfirmed = 0; missing_sources = 0; hearsay_only = 0;
+                      unreadable_page = 0; revision_log_gap = 0;
+                      revision_log_hole = 0; duplicate_title_candidates = 0 };
+                  log_hole_suppressed = false; orphans = [];
+                  duplicate_title_candidates = []; findings = [] }
+              in
+              let wiki_pages =
+                List.init 7 (fun i ->
+                    let n = i + 1 in
+                    mk_wiki (Printf.sprintf "w%d" n) (Printf.sprintf "Wiki Page %d" n))
+              in
+              let wiki_idx : Wire_knowledge.wiki_index =
+                { pages_total = 7; pages_readable = 7; pages_unreadable = 0;
+                  pages = wiki_pages; unreadable_pages = []; lint = empty_lint }
+              in
+              let mk_art id title revision : Wire_knowledge.artifact_entry =
+                { id; revision; title; summary = "Art " ^ id; author = "alpha";
+                  created_at_unix = 1700000000.0;
+                  body = { sha256 = "sha-" ^ id; bytes = 128; mime = "text/markdown" } }
+              in
+              let artifacts =
+                [ mk_art "a1" "Artifact One" 1; mk_art "a2" "Artifact Two" 2;
+                  mk_art "a3" "Artifact Three" 3 ]
+              in
+              let open Knowledge_store in
+              let check_tabs msg expected actual =
+                Alcotest.(check (list string)) msg expected (List.map doc_tab_id actual)
+              in
+              let check_active msg expected actual =
+                Alcotest.(check (option string)) msg expected (Option.map doc_tab_id actual)
+              in
+              let sel_slug k =
+                Option.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+                  (selected_wiki_page k)
+              in
+              (* 1. Initial load opens w1; blank ids ignored; dedup preserves order *)
+              let k0 =
+                empty
+                |> set_tab Nav.Knowledge_wiki
+                |> apply_wiki_index ~observed_at:t0 wiki_idx
+                |> open_doc_tab (Tab_wiki "   ")
+                |> open_doc_tab (Tab_artifact "")
+              in
+              check_tabs "initial Wiki load opens w1" [ "w1" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k0);
+              check_active "initial Wiki active is w1" (Some "w1")
+                (active_doc_tab_for Nav.Knowledge_wiki k0);
+              let k1 =
+                k0 |> open_doc_tab (Tab_wiki "w2") |> open_doc_tab (Tab_wiki "w1")
+              in
+              check_tabs "dedup preserves tab order" [ "w1"; "w2" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k1);
+              check_active "dedup focuses w1" (Some "w1")
+                (active_doc_tab_for Nav.Knowledge_wiki k1);
+              (* 2. Bounded capacity (6) with deterministic FIFO oldest eviction *)
+              Alcotest.(check int) "max_open_doc_tabs is 6" 6 max_open_doc_tabs;
+              let k_full =
+                List.fold_left
+                  (fun acc n -> open_doc_tab (Tab_wiki (Printf.sprintf "w%d" n)) acc)
+                  k1 [ 3; 4; 5; 6; 7 ]
+              in
+              check_tabs "FIFO eviction drops w1 when opening w7"
+                [ "w2"; "w3"; "w4"; "w5"; "w6"; "w7" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_full);
+              check_active "active after FIFO eviction is w7" (Some "w7")
+                (active_doc_tab_for Nav.Knowledge_wiki k_full);
+              (* 3. Domain isolation: Wiki vs Artifacts vs Board/Memory *)
+              let k_iso =
+                k_full
+                |> set_tab Nav.Knowledge_artifacts
+                |> apply_artifacts ~observed_at:t0 artifacts
+                |> select_artifact_by_id ~id_or_sha:"sha-a2"
+              in
+              check_tabs "Artifacts records canonical id (not SHA) alongside a1"
+                [ "a1"; "a2" ] (open_doc_tabs_for Nav.Knowledge_artifacts k_iso);
+              check_tabs "Wiki tabs preserved while on Artifacts"
+                [ "w2"; "w3"; "w4"; "w5"; "w6"; "w7" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_iso);
+              Alcotest.(check int) "Board has 0 doc tabs" 0
+                (List.length (open_doc_tabs_for Nav.Knowledge_board k_iso));
+              Alcotest.(check int) "Memory has 0 doc tabs" 0
+                (List.length (open_doc_tabs_for Nav.Knowledge_memory k_iso));
+              let k_board = set_tab Nav.Knowledge_board k_iso in
+              Alcotest.(check bool) "cycle/close on Board are no-ops" true
+                (cycle_doc_tab Keymap.Next k_board == k_board
+                 && close_active_doc_tab k_board == k_board);
+              (* 4. Label resolution: loaded title vs unloaded fallback *)
+              Alcotest.(check string) "doc_tab_label resolves Wiki title" "Wiki Page 2"
+                (doc_tab_label k_iso (Tab_wiki "w2"));
+              Alcotest.(check string) "doc_tab_label resolves Artifact title" "Artifact Two"
+                (doc_tab_label k_iso (Tab_artifact "a2"));
+              Alcotest.(check string) "doc_tab_label falls back to slug" "missing-slug"
+                (doc_tab_label k_iso (Tab_wiki "missing-slug"));
+              (* 5. Wrap-around cycling + selection sync *)
+              let k_cyc0 =
+                empty
+                |> set_tab Nav.Knowledge_wiki
+                |> apply_wiki_index ~observed_at:t0 wiki_idx
+                |> open_doc_tab (Tab_wiki "w2")
+                |> open_doc_tab (Tab_wiki "w3")
+                |> activate_doc_tab (Tab_wiki "w1")
+              in
+              let k_prev = cycle_doc_tab Keymap.Prev k_cyc0 in
+              check_active "Prev wraps w1 -> w3" (Some "w3")
+                (active_doc_tab_for Nav.Knowledge_wiki k_prev);
+              Alcotest.(check (option string)) "Prev syncs selected_wiki_page"
+                (Some "w3") (sel_slug k_prev);
+              let k_next = cycle_doc_tab Keymap.Next k_prev in
+              check_active "Next wraps w3 -> w1" (Some "w1")
+                (active_doc_tab_for Nav.Knowledge_wiki k_next);
+              Alcotest.(check (option string)) "Next syncs selected_wiki_page"
+                (Some "w1") (sel_slug k_next);
+              (* 6. Deterministic close fallback: inactive, right, left, empty *)
+              let k_mid = activate_doc_tab (Tab_wiki "w2") k_cyc0 in
+              let k_close_inact = close_doc_tab (Tab_wiki "w1") k_mid in
+              check_tabs "closing inactive w1 keeps [w2; w3]" [ "w2"; "w3" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_close_inact);
+              check_active "closing inactive preserves active w2" (Some "w2")
+                (active_doc_tab_for Nav.Knowledge_wiki k_close_inact);
+              let k_c1 = close_active_doc_tab k_mid in
+              check_tabs "closing middle w2 leaves [w1; w3]" [ "w1"; "w3" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_c1);
+              check_active "closing middle falls back to right neighbor w3" (Some "w3")
+                (active_doc_tab_for Nav.Knowledge_wiki k_c1);
+              Alcotest.(check (option string)) "close fallback syncs selection to w3"
+                (Some "w3") (sel_slug k_c1);
+              let k_c2 = close_active_doc_tab k_c1 in
+              check_tabs "closing rightmost w3 leaves [w1]" [ "w1" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_c2);
+              check_active "closing rightmost falls back to left neighbor w1" (Some "w1")
+                (active_doc_tab_for Nav.Knowledge_wiki k_c2);
+              let k_c3 = close_active_doc_tab k_c2 in
+              check_tabs "closing last w1 empties tabs" []
+                (open_doc_tabs_for Nav.Knowledge_wiki k_c3);
+              Alcotest.(check bool) "has_open_doc_tabs_for false when empty" false
+                (has_open_doc_tabs_for Nav.Knowledge_wiki k_c3);
+              (* 7. Background refresh does not resurrect intentionally closed tabs *)
+              let k_refreshed = apply_wiki_index ~observed_at:t1 wiki_idx k_c3 in
+              Alcotest.(check bool) "background refresh keeps tabs empty" false
+                (has_open_doc_tabs_for Nav.Knowledge_wiki k_refreshed);
+              (* 8. move_selection pane 0 & follow_wiki_link / wiki_link_back *)
+              let k_moved = move_selection ~pane_index:0 ~delta:1 k_refreshed in
+              check_tabs "move_selection pane 0 opens w2" [ "w2" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_moved);
+              let k_followed =
+                match follow_wiki_link ~from:"w2" ~link:"w4.md" ~target:"w4" k_moved with
+                | Some k -> k
+                | None -> Alcotest.fail "follow_wiki_link to listed w4 failed"
+              in
+              check_tabs "follow_wiki_link records w4" [ "w2"; "w4" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_followed);
+              let k_back =
+                match wiki_link_back ~slug:"w4" k_followed with
+                | Some k -> k
+                | None -> Alcotest.fail "wiki_link_back to w2 failed"
+              in
+              check_active "wiki_link_back refocuses w2" (Some "w2")
+                (active_doc_tab_for Nav.Knowledge_wiki k_back);
+              (* 9. Wiki_card_layout tab_strip rect geometry invariant *)
+              let rect_tall = Rect.make ~x:0 ~y:0 ~w:120 ~h:30 in
+              let f_off =
+                Wiki_card_layout.frame ~show_tab_strip:false ~zoomed:false
+                  Masc_tui_ui.Layout.Wide rect_tall
+              in
+              let f_on =
+                Wiki_card_layout.frame ~show_tab_strip:true ~zoomed:false
+                  Masc_tui_ui.Layout.Wide rect_tall
+              in
+              Alcotest.(check bool) "show_tab_strip=false keeps tab_strip empty" true
+                (Rect.is_empty f_off.tab_strip);
+              Alcotest.(check int) "show_tab_strip=true allocates 1-row tab_strip" 1
+                f_on.tab_strip.h;
+              Alcotest.(check int) "show_tab_strip=true shrinks preview by 1 row"
+                (f_off.preview.h - 1) f_on.preview.h;
+              let f_short =
+                Wiki_card_layout.frame ~show_tab_strip:true ~zoomed:false
+                  Masc_tui_ui.Layout.Wide (Rect.make ~x:0 ~y:0 ~w:120 ~h:5)
+              in
+              Alcotest.(check bool) "short viewport suppresses tab_strip" true
+                (Rect.is_empty f_short.tab_strip);
+              (* 10. set_tab round-trip keeps selected_doc == active on Wiki & Artifacts *)
+              let sel_art_id k =
+                Option.map (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+                  (selected_artifact k)
+              in
+              let k_rt_w =
+                k_cyc0
+                |> activate_doc_tab (Tab_wiki "w2")
+                |> set_tab Nav.Knowledge_board
+                |> set_tab Nav.Knowledge_wiki
+              in
+              Alcotest.(check (option string)) "Wiki set_tab round-trip keeps selected == active (w2)"
+                (Some "w2") (sel_slug k_rt_w);
+              check_active "Wiki set_tab round-trip active is w2" (Some "w2")
+                (active_doc_tab_for Nav.Knowledge_wiki k_rt_w);
+              let k_rt_a =
+                k_iso
+                |> set_tab Nav.Knowledge_board
+                |> set_tab Nav.Knowledge_artifacts
+              in
+              Alcotest.(check (option string)) "Artifacts set_tab round-trip keeps selected == active (a2)"
+                (Some "a2") (sel_art_id k_rt_a);
+              check_active "Artifacts set_tab round-trip active is a2" (Some "a2")
+                (active_doc_tab_for Nav.Knowledge_artifacts k_rt_a);
+              (* 11. List prepend/reorder preserves selected_doc == active & detail scroll *)
+              let k_art_scrolled = { k_rt_a with detail_scroll_offset = 7 } in
+              let k_art_prepended =
+                apply_artifacts ~observed_at:t1
+                  (mk_art "a0" "Prepended Artifact" 1 :: artifacts) k_art_scrolled
+              in
+              Alcotest.(check (option string)) "apply_artifacts prepend keeps selected == active (a2)"
+                (Some "a2") (sel_art_id k_art_prepended);
+              check_active "apply_artifacts prepend keeps active a2" (Some "a2")
+                (active_doc_tab_for Nav.Knowledge_artifacts k_art_prepended);
+              Alcotest.(check int) "apply_artifacts prepend preserves detail_scroll_offset" 7
+                k_art_prepended.detail_scroll_offset;
+              let k_wiki_scrolled = { k_rt_w with detail_scroll_offset = 5 } in
+              let wiki_idx_prepended =
+                { wiki_idx with
+                  pages_total = 8; pages_readable = 8;
+                  pages = mk_wiki "w0" "Prepended Wiki" :: wiki_pages }
+              in
+              let k_wiki_prepended =
+                apply_wiki_index ~observed_at:t1 wiki_idx_prepended k_wiki_scrolled
+              in
+              Alcotest.(check (option string)) "apply_wiki_index prepend keeps selected == active (w2)"
+                (Some "w2") (sel_slug k_wiki_prepended);
+              Alcotest.(check int) "apply_wiki_index prepend preserves detail_scroll_offset" 5
+                k_wiki_prepended.detail_scroll_offset;
+              (* 12. Vanished-document tabs: prune on refresh + preserve filter_query on missing target *)
+              let wiki_without_w2 =
+                { wiki_idx with
+                  pages_total = 6; pages_readable = 6;
+                  pages = List.filter (fun (p : Wire_knowledge.wiki_page_summary) -> not (String.equal p.slug "w2")) wiki_pages }
+              in
+              let k_pruned = apply_wiki_index ~observed_at:t1 wiki_without_w2 k_rt_w in
+              check_tabs "apply_wiki_index prunes vanished w2" [ "w1"; "w3" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_pruned);
+              check_active "vanished active w2 falls back to w3" (Some "w3")
+                (active_doc_tab_for Nav.Knowledge_wiki k_pruned);
+              Alcotest.(check (option string)) "vanished active w2 syncs selected_wiki_page to w3"
+                (Some "w3") (sel_slug k_pruned);
+              let k_vanished_flt =
+                { k_pruned with
+                  filter_query = "Wiki Page 1";
+                  selected_index = 0;
+                  wiki_doc_tabs =
+                    { open_tabs = [ Tab_wiki "w-gone-1"; Tab_wiki "w-gone-2" ];
+                      active = Some (Tab_wiki "w-gone-1") } }
+              in
+              let k_cyc_gone = cycle_doc_tab Keymap.Next k_vanished_flt in
+              check_tabs "cycle_doc_tab drops vanished tabs" []
+                (open_doc_tabs_for Nav.Knowledge_wiki k_cyc_gone);
+              Alcotest.(check string) "cycle_doc_tab on vanished tabs preserves filter_query"
+                "Wiki Page 1" k_cyc_gone.filter_query;
+              let k_close_gone = close_active_doc_tab k_vanished_flt in
+              check_tabs "close_active_doc_tab prunes vanished fallback tabs" []
+                (open_doc_tabs_for Nav.Knowledge_wiki k_close_gone);
+              Alcotest.(check string) "close_active_doc_tab on vanished tabs preserves filter_query"
+                "Wiki Page 1" k_close_gone.filter_query;
+              let k_open_gone = open_doc_tab (Tab_wiki "w-never-existed") k_pruned in
+              check_tabs "open_doc_tab ignores absent slug on loaded index" [ "w1"; "w3" ]
+                (open_doc_tabs_for Nav.Knowledge_wiki k_open_gone);
+              let k_art_pruned =
+                apply_artifacts ~observed_at:t1 [ mk_art "a1" "Artifact One" 1 ] k_rt_a
+              in
+              check_tabs "apply_artifacts prunes vanished a2" [ "a1" ]
+                (open_doc_tabs_for Nav.Knowledge_artifacts k_art_pruned);
+              Alcotest.(check (option string)) "vanished active a2 syncs selected_artifact to a1"
+                (Some "a1") (sel_art_id k_art_pruned);
+              (* 13. Auth demotion scrubs artifact_doc_tabs alongside artifacts catalog *)
+              let m_authed =
+                let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+                { base with knowledge = k_rt_a }
+              in
+              let m_demoted =
+                Update_http.purge_disallowed_state ~session:Rbac.Probing_health m_authed
+              in
+              check_tabs "auth demotion scrubs artifact_doc_tabs" []
+                (open_doc_tabs_for Nav.Knowledge_artifacts m_demoted.knowledge);
+              check_active "auth demotion clears active artifact tab" None
+                (active_doc_tab_for Nav.Knowledge_artifacts m_demoted.knowledge);
+              (* 14. set_filter keeps selected_doc & active synced; background refresh never yanks *)
+              let k_flt_clear =
+                k_rt_w |> set_filter "Wiki" |> set_filter ""
+              in
+              Alcotest.(check (option string)) "set_filter clear shows w1"
+                (Some "w1") (sel_slug k_flt_clear);
+              check_active "set_filter clear syncs active to visible open tab w1"
+                (Some "w1") (active_doc_tab_for Nav.Knowledge_wiki k_flt_clear);
+              let k_flt_w = close_active_doc_tab k_flt_clear in
+              check_tabs "w after set_filter closes visible w1 (not unseen w2)"
+                [ "w2"; "w3" ] (open_doc_tabs_for Nav.Knowledge_wiki k_flt_w);
+              let k_flt_unopened =
+                k_flt_w |> set_filter "Wiki Page 1"
+              in
+              Alcotest.(check (option string)) "set_filter selects non-tabbed w1"
+                (Some "w1") (sel_slug k_flt_unopened);
+              check_active "set_filter clears active when visible doc is not an open tab"
+                None (active_doc_tab_for Nav.Knowledge_wiki k_flt_unopened);
+              Alcotest.(check bool) "w is no-op when filtered doc is not an open tab"
+                true (close_active_doc_tab k_flt_unopened == k_flt_unopened);
+              let k_flt_polled =
+                apply_wiki_index ~observed_at:t1 wiki_idx
+                  { k_flt_unopened with detail_scroll_offset = 4 }
+              in
+              Alcotest.(check (option string)) "background apply_wiki_index does not yank off filtered w1"
+                (Some "w1") (sel_slug k_flt_polled);
+              Alcotest.(check int) "background apply_wiki_index preserves filtered detail_scroll_offset"
+                4 k_flt_polled.detail_scroll_offset;
+              check_active "cycle Next from active=None enters first open tab w2"
+                (Some "w2")
+                (active_doc_tab_for Nav.Knowledge_wiki
+                   (cycle_doc_tab Keymap.Next k_flt_unopened));
+              check_active "cycle Prev from active=None enters last open tab w3"
+                (Some "w3")
+                (active_doc_tab_for Nav.Knowledge_wiki
+                   (cycle_doc_tab Keymap.Prev k_flt_unopened));
+              let k_art_flt = k_rt_a |> set_filter "Artifact Three" in
+              Alcotest.(check (option string)) "Artifacts set_filter selects non-tabbed a3"
+                (Some "a3") (sel_art_id k_art_flt);
+              check_active "Artifacts set_filter clears active for non-tabbed a3"
+                None (active_doc_tab_for Nav.Knowledge_artifacts k_art_flt);
+              let k_art_polled =
+                apply_artifacts ~observed_at:t1 artifacts
+                  { k_art_flt with detail_scroll_offset = 6 }
+              in
+              Alcotest.(check (option string)) "background apply_artifacts does not yank off filtered a3"
+                (Some "a3") (sel_art_id k_art_polled);
+              Alcotest.(check int) "background apply_artifacts preserves filtered detail_scroll_offset"
+                6 k_art_polled.detail_scroll_offset;
+              (* 15. select_wiki_slug for unlisted slug preserves pending_wiki_jump_slug with open tabs *)
+              let k_pending_jump =
+                select_wiki_slug ~slug:"w-unlisted" k_rt_w
+              in
+              Alcotest.(check (option string))
+                "select_wiki_slug preserves pending_wiki_jump_slug when open tabs exist"
+                (Some "w-unlisted") k_pending_jump.pending_wiki_jump_slug);
         ] );
     ]

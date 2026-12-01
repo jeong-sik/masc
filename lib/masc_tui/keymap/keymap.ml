@@ -65,6 +65,8 @@ type action =
   | Toggle_artifact_share
   | Step_revision of cycle_dir
   | Reset_pane_sizes
+  | Cycle_doc_tab of cycle_dir
+  | Close_doc_tab
   | Step_context_item of cycle_dir
   | Launch_fusion
   | Toggle_unreported
@@ -258,6 +260,8 @@ let action_tag = function
   | Open_account -> 73
   | Reset_pane_sizes -> 74
   | Open_personal_memory -> 75
+  | Cycle_doc_tab _ -> 76
+  | Close_doc_tab -> 77
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -267,6 +271,7 @@ let equal_action a b =
     | Sub_tab x, Sub_tab y -> equal_cycle_dir x y
     | Cycle_focus_pane x, Cycle_focus_pane y -> equal_cycle_dir x y
     | Step_revision x, Step_revision y -> equal_cycle_dir x y
+    | Cycle_doc_tab x, Cycle_doc_tab y -> equal_cycle_dir x y
     | Step_context_item x, Step_context_item y -> equal_cycle_dir x y
     | Ask_select_choice x, Ask_select_choice y -> Int.equal x y
     | Move x, Move y -> equal_move_dir x y
@@ -313,6 +318,7 @@ let equal_action a b =
     | Context_primary_action, Context_primary_action
     | Toggle_artifact_share, Toggle_artifact_share
     | Reset_pane_sizes, Reset_pane_sizes
+    | Close_doc_tab, Close_doc_tab
     | Launch_fusion, Launch_fusion
     | Toggle_unreported, Toggle_unreported
     | Unbind_connector, Unbind_connector
@@ -387,6 +393,8 @@ let equal_action a b =
       | Toggle_artifact_share
       | Step_revision _
       | Reset_pane_sizes
+      | Cycle_doc_tab _
+      | Close_doc_tab
       | Step_context_item _
       | Launch_fusion
       | Toggle_unreported
@@ -1051,6 +1059,38 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"턴 중단" ~en:"Interrupt")
         ~help_desc:(Say.make ~ko:"진행 중인 키퍼 턴 중단 요청" ~en:"Interrupt active keeper turn")
         ~footer_priority:0 (ctrl_char 'x');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_navigation
+        ~action:(Cycle_doc_tab Prev) ~key_display:"("
+        ~hint_label:(Say.make ~ko:"이전 문서 탭" ~en:"Prev Doc Tab")
+        ~help_desc:
+          (Say.make
+             ~ko:"[위키/산출물] 열린 이전 문서 탭으로 전환"
+             ~en:"[Wiki/Artifacts] Switch to previous open document tab")
+        ~footer_priority:0 (bare_char '(');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_navigation
+        ~action:(Cycle_doc_tab Next) ~key_display:")"
+        ~hint_label:(Say.make ~ko:"다음 문서 탭" ~en:"Next Doc Tab")
+        ~help_desc:
+          (Say.make
+             ~ko:"[위키/산출물] 열린 다음 문서 탭으로 전환"
+             ~en:"[Wiki/Artifacts] Switch to next open document tab")
+        ~footer_priority:0 (bare_char ')');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_navigation
+        ~action:Close_doc_tab ~key_display:"w"
+        ~hint_label:(Say.make ~ko:"문서 탭 닫기" ~en:"Close Doc Tab")
+        ~help_desc:
+          (Say.make
+             ~ko:"[위키/산출물] 현재 열린 문서 탭 닫기"
+             ~en:"[Wiki/Artifacts] Close active open document tab")
+        ~footer_priority:0 (bare_char 'w');
+      bind ~scope:Screen_context ~tier:Universal_ctrl ~category:Cat_navigation
+        ~action:Close_doc_tab ~key_display:"Ctrl+W"
+        ~hint_label:(Say.make ~ko:"문서 탭 닫기" ~en:"Close Doc Tab")
+        ~help_desc:
+          (Say.make
+             ~ko:"[위키/산출물] 현재 열린 문서 탭 닫기 · [컴포저] 단어 삭제"
+             ~en:"[Wiki/Artifacts] Close active open document tab · [Composer] Kill word")
+        ~footer_priority:0 (ctrl_char 'w');
       (* --- Composer-Focused Bindings --- *)
       bind ~scope:Composer_focused ~tier:Bare_unfocused ~category:Cat_composer
         ~action:Submit_followup ~key_display:"Enter"
@@ -1732,6 +1772,8 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Toggle_artifact_share
         | Step_revision _
         | Reset_pane_sizes
+        | Cycle_doc_tab _
+        | Close_doc_tab
         | Step_context_item _
         | Launch_fusion
         | Toggle_unreported
@@ -1827,6 +1869,8 @@ let palette_commands ~lang =
           | Toggle_artifact_share
           | Step_revision _
           | Reset_pane_sizes
+          | Cycle_doc_tab _
+          | Close_doc_tab
           | Step_context_item _
           | Launch_fusion
           | Toggle_unreported

@@ -210,6 +210,18 @@ val jump_to_task :
   ?zoomed:bool -> ?return_from:Model.t -> Model.t -> string -> Model.t * Cmd.t list
 val knowledge_detail_max_scroll : Model.t -> int
 
+val cycle_knowledge_doc_tab :
+  Keymap.cycle_dir -> Model.t -> Model.t * Cmd.t list
+(** Cycle the active open document tab on [Knowledge_wiki] or
+    [Knowledge_artifacts], synchronizing selection and fetching page or
+    artifact details when the active document changes. *)
+
+val close_knowledge_doc_tab : Model.t -> Model.t * Cmd.t list
+(** Close the active open document tab on [Knowledge_wiki] or
+    [Knowledge_artifacts], activating its deterministic neighbor fallback when
+    present, clamping detail scroll, and fetching detail when the active
+    document changes. *)
+
 val step_wiki_link :
   now:Clock.Mono.t -> delta:int -> Model.t -> Model.t * Cmd.t list
 (** Select the next ([delta > 0]) or previous body link of the shown wiki page

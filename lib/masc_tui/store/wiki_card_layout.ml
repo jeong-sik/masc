@@ -18,8 +18,11 @@ let rail_w = 22
 let rail_min_w = 68
 let rail_min_h = 8
 
+let doc_tab_strip_min_h = 6
+
 type frame = {
   bar : Rect.t;
+  tab_strip : Rect.t;
   preview : Rect.t;
   aside : Rect.t;
   inline_rail : bool;
@@ -48,11 +51,19 @@ let clamp_split_ratio ~total_w ~base ~delta ~min_ratio ~max_ratio =
     else if Float.equal d 0.0 then base
     else Float.max 0.35 (Float.min 0.65 raw)
 
-let frame ?(split_ratio_delta = 0.0) ~zoomed bp (rect : Rect.t) =
-  let bar, body =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ bar; body ] -> (bar, body)
-    | _ -> (Rect.empty, rect)
+let frame ?(split_ratio_delta = 0.0) ?(show_tab_strip = false) ~zoomed bp
+    (rect : Rect.t) =
+  let bar, tab_strip, body =
+    if show_tab_strip && rect.h >= doc_tab_strip_min_h then
+      match
+        Layout.split_v rect [ Layout.Fixed 1; Layout.Fixed 1; Layout.Flex 1 ]
+      with
+      | [ bar; tab_strip; body ] -> (bar, tab_strip, body)
+      | _ -> (Rect.empty, Rect.empty, rect)
+    else
+      match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
+      | [ bar; body ] -> (bar, Rect.empty, body)
+      | _ -> (Rect.empty, Rect.empty, rect)
   in
   if zoomed then
     let left_ratio =
@@ -63,7 +74,7 @@ let frame ?(split_ratio_delta = 0.0) ~zoomed bp (rect : Rect.t) =
       Layout.adaptive_split_2 ~stack_on_compact:true
         ~left_ratio ~top_ratio:zoomed_page_top_ratio bp body
     in
-    { bar; preview; aside; inline_rail = false }
+    { bar; tab_strip; preview; aside; inline_rail = false }
   else
     let left_ratio =
       clamp_split_ratio ~total_w:body.w ~base:split_tree_ratio
@@ -73,7 +84,7 @@ let frame ?(split_ratio_delta = 0.0) ~zoomed bp (rect : Rect.t) =
       Layout.adaptive_split_2 ~stack_on_compact:true
         ~left_ratio ~top_ratio:split_tree_top_ratio bp body
     in
-    { bar; preview; aside; inline_rail = true }
+    { bar; tab_strip; preview; aside; inline_rail = true }
 
 type page_body =
   | Rail of { prose : Rect.t; rule : Rect.t; rail : Rect.t }

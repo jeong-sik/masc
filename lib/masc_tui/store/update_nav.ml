@@ -10767,6 +10767,8 @@ let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
    them. *)
 let wiki_preview_frame (m : Model.t) =
   Wiki_card_layout.frame ~split_ratio_delta:m.nav.split_ratio_delta
+    ~show_tab_strip:
+      (Knowledge_store.has_open_doc_tabs_for Nav.Knowledge_wiki m.knowledge)
     ~zoomed:(Model.is_zoomed_active m) (ui_bp m) (ui_body_rect m)
 
 let knowledge_detail_max_scroll (m : Model.t) =
@@ -10871,16 +10873,33 @@ let knowledge_detail_max_scroll (m : Model.t) =
       match Knowledge_store.selected_artifact k with
       | None -> 0
       | Some a ->
+          let artifacts_body =
+            if
+              Knowledge_store.has_open_doc_tabs_for Nav.Knowledge_artifacts k
+              && br.h >= Wiki_card_layout.doc_tab_strip_min_h
+            then
+              match
+                Masc_tui_ui.Layout.split_v br
+                  [
+                    Masc_tui_ui.Layout.Fixed 1;
+                    Masc_tui_ui.Layout.Fixed 1;
+                    Masc_tui_ui.Layout.Flex 1;
+                  ]
+              with
+              | [ _; _; b ] -> b
+              | _ -> body_after_bar
+            else body_after_bar
+          in
           let right_rect =
-            if zoomed then body_after_bar
+            if zoomed then artifacts_body
             else
               let left_ratio =
-                Model.effective_split_ratio_for_width ~total_w:body_after_bar.w
+                Model.effective_split_ratio_for_width ~total_w:artifacts_body.w
                   ~base:0.44 m
               in
               snd
                 (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                   ~left_ratio ~top_ratio:0.48 bp body_after_bar)
+                   ~left_ratio ~top_ratio:0.48 bp artifacts_body)
           in
           let inner = ui_card_inner right_rect in
           let band_h = if inner.h >= 7 then 2 else 1 in
@@ -16277,3 +16296,86 @@ let apply_move (m : Model.t) dir =
                       (next_m, View_fetches.fetches_for_current_view next_m)
                     else
                       follow_selected_repository { m with infra = infra0 })))
+
+let can_operate_knowledge_doc_tabs (m : Model.t) =
+  Option.is_none m.nav.overlay
+  && Option.is_none (Model.active_inspector m)
+  && (not (Model.sidebar_has_focus m))
+  && (ui_body_rect m).h >= Wiki_card_layout.doc_tab_strip_min_h
+  && Nav.equal_workspace m.nav.workspace Nav.Knowledge
+  &&
+  match m.knowledge.active_tab with
+  | Nav.Knowledge_wiki | Nav.Knowledge_artifacts -> true
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> false
+
+let finish_knowledge_doc_tab_change ~(prev : Model.t)
+    (knowledge : Knowledge_store.t) =
+  let next0 = { prev with knowledge } in
+  let detail_scroll_offset =
+    Int.min (knowledge_detail_max_scroll next0) knowledge.detail_scroll_offset
+  in
+  let next =
+    if Int.equal detail_scroll_offset knowledge.detail_scroll_offset then next0
+    else { next0 with knowledge = { knowledge with detail_scroll_offset } }
+  in
+  let cmds =
+    match next.knowledge.active_tab with
+    | Nav.Knowledge_wiki ->
+        let prev_slug =
+          Option.map
+            (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+            (Knowledge_store.selected_wiki_page prev.knowledge)
+        in
+        let next_slug =
+          Option.map
+            (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+            (Knowledge_store.selected_wiki_page next.knowledge)
+        in
+        if not (Option.equal String.equal prev_slug next_slug) then
+          View_fetches.selected_wiki_page_fetch next
+        else []
+    | Nav.Knowledge_artifacts -> (
+        let prev_art_id =
+          Option.map
+            (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+            (Knowledge_store.selected_artifact prev.knowledge)
+        in
+        match Knowledge_store.selected_artifact next.knowledge with
+        | Some a ->
+            let changed =
+              not (Option.equal String.equal prev_art_id (Some a.id))
+            in
+            let loaded_matches =
+              Option.is_some
+                (Knowledge_store.artifact_detail_for_entry a next.knowledge)
+            in
+            if changed && not loaded_matches then
+              [
+                Cmd.Http_get
+                  {
+                    epoch = next.epoch;
+                    req =
+                      Cmd.Get_artifact_detail
+                        { id = a.id; revision = Some a.revision };
+                  };
+              ]
+              |> Rbac_policy.filter_cmds next.auth_session
+            else []
+        | None -> [])
+    | Nav.Knowledge_board | Nav.Knowledge_memory -> []
+  in
+  (next, cmds)
+
+let cycle_knowledge_doc_tab dir (m : Model.t) =
+  if not (can_operate_knowledge_doc_tabs m) then (m, [])
+  else
+    let knowledge = Knowledge_store.cycle_doc_tab dir m.knowledge in
+    if knowledge == m.knowledge then (m, [])
+    else finish_knowledge_doc_tab_change ~prev:m knowledge
+
+let close_knowledge_doc_tab (m : Model.t) =
+  if not (can_operate_knowledge_doc_tabs m) then (m, [])
+  else
+    let knowledge = Knowledge_store.close_active_doc_tab m.knowledge in
+    if knowledge == m.knowledge then (m, [])
+    else finish_knowledge_doc_tab_change ~prev:m knowledge

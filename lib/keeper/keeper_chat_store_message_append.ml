@@ -90,7 +90,7 @@ let append_terminal_message_once
       ~delivery_key
       ~result_slot:transcript_slot
       (tool_lines @ [ assistant_line ])
-    |> announce_if_appended ~keeper_name ~route
+    |> announce_if_appended ~base_dir ~keeper_name ~route
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -207,7 +207,7 @@ let append_settled_failures_once ~base_dir ~keeper_name failures =
          | Ok (results, appended_routes) ->
            List.iter
              (fun (route : Row_route.t Lazy.t) ->
-                announce_appended ~keeper_name ?surface:(Lazy.force route).surface ())
+                announce_appended ~base_dir ~keeper_name ?surface:(Lazy.force route).surface ())
              appended_routes;
            Ok results
        in
@@ -282,7 +282,7 @@ let append_user_message ~base_dir ~keeper_name ~(content : string)
         ~mentions:(user_line_mentions ~extra_mentions content) ()
     in
     append_chat_payload_durable path (line ^ "\n");
-    announce_appended ~keeper_name ?surface ()
+    announce_appended ~base_dir ~keeper_name ?surface ()
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
@@ -379,7 +379,7 @@ let append_user_message_once
         ()
     in
     append_line_once path ~provenance ~row_id line
-    |> announce_if_appended ~keeper_name ~route:(Lazy.from_val { Row_route.surface; conversation_id })
+    |> announce_if_appended ~base_dir ~keeper_name ~route:(Lazy.from_val { Row_route.surface; conversation_id })
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

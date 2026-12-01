@@ -72,7 +72,7 @@ let append_turn_result ~base_dir ~keeper_name ~(user_content : string)
       String.concat "\n" ((user_line :: tool_lines) @ [ asst_line ]) ^ "\n"
     in
     append_chat_payload_durable path payload;
-    announce_appended ~keeper_name ?surface ();
+    announce_appended ~base_dir ~keeper_name ?surface ();
     Ok ()
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
@@ -120,7 +120,7 @@ let append_user_and_tool_calls_result ~base_dir ~keeper_name ~(user_content : st
       encode_tool_lines ~ts ?surface ?conversation_id ?turn_ref tool_calls
     in
     append_chat_payload_durable path (String.concat "\n" (user_line :: tool_lines) ^ "\n");
-    announce_appended ~keeper_name ?surface ();
+    announce_appended ~base_dir ~keeper_name ?surface ();
     Ok ()
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
@@ -142,7 +142,7 @@ let append_tool_calls_result ~base_dir ~keeper_name ~(tool_calls : tool_call lis
       encode_tool_lines ~ts ?surface ?conversation_id ?turn_ref tool_calls
     in
     append_chat_payload_durable path (String.concat "\n" tool_lines ^ "\n");
-    announce_appended ~keeper_name ?surface ();
+    announce_appended ~base_dir ~keeper_name ?surface ();
     Ok ()
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
@@ -182,7 +182,7 @@ let append_assistant_message_result ~base_dir ~keeper_name ~(content : string)
       String.concat "\n" (tool_lines @ [ line ]) ^ "\n"
     in
     append_chat_payload_durable path payload;
-    announce_appended ~keeper_name ?surface ?audio ();
+    announce_appended ~base_dir ~keeper_name ?surface ?audio ();
     Ok ()
   with
   | Eio.Cancel.Cancelled _ as e -> raise e

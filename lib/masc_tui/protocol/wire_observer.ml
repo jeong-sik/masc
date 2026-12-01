@@ -170,6 +170,8 @@ type event =
   | Keeper_chat_appended of {
       keeper : string;
       connector : string option;
+      server_name : string option;
+      channel_name : string option;
       at_unix : float;
     }
   | Keeper_chat_queue_changed of string
@@ -445,7 +447,11 @@ let decode_typed_event type_name json =
         let* keeper = required_nonblank_string json "name" in
         let* at_unix = required_finite_float json "ts_unix" in
         let* connector = optional_nonblank_string json "connector" in
-        Ok (Keeper_chat_appended { keeper; connector; at_unix })
+        let* server_name = optional_nonblank_string json "server_name" in
+        let* channel_name = optional_nonblank_string json "channel_name" in
+        Ok
+          (Keeper_chat_appended
+             { keeper; connector; server_name; channel_name; at_unix })
     | "keeper_chat_operation_event" ->
         let* keeper = required_nonblank_string json "name" in
         let* operation_id = required_nonblank_string json "operation_id" in

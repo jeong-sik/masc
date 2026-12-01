@@ -101,6 +101,7 @@ val parse_update_response :
 type auth_test_ok = {
   user_id : string;       (** The bot's own Slack user id ([U...]). *)
   team_id : string option;
+  team_name : string option;
 }
 
 val auth_test :

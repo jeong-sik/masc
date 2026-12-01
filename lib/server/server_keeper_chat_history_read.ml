@@ -71,6 +71,7 @@ let inspect ~limit ~previous ~config ~keeper_name =
         ; Autonomous.snapshot_fingerprint autonomous
         ; trace
         ; string_of_int (Keeper_tool_call_log.committed_revision ~keeper_name)
+        ; string_of_int (Keeper_connector_names.revision ())
         ] in
     Ok { fingerprint; autonomous }
 

@@ -885,6 +885,27 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       parseKeeperLiveObserverEvent('keeper_chat_appended', { keeper_name: 'code-reviewer-sister' }, 'code-reviewer-sister'),
     ).toEqual({ kind: 'chat_appended' })
     expect(
+      parseKeeperLiveObserverEvent(
+        'keeper_chat_appended',
+        { keeper_name: 'code-reviewer-sister', connector: 'discord', server_name: '연구실', channel_name: 'general' },
+        'code-reviewer-sister',
+      ),
+    ).toEqual({ kind: 'chat_appended' })
+    expect(
+      parseKeeperLiveObserverEvent(
+        'keeper_chat_appended',
+        { keeper_name: 'code-reviewer-sister', server_name: 123 },
+        'code-reviewer-sister',
+      ),
+    ).toBeNull()
+    expect(
+      parseKeeperLiveObserverEvent(
+        'keeper_chat_appended',
+        { keeper_name: 'code-reviewer-sister', channel_name: { bad: true } },
+        'code-reviewer-sister',
+      ),
+    ).toBeNull()
+    expect(
       parseKeeperLiveObserverEvent('keeper_waiting_inventory_changed', { queue_kind: 'event_queue' }, 'code-reviewer-sister'),
     ).toBeNull()
     expect(

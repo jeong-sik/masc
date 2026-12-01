@@ -158,6 +158,7 @@ let edit_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
 type auth_test_ok = {
   user_id : string;
   team_id : string option;
+  team_name : string option;
 }
 
 let build_auth_test_request ~token =
@@ -188,7 +189,12 @@ let parse_auth_test_response ~status ~body =
         (match Gate_rest_json.string_field "user_id" json with
          | Some user_id ->
            let team_id = Gate_rest_json.string_field "team_id" json in
-           Ok { user_id; team_id }
+           let team_name =
+             match Gate_rest_json.string_field "team" json with
+             | Some name when String.trim name <> "" -> Some (String.trim name)
+             | Some _ | None -> None
+           in
+           Ok { user_id; team_id; team_name }
          | None -> Error (Other "ok=true but missing 'user_id'"))
 
 let auth_test ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =

@@ -158,6 +158,8 @@ const STRING_FIELDS = new Set([
   'severity',
   'source',
   'connector',
+  'server_name',
+  'channel_name',
   'agent',
   'from',
   'from_agent',

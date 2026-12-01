@@ -70,6 +70,15 @@ module History_rows : sig
     transcript_row list
 end
 
+val peer_label :
+  Masc_tui_core.Say.lang ->
+  Masc_tui_protocol.Wire_fleet.chat_peer ->
+  Masc_tui_protocol.Wire_fleet.chat_surface option ->
+  string
+(** Header label for a non-operator user row, combining sanitized author and
+    connector origin (e.g. [<nick> · Discord · <server> · #<channel>]),
+    omitting absent or control-only parts. *)
+
 val render_tabs_body :
   ?history_rows:History_rows.t ->
   embedded:bool ->

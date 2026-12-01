@@ -59,9 +59,10 @@ function receiptLabel(receipt: DiscordReplyReceipt): string {
   return 'Discord 전송 상태를 확인할 수 없습니다.'
 }
 
-export function DiscordReplyPanel({ target, authority, onClose }: {
+export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
   target: DiscordReplyTarget
   authority: Scope['authority']
+  originLabel?: string
   onClose: () => void
 }) {
   const scope = useMemo<Scope>(() => ({
@@ -174,7 +175,10 @@ export function DiscordReplyPanel({ target, authority, onClose }: {
         else if (!attempt) void run(scope, { id: randomUuid(), fingerprint: null, content: draft }, 'send', true)
       }}>
       <div class="kp-msg-head">
-        <a href=${discordMessageUrl(target.origin, target.origin.messageId)} target="_blank" rel="noopener noreferrer">Discord 원본</a>
+        <div class="kp-pill-row">
+          <a href=${discordMessageUrl(target.origin, target.origin.messageId)} target="_blank" rel="noopener noreferrer">Discord 원본</a>
+          ${originLabel && html`<span class="kp-pill" data-tone="info">${originLabel}</span>`}
+        </div>
         <button type="button" class="btn-ghost" onClick=${onClose}>닫기</button>
       </div>
       ${(attempt === null || resumeDraft) && html`

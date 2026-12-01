@@ -43,6 +43,19 @@ val entries :
 (** Current ID-to-name projection, sorted by ID. Name changes replace the
     projected value while the JSONL retains their append-only history. *)
 
+val revision : unit -> int
+(** Process-monotonic write revision incremented whenever {!remember} or
+    {!remember_many} persists a new or updated name. Read-side caches that
+    embed recalled connector names include this revision in their freshness
+    key. *)
+
+val sanitize_display_name : string -> string option
+(** Strip ANSI escape sequences, C0/DEL/C1 controls, Unicode line separators,
+    and unsafe default-ignorable invisibles (bidi overrides, tag spoofing,
+    lone joiners/selectors) while preserving printable ASCII, Hangul/CJK, and
+    valid emoji sequences, then trim surrounding whitespace. Returns [None]
+    when nothing displayable remains. *)
+
 val path : base_dir:string -> connector:string -> scope:scope -> string
 (** Durable JSONL path for this connector/scope mapping. *)
 

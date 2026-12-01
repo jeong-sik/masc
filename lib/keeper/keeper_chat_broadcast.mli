@@ -11,9 +11,11 @@
     says a row is in; readers fetch the transcript to see it.
 
     [connector] is the row's surface lane label, absent when the row has
-    no surface. [audio] is the row's synthesized clip; the
-    dashboard decodes it into a typed record at the SSE edge and attaches
-    a play button.
+    no surface. [server_name] and [channel_name] carry the sanitized
+    connector location (guild/workspace/group title and channel name) when
+    known, and are omitted when unknown or empty after control stripping.
+    [audio] is the row's synthesized clip; the dashboard decodes it into a
+    typed record at the SSE edge and attaches a play button.
 
     Exceptions from [Sse.broadcast] are counted on the
     [keeper_sse_broadcast_failures] counter (site [chat_appended]) and
@@ -21,6 +23,8 @@
 val chat_appended :
   keeper_name:string ->
   ?connector:string ->
+  ?server_name:string ->
+  ?channel_name:string ->
   ?audio:Keeper_chat_types.audio_clip ->
   unit ->
   unit

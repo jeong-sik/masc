@@ -56,6 +56,8 @@ export async function readDiscordOperator(): Promise<DiscordReplyAuthority | nul
 
 export function decodeDiscordReplyOrigin(surface: unknown, messageId: unknown): DiscordReplyOrigin | null {
   if (!record(surface) || surface.kind !== 'discord' || !snowflake(surface.channel_id) || !snowflake(messageId)) return null
+  if (surface.server_name != null && typeof surface.server_name !== 'string') return null
+  if (surface.channel_name != null && typeof surface.channel_name !== 'string') return null
   const { guild_id: guildId, channel_id: channelId, parent_channel_id: parent, thread_id: thread } = surface
   if (guildId != null && !snowflake(guildId)) return null
   if (parent == null ? thread != null : !snowflake(parent) || parent === channelId || thread !== channelId) return null

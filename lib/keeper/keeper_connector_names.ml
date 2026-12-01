@@ -98,6 +98,116 @@ let sorted_directories : (string, (string * string) list) Hashtbl.t =
 ;;
 
 let directories_lock = Cross_context_mutex.create ()
+let write_revision = Atomic.make 0
+
+let revision () = Atomic.get write_revision
+
+let vs16 = Uchar.of_int 0xFE0F
+let vs15 = Uchar.of_int 0xFE0E
+let zwj = Uchar.of_int 0x200D
+
+let skip_ansi_escape text offset =
+  let len = String.length text in
+  if offset + 1 >= len || text.[offset] <> '\x1b' then offset + 1
+  else
+    match text.[offset + 1] with
+    | '[' ->
+      let rec scan i =
+        if i >= len then len
+        else
+          let b = Char.code text.[i] in
+          if b >= 0x40 && b <= 0x7E then i + 1
+          else if b >= 0x20 && b <= 0x3F then scan (i + 1)
+          else i
+      in
+      scan (offset + 2)
+    | ']' | '_' ->
+      let rec scan i =
+        if i >= len then len
+        else if text.[i] = '\x07' then i + 1
+        else if text.[i] = '\x1b' && i + 1 < len && text.[i + 1] = '\\' then i + 2
+        else scan (i + 1)
+      in
+      scan (offset + 2)
+    | _ -> offset + 1
+;;
+
+let continues_pictograph scalar =
+  Uchar.equal scalar vs15
+  || Uchar.equal scalar vs16
+  || Uucp.Emoji.is_emoji_modifier scalar
+;;
+
+let opens_pictograph text offset =
+  if offset >= String.length text then false
+  else
+    let decoded = String.get_utf_8_uchar text offset in
+    Uchar.utf_decode_is_valid decoded
+    && Uucp.Emoji.is_extended_pictographic (Uchar.utf_decode_uchar decoded)
+;;
+
+let keeps_selector ~base scalar =
+  (Uchar.equal scalar vs15 || Uchar.equal scalar vs16)
+  && Uucp.Emoji.is_emoji base
+  && not (Uucp.Emoji.is_emoji_presentation base)
+;;
+
+let sanitize_display_name text =
+  let len = String.length text in
+  let buf = Buffer.create len in
+  let rec walk offset ~after_pictograph ~base =
+    if offset < len then
+      let byte = Char.code text.[offset] in
+      if byte = 0x1B then
+        walk (skip_ansi_escape text offset) ~after_pictograph:false ~base:None
+      else if byte < 0x20 || byte = 0x7F then
+        walk (offset + 1) ~after_pictograph:false ~base:None
+      else if byte < 0x80 then (
+        Buffer.add_char buf text.[offset];
+        walk (offset + 1) ~after_pictograph:false ~base:(Some (Uchar.of_int byte)))
+      else
+        let decoded = String.get_utf_8_uchar text offset in
+        let step = Int.max 1 (Uchar.utf_decode_length decoded) in
+        if not (Uchar.utf_decode_is_valid decoded) then
+          walk (offset + step) ~after_pictograph:false ~base:None
+        else
+          let scalar = Uchar.utf_decode_uchar decoded in
+          let code = Uchar.to_int scalar in
+          if (code >= 0x80 && code <= 0x9F) || code = 0x2028 || code = 0x2029 then
+            walk (offset + step) ~after_pictograph:false ~base:None
+          else if (code >= 0xAC00 && code <= 0xD7A3) || (code >= 0x4E00 && code <= 0x9FFF) then (
+            Buffer.add_substring buf text offset step;
+            walk (offset + step) ~after_pictograph:false ~base:(Some scalar))
+          else
+            let is_ignorable = Uucp.Gen.is_default_ignorable scalar in
+            let joins_pictographs =
+              Uchar.equal scalar zwj
+              && after_pictograph
+              && opens_pictograph text (offset + step)
+            in
+            let selects_base =
+              Uucp.Gen.is_variation_selector scalar
+              &&
+              match base with
+              | Some b -> keeps_selector ~base:b scalar
+              | None -> false
+            in
+            if is_ignorable && not (joins_pictographs || selects_base) then
+              walk (offset + step) ~after_pictograph:false ~base:None
+            else (
+              Buffer.add_substring buf text offset step;
+              let next_base = if not is_ignorable then Some scalar else None in
+              let next_pic =
+                if Uucp.Emoji.is_extended_pictographic scalar then true
+                else if continues_pictograph scalar || joins_pictographs then after_pictograph
+                else false
+              in
+              walk (offset + step) ~after_pictograph:next_pic ~base:next_base)
+  in
+  walk 0 ~after_pictograph:false ~base:None;
+  let cleaned = String.trim (Buffer.contents buf) in
+  if String.equal cleaned "" then None else Some cleaned
+;;
 
 let load_directory file_path =
   let directory = Hashtbl.create 32 in
@@ -171,7 +281,8 @@ let remember_many ~base_dir ~connector ~scope entries =
            in
            Fs_compat.append_lines file_path (String.concat "" (List.map row fresh));
            List.iter (fun (id, name) -> Hashtbl.replace directory id name) fresh;
-           Hashtbl.remove sorted_directories file_path
+           Hashtbl.remove sorted_directories file_path;
+           Atomic.incr write_revision
          with
          | () -> true
          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn

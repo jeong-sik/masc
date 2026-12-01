@@ -65,9 +65,18 @@ let append_chat_payload_durable path payload =
    returned, outside the file lock, from the row it stored: the surface it
    persisted and the clip it kept. A caller that stores a row therefore cannot
    leave the open transcripts without word of it. *)
-let announce_appended ~keeper_name ?surface ?audio () =
+let announce_appended ?base_dir ~keeper_name ?surface ?audio () =
+  let server_name, channel_name =
+    match surface with
+    | None -> None, None
+    | Some s ->
+      let loc = Keeper_chat_projection.resolve_connector_location ?base_dir s in
+      loc.server_name, loc.channel_name
+  in
   Keeper_chat_broadcast.chat_appended ~keeper_name
     ?connector:(Option.map Surface_ref.lane_label surface)
+    ?server_name
+    ?channel_name
     ?audio ()
 
 (* Tool calls with empty accumulated arguments are normalised to "{}" so

@@ -132,6 +132,8 @@ type event =
   | Keeper_chat_appended of {
       keeper : string;
       connector : string option;
+      server_name : string option;
+      channel_name : string option;
       at_unix : float;
     }
   | Keeper_chat_queue_changed of string

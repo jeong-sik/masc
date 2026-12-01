@@ -378,6 +378,31 @@ let test_autonomous_wake_native_reply () = with_token (fun clock ->
   check bool "unknown native route cannot be replayed" true
     (Result.is_error (Native.of_yojson (`Assoc ["kind",`String "dashboard";"thread_id",`String "foreign"]))))
 
+let test_accept_update_remembers_group_title () =
+  let dir = Filename.temp_dir "telegram-title-" "" in
+  let claims = Filename.concat dir "claims" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
+    let u = parsed {|{"ok":true,"result":[{"update_id":42,"message":{"message_id":7,"chat":{"id":-100777,"title":"운영팀 그룹"},"from":{"id":123,"is_bot":false,"first_name":"Ada"},"text":"ping"}}]}|} in
+    let dispatch _delivery ~channel ~channel_user_id ~channel_user_name:_ ~channel_workspace_id:_
+        ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+      Gate_protocol.Reply
+        { content = "accepted"; structured = None; stats = None
+        ; message_request =
+            Some
+              { request_id = idempotency_key; destination_type = "keeper"
+              ; destination_id = keeper_name; channel
+              ; actor_id = Some channel_user_id; status = Queued
+              ; modalities = [ "text" ]; transport = Some channel; metadata = [] } } in
+    (match Gateway.accept_update ~base_dir:dir
+             ~claim_root:claims ~resolve:(fun ~channel_id:_ -> Ok (Some "keeper-tg"))
+             ~dispatch_for_delivery:dispatch ~bot_user_id:777L ~operation_id:"op-tg-42" u with
+     | Ok (Telegram_poll_custody.Accepted _) -> ()
+     | Ok (Telegram_poll_custody.Intentionally_ignored _) | Error _ ->
+       fail "expected accepted telegram update");
+    check (option string) "telegram chat title remembered" (Some "운영팀 그룹")
+      (Keeper_connector_names.recall ~base_dir:dir ~connector:"telegram"
+         ~scope:Keeper_connector_names.Channel ~id:"-100777"))
+
 let ()=run "Telegram native gateway" ["continuity",[
   test_case "prepared claims survive retry and uncertain write" `Quick test_prepared_claim_conflicts_and_uncertain_write;
   test_case "autonomous persisted wake and native effect route" `Quick test_autonomous_wake_native_reply;
@@ -389,4 +414,5 @@ let ()=run "Telegram native gateway" ["continuity",[
   test_case "direct topic and UTF-8 preservation" `Quick test_direct_topic_and_chunk_bytes;
   test_case "terminal and delivery evidence" `Quick test_adapter_requires_terminal_and_actual_send;
   test_case "committed rich blocks and HTML boundaries" `Quick test_committed_blocks_and_html;
-  test_case "configured binding read write and audit authority" `Quick test_binding_path_authority]]
+  test_case "configured binding read write and audit authority" `Quick test_binding_path_authority;
+  test_case "accept_update remembers group chat title" `Quick test_accept_update_remembers_group_title]]

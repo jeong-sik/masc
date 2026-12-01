@@ -17,6 +17,8 @@ import {
   buildPortraitPreviewUrl,
   createChatStreamFrameDispatcher,
   decodeChatJournalPage,
+  decodeChatSurface,
+  decodeHistoryRow,
   decodeKeeperMemoryFacts,
   decodeKeeperRoster,
   enqueueKeeperChat,
@@ -27,6 +29,7 @@ import {
   fetchKeeperTurnRecordsApi,
   filterAndSortRoster,
   formatCandleMilli,
+  formatChatSurfaceLabel,
   formatContextDetail,
   isKeeperPathResting,
   loadKeeperRoster,
@@ -38,6 +41,7 @@ import {
   reconstructJournalReply,
   recoverCutReplyFromJournal,
   runQueuedChatOperationNext,
+  sanitizeConnectorLabel,
   streamKeeperChat,
   transcribeVoiceAudio,
 } from './keepers-api'
@@ -775,6 +779,160 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         (heading) => heading.textContent?.trim(),
       )
       expect(speakers).toEqual(['Minsu (외부)', 'Keeper · peer-keeper', 'Operator', 'Mina', '사용자'])
+    })
+  })
+
+  it('decodes connector locations fail-closed, strips control chars, and renders Discord/Slack/Telegram headers gracefully', async () => {
+    // 1. Direct unit checks: full, partial, absent, control-char, and malformed-type rejection
+    expect(sanitizeConnectorLabel(' \u001b[31m연구실\u001b[0m \u001b]0;evil\u0007\u202E ops\r\n\u007f ')).toBe('연구실  ops')
+    expect(sanitizeConnectorLabel('\u001b[31m\u0000\u001f\r\n\t \u202E')).toBeNull()
+
+    expect(
+      formatChatSurfaceLabel(
+        decodeChatSurface({
+          kind: 'discord',
+          guild_id: '100',
+          channel_id: '200',
+          server_name: '연구실',
+          channel_name: 'general',
+        })!,
+      ),
+    ).toBe('Discord · 연구실 · #general')
+    expect(
+      formatChatSurfaceLabel(
+        decodeChatSurface({ kind: 'discord', channel_id: '200', channel_name: 'general' })!,
+      ),
+    ).toBe('Discord · #general')
+    expect(
+      formatChatSurfaceLabel(
+        decodeChatSurface({ kind: 'discord', guild_id: '100', channel_id: '200', server_name: '연구실' })!,
+      ),
+    ).toBe('Discord · 연구실')
+    expect(
+      formatChatSurfaceLabel(
+        decodeChatSurface({
+          kind: 'discord',
+          channel_id: '200',
+          server_name: null,
+          channel_name: '\u001b[31m\u0000',
+        })!,
+      ),
+    ).toBe('Discord')
+    expect(
+      formatChatSurfaceLabel(
+        decodeChatSurface({ kind: 'slack', team_id: 'T1', channel_id: 'C1', server_name: 'Acme', channel_name: 'ops' })!,
+      ),
+    ).toBe('Slack · Acme · #ops')
+    expect(
+      formatChatSurfaceLabel(
+        decodeChatSurface({ kind: 'slack', channel_id: 'C1', channel_name: 'ops' })!,
+      ),
+    ).toBe('Slack · #ops')
+    expect(
+      formatChatSurfaceLabel(
+        decodeChatSurface({ kind: 'gate', label: 'telegram', server_name: '운영팀 그룹' })!,
+      ),
+    ).toBe('Telegram · 운영팀 그룹')
+    expect(
+      formatChatSurfaceLabel(
+        decodeChatSurface({ kind: 'gate', label: 'telegram' })!,
+      ),
+    ).toBe('Telegram')
+    expect(formatChatSurfaceLabel(decodeChatSurface({ kind: 'dashboard' })!)).toBeNull()
+
+    // Malformed types fail closed (return null, never coerced)
+    expect(decodeChatSurface({ kind: 'discord', channel_id: '200', server_name: 123 })).toBeNull()
+    expect(decodeChatSurface({ kind: 'discord', channel_id: '200', channel_name: ['general'] })).toBeNull()
+    expect(decodeChatSurface({ kind: 'slack', channel_id: 'C1', server_name: { bad: true } })).toBeNull()
+    expect(decodeChatSurface({ kind: 'gate', label: 'telegram', server_name: false })).toBeNull()
+    expect(decodeChatSurface({ kind: 'gate', label: 99 })).toBeNull()
+    expect(decodeChatSurface({ kind: 'pigeon' })).toBeNull()
+    expect(decodeChatSurface('unknown-surface')).toBeNull()
+    expect(decodeChatSurface(42)).toBeNull()
+    expect(
+      decodeHistoryRow({
+        id: 'bad-row',
+        role: 'user',
+        content: 'hi',
+        ts: 1,
+        speaker_authority: 'external',
+        external_message_id: '301',
+        surface: { kind: 'discord', channel_id: '200', server_name: 123 },
+      })?.surface,
+    ).toBeNull()
+
+    // 2. End-to-end KeeperChatTab header pills across full/partial/absent/sanitized rows
+    const messages = [
+      {
+        id: 'd-full',
+        role: 'user',
+        content: 'Discord full',
+        ts: 1,
+        speaker_name: 'Minsu',
+        speaker_authority: 'external',
+        surface: { kind: 'discord', guild_id: '100', channel_id: '200', server_name: '연구실', channel_name: 'general' },
+      },
+      {
+        id: 'd-chan',
+        role: 'user',
+        content: 'Discord channel only',
+        ts: 2,
+        speaker_name: 'Minsu',
+        speaker_authority: 'external',
+        surface: { kind: 'discord', channel_id: '201', channel_name: '\u001b[31mdev\r\n' },
+      },
+      {
+        id: 'd-bare',
+        role: 'user',
+        content: 'Discord DM',
+        ts: 3,
+        speaker_name: 'Minsu',
+        speaker_authority: 'external',
+        surface: { kind: 'discord', channel_id: '202' },
+      },
+      {
+        id: 's-full',
+        role: 'user',
+        content: 'Slack full',
+        ts: 4,
+        speaker_name: 'Alice',
+        speaker_authority: 'external',
+        surface: { kind: 'slack', team_id: 'T1', channel_id: 'C1', server_name: 'Acme', channel_name: 'ops' },
+      },
+      {
+        id: 'tg-group',
+        role: 'user',
+        content: 'Telegram group',
+        ts: 5,
+        speaker_name: 'Bob',
+        speaker_authority: 'external',
+        surface: { kind: 'gate', label: 'telegram', server_name: '운영팀 그룹' },
+      },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const payload = String(input).includes('/chat/history/page')
+        ? { messages, has_more: false, next_cursor: null }
+        : queuedOperations()
+      return new Response(JSON.stringify(payload), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }))
+
+    const { container } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+    await waitFor(() => {
+      const pills = Array.from(
+        container.querySelectorAll('.kp-msg[data-role="user"] .kp-msg-head .kp-pill[data-tone="info"]'),
+        (el) => el.textContent?.trim(),
+      )
+      expect(pills).toEqual([
+        'Discord · 연구실 · #general',
+        'Discord · #dev',
+        'Discord',
+        'Slack · Acme · #ops',
+        'Telegram · 운영팀 그룹',
+      ])
     })
   })
 
@@ -2948,7 +3106,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(chat.container.textContent).toContain('Keeper · sangsu')
       expect(chat.container.textContent).toContain('alice (외부)')
-      expect(chat.container.textContent).toContain('slack #ops')
+      expect(chat.container.textContent).toContain('Slack · #ops')
       expect(chat.container.textContent).toContain('agent')
       expect(chat.container.textContent).not.toContain('Operator')
     })

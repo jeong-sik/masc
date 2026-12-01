@@ -651,15 +651,30 @@ val decode_fleet_stream_event :
 
 (** {1 Keeper Chat Messages, Stream Chunks & Submit Requests} *)
 
+(** Optional human-readable connector location names projected by the server
+    from stored metadata or [Keeper_connector_names]. Each field is [None]
+    when absent, null, or blank; non-string wire values fail decoding. *)
+type connector_location = {
+  server_name : string option;
+  channel_name : string option;
+}
+
 (** The route a [user] row arrived by: the server's [surface.kind]. *)
 type chat_surface =
   | Surface_dashboard
   | Surface_agent  (** [masc_keeper_msg] and workspace @mention delivery *)
   | Surface_broadcast  (** a fleet broadcast copied into every Keeper *)
-  | Surface_discord of Wire_discord_reply.origin option
-  | Surface_slack
+  | Surface_discord of {
+      reply_origin : Wire_discord_reply.origin option;
+      location : connector_location;
+    }
+  | Surface_slack of connector_location
+  | Surface_telegram of connector_location
   | Surface_webhook
-  | Surface_gate of string  (** the gate's channel label *)
+  | Surface_gate of {
+      label : string;
+      location : connector_location;
+    }  (** another gate channel label and optional location *)
 
 (** Who wrote a [user] row the operator did not write. The server sets
     [speaker_authority] from the arrival route, never from the text. *)

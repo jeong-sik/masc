@@ -116,8 +116,10 @@ import type {
   ChatJournalPage,
   ChatJournalTextOwner,
   ChatSpeakerAuthority,
+  ChatSurface,
   ChatToolBlock,
   ChatTranscriptEntry,
+  ConnectorLocation,
   RetainedChatImage,
   CheckpointInventoryData,
   KeeperAttachedProvider,
@@ -734,22 +736,176 @@ function decodeToolBlocks(raw: Record<string, unknown>): readonly ChatToolBlock[
   return out.length > 0 ? out : undefined
 }
 
-function decodeSurfaceRef(raw: unknown): string | null {
-  const direct = asStr(raw)
-  if (direct) return direct
-  if (!isRecord(raw)) return null
-  const kind = asStr(raw.kind)
-  if (!kind) return null
-  if (kind === 'gate') return asStr(raw.label) ?? 'gate'
-  if (kind === 'slack' || kind === 'discord') {
-    const channel = asStr(raw.channel_name)
-    return channel ? `${kind} #${channel}` : kind
+function skipAnsiEscape(raw: string, offset: number): number {
+  const len = raw.length
+  if (offset + 1 >= len || raw.charCodeAt(offset) !== 0x1b) return offset + 1
+  const next = raw.charCodeAt(offset + 1)
+  if (next === 0x5b /* '[' */) {
+    let i = offset + 2
+    while (i < len) {
+      const b = raw.charCodeAt(i)
+      if (b >= 0x40 && b <= 0x7e) return i + 1
+      if (b >= 0x20 && b <= 0x3f) {
+        i++
+      } else {
+        return i
+      }
+    }
+    return len
   }
-  if (kind === 'webhook') {
-    const source = asStr(raw.source)
-    return source ? `webhook:${source}` : 'webhook'
+  if (next === 0x5d /* ']' */ || next === 0x5f /* '_' */) {
+    let i = offset + 2
+    while (i < len) {
+      const b = raw.charCodeAt(i)
+      if (b === 0x07) return i + 1
+      if (b === 0x1b && i + 1 < len && raw.charCodeAt(i + 1) === 0x5c /* '\\' */) return i + 2
+      i++
+    }
+    return len
   }
-  return kind
+  return offset + 1
+}
+
+function isDisallowedControlCodePoint(cp: number): boolean {
+  return (
+    cp < 0x20
+    || cp === 0x7f
+    || (cp >= 0x80 && cp <= 0x9f)
+    || cp === 0x061c
+    || cp === 0x200e
+    || cp === 0x200f
+    || cp === 0x2028
+    || cp === 0x2029
+    || (cp >= 0x202a && cp <= 0x202e)
+    || (cp >= 0x2066 && cp <= 0x2069)
+    || (cp >= 0xe0000 && cp <= 0xe007f)
+  )
+}
+
+/** Strip ANSI escape sequences, C0/DEL/C1 controls, line separators, and bidi/tag
+ *  spoofing invisibles, then trim. Returns null when nothing displayable remains. */
+export function sanitizeConnectorLabel(raw: string): string | null {
+  let out = ''
+  let i = 0
+  while (i < raw.length) {
+    const unit = raw.charCodeAt(i)
+    if (unit === 0x1b) {
+      i = skipAnsiEscape(raw, i)
+      continue
+    }
+    const cp = raw.codePointAt(i)
+    if (cp === undefined) break
+    const step = cp > 0xffff ? 2 : 1
+    if (!isDisallowedControlCodePoint(cp)) {
+      out += raw.slice(i, i + step)
+    }
+    i += step
+  }
+  const trimmed = out.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+type OptionalLocationField =
+  | { readonly ok: true; readonly value: string | null }
+  | { readonly ok: false }
+
+function decodeOptionalLocationName(raw: unknown): OptionalLocationField {
+  if (raw === undefined || raw === null) return { ok: true, value: null }
+  if (typeof raw !== 'string') return { ok: false }
+  return { ok: true, value: sanitizeConnectorLabel(raw) }
+}
+
+function decodeConnectorLocationFields(raw: Record<string, unknown>): ConnectorLocation | null {
+  const server = decodeOptionalLocationName(raw.server_name)
+  if (!server.ok) return null
+  const channel = decodeOptionalLocationName(raw.channel_name)
+  if (!channel.ok) return null
+  return { serverName: server.value, channelName: channel.value }
+}
+
+export function decodeChatSurface(raw: unknown): ChatSurface | null {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw === 'string') {
+    const label = sanitizeConnectorLabel(raw)
+    switch (label) {
+      case 'dashboard': return { kind: 'dashboard' }
+      case 'agent': return { kind: 'agent' }
+      case 'broadcast': return { kind: 'broadcast' }
+      case 'discord': return { kind: 'discord', location: { serverName: null, channelName: null } }
+      case 'slack': return { kind: 'slack', location: { serverName: null, channelName: null } }
+      case 'telegram': return { kind: 'telegram', location: { serverName: null, channelName: null } }
+      case 'webhook': return { kind: 'webhook', source: null }
+      default: return null
+    }
+  }
+  if (!isRecord(raw) || typeof raw.kind !== 'string') return null
+  switch (raw.kind) {
+    case 'dashboard': return { kind: 'dashboard' }
+    case 'agent': return { kind: 'agent' }
+    case 'broadcast': return { kind: 'broadcast' }
+    case 'discord': {
+      const location = decodeConnectorLocationFields(raw)
+      return location ? { kind: 'discord', location } : null
+    }
+    case 'slack': {
+      const location = decodeConnectorLocationFields(raw)
+      return location ? { kind: 'slack', location } : null
+    }
+    case 'webhook': {
+      const source = decodeOptionalLocationName(raw.source)
+      return source.ok ? { kind: 'webhook', source: source.value } : null
+    }
+    case 'gate': {
+      if (typeof raw.label !== 'string') return null
+      const label = sanitizeConnectorLabel(raw.label)
+      if (!label) return null
+      const location = decodeConnectorLocationFields(raw)
+      if (!location) return null
+      if (label === 'telegram') return { kind: 'telegram', location }
+      return { kind: 'gate', label, location }
+    }
+    default:
+      return null
+  }
+}
+
+function formatConnectorParts(
+  name: string,
+  location: ConnectorLocation,
+  hashChannel: boolean,
+): string {
+  const parts: string[] = [name]
+  const server = location.serverName ? sanitizeConnectorLabel(location.serverName) : null
+  const channel = location.channelName ? sanitizeConnectorLabel(location.channelName) : null
+  if (server) parts.push(server)
+  if (channel) parts.push(hashChannel ? `#${channel}` : channel)
+  return parts.join(' · ')
+}
+
+export function formatChatSurfaceLabel(surface: ChatSurface): string | null {
+  switch (surface.kind) {
+    case 'dashboard':
+      return null
+    case 'agent':
+      return 'agent'
+    case 'broadcast':
+      return 'broadcast'
+    case 'discord':
+      return formatConnectorParts('Discord', surface.location, true)
+    case 'slack':
+      return formatConnectorParts('Slack', surface.location, true)
+    case 'telegram':
+      return formatConnectorParts('Telegram', surface.location, false)
+    case 'webhook': {
+      const source = surface.source ? sanitizeConnectorLabel(surface.source) : null
+      return source ? `webhook:${source}` : 'webhook'
+    }
+    case 'gate': {
+      const label = sanitizeConnectorLabel(surface.label)
+      if (!label) return null
+      return formatConnectorParts(label, surface.location, true)
+    }
+  }
 }
 
 export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
@@ -844,7 +1000,7 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
   const speakerLabel = role === 'user'
     ? speakerName ?? speakerId ?? (speakerAuthority === 'owner' ? 'Operator' : undefined)
     : undefined
-  const surface = decodeSurfaceRef(raw.surface)
+  const surface = decodeChatSurface(raw.surface)
   return {
     id,
     role,
@@ -867,7 +1023,7 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
     speakerName,
     speakerId,
     surface,
-    discordReplyOrigin: role === 'user' && speakerAuthority === 'external'
+    discordReplyOrigin: role === 'user' && speakerAuthority === 'external' && surface?.kind === 'discord'
       ? decodeDiscordReplyOrigin(raw.surface, raw.external_message_id)
       : null,
   }
@@ -990,6 +1146,10 @@ export function parseKeeperLiveObserverEvent(
     return { kind: 'waiting_changed', queueChanged: payload?.queue_kind === 'chat_operation' }
   }
   if (eventType === 'keeper_chat_appended') {
+    if (payload) {
+      if (!decodeOptionalLocationName(payload.server_name).ok) return null
+      if (!decodeOptionalLocationName(payload.channel_name).ok) return null
+    }
     return { kind: 'chat_appended' }
   }
   if (eventType === 'keeper_chat_operation_event' && payload) {

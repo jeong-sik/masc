@@ -71,10 +71,45 @@ let check_heard heard expected label =
   Alcotest.(check int) label expected (List.length !heard)
 ;;
 
-let connector fields =
-  match List.assoc_opt "connector" fields with
+let string_field key fields =
+  match List.assoc_opt key fields with
   | Some (`String value) -> Some value
   | Some _ | None -> None
+;;
+
+let connector fields = string_field "connector" fields
+
+let test_connector_location_fields_on_sse () =
+  with_heard @@ fun ~base_dir heard ->
+  Keeper_connector_names.remember ~base_dir ~connector:"discord"
+    ~scope:Keeper_connector_names.Server ~id:"100" ~name:"\x1b[31m연구실\n" ();
+  Keeper_connector_names.remember ~base_dir ~connector:"discord"
+    ~scope:Keeper_connector_names.Channel ~id:"200" ~name:"general" ();
+  K.append_user_message ~base_dir ~keeper_name ~content:"hi discord"
+    ~surface:
+      (Surface_ref.Discord
+         { guild_id = Some "100"; channel_id = "200"; channel_name = None
+         ; parent_channel_id = None; thread_id = None })
+    ();
+  check_heard heard 1 "discord user row announced";
+  let ev = List.hd !heard in
+  Alcotest.(check (option string)) "connector label" (Some "discord") (connector ev);
+  Alcotest.(check (option string)) "sanitized server_name" (Some "연구실")
+    (string_field "server_name" ev);
+  Alcotest.(check (option string)) "recalled channel_name" (Some "general")
+    (string_field "channel_name" ev);
+  K.append_user_message ~base_dir ~keeper_name ~content:"hi dm"
+    ~surface:
+      (Surface_ref.Discord
+         { guild_id = None; channel_id = "999"; channel_name = Some "\x1b[31m\x00"
+         ; parent_channel_id = None; thread_id = None })
+    ();
+  check_heard heard 2 "unknown DM row announced";
+  let dm = List.hd !heard in
+  Alcotest.(check (option string)) "DM omits server_name" None
+    (string_field "server_name" dm);
+  Alcotest.(check (option string)) "control-only channel_name omitted" None
+    (string_field "channel_name" dm)
 ;;
 
 let test_user_row_once () =
@@ -206,6 +241,8 @@ let () =
         ; Alcotest.test_case "tool rows once" `Quick test_tool_rows_once
         ; Alcotest.test_case "settled failures per row" `Quick test_settled_failures_per_row
         ; Alcotest.test_case "approval row once" `Quick test_approval_row_once
+        ; Alcotest.test_case "connector location fields on SSE" `Quick
+            test_connector_location_fields_on_sse
         ] )
     ]
 ;;

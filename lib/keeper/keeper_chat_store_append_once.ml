@@ -18,10 +18,10 @@ end
 (* A row that was already there was announced when it was stored. The route
    of an appended row was forced to encode it, so forcing it here reads the
    value under no lock and computes nothing. *)
-let announce_if_appended ~keeper_name ~(route : Row_route.t Lazy.t) result =
+let announce_if_appended ~base_dir ~keeper_name ~(route : Row_route.t Lazy.t) result =
   (match result with
    | Ok (Appended _) ->
-     announce_appended ~keeper_name ?surface:(Lazy.force route).surface ()
+     announce_appended ~base_dir ~keeper_name ?surface:(Lazy.force route).surface ()
    | Ok (Already_present _) | Error _ -> ());
   result
 
@@ -293,7 +293,7 @@ let append_tool_calls_once
       let ordinal = List.length tool_calls - 1 in
       let result_slot = tool_transcript_slot ~ordinal (List.nth tool_calls ordinal) in
       append_lines_once path ~delivery_key ~result_slot lines
-      |> announce_if_appended ~keeper_name ~route
+      |> announce_if_appended ~base_dir ~keeper_name ~route
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn ->
@@ -333,7 +333,7 @@ let append_autonomous_tool_calls_once ~base_dir ~keeper_name ~turn_ref
       | Approval_replay_correction | Approval_continuation | Autonomous_input_binding _ -> None)
       added_slots in
     let+ result = if tool_calls = [] then Ok result
-      else announce_if_appended ~keeper_name ~route (Ok result) in
+      else announce_if_appended ~base_dir ~keeper_name ~route (Ok result) in
     result, committed_ownerships
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn

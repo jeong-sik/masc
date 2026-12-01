@@ -22,7 +22,7 @@ let create ~token =
 
 type user = {id:int64;is_bot:bool;first_name:string;username:string option}
 type message = {
-  chat_id:int64; message_id:int; message_thread_id:int option; direct_messages_topic_id:int64 option;sender_chat_id:int64 option;
+  chat_id:int64; chat_title:string option; message_id:int; message_thread_id:int option; direct_messages_topic_id:int64 option;sender_chat_id:int64 option;
   from_user:user option; text:string option; caption:string option;
 }
 type update_kind = Message of message | Edited_message of message | Unsupported
@@ -59,6 +59,7 @@ let message json =
   let* message_id = required "message_id" nonnegative fields in
   let* chat = required "chat" object_fields fields in
   let* chat_id = required "id" integer64 chat in
+  let* chat_title = optional "title" string chat in
   let* message_thread_id = optional "message_thread_id" nonnegative fields in
   let chat_identity field json = let* fields=object_fields field json in required "id" integer64 fields in
   let topic_identity field json = let* fields=object_fields field json in required "topic_id" nonnegative64 fields in
@@ -67,7 +68,7 @@ let message json =
   let* from_user = optional "from" user fields in
   let* text = optional "text" string fields in
   let* caption = optional "caption" string fields in
-  Ok {chat_id;message_id;message_thread_id;direct_messages_topic_id;sender_chat_id;from_user;text;caption}
+  Ok {chat_id;chat_title;message_id;message_thread_id;direct_messages_topic_id;sender_chat_id;from_user;text;caption}
 (* Decode Update's JSON field discriminants once at the wire boundary.
    Known alternatives are mutually exclusive, including events not subscribed
    to now: Telegram may still return a previously queued update. *)

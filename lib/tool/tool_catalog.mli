@@ -61,6 +61,10 @@ val visibility_to_string : visibility -> string
 val metadata_to_fields : string -> (string * Yojson.Safe.t) list
 (** Full metadata as JSON key-value pairs. *)
 
+val inventory_metadata_to_fields : string -> (string * Yojson.Safe.t) list
+(** Catalog metadata for inventory rows. Unclassified names have no catalog
+    permission or visibility to report. *)
+
 (** Minimal metadata for public contract responses. *)
 
 val register_runtime_metadata : string -> metadata -> (unit, string) result

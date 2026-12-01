@@ -226,13 +226,8 @@ let test_tools_catalog_roundtrip () =
             | Observed.Failed _ ->
                 false))
 
-(* GET /api/v1/dashboard/tools: the route's inventory rows come from
-   [Tool_misc_introspection.tool_inventory_json ~include_hidden:true], which
-   appends [Tool_catalog.metadata_to_fields]. The route serves both default
-   and hidden tools, and every served row reads back as the server's
-   visibility and required permission. So does a name the catalog does not
-   classify. Every permission the server can spell reads back as itself,
-   whether or not some tool requires it. *)
+(* Read the actual inventory so projected Keeper aliases cannot accidentally
+   acquire the catalog's fallback access values. *)
 let test_tools_access_fields_roundtrip () =
   let tui_visibility : Tool_catalog.visibility -> Wire_runtime.tool_visibility =
     function
@@ -252,11 +247,6 @@ let test_tools_access_fields_roundtrip () =
     |> Yojson.Safe.Util.member "tools"
     |> Yojson.Safe.Util.to_list
   in
-  let unclassified_row =
-    `Assoc
-      (("name", `String "not_a_catalog_tool")
-      :: Tool_catalog.metadata_to_fields "not_a_catalog_tool")
-  in
   let served_entries = decode served_rows in
   Alcotest.(check int) "every served row decodes" (List.length served_rows)
     (List.length served_entries);
@@ -270,18 +260,31 @@ let test_tools_access_fields_roundtrip () =
     (served_as Wire_runtime.Visibility_default);
   Alcotest.(check bool) "the route serves a hidden row" true
     (served_as Wire_runtime.Visibility_hidden);
-  let entries = decode [ unclassified_row ] @ served_entries in
+  let write =
+    List.find_opt
+      (fun (e : Wire_runtime.tool_catalog_entry) -> String.equal e.name "Write")
+      served_entries
+  in
+  (match write with
+  | None -> Alcotest.fail "inventory is missing the Keeper Write tool"
+  | Some entry ->
+      Alcotest.(check bool) "Write has no catalog permission or visibility" true
+        (entry.required_permission = Wire_runtime.Field_not_reported
+        && entry.visibility = Wire_runtime.Field_not_reported));
   List.iter
     (fun (e : Wire_runtime.tool_catalog_entry) ->
-      let meta = Tool_catalog.metadata e.name in
+      let permission, visibility =
+        match Tool_catalog.registered_metadata e.name with
+        | None -> Wire_runtime.Field_not_reported, Wire_runtime.Field_not_reported
+        | Some meta ->
+            ( Wire_runtime.Field_reported meta.required_permission
+            , Wire_runtime.Field_reported (tui_visibility meta.visibility) )
+      in
       Alcotest.(check bool) (e.name ^ " visibility") true
-        (e.visibility
-        = Wire_runtime.Field_reported
-            (tui_visibility meta.Tool_catalog.visibility));
+        (e.visibility = visibility);
       Alcotest.(check bool) (e.name ^ " required permission") true
-        (e.required_permission
-        = Wire_runtime.Field_reported meta.Tool_catalog.required_permission))
-    entries;
+        (e.required_permission = permission))
+    served_entries;
   List.iter
     (fun permission ->
       let spelled = Masc_domain.permission_to_string permission in
@@ -2295,7 +2298,7 @@ let () =
           Alcotest.test_case "warming tools body -> is_warming" `Quick
             test_tools_warming_roundtrip;
           Alcotest.test_case
-            "Tool_catalog.metadata_to_fields -> visibility and required permission"
+            "Tool inventory -> declared visibility and permission only"
             `Quick test_tools_access_fields_roundtrip;
           Alcotest.test_case "lane run page -> decode_exact_lane_runs" `Quick
             test_lane_run_statuses_roundtrip;

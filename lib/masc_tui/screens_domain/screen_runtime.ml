@@ -4679,17 +4679,17 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           };
           {
             id = "vis";
-            header = Say.make ~ko:"노출" ~en:"Visibility";
+            header = Say.make ~ko:"목록 노출" ~en:"Catalog visibility";
             priority = 2;
             min_width = 7;
-            max_width = Some 10;
+            max_width = Some 18;
             weight = 1;
             align = Table.Center;
           };
           {
             id = "surf";
             header = Say.make ~ko:"표면" ~en:"Surfaces";
-            priority = 2;
+            priority = 1;
             min_width = 10;
             max_width = Some 22;
             weight = 2;
@@ -7892,7 +7892,7 @@ let render_inspector
                in
                H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
                  ~key_w:10 ~key:"Access"
-                 (Printf.sprintf "Permission=%s · Visibility=%s"
+                 (Printf.sprintf "Catalog permission=%s · Catalog visibility=%s"
                     (field_s Masc_domain.permission_to_string
                        e.required_permission)
                     (field_s Wire_runtime.tool_visibility_to_wire e.visibility));

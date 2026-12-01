@@ -4222,7 +4222,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    const keeper = makeRosterKeeper()
+    const keeper = makeRosterKeeper({ name: 'ack-loss-original-fixture' })
     const mount = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     const first = mount()
     const input = first.getByLabelText('Keeper 채팅 입력')

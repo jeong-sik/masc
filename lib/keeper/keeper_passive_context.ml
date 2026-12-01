@@ -38,11 +38,19 @@ let passive_rows ~conversation_id messages =
 
 (* The operation whose user row recorded a quote. *)
 let quoting_operation (message : Keeper_chat_store.chat_message) =
+  let open Keeper_chat_delivery_identity in
   match message.delivery_provenance with
-  | Some
-      { Keeper_chat_delivery_identity.delivery_key = Operation operation_id
-      ; transcript_slot = Accepted_user
-      } -> Some operation_id
+  | Some { delivery_key; transcript_slot }
+    when transcript_slot_equal transcript_slot Accepted_user ->
+    (match delivery_key with
+     | Operation operation_id -> Some operation_id
+     | Operation_checkpoint _
+     | Operation_native _
+     | Fusion_run _
+     | Workspace_message _
+     | Connector_message _
+     | Approval_lifecycle _
+     | Autonomous_turn _ -> None)
   | Some _ | None -> None
 ;;
 

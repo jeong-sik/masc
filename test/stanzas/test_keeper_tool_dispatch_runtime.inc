@@ -4,20 +4,16 @@
  (deps
   ../bin/masc_native_addon_launcher.exe
   ../skills/browser-live-follow-read/SKILL.md (source_tree %{workspace_root}/config/prompts))
- (libraries goal_measure_fixture masc.goal_measure
-  browser_addon_fixture
+ (libraries masc.goal_measure
   mtime
   mtime.clock.os
   machine_worker_fixture
-  masc.machine_configuration
   masc_test_deps
   masc.keeper_chat_operations
   masc.keeper_execution_scope
   masc.keeper_registry
   masc.keeper_runtime
   masc.gate
-  masc.browser_lane
-  masc.msx_lane
   fs_compat_test_support
   masc.skill_config
   masc.skill_snapshot))

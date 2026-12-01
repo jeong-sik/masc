@@ -47,39 +47,6 @@ physical Task/trace/execution receipts, conflicting public patches and missing
 source admission. Execution evidence must name the tested head and scenario;
 authored source and parse-only checks do not prove execution.
 
-Named Inline Skills aggregate these claims when every leaf is an ordinary Read
-or Edit and at least one leaf is Edit,
-every input is resolved before execution and the original source is available.
-The opaque preparation owns the exact instantiated plan, each original member
-node, its validated model input and its file preparation. It crosses the normal
-Skill activation, bridge, Executor, Handler, receipt and result-publication
-boundaries. A mismatched plan/node/input is refused before that leaf dispatches;
-it cannot fall back under claims for different resources. All leaf footprints
-participate, including later leaves. Within that exact plan, disjoint prepared
-leaves can overlap. Every conflict with an earlier leaf in dependency-layer
-order adds an ordering edge, including conflicts with owners already waiting
-on another owner. Explicit dependencies remain in force. Failed or skipped
-resource predecessors stand down their successors, while unrelated branches
-follow the plan's failure policy. A newly ready resource successor uses those
-predecessor completions for the existing fail-fast decision. Each leaf captures
-immutable Gate evidence before entering its ordinary handler and contributes
-its result to the original invocation and turn aggregates.
-
-The producer releases earlier file preparations if it cannot transfer the
-complete aggregate, including on cancellation. Released file preparations
-cannot execute. Release ends the child switch and waits for its directory
-cleanup; the caller's switch also owns that lifecycle when a preparation is
-never executed. Directory release uses switch cleanup on every platform,
-including macOS where directory capabilities do not expose a direct close operation.
-Output-dependent paths, other effect mixtures, compiled children, Async and Terminal keep
-their ordinary admission. Published-snapshot fixture scenarios cover two Inline
-Skills' actual effects, overlap and conflict waves, physical leaf/run receipts,
-activation ownership, a conflict with direct public Edit, and a later leaf's
-shared footprint. Single-Skill scenarios additionally cover inner overlap,
-physical alias order, explicit dependencies, failed conflict predecessors with
-a successful disjoint sibling, and cancellation followed by a fresh invocation.
-These require their own executed-head evidence.
-
 `prepare_read` binds existing regular files in the Keeper's own shared-mount
 tree without reading content or initializing its sandbox bundle. Extra read
 roots and endpoint-owned trees keep their ordinary backend and admission.
@@ -90,24 +57,15 @@ confinement, parents and physical ancestry are revalidated before opening.
 Line offsets, line limits, byte bounds and continuation fields use the same
 Read projection. The returned `via` is `owned_capability`.
 
-The shared implementation is `Keeper_prepared_file`; exact Inline plans bind
-typed Read/Edit leaves through `Keeper_prepared_inline_files`. The opaque
-operation token travels through Executor, Handler and runtime dispatch. Reads
-open at execution, so the same entry's preceding atomic Edit is visible. An
-Edit that replaces a symlink can be followed by a Read of that exact claimed
-entry through its original pinned parent; a redirect to another new source is
-refused. Read-only plans retain their ordinary admission. Gate and publication
-recovery remain on the Edit consumer.
+The shared implementation is `Keeper_prepared_file`. The opaque operation
+(`Keeper_prepared_inline_files.operation`) travels through Handler and runtime
+dispatch. The frozen public bundle prepares Edit and Write operations only.
+Gate and publication recovery remain on the Edit consumer.
 
-Mixed feature scenarios in `test_keeper_prepared_edit` cover two published
-Skills sharing a real Read while their independent write boundaries overlap,
-a Read after a same-file Edit, a Read after symlink-entry replacement, and
-prepared Read owner/input/release and line-window behavior. These scenarios
-also cover missing and nonregular Read resources retaining ordinary admission,
-and streaming past a line larger than the Read byte bound or reaching EOF
-before a large offset. These scenarios are authored source until executed for
-the reported head. The fallback scenario observes ordinary handler selection
-without launching its sandbox process; file preparation and cleanup remain real.
+Direct `prepare_read` scenarios in `test_keeper_prepared_edit` cover prepared
+Read owner/input/release and line-window behavior, and streaming past a line
+larger than the Read byte bound or reaching EOF before a large offset. These
+scenarios are authored source until executed for the reported head.
 
 No general Bash,
 endpoint write, Async admission, cross-process exclusion or measured model

@@ -66,11 +66,9 @@ type tool_kind =
   | Composition_tool
   | Async_composition_tool
 
-(** Descriptor-owned output contract for typed composition. [Opaque_output]
-    cannot be referenced by another plan node. [Json_output] carries a schema
-    in the closed composable-output subset checked by [Keeper_tool_plan.create]:
-    exact JSON types, object properties/required/boolean additionalProperties,
-    and homogeneous array items. Unsupported JSON Schema keywords fail closed. *)
+(** Descriptor-owned output schema. [Json_output] carries the JSON schema of the
+    tool result. No production code checks a result against it; route evidence,
+    discovery and the Skill editor export it unchanged. *)
 type composable_output =
   | Opaque_output
   | Json_output of { schema : Yojson.Safe.t }

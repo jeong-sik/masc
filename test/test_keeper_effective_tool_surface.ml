@@ -980,47 +980,6 @@ let test_frozen_selection_carries_the_shadowed_exact_reference () =
          control.Keeper_effective_tool_surface.instruction_skills)
 ;;
 
-let addon_descriptor name =
-  let tool = match Mcp_protocol.Mcp_types.tool_of_yojson
-    (`Assoc [ "name", `String name;
-              "inputSchema", `Assoc [ "type", `String "object" ] ]) with
-    | Ok tool -> tool
-    | Error detail -> fail detail in
-  Keeper_lane_addon_descriptor.create
-    (Lane_addon_tool_export.create
-      ~owner:(Lane_addon_tool_export.create_owner ~instance_id:"composition-worker") ~tool)
-;;
-
-let test_addon_plan_preserves_factory_authority () =
-  let module Plan = Keeper_tool_plan in
-  let module Descriptor = Keeper_tool_descriptor in
-  let canonical = addon_descriptor "fixture_machine_input" in
-  let id = match Plan.Node_id.make "input" with
-    | Ok id -> id | Error _ -> fail "invalid fixture node id" in
-  let node = Plan.node ~id ~tool_name:canonical.public_name
-    ~input:(Plan.Json_template.literal (`Assoc [])) () in
-  (match Plan.create ~descriptors:[canonical] [node] with
-   | Error error -> fail (Plan.error_to_string error)
-   | Ok plan -> check bool "plan retains the frozen execution object" true
-       (match Plan.descriptor plan id with Some found -> found == canonical | None -> false));
-  List.iter (fun forged ->
-    match Plan.create ~descriptors:[forged] [node] with
-    | Error (Plan.Unknown_descriptor_id _) -> ()
-    | Error error -> fail (Plan.error_to_string error)
-    | Ok _ -> fail "copied Add-on authority was accepted")
-    [ { canonical with Descriptor.execution = Descriptor.Ordinary Descriptor.Concurrent }
-    ; { canonical with Descriptor.input_schema = `Assoc ["type", `String "string"] }
-    ; { canonical with Descriptor.policy = { canonical.policy with readonly_of_input = (fun _ -> Some true) } }
-    ];
-  let collision = addon_descriptor "keeper_lane_status" in
-  match Plan.create ~descriptors:[collision]
-    [Plan.node ~id ~tool_name:collision.public_name
-       ~input:(Plan.Json_template.literal (`Assoc [])) ()] with
-  | Error (Plan.Duplicate_tool_name "keeper_lane_status") -> ()
-  | Error error -> fail (Plan.error_to_string error)
-  | Ok _ -> fail "Add-on shadowed a static name absent from the supplied subset"
-;;
-
 let[@inline never] unowned_addon_generation tool =
   let owner = Lane_addon_tool_export.create_owner ~instance_id:"same-fixture-id" in
   let export = Lane_addon_tool_export.create ~owner ~tool in
@@ -1102,9 +1061,7 @@ let () =
   Alcotest.run
     "keeper effective tool surface"
     [ ( "projection"
-      , [ test_case "Add-on plans preserve factory authority" `Quick
-            test_addon_plan_preserves_factory_authority
-        ; test_case "Add-on factory ownership survives concurrency and releases retired inputs" `Quick
+      , [ test_case "Add-on factory ownership survives concurrency and releases retired inputs" `Quick
             test_addon_factory_ownership_survives_concurrency_and_releases_retired_inputs
         ; test_case "names equal turn setup authority" `Quick
             test_projection_names_equal_turn_surface_authority

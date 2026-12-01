@@ -269,31 +269,6 @@ let test_missing_primary_cannot_replay_a_dispatched_original () = with_workspace
   Alcotest.(check int) "lost primary cannot replay a provider effect" 1 !calls;
   Alcotest.(check string) "mirror is evidence of unavailability, never authority" "unavailable" (state config goal_id))
 
-let test_actual_goal_list_observation_fits_descriptor_output () = with_workspace (fun config _ ->
-  let goal_id = create config in
-  with_reviewer (reviewer config goal_id (ref 0) (fun () -> ())
-    (Some (AR.Reject "The target needs concrete comparable units."))) (fun () ->
-      get (Agent.For_testing.process config ~goal_id));
-  let module D = Keeper_tool_descriptor in
-  let module P = Keeper_tool_plan in
-  let descriptor = List.find (fun (descriptor : D.t) -> descriptor.internal_name = "masc_goal_list")
-    (D.all_descriptors ()) in
-  let public_name = match D.keeper_model_names descriptor with
-    | first :: _ -> first | [] -> Alcotest.fail "Goal list has no descriptor name" in
-  let node_id = match P.Node_id.make "goals" with
-    | Ok id -> id | Error P.Node_id.Empty -> Alcotest.fail "invalid fixture node" in
-  let node = P.node ~id:node_id ~tool_name:public_name
-    ~input:(P.Json_template.literal (`Assoc [])) () in
-  let plan = match P.create ~descriptors:(D.all_descriptors ()) [node] with
-    | Ok plan -> plan | Error _ -> Alcotest.fail "Goal observation plan rejected" in
-  let validates args =
-    match P.validate_output plan ~run_id:(P.Run_id.fresh ()) ~node_id (tool config "masc_goal_list" args) with
-    | Ok _ -> true | Error _ -> false in
-  Alcotest.(check bool) "B2 observation keeps the declared Goal output contract in whole rows" true
-    (validates [ "detailed", `Bool true ]);
-  Alcotest.(check bool) "B2 observation keeps the declared Goal output contract in short rows" true
-    (validates []))
-
 (* A list row carries the verdict. The reviewer's result and the tool calls it
    made stay in the ledger and in the full projection the dashboard reads. *)
 let test_goal_list_row_leaves_the_reviewer_evidence_out () = with_workspace (fun config _ ->
@@ -441,7 +416,6 @@ let () = Alcotest.run "Goal criterion review" ["behavior", [
   Alcotest.test_case "observed reply survives persistence refusal without replay" `Quick test_observed_reply_survives_one_retention_failure;
   Alcotest.test_case "unreadable ledger remains unavailable" `Quick test_unreadable_ledger_is_not_unchecked;
   Alcotest.test_case "missing primary never resets an uncertain original" `Quick test_missing_primary_cannot_replay_a_dispatched_original;
-  Alcotest.test_case "actual observation fits the descriptor output" `Quick test_actual_goal_list_observation_fits_descriptor_output;
   Alcotest.test_case "list row leaves the reviewer evidence out" `Quick test_goal_list_row_leaves_the_reviewer_evidence_out;
   Alcotest.test_case "started application lane consumes public upsert" `Quick test_started_agent_consumes_public_upsert_wake;
   Alcotest.test_case "new lane preserves interrupted original as unknown" `Quick test_started_agent_reconciles_interrupted_dispatch;

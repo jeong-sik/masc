@@ -3119,11 +3119,9 @@ let internal_descriptors : t list =
         ~ordinary_execution_mode:Concurrent
         "card" "masc_agent_card"
         ~readonly:true
-     (* No composable output: #29681 took this off the model surface, and a
-        composable schema only means "a Keeper plan may reference this node's
-        output" -- every reader of the field is in keeper_tool_plan*. A tool
-        the model cannot name is never a plan node, so the schema described a
-        reference nobody can write. *)
+     (* No composable output: #29681 took this off the model surface. No
+        production code checks a result against this field's schema; the export
+        sites carry it unchanged. *)
      |> with_eval_tags [ "agent_profile_lookup" ])
   ; (masc_agent_descriptor ~ordinary_execution_mode:Concurrent
        "fitness" "masc_agent_fitness"

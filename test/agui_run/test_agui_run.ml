@@ -449,6 +449,7 @@ let test_the_same_message_attaches_and_an_edit_conflicts () =
     await server edited "the conflict" (fun () -> edited.ended);
     check_types "one RUN_ERROR" [ "RUN_ERROR" ] edited;
     check string "idempotency_conflict" "idempotency_conflict" (member "code" (nth edited 0) |> to_string);
+    check_run "edited" (frames edited);
     cancel server operation_id;
     await server again "the attached end" (fun () -> again.ended);
     check_types "attached: head, then the rows and the end" [ "RUN_STARTED"; "MESSAGES_SNAPSHOT"; "RUN_FINISHED" ] again;
@@ -461,6 +462,55 @@ let test_the_same_message_attaches_and_an_edit_conflicts () =
     check_types "settled: head, snapshot, end at once" [ "RUN_STARTED"; "MESSAGES_SNAPSHOT"; "RUN_FINISHED" ] settled;
     check string "cancelled" "cancelled" (nth settled 2 |> member "outcome" |> member "type" |> to_string);
     check_run "settled" (frames settled))
+;;
+
+(* RFC D3 「reasoning」: a new operation's thinking delta, thinking snapshot
+   and signature reach the live sink, and the external response carries
+   none of them while the assistant text arrives. *)
+let test_live_thinking_stays_out_and_text_arrives () =
+  with_server (fun server ->
+    let wire = post server (run_input ~run_id:"run-1" [ user ~id:"u1" (`String "hello") ]) in
+    await server wire "the head and the snapshot" (fun () -> List.length (frames wire) >= 2);
+    let operation_id = operation_id_of_head wire in
+    let thinking_run_id = "masc-run" in
+    let block : Ag_ui.reasoning =
+      { reasoning_run_id = thinking_run_id
+      ; reasoning_turn = 1
+      ; response = { response_generation = 1; response_scope = 0 }
+      ; block_index = 0
+      }
+    in
+    let secret = "hidden-thought-7f3a" in
+    let thinking name value = Ag_ui.custom ~thread_id ~run_id:thinking_run_id ~name value in
+    let text_id = "keeper-message-masc-run-1-0" in
+    List.iter
+      (Stream.For_testing.publish_operation_live_event ~base_path:server.base_path ~keeper_name
+         ~operation_id ~position:None)
+      [ Ag_ui.reasoning_start ~thread_id block
+      ; Ag_ui.reasoning_message_start ~thread_id block
+      ; Ag_ui.reasoning_message_content ~thread_id ~delta:secret block
+      ; Ag_ui.reasoning_message_end ~thread_id block
+      ; Ag_ui.reasoning_end ~thread_id block
+      ; thinking Keeper_thinking_snapshot (`Assoc [ "text", `String secret ])
+      ; thinking Keeper_thinking_signature_delta (`Assoc [ "bytes", `Int 64 ])
+      ; Ag_ui.text_message_start ~thread_id ~run_id:thinking_run_id ~message_id:text_id
+          ~role:Assistant ()
+      ; Ag_ui.text_message_content ~thread_id ~run_id:thinking_run_id ~message_id:text_id
+          ~delta:"visible answer" ()
+      ; Ag_ui.text_message_end ~thread_id ~run_id:thinking_run_id ~message_id:text_id ()
+      ];
+    await server wire "the text's end" (fun () -> List.length (frames wire) >= 5);
+    cancel server operation_id;
+    await server wire "the run's end" (fun () -> wire.ended);
+    check_types "head, snapshot, the text, end"
+      [ "RUN_STARTED"; "MESSAGES_SNAPSHOT"; "TEXT_MESSAGE_START"; "TEXT_MESSAGE_CONTENT"
+      ; "TEXT_MESSAGE_END"; "RUN_FINISHED" ]
+      wire;
+    check string "the text arrives" "visible answer" (member "delta" (nth wire 3) |> to_string);
+    let body = snd (head_and_body wire) in
+    check bool "no thinking text on the wire" false (contains ~sub:secret body);
+    check bool "no thinking CUSTOM on the wire" false (contains ~sub:"KEEPER_THINKING" body);
+    check_run "live" (frames wire))
 ;;
 
 let test_no_turn_closes_with_the_conversation () =
@@ -500,6 +550,8 @@ let () =
             test_a_new_operation_runs_from_snapshot_to_its_end
         ; test_case "the same message attaches; an edit conflicts" `Quick
             test_the_same_message_attaches_and_an_edit_conflicts
+        ; test_case "live thinking stays out; the text arrives" `Quick
+            test_live_thinking_stays_out_and_text_arrives
         ; test_case "no turn closes with the conversation" `Quick test_no_turn_closes_with_the_conversation
         ] )
     ]

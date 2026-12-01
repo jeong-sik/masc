@@ -3968,6 +3968,7 @@ module For_testing = struct
   let create_operation_event_bus = create_operation_event_bus
   let on_operation_execution_settled = on_operation_execution_settled
   let on_queued_operation_cancelled = on_queued_operation_cancelled
+  let publish_operation_live_event = publish_operation_live_event
   let publish_stream_events = publish_stream_events
   let canonical_user_attachment_ids = canonical_user_attachment_ids
   let tool_result_attachment_ids = tool_result_attachment_ids

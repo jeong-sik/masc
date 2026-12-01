@@ -531,6 +531,16 @@ module For_testing : sig
     operations:Keeper_chat_operation.t list ->
     unit
 
+  val publish_operation_live_event :
+    base_path:string ->
+    keeper_name:string ->
+    operation_id:string ->
+    position:Chat_frame_position.t option ->
+    Ag_ui.event ->
+    unit
+  (** Hands [event] to every live sink registered for the operation, as a
+      running turn does. *)
+
   val publish_stream_events :
     redact_text:(string -> string) ->
     base_dir:string ->

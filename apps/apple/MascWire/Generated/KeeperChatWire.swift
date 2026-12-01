@@ -441,6 +441,41 @@ public struct ToolCallEnd: Equatable, Sendable, WireValue {
     }
 }
 
+public struct SkippedInputPart: Equatable, Sendable, WireValue {
+    public let index: Int
+    public let partType: String
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.index = try wire.required("index")
+        self.partType = try wire.required("type")
+    }
+}
+
+public struct InputPartSkipped: Equatable, Sendable, WireValue {
+    public let messageId: String
+    public let parts: [SkippedInputPart]
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.messageId = try wire.required("messageId")
+        self.parts = try wire.required("parts")
+    }
+}
+
+public struct RestoreFailed: Equatable, Sendable, WireValue {
+    public let message: String
+    public let code: String
+    public let incidentId: String
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.message = try wire.required("message")
+        self.code = try wire.required("code")
+        self.incidentId = try wire.required("incidentId")
+    }
+}
+
 public enum CustomName: Equatable, Sendable, WireValue {
     case keeperTurnStarted
     case keeperTurnFinished
@@ -473,6 +508,8 @@ public enum CustomName: Equatable, Sendable, WireValue {
     case keeperNativeToolStart
     case keeperNativeToolEnd
     case keeperNativeToolProgress
+    case keeperInputPartSkipped
+    case keeperRestoreFailed
     case mascEvent
     case unrecognized(String)
 
@@ -510,6 +547,8 @@ public enum CustomName: Equatable, Sendable, WireValue {
         case _ where name.utf8.elementsEqual("masc.KEEPER_NATIVE_TOOL_START".utf8): self = .keeperNativeToolStart
         case _ where name.utf8.elementsEqual("masc.KEEPER_NATIVE_TOOL_END".utf8): self = .keeperNativeToolEnd
         case _ where name.utf8.elementsEqual("masc.KEEPER_NATIVE_TOOL_PROGRESS".utf8): self = .keeperNativeToolProgress
+        case _ where name.utf8.elementsEqual("masc.KEEPER_INPUT_PART_SKIPPED".utf8): self = .keeperInputPartSkipped
+        case _ where name.utf8.elementsEqual("masc.KEEPER_RESTORE_FAILED".utf8): self = .keeperRestoreFailed
         case _ where name.utf8.elementsEqual("masc.MASC_EVENT".utf8): self = .mascEvent
         default: self = .unrecognized(name)
         }

@@ -14,6 +14,9 @@ type source =
   | Delivered of Masc.Sse.delivery
       (** What the event bus hands [GET /ag-ui/events]; the endpoint's own
           builder makes the frame. *)
+  | Built of Ag_ui.event
+      (** A frame the RunAgentInput route writes itself, from the builder it
+          calls; no journal event projects to it. *)
 
 let ( let* ) = Result.bind
 let timestamp = Agui_frame_cases.timestamp
@@ -258,6 +261,21 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
          [ E.Native_tool_start native_tool
          ; E.Native_tool_end (native_tool, Runtime_native_tools.end_observed)
          ])
+  | Keeper_input_part_skipped ->
+    Ok
+      (Built
+         (Ag_ui.input_part_skipped ~timestamp ~thread_id:Agui_frame_cases.thread ~run_id
+            ~message_id:"client-message-1"
+            ( { W.index = 1; part_type = "image" }
+            , [ { W.index = 3; part_type = "x-unknown" } ] )))
+  | Keeper_restore_failed ->
+    Ok
+      (Built
+         (Ag_ui.restore_failed ~timestamp ~thread_id:Agui_frame_cases.thread ~run_id
+            { W.message = "Keeper chat history could not be read"
+            ; code = "store_unreadable"
+            ; incident_id = "agui-3980faf1614c11842a40c24a35c9f1ca"
+            }))
   | Masc_event ->
     Ok
       (Delivered

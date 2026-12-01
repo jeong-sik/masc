@@ -257,6 +257,25 @@ data class ToolCallEnd(
     @SerialName("metadata") val metadata: ToolMetadata,
 )
 
+@Serializable
+data class SkippedInputPart(
+    @SerialName("index") val index: Long,
+    @SerialName("type") val partType: String,
+)
+
+@Serializable
+data class InputPartSkipped(
+    @SerialName("messageId") val messageId: String,
+    @SerialName("parts") val parts: List<SkippedInputPart>,
+)
+
+@Serializable
+data class RestoreFailed(
+    @SerialName("message") val message: String,
+    @SerialName("code") val code: String,
+    @SerialName("incidentId") val incidentId: String,
+)
+
 @Serializable(with = CustomNameSerializer::class)
 sealed interface CustomName {
     val wireName: String
@@ -385,6 +404,14 @@ sealed interface CustomName {
         override val wireName: String = "masc.KEEPER_NATIVE_TOOL_PROGRESS"
     }
 
+    data object KeeperInputPartSkipped : CustomName {
+        override val wireName: String = "masc.KEEPER_INPUT_PART_SKIPPED"
+    }
+
+    data object KeeperRestoreFailed : CustomName {
+        override val wireName: String = "masc.KEEPER_RESTORE_FAILED"
+    }
+
     data object MascEvent : CustomName {
         override val wireName: String = "masc.MASC_EVENT"
     }
@@ -431,6 +458,8 @@ object CustomNameSerializer : KSerializer<CustomName> {
             "masc.KEEPER_NATIVE_TOOL_START" -> CustomName.KeeperNativeToolStart
             "masc.KEEPER_NATIVE_TOOL_END" -> CustomName.KeeperNativeToolEnd
             "masc.KEEPER_NATIVE_TOOL_PROGRESS" -> CustomName.KeeperNativeToolProgress
+            "masc.KEEPER_INPUT_PART_SKIPPED" -> CustomName.KeeperInputPartSkipped
+            "masc.KEEPER_RESTORE_FAILED" -> CustomName.KeeperRestoreFailed
             "masc.MASC_EVENT" -> CustomName.MascEvent
             else -> CustomName.Unrecognized(name)
         }

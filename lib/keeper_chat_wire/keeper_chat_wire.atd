@@ -256,8 +256,35 @@ type tool_call_end = {
   metadata : tool_metadata;
 }
 
-(* masc.MASC_EVENT is the one name of the /ag-ui/events stream; the rest are
-   the Keeper chat stream's. Every name carries the masc. prefix that
+(* A part of a RunAgentInput user message that the run did not read: its
+   position in the content list and the type the part named. *)
+type skipped_input_part = {
+  index : int;
+  part_type <json name="type"> : string;
+}
+
+(* The value of masc.KEEPER_INPUT_PART_SKIPPED: the parts of the client's
+   user message that the run did not read. The run reads text parts only
+   (RFC-agui-1-0-conformance D3 「입력 해석」). [messageId] is the id the
+   client sent. *)
+type input_part_skipped = {
+  message_id <json name="messageId"> : string;
+  parts : skipped_input_part list;
+}
+
+(* The value of masc.KEEPER_RESTORE_FAILED: the public failure of the row
+   read a RunAgentInput response needed for its MESSAGES_SNAPSHOT. The
+   response sent no snapshot, so the client keeps the messages it has. *)
+type restore_failed = {
+  message : string;
+  code : string;
+  incident_id <json name="incidentId"> : string;
+}
+
+(* masc.MASC_EVENT is the one name of the /ag-ui/events stream.
+   masc.KEEPER_INPUT_PART_SKIPPED and masc.KEEPER_RESTORE_FAILED are the
+   RunAgentInput route's own (RFC-agui-1-0-conformance D3); the rest are the
+   Keeper chat stream's. Every name carries the masc. prefix that
    passthrough.md asks of CUSTOM names (RFC-agui-1-0-conformance D2). *)
 type custom_name = [
   | Keeper_turn_started <json name="masc.KEEPER_TURN_STARTED">
@@ -291,6 +318,8 @@ type custom_name = [
   | Keeper_native_tool_start <json name="masc.KEEPER_NATIVE_TOOL_START">
   | Keeper_native_tool_end <json name="masc.KEEPER_NATIVE_TOOL_END">
   | Keeper_native_tool_progress <json name="masc.KEEPER_NATIVE_TOOL_PROGRESS">
+  | Keeper_input_part_skipped <json name="masc.KEEPER_INPUT_PART_SKIPPED">
+  | Keeper_restore_failed <json name="masc.KEEPER_RESTORE_FAILED">
   | Masc_event <json name="masc.MASC_EVENT">
 ] <ocaml repr="classic"> <native open>
 

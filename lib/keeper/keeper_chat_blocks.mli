@@ -13,7 +13,8 @@
       never produces one.
     - Matched fenced code blocks become code blocks with escaped HTML and raw source.
     - Mermaid fenced code blocks become mermaid blocks with raw source.
-    - Markdown images [![alt](url)] become image blocks.
+    - Markdown images with HTTP(S) destinations, including reference images
+      resolved against the whole document, become image blocks.
     - Bare image URLs (png/jpg/gif/webp/svg) on their own line become image blocks.
     - Other standalone URLs become link blocks with a hostname-derived title.
     - Remaining text becomes escaped HTML text blocks. *)

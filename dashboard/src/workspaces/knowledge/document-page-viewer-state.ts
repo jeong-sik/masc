@@ -2,9 +2,8 @@
  * App-shell signal state and single unified `<DocumentPageViewerHost>` for the
  * 9-format Document Page Viewer modal.
  *
- * Kept separate from `document-page-viewer.ts` so `src/app.ts` mounts the
- * single global modal host without eagerly pulling the viewer component or CSS
- * into the initial entry chunk until a user opens a document.
+ * The app shell mounts the modal host and imports the viewer on demand.
+ * The attachment gallery also loads that module to show preview cards.
  */
 
 import { signal } from '@preact/signals'

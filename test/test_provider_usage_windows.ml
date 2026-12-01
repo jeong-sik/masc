@@ -148,7 +148,7 @@ let test_rate_limit_lifecycle_reaches_the_tui () =
     check (option (float 0.)) (label ^ " provider deadline") resets
       (row |> member "rate_limit_resets_at" |> to_number_option)
   in
-  Runtime_candidate_backpressure.note_candidate_success ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
   assert_state "clear" false None (project ~now:0.);
   Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 60.);
   let deadline =
@@ -166,10 +166,10 @@ let test_rate_limit_lifecycle_reaches_the_tui () =
   assert_state "at deadline without another answer" false None (project ~now:deadline);
   Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:None;
   assert_state "no stated wait remains observed" true None (project ~now:1e12);
-  Runtime_candidate_backpressure.note_candidate_success ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
   assert_state "success clears unknown wait" false None (project ~now:1e12);
   Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 60.);
-  Runtime_candidate_backpressure.note_candidate_success ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
   assert_state "success clears a stated wait before expiry" false None (project ~now:0.)
 ;;
 
@@ -192,7 +192,7 @@ let test_failed_attempt_reaches_the_tui () =
     let row = runtime_row json runtime.id in
     Yojson.Safe.Util.member "failed_attempt" row
   in
-  Runtime_candidate_backpressure.note_candidate_success ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
   check bool "clear before any failure" true (project () = `Null);
   Runtime_candidate_backpressure.note_failed_attempt ~candidate
     ~failure:Runtime_candidate_backpressure.Provider_timeout
@@ -206,7 +206,7 @@ let test_failed_attempt_reaches_the_tui () =
      (failed |> member "failure" |> to_string);
    check string "failed attempt recorder" "alpha"
      (failed |> member "recorded_by" |> to_string));
-  Runtime_candidate_backpressure.note_candidate_success ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
   check bool "an answer clears it" true (project () = `Null)
 ;;
 

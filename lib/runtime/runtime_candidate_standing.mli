@@ -87,7 +87,7 @@ val order_exact :
     is never held. Failed-attempt marks are not read. *)
 
 type observation =
-  | Answered
+  | Answered of { started_at : float option }
   | Rate_limited of { retry_after : float option }
   | Hard_quota of
       { source : Runtime_quota_window.refusal
@@ -103,9 +103,10 @@ val observe :
   candidate:Runtime_candidate_backpressure.candidate option ->
   quota_scope:Runtime_quota_window.scope option -> observation -> unit
 (** Record only facts about the actual dispatched frozen candidate/scope.
-    [Answered] precedes syntax/domain validation, clears candidate evidence and
-    undated quota, and preserves provider-stated reset windows. A rate limit
-    never exhausts sibling credentials. [Answered] also clears a credential
+    [Answered] precedes syntax/domain validation. It clears candidate evidence
+    older than the observed attempt start, clears undated quota, and preserves
+    provider-stated reset windows. An unknown start keeps candidate evidence.
+    A rate limit never exhausts sibling credentials. [Answered] also clears a credential
     refusal noted on the scope. No ownerless failed-attempt is created.
     [None] means the attempt did not retain that identity, not a live lookup. *)
 

@@ -919,6 +919,7 @@ let run_candidates_outcome
         continue_with (Candidate_refused { runtime_id; refusal })
       | Ok provider_config ->
       let config = provider_for_vision provider_config in
+      let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
         (match
            (try
               Keeper_provider_subcall.complete ?override:complete ~sw ~net ~clock
@@ -990,7 +991,7 @@ let run_candidates_outcome
             Runtime_candidate_standing.observe
               ~candidate:(Some rt.Runtime_instance.candidate_backpressure)
               ~quota_scope:(Some (Runtime_instance.quota_scope_of_runtime rt))
-              Runtime_candidate_standing.Answered;
+              (Runtime_candidate_standing.Answered { started_at = Some started_at });
             (match
                outcome_of_response_with_failure
                  ~invalid_response:(record_invalid ~runtime_id ~attempt_index)

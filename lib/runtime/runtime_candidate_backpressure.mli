@@ -78,8 +78,12 @@ val note_failed_attempt :
     answers. The recorder's next cycle attempts the candidate again, which
     renews or clears it; other walks keep it behind. *)
 
-val note_candidate_success : candidate:candidate -> unit
-(** Clear this candidate's rate limit and failed attempt after it answered. *)
+val mark_attempt_started : unit -> float
+(** Capture host wall time before executing a candidate attempt. *)
+
+val note_candidate_success : candidate:candidate -> started_at:float -> unit
+(** Clear rate-limit and failed-attempt evidence that predates the answering
+    attempt. An in-flight answer leaves newer and same-time evidence intact. *)
 
 val candidate_backpressure : now:float -> candidate:candidate -> candidate_backpressure option
 (** The evidence the walks read, [None] when the cell holds none. A Keeper

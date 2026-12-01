@@ -260,6 +260,7 @@ let visit_cli
        (match before_cli_visit ~runtime_id with
         | Error record_error -> Exact_lane_walk.Stop (Record_failed record_error)
         | Ok () ->
+          let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
           (match
              Exact_lane_slot_capture.run_cli
                ?runner
@@ -281,7 +282,7 @@ let visit_cli
              Exact_lane_walk.Advance (Cli_failed { runtime_id; failure })
            | Ok json ->
              Runtime_candidate_backpressure.note_candidate_success
-               ~candidate:runtime.candidate_backpressure;
+               ~candidate:runtime.candidate_backpressure ~started_at;
              (match validate json with
               | Ok accepted ->
                 Exact_lane_slot_capture.cli_outcome ~slot_id:runtime_id Exact_lane_slot_observation.Accepted;

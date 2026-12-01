@@ -672,7 +672,7 @@ let test_a_held_slot_keeps_the_request_open_without_a_call () =
             ; quota_scope = Runtime_instance.quota_scope_of_runtime runtime
             ; window = None } ) ]
       [ { F.id = "held"; base_url = held.base_url }; { F.id = "refusing"; base_url = refusing.base_url } ];
-    Fun.protect ~finally:(fun () -> Runtime_candidate_backpressure.note_candidate_success ~candidate) (fun () ->
+    Fun.protect ~finally:(fun () -> Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate) (fun () ->
       Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 3600.0);
       (match run_request ~base_path ~store "h2" with
        | Exact.Not_final (Exact.Provider_refused (Exact.Provider_unavailable _)) -> ()
@@ -698,7 +698,7 @@ let with_a_held_slot ~base_path ~held body =
             ; window = None } ) ]
       ({ F.id = "held"; base_url = held } :: walked)
   in
-  let release () = Runtime_candidate_backpressure.note_candidate_success ~candidate in
+  let release () = Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate in
   Fun.protect ~finally:release (fun () ->
     Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 3600.0);
     body ~publish_beside ~release)
@@ -867,7 +867,7 @@ let test_an_http_lane_whose_every_slot_waits_starts_nothing () =
             ; quota_scope = Runtime_instance.quota_scope_of_runtime runtime
             ; window = None } ) ]
       [ { F.id = "held"; base_url = held.base_url } ];
-    Fun.protect ~finally:(fun () -> Runtime_candidate_backpressure.note_candidate_success ~candidate) (fun () ->
+    Fun.protect ~finally:(fun () -> Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate) (fun () ->
       Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 3600.0);
       (match run_request ~base_path ~store "h5" with
        | Exact.Not_final (Exact.Lane_unavailable (Exact.Every_slot_held _)) -> ()

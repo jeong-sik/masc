@@ -155,7 +155,7 @@ let order_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
   { walk = in_demotion_order demotion callable; held }
 
 type observation =
-  | Answered
+  | Answered of { started_at : float option }
   | Rate_limited of { retry_after : float option }
   | Hard_quota of
       { source : Runtime_quota_window.refusal
@@ -164,8 +164,12 @@ type observation =
   | Credential_refused of { noted_at : float }
 
 let observe ~candidate ~quota_scope = function
-  | Answered ->
-    Option.iter (fun candidate -> Backpressure.note_candidate_success ~candidate) candidate;
+  | Answered { started_at } ->
+    Option.iter
+      (fun candidate ->
+         Option.iter (fun started_at -> Backpressure.note_candidate_success ~candidate ~started_at)
+           started_at)
+      candidate;
     Option.iter (fun scope ->
       Runtime_quota_window.note_succeeded ~scope;
       Runtime_credential_refusal.note_answered ~scope) quota_scope

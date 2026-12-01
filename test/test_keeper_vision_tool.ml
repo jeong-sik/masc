@@ -1067,7 +1067,7 @@ let with_vision_standing ?(runtime_text=vision_failover_runtime_toml) f =
     let a = vision_standing_runtime "p1.vision-a" in
     let b = vision_standing_runtime "p2.vision-b" in
     List.iter (fun (rt : Runtime_instance.t) ->
-      Runtime_candidate_backpressure.note_candidate_success ~candidate:rt.candidate_backpressure) [a;b];
+      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:rt.candidate_backpressure) [a;b];
     Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
       Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
         let run ?runtime_id ?exclude_runtime_ids complete =
@@ -1179,7 +1179,7 @@ key = "VISION_SHARED_TEST_KEY"
         (match run ~runtime_id:a.id must_not_call with
          | Vt.Vo_runtimes_held _ -> ()
          | _ -> Alcotest.fail "a runtime held by its Retry-After was not answered as held");
-        Runtime_candidate_backpressure.note_candidate_success ~candidate:a.candidate_backpressure;
+        Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:a.candidate_backpressure;
         List.iter (fun retry_after ->
           Runtime_quota_window.reset_for_testing ();
           let before = Time_compat.now () in

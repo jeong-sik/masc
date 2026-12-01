@@ -1317,6 +1317,11 @@ let test_admit_request_matches_the_reads_it_replaces () =
       Auth.admit_request dir ~auth_cfg:(Auth.load_auth_config dir) ~token
         ~internal_keeper_agent
     in
+    (* A fresh workspace has no auth config file, and an absent file loads as
+       [default_auth_config], which is enabled (see "default config" above).
+       Turn auth off explicitly so this first read really asks the door about
+       an auth-off workspace. *)
+    Auth.disable_auth dir;
     (match admit None with
      | Ok Auth.Auth_off -> ()
      | Ok (Auth.Anonymous | Auth.Bearer _) | Error _ ->

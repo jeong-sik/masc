@@ -3480,12 +3480,15 @@
  (modules test_keeper_routine_logging)
  (libraries alcotest masc.masc_log yojson)
  (action
-  (setenv MASC_LOG_ROUTINE_LEVEL info
-   (setenv MASC_LOG_KEEPER_LEVEL debug
-    (progn
-     (run %{test})
-     (setenv MASC_LOG_ROUTINE_LEVEL off (run %{test}))
-     (setenv MASC_LOG_KEEPER_LEVEL error (run %{test})))))))
+  (progn
+   (run %{bin:env} -u MASC_LOG_ROUTINE_LEVEL -u MASC_LOG_KEEPER_LEVEL
+    %{exe:test_keeper_routine_logging.exe})
+   (setenv MASC_LOG_ROUTINE_LEVEL info
+    (setenv MASC_LOG_KEEPER_LEVEL debug
+     (progn
+      (run %{test})
+      (setenv MASC_LOG_ROUTINE_LEVEL off (run %{test}))
+      (setenv MASC_LOG_KEEPER_LEVEL error (run %{test}))))))))
 
 ; RFC-0083 PR-2 — Tool_name.t exhaustive closure test. Round-trips all
 ; Masc_keeper.t variants through to_string/of_string and pins the variant

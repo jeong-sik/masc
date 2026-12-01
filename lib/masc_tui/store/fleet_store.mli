@@ -134,6 +134,13 @@ type t = {
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
       (** Roster rows whose effective meta did not read, from the last roster. *)
   turns : Wire_fleet.keeper_turn_row list Observed.t;
+  turns_background_refresh : bool;
+      (** The last turn snapshot remains presentable through a connected
+          background refresh. Command authority still depends on [turns]. *)
+  turns_pending_lifecycle : String_set.t;
+      (** Keepers with a lifecycle notice received after the last fresh reply. *)
+  turns_refresh_queued : bool;
+      (** Follow-up requested while the executor is serving another turn read. *)
   turn_preview_updates : Wire_fleet.turn_preview_update String_map.t;
   worked : (float * int) String_map.t;
       (** Last observed successful completion per Keeper as (Unix time, elapsed ms). *)
@@ -455,6 +462,7 @@ val reset_chat_scroll : t -> t
 val set_filter : string -> t -> t
 
 val mark_stale_all : t -> t
+val mark_keeper_details_stale : t -> t
 val mark_keepers_stale : t -> t
 (** Also marks every keeper's [turn_records] stale. *)
 

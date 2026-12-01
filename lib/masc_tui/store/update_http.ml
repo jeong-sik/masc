@@ -1071,6 +1071,11 @@ let apply_http_reply ~now (m : Model.t) reply =
     in
     record_http_incident ~now ~source ~context:(Say.make ~ko ~en) err m
   in
+  let continue_turn_refresh (next, cmds) =
+    if m.fleet.turns_refresh_queued && Epoch.equal next.Model.epoch m.epoch then
+      (next, Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns } :: cmds)
+    else (next, cmds)
+  in
   match reply with
   | Msg.Reply_discord_reply { request; workspace; result } ->
       if Update_nav.expected_workspace_of m <> Some workspace then (m, [])
@@ -2201,14 +2206,20 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_keeper_turns (Ok rows) ->
       (* The Owner slot may be idle while this client's operation still has
          unread chunks. Its stream and journal settle the exact request. *)
-      ({ m with fleet = Fleet_store.apply_turns ~observed_at:now rows m.fleet }, [])
+      continue_turn_refresh
+        ({ m with fleet = Fleet_store.apply_turns ~observed_at:now rows m.fleet }, [])
   | Msg.Reply_keeper_turns (Error err) ->
       err_reply
         ~fail:
           (on_fleet (fun (x : Fleet_store.t) ->
-               { x with turns = failed_slot err x.turns }))
+               { x with
+                 turns = failed_slot err x.turns;
+                 turns_background_refresh = false;
+                 turns_refresh_queued = false;
+               }))
         ~source:Health.Source_client_http ~ko:"키퍼 턴 상태 조회"
         ~en:"Keeper turns fetch" err
+      |> continue_turn_refresh
   | Msg.Reply_keeper_turn_records { keeper; result = Ok records } ->
       ( {
           m with

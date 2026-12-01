@@ -513,7 +513,12 @@ export async function loadKeeperRoster(reason: FetchReason = 'mount'): Promise<v
     resourceCache.fetch<readonly KeeperRosterItem[]>(
       KEEPER_ROSTER_KEY,
       (signal) => apiGet('/api/v1/gate/keepers?detailed=true', { signal, decode: decodeKeeperRoster }),
-      { ttlMs: 10_000, topics: ['keeper', 'keeper_turn', 'keeper_lifecycle', 'keeper_row_changed', 'keeper_roster_changed'], reason },
+      {
+        ttlMs: 10_000,
+        topics: ['keeper', 'keeper_turn', 'keeper_lifecycle', 'keeper_row_changed', 'keeper_roster_changed'],
+        reason,
+        retainOnRetryableError: true,
+      },
     ),
     loadKeeperTurns(reason),
   ])

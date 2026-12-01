@@ -1156,18 +1156,31 @@ let active_turn_short_activity (turn : Wire_fleet.active_turn) =
   | Some p -> preview_short_activity p
   | None -> Say.make ~ko:"진행 중" ~en:"Running"
 
+let turn_state_for ~keeper rows =
+  List.find_map
+    (fun (row : Wire_fleet.keeper_turn_row) ->
+      if String.equal row.keeper_name keeper then Some row.state else None)
+    rows
+
 let fresh_turn_state ~(model : Model.t) ~keeper =
   match model.fleet.turns with
   | Observed.Value { data; freshness = Observed.Fresh; _ } ->
-      List.find_map
-        (fun (row : Wire_fleet.keeper_turn_row) ->
-          if String.equal row.keeper_name keeper then Some row.state else None)
-        data
+      turn_state_for ~keeper data
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
   | Observed.Absent | Observed.Unreported | Observed.Failed _ -> None
 
-let live_turn_observed ~model ~keeper (turn : Wire_fleet.active_turn) =
-  match fresh_turn_state ~model ~keeper with
+let live_turn_observed ~(model : Model.t) ~keeper (turn : Wire_fleet.active_turn) =
+  let state =
+    if Fleet_store.String_set.mem keeper model.fleet.turns_pending_lifecycle then None
+    else
+      match model.freshness.observer with
+      | Health.Live _ when model.fleet.turns_background_refresh ->
+          Option.bind (Observed.to_option model.fleet.turns) (turn_state_for ~keeper)
+      | Health.Live _ | Health.Connecting -> fresh_turn_state ~model ~keeper
+      | Health.Reconnecting _ | Health.Disconnected _ | Health.Stale _
+      | Health.Workspace_mismatch _ -> None
+  in
+  match state with
   | Some (Wire_fleet.Turn_active observed) ->
       String.equal observed.interrupt_token turn.interrupt_token
   | Some (Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _) | None -> false

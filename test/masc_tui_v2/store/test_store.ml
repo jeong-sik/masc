@@ -19073,6 +19073,9 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
   let base =
     { base with nav = { base.nav with workspace = Nav.Keepers };
+      freshness =
+        { base.freshness with observer = Health.Live { last_event_ns = t0; revision = 1 };
+                              last_wall_unix = 100.0 };
       server_identity =
         { base.server_identity with observer_instance_id = Some "before-restart" } }
   in
@@ -19127,12 +19130,17 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
     let owner_key = Digest.BLAKE256.(to_hex (string token)) in
     send_preview model ~owner_key ~revision ~text
   in
-  let reply model rows =
-    fst
-      (Update.step ~now:t2 model
-         (Msg.Http_reply { epoch = model.epoch; reply = Msg.Reply_keeper_turns (Ok rows) }))
+  let reply_step model rows =
+    Update.step ~now:t2 model
+      (Msg.Http_reply { epoch = model.epoch; reply = Msg.Reply_keeper_turns (Ok rows) })
   in
+  let reply model rows = fst (reply_step model rows) in
   let active model name = Fleet_store.active_turn_for ~keeper:name model.Model.fleet in
+  let presenting model name =
+    Option.bind (active model name)
+      (fun turn -> Chat_transcript.live_turn_elapsed ~model ~keeper:name turn)
+    |> Option.is_some
+  in
   let check_preview label expected model name =
     Alcotest.(check (option string)) label expected
       (Option.bind (active model name)
@@ -19155,6 +19163,142 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let running = reply pending [ a; other ] in
   check_preview "initial snapshot can join an earlier-arriving preview"
     (Some "new response") running keeper;
+  let refresh model =
+    frame model
+      (`Assoc [ "type", `String "dashboard_observation_changed";
+                "topic", `String "keeper_turns"; "scope", `String "workspace" ])
+  in
+  let rereading, reread_cmds = refresh running in
+  Alcotest.(check bool) "the turn observation starts a reread" true (has_fleet_read reread_cmds);
+  Alcotest.(check bool) "the reread retains the previous turn without fresh-read authority" true
+    (match rereading.fleet.turns with
+     | Observed.Value { freshness = Observed.Stale; reading = Observed.Reading _; _ } ->
+         Option.is_none (Chat_transcript.fresh_turn_state ~model:rereading ~keeper)
+         && Option.is_some (active rereading keeper)
+     | Observed.Value { freshness = Observed.Fresh; _ }
+     | Observed.Value { freshness = Observed.Stale;
+                        reading = (Observed.Idle | Observed.Read_failed _); _ }
+     | Observed.Absent | Observed.Unreported
+     | Observed.Loading _ | Observed.Failed _ -> false);
+  let zoomed =
+    { running with
+      nav = { running.nav with zoomed = true };
+      fleet = { running.fleet with selected_keeper = Some keeper } }
+  in
+  Alcotest.(check bool) "the read owner is the zoomed Keeper" true
+    (Model.is_zoomed_active zoomed);
+  let lifecycle model name typ =
+    frame model (`Assoc [ "type", `String typ; "name", `String name ])
+  in
+  List.iter
+    (fun notification ->
+      let pending, request = lifecycle zoomed keeper "keeper_turn_changed" in
+      Alcotest.(check bool) "the visible Keeper starts an authoritative read" true
+        (has_fleet_read request);
+      let invalidated, commands = lifecycle pending "beta" notification in
+      Alcotest.(check bool) "the other Keeper invalidates and queues without overlap" true
+        (not (has_fleet_read commands) && invalidated.fleet.turns_refresh_queued);
+      let awaiting, followup = reply_step invalidated [ a; other ] in
+      let read_count =
+        Cmd.flatten followup
+        |> List.filter (function Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
+                              | _ -> false)
+        |> List.length
+      in
+      Alcotest.(check int) "the invalidated answer dispatches exactly one follow-up" 1
+        read_count;
+      Alcotest.(check bool) "the older response cannot grant fresh authority" true
+        (Option.is_none (Chat_transcript.fresh_turn_state ~model:awaiting ~keeper));
+      let recovered, extra = reply_step awaiting [ a; other ] in
+      Alcotest.(check bool) "the follow-up restores visible Keeper authority" true
+        (not (has_fleet_read extra)
+         && Option.is_some (Chat_transcript.fresh_turn_state ~model:recovered ~keeper)))
+    [ "keeper_turn_changed"; "keeper_turn_preview_changed" ];
+  let repeated, repeat_cmds = refresh rereading in
+  Alcotest.(check bool) "repeated notices retain display and defer the next read" true
+    (not (has_fleet_read repeat_cmds) && repeated.fleet.turns_background_refresh);
+  let trace, trace_cmds =
+    frame repeated
+      (`Assoc [ "type", `String "dashboard_observation_changed";
+                "topic", `String "keeper_runtime_trace"; "scope", `String "workspace" ])
+  in
+  Alcotest.(check bool) "trace refresh does not supersede the turn observation" true
+    (trace.fleet.turns_background_refresh && trace.fleet.turns == repeated.fleet.turns
+     && not (has_fleet_read trace_cmds));
+  let first_answer, followup_cmds = reply_step repeated [ a; other ] in
+  Alcotest.(check bool) "the older answer launches the deferred read" true
+    (has_fleet_read followup_cmds && first_answer.fleet.turns_background_refresh
+     && Option.is_none (Chat_transcript.fresh_turn_state ~model:first_answer ~keeper));
+  let beta_changed model =
+    frame model (`Assoc [ "type", `String "keeper_turn_changed"; "name", `String "beta" ])
+  in
+  let initial, initial_cmds =
+    refresh { pending with fleet = { pending.fleet with turns = Observed.absent } }
+  in
+  Alcotest.(check bool) "the first authorized read reserves the missing observation" true
+    (has_fleet_read initial_cmds && Observed.is_loading initial.fleet.turns);
+  let initial_changed, _ = beta_changed initial in
+  let initial_old = reply initial_changed [ a; other ] in
+  Alcotest.(check bool) "a lifecycle notice invalidates an outstanding initial read" true
+    (Observed.is_stale initial_old.fleet.turns && not (presenting initial_old "beta"));
+  let ending, ending_cmds = beta_changed repeated in
+  Alcotest.(check bool) "lifecycle change defers another read and withdraws only that Keeper" true
+    (not (has_fleet_read ending_cmds) && presenting ending keeper && not (presenting ending "beta")
+     && match ending.fleet.turns with
+     | Observed.Value { reading = Observed.Reading { invalidated = true; _ }; _ } -> true
+     | Observed.Value
+         { reading = (Observed.Reading { invalidated = false; _ }
+                     | Observed.Idle | Observed.Read_failed _); _ }
+     | Observed.Absent | Observed.Unreported
+     | Observed.Loading _ | Observed.Failed _ -> false);
+  let old_answer = reply ending [ a; other ] in
+  Alcotest.(check bool) "an old answer revives neither the changed Keeper nor authority" true
+    (presenting old_answer keeper && not (presenting old_answer "beta")
+     && Option.is_none (Chat_transcript.fresh_turn_state ~model:old_answer ~keeper));
+  let fresh_answer, settled_cmds = reply_step old_answer [ a; other ] in
+  Alcotest.(check bool) "the follow-up settles once and restores display and authority" true
+    (not (has_fleet_read settled_cmds) && not (Observed.is_loading fresh_answer.fleet.turns)
+     && presenting fresh_answer keeper && presenting fresh_answer "beta"
+     && Option.is_some (Chat_transcript.fresh_turn_state ~model:fresh_answer ~keeper));
+  let during_followup, _ = beta_changed first_answer in
+  let older_followup = reply during_followup [ a; other ] in
+  Alcotest.(check bool) "notice during the queued read survives that read's old answer" true
+    (presenting older_followup keeper && not (presenting older_followup "beta")
+     && Option.is_none (Chat_transcript.fresh_turn_state ~model:older_followup ~keeper));
+  let hidden = { rereading with nav = { rereading.nav with workspace = Nav.Knowledge } } in
+  let after_gap, hidden_gap_cmds = Update.step ~now:t2 hidden (Msg.Stream_gap 1) in
+  Alcotest.(check bool) "a hidden stream gap clears continuity without requesting turns" true
+    (not (has_fleet_read hidden_gap_cmds) && not after_gap.fleet.turns_background_refresh
+     && not (presenting (reply after_gap [ a; other ]) keeper));
+  let fail model =
+    Update.step ~now:t2 model
+      (Msg.Http_reply { epoch = model.Model.epoch; reply =
+          Msg.Reply_keeper_turns (Error (Msg.Transport Health.Timeout)) })
+  in
+  let failed, _ = fail rereading in
+  let retrying, retry_cmds = refresh failed in
+  Alcotest.(check bool) "retry tracks its read without live display after a failure" true
+    (has_fleet_read retry_cmds && not retrying.fleet.turns_background_refresh
+     && match retrying.fleet.turns with
+        | Observed.Value { reading = Observed.Reading _; _ } -> true
+        | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
+        | Observed.Absent | Observed.Unreported
+        | Observed.Loading _ | Observed.Failed _ -> false);
+  let changed_during_retry, _ = beta_changed retrying in
+  let old_retry = reply changed_during_retry [ a; other ] in
+  Alcotest.(check bool) "a lifecycle notice invalidates an outstanding retry" true
+    (Observed.is_stale old_retry.fleet.turns && not (presenting old_retry "beta"));
+  let queued_after_failure, recovery_cmds = fail repeated in
+  Alcotest.(check bool) "failure also dispatches the deferred read" true
+    (has_fleet_read recovery_cmds);
+  let changed_during_queued_read, _ = beta_changed queued_after_failure in
+  let old_queued = reply changed_during_queued_read [ a; other ] in
+  Alcotest.(check bool) "a read queued before failure still honors later lifecycle changes" true
+    (Observed.is_stale old_queued.fleet.turns
+     && not (presenting old_queued keeper) && not (presenting old_queued "beta"));
+  Alcotest.(check bool) "a successful answer restores fresh-read authority" true
+    (Option.is_some (Chat_transcript.fresh_turn_state
+        ~model:(reply retrying [ a; other ]) ~keeper));
   Alcotest.(check (option string)) "the preview preserves the authoritative turn reference"
     (Some "trace#1") (Option.bind (active running keeper) (fun turn -> turn.turn_ref));
   check_preview "other keeper keeps its own preview" (Some "other keeper") running "beta";
@@ -19183,9 +19327,17 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   in
   Alcotest.(check bool) "owner change still requests the authoritative snapshot"
     true (has_fleet_read cmds);
-  let _, gap_cmds = Update.step ~now:t2 delayed (Msg.Stream_gap 1) in
-  Alcotest.(check bool) "a lost lifecycle event requests a snapshot in the visible view"
-    true (has_fleet_read gap_cmds);
+  let gap, gap_cmds = Update.step ~now:t2 delayed (Msg.Stream_gap 1) in
+  Alcotest.(check bool) "a lost lifecycle event defers to the outstanding snapshot"
+    false (has_fleet_read gap_cmds);
+  let before_resync, resync_cmds = reply_step gap [ a; other ] in
+  Alcotest.(check bool) "the invalidated answer launches one fresh read" true
+    (has_fleet_read resync_cmds && Observed.is_stale before_resync.fleet.turns
+     && Option.is_none (Chat_transcript.fresh_turn_state ~model:before_resync ~keeper));
+  let resynced, resynced_cmds = reply_step before_resync [ a; other ] in
+  Alcotest.(check bool) "the gap recovery restores fresh authority and settles" true
+    (not (has_fleet_read resynced_cmds)
+     && Option.is_some (Chat_transcript.fresh_turn_state ~model:resynced ~keeper));
   let hidden = { delayed with nav = { delayed.nav with workspace = Nav.Knowledge } } in
   let _, hidden_gap_cmds = Update.step ~now:t2 hidden (Msg.Stream_gap 1) in
   Alcotest.(check bool) "the background fleet waits until its view is opened"

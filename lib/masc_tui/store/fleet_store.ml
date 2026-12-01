@@ -146,6 +146,9 @@ type t = {
   keepers : Wire_fleet.keeper_summary list Observed.t;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
   turns : Wire_fleet.keeper_turn_row list Observed.t;
+  turns_background_refresh : bool;
+  turns_pending_lifecycle : String_set.t;
+  turns_refresh_queued : bool;
   turn_preview_updates : Wire_fleet.turn_preview_update String_map.t;
   worked : (float * int) String_map.t;
       (** Last observed successful completion per Keeper as (Unix time, elapsed ms). *)
@@ -192,6 +195,9 @@ let empty =
     keepers = Observed.unreported;
     unreadable_keepers = [];
     turns = Observed.unreported;
+    turns_background_refresh = false;
+    turns_pending_lifecycle = String_set.empty;
+    turns_refresh_queued = false;
     turn_preview_updates = String_map.empty;
     worked = String_map.empty;
     interrupting_turn_tokens = String_map.empty;
@@ -1410,9 +1416,15 @@ let apply_turns ~observed_at rows t =
   let interrupting_turn_tokens = prune_turn_tokens t.interrupting_turn_tokens in
   let esc_attempted_turn_tokens = prune_turn_tokens t.esc_attempted_turn_tokens in
   let keepers = Observed.map (overlay_turns_on_keepers rows) t.keepers in
+  let turns = Observed.settle (Observed.answer ~observed_at rows) t.turns in
+  let stale = Observed.is_stale turns in
   {
     t with
-    turns = Observed.settle (Observed.answer ~observed_at rows) t.turns;
+    turns;
+    turns_background_refresh = t.turns_background_refresh && stale;
+    turns_pending_lifecycle =
+      (if stale then t.turns_pending_lifecycle else String_set.empty);
+    turns_refresh_queued = false;
     interrupting_turn_tokens;
     esc_attempted_turn_tokens;
     chat_control_tokens;
@@ -3241,14 +3253,19 @@ let set_filter filter_query t =
   sync_selection_after_change ~prev_index:0 ~reset_scroll:true
     ~clear_if_empty:false next
 
-(* A roster change can mean a finished turn, so the turn records read for
-   the Ctrl+T drawer go stale with the roster. *)
-let mark_keepers_stale t =
+let mark_keeper_details_stale t =
   {
     t with
     keepers = Observed.invalidate t.keepers;
-    turns = Observed.invalidate t.turns;
     turn_records = String_map.map Observed.invalidate t.turn_records;
+  }
+
+(* A roster change can also mean a finished turn. *)
+let mark_keepers_stale t =
+  {
+    (mark_keeper_details_stale t) with
+    turns = Observed.invalidate t.turns;
+    turns_background_refresh = false;
   }
 
 let turn_records_for ~keeper t =
@@ -3369,6 +3386,7 @@ let mark_stale_all t =
     shell = Observed.invalidate t.shell;
     keepers = Observed.invalidate t.keepers;
     turns = Observed.invalidate t.turns;
+    turns_background_refresh = false;
     turn_records = String_map.map Observed.invalidate t.turn_records;
     fleet_reading = Observed.invalidate t.fleet_reading;
     chat_histories = String_map.map Observed.invalidate t.chat_histories;

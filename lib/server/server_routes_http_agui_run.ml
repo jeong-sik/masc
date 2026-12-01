@@ -31,10 +31,13 @@ type mode =
   | Live_frames
   | Settled_rows of (unit -> Ag_ui.event list)
 
-(* What a frame is to an external 1.0 client. [Thinking] frames carry or
-   describe the model's thinking, which this route does not send (RFC D3
-   「reasoning」). [Own] frames are ones the response writes itself; the
-   journal holds neither. *)
+(* What a frame is to an external 1.0 client. [Thinking] frames are the ones
+   RFC D3 「reasoning」 keeps from this route: REASONING_*,
+   masc.KEEPER_THINKING_SNAPSHOT (thinking text) and
+   masc.KEEPER_THINKING_SIGNATURE_DELTA (its signature's size). A content
+   block or activity CUSTOM that names a thinking block carries no text and
+   passes. [Own] frames are ones this response writes itself, so a frame of
+   that kind from the live sink is not sent. *)
 type frame_kind =
   | Pass
   | Thinking
@@ -62,8 +65,8 @@ let frame_kind (event : Ag_ui.event) =
      | Keeper_tool_approval_requested | Keeper_tool_approval_settled | Keeper_tool_call_admitted
      | Keeper_tool_call_args_replaced | Keeper_tool_result_ready
      | Keeper_tool_transcript_committed | Keeper_native_tool_start | Keeper_native_tool_end
-     | Keeper_native_tool_progress | Keeper_input_part_skipped | Keeper_restore_failed
-     | Masc_event -> Pass)
+     | Keeper_native_tool_progress | Masc_event -> Pass
+     | Keeper_input_part_skipped | Keeper_restore_failed -> Own)
 ;;
 
 let sse events = String.concat "" (List.map (fun event -> Ag_ui.chat_event_to_sse event) events)
@@ -126,33 +129,37 @@ type pending_user =
   }
 
 (* The newest [snapshot_rows] rows as messages, and the operation's user
-   message when it has no row yet. A row past the window counts as written.
-   A row written between reading the page and looking it up is in neither,
-   so that one snapshot leaves it out. *)
+   message when it has no row yet. The index is asked before the page is
+   read. The store adds a row and its index entry under one lock, so a row
+   the index did not hold then is either in the page or not written yet, and
+   the message comes from one of them. A row the index holds but the page
+   does not, one older than the window, is left out. *)
 let snapshot ~base_path ~keeper_name pending =
   let open Result.Syntax in
+  let* unwritten =
+    match pending with
+    | None -> Ok None
+    | Some { operation_id; text } ->
+      let id = Keeper_chat_operation.Operation_id.to_string operation_id in
+      let* request_id = Keeper_chat_delivery_identity.Request_id.of_string id in
+      let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
+      let* written =
+        Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
+      in
+      (match written with
+       | Some (_ : string) -> Ok None
+       | None -> Ok (Some (delivery_key, Ag_ui.User_message { id; content = text })))
+  in
   let* page =
     Keeper_chat_store.load_history_page_result ~base_dir:base_path ~keeper_name
       ~max_total:snapshot_rows ()
     |> Result.map_error Keeper_chat_history_page.error_to_string
   in
   let rows = page.history_messages in
-  let* user =
-    match pending with
-    | None -> Ok []
-    | Some { operation_id; text } ->
-      let id = Keeper_chat_operation.Operation_id.to_string operation_id in
-      let* request_id = Keeper_chat_delivery_identity.Request_id.of_string id in
-      let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
-      if holds_user_row ~delivery_key rows
-      then Ok []
-      else
-        let* written =
-          Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
-        in
-        (match written with
-         | Some (_ : string) -> Ok []
-         | None -> Ok [ Ag_ui.User_message { id; content = text } ])
+  let user =
+    match unwritten with
+    | None -> []
+    | Some (delivery_key, message) -> if holds_user_row ~delivery_key rows then [] else [ message ]
   in
   Ok (Ag_ui.messages_snapshot (Server_keeper_chat_snapshot.messages_of_rows rows @ user))
 ;;
@@ -234,7 +241,8 @@ let close_without_turn ~sw ~clock ~state ~keeper_name ~run_id ~notice request re
   fork_response ~sw ~keeper_name ~run_id response (fun (_ : Eio.Switch.t) ->
     send_all response
       ((Ag_ui.events_run_started ~thread_id ~run_id () :: notice ~thread_id)
-       @ restore_frames ~base_path ~keeper_name ~thread_id ~run_id ~incident_id:run_id None
+       @ restore_frames ~base_path ~keeper_name ~thread_id ~run_id
+           ~incident_id:(Random_id.uuid_v7 ()) None
        @ [ Ag_ui.run_finished ~thread_id ~run_id ~outcome:Run_succeeded () ]))
 ;;
 
@@ -307,6 +315,10 @@ let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
     match ending with
     | Client_gone | Stalled | Finished -> ()
     | Source_stopped ->
+      (* The client fell this many frames behind and some were dropped, so
+         this response can no longer end the run truthfully. It closes as a
+         dropped connection does: the operation goes on, and the client gets
+         its end by sending the message again (RFC D3 「못 하는 것」). *)
       Log.Keeper.warn ~keeper_name "agui run stream closed operation=%s: the client was %d events behind"
         operation_key Stream.keeper_chat_max_queued_events
   in
@@ -315,11 +327,13 @@ let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
     | Written -> true
     | Closed | Stalled -> false
   in
-  match acceptance.existing, Stream.operation_run_close ~base_path ~keeper_name operation with
-  | false, (_ : Stream.run_close option) -> if opened (head @ rows ()) then pump Live_frames
-  | true, Some { run_end; item_ends = _ } ->
-    send_all response (head @ rows () @ [ Ag_ui.with_run_id ~run_id:turn.run_id run_end ])
-  | true, None -> if opened head then pump (Settled_rows rows)
+  match acceptance.existing with
+  | false -> if opened (head @ rows ()) then pump Live_frames
+  | true ->
+    (match Stream.operation_run_close ~base_path ~keeper_name operation with
+     | Some { run_end; item_ends = _ } ->
+       send_all response (head @ rows () @ [ Ag_ui.with_run_id ~run_id:turn.run_id run_end ])
+     | None -> if opened head then pump (Settled_rows rows))
 ;;
 
 let stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name turn request reqd =
@@ -364,7 +378,7 @@ let handle ~sw ~clock ~submitted_by state request reqd =
   match keeper_of_path (Http_server_eio.Request.path request) with
   | None ->
     Server_auth.respond_json_value_with_cors ~status:`Not_found request reqd
-      (error_json "no Keeper of that name: the path is /api/v1/ag-ui/keepers/<keeper>")
+      (error_json "the path names no Keeper: it is /api/v1/ag-ui/keepers/<keeper>")
   | Some keeper_name ->
     Http_server_eio.Request.read_body_async reqd (fun body ->
       match Ag_ui_run_input.interpret ~keeper_name body with

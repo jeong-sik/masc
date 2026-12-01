@@ -441,6 +441,7 @@ related: []
 | 끝났는데 행 읽기가 `Error` | `RUN_STARTED` → `masc.KEEPER_RESTORE_FAILED` → 기록으로 만든 끝. snapshot 을 보내지 않으므로 클라이언트가 가진 메시지는 그대로다 |
 
 - 「행 읽기가 `Error`」는 없음과 다르다. 행 저장소는 깨진 행을 없음으로 읽지 않고 `Error` 로 돌려준다(`keeper_chat_store.mli` `append_assistant_message_once` 주석). 행이 하나도 없는 끝(첫 턴 전에 취소됨)은 snapshot 에 U 만 든다.
+- 새로 만든 operation 과 붙은 `Queued`·`Running` 에서도 snapshot 을 만들 행 읽기가 `Error` 면 snapshot 자리에 `masc.KEEPER_RESTORE_FAILED` 를 보낸다. 쓰는 중이라 덜 쓰인 마지막 행도 `Error` 다(`keeper_chat_history_page.mli` `read`). 클라이언트는 가진 메시지를 그대로 두고, 다음 run 의 snapshot 으로 맞춘다.
 - 끝은 늘 기록에서 만든다. 붙은 응답이 run 을 실패로 알리는 것은 기록이 `Failed` 일 때뿐이다. 돌고 있거나 성공한 operation 에 복원 오류 `RUN_ERROR` 를 보내지 않는다.
 - 기다린 뒤 읽는 행은 이미 있다. 행은 턴 안에서 쓰고(`persist_operation_attempt`), settle hook 은 턴과 그 publisher 가 끝난 뒤 불린다(`:3395` 주석).
 - 기다리는 동안 run 은 열려 있고 SSE comment 만 온다. 큐 대기와 같은 모양이다(「못 하는 것」).
@@ -473,6 +474,8 @@ related: []
 - 큐 대기와 승인 대기 동안 run 은 열려 있고 SSE comment 만 온다. 무엇을 기다리는지는 `masc.` CUSTOM 이라 보이지 않는다(Q1, Q3).
 - 승인은 Dashboard·TUI 에서 한다.
 - 연결을 끊어도 operation 은 취소되지 않는다. 다시 보내면 붙는다. 외부 클라이언트의 취소는 없다.
+- 클라이언트가 live frame 을 `keeper_chat_max_queued_events`(4,096)개 넘게 받지 못하고 밀리면 응답은 끝 없이 닫힌다. 일부 frame 을 잃었으므로 끊긴 연결과 같이 다룬다. operation 은 계속 돌고, 메시지를 다시 보내면 붙어서 snapshot 과 끝을 받는다.
+- 기다리는 동안 operation 기록을 읽지 못하면 SSE comment 도 보내지 않는다(`chat/stream` heartbeat 와 같다). 기록에서 끝을 만들 수 없으므로 다시 읽힐 때까지 run 은 열려 있다.
 - 실행 중이거나 continuation 을 기다리는 operation 에 다시 붙으면 남은 글이 흐르지 않는다. 끝나면 snapshot 으로 한 번에 보인다(Q7).
 - text part 가 하나도 없는 메시지(이미지만)는 턴 없이 닫히고, snapshot 이 그 메시지를 화면에서 지운다. 알림은 `masc.` CUSTOM 뿐이라 1.0 클라이언트 사용자는 이유를 볼 수 없다.
 

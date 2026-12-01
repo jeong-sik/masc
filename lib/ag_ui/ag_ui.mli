@@ -124,8 +124,8 @@ val run_started :
     {!protocol_version}, and [metadata.masc] is [acceptance]. *)
 
 val events_run_started : ?timestamp:float -> thread_id:string -> run_id:string -> unit -> event
-(** The first frame of [/ag-ui/events], which has no operation and so no
-    metadata. *)
+(** A run head with no operation, so no metadata: the first frame of
+    [/ag-ui/events], and of a [RunAgentInput] response that starts no turn. *)
 
 val run_finished :
   ?timestamp:float ->

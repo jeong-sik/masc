@@ -2824,8 +2824,12 @@ let test_v25_data_pipeline_and_settings_2pane () =
       (Msg.Http_reply
          { epoch = m5.epoch; reply = Msg.Reply_runtime_metrics (Error err_401) })
   in
-  Alcotest.(check int) "zero incident spam on 404/401 fallbacks" 0
-    (Incidents.count m6.incidents);
+  Alcotest.(check int) "sandbox roster fallback records no incident" 0
+    (Incidents.count m4.incidents);
+  Alcotest.(check int) "Candle ledger 404 records its read failure" 1
+    (Incidents.count m5.incidents);
+  Alcotest.(check int) "unauthorized runtime metrics add no incident"
+    (Incidents.count m5.incidents) (Incidents.count m6.incidents);
   (match Observed.to_option m6.infra.sandboxes with
   | Some sb ->
       Alcotest.(check int) "fallback microvm_declared = 1" 1 sb.microvm_declared;

@@ -3423,9 +3423,17 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                 else
                   match Update_nav.resolve_composer_popup m with
                   | Update_nav.Composer_popup_none -> None
-                  | Update_nav.Composer_popup_slash { items; selected; _ }
-                  | Update_nav.Composer_popup_mention { items; selected; _ } -> (
+                  | Update_nav.Composer_popup_slash { items; context; selected; _ }
+                  | Update_nav.Composer_popup_mention { items; context; selected; _ } -> (
                       let len = List.length items in
+                      let popup_home_end =
+                        match context with
+                        | Drafts.Slash_command _ ->
+                            (* Inside an existing command, Home and End are caret keys. *)
+                            let draft = Drafts.current_draft m.drafts in
+                            draft.cursor = String.length draft.text
+                        | Drafts.Slash_argument _ | Drafts.Mention _ -> true
+                      in
                       if len <= 0 || norm.mods.ctrl || norm.mods.alt then None
                       else
                         match norm.key with
@@ -3434,7 +3442,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               ( {
                                   m with
                                   drafts =
-                                    Drafts.move_popup ~delta:(-1) ~count:len
+                                    Drafts.move_popup ~context ~delta:(-1) ~count:len
                                       ~wrap:true m.drafts;
                                 }
                               , [] )
@@ -3443,7 +3451,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               ( {
                                   m with
                                   drafts =
-                                    Drafts.move_popup ~delta:1 ~count:len
+                                    Drafts.move_popup ~context ~delta:1 ~count:len
                                       ~wrap:true m.drafts;
                                 }
                               , [] )
@@ -3452,7 +3460,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               ( {
                                   m with
                                   drafts =
-                                    Drafts.move_popup ~delta:(-8) ~count:len
+                                    Drafts.move_popup ~context ~delta:(-8) ~count:len
                                       ~wrap:false m.drafts;
                                 }
                               , [] )
@@ -3461,23 +3469,23 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               ( {
                                   m with
                                   drafts =
-                                    Drafts.move_popup ~delta:8 ~count:len
+                                    Drafts.move_popup ~context ~delta:8 ~count:len
                                       ~wrap:false m.drafts;
                                 }
                               , [] )
-                        | Keymap.Input.Home ->
+                        | Keymap.Input.Home when popup_home_end ->
                             Some
                               ( {
                                   m with
-                                  drafts = Drafts.set_popup_selected 0 m.drafts;
+                                  drafts = Drafts.set_popup_selected ~context 0 m.drafts;
                                 }
                               , [] )
-                        | Keymap.Input.End ->
+                        | Keymap.Input.End when popup_home_end ->
                             Some
                               ( {
                                   m with
                                   drafts =
-                                    Drafts.set_popup_selected (len - 1) m.drafts;
+                                    Drafts.set_popup_selected ~context (len - 1) m.drafts;
                                 }
                               , [] )
                         | Keymap.Input.Tab when norm.mods.shift ->
@@ -3485,7 +3493,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               ( {
                                   m with
                                   drafts =
-                                    Drafts.move_popup ~delta:(-1) ~count:len
+                                    Drafts.move_popup ~context ~delta:(-1) ~count:len
                                       ~wrap:true m.drafts;
                                 }
                               , [] )
@@ -3500,6 +3508,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Keymap.Input.Escape
                         | Keymap.Input.Delete
                         | Keymap.Input.Insert
+                        | Keymap.Input.Home
+                        | Keymap.Input.End
                         | Keymap.Input.Left
                         | Keymap.Input.Right
                         | Keymap.Input.Function _ ->

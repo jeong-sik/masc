@@ -25393,6 +25393,73 @@ let test_slash_popup_keeps_draft_arguments () =
   Alcotest.(check string) "Enter on a moved highlight writes it before the arguments"
     (second_name ^ " alpha") (Drafts.current_draft completed.drafts).text
 
+let test_slash_popup_navigation_stays_with_its_query () =
+  let base =
+    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en ()
+  in
+  let workspace : Wire_common.workspace_identity =
+    { base_path = "/tmp/popup"; masc_root = "/tmp/popup/.masc";
+      workspace_sha256 = Some "abc"; instance_id = Some "inst-1" }
+  in
+  let fleet =
+    Fleet_store.apply_keepers ~observed_at:t0
+      [ sample_keeper "alpha"; sample_keeper "alpha-dev"; sample_keeper "beta" ]
+      base.fleet
+    |> Fleet_store.select_keeper "beta"
+  in
+  let draft text cursor : Model.t =
+    { base with
+      server_identity = { base.server_identity with workspace = Some workspace };
+      fleet;
+      drafts =
+        base.drafts |> Drafts.set_active_keeper "beta" |> Drafts.set_focus true
+        |> Drafts.set_current_text_and_cursor ~text ~cursor }
+  in
+  let press model input =
+    Update.step ~now:t0 model (Msg.Key_event (key input))
+  in
+  let next model input = fst (press model input) in
+  let lifecycle cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req = Cmd.Post_keeper_lifecycle { keeper; op; _ }; _ } ->
+            Some (keeper, op)
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let wake_choice = next (draft "/wake " 6) Keymap.Input.Down in
+  let _, picked_cmds = press wake_choice Keymap.Input.Enter in
+  Alcotest.(check bool) "Enter accepts an intentional Keeper choice in the same menu" true
+    (match lifecycle picked_cmds with
+     | [ (keeper, Wire_fleet.Keeper_wakeup) ] -> not (String.equal keeper "beta")
+     | _ -> false);
+  let _, wake_cmds =
+    press (next wake_choice Keymap.Input.Left) Keymap.Input.Enter
+  in
+  Alcotest.(check bool) "Left to the command then Enter only wakes the current Keeper" true
+    (lifecycle wake_cmds = [ ("beta", Wire_fleet.Keeper_wakeup) ]);
+  let down =
+    draft "/down alpha" 11
+    |> fun model -> next model Keymap.Input.Down
+    |> fun model -> next model Keymap.Input.Left
+  in
+  let _, down_cmds = press down Keymap.Input.Enter in
+  Alcotest.(check bool) "Changing the argument query restores the exact typed Keeper" true
+    (lifecycle down_cmds = [ ("alpha", Wire_fleet.Keeper_shutdown) ]);
+  List.iter
+    (fun (input, cursor) ->
+      let edited = next (draft "/music" 3) input in
+      Alcotest.(check int) "Home or End inside the word moves the caret" cursor
+        (Drafts.current_draft edited.drafts).cursor;
+      let _, cmds = press edited Keymap.Input.Enter in
+      Alcotest.(check bool) "Enter still opens the written /music command" true
+        (List.exists
+           (function Cmd.Open_terminal_program Cmd.Music_workbench -> true | _ -> false)
+           (Cmd.flatten cmds));
+      Alcotest.(check int) "The command emits no Keeper lifecycle action" 0
+        (List.length (lifecycle cmds)))
+    [ (Keymap.Input.Home, 0); (Keymap.Input.End, 6) ]
+
 let test_alphatex_fences () =
   let check label expected text =
     Alcotest.(check (list string)) label expected (Alphatex_fences.of_text text)
@@ -26724,6 +26791,8 @@ let () =
             test_music_command;
           Alcotest.test_case "slash popup Enter submits the draft it spells; Tab keeps arguments" `Quick
             test_slash_popup_keeps_draft_arguments;
+          Alcotest.test_case "slash popup navigation stays with its query" `Quick
+            test_slash_popup_navigation_stays_with_its_query;
           Alcotest.test_case "closed alphaTex blocks of a message" `Quick
             test_alphatex_fences;
           Alcotest.test_case "unlisted /score opens the newest alphaTex blocks" `Quick

@@ -43,18 +43,18 @@ type popup_candidate = {
   detail : string option;
 }
 
+type composer_popup_menu = {
+  query : string;
+  items : popup_candidate list;
+  context : Drafts.popup_context;
+  selected : int;
+  navigated : bool;
+}
+
 type composer_popup =
   | Composer_popup_none
-  | Composer_popup_slash of {
-      query : string;
-      items : popup_candidate list;
-      selected : int;
-    }
-  | Composer_popup_mention of {
-      query : string;
-      items : popup_candidate list;
-      selected : int;
-    }
+  | Composer_popup_slash of composer_popup_menu
+  | Composer_popup_mention of composer_popup_menu
 
 val slash_spec_takes_arg : Slash.spec -> bool
 val slash_spec_requires_arg : Slash.spec -> bool

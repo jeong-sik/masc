@@ -99,9 +99,9 @@ let popup_of_draft (m : Model.t) (_draft : Drafts.keeper_draft) =
   in
   match Update_nav.resolve_composer_popup m with
   | Update_nav.Composer_popup_none -> Composer.Popup_none
-  | Update_nav.Composer_popup_slash { query; items; selected } ->
+  | Update_nav.Composer_popup_slash { query; items; selected; _ } ->
       Composer.Popup_slash { query; items = List.map to_item items; selected }
-  | Update_nav.Composer_popup_mention { query; items; selected } ->
+  | Update_nav.Composer_popup_mention { query; items; selected; _ } ->
       Composer.Popup_mention { query; items = List.map to_item items; selected }
 
 let composer_state_of_model (m : Model.t) : Composer.state =

@@ -136,18 +136,18 @@ type popup_candidate = {
   detail : string option;
 }
 
+type composer_popup_menu = {
+  query : string;
+  items : popup_candidate list;
+  context : Drafts.popup_context;
+  selected : int;
+  navigated : bool;
+}
+
 type composer_popup =
   | Composer_popup_none
-  | Composer_popup_slash of {
-      query : string;
-      items : popup_candidate list;
-      selected : int;
-    }
-  | Composer_popup_mention of {
-      query : string;
-      items : popup_candidate list;
-      selected : int;
-    }
+  | Composer_popup_slash of composer_popup_menu
+  | Composer_popup_mention of composer_popup_menu
 
 let slash_spec_takes_arg (spec : Slash.spec) = Option.is_some spec.arg_hint
 
@@ -424,6 +424,16 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
       []
 
 let resolve_composer_popup (m : Model.t) : composer_popup =
+  let menu constructor ~query ~context items =
+    if items = [] then Composer_popup_none
+    else
+      let selected, navigated =
+        Drafts.popup_selection ~context ~count:(List.length items) m.drafts
+      in
+      constructor { query; items; context; selected; navigated }
+  in
+  let slash menu = Composer_popup_slash menu in
+  let mention menu = Composer_popup_mention menu in
   if
     Option.is_some m.nav.overlay
     || (not (Drafts.is_focused m.drafts))
@@ -469,12 +479,7 @@ let resolve_composer_popup (m : Model.t) : composer_popup =
                 })
               specs
           in
-          if items = [] then Composer_popup_none
-          else
-            let selected =
-              clamp_index (List.length items) m.drafts.popup_selected
-            in
-            Composer_popup_slash { query; items; selected }
+          menu slash ~query ~context:(Drafts.Slash_command query) items
       | Some sp -> (
           let cmd_tok =
             String.lowercase_ascii (String.sub prefix_trimmed 0 sp)
@@ -496,12 +501,8 @@ let resolve_composer_popup (m : Model.t) : composer_popup =
               let items =
                 resolve_slash_arg_candidates ~cmd_name:cmd_tok m spec ~arg_raw
               in
-              if items = [] then Composer_popup_none
-              else
-                let selected =
-                  clamp_index (List.length items) m.drafts.popup_selected
-                in
-                Composer_popup_slash { query = arg_raw; items; selected })
+              menu slash ~query:arg_raw
+                ~context:(Drafts.Slash_argument { command = cmd_tok; query = arg_raw }) items)
     else
       match String.rindex_opt prefix '@' with
       | Some idx
@@ -540,12 +541,8 @@ let resolve_composer_popup (m : Model.t) : composer_popup =
                   })
                 keepers
             in
-            if items = [] then Composer_popup_none
-            else
-              let selected =
-                clamp_index (List.length items) m.drafts.popup_selected
-              in
-              Composer_popup_mention { query = after; items; selected }
+            menu mention ~query:after
+              ~context:(Drafts.Mention { start = idx; query = after }) items
       | Some _ | None -> Composer_popup_none
 
 let apply_popup_completion (cand : popup_candidate) (m : Model.t) : Model.t =

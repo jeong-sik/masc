@@ -4097,12 +4097,12 @@ and submit_composer ~now ~mode (m : Model.t) =
   let draft = Drafts.current_draft m.drafts in
   let trimmed = String.trim draft.text in
   match Update_nav.resolve_composer_popup m with
-  | Update_nav.Composer_popup_slash { query; items; selected } -> (
+  | Update_nav.Composer_popup_slash { query; items; selected; navigated; _ } -> (
       match List.nth_opt items selected with
       | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> (
           match
             Update_nav.command_popup_enter
-              ~navigated:m.drafts.popup_navigated trimmed
+              ~navigated trimmed
           with
           | Update_nav.Submit_draft -> submit_slash_text ~now m trimmed
           | Update_nav.Complete_word args ->
@@ -4123,7 +4123,7 @@ and submit_composer ~now ~mode (m : Model.t) =
       | Some { kind = Update_nav.Popup_slash_arg { spec; full_text; _ }; _ } ->
           let keep_bare_optional_arg =
             String.equal (String.trim query) ""
-            && (not m.drafts.popup_navigated)
+            && (not navigated)
             &&
             match spec.id with
             | Slash.Cmd_wake
@@ -4176,7 +4176,7 @@ and submit_composer ~now ~mode (m : Model.t) =
           let target_text =
             if keep_bare_optional_arg then trimmed
             else if
-              m.drafts.popup_selected = 0
+              selected = 0
               && List.exists
                    (fun (cand : Update_nav.popup_candidate) ->
                      String.equal

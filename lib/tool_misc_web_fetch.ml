@@ -359,6 +359,7 @@ let web_artifact_index_append ~dir ~sha256 ~source_url ~title ~bytes
   in
   try Ok (Fs_compat.append_jsonl (Filename.concat dir "index.jsonl") row) with
   | Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
+  | Fs_compat.Append_io_error { detail; _ } -> Error detail
   | Sys_error message -> Error message
 
 let artifacts_dirname = "artifacts"

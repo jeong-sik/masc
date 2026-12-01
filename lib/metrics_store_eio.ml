@@ -200,6 +200,7 @@ let record_source_error path error =
 let expected_io path action =
   try action () with
   | Unix.Unix_error _ as error -> Error (Metric_store_failure { path; message = Printexc.to_string error })
+  | Fs_compat.Append_io_error { detail = message; _ }
   | Sys_error message -> Error (Metric_store_failure { path; message })
   | Eio.Io _ as error -> Error (Metric_store_failure { path; message = Printexc.to_string error })
 

@@ -460,7 +460,7 @@ let test_an_append_that_fails_forgets () =
   let refused =
     match D.append store (row 2) with
     | () -> false
-    | exception Sys_error _ -> true
+    | exception Fs_compat.Append_io_error { errno = Some Unix.EACCES; _ } -> true
   in
   Unix.chmod path 0o600;
   (* The owner check does not apply to the superuser. *)

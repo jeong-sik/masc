@@ -10,8 +10,9 @@
 
 val mcp_exn_level_and_tag : exn -> Log.level * string
 (** Severity and grep prefix for an exception logged via {!log_mcp_exn}.
-    Recognised I/O / parse / control-flow exceptions ([Sys_error] / [Failure] /
-    [Not_found] / [End_of_file] / [Yojson.Json_error] /
+    Recognised I/O / parse / control-flow exceptions ([Sys_error] /
+    [Fs_compat.Append_io_error] / [Failure] / [Not_found] / [End_of_file] /
+    [Yojson.Json_error] /
     [Yojson.Safe.Util.Type_error]) map to [(Log.Info, "")]; any other exception
     maps to [(Log.Warn, "[UNEXPECTED] ")].  Exposed so the regression suite can
     prove an unrecognised exception is not emitted at [Info]

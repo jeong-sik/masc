@@ -89,8 +89,8 @@ val set :
     stance) while the store read error (noting that repairing the file
     without removing the keeper's row will restore it on restart) is returned
     and recorded in {!last_restore_error}. The change is also written to the
-    audit log as actor [actor]; if that record fails ([Sys_error] from the
-    audit store setup is caught the same way), [Ok (Applied_audit_failed _)]
+    audit log as actor [actor]; if the audit store setup or append fails with
+    an I/O error, [Ok (Applied_audit_failed _)]
     is returned so the caller sees that the stance itself already stands
     durably and in memory — the result is total, it never raises. Every
     [set] then broadcasts {!Keeper_tool_approval_broadcast.mode_changed},

@@ -155,6 +155,14 @@ let test_errno_of_unix_error_other_keeps_code () =
         (S.errno_of_unix_error code))
     [ Unix.EAGAIN; Unix.EWOULDBLOCK; Unix.EXDEV; Unix.EUNKNOWNERR 4242 ]
 
+let test_append_error_uses_original_errno () =
+  let detail = "/data/tokenfile.jsonl: append failed and left bytes in the file" in
+  let append_error errno = Fs_compat.Append_io_error { errno; detail } in
+  check_tag "ENOSPC at the append boundary" "disk_exhaustion"
+    (S.classify_exn (append_error (Some Unix.ENOSPC)));
+  check_tag "append without syscall progress has no errno" "other"
+    (S.classify_exn (append_error None))
+
 let test_errno_of_exn () =
   check (option errno) "Unix_error is typed" (Some S.Enospc)
     (S.errno_of_exn (Unix.Unix_error (Unix.ENOSPC, "write", "/tmp")));
@@ -207,6 +215,7 @@ let () =
         ; test_case "other errno keeps its code" `Quick
             test_errno_of_unix_error_other_keeps_code
         ; test_case "errno_of_exn" `Quick test_errno_of_exn
+        ; test_case "append uses original errno" `Quick test_append_error_uses_original_errno
         ] )
     ; ( "wire format"
       , [ test_case "to_short_tag covers all variants" `Quick

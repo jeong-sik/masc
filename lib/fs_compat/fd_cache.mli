@@ -42,9 +42,9 @@
     check that a cached descriptor still identifies the file (one [stat]
     call against the descriptor's immutable device and inode captured at
     open) runs inside the lock.
-    @raise Sys_error when the path cannot be examined or opened. The
-    message starts with [path] as it was given. *)
-val with_writer : string -> (Fd_append_whole.target -> 'a) -> 'a
+    Returns the original errno when the path cannot be examined or opened.
+    Exceptions from [f] propagate unchanged. *)
+val with_writer : string -> (Fd_append_whole.target -> 'a) -> ('a, Unix.error) result
 
 (** [invalidate path] closes and drops the cached writer for
     [path] when present (a no-op otherwise). Call it after the inode at

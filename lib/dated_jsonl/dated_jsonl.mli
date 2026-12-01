@@ -123,7 +123,8 @@ val append : t -> Yojson.Safe.t -> unit
     {!Cross_context_mutex}, which serializes Eio fibers and raw OS threads
     alike: a [Thread.create] worker appends the audit log through this path,
     and an [Eio.Mutex] there would suspend it through an effect it has no
-    handler for, killing the thread before the row lands. *)
+    handler for, killing the thread before the row lands.
+    Writer failures carry the original evidence in [Fs_compat.Append_io_error]. *)
 
 exception Append_guard_skipped
 (** The append guard returned without allowing a commit-aware append. *)

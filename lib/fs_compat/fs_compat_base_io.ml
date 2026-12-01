@@ -302,6 +302,20 @@ let append_path_mutex_count_for_testing () =
 
 let canonical_append_mutex_path_for_testing = canonical_append_mutex_path
 
+type append_io_error =
+  { errno : Unix.error option
+  ; detail : string
+  }
+
+exception Append_io_error of append_io_error
+
+let () =
+  Printexc.register_printer (function
+    | Append_io_error { detail; _ } ->
+      Some (Printf.sprintf "Fs_compat.Append_io_error(%S)" detail)
+    | _ -> None)
+;;
+
 (* No byte of a failed append reaches the file later: the cached descriptor
    holds no buffer that a later append or a close could write out (#52980).
    [Fd_append_whole.run] removes the bytes a partial write added when the
@@ -313,37 +327,40 @@ let canonical_append_mutex_path_for_testing = canonical_append_mutex_path
    cached writer's name. [Unix.realpath] keeps the runtime lock for the whole
    call on OCaml 5.5.2, so a second resolution held every other thread of
    this domain for as long again. *)
-let append_lines_unix_with_io ~io (path : string) (content : string) : unit =
+let append_lines_unix_result ~io path content =
   let canonical = capture_append_path_mutex_key path in
+  let write target =
+    match Fd_append_whole.run ~io target content with
+    | Ok () -> Ok ()
+    | Error
+        (Fd_append_whole.Write_failed
+          { write_failure = Fd_write_all.Operation_failed { exception_; backtrace; _ }
+          ; rollback = _
+          }) ->
+      Printexc.raise_with_backtrace exception_ backtrace
+    | Error
+        ((Fd_append_whole.End_unreadable { error; _ }
+         | Fd_append_whole.Write_failed
+             { write_failure = Fd_write_all.Unix_error { error; _ }; rollback = _ })
+         as failure) ->
+      Error { errno = Some error; detail = canonical ^ ": " ^ Fd_append_whole.failure_to_string failure }
+    | Error (Fd_append_whole.Write_failed { write_failure = Fd_write_all.No_progress _; _ } as failure) ->
+      Error { errno = None; detail = canonical ^ ": " ^ Fd_append_whole.failure_to_string failure }
+  in
   with_captured_append_path_mutex canonical (fun () ->
-    Fd_cache.with_writer canonical (fun target ->
-      match Fd_append_whole.run ~io target content with
-      | Ok () -> ()
-      | Error
-          (Fd_append_whole.Write_failed
-            { write_failure =
-                Fd_write_all.Operation_failed
-                  { exception_; backtrace; bytes_written = _ }
-            ; rollback = _
-            }) ->
-        (* Not an I/O failure of the file: an exception the write
-           operation itself raised. Callers see it unchanged. *)
-        Printexc.raise_with_backtrace exception_ backtrace
-      | Error
-          (( Fd_append_whole.End_unreadable _
-           | Fd_append_whole.Write_failed
-               { write_failure =
-                   Fd_write_all.No_progress _ | Fd_write_all.Unix_error _
-               ; rollback = _
-               } ) as failure) ->
-        raise
-          (Sys_error (canonical ^ ": " ^ Fd_append_whole.failure_to_string failure))))
+    match Fd_cache.with_writer canonical write with
+    | Ok result -> result
+    | Error error ->
+      Error { errno = Some error; detail = canonical ^ ": " ^ Unix.error_message error })
 ;;
 
-let append_lines_unix path lines =
-  append_lines_unix_with_io ~io:Fd_append_whole.unix_io path lines
+let append_lines_unix_with_io ~io path lines =
+  match append_lines_unix_result ~io path lines with
+  | Ok () -> ()
+  | Error error -> raise (Append_io_error error)
 ;;
 
+let append_lines_unix = append_lines_unix_with_io ~io:Fd_append_whole.unix_io
 let append_lines_unix_with_io_for_testing = append_lines_unix_with_io
 
 let mkdir_p_unix (path : string) : unit =

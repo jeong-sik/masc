@@ -267,8 +267,7 @@ let test_eio_errors_and_empty_batch () =
       let refused append =
         match append () with
         | () -> fail "append to directory should fail"
-        | exception Sys_error _ -> ()
-        | exception Unix.Unix_error _ -> ()
+        | exception Fs_compat.Append_io_error { errno = Some Unix.EISDIR; _ } -> ()
       in
       refused (fun () -> Fs_compat.append_jsonl dir (`String "single"));
       refused (fun () -> Fs_compat.append_jsonl_batch dir [ `String "batch" ]);

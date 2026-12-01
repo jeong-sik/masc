@@ -109,6 +109,7 @@ let tool_metadata ~thread_id (call : tool_call) : Wire.tool_metadata =
 type run_outcome = Wire.run_outcome_kind = Run_succeeded | Run_cancelled
 
 let protocol_version = "1.0"
+let keeper_thread_id keeper_name = "keeper:" ^ keeper_name
 
 let run_started ?(timestamp = Time_compat.now ()) ~thread_id ~run_id ~acceptance () : event =
   let timestamp = timestamp_ms timestamp in

@@ -228,3 +228,8 @@ val of_custom : ?timestamp:float -> name:custom_name -> Yojson.Safe.t -> event
 
 val protocol_version : string
 (** The AG-UI version RUN_STARTED declares, ["1.0"]. *)
+
+val keeper_thread_id : string -> string
+(** [keeper_thread_id name] is the threadId of a Keeper's one conversation,
+    ["keeper:" ^ name]. Every run masc streams for that Keeper carries it, and
+    a [RunAgentInput] must name it. *)

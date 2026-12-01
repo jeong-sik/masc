@@ -3382,9 +3382,6 @@ let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
         ~redact_text:(current_redaction ~base_path ~keeper_name) ~resume entries)
 ;;
 
-(* The thread every Keeper chat run names: the one the response head names. *)
-let keeper_thread_id keeper_name = "keeper:" ^ keeper_name
-
 (* The end of the run an operation is, built from its record
    (RFC-agui-1-0-conformance D2 「run 의 끝」): RUN_FINISHED for Succeeded and
    Cancelled, RUN_ERROR with the record's public failure for Failed, stamped
@@ -3392,7 +3389,7 @@ let keeper_thread_id keeper_name = "keeper:" ^ keeper_name
    position. [None] while the operation can still run, deferred or not. *)
 let settled_run_end ~keeper_name (operation : Keeper_chat_operation.t) =
   let run_finished ~completed_at outcome =
-    Ag_ui.run_finished ~timestamp:completed_at ~thread_id:(keeper_thread_id keeper_name)
+    Ag_ui.run_finished ~timestamp:completed_at ~thread_id:(Ag_ui.keeper_thread_id keeper_name)
       ~run_id:(Keeper_chat_operation_batch.run_id operation.operation_id) ~outcome ()
   in
   match operation.state with
@@ -3721,7 +3718,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
       reqd
       (Httpun.Response.create ~headers:(keeper_chat_stream_request_headers request) `OK)
   in
-  let thread_id = keeper_thread_id payload.name in
+  let thread_id = Ag_ui.keeper_thread_id payload.name in
   let send frame = Server_sse_response.send response frame in
   (* [sw] lives as long as the server, so a failure of this one stream is
      logged here instead of failing it. *)

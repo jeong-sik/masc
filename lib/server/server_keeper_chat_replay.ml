@@ -47,6 +47,17 @@ let replay ?base_path ~redact_text ~resume entries =
   snd (fold ?base_path ~redact_text ~resume entries)
 ;;
 
+let projection_before ~redact_text ~seq entries =
+  List.fold_left
+    (fun projection (entry : Keeper_chat_event_log.journaled_event) ->
+       if entry.seq < seq then
+         fst
+           (Projection.project ~seq:entry.seq ~timestamp:entry.ts ~redact_text projection
+              entry.event)
+       else projection)
+    Projection.initial entries
+;;
+
 let open_item_ends ?base_path ~redact_text ~timestamp entries =
   let projection, _ = fold ?base_path ~redact_text ~resume:Whole_turn entries in
   snd (Projection.close_open_items ~timestamp projection)

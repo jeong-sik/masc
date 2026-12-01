@@ -60,7 +60,8 @@ const WAITING_UNREAD_MARKER = '대기 ?'
 // waits, or nothing.
 function waitingWords(k: KeeperRosterItem): string | null {
   if (isWaitingUnavailable(k.waiting_summary)) return WAITING_UNREAD_LABEL
-  return k.waiting_summary && k.waiting_summary.count > 0 ? `대기 ${k.waiting_summary.count}` : null
+  const summary = k.waiting_summary
+  return summary && summary.state !== 'idle' && summary.count > 0 ? `대기 ${summary.count}` : null
 }
 
 // A tool name gives way at its front and keeps this many characters of its
@@ -205,6 +206,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                   const waitingCount = waitingUnread ? null : waiting
                   const runtime = runtimeWithAccount(setupInventory, k.runtime_id)
                   const settled = waiting === null ? runtime : `${waiting} · ${runtime}`
+                  const inactive = k.paused ? '일시정지' : !k.keepalive_running ? '자동 실행 꺼짐' : null
                   // A warning or a rest is said before a turn. A row in a turn says
                   // what the turn is doing and how much waits; its runtime is in the
                   // hover and in the header.
@@ -217,7 +219,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       ? `⏸ 휴식 · ${runtimeWithAccount(setupInventory, k.runtime_path_rest?.runtime_id ?? k.runtime_id)}`
                       : turn
                         ? `${turnPreview ? turnDoing(turnPreview).phrase : TURN_RUNNING_PHRASE} · ${settled}`
-                        : settled
+                        : inactive === null ? settled : `${inactive} · ${settled}`
                   // How long the turn has run comes first on the state line (#55073).
                   // It stands before the state, kept whole, and the state is laid
                   // out in the room that is left: inside the turn's line it would be

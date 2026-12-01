@@ -1053,8 +1053,8 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
    attention row as evidence, so a redelivery handled as passive again finds
    the chat row instead of writing a second one. The other paths key their rows
    differently, so a redelivery that one of them handles writes its own row.
-   Nothing is queued and nothing wakes. The chat row is what later reads select,
-   so it is written even when the evidence row could not be.
+   It creates no Keeper turn or pending mention. The chat row is what later
+   reads select, so it is written even when the evidence row could not be.
 
    A turn about to read the transcript may run it, so it makes no REST call:
    the channel is called by the name on file. *)
@@ -1063,6 +1063,7 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(author_id : string) ~(author_name : string option)
       ~guild_nickname
       ~author_is_user_message
+      ~attention_recorded
       ~(raw_content : string)
       ~(resolved_mentions : Discord_gateway_state.resolved_mention list)
       ~(bot_user_id : string option)
@@ -1073,14 +1074,20 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
         ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~raw_content
         ~resolved_mentions ~bot_user_id ~attachments
     with
-    | Error outcome -> Discord_observability.record_ambient outcome
+    | Error outcome ->
+      Discord_observability.record_ambient outcome;
+      Ok ()
     | Ok { content; conversation; thread_id = _; display_name } ->
-      ignore
-        (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
-           ~conversation ~message_id ~author_id ~author_name ~display_name
-           ~content ~mentions_bot:false ~author_is_user_message ~route:"passive"
-           ~urgency:Keeper_external_attention.Ambient
-         : string option);
+      (* Retries reuse evidence from this admission even after the attention
+         log's bounded duplicate search has advanced past it. *)
+      if not !attention_recorded then
+        attention_recorded :=
+          Option.is_some
+            (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
+               ~conversation ~message_id ~author_id ~author_name ~display_name
+               ~content ~mentions_bot:false ~author_is_user_message ~route:"passive"
+               ~urgency:Keeper_external_attention.Ambient);
+
       let stored =
         let open Result.Syntax in
         let* request_id =
@@ -1102,24 +1109,28 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
            ( Keeper_chat_store.Appended _
            | Keeper_chat_store.Already_present _ ) ->
          Discord_observability.record_ambient
-           Discord_observability.Ambient_recorded_passive
+           Discord_observability.Ambient_recorded_passive;
+         Ok ()
        | Error detail ->
          Log.Server.error
            "discord passive row was not written (channel=%s keeper=%s): %s"
            channel_id keeper_name detail;
          Discord_observability.record_ambient
-           Discord_observability.Ambient_record_failed)
+           Discord_observability.Ambient_record_failed;
+         Error detail)
 
-(* A passive row is written by the Keeper's ingress lane or by a turn about to
-   read the transcript, so a failure stays here and reaches neither. *)
+(* Convert unexpected exceptions to failed writes and leave cancellation
+   with the scope running the write. *)
 let write_passive_row ~channel_id ~keeper_name write =
   try write () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
+    let detail = Printexc.to_string exn in
     Log.Server.error
       "discord passive row was not written (channel=%s keeper=%s): %s"
-      channel_id keeper_name (Printexc.to_string exn);
-    Discord_observability.record_ambient Discord_observability.Ambient_record_failed
+      channel_id keeper_name detail;
+    Discord_observability.record_ambient Discord_observability.Ambient_record_failed;
+    Error detail
 ;;
 
 let submit_ingress ingress ~lane ~event_id run =
@@ -1217,22 +1228,26 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
            let keeper_name = resolution.State.keeper_name in
            (* Listed on this path, before the next event, and not written on it:
               see [Server_discord_passive_writes]. *)
+           let conversation_id = discord_conversation_id ~guild_id ~channel_id in
+           let attention_recorded = ref false in
            Server_discord_passive_writes.add ~base_path:base_dir ~keeper_name
+             ~conversation_id ~message_id
              (fun () ->
                 write_passive_row ~channel_id ~keeper_name (fun () ->
                   handle_passive ~resolution ~base_dir ~channel_id ~guild_id
                     ~message_id ~author_id ~author_name ~guild_nickname
                     ~raw_content ~resolved_mentions ~bot_user_id ~attachments
-                    ~author_is_user_message ()));
+                    ~author_is_user_message ~attention_recorded ()));
            submit_ingress
              ingress
              ~lane
              ~event_id:{ source = "discord_passive"; opaque_id = message_id }
              (fun () ->
-                Server_discord_passive_writes.write_pending ~base_path:base_dir
-                  ~keeper_name;
-                (* A name not on file is learned after the write, so the row does
-                   not wait for Discord to answer. Later rows carry it. *)
+                ignore
+                  (Server_discord_passive_writes.write_pending ~base_path:base_dir
+                     ~keeper_name ~scope:(One { conversation_id; message_id })
+                    : (unit, string) result);
+                (* A name not on file is learned after the write attempt. *)
                 ignore (resolve_channel_name ~base_dir ~channel_id : string option))
          | Channel_gate_discord_binding.Wake ->
            submit_ingress

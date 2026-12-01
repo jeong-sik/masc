@@ -991,6 +991,89 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
     check bool "the turn quotes what was said before the trigger" true
       (List.exists (String.ends_with ~suffix:": step 3 broke") lines)
 
+let test_a_trigger_retries_a_failed_passive_append () =
+  let channel = Channel_gate_discord_binding.Channel "C123" in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna
+    ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
+    (fun ~base_dir ingress ->
+      let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name:"luna" in
+      Fs_compat.mkdir_p path;
+      let quote = ref None in
+      let dispatch_for_delivery delivery ~channel:_ ~channel_user_id
+          ~channel_user_name ~channel_workspace_id:_ ~keeper_name:_
+          ~idempotency_key:_ ~metadata:_ ~content:_ =
+        let request_id =
+          match Keeper_chat_delivery_identity.Request_id.of_string "op-retry-passive" with
+          | Ok request_id -> request_id
+          | Error detail -> fail detail
+        in
+        quote :=
+          Server_discord_turn_context.passive ~base_path:base_dir
+            ~keeper_name:"luna" ~succeeded:(fun _ -> Ok false)
+            ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
+            (admitted_source delivery ~channel_user_id ~channel_user_name)
+          |> Server_discord_turn_context.passive_quote;
+        Gate_protocol.Reply
+          { content = ""; structured = None; stats = None; message_request = None }
+      in
+      G.For_testing.submit_ambient_event ingress ~dispatch_for_delivery ~base_dir
+        (plain_message ~content:"kept after write failure" ~channel_id:"C123"
+           ~message_id:"9300" ());
+      fun () ->
+        let attention () =
+          Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna"
+        in
+        let original =
+          match attention () with
+          | [ Keeper_external_attention.Recorded item ] -> item
+          | _ -> fail "the failed append still leaves one attention record"
+        in
+        let dedupe_key =
+          Keeper_external_attention.discord_message_dedupe_key
+            ~conversation_id:original.conversation.conversation_id ~message_id:"9302"
+        in
+        let filler =
+          { original with
+            event_id = Keeper_external_attention.event_id_of_dedupe_key dedupe_key
+          ; dedupe_key
+          ; external_message =
+              Option.map
+                (fun (message : Keeper_external_attention.external_message_ref) ->
+                  { message with message_id = "9302" })
+                original.external_message
+          ; content_preview =
+              String.make (Keeper_external_attention.dedup_window_bytes + 1) 'x'
+          }
+        in
+        (match Keeper_external_attention.record ~base_path:base_dir filler with
+         | `Recorded -> ()
+         | `Duplicate _ -> fail "the filler was already recorded"
+         | `Error detail -> fail detail);
+        Unix.rmdir path;
+        G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
+          ~dispatch_for_delivery ~base_dir
+          (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
+             ~message_id:"9301");
+        check bool "the trigger quotes the recovered passive row" true
+          (Option.is_some !quote);
+        let passive_ids =
+          Keeper_chat_store.load ~base_dir ~keeper_name:"luna"
+          |> List.filter_map (fun (stored : Keeper_chat_store.chat_message) ->
+            match stored.disposition with
+            | Keeper_chat_store.Passive_row -> stored.external_message_id
+            | Keeper_chat_store.Conversation -> None)
+        in
+        check (list string) "the retry commits exactly one passive row" [ "9300" ] passive_ids;
+        let original_records =
+          List.filter
+            (fun (Keeper_external_attention.Recorded item) ->
+              String.equal item.event_id original.event_id)
+            (attention ())
+        in
+        check int "retry reuses the original attention beyond the dedup window" 1
+          (List.length original_records))
+
 module Gw = Discord_gateway_state
 
 (* -- the params plane above env and TOML -------------------------- *)
@@ -1278,6 +1361,8 @@ let () =
             test_passive_row_records_and_queues_nothing
         ; test_case "a turn quotes a passive row while the lane is held" `Quick
             test_a_turn_quotes_a_passive_row_while_the_lane_is_held
+        ; test_case "a trigger retries a failed passive append" `Quick
+            test_a_trigger_retries_a_failed_passive_append
         ; test_case "Discord thread and guild nickname survive ingress" `Quick
             test_thread_and_guild_nickname_survive_ingress
         ] )

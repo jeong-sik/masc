@@ -2,7 +2,9 @@
  * Shared collapsible structured payload viewer for JSON and long text parameters/results.
  *
  * - Toggleable `Tree` (lazy expandable JSON tree with depth limit, array pagination,
- *   and 4KB head+tail string preview) vs `Raw` formatted view.
+ *   4KB head+tail string preview, per-node Copy Path / Copy Value, Expand/Collapse All,
+ *   inline key/value search filter, and secret redaction toggle matching TUI `Json_tree`)
+ *   vs `Raw` syntax-highlighted JSON / plain formatted view.
  * - `Wrap` toggle, `Copy` button, byte/line count badge.
  * - Default-collapsed when `defaultCollapsed` is true or payload exceeds thresholds
  *   (`> 8` lines or `> 600` chars), showing a compact 1-line preview.
@@ -10,7 +12,9 @@
 
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { copyTextToClipboard, formatByteSize } from '../../workspaces/keepers/tool-result-state'
+import type { CodeToken } from '../common/code-highlighter'
+import { copyToClipboard } from '../common/copyable-code'
+import '../common/rich-code-preview.css'
 
 export const DEFAULT_COLLAPSE_LINES = 8
 export const DEFAULT_COLLAPSE_CHARS = 600
@@ -31,6 +35,7 @@ export interface StructuredPayloadViewProps {
   readonly label?: string
   readonly defaultCollapsed?: boolean
   readonly defaultMode?: 'tree' | 'raw'
+  readonly redactSecrets?: boolean
   readonly collapseThresholdLines?: number
   readonly collapseThresholdChars?: number
   readonly maxDepth?: number
@@ -43,6 +48,168 @@ export interface StructuredPayloadViewProps {
 }
 
 const UTF8_ENCODER = new TextEncoder()
+const IDENTIFIER_KEY_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+
+const EXACT_NON_SECRET_KEYS = new Set([
+  'tokens', 'token_usage', 'token_count', 'tokens_per_sec',
+  'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens',
+  'max_tokens', 'total_tokens', 'prompt_tokens', 'completion_tokens',
+  'context_tokens',
+])
+
+const SAFE_METADATA_SUFFIXES = [
+  '_env', '-env', '_file', '-file', '_path', '-path', '_count', '-count',
+  '_counts', '_limit', '-limit', '_budget', '_rate', '_per_sec', '_usage',
+  '-usage', '_tokens', '-tokens', '_len', '_length', '_size', '_hash',
+  '_sha256', '_id', '_ids', '_name', '_names', '_type', '_kind', '_mode',
+  '_source', '_header', '_prefix', '_set', '_present', '_configured',
+] as const
+
+/** Mirrors OCaml `Secret_patterns.sensitive_keys`. */
+const EXACT_SENSITIVE_KEYS = new Set([
+  'access_key', 'access_key_id', 'access_token', 'api_key', 'api_secret',
+  'api_token', 'apikey', 'auth_token', 'authorization', 'bearer_token',
+  'client_secret', 'cookie', 'credential', 'credentials', 'id_token',
+  'passphrase', 'password', 'passwd', 'private_key', 'proxy-authorization',
+  'refresh_token', 'secret', 'secret_access_key', 'secret_key',
+  'secretaccesskey', 'session_token', 'set-cookie', 'token',
+  'x-api-key', 'x-auth-token', 'x-goog-api-key',
+])
+
+const SECRET_KEY_NEEDLES = [
+  'secret', 'password', 'passwd', 'passphrase', 'credential',
+  'api_key', 'api-key', 'apikey', 'access_key', 'access-key',
+  'private_key', 'private-key', 'signing_key', 'signing-key',
+  'encryption_key', 'encryption-key', 'authorization', 'bearer',
+] as const
+
+/**
+ * Mirrors OCaml `Secret_patterns.has_secret_token_shape` + `Json_tree.is_secret_value`:
+ * unanchored word-bounded token matchers so secrets embedded mid-string (e.g. inside
+ * shell commands or auth headers) are redacted while ordinary IDs (`task-1234`, `ASIAN`,
+ * `ASIA/SEOUL`) are preserved.
+ */
+const SECRET_VALUE_TOKEN_RES: readonly RegExp[] = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
+  /:\/\/[A-Za-z0-9\-._~%!$&'()*+,;=]*:[A-Za-z0-9\-._~%!$&'()*+,;=:@]+@/,
+  /\bsk-[A-Za-z0-9-]+/,
+  /\b(?:sk_live_|sk_test_|rk_live_)[A-Za-z0-9_]+/,
+  /\bAKIA[A-Za-z0-9]{16}\b/,
+  /\bASIA[A-Z0-9]{16}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]+/,
+  /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_.-]+/,
+  /\b(?:mpat_|msvc_)[A-Za-z0-9_.-]+/,
+  /\bBearer\s+[A-Za-z0-9][^\s]{5,}/i,
+]
+
+function formatPayloadBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+/** Mirrors OCaml `Json_tree.is_secret_key` + `Secret_patterns.is_sensitive_key`. */
+export function isSecretJsonKey(key: string): boolean {
+  const lower = key.trim().toLowerCase()
+  if (!lower) return false
+  if (EXACT_NON_SECRET_KEYS.has(lower)) return false
+  if (SAFE_METADATA_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return false
+  if (EXACT_SENSITIVE_KEYS.has(lower)) return true
+  if (SECRET_KEY_NEEDLES.some((needle) => lower.includes(needle))) return true
+  const segs = lower.split(/[_\-.\s/:]+/).filter(Boolean)
+  if (segs.includes('pat')) return true
+  return lower === 'token' || lower.endsWith('_token') || lower.endsWith('-token')
+}
+
+/** Mirrors OCaml `Json_tree.is_secret_value` + `Secret_patterns.has_secret_token_shape`. */
+export function isSecretJsonValue(raw: string): boolean {
+  const s = raw.trim()
+  if (s.length < 8) return false
+  return SECRET_VALUE_TOKEN_RES.some((re) => re.test(s))
+}
+
+export function formatJsonPath(parentPath: string, key: string | number): string {
+  if (typeof key === 'number') return `${parentPath}[${key}]`
+  if (IDENTIFIER_KEY_RE.test(key)) return `${parentPath}.${key}`
+  return `${parentPath}[${JSON.stringify(key)}]`
+}
+
+export function redactJsonValue(
+  value: unknown,
+  inSecret = false,
+  seen: WeakSet<object> = new WeakSet(),
+): unknown {
+  if (value === null || typeof value !== 'object') {
+    if (inSecret || (typeof value === 'string' && isSecretJsonValue(value))) {
+      return '[REDACTED]'
+    }
+    return value
+  }
+  if (seen.has(value)) return '[CIRCULAR]'
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => redactJsonValue(item, inSecret, seen))
+    }
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = redactJsonValue(v, inSecret || isSecretJsonKey(k), seen)
+    }
+    return out
+  } finally {
+    seen.delete(value)
+  }
+}
+
+function serializeCopyValue(
+  value: unknown,
+  redacted: boolean,
+  redactSecrets: boolean,
+): string {
+  if (value === null || typeof value !== 'object') {
+    if (redacted) return '[REDACTED]'
+    if (typeof value === 'string') return value
+    if (value === null) return 'null'
+    return String(value)
+  }
+  const safeValue = redactSecrets ? redactJsonValue(value, redacted) : value
+  try {
+    return JSON.stringify(safeValue, null, 2) ?? String(safeValue)
+  } catch {
+    return String(safeValue)
+  }
+}
+
+function valueMatchesQuery(
+  name: string | undefined,
+  value: unknown,
+  queryLower: string,
+  depth: number,
+  maxDepth: number,
+  redact: boolean,
+  inSecret: boolean,
+): boolean {
+  if (!queryLower) return true
+  if (name !== undefined && name.toLowerCase().includes(queryLower)) return true
+  const keySecret = redact && name !== undefined && isSecretJsonKey(name)
+  const effectiveSecret = inSecret || keySecret
+  if (value === null || typeof value !== 'object') {
+    if (effectiveSecret || (redact && typeof value === 'string' && isSecretJsonValue(value))) {
+      return '[redacted]'.includes(queryLower)
+    }
+    return String(value).toLowerCase().includes(queryLower)
+  }
+  if (depth >= maxDepth) return false
+  if (Array.isArray(value)) {
+    return value.some((item, idx) =>
+      valueMatchesQuery(String(idx), item, queryLower, depth + 1, maxDepth, redact, effectiveSecret),
+    )
+  }
+  return Object.entries(value as Record<string, unknown>).some(([k, v]) =>
+    valueMatchesQuery(k, v, queryLower, depth + 1, maxDepth, redact, effectiveSecret),
+  )
+}
 
 export function parseStructuredPayload(value: unknown): ParsedStructuredPayload {
   if (value === undefined || value === null) {
@@ -150,13 +317,22 @@ export function splitHeadTailPreview(
   }
 }
 
+type BulkExpandCommand = { readonly kind: 'expand' | 'collapse'; readonly seq: number } | null
+
 interface JsonTreeNodeProps {
   readonly name?: string
+  readonly path: string
   readonly value: unknown
   readonly depth: number
   readonly maxDepth: number
   readonly arrayPageSize: number
   readonly maxStringPreviewChars: number
+  readonly redactSecrets: boolean
+  readonly inSecretContainer: boolean
+  readonly searchQuery: string
+  readonly bulkCommand: BulkExpandCommand
+  readonly onCopyNode: (kind: 'path' | 'value', text: string, nodePath: string) => void
+  readonly copiedTag: string | null
 }
 
 function JsonStringLeaf({
@@ -202,45 +378,148 @@ function JsonStringLeaf({
   `
 }
 
+function NodeCopyActions({
+  path,
+  value,
+  redacted,
+  redactSecrets,
+  copiedTag,
+  onCopyNode,
+}: {
+  readonly path: string
+  readonly value: unknown
+  readonly redacted: boolean
+  readonly redactSecrets: boolean
+  readonly copiedTag: string | null
+  readonly onCopyNode: (kind: 'path' | 'value', text: string, nodePath: string) => void
+}) {
+  const pathCopied = copiedTag === `path:${path}`
+  const valueCopied = copiedTag === `value:${path}`
+  return html`
+    <span class="spv-node-actions">
+      <button
+        type="button"
+        class="spv-node-action-btn"
+        data-testid="spv-copy-path"
+        data-json-path=${path}
+        title=${`경로 복사: ${path}`}
+        onClick=${(e: Event) => {
+          e.stopPropagation()
+          onCopyNode('path', path, path)
+        }}
+      >
+        ${pathCopied ? '경로됨' : '경로'}
+      </button>
+      <button
+        type="button"
+        class="spv-node-action-btn"
+        data-testid="spv-copy-value"
+        data-json-path=${path}
+        title="값 복사"
+        onClick=${(e: Event) => {
+          e.stopPropagation()
+          onCopyNode('value', serializeCopyValue(value, redacted, redactSecrets), path)
+        }}
+      >
+        ${valueCopied ? '값됨' : '값'}
+      </button>
+    </span>
+  `
+}
+
 function JsonTreeNode({
   name,
+  path,
   value,
   depth,
   maxDepth,
   arrayPageSize,
   maxStringPreviewChars,
+  redactSecrets,
+  inSecretContainer,
+  searchQuery,
+  bulkCommand,
+  onCopyNode,
+  copiedTag,
 }: JsonTreeNodeProps) {
   const isArray = Array.isArray(value)
   const isObject = value !== null && typeof value === 'object' && !isArray
   const [open, setOpen] = useState(depth < 2)
   const [visibleCount, setVisibleCount] = useState(arrayPageSize)
 
+  useEffect(() => {
+    if (!bulkCommand) return
+    if (bulkCommand.kind === 'expand') setOpen(true)
+    else setOpen(depth === 0)
+  }, [bulkCommand, depth])
+
+  const keyIsSecret = redactSecrets && name !== undefined && isSecretJsonKey(name)
+  const nextSecretContainer = inSecretContainer || keyIsSecret
+  const queryLower = searchQuery.trim().toLowerCase()
+
+  useEffect(() => {
+    setVisibleCount(arrayPageSize)
+  }, [queryLower, arrayPageSize])
+
+  if (queryLower && !valueMatchesQuery(name, value, queryLower, depth, maxDepth, redactSecrets, inSecretContainer)) {
+    return null
+  }
+
+  const effectiveOpen = queryLower ? true : open
   const keyPrefix = name !== undefined
     ? html`<span class="spv-key">"${name}"</span><span class="spv-punct">: </span>`
     : null
 
   if (!isArray && !isObject) {
+    const isRedacted =
+      redactSecrets
+      && (nextSecretContainer || (typeof value === 'string' && isSecretJsonValue(value)))
+    if (isRedacted) {
+      return html`
+        <div class="spv-leaf" data-json-path=${path}>
+          ${keyPrefix}<span class="spv-secret-mask" data-testid="spv-redacted-secret">[REDACTED]</span>
+          <${NodeCopyActions} path=${path} value=${value} redacted=${true} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
+        </div>
+      `
+    }
     if (typeof value === 'string') {
       return html`
-        <div class="spv-leaf">
+        <div class="spv-leaf" data-json-path=${path}>
           ${keyPrefix}<${JsonStringLeaf} text=${value} maxStringPreviewChars=${maxStringPreviewChars} />
+          <${NodeCopyActions} path=${path} value=${value} redacted=${false} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
         </div>
       `
     }
     if (typeof value === 'number') {
-      return html`<div class="spv-leaf">${keyPrefix}<span class="spv-num">${String(value)}</span></div>`
+      return html`
+        <div class="spv-leaf" data-json-path=${path}>
+          ${keyPrefix}<span class="spv-num">${String(value)}</span>
+          <${NodeCopyActions} path=${path} value=${value} redacted=${false} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
+        </div>
+      `
     }
     if (typeof value === 'boolean') {
-      return html`<div class="spv-leaf">${keyPrefix}<span class="spv-bool">${String(value)}</span></div>`
+      return html`
+        <div class="spv-leaf" data-json-path=${path}>
+          ${keyPrefix}<span class="spv-bool">${String(value)}</span>
+          <${NodeCopyActions} path=${path} value=${value} redacted=${false} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
+        </div>
+      `
     }
-    return html`<div class="spv-leaf">${keyPrefix}<span class="spv-null">null</span></div>`
+    return html`
+      <div class="spv-leaf" data-json-path=${path}>
+        ${keyPrefix}<span class="spv-null">null</span>
+        <${NodeCopyActions} path=${path} value=${null} redacted=${false} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
+      </div>
+    `
   }
 
   if (depth >= maxDepth) {
     const summary = isArray ? `[${value.length} items]` : `{${Object.keys(value as Record<string, unknown>).length} keys}`
     return html`
-      <div class="spv-leaf" data-testid="spv-depth-limit">
+      <div class="spv-leaf" data-testid="spv-depth-limit" data-json-path=${path}>
         ${keyPrefix}<span class="spv-punct">${summary} (깊이 제한)</span>
+        <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
       </div>
     `
   }
@@ -248,33 +527,78 @@ function JsonTreeNode({
   if (isArray) {
     const len = value.length
     if (len === 0) {
-      return html`<div class="spv-leaf">${keyPrefix}<span class="spv-punct">[]</span></div>`
+      return html`
+        <div class="spv-leaf" data-json-path=${path}>
+          ${keyPrefix}<span class="spv-punct">[]</span>
+          <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
+        </div>
+      `
     }
-    const shown = open ? value.slice(0, visibleCount) : []
-    const remaining = len - shown.length
+    const shownEntries: Array<{ readonly item: unknown; readonly origIdx: number }> = []
+    let remaining = 0
+    if (effectiveOpen) {
+      if (!queryLower) {
+        const limit = Math.min(len, visibleCount)
+        for (let i = 0; i < limit; i += 1) {
+          shownEntries.push({ item: value[i], origIdx: i })
+        }
+        remaining = len - limit
+      } else {
+        for (let i = 0; i < len; i += 1) {
+          const item = value[i]
+          if (
+            valueMatchesQuery(
+              String(i),
+              item,
+              queryLower,
+              depth + 1,
+              maxDepth,
+              redactSecrets,
+              nextSecretContainer,
+            )
+          ) {
+            if (shownEntries.length < visibleCount) {
+              shownEntries.push({ item, origIdx: i })
+            } else {
+              remaining += 1
+            }
+          }
+        }
+      }
+    }
     return html`
-      <div class="spv-branch">
-        <button
-          type="button"
-          class="spv-toggle"
-          aria-expanded=${open ? 'true' : 'false'}
-          onClick=${() => setOpen((v) => !v)}
-        >
-          <span class="spv-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>
-          ${keyPrefix}
-          <span class="spv-punct">[${len} items]</span>
-        </button>
-        ${open && html`
+      <div class="spv-branch" data-json-path=${path}>
+        <div class="spv-branch-head">
+          <button
+            type="button"
+            class="spv-toggle"
+            aria-expanded=${effectiveOpen ? 'true' : 'false'}
+            onClick=${() => setOpen((v) => !v)}
+          >
+            <span class="spv-caret" aria-hidden="true">${effectiveOpen ? '▾' : '▸'}</span>
+            ${keyPrefix}
+            <span class="spv-punct">[${len} items]</span>
+          </button>
+          <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
+        </div>
+        ${effectiveOpen && html`
           <div class="spv-children">
-            ${shown.map((item, idx) => html`
+            ${shownEntries.map(({ item, origIdx }) => html`
               <${JsonTreeNode}
-                key=${idx}
-                name=${String(idx)}
+                key=${origIdx}
+                name=${String(origIdx)}
+                path=${formatJsonPath(path, origIdx)}
                 value=${item}
                 depth=${depth + 1}
                 maxDepth=${maxDepth}
                 arrayPageSize=${arrayPageSize}
                 maxStringPreviewChars=${maxStringPreviewChars}
+                redactSecrets=${redactSecrets}
+                inSecretContainer=${nextSecretContainer}
+                searchQuery=${searchQuery}
+                bulkCommand=${bulkCommand}
+                onCopyNode=${onCopyNode}
+                copiedTag=${copiedTag}
               />
             `)}
             ${remaining > 0 && html`
@@ -295,32 +619,47 @@ function JsonTreeNode({
 
   const entries = Object.entries(value as Record<string, unknown>)
   if (entries.length === 0) {
-    return html`<div class="spv-leaf">${keyPrefix}<span class="spv-punct">{}</span></div>`
+    return html`
+      <div class="spv-leaf" data-json-path=${path}>
+        ${keyPrefix}<span class="spv-punct">{}</span>
+        <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
+      </div>
+    `
   }
 
   return html`
-    <div class="spv-branch">
-      <button
-        type="button"
-        class="spv-toggle"
-        aria-expanded=${open ? 'true' : 'false'}
-        onClick=${() => setOpen((v) => !v)}
-      >
-        <span class="spv-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>
-        ${keyPrefix}
-        <span class="spv-punct">{${entries.length} keys}</span>
-      </button>
-      ${open && html`
+    <div class="spv-branch" data-json-path=${path}>
+      <div class="spv-branch-head">
+        <button
+          type="button"
+          class="spv-toggle"
+          aria-expanded=${effectiveOpen ? 'true' : 'false'}
+          onClick=${() => setOpen((v) => !v)}
+        >
+          <span class="spv-caret" aria-hidden="true">${effectiveOpen ? '▾' : '▸'}</span>
+          ${keyPrefix}
+          <span class="spv-punct">{${entries.length} keys}</span>
+        </button>
+        <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
+      </div>
+      ${effectiveOpen && html`
         <div class="spv-children">
           ${entries.map(([k, v]) => html`
             <${JsonTreeNode}
               key=${k}
               name=${k}
+              path=${formatJsonPath(path, k)}
               value=${v}
               depth=${depth + 1}
               maxDepth=${maxDepth}
               arrayPageSize=${arrayPageSize}
               maxStringPreviewChars=${maxStringPreviewChars}
+              redactSecrets=${redactSecrets}
+              inSecretContainer=${nextSecretContainer}
+              searchQuery=${searchQuery}
+              bulkCommand=${bulkCommand}
+              onCopyNode=${onCopyNode}
+              copiedTag=${copiedTag}
             />
           `)}
         </div>
@@ -335,6 +674,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
     label,
     defaultCollapsed,
     defaultMode,
+    redactSecrets: initialRedactSecrets = true,
     collapseThresholdLines = DEFAULT_COLLAPSE_LINES,
     collapseThresholdChars = DEFAULT_COLLAPSE_CHARS,
     maxDepth = DEFAULT_MAX_DEPTH,
@@ -357,18 +697,24 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
     defaultMode ?? (parsedPayload.isJson ? 'tree' : 'raw'),
   )
   const [wrap, setWrap] = useState(true)
+  const [redactSecrets, setRedactSecrets] = useState(initialRedactSecrets)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [bulkCommand, setBulkCommand] = useState<BulkExpandCommand>(null)
   const [copied, setCopied] = useState(false)
+  const [copiedNodeTag, setCopiedNodeTag] = useState<string | null>(null)
+  const [rawTokenRows, setRawTokenRows] = useState<readonly (readonly CodeToken[])[] | null>(null)
+  const [rawTokenClass, setRawTokenClass] = useState<((kind: CodeToken['kind']) => string | null) | null>(null)
+
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const nodeCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      if (nodeCopyTimerRef.current) clearTimeout(nodeCopyTimerRef.current)
     }
   }, [])
 
@@ -376,11 +722,44 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
     setCollapsed(autoCollapse)
     setMode(defaultMode ?? (parsedPayload.isJson ? 'tree' : 'raw'))
     setCopied(false)
+    setSearchQuery('')
   }, [parsedPayload.formatted, autoCollapse, defaultMode, parsedPayload.isJson])
 
+  const effectiveMode = parsedPayload.isJson ? mode : 'raw'
+
+  const displayedFormatted = useMemo(() => {
+    if (!parsedPayload.formatted) return ''
+    if (!redactSecrets) return parsedPayload.formatted
+    if (parsedPayload.isJson) {
+      try {
+        return JSON.stringify(redactJsonValue(parsedPayload.parsed), null, 2) ?? parsedPayload.formatted
+      } catch {
+        return parsedPayload.formatted
+      }
+    }
+    return isSecretJsonValue(parsedPayload.formatted) ? '[REDACTED]' : parsedPayload.formatted
+  }, [parsedPayload, redactSecrets])
+
+  // Lazily syntax-highlight Raw JSON when visible.
+  useEffect(() => {
+    if (collapsed || effectiveMode !== 'raw' || !parsedPayload.isJson || !displayedFormatted) {
+      setRawTokenRows(null)
+      return undefined
+    }
+    let active = true
+    void import('../common/code-highlighter').then((mod) => {
+      if (!active) return
+      setRawTokenRows(mod.tokenizeCodeLines(displayedFormatted, { kind: 'base', lang: 'json' }))
+      setRawTokenClass(() => mod.tokenClassName)
+    })
+    return () => {
+      active = false
+    }
+  }, [collapsed, effectiveMode, displayedFormatted, parsedPayload.isJson])
+
   const handleCopy = useCallback(async () => {
-    if (!parsedPayload.formatted) return
-    const ok = await copyTextToClipboard(parsedPayload.formatted)
+    if (!displayedFormatted) return
+    const ok = await copyToClipboard(displayedFormatted)
     if (!ok || !mountedRef.current) return
     setCopied(true)
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
@@ -388,19 +767,31 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
       copyTimerRef.current = null
       if (mountedRef.current) setCopied(false)
     }, 1500)
-  }, [parsedPayload.formatted])
+  }, [displayedFormatted])
+
+  const handleCopyNode = useCallback((kind: 'path' | 'value', text: string, nodePath: string) => {
+    void copyToClipboard(text).then((ok) => {
+      if (!ok || !mountedRef.current) return
+      const tag = `${kind}:${nodePath}`
+      setCopiedNodeTag(tag)
+      if (nodeCopyTimerRef.current) clearTimeout(nodeCopyTimerRef.current)
+      nodeCopyTimerRef.current = setTimeout(() => {
+        nodeCopyTimerRef.current = null
+        if (mountedRef.current) setCopiedNodeTag(null)
+      }, 1500)
+    })
+  }, [])
 
   const summary = useMemo(
-    () => (parsedPayload.formatted ? summarizePayload(parsedPayload.parsed, parsedPayload.formatted) : ''),
-    [parsedPayload.parsed, parsedPayload.formatted],
+    () => (displayedFormatted ? summarizePayload(parsedPayload.parsed, displayedFormatted) : ''),
+    [parsedPayload.parsed, displayedFormatted],
   )
 
   if (!parsedPayload.formatted) {
     return html`<div class="kp-block-status">${emptyText}</div>`
   }
 
-  const effectiveMode = parsedPayload.isJson ? mode : 'raw'
-  const badgeText = `${formatByteSize(parsedPayload.bytes)} · ${parsedPayload.lines}줄`
+  const badgeText = `${formatPayloadBytes(parsedPayload.bytes)} · ${parsedPayload.lines}줄`
 
   return html`
     <div
@@ -436,6 +827,35 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
               </button>
             </div>
           `}
+          ${!collapsed && effectiveMode === 'tree' && html`
+            <button
+              type="button"
+              class="btn-ghost btn-compact"
+              data-testid="spv-expand-all"
+              onClick=${() => setBulkCommand((cur) => ({ kind: 'expand', seq: (cur?.seq ?? 0) + 1 }))}
+            >
+              모두 펼치기
+            </button>
+            <button
+              type="button"
+              class="btn-ghost btn-compact"
+              data-testid="spv-collapse-all"
+              onClick=${() => setBulkCommand((cur) => ({ kind: 'collapse', seq: (cur?.seq ?? 0) + 1 }))}
+            >
+              모두 접기
+            </button>
+          `}
+          ${!collapsed && (parsedPayload.isJson || isSecretJsonValue(parsedPayload.formatted)) && html`
+            <button
+              type="button"
+              class="btn-ghost btn-compact"
+              aria-pressed=${redactSecrets ? 'true' : 'false'}
+              data-testid="spv-redact-toggle"
+              onClick=${() => setRedactSecrets((r) => !r)}
+            >
+              ${redactSecrets ? '민감값 숨김' : '민감값 표시'}
+            </button>
+          `}
           ${!collapsed && effectiveMode === 'raw' && html`
             <button
               type="button"
@@ -467,6 +887,29 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
         </div>
       </div>
 
+      ${!collapsed && effectiveMode === 'tree' && html`
+        <div class="spv-tree-controls">
+          <input
+            type="search"
+            class="spv-search-input mono"
+            data-testid="spv-search-input"
+            value=${searchQuery}
+            placeholder="키 또는 값 필터링…"
+            aria-label="JSON 키 또는 값 검색"
+            onInput=${(e: Event) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+          />
+          ${searchQuery && html`
+            <button
+              type="button"
+              class="btn-ghost btn-compact"
+              onClick=${() => setSearchQuery('')}
+            >
+              지우기
+            </button>
+          `}
+        </div>
+      `}
+
       ${collapsed
         ? html`
             <button
@@ -487,11 +930,18 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
                 data-testid=${bodyTestId ?? 'spv-tree'}
               >
                 <${JsonTreeNode}
+                  path="$"
                   value=${parsedPayload.parsed}
                   depth=${0}
                   maxDepth=${maxDepth}
                   arrayPageSize=${arrayPageSize}
                   maxStringPreviewChars=${maxStringPreviewChars}
+                  redactSecrets=${redactSecrets}
+                  inSecretContainer=${false}
+                  searchQuery=${searchQuery}
+                  bulkCommand=${bulkCommand}
+                  onCopyNode=${handleCopyNode}
+                  copiedTag=${copiedNodeTag}
                 />
               </div>
             `
@@ -499,7 +949,12 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
               <pre
                 class=${`kp-block-pre spv-pre ${wrap ? 'spv-pre--wrap' : 'spv-pre--nowrap'}`}
                 data-testid=${bodyTestId ?? 'spv-raw'}
-              >${parsedPayload.formatted}</pre>
+              >${rawTokenRows && rawTokenClass
+                ? rawTokenRows.map((row, idx) => html`<span key=${idx} class="spv-raw-line">${row.map((tok, ti) => {
+                    const cls = rawTokenClass(tok.kind)
+                    return cls ? html`<span key=${ti} class=${cls}>${tok.text}</span>` : tok.text
+                  })}${idx < rawTokenRows.length - 1 ? '\n' : ''}</span>`)
+                : displayedFormatted}</pre>
             `}
     </div>
   `

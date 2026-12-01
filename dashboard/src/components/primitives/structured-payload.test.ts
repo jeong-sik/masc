@@ -1,9 +1,13 @@
 import { html } from 'htm/preact'
-import { cleanup, fireEvent, render } from '@testing-library/preact'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   StructuredPayloadView,
+  formatJsonPath,
+  isSecretJsonKey,
+  isSecretJsonValue,
   parseStructuredPayload,
+  redactJsonValue,
   shouldDefaultCollapse,
   splitHeadTailPreview,
   summarizePayload,
@@ -92,5 +96,213 @@ describe('StructuredPayloadView', () => {
     expect(moreBtn.textContent).toContain('남은 15개')
     fireEvent.click(moreBtn)
     expect(view.queryByTestId('spv-array-more')).toBeNull()
+  })
+
+  it('supports JSON path copy, value copy, expand/collapse all, search filtering, secret redaction, and raw syntax highlight', async () => {
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+
+    expect(formatJsonPath('$', 'runtime')).toBe('$.runtime')
+    expect(formatJsonPath('$.runtime', 0)).toBe('$.runtime[0]')
+    expect(formatJsonPath('$', 'x-api-key')).toBe('$["x-api-key"]')
+    expect(isSecretJsonKey('api_key')).toBe(true)
+    expect(isSecretJsonKey('input_tokens')).toBe(false)
+    expect(isSecretJsonKey('api_key_env')).toBe(false)
+    expect(isSecretJsonValue('sk-1234567890abcdef123456')).toBe(true)
+    expect(isSecretJsonValue('hello world')).toBe(false)
+
+    const payload = {
+      nested: {
+        deep: {
+          leaf: 'needle-value',
+        },
+      },
+      api_key: 'sk-supersecret1234567890',
+      input_tokens: 512,
+    }
+
+    const view = render(html`
+      <${StructuredPayloadView}
+        value=${payload}
+        defaultCollapsed=${false}
+        defaultMode="tree"
+      />
+    `)
+
+    // Secret key is redacted by default while LLM token telemetry stays visible
+    expect(view.getByTestId('spv-redacted-secret').textContent).toBe('[REDACTED]')
+    expect(view.container.textContent).toContain('512')
+    expect(view.container.textContent).not.toContain('sk-supersecret1234567890')
+
+    // Toggling redact reveals the raw secret value
+    fireEvent.click(view.getByTestId('spv-redact-toggle'))
+    expect(view.container.textContent).toContain('sk-supersecret1234567890')
+
+    // Expand all reveals depth >= 2 leaf and allows copying exact JSON path & value
+    fireEvent.click(view.getByTestId('spv-expand-all'))
+    expect(view.container.textContent).toContain('needle-value')
+
+    const leafPathBtn = view.container.querySelector('[data-testid="spv-copy-path"][data-json-path="$.nested.deep.leaf"]') as HTMLButtonElement
+    expect(leafPathBtn).not.toBeNull()
+    fireEvent.click(leafPathBtn)
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('$.nested.deep.leaf'))
+
+    const leafValBtn = view.container.querySelector('[data-testid="spv-copy-value"][data-json-path="$.nested.deep.leaf"]') as HTMLButtonElement
+    fireEvent.click(leafValBtn)
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('needle-value'))
+
+    // Inline search narrows tree to matching path
+    fireEvent.input(view.getByTestId('spv-search-input'), { target: { value: 'needle' } })
+    expect(view.container.textContent).toContain('needle-value')
+    expect(view.container.textContent).not.toContain('input_tokens')
+
+    // Raw mode highlights JSON keys & numbers
+    fireEvent.click(view.getByTestId('spv-mode-raw'))
+    await waitFor(() => {
+      expect(view.container.querySelector('.tok-key')?.textContent).toContain('"nested"')
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps secrets redacted across container value copy, top-bar copy, and Raw mode until explicitly unmasked', async () => {
+    const writeText = vi.fn(async (_text: string) => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+
+    const secret = 'sk-live-secret1234567890'
+    const payload = {
+      config: {
+        api_key: secret,
+        endpoint: 'https://example.invalid',
+      },
+      credentials: {
+        username: 'ops',
+        nested: [1, 'plain'],
+      },
+      input_tokens: 128,
+    }
+
+    const redacted = redactJsonValue(payload) as Record<string, unknown>
+    expect(JSON.stringify(redacted)).not.toContain(secret)
+    expect(JSON.stringify(redacted)).toContain('"[REDACTED]"')
+    expect(JSON.stringify(redacted)).toContain('128')
+
+    const view = render(html`
+      <${StructuredPayloadView}
+        value=${payload}
+        defaultCollapsed=${false}
+        defaultMode="tree"
+        bodyTestId="secret-body"
+      />
+    `)
+
+    // Parent container `값` copy redacts nested secrets on both $ and $.config
+    const rootCopyBtn = view.container.querySelector('[data-testid="spv-copy-value"][data-json-path="$"]') as HTMLButtonElement
+    const configCopyBtn = view.container.querySelector('[data-testid="spv-copy-value"][data-json-path="$.config"]') as HTMLButtonElement
+    expect(rootCopyBtn).not.toBeNull()
+    expect(configCopyBtn).not.toBeNull()
+
+    fireEvent.click(rootCopyBtn)
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    expect(writeText.mock.calls[0]?.[0]).toContain('[REDACTED]')
+    expect(writeText.mock.calls[0]?.[0]).not.toContain(secret)
+
+    fireEvent.click(configCopyBtn)
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+    expect(writeText.mock.calls[1]?.[0]).toContain('[REDACTED]')
+    expect(writeText.mock.calls[1]?.[0]).not.toContain(secret)
+
+    // Top-bar `복사` also respects secret redaction
+    fireEvent.click(view.getByTestId('spv-copy-btn'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3))
+    expect(writeText.mock.calls[2]?.[0]).toContain('[REDACTED]')
+    expect(writeText.mock.calls[2]?.[0]).not.toContain(secret)
+
+    // Raw mode renders redacted JSON and keeps the redaction toggle accessible
+    fireEvent.click(view.getByTestId('spv-mode-raw'))
+    expect(view.getByTestId('secret-body').textContent).toContain('[REDACTED]')
+    expect(view.getByTestId('secret-body').textContent).not.toContain(secret)
+    const rawRedactToggle = view.getByTestId('spv-redact-toggle')
+    expect(rawRedactToggle.getAttribute('aria-pressed')).toBe('true')
+
+    // Explicitly unmasking inside Raw mode reveals cleartext and allows cleartext copy
+    fireEvent.click(rawRedactToggle)
+    await waitFor(() => {
+      expect(view.getByTestId('secret-body').textContent).toContain(secret)
+    })
+    fireEvent.click(view.getByTestId('spv-copy-btn'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(4))
+    expect(writeText.mock.calls[3]?.[0]).toContain(secret)
+
+    vi.unstubAllGlobals()
+  })
+
+  it('matches TUI Secret_patterns for cookies, mpat_/msvc_, ASIA keys, mid-string GitHub tokens, and DAG-shared refs', () => {
+    expect(isSecretJsonKey('cookie')).toBe(true)
+    expect(isSecretJsonKey('set-cookie')).toBe(true)
+    expect(isSecretJsonKey('cookie_count')).toBe(false)
+    expect(isSecretJsonValue('mpat_0123456789abcdef.deadbeef01234567')).toBe(true)
+    expect(isSecretJsonValue('msvc_worker01.deadbeef01234567')).toBe(true)
+    expect(isSecretJsonValue('ASIAIOSFODNN7EXAMPLE')).toBe(true)
+    expect(isSecretJsonValue('curl -H "Accept: application/json" ghp_1234567890abcdef123456')).toBe(true)
+    // Ordinary identifiers must not trigger false positives
+    expect(isSecretJsonValue('task-1234')).toBe(false)
+    expect(isSecretJsonValue('ASIA/SEOUL')).toBe(false)
+    expect(isSecretJsonValue('ASIAN_LOCALE')).toBe(false)
+
+    const sharedMeta = { region: 'ap-northeast-2' }
+    const payload = {
+      headers: {
+        cookie: 'session=abc123',
+        'set-cookie': 'session=xyz789; HttpOnly',
+      },
+      masc_pat: 'mpat_abc123.0123456789abcdef',
+      masc_svc: 'msvc_svc01.0123456789abcdef',
+      aws_temp: 'ASIAIOSFODNN7EXAMPLE',
+      command: 'gh api /user --header "Authorization: token ghp_1234567890abcdef123456"',
+      a: sharedMeta,
+      b: sharedMeta,
+    }
+    const redacted = redactJsonValue(payload) as Record<string, unknown>
+    const serialized = JSON.stringify(redacted)
+    expect(serialized).not.toContain('session=abc123')
+    expect(serialized).not.toContain('session=xyz789')
+    expect(serialized).not.toContain('mpat_abc123')
+    expect(serialized).not.toContain('msvc_svc01')
+    expect(serialized).not.toContain('ASIAIOSFODNN7EXAMPLE')
+    expect(serialized).not.toContain('ghp_1234567890abcdef123456')
+    // Non-cyclic DAG-shared object reference must not falsely become [CIRCULAR]
+    expect(serialized).not.toContain('[CIRCULAR]')
+    expect(redacted.a).toEqual(sharedMeta)
+    expect(redacted.b).toEqual(sharedMeta)
+  })
+
+  it('paginates matched array items during search instead of rendering unbounded DOM nodes', () => {
+    const rows = Array.from({ length: 120 }, (_, i) => ({
+      id: i,
+      tag: i % 2 === 0 ? 'alpha-match' : 'other-row',
+    }))
+
+    const view = render(html`
+      <${StructuredPayloadView}
+        value=${{ rows }}
+        defaultCollapsed=${false}
+        defaultMode="tree"
+        arrayPageSize=${10}
+      />
+    `)
+
+    // Filter matches 60 items (even indices 0, 2, ..., 118); only first 10 must render initially
+    fireEvent.input(view.getByTestId('spv-search-input'), { target: { value: 'alpha-match' } })
+    const renderedBranches = view.container.querySelectorAll('.spv-branch[data-json-path^="$.rows["]')
+    expect(renderedBranches).toHaveLength(10)
+    expect(renderedBranches[0]?.getAttribute('data-json-path')).toBe('$.rows[0]')
+    expect(renderedBranches[1]?.getAttribute('data-json-path')).toBe('$.rows[2]')
+
+    const moreBtn = view.getByTestId('spv-array-more')
+    expect(moreBtn.textContent).toContain('남은 50개')
+
+    fireEvent.click(moreBtn)
+    expect(view.container.querySelectorAll('.spv-branch[data-json-path^="$.rows["]')).toHaveLength(20)
+    expect(view.getByTestId('spv-array-more').textContent).toContain('남은 40개')
   })
 })

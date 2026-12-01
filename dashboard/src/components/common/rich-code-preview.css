@@ -803,3 +803,107 @@
   padding: var(--sp-1) var(--sp-3);
   color: var(--fg-3);
 }
+
+
+/* StructuredPayloadView Tree Enhancements (Search, Copy Path/Value, Secret Mask) */
+.spv-tree-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-1);
+}
+
+.spv-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-2);
+  background: var(--bg-0);
+  color: var(--fg-1);
+  font-size: var(--fs-11);
+}
+
+.spv-search-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-color: var(--focus);
+}
+
+.spv-branch-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  max-width: 100%;
+}
+
+.spv-node-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-0);
+  margin-left: var(--sp-2);
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+
+.spv-leaf:hover .spv-node-actions,
+.spv-branch-head:hover .spv-node-actions,
+.spv-node-actions:focus-within,
+.ap-shell[data-mobile="true"] .spv-node-actions {
+  opacity: 1;
+}
+
+.spv-node-action-btn {
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.spv-node-action-btn:hover {
+  border-color: var(--brass-1);
+  color: var(--brass-1);
+  background: var(--bg-3);
+}
+
+.spv-node-action-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-color: var(--focus);
+  color: var(--fg-1);
+  background: var(--bg-3);
+}
+
+.ap-shell[data-mobile="true"] .spv-search-input {
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] .spv-node-action-btn {
+  min-height: var(--mobile-touch-target-min, 44px);
+  min-width: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
+.spv-secret-mask {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+  font-size: var(--fs-10);
+  font-weight: 600;
+}
+
+.spv-raw-line {
+  display: inline;
+}

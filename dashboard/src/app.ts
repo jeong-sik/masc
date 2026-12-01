@@ -72,6 +72,10 @@ const LazyQuickPeekDrawer = lazy(async () => ({
   default: (await import('./components/primitives/quick-peek-drawer')).QuickPeekDrawer,
 }))
 
+const LazyStructuredPayloadView = lazy(async () => ({
+  default: (await import('./components/primitives/structured-payload')).StructuredPayloadView,
+}))
+
 const LazyQueueContextOverlayBody = lazy(async () => ({
   default: (await import('./shell/queue-context-overlay')).QueueContextOverlayBody,
 }))
@@ -477,7 +481,11 @@ function QuickPeekHost(): VNode | null {
       >
         ${payload.render
           ? payload.render()
-          : html`<pre class="ap-inspect-json mono">${JSON.stringify(payload.data ?? {}, null, 2)}</pre>`}
+          : html`<${LazyStructuredPayloadView}
+              value=${payload.data ?? {}}
+              defaultCollapsed=${false}
+              testId="quick-peek-inspect-payload"
+            />`}
       <//>
     <//>
   `

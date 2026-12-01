@@ -602,7 +602,9 @@ let test_allows_authz_named_keeper_definition_and_stops_on_unnamed () =
      | Ok () -> ()
      | Error e -> Alcotest.fail (Authz_keeper.error_detail e));
     let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
-    write_file (Filename.concat folder "kp-alice.toml") "[keeper]\n";
+    write_file
+      (Filename.concat folder "kp-alice.toml")
+      "[keeper]\ninstructions = \"Review the work.\"\n";
     let name = ok_exn (Authz_types.Engine_name.of_string "kp-alice") in
     (match Server_accounts.register_operator_keepers ~base_path:base ~zone [ name ] with
      | Error (Server_accounts.Name_owned_by_person refused) ->
@@ -732,7 +734,15 @@ let test_operator_keeper_registration () =
     let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
     let existing = engine_name "fleet-a" in
     let missing = engine_name "fleet-missing" in
-    write_file (Filename.concat folder "fleet-a.toml") "[keeper]\n";
+    let definition = Filename.concat folder "fleet-a.toml" in
+    write_file definition "[keeper]\n";
+    (match Server_accounts.register_operator_keepers ~base_path:base ~zone [ existing ] with
+     | Error (Server_accounts.Migration_preflight_refused (Server_accounts.Invalid_definition _)) -> ()
+     | Error error -> Alcotest.fail (Server_accounts.operator_registration_error_to_string error)
+     | Ok _ -> Alcotest.fail "an unmaterializable Keeper was registered");
+    Alcotest.(check bool) "an invalid definition reserves no name" true
+      (Option.is_none (owner zone "fleet-a"));
+    write_file definition "[keeper]\ninstructions = \"Review the work.\"\n";
     (match Server_accounts.register_operator_keepers ~base_path:base ~zone [ existing; missing ] with
      | Error (Server_accounts.Definition_not_found _) -> ()
      | Error error -> Alcotest.fail (Server_accounts.operator_registration_error_to_string error)

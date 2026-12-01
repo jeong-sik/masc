@@ -1521,6 +1521,8 @@ let auth_cmd =
     let man =
       [ `S Manpage.s_description
       ; `P "Stop the server first. This command only writes ownership records; it does not enable operator turn execution."
+      ; `P
+          "Each registration reserves its engine name permanently. Once written, an operator Keeper record cannot be read by a binary that predates operator Keeper ownership."
       ]
     in
     Cmd.v

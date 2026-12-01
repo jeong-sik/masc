@@ -65,6 +65,7 @@ val markdown_body_lines :
   width:int ->
   rail_present:bool ->
   prefix:string ->
+  ?embeds:Markdown.embed list ->
   string ->
   Markdown.rendered_line list
 (** Render chat message body through {!Markdown.render_lines} with the exact
@@ -74,8 +75,30 @@ val retained_image_height : model:Model.t -> keeper:string -> width:int -> int
 
 val is_inline_retained_image : Wire_fleet.retained_image -> bool
 
+val is_document_retained : Wire_fleet.retained_image -> bool
+(** [true] for attachments whose MIME type is one of the 9 supported workspace
+    document formats ({!Wire_attachment.is_document_mime}). *)
+
+val document_embeds_for_message :
+  lang:Say.lang ->
+  height:int ->
+  document_pages:int Fleet_store.String_map.t ->
+  content:string ->
+  Wire_fleet.retained_image list ->
+  Markdown.embed list * Wire_fleet.retained_image list
+(** Partition rendition-capable [/api/v1/attachments/<id>] document attachments
+    referenced as standalone CommonMark image paragraphs in [content]
+    ({!Markdown.standalone_image_targets}) into {!Markdown.Embed_document}
+    descriptors and remaining attachments to draw below the body, preventing
+    both double previews and dropped previews. *)
+
 val retained_image_rows :
-  theme:Theme.t -> lang:Say.lang -> width:int -> height:int -> Wire_fleet.retained_image list ->
+  theme:Theme.t ->
+  lang:Say.lang ->
+  width:int ->
+  height:int ->
+  ?document_pages:int Fleet_store.String_map.t ->
+  Wire_fleet.retained_image list ->
   Markdown.rendered_line list
 
 val collect_chat_images :
@@ -88,6 +111,12 @@ val collect_chat_playable_media :
 (** All playable audio, MIDI, and video attachments across persisted history,
     live stream, and pending user transmissions for [keeper], deduplicated in
     chronological order. *)
+
+val collect_chat_documents :
+  model:Model.t -> keeper:string -> Wire_fleet.retained_image list
+(** All 9-format document attachments across persisted history, live stream,
+    and pending user transmissions for [keeper], deduplicated in chronological
+    order for [/page <n>]. *)
 
 val stream_reply_already_persisted :
   Wire_fleet.chat_message list -> Fleet_store.chat_stream_buffer -> bool

@@ -443,6 +443,7 @@ let route_access_of_slash_command_id : Slash.command_id -> Rbac.route_access =
   | Slash.Cmd_queue
   | Slash.Cmd_context
   | Slash.Cmd_play
+  | Slash.Cmd_page
   | Slash.Cmd_addon ->
       Rbac.Single_user_read
   | Slash.Cmd_btw | Slash.Cmd_attach | Slash.Cmd_detach | Slash.Cmd_paste_image
@@ -499,6 +500,7 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
   | Slash.Paste_image -> route_access_of_slash_command_id Slash.Cmd_paste_image
   | Slash.Play _ -> route_access_of_slash_command_id Slash.Cmd_play
   | Slash.Stop -> route_access_of_slash_command_id Slash.Cmd_stop
+  | Slash.Page _ -> route_access_of_slash_command_id Slash.Cmd_page
   | Slash.Btw _ -> route_access_of_slash_command_id Slash.Cmd_btw
   | Slash.Discord_reply ->
       route_access_of_slash_command_id Slash.Cmd_discord_reply
@@ -1422,6 +1424,7 @@ let decide_slash_command_id session id =
   | Slash.Cmd_help
   | Slash.Cmd_play
   | Slash.Cmd_stop
+  | Slash.Cmd_page
   | Slash.Cmd_music
   | Slash.Cmd_restart
   | Slash.Cmd_quit ->
@@ -1473,7 +1476,8 @@ let decide_slash_parsed session parsed =
   | Slash.Music _
   | Slash.Score _
   | Slash.Play _
-  | Slash.Stop ->
+  | Slash.Stop
+  | Slash.Page _ ->
       Rbac.decide session (route_access_of_slash_parsed parsed)
 
 let allowed_of = function Rbac.Allowed -> true | Rbac.Denied _ -> false

@@ -2133,6 +2133,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
     | Slash.Paste_image
     | Slash.Play _
     | Slash.Stop
+    | Slash.Page _
     | Slash.Btw _
     | Slash.Discord_reply
     | Slash.Wake _
@@ -2447,6 +2448,90 @@ let rec execute_slash ~now (m : Model.t) cmd =
                       m
                   , [] ))))
   | Slash.Stop -> (m, [ Cmd.Stop_media_playback ])
+  | Slash.Page { page; target } -> (
+      let docs_newest_first =
+        match
+          match viewed_keeper_name m with
+          | Some k -> Some k
+          | None -> Update_nav.resolve_target_keeper m
+        with
+        | None -> []
+        | Some keeper ->
+            List.rev (Chat_transcript.collect_chat_documents ~model:m ~keeper)
+      in
+      let label_of (doc : Wire_fleet.retained_image) =
+        match doc.filename with
+        | Some f when not (String.equal (String.trim f) "") ->
+            Filename.basename (String.trim f)
+        | Some _ | None -> (
+            match doc.attachment_id with
+            | Some id when not (String.equal (String.trim id) "") ->
+                String.trim id
+            | Some _ | None -> Filename.basename doc.media_path)
+      in
+      let switch_to (doc : Wire_fleet.retained_image) =
+        let label = label_of doc in
+        let fleet =
+          Fleet_store.set_document_page ~url:doc.media_path ~page m.fleet
+        in
+        ( Model.with_toast ~now ~level:Model.Toast_info
+            (Say.make
+               ~ko:(Printf.sprintf "문서 페이지 이동: %s · %d쪽" label page)
+               ~en:(Printf.sprintf "Document page: %s · p.%d" label page))
+            { m with fleet }
+        , [] )
+      in
+      match target, docs_newest_first with
+      | (None | Some _), [] ->
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make
+                 ~ko:"이 대화에 페이지로 볼 문서 첨부가 없습니다"
+                 ~en:"No document attachments in this chat")
+              m
+          , [] )
+      | None, latest :: _ -> switch_to latest
+      | Some raw, (_ :: _ as docs) -> (
+          let trimmed = String.trim raw in
+          let needle_lc = String.lowercase_ascii trimmed in
+          let contains_ci s =
+            let hay = String.lowercase_ascii s in
+            let nlen = String.length needle_lc in
+            let hlen = String.length hay in
+            if nlen = 0 || nlen > hlen then false
+            else
+              let rec scan i =
+                if i + nlen > hlen then false
+                else if String.equal (String.sub hay i nlen) needle_lc then true
+                else scan (i + 1)
+              in
+              scan 0
+          in
+          let matched =
+            match int_of_string_opt trimmed with
+            | Some idx when idx >= 1 -> List.nth_opt docs (idx - 1)
+            | Some _ | None ->
+                List.find_opt
+                  (fun (doc : Wire_fleet.retained_image) ->
+                    (match doc.attachment_id with
+                    | Some id ->
+                        String.equal (String.lowercase_ascii id) needle_lc
+                        || contains_ci id
+                    | None -> false)
+                    || (match doc.filename with
+                       | Some f -> contains_ci f
+                       | None -> false)
+                    || contains_ci doc.media_path)
+                  docs
+          in
+          match matched with
+          | Some doc -> switch_to doc
+          | None ->
+              ( Model.with_toast ~now ~level:Model.Toast_warning
+                  (Say.make
+                     ~ko:(Printf.sprintf "문서를 찾지 못했습니다: %s" trimmed)
+                     ~en:(Printf.sprintf "No matching document found: %s" trimmed))
+                  m
+              , [] )))
   | Slash.Btw prompt -> Update_nav.start_btw_query ~now ~prompt m
   | Slash.Wake arg -> (
       match resolve_slash_lifecycle_keeper m arg with
@@ -4196,6 +4281,7 @@ and submit_composer ~now ~mode (m : Model.t) =
             | Slash.Cmd_paste_image
             | Slash.Cmd_play
             | Slash.Cmd_stop
+            | Slash.Cmd_page
             | Slash.Cmd_music
             | Slash.Cmd_btw
             | Slash.Cmd_discord_reply

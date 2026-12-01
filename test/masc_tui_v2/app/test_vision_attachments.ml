@@ -2489,6 +2489,282 @@ let test_9format_documents_sniff_rendition_wire_and_markdown_embed () =
   check int "Embed_document attaches 5 Document_graphics preview rows" 5
     (List.length attached_page_rows)
 
+(* --- 16. Wave 2 A-L3 L2: Inline document page preview, Embed_document dedupe, /page <n> --- *)
+
+let test_9format_document_preview_and_slash_page () =
+  (* Slash /page parsing: valid & invalid forms. *)
+  check bool "Slash.parse /page 1" true
+    (Slash.parse "/page 1" = Ok (Slash.Page { page = 1; target = None }));
+  check bool "Slash.parse /page 4 spec.docx" true
+    (Slash.parse "/page 4 spec.docx"
+    = Ok (Slash.Page { page = 4; target = Some "spec.docx" }));
+  check bool "Slash.parse /page rejects missing arg" true
+    (Result.is_error (Slash.parse "/page"));
+  check bool "Slash.parse /page 0 rejected" true
+    (Result.is_error (Slash.parse "/page 0"));
+  check bool "Slash.parse /page abc rejected" true
+    (Result.is_error (Slash.parse "/page abc"));
+  check bool "RBAC allows /page for single-user local admin" true
+    (Rbac_policy.can_run_slash_command_id Rbac.single_user_local_admin
+       Slash.Cmd_page);
+  let docx_id = "att_" ^ String.make 64 'd' in
+  let hwpx_id = "att_" ^ String.make 64 'e' in
+  let docx_url = "/api/v1/attachments/" ^ docx_id in
+  let hwpx_url = "/api/v1/attachments/" ^ hwpx_id in
+  let docx_img : Wire_fleet.retained_image =
+    {
+      media_path = docx_url;
+      caption = None;
+      mime_type =
+        Some
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+      attachment_id = Some docx_id;
+      width = None;
+      height = None;
+      bytes = Some 48_000;
+      filename = Some "spec.docx";
+      kind = Wire_attachment.Kind_document;
+    }
+  in
+  let hwpx_img : Wire_fleet.retained_image =
+    {
+      media_path = hwpx_url;
+      caption = None;
+      mime_type = Some "application/hwp+zip";
+      attachment_id = Some hwpx_id;
+      width = None;
+      height = None;
+      bytes = Some 24_000;
+      filename = Some "plan.hwpx";
+      kind = Wire_attachment.Kind_document;
+    }
+  in
+  let page_paths_of_rows rows =
+    List.filter_map
+      (fun (l : Markdown.rendered_line) ->
+        match l.image_part with
+        | Some
+            {
+              Cell_grid.rows =
+                { source = Cell_grid.Retained_image { path; _ }; _ };
+              _;
+            } ->
+            Some path
+        | Some
+            {
+              Cell_grid.rows =
+                {
+                  source =
+                    ( Cell_grid.Mermaid _
+                    | Cell_grid.Pele_scene _
+                    | Cell_grid.Embedded_png _
+                    | Cell_grid.Retained_png _ );
+                  _;
+                };
+              _;
+            }
+        | None ->
+            None)
+      rows
+  in
+  (* Default page 1 preview slots for DOCX attachment. *)
+  let rows_p1 =
+    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+      ~width:80 ~height:6 [ docx_img ]
+  in
+  let p1_paths = page_paths_of_rows rows_p1 in
+  check int "DOCX attaches 5 page-1 preview rows" 5 (List.length p1_paths);
+  check bool "page-1 slots request /pages/1" true
+    (List.for_all (String.equal (docx_url ^ "/pages/1")) p1_paths);
+  (* Switching active page to 3 updates preview slots to /pages/3. *)
+  let fleet_p3 =
+    Fleet_store.set_document_page ~url:docx_url ~page:3 Fleet_store.empty
+  in
+  check int "Fleet_store.document_page_for returns 3" 3
+    (Fleet_store.document_page_for ~url:docx_url fleet_p3);
+  let rows_p3 =
+    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+      ~width:80 ~height:6 ~document_pages:fleet_p3.document_pages [ docx_img ]
+  in
+  let p3_paths = page_paths_of_rows rows_p3 in
+  check int "DOCX page-3 attaches 5 preview rows" 5 (List.length p3_paths);
+  check bool "page-3 slots request /pages/3" true
+    (List.for_all (String.equal (docx_url ^ "/pages/3")) p3_paths);
+  (* Standalone Markdown embed deduplicates against retained_image_rows. *)
+  let md_content = "Review:\n\n![spec.docx](" ^ docx_url ^ ")" in
+  let embeds, remaining =
+    Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height:6
+      ~document_pages:fleet_p3.document_pages ~content:md_content
+      [ docx_img; hwpx_img ]
+  in
+  check int "1 standalone Embed_document produced" 1 (List.length embeds);
+  check int "1 non-embedded document remains for attachment strip" 1
+    (List.length remaining);
+  (* Non-standalone Markdown references (adjacent line, multi-image line, fenced code,
+     callout header, height <= 1) MUST keep the attachment in remaining so previews never drop. *)
+  List.iter
+    (fun (label, content, imgs, height) ->
+      let e, r =
+        Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height
+          ~document_pages:fleet_p3.document_pages ~content imgs
+      in
+      check int (label ^ ": 0 embeds") 0 (List.length e);
+      check int (label ^ ": all attachments remain") (List.length imgs)
+        (List.length r))
+    [
+      ("adjacent text line without blank", "See:\n![spec.docx](" ^ docx_url ^ ")", [ docx_img ], 6);
+      ( "two images on one line",
+        "![a](" ^ docx_url ^ ") ![b](" ^ hwpx_url ^ ")",
+        [ docx_img; hwpx_img ],
+        6 );
+      ( "fenced code block",
+        "```md\n![spec.docx](" ^ docx_url ^ ")\n```",
+        [ docx_img ],
+        6 );
+      ( "callout first paragraph",
+        "> [!NOTE]\n> ![spec.docx](" ^ docx_url ^ ")",
+        [ docx_img ],
+        6 );
+      ("height <= 1 disables inline embed dedupe", "![spec.docx](" ^ docx_url ^ ")", [ docx_img ], 1);
+    ];
+  (* /api/v1/media/<tok> documents stay 1-row chips and NEVER synthesize /pages/1. *)
+  let media_pdf_img : Wire_fleet.retained_image =
+    {
+      media_path = "/api/v1/media/tok_flat_pdf_123";
+      caption = None;
+      mime_type = Some "application/pdf";
+      attachment_id = None;
+      width = None;
+      height = None;
+      bytes = Some 12_000;
+      filename = Some "legacy.pdf";
+      kind = Wire_attachment.Kind_document;
+    }
+  in
+  let media_rows =
+    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+      ~width:80 ~height:6 [ media_pdf_img ]
+  in
+  check int "/api/v1/media/<tok> PDF stays a single chip row" 1
+    (List.length media_rows);
+  check int "/api/v1/media/<tok> PDF attaches 0 page image_parts" 0
+    (List.length (page_paths_of_rows media_rows));
+  let media_embeds, media_rem =
+    Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height:6
+      ~document_pages:Fleet_store.String_map.empty
+      ~content:"![legacy.pdf](/api/v1/media/tok_flat_pdf_123)" [ media_pdf_img ]
+  in
+  check int "/api/v1/media/<tok> PDF produces 0 Embed_document entries" 0
+    (List.length media_embeds);
+  check int "/api/v1/media/<tok> PDF remains in attachment strip" 1
+    (List.length media_rem);
+  (* /page <n> via Update.step updates model.fleet.document_pages for latest & named docs. *)
+  let keeper = "alpha" in
+  let hist_msg : Wire_fleet.chat_message =
+    {
+      id = "msg-docs-1";
+      role = Wire_fleet.Role_assistant;
+      content = "Attached two documents";
+      ts_unix = 1764288100.0;
+      turn_ref = None;
+      model_used = None;
+      tool_call_id = None;
+      tool_call_name = None;
+      execution_id = None;
+      provenance = None;
+      failure_kind = None;
+      thinking = None;
+      retained_images = [ media_pdf_img; hwpx_img; docx_img ];
+      tool_meta = None;
+      trace_tools = [];
+    }
+  in
+  let page : Wire_fleet.chat_history_page =
+    { messages = [ hist_msg ]; has_more = false; next_cursor = None }
+  in
+  let m0 =
+    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+      ~cols:120 ~rows:36 ()
+  in
+  let m_hist, _ =
+    Update.step ~now:t0 m0
+      (Msg.Http_reply
+         {
+           epoch = m0.epoch;
+           reply = Msg.Reply_chat_history { keeper; result = Ok page };
+         })
+  in
+  let submit_line m line =
+    let m_txt, _ = Update.step ~now:t0 m (Msg.Paste_text line) in
+    Update.step ~now:t0 m_txt (Msg.Key_event (mk_key Keymap.Input.Enter))
+  in
+  let m_chat, _ =
+    submit_line
+      {
+        m_hist with
+        nav = { m_hist.nav with workspace = Nav.Keepers };
+        drafts = Drafts.set_active_keeper keeper m_hist.drafts;
+      }
+      ("/keeper " ^ keeper)
+  in
+  let docs = Chat_transcript.collect_chat_documents ~model:m_chat ~keeper in
+  check int "collect_chat_documents finds both documents" 2 (List.length docs);
+  (* /page 3 targets latest document (docx_img). *)
+  let m2, cmds2 = submit_line m_chat "/page 3" in
+  check int "/page 3 emits no extra network cmd" 0
+    (List.length (Cmd.flatten cmds2));
+  check int "/page 3 updates latest doc (docx) to page 3" 3
+    (Fleet_store.document_page_for ~url:docx_url m2.fleet);
+  check int "/page 3 leaves other doc (hwpx) at page 1" 1
+    (Fleet_store.document_page_for ~url:hwpx_url m2.fleet);
+  (* /page 2 plan.hwpx targets hwpx_img explicitly by filename. *)
+  let m4, _ = submit_line m2 "/page 2 plan.hwpx" in
+  check int "/page 2 plan.hwpx updates hwpx to page 2" 2
+    (Fleet_store.document_page_for ~url:hwpx_url m4.fleet);
+  check int "docx remains at page 3" 3
+    (Fleet_store.document_page_for ~url:docx_url m4.fleet);
+  (* Role_tool messages do not render msg.content via markdown embeds, so standalone
+     image syntax in tool content must still keep the document preview in remaining_media. *)
+  let make_tool_model retained =
+    let tool_msg : Wire_fleet.chat_message =
+      {
+        hist_msg with
+        id = "msg-tool-doc";
+        role = Wire_fleet.Role_tool;
+        content = "![spec.docx](" ^ docx_url ^ ")";
+        tool_call_name = Some "read_doc";
+        retained_images = retained;
+      }
+    in
+    let tool_page : Wire_fleet.chat_history_page =
+      { messages = [ tool_msg ]; has_more = false; next_cursor = None }
+    in
+    let m_t, _ =
+      Update.step ~now:t0 m0
+        (Msg.Http_reply
+           {
+             epoch = m0.epoch;
+             reply = Msg.Reply_chat_history { keeper; result = Ok tool_page };
+           })
+    in
+    m_t
+  in
+  let m_tool_empty = make_tool_model [] in
+  let m_tool_doc = make_tool_model [ docx_img ] in
+  let expected_doc_h =
+    Chat_transcript.retained_image_height ~model:m_tool_doc ~keeper ~width:80
+  in
+  let rows_empty =
+    Chat_transcript.count_transcript_rows ~model:m_tool_empty ~keeper ~width:80
+  in
+  let rows_with_doc =
+    Chat_transcript.count_transcript_rows ~model:m_tool_doc ~keeper ~width:80
+  in
+  check bool "Role_tool retained document preview height > 1" true
+    (expected_doc_h > 1);
+  check int "Role_tool retains full document preview rows despite standalone md content"
+    expected_doc_h (rows_with_doc - rows_empty)
+
 let () =
   run "masc_tui_v2_vision_attachments"
     [
@@ -2524,5 +2800,7 @@ let () =
             test_rich_media_pele_alphatex_and_playback;
           test_case "9-format content sniffing, rendition wire decoders, Embed_document" `Quick
             test_9format_documents_sniff_rendition_wire_and_markdown_embed;
+          test_case "9-format inline document preview, Embed_document dedupe, /page <n>" `Quick
+            test_9format_document_preview_and_slash_page;
         ] );
     ]

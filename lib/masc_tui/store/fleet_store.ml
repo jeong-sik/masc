@@ -185,6 +185,7 @@ type t = {
   chat_thinking_mode : thinking_display;
   chat_turn_details_expanded : bool;
   chat_scroll_offset : int;
+  document_pages : int String_map.t;
   keeper_dive_tab : Nav.keeper_tab;
 }
 
@@ -233,6 +234,7 @@ let empty =
     chat_thinking_mode = Thinking_folded;
     chat_turn_details_expanded = false;
     chat_scroll_offset = 0;
+    document_pages = String_map.empty;
     keeper_dive_tab = Nav.Keeper_chat;
   }
 
@@ -3407,3 +3409,26 @@ let mark_stale_all t =
     chat_queues = String_map.map (fun q -> { q with read = Observed.invalidate q.read }) t.chat_queues;
     cut_replies = Operation_map.map Observed.invalidate t.cut_replies;
   }
+
+let document_page_in_map ~url map =
+  let key = Wire_attachment.canonical_attachment_base_path url in
+  if String.equal key "" then 1
+  else
+    match String_map.find_opt key map with
+    | Some p when p >= 1 -> p
+    | Some _ | None -> 1
+
+let document_page_for ~url t = document_page_in_map ~url t.document_pages
+
+let set_document_page ~url ~page t =
+  let key = Wire_attachment.canonical_attachment_base_path url in
+  if String.equal key "" then t
+  else
+    let clamped = Int.max 1 page in
+    let document_pages =
+      if clamped <= 1 then String_map.remove key t.document_pages
+      else String_map.add key clamped t.document_pages
+    in
+    { t with document_pages }
+
+let equal_document_pages a b = String_map.equal Int.equal a b

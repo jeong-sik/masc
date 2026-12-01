@@ -351,10 +351,10 @@ let render_tool_detail_rows ~(theme : Theme.t) ~(lang : Say.lang) ~width
     sections
 
 let markdown_rows ?rail_rgb ~(theme : Theme.t) ~width ~prefix ~cont_prefix
-    ~prefix_fg ~bg_rgb ?(full_bleed_bg = false) text =
+    ~prefix_fg ~bg_rgb ?(full_bleed_bg = false) ?(embeds = []) text =
   let lines =
     Chat_transcript.markdown_body_lines ~theme ~width
-      ~rail_present:(Option.is_some rail_rgb) ~prefix text
+      ~rail_present:(Option.is_some rail_rgb) ~prefix ~embeds text
   in
   match lines with
   | [] ->
@@ -451,6 +451,7 @@ type history_layout = {
   runtimes : Wire_runtime.runtime_option list;
   cut_replies : string Fleet_store.String_map.t;
   retained_image_height : int;
+  document_pages : int Fleet_store.String_map.t;
   tool_result : (string * Wire_keeper_context.tool_result_response) Observed.t;
   tool_results :
     Wire_keeper_context.tool_result_response Observed.t
@@ -478,6 +479,7 @@ let history_layout_of ~(model : Model.t) ~keeper_name ~width =
     cut_replies = Fleet_store.cut_replies_by_row ~keeper:keeper_name model.fleet;
     retained_image_height =
       Chat_transcript.retained_image_height ~model ~keeper:keeper_name ~width;
+    document_pages = model.fleet.document_pages;
     tool_result = ks.tool_result;
     tool_results = ks.tool_results;
     tool_result_inflight = ks.tool_result_inflight;
@@ -641,6 +643,17 @@ let build_history_rows ~(layout : history_layout)
         in
         let same_min = Option.equal String.equal prev_minute (Some hhmm) in
         let spacing = if acc = [] then [] else [ blank_row ~bg_rgb:base_bg ] in
+        let doc_embeds, remaining_media =
+          match msg.role with
+          | Wire_fleet.Role_tool -> ([], msg.retained_images)
+          | Wire_fleet.Role_user | Wire_fleet.Role_peer _
+          | Wire_fleet.Role_assistant | Wire_fleet.Role_system
+          | Wire_fleet.Role_request_failure ->
+              Chat_transcript.document_embeds_for_message ~lang
+                ~height:layout.retained_image_height
+                ~document_pages:layout.document_pages ~content:msg.content
+                msg.retained_images
+        in
         let msg_rows =
           match msg.role with
           | Wire_fleet.Role_user ->
@@ -690,7 +703,7 @@ let build_history_rows ~(layout : history_layout)
               header_row
               @ markdown_rows ~rail_rgb:theme.accent ~theme ~width ~prefix
                   ~cont_prefix:cont ~prefix_fg:theme.accent ~bg_rgb:user_bg
-                  ~full_bleed_bg:true msg.content
+                  ~full_bleed_bg:true ~embeds:doc_embeds msg.content
           | Wire_fleet.Role_peer { peer; surface } ->
               (* Named on a header row in every origin mode: no prefix says who
                  wrote it, and the accent rail stays the operator's.
@@ -704,7 +717,8 @@ let build_history_rows ~(layout : history_layout)
                 ~bg_rgb:base_bg ~full_bleed_bg:true ()
               :: markdown_rows ~rail_rgb:theme.border_subtle ~theme ~width
                    ~prefix:"  " ~cont_prefix:"  " ~prefix_fg:theme.text_muted
-                   ~bg_rgb:base_bg ~full_bleed_bg:true msg.content
+                   ~bg_rgb:base_bg ~full_bleed_bg:true ~embeds:doc_embeds
+                   msg.content
           | Wire_fleet.Role_assistant ->
               (* Claude-Code Assistant Reply: Bare keeps calm surface_1 + HH:MM; Row adds subtle rail + full model provenance *)
               let provenance_meta =
@@ -796,7 +810,7 @@ let build_history_rows ~(layout : history_layout)
               thinking_rows @ trace_tool_rows @ header_row
               @ markdown_rows ?rail_rgb:body_rail ~theme ~width ~prefix
                   ~cont_prefix:cont ~prefix_fg:theme.status_ok ~bg_rgb:base_bg
-                  msg.content
+                  ~embeds:doc_embeds msg.content
           | Wire_fleet.Role_system ->
               let src_line =
                 single_span_row ~rail_rgb:theme.status_active
@@ -812,7 +826,8 @@ let build_history_rows ~(layout : history_layout)
               src_line
               :: markdown_rows ~rail_rgb:theme.status_active ~theme ~width
                    ~prefix:"  " ~cont_prefix:"  "
-                   ~prefix_fg:theme.text_secondary ~bg_rgb:base_bg msg.content
+                   ~prefix_fg:theme.text_secondary ~bg_rgb:base_bg
+                   ~embeds:doc_embeds msg.content
           | Wire_fleet.Role_tool ->
               (* Elevated surface_2 collapsible tool card — untyped history carries no ok:bool,
                  so NEVER fabricate ● (Live_healthy)! *)
@@ -864,12 +879,14 @@ let build_history_rows ~(layout : history_layout)
               (hdr
               :: markdown_rows ~rail_rgb:theme.status_critical ~theme ~width
                    ~prefix:"  " ~cont_prefix:"  "
-                   ~prefix_fg:theme.status_critical ~bg_rgb:base_bg msg.content)
+                   ~prefix_fg:theme.status_critical ~bg_rgb:base_bg
+                   ~embeds:doc_embeds msg.content)
               @ cut_reply_rows
         in
         let media_rows =
           Chat_transcript.retained_image_rows ~theme ~lang ~width
-            ~height:layout.retained_image_height msg.retained_images
+            ~height:layout.retained_image_height
+            ~document_pages:layout.document_pages remaining_media
           |> List.map (fun (line : Markdown.rendered_line) ->
               make_row ~prefix:"  " ~prefix_fg:theme.text_muted ~bg_rgb:base_bg
                 ?image_part:line.image_part line.spans)
@@ -954,6 +971,8 @@ module History_rows = struct
             || String.equal a.keeper_name b.keeper_name)
         && (a.runtimes == b.runtimes || a.runtimes = b.runtimes)
         && (a.cut_replies == b.cut_replies || a.cut_replies = b.cut_replies)
+        && (a.document_pages == b.document_pages
+            || Fleet_store.equal_document_pages a.document_pages b.document_pages)
         && (a.tool_result == b.tool_result || a.tool_result = b.tool_result)
         && (a.tool_results == b.tool_results || a.tool_results = b.tool_results)
         && (a.tool_result_inflight == b.tool_result_inflight
@@ -1215,7 +1234,7 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
     in
     let media_rows =
       Chat_transcript.retained_image_rows ~theme ~lang:model.lang ~width ~height
-        buf.attachments
+        ~document_pages:model.fleet.document_pages buf.attachments
       |> List.map (fun (line : Markdown.rendered_line) ->
              make_row ~prefix:"  " ~prefix_fg:theme.text_muted ~bg_rgb:base_bg
                ?image_part:line.image_part line.spans)
@@ -1339,7 +1358,8 @@ let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
               List.map Wire_fleet.retained_image_of_attachment tx.attachments
             in
             Chat_transcript.retained_image_rows ~theme ~lang:model.lang ~width
-              ~height:retained_height imgs
+              ~height:retained_height
+              ~document_pages:model.fleet.document_pages imgs
             |> List.map (fun (line : Markdown.rendered_line) ->
                    make_row ~rail_rgb:state_fg ~prefix:"  "
                      ~prefix_fg:theme.text_muted ~bg_rgb:base_bg

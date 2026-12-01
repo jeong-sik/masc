@@ -323,7 +323,7 @@ let test_keymap_footer_width_budget () =
 (* --- 2. Slash Commands Tests --- *)
 
 let test_slash_37_commands () =
-  Alcotest.(check int) "exactly 44 slash commands" 44 (List.length Slash.all);
+  Alcotest.(check int) "exactly 45 slash commands" 45 (List.length Slash.all);
   let cases =
     [
       ("/account", Slash.Account);
@@ -342,6 +342,8 @@ let test_slash_37_commands () =
       ("/play", Slash.Play None);
       ("/play 2", Slash.Play (Some "2"));
       ("/stop", Slash.Stop);
+      ("/page 2", Slash.Page { page = 2; target = None });
+      ("/page 3 spec.docx", Slash.Page { page = 3; target = Some "spec.docx" });
       ("/btw what failed?", Slash.Btw "what failed?");
       ("/discord-reply", Slash.Discord_reply);
       ("/wake", Slash.Wake None);

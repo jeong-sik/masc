@@ -937,11 +937,11 @@ let thinking_body_lines ~(theme : Theme.t) ~width text =
   Markdown.render_lines ~theme ~width:(Int.max 12 (width - 6))
     ~base_style:(Typography.whisper theme) text
 
-let markdown_body_lines ~theme ~width ~rail_present ~prefix text =
+let markdown_body_lines ~theme ~width ~rail_present ~prefix ?(embeds = []) text =
   let rail_w = if rail_present then 2 else 0 in
   let body_w = Int.max 10 (width - rail_w - Grapheme.display_width prefix) in
   let rewritten = rewrite_masc_links_for_markdown text in
-  Markdown.render_lines ~theme ~width:body_w ~osc8:true rewritten
+  Markdown.render_lines ~theme ~width:body_w ~osc8:true ~embeds rewritten
 
 let retained_image_height ~(model : Model.t) ~keeper ~width =
   let _ = (model, keeper) in
@@ -969,6 +969,23 @@ let is_playable_retained (img : Wire_fleet.retained_image) =
       Wire_attachment.is_playable_media_mime m
   | (Wire_attachment.Kind_image | Wire_attachment.Kind_document), None -> false
 
+let is_document_retained (img : Wire_fleet.retained_image) =
+  match img.mime_type with
+  | Some m -> Wire_attachment.is_document_mime m
+  | None -> false
+
+let is_rendition_document_retained (img : Wire_fleet.retained_image) =
+  is_document_retained img
+  && Wire_attachment.is_attachment_store_path img.media_path
+
+let has_inline_preview_slots (img : Wire_fleet.retained_image) =
+  is_inline_retained_image img
+  || (is_video_retained img && Wire_attachment.is_attachment_path img.media_path)
+  || is_rendition_document_retained img
+
+let retained_item_row_count ~height (img : Wire_fleet.retained_image) =
+  if has_inline_preview_slots img then Int.max 1 height else 1
+
 let format_retained_bytes = function
   | Some n when n > 0 ->
       if n < 1024 then Some (Printf.sprintf "%dB" n)
@@ -976,26 +993,106 @@ let format_retained_bytes = function
       else Some (Printf.sprintf "%.1fMB" (float_of_int n /. (1024.0 *. 1024.0)))
   | Some _ | None -> None
 
-let retained_image_rows ~(theme : Theme.t) ~lang ~width ~height images =
+let retained_base_name ~lang (img : Wire_fleet.retained_image) =
+  let default_name =
+    match img.kind with
+    | Wire_attachment.Kind_image ->
+        Say.resolve lang (Say.make ~ko:"이미지" ~en:"Image")
+    | Wire_attachment.Kind_audio ->
+        Say.resolve lang (Say.make ~ko:"오디오" ~en:"Audio")
+    | Wire_attachment.Kind_video ->
+        Say.resolve lang (Say.make ~ko:"비디오" ~en:"Video")
+    | Wire_attachment.Kind_document ->
+        Say.resolve lang (Say.make ~ko:"문서" ~en:"Document")
+  in
+  match img.caption, img.filename with
+  | Some c, (Some _ | None) when not (String.equal (String.trim c) "") -> c
+  | (Some _ | None), Some f when not (String.equal (String.trim f) "") ->
+      Filename.basename f
+  | (Some _ | None), (Some _ | None) -> default_name
+
+let document_caption_line ~lang ~page (img : Wire_fleet.retained_image) =
+  let badge =
+    match img.mime_type with
+    | Some m -> Wire_attachment.document_format_badge m
+    | None -> "DOC"
+  in
+  let base_name = retained_base_name ~lang img in
+  let page_part =
+    Say.resolve lang
+      (Say.make ~ko:(Printf.sprintf "%d쪽" page) ~en:(Printf.sprintf "p.%d" page))
+  in
+  let size_part = format_retained_bytes img.bytes in
+  let meta_parts =
+    List.filter_map Fun.id
+      [
+        Some page_part;
+        size_part;
+        Some (Say.resolve lang (Say.make ~ko:"/page <쪽>" ~en:"/page <n>"));
+      ]
+  in
+  Printf.sprintf "[%s] %s · %s" badge base_name (String.concat " · " meta_parts)
+
+let document_embeds_for_message ~lang ~height ~document_pages ~content images =
+  if height <= 1 || String.equal (String.trim content) "" || images = [] then
+    ([], images)
+  else
+    let standalone_targets = Markdown.standalone_image_targets content in
+    if standalone_targets = [] then ([], images)
+    else
+      let rev_embeds = ref [] in
+      let rev_remaining = ref [] in
+      List.iter
+        (fun (img : Wire_fleet.retained_image) ->
+          let url = img.media_path in
+          if
+            is_rendition_document_retained img
+            && List.exists (String.equal url) standalone_targets
+          then begin
+            let page = Fleet_store.document_page_in_map ~url document_pages in
+            let page_path = Wire_attachment.attachment_page_path ~page url in
+            let badge =
+              match img.mime_type with
+              | Some m -> Wire_attachment.document_format_badge m
+              | None -> "DOC"
+            in
+            let base_name = retained_base_name ~lang img in
+            let preview =
+              Some
+                {
+                  Markdown.label = document_caption_line ~lang ~page img;
+                  path = page_path;
+                  rows = height - 1;
+                  fallback =
+                    Say.resolve lang
+                      (Say.make
+                         ~ko:(Printf.sprintf "%d쪽 미리보기를 불러오는 중이에요." page)
+                         ~en:(Printf.sprintf "Loading page %d preview." page));
+                }
+            in
+            rev_embeds :=
+              {
+                Markdown.raw = url;
+                shown =
+                  Markdown.Embed_document
+                    {
+                      label = base_name;
+                      attachment = url;
+                      format_badge = badge;
+                      preview;
+                    };
+              }
+              :: !rev_embeds
+          end
+          else rev_remaining := img :: !rev_remaining)
+        images;
+      (List.rev !rev_embeds, List.rev !rev_remaining)
+
+let retained_image_rows ~(theme : Theme.t) ~lang ~width ~height
+    ?(document_pages = Fleet_store.String_map.empty) images =
   List.concat_map
     (fun (img : Wire_fleet.retained_image) ->
-      let default_name =
-        match img.kind with
-        | Wire_attachment.Kind_image ->
-            Say.resolve lang (Say.make ~ko:"이미지" ~en:"Image")
-        | Wire_attachment.Kind_audio ->
-            Say.resolve lang (Say.make ~ko:"오디오" ~en:"Audio")
-        | Wire_attachment.Kind_video ->
-            Say.resolve lang (Say.make ~ko:"비디오" ~en:"Video")
-        | Wire_attachment.Kind_document ->
-            Say.resolve lang (Say.make ~ko:"문서" ~en:"Document")
-      in
-      let base_name =
-        match img.caption, img.filename with
-        | Some c, _ when not (String.equal (String.trim c) "") -> c
-        | _, Some f when not (String.equal (String.trim f) "") -> Filename.basename f
-        | _ -> default_name
-      in
+      let base_name = retained_base_name ~lang img in
       let dims_part =
         match img.width, img.height with
         | Some w, Some h when w > 0 && h > 0 -> Some (Printf.sprintf "%dx%d" w h)
@@ -1069,6 +1166,38 @@ let retained_image_rows ~(theme : Theme.t) ~lang ~width ~height images =
               source =
                 Cell_grid.Retained_image
                   { path = poster_path; mime_type = Some "image/png" };
+              count;
+            }
+          in
+          { Markdown.spans; image_part = None }
+          :: List.init count (fun index ->
+                 {
+                   Markdown.spans = [];
+                   image_part = Some { rows; index; left_inset = 0 };
+                 })
+      else if is_rendition_document_retained img then
+        let page =
+          Fleet_store.document_page_in_map ~url:img.media_path document_pages
+        in
+        let caption_line = document_caption_line ~lang ~page img in
+        let text =
+          Grapheme.truncate_to_width ~max_width:(Int.max 1 (width - 4)) caption_line
+        in
+        let spans =
+          [ { Markdown.text; style = Typography.whisper theme; hyperlink = None } ]
+        in
+        let count = Int.max 0 (height - 1) in
+        if count = 0 then
+          [ { Markdown.spans; image_part = None } ]
+        else
+          let page_path =
+            Wire_attachment.attachment_page_path ~page img.media_path
+          in
+          let rows : Cell_grid.document_image_rows =
+            {
+              source =
+                Cell_grid.Retained_image
+                  { path = page_path; mime_type = Some "image/png" };
               count;
             }
           in
@@ -1152,6 +1281,9 @@ let collect_chat_images ~(model : Model.t) ~keeper =
 
 let collect_chat_playable_media ~(model : Model.t) ~keeper =
   collect_chat_media_matching ~predicate:is_playable_retained ~model ~keeper
+
+let collect_chat_documents ~(model : Model.t) ~keeper =
+  collect_chat_media_matching ~predicate:is_rendition_document_retained ~model ~keeper
 
 let stream_reply_already_persisted (hist_msgs : Wire_fleet.chat_message list)
     (buf : Fleet_store.chat_stream_buffer) =
@@ -3239,8 +3371,10 @@ let chat_viewport_geometry_for ~embedded ~(model : Model.t) =
 let chat_viewport_geometry ~(model : Model.t) =
   chat_viewport_geometry_for ~embedded:false ~model
 
-let count_markdown_rows ~theme ~width ~rail_present ~prefix text =
-  let lines = markdown_body_lines ~theme ~width ~rail_present ~prefix text in
+let count_markdown_rows ~theme ~width ~rail_present ~prefix ?(embeds = []) text =
+  let lines =
+    markdown_body_lines ~theme ~width ~rail_present ~prefix ~embeds text
+  in
   Int.max 1 (List.length lines)
 
 let count_transcript_rows ~(model : Model.t) ~keeper ~width =
@@ -3300,6 +3434,17 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
           match item with
           | Grouped _ -> (false, acc + spacing + 1)
           | Single (msg : Wire_fleet.chat_message) ->
+          let doc_embeds, remaining_media =
+            match msg.role with
+            | Wire_fleet.Role_tool -> ([], msg.retained_images)
+            | Wire_fleet.Role_user | Wire_fleet.Role_peer _
+            | Wire_fleet.Role_assistant | Wire_fleet.Role_system
+            | Wire_fleet.Role_request_failure ->
+                document_embeds_for_message ~lang:model.lang
+                  ~height:retained_height
+                  ~document_pages:model.fleet.document_pages
+                  ~content:msg.content msg.retained_images
+          in
           let msg_r =
             match msg.role with
             | Wire_fleet.Role_user ->
@@ -3319,13 +3464,13 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                 in
                 hdr
                 + count_markdown_rows ~theme ~width ~rail_present:true ~prefix
-                    msg.content
+                    ~embeds:doc_embeds msg.content
             | Wire_fleet.Role_peer _ ->
                 (* Keeper_dive names the author on a header row in every
                    origin mode and draws the body with a rail and "  ". *)
                 1
                 + count_markdown_rows ~theme ~width ~rail_present:true
-                    ~prefix:"  " msg.content
+                    ~prefix:"  " ~embeds:doc_embeds msg.content
             | Wire_fleet.Role_assistant ->
                 let hdr =
                   match origin_mode with
@@ -3355,11 +3500,11 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                 let trace_r = count_trace_tools msg.trace_tools in
                 think_r + trace_r + hdr
                 + count_markdown_rows ~theme ~width ~rail_present ~prefix
-                    msg.content
+                    ~embeds:doc_embeds msg.content
             | Wire_fleet.Role_system ->
                 1
                 + count_markdown_rows ~theme ~width ~rail_present:true
-                    ~prefix:"  " msg.content
+                    ~prefix:"  " ~embeds:doc_embeds msg.content
             | Wire_fleet.Role_tool ->
                 let inline_result, tool_running =
                   match msg.tool_meta with
@@ -3390,13 +3535,14 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                 in
                 1
                 + count_markdown_rows ~theme ~width ~rail_present:true
-                    ~prefix:"  " msg.content
+                    ~prefix:"  " ~embeds:doc_embeds msg.content
                 + cut_reply_r
           in
           let media_r =
             List.fold_left
-              (fun sum img -> sum + if is_inline_retained_image img then retained_height else 1)
-              0 msg.retained_images
+              (fun sum img ->
+                sum + retained_item_row_count ~height:retained_height img)
+              0 remaining_media
           in
           (false, acc + spacing + msg_r + media_r))
         (true, 0) (history_tool_groups ~tools_mode hist_msgs)
@@ -3451,7 +3597,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
       else
         List.fold_left
           (fun sum img ->
-            sum + if is_inline_retained_image img then retained_height else 1)
+            sum + retained_item_row_count ~height:retained_height img)
           0 buf.attachments
     in
     let retry_r = match sp.show_retry with Some _ -> 1 | None -> 0 in
@@ -3482,7 +3628,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                       List.fold_left
                         (fun a att ->
                           let img = Wire_fleet.retained_image_of_attachment att in
-                          a + if is_inline_retained_image img then retained_height else 1)
+                          a + retained_item_row_count ~height:retained_height img)
                         0 item.tx.attachments
                   in
                   sum + 1 + att_rows)

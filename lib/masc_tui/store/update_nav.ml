@@ -186,7 +186,7 @@ let command_popup_enter ~navigated trimmed =
 
 let slash_spec_requires_arg (spec : Slash.spec) =
   match spec.id with
-  | Slash.Cmd_btw | Slash.Cmd_attach | Slash.Cmd_ctl | Slash.Cmd_gate
+  | Slash.Cmd_btw | Slash.Cmd_attach | Slash.Cmd_page | Slash.Cmd_ctl | Slash.Cmd_gate
   | Slash.Cmd_exec | Slash.Cmd_skill | Slash.Cmd_prompt | Slash.Cmd_lane
   | Slash.Cmd_addon | Slash.Cmd_browser ->
       true
@@ -288,6 +288,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
         | Slash.Cmd_paste_image
         | Slash.Cmd_play
         | Slash.Cmd_stop
+        | Slash.Cmd_page
         | Slash.Cmd_music
         | Slash.Cmd_btw
         | Slash.Cmd_queue
@@ -412,6 +413,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
   | Slash.Cmd_paste_image
   | Slash.Cmd_play
   | Slash.Cmd_stop
+  | Slash.Cmd_page
   | Slash.Cmd_music
   | Slash.Cmd_btw
   | Slash.Cmd_queue

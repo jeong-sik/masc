@@ -130,6 +130,15 @@ let run_error ?(timestamp = Time_compat.now ()) ~message ?code () : event =
     invalid_arg "AG-UI RUN_ERROR requires a non-empty top-level message";
   Run_error { timestamp; message; code }
 
+let with_run_id ~run_id (event : event) : event =
+  match event with
+  | Run_started started -> Run_started { started with run_id }
+  | Run_finished finished -> Run_finished { finished with run_id }
+  | Run_error _ | Text_message_start _ | Text_message_content _ | Text_message_end _
+  | Reasoning_start _ | Reasoning_message_start _ | Reasoning_message_content _
+  | Reasoning_message_end _ | Reasoning_end _ | Tool_call_start _ | Tool_call_args _
+  | Tool_call_end _ | Messages_snapshot _ | Custom _ -> event
+
 let text_message_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~message_id ~role ()
   : event =
   let timestamp = timestamp_ms timestamp in

@@ -141,6 +141,12 @@ val run_error : ?timestamp:float -> message:string -> ?code:string -> unit -> ev
     open (AG-UI 1.0 [RunErrorEvent]).
     @raise Invalid_argument when [message] is blank. *)
 
+val with_run_id : run_id:string -> event -> event
+(** [event] naming run [run_id]: a [RUN_STARTED] or [RUN_FINISHED] with that
+    top-level [runId], any other frame unchanged. A [RunAgentInput] response
+    names the client's runId in its run frames (RFC-agui-1-0-conformance D3
+    「입력 해석」). *)
+
 val text_message_start :
   ?timestamp:float ->
   thread_id:string ->

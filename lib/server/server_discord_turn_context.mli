@@ -91,3 +91,35 @@ val load :
   Keeper_chat_operation_payload.decoded_source ->
   t option
 (** [None] for a source that is not a Discord message. *)
+
+(** What a turn quotes from the passive rows of its conversation
+    ({!Keeper_passive_context}). *)
+type passive =
+  | No_passive_rows
+      (** The source is not a Discord message in a conversation, or there is
+          nothing unread older than it. *)
+  | Passive_rows of
+      { quote : Keeper_chat_store.passive_quote
+      ; lines : Keeper_passive_context.line list
+      }
+  | Passive_unread of string
+      (** The interval could not be read. Nothing is recorded, so no reply
+          moves the read position. *)
+
+val passive :
+  base_path:string ->
+  keeper_name:string ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  Keeper_chat_operation_payload.decoded_source ->
+  passive
+(** Read the whole transcript strictly. A delivery whose user row is already
+    written quotes what that row recorded, even when that is nothing, so a
+    retry or a resumed turn sees the rows its first execution saw. *)
+
+val passive_quote : passive -> Keeper_chat_store.passive_quote option
+(** What the turn's user row records. *)
+
+val passive_lines : passive -> string list
+(** The quote rendered for the invocation prompt, one line each. Every quoted
+    row starts with ["> "] and carries no line break, so it cannot be read as a
+    header of the envelope. *)

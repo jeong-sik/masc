@@ -27,7 +27,7 @@ import type { MembersModel } from './members'
 import type { KeepersModel } from './keepers'
 import { createTokens, followTokens } from './tokens'
 import type { TokensModel } from './tokens'
-import { csrfHeader, paths } from './wire'
+import { csrfHeader, expectedUserIdHeader, paths } from './wire'
 import type { Send } from './wire'
 
 interface Sent { readonly path: string; readonly init: RequestInit }
@@ -832,6 +832,38 @@ describe('a request of a panel that the server refused', () => {
       await waitFor(() => { expect(panel.view.value).toMatchObject({ kind: 'read', owned: { runtimes: [{ id: runtime.runtime_id }] } }) })
       expect(readsOf(sent, paths.owned)).toBe(3)
       stop()
+    })
+
+    it('binds a subscription refresh to the displayed account and clears it on a different session', async () => {
+      const account = { provider_account_id: 'acct_1', kind: 'login', integration_id: 'claude_code' }
+      const runtimeId = 'acct_1.claude-sonnet-5'
+      const offered = (): Response => json(200, { integrations: [] })
+      const owned = (): Response => json(200, { provider_accounts: [account], runtimes: [] })
+      const passed = json(200, {
+        verification: {
+          schema: 'masc.runtime_verification.v1', runtime_id: runtimeId, model: 'claude-sonnet-5',
+          observed_model: null, status: 'verified', checks: { response: true, tool_called: true, tool_roundtrip: true },
+          failure: null,
+        },
+        runtime: { runtime_id: runtimeId, record: 'made' },
+      })
+      const { model, sent } = shown([
+        aSession(), aWho(), offered(), owned(),
+        passed, offered(), notAllowed(), ...them(),
+      ])
+      const panel = createSubscriptions({ send: model.send, leave: vi.fn() })
+      const stop = follow(model.view, panel)
+      try {
+        await model.load()
+        await waitFor(() => expect(panel.view.value).toMatchObject({ kind: 'read', forUser: person }))
+        await panel.checking.check('acct_1', 'claude-sonnet-5')
+        await waitFor(() => expect(model.view.value).toEqual({ kind: 'changed', next: 'idle' }))
+        expect(panel.view.value).toEqual({ kind: 'waiting' })
+        expect(sent.filter(({ path }) => path === paths.owned)
+          .map(({ init }) => new Headers(init.headers).get(expectedUserIdHeader))).toEqual([person, person])
+      } finally {
+        stop()
+      }
     })
 
     it('reads the subscriptions again when a check passes while they are read', async () => {

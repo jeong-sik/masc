@@ -464,8 +464,22 @@ let replace_key_of_account t ~base_path request reqd =
 
 let provider_accounts t ~base_path request reqd =
   as_person t request reqd (fun state person ->
-    let config = Result.to_option (Server_runtime_setup_actions.config ~base_path) in
-    respond reqd (Auth_preview.provider_accounts ~base_path ~config state person))
+    let matches_owner =
+      match Httpun.Headers.get_multi request.headers "x-masc-expected-user-id" with
+      | [] -> true
+      | [ expected ] ->
+        (match Authz_types.User_id.of_string expected with
+         | Ok user_id -> Authz_types.User_id.equal user_id person.user_id
+         | Error _ -> false)
+      | _ :: _ :: _ -> false
+    in
+    if matches_owner then (
+      let config = Result.to_option (Server_runtime_setup_actions.config ~base_path) in
+      respond reqd (Auth_preview.provider_accounts ~base_path ~config state person))
+    else
+      respond reqd
+        (R.json R.Forbidden_403
+           [ "error", `String "The signed-in account differs from the account shown in the console." ]))
 ;;
 
 let integrations t ~base_path request reqd =

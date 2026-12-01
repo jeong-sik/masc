@@ -86,8 +86,8 @@ type Found =
 const actedOn = (first: Problem, second: Problem): Problem => (second.kind === 'signed_out' ? second : first)
 
 /** The two readings, side by side. */
-async function readBoth(send: Send): Promise<Found> {
-  const [offered, mine] = await Promise.all([readIntegrations(send), readOwned(send)])
+async function readBoth(send: Send, forUser: string): Promise<Found> {
+  const [offered, mine] = await Promise.all([readIntegrations(send), readOwned(send, forUser)])
   if (!offered.ok) return { ok: false, problem: mine.ok ? offered.problem : actedOn(offered.problem, mine.problem) }
   if (!mine.ok) return { ok: false, problem: mine.problem }
   return { ok: true, integrations: offered.value, owned: mine.value }
@@ -126,7 +126,7 @@ export function createSubscriptions({ send, leave }: PanelDeps): SubscriptionsMo
       const now = view.peek()
       if (mine === latest && now.kind === 'reading') view.value = { ...now, slow: true }
     }, slowAfterMs)
-    const found = await readBoth(send)
+    const found = await readBoth(send, forUser)
     clearTimeout(slow)
     if (mine !== latest) return
     if (found.ok) {

@@ -200,6 +200,7 @@ export const paths = {
 } as const
 
 export const csrfHeader = 'x-masc-csrf-token'
+export const expectedUserIdHeader = 'x-masc-expected-user-id'
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
 
@@ -398,8 +399,13 @@ export async function deliver(to: Send, path: string, init: RequestInit): Promis
   }
 }
 
-export async function get<T>(to: Send, path: string, read: (json: unknown) => T | null): Promise<Answer<T>> {
-  const response = await deliver(to, path, { method: 'GET', headers: { accept: 'application/json' } })
+export async function get<T>(
+  to: Send,
+  path: string,
+  read: (json: unknown) => T | null,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<Answer<T>> {
+  const response = await deliver(to, path, { method: 'GET', headers: { accept: 'application/json', ...headers } })
   if (response === null) return { ok: false, problem: { kind: 'unreachable' } }
   const json = await bodyOf(response)
   if (!response.ok) return { ok: false, problem: refusal(response.status, json) }
@@ -410,7 +416,8 @@ export async function get<T>(to: Send, path: string, read: (json: unknown) => T 
 export const session = (to: Send): Promise<Answer<Session>> => get(to, paths.session, readSession)
 export const who = (to: Send): Promise<Answer<Who>> => get(to, paths.who, readWho)
 export const integrations = (to: Send): Promise<Answer<readonly Integration[]>> => get(to, paths.integrations, readIntegrations)
-export const owned = (to: Send): Promise<Answer<Owned>> => get(to, paths.owned, readOwned)
+export const owned = (to: Send, forUser: string): Promise<Answer<Owned>> =>
+  get(to, paths.owned, readOwned, { [expectedUserIdHeader]: forUser })
 
 /** Ends the session. The server answers 204 and clears the cookie. */
 export async function signOut(to: Send, csrfToken: string): Promise<Answer<null>> {

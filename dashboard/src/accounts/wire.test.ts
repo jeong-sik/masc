@@ -2,7 +2,7 @@
 // carry. A reader that took a wrong answer for a right one would hand the
 // frame a value no route promised.
 import { describe, expect, it } from 'vitest'
-import { csrfHeader, integrations, owned, paths, readIntegrations, readOwned, readSession, readWho, session, signOut, who } from './wire'
+import { csrfHeader, expectedUserIdHeader, integrations, owned, paths, readIntegrations, readOwned, readSession, readWho, session, signOut, who } from './wire'
 import type { Send } from './wire'
 
 interface Sent { readonly path: string; readonly init: RequestInit }
@@ -252,11 +252,13 @@ describe('readOwned', () => {
 describe('reading the subscriptions', () => {
   it.each([
     ['what the server offers', integrations, paths.integrations, { integrations: [] }, []],
-    ['what the person owns', owned, paths.owned, { provider_accounts: [], runtimes: [] }, { accounts: [], runtimes: [] }],
+    ['what the person owns', (send: Send) => owned(send, 'usr_1'), paths.owned, { provider_accounts: [], runtimes: [] }, { accounts: [], runtimes: [] }],
   ] as const)('asks for %s with the cookie of this origin and no bearer token', async (_name, read, path, body, value) => {
     const { send, sent } = scripted([json(200, body)])
     expect(await read(send)).toEqual({ ok: true, value })
     expect(sent.map((one) => [one.path, one.init.method, one.init.credentials])).toEqual([[path, 'GET', 'same-origin']])
-    expect(headersOfTheOne(sent).has('authorization')).toBe(false)
+    const headers = headersOfTheOne(sent)
+    expect(headers.has('authorization')).toBe(false)
+    expect(headers.get(expectedUserIdHeader)).toBe(path === paths.owned ? 'usr_1' : null)
   })
 })

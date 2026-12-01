@@ -2846,8 +2846,10 @@ let report_exact_output_registry ~runtimes ~gaps registry =
 type exact_output_commit_plan =
   | Commit_without_registry
   | Commit_with_registry of
-      Runtime_exact_output_registry.prepared_replacement
-      * exact_output_registry_application
+      { prepared : Runtime_exact_output_registry.prepared_replacement
+      ; application : exact_output_registry_application
+      ; gaps : exact_slot_body_deadline_gap list
+      }
 
 let prepare_exact_output_replacement ~runtimes ~lanes =
   let ( let* ) = Result.bind in
@@ -2869,7 +2871,8 @@ let prepare_exact_output_replacement ~runtimes ~lanes =
     ~excused_lane_ids:catalog.catalog_exact_slots.emptied_lane_ids
     ~load_resolver_snapshot:(fun () ->
       load_exact_output_resolver_snapshot catalog.catalog_input)
-  |> Result.map (fun prepared -> prepared, catalog.catalog_origin)
+  |> Result.map (fun prepared ->
+    prepared, catalog.catalog_origin, catalog.catalog_exact_slots.gaps)
 ;;
 
 (* Whether the text on disk -- the one this commit replaces -- rebuilds the
@@ -2901,12 +2904,13 @@ let plan_exact_output_commit ~config_path ~runtimes ~lanes =
   match prepare_exact_output_replacement ~runtimes ~lanes with
   | Error Runtime_exact_output_registry.Registry_not_published ->
     Ok Commit_without_registry
-  | Ok (prepared, origin) ->
-    (match Runtime_exact_output_registry.replacement_outcome prepared with
-     | Runtime_exact_output_registry.Registry_replaced ->
-       Ok (Commit_with_registry (prepared, Exact_output_registry_replaced { origin }))
-     | Runtime_exact_output_registry.Registry_unpublished ->
-       Ok (Commit_with_registry (prepared, Exact_output_registry_unpublished)))
+  | Ok (prepared, origin, gaps) ->
+    let application =
+      match Runtime_exact_output_registry.replacement_outcome prepared with
+      | Runtime_exact_output_registry.Registry_replaced -> Exact_output_registry_replaced { origin }
+      | Runtime_exact_output_registry.Registry_unpublished -> Exact_output_registry_unpublished
+    in
+    Ok (Commit_with_registry { prepared; application; gaps })
   | Error
       (( Runtime_exact_output_registry.Publication_busy
        | Runtime_exact_output_registry.Replacement_base_changed
@@ -2929,7 +2933,8 @@ let plan_exact_output_commit ~config_path ~runtimes ~lanes =
       match Runtime_exact_output_registry.prepare_retention () with
       | None -> Ok Commit_without_registry
       | Some prepared ->
-        Ok (Commit_with_registry (prepared, Exact_output_registry_kept { reason })))
+        Ok (Commit_with_registry
+              { prepared; application = Exact_output_registry_kept { reason }; gaps = [] }))
 ;;
 
 let exact_output_registry_application_to_string = function
@@ -3141,7 +3146,7 @@ let commit_config_text_locked_attempt
             ~content
             failure
           |> Result.map committed))
-  | Commit_with_registry (prepared_replacement, exact_output_registry) ->
+  | Commit_with_registry { prepared = prepared_replacement; application = exact_output_registry; _ } ->
     (match
        Runtime_exact_output_registry.transact_replacement
          prepared_replacement
@@ -3295,18 +3300,42 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   | `Committed receipt -> Ok (Config_text_committed (attach_lock_warnings locked.warnings receipt))
 ;;
 
-let validate_config_text ?runtime_config_path content =
+let prepare_config_text ?runtime_config_path content =
   let* path = runtime_config_path_result ?runtime_config_path () in
-  let* (loaded : materialized_config), exact_output_lanes, _degradation =
+  let* (loaded : materialized_config), exact_output_lanes, _ =
     validate_save_text ~config_path:path content
   in
-  (* The commit's registry decision, without the write, so a preview cannot
-     promise a save the commit then refuses. *)
-  let* (_ : exact_output_commit_plan) =
+  let* plan =
     plan_exact_output_commit
       ~config_path:path ~runtimes:loaded.runtimes ~lanes:exact_output_lanes
   in
-  Ok ()
+  Ok (loaded.runtimes, exact_output_lanes, plan)
+;;
+
+let validate_config_text ?runtime_config_path content =
+  prepare_config_text ?runtime_config_path content |> Result.map (fun _ -> ())
+;;
+
+let preview_config_text ?runtime_config_path content =
+  let* runtimes, lanes, plan = prepare_config_text ?runtime_config_path content in
+  let warnings =
+    match plan with
+    | Commit_with_registry { prepared; application = Exact_output_registry_replaced _; gaps } ->
+      (match Runtime_exact_output_registry.replacement_candidate prepared with
+       | None -> []
+       | Some registry ->
+         rejected_exact_slot_refusals ~runtimes ~gaps
+           (Runtime_exact_output_registry.resolver_snapshot registry)
+           (Runtime_exact_output_registry.rejected_slots registry))
+    | Commit_with_registry { application = (Exact_output_registry_kept _ as application); _ } ->
+      [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
+    | Commit_without_registry
+    | Commit_with_registry { application = Exact_output_registry_unpublished; _ } ->
+      match lanes with
+      | [] -> []
+      | _ :: _ -> [ "Exact-output registry is unavailable. Saving will not apply these lanes." ]
+  in
+  Ok warnings
 ;;
 
 let api_concurrency_tables source (peers : t list) =

@@ -3041,12 +3041,14 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
           [
             {
               H.label =
-                if pv.ok && pv.can_save then "Preview OK"
-                else "Preview ERR";
+                if not (pv.ok && pv.can_save) then "Preview ERR"
+                else if pv.exact_output_warnings = [] then "Preview OK"
+                else Printf.sprintf "Preview WARN %d" (List.length pv.exact_output_warnings);
               active = true;
               tone =
                 Some
-                  (if pv.ok && pv.can_save then Theme.Status_ok
+                  (if pv.ok && pv.can_save && pv.exact_output_warnings = []
+                   then Theme.Status_ok
                    else Theme.Status_attention);
               glyph = None;
             };
@@ -3488,6 +3490,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
     | _ -> (right_rect, Rect.empty)
   in
   let sel_lane = Runtime_store.selected_lane rt in
+  let preview_has_warnings = Runtime_store.raw_preview_warnings rt <> [] in
   let setup_hint =
     let inv_part =
       match Observed.to_option rt.setup_inventory with
@@ -3521,7 +3524,8 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let insp_focused = Model.detail_pane_focused ~detail_index:1 model in
   let insp_badge =
-    if insp_focused || model.infra.show_raw_json then
+    if preview_has_warnings then None
+    else if insp_focused || model.infra.show_raw_json then
       Some
         (H.make_badge
            ~tone:
@@ -3534,13 +3538,29 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
   let insp_inner =
     Card.draw ~cache grid ~rect:insp_rect ~theme
       (H.card_spec ~focused:insp_focused ?badge:insp_badge
-         ?subtitle:(Option.map (fun (l : Wire_runtime.failover_lane) -> l.id) sel_lane)
-         ~hotkey:setup_hint
+         ?subtitle:(if preview_has_warnings then None
+                    else Option.map (fun (l : Wire_runtime.failover_lane) -> l.id) sel_lane)
+         ~hotkey:(if preview_has_warnings then
+                    Say.resolve lang (Say.make ~ko:"[Tab] 상세 선택 · [↑↓] 스크롤 · [Esc] 닫기"
+                      ~en:"[Tab] Focus detail · [↑↓] Scroll · [Esc] Dismiss")
+                  else setup_hint)
          (Say.resolve lang
-            (Say.make ~ko:"선택 레인 상세 · 헬스" ~en:"Selected Lane Health")))
+            (if preview_has_warnings then
+               Say.make ~ko:"Exact 레인 적용 경고" ~en:"Exact Lane Preview Warnings"
+             else Say.make ~ko:"선택 레인 상세 · 헬스" ~en:"Selected Lane Health")))
   in
   if not (Rect.is_empty insp_inner) then begin
-    match sel_lane with
+    if preview_has_warnings then begin
+      let content = H.pad_content ~bp insp_inner in
+      if not (Rect.is_empty content) then begin
+        let lines = Update_nav.runtime_preview_warning_lines ~width:content.w rt in
+        let offset = min rt.detail_scroll_offset (max 0 (List.length lines - content.h)) in
+        lines |> List.drop offset |> H.safe_take content.h
+        |> List.iteri (fun row text ->
+             ignore (H.put_clipped ~grid ~clip:content ~x:content.x ~y:(content.y + row)
+               ~max_w:content.w ~style:(H.status_style ~theme Theme.Status_attention) text))
+      end
+    end else match sel_lane with
     | None ->
         H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp insp_inner)
           ~theme ~lang ~filter_query:rt.filter_query rt.runtime_resolved

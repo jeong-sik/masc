@@ -312,6 +312,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     readonly diff: string
     readonly canSave: boolean
     readonly runtimeValidation: string | null
+    readonly exactOutputWarnings: readonly string[]
     readonly validationIssues: readonly string[]
     readonly label: string
   } | null>(null)
@@ -802,6 +803,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       readonly ok?: boolean
       readonly can_save?: boolean
       readonly runtime_validation?: string | null
+      readonly exact_output_warnings?: readonly string[]
       readonly validation?: {
         readonly issues?: readonly {
           readonly severity?: string
@@ -839,6 +841,9 @@ export function LanesTab(props: WorkspaceViewProps) {
       runtimeValidation: typeof res.value.runtime_validation === 'string' && res.value.runtime_validation.trim()
         ? res.value.runtime_validation.trim()
         : null,
+      exactOutputWarnings: Array.isArray(res.value.exact_output_warnings)
+        ? res.value.exact_output_warnings.filter((warning) => typeof warning === 'string' && warning.trim().length > 0)
+        : [],
       validationIssues,
       label,
     })
@@ -1917,6 +1922,14 @@ export function LanesTab(props: WorkspaceViewProps) {
                       </div>
                       ${lanePreview.runtimeValidation && html`
                         <div class="ap-error" role="alert">런타임 검증 오류: ${lanePreview.runtimeValidation}</div>
+                      `}
+                      ${lanePreview.exactOutputWarnings.length > 0 && html`
+                        <div role="status">
+                          <strong>Exact 레인 적용 경고</strong>
+                          <ul>
+                            ${lanePreview.exactOutputWarnings.map((warning, idx) => html`<li key=${idx}>${warning}</li>`)}
+                          </ul>
+                        </div>
                       `}
                       ${lanePreview.validationIssues.length > 0 && html`
                         <div class="ap-error" role="alert" data-testid="lane-validation-issues">

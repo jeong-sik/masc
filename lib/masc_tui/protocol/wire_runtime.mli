@@ -1824,6 +1824,7 @@ type runtime_raw_preview_result = {
   ok : bool;
   can_save : bool;
   runtime_validation : string option;
+  exact_output_warnings : string list;
   validation_json : Yojson.Safe.t option;
 }
 

@@ -24,6 +24,7 @@ type tool_result = Keeper_types_profile.tool_result
 
 type dispatch =
   | Turn_settled of tool_result
+  | Turn_deferred of tool_result
   | Turn_failed of
       { result : tool_result
       ; failure : Keeper_request_failure.t
@@ -31,13 +32,13 @@ type dispatch =
       }
 
 (* The turn answers with a tool result the caller already knows how to carry,
-   and — when it failed — with the typed cause beside it. Two constructors
-   rather than an optional field: a failed turn always has a cause, and the
-   server should not have to invent one for a case the types allow but no
-   producer builds. Encoding the cause into [Tool_result.data] and decoding it
+   and — when it failed — with the typed cause beside it. A committed
+   continuation can carry a visible question. Encoding the cause into
+   [Tool_result.data] and decoding it
    in the server would be a JSON round trip inside one process, and [`Ran]
    drops [data] anyway (RFC-0454 §2.2, last bullet). *)
 let dispatch_ok result = Turn_settled result
+let dispatch_deferred result = Turn_deferred result
 
 let dispatch_failed ~class_ ?tool_name ?(turn_ref = None) cause =
   let failure = { Keeper_request_failure.cause } in
@@ -1011,7 +1012,7 @@ let run_keeper_invocation_turn_admitted_inner
                   commit_ended_turn ();
                   restart_keepalive_after_message_turn ctx meta;
                   Progress.stop_tracking turn_task_id;
-                  dispatch_ok
+                  dispatch_deferred
                   @@ Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
                     ~start_time:(Tool_timing.start ())
                     ~data:(`Assoc ["reply", `String "";
@@ -1036,7 +1037,7 @@ let run_keeper_invocation_turn_admitted_inner
                    (Keeper_request_failure.Turn_continuation_unpersisted
                       { stage = Keeper_request_failure.Runtime_continuation_defer; detail })
                | Ok () ->
-                 dispatch_ok
+                 dispatch_deferred
                  @@ Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
                    ~start_time:(Tool_timing.start ())
                    ~data:(`Assoc [
@@ -1125,10 +1126,10 @@ let run_keeper_invocation_turn_admitted_inner
                     | _ :: _ -> Error "a turn cannot wait for a receipt and for input at once" in
                   let* _ = Keeper_owner_registry.defer_direct_input_wait
                       ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id ~request |> owner in
-                  Ok ()
+                  Ok dispatch_deferred
                 | Runtime_agent.Completed _ | Yielded_to_durable_stimulus _ ->
                 if checkpoint_yield then
-                  match result.checkpoint with
+                  let continuation = match result.checkpoint with
                   | Some checkpoint -> Keeper_direct_checkpoint_continuation.defer
                       ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
                       ~session_dir ~session_id ~checkpoint ~receipt_waits
@@ -1141,8 +1142,10 @@ let run_keeper_invocation_turn_admitted_inner
                         | Ok frame -> Keeper_direct_checkpoint_continuation.defer_official
                             ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
                             ~settled_session ~frame ~receipt_waits))
+                  in
+                  Result.map (fun () -> dispatch_deferred) continuation
                 else (match receipt_waits with
-                  | [] -> Ok ()
+                  | [] -> Ok dispatch_ok
                   | _ :: _ -> Error "the turn asked to wait for a receipt but did not end on a checkpoint") in
               (match retained with
                | Error detail ->
@@ -1151,7 +1154,7 @@ let run_keeper_invocation_turn_admitted_inner
                    ~turn_ref:(Some turn_ref)
                    (Keeper_request_failure.Turn_continuation_unpersisted
                       { stage = Keeper_request_failure.Checkpoint_retain; detail })
-               | Ok () ->
+               | Ok dispatch_retained ->
               (* The receipt may have arrived while the turn was ending. A
                  failure here leaves the wait to the next maintenance pass. *)
               (match receipt_waits with
@@ -1210,7 +1213,7 @@ let run_keeper_invocation_turn_admitted_inner
                     Ids.Turn_ref.to_yojson turn_ref );
                 ] @ terminal_effect_fields)
               in
-              dispatch_ok
+              dispatch_retained
                 (if checkpoint_yield then
                    Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
                      ~start_time:(Tool_timing.start ()) ~data:reply_json ()
@@ -1315,9 +1318,9 @@ let run_keeper_invocation_turn_admitted
   | result ->
     let outcome =
       match result with
-      | Turn_settled (Tool_result.Completed _) -> Keeper_transition_audit.Turn_substantive
-      | Turn_settled (Tool_result.Deferred _) -> Keeper_transition_audit.Turn_deferred
-      | Turn_settled (Tool_result.Failed _) | Turn_failed _ ->
+      | Turn_settled _ -> Keeper_transition_audit.Turn_substantive
+      | Turn_deferred _ -> Keeper_transition_audit.Turn_deferred
+      | Turn_failed _ ->
         Keeper_transition_audit.Turn_failed
     in
     finish outcome;

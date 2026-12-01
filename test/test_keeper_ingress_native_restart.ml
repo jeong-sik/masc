@@ -398,6 +398,7 @@ is-default = true
         ~approval_gate ~on_tool_result_ready ctx message) in
     (match dispatched with
      | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)
+     | Keeper_turn.Turn_deferred _ -> fail "native restart did not settle the direct turn"
      | Keeper_turn.Turn_settled result ->
        if not (Tool_result.is_success result) then fail (Tool_result.message result));
     (match Keeper_transition_audit.recent_completed_turns ~keeper_name ~limit:1 with

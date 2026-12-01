@@ -109,14 +109,17 @@ rows through `keeper_surface_read` under the same binding checks.
 **Read interval and budget.** Select only rows from the exact Discord
 conversation and Keeper resolved for the trigger. The trigger's own Discord
 message id is the upper bound: a passive row is eligible when its message is
-older than the trigger's. Message ids order by creation time. Passive writes
-and trigger deliveries share the Keeper's FIFO ingress lane, so the passive
-rows of messages the gateway handled before a trigger are written before that
-trigger is delivered. The accepted operation already carries the id, so
-acceptance stores nothing new. Read in durable transcript order after that
-conversation's last consumed position. A row of an older message that is
-written after a turn selected is appended after that position and the next
-trigger quotes it. Parent channels and sibling threads stay separate.
+older than the trigger's. Message ids order by creation time. The gateway
+handles events one at a time and writes a passive row before it handles the
+next one, on the same path that submits a trigger's operation, so the rows of
+messages it handled before a trigger are in the transcript before that turn
+can read it. That write makes no REST call; a channel name not on file is
+looked up on the ingress lane for later messages. The accepted operation
+already carries the id, so acceptance stores nothing new. Read in durable
+transcript order after that conversation's last consumed position. A row of an
+older message that is written after a turn selected is appended after that
+position and the next trigger quotes it. Parent channels and sibling threads
+stay separate.
 On the first trigger, start at the beginning of the eligible passive rows.
 Reuse the transcript preview limits already applied by
 `Keeper_world_observation_message_scope` (`default_recent_direct_limit`, eight

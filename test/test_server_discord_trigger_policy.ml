@@ -782,6 +782,54 @@ let test_passive_row_records_and_queues_nothing () =
       (List.length redelivered)
   | other -> failf "expected one chat row, got %d" (List.length other)
 
+(* The lane is held, as it is while an earlier reply is being sent. A passive
+   message must be in the transcript before the gateway moves on, and so before
+   a later trigger's turn is dispatched. *)
+let test_a_passive_row_is_written_before_a_later_trigger_is_dispatched () =
+  let channel = Channel_gate_discord_binding.Channel "C123" in
+  let at_dispatch = ref None in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna
+    ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
+    (fun ~base_dir ingress ->
+      let passive_ids () =
+        Keeper_chat_store.load ~base_dir ~keeper_name:"luna"
+        |> List.filter_map (fun (stored : Keeper_chat_store.chat_message) ->
+             match stored.disposition with
+             | Keeper_chat_store.Passive_row -> stored.external_message_id
+             | Keeper_chat_store.Conversation -> None)
+      in
+      let release, resolve_release = Eio.Promise.create () in
+      (match
+         Connector_ingress_lane.submit ingress
+           ~lane:(Connector_ingress_lane.Keeper_lane "luna")
+           ~event_id:{ source = "test"; opaque_id = "hold" }
+           (fun () -> Eio.Promise.await release)
+       with
+       | Ok () -> ()
+       | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
+      let dispatch_for_delivery _delivery ~channel:_ ~channel_user_id:_
+          ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+          ~idempotency_key:_ ~metadata:_ ~content:_ =
+        at_dispatch := Some (passive_ids ());
+        Gate_protocol.Reply
+          { content = ""; structured = None; stats = None; message_request = None }
+      in
+      G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
+        ~dispatch_for_delivery
+        (plain_message ~content:"step 3 broke" ~channel_id:"C123"
+           ~message_id:"9300" ());
+      check (list string) "written while the lane is still held" [ "9300" ]
+        (passive_ids ());
+      G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
+        ~dispatch_for_delivery ~base_dir
+        (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
+           ~message_id:"9301");
+      Eio.Promise.resolve resolve_release ();
+      fun () -> ());
+  check (option (list string)) "the trigger's dispatch sees the passive row"
+    (Some [ "9300" ]) !at_dispatch
+
 module Gw = Discord_gateway_state
 
 (* -- the params plane above env and TOML -------------------------- *)
@@ -1067,6 +1115,9 @@ let () =
             test_row_stance_decides_an_unmentioned_message
         ; test_case "a passive row records the message and queues nothing" `Quick
             test_passive_row_records_and_queues_nothing
+        ; test_case "a passive row is written before a later trigger is dispatched"
+            `Quick
+            test_a_passive_row_is_written_before_a_later_trigger_is_dispatched
         ; test_case "Discord thread and guild nickname survive ingress" `Quick
             test_thread_and_guild_nickname_survive_ingress
         ] )

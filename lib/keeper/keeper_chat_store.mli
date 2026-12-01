@@ -656,6 +656,12 @@ val load_result :
 val load_all :
   base_dir:string -> keeper_name:string -> chat_message list
 
+val load_all_or_read_error :
+  base_dir:string -> keeper_name:string -> (chat_message list, string) result
+(** The rows [load_all] returns, or [Error] when the file itself could not be
+    read, which [load_all] shows as an empty transcript. A row that does not
+    decode is left out of both. *)
+
 val load_observation :
   base_dir:string -> keeper_name:string -> Keeper_chat_observation_index.t
 (** Shares [load_all]'s parsed prefix and invalidation rules, updating the

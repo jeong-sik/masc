@@ -3,10 +3,14 @@
  (modules test_server_discord_turn_context)
  (libraries
   alcotest
+  eio
+  eio_main
   masc
   masc.gate
   masc.keeper_chat_delivery_identity
+  masc.keeper_chat_operations
   masc.keeper_runtime
   masc.masc_core
   masc.server
+  unix
   yojson))

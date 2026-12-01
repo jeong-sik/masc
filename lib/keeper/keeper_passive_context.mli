@@ -11,8 +11,8 @@
     that settles late never moves it back.
 
     Every function takes the whole transcript in file order, as
-    {!Keeper_chat_store.load_all_result} returns it, and looks only at rows of
-    [conversation_id]. A parent channel and each of its threads are separate
+    {!Keeper_chat_store.load_all_or_read_error} returns it, and looks only at
+    rows of [conversation_id]. A parent channel and each of its threads are separate
     conversations. *)
 
 type error =
@@ -31,11 +31,6 @@ type error =
 
 val error_to_string : error -> string
 
-val has_rows :
-  conversation_id:string -> Keeper_chat_store.chat_message list -> bool
-(** Whether the conversation has any passive row. A turn of a conversation
-    without one has nothing to read. *)
-
 val select :
   succeeded:(Keeper_chat_delivery_identity.Request_id.t -> (bool, string) result) ->
   conversation_id:string ->
@@ -52,8 +47,10 @@ val select :
     counting the older ones as omitted. [Ok None] when there is none.
 
     The trigger's own id is the upper bound. Discord message ids order by
-    creation time, passive writes and trigger deliveries share the Keeper's
-    FIFO ingress lane, and the id is already part of the accepted operation. A
+    creation time, the id is already part of the accepted operation, and the
+    gateway writes a passive row before it handles its next event, so the rows
+    of messages it handled before a trigger are written before the trigger's
+    operation is submitted. A
     passive row of an older message that is written after a turn selected is
     appended after the read position, so the next trigger quotes it. The one
     row this never quotes is a newer message that sits before an older,
@@ -62,10 +59,13 @@ val select :
     Discord message id cannot be ordered and is never quoted. *)
 
 type line =
-  { speaker : string
+  { speaker_id : string option
+        (** The account that wrote the row, as the connector recorded it. A
+            display name does not tell two accounts apart. *)
+  ; speaker : string
   ; text : string
   }
-(** One quoted row, both parts already cut and collapsed to one line by
+(** One quoted row, every part already cut and collapsed to one line by
     {!Keeper_world_observation_message_scope.preview_text}. They are other
     people's words. *)
 

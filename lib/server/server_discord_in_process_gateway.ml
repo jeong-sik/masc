@@ -135,11 +135,12 @@ let discord_delivery ~(conversation : Keeper_external_attention.conversation_ref
 
    One keeper here is bound to five channels, and before the id was drawn they
    all read as the same [discord] badge. A name reads as a place. *)
+let recall_channel_name ~base_dir ~channel_id =
+  Keeper_connector_names.recall ~base_dir ~connector:State.channel
+    ~scope:Keeper_connector_names.Channel ~id:channel_id
+
 let resolve_channel_name ~base_dir ~channel_id =
-  match
-    Keeper_connector_names.recall ~base_dir ~connector:State.channel
-      ~scope:Keeper_connector_names.Channel ~id:channel_id
-  with
+  match recall_channel_name ~base_dir ~channel_id with
   | Some _ as known -> known
   | None -> (
     match bot_token_opt () with
@@ -910,8 +911,8 @@ type unmentioned_message =
 
 (* [Error] names why the message cannot be recorded at all. *)
 let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
-      ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~raw_content
-      ~resolved_mentions ~bot_user_id ~attachments =
+      ~channel_name_of ~base_dir ~channel_id ~guild_id ~author_name
+      ~guild_nickname ~raw_content ~resolved_mentions ~bot_user_id ~attachments =
     let keeper_name = resolution.State.keeper_name in
     (* A photo with no caption is a message. Trimming the text alone read it
        as empty and dropped it, so a file posted without words never reached
@@ -934,7 +935,7 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
     else begin
       (* Resolved once for this message, so the attention record and the
          durable chat row name the same room. *)
-      let channel_name = resolve_channel_name ~base_dir ~channel_id in
+      let channel_name = channel_name_of ~base_dir ~channel_id in
       let conversation, thread_id =
         discord_conversation ~guild_id ~channel_id ~channel_name
           ~parent_channel_id:resolution.parent_channel_id
@@ -963,9 +964,9 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(attachments : Discord_gateway_state.inbound_attachment list) () =
     let keeper_name = resolution.State.keeper_name in
     match
-      read_unmentioned_message ~resolution ~base_dir ~channel_id ~guild_id
-        ~author_name ~guild_nickname ~raw_content ~resolved_mentions
-        ~bot_user_id ~attachments
+      read_unmentioned_message ~resolution ~channel_name_of:resolve_channel_name
+        ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~raw_content
+        ~resolved_mentions ~bot_user_id ~attachments
     with
     | Error outcome -> Discord_observability.record_ambient outcome
     | Ok { content; conversation; thread_id; display_name } ->
@@ -1026,7 +1027,10 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
    the chat row instead of writing a second one. The other paths key their rows
    differently, so a redelivery that one of them handles writes its own row.
    Nothing is queued and nothing wakes. The chat row is what later reads select,
-   so it is written even when the evidence row could not be. *)
+   so it is written even when the evidence row could not be.
+
+   It runs on the gateway path, so it makes no REST call: the channel is called
+   by the name already on file. *)
 let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(channel_id : string) ~(guild_id : string option) ~(message_id : string)
       ~(author_id : string) ~(author_name : string option)
@@ -1038,9 +1042,9 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(attachments : Discord_gateway_state.inbound_attachment list) () =
     let keeper_name = resolution.State.keeper_name in
     match
-      read_unmentioned_message ~resolution ~base_dir ~channel_id ~guild_id
-        ~author_name ~guild_nickname ~raw_content ~resolved_mentions
-        ~bot_user_id ~attachments
+      read_unmentioned_message ~resolution ~channel_name_of:recall_channel_name
+        ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~raw_content
+        ~resolved_mentions ~bot_user_id ~attachments
     with
     | Error outcome -> Discord_observability.record_ambient outcome
     | Ok { content; conversation; thread_id = _; display_name } ->
@@ -1078,6 +1082,21 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
            channel_id keeper_name detail;
          Discord_observability.record_ambient
            Discord_observability.Ambient_record_failed)
+
+(* A passive row is written before the gateway handles its next event. A later
+   trigger submits its operation on that same path, so the row is in the
+   transcript before that turn can read it; a write queued on the ingress lane
+   could still be waiting behind an earlier reply. A failure here must not end
+   the gateway loop, as a raising lane callback does not end the lane. *)
+let write_passive_row_now ~channel_id ~keeper_name write =
+  try write () with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+    Log.Server.error
+      "discord passive row was not written (channel=%s keeper=%s): %s"
+      channel_id keeper_name (Printexc.to_string exn);
+    Discord_observability.record_ambient Discord_observability.Ambient_record_failed
+;;
 
 let submit_ingress ingress ~lane ~event_id run =
   match Connector_ingress_lane.submit ingress ~lane ~event_id run with
@@ -1170,15 +1189,24 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
            Discord_observability.record_ambient
              Discord_observability.Ambient_ignored_by_binding
          | Channel_gate_discord_binding.Passive ->
-           submit_ingress
-             ingress
-             ~lane
-             ~event_id:{ source = "discord_passive"; opaque_id = message_id }
+           write_passive_row_now
+             ~channel_id
+             ~keeper_name:resolution.State.keeper_name
              (fun () ->
                 handle_passive ~resolution ~base_dir ~channel_id ~guild_id
                   ~message_id ~author_id ~author_name ~guild_nickname
                   ~raw_content ~resolved_mentions ~bot_user_id ~attachments
-                  ~author_is_user_message ())
+                  ~author_is_user_message ());
+           (* A name not on file yet is looked up for later messages, off the
+              gateway path because it asks Discord. *)
+           if Option.is_none (recall_channel_name ~base_dir ~channel_id)
+           then
+             submit_ingress
+               ingress
+               ~lane
+               ~event_id:{ source = "discord_channel_name"; opaque_id = message_id }
+               (fun () ->
+                  ignore (resolve_channel_name ~base_dir ~channel_id : string option))
          | Channel_gate_discord_binding.Wake ->
            submit_ingress
              ingress

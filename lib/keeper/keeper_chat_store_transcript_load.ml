@@ -17,7 +17,7 @@ let load_transcript_fully ~path ~redaction =
   | Private_file_succeeded_with_cleanup_failure
       { value = Fs_compat.Private_jsonl_rows.Rows_missing; _ } ->
     forget_transcript path;
-    Keeper_chat_observation_index.empty
+    Ok Keeper_chat_observation_index.empty
   | Private_file_succeeded
       (Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset = _ })
   | Private_file_succeeded_with_cleanup_failure
@@ -41,22 +41,23 @@ let load_transcript_fully ~path ~redaction =
          path
          { device; inode; parsed_end = rows_end; observation; redaction }
      | Some _, Some _ | Some _, None | None, Some _ | None, None -> forget_transcript path);
-    observation
+    Ok observation
   | Private_file_failed error
   | Private_file_failed_with_cleanup_failure { error; cleanup_failure = _ } ->
+    let detail = Fs_compat.Private_jsonl_rows.error_to_string error in
     report_persistence_read_drop
       ~reason:Read_drop_reason.Entry_load_error
       ~path
-      ~detail:(Fs_compat.Private_jsonl_rows.error_to_string error);
+      ~detail;
     forget_transcript path;
-    Keeper_chat_observation_index.empty
+    Error detail
 ;;
 
-let load_observation ~base_dir ~keeper_name =
+let load_observation_result ~base_dir ~keeper_name =
   let path = chat_path ~base_dir ~keeper_name in
   if not (Sys.file_exists path) then (
     forget_transcript path;
-    Keeper_chat_observation_index.empty)
+    Ok Keeper_chat_observation_index.empty)
   else
     let redaction = redaction_for ~base_dir ~keeper_name in
     let cached = lookup_transcript path in
@@ -90,12 +91,24 @@ let load_observation ~base_dir ~keeper_name =
             file that is gone, so they are registered only while the table
             still holds the cache this load went on from. *)
          advance_transcript path ~from:cache { cache with parsed_end = end_offset; observation };
-         observation
+         Ok observation
        | Private_file_failed _ | Private_file_failed_with_cleanup_failure _ ->
          load_transcript_fully ~path ~redaction)
 
+let load_observation ~base_dir ~keeper_name =
+  match load_observation_result ~base_dir ~keeper_name with
+  | Ok observation -> observation
+  (* The read drop is already reported; these readers show what they can. *)
+  | Error _ -> Keeper_chat_observation_index.empty
+;;
+
 let load_all ~base_dir ~keeper_name : chat_message list =
   load_observation ~base_dir ~keeper_name |> Keeper_chat_observation_index.messages
+;;
+
+let load_all_or_read_error ~base_dir ~keeper_name =
+  load_observation_result ~base_dir ~keeper_name
+  |> Result.map Keeper_chat_observation_index.messages
 ;;
 
 let load_all_using ~base_dir ~keeper_name ~parse_rows =

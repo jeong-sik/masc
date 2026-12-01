@@ -453,6 +453,14 @@ type passive =
       }
   | Passive_unread of string
 
+let counts_as_read : Keeper_chat_operation.state -> bool = function
+  | Keeper_chat_operation.Succeeded _ -> true
+  | Keeper_chat_operation.Queued
+  | Keeper_chat_operation.Running _
+  | Keeper_chat_operation.Failed _
+  | Keeper_chat_operation.Cancelled _ -> false
+;;
+
 let accepted_user_row ~delivery_key (row : Keeper_chat_store.chat_message) =
   match row.delivery_provenance with
   | Some { Keeper_chat_delivery_identity.delivery_key = key; transcript_slot } ->
@@ -487,24 +495,6 @@ let passive_of_rows ~succeeded ~delivery_key ~conversation_id ~trigger_message_i
   | Error error -> Passive_unread (Keeper_passive_context.error_to_string error)
 ;;
 
-(* The whole transcript, when the conversation has passive rows to quote. The
-   cached lenient view answers whether there is anything to read. Only then does
-   the turn pay for the strict read, and only then can an unreadable row put a
-   notice in its prompt. *)
-let transcript_with_passive_rows ~base_path ~keeper_name ~conversation_id =
-  Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
-    if
-      not
-        (Keeper_passive_context.has_rows
-           ~conversation_id
-           (Keeper_chat_store.load_all ~base_dir:base_path ~keeper_name))
-    then Ok None
-    else
-      Keeper_chat_store.load_all_result ~base_dir:base_path ~keeper_name
-      |> Result.map Option.some
-      |> Result.map_error Keeper_chat_store.strict_decode_error_to_string)
-;;
-
 let passive
       ~base_path
       ~keeper_name
@@ -517,10 +507,10 @@ let passive
     (match source.conversation_id, source.external_message_id with
      | Some conversation_id, Some trigger_message_id ->
        (match
-          transcript_with_passive_rows ~base_path ~keeper_name ~conversation_id
+          Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
+            Keeper_chat_store.load_all_or_read_error ~base_dir:base_path ~keeper_name)
         with
-        | Ok None -> No_passive_rows
-        | Ok (Some rows) ->
+        | Ok rows ->
           (* Outside the pool: [succeeded] asks the Keeper's Owner. *)
           passive_of_rows
             ~succeeded
@@ -561,10 +551,17 @@ let passive_lines = function
             quote.omitted_older
         ]
     in
+    (* The account id comes first and is the connector's. A display name is its
+       owner's to choose and can name someone else. *)
     let rendered =
       List.map
-        (fun { Keeper_passive_context.speaker; text } ->
-           "> " ^ one_line speaker ^ ": " ^ one_line text)
+        (fun { Keeper_passive_context.speaker_id; speaker; text } ->
+           let account =
+             match speaker_id with
+             | Some id -> "[user_id " ^ one_line id ^ "] "
+             | None -> ""
+           in
+           "> " ^ account ^ one_line speaker ^ ": " ^ one_line text)
         lines
     in
     (heading :: omitted) @ rendered

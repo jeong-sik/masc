@@ -755,12 +755,9 @@ let operation_succeeded ~base_path ~keeper_name request_id =
   | Error error -> Error (Keeper_owner_registry.command_error_to_string error)
   | Ok None -> Ok false
   | Ok (Some operation) ->
-    (match operation.Keeper_chat_operation.state with
-     | Keeper_chat_operation.Succeeded _ -> Ok true
-     | Keeper_chat_operation.Queued
-     | Keeper_chat_operation.Running _
-     | Keeper_chat_operation.Failed _
-     | Keeper_chat_operation.Cancelled _ -> Ok false)
+    Ok
+      (Server_discord_turn_context.counts_as_read
+         operation.Keeper_chat_operation.state)
 ;;
 
 let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_name ~operation_id ~source ~input () =
@@ -4015,6 +4012,21 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
 (** Build routes for MCP server *)
 
 module For_testing = struct
+  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~source ~input =
+    operation_payload_of_json
+      ~connector_source:(base_path, clock)
+      ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+      ~keeper_name
+      ~operation_id
+      ~source
+      ~input
+      ()
+    |> Result.map (fun built ->
+      ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
+      , built.passive_quote ))
+    |> Result.map_error operation_payload_error_to_string
+  ;;
+
   let persist_batch_user_rows = persist_batch_user_rows
   let operation_execution_of_outcome = operation_execution_of_outcome
   let parse_request = parse_keeper_chat_stream_request

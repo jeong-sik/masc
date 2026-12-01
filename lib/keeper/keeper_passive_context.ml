@@ -33,12 +33,6 @@ let passive_rows ~conversation_id messages =
     messages
 ;;
 
-let has_rows ~conversation_id messages =
-  match passive_rows ~conversation_id messages with
-  | [] -> false
-  | _ :: _ -> true
-;;
-
 (* The operation whose user row recorded a quote. *)
 let quoting_operation (message : Keeper_chat_store.chat_message) =
   match message.delivery_provenance with
@@ -146,7 +140,8 @@ let select ~succeeded ~conversation_id ~trigger_message_id messages =
 ;;
 
 type line =
-  { speaker : string
+  { speaker_id : string option
+  ; speaker : string
   ; text : string
   }
 
@@ -160,8 +155,13 @@ let quoted_lines ~conversation_id (quote : Keeper_chat_store.passive_quote) mess
     with
     | None -> Error (Quoted_row_not_found { row_id })
     | Some row ->
+      let speaker_id =
+        Option.bind row.speaker (fun (speaker : Keeper_chat_store.speaker) ->
+          speaker.speaker_id)
+      in
       Ok
-        { speaker = Scope.preview_text (Scope.speaker_display row)
+        { speaker_id = Option.map Scope.preview_text speaker_id
+        ; speaker = Scope.preview_text (Scope.speaker_display row)
         ; text = Scope.preview_text row.content
         }
   in

@@ -254,7 +254,8 @@ type chat_message = {
   passive_quote : passive_quote option;
       (** Present only on a [Conversation] user row of a delivery that quoted
           passive rows. {!Keeper_passive_context} derives from it, and from the
-          replies, how far the conversation's passive rows have been read. A
+          operation ledger, how far the conversation's passive rows have been
+          read. A
           persisted value that does not decode, or one on any other row, drops
           the row on the lenient read and fails the strict read with
           [Invalid_row_contract]. *)

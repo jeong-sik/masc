@@ -506,5 +506,5 @@ val cut_replies_by_row : keeper:string -> t -> string String_map.t
     row id: only rows whose journal was read to the end and left text. *)
 
 val mark_chat_history_failed :
-  at:Clock.Mono.t -> keeper:string -> reason:string -> retryable:bool -> t -> t
+  keeper:string -> failure:Observed.failure -> t -> t
 val mark_chat_history_stale : keeper:string -> t -> t

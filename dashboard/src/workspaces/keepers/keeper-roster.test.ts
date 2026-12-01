@@ -140,6 +140,20 @@ describe('a roster row', () => {
     })
   })
 
+  it('identifies an inactive Keeper before its backlog and omits listed-only rows from idle waiting', () => {
+    const idleInventory = { ...waiting(5), state: 'idle' } as const
+    const seen = rows([
+      keeper('stopped', { keepalive_running: false, waiting_summary: waiting(59) }),
+      keeper('paused', { paused: true, keepalive_running: false, waiting_summary: { unavailable: true, reason: null } }),
+      keeper('idle-with-schedules', { waiting_summary: idleInventory }),
+      keeper('manual-turn', { keepalive_running: false, active_turn: turn([tool('Execute', 'executing')]) }),
+    ])
+    expect(seen.get('stopped')).toMatchObject({ line: '자동 실행 꺼짐 · 대기 59 · rt-1' })
+    expect(seen.get('paused')).toMatchObject({ line: '일시정지 · 대기 목록 읽기 실패 · rt-1' })
+    expect(seen.get('idle-with-schedules')).toMatchObject({ line: 'rt-1' })
+    expect(seen.get('manual-turn')).toMatchObject({ line: 'Execute' })
+  })
+
   it('names one open tool and counts the rest, each a part of its own, and leaves where the call stands to the hover', () => {
     const seen = rows([
       keeper('a-several', {

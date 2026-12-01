@@ -644,7 +644,11 @@ let context ~binary:_ ~net ~base_path request =
               | Error _ -> None
               | Ok catalog ->
                 let entries = Llm_provider.Model_catalog.model_entries catalog in
-                (match Runtime_model_context_metadata.find ~provider_id:id ~model entries with
+                let catalog_provider_id =
+                  Option.fold ~none:id ~some:Runtime_schema.catalog_provider_id
+                    (declared_provider config id)
+                in
+                (match Runtime_model_context_metadata.find ~provider_id:catalog_provider_id ~model entries with
                  | Some _ as found -> found
                  | None ->
                    (match choice with

@@ -80,15 +80,15 @@ type resolved =
   }
 
 (** Resolves every reading in the order the attempts started and the
-    readings were seen, each against the cursor the one before it left, so a
-    conversation's deltas add up to its last count minus the cursor the turn
+    readings were seen, each against that runtime and conversation's cursor,
+    so its deltas add up to its last count minus the cursor the turn
     started from. A reading whose count was replaced leaves its conversation's
     cursor at zero, where the next count starts. *)
 val resolve
-  :  cursor:Keeper_usage_resolution.cursor option
+  :  cursor:Keeper_usage_resolution.cursors
   -> observed_at:float
   -> attempt list
-  -> resolved list * Keeper_usage_resolution.cursor option
+  -> resolved list * Keeper_usage_resolution.cursors
 
 (** A successful turn's readings, resolved in order: the one its result
     reports, every other, and the cursor they leave. *)
@@ -100,11 +100,11 @@ type turn_resolution =
   ; other_readings : resolved list
         (** Every earlier conversation or response of that attempt, and
             every attempt that lost to it: spend beside the turn's. *)
-  ; cursor : Keeper_usage_resolution.cursor option
+  ; cursor : Keeper_usage_resolution.cursors
   }
 
 val resolve_turn
-  :  cursor:Keeper_usage_resolution.cursor option
+  :  cursor:Keeper_usage_resolution.cursors
   -> observed_at:float
   -> attempt list
   -> turn_resolution

@@ -100,7 +100,7 @@ val update_metrics_from_result :
   latency_ms:int ->
   observation:Keeper_world_observation.world_observation ->
   usage_resolution:Keeper_usage_resolution.t ->
-  usage_cursor:Keeper_usage_resolution.cursor option ->
+  usage_cursor:Keeper_usage_resolution.cursors ->
   ?is_autonomous_turn:bool ->
   Keeper_agent_run.run_result ->
   Keeper_meta_contract.keeper_meta
@@ -124,7 +124,7 @@ val update_metrics_from_failure :
 val with_attempt_spend :
   Keeper_meta_contract.keeper_meta ->
   resolved:Keeper_turn_spend.resolved list ->
-  usage_cursor:Keeper_usage_resolution.cursor option ->
+  usage_cursor:Keeper_usage_resolution.cursors ->
   Keeper_meta_contract.keeper_meta
 
 

@@ -32,6 +32,18 @@ type cursor =
   ; cumulative : sample
   }
 
+(** The latest cumulative sample per runtime and conversation. *)
+type cursors
+
+val empty_cursors : cursors
+val find_cursor : cursors -> runtime_id:string -> conversation_id:string -> cursor option
+val set_cursor : cursors -> cursor -> cursors
+(** The stored field uses null for no cursor, an object for one, and a
+    list of objects for multiple conversations. The parser rejects duplicate
+    runtime/conversation identities. *)
+val cursors_to_json : cursors -> Yojson.Safe.t
+val cursors_of_json : Yojson.Safe.t -> (cursors, string) result
+
 type status =
   | Exact
   | Usage_missing
@@ -77,3 +89,11 @@ val resolve :
   observation:sample option ->
   observed_at:float ->
   t * cursor option
+
+(** Resolve and advance only the cursor belonging to the observed conversation. *)
+val resolve_in :
+  cursor:cursors ->
+  basis:basis ->
+  observation:sample option ->
+  observed_at:float ->
+  t * cursors

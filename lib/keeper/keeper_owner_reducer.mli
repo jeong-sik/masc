@@ -34,7 +34,7 @@ type turn_runtime_delta =
   ; next_keeper_id : Keeper_id.Uid.t option
   ; next_trace_id : Keeper_id.Trace_id.t
   ; proactive_observation : Keeper_meta_contract.proactive_runtime observed_change
-  ; usage_cursor : Keeper_usage_resolution.cursor option observed_change
+  ; usage_cursor : Keeper_usage_resolution.cursors observed_change
   ; last_usage_resolution : Keeper_usage_resolution.t option observed_change
   ; message_scope_ack_id : string option observed_change
   ; updated_at : string

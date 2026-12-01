@@ -24,5 +24,5 @@ val update_metrics_from_failure :
 val with_attempt_spend :
   Keeper_meta_contract.keeper_meta ->
   resolved:Keeper_turn_spend.resolved list ->
-  usage_cursor:Keeper_usage_resolution.cursor option ->
+  usage_cursor:Keeper_usage_resolution.cursors ->
   Keeper_meta_contract.keeper_meta

@@ -8230,7 +8230,7 @@ let test_production_keeper_reports_codex_token_usage () =
                 (Runtime_usage_scope.to_string result.usage_scope);
               (match
                  (Keeper_turn_spend.resolve_turn
-                    ~cursor:None
+                    ~cursor:Keeper_usage_resolution.empty_cursors
                     ~observed_at:0.0
                     settlement.Keeper_agent_run.spend)
                    .turn_reading
@@ -8681,7 +8681,8 @@ let test_production_keeper_resolves_a_resumed_codex_turn_against_its_thread () =
            ; resumed_item_completed; resumed_token_usage_updated; resumed_turn_completed ]
        in
        let first_turn =
-         Keeper_turn_spend.resolve_turn ~cursor:None ~observed_at:0.0 first
+         Keeper_turn_spend.resolve_turn ~cursor:Keeper_usage_resolution.empty_cursors
+           ~observed_at:0.0 first
        in
        let second_turn =
          Keeper_turn_spend.resolve_turn ~cursor:first_turn.cursor ~observed_at:0.0 second

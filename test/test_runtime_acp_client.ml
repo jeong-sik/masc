@@ -6915,6 +6915,127 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
     (List.length (observed_tool_calls () |> to_list))
 ;;
 
+(* Mistral Vibe 3.1.0 sends the session's running totals in every
+   [usage_update] (vibe/acp/agent.py, _send_usage_update). Two prompts of one
+   session: the second spends the 600 input tokens it added, not the
+   session's 1,600 again. *)
+let test_vibe_session_totals_spend_what_each_prompt_added () =
+  let prompt ~driver ~model ~position ~turn_count counts =
+    let reports_rev = ref [] in
+    let on_acp_event, _, _, _, _ =
+      Keeper_acp_runtime.For_testing.project_stream_for_testing
+        ~position
+        ~on_usage_report:(fun report -> reports_rev := report :: !reports_rev)
+        ~driver
+        ~mcp_server_name:(bridge_name_of driver)
+        ~model
+        ~session_id:"acp-session"
+        ~turn_count
+        ~native_posture:Runtime_native_tools.Native_read
+        ~allowed_tool_names:[]
+        ()
+    in
+    List.iter
+      (fun (prompt_tokens, completion_tokens) ->
+         on_acp_event
+           (Runtime_acp_client.Usage_updated
+              { used = Some 500
+              ; size = Some 400000
+              ; prompt_tokens = Some prompt_tokens
+              ; completion_tokens = Some completion_tokens
+              ; cached_tokens = None
+              ; cached_write_tokens = None
+              ; thought_tokens = None
+              ; total_tokens = Some (prompt_tokens + completion_tokens)
+              }))
+      counts;
+    List.rev !reports_rev
+  in
+  let spend ~runtime_id ~cursor reports =
+    let started =
+      Keeper_turn_spend.start_attempt
+        Keeper_turn_spend.empty
+        ~routing_run_id:"run-acp"
+        ~runtime_id
+        ~lane_attempt_index:0
+    in
+    let spent =
+      List.fold_left
+        (fun t report ->
+           match Keeper_turn_spend.observe_client_report t report with
+           | Ok t -> t
+           | Error Keeper_turn_spend.No_attempt_started -> fail "a report found no attempt")
+        started
+        reports
+    in
+    Keeper_turn_spend.resolve ~cursor ~observed_at:0.0 (Keeper_turn_spend.attempts spent)
+  in
+  let input_deltas resolved =
+    List.map
+      (fun (r : Keeper_turn_spend.resolved) ->
+         Option.map
+           (fun (delta : Keeper_usage_resolution.sample) -> delta.input_tokens)
+           r.resolution.delta)
+      resolved
+  in
+  let all_scoped scope reports =
+    List.for_all
+      (fun (report : Keeper_client_usage_report.t) -> report.usage_scope = scope)
+      reports
+  in
+  let vibe = prompt ~driver:Runtime_acp_client.Mistral_vibe ~model:"mistral-large-4-0-3" in
+  let vibe_spend = spend ~runtime_id:"vibe_acp.acp-vibe-mistral-large-4" in
+  let first = vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ] in
+  check bool "every Vibe report is the session's running total" true
+    (all_scoped Runtime_usage_scope.Conversation_cumulative first);
+  let first_spent, cursor =
+    vibe_spend ~cursor:Keeper_usage_resolution.empty_cursors first
+  in
+  check (list (option int)) "the session's first prompt spends its count" [ Some 1000 ]
+    (input_deltas first_spent);
+  let second =
+    vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 1300, 60; 1600, 80 ]
+  in
+  let alternate_spend = spend ~runtime_id:"alternate-vibe" in
+  let alternate_first =
+    vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 500, 25 ]
+  in
+  let _, cursor = alternate_spend ~cursor alternate_first in
+  let cursor =
+    match Keeper_usage_resolution.cursors_of_json
+      (Keeper_usage_resolution.cursors_to_json cursor)
+    with
+    | Ok cursor -> cursor
+    | Error message -> fail message
+  in
+  let second_spent, cursor = vibe_spend ~cursor second in
+  check (list (option int))
+    "the original session keeps its baseline across runtime switches and reload"
+    [ Some 600 ] (input_deltas second_spent);
+  let alternate_second =
+    vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 800, 40 ]
+  in
+  let alternate_spent, _ = alternate_spend ~cursor alternate_second in
+  check (list (option int)) "the alternate session keeps its own baseline"
+    [ Some 300 ] (input_deltas alternate_spent);
+  (* Antigravity starts each prompt's counts from zero: a resumed prompt spends
+     its own count, even one below the prompt before it. *)
+  let agy = prompt ~driver:Runtime_acp_client.Antigravity ~model:"gemini-4-neon-medium" in
+  let agy_spend = spend ~runtime_id:"antigravity_acp.acp-agy-gemini-4-neon-medium" in
+  let agy_first =
+    agy ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ]
+  in
+  check bool "every Antigravity report is the prompt's total" true
+    (all_scoped Runtime_usage_scope.Turn_total agy_first);
+  let _, agy_cursor =
+    agy_spend ~cursor:Keeper_usage_resolution.empty_cursors agy_first
+  in
+  let agy_second = agy ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 300, 10 ] in
+  let agy_second_spent, _ = agy_spend ~cursor:agy_cursor agy_second in
+  check (list (option int)) "a per-prompt host's next prompt spends its own count" [ Some 300 ]
+    (input_deltas agy_second_spent)
+;;
+
 let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal () =
   let events_rev = ref [] in
   let native_completions_rev = ref [] in
@@ -8186,9 +8307,12 @@ for line in sys.stdin:
         }})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": sid,
-            "update": {"sessionUpdate": "usage_update", "used": 1500, "size": 200000}
+            "update": {"sessionUpdate": "usage_update", "used": 1500, "size": 200000,
+                       "_meta": {"inputTokens": 1500}}
         }})
-        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "stopReason": "end_turn", "usage": {"inputTokens": 1600}
+        }})
     elif method == "session/close":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif mid is not None:
@@ -8196,7 +8320,7 @@ for line in sys.stdin:
 |}
 ;;
 
-let test_streamed_usage_keeps_an_unsent_cache_write_unreported () =
+let test_partial_session_usage_preserves_last_complete_sample () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-streamed-cache-" "" in
   let mock_script = Filename.concat tmp "mock_streamed_cache.py" in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc streamed_cache_mock_script);
@@ -8236,6 +8360,8 @@ let test_streamed_usage_keeps_an_unsent_cache_write_unreported () =
             let usage = result.Runtime_acp_client.usage in
             check int "input from the frames" 1000 usage.Runtime_acp_client.input_tokens;
             check int "output from the frames" 200 usage.Runtime_acp_client.output_tokens;
+            check (option int) "latest context occupancy" (Some 1500)
+              usage.Runtime_acp_client.context_used;
             check (option int) "the cache read the first frame sent" (Some 300)
               usage.Runtime_acp_client.cached_read_tokens;
             check (option int) "no frame sent a cache write" None
@@ -8701,6 +8827,8 @@ let () =
             `Quick test_layer4_classify_prompt_error_usage_context_and_process_config_hash
         ; test_case "Layer 4 SSE framing, InputJsonSnapshot, native tool callbacks & zero-usage suppression"
             `Quick test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage
+        ; test_case "Vibe session totals spend what each prompt added"
+            `Quick test_vibe_session_totals_spend_what_each_prompt_added
         ; test_case "anonymous one-shot native tool closes own block without empty-id MCP theft"
             `Quick test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal
         ; test_case "Tool_call_updated monotonic escalation re-evaluates effect fence"
@@ -8720,8 +8848,8 @@ let () =
     ; ( "session_context"
       , [ test_case "a usage_update after the prompt response stays with the session" `Quick
             test_a_usage_update_after_the_prompt_response_stays_with_the_session
-        ; test_case "streamed usage keeps an unsent cache write unreported" `Quick
-            test_streamed_usage_keeps_an_unsent_cache_write_unreported
+        ; test_case "partial session usage preserves the last complete sample" `Quick
+            test_partial_session_usage_preserves_last_complete_sample
         ] )
     ; ( "muse_usage_journal"
       , [ test_case "prompt reads its token counts from the host journal" `Quick

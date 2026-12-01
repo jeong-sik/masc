@@ -495,6 +495,50 @@ let usage_is_nonzero (u : Agent_core.Types.api_usage) =
   || u.cache_read_input_tokens > 0
 ;;
 
+(* What the host's counts cover, as the spend ledger reads them. A session's
+   running total is a conversation counter: the turn spent its difference from
+   the count the turn before it left, not the whole total again. *)
+let usage_scope_of_driver driver =
+  match (Acp.profile_of_driver driver).usage_count_span with
+  | Acp.Counts_per_prompt -> Runtime_usage_scope.Turn_total
+  | Acp.Counts_per_session -> Runtime_usage_scope.Conversation_cumulative
+;;
+
+(* A host count as the spend ledger's report, or [None] when it carries no
+   tokens. The stream's [usage_update] frames and the prompt result both
+   report through here. The ledger keys a session's running total by its
+   conversation and a prompt's total by its response, so if the two read one
+   count under different spans the turn would be settled twice. *)
+let client_usage_report
+      ~driver
+      ~official_turn
+      ~response_id
+      ~model
+      ~conversation_id
+      ~position
+      ~vendor_total_tokens
+      (raw : Acp.usage)
+  =
+  let usage = api_usage_of_acp_usage ~driver raw in
+  if usage_is_nonzero usage
+  then
+    Some
+      { Keeper_client_usage_report.official_turn
+      ; response_id
+      ; model
+      ; conversation_id
+      ; position
+      ; usage_scope = usage_scope_of_driver driver
+      ; count =
+          Keeper_client_usage_report.Running_count
+            (Keeper_client_usage_report.counts_of_usage
+               usage
+               ~reported:(reported_cache_usage_of_acp_usage raw))
+      ; vendor_total_tokens
+      }
+  else None
+;;
+
 (* A Muse turn's token counts come from the host's session journal. The ledger
    and the response hold the sum of the model requests, the approval reviews
    and the observers' requests; this line is where the three can be told
@@ -1776,22 +1820,17 @@ let make_stream_projection
            ; total_tokens = Option.value total_tokens ~default:0
            }
          in
-         let usage = api_usage_of_acp_usage ~driver raw in
-         let reported = reported_cache_usage_of_acp_usage raw in
-         if usage_is_nonzero usage
-         then
+         Option.iter
            report
-             { Keeper_client_usage_report.official_turn
-             ; response_id = turn_id
-             ; model
-             ; conversation_id = session_id
-             ; position
-             ; usage_scope = Runtime_usage_scope.Turn_total
-             ; count =
-                 Keeper_client_usage_report.Running_count
-                   (Keeper_client_usage_report.counts_of_usage usage ~reported)
-             ; vendor_total_tokens = total_tokens
-             }
+           (client_usage_report
+              ~driver
+              ~official_turn
+              ~response_id:turn_id
+              ~model
+              ~conversation_id:session_id
+              ~position
+              ~vendor_total_tokens:total_tokens
+              raw)
        | _ -> ())
     | Acp.Tool_call_started { tool_call_id; title; kind = _; status; raw_input; identity } ->
       observe_activity ();
@@ -4113,23 +4152,22 @@ let run_without_lifecycle
         let nonzero_usage = usage_is_nonzero usage in
         log_usage_source ~keeper_name ~turn_id prompt_res.usage_source;
         (match on_usage_report with
-         | Some report when nonzero_usage ->
-           report
-             { Keeper_client_usage_report.official_turn = hook_turn_count
-             ; response_id = turn_id
-             ; model = effective_model
-             ; conversation_id = session_id
-             ; position =
-                 (if resumed
-                  then Keeper_usage_resolution.Resumed
-                  else Keeper_usage_resolution.Fresh)
-             ; usage_scope = Runtime_usage_scope.Turn_total
-             ; count =
-                 Keeper_client_usage_report.Running_count
-                   (Keeper_client_usage_report.counts_of_usage usage ~reported:reported_cache)
-             ; vendor_total_tokens = Some prompt_res.usage.total_tokens
-             }
-         | Some _ | None -> ());
+         | Some report ->
+           Option.iter
+             report
+             (client_usage_report
+                ~driver:config.driver
+                ~official_turn:hook_turn_count
+                ~response_id:turn_id
+                ~model:effective_model
+                ~conversation_id:session_id
+                ~position:
+                  (if resumed
+                   then Keeper_usage_resolution.Resumed
+                   else Keeper_usage_resolution.Fresh)
+                ~vendor_total_tokens:(Some prompt_res.usage.total_tokens)
+                prompt_res.usage)
+         | None -> ());
         let media_blocks =
           List.map
             (fun (media : Acp.media_output) ->
@@ -4281,7 +4319,7 @@ let run_without_lifecycle
             ~capture
             ~attempt_details_source:("acp_" ^ Acp.driver_to_string config.driver)
             ~agent_core_internal_runtime_allowed:false
-            ~usage_scope:Runtime_usage_scope.Turn_total
+            ~usage_scope:(usage_scope_of_driver config.driver)
             ?request_context:
               (held_context_of_usage prompt_res.usage)
             ()
@@ -4690,6 +4728,7 @@ module For_testing = struct
   let project_stream_for_testing
         ?(server_isolation = Acp.Shared_or_multi_server)
         ?official_turn
+        ?(position = Keeper_usage_resolution.Fresh)
         ?on_effect_attempted
         ?on_native_action
         ?on_native_tool_completion
@@ -4724,7 +4763,7 @@ module For_testing = struct
         ~session_id
         ~turn_count
         ~official_turn:(Option.value official_turn ~default:turn_count)
-        ~position:Keeper_usage_resolution.Fresh
+        ~position
         ~native_posture
         ~allowed_tool_names
         ~receipts

@@ -145,6 +145,10 @@ type usage_channel =
   | Usage_in_muse_session_journal
   | Usage_in_grok_prompt_meta
 
+type usage_count_span =
+  | Counts_per_prompt
+  | Counts_per_session
+
 type compaction_record =
   | Compaction_in_usage
   | Compaction_in_kimi_session_record
@@ -211,6 +215,7 @@ type driver_profile =
   ; input_accounting : input_accounting
   ; output_accounting : output_accounting
   ; usage_channel : usage_channel
+  ; usage_count_span : usage_count_span
   ; compaction_record : compaction_record
   ; supports_skills_dir_flag : bool
   ; mode_for_native_none : string
@@ -259,6 +264,7 @@ let profile_of_driver = function
     ; input_accounting = Exclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_over_acp
+    ; usage_count_span = Counts_per_prompt
     ; compaction_record = Compaction_in_usage
     ; supports_skills_dir_flag = false
     ; mode_for_native_none = "default"
@@ -292,6 +298,7 @@ let profile_of_driver = function
     ; input_accounting = Inclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_over_acp
+    ; usage_count_span = Counts_per_prompt
     ; compaction_record = Compaction_in_kimi_session_record
     ; supports_skills_dir_flag = true
     ; mode_for_native_none = "default"
@@ -334,6 +341,7 @@ let profile_of_driver = function
     ; input_accounting = Inclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_over_acp
+    ; usage_count_span = Counts_per_session
     ; compaction_record = Compaction_in_usage
     ; supports_skills_dir_flag = false
     ; mode_for_native_none = "ask"
@@ -431,6 +439,7 @@ let profile_of_driver = function
     ; input_accounting = Inclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_in_muse_session_journal
+    ; usage_count_span = Counts_per_prompt
     ; compaction_record = Compaction_in_usage
     ; supports_skills_dir_flag = false
     (* Modes advertised by session/new: allowAll, promptUnmatched, onRequest
@@ -511,6 +520,7 @@ let profile_of_driver = function
     ; input_accounting = Inclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_in_grok_prompt_meta
+    ; usage_count_span = Counts_per_prompt
     ; compaction_record = Compaction_in_usage
     ; supports_skills_dir_flag = false
     (* session/new advertises no modes. session/set_mode answers {} for
@@ -2791,10 +2801,14 @@ let parse_prompt_usage result_json =
     }
 ;;
 
+let grok_prompt_usage_payload result_json =
+  Option.bind (json_field "_meta" result_json) (json_field "usage")
+;;
+
 (* Grok Build puts the turn's counts in the prompt result's [_meta.usage],
    named [cacheCreationTokens] and [reasoningTokens]. *)
 let parse_grok_prompt_usage result_json =
-  match Option.bind (json_field "_meta" result_json) (json_field "usage") with
+  match grok_prompt_usage_payload result_json with
   | None -> empty_usage
   | Some u ->
     let i k = Option.value (json_int_opt k u) ~default:0 |> nonneg in
@@ -2816,9 +2830,23 @@ let parse_grok_prompt_usage result_json =
     }
 ;;
 
-let parse_prompt_usage_of_channel = function
-  | Usage_over_acp | Usage_in_muse_session_journal -> parse_prompt_usage
-  | Usage_in_grok_prompt_meta -> parse_grok_prompt_usage
+let valid_usage_counts span input output =
+  match span, input, output with
+  | Counts_per_prompt, _, _ -> true
+  | Counts_per_session, Some input, Some output -> input >= 0 && output >= 0
+  | Counts_per_session, _, _ -> false
+;;
+
+let parse_prompt_usage_of_profile profile result_json =
+  let payload, parse =
+    match profile.usage_channel with
+    | Usage_over_acp | Usage_in_muse_session_journal -> json_field "usage", parse_prompt_usage
+    | Usage_in_grok_prompt_meta -> grok_prompt_usage_payload, parse_grok_prompt_usage
+  in
+  let count key = Option.bind (payload result_json) (json_int_opt key) in
+  if valid_usage_counts profile.usage_count_span (count "inputTokens") (count "outputTokens")
+  then parse result_json
+  else empty_usage
 ;;
 
 let capability_present key json =
@@ -5500,6 +5528,7 @@ let prompt
   let last_context_size = ref None in
   let context_readings = ref [] in
   let streamed_usage = ref empty_usage in
+  let profile = profile_of_driver t.driver in
   let append_bounded buf s =
     let remaining = max_prompt_stream_bytes - Buffer.length buf in
     if remaining > 0
@@ -5560,23 +5589,27 @@ let prompt
         | Some u when u > 0 -> context_readings := u :: !context_readings
         | Some _ | None -> ());
        (match size with Some _ as s -> last_context_size := s | None -> ());
-       let prev = !streamed_usage in
-       streamed_usage :=
-         { input_tokens = Option.value prompt_tokens ~default:prev.input_tokens
-         ; output_tokens = Option.value completion_tokens ~default:prev.output_tokens
-         ; cached_read_tokens =
-             (match cached_tokens with
-              | Some _ -> cached_tokens
-              | None -> prev.cached_read_tokens)
-         ; cached_write_tokens =
-             (match cached_write_tokens with
-              | Some _ -> cached_write_tokens
-              | None -> prev.cached_write_tokens)
-         ; thought_tokens = Option.value thought_tokens ~default:prev.thought_tokens
-         ; total_tokens = Option.value total_tokens ~default:prev.total_tokens
-         ; context_used = !last_context_used
-         ; context_size = !last_context_size
-         });
+       (* A partial session total is not a new baseline. Keep the last complete
+          sample and track context occupancy independently. *)
+       if valid_usage_counts profile.usage_count_span prompt_tokens completion_tokens
+       then (
+         let prev = !streamed_usage in
+         streamed_usage :=
+           { input_tokens = Option.value prompt_tokens ~default:prev.input_tokens
+           ; output_tokens = Option.value completion_tokens ~default:prev.output_tokens
+           ; cached_read_tokens =
+               (match cached_tokens with
+                | Some _ -> cached_tokens
+                | None -> prev.cached_read_tokens)
+           ; cached_write_tokens =
+               (match cached_write_tokens with
+                | Some _ -> cached_write_tokens
+                | None -> prev.cached_write_tokens)
+           ; thought_tokens = Option.value thought_tokens ~default:prev.thought_tokens
+           ; total_tokens = Option.value total_tokens ~default:prev.total_tokens
+           ; context_used = !last_context_used
+           ; context_size = !last_context_size
+           }));
     on_event event
   in
   let turn_mcp_server_name =
@@ -5611,9 +5644,7 @@ let prompt
              |> Option.map parse_stop_reason
              |> Option.value ~default:End_turn
            in
-           let raw_usage =
-             parse_prompt_usage_of_channel (profile_of_driver t.driver).usage_channel json
-           in
+           let raw_usage = parse_prompt_usage_of_profile profile json in
            let merged_usage =
              if raw_usage.total_tokens > 0
                 || raw_usage.input_tokens > 0

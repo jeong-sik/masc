@@ -213,7 +213,7 @@ let accounted_meta name : Meta.keeper_meta =
   ; runtime =
       { meta.runtime with
         usage = { meta.runtime.usage with total_cost_usd }
-      ; usage_cursor = Some cursor
+      ; usage_cursor = Usage.set_cursor Usage.empty_cursors cursor
       ; last_usage_resolution = Some resolution
       }
   }
@@ -1011,7 +1011,7 @@ let test_read_back_of_a_decoded_meta_is_that_meta () =
     Alcotest.(check bool)
       (label ^ ": the file's usage cursor was decoded")
       true
-      (Option.is_some decoded.runtime.usage_cursor);
+      (decoded.runtime.usage_cursor <> Usage.empty_cursors);
     check_same_meta label decoded (read_back label decoded)
   | Ok None -> Alcotest.fail "the fixture file holds no meta"
   | Error detail -> Alcotest.failf "the fixture file did not read: %s" detail

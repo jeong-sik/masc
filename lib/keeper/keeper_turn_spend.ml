@@ -190,7 +190,8 @@ let zero_count : Keeper_usage_resolution.sample =
 let cursor_after (reading : reading) cursor =
   match reading.count_after, reading.basis with
   | Count_restarts_from_zero, Keeper_usage_resolution.Conversation_counter { runtime_id; conversation_id; _ } ->
-    Some { Keeper_usage_resolution.runtime_id; conversation_id; cumulative = zero_count }
+    Keeper_usage_resolution.set_cursor cursor
+      { runtime_id; conversation_id; cumulative = zero_count }
   | ( Count_restarts_from_zero
     , ( Keeper_usage_resolution.Per_request
       | Keeper_usage_resolution.Turn_total
@@ -208,7 +209,7 @@ let resolve_by_attempt ~cursor ~observed_at attempts =
            List.fold_left
              (fun (resolved_rev, cursor) (reading : reading) ->
                 let resolution, cursor =
-                  Keeper_usage_resolution.resolve
+                  Keeper_usage_resolution.resolve_in
                     ~cursor
                     ~basis:reading.basis
                     ~observation:reading.observation
@@ -241,7 +242,7 @@ let resolve ~cursor ~observed_at attempts =
 type turn_resolution =
   { turn_reading : resolved option
   ; other_readings : resolved list
-  ; cursor : Keeper_usage_resolution.cursor option
+  ; cursor : Keeper_usage_resolution.cursors
   }
 
 let resolve_turn ~cursor ~observed_at attempts =

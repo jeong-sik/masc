@@ -135,8 +135,9 @@ type output_accounting =
 
 type usage_channel =
   | Usage_over_acp
-      (** The host reports a prompt's token counts in the [session/prompt]
-          result or in [usage_update] frames. [usage_update.used], ACP's
+      (** The host reports token counts in the [session/prompt] result or in
+          [usage_update] frames, over the span its {!usage_count_span} names:
+          the prompt or the session. [usage_update.used], ACP's
           "tokens currently in context", is the newest model request's input
           plus output as the provider counted them: checked on 2026-11-26
           against the request logs of Antigravity 1.5.16 and Kimi Code 2.7.2
@@ -153,6 +154,32 @@ type usage_channel =
       (** The host reports the turn's counts, summed over its model calls, in
           the [session/prompt] result's [_meta.usage] (Grok Build 1.0.92). It
           sends no [usage_update], so [context_used] stays unknown. *)
+
+(** How far a host's token counts reach back: to the start of the prompt or
+    to the start of the session. The spend ledger takes a prompt's count as
+    the turn's total, and a session's count as a running total whose turn is
+    the difference from the count the turn before it left. That count is the
+    Keeper's usage cursor. A turn that resumes a session whose count the
+    cursor does not hold, because it names another runtime or session or is
+    absent, spends nothing ([Baseline_missing]) and moves the cursor to its
+    own count. *)
+type usage_count_span =
+  | Counts_per_prompt
+      (** Each prompt's counts start from zero. In the cost ledger of
+          2026-11-01..12-01, a conversation's prompt counts go up and down in
+          77 of 91 Muse Code and 7 of 10 Grok Build conversations of two or
+          more prompts, and in the one such Antigravity conversation. Kimi
+          Code's prompts there carry no count. *)
+  | Counts_per_session
+      (** The counts only grow over the session: every [usage_update] and the
+          [session/prompt] result carry the session's totals so far. Mistral
+          Vibe 3.1.0 sends [stats.session_prompt_tokens],
+          [session_completion_tokens] and [session_cached_tokens] as
+          [usage_update._meta] and as the prompt result's [usage]
+          ([vibe/acp/agent.py], [_send_usage_update] and [_usage]), and a
+          loaded session starts from the totals it saved ([_seed_stats]). In
+          the cost ledger of 2026-11-01..12-01 the counts of all 200 Vibe
+          conversations of two or more prompts only grow. *)
 
 (** Where {!prompt} sees that the host compacted its own session. *)
 type compaction_record =
@@ -259,6 +286,7 @@ type driver_profile =
   ; input_accounting : input_accounting
   ; output_accounting : output_accounting
   ; usage_channel : usage_channel
+  ; usage_count_span : usage_count_span
   ; compaction_record : compaction_record
   ; supports_skills_dir_flag : bool
   ; mode_for_native_none : string

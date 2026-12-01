@@ -1,12 +1,6 @@
-(** Keeper prompt and provider-input reads for the dashboard: the last prompt
-    the keeper was told, and what one turn's request to the provider held. *)
-
-val handle_last_prompt_get :
-  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Answer [GET /api/v1/keepers/<name>/last-prompt] with the keeper's latest
-    assembled prompt capture from the dated history store. A keeper with no
-    capture answers 404, an invalid keeper name 400, and a corrupt store or
-    missing blob 503. *)
+(** Keeper prompt and provider-input reads for the dashboard: turn-indexed
+    prompt captures, turn-to-turn diffs, and what one turn's request to the
+    provider held. *)
 
 val handle_prompt_captures_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit

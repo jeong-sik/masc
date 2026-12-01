@@ -185,14 +185,37 @@ describe('prompt capture wire decoders', () => {
   })
 
   it('reads every block id the server names', () => {
-    const blocks = PROMPT_BLOCK_IDS.map((id) => ({ id, bytes: 0, text: '' }))
+    const blocks = PROMPT_BLOCK_IDS.map((id) => ({
+      id,
+      bytes: 0,
+      text: '',
+      sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      destination: 'extra_context',
+    }))
     expect(decodePromptCapture(capture({ blocks })).blocks).toHaveLength(15)
   })
 
   it('refuses unknown block ids, unknown destinations, unknown schemas, and missing fields', () => {
-    expect(() => decodePromptCapture(capture({ blocks: [{ id: 'block', bytes: 1, text: 'x' }] }))).toThrow()
+    expect(() =>
+      decodePromptCapture(
+        capture({ blocks: [{ id: 'block', bytes: 1, text: 'x', sha256: 'a'.repeat(64), destination: 'extra_context' }] }),
+      ),
+    ).toThrow()
+    expect(() =>
+      decodePromptCapture(
+        capture({ blocks: [{ id: 'dynamic_context', bytes: 1, text: 'x', sha256: 'a'.repeat(64), destination: 'unknown' }] }),
+      ),
+    ).toThrow()
     expect(() => decodePromptCapture(capture({ schema: 'masc.prompt-capture.v99' }))).toThrow()
+    expect(() => decodePromptCapture(capture({ schema: undefined }))).toThrow()
+    expect(() => decodePromptCapture(capture({ turn_ref: undefined }))).toThrow()
     expect(() => decodePromptCapture(capture({ trace_id: undefined }))).toThrow()
+    expect(() =>
+      decodePromptCapture(capture({ blocks: [{ id: 'dynamic_context', bytes: 1, text: 'x', destination: 'extra_context' }] })),
+    ).toThrow()
+    expect(() =>
+      decodePromptCapture(capture({ blocks: [{ id: 'dynamic_context', bytes: 1, text: 'x', sha256: 'a'.repeat(64) }] })),
+    ).toThrow()
     expect(() => decodePromptCapture(capture({ blocks: [{ id: 'dynamic_context', text: 'x' }] }))).toThrow()
     expect(() => decodePromptCapture({ error: 'not captured' })).toThrow()
   })

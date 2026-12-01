@@ -13,7 +13,6 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 
 import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-chat-frame-position'
 import { decodeDiscordReplyOrigin } from './discord-reply'
-import { decodePromptCapture, type PromptCapture } from './prompt-capture-wire'
 import {
   decodeProviderInputPart,
   decodeProviderInputSnapshot,
@@ -2617,13 +2616,6 @@ export function fetchKeeperToolStatsApi(keeper: string, windowHours = 24, signal
         }
       },
     },
-  )
-}
-
-export function fetchKeeperLastPromptApi(keeper: string, signal?: AbortSignal): Promise<Result<PromptCapture, ApiError>> {
-  return apiGet<PromptCapture>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/last-prompt`,
-    { signal, decode: decodePromptCapture },
   )
 }
 

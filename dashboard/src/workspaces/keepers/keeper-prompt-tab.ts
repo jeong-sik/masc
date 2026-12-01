@@ -45,7 +45,6 @@ import {
 import {
   compareIndexEntries,
   PROMPT_BLOCK_IDS,
-  systemPromptBlocks,
   type BlockChangeBadge,
   type BlockDestination,
   type BlockDiff,
@@ -230,11 +229,6 @@ function formatBytes(n: number): string {
 function formatSignedBytes(delta: number): string {
   if (delta === 0) return '0 B'
   return `${delta > 0 ? '+' : ''}${delta.toLocaleString('en-US')} B`
-}
-
-function destinationOf(capture: PromptCapture): (id: PromptBlockId, explicit?: BlockDestination) => BlockDestination {
-  const inSystem = systemPromptBlocks(capture)
-  return (id, explicit) => explicit ?? (inSystem.has(id) ? 'system_prompt' : 'extra_context')
 }
 
 function partLabel(part: ProviderInputPart): string {
@@ -486,10 +480,9 @@ function Composition({ capture }: { readonly capture: PromptCapture }) {
 }
 
 function Flow({ capture, providerObs }: { readonly capture: PromptCapture; readonly providerObs: Observed<ProviderInputSnapshot> }) {
-  const destination = destinationOf(capture)
   const sum = (where: BlockDestination) =>
     capture.blocks
-      .filter((b) => destination(b.id, b.destination) === where)
+      .filter((b) => b.destination === where)
       .reduce((acc, b) => ({ count: acc.count + 1, bytes: acc.bytes + b.bytes }), { count: 0, bytes: 0 })
   const toSystem = sum('system_prompt')
   const toExtra = sum('extra_context')
@@ -538,11 +531,10 @@ function Blocks({
   readonly onOpenDiff: () => void
 }) {
   const total = capture.blocks.reduce((sum, b) => sum + b.bytes, 0)
-  const destination = destinationOf(capture)
   if (capture.blocks.length === 0) return html`<div class="kp-empty">이 턴에 기록된 블록이 없어요.</div>`
 
   const filtered = capture.blocks.filter((b) => {
-    const dest = destination(b.id, b.destination)
+    const dest = b.destination
     if (filter === 'memory') return MEMORY_BLOCK_IDS.has(b.id)
     if (filter === 'system') return dest === 'system_prompt'
     if (filter === 'extra') return dest === 'extra_context'
@@ -605,7 +597,7 @@ function Blocks({
                           ${b.bytes.toLocaleString('en-US')} bytes${total > 0 ? ` · ${Math.round((b.bytes / total) * 100)}%` : ''}
                         </span>
                         <span data-testid="keeper-prompt-block-destination" class="kpt-note-muted">
-                          → ${DESTINATION_LABELS[destination(b.id, b.destination)]}
+                          → ${DESTINATION_LABELS[b.destination]}
                         </span>
                         ${change && change.status !== 'unchanged' && html`
                           <span class="kpt-badge" data-tone=${change.status}>

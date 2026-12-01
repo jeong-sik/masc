@@ -272,29 +272,6 @@ let with_dashboard_surface surface = function
     json
 ;;
 
-let handle_last_prompt_get state req reqd name =
-  let config = Mcp_server.workspace_config state in
-  match
-    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      Keeper_prompt_capture.read ~config ~keeper:name
-      |> Result.map (fun capture ->
-        match Keeper_prompt_capture.to_json capture with
-        | `Assoc fields ->
-          `Assoc
-            (("keeper", `String name)
-             :: ("dashboard_surface", `String "/api/v1/keepers/:name/last-prompt")
-             :: fields)
-        | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as json
-          -> json))
-  with
-  | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
-  | Error error ->
-    Http.Response.json_value
-      ~status:(prompt_capture_error_status error)
-      (`Assoc [ "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
-      reqd
-;;
-
 let handle_prompt_captures_get state req reqd name =
   let bad_request detail =
     Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd

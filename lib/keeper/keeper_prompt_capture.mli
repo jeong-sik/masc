@@ -263,9 +263,6 @@ val index_schema : string
 val capture_schema : string
 val diff_schema : string
 
-(** Existing capture JSON projection (used by [/last-prompt] during Wave 1). *)
-val to_json : capture -> Yojson.Safe.t
-
 (** Versioned wire response JSON ([masc.prompt-capture.v1]) with [turn_ref],
     per-block [sha256], and [destination]. *)
 val capture_response_to_json : keeper:string -> capture -> Yojson.Safe.t

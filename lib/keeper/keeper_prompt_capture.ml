@@ -1301,35 +1301,6 @@ let diff_turns ~config ~keeper ~from_ref ~to_ref =
 
 (* --- Public JSON Projections --- *)
 
-let block_to_json (block : block) =
-  `Assoc
-    [ "id", `String (Prompt_block_id.to_string block.id)
-    ; "bytes", `Int (String.length block.text)
-    ; "text", `String block.text
-    ]
-;;
-
-let to_json capture =
-  `Assoc
-    [ "captured_at", `Float capture.captured_at
-    ; "trace_id", `String capture.trace_id
-    ; "absolute_turn", `Int capture.absolute_turn
-    ; "blocks", `List (List.map block_to_json capture.blocks)
-    ; ( "assembled"
-      , match capture.assembled with
-        | None -> `Null
-        | Some text -> `String text )
-    ; ( "assembled_bytes"
-      , `Int (match capture.assembled with None -> 0 | Some text -> String.length text) )
-    ; ( "system_prompt"
-      , match capture.system_prompt with
-        | None -> `Null
-        | Some text -> `String text )
-    ; ( "system_prompt_partition"
-      , Option.value ~default:`Null capture.system_prompt_partition )
-    ]
-;;
-
 let capture_response_to_json ~keeper capture =
   let turn_ref =
     Ids.Turn_ref.make ~trace_id:capture.trace_id ~absolute_turn:capture.absolute_turn

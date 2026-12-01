@@ -17,10 +17,11 @@
 - An account server with `shared_source` now relays `GET /api/v1/wiki`, `/api/v1/wiki/search` and `/api/v1/wiki/<slug>` to the shared wiki of that installation instead of answering `not_shared`. Only `tag`, `q` (or `query`) and `limit` go with the request; a search with no words answers 400 without asking. The wiki log, lint and writes stay closed (#55975).
 - `GET /api/v1/shared/attachments/<id>` serves a durable attachment that a chosen post, a comment on a chosen post or a chosen wiki page points at to a `CanReadShared` bearer. The stored bytes are served with byte ranges, `private, no-store` and no CORS header; query parameters do not transform them. Anything else answers 404 (#55976).
 - With `shared_source` set, a member's `GET /api/v1/published-artifacts` and `/<id>` on the account server read the artifacts the source installation chose (#55979). Only the path and the document's `revision` are sent. A `revision` that is not a positive integer is refused with the account server's own 400, and an id that is not an artifact id answers 404; neither is sent to the source installation.
+- Shared Board posts and comments carry an `attachments` list beside `attachment_ids`: the id, url, media type, kind, size, dimensions and file name of each durable attachment of the record that the store holds. The dashboard draws attachments from this list, so an account server's Board could not show them before (#55986). An id the store does not hold or cannot read has no entry and is logged.
 
 ### Changed
 
-- With `shared_source`, the wiki, published-artifact and attachment routes of the account server, the wiki `PUT` included, answer 404 `not_shared`, and the Board, wiki, artifact and attachment routes admit a person's session or read PAT but no service credential (#55958).
+- With `shared_source`, the wiki log, wiki lint, wiki `PUT` and attachment routes of the account server answer 404 `not_shared`, and the Board, wiki, artifact and attachment routes admit a person's session or read PAT but no service credential (#55958).
 - Every `[share] wiki_pages` entry must be a valid wiki page name other than `search`, whose path the shared search route has. Another entry makes the `[share]` table invalid, and every shared route answers 503 until it is corrected (#55965).
 - A triggered Discord turn writes the passive rows the gateway still holds before it reads the transcript. A passive row is still written by a job on the Keeper's ingress lane, so a reply being sent on that lane could otherwise leave an earlier message out of the turn's quote with nothing saying so. The gateway lists the write before it takes its next event and does not write on its own loop, which every Keeper shares. The list is held in memory, like the lane queue. A row a turn writes before the lane has looked a new channel's name up records the channel by its id (#55966).
 
@@ -30,6 +31,7 @@
 - The shared Board list no longer cuts `offset` at 5000, so a reader that follows `has_more` reaches every chosen post (#55959).
 - The shared artifact list reads nothing when no artifact is chosen, so an unreadable artifact directory no longer turns an empty choice into 503, and a chosen id with no artifact is logged (#55976).
 - `GET /api/v1/shared/attachments/<id>` answers 503 instead of 404 when no record that reads points at the attachment but something that did not read could: a Board posts or comments source that did not load whole, a chosen wiki page, or the wiki's page list. With no hearth and no wiki page chosen it answers 404 without reading the attachment store (#55978).
+- TUI: when a reconnect or change notice arrives during a harness read, the read of a board thread being opened, a chat history's first read or a browser tab list refreshed with `t`, and that read fails, the panel asks again instead of keeping a final failure. A board thread read again this way keeps its comment cursor (#55955).
 
 ### Internal
 

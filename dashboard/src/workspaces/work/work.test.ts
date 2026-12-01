@@ -993,6 +993,43 @@ describe('workspaces/work', () => {
     expect(shownTimes()).toEqual(['2시간 전', '12분 전', '3분 전'])
   })
 
+  it('opens both approval inputs in full and resets secret visibility for each request', async () => {
+    const source = `{ "command": "${'a'.repeat(5000)} --tail", "id": 9007199254740993, "credentials": {"key":"sample-secret"} }`
+    const masked = source.replace('"sample-secret"', '"[REDACTED]"')
+    const raw = (body: string) => new Response(body, { headers: { 'Content-Type': 'application/json' } })
+    globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
+      const url = String(request)
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+        return raw(`{"pending":[
+          {"approval_id":"one","tool_call_id":"t1","keeper":"k","tool":"shell-one","args":${JSON.stringify(source)}},
+          {"approval_id":"two","tool_call_id":"t2","keeper":"k","tool":"shell-two","args":${source}}
+        ]}`)
+      }
+      if (url.startsWith('/api/v1/dashboard/gate')) {
+        return raw(`{"approval_queue_state":{"state":"ready"},"approval_queue":[{"id":"gate","keeper_name":"k","tool_name":"gate-tool","sequence":1,"input":${source},"input_preview":"truncated…"}],"recent_resolved_state":{"state":"ready"},"recent_resolved":[]}`)
+      }
+      return jsonResponse(url.includes('/asks') ? { asks: [] } : { goals: [] })
+    }) as typeof fetch
+    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi()
+    const select = async (tool: string) => {
+      const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+        .find((button) => button.textContent?.includes(tool))!
+      row.click()
+      await flushUi()
+    }
+    await select('shell-one')
+    const preview = (id: string) => container.querySelector(`[data-testid="${id}"] pre`)?.textContent
+    expect(preview('inbox-tool-args')).toBe(masked)
+    container.querySelector<HTMLButtonElement>('[data-testid="inbox-tool-args"] button')!.click()
+    await flushUi()
+    expect(preview('inbox-tool-args')).toBe(source)
+    await select('shell-two')
+    expect(preview('inbox-tool-args')).toBe(masked)
+    await select('gate-tool')
+    expect(preview('inbox-gate-input')).toBe(masked)
+  })
+
   it('Unified Inbox wraps decisions in TargetLockedAction, drops earlier-epoch evidence, and allows clearing Keeper Ask drafts', async () => {
     const postCalls: { url: string; body: unknown }[] = []
     let waitForNewEpoch = false

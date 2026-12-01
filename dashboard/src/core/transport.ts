@@ -311,6 +311,7 @@ export function apiRequest<T>(opts: ApiRequestOptions<T>): Promise<Result<T, Api
 async function executeRequest<T>(
   opts: ApiRequestOptions<T>,
   readMutationBody?: (response: Response) => Promise<T>,
+  getBodyFormat: 'auto' | 'text' = 'auto',
 ): Promise<Result<T, ApiError>> {
   const method: HttpMethod = opts.method ?? 'GET'
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
@@ -342,13 +343,14 @@ async function executeRequest<T>(
 
     const baseHeaders = buildHeaders('GET', false, opts.headers)
     const resolvedUrl = resolveWorkspaceUrl(opts.path)
-    const hdrSig = headerSignature(baseHeaders)
+    const hdrSig = getBodyFormat + '\0' + headerSignature(baseHeaders)
     const etagEligible = opts.cache !== 'no-store' && !hasHeaderCI(opts.headers, 'if-none-match')
     const etagKey = `${resolvedUrl}\0${hdrSig}`
 
     // One-shot handoff of the /api/v1/dashboard/shell response already fetched by bootstrapAuthSession.
     if (
-      fetchImpl === globalThis.fetch
+      getBodyFormat === 'auto'
+      && fetchImpl === globalThis.fetch
       && !opts.headers
       && opts.cache !== 'no-store'
       && opts.path === '/api/v1/dashboard/shell'
@@ -442,7 +444,7 @@ async function executeRequest<T>(
           if (response.status !== 204 && response.status !== 304) {
             const contentType = response.headers.get('content-type') ?? ''
             try {
-              parsedBody = contentType.includes('application/json') || contentType === ''
+              parsedBody = (!response.ok || getBodyFormat === 'auto') && (contentType.includes('application/json') || contentType === '')
                 ? await response.json()
                 : await response.text()
             } catch (cause) {
@@ -737,9 +739,9 @@ async function executeRequest<T>(
 
 export function apiGet<T>(
   path: string,
-  opts: Omit<ApiRequestOptions<T>, 'method' | 'path' | 'body'> = {},
+  opts: Omit<ApiRequestOptions<T>, 'method' | 'path' | 'body'> & { readonly bodyFormat?: 'auto' | 'text' } = {},
 ): Promise<Result<T, ApiError>> {
-  return apiRequest<T>({ ...opts, method: 'GET', path })
+  return executeRequest<T>({ ...opts, method: 'GET', path }, undefined, opts.bodyFormat)
 }
 
 export function apiGetV2<T>(

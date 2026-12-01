@@ -52,7 +52,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { StructuredPayloadView } from '../../components/primitives/structured-payload'
+import { ApprovalInputPreview, readApprovalPayloads } from './approval-input-preview'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -210,7 +210,8 @@ export function decodeGatePayload(raw: unknown): {
           id: item.id,
           keeper: item.keeper,
           toolName: item.toolName,
-          inputPreview: asNonEmptyString(row.input_preview) ?? (row.input ? JSON.stringify(row.input) : null),
+          inputPreview: typeof row.input_preview === 'string' && row.input_preview.trim()
+            ? row.input_preview : (row.input === undefined ? null : JSON.stringify(row.input)),
           waitingSec: item.waitingSec,
           requestedAt: item.requestedAt,
           phase: decodeApprovalQueuePhase(row.phase),
@@ -330,7 +331,10 @@ function inboxEventTarget(source: InboxSource, payload: Record<string, unknown>)
 function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   const read = inboxReads[source]
   return resourceCache.fetch<unknown>(read.key, (signal) =>
-    apiGet<unknown>(read.path, { signal, decode: read.decode }),
+    source === 'tool_approval' || source === 'channel_gate'
+      ? apiGet<unknown>(read.path, { signal, bodyFormat: 'text',
+          decode: (text) => read.decode(readApprovalPayloads(text, source)) })
+      : apiGet<unknown>(read.path, { signal, decode: read.decode }),
   { ttlMs: 8_000, topics: read.topics, reason })
 }
 
@@ -1070,8 +1074,8 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span class="wk-kv-v tnum">${toolApprovalTimeoutText(selectedEntry.item, countdownNowMs)}</span>
               </div>
             </div>
-            <${StructuredPayloadView}
-              value=${selectedEntry.item.argsPreview}
+            <${ApprovalInputPreview} key=${selectedEntry.key}
+              source=${selectedEntry.item.argsPreview}
               label="도구 인자"
               testId="inbox-tool-args"
             />
@@ -1252,8 +1256,8 @@ export function InboxTab(props: WorkspaceViewProps) {
             `}
             ${selectedEntry.item.rationale && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.rationale} />`}
             ${selectedEntry.item.inputPreview && html`
-              <${StructuredPayloadView}
-                value=${selectedEntry.item.inputPreview}
+              <${ApprovalInputPreview} key=${selectedEntry.key}
+                source=${selectedEntry.item.inputPreview}
                 label="입력 페이로드"
                 testId="inbox-gate-input"
               />

@@ -27,6 +27,7 @@ describe('Extreme-payload layout containment & resize CSS invariants', () => {
   it('wraps mobile L1 subtabs inside viewport width with zero horizontal bleed', () => {
     const shellCss = readCss('src/styles/shell.css')
     expect(shellCss).toMatch(/\.ap-mobile-subtabs\s*\{[\s\S]*?flex-wrap:\s*wrap[\s\S]*?overflow-x:\s*hidden/)
+    expect(shellCss).toMatch(/\.ap-mobile-subtabs\s+\.ap-subtab\s*\{[^}]*min-height:\s*var\(--mobile-touch-target-min\)/)
     expect(shellCss).toMatch(/\.ap-mobile-subtabs\s+\.ap-subtab\s*\{[\s\S]*?max-width:\s*100%[\s\S]*?text-overflow:\s*ellipsis/)
   })
 

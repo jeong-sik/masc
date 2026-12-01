@@ -209,7 +209,7 @@
 
 .ap-mobile-subtabs .ap-subtab {
   height: auto;
-  min-height: 36px;
+  min-height: var(--mobile-touch-target-min);
   padding: var(--sp-1) var(--sp-2);
   max-width: 100%;
   min-width: 0;

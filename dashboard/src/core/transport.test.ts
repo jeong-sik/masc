@@ -330,6 +330,24 @@ describe('core/transport', () => {
     if (r2.ok) expect(r2.value.ok).toBe(true)
   })
 
+  it('keeps exact-text approval reads separate from JSON flights and 304 bodies', async () => {
+    const text = '{"id":9007199254740993}'
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (new Headers(init?.headers).has('if-none-match')) return new Response(null, { status: 304 })
+      return new Response(text, { headers: { 'Content-Type': 'application/json', ETag: '"approval"' } })
+    })
+    const path = '/api/v1/keepers/tool-approvals'
+    for (let i = 0; i < 2; i++) {
+      const [parsed, raw] = await Promise.all([
+        apiGet(path, { fetchImpl }), apiGet(path, { fetchImpl, bodyFormat: 'text' }),
+      ])
+      expect(parsed).toEqual({ ok: true, value: { id: Number('9007199254740993') } })
+      expect(raw).toEqual({ ok: true, value: text })
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(4)
+    expect(fetchImpl.mock.calls.filter(([, init]) => new Headers(init?.headers).has('if-none-match'))).toHaveLength(2)
+  })
+
   it('reuses ETag-cached body on 304 Not Modified and clears cache after unsafe mutations', async () => {
     let seenIfNoneMatch: string | null = null
     let calls = 0

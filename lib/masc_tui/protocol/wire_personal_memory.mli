@@ -1,0 +1,109 @@
+(** Wire codec of a Keeper's per-account personal Memory: the private read
+    [GET /api/v1/keepers/:name/memory/personal] and the exact retraction
+    [POST /api/v1/keepers/:name/memory/retractions].
+
+    The rows are private. Nothing this module returns for a refused or failed
+    exchange carries a response body: the 500 answer of the read holds the
+    store's own error text. Claims, accounts and names are read as strings, so
+    a decode error about one of them says its field and JSON kind, not its
+    value. *)
+
+open Masc_tui_core
+
+type fact = {
+  memory_id : string;
+  account_id : string;  (** The Discord user id of [account]. *)
+  account_name : string option;
+      (** A name the connector has seen; the id stays the identity. *)
+  guild_id : string option;
+  channel_id : string;
+  server_name : string option;
+  channel_name : string option;
+  claim : string;
+  first_seen : float;
+  last_seen : float;
+  evidence_message_ids : string list;  (** Never empty. *)
+}
+
+type inventory =
+  | No_snapshot  (** [present: false]: the Keeper has no Memory snapshot. *)
+  | Snapshot of { revision : int; facts : fact list }
+      (** [facts] keeps the server's order and may be empty. *)
+
+val path : keeper:string -> string
+
+val decode_inventory :
+  keeper:string -> Yojson.Safe.t -> (inventory, string) result
+(** Reject a missing, unknown or repeated field, an answer that names another
+    Keeper, and two rows with one [memory_id]. *)
+
+(** {1 The read} *)
+
+type refusal =
+  | Not_authenticated  (** 401 *)
+  | Not_permitted  (** 403 *)
+  | Rate_limited  (** 429 *)
+
+type read_failure =
+  | Refused of refusal
+  | Http_status of int
+      (** Any other status. 500 is a snapshot the server could not read. *)
+  | Unreachable of Health.transport_error
+  | Unreadable_answer of string
+
+val read_of_response :
+  keeper:string -> status:int -> body:string -> (inventory, read_failure) result
+(** Only a [200] body is decoded; every other status keeps its number alone. *)
+
+(** {1 The retraction} *)
+
+type reason = private string
+(** Non-empty and trimmed, which is what the server accepts. *)
+
+val reason_of_input : string -> reason option
+
+type retraction_request = {
+  keeper : string;
+  plan_id : string;
+  memory_id : string;
+  reason : reason;
+}
+
+val retraction_path : keeper:string -> string
+
+val retraction_body : retraction_request -> Yojson.Safe.t
+(** [{plan_id, retractions: [{memory_id, reason}]}] for the one fact. *)
+
+type support_invalidation = {
+  invalidated_memory_id : string;
+  missing_premise_ids : string list;
+}
+
+type retracted = {
+  revision : int;
+  removed_memory_ids : string list;
+  support_invalidations : support_invalidation list;
+      (** Facts that left Memory because a premise of theirs did. *)
+}
+
+type unconfirmed =
+  | No_answer of Health.transport_error
+  | Unexpected_status of int
+  | Unreadable_receipt of string
+
+type retraction_outcome =
+  | Retracted of retracted
+  | Not_current
+      (** The server answered [not_current]: it held no such fact. *)
+  | Rejected of int
+      (** A status the server answers before the Memory writer is asked. *)
+  | Not_taken of string
+      (** [memory_unwritable] stopped at this fact; the string is the server's
+          own reason code. It is shown, never branched on. *)
+  | Unconfirmed of unconfirmed
+      (** The fact may or may not have been retracted. *)
+
+val retraction_of_response :
+  retraction_request -> status:int -> body:string -> retraction_outcome
+(** [Retracted] and [Not_current] need a [200] receipt that names this Keeper,
+    this [plan_id] and exactly this [memory_id]. *)

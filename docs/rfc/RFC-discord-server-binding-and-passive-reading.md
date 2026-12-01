@@ -89,6 +89,16 @@ does today (`message_passes_policy`). `unmentioned` decides what happens to a
 message that does not start one. "Unmentioned" names the operator's mental
 model; precisely it means "did not pass this binding's trigger".
 
+A reply that pings the bot calls it as a typed mention does, under
+`mention_only` and `mention_or_thread`: a `REPLY` message whose replied-to
+author is the bot account and whose `mentions` name it. Keepers share that
+account, so the replied-to message need not be the answering Keeper's; the
+channel's binding picks the Keeper, as it does for a mention. A reply with the
+ping off and no typed mention does not call the bot, and a bot or webhook author
+starts no turn by either. Discord documents the message type and `referenced_message`; that `mentions` carries
+the reply ping is not in its documentation and has not been checked against a
+live guild.
+
 Ingress resolves the binding once before classifying a Discord message. The gateway state machine decodes the event and provides its thread parent, guild and message facts. The binding resolver supplies the effective stance. Only then does ingress apply `message_passes_policy` to select the triggered, passive, wake or ignore path. All delivery and observation paths use this decision.
 
 Defaults for a new server or guild-channel binding are inherited trigger and `unmentioned = Passive`. A bound DM without an explicit trigger starts a turn on each ordinary human message. An explicit DM trigger uses the same binding policy as a guild channel. DMs never inherit a server binding.
@@ -115,13 +125,15 @@ file, so the loop only lists a passive write before it takes its next event. A
 job on the Keeper's ingress lane runs the listed writes, and a triggered turn
 runs them before it reads the transcript, so the rows of messages handled
 before a trigger are in the transcript that turn reads even while the lane is
-held by an earlier reply. The list is in memory, as the lane queue is. A
-listed write makes no REST call; the lane looks a missing channel name up
-before it runs the list. The accepted operation already carries the id, so
-acceptance stores nothing new. Read in durable transcript order after that
-conversation's last consumed position. A row of an older message that is
-written after a turn selected is appended after that position and the next
-trigger quotes it. Parent channels and sibling threads stay separate.
+held by an earlier reply. The list is in memory, as the lane queue is: a
+trigger accepted before a restart and run after it is quoted without a row
+that had not been written, and nothing says so. A listed write makes no REST
+call; the lane looks a missing channel name up after it runs the list. The
+accepted operation already carries the id, so acceptance stores nothing new.
+Read in durable transcript order after that conversation's last consumed
+position. A row of an older message that is written after a turn selected is
+appended after that position and the next trigger quotes it. Parent channels
+and sibling threads stay separate.
 On the first trigger, start at the beginning of the eligible passive rows.
 Reuse the transcript preview limits already applied by
 `Keeper_world_observation_message_scope` (`default_recent_direct_limit`, eight
@@ -142,9 +154,12 @@ one that has not settled. The position is the newest row any succeeded quote
 reaches. It covers the input interval through that row, including any older
 rows omitted by the preview limit. Omission only affects the automatic
 preview. Those rows remain available through `keeper_surface_read`. Retry of
-the same accepted trigger reuses its selected rows. A failed turn or
-unreadable interval does not advance the position, and a late success cannot
-move it backwards.
+the same accepted trigger reuses its selected rows. A failed turn, or a turn
+that records no quote because the interval could not be read, does not advance
+the position, and a late success cannot move it backwards. The one exception
+is a retry whose user row already holds a quote: if it cannot read the
+interval and still succeeds, that quote counts as read although its prompt did
+not carry it.
 
 `handle_ambient` today states that no flag may suppress the stimulus. That
 sentence is rewritten, not worked around: the stance is the operator's

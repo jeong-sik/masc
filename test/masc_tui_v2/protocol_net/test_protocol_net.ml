@@ -5873,6 +5873,16 @@ let test_wave2_live_wire_codecs () =
               Wire_runtime.requested_trigger = Some "all";
               requested_unmentioned = Some Wire_runtime.Unmentioned_ignore;
             }));
+  Alcotest.(check string) "a passive stance is sent by name"
+    {|{"target_kind":"channel","target_id":"C1","keeper_name":"alpha","unmentioned":"passive"}|}
+    (Yojson.Safe.to_string
+       (Wire_runtime.encode_connector_bind
+          ~target:(Wire_runtime.Channel_target "C1") ~keeper_name:"alpha"
+          ~stance:
+            {
+              Wire_runtime.requested_trigger = None;
+              requested_unmentioned = Some Wire_runtime.Unmentioned_passive;
+            }));
   Alcotest.(check string) "a server bind without a stance leaves the defaults"
     {|{"target_kind":"server","target_id":"S1","keeper_name":"alpha"}|}
     (Yojson.Safe.to_string
@@ -5919,7 +5929,9 @@ let test_connector_server_rows_decode () =
             {|[{"target_kind":"channel","target_id":"C1","keeper_name":"alpha",
                 "trigger":null,"unmentioned":"wake"},
                {"target_kind":"server","target_id":"S1","keeper_name":"beta",
-                "trigger":"all","unmentioned":"ignore"}]|})
+                "trigger":"all","unmentioned":"ignore"},
+               {"target_kind":"channel","target_id":"C2","keeper_name":"gamma",
+                "trigger":null,"unmentioned":"passive"}]|})
    with
    | Ok
        (Wire_runtime.Bindings_read
@@ -5939,6 +5951,13 @@ let test_connector_server_rows_decode () =
                     trigger = Some "all";
                     unmentioned = Wire_runtime.Unmentioned_ignore;
                   };
+            };
+            {
+              target = Wire_runtime.Channel_target "C2";
+              keeper_name = "gamma";
+              stance =
+                Some
+                  { trigger = None; unmentioned = Wire_runtime.Unmentioned_passive };
             };
           ]) ->
        ()

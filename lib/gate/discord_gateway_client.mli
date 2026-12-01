@@ -51,6 +51,7 @@ type gateway_event = Discord_gateway_state.dispatched_event =
       ; mention_user_ids : string list
       ; mentions_bot : bool
       ; explicit_mentions_bot : bool
+      ; replies_to_bot_with_ping : bool
       ; author_is_bot : bool
       ; author_is_user_message : bool
       ; message_reference_channel_id : string option

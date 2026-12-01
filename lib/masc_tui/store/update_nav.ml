@@ -5187,12 +5187,13 @@ let parse_bind_unmentioned raw =
   match String.lowercase_ascii (String.trim raw) with
   | "" -> Ok None
   | "wake" -> Ok (Some Wire_runtime.Unmentioned_wake)
+  | "passive" -> Ok (Some Wire_runtime.Unmentioned_passive)
   | "ignore" -> Ok (Some Wire_runtime.Unmentioned_ignore)
   | _ ->
       Error
         (Say.make
-           ~ko:(Printf.sprintf "안 부른 글 설정 \"%s\" 를 읽을 수 없습니다. wake 또는 ignore" raw)
-           ~en:(Printf.sprintf "\"%s\" is not an unmentioned setting: use wake or ignore" raw))
+           ~ko:(Printf.sprintf "안 부른 글 설정 \"%s\" 를 읽을 수 없습니다. passive, wake 또는 ignore" raw)
+           ~en:(Printf.sprintf "\"%s\" is not an unmentioned setting: use passive, wake or ignore" raw))
 
 let post_keeper_operator_note ~keeper ~text ~modal_submission_id (m : Model.t) =
   let keeper_context = Keeper_context_store.start_operator_note_write ~keeper m.keeper_context in

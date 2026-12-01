@@ -3020,6 +3020,7 @@ let equal_binding_target a b =
 
 type unmentioned_stance =
   | Unmentioned_wake
+  | Unmentioned_passive
   | Unmentioned_ignore
 
 type binding_stance = {
@@ -3165,6 +3166,7 @@ let target_of_wire_kind = function
 
 let unmentioned_of_wire = function
   | "wake" -> Some Unmentioned_wake
+  | "passive" -> Some Unmentioned_passive
   | "ignore" -> Some Unmentioned_ignore
   | _ -> None
 
@@ -3251,6 +3253,7 @@ let decode_connectors json =
 
 let unmentioned_to_wire = function
   | Unmentioned_wake -> "wake"
+  | Unmentioned_passive -> "passive"
   | Unmentioned_ignore -> "ignore"
 
 type bind_stance = {

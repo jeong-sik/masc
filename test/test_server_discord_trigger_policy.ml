@@ -272,6 +272,7 @@ let discord_message ~message_id =
     ; mention_user_ids = []
     ; mentions_bot = true
     ; explicit_mentions_bot = true
+    ; replies_to_bot_with_ping = false
     ; author_is_bot = false
     ; author_is_user_message = false
     ; message_reference_channel_id = None
@@ -418,6 +419,18 @@ let decoded_mention ~bot_user_id ~channel_id ~message_id =
   | Error detail -> fail detail
 ;;
 
+let row ?trigger ?(unmentioned = Channel_gate_discord_binding.Wake) target =
+  { Channel_gate_discord_binding.target
+  ; keeper_name = "luna"
+  ; stance = { trigger; unmentioned }
+  }
+
+(* The channel bound so that a message that starts no turn wakes the Keeper. *)
+let wake_rows =
+  [ row ~unmentioned:Channel_gate_discord_binding.Wake
+      (Channel_gate_discord_binding.Channel "C123")
+  ]
+
 let with_bound_luna ?thread_id ?rows f =
   with_temp_dir @@ fun base_dir ->
   with_env Env_config_core.base_path_env_key base_dir @@ fun () ->
@@ -503,7 +516,7 @@ let no_turn _delivery ~channel:_ ~channel_user_id:_ ~channel_user_name:_
   fail "an unmentioned message started a turn"
 
 let test_ambient_own_bot_mention_reads_as_the_bound_keeper () =
-  with_bound_luna @@ fun ~base_dir ingress ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
   G.For_testing.submit_ambient_event ingress ~base_dir
     ~dispatch_for_delivery:no_turn
     (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
@@ -526,7 +539,7 @@ let test_thread_and_guild_nickname_survive_ingress () =
   let thread_id = "thread-456" in
   let first_user = "900000000000000001" in
   let second_user = "900000000000000002" in
-  with_bound_luna ~thread_id @@ fun ~base_dir ingress ->
+  with_bound_luna ~thread_id ~rows:wake_rows @@ fun ~base_dir ingress ->
   let event ?webhook_id ?bot ?system ?flags ?(message_type = 0)
             ~message_id ~author_id ~global_name ~nickname () =
     let fields key = function None -> [] | Some value -> [ key, value ] in
@@ -636,20 +649,31 @@ let test_thread_and_guild_nickname_survive_ingress () =
 
 (* A message that does not mention the bot, as the state machine would hand
    it to the ambient path under the connector policy. *)
-let plain_message ?(guild = true) ?(content = "그냥 말") ~channel_id ~message_id
+let plain_message ?(guild = true) ?(content = "그냥 말") ?reply_ping ~channel_id ~message_id
     () =
   let guild_fields = if guild then [ "guild_id", `String "G123" ] else [] in
+  (* A reply to one of the bot's messages, with the reply ping on or off. *)
+  let message_type, reply_fields =
+    match reply_ping with
+    | None -> 0, []
+    | Some ping ->
+      let bot = `Assoc [ "id", `String discord_bot_id ] in
+      ( 19
+      , [ "referenced_message", `Assoc [ "author", bot ]
+        ; "mentions", `List (if ping then [ bot ] else [])
+        ] )
+  in
   let payload =
     `Assoc
       ([ "id", `String message_id
-       ; "type", `Int 0
+       ; "type", `Int message_type
        ; "channel_id", `String channel_id
        ; "content", `String content
        ; ( "author"
          , `Assoc
              [ "id", `String "900000000000000007"; "username", `String "operator" ] )
        ]
-       @ guild_fields)
+       @ guild_fields @ reply_fields)
   in
   match
     Discord_gateway_state.decode_dispatch ~bot_user_id:(Some discord_bot_id)
@@ -657,12 +681,6 @@ let plain_message ?(guild = true) ?(content = "그냥 말") ~channel_id ~message
   with
   | Ok event -> event
   | Error detail -> fail detail
-
-let row ?trigger ?(unmentioned = Channel_gate_discord_binding.Wake) target =
-  { Channel_gate_discord_binding.target
-  ; keeper_name = "luna"
-  ; stance = { trigger; unmentioned }
-  }
 
 let recorded_message_ids ~base_dir =
   Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna"
@@ -675,7 +693,7 @@ let recorded_message_ids ~base_dir =
 
 (* Runs one plain message through [rows] and reports whether it started a
    turn and what was recorded. *)
-let route_plain_message ~rows ?guild ~channel_id () =
+let route_plain_message ~rows ?guild ?reply_ping ~channel_id () =
   let turns = ref 0 in
   let recorded = ref [] in
   with_bound_luna ~rows (fun ~base_dir ingress ->
@@ -688,7 +706,7 @@ let route_plain_message ~rows ?guild ~channel_id () =
     in
     G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
       ~dispatch_for_delivery
-      (plain_message ?guild ~channel_id ~message_id:"9200" ());
+      (plain_message ?guild ?reply_ping ~channel_id ~message_id:"9200" ());
     fun () -> recorded := recorded_message_ids ~base_dir);
   !turns, !recorded
 
@@ -700,6 +718,15 @@ let test_row_stance_decides_an_unmentioned_message () =
   outcome "a row trigger replaces the connector policy" (1, [ "9200" ])
     (route_plain_message
        ~rows:[ row ~trigger:Discord_gateway_state.All channel ]
+       ~channel_id:"C123" ());
+  let mention_only =
+    row ~trigger:Discord_gateway_state.Mention_only channel
+  in
+  outcome "a row trigger counts a reply that pings the bot" (1, [ "9200" ])
+    (route_plain_message ~rows:[ mention_only ] ~reply_ping:true
+       ~channel_id:"C123" ());
+  outcome "and not a reply with the ping off" (0, [ "9200" ])
+    (route_plain_message ~rows:[ mention_only ] ~reply_ping:false
        ~channel_id:"C123" ());
   outcome "a passive row records it" (0, [ "9200" ])
     (route_plain_message
@@ -861,7 +888,8 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
            ~message_id:"9301");
       Eio.Promise.resolve resolve_release ();
       fun () ->
-        check (list string) "the row is written once" [ "9300" ] (passive_ids ()));
+        check (list string) "one row after the lane ran too" [ "9300" ]
+          (passive_ids ()));
   match !quoted with
   | None -> fail "the trigger was not dispatched"
   | Some lines ->

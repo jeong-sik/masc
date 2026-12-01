@@ -788,9 +788,11 @@ val binding_target_id : binding_target -> string
 val equal_binding_target : binding_target -> binding_target -> bool
 (** A channel and a server with the same id are different targets. *)
 
-(** Whether a message that does not start a turn still wakes the Keeper. *)
+(** What a row does with a message that does not start a turn: wake the Keeper,
+    record it as conversation the Keeper reads when asked, or drop it. *)
 type unmentioned_stance =
   | Unmentioned_wake
+  | Unmentioned_passive
   | Unmentioned_ignore
 
 type binding_stance = {
@@ -867,7 +869,8 @@ val decode_connectors : Yojson.Safe.t -> (connector_row list, string) result
     server rows and stances included; any other from [configured_bindings]. *)
 
 val unmentioned_to_wire : unmentioned_stance -> string
-(** The word the server reads for [unmentioned]: [wake] or [ignore]. *)
+(** The word the server reads for [unmentioned]: [wake], [passive] or
+    [ignore]. *)
 
 (** What the operator asked a bind to set. A field left [None] is not sent, so
     the server applies its default: the connector's trigger policy, and

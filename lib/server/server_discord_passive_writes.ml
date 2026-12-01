@@ -45,7 +45,10 @@ let take_through pending ~last =
 let rec run_through pending ~last =
   match take_through pending ~last with
   | Some write ->
-    write ();
+    (* A write in progress is not cut short. Between writes the caller can be
+       cancelled, and what it has not taken stays listed. *)
+    Eio.Cancel.protect write;
+    Eio.Fiber.check ();
     run_through pending ~last
   | None -> ()
 ;;
@@ -62,9 +65,8 @@ let write_pending ~base_path ~keeper_name =
   (* No passive message reached this Keeper in this process. *)
   | None -> ()
   | Some (pending, last) ->
-    Eio.Cancel.protect (fun () ->
-      Eio.Mutex.lock pending.writing;
-      Fun.protect
-        ~finally:(fun () -> Eio.Mutex.unlock pending.writing)
-        (fun () -> run_through pending ~last))
+    Eio.Mutex.lock pending.writing;
+    Fun.protect
+      ~finally:(fun () -> Eio.Mutex.unlock pending.writing)
+      (fun () -> run_through pending ~last)
 ;;

@@ -32,6 +32,7 @@ import { QueueContextOverlayBody } from './queue-context-overlay'
 import {
   activeOverlay,
   hitlSourceStatus,
+  hitlLoading,
   commandPaletteOpen,
   currentShellOverlay,
   effectiveHitlSourceStatus,
@@ -611,6 +612,45 @@ describe('Proposal A+ Shell components', () => {
     // Once the hung request hits timeoutMs, refresh finishes cleanly and records an explicit timeout incident
     await refreshPromise
     expect(historicalIncidents.value.some((inc) => inc.source === 'verification' && inc.summary.includes('timeout'))).toBe(true)
+  })
+
+  it('keeps other HITL sources live and resumes approvals after recovery', async () => {
+    authSession.value = { kind: 'single_user_local', mode: 'single_user', tokenPresent: true, authMethods: AUTH_METHODS, workspaceId: 'default' }
+    let reject = true
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.href).pathname
+      return reject && path.endsWith('/tool-approvals')
+        ? new Response('{}', { status: 401 }) : hitlJson(EMPTY_HITL[path] ?? {})
+    })
+    await refreshPendingHitl(fetchImpl)
+    fetchImpl.mockClear()
+    await refreshPendingHitl(fetchImpl, { sources: ['asks', 'approvals'] })
+    expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url), location.href).pathname)).toEqual(['/api/v1/keepers/asks'])
+    reject = false
+    await refreshPendingHitl(fetchImpl)
+    fetchImpl.mockClear()
+    await refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
+    expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
+  it('leaves an in-flight full refresh intact when a rejected source notifies', async () => {
+    authSession.value = { kind: 'single_user_local', mode: 'single_user', tokenPresent: true, authMethods: AUTH_METHODS, workspaceId: 'default' }
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.href).pathname
+      if (path.endsWith('/tool-approvals')) return new Response('{}', { status: 401 })
+      await held
+      return hitlJson(EMPTY_HITL[path] ?? {})
+    })
+    const full = refreshPendingHitl(fetchImpl)
+    await waitFor(() => expect(hitlSourceStatus.value.approvals.kind).toBe('failed'))
+    await refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
+    release()
+    await full
+    expect(hitlLoading.value).toBe(false)
+    expect(hitlSourceStatus.value.asks.kind).toBe('ok')
+    expect(fetchImpl).toHaveBeenCalledTimes(5)
   })
 
   it('refreshPendingHitl stops observer-driven refires once credentials are rejected in the epoch (#56018)', async () => {

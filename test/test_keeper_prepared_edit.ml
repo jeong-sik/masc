@@ -120,8 +120,7 @@ let batch env config meta recovery inputs =
   dispatch env [tool] calls
 ;;
 
-let public_bundle ?(sourceful = true) ?(with_write = false)
-    ?(extra_descriptors = []) ?on_surface
+let public_bundle ?(sourceful = true)
     env sw config meta recovery operation =
   Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some config.Workspace.base_path) @@ fun () ->
   Config_dir_resolver.reset ();
@@ -143,11 +142,7 @@ let public_bundle ?(sourceful = true) ?(with_write = false)
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~keeper_turn_id:13 ~turn:2 ();
   let descriptor = match Keeper_tool_descriptor.find_id "agent.edit_file" with
     | Some value -> value | None -> fail "canonical public Edit descriptor is absent" in
-  let descriptors = if not with_write then [descriptor] else
-    match Keeper_tool_descriptor.find_id "agent.write_file" with
-    | Some write -> [descriptor; write]
-    | None -> fail "canonical public Write descriptor is absent" in
-  let descriptors = descriptors @ extra_descriptors in
+  let descriptors = [descriptor] in
   let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"tool-only fixture has no shared Skill source" in
   let catalog, diagnostics = Keeper_skill_catalog.of_snapshot ~descriptors snapshot in
   check int "published Edit Skills project without errors" 0 (List.length diagnostics);
@@ -158,7 +153,6 @@ let public_bundle ?(sourceful = true) ?(with_write = false)
       ~global_skill_catalog:catalog
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot ~descriptors snapshot)
       ~task_skills:(Keeper_task_skill_turn.skills selection) in
-  Option.iter (fun observe -> observe surface) on_surface;
   let causal = Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 13)
       ~initial:(`Assoc ["task_id", `String task.task_id]) in
   let bundle = Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~config ~meta

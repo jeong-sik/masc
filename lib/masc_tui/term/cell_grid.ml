@@ -86,6 +86,10 @@ let style_bg_shift = 26
 let style_bg_mask = style_color_mask lsl style_bg_shift
 let style_attrs_shift = 52
 let style_has_link_bit = 1 lsl 57
+(* Bit 58 is never set by [pack_style] (bits 0..57 only), so writing it into
+   the front grid forces localized differential re-emission on a rectangle
+   without setting [style_has_link_bit] or triggering a full-screen repaint. *)
+let style_dirty_sentinel = 1 lsl 58
 
 let style_el0_forbidden_mask =
   style_bg_mask
@@ -810,7 +814,7 @@ let put_text ?clip t ~x ~y ~style text =
         end;
         Int.min cx1 (x + len) - x
       end
-      else if Grapheme.is_simple_ascii_or_cjk_hangul text then
+      else if Grapheme.is_simple_ascii_or_cjk_hangul_from text ~start:first_non_ascii then
         let had_wide = Array.unsafe_get t.row_has_wide y in
         let end_cx =
           if x >= cx0 && (not had_wide) && link_id = 0 then begin
@@ -1004,5 +1008,6 @@ module Raw = struct
   let glyph_extra_flag = glyph_extra_flag
   let glyph_wide_min = glyph_wide_min
   let style_has_link_bit = style_has_link_bit
+  let style_dirty_sentinel = style_dirty_sentinel
   let style_el0_forbidden_mask = style_el0_forbidden_mask
 end

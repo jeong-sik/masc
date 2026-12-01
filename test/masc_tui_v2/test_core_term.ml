@@ -111,6 +111,15 @@ let test_grapheme_sanitize_and_glyphs () =
   Alcotest.(check int) "korean display width" 6 (Grapheme.display_width "한국어");
   Alcotest.(check string) "truncate korean" "한…"
     (Grapheme.truncate_to_width ~max_width:3 "한국어");
+  (* Single-pass UAX #29 emoji truncation *)
+  Alcotest.(check string) "truncate emoji exact fit" "A🚀B"
+    (Grapheme.truncate_to_width ~max_width:4 "A🚀B");
+  Alcotest.(check string) "truncate emoji with ellipsis" "A🚀…"
+    (Grapheme.truncate_to_width ~max_width:4 "A🚀BC");
+  Alcotest.(check string) "truncate emoji budget too narrow for lead cluster" "…"
+    (Grapheme.truncate_to_width ~max_width:2 "🚀BC");
+  Alcotest.(check string) "truncate emoji ellipsis wider than max_width" ""
+    (Grapheme.truncate_to_width ~max_width:2 ~ellipsis:"..." "🚀BC");
   (* Every closed Glyph.t must be strictly width 1 *)
   Alcotest.(check string) "Left_rail UTF-8" "▎" (Glyph.to_utf8 Glyph.Left_rail);
   Alcotest.(check string) "Ai_spark UTF-8" "✦" (Glyph.to_utf8 Glyph.Ai_spark);
@@ -251,6 +260,184 @@ let test_presenter_diff_and_csi2026 () =
   let out4 = String.concat "" (List.rev !chunks4) in
   Alcotest.(check bool) "frame4 uses EL0 trailing clear" true
     (string_contains ~needle:"\x1b[K" out4)
+
+let index_of_substring ~needle haystack =
+  let nlen = String.length needle in
+  let hlen = String.length haystack in
+  let rec scan i =
+    if i + nlen > hlen then None
+    else if String.sub haystack i nlen = needle then Some i
+    else scan (i + 1)
+  in
+  if nlen = 0 then Some 0 else scan 0
+
+let test_presenter_atomic_overlay_invalidation_and_cursor () =
+  let presenter =
+    Presenter.create ~cols:12 ~rows:4 ~capabilities:Presenter.default_capabilities
+  in
+  let draw_base g =
+    Cell_grid.clear g;
+    ignore (Cell_grid.put_text g ~x:0 ~y:0 ~style:Style.default "HELLO" : int)
+  in
+  (* Initial frame establishes front buffer *)
+  draw_base (Presenter.back_grid presenter);
+  ignore
+    (Presenter.present_back presenter ~cursor:Presenter.hidden_cursor
+       ~write:(fun _ -> ())
+      : Presenter.diff_stats);
+
+  (* 1. Atomic overlay-only frame: unchanged cells still wrap pre+post in ONE CSI 2026 write *)
+  draw_base (Presenter.back_grid presenter);
+  let calls = ref [] in
+  let stats_ov =
+    Presenter.present_back ~pre_bytes:"<PRE>"
+      ~post_bytes:(fun ~full_repaint ->
+        if full_repaint then "<POST-FULL>" else "<POST-DIFF>")
+      presenter ~cursor:Presenter.hidden_cursor
+      ~write:(fun s -> calls := s :: !calls)
+  in
+  let out_ov =
+    match !calls with
+    | [ s ] -> s
+    | _ ->
+        Alcotest.failf "expected single overlay write, got %d"
+          (List.length !calls)
+  in
+  Alcotest.(check bool) "overlay frame differential" false stats_ov.full_repaint;
+  Alcotest.(check int) "overlay frame 0 dirty cells" 0 stats_ov.dirty_cells;
+  Alcotest.(check bool) "overlay frame starts CSI 2026" true
+    (String.starts_with ~prefix:"\x1b[?2026h" out_ov);
+  Alcotest.(check bool) "overlay frame ends CSI 2026" true
+    (String.ends_with ~suffix:"\x1b[?2026l" out_ov);
+  (match
+     index_of_substring ~needle:"<PRE>" out_ov,
+     index_of_substring ~needle:"<POST-DIFF>" out_ov
+   with
+  | Some i_pre, Some i_post ->
+      Alcotest.(check bool) "pre_bytes emitted before post_bytes" true
+        (i_pre < i_post)
+  | (Some _ | None), (Some _ | None) ->
+      Alcotest.fail "expected both <PRE> and <POST-DIFF> inside atomic frame");
+
+  (* 2. Overlay + dirty cell preserves pre -> cell diff -> post inside one frame *)
+  draw_base (Presenter.back_grid presenter);
+  Cell_grid.put_ascii (Presenter.back_grid presenter) ~x:1 ~y:1
+    ~style:Style.default 'Z';
+  let calls_mix = ref [] in
+  ignore
+    (Presenter.present_back ~pre_bytes:"<PRE>"
+       ~post_bytes:(fun ~full_repaint:_ -> "<POST>")
+       presenter ~cursor:Presenter.hidden_cursor
+       ~write:(fun s -> calls_mix := s :: !calls_mix)
+      : Presenter.diff_stats);
+  let out_mix =
+    match !calls_mix with
+    | [ s ] -> s
+    | _ ->
+        Alcotest.failf "expected single mixed write, got %d"
+          (List.length !calls_mix)
+  in
+  (match
+     index_of_substring ~needle:"<PRE>" out_mix,
+     index_of_substring ~needle:"Z" out_mix,
+     index_of_substring ~needle:"<POST>" out_mix
+   with
+  | Some i_pre, Some i_cell, Some i_post ->
+      Alcotest.(check bool) "order is pre < cell < post" true
+        (i_pre < i_cell && i_cell < i_post)
+  | (Some _ | None), (Some _ | None), (Some _ | None) ->
+      Alcotest.fail "expected <PRE>, Z, and <POST> in single frame");
+  (* While cursor remained hidden, frame skips redundant ?25l and ?25h *)
+  Alcotest.(check bool) "hidden->hidden skips ?25l" false
+    (string_contains ~needle:"\x1b[?25l" out_mix);
+  Alcotest.(check bool) "hidden->hidden skips ?25h" false
+    (string_contains ~needle:"\x1b[?25h" out_mix);
+
+  (* 3. Localized invalidate_rect dirties only target cells without full_repaint *)
+  draw_base (Presenter.back_grid presenter);
+  Cell_grid.put_ascii (Presenter.back_grid presenter) ~x:1 ~y:1
+    ~style:Style.default 'Z';
+  Presenter.invalidate_rect presenter (Rect.make ~x:2 ~y:1 ~w:3 ~h:2);
+  let stats_rect =
+    Presenter.present_back presenter ~cursor:Presenter.hidden_cursor
+      ~write:(fun _ -> ())
+  in
+  Alcotest.(check bool) "invalidate_rect stays differential" false
+    stats_rect.full_repaint;
+  Alcotest.(check int) "invalidate_rect dirties exact 3x2=6 cells" 6
+    stats_rect.dirty_cells;
+  (* Following identical frame returns to 0 dirty cells *)
+  draw_base (Presenter.back_grid presenter);
+  Cell_grid.put_ascii (Presenter.back_grid presenter) ~x:1 ~y:1
+    ~style:Style.default 'Z';
+  let stats_clean =
+    Presenter.present_back presenter ~cursor:Presenter.hidden_cursor
+      ~write:(fun _ -> ())
+  in
+  Alcotest.(check int) "post-invalidate_rect identical frame is 0 bytes" 0
+    stats_clean.bytes_emitted;
+
+  (* 4. set_capabilities ignores metadata-only probe updates, repaints on color_depth *)
+  let caps0 = Presenter.capabilities presenter in
+  Presenter.set_capabilities presenter
+    {
+      caps0 with
+      cell_pixels = Some (10, 20);
+      graphics = Some Probe.Graphics_supported;
+    };
+  draw_base (Presenter.back_grid presenter);
+  Cell_grid.put_ascii (Presenter.back_grid presenter) ~x:1 ~y:1
+    ~style:Style.default 'Z';
+  let stats_meta =
+    Presenter.present_back presenter ~cursor:Presenter.hidden_cursor
+      ~write:(fun _ -> ())
+  in
+  Alcotest.(check bool) "metadata-only set_capabilities skips full repaint" false
+    stats_meta.full_repaint;
+  Alcotest.(check int) "metadata-only set_capabilities emits 0 bytes" 0
+    stats_meta.bytes_emitted;
+  Presenter.set_capabilities presenter
+    { (Presenter.capabilities presenter) with color_depth = Color.Ansi256 };
+  draw_base (Presenter.back_grid presenter);
+  let stats_depth =
+    Presenter.present_back presenter ~cursor:Presenter.hidden_cursor
+      ~write:(fun _ -> ())
+  in
+  Alcotest.(check bool) "color_depth change forces full repaint" true
+    stats_depth.full_repaint;
+
+  (* 5. DECSCUSR emitted on show/shape change, omitted on steady-shape move *)
+  let bar_c1 = { Presenter.x = 1; y = 0; visible = true; shape = Presenter.Bar } in
+  let bar_c2 = { Presenter.x = 2; y = 0; visible = true; shape = Presenter.Bar } in
+  let ul_c2 = { Presenter.x = 2; y = 0; visible = true; shape = Presenter.Underline } in
+  let out_show = ref "" in
+  draw_base (Presenter.back_grid presenter);
+  ignore
+    (Presenter.present_back presenter ~cursor:bar_c1
+       ~write:(fun s -> out_show := s)
+      : Presenter.diff_stats);
+  Alcotest.(check bool) "showing Bar emits DECSCUSR 6" true
+    (string_contains ~needle:"\x1b[6 q" !out_show);
+  let out_move = ref "" in
+  draw_base (Presenter.back_grid presenter);
+  ignore
+    (Presenter.present_back presenter ~cursor:bar_c2
+       ~write:(fun s -> out_move := s)
+      : Presenter.diff_stats);
+  Alcotest.(check bool) "steady Bar move omits redundant DECSCUSR" false
+    (string_contains ~needle:"\x1b[6 q" !out_move);
+  Alcotest.(check bool) "visible->visible still hides during frame" true
+    (string_contains ~needle:"\x1b[?25l" !out_move);
+  Alcotest.(check bool) "visible->visible restores cursor" true
+    (string_contains ~needle:"\x1b[?25h" !out_move);
+  let out_shape = ref "" in
+  draw_base (Presenter.back_grid presenter);
+  ignore
+    (Presenter.present_back presenter ~cursor:ul_c2
+       ~write:(fun s -> out_shape := s)
+      : Presenter.diff_stats);
+  Alcotest.(check bool) "shape change Bar->Underline emits DECSCUSR 4" true
+    (string_contains ~needle:"\x1b[4 q" !out_shape)
 
 (* ---- (d) Kitty CSI u + legacy escape + SGR mouse + paste + Korean input ---- *)
 let check_single_key label expected seq =
@@ -1106,6 +1293,8 @@ let () =
       ( "presenter",
         [
           Alcotest.test_case "CSI 2026 diff & 0-dirty 2nd frame" `Quick test_presenter_diff_and_csi2026;
+          Alcotest.test_case "atomic CSI 2026 overlays, invalidate_rect, caps guard & DECSCUSR" `Quick
+            test_presenter_atomic_overlay_invalidation_and_cursor;
         ] );
       ( "terminal_out",
         [

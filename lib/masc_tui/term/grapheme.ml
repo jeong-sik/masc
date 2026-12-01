@@ -113,6 +113,9 @@ let rec is_simple_ascii_or_cjk_hangul_loop text len i =
 let is_simple_ascii_or_cjk_hangul text =
   is_simple_ascii_or_cjk_hangul_loop text (String.length text) 0
 
+let is_simple_ascii_or_cjk_hangul_from text ~start =
+  is_simple_ascii_or_cjk_hangul_loop text (String.length text) (Int.max 0 start)
+
 let vs16 = Uchar.of_int 0xFE0F
 let vs15 = Uchar.of_int 0xFE0E
 let zwj = Uchar.of_int 0x200D
@@ -499,30 +502,31 @@ let truncate_to_width ~max_width ?(ellipsis = default_ellipsis) text =
           else if String.length ell = 0 then String.sub clean 0 budget
           else String.sub clean 0 budget ^ ell
         else
-          let total_w =
-            let w = ref 0 in
-            iter_sanitized_clusters clean
-              (fun ~start_offset:_ ~end_offset:_ ~cell_width -> w := !w + cell_width);
-            !w
-          in
-          if total_w <= max_width then clean
+          (* Single-pass UAX #29 scan: tracks both cumulative width and the
+             last cluster offset within [budget], stopping immediately upon
+             overflow instead of walking [clean] twice. *)
+          let total_w = ref 0 in
+          let cut_offset = ref 0 in
+          let exceeded = ref false in
+          let exception Stop_trunc in
+          (try
+             iter_sanitized_clusters clean
+               (fun ~start_offset:_ ~end_offset ~cell_width ->
+                 let next_w = !total_w + cell_width in
+                 if next_w > max_width then begin
+                   exceeded := true;
+                   raise_notrace Stop_trunc
+                 end
+                 else begin
+                   total_w := next_w;
+                   if next_w <= budget then cut_offset := end_offset
+                 end)
+           with Stop_trunc -> ());
+          if not !exceeded then clean
           else if ell_w > max_width then ""
-          else
-            let cut_offset = ref 0 in
-            let used = ref 0 in
-            let exception Stop_trunc in
-            (try
-               iter_sanitized_clusters clean
-                 (fun ~start_offset:_ ~end_offset ~cell_width ->
-                   if !used + cell_width <= budget then begin
-                     used := !used + cell_width;
-                     cut_offset := end_offset
-                   end
-                   else raise_notrace Stop_trunc)
-             with Stop_trunc -> ());
-            if !cut_offset = 0 then ell
-            else if String.length ell = 0 then String.sub clean 0 !cut_offset
-            else String.sub clean 0 !cut_offset ^ ell
+          else if !cut_offset = 0 then ell
+          else if String.length ell = 0 then String.sub clean 0 !cut_offset
+          else String.sub clean 0 !cut_offset ^ ell
 
 let pad_right ~width text =
   if width <= 0 then ""

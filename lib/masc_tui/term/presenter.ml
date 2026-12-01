@@ -104,10 +104,29 @@ let create ~cols ~rows ~capabilities =
     buf = Buffer.create initial_buffer_bytes;
   }
 
+let color_depth_equal a b =
+  match a, b with
+  | Color.Truecolor, Color.Truecolor
+  | Color.Ansi256, Color.Ansi256
+  | Color.Ansi16, Color.Ansi16 ->
+      true
+  | Color.Truecolor, (Color.Ansi256 | Color.Ansi16)
+  | Color.Ansi256, (Color.Truecolor | Color.Ansi16)
+  | Color.Ansi16, (Color.Truecolor | Color.Ansi256) ->
+      false
+
+let cell_caps_equal a b =
+  color_depth_equal a.color_depth b.color_depth
+  && Bool.equal a.braille_safe b.braille_safe
+  && Bool.equal a.unicode_blocks b.unicode_blocks
+  && Bool.equal a.osc8_hyperlinks b.osc8_hyperlinks
+
 let capabilities t = t.caps
+
 let set_capabilities t caps =
+  let prev = t.caps in
   t.caps <- caps;
-  t.force_full <- true
+  if not (cell_caps_equal prev caps) then t.force_full <- true
 
 let back_grid t = t.back
 let front_grid t = t.front
@@ -122,6 +141,26 @@ let resize t ~cols ~rows =
   t.last_cursor <- None
 
 let invalidate t = t.force_full <- true
+
+let invalidate_rect t (rect : Masc_tui_core.Rect.t) =
+  if not t.force_full then begin
+    let cols = Cell_grid.cols t.front in
+    let rows = Cell_grid.rows t.front in
+    let x0 = Int.max 0 rect.x in
+    let y0 = Int.max 0 rect.y in
+    let x1 = Int.min cols (rect.x + Int.max 0 rect.w) in
+    let y1 = Int.min rows (rect.y + Int.max 0 rect.h) in
+    if x0 < x1 && y0 < y1 then begin
+      let styles = Raw.styles t.front in
+      let sentinel = Raw.style_dirty_sentinel in
+      for y = y0 to y1 - 1 do
+        let base = y * cols in
+        for x = x0 to x1 - 1 do
+          Ba1.unsafe_set styles (base + x) sentinel
+        done
+      done
+    end
+  end
 
 let int_str_lut = Array.init 256 Int.to_string
 
@@ -353,7 +392,7 @@ let rec find_tail_start_loop (b_glyphs : Raw.int_buf) (b_styles : Raw.int_buf)
         (col - 1)
     else col
 
-let diff_and_emit t ~next_grid ~cursor ~write =
+let diff_and_emit t ~pre_bytes ~post_bytes ~next_grid ~cursor ~write =
   let t0 = Clock.Mono.now () in
   let cols = Cell_grid.cols next_grid in
   let rows = Cell_grid.rows next_grid in
@@ -365,11 +404,24 @@ let diff_and_emit t ~next_grid ~cursor ~write =
   if cols <> Cell_grid.cols t.front || rows <> Cell_grid.rows t.front then
     t.front <- Cell_grid.create ~cols ~rows;
   ensure_row_flags t cols;
+  let prev_cursor = t.last_cursor in
   let cursor_changed =
-    match t.last_cursor with
+    match prev_cursor with
     | None -> true
     | Some prev -> not (cursor_equal prev cursor)
   in
+  let was_cursor_visible =
+    match prev_cursor with
+    | None -> true
+    | Some prev -> prev.visible
+  in
+  let pre_len = String.length pre_bytes in
+  let post_str =
+    match post_bytes with
+    | None -> ""
+    | Some f -> f ~full_repaint
+  in
+  let has_overlay_bytes = pre_len > 0 || String.length post_str > 0 in
   let f_glyphs = Raw.glyphs t.front in
   let f_styles = Raw.styles t.front in
   let b_glyphs = Raw.glyphs next_grid in
@@ -390,7 +442,10 @@ let diff_and_emit t ~next_grid ~cursor ~write =
       find_first_diff_general t.front next_grid f_glyphs b_glyphs f_styles
         b_styles Raw.glyph_extra_flag Raw.style_has_link_bit 0 (cols * rows)
   in
-  if (not full_repaint) && pre_first_idx < 0 && not cursor_changed then
+  if
+    (not full_repaint) && pre_first_idx < 0 && (not cursor_changed)
+    && not has_overlay_bytes
+  then
     let diff_us = Clock.Mono.us_since (Clock.Mono.now ()) ~since:t0 in
     {
       dirty_cells = 0;
@@ -408,8 +463,10 @@ let diff_and_emit t ~next_grid ~cursor ~write =
       header_emitted := true;
       Buffer.clear buf;
       if t.caps.synchronized_output then Buffer.add_string buf "\x1b[?2026h";
-      Buffer.add_string buf "\x1b[?25l";
+      if full_repaint || was_cursor_visible then
+        Buffer.add_string buf "\x1b[?25l";
       Buffer.add_string buf "\x1b[?7l";
+      if pre_len > 0 then Buffer.add_string buf pre_bytes;
       if full_repaint then Buffer.add_string buf "\x1b[0m"
     end
   in
@@ -684,7 +741,7 @@ let diff_and_emit t ~next_grid ~cursor ~write =
             b_styles glyph_extra_flag link_bit next_row_start total_cells
     done
   end;
-  if not !header_emitted && not cursor_changed then
+  if (not !header_emitted) && (not cursor_changed) && not has_overlay_bytes then
     let diff_us = Clock.Mono.us_since (Clock.Mono.now ()) ~since:t0 in
     {
       dirty_cells = 0;
@@ -699,14 +756,25 @@ let diff_and_emit t ~next_grid ~cursor ~write =
       Buffer.add_string buf "\x1b]8;;\x1b\\";
     Buffer.add_string buf "\x1b[0m";
     Buffer.add_string buf "\x1b[?7h";
+    if String.length post_str > 0 then Buffer.add_string buf post_str;
     if cursor.visible then begin
-      let shape_seq =
-        match cursor.shape with
-        | Block -> "\x1b[2 q"
-        | Underline -> "\x1b[4 q"
-        | Bar -> "\x1b[6 q"
+      let emit_shape =
+        full_repaint
+        ||
+        match prev_cursor with
+        | None -> true
+        | Some prev ->
+            (not prev.visible) || not (cursor_shape_equal prev.shape cursor.shape)
       in
-      Buffer.add_string buf shape_seq;
+      if emit_shape then begin
+        let shape_seq =
+          match cursor.shape with
+          | Block -> "\x1b[2 q"
+          | Underline -> "\x1b[4 q"
+          | Bar -> "\x1b[6 q"
+        in
+        Buffer.add_string buf shape_seq
+      end;
       let cx = Int.max 0 (Int.min (Int.max 0 (cols - 1)) cursor.x) in
       let cy = Int.max 0 (Int.min (Int.max 0 (rows - 1)) cursor.y) in
       emit_cup buf ~row:cy ~col:cx;
@@ -728,17 +796,11 @@ let diff_and_emit t ~next_grid ~cursor ~write =
     }
   end
 
-let present_back t ~cursor ~write =
-  let stats = diff_and_emit t ~next_grid:t.back ~cursor ~write in
+let present_back ?(pre_bytes = "") ?post_bytes t ~cursor ~write =
+  let stats =
+    diff_and_emit t ~pre_bytes ~post_bytes ~next_grid:t.back ~cursor ~write
+  in
   let old_front = t.front in
   t.front <- t.back;
   t.back <- old_front;
-  stats
-
-let present t ~grid ~cursor ~write =
-  let stats = diff_and_emit t ~next_grid:grid ~cursor ~write in
-  if Cell_grid.cols grid <> Cell_grid.cols t.front
-     || Cell_grid.rows grid <> Cell_grid.rows t.front
-  then t.front <- Cell_grid.create ~cols:(Cell_grid.cols grid) ~rows:(Cell_grid.rows grid);
-  Cell_grid.copy_into ~src:grid ~dst:t.front;
   stats

@@ -937,12 +937,13 @@ let test_graphics_overlay_lifecycle () =
       ~term_program:None ~in_tmux:false ~model:m_png ~full_repaint:false
   in
   check string "unchanged -> no pre-clear" "" s2.pre_present_bytes;
-  check bool "unchanged -> no invalidate" false s2.invalidate_presenter;
+  check bool "unchanged -> no invalidate_rect" true
+    (Option.is_none s2.invalidate_rect);
   check string "unchanged -> skips redundant place" "" s2.post_present_bytes;
   check bool "unchanged -> preserves active state" true
     (Option.equal App.equal_memory_graphic_state s1.next_state s2.next_state);
 
-  (* Transition 2b: Composer '/' and '@' popups clear Kitty graphic + invalidate, then re-place on dismiss *)
+  (* Transition 2b: Composer '/' and '@' popups clear Kitty graphic cleanly without screen invalidation, then re-place on dismiss *)
   let m_focused, _ = Update.step ~now:now0 m_png (Msg.Key_event (key_char "i")) in
   let m_slash, _ =
     Update.step ~now:now0 m_focused (Msg.Key_event (key_char "/"))
@@ -959,8 +960,8 @@ let test_graphics_overlay_lifecycle () =
   check string "slash popup emits Kitty delete_image"
     (Graphics.delete_image ~image_id:(Graphics.image_id Graphics.Memory_diagram))
     s_popup.pre_present_bytes;
-  check bool "slash popup invalidates presenter" true
-    s_popup.invalidate_presenter;
+  check bool "Kitty slash popup needs no cell invalidation" true
+    (Option.is_none s_popup.invalidate_rect);
   check string "slash popup suppresses placement" "" s_popup.post_present_bytes;
   check bool "slash popup clears active state" true
     (Option.is_none s_popup.next_state);
@@ -987,10 +988,12 @@ let test_graphics_overlay_lifecycle () =
     App.step_memory_graphic ~active:s2.next_state ~probe:kitty_probe
       ~term_program:None ~in_tmux:false ~model:m_mention ~full_repaint:false
   in
-  check bool "mention popup clears graphic and invalidates" true
-    (s_mention.invalidate_presenter && Option.is_none s_mention.next_state);
+  check bool "Kitty mention popup clears graphic via delete_image without cell invalidation" true
+    (String.length s_mention.pre_present_bytes > 0
+    && Option.is_none s_mention.invalidate_rect
+    && Option.is_none s_mention.next_state);
 
-  (* Transition 3: Mode switch to Mermaid emits delete_image + invalidates presenter *)
+  (* Transition 3: Mode switch to Mermaid emits Kitty delete_image without full cell invalidation *)
   let m_mermaid, _ = Update.step ~now:now0 m_png (Msg.Key_event (key_char "v")) in
   let s3 =
     App.step_memory_graphic ~active:s2.next_state ~probe:kitty_probe
@@ -999,12 +1002,13 @@ let test_graphics_overlay_lifecycle () =
   check string "mode switch emits Kitty delete_image"
     (Graphics.delete_image ~image_id:(Graphics.image_id Graphics.Memory_diagram))
     s3.pre_present_bytes;
-  check bool "mode switch invalidates presenter" true s3.invalidate_presenter;
+  check bool "Kitty mode switch needs no cell invalidation" true
+    (Option.is_none s3.invalidate_rect);
   check string "mode switch emits no placement" "" s3.post_present_bytes;
   check bool "mode switch resets active state to None" true
     (Option.is_none s3.next_state);
 
-  (* Transition 4: Esc close emits delete_image + invalidates presenter *)
+  (* Transition 4: Esc close emits Kitty delete_image without cell invalidation *)
   let m_closed, _ =
     Update.step ~now:now0 m_png (Msg.Key_event (key_special Keymap.Input.Escape))
   in
@@ -1017,11 +1021,12 @@ let test_graphics_overlay_lifecycle () =
        (Graphics.delete_image
           ~image_id:(Graphics.image_id Graphics.Memory_diagram)))
     s4.pre_present_bytes;
-  check bool "Esc invalidates presenter" true s4.invalidate_presenter;
+  check bool "Kitty Esc close needs no cell invalidation" true
+    (Option.is_none s4.invalidate_rect);
   check bool "Esc clears active graphic state" true
     (Option.is_none s4.next_state);
 
-  (* Transition 5: iTerm2 protocol uses OSC 1337 placement, clears on popup & close, and re-places *)
+  (* Transition 5: iTerm2 protocol uses OSC 1337 placement, invalidates only its rect on popup & close, and re-places *)
   let s_it2 =
     App.step_memory_graphic ~active:None ~probe:Probe.empty_observation
       ~term_program:(Some "iTerm.app") ~in_tmux:false ~model:m_png
@@ -1034,9 +1039,10 @@ let test_graphics_overlay_lifecycle () =
       ~probe:Probe.empty_observation ~term_program:(Some "iTerm.app")
       ~in_tmux:false ~model:m_slash ~full_repaint:false
   in
-  check bool "iTerm2 slash popup invalidates presenter & clears active state"
+  check bool "iTerm2 slash popup invalidates only diagram rect & clears active state"
     true
-    (s_it2_popup.invalidate_presenter && Option.is_none s_it2_popup.next_state);
+    (Option.equal Rect.equal (Some body_rect) s_it2_popup.invalidate_rect
+    && Option.is_none s_it2_popup.next_state);
   let s_it2_after =
     App.step_memory_graphic ~active:s_it2_popup.next_state
       ~probe:Probe.empty_observation ~term_program:(Some "iTerm.app")
@@ -1052,8 +1058,8 @@ let test_graphics_overlay_lifecycle () =
   in
   check string "iTerm2 close has no Kitty delete bytes" ""
     s_it2_close.pre_present_bytes;
-  check bool "iTerm2 close still invalidates presenter to repaint cells" true
-    s_it2_close.invalidate_presenter
+  check bool "iTerm2 close invalidates only diagram rect to repaint cells" true
+    (Option.equal Rect.equal (Some body_rect) s_it2_close.invalidate_rect)
 
 (* 6. TERM=dumb + TERM_PROGRAM=iTerm.app masking *)
 

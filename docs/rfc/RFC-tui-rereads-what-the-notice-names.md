@@ -90,7 +90,8 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 
 - provider 알림 갈래(`update_sse.ml:346`)에서 `Nav.Pulse` 를 뺀다. Keepers 는 그대로 둔다(3.4).
 - Pulse 계획(`view_fetches.ml:829-830`)에서 runtime/resolved 를 뺀다.
-- `screen_pulse.ml` 의 대체값은 「턴 수 → shell `total_runtimes`」 두 단계가 된다. 「슬롯 N」은 늘 shell 의 수를 보인다.
+- `screen_pulse.ml` 의 턴 칸은 턴 수를 모르면 「슬롯 N」 대신 턴 읽기의 상태(읽는 중·없음·미보고·오류)를 보인다. 옆 Keeper 수 칸과 같은 표시다.
+- 「슬롯 N」의 두 값은 턴 수가 아니었고 서로 다른 것을 셌다(2.1). shell 의 수는 shell 을 모를 때 0 이었다.
 - Runtime 화면은 지금처럼 읽는다.
 
 Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에서 시작하고, 시작 읽기(`bootstrap_fetches`)는 첫 화면의 계획을 돌린다. runtime 선택지를 그리는 곳은 Pulse 밖에 있다.

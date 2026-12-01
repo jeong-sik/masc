@@ -180,13 +180,37 @@ let transcript_identity path =
   | exception Unix.Unix_error _ -> None
 ;;
 
-let parse_transcript_row_permissive ~path ~redaction line =
-  let trimmed = String.trim line in
-  if String.equal trimmed ""
-  then None
+let is_trim_space = function
+  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+  | _ -> false
+;;
+
+let trim_if_needed line =
+  let len = String.length line in
+  if len = 0
+  then ""
+  else if not (is_trim_space (String.unsafe_get line 0))
+          && not (is_trim_space (String.unsafe_get line (len - 1)))
+  then line
+  else String.trim line
+;;
+
+let trimmed_slice_bounds text ~start ~stop =
+  let rec skip_left i =
+    if i < stop && is_trim_space (String.unsafe_get text i)
+    then skip_left (i + 1)
+    else i
+  in
+  let left = skip_left start in
+  if left >= stop
+  then left, left
   else (
-    let decoded = parse_line_decoded ~file_path:path trimmed in
-    Option.map (redact_message redaction) decoded.message)
+    let rec skip_right j =
+      if j > left && is_trim_space (String.unsafe_get text (j - 1))
+      then skip_right (j - 1)
+      else j
+    in
+    left, skip_right stop)
 ;;
 
 type transcript_position = Line_number of int | Byte_offset of int
@@ -210,7 +234,7 @@ let parse_transcript_json_strict ~path ~redaction ~position json =
 ;;
 
 let parse_transcript_row_strict ~path ~redaction ~position line =
-  let trimmed = String.trim line in
+  let trimmed = trim_if_needed line in
   if String.equal trimmed ""
   then `Blank
   else
@@ -219,9 +243,27 @@ let parse_transcript_row_strict ~path ~redaction ~position line =
 ;;
 
 let parse_transcript_rows ~path ~redaction rows =
-  rows
-  |> String.split_on_char '\n'
-  |> List.filter_map (parse_transcript_row_permissive ~path ~redaction)
+  let len = String.length rows in
+  let rec loop pos acc =
+    if pos >= len
+    then List.rev acc
+    else (
+      let line_end, next_pos =
+        match String.index_from_opt rows pos '\n' with
+        | Some newline -> newline, newline + 1
+        | None -> len, len
+      in
+      let left, right = trimmed_slice_bounds rows ~start:pos ~stop:line_end in
+      if left >= right
+      then loop next_pos acc
+      else (
+        let line = String.sub rows left (right - left) in
+        let decoded = parse_line_decoded ~file_path:path line in
+        match decoded.message with
+        | None -> loop next_pos acc
+        | Some message -> loop next_pos (redact_message redaction message :: acc)))
+  in
+  loop 0 []
 ;;
 
 type captured_row = { raw_line : string; projected_line : string; captured_message : chat_message }
@@ -311,14 +353,30 @@ let parse_transcript_captures_result ~select ~path ~redaction rows =
 ;;
 
 let parse_transcript_rows_result ~path ~redaction rows =
-  rows |> String.split_on_char '\n'
-  |> List.fold_left (fun state line ->
-    let open Result.Syntax in
-    let* messages_rev, line_no = state in
-    let line_no = line_no + 1 in
-    match parse_transcript_row_strict ~path ~redaction ~position:(Line_number line_no) line with
-    | `Blank -> Ok (messages_rev, line_no)
-    | `Message message -> Ok (message :: messages_rev, line_no)
-    | `Unreadable error -> Error error) (Ok ([], 0))
-  |> Result.map (fun (messages_rev, _) -> List.rev messages_rev)
+  let len = String.length rows in
+  let rec loop pos line_no acc =
+    if pos >= len
+    then Ok (List.rev acc)
+    else (
+      let line_end, next_pos =
+        match String.index_from_opt rows pos '\n' with
+        | Some newline -> newline, newline + 1
+        | None -> len, len
+      in
+      let left, right = trimmed_slice_bounds rows ~start:pos ~stop:line_end in
+      if left >= right
+      then loop next_pos (line_no + 1) acc
+      else (
+        let line = String.sub rows left (right - left) in
+        match
+          strict_decoded_message
+            ~path
+            ~redaction
+            ~position:(Line_number line_no)
+            (parse_line_decoded ~file_path:path line)
+        with
+        | `Message message -> loop next_pos (line_no + 1) (message :: acc)
+        | `Unreadable error -> Error error))
+  in
+  loop 0 1 []
 ;;

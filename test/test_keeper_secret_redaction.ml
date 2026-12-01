@@ -1328,6 +1328,58 @@ let test_line_buffered_long_token_crossing_bounded_flush () =
   check_long_token_streaming ~mode ~label:"line: url credential with long password" ~forbidden
     ("go https://user:" ^ body ^ "@example.com/path rest")
 
+let test_copy_for_current_domain_reuses_per_domain_without_cross_domain_sharing () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  with_env "MASC_SECRET_DIR" "" @@ fun () ->
+  let keeper_name = "copy-memo-keeper" in
+  let root = secret_root_default ~base ~keeper_name in
+  let env_file = Filename.concat (Filename.concat root "env") "SERVICE_TOKEN" in
+  let secret_v1 = "secret.copy.memo.v1" in
+  let secret_v2 = "secret.copy.memo.v2" in
+  write_file env_file (secret_v1 ^ "\n");
+  let src = R.snapshot ~base_path:base ~keeper_name in
+  let copy1 = R.copy_for_current_domain src in
+  let copy2 = R.copy_for_current_domain src in
+  Alcotest.(check bool) "copy never shares compiled patterns with source snapshot" false
+    (R.For_testing.shares_compiled_patterns src copy1);
+  Alcotest.(check bool) "repeated copies on the same domain reuse compiled patterns" true
+    (R.For_testing.shares_compiled_patterns copy1 copy2);
+  Alcotest.(check bool) "copy keeps identical policy" true (R.same_policy src copy1);
+  not_contains "copy masks v1 secret" (R.redact_text copy1 ("tok=" ^ secret_v1)) secret_v1;
+  let worker =
+    Domain.spawn (fun () ->
+      let w1 = R.copy_for_current_domain src in
+      let w2 = R.copy_for_current_domain src in
+      let shares_within_worker = R.For_testing.shares_compiled_patterns w1 w2 in
+      let shares_with_source = R.For_testing.shares_compiled_patterns src w1 in
+      let shares_with_main_copy = R.For_testing.shares_compiled_patterns copy1 w1 in
+      let masked = R.redact_text w2 ("worker=" ^ secret_v1) in
+      shares_within_worker, shares_with_source, shares_with_main_copy, masked)
+  in
+  let shares_within_worker, shares_with_source, shares_with_main_copy, masked =
+    Domain.join worker
+  in
+  Alcotest.(check bool) "worker domain reuses its own compiled patterns across calls" true
+    shares_within_worker;
+  Alcotest.(check bool) "worker domain never shares patterns with source domain" false
+    shares_with_source;
+  Alcotest.(check bool) "worker domain never shares patterns with main domain copy cache" false
+    shares_with_main_copy;
+  not_contains "worker copy masks v1 secret" masked secret_v1;
+  (* Rotating the secret compiles a distinct entry without reusing stale patterns. *)
+  write_file env_file (secret_v2 ^ "\n");
+  let src2 = R.snapshot ~base_path:base ~keeper_name in
+  let copy_v2 = R.copy_for_current_domain src2 in
+  Alcotest.(check bool) "rotated exact values compile fresh patterns" false
+    (R.For_testing.shares_compiled_patterns copy1 copy_v2);
+  not_contains "rotated copy masks v2 secret"
+    (R.redact_text copy_v2 ("tok=" ^ secret_v2)) secret_v2;
+  let empty_copy = R.copy_for_current_domain R.empty in
+  Alcotest.(check bool) "empty snapshot copy preserves empty policy" true
+    (R.same_policy R.empty empty_copy)
+;;
+
 let () =
   Alcotest.run
     "keeper secret redaction"
@@ -1428,5 +1480,9 @@ let () =
             test_token_incremental_long_token_crossing_bounded_flush;
           Alcotest.test_case "line buffered: long token crossing a bounded flush" `Quick
             test_line_buffered_long_token_crossing_bounded_flush;
+          Alcotest.test_case
+            "copy_for_current_domain reuses per domain without cross-domain sharing"
+            `Quick
+            test_copy_for_current_domain_reuses_per_domain_without_cross_domain_sharing;
         ] )
     ]

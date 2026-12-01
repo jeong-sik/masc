@@ -318,8 +318,56 @@ let build ~redact_identity_scalars sources =
   in
   compile_exact_values values
 
+(* Domain-local cache for [copy_for_current_domain]. Separate from [memo] so
+   the returned snapshot never shares mutable [Re.re] DFA state with the source
+   snapshot or with another domain, while worker domains reuse warmed DFAs
+   across repeated jobs for identical exact-value sets. Bounded to 64 entries
+   (matching [Keeper_chat_store_transcript_rows] default cache capacity) so
+   rotated secret sets age out LRU-style rather than staying resident. *)
+let max_copy_memo_entries = 64
+
+type copy_memo_entry =
+  { copied_exact_values : string list
+  ; copied_snapshot : t
+  }
+
+let copy_memo : copy_memo_entry list ref Domain.DLS.key =
+  Domain.DLS.new_key (fun () -> ref [])
+;;
+
+let rec take_prefix limit acc = function
+  | [] -> List.rev acc
+  | _ when limit <= 0 -> List.rev acc
+  | item :: rest -> take_prefix (limit - 1) (item :: acc) rest
+;;
+
+let exact_values_equal left right =
+  left == right || List.equal String.equal left right
+;;
+
 let copy_for_current_domain snapshot =
-  compile_exact_values snapshot.exact_values
+  let values = snapshot.exact_values in
+  match values with
+  | [] -> empty
+  | _ ->
+    let entries = Domain.DLS.get copy_memo in
+    let rec find_and_promote prefix = function
+      | [] -> None
+      | entry :: rest when exact_values_equal entry.copied_exact_values values ->
+        if prefix <> []
+        then entries := entry :: List.rev_append prefix rest;
+        Some entry.copied_snapshot
+      | entry :: rest -> find_and_promote (entry :: prefix) rest
+    in
+    match find_and_promote [] !entries with
+    | Some cached -> cached
+    | None ->
+      let compiled = compile_exact_values values in
+      entries :=
+        { copied_exact_values = values; copied_snapshot = compiled }
+        :: take_prefix (max_copy_memo_entries - 1) [] !entries;
+      compiled
+;;
 
 let same_policy left right =
   left == right || List.equal String.equal left.exact_values right.exact_values

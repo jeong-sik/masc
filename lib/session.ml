@@ -419,6 +419,7 @@ let apply_msg registry msg =
   | next -> registry.state := next
   | exception exn ->
     reject_msg exn msg;
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
     Log.Session.error "session registry transition failed: %s" (Printexc.to_string exn)
 
 let dispatch registry msg =
@@ -719,7 +720,9 @@ module McpSessionStore = struct
   let apply_msg msg =
     match process_msg !state msg with
     | next -> state := next
-    | exception exn -> reject_msg exn msg
+    | exception exn ->
+      reject_msg exn msg;
+      Llm_provider.Reserved_exn.reraise_if_reserved exn
 
   let dispatch msg =
     Stdlib.Mutex.protect state_mutex (fun () ->
@@ -769,7 +772,9 @@ module McpSessionStore = struct
                | Cleanup_stale (_, _, u) -> Eio.Promise.resolve_ok u 0
                | List_all u -> Eio.Promise.resolve_ok u []
                | Remove (_, u) -> Eio.Promise.resolve_ok u false
-               with exn -> reject_msg exn msg);
+               with exn ->
+                 reject_msg exn msg;
+                 Llm_provider.Reserved_exn.reraise_if_reserved exn);
               drain ()
           in
           drain ()));

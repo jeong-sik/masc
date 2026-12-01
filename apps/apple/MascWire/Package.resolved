@@ -1,0 +1,15 @@
+{
+  "originHash" : "d84e16ee1b46150fca9f8dd51f6dc01112658d9642559d5cb54e32241b04a422",
+  "pins" : [
+    {
+      "identity" : "yyjson",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ibireme/yyjson.git",
+      "state" : {
+        "revision" : "8b4a38dc994a110abaec8a400615567bd996105f",
+        "version" : "0.12.0"
+      }
+    }
+  ],
+  "version" : 3
+}

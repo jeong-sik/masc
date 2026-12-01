@@ -1,16 +1,5 @@
-(* Writes Native_ir as Swift 6 types that decode the server's JSON.
-
-   - Record: a struct whose CodingKeys map each property to its wire name.
-     Optional fields are Swift optionals; the synthesized decoder reads an
-     absent key as nil.
-   - Closed enum: a String raw-value enum. An unknown name fails to decode.
-   - Open enum: cases plus unrecognized(String).
-   - Tagged sum: an enum with one associated record per kind, decoded by
-     reading "type" first. When open, an unknown kind becomes
-     unrecognized(name:raw:) instead of an error.
-
-   The types are Decodable only: the clients read these frames and never
-   write them. *)
+(* The Swift types project the ATD schema from the same lossless JSON
+   document, including the open values carried by CUSTOM and future frames. *)
 
 open Native_ir
 
@@ -26,37 +15,7 @@ let rec ty = function
   | Ref name -> Naming.upper_camel name
   | List item -> "[" ^ ty item ^ "]"
 
-let conformances = "Decodable, Equatable, Sendable"
-
-let json_value =
-  {|/// Any JSON value. Numbers are Double, so an integer above 2^53 loses
-/// precision.
-public enum JSONValue: Decodable, Equatable, Sendable {
-    case null
-    case bool(Bool)
-    case number(Double)
-    case string(String)
-    case array([JSONValue])
-    case object([String: JSONValue])
-
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() {
-            self = .null
-        } else if let value = try? container.decode(Bool.self) {
-            self = .bool(value)
-        } else if let value = try? container.decode(Double.self) {
-            self = .number(value)
-        } else if let value = try? container.decode(String.self) {
-            self = .string(value)
-        } else if let value = try? container.decode([JSONValue].self) {
-            self = .array(value)
-        } else {
-            self = .object(try container.decode([String: JSONValue].self))
-        }
-    }
-}
-|}
+let conformances = "Equatable, Sendable, WireValue"
 
 let record buffer ~name ~fields =
   let p fmt = Printf.bprintf buffer fmt in
@@ -66,44 +25,49 @@ let record buffer ~name ~fields =
       p "    public let %s: %s%s\n" (Naming.lower_camel field.name) (ty field.ty)
         (if field.optional then "?" else ""))
     fields;
-  (match fields with
-   | [] -> ()
-   | _ :: _ ->
-     p "\n    private enum CodingKeys: String, CodingKey {\n";
-     List.iter
-       (fun field ->
-         p "        case %s = %s\n" (Naming.lower_camel field.name) (Naming.quoted field.json_name))
-       fields;
-     p "    }\n");
+  p "\n    init(wire: JSONValue) throws(WireDecodingError) {\n";
+  p "        try wire.requireObject()\n";
+  List.iter
+    (fun field ->
+      p "        self.%s = try wire.%s(%s)\n" (Naming.lower_camel field.name)
+        (if field.optional then "optional" else "required")
+        (Naming.quoted field.json_name))
+    fields;
+  p "    }\n";
   p "}\n"
 
 let enum buffer ~name ~cases ~openness =
   let p fmt = Printf.bprintf buffer fmt in
   let swift_name = Naming.upper_camel name in
-  match openness with
-  | Closed ->
-    p "public enum %s: String, %s {\n" swift_name conformances;
-    List.iter
-      (fun case -> p "    case %s = %s\n" (Naming.lower_camel case.case_name) (Naming.quoted case.case_json))
-      cases;
-    p "}\n"
-  | Open ->
-    p "public enum %s: %s {\n" swift_name conformances;
-    List.iter (fun case -> p "    case %s\n" (Naming.lower_camel case.case_name)) cases;
-    p "    /// A name this client does not know yet. Show it as it is; it never\n";
-    p "    /// stands for a known name.\n";
-    p "    case unrecognized(String)\n\n";
-    p "    public init(from decoder: any Decoder) throws {\n";
-    p "        let name = try decoder.singleValueContainer().decode(String.self)\n";
-    p "        switch name {\n";
-    List.iter
-      (fun case ->
-        p "        case %s: self = .%s\n" (Naming.quoted case.case_json) (Naming.lower_camel case.case_name))
-      cases;
-    p "        default: self = .unrecognized(name)\n";
-    p "        }\n";
-    p "    }\n";
-    p "}\n"
+  (match openness with
+   | Closed ->
+     p "public enum %s: String, %s {\n" swift_name conformances;
+     List.iter
+       (fun case ->
+         p "    case %s = %s\n" (Naming.lower_camel case.case_name) (Naming.quoted case.case_json))
+       cases;
+     p "\n    init(wire: JSONValue) throws(WireDecodingError) {\n";
+     p "        let name = try String(wire: wire)\n";
+     p "        guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {\n";
+     p "            throw .unknownName(name)\n";
+     p "        }\n";
+     p "        self = value\n"
+   | Open ->
+     p "public enum %s: %s {\n" swift_name conformances;
+     List.iter (fun case -> p "    case %s\n" (Naming.lower_camel case.case_name)) cases;
+     p "    case unrecognized(String)\n";
+     p "\n    init(wire: JSONValue) throws(WireDecodingError) {\n";
+     p "        let name = try String(wire: wire)\n";
+     p "        switch name {\n";
+     List.iter
+       (fun case ->
+         p "        case _ where name.utf8.elementsEqual(%s.utf8): self = .%s\n" (Naming.quoted case.case_json)
+           (Naming.lower_camel case.case_name))
+       cases;
+     p "        default: self = .unrecognized(name)\n";
+     p "        }\n");
+  p "    }\n";
+  p "}\n"
 
 let tagged buffer ~name ~cases ~openness =
   let p fmt = Printf.bprintf buffer fmt in
@@ -117,24 +81,21 @@ let tagged buffer ~name ~cases ~openness =
      p "    /// A kind this client does not know yet, with the whole frame.\n";
      p "    case unrecognized(name: String, raw: JSONValue)\n"
    | Closed -> ());
-  p "\n    private enum TagKey: String, CodingKey {\n";
-  p "        case tag = %s\n" (Naming.quoted type_field_wire_name);
-  p "    }\n\n";
-  p "    public init(from decoder: any Decoder) throws {\n";
-  p "        let container = try decoder.container(keyedBy: TagKey.self)\n";
-  p "        let tag = try container.decode(String.self, forKey: .tag)\n";
+  p "\n    /// Decode one JSON frame from the transport payload.\n";
+  p "    public static func decode(_ data: Data) throws(WireDecodingError) -> Self {\n";
+  p "        try Self(wire: JSONValue.parse(data))\n";
+  p "    }\n";
+  p "\n    init(wire: JSONValue) throws(WireDecodingError) {\n";
+  p "        let tag: String = try wire.required(%s)\n" (Naming.quoted type_field_wire_name);
   p "        switch tag {\n";
   List.iter
     (fun case ->
-      p "        case %s: self = .%s(try %s(from: decoder))\n" (Naming.quoted case.tag_json)
+      p "        case _ where tag.utf8.elementsEqual(%s.utf8): self = .%s(try %s(wire: wire))\n" (Naming.quoted case.tag_json)
         (Naming.lower_camel case.tag_name) (Naming.upper_camel case.payload))
     cases;
   (match openness with
-   | Open -> p "        default: self = .unrecognized(name: tag, raw: try JSONValue(from: decoder))\n"
-   | Closed ->
-     p "        default:\n";
-     p "            throw DecodingError.dataCorruptedError(\n";
-     p "                forKey: .tag, in: container, debugDescription: \"unknown type \\(tag)\")\n");
+   | Open -> p "        default: self = .unrecognized(name: tag, raw: wire)\n"
+   | Closed -> p "        default: throw .unknownName(tag)\n");
   p "        }\n";
   p "    }\n";
   p "}\n"
@@ -146,7 +107,6 @@ let emit ~source defs =
      // To regenerate: dune build @check, then dune promote.\n\n\
      import Foundation\n"
     source;
-  if uses_json defs then Printf.bprintf buffer "\n%s" json_value;
   List.iter
     (fun def ->
       Buffer.add_char buffer '\n';

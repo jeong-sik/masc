@@ -13,30 +13,24 @@ private let fixtureURL = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()  // apps
     .appendingPathComponent("fixtures/keeper_chat/agui_frames.json")
 
-private struct FixtureCase: Decodable {
+private struct FixtureCase: WireValue {
     let name: String
     let frame: Frame
     let raw: JSONValue
 
-    private enum CodingKeys: String, CodingKey {
-        case name = "case"
-        case frame
-    }
-
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        name = try container.decode(String.self, forKey: .name)
-        frame = try container.decode(Frame.self, forKey: .frame)
-        raw = try container.decode(JSONValue.self, forKey: .frame)
+    init(wire: JSONValue) throws(WireDecodingError) {
+        name = try wire.required("case")
+        raw = try wire.required("frame")
+        frame = try Frame(wire: raw)
     }
 }
 
 private func fixture() throws -> [FixtureCase] {
-    try JSONDecoder().decode([FixtureCase].self, from: Data(contentsOf: fixtureURL))
+    try [FixtureCase](wire: JSONValue.parse(Data(contentsOf: fixtureURL)))
 }
 
-private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
-    try JSONDecoder().decode(type, from: Data(json.utf8))
+private func decode(_ json: String) throws(WireDecodingError) -> Frame {
+    try Frame.decode(Data(json.utf8))
 }
 
 /// The wire name of a decoded kind; nil for an unrecognized one.
@@ -69,10 +63,7 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     let cases = try fixture()
     #expect(!cases.isEmpty)
     for item in cases {
-        guard case .object(let object) = item.raw, case .string(let type)? = object["type"] else {
-            Issue.record("\(item.name): fixture frame has no type")
-            continue
-        }
+        let type: String = try item.raw.required("type")
         #expect(kind(item.frame) == type, "\(item.name)")
         if case .custom(let custom) = item.frame, case .unrecognized(let name) = custom.name {
             Issue.record("\(item.name): CUSTOM name \(name) is not in the generated enum")
@@ -171,68 +162,136 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
         Issue.record("not CUSTOM"); return
     }
     #expect(connected.name == .keeperConnected)
-    #expect(connected.value == .null)
+    #expect(connected.value.kind == .null)
     #expect(connected.metadata.masc.runId != nil)
 }
 
 @Test func anUnknownKindKeepsItsNameAndFrame() throws {
-    let frame = try decode(Frame.self, #"{"type":"FUTURE_KIND","threadId":"t","timestamp":1}"#)
-    #expect(frame == .unrecognized(
-        name: "FUTURE_KIND",
-        raw: .object(["type": .string("FUTURE_KIND"), "threadId": .string("t"), "timestamp": .number(1)])))
+    let payload = Data(#"{"type":"FUTURE_KIND","threadId":"t","timestamp":1}"#.utf8)
+    let frame = try Frame.decode(payload)
+    let expected = try JSONValue.parse(payload)
+    #expect(frame == .unrecognized(name: "FUTURE_KIND", raw: expected))
 }
 
 @Test func anUnknownCustomNameKeepsTheName() throws {
-    let frame = try decode(
-        Frame.self,
-        #"{"type":"CUSTOM","timestamp":1,"name":"KEEPER_FUTURE","value":{},"metadata":{"masc":{"threadId":"t"}}}"#)
+    let frame = try decode(#"{"type":"CUSTOM","timestamp":1,"name":"KEEPER_FUTURE","value":{},"metadata":{"masc":{"threadId":"t"}}}"#)
     guard case .custom(let custom) = frame else { Issue.record("not CUSTOM"); return }
     #expect(custom.name == .unrecognized("KEEPER_FUTURE"))
 }
 
-@Test func closedTypesRefuseWhatTheyDoNotKnow() {
-    #expect(throws: DecodingError.self) {
-        try decode(Role.self, #""moderator""#)
+@Test func wireNamesUseExactDecodedUTF8() throws {
+    let frame = try decode(#"{"type":"CUSTOM","timestamp":1,"name":"masc.KEEPER_CONNECTED","value":null,"metadata":{"masc":{"threadId":"t"}}}"#)
+    guard case .custom(let custom) = frame, case .unrecognized(let name) = custom.name else {
+        Issue.record("the Kelvin sign must not select an ASCII wire name")
+        return
     }
-    #expect(throws: DecodingError.self) {
-        try decode(Frame.self, #"{"type":"RUN_STARTED","threadId":"t","timestamp":1}"#)
+    #expect(name.utf8.elementsEqual("masc.KEEPER_CONNECTED".utf8))
+}
+
+@Test func closedTypesRefuseWhatTheyDoNotKnow() {
+    #expect(throws: WireDecodingError.self) {
+        try Role(wire: JSONValue.parse(Data(#""moderator""#.utf8)))
+    }
+    #expect(throws: WireDecodingError.self) {
+        try decode(#"{"type":"RUN_STARTED","threadId":"t","timestamp":1}"#)
     }
     // threadId at the top and no metadata.masc: the shape before AG-UI 1.0.
-    #expect(throws: DecodingError.self) {
-        try decode(Frame.self, #"{"type":"TEXT_MESSAGE_END","threadId":"t","timestamp":1,"messageId":"m"}"#)
+    #expect(throws: WireDecodingError.self) {
+        try decode(#"{"type":"TEXT_MESSAGE_END","threadId":"t","timestamp":1,"messageId":"m"}"#)
     }
     // AG-UI 1.0 requires toolCallId on every TOOL_CALL frame. The same frame
     // with one decodes, so the refusal is about the missing id.
     #expect(throws: Never.self) {
-        try decode(
-            Frame.self,
-            #"{"type":"TOOL_CALL_END","timestamp":1,"toolCallId":"c","metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}"#)
+        try decode(#"{"type":"TOOL_CALL_END","timestamp":1,"toolCallId":"c","metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}"#)
     }
-    #expect(throws: DecodingError.self) {
-        try decode(
-            Frame.self,
-            #"{"type":"TOOL_CALL_END","timestamp":1,"metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}"#)
+    #expect(throws: WireDecodingError.self) {
+        try decode(#"{"type":"TOOL_CALL_END","timestamp":1,"metadata":{"masc":{"threadId":"t","toolStreamScope":0,"toolCallBlockIndex":0}}}"#)
     }
     // AG-UI 1.0 requires messageId on TEXT_MESSAGE_CONTENT.
     #expect(throws: Never.self) {
-        try decode(
-            Frame.self,
-            #"{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","delta":"d","metadata":{"masc":{"threadId":"t"}}}"#)
+        try decode(#"{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","delta":"d","metadata":{"masc":{"threadId":"t"}}}"#)
     }
-    #expect(throws: DecodingError.self) {
-        try decode(
-            Frame.self,
-            #"{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"delta":"d","metadata":{"masc":{"threadId":"t"}}}"#)
+    #expect(throws: WireDecodingError.self) {
+        try decode(#"{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"delta":"d","metadata":{"masc":{"threadId":"t"}}}"#)
     }
     // A reasoning message has the role reasoning and nothing else.
-    #expect(throws: DecodingError.self) {
-        try decode(
-            Frame.self,
-            #"{"type":"REASONING_MESSAGE_START","timestamp":1,"messageId":"r","role":"assistant","metadata":{"masc":{"threadId":"t","reasoningResponse":{"content_generation":1,"stream_scope":0},"thinkingBlockIndex":0}}}"#)
+    #expect(throws: WireDecodingError.self) {
+        try decode(#"{"type":"REASONING_MESSAGE_START","timestamp":1,"messageId":"r","role":"assistant","metadata":{"masc":{"threadId":"t","reasoningResponse":{"content_generation":1,"stream_scope":0},"thinkingBlockIndex":0}}}"#)
     }
 }
 
 @Test func jsonValueKeepsEachKind() throws {
-    let value = try decode(JSONValue.self, #"[1, true, 1.5, "s", null, {"a": []}]"#)
-    #expect(value == .array([.number(1), .bool(true), .number(1.5), .string("s"), .null, .object(["a": .array([])])]))
+    let value = try JSONValue.parse(Data(#"[1, true, 1.5, "s", null, {"a": []}]"#.utf8))
+    guard case .array(let values) = value.kind else {
+        Issue.record("expected a JSON array")
+        return
+    }
+    #expect(values.count == 6)
+    #expect(values.prefix(5).map(\.kind) == [.number("1"), .bool(true), .number("1.5"), .string("s"), .null])
+    guard case .object(let fields)? = values.last?.kind else {
+        Issue.record("expected a JSON object")
+        return
+    }
+    #expect(fields.first?.name == "a")
+    #expect(fields.first?.value.kind == .array([]))
+}
+
+@Test func customNumbersPreserveTheirWireTokens() throws {
+    let huge = "1" + String(repeating: "0", count: 400)
+    let a = "1000000000000000000000000000000000000001"
+    let b = "1000000000000000000000000000000000000002"
+    let frame = try decode(
+        #"{"type":"CUSTOM","timestamp":1,"name":"masc.MASC_EVENT","value":[9007199254740992,9007199254740993,\#(a),\#(b),\#(huge),-0.0,1E+3,"9007199254740993"],"metadata":{"masc":{"threadId":"t"}}}"#)
+    guard case .custom(let custom) = frame, case .array(let values) = custom.value.kind else {
+        Issue.record("expected the CUSTOM payload array")
+        return
+    }
+    #expect(values.map(\.kind) == [
+        .number("9007199254740992"), .number("9007199254740993"),
+        .number(a), .number(b), .number(huge), .number("-0.0"), .number("1E+3"),
+        .string("9007199254740993")
+    ])
+    guard values.count == 8 else { return }
+    #expect(values[0] != values[1])
+    #expect(values[2] != values[3])
+}
+
+@Test func futureFramePreservesEveryMemberAndItsNumberToken() throws {
+    let frame = try decode(#"{"type":"FUTURE_KIND","a":9007199254740992,"a":9007199254740993,"nul":"before\u0000after"}"#)
+    guard case .unrecognized(let name, let raw) = frame, case .object(let fields) = raw.kind else {
+        Issue.record("expected an unrecognized frame with its object")
+        return
+    }
+    #expect(name == "FUTURE_KIND")
+    #expect(fields.map(\.name) == ["type", "a", "a", "nul"])
+    #expect(fields.map { $0.value.kind } == [
+        .string("FUTURE_KIND"), .number("9007199254740992"), .number("9007199254740993"),
+        .string("before\0after")
+    ])
+}
+
+@Test func malformedJSONAndAmbiguousKnownFieldsAreRejected() {
+    #expect(throws: WireDecodingError.self) {
+        try decode(#"{"type":"FUTURE_KIND","a":01}"#)
+    }
+    #expect(throws: WireDecodingError.duplicateField("type")) {
+        try decode(#"{"type":"FUTURE_KIND","\u0074ype":"OTHER_KIND"}"#)
+    }
+    #expect(throws: WireDecodingError.duplicateField("timestamp")) {
+        try decode(#"{"type":"RUN_ERROR","timestamp":1,"timestamp":2,"message":"error"}"#)
+    }
+    #expect(throws: WireDecodingError.invalidField("timestamp", .expectedInteger)) {
+        try decode(#"{"type":"RUN_ERROR","timestamp":9223372036854775808,"message":"error"}"#)
+    }
+}
+
+@Test func openJSONCanCompareDeepPayloadsWithoutSwiftRecursion() throws {
+    let depth = 10_000
+    let prefix = #"{"type":"FUTURE_KIND","deep":"# + String(repeating: "[", count: depth)
+    let suffix = String(repeating: "]", count: depth) + "}"
+    let first = try decode(prefix + "9007199254740993" + suffix)
+    let second = try decode(prefix + "9007199254740993" + suffix)
+    let different = try decode(prefix + "9007199254740992" + suffix)
+    #expect(first == second)
+    #expect(first != different)
 }

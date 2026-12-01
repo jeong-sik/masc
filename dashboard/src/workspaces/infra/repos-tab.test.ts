@@ -519,6 +519,47 @@ describe('workspaces/infra repos tab', () => {
     expect(shownRepo()).toBe('alpha')
   })
 
+  it('keeps refresh focused and lets another press replace a stalled read', async () => {
+    let repoReads = 0
+    let releaseStalled: (() => void) | undefined
+    stubServer((url) => {
+      if (url.pathname !== '/api/v1/repositories') return undefined
+      repoReads += 1
+      if (repoReads === 2) {
+        return new Promise<Response>((resolve) => {
+          releaseStalled = () => resolve(jsonResponse({ repositories: [repoRow('stale')] }))
+        })
+      }
+      if (repoReads === 3) {
+        return jsonResponse({ repositories: [...REPOS.repositories, repoRow('updated')] })
+      }
+      return undefined
+    })
+    mount()
+    await settled()
+
+    const button = buttonNamed('새로고침')!
+    button.focus()
+    button.click()
+    await vi.waitFor(() => {
+      expect(repoReads).toBe(2)
+      expect(button.getAttribute('aria-busy')).toBe('true')
+    })
+    expect(button.disabled).toBe(false)
+    expect(document.activeElement).toBe(button)
+
+    button.click()
+    await vi.waitFor(() => {
+      expect(repoLine('updated')).toBeDefined()
+      expect(button.getAttribute('aria-busy')).toBe('false')
+    })
+    expect(document.activeElement).toBe(button)
+    await act(async () => releaseStalled!())
+    expect(repoReads).toBe(3)
+    expect(repoLine('updated')).toBeDefined()
+    expect(repoLine('stale')).toBeUndefined()
+  })
+
   it('follows a clone in progress and stops when it ends', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     let gammaStatus = 'cloning'

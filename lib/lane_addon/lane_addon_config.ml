@@ -20,7 +20,18 @@ type declaration = {
   authority : authority;
 }
 
-type issue = { source_path : string; id : string option; message : string }
+type issue_kind =
+  | Invalid_declaration
+  | Duplicate_id
+  | Unreadable
+  | Reconciliation_notice
+
+type issue = {
+  source_path : string;
+  id : string option;
+  kind : issue_kind;
+  message : string;
+}
 type snapshot = {
   declarations : declaration list;
   issues : issue list;
@@ -30,7 +41,6 @@ type snapshot = {
 
 type manifest_scope = Within_workspace of string | Declared_authority of string
 
-type failure = { issue : issue; unreadable : bool }
 open Result.Syntax
 
 let absolute_from ~directory path =
@@ -259,40 +269,39 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
        max_exact_in_flight; authority }
 
 let parse_declaration ~packages ~manifest_scope ~source_path bytes =
-  let failure ?id ~unreadable message =
-    Error { issue = {source_path; id; message}; unreadable } in
+  let failure ?id kind message = Error { source_path; id; kind; message } in
   try
       (match Otoml.Parser.from_string_result bytes with
-       | Error message -> failure ~unreadable:false message
+       | Error message -> failure Invalid_declaration message
        | Ok (Otoml.TomlTable fields) ->
            (match text fields "id" with
-            | Error message -> failure ~unreadable:false message
+            | Error message -> failure Invalid_declaration message
             | Ok id ->
                 try
                   let source_revision = Agent_core_sha256.(to_hex (digest_string bytes)) in
                   match decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields with
                   | Ok declaration -> Ok declaration
-                  | Error message -> failure ~id ~unreadable:false message
+                  | Error message -> failure ~id Invalid_declaration message
                 with (Sys_error _ | Unix.Unix_error _) as exn ->
-                  failure ~id ~unreadable:true (io_message exn))
+                  failure ~id Unreadable (io_message exn))
        | Ok (Otoml.TomlString _) | Ok (Otoml.TomlInteger _) | Ok (Otoml.TomlFloat _)
        | Ok (Otoml.TomlBoolean _) | Ok (Otoml.TomlOffsetDateTime _) | Ok (Otoml.TomlLocalDateTime _)
        | Ok (Otoml.TomlLocalDate _) | Ok (Otoml.TomlLocalTime _) | Ok (Otoml.TomlArray _)
-       | Ok (Otoml.TomlInlineTable _) | Ok (Otoml.TomlTableArray _) -> failure ~unreadable:false "declaration requires a TOML table")
-  with Otoml.Duplicate_key message -> failure ~unreadable:false message
+       | Ok (Otoml.TomlInlineTable _) | Ok (Otoml.TomlTableArray _) -> failure Invalid_declaration "declaration requires a TOML table")
+  with Otoml.Duplicate_key message -> failure Invalid_declaration message
 
 let load_source ~packages ~manifest_scope ~source_path ~source_text =
   parse_declaration ~packages ~manifest_scope ~source_path:(absolute source_path) source_text
-  |> Result.map_error (fun failure -> failure.issue.message)
+  |> Result.map_error (fun issue -> issue.message)
 
 let read_declaration ~packages ~workspace ~path =
   let source_path = absolute path in
   match read_document source_path with
-  | Error message -> Error {issue={source_path;id=None;message};unreadable=true}
+  | Error message -> Error { source_path; id = None; kind = Unreadable; message }
   | Ok bytes -> parse_declaration ~packages ~manifest_scope:(Declared_authority workspace) ~source_path bytes
 
 let load_file ~packages ~workspace ~path =
-  read_declaration ~packages ~workspace ~path |> Result.map_error (fun failure -> failure.issue.message)
+  read_declaration ~packages ~workspace ~path |> Result.map_error (fun issue -> issue.message)
 
 (* The declaration files of [directory], in name order. *)
 let declaration_paths directory =
@@ -316,13 +325,13 @@ let load ~packages ~workspace ~directory =
   let directory = absolute directory in
   match declaration_paths directory with
   | Error message ->
-      { declarations = []; issues = [{source_path = directory; id = None; message}];
+      { declarations = []; issues = [{source_path = directory; id = None; kind = Unreadable; message}];
         paths = []; complete = false }
   | Ok paths ->
       let results = List.map (fun path -> path, read_declaration ~packages ~workspace ~path) paths in
       let id_of_result = function
         | Ok (declaration : declaration) -> Some declaration.id
-        | Error failure -> failure.issue.id in
+        | Error issue -> issue.id in
       let ids = List.filter_map (fun (_, result) -> id_of_result result) results in
       let duplicates = ids |> List.sort String.compare |> List.fold_left
         (fun (previous, duplicates) id ->
@@ -333,12 +342,11 @@ let load ~packages ~workspace ~directory =
            let id = id_of_result result in
            let duplicate = Option.exists (fun id -> List.mem id duplicates) id in
            let issues = if duplicate then
-               {source_path; id; message = "duplicate declaration id"} :: issues else issues in
+               {source_path; id; kind = Duplicate_id; message = "duplicate declaration id"} :: issues else issues in
            match result with
            | Ok declaration when not duplicate -> declaration :: declarations, issues, complete
            | Ok _ -> declarations, issues, complete
-           | Error failure -> declarations, failure.issue :: issues,
-               complete && not failure.unreadable)
+           | Error issue -> declarations, issue :: issues, complete && issue.kind <> Unreadable)
         ([], [], true) results in
       {declarations = List.rev declarations; issues = List.rev issues; paths; complete}
 
@@ -357,15 +365,17 @@ let source_authority source_text = Result.bind (toml_table source_text) authorit
 let declared_carried ~directory =
   let directory = absolute directory in
   match declaration_paths directory with
-  | Error message -> [], [{ source_path = directory; id = None; message }]
+  | Error message -> [], [{ source_path = directory; id = None; kind = Unreadable; message }]
   | Ok paths ->
       let named, issues = List.fold_left (fun (named, issues) source_path ->
-          let source = Result.bind (read_document source_path) (fun bytes ->
-              Result.bind (toml_table bytes) package_source_of_fields) in
-          match source with
-          | Ok (Carried carried) -> carried :: named, issues
-          | Ok Manifest_path -> named, issues
-          | Error message -> named, { source_path; id = None; message } :: issues)
+          match read_document source_path with
+          | Error message -> named, { source_path; id = None; kind = Unreadable; message } :: issues
+          | Ok bytes ->
+              (match Result.bind (toml_table bytes) package_source_of_fields with
+               | Ok (Carried carried) -> carried :: named, issues
+               | Ok Manifest_path -> named, issues
+               | Error message ->
+                   named, { source_path; id = None; kind = Invalid_declaration; message } :: issues))
         ([], []) paths in
       List.filter (fun carried -> List.mem carried named) Lane_addon_carried.all, List.rev issues
 

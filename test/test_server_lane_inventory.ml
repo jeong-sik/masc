@@ -230,7 +230,7 @@ let detached_history () =
   (match rows {empty with complete=false} with
    | [{state=Inventory.Package_state {declaration=Some Unobserved;instances=[]};_}] -> ()
    | _ -> fail "incomplete declaration read must preserve the known path without active worker count");
-  let present = {empty with paths=[path];issues=[{source_path=path;id=None;message="invalid TOML"}]} in
+  let present = {empty with paths=[path];issues=[{source_path=path;id=None;kind=Invalid_declaration;message="invalid TOML"}]} in
   (match rows present with
    | [{state=Inventory.Package_state {declaration=Some (Invalid _);instances=[]};_}] -> ()
    | _ -> fail "existing declaration remains while detached history is not an active worker")

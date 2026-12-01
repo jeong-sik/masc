@@ -3958,14 +3958,15 @@ let removable_declaration ~packages ~access ~workspace ~directory (owner : confi
   if not snapshot.complete then Error "Lane configuration directory could not be read; removal was not applied"
   else
     let matches = List.filter (fun (d : Lane_addon_config.declaration) -> d.id = owner.id) snapshot.declarations in
-    let conflicts = List.filter (fun (i : Lane_addon_config.issue) -> i.id = Some owner.id) snapshot.issues in
-    match matches, conflicts with
+    let issues = List.filter (fun (i : Lane_addon_config.issue) -> i.id = Some owner.id) snapshot.issues in
+    match matches, issues with
     | [d], [] when d.revision = owner.revision ->
         let* () = change_declaration_file ~access d.authority in Ok (Some d.source_path)
     | [_], [] -> Error "Lane configuration changed; refresh before removing its current installation"
-    | [], [] when List.mem owner.source_path snapshot.paths ->
+    | [], [] when not (List.mem owner.source_path snapshot.paths) -> Ok None
+    | ([] | [_]), issues when not (List.exists (fun (i : Lane_addon_config.issue) ->
+        i.kind = Lane_addon_config.Duplicate_id) issues) ->
         Error "Lane declaration is invalid; correct or remove the declaration before detaching"
-    | [], [] -> Ok None
     | _ -> Error "Lane configuration identity is ambiguous; remove its duplicate declarations"
 
 let check_configuration_removable ~packages ~access ~workspace ~directory owner =
@@ -4658,7 +4659,8 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
       match desired_visibility [] d with Ok visibility -> Some (d.id, visibility) | Error _ -> None) snapshot.declarations;
     let issues = ref snapshot.issues in
     let add_issue ?id source_path message =
-      issues := { Lane_addon_config.source_path; id; message } :: !issues in
+      issues :=
+        { Lane_addon_config.source_path; id; kind = Reconciliation_notice; message } :: !issues in
     let owned e id = match e.configuration with
       | Some owner -> String.equal owner.id id | None -> false in
     let live_for id = List.filter (fun e -> owned e id) (entries m) in
@@ -5100,7 +5102,7 @@ let start_configuration_service ~config ~sw ~clock =
         let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
         match resolution.status with
         | Config_dir_resolver.Invalid_env_status ->
-            let issue = {Lane_addon_config.source_path=directory; id=None;
+            let issue = {Lane_addon_config.source_path=directory; id=None; kind=Unreadable;
               message=String.concat "; " resolution.warnings} in
             let snapshot = {Lane_addon_config.declarations=[];issues=[issue];paths=[];complete=false} in
             (manager config).configuration_status <- Some {directory;snapshot;issues=[issue];superseded=None};

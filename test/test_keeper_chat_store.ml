@@ -3642,7 +3642,9 @@ let test_settlement_reuses_an_existing_terminal_failure () =
       (match K.append_settled_failures_once ~base_dir ~keeper_name [ (), candidate ] with
        | Ok [ (), Ok (K.Already_present { row_id = existing }) ] ->
          Alcotest.(check string) "batch settlement returns the terminal row" row_id existing
-       | Ok _ -> Alcotest.fail "batch settlement did not reuse the detailed failure"
+       | Ok [ (), Ok (K.Appended _) ] -> Alcotest.fail "batch settlement added a second failure"
+       | Ok [ (), Error detail ] -> Alcotest.fail detail
+       | Ok ([] | _ :: _ :: _) -> Alcotest.fail "batch settlement returned the wrong number of receipts"
        | Error detail -> Alcotest.fail detail);
       Alcotest.(check string) "both settlement paths preserve the detailed row bytes" before
         (read_file path);

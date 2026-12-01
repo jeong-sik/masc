@@ -120,15 +120,15 @@ val is_binary_artifact_path : string -> bool
 (** Whether a reference names a format the store adopts as binary. *)
 
 val project_root_of_base_path : string -> string
+(** The project root a BasePath names, whether the caller passed the project
+    root itself or its [.masc] directory. Exposed so a producer's ownership
+    root is derived by this function everywhere rather than re-derived beside
+    it. *)
 
 val producer_host_root : base_path:string -> producer:string -> string
 (** Shared host evidence root for direct submission snapshots and review
     producers without live Keeper metadata. Uses the selected Keeper
     declaration, with the workspace producer bundle for an absent declaration. *)
-(** The project root a BasePath names, whether the caller passed the project
-    root itself or its [.masc] directory. Exposed so a producer's ownership
-    root is derived by this function everywhere rather than re-derived beside
-    it. *)
 
 (** The reference shapes this store can read, decided without touching the
     filesystem. *)

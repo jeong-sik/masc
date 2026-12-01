@@ -4,8 +4,11 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import signal
+import stat
 import subprocess
 import tempfile
+import time
 import unittest
 
 import test_install_local_build as local_build
@@ -236,6 +239,77 @@ class CheckoutGuestShim(unittest.TestCase):
         self.assertEqual(leftover_builds(repo), [])
         self.assertFalse((root / "prefix").exists(),
                          "the server was replaced beside a shim it refuses")
+
+    def test_a_failed_server_publish_restores_shim_checksum_and_previous_copy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            repo = checkout(root)
+            old = elf(EM_AARCH64, OTHER_SOURCE)
+            base, shim, sidecar = workspace_with_shim(root, content=old, sidecar=sidecar_line(old))
+            previous = shim.parent / PREVIOUS
+            previous.write_bytes(b"earlier shim")
+            prefix = root / "prefix"
+            prefix.mkdir()
+            server = local_build.executable(prefix / "masc", "original server")
+            before = {path: path.read_bytes() for path in (server, shim, sidecar, previous)}
+
+            helper = repo / "scripts/lib/install-dashboard-beside-binary.sh"
+            # Dune may stage the source helper as read-only.
+            helper.chmod(helper.stat().st_mode | stat.S_IWUSR)
+            with helper.open("a") as script:
+                script.write("""
+dashboard_install_replace() {
+  case "$2" in */prefix/masc) return 1 ;; esac
+  python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+}
+""")
+            result = install(root, repo, build_naming(root), base)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("could not publish the server", result.stderr)
+            self.assertEqual(len(build_calls(repo)), 1)
+            for path, content in before.items():
+                self.assertEqual(path.read_bytes(), content, str(path))
+            self.assertEqual(shim_directory(shim), sorted([*PAIR, PREVIOUS]))
+
+    def test_term_to_the_installer_pid_rolls_back_with_the_build_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            repo = checkout(root)
+            old = elf(EM_AARCH64, OTHER_SOURCE)
+            recorded = sidecar_line(old)
+            base, shim, sidecar = workspace_with_shim(root, content=old, sidecar=recorded)
+            build = build_naming(root)
+            prefix = root / "prefix"
+            stub = repo / "scripts/remote-ssh/build-shim.sh"
+            stub.write_text(stub.read_text().replace(
+                'cp "$top/fixture-shim-$arch"',
+                'touch "$top/fixture-ready"\n'
+                'while [ ! -e "$top/fixture-release" ]; do sleep 0.02; done\n'
+                'cp "$top/fixture-shim-$arch"',
+            ))
+            env = hooked_env(root)
+            for override in ("MASC_DUNE_LOCK_HELD", "MASC_DUNE_DRY_RUN"):
+                env.pop(override, None)
+            env["DUNE_LOCAL_LOCK"] = str(root / "build.lock")
+            command = ["bash", str(repo / "scripts" / SCRIPT.name), "--skip-build",
+                       "--build-dir", str(build), "--prefix", str(prefix), "--base-path", str(base)]
+            with subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as installer:
+                try:
+                    deadline = time.monotonic() + 10
+                    ready = repo / "fixture-ready"
+                    while not ready.exists() and installer.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue(ready.exists(), "install did not reach shim preparation")
+                    installer.send_signal(signal.SIGTERM)
+                finally:
+                    (repo / "fixture-release").touch()
+                    _, stderr = installer.communicate(timeout=20)
+            self.assertEqual(installer.returncode, 143, stderr)
+            self.assertEqual(shim.read_bytes(), old)
+            self.assertEqual(sidecar.read_text(), recorded)
+            self.assertEqual(shim_directory(shim), PAIR)
+            self.assertFalse(prefix.exists())
 
     def test_a_shim_of_this_build_is_kept_and_nothing_is_built(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -521,8 +595,7 @@ class CheckoutGuestShim(unittest.TestCase):
             self.assertIn(f"&& rm -f {quoted}.sha256 && mv {quoted}.partial {quoted}", result.stderr)
 
     # The two renames that touch the pair. When either is refused the install
-    # stops with the release shim and its sidecar as they were; the copy in
-    # masc-exec-shim.previous is the one thing a late refusal leaves.
+    # stops with the release shim, its sidecar, and its previous-copy state.
     def test_a_refused_rename_leaves_a_release_shim_with_its_sidecar(self):
         for label, source, target, said in (
                 ("the sidecar is not set aside", "*/masc-exec-shim.sha256", "*",
@@ -543,8 +616,7 @@ class CheckoutGuestShim(unittest.TestCase):
                 self.assertIn("nothing installed", result.stderr)
                 self.assertEqual(shim.read_bytes(), old)
                 self.assertEqual(sidecar.read_text(), recorded)
-                self.assertEqual(shim_directory(shim),
-                                 sorted([*PAIR, PREVIOUS]))
+                self.assertEqual(shim_directory(shim), PAIR)
                 self.assertEqual(leftover_builds(repo), [])
                 self.assertFalse((root / "prefix").exists(),
                                  "the server was replaced beside a shim it refuses")
@@ -562,12 +634,12 @@ class CheckoutGuestShim(unittest.TestCase):
         put_back = ("*/masc-exec-shim.sha256.replaced.*", "*/masc-exec-shim.sha256")
         swap = ("*/masc-exec-shim.partial.*", "*/masc-exec-shim")
         cases = (
-            ("the sidecar is being set aside", [set_aside], False),
-            ("the built shim is being renamed", [swap], True),
-            ("the sidecar is being set aside, and again while it is put back", [set_aside, put_back], False))
+            ("the sidecar is being set aside", [set_aside]),
+            ("the built shim is being renamed", [swap]),
+            ("the sidecar is being set aside, and again while it is put back", [set_aside, put_back]))
         for shell in shells():
             for signal, status in (("HUP", 129), ("INT", 130), ("TERM", 143)):
-                for label, renames, swapped in cases:
+                for label, renames in cases:
                     with self.subTest(shell=shell, signal=signal, during=label), \
                             tempfile.TemporaryDirectory() as temporary:
                         root = Path(temporary).resolve()
@@ -579,14 +651,9 @@ class CheckoutGuestShim(unittest.TestCase):
                         signalling_mv(root, signal, renames)
                         result = install(root, repo, build_naming(root), base, shell=shell)
                         self.assertEqual(result.returncode, status, result.stderr)
-                        if swapped:
-                            self.assertEqual(shim.read_bytes(), elf(EM_AARCH64, BUILD_SOURCE))
-                            self.assertEqual(shim_directory(shim), ["masc-exec-shim", PREVIOUS])
-                        else:
-                            self.assertEqual(shim.read_bytes(), old)
-                            self.assertEqual(shim_directory(shim),
-                                             sorted([*PAIR, PREVIOUS]))
-                            self.assertEqual(sidecar.read_text(), recorded)
+                        self.assertEqual(shim.read_bytes(), old)
+                        self.assertEqual(shim_directory(shim), PAIR)
+                        self.assertEqual(sidecar.read_text(), recorded)
                         self.assertEqual(leftover_builds(repo), [])
                         self.assertFalse((root / "prefix").exists(),
                                          "the server was replaced by an install a signal ended")

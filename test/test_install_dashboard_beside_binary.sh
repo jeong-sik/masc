@@ -1,197 +1,331 @@
 #!/usr/bin/env bash
-# The dashboard step of scripts/install-local-build.sh (#49980, #55405), one
-# case per way it ends. Every case must return 0: the binaries are installed
-# before it.
+# Exercise selection and publication of the local server / Dashboard pair.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FIXTURE_DIR="$(mktemp -d)"
-
-cleanup() {
-    chmod -R u+rwx "$FIXTURE_DIR" 2>/dev/null || true
-    rm -rf "$FIXTURE_DIR"
-}
-trap cleanup EXIT
+trap 'chmod -R u+rwx "$FIXTURE_DIR" 2>/dev/null || true; rm -rf "$FIXTURE_DIR"' EXIT
 
 # shellcheck source=../scripts/lib/install-dashboard-beside-binary.sh
 . "$ROOT_DIR/scripts/lib/install-dashboard-beside-binary.sh"
 
-fail() {
-    echo "FAIL: $*" >&2
-    exit 1
-}
+fail() { echo "FAIL: $*" >&2; exit 1; }
+old_commit=1111111111111111111111111111111111111111
+new_commit=2222222222222222222222222222222222222222
+OUT="$FIXTURE_DIR/out"
+ERR="$FIXTURE_DIR/err"
 
-# make_bundle DIR MARKER STAMP: an index.html naming MARKER, one nested file,
-# and a .build-stamp whose mtime is STAMP (touch -t form).
 make_bundle() {
     mkdir -p "$1/assets"
-    echo "$2" > "$1/index.html"
-    echo "console.log('$2')" > "$1/assets/app.js"
-    : > "$1/.build-stamp"
-    touch -t "$3" "$1/.build-stamp"
+    printf '%s\n' "$2" >"$1/index.html"
+    printf '%s\n' "$2" >"$1/assets/app.js"
+    printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s"}\n' "$3" >"$1/.build-identity.json"
+    touch -t "$4" "$1/.build-stamp"
 }
 
-backups() {
+make_server() {
+    printf '#!/usr/bin/env bash\n# MASC_SOURCE_IDENTITY=%s;\nexit 0\n' "$2" >"$1"
+    chmod +x "$1"
+}
+
+# Stand-in reader for the unit-level transaction. CLI fixtures below exercise
+# the production decoder against the same declared identities.
+source_identity_of() { sed -n 's/^# MASC_SOURCE_IDENTITY=\(.*\);$/\1/p' "$1"; }
+
+count_backups() {
     find "$1/assets" -maxdepth 1 -type d -name 'dashboard-backup-*' | wc -l | tr -d ' '
 }
 
-# run_step CHECKOUT_BUNDLE PREFIX: output on $OUT (stdout) and $ERR (stderr).
-OUT="$FIXTURE_DIR/out"
-ERR="$FIXTURE_DIR/err"
-run_step() {
-    install_dashboard_beside_binary "$1" "$2" >"$OUT" 2>"$ERR" || fail "the step returned a nonzero status"
+run_pair() (
+    lock_local_install_prefix "$2"
+    install_server_and_dashboard "$1" "$2" "$3" "${4:-:}"
+)
+
+assert_server() {
+    [ "$(source_identity_of "$1/masc")" = "$2/clean" ] || fail "wrong server identity at $1"
 }
 
-# 1. An older bundle beside the binaries is replaced and kept as a backup.
-checkout="$FIXTURE_DIR/c1/assets/dashboard"
-prefix="$FIXTURE_DIR/p1"
-make_bundle "$checkout" new 202611071722
-make_bundle "$prefix/assets/dashboard" old 202610271229
-run_step "$checkout" "$prefix"
-grep -q '^new$' "$prefix/assets/dashboard/index.html" || fail "case 1: the new index.html is not in place"
-[ -f "$prefix/assets/dashboard/assets/app.js" ] || fail "case 1: a nested file was not copied"
-[ -f "$prefix/assets/dashboard/.build-stamp" ] || fail "case 1: .build-stamp was not copied"
-[ ! "$prefix/assets/dashboard/.build-stamp" -nt "$checkout/.build-stamp" ] \
-    && [ ! "$prefix/assets/dashboard/.build-stamp" -ot "$checkout/.build-stamp" ] \
-    || fail "case 1: .build-stamp lost its mtime, so the next install would see a newer copy"
-[ "$(backups "$prefix")" = 1 ] || fail "case 1: expected one backup, found $(backups "$prefix")"
+assert_bundle() {
+    [ "$(dashboard_bundle_commit "$1/assets/dashboard")" = "$2" ] ||
+        fail "wrong Dashboard identity at $1"
+    [ "$(cat "$1/assets/dashboard/index.html")" = "$3" ] || fail "wrong Dashboard bytes at $1"
+}
+
+new_binary="$FIXTURE_DIR/new-server"
+make_server "$new_binary" "$new_commit/clean"
+old_binary="$FIXTURE_DIR/old-server"
+make_server "$old_binary" "$old_commit/clean"
+
+# An actually older build can be selected after a newer one was installed.
+checkout="$FIXTURE_DIR/selected"
+prefix="$FIXTURE_DIR/pair"
+make_bundle "$checkout" selected "$new_commit" 202610271229
+make_bundle "$prefix/assets/dashboard" previous "$old_commit" 202611071722
+cp "$old_binary" "$prefix/masc"
+run_pair "$checkout" "$prefix" "$new_binary" >"$OUT" 2>"$ERR"
+assert_server "$prefix" "$new_commit"
+assert_bundle "$prefix" "$new_commit" selected
+[ "$(cat "$prefix/assets/dashboard/assets/app.js")" = selected ] || fail "nested file missing"
+[ "$(count_backups "$prefix")" = 1 ] || fail "previous Dashboard not backed up"
 backup=$(find "$prefix/assets" -maxdepth 1 -type d -name 'dashboard-backup-*')
-grep -q '^old$' "$backup/index.html" || fail "case 1: the backup does not hold the old bundle"
-grep -q 'previous one is kept' "$OUT" || fail "case 1: no installed line naming the backup"
-[ -z "$(find "$prefix/assets" -maxdepth 1 -name '.dashboard.partial.*')" ] || fail "case 1: a staging directory was left"
+[ "$(cat "$backup/index.html")" = previous ] || fail "backup has the wrong bytes"
+[ -z "$(find "$prefix" -name '*.partial.*')" ] || fail "staging was left behind"
 
-# 2. The same install again changes nothing.
-run_step "$checkout" "$prefix"
-[ "$(backups "$prefix")" = 1 ] || fail "case 2: a second install made another backup"
-grep -q 'already as new' "$OUT" || fail "case 2: no already-as-new line"
+# A matching installed bundle stays in place even when this checkout has not
+# built its Dashboard or built a different source in the meantime.
+run_pair "$FIXTURE_DIR/absent" "$prefix" "$new_binary" >"$OUT" 2>"$ERR"
+make_bundle "$checkout" unrelated "$old_commit" 202612011722
+run_pair "$checkout" "$prefix" "$new_binary" >"$OUT" 2>"$ERR"
+assert_bundle "$prefix" "$new_commit" selected
+[ "$(count_backups "$prefix")" = 1 ] || fail "matching bundle was backed up again"
 
-# 3. A bundle beside the binaries newer than the checkout's is left alone.
-checkout="$FIXTURE_DIR/c3/assets/dashboard"
-prefix="$FIXTURE_DIR/p3"
-make_bundle "$checkout" older 202611010000
-make_bundle "$prefix/assets/dashboard" newer 202611080000
-run_step "$checkout" "$prefix"
-grep -q '^newer$' "$prefix/assets/dashboard/index.html" || fail "case 3: a newer bundle was replaced"
-[ "$(backups "$prefix")" = 0 ] || fail "case 3: a backup was made"
-grep -q 'already as new' "$OUT" || fail "case 3: no already-as-new line"
-
-# 4. A prefix with no bundle is given one, and there is nothing to back up.
-checkout="$FIXTURE_DIR/c4/assets/dashboard"
-prefix="$FIXTURE_DIR/p4"
-make_bundle "$checkout" new 202611071722
-mkdir -p "$prefix"
-run_step "$checkout" "$prefix"
-grep -q '^new$' "$prefix/assets/dashboard/index.html" || fail "case 4: no bundle was installed into a prefix that had none"
-[ -f "$prefix/assets/dashboard/assets/app.js" ] || fail "case 4: a nested file was not copied"
-[ "$(backups "$prefix")" = 0 ] || fail "case 4: a backup was made of nothing"
-grep -q 'installed the dashboard bundle' "$OUT" || fail "case 4: no installed line"
-! grep -q 'previous one is kept' "$OUT" || fail "case 4: the installed line names a backup that is not there"
-[ -z "$(find "$prefix/assets" -maxdepth 1 -name '.dashboard.partial.*')" ] || fail "case 4: a staging directory was left"
-
-# 5. A checkout with no built bundle leaves the prefix as it is and says so.
-checkout="$FIXTURE_DIR/c5/assets/dashboard"
-prefix="$FIXTURE_DIR/p5"
-mkdir -p "$checkout"
-make_bundle "$prefix/assets/dashboard" old 202610271229
-run_step "$checkout" "$prefix"
-grep -q '^old$' "$prefix/assets/dashboard/index.html" || fail "case 5: the bundle beside the binaries changed"
-grep -q 'WARN' "$ERR" || fail "case 5: no warning"
-
-# 6. A symlink to the bundle is not replaced, and what it points at stays.
-checkout="$FIXTURE_DIR/c6/assets/dashboard"
-target="$FIXTURE_DIR/other-checkout"
-prefix="$FIXTURE_DIR/p6"
-make_bundle "$checkout" new 202611071722
-make_bundle "$target/assets/dashboard" other 202610271229
-mkdir -p "$prefix"
-ln -s "$target/assets" "$prefix/assets"
-run_step "$checkout" "$prefix"
-grep -q '^other$' "$target/assets/dashboard/index.html" || fail "case 6: the bundle behind the symlink changed"
-[ "$(backups "$target")" = 0 ] || fail "case 6: a backup was made behind the symlink"
-grep -q 'symlink' "$OUT" || fail "case 6: no symlink line"
-
-if [ "$(id -u)" != 0 ]; then
-    # 7. An assets directory that cannot be written is left as it is.
-    checkout="$FIXTURE_DIR/c7/assets/dashboard"
-    prefix="$FIXTURE_DIR/p7"
-    make_bundle "$checkout" new 202611071722
-    make_bundle "$prefix/assets/dashboard" old 202610271229
-    chmod 555 "$prefix/assets"
-    run_step "$checkout" "$prefix"
-    chmod 755 "$prefix/assets"
-    grep -q '^old$' "$prefix/assets/dashboard/index.html" || fail "case 7: the bundle beside the binaries changed"
-    grep -q 'WARN' "$ERR" || fail "case 7: no warning"
-
-    # 8. A prefix where no assets directory can be made gets none and says so.
-    checkout="$FIXTURE_DIR/c8/assets/dashboard"
-    prefix="$FIXTURE_DIR/p8"
-    make_bundle "$checkout" new 202611071722
-    mkdir -p "$prefix"
-    chmod 555 "$prefix"
-    run_step "$checkout" "$prefix"
-    chmod 755 "$prefix"
-    [ ! -e "$prefix/assets" ] || fail "case 8: an assets directory appeared in a prefix that cannot be written"
-    grep -q 'could not be made' "$ERR" || fail "case 8: no warning naming the directory"
+if run_pair "$FIXTURE_DIR/absent" "$prefix" "$old_binary" >"$OUT" 2>"$ERR"; then
+    fail "a missing checkout bundle allowed mismatched installed assets"
 fi
+assert_server "$prefix" "$new_commit"
+assert_bundle "$prefix" "$new_commit" selected
+grep -q 'no Dashboard bundle matches server source' "$ERR" || fail "missing mismatch diagnostic"
 
-# A failed copy leaves no fresh assets directory to hide a workspace bundle.
-checkout="$FIXTURE_DIR/copy-failure/assets/dashboard"
-prefix="$FIXTURE_DIR/copy-failure-prefix"
-make_bundle "$checkout" new 202611071722
-mkdir -p "$prefix"
-(cp() { return 1; }; run_step "$checkout" "$prefix")
-[ ! -e "$prefix/assets" ] || fail "copy failure hid the original workspace assets"
-grep -q 'could not be copied' "$ERR" || fail "copy failure produced no warning"
+# A malformed or dirty build marker cannot establish a matching pair.
+printf '{"schema":"masc.dashboard-build.v1","source_commit":null}\n' >"$checkout/.build-identity.json"
+if run_pair "$checkout" "$prefix" "$old_binary" >"$OUT" 2>"$ERR"; then fail "a null marker matched"; fi
+assert_server "$prefix" "$new_commit"
+assert_bundle "$prefix" "$new_commit" selected
 
-# The call site: the real installer, run from a fixture checkout whose helper
-# approves everything, reaches the step after the binaries are installed.
-# run_installer DIR: DIR/repo is the checkout, DIR/runtime the workspace.
-run_installer() {
+make_server "$FIXTURE_DIR/dirty-server" "$old_commit/modified:$new_commit"
+make_bundle "$checkout" unrelated "$old_commit" 202612011722
+if run_pair "$checkout" "$prefix" "$FIXTURE_DIR/dirty-server" >"$OUT" 2>"$ERR"; then
+    fail "clean Dashboard was paired with a modified server at the same Git commit"
+fi
+assert_server "$prefix" "$new_commit"
+assert_bundle "$prefix" "$new_commit" selected
+
+# A binary-only install still works if neither side has a bundle.
+headless="$FIXTURE_DIR/headless"
+run_pair "$FIXTURE_DIR/absent" "$headless" "$old_binary" >"$OUT" 2>"$ERR"
+assert_server "$headless" "$old_commit"
+[ ! -e "$headless/assets" ] || fail "binary-only installation created an assets root"
+
+# A symlink must never be overwritten or used to select an untrusted prefix.
+symlink_prefix="$FIXTURE_DIR/symlink"
+mkdir -p "$symlink_prefix"
+ln -s "$prefix/assets" "$symlink_prefix/assets"
+if run_pair "$checkout" "$symlink_prefix" "$old_binary" >"$OUT" 2>"$ERR"; then fail "symlink prefix assets accepted"; fi
+grep -q 'is a symlink' "$ERR" || fail "missing symlink diagnostic"
+[ ! -e "$symlink_prefix/masc" ] || fail "server changed on symlink refusal"
+assert_bundle "$prefix" "$new_commit" selected
+
+# No copy failure can publish a server or leave a fresh assets root blocking
+# the assets a workspace already serves.
+missing_prefix="$FIXTURE_DIR/copy-failure"
+if (cp() { return 1; }; run_pair "$checkout" "$missing_prefix" "$old_binary") >"$OUT" 2>"$ERR"; then
+    fail "copy failure was reported as a successful install"
+fi
+[ ! -e "$missing_prefix/masc" ] && [ ! -e "$missing_prefix/assets" ] ||
+    fail "copy failure changed installed paths"
+grep -q 'could not copy the Dashboard' "$ERR" || fail "missing copy diagnostic"
+
+# After the old Dashboard has been moved and the new one installed, a
+# failed server rename must put the original pair back.
+if (
+    dashboard_install_replace() {
+        if [ "$2" = "$prefix/masc" ]; then return 1; fi
+        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+    }
+    run_pair "$checkout" "$prefix" "$old_binary"
+) >"$OUT" 2>"$ERR"; then
+    fail "commit failure was reported as success"
+fi
+assert_server "$prefix" "$new_commit"
+assert_bundle "$prefix" "$new_commit" selected
+[ "$(count_backups "$prefix")" = 1 ] || fail "rollback left an extra backup"
+
+# A failed first Dashboard publication must also restore an absent prefix
+# assets root so the preceding server can still use its workspace assets.
+if (
+    dashboard_install_replace() {
+        if [ "$2" = "$headless/masc" ]; then return 1; fi
+        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+    }
+    run_pair "$checkout" "$headless" "$old_binary"
+) >"$OUT" 2>"$ERR"; then
+    fail "a failed first Dashboard publication returned success"
+fi
+assert_server "$headless" "$old_commit"
+[ ! -e "$headless/assets" ] || fail "rollback left newly created assets"
+
+# Refused workspace preparation happens before either prepared path is visible.
+deny() { return 1; }
+if run_pair "$checkout" "$prefix" "$old_binary" deny >"$OUT" 2>"$ERR"; then
+    fail "failed workspace preparation installed the pair"
+fi
+assert_server "$prefix" "$new_commit"
+assert_bundle "$prefix" "$new_commit" selected
+
+# Terminate the installer shell itself during workspace preparation. The
+# transaction must roll back in that shell before any prefix publication.
+cancel_prefix="$FIXTURE_DIR/cancel"
+ready="$FIXTURE_DIR/ready"
+release="$FIXTURE_DIR/release"
+rolled_back="$FIXTURE_DIR/rolled-back"
+(
+    cancel_workspace() {
+        case "$1" in
+            prepare)
+                : >"$ready"
+                while [ ! -e "$release" ]; do sleep 0.01; done
+                ;;
+            rollback) : >"$rolled_back" ;;
+        esac
+    }
+    lock_local_install_prefix "$cancel_prefix"
+    install_server_and_dashboard "$checkout" "$cancel_prefix" "$old_binary" cancel_workspace
+) >"$OUT" 2>"$ERR" &
+installer_pid=$!
+for ((attempt=0; attempt<300; attempt++)); do
+    if [ -e "$ready" ]; then break; fi
+    sleep 0.01
+done
+[ -e "$ready" ] || { kill "$installer_pid" 2>/dev/null || true; fail "cancel fixture never prepared"; }
+kill -TERM "$installer_pid"
+: >"$release"
+cancel_status=0
+wait "$installer_pid" || cancel_status=$?
+[ "$cancel_status" = 143 ] && [ -e "$rolled_back" ] || fail "installer did not roll back on TERM"
+[ ! -e "$cancel_prefix" ] || fail "TERM left a new prefix or published its assets"
+
+# Run the actual installer on a fixture checkout. Its server carries the same
+# embedded declaration as a build while the deployment preflight accepts the
+# temporary workspaces and other executable fixtures just return success.
+configure_installer() {
     local dir=$1 exe
     mkdir -p "$dir/repo/scripts/lib" "$dir/repo/config" "$dir/repo/_build/default/bin" "$dir/runtime/.masc/logs"
     cp "$ROOT_DIR/scripts/check-runtime-deployment-preflight.sh" "$ROOT_DIR/scripts/install-local-build.sh" "$dir/repo/scripts/"
     cp "$ROOT_DIR/scripts/lib/install-dashboard-beside-binary.sh" "$dir/repo/scripts/lib/"
-    for exe in main_eio masc_tui masc_native_addon_launcher masc_browser_addon_worker masc_exec_ssh_bootstrap masc_antigravity_path_hook; do
-        printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/repo/_build/default/bin/$exe.exe"
+    for exe in masc_tui masc_native_addon_launcher masc_browser_addon_worker masc_exec_ssh_bootstrap masc_antigravity_path_hook; do
+        printf '#!/usr/bin/env bash\nexit 0\n' >"$dir/repo/_build/default/bin/$exe.exe"
         chmod +x "$dir/repo/_build/default/bin/$exe.exe"
     done
-    cat > "$dir/repo/_build/default/bin/deployment_preflight_helper.exe" <<'HELPER'
+    cat >"$dir/repo/_build/default/bin/deployment_preflight_helper.exe" <<'HELPER'
 #!/usr/bin/env bash
 case "$1" in
     build-commit) echo fixture-commit ;;
     durable-filenames) printf 'snapshot=fixture-snapshot.json\nwal=fixture-wal.jsonl\n' ;;
     resolve-workspace) printf 'workspace=resolved\nroot=%s\nsource=explicit_cli\n' "$3" ;;
-    validate-runtime-config | validate-stores) exit 0 ;;
+    validate-runtime-config) exit 0 ;;
     *) echo "unexpected helper call: $*" >&2; exit 2 ;;
 esac
 HELPER
     chmod +x "$dir/repo/_build/default/bin/deployment_preflight_helper.exe"
-    ( cd "$dir/repo" && bash scripts/install-local-build.sh --skip-build \
-        --prefix "$dir/prefix" --base-path "$dir/runtime" >"$OUT" 2>"$ERR" ) \
-        || { cat "$ERR" >&2; fail "the installer failed"; }
 }
 
-# 9. The installer puts the bundle beside the binaries it installs, and leaves
-# the bundle a workspace holds as it is: a server from the prefix reads the one
-# beside its binary first.
-dir="$FIXTURE_DIR/e9"
-make_bundle "$dir/repo/assets/dashboard" new 202611071722
-make_bundle "$dir/runtime/assets/dashboard" old 202610271229
-run_installer "$dir"
-[ -x "$dir/prefix/masc" ] || fail "case 9: masc was not installed"
-grep -q '^new$' "$dir/prefix/assets/dashboard/index.html" || fail "case 9: the bundle is not beside the binaries"
-grep -q '^old$' "$dir/runtime/assets/dashboard/index.html" || fail "case 9: the installer changed the bundle of the workspace"
-grep -q 'installed the dashboard bundle' "$OUT" || fail "case 9: no installed line"
+run_installer() (
+    cd "$1/repo"
+    bash scripts/install-local-build.sh --skip-build --prefix "$1/prefix" --base-path "$1/runtime"
+)
 
-# 10. A checkout with no built bundle does not stop the install. With no
-# bundle beside the binaries either, nothing is left behind, so it says so on
-# stdout and warns of nothing.
-dir="$FIXTURE_DIR/e10"
-mkdir -p "$dir/repo/assets/dashboard"
-run_installer "$dir"
-[ -x "$dir/prefix/masc" ] || fail "case 10: masc was not installed"
-[ ! -e "$dir/prefix/assets/dashboard" ] || fail "case 10: a bundle appeared with none built"
-grep -q 'none installed' "$OUT" || fail "case 10: no none-installed line"
-! grep -q 'dashboard' "$ERR" || fail "case 10: a dashboard warning with nothing left behind"
+dir="$FIXTURE_DIR/cli"
+configure_installer "$dir"
+make_server "$dir/repo/_build/default/bin/main_eio.exe" "$new_commit/clean"
+make_bundle "$dir/repo/assets/dashboard" selected "$new_commit" 202610271229
+make_bundle "$dir/prefix/assets/dashboard" previous "$old_commit" 202611071722
+make_bundle "$dir/runtime/assets/dashboard" workspace "$old_commit" 202611071722
+cp "$old_binary" "$dir/prefix/masc"
+run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "CLI did not install the selected pair"; }
+assert_server "$dir/prefix" "$new_commit"
+assert_bundle "$dir/prefix" "$new_commit" selected
+[ "$(cat "$dir/runtime/assets/dashboard/index.html")" = workspace ] || fail "workspace bundle changed"
 
-echo "install-local-build puts the dashboard bundle beside the binaries, and replaces it only with a newer one"
+make_server "$dir/repo/_build/default/bin/main_eio.exe" "$old_commit/clean"
+if run_installer "$dir" >"$OUT" 2>"$ERR"; then fail "CLI installed a mismatched pair"; fi
+assert_server "$dir/prefix" "$new_commit"
+assert_bundle "$dir/prefix" "$new_commit" selected
+
+# Use the real Make target, builder, and installer for a Git checkout. The
+# tool stand-ins only provide the outputs of Dune and Vite.
+dir="$FIXTURE_DIR/source-workflow"
+configure_installer "$dir"
+repo="$dir/repo"
+mkdir -p "$repo/dashboard" "$repo/mk" "$dir/tools"
+cp "$ROOT_DIR/scripts/build-dashboard-if-needed.sh" "$repo/scripts/"
+cp "$ROOT_DIR/mk/build.mk" "$repo/mk/"
+cp -R "$repo/_build/default/bin" "$dir/build-outputs"
+export MASC_TEST_BUILD_OUTPUTS="$dir/build-outputs"
+export MASC_TEST_DASHBOARD_BUILDS="$dir/dashboard-builds"
+printf '%s\n' '/_build/' '/assets/' '/.worktrees/' '/dashboard/node_modules/' >"$repo/.gitignore"
+printf '%s\n' '{"scripts":{"build":"vite build"}}' >"$repo/dashboard/package.json"
+cat >"$repo/scripts/dune-local.sh" <<'DUNE'
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p _build/default/bin
+cp "$MASC_TEST_BUILD_OUTPUTS"/*.exe _build/default/bin/
+printf '#!/usr/bin/env bash\n# MASC_SOURCE_IDENTITY=%s/clean;\nexit 0\n' \
+  "$(git rev-parse HEAD)" >_build/default/bin/main_eio.exe
+chmod +x _build/default/bin/main_eio.exe
+DUNE
+cat >"$dir/tools/pnpm" <<'PNPM'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "${MASC_TEST_FORBID_DASHBOARD_BUILD:-0}" != 1 ] || exit 1
+case "$1" in
+  install) mkdir -p node_modules ;;
+  run)
+    [ "$2" = build ]
+    [ -z "$(git status --porcelain --untracked-files=normal)" ]
+    commit=$(git rev-parse HEAD)
+    out=../assets/dashboard
+    mkdir -p "$out/accounts"
+    printf '%s\n' "$commit" >"$out/index.html"
+    printf '%s\n' "$commit" >"$out/accounts/index.html"
+    printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s"}\n' "$commit" >"$out/.build-identity.json"
+    printf '%s\n' "$commit" >>"$MASC_TEST_DASHBOARD_BUILDS"
+    ;;
+  *) exit 2 ;;
+esac
+PNPM
+chmod +x "$repo/scripts/dune-local.sh" "$dir/tools/pnpm"
+git init -q -b fixture "$repo"
+git -C "$repo" config core.hooksPath "$dir/no-hooks"
+git -C "$repo" config user.name fixture
+git -C "$repo" config user.email fixture@example.invalid
+commit_fixture() {
+    printf '%s\n' "$1" >"$repo/core.ml"
+    git -C "$repo" add -- .gitignore core.ml scripts mk dashboard
+    git -C "$repo" commit -qm "$1"
+    git -C "$repo" rev-parse HEAD
+}
+export PATH="$dir/tools:$PATH"
+first=$(commit_fixture first)
+(cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first make build failed"; }
+run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first install failed"; }
+assert_server "$dir/prefix" "$first"
+assert_bundle "$dir/prefix" "$first" "$first"
+
+second=$(commit_fixture second)
+(cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "second make build failed"; }
+run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "server-only source change did not install"; }
+assert_server "$dir/prefix" "$second"
+assert_bundle "$dir/prefix" "$second" "$second"
+(cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || fail "unchanged make build failed"
+[ "$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')" = 2 ] ||
+    fail "unchanged clean build rebuilt the Dashboard"
+
+third=$(commit_fixture third)
+(cd "$repo" && bash scripts/install-local-build.sh --from "$third" \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "selected worktree did not build and install its Dashboard"; }
+assert_server "$dir/prefix" "$third"
+assert_bundle "$dir/prefix" "$third" "$third"
+[ "$(dashboard_bundle_commit "$repo/.worktrees/deploy/assets/dashboard" checkout)" = "$third" ] ||
+    fail "the deploy worktree did not build its own Dashboard"
+
+# A prefix with the right Dashboard can reinstall offline even if this
+# deploy worktree no longer holds the generated bundle.
+mv "$repo/.worktrees/deploy/assets/dashboard" "$dir/removed-deploy-dashboard"
+(cd "$repo" && MASC_TEST_FORBID_DASHBOARD_BUILD=1 bash scripts/install-local-build.sh --from "$third" \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "matching prefix bundle did not reinstall offline"; }
+assert_server "$dir/prefix" "$third"
+assert_bundle "$dir/prefix" "$third" "$third"
+
+echo "local installer publishes the selected server and matching Dashboard, or preserves the previous pair"

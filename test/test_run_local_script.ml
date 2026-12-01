@@ -498,6 +498,11 @@ let run_dashboard_build_helper ?(changed_after_build = []) ~output_files () =
       copy_script
         (build_dashboard_if_needed_script_path ())
         (Filename.concat scripts_dir "build-dashboard-if-needed.sh");
+      let lib = Filename.concat scripts_dir "lib" in
+      mkdir_p lib;
+      copy_script
+        (Filename.concat (source_root ()) "scripts/lib/install-dashboard-beside-binary.sh")
+        (Filename.concat lib "install-dashboard-beside-binary.sh");
       write_file (Filename.concat dashboard_dir "package.json") {|{"scripts":{"build":"vite build"}}|};
       write_file (Filename.concat dashboard_dir "index.html")
         {|<!doctype html><html><head></head><body><div id="app"></div></body></html>|};

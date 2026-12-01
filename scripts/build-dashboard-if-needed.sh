@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# build-dashboard-if-needed.sh — Rebuild dashboard SPA only when sources changed.
-# Called by `make build`. Compares source mtime against build output.
-# Skips when: no package.json, pnpm/corepack missing, or sources unchanged.
+# build-dashboard-if-needed.sh — Rebuild dashboard SPA for the checkout.
+# Uses the clean commit declaration and detects changed development inputs.
+# Skips when there are no sources, no pnpm/corepack, or output is current.
 
 set -euo pipefail
 
@@ -96,7 +96,7 @@ if [ "$BUILD_EXACT" = "1" ] && [ -z "$EXPECTED_BUILD_INPUT_RECEIPT" ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 DASHBOARD_DIR="$REPO_ROOT/dashboard"
 OUTPUT_DIR="$REPO_ROOT/assets/dashboard"
 STAMP="$OUTPUT_DIR/.build-stamp"
@@ -216,7 +216,10 @@ if [ "$BUILD_EXACT" = "1" ]; then
   exit 0
 fi
 
-# Check if rebuild is needed: source mtimes, missing output, or invalid output.
+# shellcheck source=lib/install-dashboard-beside-binary.sh
+. "$REPO_ROOT/scripts/lib/install-dashboard-beside-binary.sh"
+
+# Check identity and outputs before comparing development input mtimes.
 needs_rebuild() {
   [ "$FORCE_BUILD" = "1" ] && return 0
   # No stamp or no output → must build
@@ -225,7 +228,12 @@ needs_rebuild() {
 
   # An output that is there and is not what a build of these sources writes.
   # Every reason that holds is said, so no reason hides another.
-  local invalid=0
+  local invalid=0 commit
+  if commit=$(dashboard_checkout_clean_commit "$REPO_ROOT") &&
+     [ "$(dashboard_bundle_commit "$OUTPUT_DIR" checkout)" != "$commit" ]; then
+    echo "[dashboard] Generated output does not declare checkout $commit; rebuilding." >&2
+    invalid=1
+  fi
   if generated_index_has_remote_startup_resources; then
     echo "[dashboard] Generated index contains remote startup resources; rebuilding." >&2
     invalid=1
@@ -284,7 +292,7 @@ if needs_rebuild; then
     if [ "$log_file" != "/dev/null" ]; then
       rm -f "$log_file"
     fi
-    echo "[dashboard] Build FAILED. Dashboard SPA is stale — fix vite errors or pass --non-fatal." >&2
+    echo "[dashboard] Build failed. See the Vite errors above." >&2
     if [ "$FORCE_BUILD" != "1" ] && [[ "${MASC_DASHBOARD_BUILD_NON_FATAL:-}" == "1" ]]; then
       echo "[dashboard] Continuing (MASC_DASHBOARD_BUILD_NON_FATAL=1)." >&2
       exit 0

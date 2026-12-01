@@ -6,6 +6,11 @@ type breakpoint =
   | Compact
   | Micro
 
+type density =
+  | Density_compact
+  | Density_normal
+  | Density_comfortable
+
 type constraint_ =
   | Fixed of int
   | Ratio of float
@@ -31,6 +36,25 @@ let breakpoint_name = function
   | Standard -> "standard"
   | Compact -> "compact"
   | Micro -> "micro"
+
+let density_rank = function
+  | Density_compact -> 0
+  | Density_normal -> 1
+  | Density_comfortable -> 2
+
+let equal_density a b = Int.equal (density_rank a) (density_rank b)
+
+let density_to_string = function
+  | Density_compact -> "compact"
+  | Density_normal -> "normal"
+  | Density_comfortable -> "comfortable"
+
+let density_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "compact" -> Some Density_compact
+  | "normal" -> Some Density_normal
+  | "comfortable" -> Some Density_comfortable
+  | _ -> None
 
 let classify_viewport ~cols ~rows =
   if cols < 80 || rows < 24 then Micro
@@ -79,9 +103,21 @@ let card_pad_x_for_width bp width =
   else if width < 44 then 1
   else card_pad_x bp
 
+let card_pad_x_with_density density bp =
+  match density with
+  | Density_compact -> Int.max 0 (card_pad_x bp - 1)
+  | Density_normal -> card_pad_x bp
+  | Density_comfortable -> Int.min 3 (card_pad_x bp + 1)
+
 let table_col_gap = function
   | Wide | Standard -> 2
   | Compact | Micro -> 1
+
+let table_col_gap_with_density density bp =
+  match density with
+  | Density_compact -> 1
+  | Density_normal -> table_col_gap bp
+  | Density_comfortable -> Int.min 3 (table_col_gap bp + 1)
 
 let tab_gap = function
   | Wide | Standard -> 2

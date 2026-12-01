@@ -12,6 +12,12 @@ type breakpoint =
   | Compact   (** [cols >= 80 && rows >= 24] (when not {!Wide} or {!Standard}) *)
   | Micro     (** [cols < 80 || rows < 24] *)
 
+type density =
+  | Density_compact
+  | Density_normal
+  | Density_comfortable
+(** Presentation density preference aligned with Dashboard [DensityPref]. *)
+
 type constraint_ =
   | Fixed of int
   | Ratio of float
@@ -26,6 +32,11 @@ type 'a card_slot = {
 
 val equal_breakpoint : breakpoint -> breakpoint -> bool
 val breakpoint_name : breakpoint -> string
+
+val equal_density : density -> density -> bool
+val density_to_string : density -> string
+val density_of_string : string -> density option
+(** Strict parser: returns [None] for unknown density strings. *)
 
 val classify_viewport : cols:int -> rows:int -> breakpoint
 (** Deterministically classify terminal dimensions into one of the 4 exact
@@ -74,8 +85,14 @@ val card_pad_x : breakpoint -> int
 val card_pad_x_for_width : breakpoint -> int -> int
 (** Card padding for an interior of the given width. *)
 
+val card_pad_x_with_density : density -> breakpoint -> int
+(** Card interior horizontal padding adjusted by {!density}. *)
+
 val table_col_gap : breakpoint -> int
 (** Table column gap: [2] on {!Wide}/{!Standard}, [1] on {!Compact}/{!Micro}. *)
+
+val table_col_gap_with_density : density -> breakpoint -> int
+(** Table column gap adjusted by {!density}. *)
 
 val tab_gap : breakpoint -> int
 (** Spacing between top-rail workspace tabs / filter chips: [2] on

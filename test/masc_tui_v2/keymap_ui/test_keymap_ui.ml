@@ -2775,6 +2775,67 @@ let test_markdown_link_first_lines_and_selected_link () =
     (String.length "C")
     (reversed_cells ~selected_link:"page-c.md" ())
 
+let test_density_and_say_common_invariants () =
+  Alcotest.(check bool) "density_of_string parses compact" true
+    (Option.equal Layout.equal_density
+       (Layout.density_of_string " compact ")
+       (Some Layout.Density_compact));
+  Alcotest.(check bool) "density_of_string parses normal" true
+    (Option.equal Layout.equal_density
+       (Layout.density_of_string "NORMAL")
+       (Some Layout.Density_normal));
+  Alcotest.(check bool) "density_of_string parses comfortable" true
+    (Option.equal Layout.equal_density
+       (Layout.density_of_string "comfortable")
+       (Some Layout.Density_comfortable));
+  Alcotest.(check bool) "density_of_string rejects unknown values" true
+    (Option.is_none (Layout.density_of_string "ultra")
+     && Option.is_none (Layout.density_of_string ""));
+  List.iter
+    (fun d ->
+      Alcotest.(check bool) "density roundtrip" true
+        (Option.equal Layout.equal_density
+           (Layout.density_of_string (Layout.density_to_string d))
+           (Some d)))
+    [ Layout.Density_compact; Layout.Density_normal; Layout.Density_comfortable ];
+  Alcotest.(check bool) "density padding is monotonic on Wide" true
+    (Layout.card_pad_x_with_density Layout.Density_compact Layout.Wide
+     <= Layout.card_pad_x_with_density Layout.Density_normal Layout.Wide
+     && Layout.card_pad_x_with_density Layout.Density_normal Layout.Wide
+        <= Layout.card_pad_x_with_density Layout.Density_comfortable Layout.Wide);
+  Alcotest.(check bool) "density col gap is monotonic on Wide" true
+    (Layout.table_col_gap_with_density Layout.Density_compact Layout.Wide
+     <= Layout.table_col_gap_with_density Layout.Density_normal Layout.Wide
+     && Layout.table_col_gap_with_density Layout.Density_normal Layout.Wide
+        <= Layout.table_col_gap_with_density Layout.Density_comfortable Layout.Wide);
+  let shared_terms =
+    [
+      Say.Common.working;
+      Say.Common.loading;
+      Say.Common.empty;
+      Say.Common.no_data;
+      Say.Common.retry;
+      Say.Common.reload;
+      Say.Common.apply;
+      Say.Common.cancel;
+      Say.Common.close;
+      Say.Common.reset_default;
+      Say.Common.removed;
+    ]
+  in
+  List.iter
+    (fun term ->
+      Alcotest.(check bool) "Say.Common has non-empty ko & en" true
+        (String.length (Say.resolve Say.Lang_ko term) > 0
+         && String.length (Say.resolve Say.Lang_en term) > 0))
+    shared_terms;
+  Alcotest.(check bool) "masked_display_localized never leaks raw secret" false
+    (contains_sub ~needle:"super-secret"
+       ~haystack:(Form.masked_display_localized ~lang:Say.Lang_ko "super-secret"));
+  Alcotest.(check bool) "masked_display_localized non-empty for empty secret" true
+    (String.length (Form.masked_display_localized ~lang:Say.Lang_ko "") > 0
+     && String.length (Form.masked_display_localized ~lang:Say.Lang_en "") > 0)
+
 let () =
   Alcotest.run "masc_tui_keymap_ui"
     [
@@ -2868,5 +2929,7 @@ let () =
             `Quick test_v25_chart_full_width_braille_stretch;
           Alcotest.test_case "24-bin Age Ladder folding/tiers/ticks & Memory keymap invariants"
             `Quick test_memory_age_ladder_math_and_keymap_bindings;
+          Alcotest.test_case "Density strict parser, monotonicity & Say.Common invariants"
+            `Quick test_density_and_say_common_invariants;
         ] );
     ]

@@ -167,7 +167,7 @@ let rec find_cell id = function
 let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(caps : Presenter.capabilities) ~lang ?(scroll = 0) ?selected
     ?(focused = true) ?(zebra = false) ?col_gap ?(header_separator = true)
-    ~columns ~total_rows row_at =
+    ?empty_label ~columns ~total_rows row_at =
   if Rect.is_empty rect then
     {
       visible_columns = [];
@@ -224,9 +224,31 @@ let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
           ~style:header_style hdr
       done
     end;
-    if sep_rows = 1 then
+    if sep_rows = 1 then begin
+      let sep_y = rect.y + header_rows in
       Card.draw_hairline ~unicode:caps.unicode_blocks ~bg:surface_card grid ~rect
-        ~y:(rect.y + header_rows) ~theme;
+        ~y:sep_y ~theme;
+      let above = Int.max 0 viewport_start in
+      let below = Int.max 0 (total_rows - viewport_start - viewport_rows) in
+      if (above > 0 || below > 0) && rect.w >= 24 then begin
+        let up_glyph = if caps.unicode_blocks then "▲" else "^" in
+        let dn_glyph = if caps.unicode_blocks then "▼" else "v" in
+        let cue =
+          match (above > 0, below > 0) with
+          | true, true ->
+              Printf.sprintf " %s%d %s%d " up_glyph above dn_glyph below
+          | true, false -> Printf.sprintf " %s+%d " up_glyph above
+          | false, true -> Printf.sprintf " %s+%d " dn_glyph below
+          | false, false -> ""
+        in
+        let cue_w = Grapheme.display_width cue in
+        let cue_x = Rect.right rect - cue_w - 1 in
+        if cue_w > 0 && cue_x >= rect.x + 2 then
+          ignore
+            (Cell_grid.put_text ~clip:rect grid ~x:cue_x ~y:sep_y
+               ~style:(Typography.whisper ~bg:surface_card theme) cue)
+      end
+    end;
     let body_y = rect.y + header_rows + sep_rows in
     let base_normal = Typography.primary ~bg:surface_card theme in
     let base_zebra = Typography.primary ~bg:surface_canvas theme in
@@ -234,7 +256,6 @@ let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
     let base_sel_focused = Typography.primary ~bg:surface_sel theme in
     let anchor_sel_focused = Typography.anchor ~bg:surface_sel theme in
     let rail_style = Typography.accent ~bg:surface_sel ~bold:true theme in
-    let empty_style = Typography.whisper ~bg:surface_card ~italic:false theme in
     let normal_st_ok = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_ok in
     let normal_st_active = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_active in
     let normal_st_attention = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_attention in
@@ -374,11 +395,19 @@ let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
         done;
         ignore row.id
       end
-      else if empty_style != base_normal then begin
-        let row_rect = Rect.make ~x:rect.x ~y:py ~w:rect.w ~h:1 in
-        Cell_grid.fill_rect ~clip:rect grid ~rect:row_rect ~style:empty_style ()
-      end
     done;
+    (match empty_label with
+     | Some lbl when total_rows = 0 && viewport_rows > 0 ->
+         let avail = Int.max 0 (rect.w - selection_gutter) in
+         if avail > 0 then
+           let empty_rect = Rect.make ~x:rect.x ~y:body_y ~w:rect.w ~h:1 in
+           ignore
+             (Cell_grid.put_text ~clip:empty_rect grid
+                ~x:(rect.x + selection_gutter) ~y:body_y
+                ~style:(Typography.whisper ~bg:surface_card theme)
+                (Grapheme.truncate_to_width ~max_width:avail
+                   (Say.resolve lang lbl)))
+     | Some _ | None -> ());
     if has_hidden_notice then begin
       let py = Rect.bottom rect - 1 in
       let dropped_count = List.length dropped_columns in
@@ -416,10 +445,10 @@ let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
     }
 
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(caps : Presenter.capabilities)
-    ~lang ?scroll ?selected ?focused ?zebra ?col_gap ?header_separator ~columns
-    rows =
+    ~lang ?scroll ?selected ?focused ?zebra ?col_gap ?header_separator
+    ?empty_label ~columns rows =
   let rows_arr = Array.of_list rows in
   let total_rows = Array.length rows_arr in
   draw_virtual grid ~rect ~theme ~caps ~lang ?scroll ?selected ?focused ?zebra
-    ?col_gap ?header_separator ~columns ~total_rows
+    ?col_gap ?header_separator ?empty_label ~columns ~total_rows
     (fun idx -> Array.unsafe_get rows_arr idx)

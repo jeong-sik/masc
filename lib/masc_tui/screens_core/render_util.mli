@@ -110,3 +110,29 @@ val draw_locked_panel :
 (** Render a truthful RBAC-locked card naming the required capability, current
     session mode/role/binding, and actionable guidance instead of empty tables
     or speculative 403 errors. *)
+
+val draw_empty_state :
+  Cell_grid.t ->
+  rect:Rect.t ->
+  theme:Theme.t ->
+  lang:Say.lang ->
+  ?bg:Color.t ->
+  ?hint:Say.t ->
+  Say.t ->
+  unit
+(** Render a structured empty-state block with a subtle left rail, Tier-4
+    whisper message, and optional hint line. *)
+
+val draw_error_state :
+  Cell_grid.t ->
+  rect:Rect.t ->
+  theme:Theme.t ->
+  lang:Say.lang ->
+  ?bg:Color.t ->
+  ?retry_key:string ->
+  ?detail:Say.t ->
+  Say.t ->
+  unit
+(** Render a structured error-state block with a critical left rail, width-1
+    {!Glyph.Live_failing} marker, headline, optional detail, and optional
+    localized retry keycap hint. *)

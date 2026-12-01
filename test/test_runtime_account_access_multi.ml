@@ -1423,7 +1423,26 @@ default = "claude_code.sonnet"
                    "of_person_binding HTTP seals as Person_api"
                    true
                    (Access.is_person_api sealed)
-               | _ -> Alcotest.fail "expected Agent_core execution from HTTP of_person_binding")));
+               | _ -> Alcotest.fail "expected Agent_core execution from HTTP of_person_binding");
+              Alcotest.(check string) "HTTP binding keeps its template provider ID" "local" http_rt.provider.id;
+              let attempt ~on_busy run =
+                Masc.Keeper_turn_account.with_call_slot
+                  ~has_remaining_candidates:true ~runtime:http_rt ~on_busy run
+              in
+              let on_busy error =
+                match Keeper_provider_refusal.of_core_error error with
+                | Some (Account_busy { provider; account_id }) ->
+                  Alcotest.(check (pair string string)) "busy refusal names the provider and held account"
+                    ("local", Provider_account_id.to_string grace_key.account) (provider, account_id)
+                | Some (Key_refused _ | Spawn_refused _) | None ->
+                  Alcotest.fail "expected a typed account-busy refusal"
+              in
+              (match Runtime_account_call.try_acquire grace_key.account (fun _ ->
+                 attempt ~on_busy
+                   (fun () -> Alcotest.fail "Keeper dispatched while Grace's account was in use")) with
+               | Runtime_account_call.Acquired () -> ()
+               | Runtime_account_call.Account_busy _ -> Alcotest.fail "fixture could not hold Grace's account");
+              attempt ~on_busy:(fun _ -> Alcotest.fail "released account still busy") (fun () -> ())));
         (match
            Runtime_account_runtime.of_person_template
              template_cfg

@@ -92,8 +92,8 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 | `PgUp` / `PgDn`, `Home` (`g`) / `End` (`G`) | Unfocused / Overlay / Composer (`PgUp`/`PgDn`) | Scroll by page or jump to the top or bottom. With the composer focused, `PgUp`/`PgDn` scroll the active view while preserving the draft. In `Infra → Code`, `g` cycles Git views and `Home` jumps to the top. |
 | `Tab` / `Shift+Tab` | Unfocused / Overlay | Cycle active focus panes on multi-pane views (including `Goal_dive` Linked Tasks ↔ Verifier Runs and `Task_dive` Description ↔ Verification; omitted on single-pane views and narrow layouts; cycles tabs in Queue/Context, questions in multi-question Ask modal, selection in Palette, or Tree / Inspector in Settings) |
 | `Enter` | Unfocused | Open the **Ask Answer Modal** on pending Asks (`Pulse` / `Work → Inbox`), toggle OAuth on `Keeper → Identity`, 1-hop Dive into selected entity (Keeper, Goal, Task, Verification, Board Thread, Wiki, Artifact, Memory Diff, Fusion Run, Tool Detail, Lane, Sandbox, Runtime Trace, Log Detail), dive from `Goal_dive` Linked Tasks / Verifier Runs directly into `Task_dive` / `Verification_dive` (or from `Task_dive` Verification into `Verification_dive`), or expand/open files, catalog packages, Facts Tree categories, Provider Input Parts, and Tool Results |
-| `Space` | Unfocused / Overlay | Strictly safe local view/expand/selection toggle — **never sends a network POST** (Work > Goals phase filter All/Active/Verifying/Held/Closed, Board succession chain expand/collapse, Tasks status chip, Addons & Browser Clients/Tabs subfocus, Failover external probes, log level filter, Keeper Chat turn details, multi-select Ask choice toggle, local bool toggle in Settings/Keeper Config; dry-run diff is explicit `d`, Keeper Identity OAuth toggle is `a` / `Enter`) |
-| `v` | Unfocused | Cycle view mode (Artifacts Doc vs Raw, Verification Dive Evidence/Summary/Specs/TLC, Knowledge Memory Diff/Health & Ledger/Context, Keeper Memory Diff/Health/Facts Tree/Journal, Keeper Context sub-tabs, Keeper Logs Metrics vs Sandbox Logs, Runtime Tools Usage/Catalog/Skills, Work Pipeline verification filter) |
+| `Space` | Unfocused / Overlay | Strictly safe local view/expand/selection toggle — **never sends a network POST** (Work > Goals phase filter All/Active/Verifying/Held/Closed, Board succession chain expand/collapse, Tasks status chip, Addons & Browser Clients/Tabs subfocus, Failover external probes, log level filter, Keeper Chat turn details, Keeper Trace Context **Prompt Blocks** 4-mode cycle `Block Text` / `Block Diff` / `System Prompt` / `Assembled`, File Peek wrapped source toggle on text formats, multi-select Ask choice toggle, local bool toggle in Settings/Keeper Config; dry-run diff is explicit `d`, Keeper Identity OAuth toggle is `a` / `Enter`) |
+| `v` | Unfocused | Cycle view mode (Artifacts Doc vs Raw, Verification Dive Evidence/Summary/Specs/TLC, Knowledge Memory Diff/Health & Ledger/Context, Keeper Memory Diff/Health/Facts Tree/Journal, Keeper Trace Context 6 sub-tabs including Prompt Blocks, Keeper Logs Metrics vs Sandbox Logs, Runtime Tools Usage/Catalog/Skills, Work Pipeline verification filter) |
 | `/` | Unfocused / Settings / Incidents | Focus inline filter box or in-document search inside Artifact Dive (`n`/`N` step matches; `↑`/`↓` move selection live, `Enter`/`Tab` apply & blur, `Esc` clear & blur; on views without a filter bar such as Pulse or Keeper Chat, focuses the composer with `/`) |
 | `z` | Unfocused | Focus the current Keeper detail tab by hiding the menu and secondary status badges. Press `z` again to restore the layout or `b` to open the menu. On the Keepers and Knowledge workspaces, toggle the preview pane zoom. |
 | `r` | Unfocused | Force refresh active view from server SSOT (triggers `force=1` probe on Runtime Quotas/Failover) |
@@ -444,16 +444,22 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
 2. **Trace** (`Keeper_trace`): unified 4-section inspector (`t` or `{` / `}` cycles sections):
    - **Context** (`Trace_context`): per-turn context window & execution-flow inspector backed
      by live `/turn-records`, `/turn-flow`, `/provider-input`, `/cache-outcome`,
-     `/next-request`, `/turn-transcript`, `/tool-calls`, `/checkpoints`, and
+     `/next-request`, `/prompt-captures`, `/prompt-capture`, `/prompt-diff`,
+     `/turn-transcript`, `/tool-calls`, `/checkpoints`, and
      `/operator-note`, with SSE auto-refresh and live retry/checkpoint/native-tool
-     progress tracking. Press `<`/`>` to step turns and `v` to cycle all **5 views**:
+     progress tracking. Press `<`/`>` to step turns and `v` to cycle all **6 views**:
      **Composition** (context occupancy bar, carried history reach, stacked
      prompt/tool/message composition, and Next-Request Forecast band), **Turn Flow**
      (per-turn Intake · Failover attempts · parallel tool batches · block diff
      details · `memory_os` recall waterfall), **Exact Input** (wire-captured parts
      list, lazy `Enter` part viewer, graceful 401/403 permission notice, and Cache
      Outcome TTL + message-diff diagnosis), **Input Map** (SHA-256/bytes proof
-     table), and **Response** (turn transcript joined by `execution_ids`). Also
+     table), **Response** (turn transcript joined by `execution_ids`), and
+     **Prompt Blocks** (multi-turn Time-Machine & Turn Diff backed by `CanAdmin`
+     `/prompt-captures`, `/prompt-capture`, and `/prompt-diff`; press `Space` to
+     cycle `Block Text` → `Block Diff` → `System Prompt` → `Assembled`, `w` to
+     jump to `Block Diff` and cycle the comparison turn, and `<`/`>` to step
+     captured turns). Also
      summarized in `Ctrl+T` → **Context** drawer (`Enter` dives straight into full
      view). Keeper lifecycle & context actions are available via `/ctl`.
    - **Tools** (`Trace_tool_calls`): per-Keeper `/tool-stats` summary, `/tool-calls` table,
@@ -589,6 +595,14 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      numbers, `y` copies file path/content), `[p]` fuzzy file finder modal,
      `[f]` ripgrep code search modal (`Enter` jumps to file & line), and `[g]`
      cycles File vs Git Status / Branches / Worktrees / Blame / Log / Diff.
+   - **File Peek** (`Nav.File_inspector`, opened when inspecting a workspace file
+     from a tool call): classifies files into 6 modes (`Peek_code`, `Peek_json`,
+     `Peek_diff`, `Peek_markdown` including Obsidian/GFM callouts, `Peek_alphatex`,
+     and `Peek_media`; targeting `line > 1` stays in 1:1 `Peek_code` so target-line
+     highlighting and scroll offsets match exact line numbers). Press `Space` on
+     text formats to toggle wrapped source, `Enter` to open in `Infra → Code`, and
+     `Esc` to close. Kitty-protocol inline PNG images also scroll cleanly inside
+     Markdown/chat/diagram viewports.
 4. **Activity & Logs**: unified chronological **All / Server Logs / MASC
    Events** timeline merging initial `/api/v1/activity/events` backfill, live
    `logs/stream` SSE (`LOG`), and `observer/stream` activity events (`EVT`),

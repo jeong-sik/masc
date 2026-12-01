@@ -112,21 +112,18 @@ status: reference
   경로다. 사람의 답을 기다리는 동안에도 다른 Keeper의 턴이나 상관없는 작업은 계속 돈다.
 
 **Card (TUI 카드)**
-: TUI 화면이 여러 독립된 읽을거리를 나란히 보여 줄 때, 읽을거리 하나를 모서리가 둥근 상자에 담는
-  단위(`Masc_tui_card`). 카드는 배정받은 칸을 그대로 채우는 사각형이다 — `height` 행 × `width` 열.
-  위 테두리에는 카드 이름, 상태(기호와 낱말), 개수를 적는다. 아래 테두리에는 카드가 잘라 낸 줄 수를
-  `외 N`(`N more`)으로 적는다. 본문에는 데이터만 두고 좌우로 한 칸씩 띄운다. 카드는 자기 색을 갖지
-  않는다 — 호출자가 초점 테두리(`border.focused`)까지 style 코드를 넘기므로 어느 팔레트에서도 같은
-  카드로 읽힌다.
-  - 배치: 카드는 열마다 쌓이고, 열들은 같은 행에서 끝난다. 짧은 열의 맨 아래 카드가 남는 높이를
-    받으므로 화면은 높이가 제각각인 상자가 아니라 바닥이 반듯한 한 덩어리다(`Masc_tui_card.grid`).
-  - 이름 경계: Card는 화면 전체를 감싸는 테두리가 아니다. 읽을거리가 하나뿐인 화면에는 상자를
-    두르지 않고, 카드가 들어갈 폭이나 높이가 모자라면 화면은 원래의 낱개 행으로 돌아간다.
-    Home(Dashboard) 화면의 `Needs your decision`·`Continue`·`Status` 카드와 Usage의 계정별 카드가
-    모두 이 한 단위다. Board Attachment를 대시보드에서 여는 "카드"는 웹 화면의 다른 표면이므로
-    이 단위가 아니다.
-  - 좁은 칸: `min_width`·`min_height`보다 작으면 상자를 그리지 않고 그만큼의 빈 행을 돌려준다.
-    행 수를 세는 호출자의 셈이 어긋나지 않는다.
+: TUI 화면이 여러 독립된 읽을거리를 나란히 보여 줄 때, 읽을거리 하나를 모서리가 둥근 상자(`╭─╮│╰─╯`,
+  ASCII 대체 지원)에 담는 단위(`Masc_tui_ui.Card`). 카드는 배정받은 `Rect.t` 영역을 표면 높이
+  (`surface_1` 또는 `elevated` 시 `surface_2`)로 채우고, 위 테두리에 제목·부제·상태 배지·단축키를
+  그린 뒤 내부 영역(`inner_rect` / 여백이 적용된 `content_rect`)을 돌려준다.
+  - 구조 분리: 상자 안에 상자를 중첩하지 않고 내부 구획은 `draw_hairline`, `draw_v_hairline`,
+    `draw_left_rail`, `draw_section_band`로 나눈다.
+  - 이름 경계: Card는 화면 전체를 감싸는 테두리가 아니다. `1 Pulse`의 KPI·Attention·Group 카드와
+    `5 Runtime`의 Quotas·Efficiency 카드가 모두 이 한 단위다. Board Attachment를 대시보드에서 여는
+    "카드"는 웹 화면의 다른 표면이므로 이 단위가 아니다.
+  - 좁은 칸: `rect.w < 2 || rect.h < 2`이면 `inner_rect`는 `Rect.empty`를 돌려주어 레이아웃 계산이
+    어긋나지 않는다.
+  → [Masc_tui_ui.Card](../../lib/masc_tui/ui/card.mli)
 
 **Surface**
 : 같은 MASC 상태에 접근하고 관찰하는 사용자 표면. TUI, MCP, Dashboard처럼 서로 다른
@@ -481,7 +478,7 @@ status: reference
 : 한 워크스페이스에 등록된 Keeper 묶음. `fleet ok` 상태 줄과 fleet scan은 이 묶음을
   가리킨다. 상태 줄의 `running N/M`에서 M은 부팅할 Keeper 수여서 일시정지된 Keeper는
   들어가지 않는다. Keeper 목록은 Keepers에서, 각 Keeper의 최근 활동과 도구 호출은
-  System 아래 Activity의 `Recent` 탭(`/activity fleet`)에서 확인한다. 이미지를 대신
+  Keepers의 `Trace` 탭과 Infra의 `Activity & Logs`에서 확인한다. 이미지를 대신
   읽는 런타임 후보(`[runtime.media].vision_reader` 또는 설정된 vision 가능 런타임에서 자동 파생)는 Keeper가 아니므로 vision runtimes라고 부른다.
 
 **Keeper Census (키퍼 명부 조사)**
@@ -580,8 +577,9 @@ status: reference
 : 런타임 설정에서 지정한 요청 문맥 창 크기(`Requested Context Window`, `context_window`)와,
   턴 실행 시 제공자/클라이언트가 실제 보고한 가용 문맥 용량(`Client-Reported Capacity`, `provider_context_window`)의
   엄격한 구분(#40552·#40554).
-  대시보드 런타임 편집기([`runtime-environment-editor.ts`](../../dashboard/src/components/runtime-environment-editor.ts))의
-  `max-context`는 요청 값일 뿐이며 500K·1M 프리셋과 직접 토큰 입력을 지원한다.
+  대시보드 Settings([`settings/index.ts`](../../dashboard/src/workspaces/settings/index.ts))와
+  런타임 프로젝션([`dashboard-runtime.ts`](../../dashboard/src/api/dashboard-runtime.ts))의
+  `max_context` / `effective_max_context`는 설정·능력치 기반 요청 값일 뿐이다.
   - 점유율 분모의 출처([`turn-context-window.ts`](../../dashboard/src/lib/turn-context-window.ts)):
     `TurnRecordEntry`의 문맥 점유율(Occupancy %)은 같은 턴의 클라이언트 보고 용량을 우선하고,
     보고치가 없으면 설정된 요청 용량을 사용한다(`reported ?? configured`). 보고치가 있으면
@@ -2731,11 +2729,11 @@ status: reference
 
 **Keeper Item & Candle Ledger Supply (키퍼 아이템과 원장 공급량 체계)**
 : 대시보드 Keeper 상세의 전용 읽기 탭인 `Item` 탭과, `candle-ledger.jsonl` 원장에 기반한 거시 공급량(Supply: 총 발행량 `issued`, 감쇠·구매 소각량 `burned`, 실제 유통량 `circulating`) 및 개별 Keeper 지갑 잔액(`wallet balances`)의 가시성·정합성 체계(#40010·#40013·#40024·#40033·#40039). 지갑 잔액은 Keeper별 지급·구매 기록과 그 지갑의 감쇠 구간을 원장 순서로 재생해 계산한다. `issued`·`burned`·`circulating`은 작업공간 전체 합계이므로 한 Keeper의 잔액을 총공급량에서 나누어 구하지 않는다.
-  - 대시보드 Item 탭([`keeper-items-panel.ts`](../../dashboard/src/components/keeper-items-panel.ts)): 개별 Keeper의 권위 있는 Candle 잔액, 장신구 카탈로그 가격, 소유한 아이템 목록, 착용 중인 초상화 미리보기를 단일 읽기 표면으로 제공한다. 장신구 구매는 무료 구매 및 가격 변동 시에도 원장 관측 갱신과 함께 최신 소유권·잔액을 게시하여 동기화를 유지한다.
+  - 대시보드 Portrait & Candle 탭([`keeper-portrait-candle-tab.ts`](../../dashboard/src/workspaces/keepers/keeper-portrait-candle-tab.ts)): 개별 Keeper의 권위 있는 Candle 잔액(`/api/v1/candle/ledger?keeper=:k`), 장신구 카탈로그 가격, 5슬롯 소유·착용 목록, 초상화 미리보기를 단일 읽기 표면으로 제공한다(장신구 구매·착용은 서버 지갑 정책상 Keeper 자율 실행이며 대시보드는 관측과 미리보기만 제공한다).
   - 공급량 투영(Supply Projection): TUI와 대시보드는 원장의 `Paid`·`Granted`·`Purchased`·`Half_life_set` 이벤트를 결정론적으로 재생하여 십진 정수 형태의 발행·소각·유통 공급량을 투영한다. UI나 캐시의 임의 추정 수치를 배제한다.
   - 권위 철회와 캐시 무효화(Authority Withdrawal): 서버 부팅 중, 알 수 없는 작업공간 전환, 연결 해제/재접속, 에포크 무효화(epoch invalidation), 런타임 웜업(warm-up) 시 오래된 잔액·소유권·가격·공급량 관측을 즉시 철회(`withdraw`)한다. 과거 웜업이나 실패 응답이 복구된 정상 상태를 덮어쓰지 못하도록 차단한다.
   - 단축 뷰포트 예산 보호: 15~16행의 짧거나 좁은 터미널 화면에서는 Candle 블록이 여유 행(spare rows)에만 진입하며, 화면이 혼잡할 때는 상태 이름과 요약만 남기고 전체 진단과 정확한 수량은 전역 Help/Info 시트로 접어 다른 핵심 작업(Attention, Task)의 시각 예산을 침범하지 않는다.
-  → [keeper-items-panel.ts](../../dashboard/src/components/keeper-items-panel.ts) ·
+  → [keeper-portrait-candle-tab.ts](../../dashboard/src/workspaces/keepers/keeper-portrait-candle-tab.ts) ·
   [Candle_balance](../../lib/candle/candle_balance.mli) ·
   [Candle_ledger](../../lib/candle_store/candle_ledger.mli)
 

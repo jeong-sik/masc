@@ -17,6 +17,21 @@ let with_audit_sink f =
     (fun () -> Unix.putenv key path; f path)
 ;;
 
+let read_audit_transitions path ~keeper_name ~turn_id =
+  let read line =
+    let row = Yojson.Safe.from_string line in
+    let field = Yojson.Safe.Util.member in
+    Alcotest.(check string) "Keeper" keeper_name
+      (field "keeper" row |> Yojson.Safe.Util.to_string);
+    match Keeper_transition_audit.turn_fsm_transition_of_json (field "turn_fsm_transition" row) with
+    | Error detail -> Alcotest.fail detail
+    | Ok transition ->
+      Alcotest.(check int) "turn" turn_id transition.turn_fsm_turn_id;
+      transition
+  in
+  In_channel.with_open_text path In_channel.input_lines |> List.map read
+;;
+
 let test_emit_transition_carries_typed_record () =
   with_audit_sink (fun path ->
     let keeper_name = "typed-fsm-log-details" and turn_id = 92417 in
@@ -24,18 +39,7 @@ let test_emit_transition_carries_typed_record () =
     run_eio (fun () ->
       F.emit_transition ~keeper_name ~turn_id F.Streaming;
       F.emit_transition ~ctx ~keeper_name ~turn_id ~prev:F.Streaming F.Completing);
-    let read line =
-      let row = Yojson.Safe.from_string line in
-      let field = Yojson.Safe.Util.member in
-      Alcotest.(check string) "Keeper" keeper_name
-        (field "keeper" row |> Yojson.Safe.Util.to_string);
-      match Keeper_transition_audit.turn_fsm_transition_of_json (field "turn_fsm_transition" row) with
-      | Error detail -> Alcotest.fail detail
-      | Ok transition ->
-        Alcotest.(check int) "turn" turn_id transition.turn_fsm_turn_id;
-        transition
-    in
-    match In_channel.with_open_text path In_channel.input_lines |> List.map read with
+    match read_audit_transitions path ~keeper_name ~turn_id with
     | [initial; completed] ->
       let check_record ~prev ~state ~action ~before ~after
           (r : Keeper_transition_audit.turn_fsm_transition_record) =
@@ -58,28 +62,47 @@ let read_fsm_guard_count ~stage =
     ()
 
 let test_rejected_transition_preserves_phase_dwell () =
-  with_audit_sink (fun _ ->
-    let keeper_name = "fsm-refusal" and turn_id = 13457 in
-    let guard_count () = read_fsm_guard_count ~stage:"idle->done" in
-    let dwell_count () =
-      P.metric_value_or_zero
-        (P.histogram_count_name Keeper_metrics.(to_string TurnPhaseDuration))
-        ~labels:[ "keeper", keeper_name; "from", "idle" ] ()
+  with_audit_sink (fun path ->
+    let keeper_name = Filename.remove_extension (Filename.basename path) in
+    let turn_id = 13457 in
+    let emit ~prev state = F.emit_transition ~keeper_name ~turn_id ~prev state in
+    let reject ~prev state =
+      let from_label = F.to_tla_symbol prev and to_label = F.to_tla_symbol state in
+      let stage = from_label ^ "->" ^ to_label in
+      let before = read_fsm_guard_count ~stage in
+      let detail =
+        Printf.sprintf "fsm:transition:violation keeper=%s turn=%d from=%s to=%s \
+                        reason=not_in_keeper_turn_fsm_next"
+          keeper_name turn_id from_label to_label
+      in
+      Alcotest.check_raises stage (Invalid_argument detail) (fun () -> emit ~prev state);
+      Alcotest.(check (float 0.)) (stage ^ " guard count")
+        (before +. 1.) (read_fsm_guard_count ~stage)
+    in
+    let check_dwell label from_phase expected =
+      let samples =
+        P.metric_value_or_zero
+          (P.histogram_count_name Keeper_metrics.(to_string TurnPhaseDuration))
+          ~labels:[ "keeper", keeper_name; "from", from_phase ] ()
+      in
+      Alcotest.(check (float 0.)) label expected samples
     in
     run_eio (fun () ->
-      F.emit_transition ~keeper_name ~turn_id F.Idle;
-      let guards = guard_count () and samples = dwell_count () in
-      let raised =
-        try F.emit_transition ~keeper_name ~turn_id ~prev:F.Idle F.Done; None
-        with Invalid_argument message -> Some message
-      in
-      Alcotest.(check (option string)) "the guard reports the rejected edge"
-        (Some "fsm:transition:violation keeper=fsm-refusal turn=13457 from=idle to=done reason=not_in_keeper_turn_fsm_next")
-        raised;
-      Alcotest.(check (float 0.)) "the guard counts the rejected edge" (guards +. 1.) (guard_count ());
-      Alcotest.(check (float 0.)) "the refused edge records no phase dwell" samples (dwell_count ());
-      F.emit_transition ~keeper_name ~turn_id ~prev:F.Idle F.Phase_gating;
-      Alcotest.(check (float 0.)) "the accepted edge records one sample" (samples +. 1.) (dwell_count ())))
+      reject ~prev:F.Idle F.Done;
+      check_dwell "first refusal records no sample" "idle" 0.;
+      emit ~prev:F.Idle F.Phase_gating;
+      check_dwell "first acceptance establishes the baseline" "idle" 0.;
+      reject ~prev:F.Phase_gating F.Streaming;
+      check_dwell "refusal after the baseline records no sample" "phase_gating" 0.;
+      emit ~prev:F.Phase_gating F.Done;
+      check_dwell "next acceptance records one sample" "phase_gating" 1.);
+    let edges =
+      read_audit_transitions path ~keeper_name ~turn_id
+      |> List.map (fun (r : Keeper_transition_audit.turn_fsm_transition_record) ->
+        r.turn_fsm_prev_state, r.turn_fsm_new_state)
+    in
+    Alcotest.(check (list (pair string string))) "audit contains only the accepted edges"
+      [ "idle", "phase_gating"; "phase_gating", "done" ] edges)
 ;;
 
 let () =

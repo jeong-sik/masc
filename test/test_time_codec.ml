@@ -75,6 +75,22 @@ let test_rfc3339_of_unix_ms_agrees_on_whole_seconds () =
     (String.sub with_ms 0 (String.length whole - 1) ^ "Z")
 ;;
 
+let test_checked_writer_keeps_a_valid_utc_time () =
+  match Time_codec.rfc3339_of_unix_checked (-0.5) with
+  | Error Time_codec.Outside_rfc3339_range -> fail "valid time was refused"
+  | Ok rendered ->
+    check string "truncate within the UTC second" "1969-12-31T23:59:59Z" rendered
+;;
+
+let test_checked_writer_refuses_unrepresentable_times () =
+  List.iter
+    (fun seconds ->
+       match Time_codec.rfc3339_of_unix_checked seconds with
+       | Error Time_codec.Outside_rfc3339_range -> ()
+       | Ok text -> failf "unexpected RFC 3339 result for %g: %s" seconds text)
+    [ 1e20; neg_infinity; infinity; nan ]
+;;
+
 let () =
   run
     "Time_codec"
@@ -95,7 +111,12 @@ let () =
             test_compact_offset_requires_explicit_compatibility
         ] )
     ; ( "rfc3339 writer"
-      , [ test_case "millisecond shape" `Quick test_rfc3339_of_unix_ms_shape
+      , [ test_case "checked writer keeps a valid UTC time" `Quick test_checked_writer_keeps_a_valid_utc_time
+        ; test_case
+            "checked writer refuses unrepresentable times"
+            `Quick
+            test_checked_writer_refuses_unrepresentable_times
+        ; test_case "millisecond shape" `Quick test_rfc3339_of_unix_ms_shape
         ; test_case
             "agrees with the whole-second writer"
             `Quick

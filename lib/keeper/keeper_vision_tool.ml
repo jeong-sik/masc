@@ -89,7 +89,7 @@ let earliest_hold held =
 
 let held_detail until =
   "image runtimes not called: their provider asked to wait until "
-  ^ Masc_domain.iso8601_of_unix_seconds until
+  ^ Runtime_candidate_standing.provider_hold_until_text until
 
 let vision_runtime_ids ~now : string list =
   List.map (fun (runtime_id, _, _) -> runtime_id)

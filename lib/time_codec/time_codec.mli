@@ -10,6 +10,8 @@
 
 type parse_error = Invalid_rfc3339
 
+type format_error = Outside_rfc3339_range
+
 val rfc3339_of_unix_ms : float -> string
 (** Same shape as {!rfc3339_of_unix} with millisecond precision. Callers that
     need sub-second timestamps used to spell this out themselves. *)
@@ -33,6 +35,11 @@ val rfc3339_of_unix : float -> string
 
     Everything inside those bounds round-trips through
     [parse_rfc3339 ~strict:true], including negative (pre-1970) input. *)
+
+val rfc3339_of_unix_checked : float -> (string, format_error) result
+(** Render whole UTC seconds. [Outside_rfc3339_range] covers non-finite input
+    and dates outside the four-digit RFC 3339 year range. Use this for an
+    externally supplied timestamp that may exceed the supported calendar. *)
 
 val parse_rfc3339 : ?strict:bool -> string -> (float, parse_error) result
 (** [parse_rfc3339 ~strict value] parses [value] onto the UTC timeline and

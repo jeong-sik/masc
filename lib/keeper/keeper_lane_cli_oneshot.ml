@@ -23,7 +23,7 @@ type failure =
 let failure_to_string = function
   | Held { runtime_id; until } ->
     Printf.sprintf "cli lane slot %s not called: its provider stated it waits until %s"
-      runtime_id (Masc_domain.iso8601_of_unix_seconds until)
+      runtime_id (Runtime_candidate_standing.provider_hold_until_text until)
   | Invalid_domain_output { runtime_id; detail } ->
     Printf.sprintf "cli lane slot %s answered invalid domain output: %s" runtime_id detail
   | Unknown_runtime { runtime_id } ->

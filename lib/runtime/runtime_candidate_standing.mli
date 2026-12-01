@@ -58,6 +58,11 @@ val stated_until :
     {!order_exact} holds a candidate back on this value, and a Keeper walk
     does not call one before it (RFC-provider-path-rest 6.1, K1). *)
 
+val provider_hold_until_text : float -> string
+(** Describe a provider's stated deadline in diagnostics. If it has no
+    RFC 3339 representation, say so and retain the original Unix value.
+    This is display text only. Use the original value for scheduling. *)
+
 type 'a exact_order =
   { walk : 'a list
       (** The candidates that may be called now, declared order kept inside

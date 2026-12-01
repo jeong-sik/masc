@@ -8,6 +8,7 @@ let load_list_text ~config_path =
 
 module Runtime_manifest = Masc.Keeper_runtime_manifest
 module Driver = Masc.Keeper_turn_driver
+module Media = Masc.Keeper_turn_media
 module Progress = Masc.Keeper_checkpoint_progress
 module Attempt_checkpoint = Masc.Keeper_attempt_checkpoint
 module Try_provider = Masc.Keeper_turn_driver_try_provider
@@ -1139,7 +1140,7 @@ let test_prior_checkpoint_appends_current_goal_once () =
       1
       current_goal_count)
 
-let test_lane_media_degrade_uses_first_candidate_runtime_id () =
+let test_text_only_lane_has_no_image_candidate () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match Runtime.resolve_assignment "resilient" with
     | `Missing | `Unavailable _ ->
@@ -1196,16 +1197,7 @@ let test_lane_media_degrade_uses_first_candidate_runtime_id () =
        | Runtime_agent.No_reroute_needed ->
          Alcotest.fail "text-only lane should not admit an image turn"
        | Runtime_agent.Reroute { target; _ } ->
-         Alcotest.failf "text-only lane rerouted to %s" target.Runtime_instance.id);
-      let decision =
-        Driver.For_testing.media_degrade_manifest_decision
-          ~runtime_id:first_candidate_id
-          [ "image", 1 ]
-      in
-      Alcotest.(check string)
-        "degraded runtime id"
-        "primary.test_model"
-        (string_member "degraded_runtime_id" decision))
+         Alcotest.failf "text-only lane rerouted to %s" target.Runtime_instance.id))
 
 let test_run_named_media_degrade_emits_typed_manifest () =
   with_runtime_config runtime_toml_with_lane (fun () ->
@@ -1381,7 +1373,7 @@ let h5_project_for_text_only ?project_media ~goal_blocks () =
       | None -> Alcotest.fail "missing runtime primary.text_model"
     in
     let projected =
-      Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
+      Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
         ?project_media
         ~project_images:
           (Masc.Keeper_vision_ingest.fallback_projector ~media_store:test_media_store
@@ -1395,7 +1387,7 @@ let h5_project_for_text_only ?project_media ~goal_blocks () =
         ~runtime_id:"primary.text_model"
         runtime
     in
-    match projected.Driver.attempt_goal_blocks with
+    match projected.Media.attempt_goal_blocks with
     | Some blocks -> h5_text_of_blocks blocks
     | None -> Alcotest.fail "the degraded goal must stay present")
 
@@ -1756,7 +1748,7 @@ let h5_nested_media blocks =
     ; content_blocks = Some blocks
     }
 
-let h5_check_attempt_admitted runtime (view : Driver.attempt_input) =
+let h5_check_attempt_admitted runtime (view : Media.attempt_input) =
   let checkpoint_messages = match view.attempt_agent_core_checkpoint with
     | None -> [] | Some checkpoint -> checkpoint.Agent_core.Checkpoint.messages in
   let goal_blocks = Option.value view.attempt_goal_blocks ~default:[] in
@@ -1777,7 +1769,7 @@ let test_h5_document_declaration_controls_every_input_surface () =
         let history = [message ~role:Agent_core.Types.Tool [h5_nested_media [original]]] in
         let checkpoint = { (checkpoint_with_session_id "document-capabilities") with messages = history } in
         let calls = ref 0 in
-        let view = Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
+        let view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
           ~project_media:(h5_projector
             ~read:(h5_reader_counting calls ~answer:(Ok h5_fact_document)) ())
           ~project_images:(fun ~mode:_ _ -> Alcotest.fail "document-only input invoked image projection")
@@ -1819,7 +1811,7 @@ let test_h5_mixed_bundle_projects_all_media_and_restores_canonical_input () =
         (caps.supports_image_input && caps.supports_audio_input && caps.supports_document_input
          && not caps.supports_multimodal_inputs);
       let calls = ref 0 in
-      let view = Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
+      let view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
         ~project_media:(h5_projector ~read:(fun ~kind:_ ~media_type:_ ~bytes ->
           incr calls; Ok bytes) ())
         ~project_images:(Masc.Keeper_vision_ingest.fallback_projector ~media_store:test_media_store
@@ -1872,7 +1864,7 @@ let test_h5_mixed_bundle_projects_all_media_and_restores_canonical_input () =
   with_runtime_config (h5_runtime_with_document_capabilities ~document:true ~multimodal:true)
     (fun () ->
       let runtime = Option.get (Runtime.get_runtime_by_id "media.test_model") in
-      let view = Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
+      let view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
         ~project_media:(fun ~needs_projection:_ _ -> Alcotest.fail "capable fallback projected original media")
         ~project_images:(fun ~mode:_ _ -> Alcotest.fail "capable fallback projected original images")
         ~keeper_name:"mixed-capabilities" ~runtime_id:runtime.id
@@ -1919,7 +1911,7 @@ let h5_request_ok = function
 
 let h5_request_projection ~runtime ~prepare_media =
   let base_path = h5_fresh_dir () in
-  Driver.For_testing.prepare_request_media ~eager_images:[]
+  Media.prepare_request ~eager_images:[]
     ~on_prepared:(fun ~required:_ ~projected:_ -> ()) ~prepare_media
     ~project_images:(Masc.Keeper_vision_ingest.fallback_projector
       ~base_path ~media_store:test_media_store ~keeper_name:"request-media" ()) runtime
@@ -2151,13 +2143,13 @@ let test_h5_request_keeps_reasoning_provenance_refusal () =
 
 let test_h5_selected_owned_readings_are_prepared_at_each_request_boundary () =
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
-    let module Media = Masc.Keeper_media_reading in
+    let module Reading = Masc.Keeper_media_reading in
     let runtime = Option.get (Runtime.get_runtime_by_id "primary.text_model") in
     let calls = ref [] in
-    let outcome = ref (Media.Unavailable (Media.External_failed Media.Reader_not_started)) in
+    let outcome = ref (Reading.Unavailable (Reading.External_failed Reading.Reader_not_started)) in
     let source_reader ~kind:_ ~media_type:_ (source : Agent_core.History.stored) =
       calls := source.sha256 :: !calls;
-      Media.Owned !outcome in
+      Reading.Owned !outcome in
     let doc bytes = Agent_core.Types.document_block ~media_type:"application/pdf"
         ~source:(stored_source ~media_type:"application/pdf" bytes) in
     let dropped = message ~role:Agent_core.Types.User [doc "dropped-owned"] in
@@ -2165,7 +2157,7 @@ let test_h5_selected_owned_readings_are_prepared_at_each_request_boundary () =
     let initial = [dropped; message [Agent_core.Types.Text "older answer"]; selected] in
     let checkpoint = { (checkpoint_with_session_id "owned-selected") with messages = initial } in
     let goal = [doc "selected-owned"] in
-    let admitted = Driver.For_testing.admit_input_for_attempt
+    let admitted = Media.admit
       ~input_source:(Masc.Keeper_request_source.Keeper_history {trace_id="owned-selected"})
       ~project_media:(fun ~needs_projection:_ _ -> Alcotest.fail "fresh Core input read media before selection")
       ~media_store:test_media_store
@@ -2187,7 +2179,7 @@ let test_h5_selected_owned_readings_are_prepared_at_each_request_boundary () =
       [(Agent_core.History.stored_of_raw "selected-owned").sha256] !calls;
     Alcotest.(check bool) "selected owner observation reaches the wire view" true
       (contains ~needle:"reader_not_started" (h5_request_text first.projected_carried));
-    outcome := Media.Unavailable (Media.External_failed Media.Declarations_unavailable);
+    outcome := Reading.Unavailable (Reading.External_failed Reading.Declarations_unavailable);
     let appended = message ~role:Agent_core.Types.Tool
       [h5_nested_media [doc "new-owned-tool-document"; doc "new-owned-tool-document"]] in
     let next = h5_request_result ~first_atom:2 ~runtime ~project (initial @ [appended]) |> h5_request_ok in
@@ -2209,7 +2201,7 @@ let test_h5_request_freezes_image_references_before_prefix_comparison () =
     let observations = ref 0 in
     let images = [message ~role:Agent_core.Types.Tool
       [h5_nested_media [synthetic_image (); synthetic_image ()]]] in
-    let prepare = Driver.For_testing.prepare_request_media ~eager_images:[]
+    let prepare = Media.prepare_request ~eager_images:[]
       ~on_prepared:(fun ~required:_ ~projected:_ -> incr observations)
       ~prepare_media:(h5_preparer ~read:h5_reader_forbidden ())
       ~project_images:(fun ~mode blocks ->
@@ -2246,7 +2238,7 @@ let test_h5_selected_projection_counts_are_observed_once () =
     let audio = h5_audio_block () in
     let selected = [message ~role:Agent_core.Types.Tool
       [h5_nested_media [audio; audio; h5_document_block ()]]] in
-    let prepare = Driver.For_testing.prepare_request_media ~eager_images:[]
+    let prepare = Media.prepare_request ~eager_images:[]
       ~on_prepared:(fun ~required ~projected ->
         observations := (required, projected) :: !observations)
       ~prepare_media:(h5_preparer
@@ -2318,7 +2310,7 @@ let test_h5_non_pdf_documents_are_read_on_a_document_runtime () =
          ~checkpoint_messages:[] ~initial_messages:history ~goal_blocks:[] with
        | Error _ -> ()
        | Ok () -> Alcotest.fail "the capability gate admitted an unread DOCX");
-      let view = Driver.For_testing.admit_input_for_attempt
+      let view = Media.admit
         ~input_source:Masc.Keeper_request_source.Completion_review
         ~project_media:(h5_projector ~read:h5_read_bytes ())
         ~media_store:test_media_store
@@ -2355,7 +2347,7 @@ let test_h5_request_reads_non_pdf_documents_on_a_document_runtime () =
       let selected =
         [ message ~role:Agent_core.Types.User [h5_document_block ()]
         ; message ~role:Agent_core.Types.Tool [h5_nested_media [h5_docx_block "request docx words"]] ] in
-      let prepare = Driver.For_testing.prepare_request_media ~eager_images:[]
+      let prepare = Media.prepare_request ~eager_images:[]
         ~on_prepared:(fun ~required ~projected ->
           observations := (required, projected) :: !observations)
         ~prepare_media:(h5_preparer ~read:h5_read_bytes ())
@@ -2392,7 +2384,7 @@ let test_h5_selected_goal_image_shares_one_captured_reading () =
       let history = message ~role:Agent_core.Types.User [goal_image; other_image] in
       let goal = message ~role:Agent_core.Types.User [goal_image] in
       let calls = ref 0 in
-      let prepare = Driver.For_testing.prepare_request_media ~eager_images:[goal_image]
+      let prepare = Media.prepare_request ~eager_images:[goal_image]
         ~on_prepared:(fun ~required:_ ~projected:_ -> ())
         ~prepare_media:(h5_preparer ~read:h5_reader_forbidden ())
         ~project_images:(Masc.Keeper_vision_ingest.For_testing.fallback_projector
@@ -2445,7 +2437,7 @@ let test_attempt_input_is_projected_per_runtime () =
     let project runtime_id =
       let events = ref [] in
       let projected =
-        Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
+        Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
           ~project_images
           ~keeper_name:"per-attempt-projection"
           ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -2458,7 +2450,7 @@ let test_attempt_input_is_projected_per_runtime () =
       projected, List.rev !events
     in
     let text_view, text_events = project "primary.text_model" in
-    (match text_view.Driver.attempt_goal_blocks with
+    (match text_view.Media.attempt_goal_blocks with
      | None -> Alcotest.fail "the degraded goal must stay present"
      | Some blocks ->
        Alcotest.(check int)
@@ -2481,7 +2473,7 @@ let test_attempt_input_is_projected_per_runtime () =
     Alcotest.(check int)
       "text-only history loses the image"
       0
-      (image_count_in_messages text_view.Driver.attempt_initial_messages);
+      (image_count_in_messages text_view.Media.attempt_initial_messages);
     (match text_events with
      | [ (Runtime_manifest.Runtime_routed, Some "delegated", Some decision) ] ->
        Alcotest.(check string)
@@ -2491,7 +2483,7 @@ let test_attempt_input_is_projected_per_runtime () =
      | events ->
        Alcotest.failf "expected one delegated row, got %d" (List.length events));
     let vision_view, vision_events = project "lanevision.vision_model" in
-    (match vision_view.Driver.attempt_goal_blocks with
+    (match vision_view.Media.attempt_goal_blocks with
      | None -> Alcotest.fail "the vision goal must stay present"
      | Some blocks ->
        Alcotest.(check int)
@@ -2502,7 +2494,7 @@ let test_attempt_input_is_projected_per_runtime () =
     Alcotest.(check int)
       "vision history keeps the image"
       1
-      (image_count_in_messages vision_view.Driver.attempt_initial_messages);
+      (image_count_in_messages vision_view.Media.attempt_initial_messages);
     Alcotest.(check int)
       "the vision projection records nothing"
       0
@@ -2525,19 +2517,20 @@ let test_media_rows_keep_their_fields_in_the_public_view () =
       | Some runtime -> runtime
       | None -> Alcotest.failf "missing runtime %s" runtime_id
     in
-    let public_row ~status ~project_images =
+    let goal = [ Agent_core.Types.Text "describe"; synthetic_image () ] in
+    let public_row ?project_media ~status ~project_images goal_blocks =
       let events = ref [] in
       ignore
-        (Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
-           ~project_images
+        (Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+           ?project_media ~project_images
            ~keeper_name:"media-row-public-view"
            ~emit_runtime_manifest:(emit_manifest_collector events)
-           ~goal_blocks:(Some [ Agent_core.Types.Text "describe"; synthetic_image () ]) ~goal_metadata:[]
+           ~goal_blocks:(Some goal_blocks) ~goal_metadata:[]
            ~initial_messages:[]
            ~agent_core_checkpoint:None
            ~runtime_id
            runtime
-         : Driver.attempt_input);
+         : Media.attempt_input);
       match
         List.find_opt
           (fun (event, row_status, _decision) ->
@@ -2555,7 +2548,7 @@ let test_media_rows_keep_their_fields_in_the_public_view () =
         ~project_images:
           (Masc.Keeper_vision_ingest.fallback_projector ~media_store:test_media_store
              ~keeper_name:"media-row-public-view"
-             ())
+             ()) goal
     in
     Alcotest.(check (option json_testable))
       "the delegated row keeps its image count"
@@ -2572,12 +2565,27 @@ let test_media_rows_keep_their_fields_in_the_public_view () =
                   | block -> block)
                 blocks
           ; delegated_images = 0
-          })
+          }) goal
     in
     Alcotest.(check (option json_testable))
       "the degrade_unavailable row keeps the modality it could not remove"
       (Some (`String "image"))
-      (assoc_member "required_modalities" unavailable))
+      (assoc_member "required_modalities" unavailable);
+    let dropped =
+      public_row ~status:"degraded"
+        ~project_images:(fun ~mode:_ blocks -> { Masc.Keeper_vision_ingest.blocks; delegated_images = 0 })
+        ~project_media:(fun ~needs_projection:_ blocks -> blocks, [])
+        [ synthetic_image (); h5_audio_block (); h5_audio_block () ]
+    in
+    List.iter (fun (key, expected) ->
+      Alcotest.(check (option json_testable)) key (Some expected) (assoc_member key dropped))
+      [ "routing_action", `String "media_degraded_to_text"
+      ; "routing_reason", `String "no_configured_runtime_accepts_required_media"
+      ; "degraded_runtime_id", `String runtime_id
+      ; "media_dropped_total", `Int 3
+      ; "media_dropped_counts", `String "audio=2,image=1"
+      ; "payload_role", `String "operator_evidence"
+      ])
 
 let test_image_fallback_checkpoint_keeps_canonical_prefix () =
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
@@ -2601,7 +2609,7 @@ let test_image_fallback_checkpoint_keeps_canonical_prefix () =
       Masc.Keeper_vision_ingest.fallback_projector ~media_store:test_media_store ~keeper_name:"image-checkpoint" ()
     in
     let project ?(goal_blocks = Some [ image ]) runtime_id =
-      Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
+      Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
         ~project_images ~keeper_name:"image-checkpoint"
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~goal_blocks ~goal_metadata:[] ~initial_messages:history
@@ -2609,23 +2617,23 @@ let test_image_fallback_checkpoint_keeps_canonical_prefix () =
     in
     let history_only = project ~goal_blocks:None "primary.text_model" in
     Alcotest.(check bool) "history projection preserves the separate plain goal"
-      true (history_only.Driver.attempt_goal_blocks = None);
+      true (history_only.Media.attempt_goal_blocks = None);
     let text = project "primary.text_model" in
     let dispatch_checkpoint =
-      match text.Driver.attempt_agent_core_checkpoint with
+      match text.Media.attempt_agent_core_checkpoint with
       | Some value -> value
       | None -> Alcotest.fail "checkpoint disappeared"
     in
     Alcotest.(check (list string)) "nested images became text references" []
       (Runtime_agent.For_testing.required_modalities_for_run_with_checkpoint
          ~checkpoint_messages:dispatch_checkpoint.messages
-         ~initial_messages:text.Driver.attempt_initial_messages
-         ~goal_blocks:(Option.value text.Driver.attempt_goal_blocks ~default:[]));
+         ~initial_messages:text.Media.attempt_initial_messages
+         ~goal_blocks:(Option.value text.Media.attempt_goal_blocks ~default:[]));
     let suffix = [ message [ Agent_core.Types.Text "answer" ] ] in
     let current_input = Agent_core.Types.user_msg_blocks
-        (Option.get text.Driver.attempt_goal_blocks) in
+        (Option.get text.Media.attempt_goal_blocks) in
     (match Masc.Keeper_replay_prefix.restore_messages
-             text.Driver.attempt_replay_prefix_projection
+             text.Media.attempt_replay_prefix_projection
              (dispatch_checkpoint.messages @ [ current_input ] @ suffix) with
      | Error error -> Alcotest.fail (Masc.Keeper_replay_prefix.restore_error_to_string error)
      | Ok restored ->
@@ -2633,9 +2641,9 @@ let test_image_fallback_checkpoint_keeps_canonical_prefix () =
          true (restored = history @ [ Agent_core.Types.user_msg_blocks [ image ] ] @ suffix));
     let vision = project "lanevision.vision_model" in
     Alcotest.(check bool) "a later vision candidate gets the original checkpoint"
-      true (vision.Driver.attempt_agent_core_checkpoint = Some checkpoint);
+      true (vision.Media.attempt_agent_core_checkpoint = Some checkpoint);
     Alcotest.(check bool) "a later vision candidate gets the original goal"
-      true (vision.Driver.attempt_goal_blocks = Some [ image ]))
+      true (vision.Media.attempt_goal_blocks = Some [ image ]))
 
 let test_current_image_checkpoint_survives_text_fallback () =
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
@@ -2662,7 +2670,7 @@ let test_current_image_checkpoint_survives_text_fallback () =
     let goal_metadata =
       Masc.Keeper_input_speaker.metadata
         (Masc.Keeper_input_speaker.Person Masc.Keeper_input_speaker.Owner) in
-    let text_view = Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
+    let text_view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
         ~project_images ~keeper_name:"current-image-checkpoint"
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~goal_blocks:(Some canonical_blocks) ~goal_metadata ~initial_messages:history
@@ -2670,11 +2678,11 @@ let test_current_image_checkpoint_survives_text_fallback () =
         ~runtime_id:"primary.text_model" (runtime "primary.text_model") in
     let projected_input = Agent_core.Types.make_message ~metadata:goal_metadata
         ~role:Agent_core.Types.User
-        (Option.get text_view.Driver.attempt_goal_blocks) in
+        (Option.get text_view.Media.attempt_goal_blocks) in
     let canonical_input = Agent_core.Types.make_message ~metadata:goal_metadata
         ~role:Agent_core.Types.User canonical_blocks in
     let dispatch_prefix =
-      (Option.get text_view.Driver.attempt_agent_core_checkpoint).messages in
+      (Option.get text_view.Media.attempt_agent_core_checkpoint).messages in
     let suffix =
       [ message [ Agent_core.Types.ToolUse
           { id = "status-call"; name = "status"; input = `Assoc [] } ]
@@ -2689,7 +2697,7 @@ let test_current_image_checkpoint_survives_text_fallback () =
       { checkpoint with messages = dispatch_prefix @ [ projected_input ] @ suffix } in
     let provider_result =
       { (completed_run_result ()) with checkpoint = Some provider_checkpoint } in
-    let projection = text_view.Driver.attempt_replay_prefix_projection in
+    let projection = text_view.Media.attempt_replay_prefix_projection in
     let restored =
       match Attempt_checkpoint.project
               ~projection (Ok provider_result)
@@ -2739,16 +2747,16 @@ let test_current_image_checkpoint_survives_text_fallback () =
       match Agent_core.Checkpoint.of_json (Agent_core.Checkpoint.to_json restored) with
       | Ok checkpoint -> checkpoint
       | Error error -> Alcotest.fail (Agent_core.Error.to_string error) in
-    let native_view = Driver.For_testing.project_input_for_attempt ~media_store:test_media_store
+    let native_view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
         ~project_images ~keeper_name:"current-image-checkpoint"
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~goal_blocks:(Some [ Agent_core.Types.Text "inspect the earlier picture again" ]) ~goal_metadata:[]
         ~initial_messages:reloaded.messages ~agent_core_checkpoint:(Some reloaded)
         ~runtime_id:"lanevision.vision_model" (runtime "lanevision.vision_model") in
     Alcotest.(check bool) "fresh native turn recovers the persisted canonical image blocks"
-      true (native_view.Driver.attempt_initial_messages = history @ [ canonical_input ] @ suffix);
+      true (native_view.Media.attempt_initial_messages = history @ [ canonical_input ] @ suffix);
     Alcotest.(check bool) "native checkpoint replay retains original current-input bytes"
-      true (native_view.Driver.attempt_agent_core_checkpoint = Some reloaded))
+      true (native_view.Media.attempt_agent_core_checkpoint = Some reloaded))
 
 (* Drives a two-candidate deferred lane through [run_named] on an image turn
    and records, per dispatched candidate, whether the history the provider
@@ -9304,9 +9312,9 @@ let () =
             `Quick
             test_assignment_to_lane_id_loads;
           Alcotest.test_case
-            "lane media degrade uses first candidate runtime id"
+            "text-only lane has no image candidate"
             `Quick
-            test_lane_media_degrade_uses_first_candidate_runtime_id;
+            test_text_only_lane_has_no_image_candidate;
           Alcotest.test_case
             "run_named media degrade emits typed manifest"
             `Quick

@@ -1375,7 +1375,7 @@ let retained_reader base_path read =
     ~resolve:(fun ~kind ~media_type ->
       Ok (Keeper_media_reading.reader ~identity:retained_reader_identity
         ~read:(fun ~bytes -> read ~kind ~media_type ~bytes))) () in
-  projector, Keeper_turn_driver.For_testing.retained_media_reader
+  projector, Keeper_turn_media.retained_media_reader
     ~input_source:(Keeper_request_source.Keeper_history {trace_id="retained-reading"}) projector
 
 let reading_rows contexts =
@@ -1521,7 +1521,7 @@ let test_completion_review_retained_media_is_not_read () = with_workspace (fun b
   ignore (retain_readable_media base_path);
   let projector, _ = retained_reader base_path
     (fun ~kind:_ ~media_type:_ ~bytes:_ -> fail "review cannot read retained media") in
-  let read_media = Keeper_turn_driver.For_testing.retained_media_reader
+  let read_media = Keeper_turn_media.retained_media_reader
     ~input_source:Keeper_request_source.Completion_review projector in
   check bool "review has no retained reader" true (Option.is_none read_media);
   let snapshot = load base_path in

@@ -18,13 +18,15 @@
 ; One fixture per CUSTOM name, cut from the server projection's frames.
 (library
  (name custom_name_cases)
- (modules custom_name_cases)
+ (modules custom_name_sources custom_name_cases)
  (libraries
   agui_frame_cases
   agent_core
   keeper_chat_wire
   masc
   masc.ag_ui
+  masc.attachment_store
+  masc.masc_compression
   masc.keeper_chat_delivery_identity
   masc.keeper_operation_identity
   masc.masc_types

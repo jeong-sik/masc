@@ -2,14 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, render } from 'preact'
 import { act, fireEvent } from '@testing-library/preact'
-import { activeContrast, activeTheme, resetShellStateForTests } from '../../shell/shell-state'
-import { resetUserPrefs, userPrefs } from '../../lib/user-prefs'
+import { resetShellStateForTests } from '../../shell/shell-state'
+import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { AppearancePanel } from './appearance-panel'
 import { MicrophonePrefsPanel } from './microphone-prefs-panel'
 import { ProfileSessionsTab } from '../account/profile-tab'
 
 describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', () => {
   let container: HTMLDivElement
+  let disposePrefs: () => void
 
   beforeEach(() => {
     localStorage.clear()
@@ -17,9 +18,11 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
     document.body.appendChild(container)
     resetShellStateForTests()
     resetUserPrefs()
+    disposePrefs = initUserPrefs()
   })
 
   afterEach(() => {
+    disposePrefs()
     render(null, container)
     container.remove()
     vi.restoreAllMocks()
@@ -41,7 +44,7 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
     expect(document.documentElement.dataset.themePreset).toBe('midnight')
     expect(activeTheme.value).toBe('dark')
 
-    // Select Light · Warm Paper preset (syncs shell-state activeTheme)
+    // Select Light · Warm Paper preset (updates the derived theme)
     const lightBtn = container.querySelector('[data-theme-option="light"]') as HTMLButtonElement
     await act(async () => {
       fireEvent.click(lightBtn)

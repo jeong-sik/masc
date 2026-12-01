@@ -13,16 +13,8 @@ import './styles/user-prefs.css'
 import { render } from 'preact'
 import { html } from 'htm/preact'
 import { App } from './app'
-import {
-  applyContrast,
-  applyTheme,
-  resolveInitialContrast,
-  resolveInitialTheme,
-} from './lib/theme'
 import { initUserPrefs } from './lib/user-prefs'
 
-applyTheme(resolveInitialTheme())
-applyContrast(resolveInitialContrast())
 initUserPrefs()
 
 const root = document.getElementById('app')

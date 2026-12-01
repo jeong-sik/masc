@@ -14,7 +14,7 @@
 |---------|------|----------------|------|
 | `dashboard/` | `/dashboard/*` | Preact + Tailwind utility (`src/styles/tokens.generated.css`) + `src/styles/tokens.css` + `src/styles/keeper-v2/*.css` | dark (기본) / styleseed / paper |
 
-디자인 시스템 토큰 정의는 `dashboard/design-system/tokens/source.ts` SSOT 에서 codegen 으로 3 개 artifact 가 emit 된다 (§6.1). live `dashboard/` 앱은 generated 토큰 위에 `src/styles/tokens.css` (Dark Brass) 및 vendored `src/styles/keeper-v2/colors_and_type.css` 를 함께 로드한다 (`dashboard/CSS-ARCHITECTURE.md` 참조).
+디자인 시스템 토큰 정의는 `dashboard/design-system/tokens/source.ts` SSOT 에서 codegen 으로 3 개 artifact 가 emit 된다 (§6.1). 대시보드는 생성된 토큰과 사용자 설정 스타일을 `src/main.ts`에서 읽는다. [CSS 구조](../CSS-ARCHITECTURE.md)를 참고한다.
 
 이 spec이 **변경되기 전에 코드가 변경되어선 안 된다.** 새 token, 새 컴포넌트 패턴, 테마 추가는 모두 SPEC PR이 선행해야 한다.
 
@@ -224,9 +224,9 @@ active named variant 테마는 **dark-fantasy + paper** 두 종이며 source.ts 
 
 ### 4.4 Theme switching mechanism
 
-| Surface | 메커니즘 | localStorage key | URL hash | Default |
+| Surface | 메커니즘 | localStorage key | URL | Default |
 |---------|----------|------------------|----------|---------|
-| dashboard/ | `ThemeSwitch` (`src/components/theme-switch.ts`), boot 시 `src/main.ts` | `dashboardTheme`, `masc-theme-v2` | (없음, `?theme=` query 사용) | dark (data-theme 없음) |
+| dashboard/ | `src/lib/user-prefs.ts`, boot 시 `src/main.ts` | `masc:user-prefs:v1` | `?theme=`·`?contrast=` query 사용 | dark (data-theme 없음) |
 
 ---
 

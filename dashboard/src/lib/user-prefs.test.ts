@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyContrast, applyTheme, CONTRAST_STORAGE_KEY } from './theme'
-import { activeContrast, activeTheme, toggleThemeMode } from '../shell/shell-state'
+import { toggleHighContrast, toggleThemeMode } from '../shell/shell-state'
 import {
   DEFAULT_USER_PREFS,
   USER_PREFS_STORAGE_KEY,
-  applyUserPrefsToDocument,
+  activeContrast,
+  activeTheme,
   cycleDensityPref,
   initUserPrefs,
   resetAppearancePrefs,
@@ -82,43 +82,48 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
   })
 
   it('applies dataset attributes and CSS variables onto documentElement', () => {
-    updateUserPrefs({
-      theme: 'paper-sepia',
-      accent: 'jade',
-      contrast: 'high',
-      uiScale: 1.15,
-      chatFontSize: 16,
-      codeFontSize: 14,
-      density: 'compact',
-      chatLayout: 'compact',
-      chatMeasure: 'wide',
-      reduceMotion: 'on',
-      uiFont: 'mono',
-      codeFont: 'sans',
-    })
+    const dispose = initUserPrefs()
+    try {
+      updateUserPrefs({
+        theme: 'paper-sepia',
+        accent: 'jade',
+        contrast: 'high',
+        uiScale: 1.15,
+        chatFontSize: 16,
+        codeFontSize: 14,
+        density: 'compact',
+        chatLayout: 'compact',
+        chatMeasure: 'wide',
+        reduceMotion: 'on',
+        uiFont: 'mono',
+        codeFont: 'sans',
+      })
 
-    const root = document.documentElement
-    expect(root.dataset.theme).toBe('light')
-    expect(root.dataset.themePreset).toBe('paper-sepia')
-    expect(root.dataset.accent).toBe('jade')
-    expect(root.dataset.contrast).toBe('high')
-    expect(root.dataset.density).toBe('compact')
-    expect(root.dataset.chatLayout).toBe('compact')
-    expect(root.dataset.chatMeasure).toBe('wide')
-    expect(root.dataset.reduceMotion).toBe('on')
-    expect(root.dataset.uiFont).toBe('mono')
-    expect(root.dataset.codeFont).toBe('sans')
+      const root = document.documentElement
+      expect(root.dataset.theme).toBe('light')
+      expect(root.dataset.themePreset).toBe('paper-sepia')
+      expect(root.dataset.accent).toBe('jade')
+      expect(root.dataset.contrast).toBe('high')
+      expect(root.dataset.density).toBe('compact')
+      expect(root.dataset.chatLayout).toBe('compact')
+      expect(root.dataset.chatMeasure).toBe('wide')
+      expect(root.dataset.reduceMotion).toBe('on')
+      expect(root.dataset.uiFont).toBe('mono')
+      expect(root.dataset.codeFont).toBe('sans')
 
-    expect(root.style.getPropertyValue('--ui-scale')).toBe('1.15')
-    expect(root.style.getPropertyValue('--chat-font-size')).toBe('16px')
-    expect(root.style.getPropertyValue('--code-font-size')).toBe('14px')
-    expect(root.style.getPropertyValue('--density-scale')).toBe('0.82')
-    expect(root.style.getPropertyValue('--chat-measure')).toBe('110ch')
-    expect(root.style.getPropertyValue('--ui-font-family')).toBe('var(--font-mono)')
-    expect(root.style.getPropertyValue('--code-font-family')).toBe('var(--font-sans)')
+      expect(root.style.getPropertyValue('--ui-scale')).toBe('1.15')
+      expect(root.style.getPropertyValue('--chat-font-size')).toBe('16px')
+      expect(root.style.getPropertyValue('--code-font-size')).toBe('14px')
+      expect(root.style.getPropertyValue('--density-scale')).toBe('0.82')
+      expect(root.style.getPropertyValue('--chat-measure')).toBe('110ch')
+      expect(root.style.getPropertyValue('--ui-font-family')).toBe('var(--font-mono)')
+      expect(root.style.getPropertyValue('--code-font-family')).toBe('var(--font-sans)')
+    } finally {
+      dispose()
+    }
   })
 
-  it('reacts to OS prefers-color-scheme changes when theme is system and syncs theme.ts', () => {
+  it('projects OS changes without replacing the saved system preset', () => {
     let matches = false
     const listeners: Array<(ev: MediaQueryListEvent) => void> = []
     const mockMql = {
@@ -144,10 +149,11 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
       expect(document.documentElement.dataset.theme).toBe('light')
       expect(document.documentElement.dataset.themePreset).toBe('light')
 
-      // External theme.ts calls stay synchronized
-      applyTheme('dark')
+      expect(activeTheme.value).toBe('light')
+      expect(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!).theme).toBe('system')
+      expect(toggleThemeMode()).toBe('dark')
+      expect(toggleHighContrast()).toBe('high')
       expect(userPrefs.value.theme).toBe('dark')
-      applyContrast('high')
       expect(userPrefs.value.contrast).toBe('high')
     } finally {
       dispose()
@@ -174,43 +180,31 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     expect(userPrefs.value.inputDeviceId).toBe('')
     expect(userPrefs.value.noiseSuppression).toBe(true)
     expect(localStorage.getItem(USER_PREFS_STORAGE_KEY)).not.toBeNull()
-    applyUserPrefsToDocument()
   })
 
-  it('preserves legacy theme and high-contrast storage on first load without masc:user-prefs:v1 and syncs shell-state', () => {
-    localStorage.clear()
-    localStorage.setItem('masc-theme', 'light')
-    localStorage.setItem(CONTRAST_STORAGE_KEY, 'high')
-    document.documentElement.removeAttribute('data-theme')
-    document.documentElement.removeAttribute('data-contrast')
-    activeTheme.value = 'dark'
-    activeContrast.value = null
-
+  it('projects the saved preset and persists shell toggles through user preferences', () => {
+    updateUserPrefs({ theme: 'paper-sepia', contrast: 'high' })
     const dispose = initUserPrefs()
     try {
-      expect(document.documentElement.dataset.theme).toBe('light')
-      expect(document.documentElement.dataset.contrast).toBe('high')
-      expect(localStorage.getItem('masc-theme')).toBe('light')
-      expect(localStorage.getItem(CONTRAST_STORAGE_KEY)).toBe('high')
-      expect(userPrefs.value.theme).toBe('light')
-      expect(userPrefs.value.contrast).toBe('high')
+      expect(document.documentElement.dataset.themePreset).toBe('paper-sepia')
       expect(activeTheme.value).toBe('light')
       expect(activeContrast.value).toBe('high')
 
-      // First toggle click flips immediately without a no-op turn
       expect(toggleThemeMode()).toBe('dark')
+      expect(toggleHighContrast()).toBe('normal')
       expect(document.documentElement.dataset.theme).toBeUndefined()
-      expect(activeTheme.value).toBe('dark')
+      expect(document.documentElement.dataset.contrast).toBe('normal')
+      expect(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!)).toMatchObject({
+        theme: 'dark',
+        contrast: 'normal',
+      })
     } finally {
       dispose()
     }
   })
 
   it('honors ?theme=light and ?contrast=high URL parameters over stored defaults and syncs activeTheme', () => {
-    localStorage.setItem(
-      USER_PREFS_STORAGE_KEY,
-      JSON.stringify({ ...DEFAULT_USER_PREFS, theme: 'dark', contrast: 'normal' }),
-    )
+    updateUserPrefs({ theme: 'dark', contrast: 'normal' })
     const prevUrl = window.location.href
     window.history.replaceState(null, '', '/?theme=light&contrast=high')
     const dispose = initUserPrefs()

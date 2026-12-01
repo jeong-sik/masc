@@ -39,21 +39,19 @@ import {
 import { ShellIcon } from './icons'
 import {
   cycleDensityPref,
-  resolveEffectiveBaseTheme,
   stepUiScale,
   updateUserPrefs,
   userPrefs,
+  activeContrast,
+  activeTheme,
   type ThemePreset,
 } from '../lib/user-prefs'
 import {
-  activeContrast,
-  activeTheme,
   closeCommandPalette,
   commandPaletteOpen,
   pushShellToast,
   recordIncident,
   refreshPendingHitl,
-  setThemeMode,
   toggleHighContrast,
   toggleIncidentsOverlay,
   toggleQueueContextOverlay,
@@ -262,12 +260,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
   const currentContrast = activeContrast.peek()
   const currentPrefs = userPrefs.peek()
   const applyPresetFromPalette = (preset: ThemePreset, label: string) => {
-    const next = updateUserPrefs({ theme: preset })
-    const base = resolveEffectiveBaseTheme(next.theme)
-    if (activeTheme.peek() !== base) {
-      setThemeMode(base)
-      updateUserPrefs({ theme: preset })
-    }
+    updateUserPrefs({ theme: preset })
     pushShellToast(`테마 변경: ${label}`, 'info')
   }
 

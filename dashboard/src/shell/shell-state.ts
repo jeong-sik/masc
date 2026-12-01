@@ -9,7 +9,7 @@
  * - Channel 1 Fast-Path Pending Tool Approvals & Keeper Asks (capability-gated!)
  * - Channel 3 Historical Incidents ring buffer (strictly isolated from Channel 2 Live SSOT!)
  * - Build-commit / server version metadata (surfaced in Provenance popover, never a top warning banner)
- * - Theme & Static High-Contrast signals synced with `src/lib/theme.ts`
+ * - Theme and contrast actions for the user preferences store
  * - Lightweight shell toast notifications
  */
 
@@ -33,18 +33,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../core/observer'
-import {
-  applyContrast,
-  applyTheme,
-  onContrastApplied,
-  onThemeApplied,
-  persistContrast,
-  persistTheme,
-  resolveInitialContrast,
-  resolveInitialTheme,
-  type ContrastId,
-  type ThemeId,
-} from '../lib/theme'
+import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 
 export {
@@ -174,42 +163,15 @@ export function installViewportListener(): () => void {
 
 // ── Theme & Static High-Contrast Signals ────────────────────────────────
 
-export const activeTheme = signal<ThemeId>(resolveInitialTheme())
-export const activeContrast = signal<ContrastId | null>(resolveInitialContrast())
-
-onThemeApplied((theme) => {
-  if (activeTheme.peek() !== theme) {
-    activeTheme.value = theme
-  }
-})
-
-onContrastApplied((contrast) => {
-  if (activeContrast.peek() !== contrast) {
-    activeContrast.value = contrast
-  }
-})
-
-export function setThemeMode(theme: ThemeId): void {
-  activeTheme.value = theme
-  applyTheme(theme)
-  persistTheme(theme)
-}
-
-export function toggleThemeMode(): ThemeId {
-  const next: ThemeId = activeTheme.peek() === 'dark' ? 'light' : 'dark'
-  setThemeMode(next)
+export function toggleThemeMode(): 'light' | 'dark' {
+  const next = activeTheme.peek() === 'dark' ? 'light' : 'dark'
+  updateUserPrefs({ theme: next })
   return next
 }
 
-export function setContrastMode(contrast: ContrastId | null): void {
-  activeContrast.value = contrast
-  applyContrast(contrast)
-  persistContrast(contrast)
-}
-
-export function toggleHighContrast(): ContrastId {
-  const next: ContrastId = activeContrast.peek() === 'high' ? 'normal' : 'high'
-  setContrastMode(next)
+export function toggleHighContrast(): 'normal' | 'high' {
+  const next = activeContrast.peek() === 'high' ? 'normal' : 'high'
+  updateUserPrefs({ contrast: next })
   return next
 }
 

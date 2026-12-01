@@ -8,24 +8,16 @@
  * - UI Scale (`85%..135%`), Chat Font (`12..20px`), Code Font (`10..18px`) sliders
  * - UI Font Family (`system | mono | serif`), Code Font Family (`mono | sans`)
  * - Density (`compact | normal | comfortable`), Chat Layout (`cozy | compact`), Chat Measure (`standard | wide`)
- * - Keeps `shell-state` `activeTheme` & `activeContrast` synchronized with `userPrefs`.
  */
 
 import { html } from 'htm/preact'
 import type { VNode } from 'preact'
 import {
-  activeContrast,
-  activeTheme,
-  setContrastMode,
-  setThemeMode,
-} from '../../shell/shell-state'
-import {
   CHAT_MEASURE_MAP,
   DENSITY_SCALE_MAP,
   USER_PREFS_LIMITS,
   resetAppearancePrefs,
-  resolveConcreteTheme,
-  resolveEffectiveBaseTheme,
+  concreteTheme,
   updateUserPrefs,
   userPrefs,
   type AccentId,
@@ -113,33 +105,11 @@ const ACCENT_SWATCHES: readonly {
 
 export function AppearancePanel(): VNode {
   const prefs = userPrefs.value
-  const concreteTheme = resolveConcreteTheme(prefs.theme)
+  const effectivePreset = concreteTheme.value
 
-  const handleSelectTheme = (preset: ThemePreset) => {
-    const next = updateUserPrefs({ theme: preset })
-    const base = resolveEffectiveBaseTheme(next.theme)
-    if (activeTheme.peek() !== base) {
-      setThemeMode(base)
-      // Re-apply preset attribute after setThemeMode so midnight/ash/paper-sepia stays intact
-      updateUserPrefs({ theme: preset })
-    }
-  }
-
-  const handleSelectContrast = (contrast: ContrastPref) => {
-    updateUserPrefs({ contrast })
-    const nextId = contrast === 'auto' ? null : contrast
-    if (activeContrast.peek() !== nextId) {
-      setContrastMode(nextId)
-    }
-  }
-
-  const handleReset = () => {
-    const next = resetAppearancePrefs()
-    const base = resolveEffectiveBaseTheme(next.theme)
-    setThemeMode(base)
-    setContrastMode(next.contrast === 'auto' ? null : next.contrast)
-    updateUserPrefs({ theme: next.theme, contrast: next.contrast })
-  }
+  const handleSelectTheme = (theme: ThemePreset) => updateUserPrefs({ theme })
+  const handleSelectContrast = (contrast: ContrastPref) => updateUserPrefs({ contrast })
+  const handleReset = () => resetAppearancePrefs()
 
   return html`
     <section
@@ -151,7 +121,7 @@ export function AppearancePanel(): VNode {
         <div class="up-header-meta">
           <h3 class="up-title">화면 테마 · 타이포그래피 · 밀도 (OKLCH SSOT)</h3>
           <p class="up-subtitle mono">
-            preset=${prefs.theme === 'system' ? `system→${concreteTheme}` : prefs.theme}
+            preset=${prefs.theme === 'system' ? `system→${effectivePreset}` : prefs.theme}
             · accent=${prefs.accent}
             · contrast=${prefs.contrast}
             · scale=${Math.round(prefs.uiScale * 100)}%

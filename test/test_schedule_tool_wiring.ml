@@ -3110,20 +3110,28 @@ let test_note_tool_distinguishes_missing_schedule_from_unreadable_ledger () =
   check string "corrupt mirror is preserved" corrupt_mirror (Workspace_core.read_text config mirror)
 ;;
 
-let test_note_tool_reports_actual_primary_write_failure () =
+let test_note_tool_reports_actual_log_append_failure () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
   with_config @@ fun config ->
   let schedule_id = "note-tool-write-failure" in
   ignore (create_service_exn config ~schedule_id ~due_at:future_due_at
             ~payload:(keeper_wake_payload "wake") ());
+  let existing_note = append_note_exn config ~schedule_id ~body:"existing" ~now:101.0 in
   let primary = Filename.concat (Workspace_utils.masc_dir config) "schedules.json" in
   let mirror = primary ^ ".last-good" in
+  let notes =
+    Filename.concat (Workspace_utils.masc_dir config) Schedule_store.schedule_notes_filename
+  in
   let primary_before = Workspace_core.read_text config primary in
   let mirror_before = Workspace_core.read_text config mirror in
-  (* Backend.FileSystem.set opens this sibling for output after the valid
-     ledger read. A directory there refuses that write even as root. *)
-  let staging = primary ^ ".tmp-atomic" in
-  Unix.mkdir staging 0o755;
-  Fun.protect ~finally:(fun () -> Unix.rmdir staging) @@ fun () ->
+  let notes_before = Workspace_core.read_text config notes in
+  (* The existing note log can still be read, but its append open must fail. *)
+  let notes_mode = (Unix.stat notes).st_perm in
+  Unix.chmod notes 0o400;
+  Fun.protect ~finally:(fun () -> Unix.chmod notes notes_mode) @@ fun () ->
+  check (list string) "the note log is readable before the append" [ existing_note ]
+    (Schedule_store.read_notes_for_schedule config ~schedule_id
+     |> List.map (fun (note : Schedule_domain.schedule_note) -> note.note_id));
   let result =
     dispatch_exn config Tool_schemas_schedule.Add_note
       (`Assoc [ "schedule_id", `String schedule_id; "body", `String "reviewed" ])
@@ -3131,8 +3139,9 @@ let test_note_tool_reports_actual_primary_write_failure () =
   (match Tool_result.failure_class result with
    | Some Tool_result.Runtime_failure -> ()
    | Some _ | None -> fail "note persistence failure must be a runtime failure");
-  check string "failed primary write preserves primary" primary_before (Workspace_core.read_text config primary);
-  check string "failed primary write preserves mirror" mirror_before (Workspace_core.read_text config mirror)
+  check string "failed append preserves note log bytes" notes_before (Workspace_core.read_text config notes);
+  check string "failed append preserves primary" primary_before (Workspace_core.read_text config primary);
+  check string "failed append preserves mirror" mirror_before (Workspace_core.read_text config mirror)
 ;;
 
 (* Compose the public schedule tools with real durable queue transitions.
@@ -3570,8 +3579,8 @@ let () =
             test_note_page_follows_the_result_ceiling
         ; test_case "note distinguishes absent schedule from unreadable ledger" `Quick
             test_note_tool_distinguishes_missing_schedule_from_unreadable_ledger
-        ; test_case "note reports actual primary write failure" `Quick
-            test_note_tool_reports_actual_primary_write_failure
+        ; test_case "note reports actual log append failure" `Quick
+            test_note_tool_reports_actual_log_append_failure
         ; test_case "flat tool surface" `Quick test_flat_tool_surface
         ; test_case "create list get cancel" `Quick test_create_list_get_cancel
         ; test_case "update keeps public id and replaces instance" `Quick

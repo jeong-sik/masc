@@ -39,8 +39,14 @@ let quiet_wait_s = 0.5
 
 let test_the_seven_writers_report_a_record () =
   let calls = ref 0 in
+  let account_home = Unix.realpath (Filename.temp_dir "provider-rest-announce-account-" "") in
   Runtime_candidate_backpressure.install_rest_observer (fun () -> incr calls);
-  Fun.protect ~finally:(fun () -> Runtime_candidate_backpressure.install_rest_observer ignore) (fun () ->
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime_candidate_backpressure.install_rest_observer ignore;
+      Runtime_quota_window.reset_for_testing ();
+      Unix.rmdir account_home)
+    (fun () ->
     let candidate =
       Runtime_candidate_backpressure.create_candidate
         ~binding:Runtime_candidate_backpressure.Official_client_binding
@@ -50,7 +56,7 @@ let test_the_seven_writers_report_a_record () =
       ~failure:Runtime_candidate_backpressure.Server_error
       ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
     Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
-    let scope = Runtime_quota_window.scope_of_claude_code_home (Some "provider-rest-announce") in
+    let scope = Runtime_quota_window.scope_of_claude_code_home (Some account_home) in
     Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope;
     Runtime_quota_window.note_read_without_reset ~scope;
     Runtime_quota_window.note_succeeded ~scope;
@@ -120,6 +126,8 @@ let test_moved_rests_announce_their_keepers () =
           | Ok () -> ()
           | Error `Timeout -> failf "%s: no standing announced" label
         in
+        (* The first write comes immediately after installation. Waiting here
+           would hide a race between that write and the baseline read. *)
         Runtime_candidate_backpressure.note_rate_limit ~candidate
           ~retry_after:(Some rest_retry_after_s);
         expect_row "a rate limit rests the Keeper's walk";

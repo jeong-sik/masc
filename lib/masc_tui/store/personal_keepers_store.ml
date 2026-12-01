@@ -95,15 +95,18 @@ type turn_target = Refresh_current | Compose_with of string option
 
 let turn_target_for_selected t =
   match selected_keeper_id t, t.conversation with
-  | Some selected, Observed.Value { data = (keeper, snapshot); freshness = Observed.Fresh; _ }
-    when String.equal selected keeper ->
-      (match snapshot.current_conversation_id with
-       | None -> Compose_with None
-       | Some current when Option.equal String.equal (Some current) snapshot.conversation_id ->
-           Compose_with (Some current)
-       | Some _ -> Refresh_current)
-  | _, (Observed.Value _ | Observed.Loading _ | Observed.Absent
-       | Observed.Unreported | Observed.Failed _) -> Refresh_current
+  | Some selected, Observed.Value { data = (keeper, snapshot); freshness = Observed.Fresh; _ } ->
+      if not (String.equal selected keeper) then Refresh_current
+      else
+        (match snapshot.current_conversation_id with
+         | None -> Compose_with None
+         | Some _ as current when Option.equal String.equal current snapshot.conversation_id ->
+             Compose_with current
+         | Some _ -> Refresh_current)
+  | None, Observed.Value _
+  | Some _, Observed.Value { freshness = Observed.Stale; _ }
+  | _, (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
+      Refresh_current
 
 let turn_retry_draft ~keeper_id t = List.assoc_opt keeper_id t.turn_retry_drafts
 

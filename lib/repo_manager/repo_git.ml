@@ -933,7 +933,7 @@ let grep_max_matches_per_file = 20
    the text is a single source line. The row is therefore framed by its two NULs
    and ends at the first newline after the second one. Returns the row and the
    offset of the next one. An error names the row's byte offset, never its
-   bytes: past a truncation marker a row can start inside a file's text. *)
+   contents. *)
 let grep_row_at output pos =
   let length = String.length output in
   match String.index_from_opt output pos '\000' with
@@ -962,10 +962,7 @@ let grep_row_at output pos =
 
 (* Reads rows until [max_matches] are held. A row after that proves the answer
    was cut. So does a file that reached the per-file cap, since git stops
-   reading it there. A malformed row is an error, never a skipped one: the
-   captured output can carry a truncation marker when it exceeds the process
-   capture, and a silent skip would present a partial list as the whole
-   answer. *)
+   reading it there. A malformed row is an error. *)
 let grep_result_of_z_output ~max_matches output =
   let length = String.length output in
   let per_path = Hashtbl.create 16 in
@@ -1010,13 +1007,18 @@ let grep_in_scope ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_
     @ (if String.equal pathspec "" then [] else [ "--"; pathspec ])
   in
   let status, stdout, stderr =
-    Process_eio.run_argv_with_status_split
+    Process_eio.run_argv_with_status_split_captured_stdout
       ~env:(merge_env read_only_git_env)
       ~timeout_sec
       ("git" :: "-C" :: local_path :: args)
   in
   match status with
-  | Unix.WEXITED 0 -> grep_result_of_z_output ~max_matches stdout
+  | Unix.WEXITED 0 ->
+      (match stdout with
+       | Process_eio.Untruncated_stdout output ->
+           grep_result_of_z_output ~max_matches output
+       | Process_eio.Truncated_stdout _ ->
+           Stdlib.Error "git grep output exceeded the process capture limit")
   | Unix.WEXITED 1 when String.equal (String.trim stderr) "" ->
       (* git grep exits 1 when nothing matched; that is an answer. *)
       Stdlib.Ok { gr_matches = []; gr_truncated = false }

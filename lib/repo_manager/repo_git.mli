@@ -295,10 +295,9 @@ type grep_result = {
 val grep_result_of_z_output :
   max_matches:int -> string -> (grep_result, string) result
 (** Pure reader for [git grep -n -z] output ([path NUL line NUL text LF] per
-    row; a path may contain a newline). Keeps the first [max_matches] rows. A malformed row, including the
-    truncation marker the process capture inserts into oversized output, is an
-    [Error _]; it is never skipped. The error names the row's byte offset,
-    never its bytes. *)
+    row; a path may contain a newline). Keeps the first [max_matches] rows.
+    A malformed row is an [Error _] identifying its byte offset without
+    including its contents. *)
 
 val grep_at :
   ?timeout_sec:float ->
@@ -314,7 +313,8 @@ val grep_at :
     files under [pathspec] (a literal path relative to [local_path]; [""] is the
     whole repository). [pattern] is never a regular expression and never an
     option. No match is [Ok {gr_matches = []; _}]; Git failing or timing out is an
-    [Error _]. At most 20 matches per file are read. Rows are in path, then
+    [Error _]. If the process capture drops stdout bytes, the search returns
+    an [Error _]. At most 20 matches per file are read. Rows are in path, then
     line order. Tracked files are read whether or not an ignore rule matches
     them. The caller remains
     responsible for proving that [local_path] is the requested scope's

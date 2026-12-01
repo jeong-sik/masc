@@ -1168,8 +1168,8 @@ let handle_memory_diff ~login ~engine_state req reqd =
 let handle_sandboxes_fleet ~sw ~clock ~login ~engine_state req reqd =
   with_engine ~login ~engine_state ~tier:Admin_only req reqd (fun state (_ : authorized) ->
     let base_path = (Mcp_server.workspace_config state).base_path in
-    let json = Server_dashboard_http_infra_sandboxes.get_fleet_json ~sw ~clock ~base_path () in
-    Http.Response.json_value ~compress:true ~request:req json reqd)
+    respond_v2_result ~request:req reqd
+      (Server_dashboard_http_infra_sandboxes.get_fleet_json ~sw ~clock ~base_path ()))
 ;;
 
 let handle_sandbox_keeper ~sw ~clock ~login ~engine_state req reqd =

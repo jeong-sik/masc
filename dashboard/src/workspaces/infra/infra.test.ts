@@ -90,16 +90,26 @@ describe('workspaces/infra', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps the first pending inventory distinct from a measured empty fleet', async () => {
+  it('reads the measured inventory when the first pending inventory is invalidated', async () => {
+    let inventoryReady = false
     globalThis.fetch = vi.fn(async () => jsonResponse({
       schema_version: 1, instance_id: 'cold', generated_at_unix: 1700000000,
-      data: { observation: 'pending' },
+      data: inventoryReady
+        ? { probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
+            summary: { microvm_declared: 0, microvm_running: 0, microvm_sockets_present: 0,
+              microvm_shim_mismatch: 0, ssh_pools: 0, ssh_keepers: 0, ssh_unbound_keepers: 0,
+              ssh_active_sessions: null, ssh_max_sessions: 0, docker_keepers: 0 },
+            shim_parity: { status: 'undeclared' } }
+        : { observation: 'pending' },
     })) as typeof fetch
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(40)
     expect(container.textContent).toContain('샌드박스 관측 대기 중')
     expect(container.querySelector('.ov-kpis')).toBeNull()
-    expect(container.querySelector('[role="alert"]')).toBeNull()
+    inventoryReady = true
+    resourceCache.invalidateTopic('infra_sandboxes')
+    await flushUi(40)
+    expect(container.querySelector('[data-testid="sandbox-probe-state"]')?.textContent).toContain('fresh')
   })
 
   it('unwraps V2Envelope on Sandboxes, renders shim_parity, unobserved_reasons, null ssh_active_sessions as "미보고", and triggers probe POST', async () => {

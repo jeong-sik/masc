@@ -583,7 +583,7 @@ let build_snapshot_json
 
 (* Process-local non-blocking cache per base_path *)
 type cache_entry =
-  { mutable snapshot : (float * Yojson.Safe.t) option
+  { mutable snapshot : (float * (Yojson.Safe.t, string) result) option
   ; mutable refreshing : bool
   }
 
@@ -748,9 +748,35 @@ let run_background_probe ~base_path =
   in
   Stdlib.Mutex.protect cache_mu (fun () ->
     match Hashtbl.find_opt cache_tbl base_path with
-    | Some entry -> entry.snapshot <- Some (finished_at, snap)
+    | Some entry -> entry.snapshot <- Some (finished_at, Ok snap)
     | None -> ());
   Env.announce_v2_dataset ~dataset:"infra_sandboxes" ()
+;;
+
+let record_probe_failure ~base_path exn =
+  Llm_provider.Reserved_exn.reraise_if_reserved exn;
+  let detail = Printexc.to_string exn in
+  Log.Server.warn "Sandbox inventory probe failed: %s" detail;
+  let now = Time_compat.now () in
+  Stdlib.Mutex.protect cache_mu (fun () ->
+    Option.iter (fun entry ->
+      let snapshot =
+        match entry.snapshot with
+        | Some (_, Ok (`Assoc fields)) ->
+          let mark_data = function
+            | "data", `Assoc data ->
+              let probe = `Assoc [ "kind", `String "error"; "error", `String detail;
+                                    "measured_at_unix", `Float now ] in
+              "data", `Assoc (("probe_state", probe) :: List.remove_assoc "probe_state" data)
+            | field -> field
+          in
+          Ok (`Assoc (List.map mark_data fields))
+        | _ -> Error detail
+      in
+      entry.snapshot <- Some (now, snapshot))
+      (Hashtbl.find_opt cache_tbl base_path));
+  Env.announce_v2_dataset ~dataset:"infra_sandboxes" ()
+  [@@warning "-4"]
 ;;
 
 let trigger_probe ~sw ~clock:_ ~base_path () =
@@ -782,8 +808,9 @@ let trigger_probe ~sw ~clock:_ ~base_path () =
            work starts still releases the single-flight reservation. *)
         Fun.protect ~finally:clear_refreshing (fun () ->
           Eio.Fiber.yield ();
-          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            run_background_probe ~base_path)));
+          try Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            run_background_probe ~base_path)
+          with exn -> record_probe_failure ~base_path exn));
       if not (Atomic.get started) && Option.is_some (Eio.Switch.get_error sw)
       then clear_refreshing ()
     with
@@ -807,13 +834,15 @@ let fleet_observation ?sw ?clock ~now ~base_path () =
      | _ ->
        match cached with
        | Some (_, snapshot) -> Some snapshot
-       | None -> Some (build_snapshot_json ~now ~probe_state:Probe_warming ~base_path ()))
+       | None -> Some (Ok (build_snapshot_json ~now ~probe_state:Probe_warming ~base_path ())))
 ;;
 
 let get_fleet_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path () =
   match fleet_observation ?sw ?clock ~now ~base_path () with
-  | Some snapshot -> snapshot
-  | None -> Env.ok ~now (`Assoc [ "observation", `String "pending" ])
+  | Some (Ok snapshot) -> Ok snapshot
+  | Some (Error detail) -> Error (Env.error_status Env.Store_unavailable,
+      Env.error_json ~code:Env.Store_unavailable detail)
+  | None -> Ok (Env.ok ~now (`Assoc [ "observation", `String "pending" ]))
 ;;
 
 let get_keeper_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path ~keeper () =
@@ -826,9 +855,11 @@ let get_keeper_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path ~keeper ()
   else (
     match fleet_observation ?sw ?clock ~now ~base_path () with
     | None ->
-      Error (Env.error_status Env.Store_unavailable,
-             Env.error_json ~code:Env.Store_unavailable "Sandbox inventory has not been observed yet")
-    | Some fleet ->
+      Error (Env.error_status Env.Sandbox_probe_pending,
+             Env.error_json ~code:Env.Sandbox_probe_pending "Sandbox inventory has not been observed yet")
+    | Some (Error detail) ->
+      Error (Env.error_status Env.Store_unavailable, Env.error_json ~code:Env.Store_unavailable detail)
+    | Some (Ok fleet) ->
     let data =
       match Json_util.assoc_member_opt "data" fleet with
       | Some d -> d
@@ -905,8 +936,9 @@ let add_routes ~sw ~clock router =
        "/api/v1/infra/sandboxes"
        (fun state req reqd ->
           let base_path = (Mcp_server.workspace_config state).base_path in
-          let json = get_fleet_json ~sw ~clock ~base_path () in
-          Http.Response.json_value ~compress:true ~request:req json reqd)
+          match get_fleet_json ~sw ~clock ~base_path () with
+          | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
+          | Error (status, json) -> Http.Response.json_value ~status ~request:req json reqd)
   |> Server_route.post
        (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/infra/sandboxes/probe"

@@ -499,7 +499,7 @@ let test_first_sandbox_observation () =
     let exception Stop_probe in
     let attempt () =
       try Eio.Switch.run (fun sw ->
-        let fleet = Sandbox_api.get_fleet_json ~sw ~clock ~base_path () in
+        let fleet = Sandbox_api.get_fleet_json ~sw ~clock ~base_path () |> ok_or_fail "first fleet" in
         let data = json_member_exn "data" fleet in
         Alcotest.(check string) "first observation pending" "pending" (json_string_exn "observation" data);
         Alcotest.(check bool) "probe already reserved" false
@@ -654,7 +654,7 @@ sandbox_profile = "remote_ssh"
       (json_int_exn "workflow_rejection" failures);
     (* Non-blocking get_fleet_json without sw returns promptly *)
     let t1 = Unix.gettimeofday () in
-    let fleet = Sandbox_api.get_fleet_json ~now ~base_path () in
+    let fleet = Sandbox_api.get_fleet_json ~now ~base_path () |> ok_or_fail "fleet" in
     let elapsed_fleet_ms = (Unix.gettimeofday () -. t1) *. 1000.0 in
     Alcotest.(check bool) "get_fleet_json < 500ms" true (elapsed_fleet_ms < 500.0);
     let fleet_data = json_member_exn "data" fleet in

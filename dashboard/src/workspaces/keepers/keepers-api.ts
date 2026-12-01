@@ -3038,7 +3038,7 @@ export function saveKeeperOperatorNoteApi(keeper: string, text: string, signal?:
   )
 }
 
-export async function fetchKeeperSandboxApi(keeper: string, signal?: AbortSignal): Promise<Result<KeeperSandboxData | null, ApiError>> {
+export async function fetchKeeperSandboxApi(keeper: string, signal?: AbortSignal): Promise<Result<KeeperSandboxData | 'pending' | null, ApiError>> {
   const result = await apiGetV2<KeeperSandboxData>(
     `/api/v1/infra/sandboxes/${encodeURIComponent(keeper)}`,
     {
@@ -3058,6 +3058,9 @@ export async function fetchKeeperSandboxApi(keeper: string, signal?: AbortSignal
       },
     },
   )
+  if (!result.ok && result.error.status === 503 && result.error.code === 'sandbox_probe_pending') {
+    return ok('pending' as const)
+  }
   if (!result.ok && result.error.status === 404 && result.error.code === 'sandbox_telemetry_missing') {
     return ok(null)
   }

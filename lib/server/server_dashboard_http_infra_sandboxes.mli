@@ -56,7 +56,7 @@ val get_fleet_json :
   ?now:float ->
   base_path:string ->
   unit ->
-  Yojson.Safe.t
+  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
 (** Non-blocking handler projection for [GET /api/v1/infra/sandboxes]. Returns
     the latest snapshot, or data.observation = "pending" before the first
     scheduled probe. A caller without a scheduler can read local declarations
@@ -74,7 +74,7 @@ val get_keeper_json :
 (** Deep sandbox telemetry for [GET /api/v1/infra/sandboxes/:keeper].
     A valid lookup with no matching row in the served snapshot returns HTTP
     404 with [sandbox_telemetry_missing]. While the first probe is pending the
-    response is 503 with [store_unavailable]. *)
+    response is 503 with [sandbox_probe_pending]. *)
 
 val trigger_probe :
   sw:Eio.Switch.t ->

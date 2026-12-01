@@ -708,7 +708,7 @@ let api_error_other_code = function
       | Wire_common.Conflict_cas
       | Wire_common.Workspace_mismatch
       | Wire_common.Validation_failed
-      | Wire_common.Store_unavailable ->
+      | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable ->
           None)
   | Msg.Http_error { api_error = None; _ }
   | Msg.Transport _
@@ -6746,6 +6746,9 @@ let apply_http_reply ~now (m : Model.t) reply =
                 m.infra
             in
             ({ m with infra }, [])
+        | Error (Msg.Http_error { status = 503; api_error = Some { code = Wire_common.Sandbox_probe_pending; _ }; _ }) ->
+            let pending = Observed.settle Observed.answer_not_ready read.observation in
+            { m with infra = Infra_store.set_keeper_sandbox ~keeper ~retain_detail:true pending m.infra }, []
         | Error err ->
             let missing =
               match err with

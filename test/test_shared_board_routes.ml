@@ -1,5 +1,5 @@
-(* The shared Board and wiki routes over the server's HTTP/1 router (RFC
-   accounts-read-a-running-installation 3.1, 3.2 and 6): which credentials are
+(* The shared Board, wiki and artifact routes over the server's HTTP/1 router
+   (RFC accounts-read-a-running-installation 3.1, 3.2 and 6): which credentials are
    let in, that an Admin and a Reader get one answer, that the answer is not
    cached and carries no CORS header, that no other route of the table asks for
    a permission a Reader has, and that /mcp refuses a Reader. *)
@@ -23,6 +23,8 @@ let shared_paths =
   ; "/api/v1/shared/wiki"
   ; "/api/v1/shared/wiki/search"
   ; "/api/v1/shared/wiki/"
+  ; "/api/v1/shared/artifacts"
+  ; "/api/v1/shared/artifacts/"
   ]
 ;;
 
@@ -275,6 +277,7 @@ type installation =
   ; reader_token_file : string
   ; chosen_post_id : string
   ; other_post_id : string
+  ; chosen_artifact_id : string
   }
 
 let chosen_hearth = "open"
@@ -313,6 +316,25 @@ let write_wiki_page ~base_path slug =
          }
          ~updated:(line "2026-12-01")
          ~body:"Release one build at a time.\n"))
+;;
+
+let publish_artifact ~base_path =
+  let request =
+    match
+      Published_artifact.request_of_json
+        (`Assoc
+          [ "title", `String "Release report"
+          ; "summary", `String "What went out"
+          ; "format", `String "markdown"
+          ; "content", `String "One release went out."
+          ])
+    with
+    | Ok request -> request
+    | Error message -> fail message
+  in
+  match Published_artifact_store.publish ~base_path ~author:"alice" request with
+  | Ok (artifact, _) -> artifact.Published_artifact.id
+  | Error error -> fail (Published_artifact_store.error_message error)
 ;;
 
 let create_post ~hearth ~title =
@@ -387,7 +409,14 @@ let with_installation_sharing ~share ~strict f =
             | Some token -> token_file, token
             | None -> fail "no shared-reader token was persisted")
        in
-       Option.iter (write_runtime_toml ~base_path) share;
+       (* The given text ends in its [share] table, so the artifact joins it. *)
+       let chosen_artifact_id = publish_artifact ~base_path in
+       Option.iter
+         (fun text ->
+            write_runtime_toml
+              ~base_path
+              (text ^ Printf.sprintf "artifacts = [\"%s\"]\n" chosen_artifact_id))
+         share;
        write_wiki_page ~base_path chosen_page;
        Board.reset_global_for_test ();
        Board_dispatch.reset_for_test ();
@@ -408,6 +437,7 @@ let with_installation_sharing ~share ~strict f =
              Router.create ()
              |> Server_shared_board_http.add_routes
              |> Server_shared_wiki_http.add_routes
+             |> Server_shared_artifact_http.add_routes
          ; worker = token ~agent_name:"route-worker" ~role:Masc_domain.Worker
          ; player = token ~agent_name:"route-player" ~role:Masc_domain.Player
          ; admin = token ~agent_name:"route-admin" ~role:Masc_domain.Admin
@@ -415,6 +445,7 @@ let with_installation_sharing ~share ~strict f =
          ; reader_token_file
          ; chosen_post_id = id_of chosen_post
          ; other_post_id = id_of other_post
+         ; chosen_artifact_id
          })
 ;;
 
@@ -454,6 +485,8 @@ let paths_of installation =
   ; "/api/v1/shared/wiki"
   ; "/api/v1/shared/wiki/search?q=release"
   ; "/api/v1/shared/wiki/" ^ chosen_page
+  ; "/api/v1/shared/artifacts"
+  ; "/api/v1/shared/artifacts/" ^ installation.chosen_artifact_id
   ]
 ;;
 

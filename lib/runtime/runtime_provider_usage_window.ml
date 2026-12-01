@@ -18,6 +18,10 @@ type decode_error =
       { path : string
       ; message : string option
       }
+  | Not_stated of
+      { path : string
+      ; reason : string option
+      }
   | Duplicate_window of
       { path : string
       ; limit_id : string option
@@ -39,6 +43,9 @@ let decode_error_to_string = function
   | Not_successful { path; message = Some message } ->
     Printf.sprintf "%s is not true: %s" path message
   | Not_successful { path; message = None } -> Printf.sprintf "%s is not true" path
+  | Not_stated { path; reason = Some reason } ->
+    Printf.sprintf "%s is not stated: %s" path reason
+  | Not_stated { path; reason = None } -> Printf.sprintf "%s is not stated" path
   | Duplicate_window { path; limit_id = Some limit_id; kind } ->
     Printf.sprintf
       "%s states the window (limit %s, %s) twice"
@@ -65,6 +72,7 @@ let source_to_string = function
   | Kimi_coding_usages_read -> "kimi_coding.usages"
   | Ollama_balance_read -> "ollama.balance"
   | Antigravity_usage_read -> "antigravity.usage"
+  | Muse_usage_read -> "muse.usage"
 ;;
 
 (* The inverses of the two word functions above, for a reader of rows those
@@ -86,6 +94,7 @@ let source_of_string = function
   | "kimi_coding.usages" -> Some Kimi_coding_usages_read
   | "ollama.balance" -> Some Ollama_balance_read
   | "antigravity.usage" -> Some Antigravity_usage_read
+  | "muse.usage" -> Some Muse_usage_read
   | _ -> None
 ;;
 
@@ -1206,6 +1215,71 @@ let decode_antigravity_usage json =
   distinct_windows ~path { source = Antigravity_usage_read; windows = List.concat windows }
 ;;
 
+(* Muse Code, [muse usage --json] (muse 1.4.25, 2026-11-30):
+   [{"schemaVersion":1,"allowance":{"tier":..,"window":{"usedPercent":55,
+   "resetsAtMs":..},"weekly":{"usedPercent":24,"resetsAtMs":..},"asOfMs":..,
+   "source":"mint"},"reason":null,"hint":null}]. The host's MSP schema states
+   [usedPercent] as an integer of at least 0 that may pass 100 over quota.
+   The current window carries no length here, so it keeps the host's own key
+   as its label; [weekly] is the seven-day window. Spending either refuses
+   model calls: the host answers a turn on a spent account with HTTP 429
+   "Subscription quota exhausted". *)
+let muse_current_window_key = "window"
+
+let muse_window ~kind ~path json =
+  let* fields = fields_at ~path json in
+  let* used_percent = required_as int_at ~path "usedPercent" fields in
+  let* used_percent =
+    if used_percent >= 0
+    then Ok used_percent
+    else
+      Error
+        (Unexpected_value
+           { path = member_path path "usedPercent"; expected = "0 or more" })
+  in
+  let* resets_at_ms = required_as int_at ~path "resetsAtMs" fields in
+  let* resets_at_ms = positive_int ~path:(member_path path "resetsAtMs") resets_at_ms in
+  Ok
+    { limit_id = None
+    ; kind
+    ; role = Gates_model_calls
+    ; utilization = Percent used_percent
+    ; resets_at = Some (resets_at_ms / 1000)
+    }
+;;
+
+let decode_muse_usage json =
+  let path = "muse-usage" in
+  let* fields = fields_at ~path json in
+  let* schema_version = required_as int_at ~path "schemaVersion" fields in
+  let* () =
+    if Int.equal schema_version 1
+    then Ok ()
+    else
+      Error (Unexpected_value { path = member_path path "schemaVersion"; expected = "1" })
+  in
+  let* allowance = optional_object ~path "allowance" fields in
+  match allowance with
+  | None ->
+    let* reason = optional_string ~path "reason" fields in
+    Error (Not_stated { path = member_path path "allowance"; reason })
+  | Some (path, allowance_fields) ->
+    let* as_of_ms = required_as int_at ~path "asOfMs" allowance_fields in
+    let* as_of_ms = positive_int ~path:(member_path path "asOfMs") as_of_ms in
+    let* current =
+      required_as
+        (muse_window ~kind:(Provider_label muse_current_window_key))
+        ~path
+        muse_current_window_key
+        allowance_fields
+    in
+    let* weekly = required_as (muse_window ~kind:Seven_day) ~path "weekly" allowance_fields in
+    let* report =
+      distinct_windows ~path { source = Muse_usage_read; windows = [ current; weekly ] }
+    in
+    Ok (Float.of_int as_of_ms /. 1000.0, report)
+;;
+
 let recording_since = Time_compat.now ()
 
 (* The mutex owns publication of immutable per-scope observations. Like
@@ -1277,7 +1351,7 @@ type gate_coverage =
 let gate_coverage = function
   | Antigravity_usage_read -> Some Every_window_must_be_spent
   | Openrouter_key_read | Zai_quota_limit_read | Kimi_coding_usages_read
-  | Ollama_balance_read -> Some One_spent_window_refuses
+  | Ollama_balance_read | Muse_usage_read -> Some One_spent_window_refuses
   | Claude_code_rate_limit_event | Codex_account_rate_limits_updated
   | Codex_account_rate_limits_read | Openrouter_credits_read -> None
 

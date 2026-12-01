@@ -1087,6 +1087,164 @@ let test_antigravity_version () =
     Runtime_antigravity_usage.minimum_version
 ;;
 
+(* muse 1.4.25's answer to [muse usage --json], taken on 2026-11-30. *)
+let muse_usage_response =
+  {|{"schemaVersion":1,"allowance":{"tier":"Muse Code Power Usage","window":{"usedPercent":55,"resetsAtMs":1796029379000},"weekly":{"usedPercent":24,"resetsAtMs":1796601600000},"asOfMs":1796028986836,"source":"mint"},"reason":null,"hint":null}|}
+;;
+
+let muse_answer ?(schema_version = 1) ~window ~weekly () =
+  Printf.sprintf
+    {|{"schemaVersion":%d,"allowance":{"window":%s,"weekly":%s,"asOfMs":1796028986836},"reason":null,"hint":null}|}
+    schema_version
+    window
+    weekly
+;;
+
+let muse_window_of ~used ~resets_ms = Printf.sprintf {|{"usedPercent":%d,"resetsAtMs":%d}|} used resets_ms
+let decode_muse_report json = Result.map snd (Usage.decode_muse_usage json)
+
+let test_muse_usage () =
+  check (list string) "the current window keeps its key, weekly is seven days, both gate"
+    [ {|limit=- label "window" percent 55 resets=1796029379 role=gates|}
+    ; "limit=- seven_day percent 24 resets=1796601600 role=gates"
+    ]
+    (decoded_windows decode_muse_report ~source:"muse.usage" muse_usage_response);
+  (match Usage.decode_muse_usage (Yojson.Safe.from_string muse_usage_response) with
+   | Ok (observed_at, (_ : Usage.report)) ->
+     check (float 1e-6) "observed at the host's asOfMs" 1796028986.836 observed_at
+   | Error error -> failf "refused: %s" (Usage.decode_error_to_string error));
+  check (list string) "over quota above 100 percent is kept as stated"
+    [ {|limit=- label "window" percent 130 resets=1796029379 role=gates|}
+    ; "limit=- seven_day percent 100 resets=1796601600 role=gates"
+    ]
+    (decoded_windows decode_muse_report ~source:"muse.usage"
+       (muse_answer
+          ~window:(muse_window_of ~used:130 ~resets_ms:1796029379000)
+          ~weekly:(muse_window_of ~used:100 ~resets_ms:1796601600000)
+          ()));
+  check string "a withheld allowance keeps the CLI's reason"
+    "muse-usage.allowance is not stated: not signed in"
+    (refused decode_muse_report
+       {|{"schemaVersion":1,"allowance":null,"reason":"not signed in","hint":null}|});
+  check string "a withheld allowance without a reason"
+    "muse-usage.allowance is not stated"
+    (refused decode_muse_report {|{"schemaVersion":1,"reason":null}|});
+  check string "another schema version is refused"
+    "muse-usage.schemaVersion must be 1"
+    (refused decode_muse_report
+       (muse_answer ~schema_version:2
+          ~window:(muse_window_of ~used:1 ~resets_ms:1)
+          ~weekly:(muse_window_of ~used:1 ~resets_ms:1)
+          ()));
+  check string "a negative percent is refused"
+    "muse-usage.allowance.window.usedPercent must be 0 or more"
+    (refused decode_muse_report
+       (muse_answer
+          ~window:(muse_window_of ~used:(-1) ~resets_ms:1)
+          ~weekly:(muse_window_of ~used:1 ~resets_ms:1)
+          ()));
+  check string "a reset of 0 is refused"
+    "muse-usage.allowance.weekly.resetsAtMs must be greater than 0"
+    (refused decode_muse_report
+       (muse_answer
+          ~window:(muse_window_of ~used:1 ~resets_ms:1)
+          ~weekly:(muse_window_of ~used:1 ~resets_ms:0)
+          ()));
+  check string "a missing weekly window is refused"
+    "muse-usage.allowance.weekly is missing"
+    (refused decode_muse_report
+       {|{"schemaVersion":1,"allowance":{"window":{"usedPercent":1,"resetsAtMs":1},"asOfMs":1}}|})
+;;
+
+let test_muse_version () =
+  let version = Alcotest.(option (triple int int int)) in
+  check version "the CLI's own line" (Some (1, 4, 25))
+    (Runtime_muse_usage.parse_version "Muse Code 1.4.25 (1.4.25-R9361.1)\n");
+  check version "a line without the build" (Some (1, 4, 25))
+    (Runtime_muse_usage.parse_version "Muse Code 1.4.25");
+  check version "a bare version is not the CLI's line" None
+    (Runtime_muse_usage.parse_version "1.4.25");
+  check version "another product is not muse" None
+    (Runtime_muse_usage.parse_version "Grok Build 1.4.25");
+  check version "a build word outside parentheses is refused" None
+    (Runtime_muse_usage.parse_version "Muse Code 1.4.25 beta");
+  check version "a suffix is not a version" None
+    (Runtime_muse_usage.parse_version "Muse Code 1.4.25-rc1");
+  check (triple int int int) "the release measured to answer usage without a turn" (1, 4, 25)
+    Runtime_muse_usage.minimum_version
+;;
+
+(* A fake muse that logs its working folder, the update switch it was given
+   and its arguments, then answers [--version] with [version_line] and
+   [usage --json] with [muse_usage_response]. *)
+let fake_muse ~version_line =
+  let dir = Filename.temp_dir "masc-test-fake-muse-" "" in
+  let path = Filename.concat dir "muse" in
+  let log = Filename.concat dir "calls.log" in
+  Out_channel.with_open_text path (fun oc ->
+    Printf.fprintf oc
+      "#!/bin/sh\n\
+       echo \"$(pwd) update=$MUSE_NO_AUTO_UPDATE args=$*\" >> %s\n\
+       case \"$1\" in\n\
+      \  --version) echo %s ;;\n\
+      \  usage) printf '%%s' %s ;;\n\
+      \  *) exit 3 ;;\n\
+       esac\n"
+      (Filename.quote log)
+      (Filename.quote version_line)
+      (Filename.quote muse_usage_response));
+  Unix.chmod path 0o755;
+  path, log
+;;
+
+let remove_fake_muse cli_path =
+  let dir = Filename.dirname cli_path in
+  Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
+  Sys.rmdir dir
+;;
+
+let logged_calls log =
+  In_channel.with_open_text log In_channel.input_all
+  |> String.split_on_char '\n'
+  |> List.filter (fun line -> not (String.equal line ""))
+  |> List.map (fun line ->
+    match String.index_opt line ' ' with
+    | Some i -> String.sub line 0 i, String.sub line (i + 1) (String.length line - i - 1)
+    | None -> line, "")
+;;
+
+let test_muse_read () =
+  let cli_path, log = fake_muse ~version_line:"Muse Code 1.4.25 (1.4.25-R9361.1)" in
+  (match Runtime_muse_usage.read ~cli_path ~strip_env:[] with
+   | Ok (observed_at, (report : Usage.report)) ->
+     check (float 1e-6) "the host's asOfMs" 1796028986.836 observed_at;
+     check int "both windows" 2 (List.length report.windows)
+   | Error error -> failf "read failed: %s" (Runtime_muse_usage.error_to_string error));
+  let calls = logged_calls log in
+  check (list string) "the version first, then usage, each with the host's update switch"
+    [ "update=1 args=--version"; "update=1 args=usage --json" ]
+    (List.map snd calls);
+  List.iter
+    (fun (folder, (_ : string)) ->
+       check bool "the working folder is removed after the read" false (Sys.file_exists folder))
+    calls;
+  let old_cli, old_log = fake_muse ~version_line:"Muse Code 1.4.24 (1.4.24-R1)" in
+  (match Runtime_muse_usage.read ~cli_path:old_cli ~strip_env:[] with
+   | Error (Runtime_muse_usage.Version_too_old "1.4.24") -> ()
+   | Error error -> failf "unexpected error: %s" (Runtime_muse_usage.error_to_string error)
+   | Ok _ -> fail "an older muse was asked for its usage");
+  check (list string) "an older muse is never sent usage, which it could take as a prompt"
+    [ "update=1 args=--version" ]
+    (List.map snd (logged_calls old_log));
+  let odd_cli, odd_log = fake_muse ~version_line:"muse dev build" in
+  (match Runtime_muse_usage.read ~cli_path:odd_cli ~strip_env:[] with
+   | Error (Runtime_muse_usage.Version_unreadable "muse dev build") -> ()
+   | Error error -> failf "unexpected error: %s" (Runtime_muse_usage.error_to_string error)
+   | Ok _ -> fail "a muse with an unreadable version was asked for its usage");
+  check int "an unreadable version is never sent usage" 1 (List.length (logged_calls odd_log));
+  List.iter remove_fake_muse [ cli_path; old_cli; odd_cli ]
+;;
+
 (* --- Reading scopes: the fetch is injected, so no request leaves. --- *)
 
 module Read = Runtime_provider_usage_read
@@ -1122,6 +1280,20 @@ let antigravity_exec : Runtime_execution.antigravity_cli =
   }
 
 let no_antigravity ~scope:_ _ = fail "an Antigravity read was asked for"
+let no_muse ~scope:_ _ = fail "a Muse Code read was asked for"
+
+let muse_exec : Runtime_execution.acp_client =
+  { driver = Runtime_acp_client.Muse_code
+  ; cli_path = "/usr/bin/true"
+  ; args = [ "acp" ]
+  ; strip_env = []
+  ; skills_dirs = []
+  ; model = Runtime_acp_client.keep_cli_default
+  ; effort = None
+  ; mode = None
+  ; contributor_mode = Runtime_acp_client.default_contributor_mode
+  ; oauth_source = None
+  }
 
 let test_http_empty_report_replaces_old_limit () =
   let account =
@@ -1135,7 +1307,7 @@ let test_http_empty_report_replaces_old_limit () =
     } in
   let read body =
     Read.read_scopes ~codex:(fun ~scope:_ _ -> fail "unexpected Codex read")
-      ~antigravity:no_antigravity ~fetch:(fun ~api_key:_ _ -> Ok body) [account] in
+      ~antigravity:no_antigravity ~muse:no_muse ~fetch:(fun ~api_key:_ _ -> Ok body) [account] in
   read {|{"data":{"limit":20,"limit_remaining":0}}|};
   (match Usage.state ~scope:account.scope with
    | Usage.Reported ({ window = { utilization = Usd { used; limit = Some limit }; _ }; _ }, []) ->
@@ -1173,7 +1345,7 @@ let test_openrouter_primary_and_credit_reads_are_independent () =
       else Ok {|{"data":{"total_credits":100.5,"total_usage":25.75}}|}
     in
     Read.read_scopes ~codex:(fun ~scope:_ _ -> fail "unexpected Codex read")
-      ~antigravity:no_antigravity ~fetch [account];
+      ~antigravity:no_antigravity ~muse:no_muse ~fetch [account];
     check (list string) "both declared endpoints were attempted" [credits_url; key_url] !fetched;
     match Usage.state ~scope:account.scope with
     | Usage.Reported (first, rest) ->
@@ -1233,6 +1405,11 @@ let test_a_raising_scope_does_not_stop_the_rest () =
     ; how = Antigravity antigravity_exec
     }
   in
+  let muse_raising =
+    { Read.scope = Runtime_quota_window.scope_of_credential ~provider_id:"usage_read_muse_raises" None
+    ; how = Muse muse_exec
+    }
+  in
   let after = http_readable ~provider_id:"usage_read_after" ~url:"https://ok.invalid" ~key:"k" ~refresh_s:None in
   let fetch ~api_key:_ url =
     if String.equal url "https://ok.invalid"
@@ -1241,8 +1418,14 @@ let test_a_raising_scope_does_not_stop_the_rest () =
   in
   let codex ~scope:_ _ = failwith "codex app-server died" in
   let antigravity ~scope:_ _ = failwith "agy died" in
-  Read.read_scopes ~codex ~antigravity ~fetch
-    [ raising; codex_raising; antigravity_raising; after ];
+  let muse_asked = ref false in
+  let muse ~scope:_ (_ : Runtime_execution.acp_client) =
+    muse_asked := true;
+    failwith "muse died"
+  in
+  Read.read_scopes ~codex ~antigravity ~muse ~fetch
+    [ raising; codex_raising; antigravity_raising; muse_raising; after ];
+  check bool "the Muse Code scope went to the muse read" true !muse_asked;
   check bool "the raising scope recorded nothing" false (reported raising.scope);
   check bool "the scope after it was read" true (reported after.scope)
 ;;
@@ -1251,7 +1434,8 @@ let test_a_raising_scope_does_not_stop_the_rest () =
 let test_an_empty_key_sends_no_request () =
   let empty = http_readable ~provider_id:"usage_read_empty_key" ~url:"https://ok.invalid" ~key:"" ~refresh_s:None in
   let fetch ~api_key:_ _ = fail "a request was sent with an empty key" in
-  Read.read_scopes ~codex:(fun ~scope:_ _ -> Ok ()) ~antigravity:no_antigravity ~fetch [ empty ];
+  Read.read_scopes ~codex:(fun ~scope:_ _ -> Ok ()) ~antigravity:no_antigravity ~muse:no_muse ~fetch
+    [ empty ];
   check bool "nothing recorded" false (reported empty.scope)
 ;;
 
@@ -1464,7 +1648,7 @@ let test_catalogue_publication_wakes_usage_reads () =
     { Read.scope = Runtime_quota_window.scope_of_credential ~provider_id:"usage_added_codex" None
     ; how = Codex codex_exec } in
   Eio.Fiber.first
-    (fun () -> Read.watch_readables ~clock ~codex ~antigravity:no_antigravity ~fetch
+    (fun () -> Read.watch_readables ~clock ~codex ~antigravity:no_antigravity ~muse:no_muse ~fetch
       ~catalogue:(fun () -> !current) ~revision:(fun () -> !revision) ~await_change)
     (fun () ->
       Eio.Fiber.yield ();
@@ -1582,6 +1766,7 @@ let test_gate_coverage_by_source () =
        check coverage_testable (Usage.source_to_string source) expected
          (Usage.gate_coverage source))
     [ Usage.Antigravity_usage_read, Some Usage.Every_window_must_be_spent
+    ; Usage.Muse_usage_read, Some Usage.One_spent_window_refuses
     ; Usage.Openrouter_key_read, Some Usage.One_spent_window_refuses
     ; Usage.Openrouter_credits_read, None
     ; Usage.Zai_quota_limit_read, Some Usage.One_spent_window_refuses
@@ -1829,6 +2014,12 @@ let () =
     ; ( "antigravity /usage"
       , [ test_case "antigravity-usage" `Quick test_antigravity_usage
         ; test_case "version" `Quick test_antigravity_version
+        ]
+      )
+    ; ( "muse usage"
+      , [ test_case "muse-usage" `Quick test_muse_usage
+        ; test_case "version" `Quick test_muse_version
+        ; test_case "read asks the version before usage" `Quick test_muse_read
         ] )
     ; ( "reading scopes"
       , [ test_case "empty HTTP report removes old API key credit limits" `Quick

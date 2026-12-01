@@ -24,6 +24,7 @@ type http_read =
 type how =
   | Codex of Runtime_execution.codex_app_server
   | Antigravity of Runtime_execution.antigravity_cli
+  | Muse of Runtime_execution.acp_client
   | Http of http_read
 
 type readable =
@@ -37,8 +38,11 @@ type readable =
    windows land on the account the dispatch uses.  Re-resolving the
    credential here would re-run alias selection against the process
    environment of the read.  runtime.toml refuses [usage-read] on an
-   official-client protocol; a Codex app-server and the Antigravity CLI
-   answer without a turn. Claude Code states its windows only during one. *)
+   official-client protocol; a Codex app-server, the Antigravity CLI and the
+   Muse Code CLI answer without a turn. Claude Code states its windows only
+   during one, and the other ACP hosts state none outside one: Kimi Code
+   2.8.1 and Mistral Vibe 3.1.0 have no usage command, and grok 1.0.92
+   answers [usage] that it cannot show the plan's usage there yet. *)
 let how_of_runtime (rt : Runtime_instance.t) =
   match rt.execution with
   | Runtime_execution.Agent_core sealed ->
@@ -51,7 +55,14 @@ let how_of_runtime (rt : Runtime_instance.t) =
      | Some (_ : Runtime_schema.usage_read), Error (_ : Runtime_account_access.refusal) -> None)
   | Runtime_execution.Codex_app_server codex -> Some (Codex codex)
   | Runtime_execution.Antigravity_cli antigravity -> Some (Antigravity antigravity)
-  | Runtime_execution.Claude_code _ | Runtime_execution.Acp _ -> None
+  | Runtime_execution.Acp acp ->
+    (match acp.driver with
+     | Runtime_acp_client.Muse_code -> Some (Muse acp)
+     | Runtime_acp_client.Antigravity
+     | Runtime_acp_client.Kimi_code
+     | Runtime_acp_client.Mistral_vibe
+     | Runtime_acp_client.Grok_build -> None)
+  | Runtime_execution.Claude_code _ -> None
 ;;
 
 (* One runtime per account: every runtime of a quota scope shares the
@@ -123,6 +134,24 @@ let read_antigravity ~scope (antigravity : Runtime_execution.antigravity_cli) =
     Runtime_provider_usage_window.record ~scope ~observed_at:(Time_compat.now ()) report;
     Ok ()
   | Error error -> Error (Runtime_antigravity_usage.error_to_string error)
+;;
+
+(* The read runs the CLI on the operator's own Muse sign-in, which a
+   multi-account process shares with no person. A refusal starts no
+   process. The windows are recorded at the moment the host says it took
+   them. *)
+let read_muse ~scope (muse : Runtime_execution.acp_client) =
+  match
+    Runtime_account_access.authorize_host
+      (Runtime_account_access.Acp_client Runtime_acp_client.Muse_code)
+  with
+  | Error refusal -> Error (Runtime_account_access.refusal_to_string refusal)
+  | Ok (_ : Runtime_account_access.host_account) ->
+    (match Runtime_muse_usage.read ~cli_path:muse.cli_path ~strip_env:muse.strip_env with
+     | Ok (observed_at, report) ->
+       Runtime_provider_usage_window.record ~scope ~observed_at report;
+       Ok ()
+     | Error error -> Error (Runtime_muse_usage.error_to_string error))
 ;;
 
 type http_error =
@@ -319,15 +348,16 @@ let read_client_logged ~scope read =
 (* One scope's read, with its failure logged.  A read that raises is logged
    with its scope too, so it never skips the scopes after it; only a
    cancellation passes through. *)
-let read_scope ~codex ~antigravity ~fetch { scope; how } =
+let read_scope ~codex ~antigravity ~muse ~fetch { scope; how } =
   match how with
   | Codex exec -> read_client_logged ~scope (fun () -> codex ~scope exec)
   | Antigravity exec -> read_client_logged ~scope (fun () -> antigravity ~scope exec)
+  | Muse exec -> read_client_logged ~scope (fun () -> muse ~scope exec)
   | Http http -> read_http_logged ~fetch ~scope http
 ;;
 
-let read_scopes ~codex ~antigravity ~fetch readables =
-  List.iter (read_scope ~codex ~antigravity ~fetch) readables
+let read_scopes ~codex ~antigravity ~muse ~fetch readables =
+  List.iter (read_scope ~codex ~antigravity ~muse ~fetch) readables
 ;;
 
 (* A static key that is empty never reaches a request ([usage_report]
@@ -352,7 +382,7 @@ let repeat_of readables scope =
        match readable.how with
        | Http http when Runtime_quota_window.scope_equal readable.scope scope ->
          Option.map (fun period -> period, http) (repeat_period http)
-       | Http _ | Codex _ | Antigravity _ -> None)
+       | Http _ | Codex _ | Antigravity _ | Muse _ -> None)
     readables
 ;;
 
@@ -375,7 +405,7 @@ let refresh_readables ~clock ~fetch ~catalogue =
       (fun (readable : readable) ->
          match readable.how with
          | Http http -> Option.map (fun period -> readable.scope, period) (repeat_period http)
-         | Codex _ | Antigravity _ -> None)
+         | Codex _ | Antigravity _ | Muse _ -> None)
       (catalogue ())
   in
   Eio.Fiber.List.iter
@@ -383,21 +413,23 @@ let refresh_readables ~clock ~fetch ~catalogue =
     repeating
 ;;
 
-let rec watch_readables ~clock ~codex ~antigravity ~fetch ~catalogue ~revision ~await_change =
+let rec watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~catalogue ~revision
+    ~await_change =
   let current = revision () in
   Eio.Fiber.first
     (fun () -> ignore (await_change ~after:current))
     (fun () ->
-      read_scopes ~codex ~antigravity ~fetch (catalogue ());
+      read_scopes ~codex ~antigravity ~muse ~fetch (catalogue ());
       refresh_readables ~clock ~fetch ~catalogue;
       Eio.Fiber.await_cancel ());
-  watch_readables ~clock ~codex ~antigravity ~fetch ~catalogue ~revision ~await_change
+  watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~catalogue ~revision
+    ~await_change
 ;;
 
 let watch_declared ~mgr ~net ~clock ~cwd =
   let codex ~scope exec = read_codex ~mgr ~clock ~cwd ~scope exec in
   let fetch ~api_key url = get_usage ~net ~clock ~api_key url in
-  watch_readables ~clock ~codex ~antigravity:read_antigravity ~fetch
+  watch_readables ~clock ~codex ~antigravity:read_antigravity ~muse:read_muse ~fetch
     ~catalogue:readable_scopes ~revision:Runtime.catalogue_revision
     ~await_change:Runtime.await_catalogue_change
 ;;
@@ -674,7 +706,7 @@ let http_read_of_runtime (rt : Runtime_instance.t) =
   else
     match how_of_runtime rt with
     | Some (Http http) -> Some http
-    | Some (Codex _ | Antigravity _) | None -> None
+    | Some (Codex _ | Antigravity _ | Muse _) | None -> None
 ;;
 
 type account_refusal_skip =

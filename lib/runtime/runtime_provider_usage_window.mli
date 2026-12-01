@@ -4,8 +4,9 @@
     [account/rateLimits/updated] report, during a turn, how much of each
     usage window the account has used and when the window resets.  The
     Codex app-server also answers [account/rateLimits/read] without a turn,
-    four HTTP providers answer a usage endpoint without a model call, and
-    the Antigravity CLI answers a print-mode [/usage] without a turn
+    four HTTP providers answer a usage endpoint without a model call, the
+    Antigravity CLI answers a print-mode [/usage] without a turn, and the
+    Muse Code CLI answers [muse usage --json] without a turn
     ({!Runtime_provider_usage_read}).  This module decodes those reports at
     the wire and keeps the latest one per quota scope and window, with the
     time MASC heard it.
@@ -69,6 +70,7 @@ type source = Runtime_provider_usage_types.source =
   | Ollama_balance_read  (** Ollama [GET https://ollama.com/api/balance]. *)
   | Antigravity_usage_read
       (** Antigravity [agy -p "/usage" --output-format json], no turn. *)
+  | Muse_usage_read  (** Muse Code [muse usage --json], no turn. *)
 
 (** What a window limits, set by each decoder from the provider's own
     shape, never from a label. *)
@@ -77,7 +79,8 @@ type window_role = Runtime_provider_usage_types.window_role =
       (** Spending it refuses model calls on the account: Claude and Codex
           windows, OpenRouter's API key credit limit, Z.AI's TOKENS_LIMIT, both Kimi
           counts, Ollama's session and weekly allowance while its purchased
-          balance is zero, and Antigravity's 5-hour and weekly buckets. Antigravity's buckets belong to a
+          balance is zero, Antigravity's 5-hour and weekly buckets, and Muse
+          Code's current and weekly windows. Antigravity's buckets belong to a
           model group each (Gemini; Claude and GPT), so there a spent bucket
           refuses only the calls of its own group: {!gate_coverage}. *)
   | Counts_other_use
@@ -121,6 +124,12 @@ type decode_error =
       ; message : string option
       }
       (** The response says it failed ([success] false), with its [msg]. *)
+  | Not_stated of
+      { path : string
+      ; reason : string option
+      }
+      (** The answer holds null or nothing where the usage should be, with
+          the [reason] it gives when it gives one. *)
   | Duplicate_window of
       { path : string
       ; limit_id : string option
@@ -241,6 +250,18 @@ val decode_antigravity_usage : Yojson.Safe.t -> (report, decode_error) result
     [reset_time] (RFC 3339, optional) is [resets_at]. Every window is
     {!Gates_model_calls}: both limits refuse model calls when spent. A bucket
     with [disabled: true] does not currently apply and yields no window. *)
+
+val decode_muse_usage : Yojson.Safe.t -> (float * report, decode_error) result
+(** The whole JSON answer of [muse usage --json] (muse 1.4.25 or later), with
+    the moment the host took it: [allowance.asOfMs] in epoch seconds, which
+    {!record} takes as [observed_at] so a reset is weighed against the host's
+    own clock. [schemaVersion] must be 1. A null or absent [allowance] is
+    {!Not_stated} with the answer's [reason]. [allowance.window] is the
+    current window, kept as {!Provider_label} ["window"] because the answer
+    states no length, and [allowance.weekly] is {!Seven_day}. Each is
+    {!Percent} [usedPercent] (an integer of 0 or more; above 100 is valid
+    over quota), [resets_at] [resetsAtMs] / 1000, no [limit_id], and
+    {!Gates_model_calls}: the host refuses a turn when either is spent. *)
 
 type recorded = Runtime_provider_usage_types.recorded =
   { window : window

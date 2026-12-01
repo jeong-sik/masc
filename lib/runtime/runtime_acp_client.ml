@@ -2969,6 +2969,10 @@ let build_environment ~base_env ~driver ~extra_strip_env =
   Array.of_list (filtered @ additions)
 ;;
 
+let official_client_environment ~driver ~extra_strip_env =
+  build_environment ~base_env:(Unix.environment ()) ~driver ~extra_strip_env
+;;
+
 (* Vibe takes the native posture as its own tool allowlist, [enabled_tools]
    through {!vibe_enabled_tools_env}
    (RFC-vibe-holds-the-native-posture-with-its-own-tool-allowlist). Checked

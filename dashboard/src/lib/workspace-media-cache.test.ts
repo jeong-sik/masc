@@ -348,6 +348,7 @@ describe('workspace-media-cache', () => {
       csrfToken: 'csrf-1',
       authMethods: DEFAULT_AUTH_METHODS,
       workspaceId: 'ws-2',
+      readsSharedSource: false,
     }
     bumpSessionEpoch()
 

@@ -15,6 +15,7 @@ import {
   canAccessMemberWorkspace,
   canAccessTokenAdmin,
   canReadSuOrMaAdmin,
+  isReadingSharedSource,
   type AuthSession,
 } from '../core/auth'
 import type { ViewProvenance } from '../core/observer'
@@ -29,6 +30,8 @@ export interface L1SubTab {
   readonly access: RouteAccess
   readonly supportsTimeWindow?: boolean
   readonly defaultProvenance?: Exclude<ViewProvenance, 'STREAM_GAP'>
+  /** Shows records of this server that a shared source does not stand in for. */
+  readonly ownRecordsOnly?: true
 }
 
 export interface WorkspaceNavDef {
@@ -46,6 +49,8 @@ export interface WorkspaceNavDef {
 }
 
 export interface APlusRouteEntry {
+  /** As {@link L1SubTab.ownRecordsOnly}. */
+  readonly ownRecordsOnly?: true
   readonly id: string
   readonly workspace: WorkspaceId
   readonly subroute: string
@@ -149,7 +154,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'board', label: 'Board', path: '/knowledge/board', access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'wiki', label: 'Wiki', path: '/knowledge/wiki', access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'artifacts', label: 'Artifacts', path: '/knowledge/artifacts', access: 'member', defaultProvenance: 'SNAPSHOT' },
-      { id: 'memory', label: 'Memory', path: '/knowledge/memory', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'memory', label: 'Memory', path: '/knowledge/memory', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED', ownRecordsOnly: true },
     ],
   },
   {
@@ -253,7 +258,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'knowledge-board', workspace: 'knowledge', subroute: 'board', path: '/knowledge/board', label: '3 Knowledge → Board', keywords: ['board', 'hearth', 'post', 'comment', '게시판'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'knowledge-wiki', workspace: 'knowledge', subroute: 'wiki', path: '/knowledge/wiki', label: '3 Knowledge → Librarian Wiki', keywords: ['wiki', 'lint', 'librarian', '위키'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'knowledge-artifacts', workspace: 'knowledge', subroute: 'artifacts', path: '/knowledge/artifacts', label: '3 Knowledge → Artifacts', keywords: ['artifact', 'html', 'markdown', '아티팩트'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
-  { id: 'knowledge-memory', workspace: 'knowledge', subroute: 'memory', path: '/knowledge/memory', label: '3 Knowledge → World Memory & Diff', keywords: ['memory', 'world', 'conflict', 'diff', '기억', '메모리'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'knowledge-memory', workspace: 'knowledge', subroute: 'memory', path: '/knowledge/memory', label: '3 Knowledge → World Memory & Diff', keywords: ['memory', 'world', 'conflict', 'diff', '기억', '메모리'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED', ownRecordsOnly: true },
   { id: 'keepers-fleet', workspace: 'keepers', subroute: 'fleet', path: '/keepers', label: '4 Keepers → Fleet Wall', keywords: ['keeper', 'agent', 'fleet', 'chat', '키퍼'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'runtime-quotas', workspace: 'runtime', subroute: 'quotas', path: '/runtime/quotas', label: '5 Runtime → Provider Quotas & Rate Limits', keywords: ['provider', 'quota', 'rate limit', '429', 'api key', '프로바이더', '할당량'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'runtime-efficiency', workspace: 'runtime', subroute: 'efficiency', path: '/runtime/efficiency', label: '5 Runtime → Efficiency & Prompt Cache', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
@@ -545,6 +550,16 @@ export function evaluateRouteAccess(
       }
       return { allowed: true }
   }
+}
+
+/** Whether the navigation leaves [entry] out: while the dashboard reads a shared
+ * source, a page of this server's own records is not offered (RFC
+ * accounts-read-a-running-installation 3.6). */
+export function isHiddenForSession(
+  entry: { readonly ownRecordsOnly?: true },
+  session: AuthSession,
+): boolean {
+  return entry.ownRecordsOnly === true && isReadingSharedSource(session)
 }
 
 export function isAdminLockedForSession(access: RouteAccess, session: AuthSession): boolean {

@@ -195,6 +195,7 @@ describe('WikiEmbedPicker', () => {
       csrfToken: 'csrf-2',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       expect(String(input)).toBe('/api/v1/published-artifacts')

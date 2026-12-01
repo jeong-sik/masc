@@ -67,6 +67,7 @@ function setMultiAccountSessionForTest(): void {
     csrfToken: 'csrf-tok-1',
     authMethods: { google: true, github: false, dev_token: false },
     workspaceId: 'default',
+    readsSharedSource: false,
   }
 }
 

@@ -146,6 +146,7 @@ describe('core/auth', () => {
           user_id: 'usr-alice',
           expires_at_ms: 1_800_000_000_000,
           csrf_token: 'csrf-val-1',
+          reads_shared_source: false,
         })
       }
       if (url === '/api/v1/auth/whoami') {
@@ -174,7 +175,7 @@ describe('core/auth', () => {
     const workerFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
-      if (url === '/auth/session') return jsonResponse({ user_id: 'usr-bob', expires_at_ms: 1, csrf_token: 'csrf-b' })
+      if (url === '/auth/session') return jsonResponse({ user_id: 'usr-bob', expires_at_ms: 1, csrf_token: 'csrf-b', reads_shared_source: false })
       if (url === '/api/v1/auth/whoami') {
         return jsonResponse({ principal: { kind: 'human', id: 'usr-bob' }, role: 'worker' })
       }
@@ -199,6 +200,24 @@ describe('core/auth', () => {
     expect(isAuthenticated.value).toBe(false)
   })
 
+  it('reads whether the account server shows a shared source, and refuses a session that does not say', async () => {
+    const answering = (session: Record<string, unknown>): typeof fetch => async (input) => {
+      const url = String(input)
+      if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
+      if (url === '/auth/session') return jsonResponse(session)
+      if (url === '/api/v1/auth/whoami') return jsonResponse({ principal: { kind: 'human', id: 'usr-1' }, role: 'worker' })
+      throw new Error(`unexpected url: ${url}`)
+    }
+    const signedIn = { user_id: 'usr-1', csrf_token: 'c1' }
+    const shared = await bootstrapAuthSession({ fetchImpl: answering({ ...signedIn, reads_shared_source: true }) })
+    expect(shared).toMatchObject({ kind: 'multi_account_signed_in', readsSharedSource: true })
+    for (const session of [signedIn, { ...signedIn, reads_shared_source: 'true' }]) {
+      resetAuthStateForTests()
+      const refused = await bootstrapAuthSession({ fetchImpl: answering(session) })
+      expect(refused.kind).toBe('unavailable')
+    }
+  })
+
   it.each(['/auth/session', '/api/v1/auth/whoami'])(
     'reports a malformed %s response without surfacing the JSON parser exception',
     async (malformedPath) => {
@@ -206,7 +225,7 @@ describe('core/auth', () => {
         const url = String(input)
         if (url === malformedPath) return new Response('{ invalid json')
         if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
-        if (url === '/auth/session') return jsonResponse({ user_id: 'acct-1', csrf_token: 'csrf-1' })
+        if (url === '/auth/session') return jsonResponse({ user_id: 'acct-1', csrf_token: 'csrf-1', reads_shared_source: false })
         throw new Error(`unexpected url: ${url}`)
       }
       const session = await bootstrapAuthSession({ fetchImpl: fetchMock })
@@ -219,7 +238,7 @@ describe('core/auth', () => {
     const servicePrincipalFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
-      if (url === '/auth/session') return jsonResponse({ user_id: 'usr-1', csrf_token: 'c1' })
+      if (url === '/auth/session') return jsonResponse({ user_id: 'usr-1', csrf_token: 'c1', reads_shared_source: false })
       if (url === '/api/v1/auth/whoami') {
         return jsonResponse({ principal: { kind: 'service_credential', id: 'svc-1' }, role: 'worker' })
       }
@@ -233,7 +252,7 @@ describe('core/auth', () => {
     const mismatchFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
-      if (url === '/auth/session') return jsonResponse({ user_id: 'usr-1', csrf_token: 'c1' })
+      if (url === '/auth/session') return jsonResponse({ user_id: 'usr-1', csrf_token: 'c1', reads_shared_source: false })
       if (url === '/api/v1/auth/whoami') {
         return jsonResponse({ principal: { kind: 'human', id: 'usr-2' }, role: 'admin' })
       }
@@ -287,7 +306,7 @@ describe('core/auth', () => {
       const url = String(input)
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') {
-        return jsonResponse({ user_id: 'acct-1', expires_at_ms: 1, csrf_token: 'csrf-initial' })
+        return jsonResponse({ user_id: 'acct-1', expires_at_ms: 1, csrf_token: 'csrf-initial', reads_shared_source: false })
       }
       if (url === '/api/v1/auth/whoami') {
         return jsonResponse({ principal: { kind: 'human', id: 'acct-1' }, role: 'worker' })
@@ -333,7 +352,7 @@ describe('core/auth', () => {
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') {
         if (!sessionAlive) return jsonResponse({ error: 'expired' }, 401)
-        return jsonResponse({ user_id: 'acct-vis', expires_at_ms: 1, csrf_token: 'csrf-vis' })
+        return jsonResponse({ user_id: 'acct-vis', expires_at_ms: 1, csrf_token: 'csrf-vis', reads_shared_source: false })
       }
       if (url === '/api/v1/auth/whoami') {
         return jsonResponse({
@@ -379,6 +398,7 @@ describe('core/auth', () => {
           user_id: accountId,
           expires_at_ms: 1_800_000_000_000,
           csrf_token: `csrf-rev-${csrfCounter++}`,
+          reads_shared_source: false,
         })
       }
       if (url === '/api/v1/auth/whoami') {
@@ -427,6 +447,7 @@ describe('core/auth', () => {
         csrfToken: 'csrf-nav-1',
         authMethods: { google: true, github: false, dev_token: false },
         workspaceId: 'default',
+        readsSharedSource: false,
       }
       routeSig.value = { tab: 'monitoring', params: { section: 'agents' }, postId: null }
       expect(fetchSpy).toHaveBeenCalledTimes(1)
@@ -920,7 +941,7 @@ describe('core/auth', () => {
       const url = String(input)
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') {
-        return jsonResponse({ user_id: 'acct-demote', expires_at_ms: 1, csrf_token: 'csrf-d1' })
+        return jsonResponse({ user_id: 'acct-demote', expires_at_ms: 1, csrf_token: 'csrf-d1', reads_shared_source: false })
       }
       if (url === '/api/v1/auth/whoami') {
         return jsonResponse({ principal: { kind: 'human', id: 'acct-demote' }, role: serverRole })

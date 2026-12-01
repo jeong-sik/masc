@@ -224,6 +224,7 @@ describe('Keeper runtime account', () => {
       csrfToken: 'csrf-1',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     const read = await loadSetupInventory('mount')
     expect(read.kind).toBe('absent')

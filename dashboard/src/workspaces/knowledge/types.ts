@@ -520,22 +520,25 @@ export interface WikiDuplicateCandidate {
   readonly reason: string
 }
 
+/** A row of the page list. A shared source sends only `slug`, `title`, `summary`,
+ * `revision` and `tags` (RFC accounts-read-a-running-installation 3.3), so the
+ * other columns are `null` there. */
 export interface WikiPageSummary {
   readonly slug: string
-  readonly file: string
+  readonly file: string | null
   readonly title: string
   readonly summary: string
-  readonly source: WikiSource
-  readonly author: string
-  readonly created: string
-  readonly updated: string
+  readonly source: WikiSource | null
+  readonly author: string | null
+  readonly created: string | null
+  readonly updated: string | null
   readonly revision: number
   readonly tags: readonly string[]
-  readonly backlink_count: number
-  readonly outgoing_link_count: number
-  readonly sources_count: number
-  readonly hearsay_count: number
-  readonly sha256: string
+  readonly backlink_count: number | null
+  readonly outgoing_link_count: number | null
+  readonly sources_count: number | null
+  readonly hearsay_count: number | null
+  readonly sha256: string | null
 }
 
 export interface WikiIndexData {
@@ -556,25 +559,28 @@ export interface WikiIndexData {
   }
 }
 
+/** One page. A shared source sends only `slug`, `sha256`, `body_markdown` and the
+ * frontmatter `title`, `revision` and `tags`; the other fields are `null` there,
+ * and the page is not editable. */
 export interface WikiPageData {
-  readonly page: string
+  readonly page: string | null
   readonly slug: string
-  readonly file: string
+  readonly file: string | null
   readonly frontmatter: {
     readonly title: string
-    readonly summary: string
-    readonly source: WikiSource
-    readonly author: string
-    readonly created: string
-    readonly updated: string
+    readonly summary: string | null
+    readonly source: WikiSource | null
+    readonly author: string | null
+    readonly created: string | null
+    readonly updated: string | null
     readonly revision: number
     readonly tags: readonly string[]
   }
   readonly sha256: string
   readonly body_markdown: string
-  readonly outgoing_links: readonly WikiOutgoingLink[]
-  readonly backlinks: readonly string[]
-  readonly lint_findings: readonly WikiLintFinding[]
+  readonly outgoing_links: readonly WikiOutgoingLink[] | null
+  readonly backlinks: readonly string[] | null
+  readonly lint_findings: readonly WikiLintFinding[] | null
 }
 
 export interface WikiLintData {
@@ -610,8 +616,8 @@ export interface WikiSearchResultItem {
   readonly slug: string
   readonly title: string
   readonly summary: string
-  readonly source: string
-  readonly updated: string
+  readonly source: string | null
+  readonly updated: string | null
   readonly revision: number
   readonly tags: readonly string[]
   readonly score: number

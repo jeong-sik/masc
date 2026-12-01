@@ -706,6 +706,7 @@ describe('workspaces/runtime', () => {
       csrfToken: 'fixture-csrf',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     setObserverSseInstanceId('account-observer.1')
     const urls: string[] = []
@@ -1222,6 +1223,7 @@ describe('workspaces/runtime', () => {
       csrfToken: 'csrf-tok-1',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
 
     const postBodies: { url: string; body: Record<string, unknown> }[] = []
@@ -2086,6 +2088,7 @@ describe('workspaces/runtime', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: { google: true, github: false, dev_token: false },
     }
     const seenUrls: string[] = []
@@ -2195,6 +2198,7 @@ describe('workspaces/runtime', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: { google: true, github: false, dev_token: false },
     }
     const seenUrls: string[] = []
@@ -2406,6 +2410,7 @@ describe('workspaces/runtime', () => {
         role: 'admin',
         csrfToken: 'csrf-admin',
         workspaceId: 'default',
+        readsSharedSource: false,
         authMethods: { google: true, github: false, dev_token: false },
       }
 
@@ -2449,6 +2454,7 @@ describe('workspaces/runtime', () => {
         role: 'worker',
         csrfToken: 'csrf-worker',
         workspaceId: 'default',
+        readsSharedSource: false,
         authMethods: { google: true, github: false, dev_token: false },
       }
       await vi.advanceTimersByTimeAsync(700)
@@ -2476,6 +2482,7 @@ describe('workspaces/runtime', () => {
       role: 'worker',
       csrfToken: 'csrf-w',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: { google: true, github: false, dev_token: false },
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -2638,6 +2645,7 @@ describe('workspaces/runtime', () => {
       role: 'admin',
       csrfToken: 'csrf-rt',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: { google: true, github: false, dev_token: false },
     }
     render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
@@ -2752,6 +2760,7 @@ describe('workspaces/runtime', () => {
       csrfToken: 'csrf-r5',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

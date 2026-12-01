@@ -427,6 +427,7 @@ describe('workspaces/settings', () => {
       csrfToken: 'csrf-ma',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await vi.waitFor(() => {

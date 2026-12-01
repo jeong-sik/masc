@@ -424,6 +424,7 @@ it('prunes on the selected workspace through the active account session', async 
     csrfToken: 'fixture-csrf',
     authMethods: { google: true, github: false, dev_token: false },
     workspaceId: 'default',
+    readsSharedSource: false,
   }
   registerWorkspaceTargets([{ id: 'selected', label: 'Selected', baseUrl: '/ws/selected' }])
   const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(

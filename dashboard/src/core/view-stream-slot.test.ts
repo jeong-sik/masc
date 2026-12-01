@@ -202,6 +202,7 @@ describe('core/observer & core/time-window', () => {
       csrfToken: 'csrf-1',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     })
     expect(multi?.url).toBe('/api/v1/auth/events')
     expect(multi?.headers.Authorization).toBeUndefined()
@@ -257,7 +258,7 @@ describe('core/observer & core/time-window', () => {
       if (url === '/health') return new Response(JSON.stringify({ account_mode: 'Multi_account' }))
       if (url === '/auth/session') {
         return new Response(
-          JSON.stringify({ user_id: 'acct-1', expires_at_ms: 1_800_000_000_000, csrf_token: 'c1' }),
+          JSON.stringify({ user_id: 'acct-1', expires_at_ms: 1_800_000_000_000, csrf_token: 'c1', reads_shared_source: false }),
         )
       }
       if (url === '/api/v1/auth/whoami') {

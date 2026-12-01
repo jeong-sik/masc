@@ -34,6 +34,7 @@ import {
 import {
   ROUTE_MANIFEST,
   isAdminLockedForSession,
+  isHiddenForSession,
   navigate,
 } from '../routes/router'
 import { ShellIcon } from './icons'
@@ -74,7 +75,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
 
   // 1. All A+ routes (excluding Account routes duplicated under explicit Account: namespace)
   for (const entry of ROUTE_MANIFEST) {
-    if (entry.workspace === 'account') continue
+    if (entry.workspace === 'account' || isHiddenForSession(entry, session)) continue
     const locked = isAdminLockedForSession(entry.access, session)
     cmds.push({
       id: `route:${entry.id}`,

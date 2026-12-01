@@ -41,6 +41,7 @@ import {
   WORKSPACE_NAV_BY_ID,
   currentRoute,
   isAdminLockedForSession,
+  isHiddenForSession,
   navigate,
 } from '../routes/router'
 import { PopoverMenu } from '../components/primitives/popover-menu'
@@ -539,7 +540,9 @@ export function TopBar(): VNode {
       }))
     : route.workspace === 'account' && session.kind !== 'multi_account_signed_in'
       ? []
-      : navDef.subtabs.map((tab) => ({
+      : navDef.subtabs
+        .filter((tab) => !isHiddenForSession(tab, session))
+        .map((tab) => ({
           id: tab.id,
           label: tab.label,
           path: tab.path,

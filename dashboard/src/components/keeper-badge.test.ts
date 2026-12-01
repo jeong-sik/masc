@@ -147,6 +147,7 @@ describe('KeeperBadge & authenticated portrait cache', () => {
       csrfToken: 'csrf-1',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'default',
+      readsSharedSource: false,
     }
 
     const fetchMock = vi.fn(async () => new Response('not found', { status: 404 }))

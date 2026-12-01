@@ -625,6 +625,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       csrfToken: 'csrf-tok-1',
       authMethods: DEFAULT_AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
 
     const container = document.createElement('div')

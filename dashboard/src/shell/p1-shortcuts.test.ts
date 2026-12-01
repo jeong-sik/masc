@@ -226,6 +226,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
       csrfToken: 'csrf-1',
       authMethods: { google: true, github: false, dev_token: false },
       workspaceId: activeWorkspaceId.peek(),
+      readsSharedSource: false,
     }
     const maView = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
     expect(maView.container.querySelector('[data-testid="fast-approval-admin-locked"]')).not.toBeNull()

@@ -9,13 +9,17 @@
  *   - Safe sanitized Markdown preview (`marked` + `dompurify`).
  *   - CAS Markdown Editor (`PUT /api/v1/wiki/:slug` sending `expected_sha256` & `expected_revision`)
  *     with explicit **`409 conflict_cas` reload-and-diff recovery**!
+ *
+ * While the account server reads a shared source, the tab is read only: it has
+ * no editor, lint, log, source filter or sort, and it draws no column the source
+ * does not send (RFC accounts-read-a-running-installation 3.3, 3.6).
  */
 
 import { html } from 'htm/preact'
 import './wiki-editor.css'
 import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, currentSessionEpoch, isEpochCurrent, isReadingSharedSource } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { apiGetV2, apiMutateV2 } from '../../core/transport'
@@ -30,9 +34,11 @@ import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use
 import {
   describeWireType,
   expectOptionalArrayField,
+  expectOptionalNumberField,
   expectOptionalRecordArrayField,
   expectOptionalRecordField,
   expectOptionalStringArrayField,
+  expectOptionalStringField,
   expectRequiredNumberField,
   expectRequiredRecordField,
   expectRequiredStringField,
@@ -63,10 +69,38 @@ import {
 } from './types'
 import { WikiBodyWithToc } from './wiki-toc'
 
+function isWikiSource(value: string): value is WikiSource {
+  return (WIKI_SOURCES as readonly string[]).includes(value)
+}
+
+function expectOptionalWikiSource(rec: Record<string, unknown>, ctx: string): WikiSource | null {
+  const source = expectOptionalStringField(rec, 'source', ctx)
+  if (source === null) return null
+  if (!isWikiSource(source)) throw new Error(`${ctx}: "source" 필드의 출처 "${source}" 를 모릅니다.`)
+  return source
+}
+
+function decodeWikiPageSummary(rec: Record<string, unknown>, ctx: string): WikiPageSummary {
+  return {
+    ...(rec as unknown as WikiPageSummary),
+    file: expectOptionalStringField(rec, 'file', ctx),
+    source: expectOptionalWikiSource(rec, ctx),
+    author: expectOptionalStringField(rec, 'author', ctx),
+    created: expectOptionalStringField(rec, 'created', ctx),
+    updated: expectOptionalStringField(rec, 'updated', ctx),
+    backlink_count: expectOptionalNumberField(rec, 'backlink_count', ctx),
+    outgoing_link_count: expectOptionalNumberField(rec, 'outgoing_link_count', ctx),
+    sources_count: expectOptionalNumberField(rec, 'sources_count', ctx),
+    hearsay_count: expectOptionalNumberField(rec, 'hearsay_count', ctx),
+    sha256: expectOptionalStringField(rec, 'sha256', ctx),
+  }
+}
+
 function decodeWikiIndexData(raw: unknown): WikiIndexData {
   const ctx = 'GET /api/v1/wiki'
   const rec = expectWireRecord(raw, ctx)
-  const pages = expectOptionalRecordArrayField<WikiPageSummary>(rec, 'pages', ctx)
+  const pages = expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'pages', ctx)
+    .map((row, i) => decodeWikiPageSummary(row, `${ctx} pages[${i}]`))
   const unreadable_pages = expectOptionalRecordArrayField<{ readonly file: string; readonly reason: string }>(
     rec,
     'unreadable_pages',
@@ -129,7 +163,13 @@ function decodeWikiSearchData(raw: unknown): WikiSearchData {
     const itemRec = expectWireRecord(item, itemCtx)
     const snippets = expectOptionalRecordArrayField<WikiSearchResultItem['snippets'][number]>(itemRec, 'snippets', itemCtx)
     const tags = expectOptionalStringArrayField(itemRec, 'tags', itemCtx)
-    return { ...(itemRec as unknown as WikiSearchResultItem), snippets, tags }
+    return {
+      ...(itemRec as unknown as WikiSearchResultItem),
+      source: expectOptionalStringField(itemRec, 'source', itemCtx),
+      updated: expectOptionalStringField(itemRec, 'updated', itemCtx),
+      snippets,
+      tags,
+    }
   })
   return {
     ...(rec as unknown as WikiSearchData),
@@ -168,18 +208,29 @@ function decodeWikiPageData(raw: unknown): WikiPageData {
   const title = expectRequiredStringField(fmRec, 'title', `${ctx} frontmatter`)
   const revision = expectRequiredNumberField(fmRec, 'revision', `${ctx} frontmatter`)
   const tags = expectOptionalStringArrayField(fmRec, 'tags', `${ctx} frontmatter`)
-  const backlinks = expectOptionalStringArrayField(rec, 'backlinks', ctx)
-  const outgoing_links = expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'outgoing_links', ctx)
-    .map((link, i) => decodeWikiOutgoingLink(link, `${ctx} outgoing_links[${i}]`))
-  const lint_findings = expectOptionalRecordArrayField<WikiLintFinding>(rec, 'lint_findings', ctx)
+  const backlinks = rec.backlinks === undefined ? null : expectOptionalStringArrayField(rec, 'backlinks', ctx)
+  const outgoing_links = rec.outgoing_links === undefined
+    ? null
+    : expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'outgoing_links', ctx)
+      .map((link, i) => decodeWikiOutgoingLink(link, `${ctx} outgoing_links[${i}]`))
+  const lint_findings = rec.lint_findings === undefined
+    ? null
+    : expectOptionalRecordArrayField<WikiLintFinding>(rec, 'lint_findings', ctx)
   return {
     ...(rec as unknown as WikiPageData),
+    page: expectOptionalStringField(rec, 'page', ctx),
+    file: expectOptionalStringField(rec, 'file', ctx),
     slug,
     sha256,
     body_markdown,
     frontmatter: {
       ...(fmRec as unknown as WikiPageData['frontmatter']),
       title,
+      summary: expectOptionalStringField(fmRec, 'summary', `${ctx} frontmatter`),
+      source: expectOptionalWikiSource(fmRec, `${ctx} frontmatter`),
+      author: expectOptionalStringField(fmRec, 'author', `${ctx} frontmatter`),
+      created: expectOptionalStringField(fmRec, 'created', `${ctx} frontmatter`),
+      updated: expectOptionalStringField(fmRec, 'updated', `${ctx} frontmatter`),
       revision,
       tags,
     },
@@ -245,7 +296,10 @@ interface CasConflictState {
 
 export function WikiTab(props: WorkspaceViewProps) {
   const adminLocked = isAdminLockedForSession('admin', authSession.value)
+  const readsShared = isReadingSharedSource(authSession.value)
+  const editLocked = adminLocked || readsShared
   const [leftView, setLeftView] = useState<WikiLeftView>('pages')
+  const shownView: WikiLeftView = readsShared ? 'pages' : leftView
   const [wikiIndex, setWikiIndex] = useState<WikiIndexData | null>(null)
   const lintObs = resourceCache.observe<WikiLintData>('kn:wiki:lint').value
   const logObs = resourceCache.observe<WikiLogData>('kn:wiki:log').value
@@ -300,7 +354,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     value: editBody,
     onChange: setEditBody,
     draftKey: editorDraftKey,
-    disabled: adminLocked || saving,
+    disabled: editLocked || saving,
   })
   const resetUploadUi = mediaComposer.reset
 
@@ -314,13 +368,13 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [])
 
   useEffect(() => {
-    if (adminLocked && editing) {
+    if (editLocked && editing) {
       resetUploadUi()
       setEditing(false)
       setCreatingNew(false)
       setCasConflict(null)
     }
-  }, [adminLocked, editing, resetUploadUi])
+  }, [editLocked, editing, resetUploadUi])
 
   useEffect(() => {
     if (!editing || editorViewMode === 'write') return
@@ -395,9 +449,17 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [])
 
   useEffect(() => {
-    if (leftView === 'lint') loadLint('mount')
-    if (leftView === 'log') void loadLog('mount')
-  }, [leftView, loadLint, loadLog])
+    if (shownView === 'lint') loadLint('mount')
+    if (shownView === 'log') void loadLog('mount')
+  }, [shownView, loadLint, loadLog])
+
+  // A shared source sends no link list, so a body link opens here when it names a
+  // listed page. A filtered list names only some pages, so under a filter the list
+  // of every page is read.
+  const allPagesObs = resourceCache.observe<WikiIndexData>(wikiIndexKey(ALL_PAGES_INDEX_QUERY)).value
+  useEffect(() => {
+    if (readsShared && tagFilter !== '') void readWikiIndex(ALL_PAGES_INDEX_QUERY, 'mount')
+  }, [readsShared, tagFilter])
 
   // Live search via GET /api/v1/wiki/search?q=
   const runSearch = useCallback(async (qRaw: string) => {
@@ -470,7 +532,12 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [selectedSlug, creatingNew, loadPage, resetUploadUi])
 
   const startEdit = (page: WikiPageData) => {
-    if (adminLocked) return
+    if (editLocked) return
+    const { summary, source } = page.frontmatter
+    if (summary === null || source === null) {
+      setSaveFeedback({ kind: 'err', message: '이 응답에는 summary 와 source 가 없어 편집할 수 없습니다.' })
+      return
+    }
     resetUploadUi()
     setCreatingNew(false)
     setEditing(true)
@@ -478,8 +545,8 @@ export function WikiTab(props: WorkspaceViewProps) {
     setSaveFeedback(null)
     setEditSlug(page.slug)
     setEditTitle(page.frontmatter.title)
-    setEditSummary(page.frontmatter.summary)
-    setEditSource(page.frontmatter.source)
+    setEditSummary(summary)
+    setEditSource(source)
     setEditTags(page.frontmatter.tags.join(', '))
     setEditBody(page.body_markdown)
     setPreviewBody(page.body_markdown)
@@ -489,7 +556,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   }
 
   const startNewPage = () => {
-    if (adminLocked) return
+    if (editLocked) return
     resetUploadUi()
     setCreatingNew(true)
     setEditing(true)
@@ -508,7 +575,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   }
 
   const submitSave = async (overrideCas?: { sha256: string; revision: number }) => {
-    if (adminLocked || savingRef.current) return
+    if (editLocked || savingRef.current) return
     if (mediaComposer.uploading) {
       setSaveFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 저장할 수 있습니다.' })
       return
@@ -633,23 +700,25 @@ export function WikiTab(props: WorkspaceViewProps) {
     <div class="kn-pane-col">
       <div class="kn-pane-head">
         <div class="kn-chips" role="tablist" aria-label="Wiki 보기">
-          <button type="button" role="tab" class="kn-chip" aria-selected=${leftView === 'pages'} onClick=${() => setLeftView('pages')}>
+          <button type="button" role="tab" class="kn-chip" aria-selected=${shownView === 'pages'} onClick=${() => setLeftView('pages')}>
             Pages <span class="kn-chip-count">${wikiIndex ? wikiIndex.pages_total : (loading ? '…' : '—')}</span>
           </button>
-          <button type="button" role="tab" class="kn-chip" aria-selected=${leftView === 'lint'} onClick=${() => setLeftView('lint')}>
-            Lint <span class="kn-chip-count">${wikiIndex?.lint ? wikiIndex.lint.total_findings : (loading ? '…' : '—')}</span>
-          </button>
-          <button type="button" role="tab" class="kn-chip" aria-selected=${leftView === 'log'} onClick=${() => setLeftView('log')}>
-            Log
-          </button>
+          ${!readsShared && html`
+            <button type="button" role="tab" class="kn-chip" aria-selected=${shownView === 'lint'} onClick=${() => setLeftView('lint')}>
+              Lint <span class="kn-chip-count">${wikiIndex?.lint ? wikiIndex.lint.total_findings : (loading ? '…' : '—')}</span>
+            </button>
+            <button type="button" role="tab" class="kn-chip" aria-selected=${shownView === 'log'} onClick=${() => setLeftView('log')}>
+              Log
+            </button>
+          `}
         </div>
         <div class="kn-actions">
-          ${!adminLocked && html`<button type="button" class="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
+          ${!editLocked && html`<button type="button" class="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
           <${RefreshButton} onRefresh=${() => loadIndex('manual')} />
         </div>
       </div>
 
-      ${leftView === 'pages' && html`
+      ${shownView === 'pages' && html`
         <div class="kn-filter-bar">
           <form
             class="kn-search-row"
@@ -676,25 +745,27 @@ export function WikiTab(props: WorkspaceViewProps) {
           </form>
 
           <div class="kn-toolbar">
-            <select
-              class="kn-select"
-              value=${sourceFilter}
-              onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
-              aria-label="출처 필터"
-            >
-              <option value="">전체 출처</option>
-              ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
-            </select>
-            <select
-              class="kn-select"
-              value=${sort}
-              onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
-              aria-label="페이지 정렬"
-            >
-              <option value="updated">최근 수정순</option>
-              <option value="title">제목순</option>
-              <option value="rank">연결 순위순</option>
-            </select>
+            ${!readsShared && html`
+              <select
+                class="kn-select"
+                value=${sourceFilter}
+                onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
+                aria-label="출처 필터"
+              >
+                <option value="">전체 출처</option>
+                ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
+              </select>
+              <select
+                class="kn-select"
+                value=${sort}
+                onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
+                aria-label="페이지 정렬"
+              >
+                <option value="updated">최근 수정순</option>
+                <option value="title">제목순</option>
+                <option value="rank">연결 순위순</option>
+              </select>
+            `}
             ${wikiIndex && (wikiIndex.tags?.length ?? 0) > 0 && html`
               <${PopoverMenu}
                 align="right"
@@ -789,13 +860,13 @@ export function WikiTab(props: WorkspaceViewProps) {
                     >
                       <div class="kn-row-top">
                         <span class="kn-row-title">${p.title}</span>
-                        <span class="kn-badge">${p.source}</span>
+                        ${p.source !== null && html`<span class="kn-badge">${p.source}</span>`}
                       </div>
                       <div class="kn-row-meta">
                         <span class="mono">${p.slug}</span>
                         <span class="tnum">rev ${p.revision}</span>
-                        <span class="tnum">← ${p.backlink_count}</span>
-                        <span>${formatRelativeTime(p.updated)}</span>
+                        ${p.backlink_count !== null && html`<span class="tnum">← ${p.backlink_count}</span>`}
+                        ${p.updated !== null && html`<span>${formatRelativeTime(p.updated)}</span>`}
                       </div>
                     </button>
                   `}
@@ -803,7 +874,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               `}
       `}
 
-      ${leftView === 'lint' && html`
+      ${shownView === 'lint' && html`
         <div class="kn-detail-pad kn-scroll-pad">
           <div class="kn-section-head">
             <h3 class="kn-section-title">Wiki Lint Findings</h3>
@@ -855,7 +926,7 @@ export function WikiTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${leftView === 'log' && html`
+      ${shownView === 'log' && html`
         <div class="kn-detail-pad kn-scroll-pad">
           <div class="kn-section-head">
             <h3 class="kn-section-title">Wiki Revision Log</h3>
@@ -896,20 +967,30 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   // Body links the server resolved to an existing page point at that page's
   // route: the server's `raw` is the target as written, which is also the
-  // rendered href because page names are [a-z0-9-] plus `.md`. The title
-  // shows the target page's summary on hover.
+  // rendered href because page names are [a-z0-9-] plus `.md`. A shared source
+  // sends no link list, so there a link to `<slug>.md` of a listed page points
+  // at it. The title shows the target page's summary on hover.
   const bodyPageLinks = useMemo(() => {
-    const summaries = new Map((wikiIndex?.pages ?? []).map((page) => [page.slug, page.summary]))
+    const listed = readsShared
+      ? (allPagesObs.kind === 'value' ? allPagesObs.data.pages : [])
+      : (wikiIndex?.pages ?? [])
+    const summaries = new Map(listed.map((page) => [page.slug, page.summary]))
     const rewrites = new Map<string, LinkRewrite>()
     const slugByHref = new Map<string, string>()
-    for (const link of pageDetail?.outgoing_links ?? []) {
-      if (link.kind !== 'page' || link.exists !== true) continue
-      const href = `#${resolveRoute(`/knowledge/wiki/${encodeURIComponent(link.target)}`).path}`
-      rewrites.set(link.raw, { href, title: summaries.get(link.target) || undefined })
-      slugByHref.set(href, link.target)
+    const point = (raw: string, target: string) => {
+      const href = `#${resolveRoute(`/knowledge/wiki/${encodeURIComponent(target)}`).path}`
+      rewrites.set(raw, { href, title: summaries.get(target) || undefined })
+      slugByHref.set(href, target)
+    }
+    if (readsShared) {
+      for (const page of listed) point(`${page.slug}.md`, page.slug)
+    } else {
+      for (const link of pageDetail?.outgoing_links ?? []) {
+        if (link.kind === 'page' && link.exists === true) point(link.raw, link.target)
+      }
     }
     return { rewrites, slugByHref }
-  }, [pageDetail, wikiIndex])
+  }, [pageDetail, wikiIndex, readsShared, allPagesObs])
   // Picking a page from the list does not change the route, so the history
   // entry being left may name no page or another page. A plain click first
   // makes that entry name the page on screen, then pushes the linked page, so
@@ -931,7 +1012,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   const linkedPageAbsent = wikiIndex !== null && selectedSlug !== null && selectedSlug === (props.entityId ?? null)
     && !wikiIndex.pages.some((p) => p.slug === selectedSlug)
 
-  const detailPane = editing && !adminLocked
+  const detailPane = editing && !editLocked
     ? html`
         <div class="kn-detail-pad">
           <div class="kn-section-head">
@@ -1241,7 +1322,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               <div class="kn-min-w-0">
                 <div class="kn-row-meta">
                   <span class="mono">${pageDetail.slug}</span>
-                  <span class="kn-badge">${pageDetail.frontmatter.source}</span>
+                  ${pageDetail.frontmatter.source !== null && html`<span class="kn-badge">${pageDetail.frontmatter.source}</span>`}
                   <span class="mono tnum">rev ${pageDetail.frontmatter.revision}</span>
                   <span class="mono">sha256:${pageDetail.sha256.slice(0, 12)}</span>
                 </div>
@@ -1251,7 +1332,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 `}
               </div>
               <div class="kn-actions">
-                ${!adminLocked && html`
+                ${!editLocked && html`
                   <button type="button" class="btn-primary" onClick=${() => startEdit(pageDetail)}>
                     CAS 편집
                   </button>
@@ -1272,8 +1353,8 @@ export function WikiTab(props: WorkspaceViewProps) {
             </div>
 
             <div class="kn-row-meta">
-              <${KeeperBadge} id=${pageDetail.frontmatter.author} size="sm" />
-              <span>수정: ${formatRelativeTime(pageDetail.frontmatter.updated)}</span>
+              ${pageDetail.frontmatter.author !== null && html`<${KeeperBadge} id=${pageDetail.frontmatter.author} size="sm" />`}
+              ${pageDetail.frontmatter.updated !== null && html`<span>수정: ${formatRelativeTime(pageDetail.frontmatter.updated)}</span>`}
               ${(pageDetail.frontmatter.tags ?? []).map((tag) => html`<span key=${tag} class="kn-badge">#${tag}</span>`)}
             </div>
 
@@ -1290,52 +1371,54 @@ export function WikiTab(props: WorkspaceViewProps) {
               </article>
             </${WikiBodyWithToc}>
 
-            <details class="ap-disclosure" data-testid="wiki-links-disclosure">
-              <summary class="ap-disclosure-trigger">
-                <span>연결 문서: Backlinks ${(pageDetail.backlinks ?? []).length} · Outgoing ${(pageDetail.outgoing_links ?? []).length}</span>
-                <span aria-hidden="true">▸</span>
-              </summary>
-              <div class="ap-disclosure-body">
-                <div class="kn-grid-links">
-                  <section class="kn-section">
-                    <h3 class="kn-section-title">Backlinks (${(pageDetail.backlinks ?? []).length})</h3>
-                    ${(pageDetail.backlinks ?? []).length === 0
-                      ? html`<span class="dtable-absent">없음</span>`
-                      : html`
-                          <div class="kn-chips">
-                            ${(pageDetail.backlinks ?? []).map((slug) => html`
-                              <button key=${slug} type="button" class="kn-chip mono" onClick=${() => setSelectedSlug(slug)}>
-                                ${slug}
-                              </button>
-                            `)}
-                          </div>
-                        `}
-                  </section>
-                  <section class="kn-section">
-                    <h3 class="kn-section-title">Outgoing Links (${(pageDetail.outgoing_links ?? []).length})</h3>
-                    ${(pageDetail.outgoing_links ?? []).length === 0
-                      ? html`<span class="dtable-absent">없음</span>`
-                      : html`
-                          <div class="kn-chips">
-                            ${(pageDetail.outgoing_links ?? []).map((link, idx) => html`
-                              <button
-                                key=${`${link.target}-${idx}`}
-                                type="button"
-                                class="kn-chip"
-                                onClick=${() => {
-                                  if (link.kind === 'page' && link.exists) setSelectedSlug(link.target)
-                                }}
-                              >
-                                ${link.text || link.target}
-                                ${link.exists === false && html`<span class="kn-badge kn-badge--err">broken</span>`}
-                              </button>
-                            `)}
-                          </div>
-                        `}
-                  </section>
+            ${pageDetail.backlinks !== null && pageDetail.outgoing_links !== null && html`
+              <details class="ap-disclosure" data-testid="wiki-links-disclosure">
+                <summary class="ap-disclosure-trigger">
+                  <span>연결 문서: Backlinks ${(pageDetail.backlinks ?? []).length} · Outgoing ${(pageDetail.outgoing_links ?? []).length}</span>
+                  <span aria-hidden="true">▸</span>
+                </summary>
+                <div class="ap-disclosure-body">
+                  <div class="kn-grid-links">
+                    <section class="kn-section">
+                      <h3 class="kn-section-title">Backlinks (${(pageDetail.backlinks ?? []).length})</h3>
+                      ${(pageDetail.backlinks ?? []).length === 0
+                        ? html`<span class="dtable-absent">없음</span>`
+                        : html`
+                            <div class="kn-chips">
+                              ${(pageDetail.backlinks ?? []).map((slug) => html`
+                                <button key=${slug} type="button" class="kn-chip mono" onClick=${() => setSelectedSlug(slug)}>
+                                  ${slug}
+                                </button>
+                              `)}
+                            </div>
+                          `}
+                    </section>
+                    <section class="kn-section">
+                      <h3 class="kn-section-title">Outgoing Links (${(pageDetail.outgoing_links ?? []).length})</h3>
+                      ${(pageDetail.outgoing_links ?? []).length === 0
+                        ? html`<span class="dtable-absent">없음</span>`
+                        : html`
+                            <div class="kn-chips">
+                              ${(pageDetail.outgoing_links ?? []).map((link, idx) => html`
+                                <button
+                                  key=${`${link.target}-${idx}`}
+                                  type="button"
+                                  class="kn-chip"
+                                  onClick=${() => {
+                                    if (link.kind === 'page' && link.exists) setSelectedSlug(link.target)
+                                  }}
+                                >
+                                  ${link.text || link.target}
+                                  ${link.exists === false && html`<span class="kn-badge kn-badge--err">broken</span>`}
+                                </button>
+                              `)}
+                            </div>
+                          `}
+                    </section>
+                  </div>
                 </div>
-              </div>
-            </details>
+              </details>
+            `}
           </div>
         `
       : pageLoading
@@ -1358,7 +1441,7 @@ export function WikiTab(props: WorkspaceViewProps) {
       linkedKey=${props.entityId ?? null}
       masterLabel="Wiki 인덱스"
       detailLabel="Wiki 본문"
-      emptyDetail=${html`<div class="kn-detail-pad"><span class="dtable-absent">${adminLocked ? 'Wiki 페이지를 선택하세요.' : 'Wiki 페이지를 선택하거나 "+ 새 페이지"를 눌러 문서를 작성하세요.'}</span></div>`}
+      emptyDetail=${html`<div class="kn-detail-pad"><span class="dtable-absent">${editLocked ? 'Wiki 페이지를 선택하세요.' : 'Wiki 페이지를 선택하거나 "+ 새 페이지"를 눌러 문서를 작성하세요.'}</span></div>`}
     />
   `
 }

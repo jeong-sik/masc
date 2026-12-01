@@ -65,6 +65,7 @@ function setMultiAccountSessionForTest(role: 'admin' | 'worker' = 'admin'): void
     csrfToken: 'csrf-tok-1',
     authMethods: { google: true, github: false, dev_token: false },
     workspaceId: 'default',
+    readsSharedSource: false,
   }
 }
 
@@ -2129,6 +2130,7 @@ describe('workspaces/knowledge', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
       workspaceId: 'default',
+      readsSharedSource: false,
       authMethods: { google: true, github: false, dev_token: false },
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

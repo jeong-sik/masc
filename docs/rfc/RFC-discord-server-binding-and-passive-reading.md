@@ -158,6 +158,24 @@ is a retry whose user row already holds a quote: if it cannot read the
 interval and still succeeds, that quote counts as read although its prompt did
 not carry it.
 
+**Reactions.** A reaction someone else puts on a message is delivered for
+record-only handling under every trigger policy. It never starts a turn. A
+`Passive` or `Wake` binding records it and wakes nobody; `Ignore` drops it.
+The row is a user row whose disposition is a typed reaction
+(`{"kind":"reaction","emoji":..,"message_id":..}`). It has no
+`external_message_id`, so no reply or read treats it as the reacted-to
+message, and it names no mention. One account's same emoji on the same message
+is one row, so a redelivery adds none and neither does adding it again after
+removing it. Removal events record nothing, and no external-attention item is
+written. It is listed with the passive writes and written the same way. A
+quote orders it by the reacted-to message id, so it is eligible when that
+message is older than the trigger. A reaction on the trigger or a newer message
+stays uncovered until a later eligible trigger, even when the current quote
+covers a row written after the reaction. Messages and reactions each keep their newest
+`default_recent_direct_limit` rows. Each quoted line starts with the row's
+typed record, `[message_id N]` or `[reaction on message_id N]`, ahead of the
+name and body their writer chose.
+
 `handle_ambient` today states that no flag may suppress the stimulus. That
 sentence is rewritten, not worked around: the stance is the operator's
 written decision, stored on the binding and audited, and it is applied when

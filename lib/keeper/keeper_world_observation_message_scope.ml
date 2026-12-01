@@ -111,7 +111,7 @@ let speaker_display (m : Keeper_chat_store.chat_message) : string =
 let is_conversation_row (m : Keeper_chat_store.chat_message) : bool =
   match m.disposition with
   | Keeper_chat_store.Conversation -> true
-  | Keeper_chat_store.Passive_row -> false
+  | Keeper_chat_store.Passive_row | Keeper_chat_store.Reaction_row _ -> false
 ;;
 
 let default_recent_direct_limit = 8

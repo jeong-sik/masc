@@ -980,7 +980,13 @@ let test_passive_rows_never_evict_the_direct_preview () =
               ~delivery_key:
                 (Keeper_chat_delivery_identity.Connector_message request_id)
               ~content:(Printf.sprintf "overheard %d" index)
-              ~disposition:K.Passive_row ()
+              ~disposition:
+                (if index mod 2 = 0
+                 then K.Passive_row
+                 else
+                   K.Reaction_row
+                     { emoji = "👍"; reacted_message_id = string_of_int index })
+              ()
           with
           | Ok (K.Appended _) -> ()
           | Ok (K.Already_present _) ->
@@ -2280,6 +2286,124 @@ let test_passive_quote_row_contract () =
            output_string channel before;
            close_out channel)
         bad_rows)
+
+(* A reaction row keeps the emoji and the message it was put on as one typed
+   value. It has no message id of its own, and the writer and both readers
+   refuse one that does. *)
+let test_reaction_row_contract () =
+  let base_dir = temp_base_path "keeper-chat-store-reaction-row" in
+  Fun.protect
+    ~finally:(fun () -> remove_tree base_dir)
+    (fun () ->
+      let keeper_name = "keeper-reaction" in
+      let reaction : K.reaction = { emoji = "👍"; reacted_message_id = "101" } in
+      let append ?external_message_id ?(reaction = reaction) key =
+        K.append_user_message_once ~base_dir ~keeper_name
+          ~delivery_key:
+            (Keeper_chat_delivery_identity.Connector_message (request_id key))
+          ~content:"reacted 👍 to message_id 101 @keeper-reaction"
+          ~speaker:
+            { K.speaker_id = Some "u1"; speaker_name = Some "ann";
+              speaker_authority = K.External }
+          ?external_message_id
+          ~disposition:(K.Reaction_row reaction)
+          ()
+      in
+      ignore (appended_row_id (append "reaction-1") : string);
+      (match append "reaction-1" with
+       | Ok (K.Already_present _) -> ()
+       | Ok (K.Appended _) -> Alcotest.fail "a redelivery wrote a second row"
+       | Error error -> Alcotest.fail error);
+      let path = chat_path ~base_dir ~keeper_name in
+      let before = read_file path in
+      List.iter
+        (fun (label, refused) ->
+           (match refused () with
+            | Error _ -> ()
+            | Ok _ -> Alcotest.failf "%s was written" label);
+           Alcotest.(check string) (label ^ " never reaches the file") before
+             (read_file path))
+        [ ( "a reaction row with a message id"
+          , fun () -> append ~external_message_id:"555" "reaction-2" )
+        ; ( "a reaction without an emoji"
+          , fun () -> append ~reaction:{ reaction with emoji = " " } "reaction-3" )
+        ; ( "a reaction without a message"
+          , fun () ->
+              append ~reaction:{ reaction with reacted_message_id = "" } "reaction-4" )
+        ];
+      (match K.load_all_result ~base_dir ~keeper_name with
+       | Ok [ row ] ->
+         Alcotest.(check bool) "the row reads back as that reaction" true
+           (row.K.disposition = K.Reaction_row reaction);
+         Alcotest.(check int) "it names no mention" 0 (List.length row.K.mentions);
+         Alcotest.(check (option string)) "it has no message id" None
+           row.K.external_message_id
+       | Ok rows -> Alcotest.failf "expected 1 row, got %d" (List.length rows)
+       | Error error -> Alcotest.fail (K.strict_decode_error_to_string error));
+      let valid = {|{"kind":"reaction","emoji":"👍","message_id":"101"}|} in
+      let line ?(role = "user") ?(extra = "") disposition =
+        Printf.sprintf
+          {|{"id":"bad","role":"%s","content":"x","ts":1.0,"disposition":%s%s}|}
+          role disposition extra
+      in
+      List.iter
+        (fun bad ->
+           let channel = open_out_gen [ Open_append ] 0o600 path in
+           output_string channel (bad ^ "\n");
+           close_out channel;
+           (match K.load_all_result ~base_dir ~keeper_name with
+            | Ok _ -> Alcotest.failf "strict load accepted %s" bad
+            | Error _ -> ());
+           Alcotest.(check int) "an untrusted reaction row is dropped" 1
+             (List.length (K.load ~base_dir ~keeper_name));
+           let channel = open_out_gen [ Open_trunc; Open_wronly ] 0o600 path in
+           output_string channel before;
+           close_out channel)
+        [ line {|{"kind":"reaction","emoji":"👍"}|}
+        ; line {|{"kind":"reaction","emoji":" ","message_id":"101"}|}
+        ; line {|{"kind":"other","emoji":"👍","message_id":"101"}|}
+        ; line {|{"kind":"reaction","emoji":"👍","message_id":"101","by":"u1"}|}
+        ; line {|{"kind":"reaction","emoji":"👍","message_id":101}|}
+        ; line ~role:"assistant" valid
+        ; line ~extra:{|,"external_message_id":"555"|} valid
+        ; line
+            ~extra:
+              {|,"passive_quote":{"through_row_id":"a","earlier_row_ids":[],"omitted_older":0}|}
+            valid
+        ])
+
+(* A window of four rows keeps one conversation row. Reaction rows take none of
+   that room. *)
+let test_a_reaction_takes_no_conversation_room () =
+  let base_dir = temp_base_path "keeper-chat-store-reaction-window" in
+  Fun.protect
+    ~finally:(fun () -> remove_tree base_dir)
+    (fun () ->
+      let keeper_name = "keeper-reaction-window" in
+      let append ?disposition key content =
+        K.append_user_message_once ~base_dir ~keeper_name
+          ~delivery_key:
+            (Keeper_chat_delivery_identity.Connector_message (request_id key))
+          ~content
+          ~speaker:
+            { K.speaker_id = Some "u1"; speaker_name = Some "ann";
+              speaker_authority = K.External }
+          ?disposition
+          ()
+        |> appended_row_id
+      in
+      let react key =
+        append
+          ~disposition:(K.Reaction_row { emoji = "👍"; reacted_message_id = "101" })
+          key "reacted 👍 to message_id 101"
+      in
+      let message = append "window-message" "hello" in
+      let first = react "window-reaction-1" in
+      let second = react "window-reaction-2" in
+      let page : K.page = K.load_page ~base_dir ~keeper_name ~max_total:4 () in
+      Alcotest.(check (list string)) "the message stays beside the reactions"
+        [ message; first; second ]
+        (List.map (fun (row : K.chat_message) -> row.id) page.messages))
 
 let test_failure_completed_output_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-failure-output" in
@@ -4881,6 +5005,10 @@ let () =
             test_passive_quote_bounds_and_errors;
           Alcotest.test_case "passive quote row contract" `Quick
             test_passive_quote_row_contract;
+          Alcotest.test_case "reaction row contract" `Quick
+            test_reaction_row_contract;
+          Alcotest.test_case "a reaction takes no conversation room" `Quick
+            test_a_reaction_takes_no_conversation_room;
           Alcotest.test_case "completed output survives failure reload" `Quick
             test_failure_completed_output_roundtrip;
           Alcotest.test_case "failure after reply preserves terminal authority" `Quick

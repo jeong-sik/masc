@@ -138,15 +138,25 @@ val keeper_speaker : Keeper_identity.Keeper_id.t -> speaker
     [speaker_name] both carry the Keeper id, since a Keeper has exactly one
     name. *)
 
+(** A reaction someone put on a Discord message. The row that records it is
+    not that message: it has no [external_message_id], so nothing replies to or
+    reads it as the message. *)
+type reaction =
+  { emoji : string  (** One Unicode emoji, or a server emoji as [name:id]. *)
+  ; reacted_message_id : string
+  }
+
 (** What a persisted row is for. [Passive_row] marks conversation a Keeper
-    sits in but was not asked to answer. The writer never gives it a mention,
-    and {!Keeper_world_observation_message_scope} leaves it out of the pending
+    sits in but was not asked to answer, and [Reaction_row] a reaction on a
+    message there. The writer never gives either a mention, and
+    {!Keeper_world_observation_message_scope} leaves both out of the pending
     lanes and of the recent direct conversation. Transcript reads such as
-    [keeper_surface_read] return it like any other row. A row with no persisted
-    disposition is [Conversation]. *)
+    [keeper_surface_read] return them like any other row. A row with no
+    persisted disposition is [Conversation]. *)
 type disposition =
   | Conversation
   | Passive_row
+  | Reaction_row of reaction
 
 (** The passive rows a triggered turn quoted, recorded on its user row.
     [through_row_id] is the newest of them and [earlier_row_ids] are the others,

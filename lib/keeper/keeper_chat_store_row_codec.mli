@@ -54,6 +54,15 @@ val encode_line :
   ?passive_quote:passive_quote ->
   unit -> string
 
+val reaction_of_json : Yojson.Safe.t -> (reaction, string) result
+(** The ["disposition"] object of a reaction row. Exactly [kind]
+    ["reaction"], a nonblank [emoji] and a nonblank [message_id]; anything else
+    is [Error]. *)
+
+val check_reaction : reaction -> (unit, string) result
+(** The rule {!reaction_of_json} reads by, for a writer to apply before it
+    appends. *)
+
 val passive_quote_of_json : Yojson.Safe.t -> (passive_quote, string) result
 
 val check_passive_quote : passive_quote -> (unit, string) result

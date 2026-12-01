@@ -42,7 +42,9 @@ type ambient_outcome =
   | Ambient_recorded_passive
       (** Recorded as a passive chat row: no queue entry and no wake. *)
   | Ambient_record_failed
-      (** The passive chat row could not be written. *)
+      (** The passive or reaction chat row could not be written. *)
+  | Ambient_recorded_reaction
+      (** A reaction was recorded as a chat row: no queue entry and no wake. *)
 
 type reply_outcome =
   | Reply_empty

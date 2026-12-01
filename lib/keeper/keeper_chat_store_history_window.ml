@@ -5,8 +5,8 @@ open Keeper_chat_store_line_decode
 
 (* Window bounds for [load]. [max_history] counts user/assistant
    messages only, so tool lines never shrink the visible conversation
-   depth. The rest of [max_total_lines] bounds every other row (tool rows and
-   system receipts) so a tool-heavy turn cannot blow up the payload; the
+   depth. The rest of [max_total_lines] bounds every other row (tool rows,
+   system receipts and reaction rows) so a tool-heavy turn cannot blow up the payload; the
    two together keep the window at or under [max_total_lines]. The bound
    used to be applied to the whole window from its oldest row, which made
    the tool rows shrink the conversation after all: one keeper whose every
@@ -20,9 +20,15 @@ let max_total_lines = 400
 
 let is_tool_message (msg : chat_message) = Role.equal msg.role Role.Tool
 
+(* A reaction row is written as a user row and is not a message. It counts with
+   the other rows, so reactions never push a message out of the window. *)
 let is_history_primary (msg : chat_message) =
-  Role.equal msg.role Role.User || Role.equal msg.role Role.Assistant
-  || Role.equal msg.role Role.Request_failure
+  match msg.disposition with
+  | Reaction_row _ -> false
+  | Conversation | Passive_row ->
+    (match msg.role with
+     | Role.User | Role.Assistant | Role.Request_failure -> true
+     | Role.System | Role.Tool -> false)
 ;;
 
 (* Old rows without either causal identity can become unrenderable when a

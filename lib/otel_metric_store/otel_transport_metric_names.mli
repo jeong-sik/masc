@@ -52,9 +52,11 @@ val metric_discord_gateway_reconnect_outcomes : string
      receipt_reaction_error]. *)
 val metric_discord_inbound_dispatch : string
 
-(** Ambient Discord messages that did not trigger a turn.
+(** Ambient Discord messages that did not trigger a turn, and reactions.
     Labels: [outcome] =
-    [recorded | dropped_unbound | dropped_empty | dropped_too_long]. *)
+    [recorded | binding_store_error | dropped_unbound | dropped_empty |
+     dropped_too_long | ignored_by_binding | recorded_passive | record_failed |
+     recorded_reaction]. *)
 val metric_discord_ambient_record : string
 
 (** Discord REST replies attempted by the gateway reply path.

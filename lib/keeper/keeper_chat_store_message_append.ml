@@ -333,7 +333,12 @@ let append_user_message_once
   let quote_check =
     match disposition, passive_quote with
     | Passive_row, Some _ -> Error "a passive row cannot carry a passive quote"
+    | Reaction_row _, Some _ -> Error "a reaction row cannot carry a passive quote"
     | (Passive_row | Conversation), None -> Ok ()
+    | Reaction_row reaction, None ->
+      (match external_message_id with
+       | None -> check_reaction reaction
+       | Some _ -> Error "a reaction row has no message id of its own")
     | Conversation, Some quote -> check_passive_quote quote
   in
   match quote_check with
@@ -366,7 +371,7 @@ let append_user_message_once
         ?workspace_id
         ?speaker
         ~mentions:(match disposition, mention_policy with
-          | Passive_row, (Parse_mentions | Passive_context) -> []
+          | (Passive_row | Reaction_row _), (Parse_mentions | Passive_context) -> []
           | Conversation, Passive_context -> []
           | Conversation, Parse_mentions -> user_line_mentions ~extra_mentions content)
         ~provenance

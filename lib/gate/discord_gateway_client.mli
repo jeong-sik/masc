@@ -61,8 +61,12 @@ type gateway_event = Discord_gateway_state.dispatched_event =
   | Reaction_add of
       { channel_id : string
       ; message_id : string
+      ; guild_id : string option
       ; user_id : string
+      ; reactor_name : string option
       ; emoji : string
+      ; message_author_id : string option
+      ; bot_user_id : string option
       }
   | Thread_tracked of
       { thread_id : string
@@ -102,7 +106,7 @@ val run :
     [sw] is closed.
 
     [on_ambient] receives [Message_create] events that fail
-    [trigger_policy] but are not the bot's own echo:
+    [trigger_policy], and every [Reaction_add], except the bot's own:
     record-only delivery — the handler persists the line to the bound
     keeper's lane history and must not start a turn.
 

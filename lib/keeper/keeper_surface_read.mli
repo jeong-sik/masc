@@ -53,9 +53,10 @@ type connector_bindings =
     - [messages]: every matching row in [page], in append order, each with
       role/content/ts and speaker fields when present, plus a [source]
       response field holding the row's [Surface_ref.lane_label] — the
-      same field vocabulary as the REST history endpoint.
-    - [participants]: roster folded over all loaded lane rows, sorted by
-      [last_seen] descending.
+      same field vocabulary as the REST history endpoint. A reaction row also
+      has [reaction] [{emoji, message_id}].
+    - [participants]: roster folded over the loaded lane rows that are not
+      reaction rows, sorted by [last_seen] descending.
     - [next_cursor] is the store page's opaque cursor, or JSON null when
       the prefix is exhausted. [has_more] is derived from its presence.
       Pass it as the next call's [cursor], including after an empty lane

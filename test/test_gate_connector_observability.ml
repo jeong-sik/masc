@@ -78,6 +78,7 @@ let test_ambient_outcome_labels () =
     ; Shared.Ambient_ignored_by_binding, "ignored_by_binding"
     ; Shared.Ambient_recorded_passive, "recorded_passive"
     ; Shared.Ambient_record_failed, "record_failed"
+    ; Shared.Ambient_recorded_reaction, "recorded_reaction"
     ]
 ;;
 

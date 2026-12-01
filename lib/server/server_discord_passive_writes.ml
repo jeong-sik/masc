@@ -1,10 +1,12 @@
+type item = Message | Reaction of { user_id : string; emoji : string }
+
 type scope =
   | All
-  | One of { conversation_id : string; message_id : string }
+  | One of { conversation_id : string; message_id : string; item : item }
   | Before of { conversation_id : string; trigger_message_id : string }
 
 module Message = Map.Make (struct
-    type t = string * string
+    type t = string * string * item
 
     let compare = Stdlib.compare
   end)
@@ -29,9 +31,9 @@ let transcript ~base_path ~keeper_name =
   Keeper_chat_store.chat_path ~base_dir:base_path ~keeper_name
 ;;
 
-let add ~base_path ~keeper_name ~conversation_id ~message_id run =
+let add ~base_path ~keeper_name ~conversation_id ~message_id ?(item = Message) run =
   let key = transcript ~base_path ~keeper_name in
-  let message = conversation_id, message_id in
+  let message = conversation_id, message_id, item in
   Stdlib.Mutex.protect lists_mutex (fun () ->
     let pending =
       match Hashtbl.find_opt lists key with
@@ -53,14 +55,14 @@ let writes_through pending ~last ~scope =
   let selected =
     match scope with
     | All -> Message.to_list writes
-    | One { conversation_id; message_id } ->
-      let key = conversation_id, message_id in
+    | One { conversation_id; message_id; item } ->
+      let key = conversation_id, message_id, item in
       (match Message.find_opt key writes with
        | None -> []
        | Some write -> [ key, write ])
     | Before { conversation_id; trigger_message_id } ->
       Message.to_list writes
-      |> List.filter (fun ((conversation, message_id), _) ->
+      |> List.filter (fun ((conversation, message_id, _), _) ->
         String.equal conversation conversation_id
         && Keeper_passive_context.message_precedes_trigger ~trigger_message_id message_id)
   in

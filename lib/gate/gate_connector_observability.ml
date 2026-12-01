@@ -34,6 +34,7 @@ type ambient_outcome =
   | Ambient_ignored_by_binding
   | Ambient_recorded_passive
   | Ambient_record_failed
+  | Ambient_recorded_reaction
 
 type reply_outcome =
   | Reply_empty
@@ -64,6 +65,7 @@ let ambient_outcome_label = function
   | Ambient_ignored_by_binding -> "ignored_by_binding"
   | Ambient_recorded_passive -> "recorded_passive"
   | Ambient_record_failed -> "record_failed"
+  | Ambient_recorded_reaction -> "recorded_reaction"
 
 let reply_outcome_label = function
   | Reply_empty -> "empty"

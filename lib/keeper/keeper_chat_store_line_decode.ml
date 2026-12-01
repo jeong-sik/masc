@@ -327,6 +327,16 @@ let parse_json_decoded ~file_path json : parsed_line =
       match Json_util.assoc_member_opt "disposition" json with
       | None -> Ok Conversation
       | Some (`String "passive") -> Ok Passive_row
+      | Some (`Assoc _ as reaction) ->
+        (* A reaction row is a user row. It is not the message the reaction was
+           put on, so it may not carry a message id of its own. *)
+        (match Role.of_label role_label, external_message_id with
+         | Some Role.User, None ->
+           Result.map (fun reaction -> Reaction_row reaction) (reaction_of_json reaction)
+         | Some Role.User, Some _ -> Error "a reaction row has no message id of its own"
+         | ( ( Some (Role.Assistant | Role.System | Role.Tool | Role.Request_failure)
+             | None )
+           , (Some _ | None) ) -> Error "a reaction row is a user row")
       | Some other ->
           Error
             (Printf.sprintf "unknown chat row disposition %s"
@@ -342,8 +352,8 @@ let parse_json_decoded ~file_path json : parsed_line =
         (match disposition, Role.of_label role_label with
          | Ok Conversation, Some Role.User ->
            Result.map Option.some (passive_quote_of_json quote_json)
-         | Ok Passive_row, Some Role.User
-         | ( Ok (Conversation | Passive_row)
+         | Ok (Passive_row | Reaction_row _), Some Role.User
+         | ( Ok (Conversation | Passive_row | Reaction_row _)
            , ( Some (Role.Assistant | Role.System | Role.Tool | Role.Request_failure)
              | None ) )
          | Error _, _ -> Error "passive_quote belongs only to a conversation user row")

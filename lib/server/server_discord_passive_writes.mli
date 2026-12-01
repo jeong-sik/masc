@@ -5,9 +5,11 @@
     Pending writes are process-local. A restart can lose a message whose
     transcript row was not committed. *)
 
+type item = Message | Reaction of { user_id : string; emoji : string }
+
 type scope =
   | All
-  | One of { conversation_id : string; message_id : string }
+  | One of { conversation_id : string; message_id : string; item : item }
   | Before of { conversation_id : string; trigger_message_id : string }
 
 val add :
@@ -15,9 +17,10 @@ val add :
   keeper_name:string ->
   conversation_id:string ->
   message_id:string ->
+  ?item:item ->
   (unit -> (unit, string) result) ->
   unit
-(** Registers one write per pending Discord message identity. The callback
+(** Registers one write per pending message or distinct reaction. The callback
     runs outside the registry lock. *)
 
 val write_pending :

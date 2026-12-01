@@ -482,6 +482,31 @@ let test_what_an_answer_means () =
         ]))
 ;;
 
+(* The installation publishes a body of up to
+   [Tool_blob_store.max_served_bytes], and the JSON writer makes two bytes of a
+   newline, so a document of 17 MiB of newlines is an answer of more than
+   32 MiB. A list keeps the limit of 32 MiB. *)
+let test_a_document_longer_than_other_answers_is_read () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      let content = String.make (17 * 1024 * 1024) '\n' in
+      let body = Yojson.Safe.to_string (`Assoc [ "content", `String content ]) in
+      Stub.answers origin (fun (_ : string) -> 200, body);
+      let read request =
+        match S.fetch source ~clock request with
+        | Ok json ->
+          let read_content = Yojson.Safe.Util.(to_string (member "content" json)) in
+          if String.equal read_content content then "the whole body" else "another body"
+        | Error _ as error -> outcome error
+      in
+      Alcotest.(check string)
+        "a document"
+        "the whole body"
+        (read (asked "an artifact" (S.artifact ~revision:None ~id:an_artifact_id)));
+      Alcotest.(check string) "a list" "unavailable" (read S.artifacts)))
+;;
+
 (* The bearer goes to the configured origin only: a redirect to another
    listener is not followed. *)
 let test_a_redirect_is_not_followed () =
@@ -548,6 +573,8 @@ let () =
         ; Alcotest.test_case "token read each time" `Quick test_the_token_is_read_for_each_request
         ; Alcotest.test_case "no token" `Quick test_nothing_is_sent_without_a_token
         ; Alcotest.test_case "statuses" `Quick test_what_an_answer_means
+        ; Alcotest.test_case "a long document" `Quick
+            test_a_document_longer_than_other_answers_is_read
         ; Alcotest.test_case "redirect" `Quick test_a_redirect_is_not_followed
         ; Alcotest.test_case "down" `Quick test_an_installation_that_is_down
         ] )

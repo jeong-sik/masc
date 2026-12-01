@@ -157,6 +157,7 @@ artifacts = []       # artifact id
 - 글, sub-board, wiki, artifact, 첨부처럼 하나를 묻는 경로에 원본이 404 로 답하면 404 `not_found` 다. 목록의 404 는 원본에 그 경로가 없다는 뜻이라(원본이 아직 옛 빌드다) `502 shared_source_unavailable` 이다.
 - 원본의 401·403 과, 보낼 token 을 읽지 못한 경우는 `502 shared_source_unauthorized` 다. 401 이나 403 으로 답하면 dashboard 가 구성원의 session 이 끝난 것으로 읽는다.
 - 그 밖의 2xx 가 아닌 답, JSON 이 아닌 답, 연결 실패는 `502 shared_source_unavailable` 이다. 원본의 오류 body 는 넘기지 않는다. 자기 base path 로 되돌아가 읽지 않는다.
+- 원본의 답은 32 MiB 까지 읽고, 넘으면 `502 shared_source_unavailable` 이다. artifact 문서는 본문(최대 32 MiB, `Tool_blob_store.max_served_bytes`)을 JSON 문자열 하나로 싣고, 문자열은 escape 만큼 길어진다. 그래서 문서만 본문 상한의 6배(제어 문자 하나가 `\u001f` 여섯 바이트)에 32 MiB 를 더한 크기까지 읽는다.
 
 ### 3.6 화면
 
@@ -235,4 +236,4 @@ artifacts = []       # artifact id
 - 2026-12-01: artifact 칸을 적었다. `url` 은 dashboard 안의 상대 경로이고, 문서의 `?revision` 은 지금 revision 만 받는다. 원본 artifact 경로의 목록은 고른 id 의 metadata 만 읽는다.
 - 2026-12-01: 계정 서버의 wiki relay 를 구현하며 3.5 에 wiki 질문의 query 이름과 검색어·slug 판정을 적었다.
 - 2026-12-01: 원본 첨부 route 의 답을 정리했다. 가리키는 기록을 다 찾아보지 못했으면 404 대신 503 이고, 고른 hearth 와 wiki 쪽이 없으면 첨부를 읽지 않는다. wiki 쪽을 고칠 수 있는 이의 digest 위험을 5 에 더했다.
-- 2026-12-01: 계정 서버의 artifact relay 를 구현하며 3.5 에 revision 과 id 판정을 적었다.
+- 2026-12-01: 계정 서버의 artifact relay 를 구현하며 3.5 에 revision 과 id 판정, 원본 답의 크기 상한을 적었다.

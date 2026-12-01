@@ -92,10 +92,13 @@ let origin_to_string t = Uri.to_string t.origin
 (* ---- the questions ---- *)
 
 (* What an answer of 404 means: a record that is not there, or, for a list the
-   installation always answers, a route that is not there. *)
+   installation always answers, a route that is not there. A [Document] is a
+   record whose answer holds the whole body of an artifact, so its answer may
+   be longer than the others. *)
 type shape =
   | Listing
   | Record
+  | Document
 
 type request =
   { shape : shape
@@ -196,7 +199,7 @@ let artifact ~revision ~id =
         ~some:(fun number -> [ "revision", [ string_of_int number ] ])
         revision
     in
-    Some { shape = Record; path = Printf.sprintf "%s/%s" artifacts_path id; query })
+    Some { shape = Document; path = Printf.sprintf "%s/%s" artifacts_path id; query })
   else None
 ;;
 
@@ -216,10 +219,26 @@ type failure =
   | Unauthorized of string
   | Unavailable of string
 
-(* A page of 200 posts is the most the installation answers. This is 160 KiB a
-   post, far above a post of a Keeper, and an answer over it is a server that
+(* A page of 200 posts is the most a list or a record answers. This is 160 KiB
+   a post, far above a post of a Keeper, and an answer over it is a server that
    is not the installation. *)
 let max_answer_bytes = 32 * 1024 * 1024
+
+(* A document carries the whole body of a revision as one JSON string. The
+   installation publishes a body of at most [Tool_blob_store.max_served_bytes],
+   and the JSON writer makes at most six bytes of one byte, as it writes a
+   control character as [\u001f]. The other columns fit in
+   [max_answer_bytes]. *)
+let max_json_bytes_per_byte = 6
+
+let max_document_answer_bytes =
+  (max_json_bytes_per_byte * Tool_blob_store.max_served_bytes) + max_answer_bytes
+;;
+
+let answer_limit = function
+  | Listing | Record -> max_answer_bytes
+  | Document -> max_document_answer_bytes
+;;
 
 (* The token is read for each request: a credential issued after the boot is
    the one the next request sends. Surrounding whitespace is not part of a
@@ -242,11 +261,11 @@ let is_success status = status >= 200 && status < 300
 
 let failure_of_status shape ~status =
   match status, shape with
-  | 404, Record -> No_such_record
+  | 404, (Record | Document) -> No_such_record
   | 404, Listing -> Unavailable "the installation has no such route (404)"
-  | (401 | 403), (Listing | Record) ->
+  | (401 | 403), (Listing | Record | Document) ->
     Unauthorized (Printf.sprintf "the installation refused the token (%d)" status)
-  | _, (Listing | Record) ->
+  | _, (Listing | Record | Document) ->
     Unavailable (Printf.sprintf "the installation answered %d" status)
 ;;
 
@@ -256,7 +275,7 @@ let fetch t ~clock request =
     Masc_http_client.request
       ~clock
       ~timeout_sec:Masc_http_client.default_request_timeout_sec
-      ~max_body_bytes:max_answer_bytes
+      ~max_body_bytes:(answer_limit request.shape)
       ~method_:`GET
       ~url:(Uri.to_string (uri_of_request t request))
       ~headers:[ "authorization", "Bearer " ^ token; "accept", "application/json" ]

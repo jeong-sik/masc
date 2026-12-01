@@ -104,7 +104,9 @@ type failure =
 (** The answer of the installation as JSON, which is parsed and not passed
     through as written. A 404 for a list is {!Unavailable}: the installation
     always answers its lists, so a 404 there means it has no such route, as an
-    installation that was not upgraded. *)
+    installation that was not upgraded. An answer longer than 32 MiB is
+    {!Unavailable} too, except that of an artifact document, which may hold a
+    body of {!Tool_blob_store.max_served_bytes} written as a JSON string. *)
 val fetch
   :  t
   -> clock:float Eio.Time.clock_ty Eio.Resource.t

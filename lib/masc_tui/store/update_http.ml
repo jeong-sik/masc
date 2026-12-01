@@ -1593,11 +1593,32 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       if not matches_selection then (m, [])
       else
-        let personal_keepers =
+        let pk0 =
           Personal_keepers_store.apply_conversation ~observed_at:now ~keeper_id
             snap m.personal_keepers
         in
-        ({ m with personal_keepers }, [])
+        let personal_keepers, followup_cmds =
+          match conversation_id with
+          | None -> (
+              match
+                Personal_keepers_store.fallback_history_conversation_id pk0
+              with
+              | Some hist_cid ->
+                  ( Personal_keepers_store.set_requested_conversation
+                      (Some hist_cid) pk0
+                  , [
+                      Cmd.Http_get
+                        {
+                          epoch = m.epoch;
+                          req =
+                            Cmd.Get_auth_keeper_conversation
+                              { keeper_id; conversation_id = Some hist_cid };
+                        };
+                    ] )
+              | None -> (pk0, []))
+          | Some _ -> (pk0, [])
+        in
+        ({ m with personal_keepers }, followup_cmds)
   | Msg.Reply_auth_keeper_conversation
       {
         keeper_id;

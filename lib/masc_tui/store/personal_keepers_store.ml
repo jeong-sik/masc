@@ -124,6 +124,26 @@ let delete_target_conversation_id t =
           | None -> snap.current_conversation_id)
       | None -> None)
 
+let fallback_history_conversation_id t =
+  match conversation_for_selected t with
+  | None -> None
+  | Some snap -> (
+      match (snap.conversation_id, snap.current_conversation_id) with
+      | None, None -> (
+          let is_readable (c : Wire_personal_keepers.conversation_summary) =
+            match c.deletion with
+            | Wire_personal_keepers.Deletion_kept -> true
+            | Wire_personal_keepers.Deletion_failed -> false
+          in
+          match selected_conversation_summary t with
+          | Some c when is_readable c -> Some c.conversation_id
+          | Some _ | None ->
+              Option.map
+                (fun (c : Wire_personal_keepers.conversation_summary) ->
+                  c.conversation_id)
+                (List.find_opt is_readable snap.conversations))
+      | Some _, _ | None, Some _ -> None)
+
 let ephemeral_turns_for ~keeper_id t =
   List.filter
     (fun (e : ephemeral_turn) -> String.equal e.keeper_id keeper_id)

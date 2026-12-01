@@ -41,8 +41,18 @@ val load_bearer_token :
     otherwise read {!admin_token_path} if present and readable. Never raises
     on missing or unreadable files. *)
 
+val allow_local_admin_token_discovery : Cli_args.config -> bool
+(** [true] iff auto-discovering the local single-user
+    [<base_path>/.masc/auth/admin.token] is permitted for [cli]: requires
+    {!is_local_host} [cli.host], and refuses explicit [--url] targets unless
+    [--base-path] was also explicitly supplied. Never gates explicit [--token]
+    or [$MASC_TOKEN]. *)
+
 val endpoint_of_cli :
-  ?bearer_token:string option -> Cli_args.config -> Http_client.endpoint
+  ?getenv:(string -> string option) ->
+  ?bearer_token:string option ->
+  Cli_args.config ->
+  Http_client.endpoint
 
 val msg_error_of_http : Http_client.http_error -> Msg.http_error
 

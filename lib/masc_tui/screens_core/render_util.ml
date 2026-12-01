@@ -254,6 +254,18 @@ let freshness_pill ~(model : Model.t) ~compact =
                   (Format_val.format_duration_s age_sec)
             in
             (Glyph.Transport_stale, lbl, Theme.Status_attention))
+    | Model.Rest_polling { observed_at } ->
+        let age_suffix =
+          match snapshot_age_str ~model observed_at with
+          | Some a -> " " ^ Glyph.to_utf8 Glyph.Separator_dot ^ " " ^ a
+          | None -> ""
+        in
+        let lbl =
+          if compact then Say.resolve lang (Say.make ~ko:"REST" ~en:"REST")
+          else
+            Say.resolve lang (Say.make ~ko:"REST 폴링" ~en:"REST") ^ age_suffix
+        in
+        (Glyph.Live_working, lbl, Theme.Status_ok)
     | Model.Snapshot_only { observed_at } ->
         let lbl =
           if compact then Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAP")

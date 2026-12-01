@@ -31,6 +31,8 @@ type config = {
   lang : Say.lang;
   theme_explicit : bool;
   lang_explicit : bool;
+  url_explicit : bool;
+  base_path_explicit : bool;
   auto_start : bool;
   token : string option;
 }

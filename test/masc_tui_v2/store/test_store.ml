@@ -11205,12 +11205,12 @@ let test_feature_wave1_store_and_polish_nits () =
   let m_live = { m0 with freshness = live_fr } in
   (match Model.active_view_ssot_mode m_live with
   | Model.Live_sse _ -> ()
-  | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
+  | Model.Synced_snapshot _ | Model.Rest_polling _ | Model.Snapshot_only _ ->
       Alcotest.fail "Pulse should be Live_sse");
   let m_work = { m_live with nav = { m_live.nav with workspace = Nav.Work } } in
   (match Model.active_view_ssot_mode m_work with
   | Model.Synced_snapshot _ -> ()
-  | Model.Live_sse _ | Model.Snapshot_only _ ->
+  | Model.Live_sse _ | Model.Rest_polling _ | Model.Snapshot_only _ ->
       Alcotest.fail "Work should be Synced_snapshot");
   let m_repos =
     {
@@ -11221,7 +11221,7 @@ let test_feature_wave1_store_and_polish_nits () =
   in
   (match Model.active_view_ssot_mode m_repos with
   | Model.Snapshot_only _ -> ()
-  | Model.Live_sse _ | Model.Synced_snapshot _ ->
+  | Model.Live_sse _ | Model.Synced_snapshot _ | Model.Rest_polling _ ->
       Alcotest.fail "Infra > Repos & Changes should be Snapshot_only");
   let log_row : Wire_infra.system_log_entry =
     {

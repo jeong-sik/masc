@@ -51,6 +51,12 @@ val fresh_current_conversation_for_selected : t -> Wire_personal_keepers.convers
 val turn_retry_draft : keeper_id:string -> t -> string option
 val selected_conversation_summary : t -> Wire_personal_keepers.conversation_summary option
 val delete_target_conversation_id : t -> string option
+val fallback_history_conversation_id : t -> string option
+(** When the selected keeper's conversation snapshot has no active conversation
+    ([conversation_id = None] and [current_conversation_id = None]) but retains
+    at least one readable ([Deletion_kept]) conversation, return the selected
+    (or first) readable conversation ID so the TUI can auto-load its turns
+    instead of rendering an empty pane. Never returns a [Deletion_failed] ID. *)
 val ephemeral_turns_for : keeper_id:string -> t -> ephemeral_turn list
 
 val apply_keepers :

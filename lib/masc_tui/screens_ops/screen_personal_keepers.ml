@@ -280,11 +280,23 @@ let build_transcript_lines ~width ~lang ~theme ~bg
   | None -> ()
   | Some s ->
       if s.turns = [] && ephemeral = [] then
-        push whisper_st
-          (Say.resolve lang
-             (Say.make
-                ~ko:"대화 기록이 없습니다 — [s]로 첫 메시지를 보내세요"
-                ~en:"No turns in this conversation — press [s] to send a turn"))
+        let empty_msg =
+          match s.conversation_id with
+          | Some _ ->
+              Say.make
+                ~ko:"이 대화에 기록된 턴이 없습니다 — [s]로 첫 메시지를 보내세요"
+                ~en:"No turns in this conversation — press [s] to send a turn"
+          | None ->
+              if s.conversations = [] then
+                Say.make
+                  ~ko:"시작된 대화가 없습니다 — [s]로 첫 메시지를 보내세요"
+                  ~en:"No conversation started — press [s] to send a turn"
+              else
+                Say.make
+                  ~ko:"활성 대화가 없습니다 — [ / ] 로 이전 대화를 열거나 [s]로 새 대화를 시작하세요"
+                  ~en:"No active conversation — press [ or ] to view history, or [s] to start a new turn"
+        in
+        push whisper_st (Say.resolve lang empty_msg)
       else
         List.iter
           (fun (turn : Wire_personal_keepers.conversation_turn) ->
@@ -547,7 +559,9 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
               let hdr =
                 match snap.conversation_id with
                 | Some cid -> "Turns · " ^ cid
-                | None -> "Turns"
+                | None ->
+                    if snap.conversations = [] then "Turns"
+                    else "Turns · no active conversation"
               in
               Card.draw_hairline ~pad_x ~label:hdr ~focused:false ~bg grid
                 ~rect:inner ~y:!y ~theme;

@@ -173,6 +173,9 @@ export function KeeperRoster(props: KeeperRosterProps) {
         </div>
       </div>
 
+      ${props.roster.kind === 'value' && props.roster.refreshError && html`
+        <div class="kp-notice" role="status">마지막 목록 · 갱신 실패: ${props.roster.refreshError.message}</div>
+      `}
       ${props.roster.kind === 'loading'
         ? html`<div class="kp-empty">로스터 불러오는 중…</div>`
         : props.roster.kind === 'failed'

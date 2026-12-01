@@ -18999,6 +18999,44 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let running = reply pending [ a; other ] in
   check_preview "initial snapshot can join an earlier-arriving preview"
     (Some "new response") running keeper;
+  let refresh model =
+    frame model
+      (`Assoc [ "type", `String "dashboard_observation_changed";
+                "topic", `String "keeper_turns"; "scope", `String "workspace" ])
+  in
+  let rereading, reread_cmds = refresh running in
+  Alcotest.(check bool) "the turn observation starts a reread" true (has_fleet_read reread_cmds);
+  Alcotest.(check bool) "the reread retains the previous turn without fresh-read authority" true
+    (match rereading.fleet.turns with
+     | Observed.Value { freshness = Observed.Stale; reading = Observed.Reading _; _ } ->
+         Option.is_none (Chat_transcript.fresh_turn_state ~model:rereading ~keeper)
+         && Option.is_some (active rereading keeper)
+     | Observed.Value _ | Observed.Absent | Observed.Unreported
+     | Observed.Loading _ | Observed.Failed _ -> false);
+  let ending, _ =
+    frame rereading
+      (`Assoc [ "type", `String "keeper_turn_changed"; "name", `String keeper ])
+  in
+  Alcotest.(check bool) "a lifecycle change supersedes the pending observation" true
+    (match ending.fleet.turns with
+     | Observed.Value { reading = Observed.Reading { invalidated = true; _ }; _ } -> true
+     | Observed.Value _ | Observed.Absent | Observed.Unreported
+     | Observed.Loading _ | Observed.Failed _ -> false);
+  let failed, _ =
+    Update.step ~now:t2 rereading
+      (Msg.Http_reply { epoch = rereading.epoch; reply =
+          Msg.Reply_keeper_turns (Error (Msg.Transport Health.Timeout)) })
+  in
+  let retrying, retry_cmds = refresh failed in
+  Alcotest.(check bool) "the next read keeps the previous failure visible" true
+    (has_fleet_read retry_cmds
+     && match retrying.fleet.turns with
+        | Observed.Value { reading = Observed.Read_failed _; _ } -> true
+        | Observed.Value _ | Observed.Absent | Observed.Unreported
+        | Observed.Loading _ | Observed.Failed _ -> false);
+  Alcotest.(check bool) "a successful answer restores fresh-read authority" true
+    (Option.is_some (Chat_transcript.fresh_turn_state
+        ~model:(reply retrying [ a; other ]) ~keeper));
   Alcotest.(check (option string)) "the preview preserves the authoritative turn reference"
     (Some "trace#1") (Option.bind (active running keeper) (fun turn -> turn.turn_ref));
   check_preview "other keeper keeps its own preview" (Some "other keeper") running "beta";

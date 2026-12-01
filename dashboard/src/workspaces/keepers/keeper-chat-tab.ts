@@ -508,7 +508,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const [copiedPreKey, setCopiedPreKey] = useState<string | null>(null)
   const [waitingInventory, setWaitingInventory] = useState<KeeperWaitingInventoryData | null>(null)
   const [turnPreviews, setTurnPreviews] = useState<readonly ReceivedTurnPreview[]>([])
-  const [invalidatedSnapshot, setInvalidatedSnapshot] = useState<TurnSnapshot | undefined>()
+  const [invalidatedTurnData, setInvalidatedTurnData] = useState<
+    Extract<TurnSnapshot, { kind: 'value' }>['data'] | undefined
+  >()
   const [lastWorked, setLastWorked] = useState<Extract<KeeperObserverChatSignal, { kind: 'turn_succeeded' }> | null>(null)
 
   const chatListRef = useRef<HTMLDivElement>(null)
@@ -541,6 +543,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     readonly active: KeeperActiveTurn | null
     readonly updatedAt: number
     readonly retiredOwners: Set<string>
+    readonly currentData?: Extract<TurnSnapshot, { kind: 'value' }>['data']
   } | null>(null)
   const row = turnRead?.kind === 'value' ? turnRead.data.get(keeper.name) : undefined
   let snapshot = lastTurn.current?.keeper === keeper.name && isEpochCurrent(lastTurn.current.epoch)
@@ -558,6 +561,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     snapshot = {
       keeper: keeper.name, epoch: currentSessionEpoch(),
       active: row.active, updatedAt: turnRead.updatedAt, retiredOwners,
+      currentData: turnRead.stale ? undefined : turnRead.data,
     }
     lastTurn.current = snapshot
   }
@@ -565,7 +569,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const turnOwnerRef = useRef(activeTurn?.owner_key)
   turnOwnerRef.current = activeTurn?.owner_key
   const invalidateTurn = useCallback(() => {
-    setInvalidatedSnapshot(turnReadRef.current)
+    const read = turnReadRef.current
+    if (read?.kind === 'value') setInvalidatedTurnData(read.data)
     setTurnPreviews((previous) => previous.some((sample) => sample.live)
       ? previous.map((sample) => ({ ...sample, live: false }))
       : previous)
@@ -727,7 +732,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     resetExpandUiState()
     setWaitingInventory(null)
     setTurnPreviews([])
-    setInvalidatedSnapshot(undefined)
+    setInvalidatedTurnData(undefined)
     setLastWorked(null)
     if (switchedKeeper) {
       setMessagesState({ keeperName: keeper.name, entries: [] })
@@ -2603,8 +2608,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const liveTurnLaneLabel = activeTurn ? formatTurnLaneLabel(activeTurn.lane) : 'Keeper 턴'
   const lastObserved = effectivePreview ? formatChatTime(effectivePreview.updated_at_unix) : null
   const snapshotLive = activeTurn !== null && row?.status === 'ok' && turnRead?.kind === 'value'
-    && !turnRead.stale && turnRead !== invalidatedSnapshot
-  const turnLive = observerConnected.value && (snapshotLive || matchedPreview?.live === true)
+    && !turnRead.stale && turnRead.data !== invalidatedTurnData
+  // The cache marks data stale as soon as a refresh is requested. While the
+  // observer is connected, keep presenting the same turn until a new answer or
+  // an explicit turn/stream invalidation arrives.
+  const presentingRetainedTurn = activeTurn !== null && turnRead?.kind === 'value' && turnRead.stale
+    && turnRead.data === snapshot?.currentData && turnRead.data !== invalidatedTurnData
+  const turnLive = observerConnected.value
+    && (snapshotLive || presentingRetainedTurn || matchedPreview?.live === true)
   const turnAnimating = turnLive && liveTurnTone !== 'bad'
   const progressLabel = turnLive
     ? (turnAnimating ? 'Working' : liveTurnDoing?.phrase ?? liveTurnActivity.label)

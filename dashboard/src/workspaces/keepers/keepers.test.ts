@@ -455,6 +455,98 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps the same observed turn working during a background reread', async () => {
+    const keeper = makeRosterKeeper()
+    const turn = {
+      keeper_name: keeper.name,
+      status: 'ok',
+      turn: { owner_key: 'active-turn', lane: 'chat', started_at_unix: Date.now() / 1000 - 25 },
+    }
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    let releaseTurns!: () => void
+    let refreshStarted!: () => void
+    const delayedTurns = new Promise<void>(resolve => { releaseTurns = resolve })
+    const started = new Promise<void>(resolve => { refreshStarted = resolve })
+    let refresh = false
+    let running = true
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/mcp?sse_kind=observer') {
+        return new Response(new ReadableStream({ start: controller => { observer = controller } }),
+          { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
+      if (url.includes('/api/v1/keepers/turns')) {
+        if (refresh) {
+          refreshStarted()
+          await delayedTurns
+        }
+        return Response.json({ keepers: [running ? turn : { ...turn, turn: null }] })
+      }
+      return Response.json({ operations: [], messages: [], rows: [] })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const status = () => view.container.querySelector('.kp-turn-progress-active strong')?.textContent
+    await waitFor(() => expect(status()).toBe('Working'))
+
+    refresh = true
+    let read!: Promise<void>
+    try {
+      await act(async () => {
+        read = loadKeeperRoster('sse')
+        await started
+      })
+      expect(status()).toBe('Working')
+    } finally {
+      releaseTurns()
+      await read
+    }
+
+    await waitFor(() => expect(status()).toBe('Working'))
+    observer.close()
+    await stream
+    await waitFor(() => expect(status()).toBe('마지막 확인'))
+    running = false
+    await act(async () => { await loadKeeperRoster('sse') })
+    await waitFor(() => expect(status()).toBeUndefined())
+  })
+
+  it('retains the mounted Keeper chat and draft on a retryable roster refresh failure', async () => {
+    const keeper = makeRosterKeeper()
+    let status = 200
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/gate/keepers')) {
+        return status === 200 ? Response.json({ keepers: [keeper] })
+          : Response.json({ error: 'roster unavailable' }, { status })
+      }
+      return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
+    }))
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const composer = () => view.container.querySelector<HTMLTextAreaElement>('.kp-textarea')
+    await waitFor(() => expect(composer()).not.toBeNull())
+    const first = composer()!
+    fireEvent.input(first, { target: { value: 'unsent draft' } })
+
+    status = 503
+    await act(async () => { await loadKeeperRoster('sse') })
+    expect(view.getByText(/마지막 목록 · 갱신 실패/)).toBeTruthy()
+    expect(composer()).toBe(first)
+    expect(first.value).toBe('unsent draft')
+
+    status = 200
+    await act(async () => { await loadKeeperRoster('sse') })
+    expect(view.queryByText(/마지막 목록 · 갱신 실패/)).toBeNull()
+    expect(composer()).toBe(first)
+    expect(first.value).toBe('unsent draft')
+
+    status = 404
+    await act(async () => { await loadKeeperRoster('sse') })
+    expect(composer()).toBeNull()
+  })
+
   // #55067: a turn that has waited 9.9 hours read the same as one that just
   // began until the roster row carried its elapsed time.
   it('shows a running turn\'s elapsed time on its roster row', () => {

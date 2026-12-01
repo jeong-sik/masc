@@ -471,7 +471,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
   | Wire_observer.Dataset_other _ ->
       (m, [])
 
-let apply_observation_changed (m : Model.t)
+let apply_observation_changed ~now (m : Model.t)
     (payload : Sse_event.Types.dashboard_observation_changed_payload) =
   let e = m.epoch in
   match payload.topic with
@@ -517,7 +517,6 @@ let apply_observation_changed (m : Model.t)
   | `Keeper_composite | `Keeper_runtime_trace ->
       apply_dataset_invalidation m Wire_observer.Dataset_keepers
   | `Keeper_turns ->
-      let fleet = { m.fleet with turns = Observed.invalidate m.fleet.turns } in
       let wants_turns =
         match Model.active_inspector m with
         | Some _ -> false
@@ -528,8 +527,19 @@ let apply_observation_changed (m : Model.t)
                 Nav.equal_infra_tab m.infra.active_tab Nav.Infra_activity_logs
             | Nav.Work | Nav.Knowledge | Nav.Runtime -> false)
       in
-      let cmds = if wants_turns then [ get_cmd e Cmd.Get_keeper_turns ] else [] in
-      ({ m with fleet }, cmds)
+      let req = Cmd.Get_keeper_turns in
+      let send_read = wants_turns && Rbac_policy.can_fetch_get m.auth_session req in
+      let turns = Observed.invalidate m.fleet.turns in
+      let turns =
+        match m.fleet.turns with
+        | Observed.Value { freshness = Observed.Fresh; reading = Observed.Idle; _ }
+          when send_read ->
+            Observed.reserve (Cmd.read_of_get ~epoch:e ~now req) turns
+        | Observed.Value _ | Observed.Loading _ | Observed.Absent
+        | Observed.Failed _ | Observed.Unreported -> turns
+      in
+      let cmds = if send_read then [ get_cmd e req ] else [] in
+      ({ m with fleet = { m.fleet with turns } }, cmds)
   | `Keeper_sandbox -> (
       match payload.scope with
       | `Keeper keeper | `Operation { keeper_name = keeper; _ } ->
@@ -801,9 +811,9 @@ let apply_internal_agent_runs_changed (m : Model.t)
   let next = { m with runtime = rt } in
   (next, queue_cmds @ View_fetches.internal_agent_run_fetches next)
 
-let apply_observer_event (m : Model.t) = function
+let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Observation_changed payload ->
-      apply_observation_changed m payload
+      apply_observation_changed ~now m payload
   | Wire_observer.Dataset_changed ds -> apply_dataset_invalidation m ds
   | Wire_observer.Agent_core ev -> apply_agent_core m ev
   | Wire_observer.Keeper_heartbeat { keeper; in_turn; at_unix; _ } ->
@@ -1282,7 +1292,7 @@ let apply_sse_event ~now (m : Model.t) = function
       let m' = { m with freshness } in
       match delivery.decoded with
       | Wire_observer.Event ev ->
-          let next, cmds = apply_observer_event m' ev in
+          let next, cmds = apply_observer_event ~now m' ev in
           (next, Rbac_policy.filter_cmds next.auth_session cmds)
       | Wire_observer.Undecodable reason ->
           let incidents, _ =

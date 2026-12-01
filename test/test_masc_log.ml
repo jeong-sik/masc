@@ -358,12 +358,99 @@ let test_publication_hook_observes_actual_ring_overwrite () =
           (List.length (Log.Ring.recent ~module_filter:module_name ()))
     | rows -> Alcotest.failf "expected one actual overwrite, got %d" (List.length rows))
 
+let test_recent_filter_ci_categories_and_zero_alloc_miss () =
+  Console_sink.For_testing.set_writer (Some (fun _ -> ()));
+  Fun.protect
+    ~finally:(fun () -> Console_sink.For_testing.set_writer None)
+    (fun () ->
+      let baseline = latest_seq () in
+      let all_cats =
+        [
+          (Log.Fsm, "fsm-msg");
+          (Log.Lifecycle, "lifecycle-msg");
+          (Log.Directive, "directive-msg");
+          (Log.Heartbeat, "heartbeat-msg");
+          (Log.Tool, "tool-msg");
+          (Log.Routine, "routine-msg");
+          (Log.Boundary, "boundary-msg");
+          (Log.Turn, "turn-msg");
+          (Log.Broadcast, "broadcast-msg");
+        ]
+      in
+      List.iter
+        (fun (cat, msg) ->
+          Log.emit Log.Warn ~module_name:"MixedCaseMod" ~category:cat msg)
+        all_cats;
+      Log.emit Log.Error ~module_name:"MixedCaseMod" "uncat-err";
+      Log.emit Log.Info ~module_name:"MixedCaseMox" ~category:Log.Tool "same-len-other";
+      Log.emit Log.Warn ~module_name:"Short" ~category:Log.Tool "diff-len-other";
+      (* Case-insensitive ASCII matching with same-length and diff-length misses. *)
+      let ci_hits =
+        Log.Ring.recent ~limit:50 ~since_seq:baseline
+          ~module_filter:"mIxEdCaSeMoD" ~order:`Oldest_first ()
+      in
+      Alcotest.(check int) "all 10 MixedCaseMod entries matched case-insensitively"
+        10 (List.length ci_hits);
+      (* Every closed category bit selects only its own entry. *)
+      List.iter
+        (fun (cat, expected_msg) ->
+          let hits =
+            Log.Ring.recent ~limit:10 ~since_seq:baseline
+              ~module_filter:"mixedcasemod"
+              ~categories:[ Log.Category cat ] ()
+          in
+          Alcotest.(check (list string))
+            ("category bit " ^ expected_msg)
+            [ expected_msg ]
+            (List.map (fun (e : Log.Ring.entry) -> e.message) hits))
+        all_cats;
+      (* Uncategorized selector and exclude_categories composition. *)
+      let uncat =
+        Log.Ring.recent ~limit:10 ~since_seq:baseline
+          ~module_filter:"MIXEDCASEMOD"
+          ~min_level:(Log.level_to_int Log.Error)
+          ~categories:[ Log.Uncategorized ] ()
+      in
+      Alcotest.(check (list string)) "uncategorized + Error filter"
+        [ "uncat-err" ]
+        (List.map (fun (e : Log.Ring.entry) -> e.message) uncat);
+      (* Empty categories list and contradictory include/exclude both return []. *)
+      Alcotest.(check int) "empty categories returns empty" 0
+        (List.length
+           (Log.Ring.recent ~limit:10 ~since_seq:baseline ~categories:[] ()));
+      Alcotest.(check int) "disjoint include/exclude returns empty" 0
+        (List.length
+           (Log.Ring.recent ~limit:10 ~since_seq:baseline
+              ~categories:[ Log.Category Log.Tool ]
+              ~exclude_categories:[ Log.Category Log.Tool ] ()));
+      Alcotest.(check int) "non-positive limit returns empty" 0
+        (List.length
+           (Log.Ring.recent ~limit:0 ~since_seq:baseline ()));
+      (* Allocation regression guard: a full-ring scan on an absent module with
+         category filters must allocate O(1) words, not O(capacity) strings. *)
+      for _ = 1 to 2000 do
+        Log.emit Log.Info ~module_name:"Keeper" ~category:Log.Routine "fill"
+      done;
+      let before_words = Gc.minor_words () in
+      let miss =
+        Log.Ring.recent ~limit:12 ~module_filter:"AbsentModuleFilter"
+          ~categories:[ Log.Category Log.Tool; Log.Uncategorized ]
+          ~exclude_categories:[ Log.Category Log.Routine ] ()
+      in
+      let alloc_words = Gc.minor_words () -. before_words in
+      Alcotest.(check int) "absent module returns 0 entries" 0 (List.length miss);
+      Alcotest.(check bool)
+        (Printf.sprintf "scan allocated %.0f words (expected O(1) < 256)" alloc_words)
+        true (alloc_words < 256.0))
+
 let () =
   Alcotest.run "Masc_log" [
     ( "ring",
       [
         Alcotest.test_case "publication hook observes the actual capacity overwrite" `Quick
           test_publication_hook_observes_actual_ring_overwrite;
+        Alcotest.test_case "recent filter case-insensitive module, bitmask categories, and O(1) miss alloc" `Quick
+          test_recent_filter_ci_categories_and_zero_alloc_miss;
         Alcotest.test_case "legacy traceln records metadata" `Quick
           test_legacy_traceln_records_metadata;
         Alcotest.test_case "recent since_seq returns only new entries" `Quick

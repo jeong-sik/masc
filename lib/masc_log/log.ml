@@ -72,11 +72,40 @@ let category_selector_of_string_opt s =
   | "uncategorized" -> Some Uncategorized
   | name -> Option.map (fun category -> Category category) (category_of_string_opt name)
 
-let selects selector (category : category option) =
-  match selector, category with
-  | Uncategorized, None -> true
-  | Category wanted, Some actual -> wanted = actual
-  | Uncategorized, Some _ | Category _, None -> false
+let category_bit = function
+  | Fsm -> 1 lsl 0
+  | Lifecycle -> 1 lsl 1
+  | Directive -> 1 lsl 2
+  | Heartbeat -> 1 lsl 3
+  | Tool -> 1 lsl 4
+  | Routine -> 1 lsl 5
+  | Boundary -> 1 lsl 6
+  | Turn -> 1 lsl 7
+  | Broadcast -> 1 lsl 8
+
+let uncategorized_bit = 1 lsl 9
+let all_categories_mask = (1 lsl 10) - 1
+
+let category_opt_bit = function
+  | None -> uncategorized_bit
+  | Some category -> category_bit category
+
+let selector_bit = function
+  | Uncategorized -> uncategorized_bit
+  | Category category -> category_bit category
+
+let selectors_mask selectors =
+  List.fold_left (fun mask selector -> mask lor selector_bit selector) 0 selectors
+
+let rec equal_ascii_ci_at lower s len idx =
+  idx = len
+  || (Char.equal
+        (Char.lowercase_ascii (String.unsafe_get s idx))
+        (String.unsafe_get lower idx)
+      && equal_ascii_ci_at lower s len (idx + 1))
+
+let equal_ascii_ci_prelower ~lower ~lower_len s =
+  String.length s = lower_len && equal_ascii_ci_at lower s lower_len 0
 
 (** Current log level (Atomic for thread safety in OCaml 5) *)
 let current_level = Atomic.make 1 (* Info = 1 *)
@@ -1157,9 +1186,9 @@ module Ring = struct
       ?exclude_categories
       () : entry list =
     let t = Atomic.get total in
-    if t = 0 then []
+    if t = 0 || limit <= 0 then []
     else begin
-      let start = max (Atomic.get first_seq) (t - capacity) in
+      let start = max 0 (max (Atomic.get first_seq) (t - capacity)) in
       (* [since_seq] raises the lower bound (entries strictly newer than the
          cursor); [before_seq] lowers the upper bound (entries strictly older
          than the cursor). The slot of scan index [i] holds the entry of
@@ -1178,38 +1207,50 @@ module Ring = struct
         | Some seq -> min (t - 1) (seq - 1)
         | None -> t - 1
       in
-      let entries = ref [] in
-      let count = ref 0 in
-      let i = ref upper in
-      while !i >= start && !count < limit do
-        let e = buf.(!i mod capacity) in
-        let retained = e.seq = !i in
-        let level_ok = level_to_int e.level >= min_level in
-        let module_ok = module_filter = "" ||
-          String.lowercase_ascii e.module_name =
-          String.lowercase_ascii module_filter in
-        let category_ok =
-          match categories with
-          | None -> true
-          | Some selectors ->
-              List.exists (fun selector -> selects selector e.category) selectors
+      let include_mask =
+        match categories with
+        | None -> all_categories_mask
+        | Some selectors -> selectors_mask selectors
+      in
+      let exclude_mask =
+        match exclude_categories with
+        | None -> 0
+        | Some selectors -> selectors_mask selectors
+      in
+      let allowed_mask = include_mask land lnot exclude_mask in
+      if upper < start || allowed_mask = 0 then []
+      else begin
+        let filter_category = allowed_mask <> all_categories_mask in
+        let filter_len = String.length module_filter in
+        let has_module_filter = filter_len > 0 in
+        let filter_lower =
+          if has_module_filter then String.lowercase_ascii module_filter else ""
         in
-        let exclude_ok =
-          match exclude_categories with
-          | None -> true
-          | Some selectors ->
-              not (List.exists (fun selector -> selects selector e.category) selectors)
-        in
-        if retained && level_ok && module_ok && category_ok && exclude_ok then begin
-          entries := e :: !entries;
-          incr count
-        end;
-        decr i
-      done;
-      (* Prepend builds oldest-first; reverse for newest-first *)
-      match order with
-      | `Oldest_first -> !entries
-      | `Newest_first -> List.rev !entries
+        let entries = ref [] in
+        let count = ref 0 in
+        let i = ref upper in
+        let idx = ref (upper mod capacity) in
+        while !i >= start && !count < limit do
+          let e = Array.unsafe_get buf !idx in
+          if e.seq = !i
+             && level_to_int e.level >= min_level
+             && ((not has_module_filter)
+                 || equal_ascii_ci_prelower ~lower:filter_lower ~lower_len:filter_len
+                      e.module_name)
+             && ((not filter_category)
+                 || allowed_mask land category_opt_bit e.category <> 0)
+          then begin
+            entries := e :: !entries;
+            incr count
+          end;
+          decr i;
+          idx := if !idx = 0 then capacity - 1 else !idx - 1
+        done;
+        (* Prepend builds oldest-first; reverse for newest-first *)
+        match order with
+        | `Oldest_first -> !entries
+        | `Newest_first -> List.rev !entries
+      end
     end
 
   let to_json entries =

@@ -458,6 +458,7 @@ val reset_chat_scroll : t -> t
 val set_filter : string -> t -> t
 
 val mark_stale_all : t -> t
+val mark_keeper_details_stale : t -> t
 val mark_keepers_stale : t -> t
 (** Also marks every keeper's [turn_records] stale. *)
 

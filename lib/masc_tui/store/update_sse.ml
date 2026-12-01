@@ -515,7 +515,8 @@ let apply_observation_changed ~now (m : Model.t)
       in
       ({ m with runtime }, cmds)
   | `Keeper_composite | `Keeper_runtime_trace ->
-      apply_dataset_invalidation m Wire_observer.Dataset_keepers
+      let fleet = Fleet_store.mark_keeper_details_stale m.fleet in
+      ({ m with fleet }, [ get_cmd e Cmd.Get_keepers_roster ])
   | `Keeper_turns ->
       let wants_turns =
         match Model.active_inspector m with

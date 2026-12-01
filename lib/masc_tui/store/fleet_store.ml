@@ -3248,15 +3248,19 @@ let set_filter filter_query t =
   sync_selection_after_change ~prev_index:0 ~reset_scroll:true
     ~clear_if_empty:false next
 
-(* A roster change can mean a finished turn, so the turn records read for
-   the Ctrl+T drawer go stale with the roster. *)
-let mark_keepers_stale t =
+let mark_keeper_details_stale t =
   {
     t with
     keepers = Observed.invalidate t.keepers;
+    turn_records = String_map.map Observed.invalidate t.turn_records;
+  }
+
+(* A roster change can also mean a finished turn. *)
+let mark_keepers_stale t =
+  {
+    (mark_keeper_details_stale t) with
     turns = Observed.invalidate t.turns;
     turns_background_refresh = false;
-    turn_records = String_map.map Observed.invalidate t.turn_records;
   }
 
 let turn_records_for ~keeper t =

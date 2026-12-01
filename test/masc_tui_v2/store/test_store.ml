@@ -19016,6 +19016,14 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let repeated, repeat_cmds = refresh rereading in
   Alcotest.(check bool) "repeated notices retain display while scheduling a follow-up" true
     (has_fleet_read repeat_cmds && repeated.fleet.turns_background_refresh);
+  let trace, trace_cmds =
+    frame repeated
+      (`Assoc [ "type", `String "dashboard_observation_changed";
+                "topic", `String "keeper_runtime_trace"; "scope", `String "workspace" ])
+  in
+  Alcotest.(check bool) "trace refresh does not supersede the turn observation" true
+    (trace.fleet.turns_background_refresh && trace.fleet.turns == repeated.fleet.turns
+     && not (has_fleet_read trace_cmds));
   let first_answer = reply repeated [ a; other ] in
   Alcotest.(check bool) "an overlapping older answer keeps the follow-up pending" true
     (first_answer.fleet.turns_background_refresh

@@ -135,8 +135,9 @@ type output_accounting =
 
 type usage_channel =
   | Usage_over_acp
-      (** The host reports a prompt's token counts in the [session/prompt]
-          result or in [usage_update] frames. [usage_update.used], ACP's
+      (** The host reports token counts in the [session/prompt] result or in
+          [usage_update] frames, over the span its {!usage_count_span} names:
+          the prompt or the session. [usage_update.used], ACP's
           "tokens currently in context", is the newest model request's input
           plus output as the provider counted them: checked on 2026-11-26
           against the request logs of Antigravity 1.5.16 and Kimi Code 2.7.2
@@ -157,7 +158,11 @@ type usage_channel =
 (** How far a host's token counts reach back: to the start of the prompt or
     to the start of the session. The spend ledger takes a prompt's count as
     the turn's total, and a session's count as a running total whose turn is
-    the difference from the count the turn before it left. *)
+    the difference from the count the turn before it left. That count is the
+    Keeper's usage cursor. A turn that resumes a session whose count the
+    cursor does not hold, because it names another runtime or session or is
+    absent, spends nothing ([Baseline_missing]) and moves the cursor to its
+    own count. *)
 type usage_count_span =
   | Counts_per_prompt
       (** Each prompt's counts start from zero. In the cost ledger of

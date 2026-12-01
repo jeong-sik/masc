@@ -6854,17 +6854,16 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
    session: the second spends the 600 input tokens it added, not the
    session's 1,600 again. *)
 let test_vibe_session_totals_spend_what_each_prompt_added () =
-  let runtime_id = "vibe_acp.acp-vibe-mistral-large-4" in
-  let prompt ~position ~turn_count counts =
+  let prompt ~driver ~model ~position ~turn_count counts =
     let reports_rev = ref [] in
     let on_acp_event, _, _, _, _ =
       Keeper_acp_runtime.For_testing.project_stream_for_testing
         ~position
         ~on_usage_report:(fun report -> reports_rev := report :: !reports_rev)
-        ~driver:Runtime_acp_client.Mistral_vibe
-        ~mcp_server_name:(bridge_name_of Runtime_acp_client.Mistral_vibe)
-        ~model:"mistral-large-4-0-3"
-        ~session_id:"vibe-session"
+        ~driver
+        ~mcp_server_name:(bridge_name_of driver)
+        ~model
+        ~session_id:"acp-session"
         ~turn_count
         ~native_posture:Runtime_native_tools.Native_read
         ~allowed_tool_names:[]
@@ -6886,11 +6885,11 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
       counts;
     List.rev !reports_rev
   in
-  let spend ~cursor reports =
+  let spend ~runtime_id ~cursor reports =
     let started =
       Keeper_turn_spend.start_attempt
         Keeper_turn_spend.empty
-        ~routing_run_id:"run-vibe"
+        ~routing_run_id:"run-acp"
         ~runtime_id
         ~lane_attempt_index:0
     in
@@ -6913,23 +6912,39 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
            r.resolution.delta)
       resolved
   in
-  let first =
-    prompt ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ]
+  let all_scoped scope reports =
+    List.for_all
+      (fun (report : Keeper_client_usage_report.t) -> report.usage_scope = scope)
+      reports
   in
+  let vibe = prompt ~driver:Runtime_acp_client.Mistral_vibe ~model:"mistral-large-4-0-3" in
+  let vibe_spend = spend ~runtime_id:"vibe_acp.acp-vibe-mistral-large-4" in
+  let first = vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ] in
   check bool "every Vibe report is the session's running total" true
-    (List.for_all
-       (fun (report : Keeper_client_usage_report.t) ->
-          report.usage_scope = Runtime_usage_scope.Conversation_cumulative)
-       first);
-  let first_spent, cursor = spend ~cursor:None first in
+    (all_scoped Runtime_usage_scope.Conversation_cumulative first);
+  let first_spent, cursor = vibe_spend ~cursor:None first in
   check (list (option int)) "the session's first prompt spends its count" [ Some 1000 ]
     (input_deltas first_spent);
   let second =
-    prompt ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 1300, 60; 1600, 80 ]
+    vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 1300, 60; 1600, 80 ]
   in
-  let second_spent, _ = spend ~cursor second in
+  let second_spent, _ = vibe_spend ~cursor second in
   check (list (option int)) "the next prompt spends only what it added" [ Some 600 ]
-    (input_deltas second_spent)
+    (input_deltas second_spent);
+  (* Antigravity starts each prompt's counts from zero: a resumed prompt spends
+     its own count, even one below the prompt before it. *)
+  let agy = prompt ~driver:Runtime_acp_client.Antigravity ~model:"gemini-4-neon-medium" in
+  let agy_spend = spend ~runtime_id:"antigravity_acp.acp-agy-gemini-4-neon-medium" in
+  let agy_first =
+    agy ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ]
+  in
+  check bool "every Antigravity report is the prompt's total" true
+    (all_scoped Runtime_usage_scope.Turn_total agy_first);
+  let _, agy_cursor = agy_spend ~cursor:None agy_first in
+  let agy_second = agy ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 300, 10 ] in
+  let agy_second_spent, _ = agy_spend ~cursor:agy_cursor agy_second in
+  check (list (option int)) "a per-prompt host's next prompt spends its own count" [ Some 300 ]
+    (input_deltas agy_second_spent)
 ;;
 
 let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal () =

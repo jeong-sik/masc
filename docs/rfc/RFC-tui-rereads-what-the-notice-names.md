@@ -113,7 +113,7 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 새 읽기:
 
 - `Cmd.Get_keeper_row { name }` 는 `/api/v1/gate/keepers?name=<name>&detailed=true&fresh=true` 를 읽는다.
-- 답은 목록과 같은 decoder 로 읽는다. 목록에 Keeper 가 하나만 있다.
+- 목록과 같은 wire decoder를 쓰되, 요청한 이름·읽기 시작 순서·줄·extras를 하나의 줄 조회 응답으로 전달한다. 이름 조회는 읽을 수 있는 줄 하나, 그 이름의 unreadable 항목 하나, 또는 둘 다 없는 빈 결과를 돌려줄 수 있다.
 
 알림:
 
@@ -122,17 +122,26 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 - 범위가 workspace 이면 지금처럼 목록 전체를 읽는다.
 - `keepers` dataset 알림(`update_sse.ml:450-452`)도 지금처럼 목록 전체를 읽는다.
 
-답을 목록에 덧대기:
+**줄 응답을 반영하는 범위**
 
-- 목록 칸이 `Value` 이면 data 안에서 이름이 같은 줄을 바꾸고, 없으면 붙인다. 칸의 freshness 와 reading 은 그대로 둔다.
-- 답이 그 Keeper 를 `unreadable_keepers` 에 넣으면 목록에서 빼고 그쪽으로 옮긴다.
-- 목록 칸에 값이 없으면 줄 답을 버리고 목록 전체를 읽는다.
+현재 전체 목록의 `apply_roster`는 줄과 선택을 다시 정하고, `apply_roster_extras`는 모든 Keeper의 pulse·진단 맵을 교체한다. 한 줄 응답은 전용 메시지에서 요청한 이름에만 적용한다. 줄과 extras의 적용 여부도 함께 결정한다.
 
-순서:
+| 이름 조회 결과 | 해당 Keeper에 반영할 내용 |
+|---|---|
+| 읽을 수 있는 줄 | 기존 줄을 교체하거나 새로 넣고, 이 이름의 unreadable 항목을 지운다. turn pulse와 diagnostics는 답이 준 값으로 교체하고 빠진 값은 지운다. sandbox profile과 candle 잔액은 기존 목록의 병합 규칙을 따라 값이 있을 때만 갱신한다. |
+| unreadable | 읽을 수 있는 줄과 그 줄에서 온 extras를 지우고, 이 이름의 unreadable 항목을 응답값으로 교체한다. |
+| 이름이 없는 정상 응답 | 줄, unreadable 항목, 그 이름의 roster 유래 pulse·진단·sandbox profile·candle 잔액을 지운다. 이름이 사라진 관측도 읽기 순서를 기록한다. |
+| HTTP·디코드 실패 또는 요청 이름과 맞지 않는 응답 | 마지막 관측을 유지한다. 현재 읽기의 실패를 표시하고 목록 칸을 stale로 바꾼 뒤 전체 목록 조회를 요청한다. 이미 나간 복구 조회와는 합친다. 전체 조회까지 실패하면 기존 실패·재시도 흐름으로 돌아간다. |
 
-- 줄을 덧댈 때 Keeper 마다 그 줄 읽기의 시작 시각을 적는다.
-- 목록 전체 답이 오면, 그 읽기보다 늦게 시작한 줄 읽기가 있는 Keeper 는 덧댄 줄을 지킨다. 오래된 목록 답이 새 줄을 덮지 않는다.
-- 같은 Keeper 의 줄 읽기는 실행기가 합친다. 다른 Keeper 의 줄 읽기는 경로가 달라 따로 나간다.
+다른 Keeper의 줄·extras는 보존한다. `roster_total`, `roster_truncated`, `candle_summary`는 전체 목록 응답에서만 갱신한다. 목록 칸에 값이 아직 없으면 전체 조회를 요청하고, 줄 하나를 전체 목록처럼 게시하지 않는다. 줄 조회의 성공으로 전체 목록의 freshness나 진행 중인 읽기를 정산하지 않는다.
+
+반영한 뒤에는 합쳐진 전체 줄을 기준으로 선택을 유지하고, 선택한 Keeper가 빠졌으면 기존 선택 복구 규칙을 적용한다. 같은 줄 집합으로 `Runtime_store.sync_keeper_companies`와 scorecard·404 대체 표시를 갱신한다. 현재 화면이나 열린 상세창이 stale인 해당 Keeper의 `turn_records`를 쓰면 기존 후속 읽기를 실행한다.
+
+**줄과 전체 목록이 엇갈릴 때**
+
+같은 workspace·세션에서 읽기를 시작할 때 순번을 매긴다. 이름별로 마지막으로 반영한 순번과 전체 목록의 순번을 비교한다. 더 늦게 시작한 읽기의 관측을 이미 반영했으면 이전 읽기의 줄·extras·부재·실패를 버린다. 전체 목록 응답을 받을 때도 이름별로 이 규칙을 적용하므로 한 Keeper의 새 관측을 지키면서 다른 Keeper는 갱신할 수 있다. 전체 목록이 이름의 부재를 확정하면 그 뒤에 도착한 오래된 줄도 되살리지 않는다. 잘린 목록에 이름이 없다는 사실만으로 삭제를 확정하지 않는다.
+
+나중에 시작한 줄 읽기가 **아직 진행 중**이면 먼저 끝난 전체 목록을 반영할 수 있다. 줄 읽기는 계속 유지하고 도착하면 그 이름을 다시 갱신한다. 같은 Keeper의 진행 중인 줄 조회는 합치고, 다른 이름은 각자의 경로에서 읽는다.
 
 ### 3.4 바꾸지 않는 것
 
@@ -183,6 +192,17 @@ Pulse 에서 모델 지표 stream(`/api/v1/models/metrics/stream`)을 열기:
 | 1 | Pulse 에서 provider 알림이 GET 을 만들지 않는다. Pulse 계획에 runtime/resolved 가 없다. Runtime·Keepers 화면은 알림 때 지금처럼 읽는다. Pulse 에서 Keepers 로 가면 읽는다. 시작 읽기는 어느 화면에서든 읽는다 | 1분 runtime/resolved 0번 |
 | 2 | `telemetry` 알림 뒤 모델 지표 칸이 stale 이 아니고 GET 이 없다. `model_metrics` 알림 뒤에는 GET 이 하나다 | 1분 모델 지표 읽기 ≤ `model_metrics` 알림 수 |
 | 3 | `Keeper alpha` 알림은 `Get_keeper_row alpha` 하나만 만든다. workspace 알림은 목록 전체를 읽는다. 줄 답은 목록의 같은 줄을 바꾼다. 늦게 시작한 줄 답을 오래된 목록 답이 덮지 않는다. unreadable 로 옮긴다 | 1분 Keeper 목록 바이트 |
+
+3층의 store 시험은 시작 순번과 응답 도착 순서를 따로 지정한다.
+
+| 입력과 도착 순서 | 확인할 결과 |
+|---|---|
+| alpha와 beta가 있는 목록에 alpha 줄 하나 도착 | beta의 pulse·진단·줄과 목록 전체 집계가 보존된다. 선택한 alpha의 열린 상세창은 stale인 turn 기록을 다시 읽는다. |
+| alpha가 있던 목록에 이름 조회의 빈 답 또는 unreadable 답 도착 | 빈 답이면 alpha의 줄·unreadable·줄 유래 extras가 사라진다. unreadable이면 해당 항목만 남는다. 다른 이름의 선택·자료는 보존된다. |
+| 전체 1 → 줄 2 시작, 줄 2 → 전체 1 도착 | 2의 정상 줄·부재·unreadable 각각을 1이 덮지 않는다. beta는 전체 1에서 갱신된다. |
+| 줄 1 → 전체 2 시작, 전체 2 → 줄 1 도착 | 2가 관측한 줄이나 확정한 부재가 남는다. 늦게 도착한 줄 1의 extras도 적용되지 않는다. |
+| 전체 1 → 줄 2 시작, 전체 1 → 줄 2 도착 | 1이 먼저 표시되고 2의 응답이 해당 이름을 갱신한다. |
+| 최신 줄 조회 실패 후 새 알림 없음 | 마지막 줄과 실패 사실이 남고 전체 조회가 한 번 나간다. 성공하면 최신 목록이 표시되고, 실패하면 기존 실패 상태에서 다시 읽을 수 있다. |
 
 - 시험은 main 에서 먼저 실패하는 것을 hosted Test 로 본다.
 

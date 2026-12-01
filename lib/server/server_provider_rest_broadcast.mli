@@ -6,7 +6,9 @@
     ({!Runtime_path_rest_signal}) and when a dated rest ends, with no write.
 
     [install ~sw ~clock ~config] installs the rest-record observer, which only
-    wakes a fiber forked on [sw]. On each wake the fiber recomputes every
+    wakes a fiber forked on [sw]. It returns after the fiber captures the
+    baseline, so the first later record is compared against that baseline.
+    On each wake the fiber recomputes every
     listed Keeper's shown rest, as the row draws it, and sends
     {!Keeper_row_broadcast.changed} for each Keeper whose value moved. Between
     wakes it waits for the next record, or until the earliest dated release on

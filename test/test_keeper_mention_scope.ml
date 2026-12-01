@@ -69,6 +69,7 @@ let msg ~role ?(id = "test-msg") ?(ts = 1.0) ?(surface = None) ?(speaker = None)
   ; stream_lifecycle = None
   ; approval_lifecycle = None
   ; delivery_provenance = None
+  ; disposition = Store.Conversation
   }
 ;;
 
@@ -425,6 +426,7 @@ let tool_line : Store.chat_message =
   ; stream_lifecycle = None
   ; approval_lifecycle = None
   ; delivery_provenance = None
+  ; disposition = Store.Conversation
   }
 ;;
 

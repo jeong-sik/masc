@@ -131,7 +131,7 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
     ?execution_id ?tool_call_name ?surface ?conversation_id ?external_message_id ?workspace_id
     ?speaker
     ?audio ?blocks ?mentions ?turn_ref ?failure_kind
-    ?stream_lifecycle ?approval_lifecycle ?provenance ()
+    ?stream_lifecycle ?approval_lifecycle ?provenance ?(disposition = Conversation) ()
     : string =
   let surface_field =
     match surface with
@@ -216,6 +216,9 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
        | Role.Request_failure, None -> [])
     @ stream_lifecycle_fields stream_lifecycle
     @ approval_lifecycle_fields approval_lifecycle
+    @ (match disposition with
+       | Conversation -> []
+       | Passive_row -> [ ("disposition", `String "passive") ])
     @ (match provenance with
        | None -> []
        | Some value ->

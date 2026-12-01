@@ -1821,6 +1821,50 @@ let test_request_failure_roundtrip () =
       | messages ->
           Alcotest.failf "expected 2 rows, got %d" (List.length messages))
 
+(* A passive row keeps its disposition across a reload and names no mention,
+   an ordinary row reads as [Conversation], and a persisted disposition that
+   is not known drops the row instead of passing as ordinary conversation. *)
+let test_passive_row_disposition_roundtrip () =
+  let base_dir = temp_base_path "keeper-chat-store-passive-disposition" in
+  Fun.protect
+    ~finally:(fun () -> remove_tree base_dir)
+    (fun () ->
+      let keeper_name = "keeper-passive" in
+      let connector_key value =
+        match Keeper_chat_delivery_identity.Request_id.of_string value with
+        | Ok id -> Keeper_chat_delivery_identity.Connector_message id
+        | Error detail -> Alcotest.fail detail in
+      let speaker = { K.speaker_id = Some "u1"; speaker_name = Some "ann";
+                      speaker_authority = K.External } in
+      let append ?disposition ?mention_policy ~key content =
+        match K.append_user_message_once ~base_dir ~keeper_name
+            ~delivery_key:(connector_key key) ~content ~speaker
+            ?disposition ?mention_policy () with
+        | Ok _ -> ()
+        | Error error -> Alcotest.fail error in
+      append ~key:"ordinary" "hello @keeper-passive";
+      append ~key:"overheard" ~disposition:K.Passive_row
+        ~mention_policy:K.Passive_context "ask @keeper-passive later";
+      (match K.load ~base_dir ~keeper_name with
+       | [ordinary; passive] ->
+         Alcotest.(check bool) "an ordinary row reads as Conversation" true
+           (ordinary.K.disposition = K.Conversation);
+         Alcotest.(check bool) "a passive row keeps its disposition" true
+           (passive.K.disposition = K.Passive_row);
+         Alcotest.(check int) "a passive row names no mention" 0
+           (List.length passive.K.mentions)
+       | rows -> Alcotest.failf "expected 2 rows, got %d" (List.length rows));
+      let raw = read_file (chat_path ~base_dir ~keeper_name) in
+      Alcotest.(check bool) "only the passive row persists a disposition" true
+        (String_util.contains_substring raw {|"disposition":"passive"|});
+      let unknown_line =
+        {|{"id":"row-unknown","role":"user","content":"x","ts":1.0,"disposition":"shout"}|} in
+      let oc = open_out_gen [ Open_append ] 0o600 (chat_path ~base_dir ~keeper_name) in
+      output_string oc (unknown_line ^ "\n");
+      close_out oc;
+      Alcotest.(check int) "an unknown disposition drops its row" 2
+        (List.length (K.load ~base_dir ~keeper_name)))
+
 let test_failure_completed_output_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-failure-output" in
   Fun.protect
@@ -4352,6 +4396,8 @@ let () =
         [
           Alcotest.test_case "server failure roundtrip" `Quick
             test_request_failure_roundtrip;
+          Alcotest.test_case "passive row keeps its disposition and names no mention" `Quick
+            test_passive_row_disposition_roundtrip;
           Alcotest.test_case "completed output survives failure reload" `Quick
             test_failure_completed_output_roundtrip;
           Alcotest.test_case "failure after reply preserves terminal authority" `Quick

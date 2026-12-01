@@ -181,6 +181,14 @@ val keeper_speaker : Keeper_identity.Keeper_id.t -> speaker
     [speaker_name] both carry the Keeper id, since a Keeper has exactly one
     name. *)
 
+(** What a persisted row is for. [Passive_row] is conversation a Keeper sits
+    in but was not asked to answer: stored as typed data, it is never read as a
+    turn input, a mention or part of the owner-direct preview. A row with no
+    persisted disposition is [Conversation]. *)
+type disposition = Keeper_chat_types.disposition =
+  | Conversation
+  | Passive_row
+
 type chat_message = Keeper_chat_types.chat_message = {
   id : string;
       (** R3: producer-assigned stable message id, minted once at append by
@@ -265,6 +273,13 @@ type chat_message = Keeper_chat_types.chat_message = {
           it would append a duplicate. So a row this field cannot decode is
           not merely cosmetic: it blocks every later append to that keeper's
           file until the row is repaired or removed. *)
+  disposition : disposition;
+      (** [Passive_row] only on a row written through the passive-context
+          path; [Conversation] on every other row, including rows written
+          before this field. A persisted value that is not a known
+          disposition drops the row (reported as a persistence read drop):
+          reading it as [Conversation] would show a passive row as ordinary
+          conversation. *)
 }
 
 (** Append one system-owned approval lifecycle row exactly once. The delivery
@@ -569,6 +584,7 @@ val append_user_message_once :
   ?workspace_id:string ->
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->
+  ?disposition:disposition ->
   ?extra_mentions:Keeper_identity.Keeper_id.t list ->
   unit ->
   (append_once_result, string) result

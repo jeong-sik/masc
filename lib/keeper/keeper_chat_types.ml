@@ -123,6 +123,14 @@ let keeper_speaker keeper_id =
   let id = Keeper_identity.Keeper_id.to_string keeper_id in
   { speaker_id = Some id; speaker_name = Some id; speaker_authority = Keeper }
 
+(* What a persisted row is for. A passive row is conversation a Keeper sits in
+   but was not asked to answer: it is stored as typed data, never read as a
+   turn input, a mention or the owner-direct preview. A row with no persisted
+   disposition is [Conversation]. *)
+type disposition =
+  | Conversation
+  | Passive_row
+
 type chat_message = {
   id : string;
       (* R3: producer-assigned stable message id.  Minted once at append
@@ -177,4 +185,8 @@ type chat_message = {
          plain append paths and on rows written before this pair existed.  A
          malformed persisted value is reported as a persistence read drop and
          reads as [None]; the row stays valid. *)
+  disposition : disposition;
+      (* [Passive_row] only on a row written through the passive-context path;
+         [Conversation] on every other row, including rows written before this
+         field. *)
 }

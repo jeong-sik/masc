@@ -13,7 +13,10 @@
     [Settled_failure.t], against one read of the transcript.
     [append_user_message_once] writes the user row of a delivery. Its
     [mention_policy] says whether the mentions are parsed from the content or
-    the row is passive context.
+    the row is passive context. [disposition] marks the persisted row
+    [Passive_row] for conversation the Keeper was not asked to answer; it is
+    kept apart from [mention_policy] because a workspace message is passive
+    context for mentions yet is read as conversation.
     [append_assistant_message] and [append_user_message] write one row with no
     delivery key, and count and log a write failure instead of returning it.
     [Keeper_chat_store] includes this module. *)
@@ -123,6 +126,7 @@ val append_user_message_once :
   ?workspace_id:string ->
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->
+  ?disposition:disposition ->
   ?extra_mentions:Keeper_identity.Keeper_id.t list ->
   unit ->
   (append_once_result, string) result

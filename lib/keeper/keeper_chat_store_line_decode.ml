@@ -320,6 +320,18 @@ let parse_json_decoded ~file_path json : parsed_line =
               None)
       | _ -> None
     in
+    let disposition =
+      (* An absent field is an ordinary row. A value that is present and not
+         known is not read as an ordinary row: that would show a passive row
+         as conversation, so the row is dropped and reported below. *)
+      match Json_util.assoc_member_opt "disposition" json with
+      | None -> Ok Conversation
+      | Some (`String "passive") -> Ok Passive_row
+      | Some other ->
+          Error
+            (Printf.sprintf "unknown chat row disposition %s"
+               (Yojson.Safe.to_string other))
+    in
     let delivery_execution_identity_valid =
       match delivery_provenance with
       | Some provenance ->
@@ -359,6 +371,14 @@ let parse_json_decoded ~file_path json : parsed_line =
              provenance.Keeper_chat_delivery_identity.transcript_slot) delivery_provenance
     in
     let message =
+      match disposition with
+      | Error detail ->
+          report_persistence_read_drop
+            ~reason:Read_drop_reason.Invalid_payload
+            ~path:file_path
+            ~detail;
+          None
+      | Ok disposition ->
       if Option.is_some surface_error then None
       else if not delivery_execution_identity_valid then None
       else if role_label = "" || (content = "" && not has_structured_payload) then (
@@ -413,7 +433,7 @@ let parse_json_decoded ~file_path json : parsed_line =
                      tool_call_name; surface; conversation_id;
                      external_message_id; workspace_id; speaker; audio; blocks;
                      mentions; turn_ref; failure_kind; stream_lifecycle;
-                     approval_lifecycle; delivery_provenance })
+                     approval_lifecycle; delivery_provenance; disposition })
     in
     { message; strict_decode_error }
   with Yojson.Json_error detail -> json_error_result ~file_path detail

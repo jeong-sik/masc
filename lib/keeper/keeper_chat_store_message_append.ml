@@ -329,6 +329,7 @@ let append_user_message_once
       ?workspace_id
       ?speaker
       ?(mention_policy = Parse_mentions)
+      ?(disposition = Conversation)
       ?(extra_mentions = [])
       ()
   =
@@ -362,6 +363,7 @@ let append_user_message_once
           | Parse_mentions -> user_line_mentions ~extra_mentions content
           | Passive_context -> [])
         ~provenance
+        ~disposition
         ()
     in
     append_line_once path ~provenance ~row_id line

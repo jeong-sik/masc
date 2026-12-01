@@ -10,6 +10,7 @@
 
 import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
+import { tCommon } from '../../lib/copy'
 import { ActionButton } from './button'
 
 export type FeedbackStateKind = 'empty' | 'loading' | 'error' | 'recoverable' | 'fatal'
@@ -69,19 +70,19 @@ export function EmptyState({
   children,
 }: EmptyStateProps) {
   const content = children ?? message
-  const fallback = content ? content : '표시할 내용이 없습니다.'
+  const fallback = content ? content : tCommon('nothingToDisplay')
   const summary = summarizeFeedbackState('empty', { compact, icon, action })
 
   return html`
     <div
-      class="flex flex-col items-center justify-center gap-2 text-center ${compact ? 'py-4' : 'py-8'} text-sm text-[var(--color-fg-muted)] ${cx ?? ''}"
+      class="ap-feedback flex flex-col items-center justify-center gap-2 text-center ${compact ? 'ap-feedback--compact py-4' : 'py-8'} text-sm text-[var(--color-fg-muted)] ${cx ?? ''}"
       role="status"
       ...${feedbackStateAttrs(summary)}
     >
       ${icon
         ? html`
             <span
-              class="inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[10px] opacity-60"
+              class="ap-feedback-badge inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[10px]"
               aria-hidden="true"
               data-feedback-icon
             >
@@ -105,19 +106,19 @@ export function LoadingState({ class: cx, children }: LoadingStateProps) {
   const summary = summarizeFeedbackState('loading', { icon: true })
   return html`
     <div
-      class="loading-state flex flex-col items-center py-8 text-sm ${cx ?? ''}"
+      class="loading-state ap-feedback flex flex-col items-center py-8 text-sm ${cx ?? ''}"
       role="status"
       aria-live="polite"
       ...${feedbackStateAttrs(summary)}
     >
       <span
-        class="mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[10px] text-[var(--color-fg-accent)] opacity-70"
+        class="ap-feedback-badge mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[10px] text-[var(--color-fg-accent)]"
         aria-hidden="true"
         data-feedback-icon
       >
         LD
       </span>
-      <span>${children ? children : '불러오는 중...'}</span>
+      <span>${children ? children : tCommon('loading')}</span>
     </div>
   `
 }
@@ -131,14 +132,14 @@ export function ErrorState({ message, class: cx }: ErrorStateProps) {
   const summary = summarizeFeedbackState('error', { icon: true })
   return html`
     <div
-      class="flex items-start gap-2 rounded-[var(--r-0)] border border-[var(--bad-30)] bg-[var(--bad-12)] px-4 py-3 text-sm text-[var(--bad-light)] ${cx ?? ''}"
+      class="ap-feedback-alert ap-feedback-alert--err flex items-start gap-2 rounded-[var(--r-1)] border border-[var(--err-border)] bg-[var(--err-soft)] px-4 py-3 text-sm text-[var(--err-fg)] ${cx ?? ''}"
       role="alert"
       ...${feedbackStateAttrs(summary)}
     >
-      <span class="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--bad-30)] px-1 font-mono text-[10px]" aria-hidden="true" data-feedback-icon>
+      <span class="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--err-border)] px-1 font-mono text-[10px]" aria-hidden="true" data-feedback-icon>
         ER
       </span>
-      <span>${message || '오류가 발생했습니다.'}</span>
+      <span>${message || tCommon('errorOccurred')}</span>
     </div>
   `
 }
@@ -152,7 +153,7 @@ interface ErrorRecoverableProps {
   /** Click handler for the inline retry action. When omitted the button
       is not rendered (caller may be queueing retries elsewhere). */
   onRetry?: () => void
-  /** Override the retry button label. Default: "다시 시도". */
+  /** Override the retry button label. Default: localized "다시 시도" / "Retry". */
   retryLabel?: string
   class?: string
 }
@@ -164,9 +165,10 @@ export function ErrorRecoverable({
   title,
   detail,
   onRetry,
-  retryLabel = '다시 시도',
+  retryLabel,
   class: cx,
 }: ErrorRecoverableProps) {
+  const resolvedRetryLabel = retryLabel ?? tCommon('retry')
   const summary = summarizeFeedbackState('recoverable', {
     icon: true,
     action: onRetry,
@@ -175,20 +177,20 @@ export function ErrorRecoverable({
   return html`
     <section
       role="alert"
-      class="flex flex-col gap-2 rounded-[var(--r-0)] border border-[var(--warn-20)] border-l-[3px] border-l-[var(--color-status-warn)] bg-[var(--warn-soft)] px-4 py-3 ${cx ?? ''}"
+      class="ap-feedback-alert ap-feedback-alert--warn flex flex-col gap-2 rounded-[var(--r-1)] border border-[var(--warn-border)] border-l-[3px] border-l-[var(--color-status-warn)] bg-[var(--warn-soft)] px-4 py-3 ${cx ?? ''}"
       ...${feedbackStateAttrs(summary)}
     >
       <div class="flex items-center gap-2">
-        <span class="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--warn-20)] px-1 font-mono text-[10px] text-[var(--warn-bright)]" aria-hidden="true" data-feedback-icon>
+        <span class="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--warn-border)] px-1 font-mono text-[10px] text-[var(--warn-fg)]" aria-hidden="true" data-feedback-icon>
           RT
         </span>
-        <span class="text-2xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--warn-bright)]">
-          복구 가능
+        <span class="text-2xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--warn-fg)]">
+          ${tCommon('recoverable')}
         </span>
         ${onRetry ? html`
           <span class="ml-auto">
             <${ActionButton} variant="ghost" size="sm" onClick=${onRetry}>
-              ${retryLabel}
+              ${resolvedRetryLabel}
             <//>
           </span>
         ` : null}
@@ -209,7 +211,7 @@ interface ErrorFatalProps {
       button is not rendered (caller may have a different recovery
       surface like a top-level reload modal). */
   onReload?: () => void
-  /** Override the reload button label. Default: "다시 불러오기". */
+  /** Override the reload button label. Default: localized "다시 불러오기" / "Reload". */
   reloadLabel?: string
   class?: string
 }
@@ -221,9 +223,10 @@ export function ErrorFatal({
   title,
   detail,
   onReload,
-  reloadLabel = '다시 불러오기',
+  reloadLabel,
   class: cx,
 }: ErrorFatalProps) {
+  const resolvedReloadLabel = reloadLabel ?? tCommon('reload')
   const summary = summarizeFeedbackState('fatal', {
     icon: true,
     action: onReload,
@@ -232,20 +235,20 @@ export function ErrorFatal({
   return html`
     <section
       role="alert"
-      class="flex flex-col gap-2 rounded-[var(--r-0)] border border-[var(--bad-20)] border-l-[3px] border-l-[var(--color-status-err)] bg-[var(--bad-soft)] px-4 py-3 ${cx ?? ''}"
+      class="ap-feedback-alert ap-feedback-alert--err flex flex-col gap-2 rounded-[var(--r-1)] border border-[var(--err-border)] border-l-[3px] border-l-[var(--color-status-err)] bg-[var(--err-soft)] px-4 py-3 ${cx ?? ''}"
       ...${feedbackStateAttrs(summary)}
     >
       <div class="flex items-center gap-2">
-        <span class="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--bad-20)] px-1 font-mono text-[10px] text-[var(--bad-light)]" aria-hidden="true" data-feedback-icon>
+        <span class="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--err-border)] px-1 font-mono text-[10px] text-[var(--err-fg)]" aria-hidden="true" data-feedback-icon>
           FT
         </span>
-        <span class="text-2xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--bad-light)]">
-          치명적
+        <span class="text-2xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--err-fg)]">
+          ${tCommon('fatal')}
         </span>
         ${onReload ? html`
           <span class="ml-auto">
             <${ActionButton} variant="danger" size="sm" onClick=${onReload}>
-              ${reloadLabel}
+              ${resolvedReloadLabel}
             <//>
           </span>
         ` : null}

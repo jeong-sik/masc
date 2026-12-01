@@ -214,15 +214,12 @@ describe('ErrorFatal', () => {
     expect(container.querySelector('button')!.textContent).toContain('새로고침')
   })
 
-  it('uses the danger variant button (destructive outline)', () => {
+  it('uses the danger variant button (canonical OKLCH btn-danger)', () => {
     render(html`<${ErrorFatal} title="t" onReload=${() => {}} />`, container)
     const btn = container.querySelector('button')!
-    // ActionButton variant=danger now renders as a destructive outline
-    // (border-destructive/40, text-destructive, transparent bg with
-    // hover tint) rather than a filled background.
-    expect(btn.className).toContain('border-destructive/40')
-    expect(btn.className).toContain('text-destructive')
-    expect(btn.className).toContain('bg-transparent')
+    expect(btn.className).toContain('btn-danger')
+    expect(btn.getAttribute('data-variant')).toBe('danger')
+    expect(btn.className).not.toContain('border-destructive/40')
   })
 })
 
@@ -286,7 +283,7 @@ describe('EmptyState DOM', () => {
   it('renders fallback text when children is an empty string', () => {
     const container = document.createElement('div')
     render(h(LoadingState, {}, ''), container)
-    expect(container.textContent).toContain('불러오는 중...')
+    expect(container.textContent).toContain('불러오는 중')
   })
 
   it('renders fallback text when the error message is empty', () => {

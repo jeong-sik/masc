@@ -575,7 +575,7 @@
 .set-field-table-wrap {
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
-  background: var(--bg-1);
+  background-color: var(--bg-1);
   overflow: auto;
 }
 

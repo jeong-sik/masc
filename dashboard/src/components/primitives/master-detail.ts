@@ -26,6 +26,8 @@
 import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { tCommon } from '../../lib/copy'
+import { EmptyState } from '../common/feedback-state'
 
 export interface MasterDetailProps {
   readonly master: ComponentChildren
@@ -82,8 +84,8 @@ export function LinkedItemAbsent(props: { readonly kind: string; readonly id: st
 
 export function MasterDetail(props: MasterDetailProps) {
   const showDetail = props.hasSelection ?? true
-  const masterLabel = props.masterLabel ?? '목록'
-  const detailLabel = props.detailLabel ?? '상세 정보'
+  const masterLabel = props.masterLabel ?? tCommon('listPane')
+  const detailLabel = props.detailLabel ?? tCommon('detailPane')
   const containerRef = useRef<HTMLDivElement>(null)
   const masterRef = useRef<HTMLElement>(null)
   const detailRef = useRef<HTMLElement>(null)
@@ -267,7 +269,7 @@ export function MasterDetail(props: MasterDetailProps) {
   return html`
     <div class="md-container" ref=${containerRef}>
       <div class=${`md-split ${props.className ?? ''}`.trim()} data-pane=${shownPane}>
-        <div class="md-switch" role="group" aria-label="표시할 영역">
+        <div class="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
           <button
             type="button"
             class="md-switch-btn"
@@ -284,7 +286,7 @@ export function MasterDetail(props: MasterDetailProps) {
         </div>
         <section
           ref=${masterRef}
-          class="md-master"
+          class="md-master ap-scroll-shadow"
           tabindex="-1"
           aria-label=${masterLabel}
           onClick=${onMasterClick}
@@ -294,7 +296,7 @@ export function MasterDetail(props: MasterDetailProps) {
         </section>
         <section
           ref=${detailRef}
-          class="md-detail"
+          class="md-detail ap-scroll-shadow"
           tabindex="-1"
           aria-label=${detailLabel}
           onClickCapture=${onDetailClick}
@@ -302,7 +304,7 @@ export function MasterDetail(props: MasterDetailProps) {
         >
           ${showDetail
             ? props.detail
-            : (props.emptyDetail ?? html`<div class="dtable-absent">항목을 선택하세요.</div>`)}
+            : (props.emptyDetail ?? html`<${EmptyState} compact message=${tCommon('selectItem')} />`)}
         </section>
       </div>
     </div>

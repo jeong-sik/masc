@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render } from 'preact'
 import { html } from 'htm/preact'
+import { pauseShellToastTimer, shellToasts } from '../../shell/shell-state'
 import {
   showToast,
   showActionToast,
@@ -21,12 +22,26 @@ describe('toast queue semantics', () => {
   beforeEach(() => { _testResetToasts() })
   afterEach(() => { _testResetToasts(); vi.useRealTimers() })
 
-  it('showToast enqueues a single toast with the provided type', () => {
+  it('showToast enqueues a single toast with the provided type and forwards to shellToasts', () => {
     showToast('first message', 'success')
     const q = _testGetToasts()
     expect(q.length).toBe(1)
     expect(q[0]!.message).toBe('first message')
     expect(q[0]!.type).toBe('success')
+    expect(shellToasts.value.some(t => t.message === 'first message' && t.tone === 'success')).toBe(true)
+    _testResetToasts()
+    expect(shellToasts.value.some(t => t.message === 'first message')).toBe(false)
+  })
+
+  it('timer auto-dismiss in common/toast does not force-kill a hovered/paused live ShellToast', () => {
+    vi.useFakeTimers()
+    showToast('keep reading', 'error', 1000)
+    const bridged = shellToasts.value.find(t => t.message === 'keep reading')!
+    expect(bridged).toBeTruthy()
+    pauseShellToastTimer(bridged.id, 'hover')
+    vi.advanceTimersByTime(5000)
+    expect(_testGetToasts().length).toBe(0)
+    expect(shellToasts.value.some(t => t.id === bridged.id)).toBe(true)
   })
 
   it('toasts are auto-dismissed after the duration', () => {

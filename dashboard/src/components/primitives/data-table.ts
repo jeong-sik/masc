@@ -23,6 +23,8 @@ import {
   type SortingState,
 } from '@tanstack/preact-table'
 import { formatObserved, type Observed } from '../../core/resource-cache'
+import { tCommon } from '../../lib/copy'
+import { EmptyState } from '../common/feedback-state'
 import { useVirtualList } from './virtual-list'
 
 export { formatObserved, type Observed }
@@ -107,7 +109,7 @@ function renderCellContent<T>(col: DataTableColumn<T>, row: T): ComponentChildre
   }
   const raw = col.accessor ? col.accessor(row) : undefined
   if (raw === undefined || raw === null) {
-    return html`<span class="dtable-absent">없음</span>`
+    return html`<span class="dtable-absent">${tCommon('empty')}</span>`
   }
   return col.formatValue ? col.formatValue(raw) : String(raw)
 }
@@ -178,11 +180,13 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   // A measured height belongs to a row, not to a position: after a sort or a
   // filter the row at an index is another row.
   const getItemKey = useCallback((index: number) => rows[index]?.id ?? index, [rows])
+  const getScrollElement = useCallback(() => scrollRef.current, [])
+  const estimateSize = useCallback(() => rowHeight, [rowHeight])
 
   const { virtualItems, totalSize, measureElement } = useVirtualList({
     count: shouldVirtualize ? rows.length : 0,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
+    getScrollElement,
+    estimateSize,
     overscan: 8,
     initialHeight: typeof props.maxHeight === 'number' ? props.maxHeight : 480,
     getItemKey,
@@ -208,7 +212,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
 
   return html`
     <div class=${`dtable-wrap ${props.className ?? ''}`.trim()}>
-      <div ref=${scrollRef} class="dtable-scroll" style=${scrollStyle}>
+      <div ref=${scrollRef} class="dtable-scroll ap-scroll-shadow" style=${scrollStyle}>
         <table class="dtable" data-sized=${sized ? 'true' : undefined}>
           ${props.caption && html`<caption class="sr-only">${props.caption}</caption>`}
           ${sized && html`
@@ -263,8 +267,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
             ${rows.length === 0
               ? html`
                   <tr>
-                    <td colspan=${Math.max(1, props.columns.length)} class="dtable-absent">
-                      ${props.emptyLabel ?? '데이터 없음'}
+                    <td colspan=${Math.max(1, props.columns.length)}>
+                      <${EmptyState} compact message=${props.emptyLabel ?? tCommon('noData')} />
                     </td>
                   </tr>
                 `

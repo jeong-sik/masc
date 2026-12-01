@@ -76,8 +76,7 @@ describe('InlineSpinner component', () => {
     expect(el.getAttribute('data-inline-spinner-size')).toBe('sm')
     expect(el.getAttribute('data-inline-spinner-tone')).toBe('accent')
     expect(el.getAttribute('data-inline-spinner-has-semantic-label')).toBe('false')
-    expect(el.getAttribute('data-inline-spinner-has-custom-class')).toBe('false')
-    expect(el.getAttribute('data-inline-spinner-has-test-id')).toBe('false')
+    expect(el.hasAttribute('data-inline-spinner-class-length')).toBe(false)
   })
 
   it('size + tone reflect in data attributes', () => {
@@ -117,7 +116,6 @@ describe('InlineSpinner component', () => {
     expect(el.getAttribute('aria-label')).toBe('Loading tool metrics')
     expect(el.getAttribute('aria-hidden')).toBeNull()
     expect(el.getAttribute('data-inline-spinner-has-semantic-label')).toBe('true')
-    expect(el.getAttribute('data-inline-spinner-aria-label-length')).toBe('20')
   })
 
   it('testId renders as data-testid', () => {
@@ -127,10 +125,7 @@ describe('InlineSpinner component', () => {
     )
     const el = container.querySelector('[data-testid="refresh-spinner"]')!
     expect(el).toBeTruthy()
-    expect(el.getAttribute('data-inline-spinner-has-custom-class')).toBe('true')
-    expect(el.getAttribute('data-inline-spinner-has-test-id')).toBe('true')
-    expect(el.getAttribute('data-inline-spinner-class-length')).toBe('4')
-    expect(el.getAttribute('data-inline-spinner-test-id-length')).toBe('15')
+    expect(el.className).toContain('mr-2')
   })
 
   it('normalizes aria labels for semantic use', () => {

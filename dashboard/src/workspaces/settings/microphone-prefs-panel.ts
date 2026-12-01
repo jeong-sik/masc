@@ -143,7 +143,7 @@ export function MicrophonePrefsPanel(): VNode {
             >
               <div class="up-vu-bar" style=${{ width: `${Math.round(micLevel * 100)}%` }} />
             </div>
-            <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', minWidth: '3ch', textAlign: 'right' }}>
+            <span class="mono up-vu-pct">
               ${Math.round(micLevel * 100)}%
             </span>
           </div>

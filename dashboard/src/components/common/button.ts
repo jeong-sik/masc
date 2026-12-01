@@ -41,43 +41,23 @@ export interface ActionButtonSummary {
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'py-1 px-2 text-[14px] font-medium rounded-md',
-  md: 'py-1.5 px-2.5 text-[14px] font-medium rounded-md',
-  lg: 'py-2 px-4 text-[18px] font-semibold rounded-lg',
+  sm: 'btn-sm',
+  md: 'btn-md',
+  lg: 'btn-lg',
 }
 
-// Component-level token slots (button-{variant}-bg/fg/border/bg-hover/bg-pressed).
-// Defined in dashboard/design-system/tokens/source.ts §"Component-level role
-// tokens". Each alias resolves to the same hex via var() chain; swapping
-// the slot at the token layer (e.g. shipping a brand re-skin) propagates
-// here without touching this file.
-//
-// All 6 variants now map to component-level aliases (#11898 added the
-// remaining warn/subtle slots). border-none is preserved as an explicit
-// utility for the variants whose `--button-{warn,subtle}-border` slot
-// is `transparent` (rendering-as-none for layout-grid stability).
+// Canonical OKLCH button classes defined in dashboard/src/styles/primitives.css
+// backed by component-level token slots in dashboard/design-system/tokens/source.ts.
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: 'border border-solid border-brand bg-brand text-white hover:bg-brand-hover',
-  ghost: 'border border-solid border-border bg-transparent text-text-primary hover:bg-surface-subtle',
-  danger: 'border border-solid border-destructive/40 bg-transparent text-destructive hover:bg-destructive/10',
-  subtle: 'border-none bg-transparent text-text-secondary hover:text-text-primary hover:bg-surface-subtle',
-  ok: 'border border-solid border-success/40 bg-success/10 text-success hover:bg-success/20',
-  warn: 'border-none bg-warning/10 text-warning hover:bg-warning/20',
+  primary: 'btn-primary',
+  ghost: 'btn-ghost',
+  danger: 'btn-danger',
+  subtle: 'btn-subtle',
+  ok: 'btn-ok',
+  warn: 'btn-warn',
 }
 
-// Pressed-state overrides per variant. Applied when `pressed=true` so the
-// button visually conveys the "selected" / "active filter" / "active tab"
-// state that aria-pressed announces to assistive tech.
-const PRESSED_CLASSES: Record<ButtonVariant, string> = {
-  primary: 'bg-brand-hover',
-  ghost: 'bg-surface-muted border-brand text-brand',
-  danger: 'bg-destructive/10',
-  subtle: 'bg-surface-muted text-text-primary',
-  ok: 'bg-success/20',
-  warn: 'bg-warning/20',
-}
-
-const BASE = `cursor-pointer transition-[background-color,border-color,box-shadow,opacity] duration-150 font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`
+const BASE = 'cursor-pointer transition-[background-color,border-color,box-shadow,opacity] duration-[var(--t-fast)]'
 
 export interface ActionButtonProps {
   variant?: ButtonVariant
@@ -170,28 +150,11 @@ export function ActionButton({
   onClick,
   children,
 }: ActionButtonProps) {
-  const summary = summarizeActionButton({
-    variant,
-    size,
-    type,
-    class: cx,
-    id,
-    disabled,
-    block,
-    ariaLabel,
-    ariaBusy,
-    pressed,
-    title,
-    testId,
-    onClick,
-    children,
-  })
   const cls = [
     BASE,
-    SIZE_CLASSES[size],
     VARIANT_CLASSES[variant],
-    pressed ? PRESSED_CLASSES[variant] : '',
-    block ? 'w-full' : '',
+    SIZE_CLASSES[size],
+    block ? 'btn-block' : '',
     disabled ? 'opacity-50 pointer-events-none' : '',
     cx,
   ].filter(Boolean).join(' ')
@@ -209,25 +172,8 @@ export function ActionButton({
       title=${title}
       data-testid=${testId}
       data-action-button
-      data-action-button-variant=${summary.variant}
-      data-action-button-size=${summary.size}
-      data-action-button-type=${summary.type}
-      data-action-button-block=${summary.block}
-      data-action-button-disabled=${summary.disabled}
-      data-action-button-busy=${summary.busy}
-      data-action-button-pressed-state=${summary.pressedState}
-      data-action-button-has-custom-class=${summary.hasCustomClass}
-      data-action-button-class-length=${summary.classNameLength}
-      data-action-button-has-id=${summary.hasId}
-      data-action-button-id-length=${summary.idLength}
-      data-action-button-has-aria-label=${summary.hasAriaLabel}
-      data-action-button-aria-label-length=${summary.ariaLabelLength}
-      data-action-button-has-title=${summary.hasTitle}
-      data-action-button-title-length=${summary.titleLength}
-      data-action-button-has-test-id=${summary.hasTestId}
-      data-action-button-test-id-length=${summary.testIdLength}
-      data-action-button-has-click-handler=${summary.hasOnClick}
-      data-action-button-has-children=${summary.hasChildren}
+      data-variant=${variant}
+      data-size=${size}
     >${children}</button>
   `
 }

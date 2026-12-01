@@ -6,6 +6,9 @@
  *   Keepers & Companies, Sandbox & SSH, Voice & Integrations, Board, Memory & Candle),
  *   provenance pills (default|global|project|keeper|env), secret redaction, inline descriptions.
  * - Embeds AppearancePanel under General & UI.
+ * - Supports Cards & compact Table views (`SegmentedControl`), responsive mobile
+ *   `OverflowTabs` category strip, `/` `SlashCommandMenu` quick-jump commands, and
+ *   inline validation (`aria-invalid` + `aria-describedby`).
  * - Safe CAS Dry-Run Diff Flow:
  *   Local staging -> Preview Diff (POST /api/v1/config/patch dry_run:true + expected_sha256)
  *   -> Unified diff + reload_scope honesty notice -> explicit Apply Patch (dry_run:false)
@@ -14,8 +17,7 @@
  */
 
 import { html } from 'htm/preact'
-import { UnifiedDiffView } from '../../components/common/unified-diff'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
 import {
   apiGet,
   authSession,
@@ -24,9 +26,21 @@ import {
   resourceCache,
   sessionEpoch,
 } from '../../core'
+import { currentUiLang, tCommon } from '../../lib/copy'
+import { isImeComposing } from '../../lib/keyboard'
 import { currentRoute, isAdminLockedForSession } from '../../routes/router'
+import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { UnifiedDiffView } from '../../components/common/unified-diff'
+import { extractCommandTrigger } from '../../components/primitives/command-search'
+import { OverflowTabs, type OverflowTabItem } from '../../components/primitives/overflow-tabs'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { SegmentedControl } from '../../components/primitives/segmented-control'
+import {
+  filterSlashCommands,
+  SlashCommandMenu,
+  type SlashCommandItem,
+} from '../../components/primitives/slash-command-menu'
 import {
   fetchConfigSchemaApi,
   postConfigPatchApi,
@@ -42,6 +56,7 @@ import {
   organizeCategoriesIntoSeven,
   patchOpForField,
   reloadScopeNotice,
+  settingsCategoryLabel,
   type WorldConfigExportResponse,
 } from './types'
 
@@ -55,6 +70,7 @@ export type { WorkspaceInspectPayload } from '../types'
 export type { ConfigSchemaData } from '../../api/config-schema'
 
 type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
+type SettingsViewMode = 'cards' | 'table'
 
 interface ConfigPreview {
   readonly target: string
@@ -63,20 +79,24 @@ interface ConfigPreview {
   readonly result: ConfigPatchResult
 }
 
-function provenanceStyle(prov: string) {
+function provenanceClass(prov: string): string {
   const p = prov.toLowerCase()
-  if (p === 'env_override' || p === 'env') return { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
-  if (p === 'keeper') return { background: 'var(--brass-soft)', border: '1px solid var(--brass-border)', color: 'var(--brass-1)' }
-  if (p === 'project' || p === 'global') return { background: 'var(--info-soft)', border: '1px solid var(--info-border)', color: 'var(--info-fg)' }
-  return { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
+  if (p === 'env_override' || p === 'env') return 'set-pill set-pill--env'
+  if (p === 'keeper') return 'set-pill set-pill--keeper'
+  if (p === 'project' || p === 'global') return 'set-pill set-pill--file'
+  return 'set-pill'
 }
 
 function formatFieldDisplayValue(field: ConfigField): string {
-  if (field.secret) return field.current_value ? '••••••••' : '없음'
+  if (field.secret) return field.current_value ? '••••••••' : tCommon('empty')
   if (field.current_value === null || field.current_value === undefined) return ''
   if (Array.isArray(field.current_value)) return field.current_value.join('\n')
   if (typeof field.current_value === 'object') return JSON.stringify(field.current_value)
   return String(field.current_value)
+}
+
+function fieldErrorId(fullKey: string): string {
+  return `set-err-${fullKey.replace(/[^a-zA-Z0-9_-]/g, '-')}`
 }
 
 function renderUnifiedDiff(diffText: string) {
@@ -114,6 +134,7 @@ function resolveInitialCategoryId(): string {
 }
 
 export function SettingsWorkspace(props: WorkspaceViewProps) {
+  const uiLang = currentUiLang()
   const session = authSession.value
   const epoch = sessionEpoch.value
   const adminLocked = isAdminLockedForSession('admin', session)
@@ -126,6 +147,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId())
   const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey())
+  const [viewMode, setViewMode] = useState<SettingsViewMode>('cards')
+  const [slashIndex, setSlashIndex] = useState<number>(0)
+  const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
+  const slashMenuId = useId()
 
   useEffect(() => {
     if (routeQuery.key) {
@@ -138,6 +163,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       }
     }
   }, [routeQuery.key, routeQuery.section])
+
   const [staged, setStaged] = useState<Readonly<Record<string, FieldDraft>>>({})
   const [preview, setPreview] = useState<ConfigPreview | null>(null)
   const [applyResult, setApplyResult] = useState<ConfigPatchResult | null>(null)
@@ -191,8 +217,15 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   const activeCategory = categories.find((c) => c.id === activeCategoryId) ?? categories[0] ?? null
 
+  const slashTrigger = useMemo(
+    () => extractCommandTrigger(searchQuery, searchQuery.length, ['/']),
+    [searchQuery],
+  )
+  const isSlashMode = slashTrigger !== null && slashTrigger.start === 0
+  const effectiveSearchQuery = isSlashMode ? '' : searchQuery.trim()
+
   const visibleFields = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
+    const q = effectiveSearchQuery.toLowerCase()
     if (q) {
       const matched: ConfigField[] = []
       for (const cat of categories) {
@@ -204,7 +237,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       return matched
     }
     return activeCategory?.fields ?? []
-  }, [categories, activeCategory, searchQuery])
+  }, [categories, activeCategory, effectiveSearchQuery])
 
   const stageFieldChange = (field: ConfigField, nextValue: unknown, remove = false) => {
     const draft: FieldDraft = patchOpForField(field, nextValue, remove)
@@ -321,8 +354,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       kind: 'world_config_export',
       data: payload,
       render: () => html`
-        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+        <div class="set-export-wrap">
+          <div class="set-export-actions">
             <button
               type="button"
               class="btn-primary"
@@ -341,22 +374,109 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               JSON 다운로드
             </button>
           </div>
-          <pre class="mono" style=${{ margin: 0, fontSize: 'var(--fs-11)', overflowX: 'auto', whiteSpace: 'pre-wrap', background: 'var(--bg-0)', padding: 'var(--sp-3)', borderRadius: 'var(--radius-sm)' }}>
-            ${jsonText}
-          </pre>
+          <pre class="mono set-export-pre">${jsonText}</pre>
         </div>
       `,
     })
   }
 
-  const renderFieldRow = (field: ConfigField) => {
+  const handlePreviewDiffRef = useRef(handlePreviewDiff)
+  handlePreviewDiffRef.current = handlePreviewDiff
+  const handleExportWorldConfigRef = useRef(handleExportWorldConfig)
+  handleExportWorldConfigRef.current = handleExportWorldConfig
+
+  const slashItems = useMemo<readonly SlashCommandItem[]>(() => {
+    const navItems: SlashCommandItem[] = categories.map((cat) => ({
+      id: `cat:${cat.id}`,
+      label: `/${cat.id}`,
+      description: settingsCategoryLabel(cat.id, cat.title),
+      category: 'Categories',
+      keywords: [cat.title, settingsCategoryLabel(cat.id, cat.title), cat.id],
+      onSelect: () => {
+        setSearchQuery('')
+        setActiveCategoryId(cat.id)
+      },
+    }))
+    const actionItems: SlashCommandItem[] = [
+      {
+        id: 'view:table',
+        label: '/table',
+        description: `${tCommon('viewTable')} 보기로 전환`,
+        category: 'Actions',
+        keywords: ['table', '테이블', 'compact'],
+        onSelect: () => {
+          setViewMode('table')
+          setSearchQuery('')
+        },
+      },
+      {
+        id: 'view:cards',
+        label: '/cards',
+        description: `${tCommon('viewCards')} 보기로 전환`,
+        category: 'Actions',
+        keywords: ['cards', '카드'],
+        onSelect: () => {
+          setViewMode('cards')
+          setSearchQuery('')
+        },
+      },
+      {
+        id: 'action:diff',
+        label: '/diff',
+        description: `Preview Diff (${stagedCount})`,
+        category: 'Actions',
+        keywords: ['preview', 'diff', '미리보기'],
+        disabled: stagedCount === 0 || hasInvalidNumber || busy !== null || !schemaData,
+        onSelect: () => {
+          setSearchQuery('')
+          void handlePreviewDiffRef.current()
+        },
+      },
+    ]
+    if (canExportWorldConfig) {
+      actionItems.push({
+        id: 'action:export',
+        label: '/export',
+        description: 'Export World Config',
+        category: 'Actions',
+        keywords: ['export', 'world', 'json', '내보내기'],
+        disabled: busy === 'export',
+        onSelect: () => {
+          setSearchQuery('')
+          void handleExportWorldConfigRef.current()
+        },
+      })
+    }
+    return [...navItems, ...actionItems]
+  }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportWorldConfig, uiLang])
+
+  const slashOpen = isSlashMode && !slashDismissed
+  const slashMatches = useMemo(
+    () => (slashOpen ? filterSlashCommands(slashItems, slashTrigger?.query ?? '') : []),
+    [slashOpen, slashItems, slashTrigger?.query],
+  )
+
+  const mobileCategoryTabs = useMemo<readonly OverflowTabItem<string>[]>(() =>
+    categories.map((cat) => {
+      const catStaged = cat.fields.filter((f) => f.full_key in staged).length
+      return {
+        id: cat.id,
+        label: settingsCategoryLabel(cat.id, cat.title, uiLang),
+        dirty: catStaged > 0,
+        badge: catStaged > 0 ? `*${catStaged}/${cat.field_count}` : cat.field_count,
+      }
+    }),
+  [categories, staged, uiLang])
+
+  const renderFieldInput = (field: ConfigField, compact = false) => {
     const stagedOp = staged[field.full_key]
     const isModified = stagedOp !== undefined
     const isRemoved = stagedOp?.op === 'remove'
     const invalidNumber = stagedOp?.op === 'invalid_number'
+    const errId = invalidNumber ? fieldErrorId(field.full_key) : undefined
     const currentDisplay = isModified
       ? (isRemoved
-          ? '(키 제거 예정)'
+          ? `(${tCommon('removed')})`
           : Array.isArray(stagedOp.value)
             ? stagedOp.value.join('\n')
             : String(stagedOp.value ?? ''))
@@ -370,186 +490,251 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const hasEnum = Array.isArray(field.enum_values) && field.enum_values.length > 0
 
     return html`
+      <div class="set-field-controls">
+        ${isRemoved
+          ? html`<span class="mono set-field-removed">기본값 복원 예정 (remove)</span>`
+          : !field.writable && isBool && field.current_value === true && (
+            field.full_key.toLowerCase().endsWith('supports_image_input')
+            || field.full_key.toLowerCase().endsWith('vision_input')
+            || field.full_key.toLowerCase().endsWith('supports_image_output')
+            || field.full_key.toLowerCase().endsWith('image_output')
+          )
+            ? html`
+                <span
+                  class=${`mono rt-cap-chip${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? ' rt-cap-chip--gen' : ''}`}
+                  data-testid=${`settings-cap-${field.full_key}`}
+                >
+                  ${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? 'Image Gen' : 'Vision'}
+                </span>
+              `
+          : isBool
+          ? html`
+              <label class="ap-touch-label set-field-bool">
+                <input
+                  type="checkbox"
+                  aria-label=${field.full_key}
+                  disabled=${!field.writable || busy === 'apply'}
+                  checked=${isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)}
+                  onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
+                />
+                <span class="mono">${(isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)) ? 'true' : 'false'}</span>
+              </label>
+            `
+          : hasEnum
+            ? html`
+                <select
+                  class="ap-select"
+                  aria-label=${field.full_key}
+                  disabled=${!field.writable || busy === 'apply'}
+                  value=${currentDisplay}
+                  onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
+                >
+                  ${field.enum_values!.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
+                </select>
+              `
+            : isArray
+              ? html`
+                  <textarea
+                    rows=${compact ? 2 : 3}
+                    aria-label=${field.full_key}
+                    disabled=${!field.writable || busy === 'apply'}
+                    value=${currentDisplay}
+                    onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
+                    class="mono ap-textarea set-field-textarea"
+                  />
+                `
+              : html`
+                  <input
+                    type=${field.secret ? 'password' : isNum ? 'number' : 'text'}
+                    aria-label=${field.full_key}
+                    aria-invalid=${invalidNumber ? 'true' : undefined}
+                    aria-describedby=${errId}
+                    disabled=${!field.writable || busy === 'apply'}
+                    step=${isNum ? (isInt ? 1 : 'any') : undefined}
+                    placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? tCommon('empty'))}
+                    value=${field.secret && !isModified ? '' : currentDisplay}
+                    onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
+                    class="mono tnum ap-input set-field-input"
+                  />
+                `}
+
+        ${invalidNumber && html`
+          <span id=${errId} class="ap-field-error" role="alert">
+            ${isInt ? '정수를 입력하세요.' : '숫자를 입력하세요.'}
+          </span>
+        `}
+        ${field.writable && field.table && html`
+          <button
+            type="button"
+            class="btn-ghost btn-sm set-field-btn"
+            disabled=${busy === 'apply'}
+            onClick=${() => stageFieldChange(field, null, true)}
+          >
+            ${tCommon('resetDefault')}
+          </button>
+        `}
+        ${isModified && html`
+          <button
+            type="button"
+            class="btn-ghost btn-sm set-field-btn set-field-btn--revert"
+            disabled=${busy === 'apply'}
+            onClick=${() => unstageField(field.full_key)}
+          >
+            ${tCommon('revertChange')}
+          </button>
+        `}
+      </div>
+    `
+  }
+
+  const renderFieldRow = (field: ConfigField) => {
+    const isModified = staged[field.full_key] !== undefined
+
+    return html`
       <article
         key=${field.full_key}
         data-field-key=${field.full_key}
-        style=${{
-          padding: 'var(--sp-3)',
-          borderRadius: 'var(--radius-sm)',
-          border: `1px solid ${isModified ? 'var(--brass-border)' : 'var(--line-1)'}`,
-          background: isModified ? 'var(--brass-soft)' : 'var(--bg-2)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--sp-2)',
-          minWidth: 0,
-        }}
+        class=${`set-field-card${isModified ? ' is-modified' : ''}`}
       >
-        <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <div style=${{ minWidth: 0 }}>
-            <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>
-              ${field.label || field.key}
-            </div>
-            <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${field.full_key}</div>
+        <div class="set-field-head">
+          <div class="set-field-identity">
+            <div class="set-field-title">${field.label || field.key}</div>
+            <div class="mono set-field-key">${field.full_key}</div>
           </div>
 
-          <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+          <div class="set-field-badges">
+            <span class=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
             <span
-              class="mono"
-              style=${{ ...provenanceStyle(field.provenance), padding: 'var(--sp-0) var(--sp-1)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-10)' }}
-            >
-              ${field.provenance}
-            </span>
-            <span
-              class="mono"
-              style=${{
-                padding: 'var(--sp-0) var(--sp-1)',
-                borderRadius: 'var(--radius-pill)',
-                fontSize: 'var(--fs-10)',
-                background: 'var(--bg-3)',
-                color: field.reload_scope === 'restart_required' ? 'var(--warn-fg)' : 'var(--fg-2)',
-              }}
+              class=${`mono set-pill ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
             >
               ${field.reload_scope}
             </span>
-            ${field.secret && html`
-              <span class="mono" style=${{ padding: 'var(--sp-0) var(--sp-1)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-10)', background: 'var(--err-soft)', color: 'var(--err-fg)' }}>
-                secret
-              </span>
-            `}
-            ${!field.writable && html`
-              <span class="mono" style=${{ padding: 'var(--sp-0) var(--sp-1)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-10)', background: 'var(--idle-soft)', color: 'var(--fg-3)' }}>
-                read-only
-              </span>
-            `}
+            ${field.secret && html`<span class="mono set-pill set-pill--secret">secret</span>`}
+            ${!field.writable && html`<span class="mono set-pill">read-only</span>`}
           </div>
         </div>
 
         ${field.description && html`
-          <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
+          <div class="set-field-desc">
             <${MarkdownContent} text=${field.description} />
           </div>
         `}
 
-        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          ${stagedOp?.op === 'remove'
-            ? html`
-                <span class="mono" style=${{ fontSize: 'var(--fs-12)', color: 'var(--warn-fg)' }}>
-                  기본값 복원 예정 (remove)
-                </span>
-              `
-            : !field.writable && isBool && field.current_value === true && (
-              field.full_key.toLowerCase().endsWith('supports_image_input')
-              || field.full_key.toLowerCase().endsWith('vision_input')
-              || field.full_key.toLowerCase().endsWith('supports_image_output')
-              || field.full_key.toLowerCase().endsWith('image_output')
-            )
-              ? html`
-                  <span
-                    class=${`mono rt-cap-chip${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? ' rt-cap-chip--gen' : ''}`}
-                    data-testid=${`settings-cap-${field.full_key}`}
-                  >
-                    ${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? 'Image Gen' : 'Vision'}
-                  </span>
-                `
-            : isBool
-            ? html`
-                <label style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                  <input
-                    type="checkbox"
-                    aria-label=${field.full_key}
-                    disabled=${!field.writable || busy === 'apply'}
-                    checked=${isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)}
-                    onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
-                  />
-                  <span class="mono">${(isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)) ? 'true' : 'false'}</span>
-                </label>
-              `
-            : hasEnum
-              ? html`
-                  <select
-                    aria-label=${field.full_key}
-                    disabled=${!field.writable || busy === 'apply'}
-                    value=${currentDisplay}
-                    onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
-                    style=${{ minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                  >
-                    ${field.enum_values!.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
-                  </select>
-                `
-              : isArray
-                ? html`
-                    <textarea
-                      rows=${3}
-                      aria-label=${field.full_key}
-                      disabled=${!field.writable || busy === 'apply'}
-                      value=${currentDisplay}
-                      onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
-                      class="mono"
-                      style=${{ flex: 1, minWidth: '220px', padding: 'var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                    />
-                  `
-                : html`
-                    <input
-                      type=${field.secret ? 'password' : isNum ? 'number' : 'text'}
-                      aria-label=${field.full_key}
-                      disabled=${!field.writable || busy === 'apply'}
-                      aria-invalid=${invalidNumber}
-                      step=${isNum ? (isInt ? 1 : 'any') : undefined}
-                      placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? '없음')}
-                      value=${field.secret && !isModified ? '' : currentDisplay}
-                      onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
-                      class="mono tnum"
-                      style=${{ flex: 1, minWidth: '200px', minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                    />
-                  `}
-
-          ${invalidNumber && html`<span class="ap-error" role="alert">${isInt ? '정수를 입력하세요.' : '숫자를 입력하세요.'}</span>`}
-          ${field.writable && field.table && html`
-            <button
-              type="button"
-              class="btn-ghost"
-              style=${{ padding: 'var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-11)' }}
-              disabled=${busy === 'apply'}
-              onClick=${() => stageFieldChange(field, null, true)}
-            >
-              기본값 복원
-            </button>
-          `}
-          ${isModified && html`
-            <button
-              type="button"
-              class="btn-ghost"
-              style=${{ padding: 'var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}
-              disabled=${busy === 'apply'}
-              onClick=${() => unstageField(field.full_key)}
-            >
-              변경 취소
-            </button>
-          `}
-        </div>
+        ${renderFieldInput(field, false)}
       </article>
     `
   }
 
+  const renderFieldTable = () => html`
+    <div class="set-field-table-wrap ap-scroll-shadow" data-testid="settings-field-table">
+      <table class="set-field-table">
+        <thead>
+          <tr>
+            <th scope="col">Key</th>
+            <th scope="col">Scope</th>
+            <th scope="col">Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${visibleFields.map((field) => {
+            const isModified = staged[field.full_key] !== undefined
+            return html`
+              <tr
+                key=${field.full_key}
+                data-field-key=${field.full_key}
+                class=${isModified ? 'is-modified' : undefined}
+              >
+                <td>
+                  <div class="set-field-title">${field.label || field.key}</div>
+                  <div class="mono set-field-key">${field.full_key}</div>
+                </td>
+                <td>
+                  <div class="set-field-badges">
+                    <span class=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
+                    <span
+                      class=${`mono set-pill ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
+                    >
+                      ${field.reload_scope}
+                    </span>
+                  </div>
+                </td>
+                <td>${renderFieldInput(field, true)}</td>
+              </tr>
+            `
+          })}
+        </tbody>
+      </table>
+    </div>
+  `
+
+  const onSearchKeyDown = (event: KeyboardEvent) => {
+    if (!slashOpen || isImeComposing(event)) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      setSlashDismissed(true)
+      return
+    }
+    if (slashMatches.length === 0) return
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setSlashIndex((idx) => (idx + 1) % slashMatches.length)
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setSlashIndex((idx) => (idx - 1 + slashMatches.length) % slashMatches.length)
+      return
+    }
+    if (event.key === 'Enter' || event.key === 'Tab') {
+      const active = slashMatches[Math.max(0, Math.min(slashMatches.length - 1, slashIndex))]
+      if (active && !active.item.disabled) {
+        event.preventDefault()
+        active.item.onSelect()
+      }
+    }
+  }
+
   return html`
     <div class="set-shell" data-testid="settings-workspace">
-      <header class="ov-head" style=${{ gridColumn: '1 / -1' }}>
+      <header class="ov-head set-full">
         <div>
           <span class="ov-eyebrow">SYSTEM · SCHEMA-DRIVEN SETTINGS</span>
           <h1>설정 트리 & CAS Dry-Run Diff 인스펙터</h1>
           <p class="ov-sub">
-            대상: <span class="mono">${target}</span> · SHA-256: <span class="mono">${schemaData?.file_sha256 ? schemaData.file_sha256.slice(0, 12) : '없음'}</span>
+            대상: <span class="mono">${target}</span> · SHA-256: <span class="mono">${schemaData?.file_sha256 ? schemaData.file_sha256.slice(0, 12) : tCommon('empty')}</span>
           </p>
         </div>
-        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <input
-            type="search"
-            aria-label="설정 키 검색"
-            placeholder="설정 키 / 설명 검색…"
-            value=${searchQuery}
-            onInput=${(e: Event) => setSearchQuery((e.target as HTMLInputElement).value)}
-            style=${{ minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', minWidth: '200px' }}
-          />
+        <div class="set-head-actions">
+          <div class="set-search-wrap">
+            <input
+              type="search"
+              role="combobox"
+              class="ap-input set-search"
+              aria-label="설정 키 검색"
+              aria-autocomplete="list"
+              aria-haspopup="listbox"
+              aria-controls=${slashMenuId}
+              aria-expanded=${slashOpen ? 'true' : 'false'}
+              placeholder="설정 키 검색 또는 /명령…"
+              value=${searchQuery}
+              onInput=${(e: Event) => {
+                setSearchQuery((e.target as HTMLInputElement).value)
+                setSlashIndex(0)
+                setSlashDismissed(false)
+              }}
+              onKeyDown=${onSearchKeyDown}
+            />
+            <${SlashCommandMenu}
+              id=${slashMenuId}
+              items=${slashItems}
+              query=${slashTrigger?.query ?? ''}
+              open=${slashOpen}
+              activeIndex=${slashIndex}
+              onActiveIndexChange=${setSlashIndex}
+              ariaLabel="설정 빠른 명령"
+              testId="settings-slash-menu"
+            />
+          </div>
           ${canExportWorldConfig && html`
             <button
               type="button"
@@ -571,11 +756,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         </div>
       </header>
 
-      ${errorBanner && html`<div class="ap-error" role="alert" style=${{ gridColumn: '1 / -1' }}>${errorBanner}</div>`}
+      ${errorBanner && html`<${ErrorState} message=${errorBanner} class="set-full" />`}
 
       <!-- 409 CAS Conflict Alert -->
       ${casConflict && html`
-        <section class="ap-error" data-testid="settings-cas-conflict" role="alert" style=${{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+        <section class="ap-error set-full set-conflict" data-testid="settings-cas-conflict" role="alert">
           <div>
             <strong>⚠ 409 CAS 충돌 (conflict_cas):</strong> ${casConflict}
           </div>
@@ -588,18 +773,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <!-- Applied Patch Receipt -->
       ${applyResult && html`
         <section
-          class="wka-card"
+          class="wka-card set-full set-receipt"
           data-testid="settings-apply-receipt"
           role="status"
-          style=${{ gridColumn: '1 / -1', borderColor: 'var(--ok-border)', background: 'var(--ok-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}
         >
-          <div style=${{ fontWeight: 600, color: 'var(--ok-fg)' }}>
+          <div class="set-receipt-title">
             ✓ 설정 패치 적용 완료 (${reloadScopeNotice(applyResult.reload_scope).label})
           </div>
-          <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-1)' }}>
-            snapshot_id: ${applyResult.snapshot_id ?? '없음'} · new_sha256: ${applyResult.new_sha256.slice(0, 16)}
+          <div class="mono set-receipt-meta">
+            snapshot_id: ${applyResult.snapshot_id ?? tCommon('empty')} · new_sha256: ${applyResult.new_sha256.slice(0, 16)}
           </div>
-          <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
+          <div class="set-receipt-detail">
             ${reloadScopeNotice(applyResult.reload_scope).detail}
           </div>
         </section>
@@ -608,14 +792,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <!-- Dry-Run Diff Preview & Explicit Apply Gate -->
       ${dryRunResult && html`
         <section
-          class="wka-card"
+          class="wka-card set-full set-dry-run"
           data-testid="settings-dry-run-panel"
-          style=${{ gridColumn: '1 / -1', borderColor: 'var(--brass-border)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}
         >
-          <div class="wka-h" style=${{ marginBottom: 0 }}>
+          <div class="wka-h set-inspector-head">
             <h3>Dry-Run Unified Diff 미리보기 (${stagedCount}건 변경)</h3>
-            <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-              <button type="button" class="btn-ghost" onClick=${() => setPreview(null)}>닫기</button>
+            <div class="set-dry-run-actions">
+              <button type="button" class="btn-ghost" onClick=${() => setPreview(null)}>${tCommon('close')}</button>
               <button
                 type="button"
                 class="btn-primary"
@@ -629,13 +812,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
           ${(() => {
             const notice = reloadScopeNotice(dryRunResult.reload_scope)
-            const toneStyle = notice.tone === 'warn'
-              ? { borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', color: 'var(--warn-fg)' }
-              : notice.tone === 'info'
-                ? { borderColor: 'var(--info-border)', background: 'var(--info-soft)', color: 'var(--info-fg)' }
-                : { borderColor: 'var(--ok-border)', background: 'var(--ok-soft)', color: 'var(--ok-fg)' }
             return html`
-              <div data-testid="settings-reload-scope-notice" style=${{ padding: 'var(--sp-2) var(--sp-3)', borderRadius: 'var(--radius-sm)', border: '1px solid', ...toneStyle, fontSize: 'var(--fs-12)' }}>
+              <div
+                data-testid="settings-reload-scope-notice"
+                class=${`set-reload-notice set-reload-notice--${notice.tone}`}
+              >
                 <strong>${notice.label}:</strong> ${notice.detail}
               </div>
             `
@@ -649,43 +830,42 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
           ${dryRunResult.unified_diff
             ? renderUnifiedDiff(dryRunResult.unified_diff)
-            : html`<div class="dtable-absent">변경된 Diff 라인이 없습니다.</div>`}
+            : html`<${EmptyState} compact message="변경된 Diff 라인이 없습니다." />`}
         </section>
       `}
 
+      <!-- Mobile Horizontal Overflow Category Strip -->
+      <div class="set-nav-mobile" data-testid="settings-mobile-nav">
+        <${OverflowTabs}
+          ariaLabel="설정 카테고리 (모바일)"
+          tabs=${mobileCategoryTabs}
+          activeId=${activeCategory?.id ?? 'general'}
+          onSelect=${(id: string) => {
+            setSearchQuery('')
+            setActiveCategoryId(id)
+          }}
+        />
+      </div>
+
       <!-- 2-Pane Category Tree + Property Inspector -->
-      <nav class="set-card-b" aria-label="설정 카테고리 (7개)" style=${{ padding: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', alignSelf: 'start' }}>
+      <nav class="set-card-b set-nav" aria-label="설정 카테고리 (7개)">
         ${categories.map((cat) => {
-          const isSel = !searchQuery.trim() && activeCategory?.id === cat.id
+          const isSel = !effectiveSearchQuery && activeCategory?.id === cat.id
           const catStagedCount = cat.fields.filter((f) => f.full_key in staged).length
           return html`
             <button
               key=${cat.id}
               type="button"
+              class=${`set-nav-btn${isSel ? ' is-active' : ''}`}
+              title=${settingsCategoryLabel(cat.id, cat.title)}
               aria-current=${isSel ? 'page' : undefined}
               onClick=${() => {
                 setSearchQuery('')
                 setActiveCategoryId(cat.id)
               }}
-              style=${{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 'var(--sp-2)',
-                minHeight: 'var(--btn-h, 32px)',
-                padding: 'var(--sp-1) var(--sp-3)',
-                borderRadius: 'var(--radius-sm)',
-                border: 'none',
-                background: isSel ? 'var(--bg-4)' : 'transparent',
-                color: isSel ? 'var(--fg-1)' : 'var(--fg-2)',
-                fontWeight: isSel ? 600 : 400,
-                textAlign: 'left',
-                cursor: 'pointer',
-                fontSize: 'var(--fs-12)',
-              }}
             >
               <span>${cat.title}</span>
-              <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: catStagedCount > 0 ? 'var(--brass-1)' : 'var(--fg-3)' }}>
+              <span class=${`mono tnum set-nav-count${catStagedCount > 0 ? ' is-staged' : ''}`}>
                 ${catStagedCount > 0 ? `*${catStagedCount} / ` : ''}${cat.field_count}
               </span>
             </button>
@@ -695,8 +875,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${stagedCount > 0 && html`
           <button
             type="button"
-            class="btn-ghost"
-            style=${{ marginTop: 'var(--sp-1)', color: 'var(--err-fg)' }}
+            class="btn-ghost set-unstage-all"
             onClick=${() => {
               setStaged({})
               setPreview(null)
@@ -707,36 +886,48 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
       </nav>
 
-      <section class="set-card-b" aria-label="속성 인스펙터" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-        ${(activeCategory?.id === 'general' && !searchQuery.trim()) && html`<${AppearancePanel} />`}
+      <section class="set-card-b set-inspector" aria-label="속성 인스펙터">
+        ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
 
-        <div class="wka-h" style=${{ marginBottom: 0 }}>
+        <div class="wka-h set-inspector-head">
           <h3>
-            ${searchQuery.trim()
-              ? `검색 결과: "${searchQuery.trim()}" (${visibleFields.length})`
+            ${effectiveSearchQuery
+              ? `검색 결과: "${effectiveSearchQuery}" (${visibleFields.length})`
               : `${activeCategory?.title ?? 'Settings'} (${visibleFields.length})`}
           </h3>
-          <${RefreshButton} label="스키마 새로고침" onRefresh=${() => loadSchema('manual')} />
+          <div class="set-inspector-actions">
+            <${SegmentedControl}
+              ariaLabel="설정 보기 방식"
+              testId="settings-view-mode"
+              value=${viewMode}
+              onChange=${setViewMode}
+              options=${[
+                { value: 'cards', label: tCommon('viewCards'), testId: 'settings-view-cards' },
+                { value: 'table', label: tCommon('viewTable'), testId: 'settings-view-table' },
+              ]}
+            />
+            <${RefreshButton} label="스키마 새로고침" onRefresh=${() => loadSchema('manual')} />
+          </div>
         </div>
 
-        ${schemaObs.kind === 'loading' && html`<div class="dtable-absent">설정 스키마 불러오는 중…</div>`}
+        ${schemaObs.kind === 'loading' && html`<${LoadingState}>설정 스키마 불러오는 중…<//>`}
         ${schemaObs.kind === 'failed' && html`
-          <div class="ap-error" role="alert">
-            ${schemaObs.error.kind === 'forbidden'
+          <${ErrorState}
+            message=${schemaObs.error.kind === 'forbidden'
               ? '관리자(Admin) 권한이 필요한 설정 스키마입니다 (HTTP 403).'
               : `설정 스키마 조회 실패: ${schemaObs.error.message}`}
-          </div>
+          />
         `}
 
         ${schemaObs.kind === 'value' && visibleFields.length === 0 && html`
-          <div class="dtable-absent">이 카테고리에 표시할 설정 필드가 없습니다.</div>
+          <${EmptyState} compact message="이 카테고리에 표시할 설정 필드가 없습니다." />
         `}
 
-        ${visibleFields.length > 0 && html`
-          <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-            ${visibleFields.map(renderFieldRow)}
-          </div>
-        `}
+        ${visibleFields.length > 0 && (
+          viewMode === 'table'
+            ? renderFieldTable()
+            : html`<div class="set-field-list">${visibleFields.map(renderFieldRow)}</div>`
+        )}
       </section>
     </div>
   `

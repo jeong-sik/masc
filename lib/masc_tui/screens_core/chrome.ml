@@ -1857,6 +1857,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                    Nav.Runtime_addons_browser
               && model.runtime.addon_catalog_mode)
           || Model.is_keeper_config_active model
+          || Option.is_some (Model.personal_memory_focused model)
           || (Option.is_none (Model.active_inspector model)
               && Nav.equal_workspace model.nav.workspace Nav.Keepers
               && Nav.equal_keeper_tab model.fleet.keeper_dive_tab

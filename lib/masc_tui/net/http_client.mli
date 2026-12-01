@@ -139,6 +139,16 @@ val post_raw :
   path:string ->
   (string, http_error) result
 
+val get_response :
+  io:Io_domain.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  endpoint ->
+  path:string ->
+  (Masc_http_client.response, http_error) result
+(** {!get_raw} for a caller whose contract names one success status: the
+    response keeps which status answered. *)
+
 val put_raw :
   io:Io_domain.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

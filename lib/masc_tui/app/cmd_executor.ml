@@ -781,6 +781,77 @@ let fetch_and_decode_get ~timeout_sec t ~path ~decode =
   fetch_and_decode_get_with_endpoint ~timeout_sec t (Atomic.get t.endpoint)
     ~path ~decode
 
+(* The personal-Memory routes answer private rows, and a failed read carries
+   the store's own error text. The two functions below turn a response into
+   closed values here, so no body reaches a message, an incident or a toast.
+   Only a refusal for another workspace keeps its own shape, for the shared
+   handshake recovery. *)
+let personal_memory_read ~timeout_sec t ~keeper ~path =
+  let read ~status ~body =
+    Msg.Route_answered
+      (run_cpu_if_large t ~name:"tui_json_decode" ~bytes:(String.length body)
+         (fun () -> Wire_personal_memory.read_of_response ~keeper ~status ~body))
+  in
+  match
+    Http_client.get_response ~io:t.io ~clock:t.clock ~timeout_sec
+      (Atomic.get t.endpoint) ~path
+  with
+  | Ok response -> read ~status:response.status ~body:response.body
+  | Error (Http_client.Http_error { status; body; api_error = _ }) ->
+      read ~status ~body
+  | Error (Http_client.Transport err) ->
+      Msg.Route_answered (Error (Wire_personal_memory.Unreachable err))
+  | Error (Http_client.Decode_error _) ->
+      Msg.Route_answered
+        (Error
+           (Wire_personal_memory.Unreadable_answer
+              "the response could not be read"))
+  | Error
+      (Http_client.Workspace_mismatch
+         { expected_instance; observed_instance; message
+         ; observed_workspace_sha256 = _ }) ->
+      Msg.Refused_other_workspace
+        { expected_instance; observed_instance; message }
+
+let personal_memory_retraction ~timeout_sec t ~path ~body request =
+  let read ~status ~body =
+    Msg.Route_answered
+      (Wire_personal_memory.retraction_of_response request ~status ~body)
+  in
+  let unanswered err =
+    Msg.Route_answered
+      (Wire_personal_memory.Unconfirmed
+         (Wire_personal_memory.No_answer err))
+  in
+  match
+    match
+      Http_client.post_response ~io:t.io ~clock:t.clock ~timeout_sec
+        ~content_type:"application/json" ~body:(Yojson.Safe.to_string body)
+        (Atomic.get t.endpoint) ~path
+    with
+    | Ok response -> read ~status:response.status ~body:response.body
+    | Error (Http_client.Http_error { status; body; api_error = _ }) ->
+        read ~status ~body
+    | Error (Http_client.Transport err) -> unanswered err
+    | Error (Http_client.Decode_error _) ->
+        Msg.Route_answered
+          (Wire_personal_memory.Unconfirmed
+             (Wire_personal_memory.Unreadable_receipt
+                "the response could not be read"))
+    | Error
+        (Http_client.Workspace_mismatch
+           { expected_instance; observed_instance; message
+           ; observed_workspace_sha256 = _ }) ->
+        Msg.Refused_other_workspace
+          { expected_instance; observed_instance; message }
+  with
+  | answer -> answer
+  (* A sent retraction is answered as a retraction whatever happens: until it
+     is, the view opens no new confirmation. *)
+  | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
+  | exception (Io_domain.Closed as ex) -> raise ex
+  | exception ex -> unanswered (Health.Other_io (Printexc.to_string ex))
+
 let fetch_health_with_anon_fallback ~fetch (ep : Http_client.endpoint) =
   match fetch ep with
   | Error (Msg.Http_error { status = (401 | 403); _ })
@@ -995,6 +1066,9 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_board_quarantines { generation; _ } ->
       Some (Printf.sprintf "%s#quarantines=%d" base generation),
       board_snapshot_key ~epoch ~path [string_of_int generation]
+  (* A re-read must not join the read of an earlier view. *)
+  | Cmd.Get_keeper_personal_memory { generation; _ } ->
+      scoped (Printf.sprintf "#personal=%d" generation)
   | Cmd.Get_sandboxes | Cmd.Get_keeper_sandbox _ -> scoped ""
   | Cmd.Get_keeper_turn_records _ -> scoped "#fleet-turns"
   | Cmd.Get_keeper_context_turn_records _ -> scoped "#context-turns"
@@ -2338,6 +2412,12 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
+        | Cmd.Get_keeper_personal_memory { keeper; generation } ->
+            let answer = personal_memory_read ~timeout_sec t ~keeper ~path in
+            Msg.Http_reply
+              { epoch
+              ; reply = Msg.Reply_personal_memory { keeper; generation; answer }
+              }
         | Cmd.Get_board_quarantines { keeper; generation } ->
             let result = fetch_and_decode_get t ~path ~decode:(Board_quarantine.inventory_of_json ~keeper) in
             Msg.Http_reply { epoch; reply = Msg.Reply_board_quarantines { keeper; generation; result } }
@@ -2903,6 +2983,11 @@ let execute_post t ~epoch req =
                    keeper = None;
                    result;
                  })
+        | Cmd.Post_keeper_personal_memory_retraction request ->
+            let answer =
+              personal_memory_retraction ~timeout_sec t ~path ~body request
+            in
+            Some (Msg.Reply_personal_memory_retraction { request; answer })
         | Cmd.Post_memory_act { keeper; _ } ->
             let ep = Atomic.get t.endpoint in
             let body_str = Yojson.Safe.to_string body in

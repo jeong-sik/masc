@@ -292,6 +292,7 @@ type t = {
   config : Config_store.t;
   account : Account_store.t;
   personal_keepers : Personal_keepers_store.t;
+  personal_memory : Personal_memory_store.t;
   palette : palette_state;
   inline_modal : inline_modal_state option;
   image_inspector : image_inspector_state option;
@@ -828,6 +829,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     config = Config_store.empty;
     account = Account_store.empty;
     personal_keepers = Personal_keepers_store.empty;
+    personal_memory = Personal_memory_store.empty;
     palette = { mode = Palette_commands; query = ""; selected = 0 };
     inline_modal = None;
     image_inspector = None;
@@ -2273,16 +2275,50 @@ let focus_scope_chain m =
   in
   Keymap.scope_chain_of_focus ~approval_strip_active (active_focus_scope m)
 
-let body_has_focus m =
-  m.terminal_focused
-  && (not (is_too_small_viewport m.viewport))
+(* Where the app routes keys. Whether the terminal window has focus does not
+   move them. *)
+let keys_reach_body m =
+  (not (is_too_small_viewport m.viewport))
   && (not (equal_breakpoint m.breakpoint Micro))
   && Option.is_none m.nav.overlay
   && (not m.nav.filter_focused)
   && (not (sidebar_has_focus m))
   && not (Drafts.is_focused m.drafts)
 
+let body_has_focus m = m.terminal_focused && keys_reach_body m
+
 let pane_focused m idx = body_has_focus m && Int.equal m.nav.pane_index idx
+
+let personal_memory_in_front m =
+  match Personal_memory_store.view m.personal_memory with
+  | Some view
+    when Nav.equal_workspace m.nav.workspace Nav.Keepers
+         && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
+         && Option.equal String.equal (selected_keeper_name m)
+              (Some view.keeper) ->
+      Some view
+  | Some _ | None -> None
+
+let personal_memory_takes_keys m =
+  if
+    keys_reach_body m
+    && Option.is_none (active_inspector m)
+    && (m.nav.pane_index >= 1 || is_zoomed_active m)
+  then personal_memory_in_front m
+  else None
+
+let personal_memory_focused m =
+  if m.terminal_focused then personal_memory_takes_keys m else None
+
+(* A paste can arrive while the terminal window is out of focus, and it
+   belongs to the reason like any other. *)
+let personal_memory_confirming m =
+  match personal_memory_takes_keys m with
+  | None -> false
+  | Some view -> (
+      match view.retraction with
+      | Personal_memory_store.Confirming _ -> true
+      | Idle | Withdrawn | Sending _ | Answered _ -> false)
 
 let detail_pane_focused ~detail_index m =
   if is_zoomed_active m then body_has_focus m
@@ -2716,7 +2752,9 @@ let is_text_capture_active m =
         | Nav.System_gate
             (Nav.Server_offline | Nav.Micro_viewport | Nav.Media_viewer) ) ->
         false
-    | None -> is_keeper_config_active m && Config_store.is_editing_field m.config
+    | None ->
+        (is_keeper_config_active m && Config_store.is_editing_field m.config)
+        || personal_memory_confirming m
 
 let is_keeper_lifecycle_surface m =
   (not (Rbac.is_multi_account m.auth_session))

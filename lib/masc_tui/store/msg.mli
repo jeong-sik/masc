@@ -42,6 +42,18 @@ type planning_failure =
   | Planning_goals_failed of http_error
   | Planning_tasks_failed of http_error
 
+(** What the private personal-Memory routes said. Their replies carry closed
+    values only: no response body travels past the executor. *)
+type 'a personal_memory_answer =
+  | Route_answered of 'a
+  | Refused_other_workspace of {
+      expected_instance : string option;
+      observed_instance : string option;
+      message : string;
+    }
+      (** The server refused the request before its route: it serves another
+          workspace or instance. *)
+
 type http_reply =
   (* Auth & Fleet & Pulse *)
   | Reply_auth_whoami of (Wire_common.auth_whoami, http_error) result
@@ -594,6 +606,18 @@ type http_reply =
   | Reply_board_recovery of {
       item : Board_quarantine.inventory_item;
       result : (Board_quarantine.recovery_receipt, http_error) result;
+    }
+  | Reply_personal_memory of {
+      keeper : string;
+      generation : int;
+      answer :
+        (Wire_personal_memory.inventory, Wire_personal_memory.read_failure)
+        result
+        personal_memory_answer;
+    }
+  | Reply_personal_memory_retraction of {
+      request : Wire_personal_memory.retraction_request;
+      answer : Wire_personal_memory.retraction_outcome personal_memory_answer;
     }
   | Reply_github_identity of {
       keeper : string;

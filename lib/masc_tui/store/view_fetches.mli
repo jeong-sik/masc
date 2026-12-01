@@ -6,6 +6,15 @@
 
 val fetches_for_current_view : ?force:bool -> Model.t -> Cmd.t list
 
+val open_personal_memory :
+  keeper:string -> Model.t -> Model.t * Cmd.t list
+(** Open the personal-Memory view of [keeper] and ask for its rows, closing an
+    open Memory diagram. A session that may not read them gets the view with the
+    reason and no request. *)
+
+val reread_personal_memory : Model.t -> Model.t * Cmd.t list
+(** Drop the open view's rows and ask again. Nothing happens without a view. *)
+
 val verification_requests_read : Work_store.t -> Cmd.get_request
 
 val sandbox_detail_fetch : ?keeper:string -> Model.t -> Cmd.t list

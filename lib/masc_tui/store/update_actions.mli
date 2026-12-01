@@ -9,6 +9,11 @@ val execute_action :
 val execute_slash :
   now:Clock.Mono.t -> Model.t -> Slash.parsed -> Model.t * Cmd.t list
 
+val send_personal_memory_retraction :
+  now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+(** Send the open confirmation: its exact [memory_id] with the typed reason,
+    under a new [plan_id]. A blank reason sends nothing. *)
+
 val apply_staged_tui_pref_if_needed :
   now:Clock.Mono.t ->
   key:string ->

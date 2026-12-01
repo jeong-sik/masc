@@ -12,6 +12,51 @@ let read_board_quarantines ~now ~keeper (m : Model.t) =
     { m with knowledge = { m.knowledge with board_recovery } },
     [Cmd.Http_get { epoch = m.epoch; req = sent }]
 
+(* Every read of the personal rows goes through these two. A session that may
+   not read them gets a view that says why, instead of a GET the RBAC filter
+   would drop and leave the view reading forever. *)
+let personal_memory_read_of ~keeper ~generation (m : Model.t) personal_memory =
+  ( { m with personal_memory }
+  , [ Cmd.Http_get
+        { epoch = m.epoch
+        ; req = Cmd.Get_keeper_personal_memory { keeper; generation }
+        }
+    ] )
+
+let personal_memory_refused ~keeper reason (m : Model.t) =
+  ( { m with
+      personal_memory =
+        Personal_memory_store.open_not_sent ~keeper reason m.personal_memory
+    }
+  , [] )
+
+let open_personal_memory ~keeper (m : Model.t) =
+  (* The view takes the tab's body, and a diagram left open would be drawn
+     over it. *)
+  let m =
+    { m with knowledge = Knowledge_store.close_memory_diagram m.knowledge }
+  in
+  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  | Rbac.Denied reason -> personal_memory_refused ~keeper reason m
+  | Rbac.Allowed ->
+      let personal_memory, generation =
+        Personal_memory_store.open_reading ~keeper m.personal_memory
+      in
+      personal_memory_read_of ~keeper ~generation m personal_memory
+
+let reread_personal_memory (m : Model.t) =
+  match Personal_memory_store.view m.personal_memory with
+  | None -> (m, [])
+  | Some view -> (
+      match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+      | Rbac.Denied reason ->
+          personal_memory_refused ~keeper:view.keeper reason m
+      | Rbac.Allowed -> (
+          match Personal_memory_store.read_again m.personal_memory with
+          | Some (personal_memory, keeper, generation) ->
+              personal_memory_read_of ~keeper ~generation m personal_memory
+          | None -> (m, [])))
+
 let needs_fetch ~force obs =
   if force then true
   else

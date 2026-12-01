@@ -60,6 +60,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_keeper_memory_journal _
   | Cmd.Get_keeper_memory_activity _
   | Cmd.Get_keeper_memory_facts _
+  | Cmd.Get_keeper_personal_memory _
   | Cmd.Get_keeper_tool_calls _
   | Cmd.Get_keeper_tool_result _
   | Cmd.Get_chat_operation_events _
@@ -221,6 +222,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_goal_confirmation _
   | Cmd.Post_verification_verdict _
   | Cmd.Post_memory_act _
+  | Cmd.Post_keeper_personal_memory_retraction _
   | Cmd.Post_runtime_assignment _
   | Cmd.Post_runtime_default_route _
   | Cmd.Post_runtime_lane_create _
@@ -644,6 +646,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Configure_provider_key
   | Keymap.Dismiss_errors
   | Keymap.Open_memory_recovery
+  | Keymap.Open_personal_memory
   | Keymap.Delete_selected
   | Keymap.Link_task_goal
   | Keymap.Keeper_wake_or_online
@@ -853,7 +856,10 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
                 Board_recovery.shown ~keeper:name m.knowledge.board_recovery
             | None -> false
           in
-          if in_board_recovery then Rbac.Single_user_token_admin_only
+          if
+            in_board_recovery
+            || Option.is_some (Model.personal_memory_focused m)
+          then Rbac.Single_user_token_admin_only
           else Rbac.Single_user_read
       | Nav.Work -> (
           match m.work.active_tab with
@@ -1130,6 +1136,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Copy_public_url
   | Keymap.Refresh_browser_tabs
   | Keymap.Open_memory_recovery
+  | Keymap.Open_personal_memory
   | Keymap.Search_prev_match
   | Keymap.Toggle_memory_chart
   | Keymap.Interrupt_turn
@@ -1224,6 +1231,7 @@ let decide_keymap_action session act =
   | Keymap.Probe_sandbox
   | Keymap.Refresh_browser_tabs
   | Keymap.Open_memory_recovery
+  | Keymap.Open_personal_memory
   | Keymap.Search_prev_match
   | Keymap.Toggle_memory_chart
   | Keymap.Open_external_editor
@@ -1307,6 +1315,7 @@ let decide_keymap_action_in_model (m : Model.t) act =
   | Keymap.Probe_sandbox
   | Keymap.Refresh_browser_tabs
   | Keymap.Open_memory_recovery
+  | Keymap.Open_personal_memory
   | Keymap.Search_prev_match
   | Keymap.Toggle_memory_chart
   | Keymap.Open_external_editor

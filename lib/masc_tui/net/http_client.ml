@@ -420,6 +420,9 @@ let put_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path 
   send_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~method_:`PUT
     ~body ep ~path
 
+let get_response ~io ~clock ?timeout_sec ep ~path =
+  send_response ~io ~clock ?timeout_sec ~method_:`GET ep ~path
+
 let delete_raw ~io ~clock ?timeout_sec ?extra_headers ?content_type ?body ep
     ~path =
   send_raw ~io ~clock ?timeout_sec ?extra_headers ?content_type ~method_:`DELETE

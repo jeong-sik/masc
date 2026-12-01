@@ -1057,6 +1057,64 @@ let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
 
 type read_settlement = { settle_failed_read : 'a. 'a Observed.t -> 'a Observed.t }
 
+(* A retraction's toast names neither the account nor the fact: it can be
+   read after the view, and its rows, are gone. *)
+let personal_retraction_toast : Wire_personal_memory.retraction_outcome -> _ =
+  function
+  | Wire_personal_memory.Retracted _ ->
+      ( Model.Toast_success
+      , Say.make ~ko:"개인 기억 fact를 철회했어요"
+          ~en:"Personal-memory fact retracted" )
+  | Wire_personal_memory.Not_current ->
+      ( Model.Toast_info
+      , Say.make ~ko:"철회하려던 fact는 Memory에 없었어요"
+          ~en:"The fact was not in Memory" )
+  | Wire_personal_memory.Rejected status ->
+      ( Model.Toast_error
+      , Say.make
+          ~ko:
+            (Printf.sprintf "서버가 철회를 거절했어요 (HTTP %d). 쓰지 않았어요"
+               status)
+          ~en:
+            (Printf.sprintf
+               "The server refused the retraction (HTTP %d). Nothing written"
+               status) )
+  | Wire_personal_memory.Not_taken _ ->
+      ( Model.Toast_error
+      , Say.make ~ko:"Memory writer가 철회를 받지 않았어요"
+          ~en:"The Memory writer did not take the retraction" )
+  | Wire_personal_memory.Unconfirmed _ ->
+      ( Model.Toast_warning
+      , Say.make ~ko:"개인 기억 철회 결과 미확인. 목록에서 확인하세요"
+          ~en:"Personal-memory retraction outcome unknown. Check the list" )
+
+let apply_personal_retraction ~now (m : Model.t)
+    (request : Wire_personal_memory.retraction_request) outcome =
+  let level, text = personal_retraction_toast outcome in
+  let next =
+    { m with
+      personal_memory =
+        Personal_memory_store.answer request outcome m.personal_memory
+    }
+    |> Model.with_toast ~now ~level text
+  in
+  let next, reads =
+    match Personal_memory_store.view next.personal_memory with
+    | Some view
+      when String.equal view.keeper request.keeper
+           && Personal_memory_store.rereads_after outcome ->
+        View_fetches.reread_personal_memory next
+    | Some _ | None -> (next, [])
+  in
+  let next, probes =
+    match outcome with
+    | Wire_personal_memory.Rejected (401 | 403) -> maybe_recheck_auth ~now next
+    | Wire_personal_memory.Rejected _ | Wire_personal_memory.Retracted _
+    | Wire_personal_memory.Not_current | Wire_personal_memory.Not_taken _
+    | Wire_personal_memory.Unconfirmed _ ->
+        (next, [])
+  in
+  (next, reads @ probes)
 let apply_http_reply ~now (m : Model.t) reply =
   (* The branches that wrote their failure straight into the slot. The
      failure still replaces a value (see [Observed.without_value]). *)
@@ -8833,6 +8891,57 @@ let apply_http_reply ~now (m : Model.t) reply =
        | Ok _ -> (next, [])
        | Error err -> record_http_incident ~now ~source:(Health.Source_keeper keeper)
            ~context:(Say.make ~ko:"Board 격리 목록 조회" ~en:"Read Board quarantines") err next)
+  (* No incident is recorded for either private route: the view shows what
+     happened, and nothing of a response is kept beyond it. *)
+  | Msg.Reply_personal_memory { keeper; generation; answer } -> (
+      match answer with
+      | Msg.Refused_other_workspace
+          { expected_instance; observed_instance; message } ->
+          handle_workspace_mismatch ~now ~expected:expected_instance
+            ~observed:observed_instance ~message m
+      | Msg.Route_answered result -> (
+          let next =
+            { m with
+              personal_memory =
+                Personal_memory_store.observe ~keeper ~generation result
+                  m.personal_memory
+            }
+          in
+          match result with
+          | Error
+              (Wire_personal_memory.Refused
+                 ( Wire_personal_memory.Not_authenticated
+                 | Wire_personal_memory.Not_permitted )) ->
+              maybe_recheck_auth ~now next
+          | Error
+              ( Wire_personal_memory.Refused Wire_personal_memory.Rate_limited
+              | Wire_personal_memory.Http_status _
+              | Wire_personal_memory.Unreachable _
+              | Wire_personal_memory.Unreadable_answer _ )
+          | Ok _ ->
+              (next, [])))
+  | Msg.Reply_personal_memory_retraction { request; answer } -> (
+      match answer with
+      | Msg.Route_answered outcome ->
+          apply_personal_retraction ~now m request outcome
+      | Msg.Refused_other_workspace
+          { expected_instance; observed_instance; message } ->
+          (* Refused before the route, so nothing was written. The request is
+             answered first: the epoch that ends here must not report it as
+             unanswered. *)
+          let refused = Wire_personal_memory.Rejected 409 in
+          let answered =
+            { m with
+              personal_memory =
+                Personal_memory_store.answer request refused m.personal_memory
+            }
+          in
+          let next, cmds =
+            handle_workspace_mismatch ~now ~expected:expected_instance
+              ~observed:observed_instance ~message answered
+          in
+          let level, text = personal_retraction_toast refused in
+          (Model.with_toast ~now ~level text next, cmds))
   | Msg.Reply_board_recovery { item; result } ->
       let keeper = item.keeper_name in
       let outcome = match result with
@@ -11140,7 +11249,11 @@ let apply_http_reply ~now (m : Model.t) reply =
           Runtime_store.apply_addon_declaration_doc ~observed_at:now ~source_path
             doc m.runtime
         in
-        if Option.is_some m.nav.overlay then ({ m with runtime }, [])
+        (* A reply does not take the keyboard from an open overlay or from a
+           personal-memory reason being typed. *)
+        if
+          Option.is_some m.nav.overlay || Model.personal_memory_confirming m
+        then ({ m with runtime }, [])
         else
           let modal_kind =
             Nav.Addon_decl_form

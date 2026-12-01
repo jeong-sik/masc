@@ -112,7 +112,7 @@ let safe_current_task (ctx : context) ~session_bound =
   if not session_bound
   then (None, [])
   else (
-    try (Planning_eio.get_current_task ctx.config, []) with
+    try (Planning_eio.get_current_task ctx.config ~agent_name:ctx.agent_name, []) with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | exn ->
       let detail = Stdlib.Printexc.to_string exn in

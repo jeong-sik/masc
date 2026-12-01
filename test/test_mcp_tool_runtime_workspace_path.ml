@@ -236,9 +236,11 @@ let test_masc_start_surfaces_current_task_failure_after_claim_commit () =
       Cases.ensure_bound fixture;
       let config = Mcp_server.workspace_config fixture.state in
       let masc_dir = Workspace_utils.masc_dir config in
-      let current_task_path = Filename.concat masc_dir "current_task" in
+      let current_task_path =
+        Masc.Task.Planning_eio.current_task_file config ~agent_name:fixture.agent_name
+      in
       let trash_path = Filename.concat masc_dir "_trash" in
-      Unix.mkdir current_task_path 0o755;
+      Fs_compat.mkdir_p current_task_path;
       Fs_compat.save_file
         (Filename.concat current_task_path "forensics.txt")
         "kept";

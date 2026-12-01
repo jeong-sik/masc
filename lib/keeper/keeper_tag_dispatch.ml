@@ -78,7 +78,7 @@ let dispatch
   try
     match tag with
     (* ── Tier A: config + agent_name only ──────────────────────── *)
-    | Mod_plan -> Tool_plan.dispatch { config } ~name ~args
+    | Mod_plan -> Tool_plan.dispatch { config; agent_name } ~name ~args
     | Mod_local_runtime ->
       Tool_local_runtime.dispatch
         ({ Tool_local_runtime_core.config

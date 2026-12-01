@@ -66,53 +66,33 @@ let unix_error_to_string err op arg =
   in
   Printf.sprintf "%s%s: %s" op target (Unix.error_message err)
 
-
-let inspect_regular_current_task path =
-  try
-    let fd = Unix.openfile path [ Unix.O_RDWR ] 0 in
-    (try Unix.close fd with Unix.Unix_error _ -> ());
-    ("regular", None)
-  with
-  | Unix.Unix_error (err, op, arg) ->
-      ("regular_unusable", Some (unix_error_to_string err op arg))
-
 let inspect_current_task_path effective_masc_root =
-  let path = Filename.concat effective_masc_root "current_task" in
+  let path = Filename.concat effective_masc_root Common.current_tasks_dirname in
   try
     let stat = Unix.lstat path in
     match stat.Unix.st_kind with
-    | Unix.S_REG ->
-        let shape, error = inspect_regular_current_task path in
-        (path, shape, error)
-    | (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) as kind -> ( path,
-          Fs_compat.file_kind_to_string kind,
-          Some
-            (Printf.sprintf
-               "expected absent or a regular read/write file, got %s"
-               (Fs_compat.file_kind_to_string kind)) )
+    | Unix.S_DIR ->
+        (try
+           Unix.access path [ Unix.R_OK; Unix.W_OK; Unix.X_OK ];
+           (path, "directory", None)
+         with
+         | Unix.Unix_error (err, op, arg) ->
+             (path, "directory_unusable", Some (unix_error_to_string err op arg)))
+    | (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) as kind ->
+        let shape = Fs_compat.file_kind_to_string kind in
+        (path, shape, Some (Printf.sprintf "expected a directory, got %s" shape))
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> (path, "absent", None)
   | Unix.Unix_error (err, op, arg) ->
       (path, "inaccessible", Some (unix_error_to_string err op arg))
 
-let current_task_shape_ok = function
-  | "absent" | "regular" -> true
-  | _ -> false
-
 let current_task_warning ~path ~shape ~error =
-  if current_task_shape_ok shape then None
-  else
-    let detail =
-      match error with
-      | Some msg -> Printf.sprintf " (%s)" msg
-      | None -> ""
-    in
-    Some
-      (Printf.sprintf
-         "Invalid current_task startup state: %s is %s%s; expected absent or \
-          a regular read/write file. Repair by moving/removing the path \
-          before starting the server."
-         path shape detail)
+  Option.map
+    (Printf.sprintf
+       "Invalid current Task selection directory: %s is %s (%s). \
+        Repair by moving/removing the path before starting the server."
+       path shape)
+    error
 
 let served_paths ~cwd ~effective_base_path ~effective_masc_root =
   normalize_path ~cwd effective_base_path, normalize_path ~cwd effective_masc_root
@@ -193,7 +173,7 @@ let startup_lines (diag : t) =
          None);
       (if startup_should_abort diag then
          Some
-           (Printf.sprintf "   current_task path: %s (%s)"
+           (Printf.sprintf "   Current Task selection directory: %s (%s)"
               diag.current_task_path diag.current_task_shape)
        else
          None);

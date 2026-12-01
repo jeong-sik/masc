@@ -21,6 +21,9 @@ val masc_dirname : string
     Call sites MUST reference this constant (or {!masc_dir_from_base_path})
     rather than inlining the literal — see #9571. *)
 
+val current_tasks_dirname : string
+(** Directory of current Task selections keyed by canonical actor. *)
+
 val logs_dirname : string
 (** Runtime log directory under the MASC state root. *)
 

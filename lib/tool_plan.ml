@@ -1,7 +1,7 @@
 (** Plan Tool Handlers
 
     3 tools: plan_set_task, plan_get_task, plan_clear_task. Each reads or
-    writes the workspace's current-task marker ([Planning_eio]).
+    writes the caller's current Task selection ([Planning_eio]).
 *)
 
 module Planning_eio = Task.Planning_eio
@@ -25,6 +25,7 @@ end
 (** Tool handler context *)
 type context = {
   config: Workspace.config;
+  agent_name: string;
 }
 
 open Tool_args
@@ -36,8 +37,7 @@ open Tool_args
    - "task_id is required" → Workflow_rejection (caller input; the same
      args won't succeed on retry).
    - [Planning_eio.set_current_task] returning [Error] → Runtime_failure.
-     It fails only on the store: the marker path is a directory that
-     cannot be moved aside. The caller's arguments were fine. *)
+     The selection store could not persist the caller's input. *)
 
 (** {1 Individual Handlers} *)
 
@@ -49,7 +49,7 @@ let handle_plan_set_task ~tool_name ~start_time ctx args : Tool_result.result =
       ~class_:Tool_result.Workflow_rejection
       ~start_time
       "task_id is required"
-  else match Planning_eio.set_current_task ctx.config ~task_id with
+  else match Planning_eio.set_current_task ctx.config ~agent_name:ctx.agent_name ~task_id with
   | Error e ->
       Tool_result.make_err
         ~tool_name
@@ -64,7 +64,7 @@ let handle_plan_set_task ~tool_name ~start_time ctx args : Tool_result.result =
     Tool_result.make_ok ~tool_name ~start_time ~data:response ()
 
 let handle_plan_get_task ~tool_name ~start_time ctx _args : Tool_result.result =
-  match Planning_eio.get_current_task ctx.config with
+  match Planning_eio.get_current_task ctx.config ~agent_name:ctx.agent_name with
   | Some task_id ->
       let response = `Assoc [
         ("current_task", `String task_id);
@@ -75,7 +75,7 @@ let handle_plan_get_task ~tool_name ~start_time ctx _args : Tool_result.result =
       Tool_result.make_ok ~tool_name ~start_time ~data:response ()
 
 let handle_plan_clear_task ~tool_name ~start_time ctx _args : Tool_result.result =
-  Planning_eio.clear_current_task ctx.config;
+  Planning_eio.clear_current_task ctx.config ~agent_name:ctx.agent_name;
   let response = `Assoc [
     Plan_action_outcome.(status_field Cleared);
     ("message", `String "Current task cleared");

@@ -190,7 +190,10 @@ let workspace =
     ; no_reference Keeper_secret_projection.secrets_dirname
     ; no_reference Keeper_secret_redaction.ssh_dirname
     ; no_reference Candle_ledger.file_name
-    ; no_reference Task.Planning_eio.current_task_filename
+    ; no_reference Common.current_tasks_dirname
+      (* A workspace can contain an unattributed marker from before actor
+         selections. Its Task ID is not a blob reference. *)
+    ; no_reference "current_task"
     ; no_reference Task.Planning_eio.trash_dirname
     ; no_reference Dated_jsonl.count_cache_filename
     ; no_reference Telemetry_unified.trajectory_summary_cache_filename

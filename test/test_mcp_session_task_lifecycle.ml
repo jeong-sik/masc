@@ -165,7 +165,7 @@ let test_session_task_lifecycle () =
            (Masc_domain.task_status_to_string status));
       check (option string) "current task persisted"
         (Some claimed_task.id)
-        (Masc.Task.Planning_eio.get_current_task config);
+        (Masc.Task.Planning_eio.get_current_task config ~agent_name:"session-task-smoke");
 
       let status_response =
         call (tool_request ~id:3 ~name:"masc_status" (`Assoc []))
@@ -208,7 +208,87 @@ let test_session_task_lifecycle () =
          failf "task did not reach awaiting_verification: %s"
            (Masc_domain.task_status_to_string status));
       check (option string) "current task cleared" None
-        (Masc.Task.Planning_eio.get_current_task config))
+        (Masc.Task.Planning_eio.get_current_task config ~agent_name:"session-task-smoke"))
+
+let test_current_task_isolation () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Mcp_eio.set_net (Eio.Stdenv.net env);
+  Mcp_eio.set_clock (Eio.Stdenv.clock env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = Filename.temp_dir "mcp_current_task_isolation_" "" in
+  Fun.protect
+    ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path)
+    (fun () ->
+      let state = Mcp_eio.For_testing.create_state ~base_path () in
+      let session agent =
+        let call request =
+          Mcp_eio.handle_request ~sender:Mcp_eio.Unadmitted ~clock ~sw
+            ~mcp_session_id:agent state request
+        in
+        call initialize_request |> check_protocol_success "initialize";
+        ignore (call initialized_notification);
+        let tool ~id name args =
+          let response = call (tool_request ~id ~name (`Assoc args)) in
+          check_tool_success (agent ^ " " ^ name) response;
+          response
+        in
+        ignore (tool ~id:2 "masc_start"
+          [ ("path", `String base_path)
+          ; ("_agent_name", `String agent)
+          ; ("task_title", `String ("Task for " ^ agent))
+          ]);
+        tool
+      in
+      let alice = "iso-alice" and bob = "iso-bob" in
+      let alice_tool = session alice in
+      let bob_tool = session bob in
+      let config = Mcp_server.workspace_config state in
+      let task_for agent =
+        Masc.Workspace.get_tasks_raw config
+        |> List.find_map (fun (task : Masc_domain.task) ->
+             match task.task_status with
+             | Masc_domain.Claimed { assignee; _ } when String.equal assignee agent ->
+               Some task.id
+             | _ -> None)
+        |> function Some task_id -> task_id | None -> failf "no claim for %s" agent
+      in
+      let alice_task = task_for alice and bob_task = task_for bob in
+      let selected response =
+        Yojson.Safe.Util.(structured_content_exn "masc_plan_get_task" response
+                          |> member "current_task" |> to_string_option)
+      in
+      check (option string) "Alice reads her own selection after Bob starts"
+        (Some alice_task) (selected (alice_tool ~id:3 "masc_plan_get_task" []));
+      check (option string) "Bob reads his own selection"
+        (Some bob_task) (selected (bob_tool ~id:3 "masc_plan_get_task" []));
+      let alice_status = alice_tool ~id:4 "masc_status" [] |> status_snapshot_exn in
+      let alice_display_name = Masc.Workspace.resolve_agent_name config alice in
+      let expected_identity =
+        Printf.sprintf "🧭 You: agent=%s | bound=yes | owned=%s | current=%s"
+          alice_display_name alice_task alice_task
+      in
+      let observed_identity =
+        String.split_on_char '\n' alice_status
+        |> List.find_opt (String.starts_with ~prefix:"🧭 You: ")
+      in
+      check (option string) "Alice's status projects her own selection and claim"
+        (Some expected_identity) observed_identity;
+      check bool "Alice receives no false selection drift" false
+        (String_util.contains_substring alice_status "Owned/current drift detected");
+      ignore (alice_tool ~id:5 "masc_plan_clear_task" []);
+      check (option string) "Alice clears only her selection" None
+        (selected (alice_tool ~id:6 "masc_plan_get_task" []));
+      check (option string) "Alice's clear leaves Bob's selection intact"
+        (Some bob_task) (selected (bob_tool ~id:5 "masc_plan_get_task" []));
+      ignore (alice_tool ~id:7 "masc_plan_set_task" [ "task_id", `String alice_task ]);
+      ignore (bob_tool ~id:6 "masc_transition"
+        [ "task_id", `String bob_task; "action", `String "release" ]);
+      check (option string) "Bob's release clears his selection" None
+        (selected (bob_tool ~id:7 "masc_plan_get_task" []));
+      check (option string) "Bob's release leaves Alice's selection intact"
+        (Some alice_task) (selected (alice_tool ~id:8 "masc_plan_get_task" [])))
 
 let test_task_creation_failure_remains_typed_error () =
   Eio_main.run @@ fun env ->
@@ -272,6 +352,8 @@ let () =
     [ ( "protocol to durable outcome"
       , [ test_case "handshake, start, observe, complete" `Quick
             test_session_task_lifecycle
+        ; test_case "current Task selection is isolated by actor" `Quick
+            test_current_task_isolation
         ; test_case "task creation failure stays an error" `Quick
             test_task_creation_failure_remains_typed_error
         ] )

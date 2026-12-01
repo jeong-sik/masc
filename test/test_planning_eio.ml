@@ -30,12 +30,10 @@ let teardown () =
 let make_config () : Workspace.config =
   Workspace.default_config !temp_dir
 
-let current_task_path config =
-  Filename.concat (Workspace_utils.masc_dir config) "current_task"
+let agent_name = "planning-test-agent"
 
-let ensure_masc_dir config =
-  let dir = Workspace_utils.masc_dir config in
-  if not (Sys.file_exists dir) then Unix.mkdir dir 0o755
+let current_task_path config =
+  Planning_eio.current_task_file config ~agent_name
 
 let trash_dir config =
   Filename.concat (Workspace_utils.masc_dir config) "_trash"
@@ -47,7 +45,7 @@ let has_current_task_quarantine config =
     |> Array.exists (fun name -> String.starts_with ~prefix:"current_task." name)
 
 let set_current_task_ok config ~task_id =
-  match Planning_eio.set_current_task config ~task_id with
+  match Planning_eio.set_current_task config ~agent_name ~task_id with
   | Ok () -> ()
   | Error msg -> fail msg
 
@@ -58,23 +56,22 @@ let test_session_context () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = make_config () in
   (* Initially no current task *)
-  check (option string) "no current task" None (Planning_eio.get_current_task config);
+  check (option string) "no current task" None (Planning_eio.get_current_task config ~agent_name);
   (* Set current task *)
   set_current_task_ok config ~task_id:"session-test-task";
-  check (option string) "current task set" (Some "session-test-task") (Planning_eio.get_current_task config);
+  check (option string) "current task set" (Some "session-test-task") (Planning_eio.get_current_task config ~agent_name);
   (* Clear current task *)
-  Planning_eio.clear_current_task config;
-  check (option string) "current task cleared" None (Planning_eio.get_current_task config)
+  Planning_eio.clear_current_task config ~agent_name;
+  check (option string) "current task cleared" None (Planning_eio.get_current_task config ~agent_name)
 
 let test_current_task_dir_read_is_cleared () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = make_config () in
   let path = current_task_path config in
-  ensure_masc_dir config;
-  Unix.mkdir path 0o755;
+  Fs_compat.mkdir_p path;
   check (option string) "directory current_task reads as none" None
-    (Planning_eio.get_current_task config);
+    (Planning_eio.get_current_task config ~agent_name);
   check bool "directory remains for write-path quarantine" true
     (Sys.file_exists path && Sys.is_directory path);
   rm_rf path
@@ -84,15 +81,14 @@ let test_set_current_task_quarantines_dir () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = make_config () in
   let path = current_task_path config in
-  ensure_masc_dir config;
-  Unix.mkdir path 0o755;
+  Fs_compat.mkdir_p path;
   Fs_compat.save_file (Filename.concat path "forensics.txt") "kept";
   set_current_task_ok config ~task_id:"recovered-task";
   check (option string) "recovered current task" (Some "recovered-task")
-    (Planning_eio.get_current_task config);
+    (Planning_eio.get_current_task config ~agent_name);
   check bool "old directory quarantined" true
     (has_current_task_quarantine config);
-  Planning_eio.clear_current_task config
+  Planning_eio.clear_current_task config ~agent_name
 
 let test_set_current_task_stops_when_quarantine_fails () =
   Eio_main.run @@ fun env ->
@@ -101,7 +97,7 @@ let test_set_current_task_stops_when_quarantine_fails () =
   let path = current_task_path config in
   let trash = trash_dir config in
   if Sys.file_exists trash then rm_rf trash;
-  Unix.mkdir path 0o755;
+  Fs_compat.mkdir_p path;
   Fs_compat.save_file (Filename.concat path "forensics.txt") "kept";
   if not (Sys.file_exists trash) then Unix.mkdir trash 0o755;
   Unix.chmod trash 0o555;
@@ -112,7 +108,7 @@ let test_set_current_task_stops_when_quarantine_fails () =
       if Sys.file_exists path then rm_rf path;
       if Sys.file_exists trash then rm_rf trash)
     (fun () ->
-      (match Planning_eio.set_current_task config ~task_id:"blocked-task" with
+      (match Planning_eio.set_current_task config ~agent_name ~task_id:"blocked-task" with
        | Ok () -> fail "expected set_current_task to fail"
        | Error msg ->
          check bool "error mentions quarantine failure" true
@@ -122,16 +118,15 @@ let test_set_current_task_stops_when_quarantine_fails () =
       check bool "current_task remains a directory" true
         (Sys.file_exists path && Sys.is_directory path);
       check (option string) "failed quarantine does not write over directory" None
-        (Planning_eio.get_current_task config))
+        (Planning_eio.get_current_task config ~agent_name))
 
 let test_clear_current_task_removes_empty_dir () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = make_config () in
   let path = current_task_path config in
-  ensure_masc_dir config;
-  Unix.mkdir path 0o755;
-  Planning_eio.clear_current_task config;
+  Fs_compat.mkdir_p path;
+  Planning_eio.clear_current_task config ~agent_name;
   check bool "empty directory removed" false (Sys.file_exists path)
 
 (* A config rooted in a directory of its own, so a test that breaks the store
@@ -142,7 +137,7 @@ let make_isolated_config name : Workspace.config =
   Workspace.default_config dir
 
 let expect_store_failure config ~task_id =
-  match Planning_eio.set_current_task config ~task_id with
+  match Planning_eio.set_current_task config ~agent_name ~task_id with
   | Ok () -> fail "expected set_current_task to fail"
   | Error _ -> ()
 
@@ -160,7 +155,7 @@ let test_set_current_task_reports_masc_dir_that_is_a_file () =
   Fs_compat.save_file masc_dir "not a directory";
   expect_store_failure config ~task_id:"blocked-task";
   check (option string) "nothing was written" None
-    (Planning_eio.get_current_task config)
+    (Planning_eio.get_current_task config ~agent_name)
 
 (* An existing directory at the file's path cannot be moved aside because the
    trash path is a regular file. *)
@@ -175,7 +170,7 @@ let test_set_current_task_reports_trash_that_is_a_file () =
   expect_store_failure config ~task_id:"blocked-task";
   check bool "the directory stays in place" true (Sys.is_directory path);
   check (option string) "nothing was written over it" None
-    (Planning_eio.get_current_task config)
+    (Planning_eio.get_current_task config ~agent_name)
 
 (* [Fs_compat.save_file] documents [Sys_error] for every I/O failure. Opening a
    directory for writing fails with EISDIR, which used to escape as

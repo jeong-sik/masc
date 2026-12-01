@@ -100,13 +100,13 @@ let sync_planning_current_task_with_owned_task (ctx : context) =
     in
     match owned_task with
     | Some task_id ->
-        (match Planning_eio.set_current_task ctx.config ~task_id with
+        (match Planning_eio.set_current_task ctx.config ~agent_name:ctx.agent_name ~task_id with
          | Ok () -> ()
          | Error msg ->
              task_log_warn ~task_id
                "failed to sync planning current_task to %s: %s"
                task_id msg)
-    | None -> Planning_eio.clear_current_task ctx.config
+    | None -> Planning_eio.clear_current_task ctx.config ~agent_name:ctx.agent_name
 
 let sync_owner_current_task_binding (ctx : context) =
   (current_task_owner_hooks ()).sync_current_task_binding

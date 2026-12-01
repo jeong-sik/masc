@@ -291,10 +291,9 @@ val handle_masc_task_with_outcome
 
 (** [handle_masc_plan_with_outcome] is the descriptor-projection
     cluster handler for the [masc_plan_*] tools (set_task / get_task /
-    clear_task). Constructs a [Tool_plan.context] from [config] and calls
-    [Tool_plan.dispatch]. *)
+    clear_task). Uses the same Task actor as Keeper Task dispatch. *)
 val handle_masc_plan_with_outcome
-  : config:Workspace.config -> name:string -> args:Yojson.Safe.t
+  : config:Workspace.config -> meta:keeper_meta -> name:string -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
 
 (** [handle_masc_run_with_outcome] is the descriptor-projection

@@ -1,19 +1,6 @@
-(** Planning_eio — the session current-task pointer.
-
-    Historically this module also owned a per-task plan document store
-    (task_plan / notes / errors / deliverable as Markdown under
-    [planning/<task_id>/]); the five tools that wrote it
-    (masc_plan_init/update/get, masc_note_add, masc_deliver) were retired
-    together with that store, and only the current-task pointer the task
-    claim chain maintains remains. Pure synchronous module — no Eio
-    scheduling primitives despite the [_eio] suffix. *)
+(** Durable current Task selection for one canonical workspace actor. *)
 
 module Workspace = Workspace_core
-
-let read_file_content path =
-  if Fs_compat.file_exists path then
-    Fs_compat.load_file path
-  else ""
 
 (** File write via Fs_compat (Eio-native when available, blocking fallback) *)
 let write_file_content path content =
@@ -22,10 +9,13 @@ let write_file_content path content =
   | Ok () -> ()
   | Error msg -> raise (Sys_error msg)
 
-let current_task_filename = "current_task"
-
-let current_task_file (config : Workspace.config) =
-  Filename.concat (Workspace_utils.masc_dir config) current_task_filename
+let current_task_file (config : Workspace.config) ~agent_name =
+  let root =
+    Filename.concat (Workspace_utils.masc_dir config) Common.current_tasks_dirname
+  in
+  (* Use the exact actor name without lossy filename sanitization or raw path bytes. *)
+  let key = Agent_core_sha256.(digest_string agent_name |> to_hex) in
+  Filename.concat root key
 
 (* The planning [current_task] path must be a file, but runtime state can be
    corrupted by external writers. Keep these helpers total for directory-shaped
@@ -51,7 +41,8 @@ let quarantine_dir_under_trash (config : Workspace.config) ~path ~op =
     Filename.concat trash_dir
       (* NDT-OK: quarantine filenames only need per-process uniqueness for
          external filesystem recovery; planning state remains ledger-driven. *)
-      (Printf.sprintf "current_task.%s.%d" stamp (Unix.getpid ()))
+      (Printf.sprintf
+         "current_task.%s.%s.%d" (Filename.basename path) stamp (Unix.getpid ()))
   in
   try
     Sys.rename path dest;
@@ -91,9 +82,8 @@ let remove_empty_current_task_dir ~path ~op =
       op path msg;
     false
 
-(** Get current task_id for session *)
-let get_current_task (config : Workspace.config) : string option =
-  let path = current_task_file config in
+let get_current_task (config : Workspace.config) ~agent_name : string option =
+  let path = current_task_file config ~agent_name in
   if not (Sys.file_exists path) then None
   else if is_directory_path path then begin
     Log.Task.warn
@@ -102,7 +92,7 @@ let get_current_task (config : Workspace.config) : string option =
     None
   end
   else
-    try Some (String.trim (read_file_content path)) with
+    try Option.map String.trim (Fs_compat.load_file_opt path) with
     | Sys_error msg when is_directory_path path ->
       Log.Task.warn
         "planning_eio.get_current_task: %s became a directory during read: %s"
@@ -111,9 +101,8 @@ let get_current_task (config : Workspace.config) : string option =
 
 (* The raw write. Callers outside this file use [set_current_task], which turns
    the exceptions raised here into [Error]. *)
-let persist_current_task (config : Workspace.config) ~task_id : (unit, string) result =
-  let path = current_task_file config in
-  Fs_compat.mkdir_p (Filename.dirname path);
+let persist_current_task (config : Workspace.config) ~agent_name ~task_id =
+  let path = current_task_file config ~agent_name in
   let write_current_task () =
     try
       write_file_content path task_id;
@@ -150,8 +139,8 @@ let persist_current_task (config : Workspace.config) ~task_id : (unit, string) r
    committed, so a store failure comes back as [Error]. An exception would
    reach them as a failed call for work that happened. Cancellation is not a
    store failure and passes through. *)
-let set_current_task (config : Workspace.config) ~task_id : (unit, string) result =
-  try persist_current_task config ~task_id with
+let set_current_task (config : Workspace.config) ~agent_name ~task_id : (unit, string) result =
+  try persist_current_task config ~agent_name ~task_id with
   | Sys_error msg -> Error (Printf.sprintf "failed to write current_task: %s" msg)
   | Unix.Unix_error (err, fn, arg) ->
     Error
@@ -160,8 +149,8 @@ let set_current_task (config : Workspace.config) ~task_id : (unit, string) resul
          (Unix.error_message err) fn arg)
 
 (** Clear current task *)
-let clear_current_task (config : Workspace.config) : unit =
-  let path = current_task_file config in
+let clear_current_task (config : Workspace.config) ~agent_name : unit =
+  let path = current_task_file config ~agent_name in
   if not (Sys.file_exists path) then ()
   else if is_directory_path path then
     ignore

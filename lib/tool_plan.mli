@@ -10,6 +10,7 @@
 (** Tool handler context *)
 type context = {
   config: Workspace.config;
+  agent_name: string;
 }
 
 (** {1 Dispatcher} *)

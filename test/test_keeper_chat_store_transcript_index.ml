@@ -185,6 +185,96 @@ let test_rows_of_another_writer_are_found () =
     check answer_testable "a delivery nobody stored" Appended (question "new" ~base_dir))
 ;;
 
+(* A user row id leads back to its row, whoever wrote it: the delivery it
+   is the accepted row of, or none, and the sha256 of what it holds. Other
+   rows' ids and unknown ids lead nowhere, and an id on two rows is refused. *)
+let test_a_user_row_id_names_its_delivery () =
+  with_store (fun base_dir ->
+    warm ~base_dir;
+    let row_id = function
+      | Ok (K.Appended { row_id } | K.Already_present { row_id }) -> row_id
+      | Error detail -> fail detail
+    in
+    let asked =
+      row_id
+        (K.append_user_message_once ~base_dir ~keeper_name ~delivery_key:(key "asked")
+           ~content:"question asked" ())
+    in
+    let replied =
+      row_id
+        (K.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key:(key "asked")
+           ~content:"reply asked" ())
+    in
+    let connector_key =
+      match D.Request_id.of_string "connector-1" with
+      | Ok id -> D.Connector_message id
+      | Error detail -> fail detail
+    in
+    let connector =
+      row_id
+        (K.append_user_message_once ~base_dir ~keeper_name ~delivery_key:connector_key
+           ~content:"from a connector" ())
+    in
+    append_raw ~base_dir (rows_of (question "other"));
+    let other =
+      match K.accepted_user_row_id ~base_dir ~keeper_name ~delivery_key:(key "other") with
+      | Ok (Some row_id) -> row_id
+      | Ok None -> fail "the other writer's row is not indexed"
+      | Error detail -> fail detail
+    in
+    (* An ambient connector message: a user row with no provenance. *)
+    K.append_user_message ~base_dir ~keeper_name ~content:"an ambient message" ();
+    let ambient =
+      let id_of line =
+        match Yojson.Safe.from_string line with
+        | `Assoc fields
+          when List.assoc_opt "content" fields = Some (`String "an ambient message") ->
+          (match List.assoc_opt "id" fields with
+           | Some (`String id) -> Some id
+           | Some (_ : Yojson.Safe.t) | None -> None)
+        | (_ : Yojson.Safe.t) -> None
+      in
+      let lines = List.filter (fun line -> line <> "") (String.split_on_char '\n' (bytes ~base_dir)) in
+      match List.find_map id_of lines with
+      | Some id -> id
+      | None -> fail "the ambient row is not in the file"
+    in
+    let lookup row_id = unwrap (K.user_row ~base_dir ~keeper_name ~row_id) in
+    let key_name key = Yojson.Safe.to_string (D.delivery_key_to_yojson key) in
+    let delivery_of = function
+      | None -> "none"
+      | Some { K.delivery = K.Accepted_for key; _ } -> key_name key
+      | Some { K.delivery = K.No_accepted_delivery; _ } -> "no delivery"
+    in
+    let sha_of = function
+      | None -> "none"
+      | Some { K.content_sha256; _ } -> content_sha256
+    in
+    let sha text = K.user_text_sha256 ~base_dir ~keeper_name text in
+    check string "an operation's user row" (key_name (key "asked")) (delivery_of (lookup asked));
+    check string "its text" (sha "question asked") (sha_of (lookup asked));
+    check string "a connector's user row" (key_name connector_key) (delivery_of (lookup connector));
+    check string "another writer's user row" (key_name (key "other")) (delivery_of (lookup other));
+    check string "an ambient user row" "no delivery" (delivery_of (lookup ambient));
+    check string "its text" (sha "an ambient message") (sha_of (lookup ambient));
+    check string "an assistant row" "none" (delivery_of (lookup replied));
+    check string "an id no row has" "none" (delivery_of (lookup "msg-0-0"));
+    (* The ambient line written a second time: no provenance can tell the two
+       apart, only the user row table. *)
+    let id_field = Printf.sprintf "\"id\":\"%s\"" ambient in
+    let has_id line =
+      let n = String.length id_field in
+      let rec at i = i + n <= String.length line && (String.equal (String.sub line i n) id_field || at (i + 1)) in
+      at 0
+    in
+    (match List.find_opt has_id (String.split_on_char '\n' (bytes ~base_dir)) with
+     | None -> fail "the ambient line is not in the file"
+     | Some line -> append_raw ~base_dir (line ^ "\n"));
+    match K.user_row ~base_dir ~keeper_name ~row_id:ambient with
+    | Error (_ : string) -> ()
+    | Ok (_ : K.user_row option) -> fail "a row id on two user rows was answered")
+;;
+
 let test_rows_without_provenance_do_not_hide_a_delivery () =
   with_store (fun base_dir ->
     warm ~base_dir;
@@ -489,11 +579,95 @@ let test_a_kept_index_answers_as_a_whole_read_does () =
       steps)
 ;;
 
+(* The accepted user row of a delivery comes back from one read of the index
+   with its digest. A user row whose slot poisons its key is refused, and so
+   are the rows of a key in quarantine. *)
+let test_a_refused_key_refuses_its_user_rows () =
+  with_store (fun base_dir ->
+    warm ~base_dir;
+    let asked =
+      match
+        K.append_user_message_once ~base_dir ~keeper_name ~delivery_key:(key "asked")
+          ~content:"question asked" ()
+      with
+      | Ok (K.Appended { row_id } | K.Already_present { row_id }) -> row_id
+      | Error detail -> fail detail
+    in
+    let accepted name = K.accepted_user_row ~base_dir ~keeper_name ~delivery_key:(key name) in
+    (match accepted "asked" with
+     | Ok (Some { K.delivery = K.Accepted_for _; content_sha256 }) ->
+       check string "the accepted row's text"
+         (K.user_text_sha256 ~base_dir ~keeper_name "question asked")
+         content_sha256
+     | Ok (Some { K.delivery = K.No_accepted_delivery; _ } | None) ->
+       fail "the accepted row is not found"
+     | Error detail -> fail detail);
+    (match accepted "never" with
+     | Ok None -> ()
+     | Ok (Some (_ : K.user_row)) -> fail "a delivery with no row has one"
+     | Error detail -> fail detail);
+    (* Another writer's reply line written back as a user row: a user row in
+       the terminal slot poisons its key. *)
+    let poisoned_id, poisoned_line =
+      let donor =
+        rows_of (fun ~base_dir ->
+          check answer_testable "the donor question" Appended (question "poisoned" ~base_dir);
+          reply "poisoned" ~base_dir)
+      in
+      let as_user line =
+        match Yojson.Safe.from_string line with
+        | `Assoc fields when List.assoc_opt "role" fields = Some (`String "assistant") ->
+          (match List.assoc_opt "id" fields with
+           | Some (`String id) ->
+             let fields =
+               List.map
+                 (fun (name, value) -> if name = "role" then name, `String "user" else name, value)
+                 fields
+             in
+             Some (id, Yojson.Safe.to_string (`Assoc fields))
+           | Some (_ : Yojson.Safe.t) | None -> None)
+        | (_ : Yojson.Safe.t) -> None
+      in
+      match List.find_map as_user (List.filter (fun line -> line <> "") (String.split_on_char '\n' donor)) with
+      | Some found -> found
+      | None -> fail "the donor wrote no reply line"
+    in
+    (* The key already has a sound accepted user row, and a delivery beside
+       it stays sound through everything below. *)
+    check answer_testable "the poisoned key's question" Appended (question "poisoned" ~base_dir);
+    check answer_testable "a sound question" Appended (question "sound" ~base_dir);
+    append_raw ~base_dir (poisoned_line ^ "\n");
+    (match K.user_row ~base_dir ~keeper_name ~row_id:poisoned_id with
+     | Error (_ : string) -> ()
+     | Ok (_ : K.user_row option) -> fail "a user row that poisons its key was answered");
+    (match accepted "poisoned" with
+     | Error (_ : string) -> ()
+     | Ok (_ : K.user_row option) -> fail "the accepted row of a poisoned key was answered");
+    (* The same delivery's user row from another writer quarantines the key. *)
+    append_raw ~base_dir (rows_of (question "asked"));
+    (match K.user_row ~base_dir ~keeper_name ~row_id:asked with
+     | Error (_ : string) -> ()
+     | Ok (_ : K.user_row option) -> fail "a user row of a quarantined key was answered");
+    (match accepted "asked" with
+     | Error (_ : string) -> ()
+     | Ok (_ : K.user_row option) -> fail "the accepted row of a quarantined key was answered");
+    match accepted "sound" with
+    | Ok (Some { K.content_sha256; _ }) ->
+      check string "a sound delivery still reads"
+        (K.user_text_sha256 ~base_dir ~keeper_name "question sound")
+        content_sha256
+    | Ok None -> fail "the sound delivery lost its row"
+    | Error detail -> fail detail)
+;;
+
 let () =
   run
     "keeper_chat_store_transcript_index"
     [ ( "rows written since the last append"
       , [ test_case "rows of another writer are found" `Quick test_rows_of_another_writer_are_found
+        ; test_case "a user row id names its delivery" `Quick test_a_user_row_id_names_its_delivery
+        ; test_case "a refused key refuses its user rows" `Quick
+            test_a_refused_key_refuses_its_user_rows
         ; test_case
             "rows without provenance do not hide a delivery"
             `Quick

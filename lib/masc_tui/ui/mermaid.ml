@@ -986,17 +986,76 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
         done
       done;
       (* Cross coordinates: pack each layer, then centre it on the widest. *)
-      let layer_width l =
-        let extents = List.map (fun i -> items.(i).cross_extent) layers.(l) in
-        List.fold_left ( + ) 0 extents + (item_gap * max 0 (List.length extents - 1))
+      let from_labeled_out = Array.make (Array.length items) 0 in
+      let in_count = Array.make (Array.length items) 0 in
+      List.iter
+        (fun seg ->
+          in_count.(seg.seg_to) <- in_count.(seg.seg_to) + 1;
+          if Option.is_some seg.seg_label then
+            from_labeled_out.(seg.seg_from) <- from_labeled_out.(seg.seg_from) + 1)
+        segments;
+      (* A fan-out labeled edge may sit on its destination stem only when that
+         destination has a single exclusive incoming segment; if multiple edges
+         converge onto the same destination stem, labels would become ambiguous,
+         so refuse cleanly and let callers show the raw Mermaid source. *)
+      let has_ambiguous_fanout_label =
+        List.exists
+          (fun seg ->
+            Option.is_some seg.seg_label
+            && from_labeled_out.(seg.seg_from) > 1
+            && in_count.(seg.seg_to) > 1)
+          segments
       in
-      let widest = Array.fold_left max 0 (Array.init layer_count layer_width) in
+      if has_ambiguous_fanout_label then
+        Error (Unsupported "overlapping text in a diagram")
+      else begin
+      let is_dest_placed seg =
+        Option.is_some seg.seg_label
+        && from_labeled_out.(seg.seg_from) > 1
+        && in_count.(seg.seg_to) = 1
+      in
+      let dst_label_reach = Array.make (Array.length items) 0 in
+      List.iter
+        (fun seg ->
+          match seg.seg_label with
+          | Some label when is_dest_placed seg ->
+              let w = display_width label in
+              dst_label_reach.(seg.seg_to) <- max dst_label_reach.(seg.seg_to) w
+          | Some _ | None -> ())
+        segments;
+      let layer_offsets = Array.make layer_count [||] in
+      let layer_widths = Array.make layer_count 0 in
       for l = 0 to layer_count - 1 do
-        let cursor = ref ((widest - layer_width l) / 2) in
-        List.iter
-          (fun i ->
-            items.(i).cross_start <- !cursor;
-            cursor := !cursor + items.(i).cross_extent + item_gap)
+        let row_items = Array.of_list layers.(l) in
+        let n = Array.length row_items in
+        let offsets = Array.make n 0 in
+        let cursor = ref 0 in
+        let last_dst_label_end = ref (-1) in
+        for idx = 0 to n - 1 do
+          let i = row_items.(idx) in
+          let base = if idx = 0 then 0 else !cursor + item_gap in
+          let start =
+            match flow_axis with
+            | `Cols -> base
+            | `Rows ->
+                if in_count.(i) > 0 && !last_dst_label_end >= 0 then
+                  max base (!last_dst_label_end + 1 - (items.(i).cross_extent / 2))
+                else base
+          in
+          offsets.(idx) <- start;
+          cursor := start + items.(i).cross_extent;
+          if dst_label_reach.(i) > 0 then
+            let lbl_end = start + (items.(i).cross_extent / 2) + 2 + dst_label_reach.(i) in
+            last_dst_label_end := max !last_dst_label_end lbl_end
+        done;
+        layer_offsets.(l) <- offsets;
+        layer_widths.(l) <- !cursor
+      done;
+      let widest = Array.fold_left max 0 layer_widths in
+      for l = 0 to layer_count - 1 do
+        let pad = (widest - layer_widths.(l)) / 2 in
+        List.iteri
+          (fun idx i -> items.(i).cross_start <- pad + layer_offsets.(l).(idx))
           layers.(l)
       done;
       let centre i = items.(i).cross_start + (items.(i).cross_extent / 2) in
@@ -1005,7 +1064,9 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
       let band_extent l =
         List.fold_left (fun acc i -> max acc items.(i).flow_extent) 0 layers.(l)
       in
-      let jogs = Array.make layer_count 0 and label_cells = Array.make layer_count 0 in
+      let jogs = Array.make layer_count 0
+      and src_label_cells = Array.make layer_count 0
+      and dest_label_cells = Array.make layer_count 0 in
       let bus = Array.make (List.length segments) (-1) in
       List.iteri
         (fun k seg ->
@@ -1014,17 +1075,30 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
             bus.(k) <- jogs.(l);
             jogs.(l) <- jogs.(l) + 1);
           match seg.seg_label with
-          | Some label -> label_cells.(l) <- max label_cells.(l) (display_width label)
+          | Some label ->
+              let w = display_width label in
+              if is_dest_placed seg then
+                dest_label_cells.(l) <- max dest_label_cells.(l) w
+              else src_label_cells.(l) <- max src_label_cells.(l) w
           | None -> ())
         segments;
-      (* Along rows a label sits beside the drop and takes no flow; along
-         columns it lies in the channel after one cell of gap. *)
+      (* Along rows a source label sits beside the drop and takes no extra flow,
+         while exclusive fan-out destination labels take one dedicated row below
+         the bus; along columns labels lie in the channel after one cell of gap. *)
       let label_region l =
         match flow_axis with
         | `Rows -> 1
-        | `Cols -> if label_cells.(l) > 0 then label_cells.(l) + 2 else 1
+        | `Cols -> if src_label_cells.(l) > 0 then src_label_cells.(l) + 2 else 1
       in
-      let channel_extent l = if l = layer_count - 1 then 0 else label_region l + jogs.(l) + 1 in
+      let dest_label_region l =
+        match flow_axis with
+        | `Rows -> if dest_label_cells.(l) > 0 then 1 else 0
+        | `Cols -> if dest_label_cells.(l) > 0 then dest_label_cells.(l) + 2 else 0
+      in
+      let channel_extent l =
+        if l = layer_count - 1 then 0
+        else label_region l + jogs.(l) + dest_label_region l + 1
+      in
       let band_start = Array.make layer_count 0 in
       let total_flow =
         let cursor = ref 0 in
@@ -1055,7 +1129,12 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
             List.fold_left
               (fun acc seg ->
                 match seg.seg_label with
-                | Some label -> max acc (centre seg.seg_from + 2 + display_width label)
+                | Some label ->
+                    let anchor_c =
+                      if is_dest_placed seg then centre seg.seg_to
+                      else centre seg.seg_from
+                    in
+                    max acc (anchor_c + 2 + display_width label)
                 | None -> acc)
               widest segments
         | `Cols -> widest
@@ -1209,22 +1288,41 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
             | Some label -> (
                 match flow_axis with
                 | `Rows ->
-                    let r, c = rc (fs + 1, cs + 2) in
-                    put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label
+                    if is_dest_placed seg then
+                      let f_dest_lbl = band_start.(l + 1) - 2 in
+                      let r, c = rc (f_dest_lbl, ct + 2) in
+                      put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label
+                    else
+                      let r, c = rc (fs + 1, cs + 2) in
+                      put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label
                 | `Cols ->
                     let width = display_width label in
-                    let f_start =
-                      match direction with
-                      | Left_right | Top_down | Bottom_up -> fs + 2
-                      | Right_left -> fs + 1 + width
-                    in
-                    let r, c = rc (f_start, cs - 1) in
-                    put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label))
+                    if is_dest_placed seg then
+                      let f_dest_start =
+                        band_start.(l) + band_extent l + label_region l + jogs.(l) + 1
+                      in
+                      let f_start =
+                        match direction with
+                        | Left_right | Top_down | Bottom_up -> f_dest_start
+                        | Right_left -> f_dest_start + width - 1
+                      in
+                      let c_lbl = if ct > 0 then ct - 1 else ct + 1 in
+                      let r, c = rc (f_start, c_lbl) in
+                      put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label
+                    else
+                      let f_start =
+                        match direction with
+                        | Left_right | Top_down | Bottom_up -> fs + 2
+                        | Right_left -> fs + 1 + width
+                      in
+                      let r, c = rc (f_start, cs - 1) in
+                      put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label))
           segments;
         let rendered = rows_of_canvas canvas in
         (match canvas.issue with
          | Some issue -> Error (canvas_failure issue)
          | None -> Ok (rendered, sources_of_canvas canvas rendered, cols_needed, rows))
+      end
 
 let render_graph_internal ~trace ~cols graph =
   let trace = if trace then Some (graph_trace graph) else None in

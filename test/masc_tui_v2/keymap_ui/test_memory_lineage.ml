@@ -430,12 +430,15 @@ let test_multi_node_category_merge_world_and_charts () =
         Alcotest.failf "%s Too_wide (%d > %d)" label cells cols
   in
   (* Cross-category derivation edges must NOT fail Mermaid subgraph boundary checks,
+     parallel edges between the same subgraphs collapse into a single labeled edge,
      and missing premises must render in CatMissing (not CatPrior) *)
   let cat_mm = Lineage.category_mermaid ~ko:false cat_graph in
   check_adaptive "category_mermaid" cat_mm;
   Alcotest.(check bool) "category_mermaid emits CatMissing subgraph for missing premise" true
     (contains ~needle:"subgraph CatMissing" cat_mm
     && contains ~needle:"Missing premise" cat_mm);
+  Alcotest.(check bool) "category_mermaid collapses parallel CatPrior->Cat1 edges" true
+    (contains ~needle:"merges (2) · revises" cat_mm);
 
   (* Unseen Edge_derives premise (not in facts list) must also classify as unconfirmed, not consumed *)
   let f_unseen_drv : Lineage.category_fact =
@@ -490,8 +493,35 @@ let test_multi_node_category_merge_world_and_charts () =
     Lineage.build_category_graph ~keeper:"atlas" ~revision:49
       ~invalidations:[ overlap_inv; overlap_inv ] [ f1; f2; f2_same_cat_child ]
   in
-  check_adaptive "category_mermaid_overlapping_invalidation"
-    (Lineage.category_mermaid ~ko:false overlap_graph);
+  let overlap_mm = Lineage.category_mermaid ~ko:false overlap_graph in
+  check_adaptive "category_mermaid_overlapping_invalidation" overlap_mm;
+  Alcotest.(check bool)
+    "mixed derives + invalidation parallel edge stays dashed with both labels" true
+    (contains ~needle:"-.->|\"derives: compat_rule · missing premise\"|" overlap_mm);
+  (* Fan-out from one CatPrior subgraph into two distinct categories must preserve
+     every relationship label in both Mermaid source and rendered output *)
+  let fanout_graph =
+    Lineage.build_category_graph ~keeper:"atlas" ~revision:51
+      [
+        { f1 with memory_id = "sha256:fa1"; category = "constraint"; merged_from = [ "sha256:shared" ]; revised_from = [] };
+        { f1 with memory_id = "sha256:fa2"; category = "lesson"; merged_from = []; revised_from = [ "sha256:shared" ] };
+      ]
+  in
+  let fanout_mm = Lineage.category_mermaid ~ko:false fanout_graph in
+  Alcotest.(check bool) "fan-out Mermaid source keeps both relationship labels" true
+    (contains ~needle:"-->|\"merges\"|" fanout_mm
+    && contains ~needle:"-->|\"revises\"|" fanout_mm);
+  (match Mermaid.render_adaptive ~cols:200 fanout_mm with
+  | Ok rows ->
+      let drawn = String.concat "\n" rows in
+      Alcotest.(check bool) "rendered fan-out diagram keeps both relationship labels" true
+        (contains ~needle:"merges" drawn && contains ~needle:"revises" drawn)
+  | Error (Mermaid.Unsupported what) ->
+      Alcotest.failf "category_mermaid_fan_out Unsupported: %s\n%s" what fanout_mm
+  | Error (Mermaid.Parse_error { line; what }) ->
+      Alcotest.failf "category_mermaid_fan_out Parse_error line %d: %s\n%s" line what fanout_mm
+  | Error (Mermaid.Too_wide { cells; cols; _ }) ->
+      Alcotest.failf "category_mermaid_fan_out Too_wide (%d > %d)" cells cols);
   (match Yojson.Safe.from_string (Lineage.category_graph_json ~ko:false overlap_graph) with
   | `Assoc fields ->
       let clusters =
@@ -587,6 +617,18 @@ let test_multi_node_category_merge_world_and_charts () =
   Alcotest.(check int) "conflict count tracks contradicts" 1 wg.conflict_count;
   let _ = Yojson.Safe.from_string (Lineage.world_graph_json ~ko:false wg) in
   check_adaptive "world_graph_mermaid" (Lineage.world_graph_mermaid ~ko:false wg);
+  let wg_parallel =
+    Lineage.build_world_graph ~claims:wg.claims
+      ~edges:
+        [
+          { from_id = "wf-1"; to_id = "wf-2"; kind = Lineage.World_contradicts; reason = "conflict" };
+          { from_id = "wf-1"; to_id = "wf-2"; kind = Lineage.World_refines; reason = "refine" };
+        ]
+  in
+  let wg_parallel_mm = Lineage.world_graph_mermaid ~ko:false wg_parallel in
+  check_adaptive "world_graph_mermaid_parallel" wg_parallel_mm;
+  Alcotest.(check bool) "world_graph_mermaid keeps dashed warning arrow with combined labels" true
+    (contains ~needle:"-.->|\"contradicts · refines\"|" wg_parallel_mm);
 
   (* Exercise multi-mode Formation Tree, Category/Merge Charts, and Merge Velocity Flow *)
   let cat_tree = Tree.render_multi_lines ~ko:false ~max_width:80 (Lineage.Category_graph cat_graph) in

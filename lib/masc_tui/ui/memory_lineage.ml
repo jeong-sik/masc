@@ -2093,6 +2093,50 @@ let merge_metrics_chart_json ~ko (mc : merge_metrics_chart) =
                 ] );
           ])
 
+let emit_aggregated_mermaid_edges buf ~indent
+    (raw_edges : (string * string * string * bool) list) =
+  (* Collapse parallel edges sharing (src, dst) into one combined label so
+     Mermaid never draws colliding parallel labels between the same endpoints.
+     Preserve all relationship labels on fan-out (Mermaid routes fan-out labels
+     onto destination branches) and prefer dashed arrows whenever any collapsed
+     edge is a warning/contradiction/invalidation edge. *)
+  let by_pair : (string * string, (string, int) Hashtbl.t * bool ref) Hashtbl.t =
+    Hashtbl.create 12
+  in
+  List.iter
+    (fun (src, dst, lbl, dashed) ->
+      let lbl_tbl, any_dashed =
+        match Hashtbl.find_opt by_pair (src, dst) with
+        | Some entry -> entry
+        | None ->
+            let entry = (Hashtbl.create 4, ref false) in
+            Hashtbl.replace by_pair (src, dst) entry;
+            entry
+      in
+      if dashed then any_dashed := true;
+      let prev = Option.value ~default:0 (Hashtbl.find_opt lbl_tbl lbl) in
+      Hashtbl.replace lbl_tbl lbl (prev + 1))
+    raw_edges;
+  let sorted_pairs =
+    Hashtbl.fold (fun k v acc -> (k, v) :: acc) by_pair []
+    |> List.sort (fun ((a1, b1), _) ((a2, b2), _) ->
+           let c = String.compare a1 a2 in
+           if c <> 0 then c else String.compare b1 b2)
+  in
+  List.iter
+    (fun ((src, dst), (lbl_tbl, any_dashed)) ->
+      let arrow = if !any_dashed then "-.->" else "-->" in
+      let parts =
+        Hashtbl.fold (fun lbl cnt acc -> (lbl, cnt) :: acc) lbl_tbl []
+        |> List.sort (fun (l1, _) (l2, _) -> String.compare l1 l2)
+        |> List.map (fun (lbl, cnt) ->
+               if cnt > 1 then Printf.sprintf "%s (%d)" lbl cnt else lbl)
+      in
+      let edge_lbl = String.concat " · " parts in
+      Printf.bprintf buf "%s%s %s|\"%s\"| %s\n" indent src arrow
+        (escape_mermaid edge_lbl) dst)
+    sorted_pairs
+
 let category_mermaid ~ko (graph : category_graph) =
   let text korean english = if ko then korean else english in
   let buf = Buffer.create 2048 in
@@ -2168,12 +2212,10 @@ let category_mermaid ~ko (graph : category_graph) =
     let prior_list = List.rev prior_list in
     let missing_list = List.rev missing_list in
     (* Partition edges: same-subgraph stay inside; cross-subgraph aggregate to cluster-to-cluster *)
-    let intra_edges : (string, (string * string * category_edge_kind) list) Hashtbl.t =
+    let intra_edges : (string, (string * string * string * bool) list) Hashtbl.t =
       Hashtbl.create 12
     in
-    let cross_edges : (string * string * string * bool, int) Hashtbl.t =
-      Hashtbl.create 12
-    in
+    let cross_edges = ref [] in
     List.iter
       (fun (e : category_edge) ->
         match
@@ -2181,21 +2223,17 @@ let category_mermaid ~ko (graph : category_graph) =
           Hashtbl.find_opt node_of_mem e.to_id
         with
         | Some (n1, s1), Some (n2, s2) ->
+            let lbl = category_edge_kind_label ~ko e.kind in
+            let dashed =
+              match e.kind with
+              | Edge_invalidated_premise -> true
+              | Edge_derives _ | Edge_revises | Edge_merges -> false
+            in
             if String.equal s1 s2 then begin
               let prev = Option.value ~default:[] (Hashtbl.find_opt intra_edges s1) in
-              Hashtbl.replace intra_edges s1 ((n1, n2, e.kind) :: prev)
+              Hashtbl.replace intra_edges s1 ((n1, n2, lbl, dashed) :: prev)
             end
-            else begin
-              let lbl = category_edge_kind_label ~ko e.kind in
-              let dashed =
-                match e.kind with
-                | Edge_invalidated_premise -> true
-                | Edge_derives _ | Edge_revises | Edge_merges -> false
-              in
-              let key = (s1, s2, lbl, dashed) in
-              let cnt = Option.value ~default:0 (Hashtbl.find_opt cross_edges key) in
-              Hashtbl.replace cross_edges key (cnt + 1)
-            end
+            else cross_edges := (s1, s2, lbl, dashed) :: !cross_edges
         | (Some _ | None), (Some _ | None) -> ())
       graph.edges;
     (* Emit category subgraphs *)
@@ -2233,16 +2271,7 @@ let category_mermaid ~ko (graph : category_graph) =
                 add "  %s(\"%s<br/>%s\"):::%s\n" nid (escape_mermaid (String.trim hdr))
                   (mermaid_label ~max_cells:38 f.claim) cls)
           c.facts;
-        List.iter
-          (fun (n1, n2, kind) ->
-            let arrow =
-              match kind with
-              | Edge_invalidated_premise -> "-.->"
-              | Edge_derives _ | Edge_revises | Edge_merges -> "-->"
-            in
-            add "  %s %s|\"%s\"| %s\n" n1 arrow
-              (escape_mermaid (category_edge_kind_label ~ko kind))
-              n2)
+        emit_aggregated_mermaid_edges buf ~indent:"  "
           (List.rev (Option.value ~default:[] (Hashtbl.find_opt intra_edges sub_id)));
         add "end\n")
       graph.clusters;
@@ -2282,26 +2311,7 @@ let category_mermaid ~ko (graph : category_graph) =
       add "end\n"
     end;
     (* Emit cluster-boundary edges cleanly (never crossing into a subgraph member) *)
-    let sorted_cross =
-      Hashtbl.fold (fun k v acc -> (k, v) :: acc) cross_edges []
-      |> List.sort (fun ((a1, b1, l1, d1), _) ((a2, b2, l2, d2), _) ->
-             let c = String.compare a1 a2 in
-             if c <> 0 then c
-             else
-               let c2 = String.compare b1 b2 in
-               if c2 <> 0 then c2
-               else
-                 let c3 = String.compare l1 l2 in
-                 if c3 <> 0 then c3 else Bool.compare d1 d2)
-    in
-    List.iter
-      (fun ((s1, s2, lbl, dashed), cnt) ->
-        let arrow = if dashed then "-.->" else "-->" in
-        let edge_lbl =
-          if cnt > 1 then Printf.sprintf "%s (%d)" lbl cnt else lbl
-        in
-        add "%s %s|\"%s\"| %s\n" s1 arrow (escape_mermaid edge_lbl) s2)
-      sorted_cross;
+    emit_aggregated_mermaid_edges buf ~indent:"" (List.rev !cross_edges);
     Buffer.contents buf
   end
 
@@ -2446,21 +2456,22 @@ let world_graph_mermaid ~ko (wg : world_graph) =
         add "%s(\"%s<br/>%s\"):::%s\n" nid (escape_mermaid hdr)
           (mermaid_label ~max_cells:42 c.claim) cls)
       wg.claims;
-    List.iter
-      (fun (e : world_graph_edge) ->
-        match Hashtbl.find_opt id_map e.from_id, Hashtbl.find_opt id_map e.to_id with
-        | Some src, Some dst ->
-            let arrow =
-              match e.kind with
-              | World_contradicts -> "-.->"
-              | World_supersedes | World_refines | World_synthesizes_from ->
-                  "-->"
-            in
-            add "%s %s|\"%s\"| %s\n" src arrow
-              (escape_mermaid (world_edge_kind_label ~ko e.kind))
-              dst
-        | (Some _ | None), (Some _ | None) -> ())
-      wg.edges;
+    let world_edges =
+      List.filter_map
+        (fun (e : world_graph_edge) ->
+          match Hashtbl.find_opt id_map e.from_id, Hashtbl.find_opt id_map e.to_id with
+          | Some src, Some dst ->
+              let dashed =
+                match e.kind with
+                | World_contradicts -> true
+                | World_supersedes | World_refines | World_synthesizes_from ->
+                    false
+              in
+              Some (src, dst, world_edge_kind_label ~ko e.kind, dashed)
+          | (Some _ | None), (Some _ | None) -> None)
+        wg.edges
+    in
+    emit_aggregated_mermaid_edges buf ~indent:"" world_edges;
     Buffer.contents buf
   end
 

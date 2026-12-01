@@ -2068,8 +2068,8 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                   Some (Model.with_toast ~now ~level:Model.Toast_warning msg m, [])
               | None -> (
                   let pk = m.personal_keepers in
-                  match Personal_keepers_store.fresh_current_conversation_for_selected pk with
-                  | None ->
+                  match Personal_keepers_store.turn_target_for_selected pk with
+                  | Refresh_current ->
                     let personal_keepers =
                       Personal_keepers_store.set_requested_conversation None pk
                     in
@@ -2082,11 +2082,10 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                       , [ Cmd.Http_get
                             { epoch = m.epoch; req = Cmd.Get_auth_keeper_conversation
                                 { keeper_id; conversation_id = None } } ] )
-                  | Some snapshot ->
+                  | Compose_with expected_conversation_id ->
                     Some
                       (Update_nav.open_inline_modal m
-                         (Nav.Ma_keeper_turn_form
-                            { keeper_id; expected_conversation_id = snapshot.current_conversation_id }))))
+                         (Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id }))))
           | Some { keeper_id; runtime_id = None } ->
               Some
                 ( Model.with_toast ~now ~level:Model.Toast_warning

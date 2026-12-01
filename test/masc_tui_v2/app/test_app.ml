@@ -677,6 +677,8 @@ let test_cmd_executor_auth_and_headers () =
           lang = Say.Lang_en;
           theme_explicit = false;
           lang_explicit = false;
+          url_explicit = false;
+          base_path_explicit = false;
           auto_start = false;
           token = None;
         }
@@ -783,6 +785,8 @@ let test_cmd_executor_dispatch_and_cancellation () =
       lang = Say.Lang_en;
       theme_explicit = false;
       lang_explicit = false;
+      url_explicit = false;
+      base_path_explicit = false;
       auto_start = false;
       token = None;
     }
@@ -1167,6 +1171,263 @@ let test_health_anon_fallback_and_explicit_token_override () =
             "server saw Bearer disk-admin-token-99 after Reset_bearer_token_to_default"
             [ Some "Bearer disk-admin-token-99"; None ]
             (List.rev !seen_auth_headers)))
+
+let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
+  let tmp = make_temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> rm_rf tmp)
+    (fun () ->
+      let rec mkdir_p p =
+        if not (Sys.file_exists p) then (
+          mkdir_p (Filename.dirname p);
+          Unix.mkdir p 0o755)
+      in
+      let token_path = Cmd_executor.admin_token_path ~base_path:tmp in
+      mkdir_p (Filename.dirname token_path);
+      Out_channel.with_open_bin token_path (fun oc ->
+          Out_channel.output_string oc "local-su-admin-secret-77\n");
+      let parse_ok argv =
+        match Cli_args.parse ~env:empty_env ~cwd:tmp argv with
+        | Cli_args.Run cfg -> cfg
+        | Cli_args.Info _ | Cli_args.Parse_error _ ->
+            Alcotest.fail "expected valid Cli_args.Run"
+      in
+      (* 1. Foreign --url without --base-path must NOT auto-load local admin.token *)
+      let foreign_loopback =
+        parse_ok [ "--url"; "http://127.0.0.1:43935"; "--no-auto-start" ]
+      in
+      Alcotest.(check bool) "foreign loopback --url sets url_explicit=true, base_path_explicit=false"
+        true
+        (foreign_loopback.url_explicit && not foreign_loopback.base_path_explicit);
+      Alcotest.(check bool) "foreign loopback --url disallows admin.token discovery"
+        false
+        (Cmd_executor.allow_local_admin_token_discovery foreign_loopback);
+      Alcotest.(check (option string))
+        "foreign loopback --url endpoint has NO auto-loaded admin.token"
+        None
+        (Cmd_executor.endpoint_of_cli ~getenv:empty_env foreign_loopback).bearer_token;
+
+      (* 2. Remote --url (even with --base-path) and non-loopback --host must NEVER load local admin.token *)
+      let remote_url =
+        parse_ok
+          [ "--url"; "https://remote.example:8935"; "--base-path"; tmp; "--no-auto-start" ]
+      in
+      let remote_host =
+        parse_ok [ "--host"; "10.0.0.5"; "--port"; "8935"; "--base-path"; tmp ]
+      in
+      Alcotest.(check bool) "remote --url disallows admin.token discovery" false
+        (Cmd_executor.allow_local_admin_token_discovery remote_url);
+      Alcotest.(check (option string)) "remote --url has NO auto-loaded admin.token"
+        None
+        (Cmd_executor.endpoint_of_cli ~getenv:empty_env remote_url).bearer_token;
+      Alcotest.(check bool) "non-loopback --host disallows admin.token discovery" false
+        (Cmd_executor.allow_local_admin_token_discovery remote_host);
+      Alcotest.(check (option string)) "non-loopback --host has NO auto-loaded admin.token"
+        None
+        (Cmd_executor.endpoint_of_cli ~getenv:empty_env remote_host).bearer_token;
+
+      (* 3. Explicit --token and $MASC_TOKEN ARE still sent on foreign/remote --url *)
+      let foreign_with_pat =
+        parse_ok
+          [ "--url"; "http://127.0.0.1:43935"; "--token"; "masc_pat_explicit_1" ]
+      in
+      Alcotest.(check (option string)) "explicit --token still attached to foreign --url"
+        (Some "masc_pat_explicit_1")
+        (Cmd_executor.endpoint_of_cli ~getenv:empty_env foreign_with_pat).bearer_token;
+      let env_with_pat = function "MASC_TOKEN" -> Some "masc_pat_env_2" | _ -> None in
+      Alcotest.(check (option string)) "explicit MASC_TOKEN still attached to remote --url"
+        (Some "masc_pat_env_2")
+        (Cmd_executor.endpoint_of_cli ~getenv:env_with_pat remote_url).bearer_token;
+
+      (* 4. Live loopback Multi-Account server:
+         - Foreign --url sends ZERO Authorization on /health AND /api/v1/auth/whoami
+         - Local --port + --base-path strips discovered admin.token immediately on Multi_account /health
+           so /api/v1/auth/whoami receives ZERO legacy bearer and Reset_bearer_token_to_default
+           never reloads admin.token
+         - Explicit runtime Set_bearer_token (PAT) IS preserved across Multi_account /health *)
+      Eio_main.run @@ fun env ->
+      Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->
+      Eio.Switch.run @@ fun sw ->
+      let seen_requests = ref [] in
+      let listener =
+        Eio.Net.listen ~sw ~backlog:8 env#net
+          (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+      in
+      let port =
+        match Eio.Net.listening_addr listener with
+        | `Tcp (_, p) -> p
+        | `Unix _ -> Alcotest.fail "expected TCP listener"
+      in
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+          let rec accept () =
+            Eio.Net.accept_fork ~sw listener
+              ~on_error:(function End_of_file -> () | exn -> raise exn)
+              (fun flow _ ->
+                let reader = Eio.Buf_read.of_flow flow ~max_size:4096 in
+                let req_line = Eio.Buf_read.line reader in
+                let path =
+                  match String.split_on_char ' ' req_line with
+                  | _ :: p :: _ -> p
+                  | _ -> req_line
+                in
+                let headers =
+                  Eio.Buf_read.lines reader
+                  |> Seq.take_while (fun s -> s <> "")
+                  |> List.of_seq
+                in
+                let auth_hdr =
+                  List.find_map
+                    (fun h ->
+                      match String.index_opt h ':' with
+                      | None -> None
+                      | Some idx ->
+                          let k =
+                            String.lowercase_ascii
+                              (String.trim (String.sub h 0 idx))
+                          in
+                          if String.equal k "authorization" then
+                            Some
+                              (String.trim
+                                 (String.sub h (idx + 1)
+                                    (String.length h - idx - 1)))
+                          else None)
+                    headers
+                in
+                seen_requests := (path, auth_hdr) :: !seen_requests;
+                let status, raw =
+                  if String.equal path "/health" then
+                    match auth_hdr with
+                    | Some "Bearer local-su-admin-secret-77" ->
+                        (401, {|{"error":"multi-account mode refuses a legacy bearer"}|})
+                    | Some _ | None ->
+                        ( 200
+                        , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"multi_account","auth_methods":{"google":false,"github":false,"dev_token":true}}|}
+                        )
+                  else if String.equal path "/api/v1/auth/whoami" then
+                    match auth_hdr with
+                    | Some "Bearer masc_pat_real_99" ->
+                        ( 200
+                        , {|{"principal":{"kind":"human","id":"member-bob"},"role":"worker","binding":{"kind":"pat","id":"pat-99"}}|}
+                        )
+                    | Some _ ->
+                        (401, {|{"error":"multi-account mode refuses a legacy bearer"}|})
+                    | None -> (401, {|{"error":"sign in required"}|})
+                  else (404, {|{"error":"not found"}|})
+                in
+                Eio.Flow.copy_string
+                  (Printf.sprintf
+                     "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+                     status
+                     (if status = 200 then "OK" else "Unauthorized")
+                     (String.length raw) raw)
+                  flow);
+            accept ()
+          in
+          accept ());
+      let io = Io_domain.start ~sw ~env in
+      let worker = Worker_pool.create ~sw env#domain_mgr in
+      let await_msg bus pred =
+        let rec loop () =
+          match Ui_bus.drain bus |> List.find_map pred with
+          | Some v -> v
+          | None ->
+              Eio.Time.sleep env#clock 0.002;
+              loop ()
+        in
+        loop ()
+      in
+      let health_pred = function
+        | Ui_bus.Snapshot (_, Msg.Server_health_result { result; _ })
+        | Ui_bus.Stream_event (Msg.Server_health_result { result; _ }) ->
+            Some result
+        | _ -> None
+      in
+      let whoami_pred = function
+        | Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_auth_whoami r; _ })
+        | Ui_bus.Stream_event (Msg.Http_reply { reply = Msg.Reply_auth_whoami r; _ }) ->
+            Some r
+        | _ -> None
+      in
+      (* 4a. Foreign --url http://127.0.0.1:<port> without --base-path sends ZERO auth headers *)
+      let cli_foreign =
+        parse_ok
+          [ "--url"; Printf.sprintf "http://127.0.0.1:%d" port; "--no-auto-start" ]
+      in
+      let bus_a = Cmd_executor.create_bus () in
+      let exec_a =
+        Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli:cli_foreign
+          ~bus:bus_a ~on_quit:ignore ~on_restart:ignore ()
+      in
+      Fun.protect
+        ~finally:(fun () -> Cmd_executor.shutdown exec_a)
+        (fun () ->
+          seen_requests := [];
+          Cmd_executor.execute exec_a
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
+          let h_res = await_msg bus_a health_pred in
+          Alcotest.(check bool) "foreign --url /health succeeds cleanly" true
+            (Result.is_ok h_res);
+          Cmd_executor.execute exec_a
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
+          let _ = await_msg bus_a whoami_pred in
+          Alcotest.(check (list (pair string (option string))))
+            "foreign --url sent zero Authorization headers on /health & /whoami"
+            [ ("/health", None); ("/api/v1/auth/whoami", None) ]
+            (List.rev !seen_requests));
+
+      (* 4b. Local --port + --base-path strips discovered admin.token on Multi_account /health *)
+      let cli_local_ma =
+        parse_ok
+          [ "--port"; string_of_int port; "--base-path"; tmp; "--no-auto-start" ]
+      in
+      let bus_b = Cmd_executor.create_bus () in
+      let exec_b =
+        Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli:cli_local_ma
+          ~bus:bus_b ~on_quit:ignore ~on_restart:ignore ()
+      in
+      Fun.protect
+        ~finally:(fun () -> Cmd_executor.shutdown exec_b)
+        (fun () ->
+          seen_requests := [];
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
+          let h_res = await_msg bus_b health_pred in
+          Alcotest.(check bool) "local MA /health succeeds" true
+            (Result.is_ok h_res);
+          Alcotest.(check (option string))
+            "Multi_account /health stripped auto-discovered local admin.token"
+            None
+            (Cmd_executor.current_endpoint exec_b).bearer_token;
+          seen_requests := [];
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
+          let _ = await_msg bus_b whoami_pred in
+          Alcotest.(check (list (pair string (option string))))
+            "/whoami after Multi_account /health sends zero legacy admin.token"
+            [ ("/api/v1/auth/whoami", None) ]
+            (List.rev !seen_requests);
+          (* Reset_bearer_token_to_default on Multi_account must NOT reload local admin.token *)
+          Cmd_executor.execute exec_b Cmd.Reset_bearer_token_to_default;
+          Alcotest.(check (option string))
+            "Reset_bearer_token_to_default stays None on observed Multi_account"
+            None
+            (Cmd_executor.current_endpoint exec_b).bearer_token;
+          (* Explicit runtime PAT is preserved across subsequent Multi_account /health *)
+          Cmd_executor.execute exec_b (Cmd.Set_bearer_token (Some "masc_pat_real_99"));
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get
+               { epoch = Epoch.next Epoch.initial; req = Cmd.Get_health });
+          let _ = await_msg bus_b health_pred in
+          Alcotest.(check (option string))
+            "explicit PAT preserved across Multi_account /health"
+            (Some "masc_pat_real_99")
+            (Cmd_executor.current_endpoint exec_b).bearer_token;
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get
+               { epoch = Epoch.next Epoch.initial; req = Cmd.Get_auth_whoami });
+          let w_res = await_msg bus_b whoami_pred in
+          Alcotest.(check bool) "whoami succeeds with preserved PAT" true
+            (Result.is_ok w_res)))
 
 let test_ma_personal_keepers_loopback_http () =
   (* Loopback HTTP roundtrip for all 7 /api/v1/auth/keepers routes via Cmd_executor *)
@@ -3379,6 +3640,8 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
           lang = Say.Lang_en;
           theme_explicit = false;
           lang_explicit = false;
+          url_explicit = false;
+          base_path_explicit = false;
           auto_start = false;
           token = None;
         }
@@ -3815,6 +4078,8 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
              lang = Say.Lang_en;
              theme_explicit = false;
              lang_explicit = false;
+             url_explicit = false;
+             base_path_explicit = false;
              auto_start = false;
              token = None;
            }
@@ -4352,6 +4617,9 @@ let () =
           Alcotest.test_case
             "GET /health 401/403 anonymous fallback & explicit bearer token override"
             `Quick test_health_anon_fallback_and_explicit_token_override;
+          Alcotest.test_case
+            "local admin.token suppressed on foreign/remote --url and stripped on Multi_account /health"
+            `Quick test_local_admin_token_not_sent_to_foreign_url_or_multi_account;
           Alcotest.test_case
             "MA personal keepers 7-endpoint loopback HTTP roundtrip & strict assign key order"
             `Quick test_ma_personal_keepers_loopback_http;

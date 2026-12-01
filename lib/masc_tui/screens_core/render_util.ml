@@ -255,20 +255,12 @@ let freshness_pill ~(model : Model.t) ~compact =
             in
             (Glyph.Transport_stale, lbl, Theme.Status_attention))
     | Model.Snapshot_only { observed_at } ->
-        let lbl =
+        let label =
           if compact then Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAP")
-          else
-            match snapshot_age_str ~model observed_at with
-            | Some a ->
-                Printf.sprintf "%s %s %s r"
-                  (Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAPSHOT"))
-                  a
-                  (Glyph.to_utf8 Glyph.Separator_dot)
-            | None ->
-                Printf.sprintf "%s %s r"
-                  (Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAPSHOT"))
-                  (Glyph.to_utf8 Glyph.Separator_dot)
+          else Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAPSHOT")
         in
+        let age = Option.to_list (snapshot_age_str ~model observed_at) in
+        let lbl = String.concat " " ([label] @ age @ [Glyph.to_utf8 Glyph.Separator_dot; "r"]) in
         (Glyph.Live_idle, lbl, Theme.Status_historical)
 
 let attention_kind_tag = function

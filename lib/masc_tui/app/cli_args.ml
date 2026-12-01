@@ -15,6 +15,8 @@ type config = {
   lang : Say.lang;
   theme_explicit : bool;
   lang_explicit : bool;
+  url_explicit : bool;
+  base_path_explicit : bool;
   auto_start : bool;
   token : string option;
 }
@@ -435,6 +437,8 @@ let parse ?(version = Build_version.current)
               lang;
               theme_explicit = Option.is_some d.theme;
               lang_explicit = Option.is_some d.lang;
+              url_explicit = Option.is_some d.scheme;
+              base_path_explicit = Option.is_some d.base_path;
               auto_start = d.auto_start;
               token = d.token;
             })

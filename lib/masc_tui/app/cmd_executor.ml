@@ -64,19 +64,48 @@ let read_first_nonblank_line path =
           scan ())
   | exception (Sys_error _ | Unix.Unix_error _) -> None
 
+let is_local_host host =
+  match String.lowercase_ascii (String.trim host) with
+  | "127.0.0.1" | "localhost" | "::1" | "[::1]" -> true
+  | _ -> false
+
+let allow_local_admin_token_discovery (cli : Cli_args.config) =
+  is_local_host cli.host && ((not cli.url_explicit) || cli.base_path_explicit)
+
+type bearer_token_source =
+  | Token_explicit
+  | Token_discovered_local_admin
+  | Token_none
+
 let load_bearer_token ?(getenv = Sys.getenv_opt) ~base_path () =
   match Option.bind (getenv "MASC_TOKEN") nonblank_trimmed with
   | Some _ as env_tok -> env_tok
   | None -> read_first_nonblank_line (admin_token_path ~base_path)
 
-let endpoint_of_cli ?bearer_token (cli : Cli_args.config) =
-  let token =
-    match bearer_token with
-    | Some tok_opt -> tok_opt
-    | None -> (
-        match cli.token with
-        | Some _ as cli_tok -> cli_tok
-        | None -> load_bearer_token ~base_path:cli.base_path ())
+let resolve_startup_bearer_token ?(getenv = Sys.getenv_opt) ?bearer_token
+    (cli : Cli_args.config) =
+  match bearer_token with
+  | Some tok_opt -> (Option.bind tok_opt nonblank_trimmed, Token_explicit)
+  | None -> (
+      match Option.bind cli.token nonblank_trimmed with
+      | Some _ as cli_tok -> (cli_tok, Token_explicit)
+      | None -> (
+          match Option.bind (getenv "MASC_TOKEN") nonblank_trimmed with
+          | Some _ as env_tok -> (env_tok, Token_explicit)
+          | None ->
+              if allow_local_admin_token_discovery cli then
+                match
+                  read_first_nonblank_line
+                    (admin_token_path ~base_path:cli.base_path)
+                with
+                | Some _ as disk_tok -> (disk_tok, Token_discovered_local_admin)
+                | None -> (None, Token_none)
+              else (None, Token_none)))
+
+let endpoint_of_cli ?(getenv = Sys.getenv_opt) ?bearer_token
+    (cli : Cli_args.config) =
+  let token, _source =
+    resolve_startup_bearer_token ~getenv ?bearer_token cli
   in
   Http_client.make_endpoint ~scheme:cli.scheme ~host:cli.host ~port:cli.port
     ?bearer_token:token ()
@@ -225,11 +254,6 @@ let is_health_body_ready body =
       | Error _ -> false)
   | exception Yojson.Json_error _ -> false
 
-let is_local_host host =
-  match String.lowercase_ascii (String.trim host) with
-  | "127.0.0.1" | "localhost" | "::1" | "[::1]" -> true
-  | _ -> false
-
 let editor_file_path ~base_path = function
   | Cmd.Edit_runtime_toml ->
       let config_dir =
@@ -261,7 +285,8 @@ type t = {
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   cli : Cli_args.config;
   bus : bus;
-  explicit_bearer_override : bool Atomic.t;
+  bearer_source : bearer_token_source Atomic.t;
+  observed_account_mode : Rbac.account_mode option Atomic.t;
   endpoint_mu : Stdlib.Mutex.t;
   endpoint : Http_client.endpoint Atomic.t;
   stream_epoch : Epoch.t Atomic.t;
@@ -522,14 +547,15 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?bearer_token ?voice_backend
   in
   Eio.Switch.check sw;
   let clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
-  let explicit_bearer_override =
-    Atomic.make
-      ((match bearer_token with Some _ -> true | None -> false)
-       || Option.is_some cli.Cli_args.token
-       || Option.is_some
-            (Option.bind (Sys.getenv_opt "MASC_TOKEN") nonblank_trimmed))
+  let initial_tok, initial_source =
+    resolve_startup_bearer_token ?bearer_token cli
   in
-  let initial_ep = endpoint_of_cli ?bearer_token cli in
+  let initial_ep =
+    Http_client.make_endpoint ~scheme:cli.scheme ~host:cli.host ~port:cli.port
+      ?bearer_token:initial_tok ()
+  in
+  let bearer_source = Atomic.make initial_source in
+  let observed_account_mode = Atomic.make None in
   let endpoint_mu = Stdlib.Mutex.create () in
   let endpoint = Atomic.make initial_ep in
   let stream_epoch = Atomic.make Epoch.initial in
@@ -585,7 +611,8 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?bearer_token ?voice_backend
     clock;
     cli;
     bus;
-    explicit_bearer_override;
+    bearer_source;
+    observed_account_mode;
     endpoint_mu;
     endpoint;
     stream_epoch;
@@ -613,10 +640,30 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?bearer_token ?voice_backend
 
 let current_endpoint t = Atomic.get t.endpoint
 
+let is_local_admin_token_allowed t =
+  allow_local_admin_token_discovery t.cli
+  &&
+  match Atomic.get t.observed_account_mode with
+  | Some Rbac.Multi_account -> false
+  | Some Rbac.Single_user | None -> true
+
+let strip_discovered_local_admin_token t =
+  Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+      match Atomic.get t.bearer_source with
+      | Token_discovered_local_admin ->
+          Atomic.set t.bearer_source Token_none;
+          let cur = Atomic.get t.endpoint in
+          if Option.is_some cur.bearer_token then begin
+            let next_ep = { cur with bearer_token = None } in
+            Atomic.set t.endpoint next_ep;
+            Sse_hub.update_endpoint t.sse_hub next_ep
+          end
+      | Token_explicit | Token_none -> ())
+
 let set_bearer_token t (tok : string option) =
   let normalized = Option.bind tok nonblank_trimmed in
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      Atomic.set t.explicit_bearer_override true;
+      Atomic.set t.bearer_source Token_explicit;
       let cur = Atomic.get t.endpoint in
       let next_ep = { cur with bearer_token = normalized } in
       Atomic.set t.endpoint next_ep;
@@ -627,24 +674,59 @@ let set_bearer_token t (tok : string option) =
     (fun () -> Hashtbl.clear t.in_flight_gets)
 
 let refresh_discovered_bearer_token t =
-  if not (Atomic.get t.explicit_bearer_override) then
-    let fresh_tok =
-      Eio_unix.run_in_systhread (fun () ->
-          load_bearer_token ~base_path:t.cli.base_path ())
-    in
-    Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-        if not (Atomic.get t.explicit_bearer_override) then
-          let cur = Atomic.get t.endpoint in
-          if not (Option.equal String.equal cur.bearer_token fresh_tok) then begin
-            let next_ep = { cur with bearer_token = fresh_tok } in
-            Atomic.set t.endpoint next_ep;
-            Sse_hub.update_endpoint t.sse_hub next_ep
-          end)
+  match Atomic.get t.bearer_source with
+  | Token_explicit -> ()
+  | Token_discovered_local_admin | Token_none ->
+      if not (is_local_admin_token_allowed t) then
+        strip_discovered_local_admin_token t
+      else
+        let fresh_tok, fresh_source =
+          Eio_unix.run_in_systhread (fun () ->
+              match Option.bind (Sys.getenv_opt "MASC_TOKEN") nonblank_trimmed with
+              | Some _ as env_tok -> (env_tok, Token_explicit)
+              | None -> (
+                  match
+                    read_first_nonblank_line
+                      (admin_token_path ~base_path:t.cli.base_path)
+                  with
+                  | Some _ as disk_tok -> (disk_tok, Token_discovered_local_admin)
+                  | None -> (None, Token_none)))
+        in
+        Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+            match Atomic.get t.bearer_source with
+            | Token_explicit -> ()
+            | Token_discovered_local_admin | Token_none ->
+                if is_local_admin_token_allowed t then begin
+                  Atomic.set t.bearer_source fresh_source;
+                  let cur = Atomic.get t.endpoint in
+                  if not (Option.equal String.equal cur.bearer_token fresh_tok)
+                  then begin
+                    let next_ep = { cur with bearer_token = fresh_tok } in
+                    Atomic.set t.endpoint next_ep;
+                    Sse_hub.update_endpoint t.sse_hub next_ep
+                  end
+                end)
 
 let reset_bearer_token_to_default t =
-  let fresh_tok = load_bearer_token ~base_path:t.cli.base_path () in
+  let allow_disk = is_local_admin_token_allowed t in
+  let fresh_tok, fresh_source =
+    match Option.bind t.cli.token nonblank_trimmed with
+    | Some _ as cli_tok -> (cli_tok, Token_explicit)
+    | None -> (
+        match Option.bind (Sys.getenv_opt "MASC_TOKEN") nonblank_trimmed with
+        | Some _ as env_tok -> (env_tok, Token_explicit)
+        | None ->
+            if allow_disk then
+              match
+                read_first_nonblank_line
+                  (admin_token_path ~base_path:t.cli.base_path)
+              with
+              | Some _ as disk_tok -> (disk_tok, Token_discovered_local_admin)
+              | None -> (None, Token_none)
+            else (None, Token_none))
+  in
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      Atomic.set t.explicit_bearer_override false;
+      Atomic.set t.bearer_source fresh_source;
       let cur = Atomic.get t.endpoint in
       let next_ep = { cur with bearer_token = fresh_tok } in
       Atomic.set t.endpoint next_ep;
@@ -1125,6 +1207,13 @@ let rec execute_get t ~epoch req =
                   fetch_and_decode_get_with_endpoint ~timeout_sec t probe_ep
                     ~path ~decode:Wire_common.decode_server_health)
             in
+            (match result with
+            | Ok health ->
+                Atomic.set t.observed_account_mode (Some health.account_mode);
+                (match health.account_mode with
+                | Rbac.Multi_account -> strip_discovered_local_admin_token t
+                | Rbac.Single_user -> ())
+            | Error _ -> ());
             Msg.Server_health_result { epoch; result }
         | Cmd.Get_auth_whoami ->
             let reply =

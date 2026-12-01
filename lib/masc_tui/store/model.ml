@@ -5058,7 +5058,50 @@ let freshness_severity = function
 let worse_freshness a b =
   if freshness_severity b > freshness_severity a then b else a
 
+let rest_live_view_observed_at m =
+  match m.nav.workspace with
+  | Nav.Pulse ->
+      latest_observed_at
+        [
+          observed_at_opt m.fleet.shell;
+          observed_at_opt m.work.planning;
+          observed_at_opt (Work_store.goals_read m.work);
+        ]
+  | Nav.Keepers ->
+      latest_observed_at
+        [
+          observed_at_opt m.personal_keepers.keepers;
+          observed_at_opt m.personal_keepers.conversation;
+        ]
+  | Nav.Runtime -> (
+      match m.runtime.active_tab with
+      | Nav.Runtime_efficiency_spend ->
+          latest_observed_at
+            [
+              observed_at_opt m.runtime.models_metrics;
+              observed_at_opt m.runtime.efficiency;
+              observed_at_opt m.runtime.usage_history;
+            ]
+      | Nav.Runtime_tools_usage ->
+          latest_observed_at
+            [
+              observed_at_opt m.runtime.tools_dashboard;
+              observed_at_opt m.runtime.tool_series;
+              observed_at_opt m.runtime.tool_series_summary;
+            ]
+      | Nav.Runtime_quotas_credits
+      | Nav.Runtime_failover_lanes
+      | Nav.Runtime_fusion
+      | Nav.Runtime_connectors
+      | Nav.Runtime_addons_browser ->
+          None)
+  | Nav.Infra | Nav.Work | Nav.Knowledge -> None
+
 let active_view_ssot_mode m =
+  let snapshot_mode =
+    Rbac.is_authenticated m.auth_session
+    && not (Rbac.is_allowed m.auth_session Rbac.Single_user_read)
+  in
   let blocked =
     m.freshness.server_offline
     || (match m.server_identity.mismatch_state with
@@ -5119,8 +5162,9 @@ let active_view_ssot_mode m =
     | Some f -> f
     | None -> Health.Connecting
   in
-  match active_inspector m with
-  | Some (Nav.Verification_inspector _) ->
+  let base_mode =
+    match active_inspector m with
+    | Some (Nav.Verification_inspector _) ->
       Synced_snapshot
         {
           observer = m.freshness.observer;
@@ -5497,6 +5541,14 @@ let active_view_ssot_mode m =
                             observed_at_opt a.activity);
                       ];
                 }))
+  in
+  if not snapshot_mode then base_mode
+  else
+    match base_mode with
+    | Live_sse _ ->
+        Snapshot_only { observed_at = rest_live_view_observed_at m }
+    | Synced_snapshot { observed_at; _ } -> Snapshot_only { observed_at }
+    | Snapshot_only _ as mode -> mode
 
 let trimmed_nonempty_opt = function
   | None -> None

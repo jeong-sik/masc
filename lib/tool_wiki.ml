@@ -309,12 +309,6 @@ let read_index_entries ~base_path =
   | entries -> Ok entries
   | exception Sys_error detail -> Error detail
 
-let extract_wiki_media_refs body =
-  List.sort_uniq
-    String.compare
-    (Wiki_link.media_refs_of_embeds (Wiki_link.extract_embeds body)
-     @ Published_artifact.extract_media_refs Published_artifact.Markdown body)
-
 (* Handlers in this module return typed
    [Tool_result.result]. Boundary back to [Tool_result.result option] in
    [dispatch] below via [lift]. Two input-rejection helpers
@@ -452,7 +446,7 @@ let with_wiki_lock ~tool_name ~start_time ctx f : Tool_result.result =
    reported as one: the caller learns that the page changed and which file did
    not follow. *)
 let media_refs_of_body ~base_path body =
-  let media_refs = extract_wiki_media_refs body in
+  let media_refs = Wiki_link.page_media_refs body in
   media_refs, Workspace_media.known_missing ~base_path media_refs
 
 let write_page ~tool_name ~start_time ctx ~path ~content ~body ~action ~revision ~page

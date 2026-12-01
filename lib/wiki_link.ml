@@ -312,3 +312,10 @@ let media_refs_of_embeds embeds =
     embeds
   |> List.sort_uniq String.compare
 ;;
+
+let page_media_refs body =
+  List.sort_uniq
+    String.compare
+    (media_refs_of_embeds (extract_embeds body)
+     @ Published_artifact.extract_media_refs Published_artifact.Markdown body)
+;;

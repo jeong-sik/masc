@@ -46,6 +46,32 @@ val log_json :
   (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
 (** Projection for [GET /api/v1/wiki/log]. *)
 
+(** How a page matched a search: it holds the whole query, or only every
+    word of it. *)
+type match_tier =
+  | Whole_query
+  | Every_term
+
+val match_tier_label : match_tier -> string
+(** ["whole_query"] or ["every_term"]. *)
+
+val search_text :
+  title:string -> summary:string -> tags:string list -> body:string -> string
+(** The text a search reads for one page. *)
+
+val rank_matches :
+  query:string -> ('page * string) list -> ('page * match_tier * float) list
+(** The pages whose {!search_text} matches [query]: those holding the whole
+    query first, then those holding every word of it, each group by
+    {!Wiki_rank.scores} over all the given texts, in input order on a tie. *)
+
+val extract_snippets : query:string -> string -> Yojson.Safe.t list
+(** Up to three lines of a body that match [query], each [{"line", "text"}],
+    the text cut at 200 bytes. *)
+
+val default_search_limit : int
+val max_search_limit : int
+
 val search_json :
   ?now:float ->
   ?limit:int ->

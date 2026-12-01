@@ -104,3 +104,8 @@ val extract_embeds : string -> embed list
 val media_refs_of_embeds : embed list -> string list
 (** Sorted, deduplicated workspace media SHA-256 digests referenced by
     {!Media_embed} entries. *)
+
+val page_media_refs : string -> string list
+(** Every workspace media digest a page body references, sorted and
+    deduplicated: those of its typed media embeds and those
+    {!Published_artifact.extract_media_refs} reads from the Markdown. *)

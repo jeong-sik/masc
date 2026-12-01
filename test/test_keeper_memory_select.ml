@@ -212,8 +212,14 @@ let test_grouped_sources_and_compact_results ~limited () =
   check (list string) "each current identity appears once in provider questions" (List.sort String.compare ids)
     (member "questions" request |> Json.to_assoc |> List.map fst |> List.sort String.compare);
   let has key json = List.mem_assoc key (Json.to_assoc json) in
+  let check_seen_times detail =
+    let fact = member "current_fact" detail in
+    check string "first seen is UTC ISO 8601" "2026-10-09T07:13:04Z" (text "first_seen" fact);
+    check string "last seen is UTC ISO 8601" "2026-10-09T07:13:04Z" (text "last_seen" fact)
+  in
   List.iter (fun row ->
     let detail = member "source_detail" row in
+    check_seen_times detail;
     check bool "valid provenance has no added failure field" false (has "receipt_verification" detail);
     check bool "current evaluator input omits retired witness fields" true
       (not (has "direct_admission_witnesses" detail || has "successor_witnesses" detail))) candidates;
@@ -232,6 +238,7 @@ let test_grouped_sources_and_compact_results ~limited () =
        total+String.length (Yojson.Safe.to_string (member "source_detail" row))) 0 candidates)]));
   List.iter (fun selected ->
     let detail=member "current" selected in
+    check_seen_times detail;
     check bool "current result omits retired witness counts" true
       (not (has "successor_witness_count" detail || has "direct_admission_witness_count" detail));
     check bool "current identity has a complete scoped claim" true (member "current_fact" detail<>`Null)) selected;

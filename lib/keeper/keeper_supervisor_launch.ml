@@ -153,6 +153,7 @@ let launch_supervised_fiber_body
                 ~labels:[ "keeper", meta.name; "event", "fiber_terminated" ]
                 ();
               Log.Keeper.warn
+                ~keeper_name:meta.name
                 "supervisor: exact-lane fork-rejection terminalization failed: %s"
                 (Keeper_state_machine.transition_error_to_string transition_error);
               false
@@ -191,18 +192,22 @@ let launch_supervised_fiber_body
             with
             | Keeper_registry.Exact_unregistered ->
               Log.Keeper.error
+                ~keeper_name:meta.name
                 "supervisor: removed non-terminalizable fork-rejected lane name=%s detail=%s"
                 meta.name detail
             | Keeper_registry.Exact_entry_missing ->
               Log.Keeper.warn
+                ~keeper_name:meta.name
                 "supervisor: fork-rejected lane was already unregistered name=%s detail=%s"
                 meta.name detail
             | Keeper_registry.Exact_entry_replaced ->
               Log.Keeper.warn
+                ~keeper_name:meta.name
                 "supervisor: fork-rejected lane retained newer same-name owner name=%s detail=%s"
                 meta.name detail
             | Keeper_registry.Exact_unregister_lifecycle_reserved owner ->
               Log.Keeper.info
+                ~keeper_name:meta.name
                 "supervisor: fork-rejected lane cleanup deferred to lifecycle transaction owner name=%s %s"
                 meta.name
                 (Keeper_lifecycle_reservation.snapshot_to_string owner));

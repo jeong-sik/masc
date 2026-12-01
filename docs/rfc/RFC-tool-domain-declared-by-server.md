@@ -248,6 +248,7 @@ TOML 을 고른 이유:
   - `Read` 행은 `tool_read_file` 의 `domain` 을 읽는다. `Read.toml` 의 `domain` 은 읽지 않는다.
   - 같은 행의 help 는 행 이름의 파일에서 읽는다(`lib/tool_misc_introspection.ml:88`, `lib/tool_surface/tool_help_registry.ml:183-184`). 그래서 투영 행 하나가 help 는 자기 파일에서, `domain` 은 원래 도구 파일에서 읽는다.
   - 짝을 이룬 파일 여섯 쌍 가운데 `[help]` 표를 가진 파일은 지금 없다. 그래서 두 출처가 어긋나는 일은 아직 없다.
+  - 권한 metadata(`visibility`, `requiredPermission`)도 행 이름으로 읽는다(`lib/tool_misc_introspection.ml:92`). 투영 이름 13개는 catalog 에 항목이 없다. 그래서 `Tool_catalog.metadata` 의 fail-closed 갈래 값(`CanAdmin`, `hidden`)이 실린다(`lib/tool/tool_catalog.ml:669-688`). 이 대체 권한은 #55941 이 다룬다. 이 RFC 의 `domain` 은 이 길을 지나지 않는다.
 - 두 출처 모두 모듈을 초기화할 때 정해지는 정적 목록이다. 부팅 뒤 바뀌지 않는다.
 - 그래서 부팅 때 행과 묶음의 짝을 한 번 만든다. 응답을 만들 때는 만들어 둔 짝을 싣기만 한다. 응답 경로에는 `option` 이 없다.
 - 짝을 만들 때 정의 파일이 없는 행이 있으면 부팅을 거절한다.
@@ -273,11 +274,40 @@ TOML 을 고른 이유:
   - `test/test_tool_definition_toml.ml`(`minimal`, `:442` 와 그 밖의 inline 정의)
   - `test/test_tool_loading_declarations.ml:43-56` 과 같은 파일의 다른 fixture
   - `test/test_tool_same_turn_result_declarations.ml:13-17`
-  - `test/test_keeper_shell_tool_command.ml:190-259` 의 두 주입 경로(`read`, `distinct_read`)가 쓰는 TOML 생성기에 `domain = "board"` 를 넣는다. `declarations_of` 는 로드에 실패한 정의를 제외하므로, 중복 경로와 서로 다른 경로 모두에서 예상한 두 선언을 먼저 단언한 뒤 경로 중복 판정을 검사한다.
+  - `test/test_keeper_shell_tool_command.ml:190-246` 의 `toml` helper(`:198-203`). `read` 와 `distinct_read` 둘 다 이 helper 로 만든다. helper 에 `domain = "board"` 를 넣는다.
   - `test/test_keeper_tool_descriptor_registry_integrity.ml:216-247`
   - `test/test_tool_definition_toml.ml:906-960` 의 가짜 `validate_embedded` 트리
   - `test/test_lane_addon_skills.ml:77` 과 `test/test_descriptor_description_from_catalog.ml:35` 는 내장 파일만 읽는다. 고칠 것이 없다.
-- 함정이 하나 있다. `test_keeper_tool_descriptor_registry_integrity.ml:216-225` 는 잘못된 param 타입으로 `Error` 가 나는지만 본다. `domain` 을 넣지 않으면 「missing domain」 으로 `Error` 가 나서 엉뚱한 이유로 통과한다. `domain` 을 넣어 param 타입에서 실패하게 한다.
+- 함정이 둘 있다.
+  - `test_keeper_tool_descriptor_registry_integrity.ml:216-225` 는 잘못된 param 타입으로 `Error` 가 나는지만 본다. `domain` 을 넣지 않으면 「missing domain」 으로 `Error` 가 나서 엉뚱한 이유로 통과한다. `domain` 을 넣어 param 타입에서 실패하게 한다.
+  - `test_keeper_shell_tool_command.ml` 의 「서로 다른 경로」 case(`:234-246`)는 `reject_duplicate_paths` 가 `Ok` 인지만 본다. `declarations_of` 가 빈 목록을 돌려줘도 `Ok` 다. 중복 case(`:222-227`)처럼 이 case 도 `declarations_of` 결과가 두 항목인지 먼저 단언하게 한다.
+
+load 실패를 말없이 버리는 reader 셋:
+
+- 정의 파일은 모두 `Tool_definition_toml.load` 로 읽는다. 그 결과를 받는 곳은 대부분 실패를 올린다.
+  - 부팅 검사 `validate_embedded`(`lib/tool_surface/tool_definition_toml.ml:995`, `lib/server/server_runtime_bootstrap.ml:1198-1205`)
+  - board 생성기(`bin/gen_board_tool_registry.ml:128-130`)
+  - 도구 제목(`lib/mcp_server_eio_tool_profile.ml:190-192`)
+  - loading 선언(`lib/tool_surface/tool_loading_declarations.ml:6-8`)
+  - 같은 턴 결과 선언(`lib/tool_surface/tool_same_turn_result_declarations.ml:14-20`)
+  - `Tool_definition_embedded.find`(`lib/tool_surface/tool_definition_embedded.ml:5-9`)를 거치는 `load`(`:12-16`), agent_core 투영(`lib/agent_core_tool_contract.ml:40-48`), DOS·MSX 도구 schema(`lib/dos_worker/dos_addon_worker.ml:69-72`, `lib/msx_worker/msx_addon_worker.ml:155-160`)
+- 셋은 실패한 파일을 말없이 뺀다.
+  - shell 명령 선언 `declarations_of`(`lib/keeper/keeper_shell_tool_command.ml:77-80`): `Error _ -> None`
+  - help 표(`lib/tool_surface/tool_help_registry.ml:121-124`): `Error _ -> table`
+  - `Tool_definition_embedded.path_params`(`:27-38`): `Error _ -> []`
+- `path_params` 는 사정이 하나 더 있다.
+  - `find` 는 파일이 없을 때와 디코드에 실패할 때 같은 `Error string` 을 돌려준다(`:7-9`).
+  - 파일이 없는 것은 정상이다. 붙인 서비스 도구처럼 정의 파일이 없는 이름이 있다(`tool_definition_embedded.mli:30-35`).
+  - 그래서 디코드 실패도 `[]` 가 된다.
+- 운영 서버에서는 이 셋이 지금 결과를 바꾸지 않는다. 내장 트리에 디코드되지 않는 파일이 있으면 부팅 검사와 loading 선언 표가 부팅을 멈춘다.
+  - `declarations_of` 주석이 load 실패를 loading 선언 표에 맡기는 이유다(`:77-78`).
+- 하지만 시험이 주입한 bytes 는 loading 선언 표를 지나지 않는다. 그래서 위 shell 시험이 빈 목록으로 통과할 수 있다. 말없는 제외는 대체값 경로다.
+- 층 1 이 셋을 고친다. 층 1 이 필수 키를 더해 load 실패의 종류를 넓히기 때문이다.
+  - `declarations_of` 는 load 실패를 결과에 담아 돌려준다. 내장 트리의 호출처는 그 실패를 중복 거절과 같은 길로 보인다. 지금 중복 거절은 `declaration_error` 값이 되고(`:94-97`), `rewrite` 가 typed 오류로 답한다(`:244-252`).
+  - help 표는 loading·같은 턴 선언처럼 모듈 초기화에서 실패한다.
+  - `path_params` 는 표를 모듈 초기화에서 내장 트리 전체로 한 번 만든다. `Tool_loading_declarations` 와 같은 방식이다. 디코드 실패는 그때 help 표처럼 실패한다.
+  - 호출 때는 표에 없는 이름만 `[]` 다. 정의 파일이 없는 이름이다. 매 도구 호출의 로그 경로(`keeper_runtime_contract.ml:140`)에는 예외가 생기지 않는다.
+  - `find` 의 반환 타입은 바꾸지 않는다. 그래서 `find` 를 부르는 다른 곳은 고치지 않는다.
 
 ### 4.5 응답 형식
 
@@ -330,6 +360,19 @@ TOML 을 고른 이유:
   - 도구 상세 배지 `Printf.sprintf "%s / %s" e.domain e.family`(`screen_runtime.ml:7700`)
   - 설명이 없을 때 대신 보이는 값(`lib/masc_tui/store/update_nav.ml:381`)
 
+#55941 과의 관계:
+
+- #55941 은 같은 디코더에 권한·노출 칸을 더한다. 칸 하나를 읽지 못하면 그 칸에만 `ERR` 를 보이고 카탈로그는 살린다.
+- 층 3 은 그 칸 단위 `ERR` 를 그대로 둔다. 층 3 이 바꾸는 것은 `domain` 하나다.
+- 이 RFC 는 `domain` 하나를 읽지 못하면 Tools 응답 디코드 전체를 실패시킨다. 이유는 둘이다.
+  - 권한은 행의 속성이다. 칸 하나가 `ERR` 여도 행의 자리는 그대로다. `domain` 은 행이 들어갈 묶음, 곧 자리를 정한다. 읽지 못한 행을 살리려면 「읽을 수 없음」 같은 남는 묶음이 필요하다. 이 RFC 가 지우려는 대체 칸이다.
+  - 서버는 `domain` 이 없거나 모르는 값이면 부팅하지 않는다. 그래서 TUI 가 `domain` 을 못 읽는 경우는 TUI 와 서버의 버전이 다를 때뿐이다. 그때는 응답 전체를 의심하는 편이 맞다.
+- 병합 순서: #55941 이 먼저 병합된다고 본다.
+  - #55941 은 층 3 이 지우는 곳 둘에 권한 칸을 더한다. 옛 평평한 `tools` 갈래(`decode_flat`)와 `tools_catalog` 대체 행(`runtime_store.ml:1838`)이다.
+  - 두 PR 은 `tool_catalog_entry` 레코드(`wire_runtime.mli:683-697`)도 같이 고친다.
+  - 층 3 은 #55941 위에 올라간다. 그 두 곳을 #55941 이 더한 줄과 함께 지운다. `Field_not_reported` 주석의 「summary-only catalog」 문장도 고친다.
+  - 층 3 이 먼저 병합되면 #55941 이 그 두 곳의 변경을 뺀다.
+
 시험:
 
 - 분류기 단언을 지운다: `test_protocol_net.ml:5615`, `:8499`
@@ -346,10 +389,14 @@ TOML 을 고른 이유:
 - `decodeToolsCatalogPayload`(`tools-tab.ts:180`)가 성공과 실패를 나눠 돌려준다.
   - 지금은 `{ rows, isWarming }` 만 돌려주고 실패를 알릴 길이 없다. `useMemo` 안에서 불린다(`:649-652`).
   - `tool_inventory.tools` 만 읽는다. `tools`, `entries`, 맨 배열을 받는 길(`:190-198`)과 `'unknown'` 이름(`:203`)을 지운다.
-  - `domain` 을 비어 있지 않은 필수 문자열로 읽는다. 빠졌거나 공백뿐인 행이 있으면 실패다.
+  - `domain` 을 비어 있지 않은 필수 문자열로 읽는다. 키가 없거나, 문자열이 아니거나, 비었거나 공백뿐인 행이 있으면 실패다.
+  - TUI 도 같은 값을 거절한다. 키가 없거나 문자열이 아니면 디코드 `Error` 다(§4.6). 빈 값과 공백뿐인 값은 `Tool_domain.of_wire` 가 `None` 을 돌려주고, 그것도 `Error` 다.
   - 실패는 화면에 보인다. 지금 「도구 카탈로그 조회 실패」 알림(`:1084`)은 요청 실패(`toolsObs.kind === 'failed'`)일 때만 뜬다. 디코드 실패도 같은 자리에 보이게 한다.
 - `family`, `category` 읽기와 `'기타'` 를 지운다.
-- 대시보드는 `domain` 값으로 분기하지 않는다. 묶고 세기만 한다. 그래서 TS 쪽에 닫힌 목록을 두 벌째로 두지 않는다. 묶음 이름은 wire id 그대로 보이고 이름순으로 정렬한다.
+- 대시보드는 `domain` 값으로 분기하지 않는다. 묶고 세기만 한다. 그래서 TS 쪽에 닫힌 목록을 두 벌째로 두지 않는다.
+- 묶음 이름은 wire id(`work`, `board` …) 그대로 보인다. 묶음은 이름순으로 줄 세운다. 지금은 도구 수가 많은 묶음부터다(`tools-tab.ts:713-719`).
+  - 그래서 두 화면의 값은 같지만 이름표와 순서는 다르다. TUI 는 한국어·영어 이름표를 `Tool_domain.all` 순서로 보인다.
+  - 맞추는 길 둘(TS 닫힌 목록, 서버의 `domains` 목록)은 §7 에서 고르지 않았다.
 - `fetchDashboardTools` 와 그 타입, 시험을 지운다.
   - 부르는 화면이 없다.
   - `DashboardToolInventoryItem` 은 서버가 보내지 않는 `category`·`tier`·`category_description`·`canonicalName`·`replacement` 를 들고 있다(`dashboard-tools-prompts.ts:25-42`).
@@ -357,7 +404,7 @@ TOML 을 고른 이유:
 
 ### 4.8 하지 않는 것
 
-- 묶음을 권한, 승인, Keeper 도구 표면에 쓰지 않는다(§3). #55941 의 권한·노출 표기를 먼저 반영해 같은 디코더를 고치는 층 3 에서 접근 정보의 행 단위 오류를 보존한다. 묶음은 행의 위치를 정하므로 누락·미인식 때 Tools 응답 디코드를 실패시킨다. 투영 행의 권한 metadata 출처는 #55941 에서 다룬다.
+- 묶음을 권한, 승인, Keeper 도구 표면에 쓰지 않는다(§3). #55941 과의 관계는 §4.6 에 적는다.
 - inventory 에 들어가는 도구는 바꾸지 않는다. inventory 에 없는 47개를 보일지는 「물을 것」 4 다.
 - 서버 텔레메트리의 이름 분류는 그대로 둔다. 메트릭 라벨이고 화면 묶음이 아니다. 같은 뿌리라서 PR 본문 「남은 것」에 적는다.
   - `Tool_telemetry.tool_type_of_name`(`lib/tool_telemetry.ml:46`)
@@ -372,14 +419,19 @@ native stack 한 개, 네 층이다.
 
 | 층 | 바꾸는 것 | 확인 |
 |---|---|---|
-| 1. 타입과 선언 | `lib/types/tool_domain.ml{,i}`, `Tool_definition_toml` 의 필수 키, 정의 파일 229개에 `domain` 한 줄, §4.4 의 fixture, `keeper_tool_descriptor.mli:33` 의 남은 주석 | test.yml 을 `test_tool_definition_toml` 과 §4.4 의 fixture 시험 suite 로 돌린다. 키가 빠진 파일과 모르는 값이 `Error` 인지 본다. PR CI `type-check` 가 board 파일을 읽어 통과한다 |
+| 1. 타입과 선언 | `lib/types/tool_domain.ml{,i}`, `Tool_definition_toml` 의 필수 키, 정의 파일 229개에 `domain` 한 줄, §4.4 의 fixture, §4.4 의 말없는 reader 셋(`keeper_shell_tool_command.ml`, `tool_help_registry.ml`, `tool_definition_embedded.ml`), `keeper_tool_descriptor.mli:33` 의 남은 주석 | test.yml 을 `test_tool_definition_toml` 과 §4.4 의 fixture 시험 suite 로 돌린다. 키가 빠진 파일과 모르는 값이 `Error` 인지 본다. `domain` 없는 주입 TOML 에서 `declarations_of` 가 `[]` 가 아니라 load 오류를 돌려주는지 본다. PR CI `type-check` 가 board 파일을 읽어 통과한다 |
 | 2. 서버 응답 | 부팅 때 행과 묶음의 짝을 만든다. `tool_inventory_json` 이 `domain` 을 싣는다 | §4.4 의 inventory 시험. `WebSearch` 행과 `masc_web_search` 행의 묶음이 같다. 운영 반영 뒤 운영자가 대시보드 로그인 세션으로 route 를 읽어 `tool_inventory.count` 와 `domain` 있는 행 수가 같은지 본다. strict auth 설치는 인증 없이 401 이다 |
 | 3. TUI | §4.6 | `test_protocol_net` 의 새 단언. `rg -n classify_tool_domain_family lib test` 와 `rg -n Domain_other lib/masc_tui` 가 0건. 재시작 뒤 Tools > Catalog Tree 에 unsorted 와 system 이 없다 |
 | 4. 대시보드 | §4.7 | `dashboard` 검사(vitest related). 디코드 실패가 알림으로 보이는 시험. 브라우저 실측 스크린샷: 분류 요약에 「기타」가 없고 묶음이 둘 이상이다 |
 
 - 층 1 은 hard cut 이다. `domain` 을 선택 키로 두는 중간 단계를 만들지 않는다. 선택 키는 대체값과 같다.
 - 층 1 의 파일 229개는 한 줄씩이다. 리뷰는 §4.1 표와 파일별 값을 대조한다.
-- 층 1 을 병합하기 전에 작성자가 열린 PR 에서 추가·이름 변경된 `config/tools/*.toml` 을 확인한다. 스택에 포함되는 정의는 이 층에서 보완하고, 별도 PR 작성자에게는 필수 `domain` 추가를 요청한다. PR 검사 확대는 §8 의 운영자 결정을 따른다.
+- 「물을 것」 1 은 층 1 전에 정한다. 층 1 전에 갈라진 PR 이 `domain` 없는 board 밖 정의 파일을 더하면, 필수 검사가 초록이어도 병합 뒤 시험이나 부팅에서 실패한다.
+- PR 검사를 늘리지 않기로 하면, 층 1 작성자가 다음을 한다.
+  1. 층 1 을 Ready 로 올릴 때, `config/tools/*.toml` 을 더하거나 이름을 바꾸는 열린 PR 을 찾는다. PR 마다 파일 목록을 끝까지 읽는다. 찾은 PR 은 층 1 PR 본문에 적는다.
+  2. 같은 stack 안의 새 정의 파일은 층 1 이 같이 고친다. 다른 PR 에는 「층 1 뒤에는 `domain` 줄이 필요하다」는 댓글을 남긴다. 리뷰어는 그 PR 의 새 정의 파일에 `domain` 이 있는지 본다.
+  3. 층 1 병합 직전에 1 을 다시 한다. 그 사이 병합된 PR 의 새 정의 파일도 층 1 이 같이 고친다.
+  4. 층 1 병합 뒤 main head 에 test.yml 을 `test_tool_definition_toml` suite 로 한 번 돌려 내장 트리가 읽히는지 본다. 실패하면 층 1 작성자가 그 파일에 `domain` 을 넣는 PR 을 바로 낸다.
 
 ## 6. 장점과 단점
 
@@ -416,7 +468,7 @@ native stack 한 개, 네 층이다.
 
 ## 8. 물을 것
 
-1. PR CI 에서 정의 파일 전체를 검사할까요?
+1. PR CI 에서 정의 파일 전체를 검사할까요? 층 1 전에 정해야 한다(§5).
    - 지금은 board 파일 23개만 `type-check` 에서 읽힌다.
    - 길은 둘이다. board 처럼 빌드 때 파일을 읽어 표를 만드는 dune 규칙을 모든 파일로 넓히거나, `dune build @check` 에 `validate_embedded` 실행을 붙인다.
    - constitution 은 운영자 요청 없이 PR 검사를 늘리지 않는다고 적는다.
@@ -437,3 +489,4 @@ native stack 한 개, 네 층이다.
 - 2026-12-01: 초안. 운영자가 #49176 의 첫 항목을 「도메인을 서버 선언으로 (RFC)」로 정했다.
 - 2026-12-01: 독립 리뷰 반영. 측정 기준을 정의 파일 229개에서 inventory 190행으로 바꿨다. inventory 에 없는 47개, board 파일의 빌드 때 읽기, 지난 시도 `keeper_tool_group`, 대시보드 디코드 실패 경로를 더했다.
 - 2026-12-01: 두 번째 리뷰의 P3 반영. TUI 이름표 언어, 빠진 소비처 둘, 지울 대시보드 타입, help 와 `domain` 의 출처를 더했다.
+- 2026-12-01: PR 리뷰(P2 1건, P3 3건) 반영. shell 명령 선언 시험, load 실패를 말없이 버리는 reader 셋, #55941 과의 관계와 병합 순서, 층 1 전 열린 PR 점검, 대시보드의 이름·순서·빈 값 거절을 더했다.

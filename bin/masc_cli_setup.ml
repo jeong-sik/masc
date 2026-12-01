@@ -207,7 +207,7 @@ let require_ok label action =
    taken -- and part of that is written before the server's own log exists,
    so pointing at .masc/logs alone sent the operator to a file without it. *)
 let server_exit_message (report : Masc_server_lifecycle.exit_report) =
-  Printf.sprintf "Server exited (%s) before it was ready: %s\n%s\nFix that and rerun setup."
+  Printf.sprintf "Server failed to become ready (%s): %s\n%s\nFix that and rerun setup."
     report.status
     (Masc_server_lifecycle.describe_last_line report.last_line)
     (Masc_server_lifecycle.describe_output report.output)

@@ -122,9 +122,10 @@ val reduce_motion : Model.t -> bool
 val progress_glyph : Model.t -> Glyph.t
 (** The current progress frame, with a steady glyph under reduced motion. *)
 
-val active_turn_detail_summary : Wire_fleet.active_turn -> Say.t
-(** Single-line progress summary ([<lane> · <activity/preparation/last tool>])
-    for the observed turn and its start decisions. *)
+val active_turn_detail_summary : open_work_rendered:bool -> Wire_fleet.active_turn -> Say.t
+(** A single-line summary of the observed turn for its header.
+    [open_work_rendered] omits activity already displayed in detail rows and
+    keeps preparation and failure summaries. *)
 
 val active_turn_preview_tail : Wire_fleet.active_turn -> string option
 (** Secret-scrubbed single-line preview snippet from [turn.preview.text_tail],

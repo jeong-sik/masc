@@ -267,7 +267,7 @@ let response case : (string, string) result =
                Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
                  ~operation_id:operation_id_text ~resume:Whole_turn)
              ~run_end:(fun () ->
-               Stream.For_testing.operation_run_close ~base_path ~keeper_name operation))))
+               Stream.operation_run_close ~base_path ~keeper_name operation))))
   in
   match ending with
   | Some Finished -> Ok (Buffer.contents written)

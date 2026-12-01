@@ -124,8 +124,8 @@ val run_started :
     {!protocol_version}, and [metadata.masc] is [acceptance]. *)
 
 val events_run_started : ?timestamp:float -> thread_id:string -> run_id:string -> unit -> event
-(** The first frame of [/ag-ui/events], which has no operation and so no
-    metadata. *)
+(** A run head with no operation, so no metadata: the first frame of
+    [/ag-ui/events], and of a [RunAgentInput] response that starts no turn. *)
 
 val run_finished :
   ?timestamp:float ->
@@ -140,6 +140,12 @@ val run_error : ?timestamp:float -> message:string -> ?code:string -> unit -> ev
 (** A [RUN_ERROR] names no thread or run: it ends the run its stream has
     open (AG-UI 1.0 [RunErrorEvent]).
     @raise Invalid_argument when [message] is blank. *)
+
+val with_run_id : run_id:string -> event -> event
+(** [event] naming run [run_id]: a [RUN_STARTED] or [RUN_FINISHED] with that
+    top-level [runId], any other frame unchanged. A [RunAgentInput] response
+    names the client's runId in its run frames (RFC-agui-1-0-conformance D3
+    「입력 해석」). *)
 
 val text_message_start :
   ?timestamp:float ->

@@ -87,6 +87,14 @@ let add_routes ~sw ~clock router =
          )
        )
 
+  (* An AG-UI 1.0 RunAgentInput run, with chat/stream's authority
+     (RFC-agui-1-0-conformance D3). *)
+  |> Server_route.prefix_post
+       (Server_route.Tool_actor { tool_name = Keeper_tool_name.(to_string Keeper_delegate) })
+       Server_routes_http_agui_run.path_prefix
+       (fun state submitted_by request reqd ->
+          Server_routes_http_agui_run.handle ~sw ~clock ~submitted_by state request reqd)
+
   (* Keeper GET sub-routes: /config, /chat/history, /trajectory *)
   |> Server_route.prefix_get (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
        match Keeper_memory_personal.route (Http.Request.path request) with

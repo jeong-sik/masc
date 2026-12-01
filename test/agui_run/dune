@@ -1,0 +1,24 @@
+; POST /api/v1/ag-ui/keepers/:keeper (RFC-agui-1-0-conformance D3): the
+; RunAgentInput route through the dashboard router over httpun, with an Owner
+; that never claims, and each response checked against the AG-UI 1.0 order
+; rules and schema copy.
+
+(test
+ (name test_agui_run)
+ (modules test_agui_run)
+ (deps %{workspace_root}/apps/fixtures/agui-1.0/schema.json)
+ (libraries
+  masc
+  masc.ag_ui
+  masc.server
+  masc.keeper_chat_delivery_identity
+  masc_test_deps
+  agui_json_schema
+  agui_order
+  alcotest
+  bigstringaf
+  eio.mock
+  eio_main
+  httpun
+  unix
+  yojson))

@@ -124,6 +124,20 @@ val confirm_accepted_user_row :
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
   (string option, string) result
 
+val user_row :
+  base_dir:string ->
+  keeper_name:string ->
+  row_id:string ->
+  (Keeper_chat_store_provenance_index.user_row option, string) result
+
+val accepted_user_row :
+  base_dir:string ->
+  keeper_name:string ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  (Keeper_chat_store_provenance_index.user_row option, string) result
+
+val user_text_sha256 : base_dir:string -> keeper_name:string -> string -> string
+
 val append_user_message_once :
   base_dir:string ->
   keeper_name:string ->

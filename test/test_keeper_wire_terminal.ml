@@ -162,7 +162,7 @@ let test_settle_sends_the_journaled_failure_then_the_record_end () =
     check int "the failure is durable before live delivery" 1 (List.length (error_entries persisted));
     collect ~position event in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
   let operation = failed_operation keeper_name (op_id operation_id) in
@@ -194,7 +194,7 @@ let test_a_succeeded_settlement_sends_run_finished () =
   let operation_id = "op-wire-succeeded" in
   let received, sink = collect_sink () in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
   settle ~execution:(Keeper_owner.Operation_succeeded { outcome_ref = "ref" }) ~base_path ~keeper_name
@@ -210,9 +210,9 @@ let test_same_request_id_keeps_keeper_wire_audiences_separate () =
   let operation_id = "op-shared-request" in
   let alpha, alpha_sink = collect_sink () in
   let beta, beta_sink = collect_sink () in
-  let unregister_alpha = Stream.For_testing.register_operation_live_sink ~base_path
+  let unregister_alpha = Stream.register_operation_live_sink ~base_path
       ~keeper_name:"wire-alpha" ~operation_id alpha_sink in
-  let unregister_beta = Stream.For_testing.register_operation_live_sink ~base_path
+  let unregister_beta = Stream.register_operation_live_sink ~base_path
       ~keeper_name:"wire-beta" ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
   let settle_keeper keeper_name =
@@ -236,9 +236,9 @@ let test_unregistering_one_keeper_keeps_the_others_sink () =
   let operation_id = "op-shared-unsubscribe" in
   let alpha, alpha_sink = collect_sink () in
   let beta, beta_sink = collect_sink () in
-  let unregister_alpha = Stream.For_testing.register_operation_live_sink ~base_path
+  let unregister_alpha = Stream.register_operation_live_sink ~base_path
       ~keeper_name:"wire-alpha" ~operation_id alpha_sink in
-  let unregister_beta = Stream.For_testing.register_operation_live_sink ~base_path
+  let unregister_beta = Stream.register_operation_live_sink ~base_path
       ~keeper_name:"wire-beta" ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
   unregister_alpha ();
@@ -262,9 +262,9 @@ let test_same_keeper_and_request_id_keep_runtime_roots_separate () =
   let alpha, alpha_sink = collect_sink () in
   let beta, beta_sink = collect_sink () in
   (* The registry's canonical spelling also has to meet settlement's spelling. *)
-  let unregister_alpha = Stream.For_testing.register_operation_live_sink
+  let unregister_alpha = Stream.register_operation_live_sink
       ~base_path:(Filename.concat root_alpha ".") ~keeper_name ~operation_id alpha_sink in
-  let unregister_beta = Stream.For_testing.register_operation_live_sink
+  let unregister_beta = Stream.register_operation_live_sink
       ~base_path:root_beta ~keeper_name ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
   let settle_root base_path =
@@ -301,7 +301,7 @@ let test_settle_sends_the_record_end_when_the_journal_reads_no_frame () =
   Journal.append journal ~seq:2 ~ts:2. (Events.Event_error { message = Events.public_error_message });
   let received, sink = collect_sink () in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
   check (list string) "the journal does not replay"
@@ -325,7 +325,7 @@ let test_a_sink_that_left_hears_nothing () =
   let operation_id = "op-wire-audience-left" in
   let received, sink = collect_sink () in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   unregister ();
   settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
@@ -349,7 +349,7 @@ let test_production_glue_settles_claimed_operation () =
   in
   let received, sink = collect_sink () in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name
+    Stream.register_operation_live_sink ~base_path ~keeper_name
       ~operation_id:operation_id_string
       sink
   in
@@ -591,7 +591,7 @@ let test_journal_failure_still_sends_the_record_end () =
   Unix.mkdir (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id) 0o700;
   let received, sink = collect_sink () in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
   settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
@@ -618,7 +618,7 @@ let test_transcript_failure_preserves_journal_and_live_terminal () =
    | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   Unix.mkdir transcript_path 0o700;
   let received, sink = collect_sink () in
-  let unregister = Stream.For_testing.register_operation_live_sink
+  let unregister = Stream.register_operation_live_sink
     ~base_path ~keeper_name ~operation_id sink in
   Fun.protect ~finally:unregister @@ fun () ->
   Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
@@ -1116,7 +1116,7 @@ let test_a_queue_cancel_sends_each_member_its_cancelled_end () =
       let received, sink = collect_sink () in
       ( operation_id
       , received
-      , Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id
+      , Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id
           sink ))
       ids
   in
@@ -1175,7 +1175,7 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
   Sse.subscribe_external ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
   let received, sink = collect_sink () in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) (fun () ->
     Stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
@@ -1193,16 +1193,16 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
      | Error _ -> false);
   let queued = ref [] in
   ignore
-    (Stream.For_testing.keeper_chat_idle ~operation:(fun () -> Some operation)
-       ~run_close:(Stream.For_testing.operation_run_close ~base_path ~keeper_name)
+    (Stream.keeper_chat_idle ~operation:(fun () -> Some operation)
+       ~run_close:(Stream.operation_run_close ~base_path ~keeper_name)
        ~queue_run_end:(fun close -> queued := close :: !queued)
      : Server_sse_response.idle);
   (match !queued with
-   | [ { Stream.For_testing.item_ends; run_end } ] ->
+   | [ { Stream.item_ends; run_end } ] ->
      check (list string) "heartbeat: the same frames" closing
        (List.map kind (item_ends @ [ run_end ]))
    | queued -> failf "the heartbeat queued %d ends" (List.length queued));
-  match Stream.For_testing.operation_run_close ~base_path ~keeper_name operation with
+  match Stream.operation_run_close ~base_path ~keeper_name operation with
   | None -> fail "a cancelled record has an end"
   | Some close ->
     (match Stream.For_testing.keeper_chat_step ~replayed:(Hashtbl.create 1) (Run_end close) with
@@ -1244,7 +1244,7 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
   Sse.subscribe_external ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
   let received, sink = collect_sink () in
   let unregister =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) @@ fun () ->
   let events =
@@ -1311,7 +1311,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   let sink_received = ref [] in
   let unregister_sink =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name
+    Stream.register_operation_live_sink ~base_path ~keeper_name
       ~operation_id:op_str (fun ~position ev -> sink_received := (position, ev) :: !sink_received)
   in
   Fun.protect ~finally:(fun () ->
@@ -1551,7 +1551,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   let received, sink = collect_sink () in
   let unregister_sink =
-    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name
+    Stream.register_operation_live_sink ~base_path ~keeper_name
       ~operation_id:op_str sink
   in
   Fun.protect ~finally:(fun () ->

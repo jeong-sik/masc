@@ -3675,6 +3675,65 @@ let serve_accepted_chat ~send ~closed ~queue ~head_frame ~replay ~run_end =
            ~step:(keeper_chat_step ~replayed) ~closed ~send))
 ;;
 
+(* The acceptance state RUN_STARTED reports for an operation record. *)
+let operation_run_state : Keeper_chat_operation.state -> Keeper_chat_wire.Keeper_chat_wire_t.operation_state
+  = function
+  | Keeper_owner.Chat_operation.Queued -> Queued
+  | Running _ -> Running
+  | Succeeded _ -> Succeeded
+  | Failed _ -> Failed
+  | Cancelled _ -> Cancelled
+;;
+
+(* The Owner of a Keeper that only an operator starts still takes a message
+   and holds it queued, and no turn runs to say why: the sender saw neither a
+   reply nor a reason, and the message ran whenever the Keeper was next
+   started. A new message for such a Keeper is refused here and writes
+   nothing. An operation the store already holds is served as before, so a
+   client that sends its id again reads that operation back. *)
+let admit_to_unstarted_keeper ~state ~base_path ~keeper_name operation_id =
+  if not (Keeper_runtime.awaits_operator_start (Mcp_server.workspace_config state) keeper_name)
+  then Ok ()
+  else (
+    match Keeper_owner_registry.exact_operation ~base_path ~keeper_name operation_id with
+    | Ok (Some (_ : Keeper_chat_operation.t)) -> Ok ()
+    | Ok None -> Error `Not_started
+    | Error error -> Error (`Owner error))
+;;
+
+(* The RUN_ERROR a refused submit answers with: the public failure, with the
+   detail in the server log under the same incident id. *)
+let submit_refusal_frame ~keeper_name ~operation_id refusal =
+  let public =
+    match refusal with
+    | `Input detail ->
+      let public =
+        Server_keeper_chat_public_error.make ~incident_id:operation_id Invalid_input
+      in
+      Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
+        public.incident_id public.code detail;
+      public
+    | `Owner error ->
+      let public =
+        Server_keeper_chat_public_error.make ~incident_id:operation_id
+          (Keeper_chat_public_error.of_command_error error)
+      in
+      Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
+        public.incident_id public.code
+        (Keeper_owner_registry.command_error_to_string error);
+      public
+    | `Not_started ->
+      let public =
+        Server_keeper_chat_public_error.make ~incident_id:operation_id Keeper_not_started
+      in
+      Log.Keeper.info "keeper_chat_submit incident_id=%s code=%s keeper=%s"
+        public.incident_id public.code keeper_name;
+      public
+  in
+  Ag_ui.chat_event_to_sse
+    (Ag_ui.run_error ~message:public.Server_keeper_chat_public_error.message ~code:public.code ())
+;;
+
 (* The retry frame goes first: it sets the client's reconnect delay, and the
    client hears from the stream before the submit returns. The submit runs
    while that frame waits for the socket: a closed stream cannot roll back a
@@ -3735,14 +3794,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
          (RFC-agui-1-0-conformance D2 「응답 머리」). *)
       let head_frame (acceptance, interactive) =
         let operation = acceptance.Keeper_owner.operation in
-        let state : Keeper_chat_wire.Keeper_chat_wire_t.operation_state =
-          match operation.state with
-          | Keeper_owner.Chat_operation.Queued -> Queued
-          | Running _ -> Running
-          | Succeeded _ -> Succeeded
-          | Failed _ -> Failed
-          | Cancelled _ -> Cancelled
-        in
+        let state = operation_run_state operation.state in
         let interactive =
           Option.map (fun (receipt : Keeper_owner.interactive_receipt) ->
             let interrupt_error = Option.map (fun detail ->
@@ -3796,11 +3848,6 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
           (* A first submit: nothing journaled, nothing asked for. *)
           []
       in
-      let submit_error_frame public =
-        Ag_ui.chat_event_to_sse
-          (Ag_ui.run_error ~message:public.Server_keeper_chat_public_error.message
-             ~code:public.code ())
-      in
       (* The submit happens whether or not the client is still there, and the
          frames are built (and their failures logged) either way. *)
       let retry, submitted =
@@ -3816,27 +3863,9 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
             payload
           |> Result.map_error (fun detail -> `Input detail)
         in
-        (* The Owner of a Keeper that only an operator starts still takes a
-           message and holds it queued, and no turn runs to say why: the
-           sender saw neither a reply nor a reason, and the message ran
-           whenever the Keeper was next started. A new message for such a
-           Keeper is refused here and writes nothing. An operation the store
-           already holds is served as before, so a client that sends its id
-           again reads that operation back. *)
         let* () =
-          if not
-               (Keeper_runtime.awaits_operator_start
-                  (Mcp_server.workspace_config state)
-                  payload.name)
-          then Ok ()
-          else (
-            match
-              Keeper_owner_registry.exact_operation
-                ~base_path ~keeper_name:payload.name payload.request_id
-            with
-            | Ok (Some (_ : Keeper_chat_operation.t)) -> Ok ()
-            | Ok None -> Error `Not_started
-            | Error error -> Error (`Owner error))
+          admit_to_unstarted_keeper ~state ~base_path ~keeper_name:payload.name
+            payload.request_id
         in
         (match payload.admission_intent with
          | Queue_only -> Keeper_owner_registry.submit_operation
@@ -3852,25 +3881,8 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
       let opening =
         match submitted with
         | Ok ((acceptance, _) as accepted) -> Ok (acceptance, head_frame accepted)
-        | Error (`Input detail) ->
-          let public = Server_keeper_chat_public_error.make
-              ~incident_id:operation_id Invalid_input in
-          Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
-            public.incident_id public.code detail;
-          Error (submit_error_frame public)
-        | Error (`Owner error) ->
-          let public = Server_keeper_chat_public_error.make
-              ~incident_id:operation_id (Keeper_chat_public_error.of_command_error error) in
-          Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
-            public.incident_id public.code
-            (Keeper_owner_registry.command_error_to_string error);
-          Error (submit_error_frame public)
-        | Error `Not_started ->
-          let public = Server_keeper_chat_public_error.make
-              ~incident_id:operation_id Keeper_not_started in
-          Log.Keeper.info "keeper_chat_submit incident_id=%s code=%s keeper=%s"
-            public.incident_id public.code payload.name;
-          Error (submit_error_frame public)
+        | Error refusal ->
+          Error (submit_refusal_frame ~keeper_name:payload.name ~operation_id refusal)
       in
       match retry, opening with
       | (Closed | Stalled), _ -> ()
@@ -3922,13 +3934,10 @@ module For_testing = struct
   let live_event_is_new = live_event_is_new
   let journal_replay_frames = journal_replay_frames
   let operation_run_end = operation_run_end
-  type nonrec run_close = run_close = { item_ends : Ag_ui.event list; run_end : Ag_ui.event }
-  let operation_run_close = operation_run_close
   type nonrec chat_stream_item = chat_stream_item =
     | Live of Chat_frame_position.t option * Ag_ui.event
     | Run_end of run_close
   let keeper_chat_step = keeper_chat_step
-  let keeper_chat_idle = keeper_chat_idle
   let serve_accepted_chat = serve_accepted_chat
   let send_retry_beside_submit = send_retry_beside_submit
   let has_connector_context = has_connector_context
@@ -3959,7 +3968,7 @@ module For_testing = struct
   let create_operation_event_bus = create_operation_event_bus
   let on_operation_execution_settled = on_operation_execution_settled
   let on_queued_operation_cancelled = on_queued_operation_cancelled
-  let register_operation_live_sink = register_operation_live_sink
+  let publish_operation_live_event = publish_operation_live_event
   let publish_stream_events = publish_stream_events
   let canonical_user_attachment_ids = canonical_user_attachment_ids
   let tool_result_attachment_ids = tool_result_attachment_ids

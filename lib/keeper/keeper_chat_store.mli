@@ -587,6 +587,44 @@ val accepted_user_row_id :
 (** Exact accepted-user slot lookup using the incremental append-once index.
     A conflicting or unreadable slot is an error. *)
 
+type user_row_delivery = Keeper_chat_store_provenance_index.user_row_delivery =
+  | Accepted_for of Keeper_chat_delivery_identity.delivery_key
+  (** The row is the accepted user row of this delivery. *)
+  | No_accepted_delivery
+  (** The row has no provenance: its writer records no delivery, as for an
+      ambient connector message. A user row in any other slot poisons its
+      key instead. *)
+
+type user_row = Keeper_chat_store_provenance_index.user_row =
+  { delivery : user_row_delivery
+  ; content_sha256 : string
+    (** Of the content as stored: redacted with the redaction of its write. *)
+  }
+
+val user_row :
+  base_dir:string -> keeper_name:string -> row_id:string -> (user_row option, string) result
+(** The user row [row_id], from the same index, whoever wrote it, so the
+    lookup reads no history page: [Ok None] when no user row has that id. Two
+    user rows with the id, a poisoned or quarantined delivery key, or an
+    unreadable transcript is an error. *)
+
+val accepted_user_row :
+  base_dir:string ->
+  keeper_name:string ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  (user_row option, string) result
+(** The accepted user row of [delivery_key], found and read in one read of
+    the index, so no writer can change the transcript between the two:
+    [Ok None] when the delivery has no user row. A row the index names but
+    does not hold, a row of another delivery, and every error of
+    [user_row] are errors. *)
+
+val user_text_sha256 : base_dir:string -> keeper_name:string -> string -> string
+(** The sha256 a user row written now with this text would keep: the text
+    redacted with the Keeper's current redaction, then hashed. A row written
+    before the redaction changed (a secret added or rotated) can keep another
+    digest for the same text. *)
+
 (** Idempotent accepted-user append for a direct/queued delivery identity. *)
 val append_user_message_once :
   base_dir:string ->

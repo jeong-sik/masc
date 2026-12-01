@@ -64,3 +64,23 @@ val find_indexed_settled_failure :
 (** Find an existing settlement row or the delivery's detailed terminal
     failure. An assistant terminal row still needs its own settlement row.
     Uses the same quarantine and slot-owner checks as the exact lookup. *)
+
+type user_row_delivery =
+  | Accepted_for of Keeper_chat_delivery_identity.delivery_key
+  (** The row is the accepted user row of this delivery. *)
+  | No_accepted_delivery
+  (** The row has no provenance. A user row in any other slot poisons its key. *)
+
+type user_row =
+  { delivery : user_row_delivery
+  ; content_sha256 : string (** Of the content as the line holds it. *)
+  }
+
+val content_sha256 : string -> string
+(** Lowercase hex sha256, the digest a [user_row] keeps. *)
+
+val find_indexed_user_row :
+  provenance_index -> row_id:string -> (user_row option, string) result
+(** The user row [row_id], whoever wrote it: [Ok None] when no user row has
+    that id. Two user rows with the id, a row that poisons its delivery key,
+    or a delivery key in quarantine is an [Error]. *)

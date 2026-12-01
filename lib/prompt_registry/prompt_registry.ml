@@ -1144,8 +1144,9 @@ let commit_persisted_entry ~base_path (entry : Prompt_override_persistence.entry
       (* Writing a key answers the question its quarantined version was
          waiting on, so that copy is superseded rather than kept beside the
          new one. *)
-      with_mutex (fun () -> Hashtbl.remove quarantine_tbl entry.key);
-      replace_override_entries candidate;
+      with_mutex (fun () ->
+          Hashtbl.remove quarantine_tbl entry.key;
+          Hashtbl.replace override_tbl entry.key entry);
       Ok ()
 
 let set_override_persisted ~base_path key value =
@@ -1174,8 +1175,9 @@ let clear_prompt_override_persisted ~base_path key =
       match save_override_entries base_path candidate with
       | Error _ as error -> error
       | Ok () ->
-          with_mutex (fun () -> Hashtbl.remove quarantine_tbl key);
-          replace_override_entries candidate;
+          with_mutex (fun () ->
+              Hashtbl.remove quarantine_tbl key;
+              Hashtbl.remove override_tbl key);
           Ok ())
 
 (** Restore overrides from JSON file, applying the same validation as

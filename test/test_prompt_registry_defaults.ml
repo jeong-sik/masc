@@ -1153,17 +1153,26 @@ let () =
                 (Prompt_registry.prompt_source_to_string @@ Prompt_registry.prompt_source "test.templated");
               check int "but it is still what the operator has saved" 1
                 (List.length (Prompt_registry.quarantined_entries ()));
+              let reason_before_write = held_back_reason "test.templated" in
               (* Now touch some entirely unrelated prompt. *)
               (match Prompt_registry.set_override_persisted ~base_path:dir
                        "test.plain" "an unrelated override" with
                | Ok () -> ()
                | Error _ -> fail "the unrelated override did not save");
+              check string "the unrelated override is in force" "override"
+                (Prompt_registry.prompt_source_to_string
+                   (Prompt_registry.prompt_source "test.plain"));
+              check string "the refused override stays out of force" "file"
+                (Prompt_registry.prompt_source_to_string
+                   (Prompt_registry.prompt_source "test.templated"));
+              check (option string) "the refusal reason stays visible"
+                reason_before_write (held_back_reason "test.templated");
               check (list string) "the file on disk still holds both"
                 [ "test.plain"; "test.templated" ]
                 (saved_keys_on_disk dir));
           (* Clearing is the operator saying so, and it reaches the copy they
              cannot see. Nothing else does. *)
-          test_case "clearing a refused override removes it" `Quick
+          test_case "only clearing that key removes a refused override" `Quick
             (fun () ->
               with_registry @@ fun ~dir ~prompts_dir ->
               (match
@@ -1171,6 +1180,9 @@ let () =
                with
               | Ok () -> ()
               | Error message -> fail message);
+              (match Prompt_registry.set_override "test.plain" "an unrelated override" with
+               | Ok () -> ()
+               | Error message -> fail message);
               persist_overrides_or_fail dir;
               write_file
                 (Filename.concat prompts_dir "test.templated.md")
@@ -1182,6 +1194,19 @@ let () =
               Prompt_registry.restore_overrides dir;
               check int "held before the clear" 1
                 (List.length (Prompt_registry.quarantined_entries ()));
+              (match Prompt_registry.clear_prompt_override_persisted ~base_path:dir "test.plain" with
+               | Ok () -> ()
+               | Error _ -> fail "the unrelated clear did not save");
+              check string "the unrelated clear restores its file prompt" "file"
+                (Prompt_registry.prompt_source_to_string
+                   (Prompt_registry.prompt_source "test.plain"));
+              check string "the refused override stays out of force" "file"
+                (Prompt_registry.prompt_source_to_string
+                   (Prompt_registry.prompt_source "test.templated"));
+              check int "the unrelated clear leaves the refusal visible" 1
+                (List.length (Prompt_registry.quarantined_entries ()));
+              check (list string) "the unrelated clear keeps the refused override on disk"
+                [ "test.templated" ] (saved_keys_on_disk dir);
               (match
                  Prompt_registry.clear_prompt_override_persisted ~base_path:dir
                    "test.templated"

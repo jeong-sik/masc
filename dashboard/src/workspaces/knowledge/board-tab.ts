@@ -34,7 +34,7 @@ import {
   subscribeObserverResync,
 } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
-import { apiGet, apiMutate } from '../../core/transport'
+import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
 import { ok } from '../../lib/result'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -278,6 +278,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   const [detailRefreshing, setDetailRefreshing] = useState(false)
   const [loadingMoreComments, setLoadingMoreComments] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
+  const [missingPostId, setMissingPostId] = useState<string | null>(null)
   const [expandedChainHeads, setExpandedChainHeads] = useState<Record<string, boolean>>({})
   const [commentWindowStart, setCommentWindowStart] = useState(0)
   const detailAbortRef = useRef<AbortController | null>(null)
@@ -423,6 +424,13 @@ export function BoardTab(props: WorkspaceViewProps) {
     void loadBoard('mount')
   }, [loadBoard])
 
+  const recordMissingPost = useCallback((postId: string, error: ApiError): boolean => {
+    if (error.kind !== 'not_found') return false
+    setMissingPostId(postId)
+    setDetail(null)
+    return true
+  }, [])
+
   const loadPostDetail = useCallback(
     async (
       postId: string,
@@ -459,6 +467,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         setDetailLoading(false)
         if (!res.ok) {
           if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+          if (recordMissingPost(postId, res.error)) return
           if (!preserveOnError) setDetail(null)
           setDetailError(`게시글 상세/댓글 조회 실패: ${res.error.message}`)
           return
@@ -503,7 +512,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         // Board_types.Limits.max_comment_page_limit). When refreshing a post
         // that already had multiple pages loaded, continue fetching contiguous
         // pages until the entire previously read range is restored. On any
-        // continuation error or cursor mismatch, preserve the existing detail &
+        // transient continuation error or cursor mismatch, preserve the existing detail &
         // reading window and surface an error rather than silently replacing
         // with a truncated prefix.
         let prevExpectedOffset = 0
@@ -528,6 +537,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           if (signal?.aborted || seq !== detailSeqRef.current) return
           if (!nextRes.ok) {
             if (nextRes.error.kind === 'aborted' || nextRes.error.kind === 'epoch_stale') return
+            if (recordMissingPost(postId, nextRes.error)) return
             setDetailError(`게시글 상세/댓글 조회 실패: ${nextRes.error.message}`)
             return
           }
@@ -566,6 +576,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         } else {
           setCommentWindowStart((cur) => Math.min(cur, Math.max(0, comments.length - MAX_RENDERED_COMMENTS)))
         }
+        setMissingPostId(null)
         setDetail({ post, comments, commentPage, focusedComment })
       } finally {
         if (seq === detailSeqRef.current) {
@@ -574,7 +585,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         }
       }
     },
-    [],
+    [recordMissingPost],
   )
 
   useEffect(() => {
@@ -688,6 +699,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       }
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+        if (recordMissingPost(targetPostId, res.error)) return
         setDetailError(`추가 댓글 조회 실패: ${res.error.message}`)
         return
       }
@@ -728,7 +740,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         setLoadingMoreComments(false)
       }
     }
-  }, [activeDetail, loadingMoreComments])
+  }, [activeDetail, loadingMoreComments, recordMissingPost])
 
   useEffect(() => {
     detailSeqRef.current += 1
@@ -1284,7 +1296,10 @@ export function BoardTab(props: WorkspaceViewProps) {
     renderBoardRow,
   ])
 
-  const detailPane = activePost
+  const postMissing = missingPostId !== null && missingPostId === selectedPostId
+  const detailPane = postMissing
+    ? html`<div class="kn-detail-pad"><span class="dtable-absent" role="status">게시글을 찾지 못했습니다.</span></div>`
+    : activePost
     ? html`
         <div class="kn-detail-pad">
           ${feedback && html`<div class="kn-notice kn-notice--err" role="alert">${feedback.message}</div>`}

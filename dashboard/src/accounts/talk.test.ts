@@ -103,6 +103,7 @@ describe('reading the answers about a conversation', () => {
     ['no list of turns', { ...body('alpha', ['cv_1'], []), turns: {} }],
     ['an outcome it does not know', body('alpha', ['cv_1'], [{ ...asked, outcome: 'pending' }])],
     ['a turn with no id', body('alpha', ['cv_1'], [{ ...answered, turn_id: undefined }])],
+    ['a repeated turn id', body('alpha', ['cv_1'], [answered, { ...answered, text: 'another turn' }])],
     ['an answer with no model', body('alpha', ['cv_1'], [{ ...answered, model: null }])],
     ['a time before 1970', body('alpha', ['cv_1'], [{ ...answered, asked_at_ms: -1 }])],
     ['a time that is not a whole number', body('alpha', ['cv_1'], [{ ...answered, answered_at_ms: 1.5 }])],

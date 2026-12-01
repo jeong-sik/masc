@@ -152,6 +152,7 @@ export function readConversation(json: unknown, keeperId: string): Conversation 
   if (new Set(listed).size !== listed.length) return null
   const turns = (json.turns as readonly unknown[]).map(readTurn)
   if (!turns.every((one): one is Turn => one !== null)) return null
+  if (new Set(turns.map((turn) => turn.id)).size !== turns.length) return null
   if (shown === null) return turns.length === 0 ? { id: null, turns, earlier: listed.length } : null
   return listed.at(-1) === shown ? { id: shown, turns, earlier: listed.length - 1 } : null
 }

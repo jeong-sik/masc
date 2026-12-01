@@ -226,6 +226,62 @@ let test_tools_catalog_roundtrip () =
             | Observed.Failed _ ->
                 false))
 
+(* GET /api/v1/dashboard/tools: each inventory row carries the server's own
+   [Tool_catalog.metadata_to_fields]. Every catalog tool, and a name the
+   catalog does not classify, reads back as the server's visibility and
+   required permission. Every permission the server can spell reads back as
+   itself, whether or not some tool requires it. *)
+let test_tools_access_fields_roundtrip () =
+  let tui_visibility : Tool_catalog.visibility -> Wire_runtime.tool_visibility =
+    function
+    | Tool_catalog.Default -> Wire_runtime.Visibility_default
+    | Tool_catalog.Hidden -> Wire_runtime.Visibility_hidden
+  in
+  let decode rows =
+    match
+      Wire_runtime.decode_tools_dashboard ~observed_at
+        (`Assoc [ ("tool_inventory", `Assoc [ ("tools", `List rows) ]) ])
+    with
+    | Ok (snap : Wire_runtime.tools_dashboard_snapshot) -> snap.entries
+    | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
+  in
+  let catalog_row name =
+    `Assoc (("name", `String name) :: Tool_catalog.metadata_to_fields name)
+  in
+  let names = "not_a_catalog_tool" :: Tool_catalog.known_names () in
+  let entries = decode (List.map catalog_row names) in
+  Alcotest.(check int) "every catalog row decodes" (List.length names)
+    (List.length entries);
+  List.iter
+    (fun (e : Wire_runtime.tool_catalog_entry) ->
+      let meta = Tool_catalog.metadata e.name in
+      Alcotest.(check bool) (e.name ^ " visibility") true
+        (e.visibility
+        = Wire_runtime.Field_reported
+            (tui_visibility meta.Tool_catalog.visibility));
+      Alcotest.(check bool) (e.name ^ " required permission") true
+        (e.required_permission
+        = Wire_runtime.Field_reported meta.Tool_catalog.required_permission))
+    entries;
+  List.iter
+    (fun permission ->
+      let spelled = Masc_domain.permission_to_string permission in
+      let row =
+        `Assoc
+          [
+            ("name", `String "permission_probe");
+            ("requiredPermission", `String spelled);
+          ]
+      in
+      match decode [ row ] with
+      | [ e ] ->
+          Alcotest.(check bool) (spelled ^ " reads back") true
+            (e.required_permission = Wire_runtime.Field_reported permission)
+      | ([] | _ :: _ :: _) as other ->
+          Alcotest.failf "%s: expected one row, got %d" spelled
+            (List.length other))
+    Masc_domain.all_of_permission
+
 (* The server answers its warming body until the first tools compute
    finishes; that is not an empty catalog. *)
 let test_tools_warming_roundtrip () =
@@ -2219,6 +2275,9 @@ let () =
             test_tools_catalog_roundtrip;
           Alcotest.test_case "warming tools body -> is_warming" `Quick
             test_tools_warming_roundtrip;
+          Alcotest.test_case
+            "Tool_catalog.metadata_to_fields -> visibility and required permission"
+            `Quick test_tools_access_fields_roundtrip;
           Alcotest.test_case "lane run page -> decode_exact_lane_runs" `Quick
             test_lane_run_statuses_roundtrip;
         ] );

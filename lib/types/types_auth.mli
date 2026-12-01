@@ -210,7 +210,7 @@ type permission =
   | CanReadShared
       (** Read the Board hearths, wiki pages and artifacts the operator chose
           to share, through the [/api/v1/shared] routes. *)
-[@@deriving show { with_path = false }]
+[@@deriving show { with_path = false }, enumerate]
 
 val permission_to_string : permission -> string
 (** Stable wire format for {!permission}.  Returns the same string
@@ -219,6 +219,10 @@ val permission_to_string : permission -> string
     accidental renames.  Public API/SSE/error output depends on these
     exact strings — prefer this over [show_permission] at any
     externally-observable boundary. *)
+
+val permission_of_string : string -> permission option
+(** Inverse of {!permission_to_string}. [None] for any other string,
+    including a different letter case. *)
 
 val permissions_for_role : agent_role -> permission list
 (** [Worker] permissions exclude [CanInit] / [CanReset] / [CanAdmin].

@@ -680,6 +680,26 @@ type tool_series_summary = {
 val decode_tool_series_summary :
   Yojson.Safe.t -> (tool_series_summary, string) result
 
+(** One tool row's reading of a field the server sends per tool. *)
+type 'a tool_field =
+  | Field_reported of 'a
+  | Field_not_reported
+      (** The row has no such field, or it is [null]. Rows built from the
+          summary-only catalog carry none. *)
+  | Field_unreadable of string
+      (** The field is there but holds a value this TUI does not know. The
+          message names the field and what arrived. The row itself still
+          decodes. *)
+
+(** [Tool_catalog.visibility] as the server writes it in [visibility]. *)
+type tool_visibility = Visibility_default | Visibility_hidden
+
+val tool_visibility_to_wire : tool_visibility -> string
+(** ["default"] / ["hidden"], the server's [Tool_catalog.visibility_to_string]. *)
+
+val tool_visibility_of_wire : string -> tool_visibility option
+(** Inverse of {!tool_visibility_to_wire}; [None] for any other string. *)
+
 type tool_catalog_entry = {
   name : string;
   description : string option;
@@ -693,6 +713,10 @@ type tool_catalog_entry = {
   domain : string;
   family : string;
   doc_refs : string list;
+  visibility : tool_visibility tool_field;  (** From [visibility]. *)
+  required_permission : Masc_domain.permission tool_field;
+      (** From [requiredPermission], read with
+          {!Masc_domain.permission_of_string}. *)
 }
 
 type effective_keeper_tool_entry = {

@@ -428,7 +428,7 @@ type permission =
   | CanReadShared
       (* Read the Board hearths, wiki pages and artifacts the operator chose
          to share, through the [/api/v1/shared] routes. *)
-[@@deriving show { with_path = false }]
+[@@deriving show { with_path = false }, enumerate]
 
 (** Stable wire format for [permission].  Returns the same string as
     [show_permission] does today (PascalCase constructor name), but
@@ -449,6 +449,13 @@ let permission_to_string = function
   | CanAdmin -> "CanAdmin"
   | CanPlayMachine -> "CanPlayMachine"
   | CanReadShared -> "CanReadShared"
+
+(* Searches the derived constructor list, so a new constructor parses as
+   soon as [permission_to_string] spells it. *)
+let permission_of_string raw =
+  List.find_opt
+    (fun permission -> String.equal (permission_to_string permission) raw)
+    all_of_permission
 
 (** Get permissions for a role *)
 let permissions_for_role = function

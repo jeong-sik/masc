@@ -273,6 +273,7 @@ TOML 을 고른 이유:
   - `test/test_tool_definition_toml.ml`(`minimal`, `:442` 와 그 밖의 inline 정의)
   - `test/test_tool_loading_declarations.ml:43-56` 과 같은 파일의 다른 fixture
   - `test/test_tool_same_turn_result_declarations.ml:13-17`
+  - `test/test_keeper_shell_tool_command.ml:190-259` 의 두 주입 경로(`read`, `distinct_read`)가 쓰는 TOML 생성기에 `domain = "board"` 를 넣는다. `declarations_of` 는 로드에 실패한 정의를 제외하므로, 중복 경로와 서로 다른 경로 모두에서 예상한 두 선언을 먼저 단언한 뒤 경로 중복 판정을 검사한다.
   - `test/test_keeper_tool_descriptor_registry_integrity.ml:216-247`
   - `test/test_tool_definition_toml.ml:906-960` 의 가짜 `validate_embedded` 트리
   - `test/test_lane_addon_skills.ml:77` 과 `test/test_descriptor_description_from_catalog.ml:35` 는 내장 파일만 읽는다. 고칠 것이 없다.
@@ -345,10 +346,10 @@ TOML 을 고른 이유:
 - `decodeToolsCatalogPayload`(`tools-tab.ts:180`)가 성공과 실패를 나눠 돌려준다.
   - 지금은 `{ rows, isWarming }` 만 돌려주고 실패를 알릴 길이 없다. `useMemo` 안에서 불린다(`:649-652`).
   - `tool_inventory.tools` 만 읽는다. `tools`, `entries`, 맨 배열을 받는 길(`:190-198`)과 `'unknown'` 이름(`:203`)을 지운다.
-  - `domain` 을 필수 문자열로 읽는다. 없는 행이 있으면 실패다.
+  - `domain` 을 비어 있지 않은 필수 문자열로 읽는다. 빠졌거나 공백뿐인 행이 있으면 실패다.
   - 실패는 화면에 보인다. 지금 「도구 카탈로그 조회 실패」 알림(`:1084`)은 요청 실패(`toolsObs.kind === 'failed'`)일 때만 뜬다. 디코드 실패도 같은 자리에 보이게 한다.
 - `family`, `category` 읽기와 `'기타'` 를 지운다.
-- 대시보드는 `domain` 값으로 분기하지 않는다. 묶고 세기만 한다. 그래서 TS 쪽에 닫힌 목록을 두 벌째로 두지 않는다.
+- 대시보드는 `domain` 값으로 분기하지 않는다. 묶고 세기만 한다. 그래서 TS 쪽에 닫힌 목록을 두 벌째로 두지 않는다. 묶음 이름은 wire id 그대로 보이고 이름순으로 정렬한다.
 - `fetchDashboardTools` 와 그 타입, 시험을 지운다.
   - 부르는 화면이 없다.
   - `DashboardToolInventoryItem` 은 서버가 보내지 않는 `category`·`tier`·`category_description`·`canonicalName`·`replacement` 를 들고 있다(`dashboard-tools-prompts.ts:25-42`).
@@ -356,7 +357,7 @@ TOML 을 고른 이유:
 
 ### 4.8 하지 않는 것
 
-- 묶음을 권한, 승인, Keeper 도구 표면에 쓰지 않는다(§3).
+- 묶음을 권한, 승인, Keeper 도구 표면에 쓰지 않는다(§3). #55941 의 권한·노출 표기를 먼저 반영해 같은 디코더를 고치는 층 3 에서 접근 정보의 행 단위 오류를 보존한다. 묶음은 행의 위치를 정하므로 누락·미인식 때 Tools 응답 디코드를 실패시킨다. 투영 행의 권한 metadata 출처는 #55941 에서 다룬다.
 - inventory 에 들어가는 도구는 바꾸지 않는다. inventory 에 없는 47개를 보일지는 「물을 것」 4 다.
 - 서버 텔레메트리의 이름 분류는 그대로 둔다. 메트릭 라벨이고 화면 묶음이 아니다. 같은 뿌리라서 PR 본문 「남은 것」에 적는다.
   - `Tool_telemetry.tool_type_of_name`(`lib/tool_telemetry.ml:46`)
@@ -378,6 +379,7 @@ native stack 한 개, 네 층이다.
 
 - 층 1 은 hard cut 이다. `domain` 을 선택 키로 두는 중간 단계를 만들지 않는다. 선택 키는 대체값과 같다.
 - 층 1 의 파일 229개는 한 줄씩이다. 리뷰는 §4.1 표와 파일별 값을 대조한다.
+- 층 1 을 병합하기 전에 작성자가 열린 PR 에서 추가·이름 변경된 `config/tools/*.toml` 을 확인한다. 스택에 포함되는 정의는 이 층에서 보완하고, 별도 PR 작성자에게는 필수 `domain` 추가를 요청한다. PR 검사 확대는 §8 의 운영자 결정을 따른다.
 
 ## 6. 장점과 단점
 

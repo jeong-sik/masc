@@ -227,7 +227,7 @@ let test_changed_file_refuses_to_serve () =
   let new_text =
     source_text ~name:"demo-skill"
       ~description:"A fixture skill for the lazy-loading surface."
-      ~body:"NEW-CHANGED-BODY-4213"
+      ~body:"# Demo\n\nNEW-BODY-MARKER-4213\n"
   in
   write_file
     (Filename.concat
@@ -251,10 +251,46 @@ let test_changed_file_refuses_to_serve () =
     (match List.assoc_opt "expectedSha256" data with
      | Some (`String sha) -> sha
      | Some _ | None -> Alcotest.fail "no expectedSha256 in data");
+  Alcotest.(check string) "the stale refusal reports the changed revision"
+    (Skill_reference.content_revision_of_source_text new_text
+     |> Skill_reference.content_revision_to_string)
+    (string_field "stale revision" data "observedSha256");
   Alcotest.(check bool) "the new bytes are not served" false
-    (String_util.contains_substring (Yojson.Safe.to_string refused) "NEW-CHANGED-BODY-4213");
+    (String_util.contains_substring (Yojson.Safe.to_string refused) "NEW-BODY-MARKER-4213");
   Alcotest.(check bool) "the stale body is not served either" false
     (String_util.contains_substring (Yojson.Safe.to_string refused) "OLD-BODY-MARKER-4213")
+
+let test_get_requires_owned_regular_file () =
+  let base_path, text, source_dir = setup_one_skill ~body:"# Demo\n" in
+  let directory = Filename.concat base_path (source_dir ^ "/demo-skill") in
+  let source = Filename.concat directory "SKILL.md" in
+  let copy = Filename.concat directory "same-document.md" in
+  write_file copy text;
+  Sys.remove source;
+  Unix.symlink "same-document.md" source;
+  let refused =
+    call ~base_path "skills/get" (Some (`Assoc [ "name", `String "demo-skill" ]))
+  in
+  Alcotest.(check string) "the published file must be regular at read time"
+    "file_unreadable" (error_reason "skills/get" refused)
+
+let test_larger_file_reports_stale_size () =
+  let base_path, text, source_dir = setup_one_skill ~body:"# Demo\n" in
+  let file = Filename.concat base_path (source_dir ^ "/demo-skill/SKILL.md") in
+  let changed = text ^ "\nMore content after publication.\n" in
+  write_file file changed;
+  let refused =
+    call ~base_path "skills/get" (Some (`Assoc [ "name", `String "demo-skill" ]))
+  in
+  Alcotest.(check string) "changed size is stale" "snapshot_stale"
+    (error_reason "skills/get" refused);
+  match List.assoc_opt "data" (error_fields "skills/get" refused) with
+  | Some (`Assoc fields) ->
+    Alcotest.(check int) "reports the published size" (String.length text)
+      (int_field "stale size" fields "expectedSize");
+    Alcotest.(check int) "reports the observed size" (String.length changed)
+      (int_field "stale size" fields "observedSize")
+  | Some _ | None -> Alcotest.fail "stale size refusal without data object"
 
 let test_unreadable_file_refuses_without_body () =
   let body = "# Demo\n\nUNREADABLE-MARKER-4213\n" in
@@ -385,6 +421,10 @@ let () =
             test_wrong_client_pin_refuses;
           Alcotest.test_case "changed file bytes refuse to serve" `Quick
             test_changed_file_refuses_to_serve;
+          Alcotest.test_case "skills/get requires an owned regular file" `Quick
+            test_get_requires_owned_regular_file;
+          Alcotest.test_case "larger file reports stale size" `Quick
+            test_larger_file_reports_stale_size;
           Alcotest.test_case "unreadable file bytes refuse to serve" `Quick
             test_unreadable_file_refuses_without_body;
           Alcotest.test_case "directory SKILL.md refuses to serve" `Quick

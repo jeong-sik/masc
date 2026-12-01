@@ -3,18 +3,19 @@
 
     [skills/list] answers from the published snapshot's metadata only —
     name, description, package and source identity, the workspace-relative
-    [SKILL.md] address, the exact byte size, and the SHA-256 content
+    [SKILL.md] address, the exact byte size, and the SHA-256-based content
     revision — and never includes a skill body. A client can list the whole
     catalog without pulling a single body into its context and read one body
     only when it chooses to ([skills/get]).
 
-    [skills/get] re-reads the file from disk at request time, hashes the
-    observed bytes, and refuses to serve anything when the observed digest
-    disagrees with the published snapshot's pin ("hash mismatch -> the file
-    is not used; the snapshot is stale") or with the caller's own
-    [expectedSha256]/[expectedSize] pin ("the file changed -> an approval
-    pinned to the old bytes is invalidated; re-list and re-approve"). The
-    body is served only after every pin agrees with the observed bytes. The
+    [skills/get] re-reads the owned regular file at request time without
+    following symlinks, reading at most the published byte size. A changed
+    size or Skill content revision makes the snapshot stale. A mismatch
+    against the caller's [expectedSha256] or [expectedSize] invalidates the
+    caller's approval. The response reports the conflicting pin and the
+    observed value. When the published size differs, the response reports
+    the sizes and omits [observedSha256]. The body is served only after
+    every pin agrees with the observed bytes. The
     served body is the snapshot's parsed document body — while the pin holds,
     it is the parsed form of the re-read bytes.
 

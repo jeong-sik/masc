@@ -6,6 +6,7 @@
   yojson
   unix
   masc.skill_config
+  masc.skill_reference
   masc.skill_snapshot
   masc.skill_snapshot_service
   masc.string_util

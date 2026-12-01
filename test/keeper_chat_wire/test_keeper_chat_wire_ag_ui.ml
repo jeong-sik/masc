@@ -111,7 +111,23 @@ let timestamp_ms =
       Alcotest.(check int) (string_of_int ms) ms (Ag_ui.timestamp_ms (Float.of_int ms /. 1000.)))
       [ 1; 999; 1795821563123; 1795821563999; 9007199254740 ])
 
+(* Every committed fixture frame, the CUSTOM ones cut from the server
+   projection included (Custom_name_cases), reads into the wire types and
+   writes back the same value. *)
+let fixture_frames =
+  let fixture = Yojson.Safe.from_file "../../apps/fixtures/keeper_chat/agui_frames.json" in
+  List.map
+    (fun item ->
+      let name = Yojson.Safe.Util.(member "case" item |> to_string) in
+      let frame = Yojson.Safe.Util.member "frame" item in
+      Alcotest.test_case name `Quick (fun () ->
+        let rewritten = Wire_j.string_of_frame (Wire_j.frame_of_string (Yojson.Safe.to_string frame)) in
+        Alcotest.check json "same JSON value" (normalize frame)
+          (normalize (Yojson.Safe.from_string rewritten))))
+    (Yojson.Safe.Util.to_list fixture)
+
 let () =
   Alcotest.run "keeper_chat_wire_ag_ui"
     [ "server frames decode", List.map test_case cases; "refused frames", refusals;
-      "timestamp", [ timestamp_ms ]; "tool call ids", tool_call_ids ]
+      "timestamp", [ timestamp_ms ]; "tool call ids", tool_call_ids;
+      "fixture frames decode", fixture_frames ]

@@ -7,12 +7,18 @@
 (rule
  (with-stdout-to
   agui_frames.json.gen
-  (run %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.exe} json)))
+  (run
+   %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.exe}
+   json
+   %{dep:../../../lib/keeper_chat_wire/keeper_chat_wire.atd})))
 
 (rule
  (with-stdout-to
   agui_frames.sse.gen
-  (run %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.exe} sse)))
+  (run
+   %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.exe}
+   sse
+   %{dep:../../../lib/keeper_chat_wire/keeper_chat_wire.atd})))
 
 (rule
  (alias check)

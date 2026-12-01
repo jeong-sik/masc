@@ -6,6 +6,7 @@
 (test
  (name test_keeper_chat_wire_ag_ui)
  (modules test_keeper_chat_wire_ag_ui)
+ (deps %{workspace_root}/apps/fixtures/keeper_chat/agui_frames.json)
  (libraries
   agui_frame_cases
   keeper_chat_wire
@@ -14,7 +15,32 @@
   alcotest
   yojson))
 
+; One fixture per CUSTOM name, cut from the server projection's frames.
+(library
+ (name custom_name_cases)
+ (modules custom_name_cases)
+ (libraries
+  agui_frame_cases
+  agent_core
+  keeper_chat_wire
+  masc
+  masc.ag_ui
+  masc.keeper_chat_delivery_identity
+  masc.keeper_operation_identity
+  masc.masc_types
+  masc.runtime
+  masc.server))
+
 (executable
  (name emit_agui_fixtures)
  (modules emit_agui_fixtures)
- (libraries agui_frame_cases masc.ag_ui masc.sse_wire yojson))
+ (libraries
+  custom_name_cases
+  agui_frame_cases
+  atd
+  atd_native
+  atdgen-runtime
+  keeper_chat_wire
+  masc.ag_ui
+  masc.sse_wire
+  yojson))

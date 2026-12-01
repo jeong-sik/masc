@@ -843,6 +843,13 @@ type model_content_activity = {
   content_state : model_content_state;
 }
 
+(* How a tool call's arguments text changes: TOOL_CALL_ARGS appends;
+   masc.KEEPER_TOOL_CALL_ARGS_REPLACED replaces the whole text
+   (RFC-agui-1-0-conformance Q5). *)
+type tool_arguments =
+  | Args_appended of string
+  | Args_replaced of string
+
 type chat_stream_chunk =
   | Chunk_accepted of {
       operation_id : string;
@@ -927,8 +934,7 @@ type chat_stream_chunk =
   | Chunk_tool_args of {
       operation_id : string option;
       tool_use_id : string;
-      delta : string option;
-      snapshot : string option;
+      arguments : tool_arguments;
     }
   | Chunk_tool_block_end of { operation_id : string option; tool_use_id : string }
   | Chunk_tool_end of {

@@ -1,5 +1,32 @@
 ## [Unreleased]
 
+## [0.83.19] - 2026-12-01
+
+### Added
+
+- The TUI connector form has target kind, trigger and unmentioned fields, so a Discord server and a row's stance can be bound from the TUI; with the three fields blank the request body is unchanged for every connector. The Left and Right keys' channel picker replaces the target id only while it is empty or one of the listed channels, never for a server (#55925).
+- Read-only shared Board routes under `/api/v1/shared/board/` (`posts`, `posts/<id>`, `hearths`, `sub-boards`, `sub-boards/<id>`) for a `Reader` or `Admin` credential. They answer with the posts, comments and sub-boards of the hearths named in the new `[share]` table of `runtime.toml` (`board_hearths`), with only the columns the RFC lists, and never with a `Direct` post. With no `[share]` table every list is empty (#55928).
+- The server reads a Muse Code account's current and weekly subscription windows with `muse usage --json`, without a model turn, at start and after the runtime catalogue changes; the Usage screen and `GET /api/v1/runtime/resolved` show them. `muse --version` is checked first and nothing is sent below 1.4.25, where `usage` could start a session as a prompt (#55938).
+- Keeper chat rows record whether they are a passive row, conversation the Keeper was not asked to answer: `append_user_message_once` takes a `disposition`, a passive row persists `"disposition":"passive"` and never carries a mention, and a row whose persisted disposition is not known is dropped by the lenient read and fails the strict read instead of reading as ordinary conversation. Nothing writes a passive row yet, and no reader treats one differently yet; a binary older than this change cannot read a row that carries the field, so the layer that starts writing it must ship after this one (#55944).
+
+### Changed
+
+- The TUI Runtime › Connectors binding table reads Discord's `configured_targets`, so it lists server rows beside channel rows with each row's unmentioned setting and trigger, writes the selected row's full target id and stance on two lines under the table, and `[U]` unbinds a server row by `target_kind` and `target_id` (#55924).
+- `share` is now a reserved top-level `runtime.toml` table name, so a provider can no longer be called `share` (#55928).
+- A Muse Code window at 100 percent or more rests that account's Muse runtimes until the window's reset, as a spent `usage-read` window rests its provider (#55938).
+
+### Fixed
+
+- Catalogued models now log a boot warning when a `[models.*.capabilities]` block declares keys the adapter drops (#55921).
+- Replacing a microVM guest no longer waits out the Apple `container` CLI's 5 second stop grace on a guest it deletes next. The stop is now `container stop --time 0 <guest>`. The guest's first process is PID 1 of its PID namespace and installs no SIGTERM handler, so the default stop dropped the signal, waited the whole grace period and then killed the guest. The delete, the inventory read that decides success, and the guest identity checks are unchanged; nerdctl and msb keep the bare `stop`. (#55923)
+- A Grok Build Keeper at native posture `none` or `read` no longer loses its turn to a file, shell or edit tool MASC refuses: the agent profile MASC writes lists only the tools that posture admits (`none`: `search_tool`, `use_tool`, `todo_write`; `read`: those, `read_file` and `grep`), so the host does not offer the rest. A `keeper_generate_image` run on Grok Build offers `image_gen` alone. A refused permission request still ends the whole Grok turn, for example an MCP call to another server (#55949).
+
+### Internal
+
+- The next step after #55915: `Keeper_tool_runtime.context` no longer has the `owned_job_replay` field. Every place that built the record wrote `None` into it (one in `keeper_tool_dispatch_runtime`, six in tests), and no value of its type can be made since #55895. `handle_in_process` passes `None` to `Keeper_owned_job_runtime.handle` directly; that argument and the branches behind it go in a later change. No behavior change (#55934)
+- `Eval_harness.scenario` no longer has the `ownership` field or its `Self_owned | Foreign` type: the one caller wrote `Self_owned` and nothing read it. The module comments and three spec pages (`00-glossary`, `05-keeper-agent`, `15-testing`) said the module runs scenarios and applies graders; they now say it defines the types and summarises runs the caller produced, that graders are not applied, and that the tool-expectation check has no caller. No behavior change (#55935)
+- TUI: keeper context failure replies settle into the slot they answer, so a change notice can reach them once stage 2 reserves those reads; requests are unchanged. A 401/403 on a preset's detail stays a final failure, as before #55913 (#55952).
+
 ## [0.83.18] - 2026-12-01
 
 ### Upgrade notes

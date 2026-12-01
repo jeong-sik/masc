@@ -534,9 +534,11 @@ let test_an_option_outside_the_table_is_read_both_ways () =
     ]
 ;;
 
-(* Shells that hand their words down. A name is read both ways where a call
-   under it is first met, and each reading holds the name to the shell it
-   took it for. The lists are everything the judge is asked. *)
+(* Shells that hand their words down. Only a call with two readings takes a
+   name: the name is read both ways where such a call is first met, and each
+   reading holds the name to the shell it took it for. A call with one
+   reading ([sh -c S], a line with no option, the [ksh] in between below)
+   takes no name. The lists are everything the judge is asked. *)
 let test_both_readings_along_handed_words () =
   let paths = Alcotest.(check (list string)) in
   paths
@@ -552,11 +554,11 @@ let test_both_readings_along_handed_words () =
     [ "/tmp/w"; "/tmp/w/x" ]
     (judged_argv "ksh" [ "cd /tmp/w; sh"; "+c"; "a"; "mkdir x" ]);
   (* If sh runs an argument as a command string, the first sh runs one of
-     the four from where they are written: b, c, x. If sh runs a line, every
-     sh on the chain does, and the last line runs from /tmp/a/b/c. A reading
-     where the first sh runs a line and a later sh runs an argument, which
-     would name /tmp/a/x, takes one name for two shells and is not
-     followed. *)
+     its arguments: the four texts among them, each run from where it is
+     written, reach /tmp/a, b, c and x. If sh runs a line, every sh on the
+     chain does, and the last line runs from /tmp/a/b/c. A reading where the
+     first sh runs a line and a later sh runs an argument, which would name
+     /tmp/a/x, takes one name for two shells and is not followed. *)
   paths
     "sh below sh below sh"
     [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/c"; "/tmp/a/b/c/x"; "b"; "c"; "x" ]
@@ -674,7 +676,19 @@ let test_a_name_is_held_inside_the_texts_a_reading_opens () =
   paths
     "a script both readings open is read under each"
     [ "/tmp/p"; "/tmp/p/q"; "/tmp/p/q/x" ]
-    (judged_argv "sh" [ "+c"; {|cd /tmp/p; sh -c 'sh +c "cd q; mkdir" x'|}; "w" ])
+    (judged_argv "sh" [ "+c"; {|cd /tmp/p; sh -c 'sh +c "cd q; mkdir" x'|}; "w" ]);
+  (* Calls side by side do not hold each other's names. What the first sh is
+     taken for does not reach the second, which is read both ways again: its
+     line asks for /tmp/a, and its arguments ask for /tmp/a and for y. *)
+  let both_ways_again = [ "/tmp/a"; "/tmp/a"; "y" ] in
+  paths
+    "calls side by side in a list"
+    both_ways_again
+    (judged_by "sh +c 'true' x; sh +c 'cd /tmp/a; true' 'mkdir y'");
+  paths
+    "calls side by side in a pipeline"
+    both_ways_again
+    (judged_by "sh +c 'true' x | sh +c 'cd /tmp/a; true' 'mkdir y'")
 ;;
 
 (* The first word behind the operand goes to the parser as the text says it:

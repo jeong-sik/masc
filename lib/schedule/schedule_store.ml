@@ -21,6 +21,19 @@ type mutation_authority =
 
 type recovery_cause = Primary_missing | Primary_unusable
 
+type queue_check = Before_withdrawal | After_withdrawal
+
+type queued_wake_withdrawal_error =
+  | Discovery_unavailable of
+      { check : queue_check; directory_entry : string option; detail : string }
+  | Invalid_keeper_directory of
+      { check : queue_check; directory_entry : string; detail : string }
+  | Keeper_queue_unreadable of
+      { check : queue_check; keeper_name : string; detail : string }
+  | Keeper_transfer_pending of { check : queue_check; keeper_name : string }
+  | Keeper_withdrawal_failed of { keeper_name : string; detail : string }
+  | Keeper_wake_still_pending of { keeper_name : string }
+
 type store_error =
   | Schedule_already_exists
   | Schedule_not_found
@@ -64,6 +77,8 @@ type store_error =
       ; expected : string
       ; found : string
       }
+  | Queued_wake_withdrawal_failed of
+      { schedule_id : string; failure : queued_wake_withdrawal_error }
   | Persistence_failed of string
   | Primary_ledger_unavailable of recovery_cause
   | Corrupt_ledger of
@@ -167,6 +182,27 @@ let attempted_transition_to_string = function
   | Cancel_for_consumer_retirement -> "cancel_for_consumer_retirement"
 ;;
 
+let queued_wake_withdrawal_error_to_string ~schedule_id = function
+  | Discovery_unavailable { directory_entry = None; detail; _ } ->
+    "schedule cancellation discovery failed: " ^ detail
+  | Discovery_unavailable { directory_entry = Some name; detail; _ } ->
+    Printf.sprintf "schedule cancellation discovery failed at queue directory %S: %s" name detail
+  | Invalid_keeper_directory { directory_entry; detail; _ } ->
+    Printf.sprintf "invalid Keeper directory %S with durable event queue state: %s"
+      directory_entry detail
+  | Keeper_queue_unreadable { keeper_name; detail; _ } ->
+    Printf.sprintf "cannot read the queue at Keeper %s: %s" keeper_name detail
+  | Keeper_transfer_pending { keeper_name; _ } ->
+    Printf.sprintf
+      "schedule %s has an unfinished transfer at Keeper %s; recover the transfer before retrying cancellation"
+      schedule_id keeper_name
+  | Keeper_withdrawal_failed { keeper_name; detail } ->
+    Printf.sprintf "cannot withdraw the scheduled wake at Keeper %s: %s" keeper_name detail
+  | Keeper_wake_still_pending { keeper_name } ->
+    Printf.sprintf "schedule %s still has pending work at Keeper %s; retry cancellation"
+      schedule_id keeper_name
+;;
+
 let store_error_to_string = function
   | Schedule_already_exists -> "schedule already exists"
   | Schedule_not_found -> "schedule not found"
@@ -243,6 +279,9 @@ let store_error_to_string = function
       schedule_id
       found
       expected
+  | Queued_wake_withdrawal_failed { schedule_id; failure } ->
+    "schedule persistence failed: queued wake withdrawal failed: "
+    ^ queued_wake_withdrawal_error_to_string ~schedule_id failure
   | Persistence_failed msg -> "schedule persistence failed: " ^ msg
   | Primary_ledger_unavailable cause ->
     let reason = match cause with
@@ -1590,8 +1629,8 @@ let cancel_request config ~authority ~schedule_id ~cancellation ~withdraw_queued
        | Scheduled | Due ->
          let* () =
            withdraw_queued_wakes request cancellation
-           |> Result.map_error (fun detail ->
-             Persistence_failed ("queued wake withdrawal failed: " ^ detail))
+           |> Result.map_error (fun failure ->
+             Queued_wake_withdrawal_failed { schedule_id; failure })
          in
          let stamp = now () in
          let updated_request =

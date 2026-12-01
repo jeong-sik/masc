@@ -1220,12 +1220,34 @@ let observe_snapshot_with_errors ~base_path ~keeper_name =
 ;;
 
 
+type durable_discovery_issue =
+  | Discovery_unavailable of { directory_entry : string option; detail : string }
+  | Invalid_keeper_directory of { directory_entry : string; detail : string }
+
 type durable_state_discovery =
   { keeper_names : string list
   ; read_error : string option
+  ; issues : durable_discovery_issue list
   }
 
+let durable_state_discovery keeper_names issues =
+  let describe = function
+    | Discovery_unavailable { detail; _ } -> detail
+    | Invalid_keeper_directory { detail; _ } ->
+      "invalid keeper name with durable event queue state: " ^ detail
+  in
+  let read_error =
+    match issues with
+    | [] -> None
+    | _ :: _ -> Some (String.concat "; " (List.map describe issues))
+  in
+  { keeper_names; read_error; issues }
+;;
+
 let discover_keeper_names_with_durable_state ~base_path =
+  let unavailable detail =
+    durable_state_discovery [] [ Discovery_unavailable { directory_entry = None; detail } ]
+  in
   let directory_kind path =
     match inspect_path_kind path with
     | Error _ as error -> error
@@ -1244,23 +1266,20 @@ let discover_keeper_names_with_durable_state ~base_path =
     | Ok Fs_compat.Exact_unknown -> Error ("could not inspect event queue directory: " ^ path)
   in
   match Owner_lock.canonical_base_path base_path with
-  | Error error ->
-    { keeper_names = []; read_error = Some (owner_error_to_string error) }
+  | Error error -> unavailable (owner_error_to_string error)
   | Ok base_path ->
     let keepers_dir = Common.keepers_runtime_dir_of_base ~base_path in
     (try
        match directory_kind keepers_dir with
-       | Error error ->
-         { keeper_names = []; read_error = Some error }
-       | Ok Fs_compat.Missing ->
-         { keeper_names = []; read_error = None }
+       | Error error -> unavailable error
+       | Ok Fs_compat.Missing -> durable_state_discovery [] []
        | Ok Fs_compat.Other ->
-         { keeper_names = []
-         ; read_error = Some ("keepers runtime path is not a directory: " ^ keepers_dir)
-         }
+         unavailable ("keepers runtime path is not a directory: " ^ keepers_dir)
        | Ok Fs_compat.Directory ->
+         let entries = Sys.readdir keepers_dir in
+         Array.sort String.compare entries;
          let names, errors =
-           Sys.readdir keepers_dir
+           entries
            |> Array.fold_left
                 (fun (names, errors) name ->
                    let keeper_dir = Filename.concat keepers_dir name in
@@ -1272,37 +1291,26 @@ let discover_keeper_names_with_durable_state ~base_path =
                        | Fs_compat.Directory -> durable_paths_exist primary wal)
                    in
                    match observed with
-                   | Error error -> names, error :: errors
+                   | Error detail ->
+                     names, Discovery_unavailable { directory_entry = Some name; detail } :: errors
                    | Ok false -> names, errors
                    | Ok true ->
                      match Keeper_id.Keeper_name.of_string name with
                      | Ok keeper_name ->
                        Keeper_id.Keeper_name.to_string keeper_name :: names, errors
-                     | Error reason ->
-                       names,
-                       Printf.sprintf
-                         "invalid keeper name with durable event queue state: %s"
-                         reason
-                       :: errors)
+                     | Error detail ->
+                       names, Invalid_keeper_directory { directory_entry = name; detail } :: errors)
                 ([], [])
          in
-         { keeper_names = List.sort_uniq String.compare names
-         ; read_error =
-             (match List.rev errors with
-              | [] -> None
-              | errors -> Some (String.concat "; " errors))
-         }
+         durable_state_discovery (List.sort_uniq String.compare names) (List.rev errors)
      with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | exn ->
-       { keeper_names = []
-       ; read_error =
-           Some
-             (Printf.sprintf
-                "failed to discover durable event queue state under %s: %s"
-                keepers_dir
-                (Printexc.to_string exn))
-       })
+       unavailable
+         (Printf.sprintf
+            "failed to discover durable event queue state under %s: %s"
+            keepers_dir
+            (Printexc.to_string exn)))
 ;;
 
 let commit_transform_unlocked

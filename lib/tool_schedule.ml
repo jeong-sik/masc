@@ -37,7 +37,7 @@ type context =
       Workspace.config ->
       Schedule_domain.schedule_request ->
       Schedule_domain.cancellation ->
-      (unit, string) result
+      (unit, Schedule_store.queued_wake_withdrawal_error) result
       (* Removes the wakes a schedule being cancelled already queued for its
          Keeper ([Keeper_schedule_cancel_withdrawal.run]). Passed in, like
          [admit_keeper_wake_creation], so this module keeps no static Keeper
@@ -854,11 +854,34 @@ let absent_schedule_refusal state ~schedule_id =
          schedule_id)
 ;;
 
-(* A refusal the caller can act on carries its facts as fields, not only in
-   the sentence: which status the schedule was already in and what its last
-   wake did, or which due time was already behind the clock. The match names
-   every error so a new one is a decision here, not a silent message-only
-   row. *)
+let queued_wake_withdrawal_json failure =
+  let phase initial = function
+    | Schedule_store.Before_withdrawal -> initial
+    | Schedule_store.After_withdrawal -> "verify"
+  in
+  let keeper keeper_name = [ "keeper_name", `String keeper_name ] in
+  let directory name = [ "directory_entry", `String name ] in
+  let stage, reason, location =
+    match failure with
+    | Schedule_store.Discovery_unavailable { check; directory_entry; detail = _ } ->
+      phase "discover" check, "discovery_unavailable",
+      (match directory_entry with None -> [] | Some name -> directory name)
+    | Schedule_store.Invalid_keeper_directory { check; directory_entry; detail = _ } ->
+      phase "discover" check, "invalid_keeper_directory", directory directory_entry
+    | Schedule_store.Keeper_queue_unreadable { check; keeper_name; detail = _ } ->
+      phase "inspect" check, "queue_unreadable", keeper keeper_name
+    | Schedule_store.Keeper_transfer_pending { check; keeper_name } ->
+      phase "inspect" check, "transfer_pending", keeper keeper_name
+    | Schedule_store.Keeper_withdrawal_failed { keeper_name; detail = _ } ->
+      "withdraw", "withdrawal_failed", keeper keeper_name
+    | Schedule_store.Keeper_wake_still_pending { keeper_name } ->
+      "verify", "wake_still_pending", keeper keeper_name
+  in
+  `Assoc (("stage", `String stage) :: ("reason", `String reason) :: location)
+;;
+
+(* Keep actionable schedule and Keeper queue facts in structured refusals.
+   Match each error explicitly so new errors have a deliberate wire mapping. *)
 let refusal_of_service_error (err : Schedule_service.service_error) =
   let message = Schedule_service.service_error_to_string err in
   let typed kind facts = Typed_refusal { kind; message; facts } in
@@ -924,6 +947,12 @@ let refusal_of_service_error (err : Schedule_service.service_error) =
         , match last_wake with
           | None -> `Null
           | Some wake -> wake_dispatch_json wake )
+      ]
+  | Schedule_service.Store_error
+      (Schedule_store.Queued_wake_withdrawal_failed { schedule_id; failure }) ->
+    typed Schedule_contract_values.Refusal_queued_wake_withdrawal_failed
+      [ "schedule_id", `String schedule_id
+      ; "withdrawal", queued_wake_withdrawal_json failure
       ]
   | Schedule_service.Store_error
       ( Schedule_store.Schedule_already_exists
@@ -1665,6 +1694,7 @@ let handle_note_add ~tool_name ~start_time ctx args =
      | Error
          ((Schedule_store.Corrupt_ledger _ | Schedule_store.Primary_ledger_unavailable _
           | Schedule_store.Persistence_failed _
+          | Schedule_store.Queued_wake_withdrawal_failed _
           | Schedule_store.Running_attempt_unavailable _) as err) ->
        runtime_error ~tool_name ~start_time (Schedule_store.store_error_to_string err)
      | Error Schedule_store.Schedule_not_found ->

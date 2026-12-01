@@ -159,6 +159,8 @@ val owner_kind_strings : string list
 type refusal_kind =
   | Refusal_due_already_past
       (** The due time is before the current whole second. *)
+  | Refusal_queued_wake_withdrawal_failed
+      (** The queue operation prevented schedule cancellation. *)
   | Refusal_transition_refused
       (** The row is running or terminal; the result names its status. *)
   | Refusal_due_inputs_conflict

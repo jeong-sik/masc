@@ -223,9 +223,14 @@ type selections_with_errors =
     ([source_snapshot_ref] input plus [admitted_revision]), so an operator
     surface can address one entry without a second read. *)
 
+type durable_discovery_issue =
+  | Discovery_unavailable of { directory_entry : string option; detail : string }
+  | Invalid_keeper_directory of { directory_entry : string; detail : string }
+
 type durable_state_discovery =
   { keeper_names : string list
   ; read_error : string option
+  ; issues : durable_discovery_issue list
   }
 
 val snapshot_read_error_kind_to_string : snapshot_read_error_kind -> string
@@ -233,8 +238,8 @@ val discover_keeper_names_with_durable_state :
   base_path:string -> durable_state_discovery
 (** Discover snapshot, WAL and quarantine entries without following them.
     Dangling file links remain candidates for the authoritative reader to
-    reject. Inspection failures are retained in [read_error], alongside any
-    successfully discovered keepers. *)
+    reject. [issues] preserves failed entry inspection and invalid directory
+    names separately. [read_error] renders those same issues for diagnostics. *)
 val load_selections_with_errors :
   base_path:string -> keeper_name:string -> selections_with_errors
 (** The durable queue read with typed read errors, projected through

@@ -39,6 +39,19 @@ type mutation_authority =
 
 type recovery_cause = Primary_missing | Primary_unusable
 
+type queue_check = Before_withdrawal | After_withdrawal
+
+type queued_wake_withdrawal_error =
+  | Discovery_unavailable of
+      { check : queue_check; directory_entry : string option; detail : string }
+  | Invalid_keeper_directory of
+      { check : queue_check; directory_entry : string; detail : string }
+  | Keeper_queue_unreadable of
+      { check : queue_check; keeper_name : string; detail : string }
+  | Keeper_transfer_pending of { check : queue_check; keeper_name : string }
+  | Keeper_withdrawal_failed of { keeper_name : string; detail : string }
+  | Keeper_wake_still_pending of { keeper_name : string }
+
 type store_error =
   | Schedule_already_exists
   | Schedule_not_found
@@ -107,6 +120,8 @@ type store_error =
       (** [update_request] was told which instance it replaces and the stored
           row is another one: the schedule was replaced after the caller read
           it. No write occurs. *)
+  | Queued_wake_withdrawal_failed of
+      { schedule_id : string; failure : queued_wake_withdrawal_error }
   | Persistence_failed of string
   | Primary_ledger_unavailable of recovery_cause
       (** A readable recovery mirror is available, but the primary is missing
@@ -287,13 +302,13 @@ val cancel_request :
   withdraw_queued_wakes:
     (Schedule_domain.schedule_request ->
      Schedule_domain.cancellation ->
-     (unit, string) result) ->
+     (unit, queued_wake_withdrawal_error) result) ->
   (Schedule_domain.schedule_request, store_error) result
 (** Marks a [Scheduled] or [Due] request [Cancelled], records [cancellation]
     and the cancellation time, and settles its in-flight wake rows. Before
     the write, under the ledger lock, it calls [withdraw_queued_wakes] with the stored request so
     the caller removes the wakes already queued for it; this library has no
-    view of those queues. A withdrawal [Error] is [Persistence_failed] and
+    view of those queues. A withdrawal [Error] is [Queued_wake_withdrawal_failed] and
     no schedule ledger change is written; earlier queue withdrawals remain
     durable. [Running] and terminal requests are
     [Transition_refused]. Current-row ownership is checked before the

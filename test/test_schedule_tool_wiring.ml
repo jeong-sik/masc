@@ -3110,20 +3110,28 @@ let test_note_tool_distinguishes_missing_schedule_from_unreadable_ledger () =
   check string "corrupt mirror is preserved" corrupt_mirror (Workspace_core.read_text config mirror)
 ;;
 
-let test_note_tool_reports_actual_primary_write_failure () =
+let test_note_tool_reports_actual_log_append_failure () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
   with_config @@ fun config ->
   let schedule_id = "note-tool-write-failure" in
   ignore (create_service_exn config ~schedule_id ~due_at:future_due_at
             ~payload:(keeper_wake_payload "wake") ());
+  let existing_note = append_note_exn config ~schedule_id ~body:"existing" ~now:101.0 in
   let primary = Filename.concat (Workspace_utils.masc_dir config) "schedules.json" in
   let mirror = primary ^ ".last-good" in
+  let notes =
+    Filename.concat (Workspace_utils.masc_dir config) Schedule_store.schedule_notes_filename
+  in
   let primary_before = Workspace_core.read_text config primary in
   let mirror_before = Workspace_core.read_text config mirror in
-  (* Backend.FileSystem.set opens this sibling for output after the valid
-     ledger read. A directory there refuses that write even as root. *)
-  let staging = primary ^ ".tmp-atomic" in
-  Unix.mkdir staging 0o755;
-  Fun.protect ~finally:(fun () -> Unix.rmdir staging) @@ fun () ->
+  let notes_before = Workspace_core.read_text config notes in
+  (* The existing note log can still be read, but its append open must fail. *)
+  let notes_mode = (Unix.stat notes).st_perm in
+  Unix.chmod notes 0o400;
+  Fun.protect ~finally:(fun () -> Unix.chmod notes notes_mode) @@ fun () ->
+  check (list string) "the note log is readable before the append" [ existing_note ]
+    (Schedule_store.read_notes_for_schedule config ~schedule_id
+     |> List.map (fun (note : Schedule_domain.schedule_note) -> note.note_id));
   let result =
     dispatch_exn config Tool_schemas_schedule.Add_note
       (`Assoc [ "schedule_id", `String schedule_id; "body", `String "reviewed" ])
@@ -3131,8 +3139,9 @@ let test_note_tool_reports_actual_primary_write_failure () =
   (match Tool_result.failure_class result with
    | Some Tool_result.Runtime_failure -> ()
    | Some _ | None -> fail "note persistence failure must be a runtime failure");
-  check string "failed primary write preserves primary" primary_before (Workspace_core.read_text config primary);
-  check string "failed primary write preserves mirror" mirror_before (Workspace_core.read_text config mirror)
+  check string "failed append preserves note log bytes" notes_before (Workspace_core.read_text config notes);
+  check string "failed append preserves primary" primary_before (Workspace_core.read_text config primary);
+  check string "failed append preserves mirror" mirror_before (Workspace_core.read_text config mirror)
 ;;
 
 (* Compose the public schedule tools with real durable queue transitions.
@@ -3175,6 +3184,24 @@ let f1_create config schedule_id =
 let f1_cancel config schedule_id =
   dispatch_exn config Tool_schemas_schedule.Cancel_request
     (`Assoc [ "schedule_id", `String schedule_id; "reason", `String "withdraw old work" ])
+;;
+
+let check_f1_refusal config schedule_id ~stage ~reason ?keeper_name ?directory_entry () =
+  let result = f1_cancel config schedule_id in
+  check bool "cancel refused" false (Tool_result.is_success result);
+  let data = Tool_result.data result in
+  let open Yojson.Safe.Util in
+  check string "typed withdrawal failure" "queued_wake_withdrawal_failed"
+    (data |> member "error_kind" |> to_string);
+  check string "schedule named in the refusal" schedule_id
+    (data |> member "schedule_id" |> to_string);
+  let withdrawal = member "withdrawal" data in
+  check string "failed stage" stage (withdrawal |> member "stage" |> to_string);
+  check string "failed operation" reason (withdrawal |> member "reason" |> to_string);
+  check (option string) "valid Keeper name" keeper_name
+    (withdrawal |> member "keeper_name" |> to_string_option);
+  check (option string) "directory entry" directory_entry
+    (withdrawal |> member "directory_entry" |> to_string_option)
 ;;
 
 let f1_empty config keeper_name =
@@ -3266,16 +3293,16 @@ let test_cancel_refuses_outbox_then_recovers_multihop () =
   ignore (f1_transfer_commit config ~from_keeper:"schedule-keeper"
       ~to_keeper:"transfer-middle" source "first-hop"
       : Keeper_event_queue_persistence.accepted_transfer);
-  check bool "unfinished transfer refuses public cancel" false
-    (Tool_result.is_success (f1_cancel config schedule_id));
+  check_f1_refusal config schedule_id ~stage:"inspect" ~reason:"transfer_pending"
+    ~keeper_name:"schedule-keeper" ();
   check bool "refused cancellation preserves active definition" true
     ((stored_schedule config schedule_id).status = Schedule_domain.Scheduled);
   f1_recover config "schedule-keeper";
   ignore (f1_transfer_commit config ~from_keeper:"transfer-middle"
       ~to_keeper:"transfer-final" source "second-hop"
       : Keeper_event_queue_persistence.accepted_transfer);
-  check bool "second unfinished transfer also refuses cancel" false
-    (Tool_result.is_success (f1_cancel config schedule_id));
+  check_f1_refusal config schedule_id ~stage:"inspect" ~reason:"transfer_pending"
+    ~keeper_name:"transfer-middle" ();
   f1_recover config "transfer-middle";
   check bool "cancel after both recoveries succeeds" true
     (Tool_result.is_success (f1_cancel config schedule_id));
@@ -3296,8 +3323,8 @@ let test_cancel_strict_read_error_preserves_pending () =
   ignore (f1_seed config "z-corrupt-owner" "unrelated" "corrupt" : Keeper_event_queue.stimulus);
   let snapshot = f1_snapshot config "z-corrupt-owner" in
   Out_channel.with_open_bin snapshot (fun channel -> output_string channel "invalid queue");
-  check bool "corrupt current state refuses cancel" false
-    (Tool_result.is_success (f1_cancel config schedule_id));
+  check_f1_refusal config schedule_id ~stage:"inspect" ~reason:"queue_unreadable"
+    ~keeper_name:"z-corrupt-owner" ();
   check int "preflight failure preserves pending work" 1
     (f1_state config "schedule-keeper" |> Keeper_event_queue_state.pending |> Keeper_event_queue.length);
   check bool "ledger remains active" true
@@ -3311,9 +3338,25 @@ let test_cancel_discovery_error_is_not_empty_success () =
   let root = Common.keepers_runtime_dir_of_base ~base_path:config.Workspace.base_path in
   rm_rf root;
   Out_channel.with_open_bin root (fun channel -> output_string channel "not a directory");
-  check bool "invalid discovery root refuses cancel" false
-    (Tool_result.is_success (f1_cancel config schedule_id));
+  check_f1_refusal config schedule_id ~stage:"discover" ~reason:"discovery_unavailable" ();
   check bool "discovery refusal preserves definition" true
+    ((stored_schedule config schedule_id).status = Schedule_domain.Scheduled)
+;;
+
+let test_cancel_names_invalid_queue_directory () =
+  with_config @@ fun config ->
+  let schedule_id = "f1-invalid-queue-directory" in
+  ignore (f1_create config schedule_id : Schedule_domain.schedule_request);
+  ignore (f1_seed config "schedule-keeper" schedule_id "valid" : Keeper_event_queue.stimulus);
+  let entry = "not a keeper" in
+  let snapshot = f1_snapshot config entry in
+  Unix.mkdir (Filename.dirname snapshot) 0o700;
+  Out_channel.with_open_bin snapshot (fun channel -> output_string channel "observed durable file");
+  check_f1_refusal config schedule_id ~stage:"discover" ~reason:"invalid_keeper_directory"
+    ~directory_entry:entry ();
+  check int "unknown queue ownership preserves known pending work" 1
+    (f1_state config "schedule-keeper" |> Keeper_event_queue_state.pending |> Keeper_event_queue.length);
+  check bool "unrecognized queue directory leaves the schedule active" true
     ((stored_schedule config schedule_id).status = Schedule_domain.Scheduled)
 ;;
 
@@ -3332,8 +3375,8 @@ let test_cancel_partial_withdrawal_does_not_claim_rollback () =
   Fun.protect
     ~finally:(fun () -> Keeper_event_queue_persistence.install_state_change_observer (fun ~base_path:_ ~keeper_name:_ -> ()))
     (fun () ->
-       check bool "partial withdrawal returns failure" false
-         (Tool_result.is_success (f1_cancel config schedule_id)));
+       check_f1_refusal config schedule_id ~stage:"withdraw" ~reason:"withdrawal_failed"
+         ~keeper_name:"z-last-owner" ());
   check bool "fault was injected after the first durable change" true !injected;
   f1_empty config "a-first-owner";
   check bool "schedule ledger remains active after partial failure" true
@@ -3526,6 +3569,7 @@ let () =
         ; test_case "unfinished transfer refuses cancel then recovers multi-hop" `Quick test_cancel_refuses_outbox_then_recovers_multihop
         ; test_case "cancel refuses corrupt durable owner" `Quick test_cancel_strict_read_error_preserves_pending
         ; test_case "cancel refuses discovery failure" `Quick test_cancel_discovery_error_is_not_empty_success
+        ; test_case "cancel names the invalid queue directory" `Quick test_cancel_names_invalid_queue_directory
         ; test_case "partial cancel preserves durable effects and reports failure" `Quick test_cancel_partial_withdrawal_does_not_claim_rollback
         ; test_case "note pages retain older history across appends" `Quick
             test_note_pages_keep_older_history_when_new_notes_arrive
@@ -3535,8 +3579,8 @@ let () =
             test_note_page_follows_the_result_ceiling
         ; test_case "note distinguishes absent schedule from unreadable ledger" `Quick
             test_note_tool_distinguishes_missing_schedule_from_unreadable_ledger
-        ; test_case "note reports actual primary write failure" `Quick
-            test_note_tool_reports_actual_primary_write_failure
+        ; test_case "note reports actual log append failure" `Quick
+            test_note_tool_reports_actual_log_append_failure
         ; test_case "flat tool surface" `Quick test_flat_tool_surface
         ; test_case "create list get cancel" `Quick test_create_list_get_cancel
         ; test_case "update keeps public id and replaces instance" `Quick

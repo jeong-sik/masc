@@ -1,5 +1,6 @@
 module Persistence = Keeper_event_queue_persistence
 module State = Keeper_event_queue_state
+module Store = Schedule_store
 
 open Result.Syntax
 
@@ -13,15 +14,21 @@ let matches schedule_id (source : Keeper_event_queue.stimulus) =
   | Owned_job_completed _ | Task_outcome _ -> false
 ;;
 
-let discover ~base_path =
+let discover ~base_path ~check =
   let discovery = Persistence.discover_keeper_names_with_durable_state ~base_path in
-  match discovery.read_error with
-  | Some detail -> Error ("schedule cancellation discovery failed: " ^ detail)
-  | None -> Ok discovery.keeper_names
+  match discovery.issues with
+  | [] -> Ok discovery.keeper_names
+  | Persistence.Discovery_unavailable { directory_entry; detail } :: _ ->
+    Error (Store.Discovery_unavailable { check; directory_entry; detail })
+  | Persistence.Invalid_keeper_directory { directory_entry; detail } :: _ ->
+    Error (Store.Invalid_keeper_directory { check; directory_entry; detail })
 ;;
 
-let inspect ~base_path ~schedule_id keeper_name =
-  let* state = Persistence.load_state_result ~base_path ~keeper_name in
+let inspect ~base_path ~schedule_id ~check keeper_name =
+  let* state =
+    Persistence.load_state_result ~base_path ~keeper_name
+    |> Result.map_error (fun detail -> Store.Keeper_queue_unreadable { check; keeper_name; detail })
+  in
   let transfer_pending =
     List.exists
       (fun (entry : State.outbox_entry) ->
@@ -31,10 +38,7 @@ let inspect ~base_path ~schedule_id keeper_name =
       (State.transition_outbox state)
   in
   if transfer_pending
-  then Error
-      (Printf.sprintf
-         "schedule %s has an unfinished transfer at Keeper %s; recover the transfer before retrying cancellation"
-         schedule_id keeper_name)
+  then Error (Store.Keeper_transfer_pending { check; keeper_name })
   else Ok state
 ;;
 
@@ -48,12 +52,13 @@ let run config (request : Schedule_domain.schedule_request)
      refusal, and partial withdrawals remain durable if a later step fails. *)
   let base_path = config.Workspace.base_path in
   let schedule_id = request.schedule_id in
-  let* owners = discover ~base_path in
+  let* owners = discover ~base_path ~check:Store.Before_withdrawal in
   let* () =
     List.fold_left
       (fun result keeper_name ->
          let* () = result in
-         inspect ~base_path ~schedule_id keeper_name |> Result.map (fun _ -> ()))
+         inspect ~base_path ~schedule_id ~check:Store.Before_withdrawal keeper_name
+         |> Result.map (fun _ -> ()))
       (Ok ()) owners
   in
   let* () =
@@ -65,21 +70,21 @@ let run config (request : Schedule_domain.schedule_request)
            ~schedule_ids:[schedule_id]
            ~reason:(Printf.sprintf "schedule %s cancelled by %s: %s"
                       schedule_id cancellation.cancelled_by.id cancellation.reason)
-         |> Result.map (fun _ -> ()))
+         |> Result.map (fun _ -> ())
+         |> Result.map_error (fun detail -> Store.Keeper_withdrawal_failed { keeper_name; detail }))
       (Ok ()) owners
   in
   (* Re-discover and re-read authority after every exact transition. ACK or
      reprioritization may win the queue lock, changing the selected revision;
      an already-left result alone cannot prove the public schedule is empty. *)
-  let* owners = discover ~base_path in
+  let* owners = discover ~base_path ~check:Store.After_withdrawal in
   List.fold_left
     (fun result keeper_name ->
        let* () = result in
-       let* state = inspect ~base_path ~schedule_id keeper_name in
+       let* state = inspect ~base_path ~schedule_id ~check:Store.After_withdrawal keeper_name in
        if List.exists (fun (selection : State.pending_selection) ->
            matches schedule_id selection.source) (State.pending_selections state)
-       then Error (Printf.sprintf "schedule %s still has pending work at Keeper %s; retry cancellation"
-                     schedule_id keeper_name)
+       then Error (Store.Keeper_wake_still_pending { keeper_name })
        else Ok ())
     (Ok ()) owners
 ;;

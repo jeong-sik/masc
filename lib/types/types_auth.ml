@@ -202,6 +202,14 @@ type login_client = {
   client_secret_env: string;
 } [@@deriving show]
 
+(* The installation a multi-account server reads its members' shared records
+   from. The token is not here: the file is rewritten by [save_auth_config] and
+   copied by backups, so it names the file that holds the token. *)
+type shared_source = {
+  url: string;
+  token_file: string;
+} [@@deriving show]
+
 (** Auth configuration *)
 type auth_config = {
   enabled: bool;
@@ -211,6 +219,7 @@ type auth_config = {
   account_mode: account_mode option; [@default None]
   google: login_client option; [@default None]
   github: login_client option; [@default None]
+  shared_source: shared_source option; [@default None]
 } [@@deriving show]
 
 let default_auth_config = {
@@ -221,6 +230,7 @@ let default_auth_config = {
   account_mode = None;
   google = None;
   github = None;
+  shared_source = None;
 }
 
 let login_client_member name = function
@@ -245,12 +255,23 @@ let auth_config_to_yojson c =
      | None -> []
      | Some mode -> [ ("account_mode", `String (account_mode_label mode)) ])
   @ login_client_member "google" c.google
-  @ login_client_member "github" c.github)
+  @ login_client_member "github" c.github
+  @ (match c.shared_source with
+     | None -> []
+     | Some source ->
+       [ ( "shared_source"
+         , `Assoc
+             [ ("url", `String source.url)
+             ; ("token_file", `String source.token_file)
+             ] )
+       ]))
 
 let auth_config_field_names =
-  [ "enabled"; "workspace_secret_hash"; "require_token"; "token_expiry_hours"; "account_mode"; "google"; "github" ]
+  [ "enabled"; "workspace_secret_hash"; "require_token"; "token_expiry_hours"; "account_mode"; "google"; "github"; "shared_source" ]
 
 let login_client_field_names = [ "client_id"; "redirect_uri"; "client_secret_env" ]
+
+let shared_source_field_names = [ "url"; "token_file" ]
 
 let validate_object_fields ~context ~names = function
   | `Assoc fields ->
@@ -383,6 +404,14 @@ let login_client_of_json ~member json =
           digits and underscores, not beginning with a digit"
          context)
 
+let shared_source_of_json json =
+  let open Result.Syntax in
+  let context = member_context "shared_source" in
+  let* fields = validate_object_fields ~context ~names:shared_source_field_names json in
+  let* url = login_client_string ~context fields "url" in
+  let* token_file = login_client_string ~context fields "token_file" in
+  Ok { url; token_file }
+
 let auth_config_of_yojson json =
   let open Result.Syntax in
   let* fields = validate_auth_config_fields json in
@@ -409,7 +438,21 @@ let auth_config_of_yojson json =
   in
   let* google = login_client_member "google" in
   let* github = login_client_member "github" in
-  Ok { enabled; workspace_secret_hash; require_token; token_expiry_hours; account_mode; google; github }
+  let* shared_source =
+    match List.assoc_opt "shared_source" fields with
+    | None -> Ok None
+    | Some json -> Result.map Option.some (shared_source_of_json json)
+  in
+  Ok
+    { enabled
+    ; workspace_secret_hash
+    ; require_token
+    ; token_expiry_hours
+    ; account_mode
+    ; google
+    ; github
+    ; shared_source
+    }
 
 (** Permission matrix - what each role can do *)
 type permission =

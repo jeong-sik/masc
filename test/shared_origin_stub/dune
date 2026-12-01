@@ -1,0 +1,7 @@
+; A loopback server that plays the installation an account server reads
+; (test_shared_source, test_server_login_http).
+(library
+ (name shared_origin_stub)
+ (wrapped false)
+ (modules shared_origin_stub)
+ (libraries eio eio.unix))

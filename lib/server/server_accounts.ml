@@ -26,6 +26,7 @@ type refusal =
       ; detail : string
       }
   | Login_client_refused of Server_account_login.refusal
+  | Shared_source_refused of Shared_source.refusal
   | Route_of_another_kind of Table.refusal
   | Https_listener_refused of string
   | Listener_not_bound of
@@ -70,6 +71,7 @@ let refusal_to_string = function
   | Keeper_configuration_journal_not_read { journal; detail } ->
     Printf.sprintf "the Keeper configuration journal %s cannot be read: %s" journal detail
   | Login_client_refused refusal -> Server_account_login.refusal_to_string refusal
+  | Shared_source_refused refusal -> Shared_source.refusal_to_string refusal
   | Route_of_another_kind refusal -> Table.refusal_to_string refusal
   | Https_listener_refused reason -> "HTTPS listener: " ^ reason
   | Listener_not_bound { host; port; reason } ->
@@ -170,6 +172,7 @@ let add_routes_of_people login ~env ~base_path router =
 let register
       ?person_keeper_routes
       ?(dashboard_state = fun () -> None)
+      ~shared_source
       ~sw
       ~login
       ~env
@@ -188,6 +191,7 @@ let register
          (readiness ~engine zone)
     |> add_routes_of_people login ~env ~base_path
     |> Server_account_dashboard_bridge.add_routes
+         ~shared_source
          ~sw
          ~clock:(Eio.Stdenv.clock env)
          ~login
@@ -384,6 +388,19 @@ let run
       log_login_refusal refusal;
       Error (Login_client_refused refusal)
   in
+  let* shared_source =
+    match M.multi_account_shared_source multi_account with
+    | None -> Ok None
+    | Some declared ->
+      (match Shared_source.of_config declared with
+       | Ok source ->
+         Log.Server.info
+           "the account server shows the shared records of the installation at %s, and no \
+            Board, wiki page, published artifact or attachment of its own base path"
+           (Shared_source.origin_to_string source);
+         Ok (Some source)
+       | Error refusal -> Error (Shared_source_refused refusal))
+  in
   let login = Server_account_login.routes ~clock ~zone login_clients in
   (* Said once, here: the page that stands in for the console names no reason
      to the browser, and the route is open to everyone, so a request does not
@@ -403,6 +420,7 @@ let run
          (register
             ?person_keeper_routes
             ?dashboard_state
+            ~shared_source
             ~sw
             ~login
             ~env

@@ -1429,7 +1429,34 @@ let handle_schedule_prune ~login ~engine_state req reqd =
           reqd))
 ;;
 
-let add_routes ~sw ~clock ~login ~engine_state router =
+(* A member who may read what members share. *)
+let with_member_read ~login request reqd f =
+  with_authorized
+    ~login
+    ~tier:Member_read
+    request
+    reqd
+    (fun (_ : Auth_gate.request) (_ : authorized) -> f ())
+;;
+
+let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
+  (* Board posts, wiki pages, published artifacts and attachments are read
+     from the base path of this server, or, when [config.json] names a
+     [shared_source], from that installation (RFC
+     accounts-read-a-running-installation 3.5). In the second case each of
+     their routes is relayed or closed, so a member sees none of these records
+     of this server. *)
+  let with_member = with_member_read ~login in
+  let relayed_or_own ~own ~relayed =
+    match shared_source with
+    | None -> own
+    | Some source -> relayed source ~clock ~with_member
+  in
+  let own_or_closed ~own =
+    match shared_source with
+    | None -> own
+    | Some (_ : Shared_source.t) -> Server_account_shared_relay.closed ~with_member
+  in
   router
   (* Cookie-authenticated Observer SSE *)
   |> Server_route.get
@@ -1454,37 +1481,52 @@ let add_routes ~sw ~clock ~login ~engine_state router =
        dashboard_access
        "/api/v1/dashboard/execution-trust"
        (handle_execution_trust ~sw ~clock ~login ~engine_state)
-  |> Server_route.get dashboard_access "/api/v1/dashboard/board" (handle_board ~login ~engine_state)
+  |> Server_route.get
+       dashboard_access
+       "/api/v1/dashboard/board"
+       (relayed_or_own
+          ~own:(handle_board ~login ~engine_state)
+          ~relayed:Server_account_shared_relay.board_posts)
   (* Shared reads: Board posts and sub-boards, published artifacts and
      attachments. Writing them stays on the single-user server. *)
   |> Server_route.get
        dashboard_access
        "/api/v1/board/hearths"
-       (handle_board_hearths ~login ~engine_state)
+       (relayed_or_own
+          ~own:(handle_board_hearths ~login ~engine_state)
+          ~relayed:Server_account_shared_relay.board_hearths)
   |> Server_route.get
        dashboard_access
        "/api/v1/board/sub-boards"
-       (handle_board_sub_boards ~login ~engine_state)
+       (relayed_or_own
+          ~own:(handle_board_sub_boards ~login ~engine_state)
+          ~relayed:Server_account_shared_relay.board_sub_boards)
   |> Server_route.prefix_get
        dashboard_access
        Server_routes_http_runtime.board_sub_board_detail_prefix
-       (handle_board_sub_board ~login ~engine_state)
+       (relayed_or_own
+          ~own:(handle_board_sub_board ~login ~engine_state)
+          ~relayed:
+            (Server_account_shared_relay.board_sub_board
+               ~prefix:Server_routes_http_runtime.board_sub_board_detail_prefix))
   |> Server_route.prefix_get
        dashboard_access
        board_post_prefix
-       (handle_board_post ~login ~engine_state)
+       (relayed_or_own
+          ~own:(handle_board_post ~login ~engine_state)
+          ~relayed:(Server_account_shared_relay.board_post ~prefix:board_post_prefix))
   |> Server_route.get
        dashboard_access
        published_artifacts_path
-       (handle_published_artifacts ~login ~engine_state)
+       (own_or_closed ~own:(handle_published_artifacts ~login ~engine_state))
   |> Server_route.prefix_get
        dashboard_access
        published_artifact_prefix
-       (handle_published_artifact ~login ~engine_state)
+       (own_or_closed ~own:(handle_published_artifact ~login ~engine_state))
   |> Server_route.prefix_get
        dashboard_access
        Attachment_store.url_prefix
-       (handle_attachment ~login ~engine_state)
+       (own_or_closed ~own:(handle_attachment ~login ~engine_state))
   |> Server_route.get
        dashboard_access
        "/api/v1/dashboard/planning"
@@ -1555,17 +1597,26 @@ let add_routes ~sw ~clock ~login ~engine_state router =
        dashboard_access
        "/api/v1/candle/ledger"
        (handle_candle_ledger ~login ~engine_state)
-  |> Server_route.get dashboard_access "/api/v1/wiki" (handle_wiki_list ~login ~engine_state)
-  |> Server_route.get dashboard_access "/api/v1/wiki/log" (handle_wiki_log ~login ~engine_state)
+  |> Server_route.get
+       dashboard_access
+       "/api/v1/wiki"
+       (own_or_closed ~own:(handle_wiki_list ~login ~engine_state))
+  |> Server_route.get
+       dashboard_access
+       "/api/v1/wiki/log"
+       (own_or_closed ~own:(handle_wiki_log ~login ~engine_state))
   |> Server_route.get
        dashboard_access
        "/api/v1/wiki/search"
-       (handle_wiki_search ~login ~engine_state)
-  |> Server_route.get dashboard_access "/api/v1/wiki/lint" (handle_wiki_lint ~login ~engine_state)
+       (own_or_closed ~own:(handle_wiki_search ~login ~engine_state))
+  |> Server_route.get
+       dashboard_access
+       "/api/v1/wiki/lint"
+       (own_or_closed ~own:(handle_wiki_lint ~login ~engine_state))
   |> Server_route.prefix_get
        dashboard_access
        wiki_slug_prefix
-       (handle_wiki_get_page ~login ~engine_state)
+       (own_or_closed ~own:(handle_wiki_get_page ~login ~engine_state))
   |> Server_route.get
        dashboard_access
        "/api/v1/memory/world"
@@ -1599,7 +1650,7 @@ let add_routes ~sw ~clock ~login ~engine_state router =
   |> Server_route.prefix_put
        dashboard_access
        wiki_slug_prefix
-       (handle_wiki_put_page ~login ~engine_state)
+       (own_or_closed ~own:(handle_wiki_put_page ~login ~engine_state))
   |> Server_route.get
        dashboard_access
        "/api/v1/infra/sandboxes"

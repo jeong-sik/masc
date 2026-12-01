@@ -152,6 +152,21 @@ type login_client = {
 }
 [@@deriving show]
 
+(** The installation whose shared records a multi-account server shows its
+    members (RFC accounts-read-a-running-installation 3.5). Only the account
+    server reads it.
+
+    The token is not in the file. [token_file] names the file that holds it, and
+    the server reads that file for each request, so a new token works without a
+    restart. *)
+type shared_source = {
+  url : string;  (** Where the installation listens, as this server dials it. *)
+  token_file : string;
+      (** The file that holds the bearer of the installation's [shared-reader]
+          credential. *)
+}
+[@@deriving show]
+
 type auth_config = {
   enabled : bool;
   workspace_secret_hash : string option;  [@default None]
@@ -167,6 +182,11 @@ type auth_config = {
   github : login_client option;  [@default None]
       (** The GitHub client, read and written as [google] is, under the member
           [github]. *)
+  shared_source : shared_source option;  [@default None]
+      (** [None] when the file has no [shared_source] member, which the encoder
+          also writes only for [Some]. A member is an object with exactly the
+          two fields, each a non-empty string. Whether [url] is loopback is not
+          judged here: the boot of the account server judges it. *)
 }
 [@@deriving show]
 
@@ -180,7 +200,7 @@ val max_token_expiry_hours : int
 val default_auth_config : auth_config
 (** [enabled = true; workspace_secret_hash = None; require_token = true;
        token_expiry_hours = 24; account_mode = None; google = None;
-       github = None]. Decoding accepts a workspace hash only as 64
+       github = None; shared_source = None]. Decoding accepts a workspace hash only as 64
     lowercase hexadecimal characters and an expiry only in [1..8760]. *)
 
 val auth_config_to_yojson : auth_config -> Yojson.Safe.t

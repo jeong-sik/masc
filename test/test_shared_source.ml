@@ -1,0 +1,409 @@
+(* The shared source of an account server (RFC
+   accounts-read-a-running-installation 3.5): how config.json names it, what a
+   boot refuses, and what the server sends the installation and makes of its
+   answers. The installation is a stub on loopback. *)
+
+open Masc
+module D = Masc_domain
+module S = Shared_source
+module Stub = Shared_origin_stub
+
+(* ---- config.json ---- *)
+
+let source_json ~url ~token_file =
+  `Assoc [ "url", `String url; "token_file", `String token_file ]
+;;
+
+let config_with value = `Assoc [ "enabled", `Bool true; "shared_source", value ]
+
+let refused_by_the_decoder label json =
+  match D.auth_config_of_yojson json with
+  | Ok _ -> Alcotest.failf "%s: decoded" label
+  | Error message ->
+    Alcotest.(check bool)
+      (label ^ ": names the member")
+      true
+      (String_util.contains_substring message "\"shared_source\"")
+;;
+
+let test_member_absent () =
+  match D.auth_config_of_yojson (`Assoc [ "enabled", `Bool true ]) with
+  | Error message -> Alcotest.fail message
+  | Ok config ->
+    Alcotest.(check bool) "no member, no source" true (Option.is_none config.D.shared_source);
+    (match D.auth_config_to_yojson config with
+     | `Assoc fields ->
+       Alcotest.(check bool) "not written" false (List.mem_assoc "shared_source" fields)
+     | _ -> Alcotest.fail "the encoder wrote something that is not an object")
+;;
+
+let test_member_kept () =
+  let source =
+    source_json ~url:"http://127.0.0.1:8935" ~token_file:"/home/operator/shared-reader.token"
+  in
+  let expected =
+    Some
+      { D.url = "http://127.0.0.1:8935"; token_file = "/home/operator/shared-reader.token" }
+  in
+  match D.auth_config_of_yojson (config_with source) with
+  | Error message -> Alcotest.fail message
+  | Ok config ->
+    Alcotest.(check bool) "read" true (config.D.shared_source = expected);
+    (* A rewrite of the file, as [masc auth enable] makes, keeps it. *)
+    (match
+       D.auth_config_of_yojson
+         (D.auth_config_to_yojson { config with D.require_token = false })
+     with
+     | Error message -> Alcotest.fail message
+     | Ok back ->
+       Alcotest.(check bool) "kept by a rewrite" true (back.D.shared_source = expected))
+;;
+
+let test_member_shape () =
+  let url = "http://127.0.0.1:8935" in
+  let token_file = "/f" in
+  refused_by_the_decoder "null" (config_with `Null);
+  refused_by_the_decoder "a string" (config_with (`String url));
+  refused_by_the_decoder
+    "an unknown field"
+    (config_with
+       (`Assoc
+           [ "url", `String url; "token_file", `String token_file; "token", `String "s" ]));
+  refused_by_the_decoder
+    "a duplicate field"
+    (config_with
+       (`Assoc
+           [ "url", `String url; "url", `String url; "token_file", `String token_file ]));
+  refused_by_the_decoder "no url" (config_with (`Assoc [ "token_file", `String token_file ]));
+  refused_by_the_decoder "no token_file" (config_with (`Assoc [ "url", `String url ]));
+  refused_by_the_decoder "an empty url" (config_with (source_json ~url:"" ~token_file));
+  refused_by_the_decoder
+    "an empty token_file"
+    (config_with (source_json ~url ~token_file:""));
+  refused_by_the_decoder
+    "a url that is a number"
+    (config_with (`Assoc [ "url", `Int 8935; "token_file", `String token_file ]))
+;;
+
+(* ---- the judgment of a boot ---- *)
+
+let refusal_label : S.refusal -> string = function
+  | S.Url_not_readable -> "url not readable"
+  | S.Url_not_http -> "url not http"
+  | S.Url_names_more_than_an_origin -> "url names more than an origin"
+  | S.Url_not_loopback { host } -> "url not loopback: " ^ host
+  | S.Token_file_not_absolute { token_file } -> "token file not absolute: " ^ token_file
+;;
+
+let judged ?(token_file = "/home/operator/shared-reader.token") url =
+  match S.of_config { D.url; token_file } with
+  | Ok source -> "served from " ^ S.origin_to_string source
+  | Error refusal -> refusal_label refusal
+;;
+
+let test_urls_on_loopback () =
+  List.iter
+    (fun (url, origin) -> Alcotest.(check string) url ("served from " ^ origin) (judged url))
+    [ "http://127.0.0.1:8935", "http://127.0.0.1:8935"
+    ; "http://127.0.0.1:8935/", "http://127.0.0.1:8935"
+    ; "HTTP://127.0.0.1:8935", "http://127.0.0.1:8935"
+    ; "http://localhost:8935", "http://localhost:8935"
+    ; "http://[::1]:8935", "http://[::1]:8935"
+    ]
+;;
+
+let test_urls_refused () =
+  List.iter
+    (fun (url, label) -> Alcotest.(check string) url label (judged url))
+    [ "https://127.0.0.1:8935", "url not http"
+    ; "127.0.0.1:8935", "url not http"
+    ; "http://", "url not readable"
+    ; "http://operator:secret@127.0.0.1:8935", "url names more than an origin"
+    ; "http://127.0.0.1:8935/api", "url names more than an origin"
+    ; "http://127.0.0.1:8935?q=1", "url names more than an origin"
+    ; "http://127.0.0.1:8935/#part", "url names more than an origin"
+    ; "http://10.0.0.1:8935", "url not loopback: 10.0.0.1"
+    ; "http://0.0.0.0:8935", "url not loopback: 0.0.0.0"
+    ; "http://127.invalid:8935", "url not loopback: 127.invalid"
+    ; "http://masc.example", "url not loopback: masc.example"
+    ]
+;;
+
+let test_token_file_relative () =
+  Alcotest.(check string)
+    "a relative token file"
+    "token file not absolute: shared-reader.token"
+    (judged ~token_file:"shared-reader.token" "http://127.0.0.1:8935")
+;;
+
+(* ---- what is asked ---- *)
+
+(* The query of a member's request: the names of the origin's routes, and names
+   that must not reach it. [q] holds the characters that would end its value or
+   add another one if they went out as they are. *)
+let member_query =
+  [ "hearth", "open"
+  ; "sort_by", "recent"
+  ; "limit", "5"
+  ; "offset", "10"
+  ; "q", "a&limit=999 #%+, b"
+  ; "comment_offset", "2"
+  ; "comment_limit", "3"
+  ; "agent", "someone"
+  ; "voter", "someone"
+  ; "author", "someone"
+  ; "exclude_system", "true"
+  ; "token", "member-secret"
+  ]
+;;
+
+let query name = List.assoc_opt name member_query
+
+let path_of target =
+  match String.index_opt target '?' with
+  | Some at -> String.sub target 0 at
+  | None -> target
+;;
+
+(* The parameters of a target, counted by their separators: a value that went
+   out unencoded would add one. *)
+let parameter_count target =
+  match String.index_opt target '?' with
+  | None -> 0
+  | Some at ->
+    String.sub target (at + 1) (String.length target - at - 1)
+    |> String.split_on_char '&'
+    |> List.length
+;;
+
+(* [target] read as the installation reads it. *)
+let check_target label target ~path ~kept =
+  Alcotest.(check string) (label ^ ": path") path (path_of target);
+  let request = Httpun.Request.create `GET target in
+  List.iter
+    (fun (name, value) ->
+       let expected = if List.mem name kept then Some value else None in
+       Alcotest.(check (option string))
+         (label ^ ": " ^ name)
+         expected
+         (Server_utils.query_param request name))
+    member_query;
+  Alcotest.(check int) (label ^ ": parameters") (List.length kept) (parameter_count target)
+;;
+
+let asked label = function
+  | Some request -> request
+  | None -> Alcotest.failf "%s: refused" label
+;;
+
+let posts_names = [ "hearth"; "sort_by"; "limit"; "offset"; "q" ]
+let post_names = [ "comment_offset"; "comment_limit" ]
+
+let test_only_listed_names_are_asked () =
+  let check label request ~path ~kept =
+    check_target label (S.target_of_request request) ~path ~kept
+  in
+  check "posts" (S.board_posts ~query) ~path:"/api/v1/shared/board/posts" ~kept:posts_names;
+  check
+    "post"
+    (asked "post" (S.board_post ~query ~post_id:"p-0a1_B"))
+    ~path:"/api/v1/shared/board/posts/p-0a1_B"
+    ~kept:post_names;
+  check "hearths" S.board_hearths ~path:"/api/v1/shared/board/hearths" ~kept:[];
+  check "sub-boards" S.board_sub_boards ~path:"/api/v1/shared/board/sub-boards" ~kept:[];
+  check
+    "sub-board"
+    (asked "sub-board" (S.board_sub_board ~sub_board_id:"sb-1"))
+    ~path:"/api/v1/shared/board/sub-boards/sb-1"
+    ~kept:[]
+;;
+
+let test_ids_that_are_not_ids () =
+  List.iter
+    (fun id ->
+       Alcotest.(check bool)
+         (Printf.sprintf "post %S" id)
+         true
+         (Option.is_none (S.board_post ~query ~post_id:id));
+       Alcotest.(check bool)
+         (Printf.sprintf "sub-board %S" id)
+         true
+         (Option.is_none (S.board_sub_board ~sub_board_id:id)))
+    [ ""; ".."; "p/1"; "p%2F1"; "p 1"; "p?limit=9"; "p#1"; String.make 65 'a' ]
+;;
+
+(* ---- the answers of the installation ---- *)
+
+let write_file path content =
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel content)
+;;
+
+let with_token_file content f =
+  let path = Filename.temp_file "shared-reader-" ".token" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove path)
+    (fun () ->
+       write_file path content;
+       f path)
+;;
+
+(* A stub installation and a client of its own, ended with the case. *)
+let with_origin f =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+        let origin = Stub.start ~sw ~net:(Eio.Stdenv.net env) in
+        f ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) origin)))
+;;
+
+let source_of ~url ~token_file =
+  match S.of_config { D.url; token_file } with
+  | Ok source -> source
+  | Error refusal -> Alcotest.fail (S.refusal_to_string refusal)
+;;
+
+let outcome = function
+  | Ok json -> "ok " ^ Yojson.Safe.to_string json
+  | Error S.No_such_record -> "no such record"
+  | Error (S.Unauthorized _) -> "unauthorized"
+  | Error (S.Unavailable _) -> "unavailable"
+;;
+
+let bearers received =
+  List.map
+    (fun (seen : Stub.seen) -> List.assoc_opt "authorization" seen.headers)
+    received
+;;
+
+let test_what_the_installation_is_sent () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token-1\n" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      Stub.answers origin (fun (_ : string) -> 200, {|{"posts":[]}|});
+      Alcotest.(check string)
+        "answer"
+        {|ok {"posts":[]}|}
+        (outcome (S.fetch source ~clock (S.board_posts ~query)));
+      match Stub.take origin with
+      | [ seen ] ->
+        check_target "sent" seen.target ~path:"/api/v1/shared/board/posts" ~kept:posts_names;
+        Alcotest.(check (option string))
+          "bearer, without the end of the line"
+          (Some "Bearer reader-token-1")
+          (List.assoc_opt "authorization" seen.headers);
+        Alcotest.(check (option string)) "no cookie" None (List.assoc_opt "cookie" seen.headers)
+      | received -> Alcotest.failf "%d requests" (List.length received)))
+;;
+
+let test_the_token_is_read_for_each_request () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token-1" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      let ask () = outcome (S.fetch source ~clock S.board_hearths) in
+      Alcotest.(check string) "first" "ok {}" (ask ());
+      write_file token_file "reader-token-2";
+      Alcotest.(check string) "after the new token" "ok {}" (ask ());
+      Alcotest.(check (list (option string)))
+        "each request sends the token the file holds"
+        [ Some "Bearer reader-token-1"; Some "Bearer reader-token-2" ]
+        (bearers (Stub.take origin))))
+;;
+
+let test_nothing_is_sent_without_a_token () =
+  with_origin (fun ~net:_ ~clock origin ->
+    let ask token_file =
+      outcome (S.fetch (source_of ~url:(Stub.url origin) ~token_file) ~clock S.board_hearths)
+    in
+    let missing = Filename.temp_file "shared-reader-" ".token" in
+    Sys.remove missing;
+    Alcotest.(check string) "no file" "unauthorized" (ask missing);
+    with_token_file " \n" (fun blank ->
+      Alcotest.(check string) "a blank file" "unauthorized" (ask blank));
+    Alcotest.(check int) "no request" 0 (List.length (Stub.take origin)))
+;;
+
+let test_what_an_answer_means () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      let post =
+        asked "post" (S.board_post ~query:(fun (_ : string) -> None) ~post_id:"p-1")
+      in
+      List.iter
+        (fun (label, status, body, request, expected) ->
+           Stub.answers origin (fun (_ : string) -> status, body);
+           let answer = S.fetch source ~clock request in
+           Alcotest.(check string) label expected (outcome answer);
+           match answer with
+           | Ok _ | Error S.No_such_record -> ()
+           | Error (S.Unauthorized detail | S.Unavailable detail) ->
+             Alcotest.(check bool)
+               (label ^ ": the log text holds neither the token nor the body")
+               false
+               (String_util.contains_substring detail "reader-token"
+                || String_util.contains_substring detail "installation-detail"))
+        [ "a record that is not there", 404, "{}", post, "no such record"
+        ; "a list with no route", 404, "{}", S.board_hearths, "unavailable"
+        ; ( "a refused token"
+          , 401
+          , {|{"error":"installation-detail"}|}
+          , S.board_hearths
+          , "unauthorized" )
+        ; "a role without the permission", 403, "{}", post, "unauthorized"
+        ; ( "a broken installation"
+          , 500
+          , {|{"error":"installation-detail"}|}
+          , S.board_hearths
+          , "unavailable" )
+        ; "a redirect", 302, "{}", S.board_hearths, "unavailable"
+        ; "an answer that is not JSON", 200, "installation-detail", post, "unavailable"
+        ]))
+;;
+
+(* A port that was free a moment ago has no listener. *)
+let free_port net =
+  Eio.Switch.run (fun sw ->
+    let socket =
+      Eio.Net.listen ~sw ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    match Eio.Net.listening_addr socket with
+    | `Tcp (_, port) -> port
+    | `Unix (_ : string) -> Alcotest.fail "not a TCP socket")
+;;
+
+let test_an_installation_that_is_down () =
+  with_origin (fun ~net ~clock _ ->
+    with_token_file "reader-token" (fun token_file ->
+      let url = Printf.sprintf "http://127.0.0.1:%d" (free_port net) in
+      Alcotest.(check string)
+        "no listener"
+        "unavailable"
+        (outcome (S.fetch (source_of ~url ~token_file) ~clock S.board_hearths))))
+;;
+
+let () =
+  Alcotest.run
+    "shared_source"
+    [ ( "config.json"
+      , [ Alcotest.test_case "absent" `Quick test_member_absent
+        ; Alcotest.test_case "read and written back" `Quick test_member_kept
+        ; Alcotest.test_case "shape refused" `Quick test_member_shape
+        ] )
+    ; ( "boot judgment"
+      , [ Alcotest.test_case "loopback urls" `Quick test_urls_on_loopback
+        ; Alcotest.test_case "refused urls" `Quick test_urls_refused
+        ; Alcotest.test_case "relative token file" `Quick test_token_file_relative
+        ] )
+    ; ( "requests"
+      , [ Alcotest.test_case "only listed names" `Quick test_only_listed_names_are_asked
+        ; Alcotest.test_case "ids that are not ids" `Quick test_ids_that_are_not_ids
+        ] )
+    ; ( "answers"
+      , [ Alcotest.test_case "what is sent" `Quick test_what_the_installation_is_sent
+        ; Alcotest.test_case "token read each time" `Quick test_the_token_is_read_for_each_request
+        ; Alcotest.test_case "no token" `Quick test_nothing_is_sent_without_a_token
+        ; Alcotest.test_case "statuses" `Quick test_what_an_answer_means
+        ; Alcotest.test_case "down" `Quick test_an_installation_that_is_down
+        ] )
+    ]
+;;

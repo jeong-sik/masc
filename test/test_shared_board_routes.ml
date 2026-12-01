@@ -261,6 +261,7 @@ let with_http_environment ~strict f =
 type installation =
   { base_path : string
   ; state : Mcp_server.server_state
+  ; env : Eio_unix.Stdenv.base
   ; sw : Eio.Switch.t
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; router : Router.t
@@ -268,6 +269,7 @@ type installation =
   ; player : string
   ; admin : string
   ; reader : string
+  ; reader_token_file : string
   ; chosen_post_id : string
   ; other_post_id : string
   }
@@ -343,16 +345,16 @@ let with_installation_sharing ~share ~strict f =
          | Ok (token, _) -> token
          | Error error -> fail (Masc_domain.masc_error_to_string error)
        in
-       let reader =
+       let reader_token_file, reader =
          match Auth_login.mint_shared_reader ~base_path with
          | Error error -> fail (Masc_domain.masc_error_to_string error)
-         | Ok (_ : string) ->
+         | Ok token_file ->
            (match
               Auth_login.read_persisted_token
                 ~base_path
                 ~agent_name:Auth_login.shared_reader_name
             with
-            | Some token -> token
+            | Some token -> token_file, token
             | None -> fail "no shared-reader token was persisted")
        in
        Option.iter (write_runtime_toml ~base_path) share;
@@ -368,6 +370,7 @@ let with_installation_sharing ~share ~strict f =
        f
          { base_path
          ; state
+         ; env
          ; sw
          ; clock = Eio.Stdenv.clock env
          ; router = Server_shared_board_http.add_routes (Router.create ())
@@ -375,6 +378,7 @@ let with_installation_sharing ~share ~strict f =
          ; player = token ~agent_name:"route-player" ~role:Masc_domain.Player
          ; admin = token ~agent_name:"route-admin" ~role:Masc_domain.Admin
          ; reader
+         ; reader_token_file
          ; chosen_post_id = id_of chosen_post
          ; other_post_id = id_of other_post
          })
@@ -604,6 +608,169 @@ let test_a_reader_is_refused_at_mcp () =
     ]
 ;;
 
+(* ---- an account server reading this installation ---- *)
+
+(* [router] on loopback, as an account server dials it, while [f] runs. *)
+let served_on_loopback installation router f =
+  let exception Served in
+  try
+    Eio.Switch.run
+    @@ fun server_sw ->
+    let socket =
+      Eio.Net.listen
+        ~sw:server_sw
+        ~reuse_addr:true
+        ~backlog:8
+        (Eio.Stdenv.net installation.env)
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let port =
+      match Eio.Net.listening_addr socket with
+      | `Tcp (_, port) -> port
+      | `Unix _ -> fail "not a TCP socket"
+    in
+    let authority =
+      match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port with
+      | Ok authority -> authority
+      | Error `Malformed -> fail "failed to construct the request authority"
+    in
+    Eio.Fiber.fork_daemon ~sw:server_sw (fun () ->
+      Server_bootstrap_http.serve
+        ~sw:server_sw
+        ~clock:installation.clock
+        ~socket
+        ~addr_label:"shared source test"
+        ~request_handler:(fun _address (gluten : Httpun.Reqd.t Gluten.Reqd.t) ->
+          Server_request_authority.with_current authority (fun () ->
+            Router.dispatch
+              router
+              (Httpun.Reqd.request gluten.Gluten.Reqd.reqd)
+              (Http_reqd.of_gluten gluten)));
+      `Stop_daemon);
+    Eio.Switch.run (fun client_sw ->
+      Masc_http_client.with_scoped_pool ~sw:client_sw ~env:installation.env (fun () ->
+        f ~port));
+    Eio.Switch.fail server_sw Served
+  with
+  | Served -> ()
+;;
+
+(* RFC 6, the two servers. Every question the account server can ask is a route
+   of this installation, answered with the token file this installation wrote
+   for the shared reader. A token issued again is read with no restart, and a
+   revoked one is refused. *)
+let test_the_account_server_reads_this_installation () =
+  with_installation ~strict:true
+  @@ fun installation ->
+  let no_query (_ : string) = None in
+  let post id =
+    match Shared_source.board_post ~query:no_query ~post_id:id with
+    | Some request -> request
+    | None -> failf "the post id %s was refused" id
+  in
+  let a_sub_board =
+    match Shared_source.board_sub_board ~sub_board_id:"sb-not-there" with
+    | Some request -> request
+    | None -> fail "a sub-board id was refused"
+  in
+  List.iter
+    (fun request ->
+       let target = Shared_source.target_of_request request in
+       check
+         int
+         (target ^ ": a route that asks for a credential")
+         401
+         (dispatch installation.router target).status)
+    [ Shared_source.board_posts ~query:no_query
+    ; post installation.chosen_post_id
+    ; Shared_source.board_hearths
+    ; Shared_source.board_sub_boards
+    ; a_sub_board
+    ];
+  check
+    int
+    "a path with no route"
+    404
+    (dispatch installation.router "/api/v1/shared/board/nothing").status;
+  served_on_loopback installation installation.router
+  @@ fun ~port ->
+  let source_reading token_file =
+    match
+      Shared_source.of_config
+        { Masc_domain.url = Printf.sprintf "http://127.0.0.1:%d" port; token_file }
+    with
+    | Ok source -> source
+    | Error refusal -> fail (Shared_source.refusal_to_string refusal)
+  in
+  let source = source_reading installation.reader_token_file in
+  let ask request = Shared_source.fetch source ~clock:installation.clock request in
+  (* A copy of the token as it is now. Rotating or revoking does not touch the
+     copy, so what refuses it later is the installation and not a missing
+     file. *)
+  let copy_of_the_token name =
+    let copy = Filename.concat installation.base_path name in
+    Out_channel.with_open_bin copy (fun channel ->
+      Out_channel.output_string
+        channel
+        (In_channel.with_open_bin installation.reader_token_file In_channel.input_all));
+    source_reading copy
+  in
+  let hearths_through source =
+    Shared_source.fetch source ~clock:installation.clock Shared_source.board_hearths
+  in
+  let refused label source =
+    check
+      bool
+      label
+      true
+      (match hearths_through source with
+       | Error (Shared_source.Unauthorized _) -> true
+       | Ok _ | Error (Shared_source.No_such_record | Shared_source.Unavailable _) -> false)
+  in
+  let answer label request =
+    match ask request with
+    | Ok json -> Yojson.Safe.to_string json
+    | Error (Shared_source.Unauthorized detail | Shared_source.Unavailable detail) ->
+      failf "%s: %s" label detail
+    | Error Shared_source.No_such_record -> failf "%s: no such record" label
+  in
+  check
+    (list string)
+    "the posts of the chosen hearth"
+    [ chosen_marker ]
+    (titles_of (answer "the posts" (Shared_source.board_posts ~query:no_query)));
+  check
+    bool
+    "the chosen post"
+    true
+    (contains (answer "the post" (post installation.chosen_post_id)) chosen_marker);
+  check
+    bool
+    "a post that was not chosen is no record"
+    true
+    (match ask (post installation.other_post_id) with
+     | Error Shared_source.No_such_record -> true
+     | Ok _ | Error (Shared_source.Unauthorized _ | Shared_source.Unavailable _) -> false);
+  check
+    (list string)
+    "the chosen hearth"
+    [ chosen_hearth ]
+    (hearth_names_of (answer "the hearths" Shared_source.board_hearths));
+  ignore (answer "the sub-boards" Shared_source.board_sub_boards : string);
+  let before_the_rotation = copy_of_the_token "shared-reader.before-rotation" in
+  (match Auth_login.mint_shared_reader ~base_path:installation.base_path with
+   | Ok token_file ->
+     check string "the new token is in the same file" installation.reader_token_file token_file
+   | Error error -> fail (Masc_domain.masc_error_to_string error));
+  refused "the token before the rotation" before_the_rotation;
+  ignore (answer "with the new token, and no restart" Shared_source.board_hearths : string);
+  let current = copy_of_the_token "shared-reader.current" in
+  check bool "a copy of the new token reads" true (Result.is_ok (hearths_through current));
+  Auth.delete_credential installation.base_path Auth_login.shared_reader_name;
+  refused "the revoked token, still in its copy" current;
+  refused "the token file that the revocation removed" source
+;;
+
 let () =
   run
     "shared-board-routes"
@@ -626,6 +793,12 @@ let () =
             `Quick
             test_a_revoked_reader_is_refused_from_the_next_request
         ; test_case "a Reader is refused at /mcp" `Quick test_a_reader_is_refused_at_mcp
+        ] )
+    ; ( "account server"
+      , [ test_case
+            "an account server reads this installation"
+            `Quick
+            test_the_account_server_reads_this_installation
         ] )
     ; ( "answer"
       , [ test_case

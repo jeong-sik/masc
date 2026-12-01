@@ -82,16 +82,16 @@ let error_to_string = function
       maximum
 ;;
 
-let kind_of_json index = function
-  | Some (`String "image") -> Ok Image
-  | Some (`String "video") -> Ok Video
-  | Some (`String "youtube") -> Ok Youtube
-  | Some (`String "external_link") -> Ok External_link
-  | Some (`String "file") -> Ok File
-  | Some (`String "audio") -> Ok Audio
-  | Some (`String "score") -> Ok Score
-  | Some (`String "midi") -> Ok Midi
-  | Some _ | None -> Error (Invalid_kind index)
+let decode_kind = function
+  | Some (`String "image") -> Some Image
+  | Some (`String "video") -> Some Video
+  | Some (`String "youtube") -> Some Youtube
+  | Some (`String "external_link") -> Some External_link
+  | Some (`String "file") -> Some File
+  | Some (`String "audio") -> Some Audio
+  | Some (`String "score") -> Some Score
+  | Some (`String "midi") -> Some Midi
+  | Some _ | None -> None
 ;;
 
 let valid_https_url url =
@@ -138,7 +138,9 @@ let parse_source index fields name =
   then Error (Invalid_entry_fields index)
   else
     let open Result.Syntax in
-    let* kind = kind_of_json index (List.assoc_opt "kind" fields) in
+    let* kind =
+      Option.to_result ~none:(Invalid_kind index) (decode_kind (List.assoc_opt "kind" fields))
+    in
     match List.assoc_opt "url" fields, List.assoc_opt "sha256" fields with
     | Some (`String url), None when valid_https_url url ->
       Ok { kind; source = Https_url url; name }
@@ -277,4 +279,46 @@ let to_json = function
        ; "artifact", Tool_output.normalized_artifact_ref_to_json reference
        ]
        @ name_field name)
+;;
+
+let post_attachment_lines meta =
+  let render_entry = function
+    | `Assoc fields ->
+      let field name = List.assoc_opt name fields in
+      let name =
+        match field "name" with
+        | Some (`String name) when valid_name name ->
+          " " ^ Yojson.Safe.to_string (`String name)
+        | Some _ | None -> ""
+      in
+      (match decode_kind (field "kind") with
+       | None -> None
+       | Some kind ->
+         match field "url", field "artifact" with
+         | Some (`String url), None when valid_https_url url ->
+           Some (Printf.sprintf "- %s%s · url=%s" (kind_to_string kind) name url)
+         | None, Some artifact ->
+           (match kind with
+            | Youtube -> None
+            | Image | Video | External_link | File | Audio | Score | Midi ->
+              match Tool_output.normalized_artifact_ref_of_json artifact with
+              | Tool_output.Decoded_normalized_artifact_ref reference ->
+                Some
+                  (Printf.sprintf
+                     "- %s%s · sha256=%s (%d bytes)"
+                     (kind_to_string kind)
+                     name
+                     reference.sha256
+                     reference.bytes)
+              | Tool_output.Not_normalized_artifact_ref
+              | Tool_output.Invalid_normalized_artifact_ref _ -> None)
+         | Some _, None | Some _, Some _ | None, None -> None)
+    | _ -> None
+  in
+  match meta with
+  | Some (`Assoc fields) ->
+    (match List.assoc_opt "attachments" fields with
+     | Some (`List entries) -> List.filter_map render_entry entries
+     | Some _ | None -> [])
+  | Some _ | None -> []
 ;;

@@ -77,3 +77,8 @@ val resolve :
 val to_json : t -> Yojson.Safe.t
 (** An artifact uses the canonical [_blob] wrapper so durable maintenance
     recognizes its reference. *)
+
+val post_attachment_lines : Yojson.Safe.t option -> string list
+(** Read descriptive lines from a post's stored typed attachment metadata.
+    Preserves the attachment order. Artifact lines expose the content address
+    and size without reading the blob or rendering a structured blob marker. *)

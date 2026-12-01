@@ -732,6 +732,7 @@ let test_post_create_typed_attachments () =
     `Assoc
       [ "kind", `String "external_link"
       ; "sha256", `String blob.sha256
+      ; "name", `String "report.pdf"
       ]
   in
   let artifact_result = post [ artifact ] in
@@ -755,6 +756,24 @@ let test_post_create_typed_attachments () =
          | _ -> Alcotest.fail "stored artifact lacks canonical reference")
       | None -> Alcotest.fail "stored artifact missing")
    | _ -> Alcotest.fail "stored attachment list malformed");
+  let get_post_text result =
+    let post_id = Yojson.Safe.Util.(Tool_result.data result |> member "id" |> to_string) in
+    let response =
+      dispatch_result "masc_board_post_get" (make_args [ "post_id", `String post_id ])
+    in
+    Alcotest.(check bool) "post detail succeeds" true (Tool_result.is_success response);
+    Yojson.Safe.Util.to_string (Tool_result.data response)
+  in
+  let combined = post [ image; artifact ] in
+  let detail = get_post_text combined in
+  Alcotest.(check bool) "post detail returns the saved URL" true
+    (String_util.contains_substring detail "- image · url=https://cdn.example.test/image.png");
+  Alcotest.(check bool) "post detail returns the artifact name, hash and byte count" true
+    (String_util.contains_substring
+       detail
+       (Printf.sprintf {|- external_link "report.pdf" · sha256=%s (%d bytes)|} blob.sha256 blob.bytes));
+  Alcotest.(check bool) "an unattached post has no attachment section" false
+    (String_util.contains_substring (get_post_text (post [])) "**Attachments**");
   let store = Tool_blob_store.create ~base_path:_test_base_path in
   let child =
     Tool_blob_store.put_durable store ~bytes:"manifest child" ~mime:"text/plain"

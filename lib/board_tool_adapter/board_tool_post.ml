@@ -540,11 +540,16 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
           the post in one line. *)
        let intake = Board_dispatch.comment_intake post in
        let full_post () =
-         Board_tool_format.format_post
-           ?viewer_vote:(viewer_vote_of_post post.id)
-           ~replies:total
-           ~intake
-           post
+         let body =
+           Board_tool_format.format_post
+             ?viewer_vote:(viewer_vote_of_post post.id)
+             ~replies:total
+             ~intake
+             post
+         in
+         match Board_tool_attachment.post_attachment_lines post.meta_json with
+         | [] -> body
+         | lines -> body ^ "\n\n**Attachments**\n" ^ String.concat "\n" lines
        in
        let post_block =
          match request.Board.Comment_page.start with

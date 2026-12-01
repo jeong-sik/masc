@@ -206,6 +206,7 @@
   masc.mcp_transport_protocol
   masc.mcp_session
   masc.ag_ui
+  masc.ag_ui_run_input
   masc.keeper_chat_wire
   masc.repo_manager
   masc.otel_genai

@@ -295,7 +295,10 @@ let json_of_task (tk : Wire_work.task) : Yojson.Safe.t =
 let split_dive_with_json ~(model : Model.t) (rect : Rect.t) =
   let bp = Ops_common.layout_bp model in
   if model.infra.show_raw_json && rect.w >= 88 then
-    match Layout.split_h_bp bp rect [ Layout.Ratio 0.58; Layout.Flex 1 ] with
+    let ratio =
+      Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.58 model
+    in
+    match Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ] with
     | [ l; r ] -> (l, r)
     | _ -> (rect, Rect.empty)
   else if model.infra.show_raw_json then (Rect.empty, rect)
@@ -1580,8 +1583,11 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     else
     let left_rect, right_rect =
       if rect.w >= 96 then
+        let ratio =
+          Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.46 model
+        in
         match
-          Layout.split_h_bp bp rect [ Layout.Ratio 0.46; Layout.Flex 1 ]
+          Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ]
         with
         | [ l; r ] -> (l, r)
         | _ -> (rect, Rect.empty)
@@ -2686,8 +2692,12 @@ let render_tasks ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     else
       let tasks_rect, detail_rect =
         if body_rect.w >= 96 then
+          let ratio =
+            Model.effective_split_ratio_for_width ~total_w:body_rect.w
+              ~base:0.54 model
+          in
           match
-            Layout.split_h_bp bp body_rect [ Layout.Ratio 0.54; Layout.Flex 1 ]
+            Layout.split_h_bp bp body_rect [ Layout.Ratio ratio; Layout.Flex 1 ]
           with
           | [ tl; tr ] -> (tl, tr)
           | _ -> (body_rect, Rect.empty)
@@ -3123,8 +3133,11 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       if Model.is_zoomed_active model then
         (Rect.empty, rect)
       else if rect.w >= 96 then
+        let ratio =
+          Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.60 model
+        in
         match
-          Layout.split_h_bp bp rect [ Layout.Ratio 0.60; Layout.Flex 1 ]
+          Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ]
         with
         | [ l; r ] -> (l, r)
         | _ -> (rect, Rect.empty)
@@ -3582,8 +3595,12 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
   else
     let left_rect, right_rect =
       if split_rect.w >= 96 then
+        let ratio =
+          Model.effective_split_ratio_for_width ~total_w:split_rect.w
+            ~base:0.56 model
+        in
         match
-          Layout.split_h_bp bp split_rect [ Layout.Ratio 0.56; Layout.Flex 1 ]
+          Layout.split_h_bp bp split_rect [ Layout.Ratio ratio; Layout.Flex 1 ]
         with
         | [ l; r ] -> (l, r)
         | _ -> (split_rect, Rect.empty)
@@ -3992,7 +4009,10 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
     if Model.is_zoomed_active model then
       (Rect.empty, rect)
     else if rect.w >= 96 then
-      match Layout.split_h_bp bp rect [ Layout.Ratio 0.56; Layout.Flex 1 ] with
+      let ratio =
+        Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.56 model
+      in
+      match Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ] with
       | [ l; r ] -> (l, r)
       | _ -> (rect, Rect.empty)
     else
@@ -4433,8 +4453,12 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         else if Model.is_zoomed_active model then
           (Rect.empty, rect)
         else if rect.w >= 96 then
+          let ratio =
+            Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42
+              model
+          in
           match
-            Layout.split_h_bp bp rect [ Layout.Ratio 0.42; Layout.Flex 1 ]
+            Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ]
           with
           | [ l; r ] -> (l, r)
           | _ -> (rect, Rect.empty)
@@ -5251,8 +5275,12 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     else
       let left_rect, right_rect =
         if main_rect.w >= 96 then
+          let ratio =
+            Model.effective_split_ratio_for_width ~total_w:main_rect.w
+              ~base:0.56 model
+          in
           match
-            Layout.split_h_bp bp main_rect [ Layout.Ratio 0.56; Layout.Flex 1 ]
+            Layout.split_h_bp bp main_rect [ Layout.Ratio ratio; Layout.Flex 1 ]
           with
           | [ l; r ] -> (l, r)
           | _ -> (main_rect, Rect.empty)
@@ -5945,7 +5973,10 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       if Model.is_zoomed_active model then
         (Rect.empty, rect)
       else
-        Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.48
+        let left_ratio =
+          Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.48 model
+        in
+        Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
           ~top_ratio:0.48 bp rect
     in
     let hh_opt = Observed.to_option model.work.harness_health in

@@ -380,4 +380,18 @@ val keeper_identity_lines :
   width:int -> name:string -> Model.t -> styled_line list
 val verification_dive_tab_lines :
   width:int -> Model.t -> Wire_work.verification_request -> styled_line list
+val tool_inspector_lines :
+  width:int -> theme:Theme.t -> Model.t -> tool_name:string -> styled_line list
+val skill_inspector_lines :
+  width:int -> Model.t -> reference:string -> styled_line list
+val exact_run_inspector_lines :
+  width:int -> Model.t -> run_id:string -> styled_line list
+val file_peek_display_lines :
+  width:int -> wrapped:bool -> string -> (int option * string) list
+val runtime_pp_detail_lines : width:int -> Model.t -> styled_line list
+val artifact_json_wrapped_lines : width:int -> string -> string list
+val log_detail_visible_tree_lines :
+  fold:Model.fold_mode ->
+  Masc_tui_ui.Json_tree.line list ->
+  Masc_tui_ui.Json_tree.line list * int
 val extract_embedded_json : string -> (string option * Yojson.Safe.t) option

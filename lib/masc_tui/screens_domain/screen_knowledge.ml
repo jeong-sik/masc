@@ -890,7 +890,11 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       ~model ~k selected_post ~focused:(Model.body_has_focus model)
   else
     let list_rect, preview_rect =
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.48
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.48
+          model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.54 bp body_rect
     in
     let list_title =
@@ -1784,7 +1788,9 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
         | None -> None)
   in
   let frame =
-    Wiki_card_layout.frame ~zoomed:(Model.is_zoomed_active model) bp rect
+    Wiki_card_layout.frame
+      ~split_ratio_delta:model.nav.split_ratio_delta
+      ~zoomed:(Model.is_zoomed_active model) bp rect
   in
   let bar_rect = frame.bar in
   let lint_hint_str =
@@ -2221,12 +2227,9 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             match (k.artifact_view_mode, fmt) with
             | `Document, `Markdown
               when is_json && not (String.equal (String.trim raw_body) "") ->
-                let pretty =
-                  match Yojson.Safe.from_string raw_body with
-                  | j -> Yojson.Safe.pretty_to_string j
-                  | exception Yojson.Json_error _ -> raw_body
-                in
-                Some (String.split_on_char '\n' pretty)
+                Some
+                  (Update_nav.artifact_json_wrapped_lines
+                     ~width:(Int.max 1 content.w) raw_body)
             | `Document, (`Html | `Markdown) | `Raw_source, (`Html | `Markdown) ->
                 None
           in
@@ -2509,7 +2512,11 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
       ~focused:(Model.body_has_focus model) sel_art
   else
     let left_rect, right_rect =
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.44
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.44
+          model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.48 bp body_rect
     in
     let left_inner =
@@ -3467,7 +3474,11 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     draw_right ~rect:body_rect ~focused:(Model.body_has_focus model)
   else
     let left_rect, right_rect =
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.48
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.48
+          model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.48 bp body_rect
     in
     draw_world_and_librarian ~grid ~cache ~rect:left_rect ~theme ~bp ~lang

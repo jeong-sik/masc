@@ -23,6 +23,9 @@ val classify : line:int -> path:string -> content:string -> t
     highlighting remain exact 1:1. Binary media extensions always return
     [Peek_media]. *)
 
+val can_wrap_source : t -> bool
+(** Text formats can switch to wrapped source. Binary media keeps its summary. *)
+
 val badge : t -> string
 (** Short uppercase mode label shown in the File Peek header. *)
 

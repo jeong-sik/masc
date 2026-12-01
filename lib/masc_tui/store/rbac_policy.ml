@@ -599,6 +599,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Cycle_time_window
   | Keymap.Cycle_view_mode
   | Keymap.Step_revision _
+  | Keymap.Reset_pane_sizes
   | Keymap.Step_context_item _
   | Keymap.Toggle_unreported
   | Keymap.Copy_hash
@@ -1117,6 +1118,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Cycle_view_mode
   | Keymap.Toggle_artifact_share
   | Keymap.Step_revision _
+  | Keymap.Reset_pane_sizes
   | Keymap.Step_context_item _
   | Keymap.Configure_provider_key
   | Keymap.Poll_account_login
@@ -1201,6 +1203,7 @@ let decide_keymap_action session act =
   | Keymap.Context_primary_action
   | Keymap.Toggle_artifact_share
   | Keymap.Step_revision _
+  | Keymap.Reset_pane_sizes
   | Keymap.Step_context_item _
   | Keymap.Launch_fusion
   | Keymap.Toggle_unreported
@@ -1283,6 +1286,7 @@ let decide_keymap_action_in_model (m : Model.t) act =
   | Keymap.Context_primary_action
   | Keymap.Toggle_artifact_share
   | Keymap.Step_revision _
+  | Keymap.Reset_pane_sizes
   | Keymap.Step_context_item _
   | Keymap.Launch_fusion
   | Keymap.Toggle_unreported

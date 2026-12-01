@@ -551,7 +551,7 @@ let split_overlong_word ~max_w word =
   | xs -> xs
 
 let wrap_plain_lines ~width text =
-  let max_w = Int.max 12 width in
+  let max_w = Int.max 1 width in
   let raw_lines = String.split_on_char '\n' text in
   List.concat_map
     (fun raw ->
@@ -647,36 +647,90 @@ let tool_output_display_lines_uncached ~(theme : Theme.t) ~tools_mode ~width raw
               | Json_tree.Bool_val b -> if b then "true" else "false"
               | Json_tree.Null_val -> "null"
             in
+            let wrap_hanging ~first_w ~cont_w ~first_ind ~cont_ind text =
+              let first_w = Int.max 1 first_w in
+              let cont_w = Int.max 1 cont_w in
+              let first_ind_w = Grapheme.display_width first_ind in
+              let first_body_w = Int.max 1 (first_w - first_ind_w) in
+              let raw_lines = String.split_on_char '\n' text in
+              let wrap_one ~is_first_raw raw =
+                let clean = String.map (function '\r' | '\t' -> ' ' | c -> c) raw in
+                let init_limit = if is_first_raw then first_body_w else cont_w in
+                if Grapheme.display_width clean <= init_limit then
+                  [ (if is_first_raw then first_ind ^ clean else cont_ind ^ clean) ]
+                else
+                  let words = String.split_on_char ' ' clean in
+                  let out = ref [] in
+                  let is_first_line = ref is_first_raw in
+                  let cur = ref "" in
+                  let cur_limit () = if !is_first_line then first_body_w else cont_w in
+                  let emit_line s =
+                    let rendered =
+                      if !is_first_line then first_ind ^ s else cont_ind ^ s
+                    in
+                    out := rendered :: !out;
+                    is_first_line := false
+                  in
+                  let push_word w =
+                    let limit = cur_limit () in
+                    let cand = if String.length !cur = 0 then w else !cur ^ " " ^ w in
+                    if Grapheme.display_width cand <= limit then cur := cand
+                    else begin
+                      if String.length !cur > 0 then begin
+                        emit_line !cur;
+                        cur := ""
+                      end;
+                      let limit2 = cur_limit () in
+                      if Grapheme.display_width w <= limit2 then cur := w
+                      else begin
+                        (* Single pass over grapheme clusters respecting first_body_w on the
+                           first line and cont_w on every continuation line. *)
+                        let clusters = Grapheme.split_clusters w in
+                        let buf = Buffer.create (String.length w) in
+                        let bw = ref 0 in
+                        List.iter
+                          (fun (g_text, cell_w) ->
+                            let gw = Int.max 1 cell_w in
+                            let lim = cur_limit () in
+                            if !bw > 0 && !bw + gw > lim then begin
+                              emit_line (Buffer.contents buf);
+                              Buffer.clear buf;
+                              bw := 0
+                            end;
+                            Buffer.add_string buf g_text;
+                            bw := !bw + gw)
+                          clusters;
+                        if Buffer.length buf > 0 then cur := Buffer.contents buf
+                      end
+                    end
+                  in
+                  List.iter push_word words;
+                  if String.length !cur > 0 || !out = [] then emit_line !cur;
+                  List.rev !out
+              in
+              List.mapi (fun idx raw -> wrap_one ~is_first_raw:(idx = 0) raw) raw_lines
+              |> List.concat
+            in
             List.concat_map
               (fun (ln : Json_tree.line) ->
-                let ind = String.make (ln.depth * 2) ' ' in
+                let ind_len = Int.min (ln.depth * 2) (Int.max 0 (body_w - 12)) in
+                let ind = String.make ind_len ' ' in
                 let vs = string_of_val ln.value in
                 let text =
                   match ln.key with
-                  | Some k -> Printf.sprintf "%s%s: %s" ind k vs
-                  | None -> ind ^ vs
+                  | Some k -> Printf.sprintf "%s: %s" k vs
+                  | None -> vs
                 in
                 let cont_indent_len =
-                  Int.min ((ln.depth * 2) + 2) (Int.max 0 (body_w - 12))
+                  Int.min (ind_len + 2) (Int.max 0 (body_w - 12))
                 in
                 let cont_ind = String.make cont_indent_len ' ' in
-                let cont_w = Int.max 12 (body_w - cont_indent_len) in
+                let cont_w = Int.max 1 (body_w - cont_indent_len) in
                 let mk_line t : Markdown.rendered_line =
                   { spans = [ { text = t; style; hyperlink = None } ]; image_part = None }
                 in
-                match wrap_plain_lines ~width:body_w text with
-                | [] -> [ mk_line "" ]
-                | [ single ] -> [ mk_line single ]
-                | first :: rest ->
-                    let cont_lines =
-                      List.concat_map
-                        (fun line ->
-                          List.map
-                            (fun wrapped -> mk_line (cont_ind ^ wrapped))
-                            (wrap_plain_lines ~width:cont_w line))
-                        rest
-                    in
-                    mk_line first :: cont_lines)
+                wrap_hanging ~first_w:body_w ~cont_w ~first_ind:ind ~cont_ind text
+                |> List.map mk_line)
               flat)
       | exception Yojson.Json_error _ ->
           (match Tool_output.decode_from_agent_core raw with
@@ -2993,11 +3047,8 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
       (Rect.make ~x:0 ~y:top_h ~w:cols ~h:body_outer_h)
   in
   let body_outer =
-    if
-      Model.sidebar_docked sized_model
-      && full_body.w >= Model.sidebar_width + 20
-    then
-      let sw = Model.sidebar_width in
+    let sw = Model.effective_sidebar_width sized_model in
+    if Model.sidebar_docked sized_model && full_body.w >= sw + 20 then
       let gap = Model.sidebar_gap in
       Rect.make ~x:(full_body.x + sw + gap) ~y:full_body.y
         ~w:(Int.max 0 (full_body.w - sw - gap))
@@ -3009,11 +3060,9 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
       embedded && Model.uses_keeper_split ~width:body_outer.w sized_model
     then
       let split_gap = Layout.card_gap_x breakpoint in
-      let split_budget = Int.max 0 (body_outer.w - split_gap) in
       let left_w =
-        Int.max 34
-          (Int.min 46
-             (int_of_float (Float.floor (float_of_int split_budget *. 0.36))))
+        Model.keeper_split_left_width ~total_w:body_outer.w ~gap:split_gap
+          sized_model
       in
       match
         Layout.split_h_bp breakpoint body_outer

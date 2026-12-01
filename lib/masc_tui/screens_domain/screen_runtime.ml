@@ -1885,7 +1885,11 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
          (Say.resolve lang (Say.make ~ko:"관측 전용" ~en:"Observation-only"))
        summary_pills);
   let left_rect, right_rect =
-    Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.46
+    let left_ratio =
+      Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.46
+        model
+    in
+    Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
       ~top_ratio:0.48 bp body_rect
   in
   let sub_rows = collect_subscription_windows accounts in
@@ -3170,7 +3174,11 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
     if Model.is_zoomed_active model then
       (Rect.empty, body_rect)
     else
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.56
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.56
+          model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.54 bp body_rect
   in
   (* Left Card: Visual Flow_down Cascade Tree *)
@@ -4064,7 +4072,11 @@ let render_fusion ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     if zoomed_fusion then
       (Rect.empty, body_rect)
     else
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.44
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.44
+          model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.46 bp body_rect
   in
   let left_inner =
@@ -4430,8 +4442,12 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
   end;
   let tbl_rect, err_rect =
     if show_err_classes && bottom_rect.w >= 86 then
+      let ratio =
+        Model.effective_split_ratio_for_width ~total_w:bottom_rect.w ~base:0.62
+          model
+      in
       match
-        Layout.split_h_bp bp bottom_rect [ Layout.Ratio 0.62; Layout.Flex 1 ]
+        Layout.split_h_bp bp bottom_rect [ Layout.Ratio ratio; Layout.Flex 1 ]
       with
       | [ l; r ] -> (l, r)
       | _ -> (bottom_rect, Rect.empty)
@@ -4927,7 +4943,10 @@ let render_tools_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     if Model.is_zoomed_active model then
       (Rect.empty, rect)
     else
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.52
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.52 model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.50 bp rect
   in
   let k_sub =
@@ -5285,7 +5304,11 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
         if Model.is_zoomed_active model then
           (Rect.empty, body_rect)
         else
-          Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.52
+          let left_ratio =
+            Model.effective_split_ratio_for_width ~total_w:body_rect.w
+              ~base:0.52 model
+          in
+          Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
             ~top_ratio:0.50 bp body_rect
       in
       let left_inner =
@@ -5612,7 +5635,11 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
         if Model.is_zoomed_active model then
           (Rect.empty, body_rect)
         else
-          Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.46
+          let left_ratio =
+            Model.effective_split_ratio_for_width ~total_w:body_rect.w
+              ~base:0.46 model
+          in
+          Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
             ~top_ratio:0.48 bp body_rect
       in
       let sec_title =
@@ -5860,236 +5887,17 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
       let right_inner =
         Card.draw ~cache grid ~rect:right_rect ~theme
           (H.card_spec ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+             ~hotkey:
+               (Say.resolve lang
+                  (Say.make ~ko:"[Space] 접기/펼치기 · [↑↓] 스크롤"
+                     ~en:"[Space] Fold/Expand · [↑↓] Scroll"))
              (Say.resolve lang
                 (Say.make ~ko:"상세 인스펙터" ~en:"Detail Inspector")))
       in
       let rc = H.pad_content ~bp right_inner in
       if not (Rect.is_empty rc) then begin
-        let plain s = (Update_nav.Line_plain, s) in
-        let sec s = (Update_nav.Line_section, s) in
         let detail_lines =
-          match rt.pp_section with
-          | Runtime_store.Sec_prompts -> (
-              match Runtime_store.selected_prompt_item rt with
-              | None ->
-                  [
-                    plain
-                      (Say.resolve lang
-                         (Say.make ~ko:"선택된 프롬프트가 없습니다"
-                            ~en:"No prompt selected"));
-                  ]
-              | Some p ->
-                  let vars =
-                    if p.template_variables = [] then "none"
-                    else String.concat ", " p.template_variables
-                  in
-                  let hdr =
-                    [
-                      plain
-                        (Printf.sprintf "Key: %s · Source: %s%s" p.key p.source
-                           (if p.override_default_moved then " [DEFAULT MOVED]"
-                            else ""));
-                      plain
-                        (Printf.sprintf "Category: %s · Surface: %s · Vars: %s"
-                           p.category p.operator_surface vars);
-                      plain ("Description: " ^ H.redact_secrets_in_text p.description);
-                      sec "Effective Prompt Body";
-                    ]
-                  in
-                  hdr
-                  @ List.map plain
-                      (String.split_on_char '\n'
-                         (H.redact_secrets_in_text p.effective)))
-          | Runtime_store.Sec_presets -> (
-              match Runtime_store.selected_preset_manifest rt with
-              | None ->
-                  [
-                    plain
-                      (Say.resolve lang
-                         (Say.make ~ko:"선택된 프리셋이 없습니다 ([n]으로 생성)"
-                            ~en:"No preset selected (press [n] to create)"));
-                  ]
-              | Some pm ->
-                  let base =
-                    [
-                      plain (Printf.sprintf "Preset: %s (%s)" pm.name pm.created_at);
-                      plain ("Description: " ^ H.redact_secrets_in_text pm.description);
-                      plain
-                        (Printf.sprintf
-                           "Overrides: %d · Keepers: %d · Assignments: %d · Lanes: %d"
-                           pm.override_count (List.length pm.keepers)
-                           pm.assignment_count pm.lane_count);
-                    ]
-                  in
-                  let extra =
-                    match Runtime_store.preset_detail_for ~name:pm.name rt with
-                    | None -> (
-                        match rt.preset_detail with
-                        | Observed.Loading _ ->
-                            [
-                              plain "";
-                              plain
-                                (Say.resolve lang
-                                   (Say.make ~ko:"프리셋 상세 불러오는 중…"
-                                      ~en:"Loading preset detail…"));
-                            ]
-                        | Observed.Failed { reason; _ } ->
-                            [
-                              plain "";
-                              plain
-                                (Say.resolve lang
-                                   (Say.make
-                                      ~ko:("프리셋 상세 조회 실패: " ^ H.redact_secrets_in_text reason)
-                                      ~en:("Preset detail failed: " ^ H.redact_secrets_in_text reason)));
-                            ]
-                        | Observed.Value _
-                        | Observed.Absent
-                        | Observed.Unreported ->
-                            [
-                              plain "";
-                              plain
-                                (Say.resolve lang
-                                   (Say.make ~ko:"[Enter]를 눌러 상세 diff 로드"
-                                      ~en:"Press [Enter] to load full preset diff"));
-                            ])
-                    | Some d ->
-                        [
-                          sec "Saved Settings & Default Comparison";
-                          plain
-                            (Printf.sprintf "  saved_settings: %s%s"
-                               d.saved_settings_status
-                               (match d.saved_settings_reason with
-                               | Some r -> " (" ^ H.redact_secrets_in_text r ^ ")"
-                               | None -> ""));
-                          plain
-                            (Printf.sprintf "  default_prompts: %s (%d changes)"
-                               d.default_prompts_status
-                               d.default_prompts_changes_count);
-                          plain ("  directory: " ^ d.directory);
-                          sec
-                            ("Prompt Overrides: "
-                            ^ (if d.override_keys = [] then "none"
-                               else String.concat ", " d.override_keys));
-                          sec
-                            ("Keeper Instructions: "
-                            ^ (if d.keeper_files = [] then "none"
-                               else String.concat ", " d.keeper_files));
-                          sec
-                            ("Exact Lanes: "
-                            ^ (if d.lane_ids = [] then "none"
-                               else String.concat ", " d.lane_ids));
-                        ]
-                        @ List.map
-                            (fun (k, r) ->
-                              plain (Printf.sprintf "  assign @%s -> %s" k r))
-                            (H.safe_take 12 d.assignments)
-                  in
-                  base @ extra)
-          | Runtime_store.Sec_params -> (
-              match Runtime_store.selected_runtime_param rt with
-              | None ->
-                  [
-                    plain
-                      (Say.resolve lang
-                         (Say.make ~ko:"선택된 파라미터가 없습니다"
-                            ~en:"No runtime parameter selected"));
-                  ]
-              | Some p ->
-                  [
-                    plain
-                      (Printf.sprintf "Param: %s (%s)" p.key
-                         (if p.has_override then "overridden" else "default"));
-                    plain
-                      ("Current: "
-                      ^ H.redact_secrets_in_text (Yojson.Safe.to_string p.current));
-                    plain
-                      ("Default: "
-                      ^ H.redact_secrets_in_text (Yojson.Safe.to_string p.default));
-                    plain ("Type: " ^ Option.value p.value_type ~default:"unknown");
-                    plain
-                      ("Choices: "
-                      ^ (if p.choices = [] then "free-form"
-                         else String.concat ", " p.choices));
-                    plain
-                      ("Description: "
-                      ^ H.redact_secrets_in_text
-                          (Option.value p.description ~default:"—"));
-                  ])
-          | Runtime_store.Sec_async_requests -> (
-              let summary_hdr =
-                match Observed.to_option rt.async_requests with
-                | Some { state = Wire_runtime.Async_ready c; _ } ->
-                    [
-                      plain
-                        (Printf.sprintf
-                           "Broker: ready · active=%d · runtime_owned=%d · unknown=%d · errors=%d"
-                           c.active c.runtime_owned c.ownership_unknown
-                           c.record_errors_count);
-                    ]
-                | Some
-                    {
-                      state =
-                        Wire_runtime.Async_unavailable { status; error_detail };
-                      _;
-                    } ->
-                    [
-                      plain
-                        (Printf.sprintf "Broker: %s (counts unavailable)" status);
-                    ]
-                    @ (match error_detail with
-                      | Some e -> [ plain ("Error: " ^ H.redact_secrets_in_text e) ]
-                      | None -> [])
-                | None -> []
-              in
-              let sel_lines =
-                match Runtime_store.selected_async_request rt with
-                | None -> (
-                    match Observed.to_option rt.async_requests with
-                    | Some { state = Wire_runtime.Async_unavailable _; _ } ->
-                        [
-                          plain
-                            (Say.resolve lang
-                               (Say.make
-                                  ~ko:"비동기 브로커 미가용 — 활성 요청 수 미보고"
-                                  ~en:
-                                    "Async broker unavailable — request counts not reported"));
-                        ]
-                    | Some { state = Wire_runtime.Async_ready _; _ } | None ->
-                        [
-                          plain
-                            (Say.resolve lang
-                               (Say.make ~ko:"활성 비동기 요청 없음"
-                                  ~en:"No active async requests"));
-                        ])
-                | Some r ->
-                    [
-                      sec "Request Detail";
-                      plain ("Request ID: " ^ r.request_id);
-                      plain
-                        (Printf.sprintf "Keeper: @%s · Submitted By: %s"
-                           r.keeper_name r.submitted_by);
-                      plain
-                        (Printf.sprintf "Status: %s · Ownership: %s" r.status
-                           (Option.value r.worker_ownership ~default:"—"));
-                      plain
-                        (Printf.sprintf "Elapsed: %s · Ok: %s"
-                           (match r.elapsed_sec with
-                           | Some s -> Printf.sprintf "%.1fs" s
-                           | None -> "—")
-                           (match r.ok with
-                           | Some true -> "true"
-                           | Some false -> "false"
-                           | None -> "pending"));
-                    ]
-                    @ (match r.result_preview with
-                      | Some pv ->
-                          sec "Result Preview"
-                          :: List.map plain
-                               (String.split_on_char '\n'
-                                  (H.redact_secrets_in_text pv))
-                      | None -> [])
-              in
-              summary_hdr @ sel_lines)
+          Update_nav.runtime_pp_detail_lines ~width:rc.w model
         in
         let skip =
           Int.max 0
@@ -6100,27 +5908,38 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
         let bg = Color.of_rgb theme.surface_1 in
         let st_primary = Typography.primary ~bg theme in
         List.iteri
-          (fun idx (tone, line) ->
+          (fun idx (ln : Update_nav.styled_line) ->
             if idx >= skip && idx - skip < rc.h then
               let py = rc.y + idx - skip in
-              match tone with
+              match ln.tone with
               | Update_nav.Line_section ->
-                  Card.draw_hairline ~pad_x:0 ~bg ~label:line grid ~rect:rc
+                  Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:rc
                     ~y:py ~theme
               | Update_nav.Line_accent ->
                   ignore
                     (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
-                       ~style:(Typography.accent ~bg theme)
-                       (Grapheme.truncate_to_width ~max_width:rc.w line))
-              | Update_nav.Line_plain
-              | Update_nav.Line_selected
-              | Update_nav.Line_ok
-              | Update_nav.Line_warn
+                       ~style:(Typography.accent ~bg ~bold:true theme)
+                       (Grapheme.truncate_to_width ~max_width:rc.w ln.text))
+              | Update_nav.Line_warn ->
+                  ignore
+                    (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
+                       ~style:(H.status_style ~theme Theme.Status_attention)
+                       (Grapheme.truncate_to_width ~max_width:rc.w ln.text))
               | Update_nav.Line_error ->
                   ignore
                     (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
+                       ~style:(H.status_style ~theme Theme.Status_critical)
+                       (Grapheme.truncate_to_width ~max_width:rc.w ln.text))
+              | Update_nav.Line_ok ->
+                  ignore
+                    (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
+                       ~style:(H.status_style ~theme Theme.Status_ok)
+                       (Grapheme.truncate_to_width ~max_width:rc.w ln.text))
+              | Update_nav.Line_plain | Update_nav.Line_selected ->
+                  ignore
+                    (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
                        ~style:st_primary
-                       (Grapheme.truncate_to_width ~max_width:rc.w line)))
+                       (Grapheme.truncate_to_width ~max_width:rc.w ln.text)))
           detail_lines
       end
 
@@ -6507,7 +6326,10 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
   let lang = model.lang in
   let rt = model.runtime in
   let left_rect, right_rect =
-    Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.50
+    let left_ratio =
+      Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.50 model
+    in
+    Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
       ~top_ratio:0.52 bp rect
   in
   let sel_conn_names_sub =
@@ -6956,7 +6778,11 @@ let render_addons_browser ~(model : Model.t) ~cache ~(rect : Rect.t)
     if zoomed_catalog
     then (Rect.empty, body_rect)
     else
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio:0.52
+      let left_ratio =
+        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52
+          model
+      in
+      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.50 bp body_rect
   in
   if rt.addon_catalog_mode then begin
@@ -7885,6 +7711,54 @@ let render_inspector
         Masc_tui_screens_core.Render_util.draw_locked_panel grid ~cache
           ~rect:body ~theme ~model ~title:locked_title ~reason
     | Rbac.Allowed ->
+    let draw_inspector_lines ~(rect : Rect.t) ~scroll
+        (all_lines : Update_nav.styled_line list) =
+      let skip =
+        Int.max 0
+          (Int.min
+             (Int.max 0 (List.length all_lines - Int.max 1 rect.h))
+             scroll)
+      in
+      let y = ref rect.y and bot = Rect.bottom rect in
+      let bg = Color.of_rgb theme.surface_1 in
+      List.iter
+        (fun (ln : Update_nav.styled_line) ->
+          if !y < bot then begin
+            (match ln.tone with
+             | Update_nav.Line_section ->
+                 Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect
+                   ~y:!y ~theme
+             | Update_nav.Line_accent ->
+                 ignore
+                   (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
+                      ~max_w:rect.w
+                      ~style:(H.accent_style ~theme ~attrs:Attr.bold ())
+                      ln.text)
+             | Update_nav.Line_warn ->
+                 ignore
+                   (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
+                      ~max_w:rect.w
+                      ~style:(H.status_style ~theme Theme.Status_attention)
+                      ln.text)
+             | Update_nav.Line_error ->
+                 ignore
+                   (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
+                      ~max_w:rect.w
+                      ~style:(H.status_style ~theme Theme.Status_critical)
+                      ln.text)
+             | Update_nav.Line_ok ->
+                 ignore
+                   (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
+                      ~max_w:rect.w
+                      ~style:(H.status_style ~theme Theme.Status_ok) ln.text)
+             | Update_nav.Line_selected | Update_nav.Line_plain ->
+                 ignore
+                   (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
+                      ~max_w:rect.w ~style:(H.text_style ~theme ()) ln.text));
+            incr y
+          end)
+        (Store_scroll.drop skip all_lines)
+    in
     match target with
     | `Tool tool_name ->
         let entry_opt =
@@ -7896,7 +7770,7 @@ let render_inspector
                 d.entries
           | None -> None
         in
-        let top_h = if body.h >= 20 then 9 else 6 in
+        let top_h = Model.tool_inspector_top_height ~body_h:body.h in
         let meta_rect, series_rect =
           match
             Layout.split_v_bp bp body [ Layout.Fixed top_h; Layout.Flex 1 ]
@@ -7916,12 +7790,12 @@ let render_inspector
           if Rbac.is_allowed model.auth_session Rbac.Single_user_token_admin_only
           then
             Say.make
-              ~ko:"[e] MCP 실행 · [Tab] 시계열 · [w] 기간(24h/7d/14d) · [Esc] 뒤로"
-              ~en:"[e] Execute MCP · [Tab] Series · [w] Window(24h/7d/14d) · [Esc] Back"
+              ~ko:"[Space] 스키마/출력 접기 · [e] MCP 실행 · [Tab] 시계열 · [Esc] 뒤로"
+              ~en:"[Space] Fold Schema/Out · [e] Exec MCP · [Tab] Series · [Esc] Back"
           else
             Say.make
-              ~ko:"[Tab] 시계열 · [w] 기간(24h/7d/14d) · [Esc] 뒤로"
-              ~en:"[Tab] Series · [w] Window(24h/7d/14d) · [Esc] Back"
+              ~ko:"[Space] 스키마/출력 접기 · [Tab] 시계열 · [w] 기간 · [Esc] 뒤로"
+              ~en:"[Space] Fold Schema/Out · [Tab] Series · [w] Window · [Esc] Back"
         in
         let meta_inner =
           Card.draw ~cache grid ~rect:meta_rect ~theme
@@ -7933,155 +7807,11 @@ let render_inspector
         in
         let mc = H.pad_content ~bp meta_inner in
         if not (Rect.is_empty mc) then begin
-          let y = ref mc.y and bot = Rect.bottom mc in
-          let schema_opt =
-            Runtime_store.mcp_tool_schema_for ~name:tool_name rt
+          let all_lines =
+            Update_nav.tool_inspector_lines ~width:mc.w ~theme model ~tool_name
           in
-          (* The catalog row shows only ERR for an unreadable field; the
-             decoder's message is on this Access line. An unreadable line
-             goes right after Surface so a short panel or a long MCP result
-             cannot hide it. A readable line goes after Schema and MCP so it
-             never pushes them out of a short panel. Either way it takes one
-             row, which [Update_nav.dive_max_scroll] counts. *)
-          let access_unreadable (e : Wire_runtime.tool_catalog_entry) =
-            let unreadable = function
-              | Wire_runtime.Field_unreadable _ -> true
-              | Wire_runtime.Field_reported _ | Wire_runtime.Field_not_reported
-                ->
-                  false
-            in
-            unreadable e.required_permission || unreadable e.visibility
-          in
-          let draw_access (e : Wire_runtime.tool_catalog_entry) =
-            let field_s to_string = function
-              | Wire_runtime.Field_reported value -> to_string value
-              | Wire_runtime.Field_not_reported -> "—"
-              | Wire_runtime.Field_unreadable message ->
-                  "ERR (" ^ H.sanitize_single_line message ^ ")"
-            in
-            H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-              ~key_w:10 ~key:"Access"
-              (Printf.sprintf "Catalog permission=%s · Catalog visibility=%s"
-                 (field_s Masc_domain.permission_to_string
-                    e.required_permission)
-                 (field_s Wire_runtime.tool_visibility_to_wire e.visibility));
-            incr y
-          in
-          (match entry_opt with
-           | None ->
-               H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                 ~key_w:10 ~key:"Tool" tool_name;
-               incr y
-           | Some e ->
-               let direct_s =
-                 match e.direct_call_allowed with
-                 | Some true -> "yes"
-                 | Some false -> "no"
-                 | None -> "—"
-               in
-               let surf_s =
-                 if e.surfaces = [] then "—" else String.concat ", " e.surfaces
-               in
-               let pub_s =
-                 if e.public_names = [] then "—"
-                 else String.concat ", " e.public_names
-               in
-               if !y < bot then begin
-                 H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                   ~key_w:10 ~key:"Surface"
-                   (Printf.sprintf "%s · Direct=%s · Public: %s" surf_s direct_s
-                      pub_s);
-                 incr y
-               end;
-               if e.doc_refs <> [] && !y < bot then begin
-                 H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                   ~key_w:10 ~key:"Docs" (String.concat ", " e.doc_refs);
-                 incr y
-               end;
-               if access_unreadable e && !y < bot then draw_access e);
-          (match schema_opt with
-           | Some s when !y < bot ->
-               let req_s =
-                 if s.required_params = [] then "none"
-                 else String.concat ", " s.required_params
-               in
-               let all_s =
-                 if s.param_names = [] then "{}"
-                 else String.concat ", " s.param_names
-               in
-               H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                 ~key_w:10 ~key:"Schema"
-                 (Printf.sprintf "req=[%s] · params=[%s]" req_s all_s);
-               incr y
-           | Some _ | None -> ());
-          (match rt.mcp_call_result with
-           | Observed.Loading _ when !y < bot ->
-               H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                 ~key_w:10 ~key:"MCP Run"
-                 (Say.resolve lang
-                    (Say.make ~ko:"실행 중…" ~en:"Executing…"));
-               incr y
-           | Observed.Failed { reason; _ } when !y < bot ->
-               H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                 ~key_w:10 ~key:"MCP Err" (H.redact_secrets_in_text reason);
-               incr y
-           | Observed.Value { data = res; _ }
-             when String.equal res.tool_name tool_name && !y < bot ->
-               let out_body =
-                 match (res.raw_error, res.content_texts, res.structured_json) with
-                 | Some e, _, _ -> "ERR: " ^ H.redact_secrets_in_text e
-                 | None, (_ :: _ as texts), _ ->
-                     let prefix = if res.is_error then "ERR: " else "OK: " in
-                     prefix
-                     ^ H.redact_secrets_in_text (String.concat "\n" texts)
-                 | None, [], Some j ->
-                     let prefix = if res.is_error then "ERR: " else "OK: " in
-                     prefix
-                     ^ H.redact_secrets_in_text (Yojson.Safe.pretty_to_string j)
-                 | None, [], None -> if res.is_error then "ERR" else "OK (empty)"
-               in
-               let out_lines = String.split_on_char '\n' out_body in
-               (match out_lines with
-               | first :: rest ->
-                   H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                     ~key_w:10 ~key:"MCP Out" first;
-                   incr y;
-                   let bg = Color.of_rgb theme.surface_1 in
-                   let st = Typography.primary ~bg theme in
-                   let max_extra = Int.min 6 (List.length rest) in
-                   List.iteri
-                     (fun idx line ->
-                       if idx < max_extra && !y < bot then begin
-                         ignore
-                           (Cell_grid.put_text ~clip:mc grid ~x:(mc.x + 2) ~y:!y
-                              ~style:st
-                              (Grapheme.truncate_to_width
-                                 ~max_width:(Int.max 1 (mc.w - 2))
-                                 line));
-                         incr y
-                       end)
-                     rest
-               | [] -> ())
-           | Observed.Loading _ | Observed.Failed _ | Observed.Value _ | Observed.Absent | Observed.Unreported -> ());
-          (match entry_opt with
-           | Some e when (not (access_unreadable e)) && !y < bot ->
-               draw_access e
-           | Some _ | None -> ());
-          (let desc_opt =
-             match entry_opt with
-             | Some e when Option.is_some e.description -> e.description
-             | Some _ | None ->
-                 Option.bind schema_opt (fun s -> s.description)
-           in
-           match desc_opt with
-           | Some desc when !y < bot ->
-               let md_r =
-                 Rect.make ~x:mc.x ~y:!y ~w:mc.w ~h:(Int.max 0 (bot - !y))
-               in
-               ignore
-                 (Markdown.draw grid ~rect:md_r ~theme ~osc8:true
-                    ~scroll:model.nav.inspector_scroll_offset desc)
-           | Some _ | None -> ())
+          draw_inspector_lines ~rect:mc ~scroll:model.nav.inspector_scroll_offset
+            all_lines
         end;
         if not (Rect.is_empty series_rect) then begin
           match Observed.to_option rt.tool_detail_series with
@@ -8108,8 +7838,8 @@ let render_inspector
                ~hotkey:
                  (Say.resolve lang
                     (Say.make
-                       ~ko:"[e] 편집 · [p] 검증 · [n/x] 생성·삭제 · [R] 갱신"
-                       ~en:"[e] Edit · [p] Preview · [n/x] New/Del · [R] Refresh"))
+                       ~ko:"[Space] 메타/진단 접기 · [e] 편집 · [p] 검증 · [R] 갱신"
+                       ~en:"[Space] Fold Meta/Diag · [e] Edit · [p] Preview · [R] Refresh"))
                (Say.resolve lang
                   (Say.make ~ko:"런타임 > 스킬 인스펙터 & 편집기"
                      ~en:"Runtime > Skill Inspector & Editor")))
@@ -8119,96 +7849,12 @@ let render_inspector
           match rt.skill_editor_loaded with
           | Observed.Value { data = r, loaded; _ }
             when String.equal r ref_s || String.equal loaded.reference ref_s ->
-              let sources_s =
-                match Observed.to_option rt.skill_editor_sources with
-                | Some (_ :: _ as xs) -> String.concat ", " xs
-                | Some [] | None -> "—"
-              in
-              let tools_n =
-                match Observed.to_option rt.skill_editor_tools with
-                | Some xs -> List.length xs
-                | None -> 0
-              in
-              let plain s = (Update_nav.Line_plain, s) in
-              let sec s = (Update_nav.Line_section, s) in
-              let warn s = (Update_nav.Line_warn, s) in
-              let preview_lines =
-                match Observed.to_option rt.skill_editor_preview with
-                | None -> []
-                | Some pv ->
-                    let diag_part =
-                      if pv.diagnostics = [] then
-                        [ plain "  preview: valid (0 diagnostics)" ]
-                      else
-                        List.map
-                          (fun d -> warn ("  [DIAG] " ^ H.redact_secrets_in_text d))
-                          pv.diagnostics
-                    in
-                    sec "Preview" :: diag_part
-              in
               let all_lines =
-                [
-                  plain
-                    (Printf.sprintf "Reference: %s · Access: %s · Rev: %s"
-                       loaded.reference
-                       (Wire_runtime.skill_access_to_string loaded.access)
-                       loaded.snapshot_revision);
-                  plain
-                    (Printf.sprintf "Writable Sources: %s · Authoring Tools: %d"
-                       sources_s tools_n);
-                ]
-                @ preview_lines
-                @ (sec "SKILL.md Source"
-                  :: List.map plain
-                       (String.split_on_char '\n'
-                          (H.redact_secrets_in_text loaded.source_text)))
+                Update_nav.skill_inspector_lines ~width:content.w model
+                  ~reference:ref_s
               in
-              let skip =
-                Int.max 0
-                  (Int.min
-                     (Int.max 0 (List.length all_lines - content.h))
-                     model.nav.inspector_scroll_offset)
-              in
-              let y = ref content.y and bot = Rect.bottom content in
-              let bg = Color.of_rgb theme.surface_1 in
-              List.iter
-                (fun (tone, ln) ->
-                  if !y < bot then begin
-                    (match tone with
-                     | Update_nav.Line_section ->
-                         Card.draw_hairline ~pad_x:0 ~bg ~label:ln grid
-                           ~rect:content ~y:!y ~theme
-                     | Update_nav.Line_accent ->
-                         ignore
-                           (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                              ~max_w:content.w
-                              ~style:(H.accent_style ~theme ~attrs:Attr.bold ())
-                              ln)
-                     | Update_nav.Line_warn ->
-                         ignore
-                           (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                              ~max_w:content.w
-                              ~style:(H.status_style ~theme Theme.Status_attention)
-                              ln)
-                     | Update_nav.Line_error ->
-                         ignore
-                           (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                              ~max_w:content.w
-                              ~style:(H.status_style ~theme Theme.Status_critical)
-                              ln)
-                     | Update_nav.Line_ok ->
-                         ignore
-                           (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                              ~max_w:content.w
-                              ~style:(H.status_style ~theme Theme.Status_ok)
-                              ln)
-                     | Update_nav.Line_selected | Update_nav.Line_plain ->
-                         ignore
-                           (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                              ~max_w:content.w ~style:(H.text_style ~theme ()) ln));
-                    incr y
-                  end)
-                (Store_scroll.drop skip all_lines)
+              draw_inspector_lines ~rect:content
+                ~scroll:model.nav.inspector_scroll_offset all_lines
           | Observed.Loading _ ->
               H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang
                 rt.skill_editor_loaded
@@ -8235,8 +7881,9 @@ let render_inspector
             (H.card_spec ~focused:(Model.body_has_focus model) ~subtitle:run_id
                ~hotkey:
                  (Say.resolve lang
-                    (Say.make ~ko:"[↑↓] 스크롤 · [y] ID 복사 · [r] 새로고침 · [Esc] 뒤로"
-                       ~en:"[↑↓] Scroll · [y] Copy ID · [r] Refresh · [Esc] Back"))
+                    (Say.make
+                       ~ko:"[Space] 페이로드 접기 · [↑↓] 스크롤 · [y] ID 복사 · [Esc] 뒤로"
+                       ~en:"[Space] Fold Payload · [↑↓] Scroll · [y] Copy ID · [Esc] Back"))
                (Say.resolve lang
                   (Say.make ~ko:"런타임 > Exact 레인 실행 상세"
                      ~en:"Runtime > Exact Lane Run Detail")))
@@ -8244,75 +7891,13 @@ let render_inspector
         let content = H.pad_content ~bp inner in
         if not (Rect.is_empty content) then begin
           match rt.exact_run_detail with
-          | Observed.Value { data = rid, detail; _ }
-            when String.equal rid run_id ->
-              let opt_s = function Some s -> s | None -> "—" in
-              let elapsed_s =
-                match detail.elapsed_s with
-                | Some e -> Printf.sprintf "%.2fs" e
-                | None -> "—"
-              in
-              let plain s = (Update_nav.Line_plain, s) in
-              let sec s = (Update_nav.Line_section, s) in
-              let json_lines heading j_opt =
-                match j_opt with
-                | None -> []
-                | Some j ->
-                    sec heading
-                    :: List.map plain
-                         (String.split_on_char '\n'
-                            (H.redact_secrets_in_text
-                               (Yojson.Safe.pretty_to_string j)))
-              in
+          | Observed.Value { data = rid, _; _ } when String.equal rid run_id ->
               let all_lines =
-                [
-                  plain
-                    (Printf.sprintf "Run ID: %s · Kind: %s · Lane: %s"
-                       detail.run_id detail.run_kind detail.lane);
-                  plain
-                    (Printf.sprintf "Status: %s · Elapsed: %s · Slot: %s"
-                       detail.status elapsed_s (opt_s detail.selected_slot));
-                  plain
-                    (Printf.sprintf "Subject: %s · Actor: %s · Skill Evidence: %s"
-                       (opt_s detail.subject_id) (opt_s detail.actor)
-                       (opt_s detail.skill_evidence_state));
-                ]
-                @ json_lines "Input" detail.input_json
-                @ json_lines "Output" detail.output_json
-                @ json_lines "Raw Payload" (Some detail.raw_json)
+                Update_nav.exact_run_inspector_lines ~width:content.w model
+                  ~run_id
               in
-              let skip =
-                Int.max 0
-                  (Int.min
-                     (Int.max 0 (List.length all_lines - content.h))
-                     model.nav.inspector_scroll_offset)
-              in
-              let y = ref content.y and bot = Rect.bottom content in
-              let bg = Color.of_rgb theme.surface_1 in
-              List.iter
-                (fun (tone, ln) ->
-                  if !y < bot then begin
-                    (match tone with
-                     | Update_nav.Line_section ->
-                         Card.draw_hairline ~pad_x:0 ~bg ~label:ln grid
-                           ~rect:content ~y:!y ~theme
-                     | Update_nav.Line_accent ->
-                         ignore
-                           (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                              ~max_w:content.w
-                              ~style:(H.accent_style ~theme ~attrs:Attr.bold ())
-                              ln)
-                     | Update_nav.Line_plain
-                     | Update_nav.Line_selected
-                     | Update_nav.Line_ok
-                     | Update_nav.Line_warn
-                     | Update_nav.Line_error ->
-                         ignore
-                           (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                              ~max_w:content.w ~style:(H.text_style ~theme ()) ln));
-                    incr y
-                  end)
-                (Store_scroll.drop skip all_lines)
+              draw_inspector_lines ~rect:content
+                ~scroll:model.nav.inspector_scroll_offset all_lines
           | Observed.Loading _ ->
               H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang
                 rt.exact_run_detail

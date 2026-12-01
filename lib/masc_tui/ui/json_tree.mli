@@ -53,12 +53,13 @@ val copy_payload_of_line : line -> string * string
 val flatten :
   ?max_depth:int ->
   ?collapsed:string list ->
+  ?expanded:string list ->
   ?redact_secrets:bool ->
   Yojson.Safe.t ->
   line list
 (** Project a {!Yojson.Safe.t} document into visible collapsible tree rows.
-    Nodes in [collapsed] or at depth [>= max_depth] render as compact
-    summaries ([{N keys}] / [[N items]]). *)
+    Nodes in [collapsed], or at depth [>= max_depth] unless listed in
+    [expanded], render as compact summaries ([{N keys}] / [[N items]]). *)
 
 val draw :
   Cell_grid.t ->

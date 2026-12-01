@@ -25,22 +25,53 @@ type frame = {
   inline_rail : bool;
 }
 
-let frame ~zoomed bp (rect : Rect.t) =
+let clamp_split_ratio ~total_w ~base ~delta ~min_ratio ~max_ratio =
+  let d =
+    if not (Float.is_finite delta) then 0.0
+    else Float.max (-0.14) (Float.min 0.20 delta)
+  in
+  let raw =
+    if Float.equal d 0.0 then base
+    else Float.max min_ratio (Float.min max_ratio (base +. d))
+  in
+  if total_w <= 0 then raw
+  else
+    let min_pane_w = 24 in
+    let usable = Int.max 1 (total_w - 2) in
+    if usable >= min_pane_w * 2 then
+      let lo = Float.max min_ratio (float_of_int min_pane_w /. float_of_int usable) in
+      let hi =
+        Float.min max_ratio
+          (float_of_int (usable - min_pane_w) /. float_of_int usable)
+      in
+      if lo <= hi then Float.max lo (Float.min hi raw) else raw
+    else if Float.equal d 0.0 then base
+    else Float.max 0.35 (Float.min 0.65 raw)
+
+let frame ?(split_ratio_delta = 0.0) ~zoomed bp (rect : Rect.t) =
   let bar, body =
     match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
     | [ bar; body ] -> (bar, body)
     | _ -> (Rect.empty, rect)
   in
   if zoomed then
+    let left_ratio =
+      clamp_split_ratio ~total_w:body.w ~base:zoomed_page_ratio
+        ~delta:split_ratio_delta ~min_ratio:0.42 ~max_ratio:0.78
+    in
     let preview, aside =
       Layout.adaptive_split_2 ~stack_on_compact:true
-        ~left_ratio:zoomed_page_ratio ~top_ratio:zoomed_page_top_ratio bp body
+        ~left_ratio ~top_ratio:zoomed_page_top_ratio bp body
     in
     { bar; preview; aside; inline_rail = false }
   else
+    let left_ratio =
+      clamp_split_ratio ~total_w:body.w ~base:split_tree_ratio
+        ~delta:split_ratio_delta ~min_ratio:0.24 ~max_ratio:0.62
+    in
     let aside, preview =
       Layout.adaptive_split_2 ~stack_on_compact:true
-        ~left_ratio:split_tree_ratio ~top_ratio:split_tree_top_ratio bp body
+        ~left_ratio ~top_ratio:split_tree_top_ratio bp body
     in
     { bar; preview; aside; inline_rail = true }
 

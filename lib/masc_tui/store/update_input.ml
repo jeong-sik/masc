@@ -3945,6 +3945,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Context_primary_action
                       | Keymap.Toggle_artifact_share
                       | Keymap.Step_revision _
+                      | Keymap.Reset_pane_sizes
                       | Keymap.Step_context_item _
                       | Keymap.Launch_fusion
                       | Keymap.Toggle_unreported

@@ -2035,15 +2035,24 @@ let render_toast_pill grid ~(body_rect : Rect.t) ~(theme : Theme.t)
         let msg =
           Chat_transcript.scrub_secrets_in_text
             (Say.resolve model.lang toast.message)
+          |> Text_util.sanitize_single_line
         in
         let raw = Printf.sprintf "%s %s" (Glyph.to_utf8 glyph) msg in
-        let max_w = Int.min (body_rect.w - 4) 64 in
+        let inset_inside_card = body_rect.h >= 4 && body_rect.w >= 20 in
+        let max_w =
+          if inset_inside_card then
+            Int.min (Int.max 8 (body_rect.w - 7)) 64
+          else Int.min (Int.max 8 (body_rect.w - 4)) 64
+        in
         let text = Grapheme.truncate_to_width ~max_width:max_w raw in
         let pw = Grapheme.display_width text + 3 in
-        let px = Int.max body_rect.x (Rect.right body_rect - pw - 1) in
+        let px =
+          if inset_inside_card then
+            Int.max (body_rect.x + 1) (Rect.right body_rect - pw - 2)
+          else Int.max body_rect.x (Rect.right body_rect - pw - 1)
+        in
         let py =
-          if Option.is_some model.nav.overlay && body_rect.h >= 4 then
-            Rect.bottom body_rect - 2
+          if inset_inside_card then Rect.bottom body_rect - 2
           else Rect.bottom body_rect - 1
         in
         let pill_rect = Rect.make ~x:px ~y:py ~w:pw ~h:1 in

@@ -40,6 +40,19 @@ type workspace_return_frame = {
   memory_diff_pin : memory_diff_pin_frame option;
 }
 
+type fold_mode =
+  | Fold_compact
+  | Fold_expanded
+
+let equal_fold_mode a b =
+  match (a, b) with
+  | Fold_compact, Fold_compact | Fold_expanded, Fold_expanded -> true
+  | Fold_compact, Fold_expanded | Fold_expanded, Fold_compact -> false
+
+let toggle_fold_mode = function
+  | Fold_compact -> Fold_expanded
+  | Fold_expanded -> Fold_compact
+
 type nav_state = {
   workspace : Nav.workspace;
   inspector : Nav.inspector option;
@@ -58,6 +71,8 @@ type nav_state = {
   sidebar_width_delta : int;
   split_ratio_delta : float;
   inspector_scroll_offset : int;
+  inspector_fold : fold_mode;
+  detail_payload_fold : fold_mode;
   keeper_detail_scroll_offset : int;
   json_scroll_offset : int;
   help_scroll_offset : int;
@@ -767,6 +782,8 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
         sidebar_width_delta = 0;
         split_ratio_delta = 0.0;
         inspector_scroll_offset = 0;
+        inspector_fold = Fold_compact;
+        detail_payload_fold = Fold_expanded;
         keeper_detail_scroll_offset = 0;
         json_scroll_offset = 0;
         help_scroll_offset = 0;
@@ -1092,6 +1109,55 @@ let effective_split_ratio ~base ?(min_ratio = 0.24) ?(max_ratio = 0.72) m =
   let d = clamp_split_ratio_delta m.nav.split_ratio_delta in
   if Float.equal d 0.0 then base
   else Float.max min_ratio (Float.min max_ratio (base +. d))
+
+let effective_split_ratio_for_width ~total_w ~base ?(min_pane_w = 24)
+    ?(min_ratio = 0.24) ?(max_ratio = 0.72) m =
+  let raw = effective_split_ratio ~base ~min_ratio ~max_ratio m in
+  if total_w <= 0 then raw
+  else
+    let eff_min = max 1 min_pane_w in
+    let usable = max 1 (total_w - 2) in
+    if usable >= eff_min * 2 then
+      let lo = Float.max min_ratio (float_of_int eff_min /. float_of_int usable) in
+      let hi =
+        Float.min max_ratio
+          (float_of_int (usable - eff_min) /. float_of_int usable)
+      in
+      if lo <= hi then Float.max lo (Float.min hi raw)
+      else Float.max min_ratio (Float.min max_ratio raw)
+    else
+      let d = clamp_split_ratio_delta m.nav.split_ratio_delta in
+      if Float.equal d 0.0 then base
+      else Float.max 0.35 (Float.min 0.65 raw)
+
+let activity_logs_three_pane_ratios ~total_w m =
+  let left =
+    effective_split_ratio_for_width ~total_w ~base:0.50 ~min_pane_w:24
+      ~min_ratio:0.38 ~max_ratio:0.58 m
+  in
+  let mid = Float.max 0.24 (Float.min 0.44 (0.82 -. left)) in
+  (left, mid)
+
+let keeper_split_left_width ~total_w ~gap m =
+  let split_budget = max 0 (total_w - max 0 gap) in
+  let d = clamp_split_ratio_delta m.nav.split_ratio_delta in
+  if Float.equal d 0.0 then
+    max 34
+      (min 46
+         (int_of_float (Float.floor (float_of_int split_budget *. 0.36))))
+  else
+    let ratio =
+      effective_split_ratio_for_width ~total_w ~base:0.36 ~min_pane_w:28
+        ~min_ratio:0.24 ~max_ratio:0.56 m
+    in
+    max 28
+      (min (max 28 (split_budget - 36))
+         (int_of_float (Float.floor (float_of_int split_budget *. ratio))))
+
+let tool_inspector_top_height ~body_h =
+  if body_h >= 24 then min 14 (body_h * 45 / 100)
+  else if body_h >= 20 then 9
+  else 6
 
 let adjust_sidebar_width ~delta m =
   let sidebar_width_delta =
@@ -1842,11 +1908,14 @@ let pane_rects m =
     match active_inspector m with
     | Some (Nav.Verification_inspector _) ->
         if m.infra.show_raw_json && inner_body_width m >= 88 then
-          let l, r = split_h_ratio ~gap:gap_h br 0.58 in
+          let ratio =
+            effective_split_ratio_for_width ~total_w:br.w ~base:0.58 m
+          in
+          let l, r = split_h_ratio ~gap:gap_h br ratio in
           [ l; r ]
         else [ br ]
     | Some (Nav.Tool_inspector _) ->
-        let top_h = if br.h >= 20 then 9 else 6 in
+        let top_h = tool_inspector_top_height ~body_h:br.h in
         let t, b = split_v_fixed ~gap:gap_v br top_h in
         [ t; b ]
     | Some (Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _) ->
@@ -1861,7 +1930,10 @@ let pane_rects m =
             [ l; r ]
           else if is_work_goal_zoomed m || is_work_task_zoomed m then
             if m.infra.show_raw_json && inner_body_width m >= 88 then
-              let l, r = split_h_ratio ~gap:gap_h br 0.58 in
+              let ratio =
+                effective_split_ratio_for_width ~total_w:br.w ~base:0.58 m
+              in
+              let l, r = split_h_ratio ~gap:gap_h br ratio in
               if n >= 3 then
                 let lt, lb = split_v_ratio ~gap:0 l 0.5 in
                 [ lt; lb; r ]
@@ -1914,7 +1986,9 @@ let pane_rects m =
               let g_r, w_r = split_v_fixed ~gap:0 rem2 g_h in
               if has_attn then [ a_r; c_r; g_r; w_r ] else [ c_r; g_r; w_r ]
             else
-              let pulse_ratio = effective_split_ratio ~base:0.46 m in
+              let pulse_ratio =
+                effective_split_ratio_for_width ~total_w:main_r.w ~base:0.46 m
+              in
               let left_col, right_col =
                 split_h_ratio ~gap:gap_h main_r pulse_ratio
               in
@@ -1935,7 +2009,10 @@ let pane_rects m =
                 let body =
                   Rect.make ~x:br.x ~y:(br.y + 1) ~w:br.w ~h:(max 0 (br.h - 1))
                 in
-                let l, r = split2 ~left_ratio:0.46 ~top_ratio:0.52 body in
+                let left_ratio =
+                  effective_split_ratio_for_width ~total_w:body.w ~base:0.46 m
+                in
+                let l, r = split2 ~left_ratio ~top_ratio:0.52 body in
                 if work_pipeline_has_linked_card m then
                   let l_top, l_bot = split_v_ratio ~gap:gap_v l 0.54 in
                   [ l_top; l_bot; r ]
@@ -1945,18 +2022,41 @@ let pane_rects m =
                   Rect.make ~x:br.x ~y:(br.y + 1) ~w:br.w ~h:(max 0 (br.h - 1))
                 in
                 let a, b =
-                  if body.w >= 96 then split_h_ratio ~gap:gap_h body 0.54
+                  if body.w >= 96 then
+                    let ratio =
+                      effective_split_ratio_for_width ~total_w:body.w ~base:0.54 m
+                    in
+                    split_h_ratio ~gap:gap_h body ratio
                   else split_v_ratio ~gap:gap_v body 0.52
                 in
                 [ a; b ]
             | Nav.Work_schedules ->
                 let a, b =
-                  if br.w >= 96 then split_h_ratio ~gap:gap_h br 0.60
+                  if br.w >= 96 then
+                    let ratio =
+                      effective_split_ratio_for_width ~total_w:br.w ~base:0.60 m
+                    in
+                    split_h_ratio ~gap:gap_h br ratio
                   else split_v_ratio ~gap:gap_v br 0.58
                 in
                 [ a; b ]
             | Nav.Work_inbox ->
-                let a, b = split2 ~left_ratio:0.42 ~top_ratio:0.45 br in
+                let base_ratio =
+                  match m.work.inbox_subview with
+                  | Work_store.Inbox_rules -> 0.56
+                  | Work_store.Inbox_history -> 0.42
+                  | Work_store.Inbox_queue ->
+                      if
+                        Option.is_some
+                          (Attention.current_filtered_item
+                             ~query:m.work.filter_query m.attention)
+                      then 0.42
+                      else 0.56
+                in
+                let left_ratio =
+                  effective_split_ratio_for_width ~total_w:br.w ~base:base_ratio m
+                in
+                let a, b = split2 ~left_ratio ~top_ratio:0.45 br in
                 [ a; b ]
             | Nav.Work_candle_scorecard ->
                 let kpi_h = if br.h >= 22 then 5 else 0 in
@@ -1965,38 +2065,42 @@ let pane_rects m =
                     ~h:(max 0 (br.h - kpi_h))
                 in
                 let left_r =
-                  if main_r.w >= 110 then fst (split_h_ratio ~gap:gap_h main_r 0.62)
+                  if main_r.w >= 96 then
+                    let ratio =
+                      effective_split_ratio_for_width ~total_w:main_r.w
+                        ~base:0.56 m
+                    in
+                    fst (split_h_ratio ~gap:gap_h main_r ratio)
                   else main_r
                 in
                 let bal_r, ev_r = split_v_ratio ~gap:gap_v left_r 0.54 in
                 [ bal_r; ev_r ]
             | Nav.Work_harness ->
-                let a, b = split2 ~left_ratio:0.48 ~top_ratio:0.48 br in
+                let left_ratio =
+                  effective_split_ratio_for_width ~total_w:br.w ~base:0.48 m
+                in
+                let a, b = split2 ~left_ratio ~top_ratio:0.48 br in
                 [ a; b ])
         | Nav.Knowledge ->
-            let a, b = split2 ~left_ratio:0.46 ~top_ratio:0.48 br in
+            let base, min_ratio, max_ratio, top_ratio =
+              match m.knowledge.active_tab with
+              | Nav.Knowledge_board -> (0.48, 0.24, 0.72, 0.54)
+              | Nav.Knowledge_wiki -> (0.38, 0.24, 0.62, 0.48)
+              | Nav.Knowledge_artifacts -> (0.44, 0.24, 0.72, 0.48)
+              | Nav.Knowledge_memory -> (0.48, 0.24, 0.72, 0.48)
+            in
+            let left_ratio =
+              effective_split_ratio_for_width ~total_w:br.w ~base ~min_ratio
+                ~max_ratio m
+            in
+            let a, b = split2 ~left_ratio ~top_ratio br in
             [ a; b ]
         | Nav.Keepers ->
             if Rbac.is_multi_account m.auth_session then
               let l, r = split_h_ratio ~gap:gap_h br 0.36 in
               [ l; r ]
             else
-              let left_w =
-                let d = clamp_split_ratio_delta m.nav.split_ratio_delta in
-                if Float.equal d 0.0 then
-                  if equal_breakpoint m.breakpoint Wide then
-                    min 48 (max 34 (br.w * 34 / 100))
-                  else min 42 (max 32 (br.w * 38 / 100))
-                else
-                  let ratio =
-                    effective_split_ratio ~base:0.36 ~min_ratio:0.24
-                      ~max_ratio:0.56 m
-                  in
-                  let avail = max 0 (br.w - gap_h) in
-                  max 28
-                    (min (max 28 (avail - 36))
-                       (int_of_float (Float.floor (float_of_int avail *. ratio))))
-              in
+              let left_w = keeper_split_left_width ~total_w:br.w ~gap:gap_h m in
               let lw = min br.w left_w in
               let l = Rect.make ~x:br.x ~y:br.y ~w:lw ~h:br.h in
               let r =
@@ -2008,7 +2112,27 @@ let pane_rects m =
                 [ l; rl; rr ]
               else [ l; r ]
         | Nav.Runtime -> (
-            let a, b = split2 ~left_ratio:0.48 ~top_ratio:0.48 br in
+            let base, top_ratio =
+              match m.runtime.active_tab with
+              | Nav.Runtime_quotas_credits -> (0.46, 0.48)
+              | Nav.Runtime_efficiency_spend -> (0.48, 0.48)
+              | Nav.Runtime_failover_lanes -> (0.56, 0.54)
+              | Nav.Runtime_fusion -> (0.44, 0.46)
+              | Nav.Runtime_tools_usage -> (
+                  match m.runtime.tools_subview with
+                  | Runtime_store.Tools_prompts_presets -> (0.46, 0.48)
+                  | Runtime_store.Tools_usage_calls -> (0.62, 0.48)
+                  | Runtime_store.Tools_keeper_skills
+                  | Runtime_store.Tools_quality_gate ->
+                      (0.52, 0.50)
+                  | Runtime_store.Tools_catalog_tree -> (0.48, 0.48))
+              | Nav.Runtime_connectors -> (0.50, 0.52)
+              | Nav.Runtime_addons_browser -> (0.52, 0.50)
+            in
+            let left_ratio =
+              effective_split_ratio_for_width ~total_w:br.w ~base m
+            in
+            let a, b = split2 ~left_ratio ~top_ratio br in
             match m.runtime.active_tab with
             | Nav.Runtime_connectors ->
                 let list, bindings =
@@ -2030,21 +2154,50 @@ let pane_rects m =
                 let _, body = split_v_fixed ~gap:gap_v br top_h in
                 let a, b =
                   split_h_ratio ~gap:gap_h body
-                    (effective_split_ratio ~base:0.60 m)
+                    (effective_split_ratio_for_width ~total_w:body.w ~base:0.60 m)
                 in
                 [ a; b ]
-            | Nav.Infra_activity_logs when n = 3 ->
-                let left, rest = split_h_ratio ~gap:gap_h br 0.42 in
-                let mid, right = split_h_ratio ~gap:gap_h rest 0.58 in
-                [ left; mid; right ]
+            | Nav.Infra_activity_logs when n = 3 -> (
+                let left_r, mid_r =
+                  activity_logs_three_pane_ratios ~total_w:br.w m
+                in
+                match
+                  Masc_tui_ui.Layout.split_h ~gap:gap_h br
+                    [
+                      Masc_tui_ui.Layout.Ratio left_r;
+                      Masc_tui_ui.Layout.Ratio mid_r;
+                      Masc_tui_ui.Layout.Flex 1;
+                    ]
+                with
+                | [ left; mid; right ] -> [ left; mid; right ]
+                | _ ->
+                    let left, rest = split_h_ratio ~gap:gap_h br left_r in
+                    let mid, right = split_h_ratio ~gap:gap_h rest 0.64 in
+                    [ left; mid; right ])
             | Nav.Infra_repos_changes when n = 3 ->
-                let left, right = split_h_ratio ~gap:gap_h br 0.42 in
+                let ratio =
+                  effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
+                in
+                let left, right = split_h_ratio ~gap:gap_h br ratio in
                 let l_top, l_bot = split_v_ratio ~gap:gap_v left 0.52 in
                 [ l_top; l_bot; right ]
-            | Nav.Infra_code
-            | Nav.Infra_activity_logs
+            | Nav.Infra_code ->
+                let left_ratio =
+                  effective_split_ratio_for_width ~total_w:br.w ~base:0.32 m
+                in
+                let a, b = split2 ~left_ratio ~top_ratio:0.42 br in
+                [ a; b ]
+            | Nav.Infra_activity_logs ->
+                let left_ratio =
+                  effective_split_ratio_for_width ~total_w:br.w ~base:0.62 m
+                in
+                let a, b = split2 ~left_ratio ~top_ratio:0.56 br in
+                [ a; b ]
             | Nav.Infra_repos_changes ->
-                let a, b = split2 ~left_ratio:0.46 ~top_ratio:0.48 br in
+                let left_ratio =
+                  effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
+                in
+                let a, b = split2 ~left_ratio ~top_ratio:0.46 br in
                 [ a; b ]))
 
 let active_focus_scope m =

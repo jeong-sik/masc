@@ -389,9 +389,12 @@ let split_long_word ~max_width word =
   loop 0 [] clusters
 
 let wrap_text ~width text =
-  let w = max 8 width in
+  let w = max 1 width in
   let wrap_one_line raw =
-    let clean = Grapheme.sanitize_controls raw in
+    let normalized =
+      String.map (function '\r' | '\t' -> ' ' | c -> c) raw
+    in
+    let clean = Grapheme.sanitize_controls normalized in
     let words = String.split_on_char ' ' clean in
     let rec loop cur cur_w acc = function
       | [] ->
@@ -421,21 +424,42 @@ let wrap_text ~width text =
   if lines = [] then [ "" ] else lines
 
 let wrap_prefixed ~width ~first_prefix ~cont_prefix text =
-  let pw = Grapheme.display_width first_prefix in
-  let inner_w = max 8 (width - pw) in
+  let width = max 1 width in
+  let fp_w = Grapheme.display_width first_prefix in
+  let cp_w = Grapheme.display_width cont_prefix in
+  let max_prefix_w = max 0 (width - 1) in
+  let eff_first, eff_cont =
+    if fp_w <= max_prefix_w && cp_w <= max_prefix_w then (first_prefix, cont_prefix)
+    else
+      ( Grapheme.truncate_to_width ~max_width:max_prefix_w ~ellipsis:"" first_prefix
+      , Grapheme.truncate_to_width ~max_width:max_prefix_w ~ellipsis:"" cont_prefix )
+  in
+  let pw = max (Grapheme.display_width eff_first) (Grapheme.display_width eff_cont) in
+  let inner_w = max 1 (width - pw) in
   match wrap_text ~width:inner_w text with
-  | [] -> [ first_prefix ]
+  | [] -> [ eff_first ]
   | first :: rest ->
-      (first_prefix ^ first) :: List.map (fun l -> cont_prefix ^ l) rest
+      (eff_first ^ first) :: List.map (fun l -> eff_cont ^ l) rest
 
 let wrap_preformatted_line ~width ~prefix line =
-  let pw = Grapheme.display_width prefix in
-  let inner_w = max 8 (width - pw) in
-  let clean = Grapheme.sanitize_controls line in
-  if String.equal clean "" then [ prefix ]
+  let width = max 1 width in
+  let max_prefix_w = max 0 (width - 1) in
+  let eff_prefix =
+    if Grapheme.display_width prefix <= max_prefix_w then prefix
+    else Grapheme.truncate_to_width ~max_width:max_prefix_w ~ellipsis:"" prefix
+  in
+  let pw = Grapheme.display_width eff_prefix in
+  let inner_w = max 1 (width - pw) in
+  let expanded =
+    if String.contains line '\t' then
+      String.concat "    " (String.split_on_char '\t' line)
+    else line
+  in
+  let clean = Grapheme.sanitize_controls expanded in
+  if String.equal clean "" then [ eff_prefix ]
   else
     split_long_word ~max_width:inner_w clean
-    |> List.map (fun piece -> prefix ^ piece)
+    |> List.map (fun piece -> eff_prefix ^ piece)
 
 let compute_col_widths ~max_total rows =
   let ncols =
@@ -443,23 +467,25 @@ let compute_col_widths ~max_total rows =
   in
   if ncols = 0 then [||]
   else
-    let widths = Array.make ncols 1 in
-    List.iter
-      (fun row ->
-        List.iteri
-          (fun i (c : cell) ->
-            if i < ncols then
-              let clean = Grapheme.sanitize_controls c.text in
-              widths.(i) <- max widths.(i) (Grapheme.display_width clean))
-          row)
-      rows;
     let sep_total = max 0 (ncols - 1) * 3 in
-    let budget = max ncols (max_total - sep_total) in
-    let sum = Array.fold_left ( + ) 0 widths in
-    if sum <= budget then widths
+    if max_total < ncols + sep_total then [||]
     else
-      let per = max 4 (budget / ncols) in
-      Array.map (fun w -> min w per) widths
+      let widths = Array.make ncols 1 in
+      List.iter
+        (fun row ->
+          List.iteri
+            (fun i (c : cell) ->
+              if i < ncols then
+                let clean = Grapheme.sanitize_controls c.text in
+                widths.(i) <- max widths.(i) (Grapheme.display_width clean))
+            row)
+        rows;
+      let content_widths =
+        Array.to_list widths
+        |> List.map (fun max_content ->
+               { Layout.min_content = 1; max_content = max 1 max_content })
+      in
+      Array.of_list (Layout.fit_content ~total:max_total ~gap:3 content_widths)
 
 let pad_cell ~width text =
   let clean = Grapheme.sanitize_controls text in
@@ -480,7 +506,7 @@ let max_html_render_cache_total_bytes = 4 * 1024 * 1024
 
 let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
     source =
-  let width = max 12 width in
+  let width = max 4 width in
   let bg = Color.of_rgb theme.surface_1 in
   let pre_bg = Color.of_rgb theme.surface_0 in
   let body_st = Typography.primary ~bg theme in
@@ -548,7 +574,26 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
     | Table rows ->
         let widths = compute_col_widths ~max_total:width rows in
         let ncols = Array.length widths in
-        if ncols = 0 then []
+        if ncols = 0 then
+          (* Too many columns for side-by-side table at [width]: stack each row's
+             cells cleanly so no column clips past the right edge. *)
+          let rule_str =
+            String.concat "" (List.init (max 1 width) (fun _ -> "\xe2\x94\x80"))
+          in
+          List.concat_map
+            (fun cells ->
+              let is_hdr = List.exists (fun (c : cell) -> c.heading) cells in
+              let st = if is_hdr then th_st else body_st in
+              let cell_lines =
+                List.concat_map
+                  (fun (c : cell) ->
+                    wrap_prefixed ~width ~first_prefix:"\xe2\x94\x82 "
+                      ~cont_prefix:"  " c.text
+                    |> List.map (mk st))
+                  cells
+              in
+              mk sep_st rule_str :: cell_lines)
+            rows
         else
           let sep = " \xe2\x94\x82 " in
           let rule_str =
@@ -614,7 +659,7 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
   | _ -> rendered
 
 let render_lines ~(theme : Theme.t) ~width ~lang ?(search_query = "") source =
-  let width = max 12 width in
+  let width = max 4 width in
   let src_bytes = String.length source in
   if src_bytes > max_html_render_cache_entry_bytes then
     render_lines_uncached ~theme ~width ~lang ~search_query source

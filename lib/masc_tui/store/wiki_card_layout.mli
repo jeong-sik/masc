@@ -17,8 +17,10 @@ type frame = {
       (** Whether the page card may show its TOC and backlinks rail. *)
 }
 
-val frame : zoomed:bool -> Layout.breakpoint -> Rect.t -> frame
-(** Split the Wiki tab area [rect] into the bar and the two cards. *)
+val frame : ?split_ratio_delta:float -> zoomed:bool -> Layout.breakpoint -> Rect.t -> frame
+(** Split the Wiki tab area [rect] into the bar and the two cards. Optional
+    [split_ratio_delta] shifts the horizontal split ratio while clamping both
+    panes to readable minimum widths. *)
 
 type page_body =
   | Rail of { prose : Rect.t; rule : Rect.t; rail : Rect.t }

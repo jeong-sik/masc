@@ -102,3 +102,17 @@
   masc.sse_event
   yojson
   alcotest))
+
+(test
+ (name test_extreme_payload_layout)
+ (modules test_extreme_payload_layout)
+ (libraries
+  masc_tui_core
+  masc_tui_keymap
+  masc_tui_protocol
+  masc_tui_store
+  masc_tui_term
+  masc_tui_ui
+  masc_tui_screens_core
+  yojson
+  alcotest))

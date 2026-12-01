@@ -2812,7 +2812,9 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           let cols_r =
             Layout.split_h ~gap:gap_x main_r
               [
-                Layout.Ratio (Model.effective_split_ratio ~base:0.46 model);
+                Layout.Ratio
+                  (Model.effective_split_ratio_for_width ~total_w:main_r.w
+                     ~base:0.46 model);
                 Layout.Flex 1;
               ]
           in

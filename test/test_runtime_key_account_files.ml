@@ -34,8 +34,12 @@ let rec remove_tree path =
 let with_root run () =
   Eio_main.run (fun env ->
     let root = Unix.realpath (Filename.temp_dir ~perms:0o700 "key-account-" "") in
-    Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
-      run env root))
+    let previous_umask = Unix.umask 0o077 in
+    Fun.protect
+      ~finally:(fun () ->
+        ignore (Unix.umask previous_umask : int);
+        remove_tree root)
+      (fun () -> run env root))
 
 let home root id =
   ok (Layout.home ~runtime_root:root Layout.Claude_home
@@ -132,9 +136,24 @@ let test_fifo =
         watch);
     check bool "removal never opens the FIFO" false !opened)
 
+let test_partial_rotation =
+  with_root (fun _ root ->
+    if Unix.geteuid () = 0 then skip () else (
+      make root account;
+      let stuck = Filename.concat (key_dir root account) "0-stuck" in
+      Unix.mkdir stuck 0o700;
+      Out_channel.with_open_text (Filename.concat stuck "old") (fun f -> Out_channel.output_string f "old");
+      Unix.chmod stuck 0o500;
+      (match Files.replace ~runtime_root:root ~account_id:account ~generation:next (key rotated) with
+       | Ok (Files.Other_keys_left _) -> ()
+       | _ -> fail "rotation did not report the old file it could not remove");
+      check string "new key survives partial cleanup" rotated (read root account next);
+      check bool "sweep continues to the first generation" false
+        (Sys.file_exists (key_path root account first))))
+
 let test_removal_stages =
   with_root (fun _ root ->
-    if Unix.geteuid () <> 0 then (
+    if Unix.geteuid () = 0 then skip () else (
       make root account;
       let folder = key_dir root account in
       let account_home = home root account in
@@ -160,5 +179,6 @@ let () =
       ; test_case "refuse a client directory readable by its group" `Quick test_private_home
       ; test_case "keep symlink targets intact" `Quick test_symlink
       ; test_case "skip FIFO in place of key directory" `Quick test_fifo
+      ; test_case "continue rotation after an old file fails to unlink" `Quick test_partial_rotation
       ; test_case "report the stage that failed" `Quick test_removal_stages
       ] ]

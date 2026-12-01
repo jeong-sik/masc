@@ -104,7 +104,7 @@ Keeper가 답변이나 승인을 기다리고 있다면 TUI의 [승인 대기열
 
 ### 소스에서
 
-Git, opam, C 개발 도구, Python 3, Node.js 22.13 이상(22.x), Corepack과 native 라이브러리를 먼저 설치합니다.
+Git, opam, C 개발 도구, Python 3, Node.js 22.13 이상(22.x 또는 24.x), Corepack과 native 라이브러리를 먼저 설치합니다.
 
 - Debian/Ubuntu: `pkg-config m4 libgmp-dev libssl-dev libzstd-dev
   libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev`.

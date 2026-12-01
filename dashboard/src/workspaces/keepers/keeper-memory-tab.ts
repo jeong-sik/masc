@@ -329,6 +329,15 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
       <!-- Memory OS Internals (4 Sections) -->
       <${KeeperReadNotice} label="Memory OS 내부 상태" read=${internalsRead} />
       ${internals && (() => {
+        const { compaction } = internals
+        const compactionDetail = compaction.read_error ?? (compaction.present
+          ? [
+              `archived ${compaction.archived_turns_count}`,
+              `observations ${compaction.observations_count}`,
+              compaction.archived_epochs_through === null ? null : `archived through epoch ${compaction.archived_epochs_through}`,
+              compaction.covers_through_turn === null ? null : `covers ${compaction.covers_through_turn}`,
+            ].filter(part => part !== null).join(' · ')
+          : null)
         const writerStateLabel = summarizeMemoryValue(internals.librarian_molt.writer_state)
         const pendingMoltLabel = summarizeMemoryValue(internals.librarian_molt.pending_molt)
         return html`
@@ -336,20 +345,18 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
             <div class="kp-kv-box">
               <span class="kp-kv-k">Compaction</span>
               <span class="kp-kv-v">
-                ${internals.compaction.read_error
+                ${compaction.read_error
                   ? '⚠ 읽기 오류'
-                  : internals.compaction.present
-                    ? `${internals.compaction.epoch_count} epochs`
+                  : compaction.present
+                    ? `${compaction.epoch_count} epochs`
                     : '없음'}
               </span>
-              <span
-                class=${internals.compaction.read_error ? 'kp-roster-sub kp-wrap-text' : 'kp-roster-sub'}
-                title=${internals.compaction.read_error ?? `archived ${internals.compaction.archived_turns_count} · verified ${internals.compaction.verified_facts_count}`}
+              ${compactionDetail !== null && html`<span
+                class=${compaction.read_error ? 'kp-roster-sub kp-wrap-text' : 'kp-roster-sub'}
+                title=${compactionDetail}
               >
-                ${internals.compaction.read_error
-                  ? internals.compaction.read_error
-                  : `archived ${internals.compaction.archived_turns_count} · verified ${internals.compaction.verified_facts_count}`}
-              </span>
+                ${compactionDetail}
+              </span>`}
             </div>
             <div class="kp-kv-box">
               <span class="kp-kv-k">Canonical Turns</span>

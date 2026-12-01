@@ -549,9 +549,9 @@ export interface KeeperMemoryOsInternalsData {
     readonly archived_turns_count: number
     readonly anchor_bytes: number
     readonly latest_epoch_id: number | null
-    readonly verified_facts_count: number
-    readonly decisions_count: number
-    readonly open_threads_count: number
+    readonly covers_through_turn: string | null
+    readonly archived_epochs_through: number | null
+    readonly observations_count: number
     readonly read_error: string | null
   }
   readonly canonical_turns: {

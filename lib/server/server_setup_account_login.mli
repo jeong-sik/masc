@@ -50,7 +50,8 @@ type person_refusal =
           is used only through the provider its login names
           ({!Runtime_account_runtime.of_template}). *)
   | No_login of Server_runtime_setup_actions.error
-      (** The provider has no official-client login, as a server over HTTP. *)
+      (** The provider has no official-client login or its executable path
+          could not be resolved for this login. *)
   | Copy_without_owner
       (** Antigravity: its credential copy lives in the setup registry, which
           has no owner. *)
@@ -65,13 +66,18 @@ val person_refusal_message : person_refusal -> string
 (** The login a person may start for [integration_id]: a provider runtime.toml
     declares, whose login target resolves, of a client that keeps its
     credential in the home of the account. {!start} asks this of a person
-    before any login starts, and the list of what a person may connect
-    ({!Server_person_integrations.of_config}) holds the providers it allows.
-    An operator's login is not judged by it. *)
+    before any login starts. The list of what a person may connect uses
+    {!person_client} without resolving the executable. *)
 val person_target :
   Runtime_schema.config ->
   integration_id:string ->
   (Server_runtime_setup_actions.login_target, person_refusal) result
+
+(** The client offered to a person, before executable lookup. *)
+val person_client :
+  Runtime_schema.config ->
+  integration_id:string ->
+  (Runtime_setup_login_client.client, person_refusal) result
 
 val start : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit

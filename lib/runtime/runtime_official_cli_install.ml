@@ -1,4 +1,11 @@
 type client = Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Muse_code | Grok_build
+type path_error = Working_directory_unavailable of Unix.error
+
+let path_error_message (Working_directory_unavailable error) =
+  Printf.sprintf "Cannot anchor the official client path to the working directory: %s."
+    (Unix.error_message error)
+
+open Result.Syntax
 let name = function
   | Codex -> "codex"
   | Claude -> "claude"
@@ -58,6 +65,14 @@ let install_dir_variable = function
   | Grok_build -> Some "GROK_BIN_DIR"
   | Claude | Antigravity -> None
 
+let absolute_path path =
+  if Filename.is_relative path then
+    match Unix.getcwd () with
+    | cwd -> Ok (Filename.concat cwd path)
+    | exception Unix.Unix_error (error, _, _) -> Error (Working_directory_unavailable error)
+  else Ok path
+;;
+
 (* Where the vendor installer writes the client: the client's install
    directory variable when it is set, else ~/.local/bin (and ~/.cargo/bin for
    uv-installed ACP clients such as vibe-acp and kimi, ~/.grok/bin for Grok
@@ -65,16 +80,14 @@ let install_dir_variable = function
    variable's directory when it is set, so no other directory is searched
    then. *)
 let vendor_directories client =
-  let explicit =
+  let+ explicit =
     match Option.bind (install_dir_variable client) Env_config_core.raw_value_opt with
     | Some path when String.trim path <> "" ->
-      (* Vendor installers accept relative destinations against setup's cwd.
-         Persist that same destination as an absolute spelling: the eventual
-         native process runs from another workspace. Do not resolve symlinks. *)
-      [ if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path ]
-    | Some _ | None -> []
+      (* Keep the vendor's spelling, including links, when anchoring it. *)
+      Result.map List.singleton (absolute_path path)
+    | Some _ | None -> Ok []
   in
-  let home_fallbacks =
+  let home_fallbacks () =
     match Env_config_core.raw_value_opt "HOME" with
     | Some home ->
       let local_bin = Filename.concat home ".local/bin" in
@@ -88,40 +101,39 @@ let vendor_directories client =
   match client, explicit with
   | (Codex | Muse_code | Grok_build), _ :: _ -> explicit
   | (Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Muse_code | Grok_build), _ ->
-    explicit @ home_fallbacks
+    explicit @ home_fallbacks ()
 ;;
 
-(* Explicit relative paths belong to the materialization cwd, not the later
-   native workspace. Keep their symlink spelling for vendor updates. *)
-let explicit_path command =
-  if String.contains command '/' && Filename.is_relative command
-  then Filename.concat (Sys.getcwd ()) command
-  else command
+let locate_bare client command =
+  let first_in directories =
+    List.find_map (fun directory -> runnable (Filename.concat directory command)) directories
+  in
+  match first_in (path_directories ()) with
+  | Some path -> Ok (Some path)
+  | None when String.equal command (name client) -> Result.map first_in (vendor_directories client)
+  | None -> Ok None
 ;;
 
 let locate client ~command =
-  if String.contains command '/'
-  then runnable (explicit_path command)
-  else (
-    let first_in directories =
-      List.find_map (fun directory -> runnable (Filename.concat directory command)) directories
-    in
-    match first_in (path_directories ()) with
-    | Some path -> Some path
-    | None ->
-      if String.equal command (name client) then first_in (vendor_directories client) else None)
+  let result =
+    if String.contains command '/'
+    then Result.map runnable (absolute_path command)
+    else locate_bare client command
+  in
+  match result with
+  | Ok located -> located
+  | Error (Working_directory_unavailable _) -> None
 ;;
 
 let executable client = locate client ~command:(name client)
 
 let spawn_path client ~command =
-  match locate client ~command with
-  | Some path -> path
-  | None -> explicit_path command
+  if String.contains command '/'
+  then absolute_path command
+  else Result.map (Option.value ~default:command) (locate_bare client command)
 ;;
 
 let install ~run client =
-  let open Result.Syntax in
   try
     let directory = Filename.temp_dir "masc-official-client-install-" "" in
     Eio_guard.protect
@@ -141,7 +153,8 @@ let install ~run client =
       else (
         let* () = run [shell; path]
           |> Result.map_error (fun _ -> "The vendor installer did not complete. Review its terminal output and retry.") in
-        match executable client with
+        let* located = locate_bare client (name client) |> Result.map_error path_error_message in
+        match located with
         | None -> Error "The installer finished, but the client executable was not found. Use its official instructions or retry."
         | Some path -> run [path; "--version"]
           |> Result.map_error (fun _ -> "The installed client could not start. Review the vendor's system requirements.")))

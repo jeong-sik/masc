@@ -216,7 +216,7 @@ default = "claude_code.claude-sonnet-5"
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
-command = "/nonexistent/claude"
+command = "./nonexistent/claude"
 is-non-interactive = true
 
 [providers.local]
@@ -763,14 +763,30 @@ let test_turn () =
          Out_channel.with_open_bin
            (Filename.concat config Config_dir_resolver.runtime_toml_filename)
            (fun out -> output_string out offered_toml);
+         let gone = Filename.concat every_kind_base "gone" in
+         Unix.mkdir gone 0o700;
+         let original = Unix.getcwd () in
+         let listing =
+           Fun.protect ~finally:(fun () -> Unix.chdir original) (fun () ->
+             Unix.chdir gone;
+             Unix.rmdir gone;
+             let target =
+               Server_setup_account_login.person_target every_kind ~integration_id:"claude_code"
+             in
+             let missing_directory =
+               Server_setup_account_login.No_login
+                 (Executable_path_unavailable (Working_directory_unavailable Unix.ENOENT))
+             in
+             Alcotest.(check bool) "login reports a missing working directory" true
+               (target = Error missing_directory);
+             Server_person_integrations.answer ~base_path:every_kind_base)
+         in
          Alcotest.(check (pair int string))
-           "the models a person is offered and the one left out, with why"
+           "integration listing remains available when the login working directory is gone"
            ( 200
            , {|{"integrations":[{"integration_id":"claude_code","display_name":"Claude Code","connect":["login","key"],"models":["claude-sonnet-5","claude-opus-5"],"withheld":[{"model":"claude-notools","reason":"tools_not_declared"}],"calls":"allowed"},{"integration_id":"codex","display_name":"Codex","connect":["login"],"models":["gpt-5.5"],"withheld":[],"calls":"refused","refusal":"native_tools_reach_other_homes"}]}|}
            )
-           (let { R.status; headers = _; body } =
-              Server_person_integrations.answer ~base_path:every_kind_base
-            in
+           (let { R.status; headers = _; body } = listing in
             R.status_code status, body));
         (* Every binding of a provider is answered once, in the order it is
            declared: the one between two withheld ones is offered, a model

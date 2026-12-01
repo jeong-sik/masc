@@ -1,4 +1,6 @@
 type client = Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Muse_code | Grok_build
+type path_error = Working_directory_unavailable of Unix.error
+val path_error_message : path_error -> string
 val name : client -> string
 val source_url : client -> string
 
@@ -31,16 +33,18 @@ val source_url : client -> string
     A link is answered as the link, never its target: the Claude Code
     installer keeps [~/.local/bin/claude] as a link into a versioned
     directory that an update replaces. Reads PATH, HOME and the client's
-    install directory variable from the process environment at the call. *)
+    install directory variable from the process environment at the call.
+    A relative path whose working directory cannot be read also yields [None]. *)
 val locate : client -> command:string -> string option
 
 (** {!locate} for the client's own name. *)
 val executable : client -> string option
 
-(** What to spawn for a configured [command]: {!locate}'s answer, or
-    [command] when nothing is found, with explicit relative paths still
-    anchored to the lookup cwd so a later workspace cannot redirect them. *)
-val spawn_path : client -> command:string -> string
+(** What to spawn for a configured [command]. A path is anchored to the lookup
+    cwd so a later workspace cannot redirect it. A bare command with no match
+    is returned unchanged. If anchoring is necessary and the working directory
+    cannot be read, refuse before handing a command to a later workspace. *)
+val spawn_path : client -> command:string -> (string, path_error) result
 
 val install : run:(string list -> (unit, string) result) -> client -> (unit, string) result
 (** Execute only after explicit selection. Downloads the documented vendor script

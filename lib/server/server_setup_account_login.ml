@@ -130,21 +130,29 @@ let person_refusal_message = function
        host OS keyring/CLI store, which has no per-user isolation."
       (client_display_name client)
 
-let person_target config ~integration_id =
+let person_login_declaration config ~integration_id =
   match Authz_types.Integration_id.of_string integration_id with
   | Error _ -> Error Invalid_integration
   | Ok (_ : Authz_types.Integration_id.t) ->
     (match Runtime_schema.provider_of_id config integration_id with
      | None -> Error Not_declared
      | Some (_ : Runtime_schema.provider) ->
-       (match Server_runtime_setup_actions.login_target_of_config config ~integration_id with
+       (match Server_runtime_setup_actions.login_declaration_of_config config ~integration_id with
         | Error error -> Error (No_login error)
-        | Ok target ->
-          (match target.Server_runtime_setup_actions.client with
+        | Ok ((client, _) as declaration) ->
+          (match client with
            | Client.Antigravity -> Error Copy_without_owner
            | (Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp) as client ->
              Error (Host_keyring_without_owner client)
-           | Client.Codex | Client.Claude -> Ok target)))
+           | Client.Codex | Client.Claude -> Ok declaration)))
+
+let person_client config ~integration_id =
+  Result.map fst (person_login_declaration config ~integration_id)
+
+let person_target config ~integration_id =
+  let* client, command = person_login_declaration config ~integration_id in
+  Server_runtime_setup_actions.resolve_login_target client ~command
+  |> Result.map_error (fun error -> No_login error)
 
 (* What a confirmed login leaves behind. An operator's account is published to
    the setup registry, from which setup selects it (except OS-keyring ACP
@@ -208,25 +216,43 @@ let auth_hint_sender request ~login_id ~send =
 
 let start ~owner ~base_path ~body request reqd =
   let actor = actor_of owner in
+  let bad_request message = `Bad_request, message in
+  let target_error error =
+    let open Server_runtime_setup_actions in
+    let status = match error with
+      | Executable_path_unavailable _ -> status_of_error error
+      | Invalid_request | Configuration_unavailable _ | Network_unavailable
+      | Unsupported_connection | Disabled_connection | Credential_unavailable
+      | Discovery_failed _ | Save_failed _ | Account_refused _ -> `Bad_request
+    in
+    status, error_message error
+  in
   let prepared =
-    let* integration_id, reference = parse body in
+    let* integration_id, reference = parse body |> Result.map_error bad_request in
     let* config = Server_runtime_setup_actions.config ~base_path
-      |> Result.map_error Server_runtime_setup_actions.error_message in
+      |> Result.map_error target_error in
     let* target = match owner with
-      | Person _ -> person_target config ~integration_id |> Result.map_error person_refusal_message
+      | Person _ ->
+        person_target config ~integration_id
+        |> Result.map_error (function
+          | No_login error -> target_error error
+          | (Invalid_integration | Not_declared | Copy_without_owner
+            | Host_keyring_without_owner _) as refusal ->
+            bad_request (person_refusal_message refusal))
       | Operator _ ->
         Server_runtime_setup_actions.login_target_of_config config ~integration_id
-        |> Result.map_error Server_runtime_setup_actions.error_message in
+        |> Result.map_error target_error in
     let Server_runtime_setup_actions.{client; cli_path; spawn_path} = target in
     let* existing = match owner, reference with
       | (Operator _ | Person _), None -> Ok None
-      | Person _, Some _ -> Error person_reference_refused
+      | Person _, Some _ -> Error (bad_request person_reference_refused)
       | Operator _, Some reference -> Runtime_setup_accounts.resolve ~workspace:base_path ~integration_id ~cli_path reference
-          |> Result.map Option.some |> Result.map_error Runtime_setup_accounts.error_message in
+          |> Result.map Option.some
+          |> Result.map_error (fun error -> bad_request (Runtime_setup_accounts.error_message error)) in
     Ok (integration_id, client, cli_path, spawn_path, reference, existing)
   in
   match prepared, Eio_context.get_env_opt () with
-  | Error message, _ -> respond ~status:`Bad_request ~request reqd message
+  | Error (status, message), _ -> respond ~status ~request reqd message
   | Ok _, None -> respond ~status:`Service_unavailable ~request reqd "Login requires the server process environment."
   | Ok (integration_id, client, cli_path, spawn_path, reference, existing), Some env ->
     let account_key = match existing with
@@ -592,16 +618,14 @@ let person_runtime in_call person ~base_path ~binding =
       ~account_home:(Some account_home) ~account ~binding
     |> Result.map_error (template_error id) in
   let official_login () =
-    let* target =
-      Server_runtime_setup_actions.login_target_of_config config ~integration_id:template |> setup in
-    let client = target.Server_runtime_setup_actions.client in
+    let* client, _ =
+      Server_runtime_setup_actions.login_declaration_of_config config ~integration_id:template |> setup in
     let* account_home =
       Client.account_home ~runtime_root ~account_id:provider_account_id ~client |> unavailable in
     official_runtime ~account_home ~account:Runtime_account_runtime.Login in
   let official_key ~generation =
-    let* target =
-      Server_runtime_setup_actions.login_target_of_config config ~integration_id:template |> setup in
-    let client = target.Server_runtime_setup_actions.client in
+    let* client, _ =
+      Server_runtime_setup_actions.login_declaration_of_config config ~integration_id:template |> setup in
     (* The key is read before the home is looked at. A process that died
        between the record of the account and its files left neither, and
        that account answers that its key is missing (the same RFC, 3.3). *)

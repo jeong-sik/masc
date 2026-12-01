@@ -9,6 +9,7 @@ type error = Invalid_request | Configuration_unavailable of config_unread | Netw
   | Credential_unavailable | Discovery_failed of Runtime_model_discovery.error
   | Save_failed of Runtime_setup_batch.error
   | Account_refused of Runtime_account_access.refusal
+  | Executable_path_unavailable of Runtime_official_cli_install.path_error
 (** [Network_unavailable]: the route was reached on a server whose Eio context
     holds no network, so discovery cannot start. [Account_refused]: the
     access of this process refuses the account an HTTP connection would send
@@ -18,7 +19,8 @@ val status_of_error : error -> Httpun.Status.t
 (** 400 for a wrong request or selected connection, 403 when the access of
     this process refuses the account, 409 when the workspace revision or
     writer lock moved, 502 when the connected runtime answered badly, 503 when
-    this server cannot read its configuration or reach the network. *)
+    the server cannot read its configuration, reach the network, or resolve
+    the executable path. *)
 val discover : binary:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   base_path:string -> Yojson.Safe.t -> (Yojson.Safe.t,error) result
 (** Explicit native account/server metadata request only, not response/tool verification. *)
@@ -44,6 +46,11 @@ val login_target : base_path:string -> integration_id:string -> (login_target, e
     process moves to the account home. *)
 val login_target_of_config : Runtime_schema.config -> integration_id:string -> (login_target, error) result
 (** {!login_target} on a runtime.toml already read with {!config}. *)
+val login_declaration_of_config : Runtime_schema.config -> integration_id:string ->
+  (Runtime_setup_login_client.client * string, error) result
+(** The configured client and command spelling, before executable lookup. *)
+val resolve_login_target : Runtime_setup_login_client.client -> command:string ->
+  (login_target, error) result
 
 val config_path : base_path:string -> string
 (** The runtime.toml {!config} reads, [<base_path>/.masc/config/runtime.toml].

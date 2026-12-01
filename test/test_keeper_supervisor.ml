@@ -1153,6 +1153,7 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
                     { outcome_ref = "supervisor-ready-wake" })
          ; on_execution_settled =
              (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())
+         ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
          }
        in
        (match

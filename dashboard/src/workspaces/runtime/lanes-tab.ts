@@ -319,6 +319,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const [concurrencyDraft, setConcurrencyDraft] = useState<{
     runtimeId: string
     value: string
+    initialValue: string
     source: LaneConfigSource
   } | null>(null)
 
@@ -355,7 +356,8 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const laneEditActiveRef = useRef(false)
   laneEditActiveRef.current = lanePreview !== null || laneEditor !== null || laneDeleteConfirm !== null
-    || concurrencyDraft !== null || busy === 'lane-apply'
+    || (concurrencyDraft !== null && concurrencyDraft.value !== concurrencyDraft.initialValue)
+    || busy === 'api-concurrency' || busy === 'lane-apply'
 
   const loadFailover = (forceProbe = false, reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
@@ -1404,7 +1406,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                             const runtimeId = (event.target as HTMLSelectElement).value
                             const limit = runtimeById.get(runtimeId)?.api_max_concurrent
                             setConcurrencyDraft(rawConfig && limit != null
-                              ? { runtimeId, value: String(limit), source: rawConfig } : null)
+                              ? { runtimeId, value: String(limit), initialValue: String(limit), source: rawConfig } : null)
                           }}>
                           <option value="">런타임 선택</option>
                           ${resolvedData.runtimes.filter(rt => rt.api_max_concurrent != null).map(rt => html`
@@ -1414,7 +1416,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                       </label>
                       <span>같은 제공자 계정의 API 런타임이 이 한도를 공유해요.</span>
                       ${concurrencyDraft && !isCurrentLaneSource(concurrencyDraft.source) && html`
-                        <span role="status">설정이 바뀌었어요. 다른 항목을 선택했다가 다시 선택하세요.</span>
+                        <span role="status">설정이 바뀌었어요. 취소한 다음 런타임을 다시 선택하세요.</span>
                       `}
                       <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
                         <input type="number" min="1" step="1" required aria-label="동시 실행 한도"
@@ -1426,6 +1428,8 @@ export function LanesTab(props: WorkspaceViewProps) {
                           }} />
                         <button type="submit" class="btn-primary"
                           disabled=${busy !== null || !concurrencyDraft || !isCurrentLaneSource(concurrencyDraft.source)}>적용</button>
+                        <button type="button" class="btn-ghost" disabled=${!concurrencyDraft || busy !== null}
+                          onClick=${() => setConcurrencyDraft(null)}>취소</button>
                       </div>
                     </form>
                   `}

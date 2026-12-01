@@ -3339,7 +3339,7 @@ let api_concurrency_tables source (peers : t list) =
 let set_api_concurrency_if_revision ~runtime_id ~max_concurrent
     ~expected_source_revision =
   let invalid detail = Error (Config_edit_failed detail) in
-  let as_edit_error = Result.map_error (fun detail -> Config_edit_failed detail) in
+  let as_edit_error result = Result.map_error (fun detail -> Config_edit_failed detail) result in
   if max_concurrent <= 0 then invalid "max_concurrent must be a positive integer"
   else
     let* observation = load_config_observation () |> as_edit_error in

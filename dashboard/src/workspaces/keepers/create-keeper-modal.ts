@@ -29,6 +29,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const mountedRef = useRef(true)
   const modalRef = useRef<HTMLDivElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
+  const actionErrorRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(props.onClose)
   onCloseRef.current = props.onClose
 
@@ -78,6 +79,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     })
     return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    if (error) actionErrorRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
 
   const editableFields = useMemo(() => {
     if (!schema) return []
@@ -162,7 +167,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
           <button type="button" class="btn-ghost" onClick=${props.onClose}>닫기</button>
         </div>
 
-        ${error && html`<div class="ap-error" role="alert">${error}</div>`}
+        ${!schema && error && html`<div class="ap-error" role="alert">${error}</div>`}
 
         <label class="kp-kv-box">
           <span class="kp-kv-k">Keeper Name (필수)</span>
@@ -234,6 +239,9 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
           </div>
         `}
 
+        ${schema && error && html`
+          <div ref=${actionErrorRef} class="ap-error" role="alert">${error}</div>
+        `}
         <div class="kp-lifecycle-bar">
           <button type="button" class="btn-ghost" disabled=${busy || !schema} onClick=${() => void runPatch(true)}>
             Dry-Run Diff 미리보기

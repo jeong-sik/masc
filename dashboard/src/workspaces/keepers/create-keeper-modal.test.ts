@@ -62,7 +62,10 @@ describe('schema-driven Keeper creation drafts', () => {
       const input = await view.findByPlaceholderText(String(spec.default_value))
       fireEvent.input(input, { target: { value: invalid } })
       request(true)
-      expect((await view.findByRole('alert')).textContent).toContain(spec.full_key)
+      const alert = await view.findByRole('alert')
+      const apply = view.getByRole('button', { name: /Keeper 생성 적용/ })
+      expect(alert.textContent).toContain(spec.full_key)
+      expect(apply.parentElement?.previousElementSibling).toBe(alert)
       request(false)
       expect(postConfigPatchApi).not.toHaveBeenCalled()
 
@@ -79,6 +82,21 @@ describe('schema-driven Keeper creation drafts', () => {
       )
     },
   )
+
+  it('shows an apply rejection next to the action that submitted it', async () => {
+    schema([])
+    vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({
+      kind: 'server', message: 'keeper already exists', status: 409, code: null, retryable: false,
+    }))
+    const { view, request, onCreated } = form()
+    const apply = view.getByRole('button', { name: /Keeper 생성 적용/ })
+    await waitFor(() => expect(apply.hasAttribute('disabled')).toBe(false))
+    request(false)
+    const alert = await view.findByRole('alert')
+    expect(alert.textContent).toContain('keeper already exists')
+    expect(apply.parentElement?.previousElementSibling).toBe(alert)
+    expect(onCreated).not.toHaveBeenCalled()
+  })
 
   it('includes late writable fields from the schema and permits untouched defaults', async () => {
     const inventory = Array.from({ length: 12 }, (_, i) => field(`option_${i}`, 'string', 'default'))

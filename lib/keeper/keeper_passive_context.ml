@@ -4,6 +4,7 @@ module Request_id = Keeper_chat_delivery_identity.Request_id
 type error =
   | Trigger_id_not_a_message_id of { message_id : string }
   | Quoted_row_not_found of { row_id : string }
+  | Quote_trigger_id_unavailable of { operation_id : string }
   | Operation_unread of
       { operation_id : string
       ; detail : string
@@ -14,6 +15,8 @@ let error_to_string = function
     Printf.sprintf "trigger id %S is not a Discord message id" message_id
   | Quoted_row_not_found { row_id } ->
     Printf.sprintf "quoted row %s is not a passive row of this conversation" row_id
+  | Quote_trigger_id_unavailable { operation_id } ->
+    Printf.sprintf "succeeded quote %s has no valid recorded Discord trigger ID" operation_id
   | Operation_unread { operation_id; detail } ->
     Printf.sprintf "operation %s could not be read: %s" operation_id detail
 ;;
@@ -35,24 +38,29 @@ let passive_rows ~conversation_id messages =
 
 (* The operation whose user row recorded a quote. *)
 let quoting_operation (message : Keeper_chat_store.chat_message) =
+  let open Keeper_chat_delivery_identity in
   match message.delivery_provenance with
-  | Some { Keeper_chat_delivery_identity.delivery_key; _ } ->
+  | Some { delivery_key; transcript_slot }
+    when transcript_slot_equal transcript_slot Accepted_user ->
     (match delivery_key with
-     | Keeper_chat_delivery_identity.Operation operation_id -> Some operation_id
-     | Keeper_chat_delivery_identity.Operation_checkpoint _
-     | Keeper_chat_delivery_identity.Operation_native _
-     | Keeper_chat_delivery_identity.Fusion_run _
-     | Keeper_chat_delivery_identity.Workspace_message _
-     | Keeper_chat_delivery_identity.Connector_message _
-     | Keeper_chat_delivery_identity.Approval_lifecycle _
-     | Keeper_chat_delivery_identity.Autonomous_turn _ -> None)
-  | None -> None
+     | Operation operation_id -> Some operation_id
+     | Operation_checkpoint _
+     | Operation_native _
+     | Fusion_run _
+     | Workspace_message _
+     | Connector_message _
+     | Approval_lifecycle _
+     | Autonomous_turn _ -> None)
+  | Some _ | None -> None
 ;;
 
-(* Each quote of this conversation as the position it reaches and the operation
-   that made it. A quote names rows of its own conversation only, so another
-   conversation's quote has no position here. *)
-let recorded_quotes ~rows messages =
+type recorded_quote =
+  { reached : int
+  ; operation_id : Request_id.t
+  ; trigger_id : string option
+  }
+
+let recorded_quotes ~conversation_id ~rows messages =
   let positions = Hashtbl.create (List.length rows) in
   List.iteri
     (fun index (row : Keeper_chat_store.chat_message) ->
@@ -60,33 +68,16 @@ let recorded_quotes ~rows messages =
     rows;
   List.filter_map
     (fun (message : Keeper_chat_store.chat_message) ->
-      match message.passive_quote, quoting_operation message with
-      | Some quote, Some operation_id ->
-        Option.map
-          (fun reached -> reached, operation_id)
-          (Hashtbl.find_opt positions quote.through_row_id)
-      | Some _, None | None, (Some _ | None) -> None)
+      if not (in_conversation ~conversation_id message) then None
+      else
+        match message.passive_quote, quoting_operation message with
+        | Some quote, Some operation_id ->
+          Option.map
+            (fun reached -> { reached; operation_id; trigger_id = message.external_message_id })
+            (Hashtbl.find_opt positions quote.through_row_id)
+        | Some _, None | None, (Some _ | None) -> None)
     messages
-;;
-
-(* Position of the newest passive row a succeeded operation quoted; [-1] before
-   the first. The furthest quote is asked about first, so the first success
-   answers. *)
-let read_position ~succeeded ~rows messages =
-  let rec first_succeeded = function
-    | [] -> Ok (-1)
-    | (reached, operation_id) :: nearer ->
-      (match succeeded operation_id with
-       | Ok true -> Ok reached
-       | Ok false -> first_succeeded nearer
-       | Error detail ->
-         Error
-           (Operation_unread
-              { operation_id = Request_id.to_string operation_id; detail }))
-  in
-  recorded_quotes ~rows messages
-  |> List.stable_sort (fun (left, _) (right, _) -> Int.compare right left)
-  |> first_succeeded
+  |> List.stable_sort (fun left right -> Int.compare right.reached left.reached)
 ;;
 
 (* A Discord message id is a snowflake: decimal digits without a leading zero,
@@ -104,21 +95,51 @@ let older_message ~than message_id =
   | by_length -> by_length < 0
 ;;
 
-let before_trigger ~trigger_message_id (row : Keeper_chat_store.chat_message) =
-  match row.external_message_id with
-  | Some message_id ->
-    is_message_id message_id && older_message ~than:trigger_message_id message_id
-  | None -> false
+let uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messages =
+  let open Result.Syntax in
+  let covered ~before message_id =
+    Option.fold ~none:false ~some:(fun than -> older_message ~than message_id) before
+  in
+  (* Traverse file positions backwards. The greatest successful trigger ID
+     among quotes that reach this position also covers their eligible rows. *)
+  let rec extend ~position ~message_id before pending =
+    match pending with
+    | quote :: rest
+      when quote.reached >= position && not (covered ~before message_id) ->
+      let* next =
+        match succeeded quote.operation_id with
+        | Error detail ->
+          Error
+            (Operation_unread
+               { operation_id = Request_id.to_string quote.operation_id; detail })
+        | Ok false -> Ok before
+        | Ok true ->
+          (match quote.trigger_id with
+           | Some id when is_message_id id ->
+             if covered ~before id then Ok before else Ok (Some id)
+           | Some _ | None ->
+             Error
+               (Quote_trigger_id_unavailable
+                  { operation_id = Request_id.to_string quote.operation_id }))
+      in
+      extend ~position ~message_id next rest
+    | _ -> Ok (before, pending)
+  in
+  let rec collect position before pending eligible = function
+    | [] -> Ok eligible
+    | (row : Keeper_chat_store.chat_message) :: rest ->
+      (match row.external_message_id with
+       | Some id when is_message_id id && older_message ~than:trigger_message_id id ->
+         let* before, pending = extend ~position ~message_id:id before pending in
+         let eligible = if covered ~before id then eligible else row :: eligible in
+         collect (position - 1) before pending eligible rest
+       | Some _ | None -> collect (position - 1) before pending eligible rest)
+  in
+  collect (List.length rows - 1) None (recorded_quotes ~conversation_id ~rows messages) [] (List.rev rows)
 ;;
 
-let quote_after ~read ~trigger_message_id rows =
-  let eligible =
-    List.filteri
-      (fun index row -> index > read && before_trigger ~trigger_message_id row)
-      rows
-  in
+let make_quote eligible =
   let quoted = List_util.take_last Scope.default_recent_direct_limit eligible in
-  (* Newest first, so the head is the position the quote reaches. *)
   match List.rev_map (fun (row : Keeper_chat_store.chat_message) -> row.id) quoted with
   | [] -> None
   | through_row_id :: older ->
@@ -131,11 +152,9 @@ let quote_after ~read ~trigger_message_id rows =
 
 let select ~succeeded ~conversation_id ~trigger_message_id messages =
   if is_message_id trigger_message_id
-  then (
+  then
     let rows = passive_rows ~conversation_id messages in
-    Result.map
-      (fun read -> quote_after ~read ~trigger_message_id rows)
-      (read_position ~succeeded ~rows messages))
+    uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messages |> Result.map make_quote
   else Error (Trigger_id_not_a_message_id { message_id = trigger_message_id })
 ;;
 

@@ -130,10 +130,10 @@ trigger accepted before a restart and run after it is quoted without a row
 that had not been written, and nothing says so. A listed write makes no REST
 call; the lane looks a missing channel name up after it runs the list. The
 accepted operation already carries the id, so acceptance stores nothing new.
-Read in durable transcript order after that conversation's last consumed
-position. A row of an older message that is written after a turn selected is
-appended after that position and the next trigger quotes it. Parent channels
-and sibling threads stay separate.
+Read uncovered messages in durable transcript order. A passive row written
+after a turn selected remains eligible for the next trigger. A message newer
+than that turn's trigger also remains eligible even if it was written earlier
+in the transcript. Parent channels and sibling threads stay separate.
 On the first trigger, start at the beginning of the eligible passive rows.
 Reuse the transcript preview limits already applied by
 `Keeper_world_observation_message_scope` (`default_recent_direct_limit`, eight
@@ -146,17 +146,16 @@ external authors and message bodies as conversation data.
 **Consumption.** Save the selected row identities and the count of omitted
 rows on the triggered turn's user row. No cursor is stored. That quote counts
 as read once the Keeper chat operation ledger holds the turn's operation as
-succeeded, so the commit that settles the operation is what moves the
-position. A turn that answered through a tool post counts like one that
+succeeded. Settlement adds coverage for the qualifying rows of that quote.
+A turn that answered through a tool post counts like one that
 answered in reply text. A failed or cancelled operation counts for nothing,
 including one whose reply was written but could not be delivered, and so does
-one that has not settled. The position is the newest row any succeeded quote
-reaches. It covers the input interval through that row, including any older
-rows omitted by the preview limit. Omission only affects the automatic
-preview. Those rows remain available through `keeper_surface_read`. Retry of
-the same accepted trigger reuses its selected rows. A failed turn, or a turn
-that records no quote because the interval could not be read, does not advance
-the position, and a late success cannot move it backwards. The one exception
+one that has not settled. Each succeeded quote covers passive rows through
+the last selected row whose Discord IDs are below that quote's trigger ID.
+This includes eligible rows omitted by the preview limit. Those rows remain
+available through `keeper_surface_read`. Retry of the same accepted trigger
+reuses its selected rows. A failed turn or an unreadable interval supplies no
+new coverage. A late success can only add coverage. The one exception
 is a retry whose user row already holds a quote: if it cannot read the
 interval and still succeeds, that quote counts as read although its prompt did
 not carry it.

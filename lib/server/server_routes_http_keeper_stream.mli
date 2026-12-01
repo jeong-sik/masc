@@ -160,6 +160,77 @@ val keeper_chat_stream_request_headers : Httpun.Request.t -> Httpun.Headers.t
     adds no Content-Length to a streaming body, so the writer close is the
     only end of the response. *)
 
+(** {1 Operation runs shared with the RunAgentInput route} *)
+
+(** The frames that end an operation's run: the ends of the items its
+    journal left open, then {!For_testing.operation_run_end}. *)
+type run_close = { item_ends : Ag_ui.event list; run_end : Ag_ui.event }
+
+val operation_run_close :
+  base_path:string -> keeper_name:string -> Keeper_chat_operation.t -> run_close option
+(** What every path that ends a run sends -- the settle and queue-cancel
+    hooks to live and observer streams, the heartbeat, the end after a
+    replay -- so they agree (RFC-agui-1-0-conformance D2 「끊긴 item」). A
+    turn whose process stopped wrote no end; a restart requeues it when its
+    native call was active, and a cancel can settle it in the queue with
+    its items open. Their ends come first, stamped with the completion
+    time, with no position. A journal that cannot be read closes nothing,
+    after a warning. [None] while the operation is queued or running. *)
+
+val keeper_chat_idle :
+  operation:(unit -> Keeper_chat_operation.t option) ->
+  run_close:(Keeper_chat_operation.t -> run_close option) ->
+  queue_run_end:(run_close -> unit) ->
+  Server_sse_response.idle
+(** What a quiet stream's response does: sends a keepalive while the
+    operation is queued or running, queues the run's end and waits once it
+    settled, and waits when its record cannot be read or is not there
+    ([None]). *)
+
+val register_operation_live_sink :
+  base_path:string ->
+  keeper_name:string ->
+  operation_id:string ->
+  (position:Chat_frame_position.t option -> Ag_ui.event -> unit) ->
+  unit ->
+  unit
+(** Puts every event published for the operation from now on in the sink,
+    with its journal position. The returned function removes the sink. *)
+
+val read_operation :
+  base_path:string ->
+  keeper_name:string ->
+  operation_id:string ->
+  Keeper_owner.Chat_operation.Operation_id.t ->
+  Keeper_chat_operation.t option
+(** The operation record for the heartbeat, or [None] after a warning when it
+    cannot be read. *)
+
+val keeper_chat_max_queued_events : int
+(** Events a Keeper chat stream's queue holds before the stream ends, 4,096. *)
+
+val operation_run_state :
+  Keeper_chat_operation.state -> Keeper_chat_wire.Keeper_chat_wire_t.operation_state
+(** The acceptance state [RUN_STARTED] reports for an operation record. *)
+
+val admit_to_unstarted_keeper :
+  state:Mcp_server.server_state ->
+  base_path:string ->
+  keeper_name:string ->
+  Keeper_owner.Chat_operation.Operation_id.t ->
+  (unit, [> `Not_started | `Owner of Keeper_owner_registry.command_error ]) result
+(** [`Not_started] for a new message to a Keeper only an operator starts: it
+    is refused and writes nothing. An operation the store already holds is
+    admitted, so a client that sends its id again reads it back. *)
+
+val submit_refusal_frame :
+  keeper_name:string ->
+  operation_id:string ->
+  [ `Input of string | `Owner of Keeper_owner_registry.command_error | `Not_started ] ->
+  string
+(** The [RUN_ERROR] frame a refused submit answers with: the public failure,
+    with the detail logged under the same incident id. *)
+
 (** {1 SSE handler} *)
 
 val handle_keeper_chat_stream :
@@ -178,9 +249,9 @@ val handle_keeper_chat_stream :
     of the operation through {!Server_sse_pump}. The Keeper turn only puts
     its events in that stream's queue. While the stream is quiet the response
     itself writes the keepalive, or queues the run's end once the operation
-    settled ({!For_testing.keeper_chat_idle}). The stream ends after the
+    settled ({!keeper_chat_idle}). The stream ends after the
     run's end, which the operation record and its journal build
-    ({!For_testing.operation_run_close}), when the client is gone, when a frame
+    ({!operation_run_close}), when the client is gone, when a frame
     has waited 90 seconds for the socket, or when 4,096 events wait in the
     queue. The client then reconnects with [since_seq] and gets the
     journaled events back; a queued event whose journal append failed is
@@ -338,20 +409,7 @@ module For_testing : sig
       [RUN_ERROR] with the record's public failure code and message, stamped
       with the completion time. [None] while it is queued or running. *)
 
-  (** The frames that end an operation's run: the ends of the items its
-      journal left open, then {!operation_run_end}. *)
-  type run_close = { item_ends : Ag_ui.event list; run_end : Ag_ui.event }
 
-  val operation_run_close :
-    base_path:string -> keeper_name:string -> Keeper_chat_operation.t -> run_close option
-  (** What every path that ends a run sends -- the settle and queue-cancel
-      hooks to live and observer streams, the heartbeat, the end after a
-      replay -- so they agree (RFC-agui-1-0-conformance D2 「끊긴 item」). A
-      turn whose process stopped wrote no end; a restart requeues it when its
-      native call was active, and a cancel can settle it in the queue with
-      its items open. Their ends come first, stamped with the completion
-      time, with no position. A journal that cannot be read closes nothing,
-      after a warning. [None] while the operation is queued or running. *)
 
   (** What a Keeper chat stream's sending fiber takes from its queue. *)
   type chat_stream_item =
@@ -366,15 +424,6 @@ module For_testing : sig
   (** The frame the stream writes for an item: nothing for a position the replay
       already wrote, and the last frame for a run's end. *)
 
-  val keeper_chat_idle :
-    operation:(unit -> Keeper_chat_operation.t option) ->
-    run_close:(Keeper_chat_operation.t -> run_close option) ->
-    queue_run_end:(run_close -> unit) ->
-    Server_sse_response.idle
-  (** What a quiet stream's response does: sends a keepalive while the
-      operation is queued or running, queues the run's end and waits once it
-      settled, and waits when its record cannot be read or is not there
-      ([None]). *)
 
   val serve_accepted_chat :
     send:(string -> Server_sse_response.outcome) ->
@@ -480,13 +529,6 @@ module For_testing : sig
     base_path:string ->
     keeper_name:string ->
     operations:Keeper_chat_operation.t list ->
-    unit
-  val register_operation_live_sink :
-    base_path:string ->
-    keeper_name:string ->
-    operation_id:string ->
-    (position:Chat_frame_position.t option -> Ag_ui.event -> unit) ->
-    unit ->
     unit
 
   val publish_stream_events :

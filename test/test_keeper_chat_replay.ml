@@ -573,7 +573,7 @@ let test_live_events_queued_during_the_replay_follow_it () =
 let delta () = live_event_of_kind Live_delta
 
 (* A run's end with no item left open. *)
-let closing run_end = { Stream.For_testing.item_ends = []; run_end }
+let closing run_end = { Stream.item_ends = []; run_end }
 
 let failure =
   Ag_ui.run_error ~message:"failed" ~code:"failed" ()
@@ -678,10 +678,10 @@ let test_a_quiet_stream_follows_the_operation () =
       let queued = ref [] in
       let answer =
         idle_name
-          (Stream.For_testing.keeper_chat_idle
+          (Stream.keeper_chat_idle
              ~operation:(fun () -> Option.map operation state)
-             ~run_close:(Stream.For_testing.operation_run_close ~base_path ~keeper_name:"idle")
-             ~queue_run_end:(fun { Stream.For_testing.item_ends; run_end } ->
+             ~run_close:(Stream.operation_run_close ~base_path ~keeper_name:"idle")
+             ~queue_run_end:(fun { Stream.item_ends; run_end } ->
                queued :=
                  List.rev_append (List.map Ag_ui.chat_event_to_sse (item_ends @ [ run_end ])) !queued))
       in

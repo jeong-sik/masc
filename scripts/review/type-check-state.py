@@ -154,7 +154,8 @@ def classify(listing: object, head: str) -> CheckState:
             return Unreadable(f'completed run {number} has the conclusion {conclusion!r}')
 
 
-def _unproven_skip(compared: object, head: str, is_source: Callable[[str], bool]) -> str | None:
+def _unproven_skip(compared: object, head: str, is_source: Callable[[str], bool],
+                   changed_paths: Callable[[object], tuple[str, ...] | None]) -> str | None:
     """Why the files of `compare/{destination}...{head}` do not show a scope
     without sources, or None when they do. A moved file counts under both of
     its names."""
@@ -168,19 +169,18 @@ def _unproven_skip(compared: object, head: str, is_source: Callable[[str], bool]
         return (f'{TYPE_CHECK} was skipped and the scope changes {COMPARE_FILE_LIMIT} files '
                 f'or more, too many to list; {remedy}')
     for row in files:
-        changed = _fields(row)
-        name = changed.get('filename') if changed is not None else None
-        previous = changed.get('previous_filename') if changed is not None else None
-        if not isinstance(name, str) or not (previous is None or isinstance(previous, str)):
+        paths = changed_paths(row)
+        if paths is None:
             return f'{TYPE_CHECK} was skipped and a changed file has no readable name; {remedy}'
-        for path in (name, previous):
-            if path is not None and is_source(path):
+        for path in paths:
+            if is_source(path):
                 return f'{TYPE_CHECK} was skipped but the scope changes {path}; {remedy}'
     return None
 
 
 def hold_reason(state: CheckState, head: str, compared: Callable[[], object],
-                is_source: Callable[[str], bool]) -> str | None:
+                is_source: Callable[[str], bool],
+                changed_paths: Callable[[object], tuple[str, ...] | None]) -> str | None:
     """Why the worker must not reserve or request a merge of `head`, or None.
 
     `skipped` satisfies the required check, and it has two meanings: this
@@ -199,7 +199,7 @@ def hold_reason(state: CheckState, head: str, compared: Callable[[], object],
         case Succeeded():
             return None
         case Skipped():
-            return _unproven_skip(compared(), head, is_source)
+            return _unproven_skip(compared(), head, is_source, changed_paths)
         case Absent():
             return f'{TYPE_CHECK} has not been reported on {head[:12]}'
         case Unfinished(status=status):

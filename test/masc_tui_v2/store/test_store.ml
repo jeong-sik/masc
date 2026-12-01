@@ -9117,15 +9117,13 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
        (Knowledge_store.keeper_memory_facts_for ~keeper:"alpha"
           m_sse_other_journal.knowledge))
 
-(* Agent-core lifecycle events land in Infra activity as [CORE] rows;
-   provider streaming telemetry does not. *)
-let test_agent_core_activity_skips_only_telemetry () =
-  let deliver kind (m : Model.t) =
+let test_agent_core_activity_skips_provider_lifecycle () =
+  let deliver ?tool kind (m : Model.t) =
     let ev : Wire_observer.agent_core_event =
       {
         kind;
         agent = Some "alpha";
-        tool = None;
+        tool;
         task = None;
         turn = None;
         tool_use_id = None;
@@ -9163,9 +9161,15 @@ let test_agent_core_activity_skips_only_telemetry () =
   let m2 = deliver (Wire_observer.Agent_completed { elapsed_s = 3.5 }) m1 in
   Alcotest.(check int) "agent_completed adds one [CORE] row" (core_rows m1 + 1)
     (core_rows m2);
-  let m3 = deliver Wire_observer.Turn_started m2 in
-  Alcotest.(check int) "turn_started adds one [CORE] row" (core_rows m2 + 1)
-    (core_rows m3)
+  let m3 =
+    List.fold_left (fun m kind -> deliver kind m) m2
+      Wire_observer.[ Turn_started; Turn_ready; Turn_completed ]
+  in
+  Alcotest.(check int) "one provider call adds no activity rows" (core_rows m2)
+    (core_rows m3);
+  let m4 = deliver ~tool:"read_file" Wire_observer.Tool_completed m3 in
+  Alcotest.(check int) "tool completion still adds one [CORE] row"
+    (core_rows m3 + 1) (core_rows m4)
 
 let test_fetch_failure_lands_on_panel_slot () =
   let step_reply r (m : Model.t) =
@@ -26667,8 +26671,8 @@ let () =
             `Quick test_agui_chat_stream_lifecycle_15_bugs;
           Alcotest.test_case "Memory explorer: set_memory_diff_keeper, 5 fetches, modes/sort, reading, Observed isolation & SSE"
             `Quick test_memory_explorer_store_fetches_reading_and_sse;
-          Alcotest.test_case "Agent-core activity skips only telemetry" `Quick
-            test_agent_core_activity_skips_only_telemetry;
+          Alcotest.test_case "Agent-core activity skips provider lifecycle" `Quick
+            test_agent_core_activity_skips_provider_lifecycle;
           Alcotest.test_case "A failed fetch lands on the panel slot, keeping the last value"
             `Quick test_fetch_failure_lands_on_panel_slot;
           Alcotest.test_case "A failure is asked again for new parameters or another keeper"

@@ -708,16 +708,15 @@ let apply_agent_core (m : Model.t) (ev : Wire_observer.agent_core_event) =
           get_cmd m.epoch
             (Cmd.Get_asks { keeper = None; include_resolved = false });
         ] )
-  | Wire_observer.Telemetry ->
-      (* Provider streaming telemetry (first chunk, stream summary) arrives
-         several times a minute and no TUI view reads it, so it is not pushed
-         into the activity log. *)
+  | Wire_observer.Telemetry
+  | Wire_observer.Turn_started
+  | Wire_observer.Turn_ready
+  | Wire_observer.Turn_completed ->
+      (* A provider call's timing and lifecycle are available in its trace.
+         Keep the Activity feed for agent outcomes and tool observations. *)
       (m, [])
   | Wire_observer.Tool_called
   | Wire_observer.Tool_completed
-  | Wire_observer.Turn_started
-  | Wire_observer.Turn_ready
-  | Wire_observer.Turn_completed
   | Wire_observer.Agent_started
   | Wire_observer.Agent_completed _
   | Wire_observer.Agent_yielded _

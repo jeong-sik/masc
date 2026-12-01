@@ -4,7 +4,8 @@
  * Left:   Vercel-style Account & Workspace Switcher (`[Avatar · @principal (role) / Workspace ▾]`)
  *         — zero conflation with LLM Providers; workspace switch calls `selectWorkspace()` (bumps `sessionEpoch`).
  * Center: L1 Sub-Tabs (a workspace's sub-tabs, or a Keeper's entity tabs) + Global `[24h | 7d | 30d]` Time-Window Pill
- *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`).
+ *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`,
+ *         except on a page the session hides).
  * Right:  TUI Top Rail parity pills: `[⌘K]`, honest Provenance pill (`● LIVE SSE | ◐ SYNCED | ○ SNAPSHOT | STREAM_GAP`
  *         with build-commit/connection popover — killing the permanent amber top banner!), `[Inbox (N)]`,
  *         `[⌘T Queue&Ctx]`, `[I Incidents]`.
@@ -42,6 +43,7 @@ import {
   currentRoute,
   isAdminLockedForSession,
   isHiddenForSession,
+  isPathHiddenForSession,
   isSingleUserOnlyLockedForSession,
   navigate,
 } from '../routes/router'
@@ -618,7 +620,7 @@ export function TopBar(): VNode {
       `}
 
       <div class="ap-topbar-right">
-        ${route.supportsTimeWindow && (mobile
+        ${route.supportsTimeWindow && !isPathHiddenForSession(route.path, session) && (mobile
           ? html`
               <${PopoverMenu}
                 triggerLabel=${html`<span class="tnum">${win}</span>`}

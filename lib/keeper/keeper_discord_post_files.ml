@@ -1,0 +1,150 @@
+(* The stored attachments a Discord post carries, checked and made ready to
+   send. The Keeper's post tool and the operator's reply both use it. *)
+
+(* The Discord upload of one stored attachment. A stored name is already
+   sanitized by the store; an unnamed file is called by its digest, with the
+   extension its magic bytes prove, or ".bin" for an opaque binary. *)
+let discord_upload_of_attachment store id =
+  match
+    Attachment_store.get_meta store ~id, Attachment_store.get_bytes store ~id
+  with
+  | Error error, _ | _, Error error ->
+    Error
+      (Printf.sprintf "attachment %s: %s" id
+         (Attachment_store.get_error_to_string error))
+  | Ok None, _ | _, Ok None ->
+    Error (Printf.sprintf "attachment %s is not in the attachment store" id)
+  | Ok (Some (meta : Attachment_store.meta)), Ok (Some bytes) ->
+    let filename =
+      match meta.filename with
+      | Some name -> name
+      | None ->
+        let extension =
+          match Attachment_store.sniff_mime bytes with
+          | Some mime -> Attachment_store.extension_of_mime mime
+          | None -> ".bin"
+        in
+        meta.sha256 ^ extension
+    in
+    Discord_rest_client.upload ~filename ~media_type:meta.mime_type bytes
+    |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
+
+let discord_uploads store (first, rest) =
+  let open Result.Syntax in
+  let* first = discord_upload_of_attachment store first in
+  let* rest =
+    List.fold_right
+      (fun id acc ->
+         let* acc = acc in
+         let* upload = discord_upload_of_attachment store id in
+         Ok (upload :: acc))
+      rest (Ok [])
+  in
+  Ok (first, rest)
+
+let stored_bytes store id =
+  match Attachment_store.get_bytes store ~id with
+  | Ok (Some bytes) -> Ok bytes
+  | Ok None -> Error (Printf.sprintf "attachment %s is not in the attachment store" id)
+  | Error error ->
+    Error
+      (Printf.sprintf "attachment %s: %s" id (Attachment_store.get_error_to_string error))
+
+(* A voice message is sound, so its source is read by what its bytes are,
+   not by the name or type it was stored under. *)
+let voice_source_format id bytes =
+  match Attachment_store.sniff_mime bytes with
+  | Some Attachment_store.Audio_mpeg -> Ok Discord_voice_clip.Mp3
+  | Some Attachment_store.Audio_wav -> Ok Discord_voice_clip.Wav
+  | Some Attachment_store.Audio_ogg -> Ok Discord_voice_clip.Ogg
+  | Some Attachment_store.Audio_mp4 -> Ok Discord_voice_clip.Mp4
+  | Some Attachment_store.Audio_webm -> Ok Discord_voice_clip.Webm
+  | Some Attachment_store.Audio_midi ->
+    Error
+      (Printf.sprintf
+         "attachment %s is MIDI: it holds notes, not sound, so it cannot be a \
+          voice message; attach it as a file"
+         id)
+  | Some
+      ( Attachment_store.Image_png | Attachment_store.Image_jpeg
+      | Attachment_store.Image_webp | Attachment_store.Image_gif
+      | Attachment_store.Document _ | Attachment_store.Video_mp4
+      | Attachment_store.Video_webm | Attachment_store.Video_quicktime ) ->
+    Error (Printf.sprintf "attachment %s is not audio, so it cannot be a voice message" id)
+  | None ->
+    Error (Printf.sprintf "attachment %s is not an audio format MASC reads" id)
+
+(* What a post carries besides its text, read and made ready. Any failure here
+   comes before anything is sent. *)
+let prepare ~base_path files =
+  let store = Attachment_store.create ~base_path in
+  let open Result.Syntax in
+  match files with
+  | Keeper_surface_post.Text_only -> Ok None
+  | Keeper_surface_post.Files (first, rest) ->
+    let* first, rest = discord_uploads store (first, rest) in
+    Ok (Some (Channel_gate_discord_state.Uploads (first, rest)))
+  | Keeper_surface_post.Voice_message id ->
+    let* bytes = stored_bytes store id in
+    let* format = voice_source_format id bytes in
+    let* clip =
+      Discord_voice_clip.of_audio format bytes
+      |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
+    in
+    Ok (Some (Channel_gate_discord_state.Voice clip))
+
+let attachment_store_error id error =
+  Printf.sprintf "attachment %s: %s" id (Attachment_store.get_error_to_string error)
+
+let attachment_not_held id =
+  Printf.sprintf
+    "attachment %s is not in this keeper's attachments (absent, or another \
+     keeper's ephemeral file)"
+    id
+
+let attachment_readable store ~keeper id =
+  match Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:id with
+  | Error error -> Error (attachment_store_error id error)
+  | Ok false -> Error (attachment_not_held id)
+  | Ok true -> Ok ()
+
+let attachment_promoted store id =
+  match Attachment_store.promote_to_durable store ~id with
+  | Ok (Some _) -> Ok ()
+  | Ok None -> Error (attachment_not_held id)
+  | Error error -> Error (attachment_store_error id error)
+
+let each_attachment check ids =
+  List.fold_left (fun acc id -> Result.bind acc (fun () -> check id)) (Ok ()) ids
+
+(* Before approval: every named attachment must be one this Keeper may read,
+   and a voice message's must be sound MASC can transcode. Checking changes
+   nothing; [promoted] does, once every check of the post has
+   passed. A file post's bytes are read once, after approval. *)
+let held ~base_path ~keeper files =
+  let store = Attachment_store.create ~base_path in
+  let open Result.Syntax in
+  match files with
+  | Keeper_surface_post.Text_only -> Ok ()
+  | Keeper_surface_post.Files (first, rest) ->
+    each_attachment (attachment_readable store ~keeper) (first :: rest)
+  | Keeper_surface_post.Voice_message id ->
+    let* () = attachment_readable store ~keeper id in
+    let* bytes = stored_bytes store id in
+    let* (_ : Discord_voice_clip.source_format) = voice_source_format id bytes in
+    Ok ()
+
+(* The last step before the post goes to the gate. An ephemeral attachment
+   can be evicted by the Keeper's own later files while the post waits for an
+   operator, and the approved replay would find nothing to send, so the files
+   become durable here. A post refused by any earlier check never gets here
+   and leaves its files as they were. Durable bytes stay alive while the
+   pending gate record names them; attachment GC reads canonical ids anywhere
+   in that tree. *)
+let promoted ~base_path files =
+  let store = Attachment_store.create ~base_path in
+  match files with
+  | Keeper_surface_post.Text_only -> Ok ()
+  | Keeper_surface_post.Files (first, rest) ->
+    each_attachment (attachment_promoted store) (first :: rest)
+  | Keeper_surface_post.Voice_message id -> attachment_promoted store id

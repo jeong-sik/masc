@@ -12,6 +12,7 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { decodeRepositoryAdvance } from '../../api/repositories'
+import { RefreshButton } from '../../components/primitives'
 import { repositoryAdvanceSummary } from '../../components/repo-sidebar'
 import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
@@ -61,7 +62,6 @@ export function ReposTab(props: WorkspaceViewProps) {
   const pullsObs = resourceCache.observe<PullsSnapshot>(PULLS_KEY).value
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null)
   const [showAddForm, setShowAddForm] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
   const [syncing, setSyncing] = useState<ReadonlySet<string>>(new Set())
   const [unfinishedSyncs, setUnfinishedSyncs] = useState<Readonly<Record<string, UnfinishedSync>>>({})
   // The app mounts a workspace anew for each session (`app.ts` keys it on the
@@ -77,7 +77,6 @@ export function ReposTab(props: WorkspaceViewProps) {
 
   const repos = reposObs.kind === 'value' ? reposObs.data : NO_REPOS
   const selectedRepo = repos.find((repo) => repo.id === selectedRepoId) ?? firstByName(repos)
-  const refreshingRef = useRef(false)
   const syncingRef = useRef<Set<string>>(new Set())
   // The default is pinned once it is shown, so a repository that later sorts
   // ahead of it does not take the detail away.
@@ -114,19 +113,11 @@ export function ReposTab(props: WorkspaceViewProps) {
   }, [followingClone])
 
   const refreshAll = async () => {
-    if (refreshingRef.current) return
-    refreshingRef.current = true
-    setRefreshing(true)
-    try {
-      await Promise.all([
-        loadRepos('manual'),
-        loadPulls('manual'),
-        ...(selectedRepo !== null ? [loadGit(selectedRepo.id, 'manual'), loadActivity(selectedRepo.id, 'manual')] : []),
-      ])
-    } finally {
-      refreshingRef.current = false
-      if (mountedRef.current) setRefreshing(false)
-    }
+    await Promise.all([
+      loadRepos('manual'),
+      loadPulls('manual'),
+      ...(selectedRepo !== null ? [loadGit(selectedRepo.id, 'manual'), loadActivity(selectedRepo.id, 'manual')] : []),
+    ])
   }
 
   const handleAdded = async (name: string) => {
@@ -221,9 +212,7 @@ export function ReposTab(props: WorkspaceViewProps) {
         ${title}
         <div class="rp-head-actions">
           <${OldestRead} keys=${readKeys} />
-          <button type="button" class="btn-ghost" disabled=${refreshing} onClick=${() => void refreshAll()}>
-            ${refreshing ? '새로고침 중…' : '새로고침'}
-          </button>
+          <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
             <button type="button" class="btn-ghost" aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>
               ${showAddForm ? '추가 취소' : '저장소 추가'}

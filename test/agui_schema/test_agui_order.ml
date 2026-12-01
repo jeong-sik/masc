@@ -80,6 +80,22 @@ let sse =
       Alcotest.check sse_events "events"
         (Ok [ Some "1:0", {|{"a":1}|}; None, {|{"b":[1,2]}|} ])
         (read ": keepalive\n\nid: 1:0\ndata: {\"a\":1}\n\ndata:{\"b\":\r\ndata: [1,2]}\r\n\n: tail\n"))
+  ; Alcotest.test_case "EOF discards data without a blank line" `Quick (fun () ->
+      let started = "data: {\"type\":\"RUN_STARTED\"}\n\n" in
+      let finished = "data: {\"type\":\"RUN_FINISHED\"}" in
+      List.iter (fun suffix ->
+        match frames_of_sse (started ^ finished ^ suffix) with
+        | Ok frames ->
+          (match check (List.map snd frames) with
+           | Error { rule = Ends_with_run_open; _ } -> ()
+           | Ok () | Error _ -> Alcotest.fail "accepted a truncated run end")
+        | Error detail -> Alcotest.fail detail)
+        [ ""; "\n" ];
+      match frames_of_sse (started ^ finished ^ "\n\n") with
+      | Ok frames -> (match check (List.map snd frames) with
+         | Ok () -> ()
+         | Error _ -> Alcotest.fail "refused a complete run end")
+      | Error detail -> Alcotest.fail detail)
   ; Alcotest.test_case "data that is not JSON" `Quick (fun () ->
       match frames_of_sse "id: 4:0\ndata: {\n\n" with
       | Ok _ -> Alcotest.fail "read broken data"

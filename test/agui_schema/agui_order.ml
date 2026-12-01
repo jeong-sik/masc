@@ -164,7 +164,11 @@ let rule_to_string = function
    "name: value" with one optional space, and a line starting with ':' is a
    comment. *)
 let frames_of_sse text =
-  let lines = String.split_on_char '\n' text in
+  (* Only newline-terminated lines may dispatch an event. The final split
+     segment represents EOF, even when it happens to be empty. *)
+  let lines =
+    String.split_on_char '\n' text |> List.rev |> List.tl |> List.rev
+  in
   let strip_cr line =
     let n = String.length line in
     if n > 0 && Char.equal line.[n - 1] '\r' then String.sub line 0 (n - 1) else line
@@ -194,9 +198,7 @@ let frames_of_sse text =
               (Option.value id ~default:"(no id)") detail))
   in
   let rec go event acc = function
-    | [] ->
-      let* acc = flush event acc in
-      Ok (List.rev acc)
+    | [] -> Ok (List.rev acc)
     | line :: rest ->
       let line = strip_cr line in
       if String.equal line "" then

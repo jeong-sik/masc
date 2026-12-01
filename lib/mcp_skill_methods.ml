@@ -228,14 +228,22 @@ let handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot =
         (Printf.sprintf "Skill '%s' has no resolved source in this snapshot" name)
     | Some (root, file) ->
       let path = public_file_path ~base_path file in
+      let unreadable () =
+        refusal ~id ~reason:File_unreadable
+          ~data:[ "name", `String name; "path", path ]
+          (Printf.sprintf "Skill '%s' is published but its SKILL.md could not be read" name)
+      in
       (match
          Fs_compat.load_owned_regular_file_prefix
            ~ownership_root:root ~max_bytes:entry.byte_size file
        with
-       | Error _ | Ok None ->
-         refusal ~id ~reason:File_unreadable
-           ~data:[ "name", `String name; "path", path ]
-           (Printf.sprintf "Skill '%s' is published but its SKILL.md could not be read" name)
+       | Error error ->
+         Log.Misc.warn "MCP skills/get: could not read published Skill %S: %s" name
+           (Fs_compat.owned_regular_file_read_error_to_string error);
+         unreadable ()
+       | Ok None ->
+         Log.Misc.warn "MCP skills/get: published Skill %S file is absent" name;
+         unreadable ()
        | Ok (Some source) ->
          serve_verified_entry ~id ~path ~expected_sha256 ~expected_size entry source)
 

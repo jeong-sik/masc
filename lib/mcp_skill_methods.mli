@@ -13,8 +13,9 @@
     size or Skill content revision makes the snapshot stale. A mismatch
     against the caller's [expectedSha256] or [expectedSize] invalidates the
     caller's approval. The response reports the conflicting pin and the
-    observed value. The
-    body is served only after every pin agrees with the observed bytes. The
+    observed value. When the published size differs, the response reports
+    the sizes and omits [observedSha256]. The body is served only after
+    every pin agrees with the observed bytes. The
     served body is the snapshot's parsed document body — while the pin holds,
     it is the parsed form of the re-read bytes.
 

@@ -3931,18 +3931,18 @@ let test_preparation_marker_requires_no_prior_dispatch () =
     (Option.is_none (Internal.guidance_preparation_failure (failure (run true))));
   Alcotest.check dispatch_disposition "positive preparation result is rejected before dispatch"
     Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (Driver.For_testing.official_client_dispatch ~provider_config_transform:None (Error error));
+    (Masc.Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform:None (Error error));
   let ordinary = Agent_core.Error.Config (Agent_core.Error.InvalidConfig {field="other";detail="not a witness"}) in
   Alcotest.check dispatch_disposition "ordinary Config failure keeps conservative dispatch"
     Masc.Keeper_attempt_dispatch.Dispatched
-    (Driver.For_testing.official_client_dispatch ~provider_config_transform:None (Error ordinary));
+    (Masc.Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform:None (Error ordinary));
   Alcotest.check dispatch_disposition "unknown transport failure keeps conservative dispatch"
     Masc.Keeper_attempt_dispatch.Dispatched
-    (Driver.For_testing.official_client_dispatch ~provider_config_transform:None
+    (Masc.Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform:None
       (Error (retryable_network_error "partial write or unknown outcome")));
   Alcotest.check dispatch_disposition "binding refusal is rejected before dispatch"
     Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (Driver.For_testing.official_client_dispatch ~provider_config_transform:None
+    (Masc.Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform:None
       (Error
          (Agent_core.Error.Api
             (Llm_provider.Retry.InvalidRequest

@@ -19,6 +19,12 @@ val refused_before_dispatch : Agent_core.Error.t -> outcome
 (** An attempt that ended before the client was reached: no settled session,
     no receipts, and [No_effect_observed]. *)
 
+val dispatch_of_client_result :
+  provider_config_transform:'a option ->
+  ('b, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
+(** Classify a returned result using the explicit local preparation markers
+    and the official client's supported configuration surface. *)
+
 module Effect_cell : sig
   type t
   (** The effect reading of one attempt. It starts at [No_effect_observed]. *)

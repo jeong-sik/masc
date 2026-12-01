@@ -1922,62 +1922,6 @@ let attempt_inference_policy
   in
   { attempt_enable_thinking; attempt_preserve_thinking = runtime_seed.preserve_thinking }
 
-(* Whether an official client's attempt error says the binding sent nothing.
-   [Attempt_rejected] is itself that witness: the binding refused the
-   prepared request before sending it ([Retry.invalid_request_reason]). An
-   official client returns it from its own pre-turn admission, such as a
-   Claude Code auth probe that failed (#47787). Every other error keeps the
-   conservative [Dispatched]. Constructors are listed so a new one has to be
-   judged here. *)
-let official_client_error_dispatch (error : Agent_core.Error.t) =
-  match error with
-  | Agent_core.Error.Api
-      (Llm_provider.Retry.InvalidRequest { reason = Llm_provider.Retry.Attempt_rejected; _ }) ->
-    Keeper_attempt_dispatch.Rejected_before_dispatch
-  | Agent_core.Error.Api
-      (Llm_provider.Retry.InvalidRequest
-         { reason =
-             ( Llm_provider.Retry.Json_parse_error
-             | Llm_provider.Retry.Request_body_refused_by_provider _
-             | Llm_provider.Retry.Refusal_body_not_received
-             | Llm_provider.Retry.Unknown_invalid_request
-             | Llm_provider.Retry.Unclassified_status _ )
-         ; _
-         })
-  | Agent_core.Error.Api
-      ( Llm_provider.Retry.RateLimited _
-      | Llm_provider.Retry.Overloaded _
-      | Llm_provider.Retry.ServerError _
-      | Llm_provider.Retry.AuthError _
-      | Llm_provider.Retry.AuthorizationError _
-      | Llm_provider.Retry.PaymentRequired _
-      | Llm_provider.Retry.NotFound _
-      | Llm_provider.Retry.ContextOverflow _
-      | Llm_provider.Retry.InputCapacity _
-      | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _
-      | Llm_provider.Retry.Timeout _ )
-  | Agent_core.Error.Provider _
-  | Agent_core.Error.Agent _
-  | Agent_core.Error.Mcp _
-  | Agent_core.Error.Config _
-  | Agent_core.Error.Serialization _
-  | Agent_core.Error.Io _
-  | Agent_core.Error.Orchestration _
-  | Agent_core.Error.Media _
-  | Agent_core.Error.Internal _
-  | Agent_core.Error.Internal_carried _ -> Keeper_attempt_dispatch.Dispatched
-
-(* An official-client lane cannot apply a provider config transform, so a
-   transform on such a lane is refused before the client is invoked. *)
-let official_client_dispatch ~provider_config_transform result =
-  match provider_config_transform, result with
-  | Some _, _ -> Keeper_attempt_dispatch.Rejected_before_dispatch
-  | None, Ok _ -> Keeper_attempt_dispatch.Dispatched
-  | None, Error error ->
-    if Option.is_some (Keeper_internal_error.guidance_preparation_failure error)
-    then Keeper_attempt_dispatch.Rejected_before_dispatch
-    else official_client_error_dispatch error
-
 (* Whether any request of this attempt reached a provider. The pre-dispatch
    serialization observer fires just before a request leaves, after the
    pipeline's own checks, so when it never fired no provider saw the attempt.
@@ -3359,7 +3303,7 @@ let run_named
         ( selected_runtime_result ?official_client_settlement:codex_attempt.outcome.settled_session runtime ~lane_attempt_index:idx codex_result
         , None
         , fence_if_streamed_user_text codex_attempt.outcome.effect_disposition
-        , official_client_dispatch ~provider_config_transform codex_result )
+        , Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform codex_result )
       | Runtime_execution.Antigravity_cli config ->
         let ( reset_model_input_observation
             , on_model_input_window_observation
@@ -3491,7 +3435,7 @@ let run_named
         ( selected_runtime_result ?official_client_settlement:antigravity_attempt.settled_session runtime ~lane_attempt_index:idx antigravity_result
         , None
         , fence_if_streamed_user_text antigravity_attempt.effect_disposition
-        , official_client_dispatch ~provider_config_transform antigravity_result )
+        , Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform antigravity_result )
       | Runtime_execution.Acp config ->
         let pending_history = ref None in
         let ( reset_model_input_observation
@@ -3630,7 +3574,7 @@ let run_named
         ( selected_runtime_result ?official_client_settlement:acp_attempt.settled_session runtime ~lane_attempt_index:idx acp_result
         , None
         , fence_if_streamed_user_text acp_attempt.effect_disposition
-        , official_client_dispatch ~provider_config_transform acp_result )
+        , Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform acp_result )
       | Runtime_execution.Claude_code config ->
         let ( reset_model_input_observation
             , on_model_input_window_observation
@@ -3798,7 +3742,7 @@ let run_named
         ( selected_runtime_result ?official_client_settlement:claude_attempt.settled_session runtime ~lane_attempt_index:idx claude_result
         , None
         , fence_if_streamed_user_text claude_attempt.effect_disposition
-        , official_client_dispatch ~provider_config_transform claude_result )
+        , Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform claude_result )
       | Runtime_execution.Agent_core sealed ->
        let request_input = Eio.Lazy.force continuity in
        with_account_call_slot
@@ -4091,7 +4035,6 @@ module For_testing = struct
     resolve_runtime_candidate_for_attempt
 
   let selected_runtime_result = selected_runtime_result
-  let official_client_dispatch = official_client_dispatch
   let provider_attempt_dispatch = provider_attempt_dispatch
   let official_client_observation = official_client_observation
   let apply_official_client_accept = apply_official_client_accept

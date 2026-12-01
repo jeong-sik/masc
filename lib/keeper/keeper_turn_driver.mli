@@ -645,8 +645,6 @@ type attempt_inference_policy =
   }
 
 module For_testing : sig
-  val official_client_dispatch : provider_config_transform:'a option ->
-    ('b,Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
   val official_client_turn_start :
     session_id:string option ->
     read_boundary:(unit -> Keeper_carried_front.turn_start) ->

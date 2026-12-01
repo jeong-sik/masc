@@ -679,7 +679,7 @@ let claude_error_to_core_error ?account = function
    provider and nothing every candidate would hit, so it is this binding
    refusing the turn before dispatch: [Attempt_rejected]. The walk moves to
    the next candidate ([Keeper_turn_driver_try_runtime.attempt_rejected_should_try_next]),
-   [Keeper_turn_driver.official_client_dispatch] records
+   [Keeper_official_client_attempt.dispatch_of_client_result] records
    [Rejected_before_dispatch], and no standing evidence outlives the turn
    (#47787). Fusion makes the same split with [Claude_admission_failure].
    A CLI that reports it is not logged in keeps its typed credential class

@@ -5501,7 +5501,7 @@ let test_cut_auth_probe_rotates_the_lane_before_dispatch () =
                    error);
               check string "the walk records no dispatch" "rejected_before_dispatch"
                 (Keeper_attempt_dispatch.to_string
-                   (Keeper_turn_driver.For_testing.official_client_dispatch
+                   (Masc.Keeper_official_client_attempt.dispatch_of_client_result
                       ~provider_config_transform:None (Error error)))
           | Error error -> fail (Agent_core.Error.to_string error)
           | Ok _ -> fail "cut auth probe completed the Keeper turn");

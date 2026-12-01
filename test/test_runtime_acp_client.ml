@@ -4847,7 +4847,7 @@ let test_a_message_agy_would_cut_is_refused_before_prompt () =
        ~is_last:false ~allow_retry:true ~allow_accept_no_progress_retry:true core);
   check string "the walk records no dispatch" "rejected_before_dispatch"
     (Keeper_attempt_dispatch.to_string
-       (Keeper_turn_driver.For_testing.official_client_dispatch
+       (Masc.Keeper_official_client_attempt.dispatch_of_client_result
           ~provider_config_transform:None (Error core)));
   check bool "the route rotates for this binding's admission" true
     (Keeper_runtime_failure_route.route_of_error

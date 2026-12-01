@@ -30,7 +30,6 @@ import {
   restClockDelayMs,
   someRestIsOver,
   soonestReleaseWords,
-  stripProviderPrefix,
 } from './quota-rest-groups'
 import {
   classifyQuotaScope,
@@ -1557,10 +1556,6 @@ describe('workspaces/runtime', () => {
     expect(soonSummary.isSoon).toBe(true)
     expect(soonSummary.isEstimated).toBe(true)
 
-    expect(stripProviderPrefix('claude_code_acct:claude-opus', 'claude_code_acct')).toBe('claude-opus')
-    expect(stripProviderPrefix('openai_codex.gpt-5', 'openai_codex')).toBe('gpt-5')
-    expect(stripProviderPrefix('plain-id', 'other')).toBe('plain-id')
-
     const mkRt = (
       id: string,
       provider: string,
@@ -1760,6 +1755,7 @@ describe('workspaces/runtime', () => {
     const geminiBody = panel.querySelector('[data-testid="paused-group-body-gemini_acct"]')
     expect(geminiBody).not.toBeNull()
     expect(geminiBody!.textContent).toContain('gemini-2.5-pro')
+    expect(geminiBody!.textContent).toContain('gemini_acct:pro')
     expect(geminiBody!.textContent).toContain('예상')
     expect(geminiBody!.textContent).toContain('API 키 등록')
 

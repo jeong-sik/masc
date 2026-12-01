@@ -353,25 +353,12 @@ let sse_event_is_deliverable_progress_signal (e : sse_event) : bool =
 let emit_synthetic_events (response : api_response) on_event =
   on_event
     (MessageStart { id = response.id; model = response.model; usage = response.usage });
-  let next_index = ref 0 in
-  let next_tool_ordinal = ref 0 in
-  (* Emission walks the calls in ordinal order; the response does not promise
-     its list is in that order. *)
-  let pending_unreadable =
-    ref
-      (List.stable_sort
-         (fun (a : unreadable_tool_use) (b : unreadable_tool_use) ->
-            Int.compare a.tool_use_ordinal b.tool_use_ordinal)
-         response.unreadable_tool_uses)
+  let unreadable =
+    List.stable_sort
+      (fun (a : unreadable_tool_use) b -> Int.compare a.tool_use_ordinal b.tool_use_ordinal)
+      response.unreadable_tool_uses
   in
-  let take_index () =
-    let index = !next_index in
-    incr next_index;
-    index
-  in
-  let emit_unreadable (call : unreadable_tool_use) =
-    let index = take_index () in
-    incr next_tool_ordinal;
+  let emit_unreadable index (call : unreadable_tool_use) =
     on_event
       (ContentBlockStart
          { index
@@ -382,76 +369,80 @@ let emit_synthetic_events (response : api_response) on_event =
     on_event (ContentBlockDelta { index; delta = InputJsonSnapshot call.arguments });
     on_event (ContentBlockStop { index })
   in
-  let rec emit_unreadable_due () =
-    match !pending_unreadable with
-    | call :: rest when call.tool_use_ordinal <= !next_tool_ordinal ->
-      pending_unreadable := rest;
-      emit_unreadable call;
-      emit_unreadable_due ()
-    | _ :: _ | [] -> ()
+  let emit_content index block =
+    let content_type, tool_id, tool_name =
+      match block with
+      | Text _ -> "text", None, None
+      | Thinking _ -> "thinking", None, None
+      | ReasoningDetails _ -> "reasoning_details", None, None
+      | ToolUse { id; name; _ } -> "tool_use", Some id, Some name
+      | Image _ -> "image", None, None
+      | Document _ -> "document", None, None
+      | Audio _ -> "audio", None, None
+      | RedactedThinking data -> "redacted_thinking", Some data, None
+      | ToolReference _ | ToolResult _ -> "text", None, None
+    in
+    on_event (ContentBlockStart { index; content_type; tool_id; tool_name });
+    (match block with
+     | Text s -> on_event (ContentBlockDelta { index; delta = TextDelta s })
+     | Thinking { content; signature } ->
+       on_event (ContentBlockDelta { index; delta = ThinkingDelta content });
+       (match signature with
+        | Some s ->
+          on_event (ContentBlockDelta { index; delta = ThinkingSignatureDelta s })
+        | None -> ())
+     | ReasoningDetails { reasoning_content; details } ->
+       on_event
+         (ContentBlockDelta
+            { index; delta = ReasoningDetailsDelta { reasoning_content; details } })
+     | ToolUse { input; _ } ->
+       on_event
+         (ContentBlockDelta
+            { index; delta = InputJsonSnapshot (Yojson.Safe.to_string input) })
+     | Image { media_type; source }
+     | Document { media_type; source }
+     | Audio { media_type; source } ->
+       (* Re-emit media payload through the typed media channel so a
+          non-streamed media block survives an api_response -> synthetic SSE
+          -> accumulator round-trip instead of collapsing to empty text. *)
+       on_event
+         (ContentBlockDelta
+            { index; delta = MediaDelta { media_type; source } })
+     | RedactedThinking _ | ToolReference _ | ToolResult _ -> ());
+    on_event (ContentBlockStop { index })
   in
-  let stream_indices =
-    List.map
-      (fun block ->
-         let content_type, tool_id, tool_name =
-           match block with
-           | Text _ -> "text", None, None
-           | Thinking _ -> "thinking", None, None
-           | ReasoningDetails _ -> "reasoning_details", None, None
-           | ToolUse { id; name; _ } -> "tool_use", Some id, Some name
-           | Image _ -> "image", None, None
-           | Document _ -> "document", None, None
-           | Audio _ -> "audio", None, None
-           | RedactedThinking data -> "redacted_thinking", Some data, None
-           | ToolReference _ | ToolResult _ -> "text", None, None
-         in
-         (match block with
-          | ToolUse _ -> emit_unreadable_due ()
-          | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolReference _
-          | ToolResult _ | Image _ | Document _ | Audio _ -> ());
-         let index = take_index () in
-         on_event (ContentBlockStart { index; content_type; tool_id; tool_name });
-         (match block with
-          | Text s -> on_event (ContentBlockDelta { index; delta = TextDelta s })
-          | Thinking { content; signature } ->
-            on_event (ContentBlockDelta { index; delta = ThinkingDelta content });
-            (match signature with
-             | Some s ->
-               on_event (ContentBlockDelta { index; delta = ThinkingSignatureDelta s })
-             | None -> ())
-          | ReasoningDetails { reasoning_content; details } ->
-            on_event
-              (ContentBlockDelta
-                 { index; delta = ReasoningDetailsDelta { reasoning_content; details } })
-          | ToolUse { input; _ } ->
-            incr next_tool_ordinal;
-            on_event
-              (ContentBlockDelta
-                 { index; delta = InputJsonSnapshot (Yojson.Safe.to_string input) })
-          | Image { media_type; source }
-          | Document { media_type; source }
-          | Audio { media_type; source } ->
-            (* Re-emit media payload through the typed media channel so a
-               non-streamed media block survives an api_response -> synthetic SSE
-               -> accumulator round-trip instead of collapsing to empty text. *)
-            on_event
-              (ContentBlockDelta
-                 { index; delta = MediaDelta { media_type; source } })
-          | RedactedThinking _ | ToolReference _ | ToolResult _ -> ());
-         on_event (ContentBlockStop { index });
-         index)
-      response.content
+  let replay = Option.bind response.telemetry (fun telemetry -> telemetry.inline_content_replay) in
+  (* [index] counts all wire blocks. [tool_ordinal] counts only tool calls,
+     including unreadable calls that occupy a wire block of their own. *)
+  let rec emit ~index ~tool_ordinal pending blocks rev_indices =
+    match blocks with
+    | [] ->
+      List.iteri (fun offset call -> emit_unreadable (index + offset) call) pending;
+      rev_indices
+    | block :: rest ->
+      let is_tool =
+        match block with
+        | ToolUse _ -> true
+        | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolReference _
+        | ToolResult _ | Image _ | Document _ | Audio _ -> false
+      in
+      (match pending with
+       | call :: remaining when is_tool && call.tool_use_ordinal <= tool_ordinal ->
+         emit_unreadable index call;
+         emit ~index:(index + 1) ~tool_ordinal:(tool_ordinal + 1) remaining blocks rev_indices
+       | [] | _ :: _ ->
+         emit_content index block;
+         let rev_indices = match replay with None -> [] | Some _ -> index :: rev_indices in
+         let tool_ordinal = if is_tool then tool_ordinal + 1 else tool_ordinal in
+         emit ~index:(index + 1) ~tool_ordinal pending rest rev_indices)
   in
-  List.iter emit_unreadable !pending_unreadable;
-  (* The start event already carried the complete usage; repeating it here
-     would make any replace-or-add accumulator double-count. The synthetic
-     delta only settles the stop reason. Inline replay names content
-     positions; an unreadable call emitted before a block moves that block's
-     stream index, so the positions are carried over to stream indices. *)
-  (match Option.bind response.telemetry (fun telemetry -> telemetry.inline_content_replay) with
+  let rev_indices = emit ~index:0 ~tool_ordinal:0 unreadable response.content [] in
+  (* Inline replay names positions in the canonical content. Unreadable calls
+     can shift those positions in the stream. *)
+  (match replay with
    | None -> ()
    | Some {Inline_content_replay.raw_content;block_indices} ->
-     let stream_indices = Array.of_list stream_indices in
+     let stream_indices = Array.of_list (List.rev rev_indices) in
      let block_indices =
        List.map
          (fun position ->
@@ -463,34 +454,6 @@ let emit_synthetic_events (response : api_response) on_event =
      on_event (InlineContentReplay {raw_content;block_indices}));
   on_event (MessageDelta { stop_reason = Some response.stop_reason; usage = None });
   on_event MessageStop
-;;
-
-let%test "emit_synthetic_events round-trips a media block through the accumulator" =
-  (* A non-streamed api_response carrying an Image survives the synthetic-SSE
-     fallback: emit_synthetic_events -> Complete_stream_acc -> finalize yields the
-     same Image. Revert the media delta/content_type arms here (or the accumulator
-     media arms) and the image collapses to empty text, so this goes red. This is
-     the real producer that keeps the new MediaDelta path from being dead code. *)
-  let image =
-    Image { media_type = "image/png"; source = Types.Base64 "iVBORw0KGgo=" }
-  in
-  let response : api_response =
-    { id = "msg_rt"
-    ; model = "test-model"
-    ; unreadable_tool_uses = []
-    ; stop_reason = EndTurn
-    ; content = [ image ]
-    ; usage = None
-    ; telemetry = None
-    }
-  in
-  let events = ref [] in
-  emit_synthetic_events response (fun e -> events := e :: !events);
-  let acc = Complete_stream_acc.create_stream_acc () in
-  List.iter (Complete_stream_acc.accumulate_event acc) (List.rev !events);
-  match Complete_stream_acc.finalize_stream_acc acc with
-  | Error _ -> false
-  | Ok result -> result.content = [ image ]
 ;;
 
 (** {1 OpenAI-compatible SSE Streaming}

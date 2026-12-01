@@ -756,6 +756,23 @@ let test_inline_carrier_validation_and_synthetic_stream () =
     | Ok replay -> replay | Error detail -> Alcotest.fail detail in
   let interleaved_response = {response with content=interleaved;
     telemetry=Some {default_inference_telemetry with inline_content_replay=Some interleaved_witness}} in
+  let unreadable =
+    { tool_use_id = "damaged"; tool_name = "lookup"; tool_use_ordinal = 0
+    ; arguments = "[]"; arguments_problem = Tool_call_input.Not_object; arguments_assembly = None }
+  in
+  let shifted = { interleaved_response with unreadable_tool_uses = [unreadable] } in
+  let acc = Complete_stream_acc.create_stream_acc () in
+  let replay_indices = ref None in
+  Streaming.emit_synthetic_events shifted (fun event ->
+    (match event with InlineContentReplay { block_indices; _ } -> replay_indices := Some block_indices
+     | _ -> ());
+    Complete_stream_acc.accumulate_event acc event);
+  Alcotest.(check (option (list int))) "unreadable call shifts the wire positions"
+    (Some [0; 3; 4]) !replay_indices;
+  (match Complete_stream_acc.finalize_stream_acc acc with
+   | Ok reread -> check_bool "consumer restores the original inline positions" true
+       (Option.bind reread.telemetry (fun t -> t.inline_content_replay) = Some interleaved_witness)
+   | Error _ -> Alcotest.fail "failed to reassemble inline content around an unreadable call");
   let admission = Agent_core.Agent_tools.admit_tool_use_names ~unreadable_tool_uses:[]
       (Agent_core.Agent_tools.build_index []) interleaved in
   (match retain_response_content ~retained_indices:admission.retained_content_indices

@@ -652,175 +652,87 @@ let collect_events response =
   List.rev !events
 ;;
 
-let test_synthetic_text_only () =
-  let response : api_response =
-    { id = "msg-s1"
-    ; model = "test"
-    ; unreadable_tool_uses = []
-    ; stop_reason = EndTurn
-    ; content = [ Text "hello" ]
-    ; usage =
-        Some
-          { input_tokens = 10
-          ; output_tokens = 5
-          ; cache_creation_input_tokens = 0
-          ; cache_read_input_tokens = 0
-          ; cost_usd = None
-          }
-    ; telemetry = None
-    }
+let test_synthetic_message_frames () =
+  let usage_value = Alcotest.testable pp_api_usage ( = ) in
+  let stop = Alcotest.testable pp_stop_reason ( = ) in
+  let check id model usage stop_reason text =
+    let content = Option.to_list (Option.map (fun s -> Text s) text) in
+    let response = { id; model; usage; stop_reason; content; unreadable_tool_uses = []; telemetry = None } in
+    match collect_events response with
+    | MessageStart header :: events ->
+      Alcotest.(check (pair string string)) "reported identity" (id, model) (header.id, header.model);
+      Alcotest.(check (option usage_value)) "reported usage" usage header.usage;
+      let tail =
+        match text, events with
+        | None, tail -> tail
+        | Some expected,
+          ContentBlockStart { index = 0; content_type = "text"; tool_id = None; tool_name = None }
+          :: ContentBlockDelta { index = 0; delta = TextDelta observed }
+          :: ContentBlockStop { index = 0 } :: tail ->
+          Alcotest.(check string) "text delivered between start and stop" expected observed;
+          tail
+        | Some _, _ -> Alcotest.fail "incomplete text block"
+      in
+      (match tail with
+       | [ MessageDelta { stop_reason = observed; usage = None }; MessageStop ] ->
+         Alcotest.(check (option stop)) "terminal reason" (Some stop_reason) observed
+       | _ -> Alcotest.fail "expected terminal delta and stop")
+    | _ -> Alcotest.fail "expected message start"
   in
-  let events = collect_events response in
-  (* MessageStart, ContentBlockStart, TextDelta, ContentBlockStop, MessageDelta, MessageStop *)
-  Alcotest.(check int) "6 events" 6 (List.length events);
-  (match List.nth events 0 with
-   | MessageStart { id; _ } -> Alcotest.(check string) "id" "msg-s1" id
-   | _ -> Alcotest.fail "expected MessageStart");
-  (match List.nth events 1 with
-   | ContentBlockStart { index; content_type; _ } ->
-     Alcotest.(check int) "idx" 0 index;
-     Alcotest.(check string) "type" "text" content_type
-   | _ -> Alcotest.fail "expected ContentBlockStart");
-  (match List.nth events 2 with
-   | ContentBlockDelta { delta = TextDelta s; _ } ->
-     Alcotest.(check string) "text" "hello" s
-   | _ -> Alcotest.fail "expected TextDelta");
-  match List.nth events 4 with
-  | MessageDelta { stop_reason = Some EndTurn; _ } -> ()
-  | _ -> Alcotest.fail "expected MessageDelta EndTurn"
+  check "" "model" None EndTurn None;
+  check "message" "" (Some (make_usage 100 50)) MaxTokens (Some (String.make 1000 'x'));
+  check "sequence" "model" None StopSequence (Some "stop")
 ;;
 
-let test_synthetic_thinking () =
+let test_synthetic_blocks_reassemble () =
+  let module Wire = Agent_core.Llm_provider.Types in
+  let module Acc = Agent_core.Llm_provider.Complete_stream_acc in
   let response : api_response =
-    { id = "msg-t"
-    ; model = "test"
-    ; unreadable_tool_uses = []
-    ; stop_reason = EndTurn
-    ; content = [ Thinking { signature = Some "sig"; content = "I think..." } ]
-    ; usage = None
+    { id = "mixed"; model = "test"; stop_reason = StopToolUse; unreadable_tool_uses = []
+    ; usage = Some { (make_usage 100 50) with cache_creation_input_tokens = 10; cache_read_input_tokens = 5 }
     ; telemetry = None
-    }
-  in
-  let events = collect_events response in
-  match List.nth events 2 with
-  | ContentBlockDelta { delta = ThinkingDelta s; _ } ->
-    Alcotest.(check string) "thinking" "I think..." s
-  | _ -> Alcotest.fail "expected ThinkingDelta"
-;;
-
-let test_synthetic_tool_use () =
-  let response : api_response =
-    { id = "msg-tu"
-    ; model = "test"
-    ; unreadable_tool_uses = []
-    ; stop_reason = StopToolUse
-    ; content = [ ToolUse { id = "tu1"; name = "calc"; input = `Assoc [ "x", `Int 1 ] } ]
-    ; usage = None
-    ; telemetry = None
-    }
-  in
-  let events = collect_events response in
-  (match List.nth events 1 with
-   | ContentBlockStart { content_type; tool_id; tool_name; _ } ->
-     Alcotest.(check string) "type" "tool_use" content_type;
-     Alcotest.(check (option string)) "tool_id" (Some "tu1") tool_id;
-     Alcotest.(check (option string)) "tool_name" (Some "calc") tool_name
-   | _ -> Alcotest.fail "expected tool_use ContentBlockStart");
-  match List.nth events 2 with
-  | ContentBlockDelta { delta = InputJsonSnapshot s; _ } ->
-    Alcotest.(check bool) "has json" true (String.length s > 0)
-  | _ -> Alcotest.fail "expected InputJsonSnapshot"
-;;
-
-let test_synthetic_image_media_delta () =
-  let response : api_response =
-    { id = "msg-img"
-    ; model = "test"
-    ; unreadable_tool_uses = []
-    ; stop_reason = EndTurn
-    ; content = [ Image { media_type = "image/png"; source = Base64 "abc" } ]
-    ; usage = None
-    ; telemetry = None
-    }
-  in
-  let events = collect_events response in
-  Alcotest.(check int) "6 events" 6 (List.length events);
-  (match List.nth events 1 with
-   | ContentBlockStart { content_type; _ } ->
-     Alcotest.(check string) "image block type" "image" content_type
-   | _ -> Alcotest.fail "expected image ContentBlockStart");
-  match List.nth events 2 with
-  | ContentBlockDelta
-      { delta =
-          MediaDelta { media_type = "image/png"; source = Base64 "abc" }
-      ; _
-      } -> ()
-  | _ -> Alcotest.fail "expected image MediaDelta"
-;;
-
-let test_synthetic_multi_block () =
-  let response : api_response =
-    { id = "msg-m"
-    ; model = "test"
-    ; unreadable_tool_uses = []
-    ; stop_reason = EndTurn
     ; content =
-        [ Thinking { signature = Some "s"; content = "hmm" }
+        [ Thinking { signature = Some "signature"; content = "reason" }
         ; Text "answer"
-        ; ToolUse { id = "tu2"; name = "read"; input = `Assoc [] }
+        ; ToolUse { id = "first"; name = "lookup"; input = `Assoc [ "city", `String "Seoul" ] }
+        ; Image { media_type = "image/png"; source = Base64 "aW1n" }
+        ; Document { media_type = "application/pdf"; source = Base64 "cGRm" }
+        ; Audio { media_type = "audio/wav"; source = Base64 "YXVk" }
+        ; ToolUse { id = "second"; name = "calculate"; input = `Assoc [ "x", `Int 42 ] }
         ]
-    ; usage = None
-    ; telemetry = None
     }
   in
   let events = collect_events response in
-  (* Thinking emits content and signature deltas; other blocks emit one delta. *)
-  Alcotest.(check int) "13 events" 13 (List.length events);
-  (* Check index increases *)
-  (match List.nth events 1 with
-   | ContentBlockStart { index = 0; _ } -> ()
-   | _ -> Alcotest.fail "expected index 0");
-  (match List.nth events 3 with
-   | ContentBlockDelta { index = 0; delta = ThinkingSignatureDelta "s" } -> ()
-   | _ -> Alcotest.fail "expected thinking signature delta");
-  (match List.nth events 5 with
-   | ContentBlockStart { index = 1; _ } -> ()
-   | _ -> Alcotest.fail "expected index 1");
-  match List.nth events 8 with
-  | ContentBlockStart { index = 2; _ } -> ()
-  | _ -> Alcotest.fail "expected index 2"
-;;
-
-let test_synthetic_usage_propagation () =
-  let usage : api_usage =
-    { input_tokens = 100
-    ; output_tokens = 50
-    ; cache_creation_input_tokens = 10
-    ; cache_read_input_tokens = 5
-    ; cost_usd = None
-    }
-  in
-  let response : api_response =
-    { id = "msg-u"
-    ; model = "test"
-    ; unreadable_tool_uses = []
-    ; stop_reason = EndTurn
-    ; content = [ Text "x" ]
-    ; usage = Some usage
-    ; telemetry = None
-    }
-  in
-  let events = collect_events response in
-  (match List.hd events with
-   | MessageStart { usage = Some u; _ } -> Alcotest.(check int) "input" 100 u.input_tokens
-   | _ -> Alcotest.fail "expected MessageStart with usage");
-  match List.nth events 4 with
-  | MessageDelta { usage = None; _ } ->
-    (* The synthetic replay carries the complete usage on the start event
-       only; repeating it on the delta would double-count in any
-       accumulator that folds both. *)
-    ()
-  | _ -> Alcotest.fail "expected MessageDelta without usage"
+  (match events with
+   | MessageStart _ :: ContentBlockStart { index = 0; content_type = "thinking"; _ }
+     :: ContentBlockDelta { index = 0; delta = ThinkingDelta "reason" }
+     :: ContentBlockDelta { index = 0; delta = ThinkingSignatureDelta "signature" }
+     :: ContentBlockStop { index = 0 } :: _ -> ()
+   | _ -> Alcotest.fail "signed reasoning was not framed in order");
+  let starts = List.filter_map (function
+    | ContentBlockStart { index; tool_id; tool_name; _ } -> Some (index, tool_id, tool_name)
+    | _ -> None) events in
+  let stops = List.filter_map (function ContentBlockStop { index } -> Some index | _ -> None) events in
+  let indices = List.mapi (fun index _ -> index) response.content in
+  Alcotest.(check (list (triple int (option string) (option string))))
+    "only tool blocks announce tool identities"
+    [ 0, None, None; 1, None, None; 2, Some "first", Some "lookup"
+    ; 3, None, None; 4, None, None; 5, None, None; 6, Some "second", Some "calculate" ]
+    starts;
+  Alcotest.(check (list int)) "each block closes in order" indices stops;
+  let snapshots = List.filter_map (function
+    | ContentBlockDelta { index; delta = InputJsonSnapshot _ } -> Some index
+    | _ -> None) events in
+  Alcotest.(check (list int)) "tool arguments arrive as snapshots" [2; 6] snapshots;
+  let acc = Acc.create_stream_acc () in
+  List.iter (Acc.accumulate_event acc) events;
+  match Acc.finalize_stream_acc acc with
+  | Error _ -> Alcotest.fail "consumer rejected the synthetic stream"
+  | Ok assembled ->
+    let block = Alcotest.testable Wire.pp_content_block ( = ) in
+    Alcotest.(check (list block)) "content, tool identities and media bytes" response.content assembled.content;
+    Alcotest.(check (option (testable pp_api_usage ( = )))) "usage counted once" response.usage assembled.usage;
+    Alcotest.(check (testable pp_stop_reason ( = ))) "tool stop retained" StopToolUse assembled.stop_reason
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -912,12 +824,8 @@ let () =
             test_anthropic_interleaved_thinking_tool_text_finalizes
         ] )
     ; ( "emit_synthetic_events"
-      , [ test_case "text only" `Quick test_synthetic_text_only
-        ; test_case "thinking block" `Quick test_synthetic_thinking
-        ; test_case "tool use" `Quick test_synthetic_tool_use
-        ; test_case "image media delta" `Quick test_synthetic_image_media_delta
-        ; test_case "multi block indexes" `Quick test_synthetic_multi_block
-        ; test_case "usage propagation" `Quick test_synthetic_usage_propagation
+      , [ test_case "empty and text message frames" `Quick test_synthetic_message_frames
+        ; test_case "mixed blocks reach the stream consumer" `Quick test_synthetic_blocks_reassemble
         ] )
     ]
 ;;

@@ -252,7 +252,9 @@ let start_background_drain ~clock t =
      | Closed | Active _ -> ()
      | Inactive ->
        let done_p, done_r = Eio.Promise.create () in
-       if Atomic.compare_and_set t.background_done None (Some done_p)
+       (* Cleanup must compare the same option object installed by this start. *)
+       let completion = Some done_p in
+       if Atomic.compare_and_set t.background_done None completion
        then (
          let started = Atomic.make false in
          try
@@ -307,11 +309,11 @@ let start_background_drain ~clock t =
               [Cancel.protect (Promise.await done_p)] never deadlocks. *)
            if (not (Atomic.get started)) && Option.is_some (Eio.Switch.get_error sw)
            then (
-             ignore (Atomic.compare_and_set t.background_done (Some done_p) None);
+             ignore (Atomic.compare_and_set t.background_done completion None);
              ignore (Eio.Promise.try_resolve done_r ()))
          with
          | exn ->
-           ignore (Atomic.compare_and_set t.background_done (Some done_p) None);
+           ignore (Atomic.compare_and_set t.background_done completion None);
            ignore (Eio.Promise.try_resolve done_r ());
            raise exn))
   | (Subscribed _, (Some _ | None)) | (No_event_bus, _) -> ()

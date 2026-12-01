@@ -489,12 +489,16 @@ let rec provider_command root args =
       let image = match List.rev rest with
         | _script :: "-c" :: "-eu" :: image :: _ -> image
         | _ -> fail "claims helper did not carry its command" in
-      let volume_name = value (Microvm.work_volume_name ~keeper_name:keeper) in
-      let expected = Microvm.apple_volume_claim_add_argv ~keeper_name:keeper
-        ~volume_name ~image ~claimant in
-      (match expected with
-       | "container" :: expected when args = expected -> ()
-       | [] | _ :: _ -> fail "unexpected non-guest helper");
+      let legacy_name = value (Microvm.work_volume_name ~keeper_name:keeper) in
+      let scoped_name = value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) in
+      let expected_for volume_name =
+        Microvm.apple_volume_claim_add_argv ~keeper_name:keeper ~volume_name ~image ~claimant
+      in
+      (* Both legacy and scoped volume names are accepted, because newer code
+         mounts scoped workspace volumes since #54406. *)
+      (match expected_for legacy_name, expected_for scoped_name with
+       | "container" :: e1, "container" :: e2 when args = e1 || args = e2 -> ()
+       | _ -> fail "unexpected non-guest helper");
       let marker = file "work-volume-claims.json" in
       let claims = if Sys.file_exists marker then match json marker with
         | `List rows -> List.map text rows

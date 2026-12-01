@@ -8204,10 +8204,10 @@ let test_checkpoint_saves_drive_retry_and_completion () =
   let open Agent_core.Agent in
   let failed = Error "disk full" in
   let steps =
-    [ After_assistant_collected, None, Ok (), false, 0, 0
+    [ After_input_wait_changed, Some write, Ok (), false, 0, 0
+    ; After_assistant_collected, None, Ok (), false, 0, 0
     ; After_tool_results_appended, Some (fun _ -> Ok ()), Ok (), false, 0, 0
     ; After_tool_results_appended, Some (fun _ -> failed), failed, false, 0, 0
-    ; After_input_wait_changed, Some write, Ok (), false, 0, 0
     ; After_rejected_response_dropped, Some write, Ok (), false, 0, 0
     ; After_assistant_collected, Some write, Ok (), false, 0, 1
     ; After_context_injection, Some write, Ok (), true, 0, 1

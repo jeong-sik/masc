@@ -52,6 +52,8 @@ const CARD_THUMB_MAX_PX = 320
 const PAGE_VIEWER_MAX_PX = 1280
 const MAX_CONCURRENT_PAGE_FETCHES = 2
 const PAGE_CACHE_WINDOW_RADIUS = 6
+const PAGE_PREFETCH_ROOT_MARGIN = '320px 0px'
+const ACTIVE_PAGE_THRESHOLDS = [0, 0.05, 0.15, 0.25, 0.35, 0.5, 0.65, 0.75, 0.85, 0.95, 1]
 
 function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T>, boolean] {
   const ref = useRef<T>(null)
@@ -206,10 +208,64 @@ function safeRevokeObjectUrl(url: string | null | undefined): void {
   }
 }
 
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+function entryVisibleOverlap(entry: IntersectionObserverEntry): number {
+  if (!entry.isIntersecting) return 0
+  const rectHeight = entry.intersectionRect?.height
+  if (typeof rectHeight === 'number' && Number.isFinite(rectHeight) && rectHeight > 0) {
+    return rectHeight
+  }
+  const ratio = entry.intersectionRatio
+  if (typeof ratio === 'number' && Number.isFinite(ratio) && ratio > 0) {
+    return ratio
+  }
+  // Minimal synthetic observer entries in tests may omit rect/ratio when isIntersecting is true.
+  return rectHeight === undefined && ratio === undefined ? 1 : 0
+}
+
+function pickActivePage(overlaps: ReadonlyMap<number, number>): number | null {
+  let bestPage: number | null = null
+  let bestOverlap = 0
+  for (const [page, overlap] of overlaps) {
+    if (overlap <= 0) continue
+    if (
+      bestPage === null
+      || overlap > bestOverlap
+      || (overlap === bestOverlap && page < bestPage)
+    ) {
+      bestPage = page
+      bestOverlap = overlap
+    }
+  }
+  return bestPage
+}
+
+function updateVisiblePageWindow(
+  prev: ReadonlySet<number>,
+  center: number,
+  pinnedA: ReadonlySet<number>,
+  pinnedB: ReadonlyMap<number, number>,
+  additions: readonly number[],
+): ReadonlySet<number> {
+  const next = new Set<number>()
+  for (const p of prev) {
+    if (
+      pinnedA.has(p)
+      || pinnedB.has(p)
+      || Math.abs(p - center) <= PAGE_CACHE_WINDOW_RADIUS
+    ) {
+      next.add(p)
+    }
+  }
+  for (const p of additions) {
+    next.add(p)
+  }
+  if (next.size === prev.size) {
+    for (const p of next) {
+      if (!prev.has(p)) return next
+    }
+    return prev
+  }
+  return next
 }
 
 interface SetupCommandBoxProps {
@@ -614,7 +670,9 @@ export function DocumentPageViewerModal({
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const slotElementsRef = useRef<Map<number, HTMLElement>>(new Map())
-  const intersectingPagesRef = useRef<Set<number>>(new Set([1]))
+  const prefetchPagesRef = useRef<Set<number>>(new Set([1]))
+  const visibleOverlapRef = useRef<Map<number, number>>(new Map())
+  const currentPageRef = useRef<number>(1)
   const textLoadedKeyRef = useRef<string | null>(null)
   const limiterRef = useRef<PageFetchLimiter | null>(null)
   if (limiterRef.current === null) {
@@ -647,6 +705,7 @@ export function DocumentPageViewerModal({
   useEffect(() => {
     const controller = new AbortController()
     setState({ kind: 'loading' })
+    currentPageRef.current = 1
     setCurrentPage(1)
     setVisiblePages(new Set([1]))
     setShowText(false)
@@ -680,82 +739,102 @@ export function DocumentPageViewerModal({
     ? state.outcome.unavailable
     : null
 
-  // Observe visible pages in the vertical scroll container (lazy page loading).
+  // Decouple prefetch lazy-loading (320px margin) from active-page tracking (0px viewport overlap)
+  // so pages still inside the prefetch margin never pull currentPage backward.
   useEffect(() => {
     if (!rendered) return
-    intersectingPagesRef.current = new Set([1])
+    prefetchPagesRef.current = new Set([1])
+    visibleOverlapRef.current = new Map()
     if (typeof IntersectionObserver === 'undefined') {
       const initial = new Set<number>()
       for (let i = 1; i <= rendered.page_count; i += 1) initial.add(i)
       setVisiblePages(initial)
       return
     }
-    const observer = new IntersectionObserver(
+    const readPageNumber = (target: Element): number | null => {
+      const raw = target.getAttribute('data-page')
+      const num = raw ? Number(raw) : NaN
+      return Number.isInteger(num) && num >= 1 ? num : null
+    }
+    const prefetchObserver = new IntersectionObserver(
       (entries) => {
-        const newlyVisible: number[] = []
+        const newlyPrefetched: number[] = []
         for (const entry of entries) {
-          const raw = entry.target.getAttribute('data-page')
-          const num = raw ? Number(raw) : NaN
-          if (!Number.isInteger(num) || num < 1) continue
+          const num = readPageNumber(entry.target)
+          if (num === null) continue
           if (entry.isIntersecting) {
-            intersectingPagesRef.current.add(num)
-            newlyVisible.push(num)
+            prefetchPagesRef.current.add(num)
+            newlyPrefetched.push(num)
           } else {
-            intersectingPagesRef.current.delete(num)
+            prefetchPagesRef.current.delete(num)
           }
         }
-        let anchorPage: number | null = null
-        if (intersectingPagesRef.current.size > 0) {
-          let smallest = Infinity
-          for (const p of intersectingPagesRef.current) {
-            if (p < smallest) smallest = p
-          }
-          if (Number.isFinite(smallest)) {
-            anchorPage = smallest
-            setCurrentPage(smallest)
-          }
-        }
-        if (newlyVisible.length > 0 || anchorPage !== null) {
-          setVisiblePages((prev) => {
-            const next = new Set<number>()
-            const center = anchorPage ?? newlyVisible[0] ?? 1
-            for (const p of prev) {
-              if (
-                intersectingPagesRef.current.has(p)
-                || Math.abs(p - center) <= PAGE_CACHE_WINDOW_RADIUS
-              ) {
-                next.add(p)
-              }
-            }
-            for (const p of newlyVisible) {
-              next.add(p)
-            }
-            if (next.size === prev.size) {
-              let same = true
-              for (const p of next) {
-                if (!prev.has(p)) {
-                  same = false
-                  break
-                }
-              }
-              if (same) return prev
-            }
-            return next
-          })
+        if (newlyPrefetched.length > 0) {
+          setVisiblePages((prev) =>
+            updateVisiblePageWindow(
+              prev,
+              currentPageRef.current,
+              prefetchPagesRef.current,
+              visibleOverlapRef.current,
+              newlyPrefetched,
+            ),
+          )
         }
       },
       {
         root: viewportRef.current,
-        rootMargin: '320px 0px',
+        rootMargin: PAGE_PREFETCH_ROOT_MARGIN,
         threshold: 0.05,
+      },
+    )
+    const activePageObserver = new IntersectionObserver(
+      (entries) => {
+        const newlyActive: number[] = []
+        for (const entry of entries) {
+          const num = readPageNumber(entry.target)
+          if (num === null) continue
+          const overlap = entryVisibleOverlap(entry)
+          if (overlap > 0) {
+            visibleOverlapRef.current.set(num, overlap)
+            newlyActive.push(num)
+          } else {
+            visibleOverlapRef.current.delete(num)
+          }
+        }
+        const activePage = pickActivePage(visibleOverlapRef.current)
+        if (activePage !== null) {
+          currentPageRef.current = activePage
+          setCurrentPage(activePage)
+        }
+        if (newlyActive.length > 0 || activePage !== null) {
+          const center = activePage ?? currentPageRef.current
+          setVisiblePages((prev) =>
+            updateVisiblePageWindow(
+              prev,
+              center,
+              prefetchPagesRef.current,
+              visibleOverlapRef.current,
+              newlyActive,
+            ),
+          )
+        }
+      },
+      {
+        root: viewportRef.current,
+        rootMargin: '0px',
+        threshold: ACTIVE_PAGE_THRESHOLDS,
       },
     )
 
     for (const el of slotElementsRef.current.values()) {
-      observer.observe(el)
+      prefetchObserver.observe(el)
+      activePageObserver.observe(el)
     }
 
-    return () => observer.disconnect()
+    return () => {
+      prefetchObserver.disconnect()
+      activePageObserver.disconnect()
+    }
   }, [rendered])
 
   // Load extracted Markdown text lazily when toggled open (non-PDF documents only).
@@ -786,7 +865,7 @@ export function DocumentPageViewerModal({
     (targetPage: number) => {
       if (!rendered) return
       const clamped = Math.max(1, Math.min(rendered.page_count, targetPage))
-      const isFarJump = Math.abs(clamped - currentPage) > 1
+      currentPageRef.current = clamped
       setCurrentPage(clamped)
       setVisiblePages((prev) => {
         const next = new Set<number>()
@@ -799,12 +878,12 @@ export function DocumentPageViewerModal({
       const el = slotElementsRef.current.get(clamped)
       if (el && typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({
-          behavior: isFarJump || prefersReducedMotion() ? 'auto' : 'smooth',
+          behavior: 'auto',
           block: 'start',
         })
       }
     },
-    [rendered, currentPage],
+    [rendered],
   )
 
   const handleDownloadOriginal = useCallback(() => {
@@ -863,7 +942,7 @@ export function DocumentPageViewerModal({
                   type="button"
                   class="dpv-btn"
                   disabled=${currentPage <= 1}
-                  onClick=${() => jumpToPage(currentPage - 1)}
+                  onClick=${() => jumpToPage(currentPageRef.current - 1)}
                 >
                   이전
                 </button>
@@ -874,7 +953,7 @@ export function DocumentPageViewerModal({
                   type="button"
                   class="dpv-btn"
                   disabled=${currentPage >= rendered.page_count}
-                  onClick=${() => jumpToPage(currentPage + 1)}
+                  onClick=${() => jumpToPage(currentPageRef.current + 1)}
                 >
                   다음
                 </button>

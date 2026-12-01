@@ -180,14 +180,23 @@ describe('<DocumentPreviewCard>', () => {
 
 describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
   it('lazy-loads only visible pages via IntersectionObserver, loads extracted text for DOCX, and closes on Escape', async () => {
-    let observerCallback: IntersectionObserverCallback | null = null
-    const observedElements: Element[] = []
+    const observers: Array<{
+      readonly rootMargin: string
+      readonly cb: IntersectionObserverCallback
+      readonly elements: Element[]
+    }> = []
     class FakeIntersectionObserver {
-      constructor(cb: IntersectionObserverCallback) {
-        observerCallback = cb
+      private readonly record: {
+        readonly rootMargin: string
+        readonly cb: IntersectionObserverCallback
+        readonly elements: Element[]
+      }
+      constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        this.record = { rootMargin: options?.rootMargin ?? '0px', cb, elements: [] }
+        observers.push(this.record)
       }
       observe(el: Element) {
-        observedElements.push(el)
+        this.record.elements.push(el)
       }
       unobserve() {}
       disconnect() {}
@@ -240,16 +249,20 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
     expect(requestedUrls.some((u) => u.includes('/pages/2'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/pages/3'))).toBe(false)
 
-    // Intersecting page 2 triggers lazy fetch of /pages/2 only.
+    // Prefetch observer (320px margin) triggers lazy fetch of /pages/2 without altering active page 1.
     const slot2El = view.getByTestId('document-page-slot-2')
-    expect(observedElements.length).toBe(3)
-    observerCallback!(
+    const prefetchObserver = observers.find((o) => o.rootMargin === '320px 0px')
+    const activeObserver = observers.find((o) => o.rootMargin === '0px')
+    expect(prefetchObserver?.elements.length).toBe(3)
+    expect(activeObserver?.elements.length).toBe(3)
+    prefetchObserver!.cb(
       [{ isIntersecting: true, target: slot2El } as unknown as IntersectionObserverEntry],
       {} as IntersectionObserver,
     )
     await waitFor(() => {
       expect(slot2El.querySelector('img')?.getAttribute('src')).toBe('blob:page-2')
     })
+    expect(view.getByTestId('dpv-page-counter').textContent).toContain('1 / 3쪽')
     expect(requestedUrls.some((u) => u.includes('/pages/3'))).toBe(false)
 
     // Extracted text drawer toggles open for non-PDF document.
@@ -583,6 +596,218 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(resolveWorkspaceUrl(pdfDoc.url))
       expect(view.getByRole('button', { name: 'URL 복사됨' })).toBeTruthy()
+    })
+  })
+
+  it('keeps active page tracking decoupled from the 320px prefetch margin on 다음/이전 navigation and scroll', async () => {
+    const observers: Array<{
+      readonly rootMargin: string
+      readonly cb: IntersectionObserverCallback
+      readonly elements: Element[]
+    }> = []
+    class DualObserver {
+      private readonly record: {
+        readonly rootMargin: string
+        readonly cb: IntersectionObserverCallback
+        readonly elements: Element[]
+      }
+      constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        this.record = { rootMargin: options?.rootMargin ?? '0px', cb, elements: [] }
+        observers.push(this.record)
+      }
+      observe(el: Element) {
+        this.record.elements.push(el)
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('IntersectionObserver', DualObserver)
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/rendition')) {
+        return new Response(JSON.stringify(makeRenderedPayload('docx', 3)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
+    })
+    let seq = 0
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => `blob:nav-${++seq}`),
+        revokeObjectURL: vi.fn(),
+      }),
+    )
+
+    const view = render(html`
+      <${DocumentPageViewerModal}
+        attachment=${makeDocAttachment()}
+        onClose=${() => {}}
+        fetchImpl=${fetchMock}
+      />
+    `)
+
+    const slot1 = await view.findByTestId('document-page-slot-1')
+    const slot2 = view.getByTestId('document-page-slot-2')
+    const slot3 = view.getByTestId('document-page-slot-3')
+    const scrollSpies = new Map<number, ReturnType<typeof vi.fn<Element['scrollIntoView']>>>([
+      [1, vi.fn<Element['scrollIntoView']>()],
+      [2, vi.fn<Element['scrollIntoView']>()],
+      [3, vi.fn<Element['scrollIntoView']>()],
+    ])
+    slot1.scrollIntoView = scrollSpies.get(1)!
+    slot2.scrollIntoView = scrollSpies.get(2)!
+    slot3.scrollIntoView = scrollSpies.get(3)!
+
+    await waitFor(() => {
+      expect(observers.find((o) => o.rootMargin === '320px 0px')?.elements.length).toBe(3)
+      expect(observers.find((o) => o.rootMargin === '0px')?.elements.length).toBe(3)
+    })
+    const prefetchObserver = observers.find((o) => o.rootMargin === '320px 0px')!
+    const activeObserver = observers.find((o) => o.rootMargin === '0px')!
+
+    // Initial state at page 1: page 1 visible in viewport and prefetch zone.
+    activeObserver.cb(
+      [
+        {
+          isIntersecting: true,
+          intersectionRatio: 0.7,
+          intersectionRect: { height: 780 },
+          target: slot1,
+        } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    expect(view.getByTestId('dpv-page-counter').textContent).toContain('1 / 3쪽')
+
+    // Click 다음 -> page 2. Previous page 1 still sits inside the 320px prefetch margin
+    // (gap is 20px), while only page 2 intersects the 0px viewport.
+    const nextBtn = view.getByRole('button', { name: '다음' })
+    const prevBtn = view.getByRole('button', { name: '이전' })
+    fireEvent.click(nextBtn)
+    expect(scrollSpies.get(2)).toHaveBeenCalledTimes(1)
+
+    prefetchObserver.cb(
+      [
+        { isIntersecting: true, target: slot1 } as unknown as IntersectionObserverEntry,
+        { isIntersecting: true, target: slot2 } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    await waitFor(() => {
+      expect(view.getByTestId('dpv-page-counter').textContent).toContain('2 / 3쪽')
+    })
+
+    activeObserver.cb(
+      [
+        {
+          isIntersecting: false,
+          intersectionRatio: 0,
+          intersectionRect: { height: 0 },
+          target: slot1,
+        } as unknown as IntersectionObserverEntry,
+        {
+          isIntersecting: true,
+          intersectionRatio: 0.7,
+          intersectionRect: { height: 780 },
+          target: slot2,
+        } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    await waitFor(() => {
+      expect(view.getByTestId('dpv-page-counter').textContent).toContain('2 / 3쪽')
+    })
+
+    // Second click on 다음 must advance to page 3 (not get stuck on page 2).
+    fireEvent.click(nextBtn)
+    expect(scrollSpies.get(3)).toHaveBeenCalledTimes(1)
+    prefetchObserver.cb(
+      [
+        { isIntersecting: true, target: slot2 } as unknown as IntersectionObserverEntry,
+        { isIntersecting: true, target: slot3 } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    activeObserver.cb(
+      [
+        {
+          isIntersecting: false,
+          intersectionRatio: 0,
+          intersectionRect: { height: 0 },
+          target: slot2,
+        } as unknown as IntersectionObserverEntry,
+        {
+          isIntersecting: true,
+          intersectionRatio: 0.7,
+          intersectionRect: { height: 780 },
+          target: slot3,
+        } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    await waitFor(() => {
+      expect(view.getByTestId('dpv-page-counter').textContent).toContain('3 / 3쪽')
+    })
+
+    // Clicking 이전 from page 3 must go to page 2 (not skip to page 1).
+    fireEvent.click(prevBtn)
+    expect(scrollSpies.get(2)).toHaveBeenCalledTimes(2)
+    expect(scrollSpies.get(1)).toHaveBeenCalledTimes(0)
+    await waitFor(() => {
+      expect(view.getByTestId('dpv-page-counter').textContent).toContain('2 / 3쪽')
+    })
+
+    // Direct scroll picks the page with the largest visible viewport overlap.
+    activeObserver.cb(
+      [
+        {
+          isIntersecting: false,
+          intersectionRatio: 0,
+          intersectionRect: { height: 0 },
+          target: slot3,
+        } as unknown as IntersectionObserverEntry,
+        {
+          isIntersecting: true,
+          intersectionRatio: 0.12,
+          intersectionRect: { height: 140 },
+          target: slot1,
+        } as unknown as IntersectionObserverEntry,
+        {
+          isIntersecting: true,
+          intersectionRatio: 0.55,
+          intersectionRect: { height: 620 },
+          target: slot2,
+        } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    await waitFor(() => {
+      expect(view.getByTestId('dpv-page-counter').textContent).toContain('2 / 3쪽')
+    })
+
+    activeObserver.cb(
+      [
+        {
+          isIntersecting: true,
+          intersectionRatio: 0.52,
+          intersectionRect: { height: 600 },
+          target: slot1,
+        } as unknown as IntersectionObserverEntry,
+        {
+          isIntersecting: true,
+          intersectionRatio: 0.14,
+          intersectionRect: { height: 160 },
+          target: slot2,
+        } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    await waitFor(() => {
+      expect(view.getByTestId('dpv-page-counter').textContent).toContain('1 / 3쪽')
     })
   })
 })

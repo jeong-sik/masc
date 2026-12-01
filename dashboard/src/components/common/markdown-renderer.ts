@@ -1,5 +1,6 @@
-// Markdown renderer core — uses `marked` + `dompurify` (GFM tables, code fences,
-// <think> blocks, authenticated lazy workspace media hydration, and typed Obsidian embeds).
+// Markdown renderer core — uses `marked` + `dompurify` (GFM tables, callouts,
+// math, syntax-highlighted code fences, <think> blocks, authenticated lazy
+// workspace media hydration, YouTube click-to-play cards, and typed Obsidian embeds).
 
 import './markdown-embeds.css'
 import { html } from 'htm/preact'
@@ -11,11 +12,12 @@ import { enhanceRichCode } from './rich-code-preview'
 import {
   clearEmbedMetadataCache,
   hydrateEmbedCards,
+  hydrateMathSlots,
   hydrateWorkspaceMediaSlots,
-  MarkdownImageLightbox,
-  type MarkdownLightboxImage,
+  hydrateYoutubeSlots,
   type MarkdownLightboxRequest,
 } from './markdown-embed-runtime'
+import { MediaLightbox, type MediaLightboxContent } from './media-lightbox'
 import { sessionEpoch } from '../../core/auth'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { escapeHtml } from '../../lib/html-escape'
@@ -23,15 +25,50 @@ import {
   hasWorkspaceMediaPrefix,
   isValidPublishedArtifactId,
   isValidWikiSlug,
+  isValidYoutubeVideoId,
   isWorkspaceMediaPath,
   parseObsidianEmbed,
+  parseYoutubeUrl,
   type WorkspaceEmbed,
 } from '../../lib/keeper-media'
 import { memoizeLru } from '../../lib/lru-cache'
 import { parseUrl } from '../../lib/parse-url'
-import { acquireWorkspaceMediaObjectUrl, type WorkspaceMediaObjectUrlLease } from '../../lib/workspace-media-cache'
+import {
+  acquireWorkspaceMediaObjectUrl,
+  peekWorkspaceMediaObjectUrl,
+  type WorkspaceMediaObjectUrlLease,
+} from '../../lib/workspace-media-cache'
 
 export { clearEmbedMetadataCache }
+
+export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
+
+const CALLOUT_META: Readonly<Record<CalloutKind, { readonly label: string; readonly glyph: string }>> = {
+  note: { label: 'Note', glyph: 'ℹ' },
+  tip: { label: 'Tip', glyph: '✦' },
+  important: { label: 'Important', glyph: '◈' },
+  warning: { label: 'Warning', glyph: '⚠' },
+  caution: { label: 'Caution', glyph: '⛔' },
+}
+
+const CALLOUT_MARKER_RE = /^<p>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s*<br\s*\/?>\s*|\s*\n|\s*)(<\/p>)?/i
+
+export function parseCalloutKind(raw: string | null | undefined): CalloutKind | null {
+  switch ((raw ?? '').trim().toLowerCase()) {
+    case 'note':
+      return 'note'
+    case 'tip':
+      return 'tip'
+    case 'important':
+      return 'important'
+    case 'warning':
+      return 'warning'
+    case 'caution':
+      return 'caution'
+    default:
+      return null
+  }
+}
 
 const MASC_EMBED_DATA_ATTRS = [
   'data-masc-media-src',
@@ -40,11 +77,41 @@ const MASC_EMBED_DATA_ATTRS = [
   'data-masc-embed-target',
   'data-masc-embed-label',
   'data-masc-embed-scheme',
+  'data-masc-callout-kind',
+  'data-masc-youtube-id',
+  'data-masc-youtube-start',
+  'data-masc-math-mode',
+  'data-masc-math-tex',
 ] as const
 
 function renderWorkspaceMediaSlotHtml(path: string, alt: string, isBlockEmbed: boolean): string {
   const kindAttr = isBlockEmbed ? ' data-masc-embed-kind="media"' : ''
   return `<span class="masc-media-slot"${kindAttr} data-masc-media-src="${escapeHtml(path)}" data-masc-media-alt="${escapeHtml(alt)}"></span>`
+}
+
+function renderYoutubeSlotHtml(
+  videoId: string,
+  startSec: number | null,
+  label: string | null,
+  block: boolean,
+  fallbackHref?: string,
+): string {
+  const tag = block ? 'div' : 'span'
+  const startAttr = startSec && startSec > 0 ? ` data-masc-youtube-start="${startSec}"` : ''
+  const labelAttr = label ? ` data-masc-embed-label="${escapeHtml(label)}"` : ''
+  const canonicalUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}${startSec && startSec > 0 ? `&t=${startSec}` : ''}`
+  const href = fallbackHref ?? canonicalUrl
+  const linkText = label || fallbackHref || canonicalUrl
+  return `<${tag} class="masc-youtube-slot" data-masc-embed-kind="youtube" data-masc-youtube-id="${escapeHtml(videoId)}"${startAttr}${labelAttr}><a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(linkText)}</a></${tag}>`
+}
+
+function renderMathSlotHtml(tex: string, mode: 'inline' | 'display'): string {
+  const tag = mode === 'display' ? 'div' : 'span'
+  const rawPreview = mode === 'display' ? `$$${tex}$$` : `$${tex}$`
+  // Percent-encode TeX inside the data attribute so formulas containing colons
+  // (e.g. "$f: A \to B$") are never stripped as unknown URI schemes by DOMPurify.
+  const encodedTex = encodeURIComponent(tex)
+  return `<${tag} class="masc-math-slot masc-math-slot--${mode}" data-masc-math-mode="${mode}" data-masc-math-tex="${escapeHtml(encodedTex)}"><code class="masc-math-fallback">${escapeHtml(rawPreview)}</code></${tag}>`
 }
 
 function renderInvalidEmbedHtml(rawTarget: string): string {
@@ -65,6 +132,8 @@ function renderObsidianEmbedHtml(embed: WorkspaceEmbed): string {
       const href = `#/knowledge/artifacts/${encodeURIComponent(embed.id)}`
       return `<a class="masc-embed-card masc-embed-card--artifact" href="${escapeHtml(href)}" data-masc-embed-kind="artifact" data-masc-embed-target="${escapeHtml(embed.id)}" data-masc-embed-label="${escapeHtml(embed.label ?? '')}"><span class="masc-embed-card-head"><span class="masc-embed-badge">Artifact</span><span class="masc-embed-title">${escapeHtml(displayLabel)}</span><span class="masc-embed-meta">/knowledge/artifacts/${escapeHtml(embed.id)}</span></span></a>`
     }
+    case 'youtube':
+      return renderYoutubeSlotHtml(embed.videoId, embed.startSec, embed.label, false)
     case 'invalid':
       return renderInvalidEmbedHtml(embed.rawTarget || embed.raw)
     case 'unsupported':
@@ -102,6 +171,108 @@ const obsidianEmbedExtension = {
   },
 }
 
+interface MathBlockToken extends Tokens.Generic {
+  type: 'mathBlock'
+  raw: string
+  tex: string
+}
+
+const blockMathExtension = {
+  name: 'mathBlock',
+  level: 'block' as const,
+  start(source: string) {
+    const match = /(?:^|\n) {0,3}\$\$/.exec(source)
+    return match ? match.index + (match[0].startsWith('\n') ? 1 : 0) : undefined
+  },
+  tokenizer(source: string): MathBlockToken | undefined {
+    const match = /^ {0,3}\$\$([\s\S]+?)\$\$[ \t]*(?:\n+|$)/.exec(source)
+    if (!match) return undefined
+    const tex = (match[1] ?? '').trim()
+    if (!tex) return undefined
+    return { type: 'mathBlock', raw: match[0], tex }
+  },
+  renderer(token: Tokens.Generic): string {
+    const mathToken = token as MathBlockToken
+    return renderMathSlotHtml(mathToken.tex, 'display')
+  },
+}
+
+interface MathInlineToken extends Tokens.Generic {
+  type: 'mathInline'
+  raw: string
+  tex: string
+}
+
+const inlineMathExtension = {
+  name: 'mathInline',
+  level: 'inline' as const,
+  start(source: string) {
+    let from = 0
+    while (from < source.length) {
+      const idx = source.indexOf('$', from)
+      if (idx === -1) return undefined
+      if (source[idx + 1] === '$') {
+        from = idx + 2
+        continue
+      }
+      if (idx > 0 && /[A-Za-z0-9_\\]/.test(source[idx - 1]!)) {
+        from = idx + 1
+        continue
+      }
+      return idx
+    }
+    return undefined
+  },
+  tokenizer(source: string, tokens: Tokens.Generic[]): MathInlineToken | undefined {
+    if (!source.startsWith('$') || source.startsWith('$$')) return undefined
+    // Guard opening $ boundary against preceding ASCII identifier chars or backslash escapes.
+    const prevRaw = tokens.length > 0 ? tokens[tokens.length - 1]?.raw ?? '' : ''
+    const charBefore = prevRaw.length > 0 ? prevRaw[prevRaw.length - 1]! : ''
+    if (charBefore && /[A-Za-z0-9_\\]/.test(charBefore)) return undefined
+    // Avoid currency literals such as "$5 and $10": opening $ must not be followed by whitespace.
+    const next = source[1]
+    if (!next || /\s/.test(next)) return undefined
+    let i = 1
+    while (i < source.length) {
+      const ch = source[i]!
+      if (ch === '\n') return undefined
+      if (ch === '\\') {
+        i += 2
+        continue
+      }
+      if (ch === '$') {
+        // Closing $ must not be preceded by whitespace or followed by ASCII word/digit/'_'/'{'
+        // (guards currency "$5 and $10" and shell env-var paths like "$FOO/$BAR",
+        // "$MASC_BASE_PATH/$KEEPER_NAME", "$XDG_CONFIG_HOME/$APP/config", "$PATH:$HOME",
+        // while preserving Korean postpositions like "$a$는" and punctuation like "$E = mc^2$.").
+        const prev = source[i - 1]!
+        const after = source[i + 1] ?? ''
+        if (/\s/.test(prev) || /[A-Za-z0-9_{]/.test(after)) return undefined
+        const tex = source.slice(1, i)
+        if (!tex.trim()) return undefined
+        // Reject plain numeric currency spans like "$100$" or "$12.50$" unless math operators appear.
+        if (/^\d+(?:[.,]\d+)?$/.test(tex.trim())) return undefined
+        return { type: 'mathInline', raw: source.slice(0, i + 1), tex }
+      }
+      i += 1
+    }
+    return undefined
+  },
+  renderer(token: Tokens.Generic): string {
+    const mathToken = token as MathInlineToken
+    return renderMathSlotHtml(mathToken.tex, 'inline')
+  },
+}
+
+function tryStandaloneYoutubeParagraph(token: Tokens.Paragraph): string | null {
+  const raw = token.text.trim()
+  if (!raw || /\s/.test(raw)) return null
+  if (!raw.startsWith('http://') && !raw.startsWith('https://')) return null
+  const parsed = parseYoutubeUrl(raw)
+  if (!parsed) return null
+  return renderYoutubeSlotHtml(parsed.videoId, parsed.startSec, null, true, raw)
+}
+
 const documentRenderer = {
   image(this: Renderer, token: Tokens.Image) {
     const href = token.href?.trim() ?? ''
@@ -123,6 +294,28 @@ const documentRenderer = {
     if (!href || href.startsWith('#')) return rendered
     return rendered.replace(/^<a /, '<a target="_blank" rel="noopener noreferrer" ')
   },
+  paragraph(this: Renderer, token: Tokens.Paragraph) {
+    const youtubeHtml = tryStandaloneYoutubeParagraph(token)
+    if (youtubeHtml) return youtubeHtml
+    return Renderer.prototype.paragraph.call(this, token)
+  },
+  blockquote(this: Renderer, token: Tokens.Blockquote) {
+    const body = this.parser.parse(token.tokens)
+    const match = CALLOUT_MARKER_RE.exec(body.trimStart())
+    if (!match) {
+      return `<blockquote>\n${body}</blockquote>\n`
+    }
+    const kind = parseCalloutKind(match[1])
+    if (!kind) {
+      return `<blockquote>\n${body}</blockquote>\n`
+    }
+    const meta = CALLOUT_META[kind]
+    const trimmed = body.trimStart()
+    const stripped = match[2]
+      ? trimmed.slice(match[0].length)
+      : `<p>${trimmed.slice(match[0].length)}`
+    return `<blockquote class="masc-callout masc-callout--${kind}" data-masc-callout-kind="${kind}"><div class="masc-callout-title"><span class="masc-callout-glyph" aria-hidden="true">${meta.glyph}</span><span>${meta.label}</span></div><div class="masc-callout-body">${stripped}</div></blockquote>\n`
+  },
   // A box that scrolls sideways when the table's words do not fit, so cells
   // wrap only between words. The table itself keeps its display and semantics.
   table(this: Renderer, token: Tokens.Table) {
@@ -130,11 +323,9 @@ const documentRenderer = {
   },
 }
 
-const renderer = documentRenderer
-
 const md = new Marked({ gfm: true, breaks: false }).use({
   renderer: documentRenderer,
-  extensions: [obsidianEmbedExtension],
+  extensions: [blockMathExtension, inlineMathExtension, obsidianEmbedExtension],
 })
 
 const PURIFY_CONFIG = {
@@ -147,7 +338,7 @@ const PURIFY_CONFIG = {
   ],
   ALLOWED_ATTR: [
     'href', 'title', 'target', 'rel', 'src', 'alt', 'class',
-    'align', 'start', 'loading', 'decoding', 'referrerpolicy',
+    'align', 'start', 'loading', 'decoding', 'referrerpolicy', 'aria-hidden',
     ...MASC_EMBED_DATA_ATTRS,
   ],
   ALLOW_DATA_ATTR: false,
@@ -157,7 +348,7 @@ const DOCUMENT_PURIFY_CONFIG = {
   USE_PROFILES: { html: true },
   FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
   ALLOW_DATA_ATTR: false,
-  ADD_ATTR: ['target', ...MASC_EMBED_DATA_ATTRS],
+  ADD_ATTR: ['target', 'aria-hidden', ...MASC_EMBED_DATA_ATTRS],
 }
 
 function allDocumentLinksAlreadyNormalized(sanitizedHtml: string): boolean {
@@ -240,21 +431,46 @@ function normalizeSanitizedHtml(sanitizedHtml: string, normalizeLinks: boolean):
         el.classList.remove('masc-media-slot')
       }
     }
+    for (const el of template.content.querySelectorAll('[data-masc-callout-kind]')) {
+      if (!parseCalloutKind(el.getAttribute('data-masc-callout-kind'))) {
+        el.removeAttribute('data-masc-callout-kind')
+        el.classList.remove('masc-callout')
+      }
+    }
+    for (const el of template.content.querySelectorAll('[data-masc-math-mode]')) {
+      const mode = el.getAttribute('data-masc-math-mode')
+      const rawTex = el.getAttribute('data-masc-math-tex') ?? ''
+      let decoded = ''
+      try {
+        decoded = decodeURIComponent(rawTex)
+      } catch {
+        decoded = ''
+      }
+      if ((mode !== 'inline' && mode !== 'display') || !decoded.trim()) {
+        el.removeAttribute('data-masc-math-mode')
+        el.removeAttribute('data-masc-math-tex')
+        el.classList.remove('masc-math-slot', 'masc-math-slot--inline', 'masc-math-slot--display')
+      }
+    }
     for (const el of template.content.querySelectorAll('[data-masc-embed-kind]')) {
       const kind = el.getAttribute('data-masc-embed-kind')
       const target = el.getAttribute('data-masc-embed-target') ?? ''
       const href = el.getAttribute('href')?.trim() ?? ''
+      const ytId = el.getAttribute('data-masc-youtube-id')?.trim() ?? ''
+      const ytStart = el.getAttribute('data-masc-youtube-start')
+      const ytStartValid = ytStart === null || /^\d+$/.test(ytStart)
       const valid =
         (kind === 'media' && isWorkspaceMediaPath(el.getAttribute('data-masc-media-src')))
         || (kind === 'wiki' && el.tagName === 'A' && isValidWikiSlug(target)
           && href === `#/knowledge/wiki/${encodeURIComponent(target)}`)
         || (kind === 'artifact' && el.tagName === 'A' && isValidPublishedArtifactId(target)
           && href === `#/knowledge/artifacts/${encodeURIComponent(target)}`)
+        || (kind === 'youtube' && isValidYoutubeVideoId(ytId) && ytStartValid)
         || kind === 'invalid'
         || kind === 'unsupported'
       if (!valid) {
         for (const attr of MASC_EMBED_DATA_ATTRS) el.removeAttribute(attr)
-        el.classList.remove('masc-embed-card', 'masc-embed-card--wiki', 'masc-embed-card--artifact')
+        el.classList.remove('masc-embed-card', 'masc-embed-card--wiki', 'masc-embed-card--artifact', 'masc-youtube-slot')
       }
     }
   }
@@ -296,8 +512,8 @@ const thinkBlock = {
 }
 
 const chatMarkdown = new Marked({ gfm: true, breaks: true }).use({
-  renderer,
-  extensions: [thinkBlock, obsidianEmbedExtension],
+  renderer: documentRenderer,
+  extensions: [thinkBlock, blockMathExtension, inlineMathExtension, obsidianEmbedExtension],
 })
 
 function renderMarkdownUncached(text: string): string {
@@ -409,7 +625,7 @@ function rewriteLinks(container: HTMLElement, rewrites: ReadonlyMap<string, Link
 
 interface LightboxState {
   readonly alt: string
-  readonly image: MarkdownLightboxImage
+  readonly content: MediaLightboxContent
 }
 
 export function MarkdownContent({
@@ -447,9 +663,15 @@ export function MarkdownContent({
 
   const openLightbox = useCallback(({ path, alt }: MarkdownLightboxRequest) => {
     closeLightbox()
+    const hot = peekWorkspaceMediaObjectUrl(path)
+    if (hot) {
+      lightboxLeaseRef.current = hot
+      setLightbox({ alt, content: { kind: 'image', src: hot.url, alt } })
+      return
+    }
     const controller = new AbortController()
     lightboxRequestRef.current = controller
-    setLightbox({ alt, image: { kind: 'loading' } })
+    setLightbox({ alt, content: { kind: 'loading', label: '원본 이미지 불러오는 중…' } })
     void acquireWorkspaceMediaObjectUrl(path, { signal: controller.signal }).then((res) => {
       if (lightboxRequestRef.current !== controller) {
         if (res.ok) res.value.release()
@@ -457,11 +679,11 @@ export function MarkdownContent({
       }
       lightboxRequestRef.current = null
       if (!res.ok) {
-        setLightbox({ alt, image: { kind: 'error' } })
+        setLightbox({ alt, content: { kind: 'error', message: '원본 이미지를 불러올 수 없습니다' } })
         return
       }
       lightboxLeaseRef.current = res.value
-      setLightbox({ alt, image: { kind: 'ready', src: res.value.url } })
+      setLightbox({ alt, content: { kind: 'image', src: res.value.url, alt } })
     })
   }, [closeLightbox])
 
@@ -483,16 +705,24 @@ export function MarkdownContent({
     const restoreMedia = htmlStr.includes('masc-media-slot')
       ? hydrateWorkspaceMediaSlots(element, epoch, openLightbox)
       : undefined
+    const restoreYoutube = !streaming && htmlStr.includes('masc-youtube-slot')
+      ? hydrateYoutubeSlots(element)
+      : undefined
+    const restoreMath = htmlStr.includes('masc-math-slot')
+      ? hydrateMathSlots(element)
+      : undefined
     const restoreEmbeds = !streaming && htmlStr.includes('masc-embed-card')
       ? hydrateEmbedCards(element, epoch)
       : undefined
-    const restoreFences = !streaming && htmlStr.includes('language-')
+    const restoreFences = !streaming && htmlStr.includes('<pre')
       ? enhanceRichCode(element)
       : undefined
     const restoreColors = decorateColorLiterals(element)
     return () => {
       restoreImages?.()
       restoreMedia?.()
+      restoreYoutube?.()
+      restoreMath?.()
       restoreEmbeds?.()
       restoreFences?.()
       restoreColors()
@@ -515,9 +745,9 @@ export function MarkdownContent({
       dangerouslySetInnerHTML=${{ __html: htmlStr }}
     ></div>
     ${lightbox && html`
-      <${MarkdownImageLightbox}
+      <${MediaLightbox}
         title=${lightbox.alt}
-        image=${lightbox.image}
+        content=${lightbox.content}
         onClose=${closeLightbox}
       />
     `}

@@ -16,6 +16,11 @@
   vertical-align: top;
 }
 
+.masc-media-slot[data-masc-media-kind] {
+  display: flex;
+  width: 100%;
+}
+
 .masc-media-slot[data-masc-media-state="loading"] {
   display: flex;
   align-items: center;
@@ -191,4 +196,129 @@
   color: var(--warn-fg);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+}
+
+
+/* GitHub Alert Callouts (> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]) */
+.markdown-content blockquote.masc-callout {
+  margin-block: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  border-inline-start-width: 3px;
+  background: var(--bg-2);
+  color: var(--fg-1);
+}
+
+.masc-callout-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.masc-callout-glyph {
+  font-size: var(--fs-12);
+  line-height: 1;
+}
+
+.masc-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.masc-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-content blockquote.masc-callout--note {
+  border-inline-start-color: var(--info-fg);
+  border-color: var(--info-border);
+  background: var(--info-soft);
+}
+
+.masc-callout--note .masc-callout-title {
+  color: var(--info-fg);
+}
+
+.markdown-content blockquote.masc-callout--tip {
+  border-inline-start-color: var(--ok-fg);
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.masc-callout--tip .masc-callout-title {
+  color: var(--ok-fg);
+}
+
+.markdown-content blockquote.masc-callout--important {
+  border-inline-start-color: var(--brass-1);
+  border-color: color-mix(in oklch, var(--brass-1) 45%, var(--line-2));
+  background: color-mix(in oklch, var(--brass-1) 10%, var(--bg-1));
+}
+
+.masc-callout--important .masc-callout-title {
+  color: var(--brass-1);
+}
+
+.markdown-content blockquote.masc-callout--warning {
+  border-inline-start-color: var(--warn-fg);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.masc-callout--warning .masc-callout-title {
+  color: var(--warn-fg);
+}
+
+.markdown-content blockquote.masc-callout--caution {
+  border-inline-start-color: var(--err-fg);
+  border-color: var(--err-border);
+  background: var(--err-soft);
+}
+
+.masc-callout--caution .masc-callout-title {
+  color: var(--err-fg);
+}
+
+/* MathML Inline & Display Slots */
+.masc-math-slot--inline {
+  display: inline-block;
+  vertical-align: baseline;
+  padding-inline: var(--sp-0);
+}
+
+.masc-math-slot--display {
+  display: block;
+  margin-block: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.masc-math-slot math {
+  font-size: 1.05em;
+  color: var(--fg-1);
+}
+
+.masc-math-fallback {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.masc-math-slot[data-masc-math-state="error"] .masc-math-fallback {
+  color: var(--warn-fg);
+}
+
+/* YouTube Click-to-Play Slot */
+.masc-youtube-slot {
+  display: block;
+  margin-block: var(--sp-2);
+  max-width: 100%;
 }

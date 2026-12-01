@@ -30,7 +30,6 @@ const TEST_SUPPORT_SUFFIX = '.test-fixture.ts'
 // wires a module in removes its line here.
 const PENDING = new Map([
   ['src/api/published-artifact-checks.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
-  ['src/components/common/happy-dom-helpers.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
   ['src/keeper-stream.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
   ['src/keeper-message.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
   ['src/lib/keeper-reply-block-projection.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],

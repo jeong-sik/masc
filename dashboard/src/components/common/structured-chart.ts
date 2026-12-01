@@ -2,10 +2,8 @@
  * Structured SVG chart renderer (`line`, `bar`, `area`, `pie`) and
  * ```` ```chart ```` JSON fence decoder.
  *
- * Shared by:
- * - `ChatChartBlock` (`src/components/chat/primitives.ts`)
- * - `RichCodePreviewCard` (`src/components/common/rich-code-preview.ts`) for Markdown fences
- * - `ChatArtifactPanel` (`src/components/chat/artifact-panel.ts`)
+ * Used by `RichCodePreviewCard` (`src/components/common/rich-code-preview.ts`)
+ * for Markdown ```` ```chart ```` fences across Chat, Board, Wiki, and Artifacts.
  */
 
 import { html } from 'htm/preact'

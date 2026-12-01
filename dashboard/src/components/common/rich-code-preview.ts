@@ -11,9 +11,12 @@
  * - Structured ```` ```chart ```` JSON blocks (`<StructuredChartView>` for
  *   line, bar, area, and pie charts).
  *
- * Exported both as a Preact component (`<RichCodePreviewCard>`) for VDOM-safe
- * rendering inside `ChatCodeBlock` AND as `enhanceRichCode(root)` for
- * HTML-rendered Markdown (`MarkdownContent`).
+ * - Syntax-highlighted code fences across all 11 languages (`ocaml`, `bash`,
+ *   `json`, `diff[:lang]`, `yaml`, `toml`, `sql`, `c_like`, `python`, `css`,
+ *   `markdown`) with line numbers, Copy, and Wrap toggle.
+ *
+ * Exported both as a Preact component (`<RichCodePreviewCard>`) AND as
+ * `enhanceRichCode(root)` for HTML-rendered Markdown (`MarkdownContent`).
  */
 
 import { html } from 'htm/preact'
@@ -21,6 +24,8 @@ import { render } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ChatPreviewModal } from '../primitives/chat-preview-modal'
 import { AlphaTexScoreView, resolveCssColorToRgba } from './alphatab-score'
+import type { CodeToken } from './code-highlighter'
+import { copyToClipboard } from './copyable-code'
 import { StructuredChartView, parseChartFenceJson } from './structured-chart'
 import './rich-code-preview.css'
 
@@ -379,51 +384,173 @@ export function RichCodePreviewCard({
   return html`<${PeleDiagramView} source=${source} lang=${lang} showSourceToggle=${showSourceToggle} />`
 }
 
+function classifyDiffLineRow(line: string, isDiff: boolean): 'add' | 'del' | 'hunk' | null {
+  if (!isDiff) return null
+  if (line.startsWith('@@')) return 'hunk'
+  if (line.startsWith('+') && !line.startsWith('+++')) return 'add'
+  if (line.startsWith('-') && !line.startsWith('---')) return 'del'
+  return null
+}
+
+function HighlightedCodeBlock({
+  source,
+  rawLang,
+}: {
+  readonly source: string
+  readonly rawLang: string
+}) {
+  const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
+  const plainLines = useMemo(() => normalized.split('\n'), [normalized])
+  const [tokenRows, setTokenRows] = useState<readonly (readonly CodeToken[])[] | null>(null)
+  const [tokenClasses, setTokenClasses] = useState<((kind: CodeToken['kind']) => string | null) | null>(null)
+  const [wrapped, setWrapped] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const isDiff = rawLang === 'diff' || rawLang === 'patch' || rawLang.startsWith('diff:')
+
+  useEffect(() => {
+    let active = true
+    setTokenRows(null)
+    if (!rawLang) return undefined
+    void import('./code-highlighter').then((mod) => {
+      if (!active) return
+      const parsed = mod.parseCodeLanguageTag(rawLang)
+      if (!parsed) return
+      setTokenRows(mod.tokenizeCodeLines(normalized, parsed))
+      setTokenClasses(() => mod.tokenClassName)
+    })
+    return () => {
+      active = false
+    }
+  }, [normalized, rawLang])
+
+  const badge = rawLang ? rawLang.toUpperCase() : 'CODE'
+
+  return html`
+    <div
+      class=${`rich-code-card rich-code-block${wrapped ? ' is-wrapped' : ''}`}
+      data-kind="code"
+      data-lang=${rawLang || 'plain'}
+      data-testid="rich-code-block"
+    >
+      <div class="rich-code-toolbar">
+        <div class="rich-code-toolbar-left">
+          <span class="rich-code-badge mono">${badge}</span>
+          <span class="rich-code-line-count mono">${plainLines.length}줄</span>
+        </div>
+        <div class="rich-code-toolbar-right">
+          <button
+            type="button"
+            class=${`rich-code-btn${wrapped ? ' is-active' : ''}`}
+            aria-pressed=${wrapped ? 'true' : 'false'}
+            data-testid="rich-code-wrap-btn"
+            onClick=${() => setWrapped((cur) => !cur)}
+          >
+            줄바꿈
+          </button>
+          <button
+            type="button"
+            class="rich-code-btn"
+            data-testid="rich-code-copy-btn"
+            onClick=${async () => {
+              if (await copyToClipboard(normalized)) {
+                setCopied(true)
+                setTimeout(() => setCopied(false), 1500)
+              }
+            }}
+          >
+            ${copied ? '복사됨' : '복사'}
+          </button>
+        </div>
+      </div>
+      <pre class="rich-code-pre mono"><code>${plainLines.map((line, idx) => {
+        const diffKind = classifyDiffLineRow(line, isDiff)
+        const tokens = tokenRows?.[idx]
+        const cls = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
+        return html`
+          <span key=${idx} class=${cls}>
+            <span class="rich-code-gutter" aria-hidden="true">${idx + 1}</span>
+            <span class="rich-code-line">
+              ${tokens && tokenClasses
+                ? tokens.map((tok, ti) => {
+                    const tokCls = tokenClasses(tok.kind)
+                    return tokCls
+                      ? html`<span key=${ti} class=${tokCls}>${tok.text}</span>`
+                      : tok.text
+                  })
+                : (line || ' ')}
+            </span>
+          </span>
+        `
+      })}</code></pre>
+    </div>
+  `
+}
+
 /**
- * Scan rendered HTML inside `root` for rich code fences (`mermaid`/Pele 33 types,
- * `alphatex`/`atex`, `chart`) and mount interactive Preact preview cards in place.
+ * Scan rendered HTML inside `root` for fenced `<pre><code>` blocks and mount:
+ * - Interactive Pele/Mermaid diagrams, AlphaTex scores, or Structured charts
+ * - Enhanced syntax-highlighted code blocks with line numbers, Copy, and Wrap
  * Returns a cleanup callback that unmounts all Preact subtrees cleanly.
  */
 export function enhanceRichCode(root: HTMLElement): () => void {
-  const mountedHosts: HTMLElement[] = []
+  const mounted: Array<{ readonly host: HTMLElement; readonly pre: HTMLElement }> = []
 
   const codes = root.querySelectorAll('pre > code')
   for (const code of codes) {
-    const match = /\blanguage-([a-z0-9_-]+)\b/i.exec(code.className)
-    if (!match) continue
-    const lang = match[1]!.toLowerCase()
-    const kind = richCodeKind(lang)
-    if (!kind) continue
-
     const pre = code.parentElement
     if (!pre || pre.getAttribute('data-rich-enhanced') === '1') continue
+    if (pre.closest('.rich-code-preview') || pre.closest('.rich-code-card')) continue
 
-    const source = code.textContent?.trim() ?? ''
-    if (!source) continue
+    const rawText = (code.textContent ?? '').replace(/\n$/, '')
+    const match = /\blanguage-([a-z0-9_:-]+)\b/i.exec(code.className)
+    const lang = match ? match[1]!.toLowerCase() : ''
+    const kind = lang ? richCodeKind(lang) : null
 
+    if (kind) {
+      const source = rawText.trim()
+      if (!source) continue
+      pre.setAttribute('data-rich-enhanced', '1')
+      pre.style.display = 'none'
+
+      const host = document.createElement('div')
+      host.className = 'rich-code-preview'
+      host.dataset.kind = kind
+      pre.insertAdjacentElement('beforebegin', host)
+      mounted.push({ host, pre })
+
+      render(
+        html`<${RichCodePreviewCard} kind=${kind} source=${source} lang=${lang} showSourceToggle=${true} />`,
+        host,
+      )
+      continue
+    }
+
+    if (!rawText) continue
     pre.setAttribute('data-rich-enhanced', '1')
     pre.style.display = 'none'
 
     const host = document.createElement('div')
     host.className = 'rich-code-preview'
-    host.dataset.kind = kind
+    host.dataset.kind = 'code'
     pre.insertAdjacentElement('beforebegin', host)
-    mountedHosts.push(host)
+    mounted.push({ host, pre })
 
     render(
-      html`<${RichCodePreviewCard} kind=${kind} source=${source} lang=${lang} showSourceToggle=${true} />`,
+      html`<${HighlightedCodeBlock} source=${rawText} rawLang=${lang} />`,
       host,
     )
   }
 
   return () => {
-    for (const host of mountedHosts) {
+    for (const { host, pre } of mounted) {
       try {
         render(null, host)
       } catch {
         // ignore unmount errors
       }
       host.remove()
+      pre.removeAttribute('data-rich-enhanced')
+      pre.style.display = ''
     }
   }
 }

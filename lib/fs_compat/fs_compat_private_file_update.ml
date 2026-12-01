@@ -326,8 +326,8 @@ let reconcile_private_file_durable_locked_result ?(locking=Wait_for_lock) path d
     ~append_io:durable_append_unix_io path decide
 ;;
 
-let update_private_file_durable_locked_result ?(create=true) path decide =
-  update_private_file_durable_locked_with_io ~create
+let update_private_file_durable_locked_result path decide =
+  update_private_file_durable_locked_with_io
     ~io:private_jsonl_transaction_unix_io
     path
     (Read_whole_file decide)

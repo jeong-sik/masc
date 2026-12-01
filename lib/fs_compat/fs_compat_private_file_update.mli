@@ -27,7 +27,6 @@ val reconcile_private_file_durable_locked_result :
   ('a, durable_append_error) private_file_transaction_outcome
 
 val update_private_file_durable_locked_result :
-  ?create:bool ->
   string ->
   (string -> string option * 'a) ->
   ('a, durable_append_error) private_file_transaction_outcome

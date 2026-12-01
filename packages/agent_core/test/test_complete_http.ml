@@ -1750,9 +1750,11 @@ let test_metrics_global_callbacks () =
     Metrics.set_global custom;
     let active = Metrics.get_global () in
     active.on_http_status ~provider:"ollama" ~model_id:"m" ~status:429;
-    active.on_http_status ~provider:"glm" ~model_id:"m" ~status:200;
+    active.on_http_status ~provider:"glm" ~model_id:"m" ~status:429;
+    active.on_http_status ~provider:"glm" ~model_id:"other-model" ~status:200;
     check (list (triple string string int)) "callbacks reach the registered sink in order"
-      [ "ollama", "m", 429; "glm", "m", 200 ] (List.rev !statuses))
+      [ "ollama", "m", 429; "glm", "m", 429; "glm", "other-model", 200 ]
+      (List.rev !statuses))
 ;;
 
 let test_metrics_global_used_when_no_per_call_metrics () =

@@ -597,8 +597,9 @@ let sub_board_owner_error ~owner ~sub_board_id (sb : Board.sub_board) =
 
 let board_curation_json ~reader () =
   match Board_dispatch.latest_curation_snapshot ~reader () with
-  | None -> `Assoc [ ("snapshot", `Null) ]
-  | Some snap -> `Assoc [ ("snapshot", Board_curation.snapshot_to_yojson snap) ]
+  | Ok None | Error Board_dispatch.Curation_operator_required ->
+    `Assoc [ ("snapshot", `Null) ]
+  | Ok (Some snap) -> `Assoc [ ("snapshot", Board_curation.snapshot_to_yojson snap) ]
 
 let board_sub_boards_json ~reader () =
   Board_dispatch.list_sub_boards ~reader () |> Result.map (fun sub_boards ->

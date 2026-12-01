@@ -601,10 +601,12 @@ val submit_curation_snapshot :
     current latest snapshot.  Returns the snapshot (including its
     generated ID and timestamp) so callers can log or forward it. *)
 
+type curation_read_error = Curation_operator_required
+
 val latest_curation_snapshot : reader:Board_access.reader ->
-  unit -> Board_curation.curation_snapshot option
-(** Return the most recently submitted curation snapshot, or [None] if
-    none has been submitted in this process lifetime. *)
+  unit -> (Board_curation.curation_snapshot option, curation_read_error) result
+(** An operator can read the latest snapshot, with [Ok None] indicating that
+    this process has no snapshot. Refuse other readers without inspecting it. *)
 
 (** {1 SubBoard operations} *)
 

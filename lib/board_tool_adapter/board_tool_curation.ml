@@ -46,8 +46,11 @@ let curation_answer_matches_arg args =
 
 let handle_board_curation_read ~reader ~tool_name ~start_time _args : Tool_result.result =
   match Board_dispatch.latest_curation_snapshot ~reader () with
-  | None -> Tool_result.make_ok ~tool_name ~start_time ~data:`Null ()
-  | Some snap ->
+  | Error Board_dispatch.Curation_operator_required ->
+    error_result_typed ~tool_name ~start_time ~code:Permission_denied
+      "Only an operator can read the full Board curation snapshot."
+  | Ok None -> Tool_result.make_ok ~tool_name ~start_time ~data:`Null ()
+  | Ok (Some snap) ->
     let json = Board_curation.snapshot_to_yojson snap in
     Tool_result.make_ok ~tool_name ~start_time ~data:json ()
 ;;

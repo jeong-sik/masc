@@ -1884,16 +1884,36 @@ let composer_pending_tx_of_phase = function
   | Phase_interrupting -> Composer.Tx_interrupting
   | Phase_failed reason -> Composer.Tx_failed reason
 
+let observed_chat_prefill ~model ~keeper (turn : Wire_fleet.active_turn) =
+  Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_chat
+  && live_turn_observed ~model ~keeper turn
+  && Option.exists
+       (fun (preview : Wire_fleet.turn_preview) ->
+          match Fleet_store.open_work_of_preview preview with
+          | Some { kind = Fleet_store.Open_prefill; _ } -> true
+          | Some
+              { kind =
+                  ( Fleet_store.Open_tool_running | Fleet_store.Open_tool_called
+                  | Fleet_store.Open_reasoning | Fleet_store.Open_answer
+                  | Fleet_store.Open_nothing_yet | Fleet_store.Open_nothing );
+                _
+              }
+          | None -> false)
+       turn.preview
+
 let status_strip_phase ~model ~keeper =
   let phase = live_chat_phase ~model ~keeper in
-  if equal_live_chat_phase phase Phase_awaiting_turn
-     && not (Fleet_store.has_active_chat_stream ~keeper model.fleet)
-  then
+  if equal_live_chat_phase phase Phase_awaiting_turn then
     match active_turn_for_progress ~model ~keeper with
-    | Some turn ->
+    | Some turn
+      when not (Fleet_store.has_active_chat_stream ~keeper model.fleet)
+           || observed_chat_prefill ~model ~keeper turn ->
+        (* The chat stream can be waiting while the live Keeper owner reports
+           provider prefill. Use that observation for the strip; the stream
+           still owns the request and its interrupt target. *)
         let queued_count = Drafts.queued_count_for_keeper ~keeper model.drafts in
         Phase_turn_running { turn; queued_count }
-    | None -> phase
+    | Some _ | None -> phase
   else phase
 
 let live_chat_phase_badges ~(model : Model.t) ~keeper =

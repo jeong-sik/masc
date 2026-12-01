@@ -329,12 +329,18 @@ let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
        | Response_open { channel = No_content | Prefill _; _ } :: _ ->
            note_channel ~now channel work
        | Tool_open _ :: _ | [] -> work)
-  | Agent_core.Types.ContentBlockDelta { delta = TextDelta _; _ } ->
+  | Agent_core.Types.ContentBlockDelta { delta = TextDelta text; _ }
+    when not (String.equal text "") ->
       note_channel ~now Text work
   | ContentBlockDelta { delta = TextSnapshot text; _ }
     when not (String.equal (String.trim text) "") ->
       note_channel ~now Text work
-  | ContentBlockDelta { delta = (ThinkingDelta _ | ThinkingSnapshot _) | ReasoningDetailsDelta _; _ } ->
+  | ( ContentBlockDelta
+        { delta =
+            (ThinkingDelta _ | ThinkingSnapshot _ | ReasoningDetailsDelta _ | RedactedThinkingSnapshot _);
+          _ }
+    | ContentBlockStart { content_type = "redacted_thinking"; _ } )
+    when Agent_core.Llm_provider.Streaming.sse_event_is_first_token_signal event ->
       note_channel ~now Thinking work
   | ContentBlockStart { tool_id; tool_name = Some tool_name; _ } ->
       tool_requested ~now ~tool_use_id:tool_id ~tool_name work
@@ -348,6 +354,10 @@ let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
   | Agent_core.Types.ContentBlockDelta
       { delta =
           ( Agent_core.Types.ThinkingSignatureDelta _
+          | Agent_core.Types.TextDelta _
+          | Agent_core.Types.ThinkingDelta _
+          | Agent_core.Types.ThinkingSnapshot _
+          | Agent_core.Types.ReasoningDetailsDelta _
           | Agent_core.Types.RedactedThinkingSnapshot _
           | Agent_core.Types.InputJsonDelta _
           | Agent_core.Types.InputJsonSnapshot _

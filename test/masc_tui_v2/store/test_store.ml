@@ -26426,6 +26426,31 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
        Chat_transcript.Phase_awaiting_turn);
   Alcotest.(check bool) "confirmed idle does not signal active work from the draining stream" true
     (badge_matches m Glyph.Live_idle Theme.Status_active);
+  let prefill = open_response (Wire_fleet.Channel_prefill { processed_tokens = 8; total_tokens = 16 }) 95.0 in
+  let observed =
+    { (running_turn_with ~activity:Wire_fleet.Preview_waiting (Some [prefill]) None)
+      with lane = Wire_fleet.Lane_chat }
+  in
+  let with_stream turn =
+    snapshot (Wire_fleet.Turn_active turn)
+    |> Fleet_store.apply_observer_chat_stream_chunk ~keeper ~operation_id:request_id ~position:None
+         (Wire_fleet.Chunk_run_started { operation_id = Some request_id })
+  in
+  let fleet = with_stream observed in
+  let preparing_model = { base with fleet } in
+  Alcotest.(check bool) "the active stream still owns its waiting phase" true
+    (Chat_transcript.equal_live_chat_phase
+       (Chat_transcript.live_chat_phase ~model:preparing_model ~keeper)
+       Chat_transcript.Phase_awaiting_turn);
+  Alcotest.(check bool) "live prefill supplies the status strip while the stream is waiting" true
+    (match snd (Chat_transcript.live_chat_phase_badges ~model:preparing_model ~keeper) with
+     | Some (_, tone, _) -> tone = Theme.Status_ai
+     | None -> false);
+  Alcotest.(check bool) "a stale prefill cannot replace the stream wait" true
+    (badge_matches { base with fleet = Fleet_store.mark_stale_all fleet } Glyph.Live_idle Theme.Status_active);
+  let other_lane = with_stream { observed with lane = Wire_fleet.Lane_proactive } in
+  Alcotest.(check bool) "another lane cannot replace the chat stream wait" true
+    (badge_matches { base with fleet = other_lane } Glyph.Live_idle Theme.Status_active);
   let turn = running_turn_with None None in
   let preview = preview_reporting None None in
   let rejected : Wire_fleet.turn_preparation =

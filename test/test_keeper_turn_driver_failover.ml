@@ -2143,13 +2143,13 @@ let test_h5_request_keeps_reasoning_provenance_refusal () =
 
 let test_h5_selected_owned_readings_are_prepared_at_each_request_boundary () =
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
-    let module Media = Masc.Keeper_media_reading in
+    let module Reading = Masc.Keeper_media_reading in
     let runtime = Option.get (Runtime.get_runtime_by_id "primary.text_model") in
     let calls = ref [] in
-    let outcome = ref (Media.Unavailable (Media.External_failed Media.Reader_not_started)) in
+    let outcome = ref (Reading.Unavailable (Reading.External_failed Reading.Reader_not_started)) in
     let source_reader ~kind:_ ~media_type:_ (source : Agent_core.History.stored) =
       calls := source.sha256 :: !calls;
-      Media.Owned !outcome in
+      Reading.Owned !outcome in
     let doc bytes = Agent_core.Types.document_block ~media_type:"application/pdf"
         ~source:(stored_source ~media_type:"application/pdf" bytes) in
     let dropped = message ~role:Agent_core.Types.User [doc "dropped-owned"] in
@@ -2179,7 +2179,7 @@ let test_h5_selected_owned_readings_are_prepared_at_each_request_boundary () =
       [(Agent_core.History.stored_of_raw "selected-owned").sha256] !calls;
     Alcotest.(check bool) "selected owner observation reaches the wire view" true
       (contains ~needle:"reader_not_started" (h5_request_text first.projected_carried));
-    outcome := Media.Unavailable (Media.External_failed Media.Declarations_unavailable);
+    outcome := Reading.Unavailable (Reading.External_failed Reading.Declarations_unavailable);
     let appended = message ~role:Agent_core.Types.Tool
       [h5_nested_media [doc "new-owned-tool-document"; doc "new-owned-tool-document"]] in
     let next = h5_request_result ~first_atom:2 ~runtime ~project (initial @ [appended]) |> h5_request_ok in

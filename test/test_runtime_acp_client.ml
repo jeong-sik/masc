@@ -6849,6 +6849,89 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
     (List.length (observed_tool_calls () |> to_list))
 ;;
 
+(* Mistral Vibe 3.1.0 sends the session's running totals in every
+   [usage_update] (vibe/acp/agent.py, _send_usage_update). Two prompts of one
+   session: the second spends the 600 input tokens it added, not the
+   session's 1,600 again. *)
+let test_vibe_session_totals_spend_what_each_prompt_added () =
+  let runtime_id = "vibe_acp.acp-vibe-mistral-large-4" in
+  let prompt ~position ~turn_count counts =
+    let reports_rev = ref [] in
+    let on_acp_event, _, _, _, _ =
+      Keeper_acp_runtime.For_testing.project_stream_for_testing
+        ~position
+        ~on_usage_report:(fun report -> reports_rev := report :: !reports_rev)
+        ~driver:Runtime_acp_client.Mistral_vibe
+        ~mcp_server_name:(bridge_name_of Runtime_acp_client.Mistral_vibe)
+        ~model:"mistral-large-4-0-3"
+        ~session_id:"vibe-session"
+        ~turn_count
+        ~native_posture:Runtime_native_tools.Native_read
+        ~allowed_tool_names:[]
+        ()
+    in
+    List.iter
+      (fun (prompt_tokens, completion_tokens) ->
+         on_acp_event
+           (Runtime_acp_client.Usage_updated
+              { used = Some 500
+              ; size = Some 400000
+              ; prompt_tokens = Some prompt_tokens
+              ; completion_tokens = Some completion_tokens
+              ; cached_tokens = None
+              ; cached_write_tokens = None
+              ; thought_tokens = None
+              ; total_tokens = Some (prompt_tokens + completion_tokens)
+              }))
+      counts;
+    List.rev !reports_rev
+  in
+  let spend ~cursor reports =
+    let started =
+      Keeper_turn_spend.start_attempt
+        Keeper_turn_spend.empty
+        ~routing_run_id:"run-vibe"
+        ~runtime_id
+        ~lane_attempt_index:0
+    in
+    let spent =
+      List.fold_left
+        (fun t report ->
+           match Keeper_turn_spend.observe_client_report t report with
+           | Ok t -> t
+           | Error Keeper_turn_spend.No_attempt_started -> fail "a report found no attempt")
+        started
+        reports
+    in
+    Keeper_turn_spend.resolve ~cursor ~observed_at:0.0 (Keeper_turn_spend.attempts spent)
+  in
+  let input_deltas resolved =
+    List.map
+      (fun (r : Keeper_turn_spend.resolved) ->
+         Option.map
+           (fun (delta : Keeper_usage_resolution.sample) -> delta.input_tokens)
+           r.resolution.delta)
+      resolved
+  in
+  let first =
+    prompt ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ]
+  in
+  check bool "every Vibe report is the session's running total" true
+    (List.for_all
+       (fun (report : Keeper_client_usage_report.t) ->
+          report.usage_scope = Runtime_usage_scope.Conversation_cumulative)
+       first);
+  let first_spent, cursor = spend ~cursor:None first in
+  check (list (option int)) "the session's first prompt spends its count" [ Some 1000 ]
+    (input_deltas first_spent);
+  let second =
+    prompt ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 1300, 60; 1600, 80 ]
+  in
+  let second_spent, _ = spend ~cursor second in
+  check (list (option int)) "the next prompt spends only what it added" [ Some 600 ]
+    (input_deltas second_spent)
+;;
+
 let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal () =
   let events_rev = ref [] in
   let native_completions_rev = ref [] in
@@ -8634,6 +8717,8 @@ let () =
             `Quick test_layer4_classify_prompt_error_usage_context_and_process_config_hash
         ; test_case "Layer 4 SSE framing, InputJsonSnapshot, native tool callbacks & zero-usage suppression"
             `Quick test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage
+        ; test_case "Vibe session totals spend what each prompt added"
+            `Quick test_vibe_session_totals_spend_what_each_prompt_added
         ; test_case "anonymous one-shot native tool closes own block without empty-id MCP theft"
             `Quick test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal
         ; test_case "Tool_call_updated monotonic escalation re-evaluates effect fence"

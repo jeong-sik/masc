@@ -495,6 +495,15 @@ let usage_is_nonzero (u : Agent_core.Types.api_usage) =
   || u.cache_read_input_tokens > 0
 ;;
 
+(* What the host's counts cover, as the spend ledger reads them. A session's
+   running total is a conversation counter: the turn spent its difference from
+   the count the turn before it left, not the whole total again. *)
+let usage_scope_of_driver driver =
+  match (Acp.profile_of_driver driver).usage_count_span with
+  | Acp.Counts_per_prompt -> Runtime_usage_scope.Turn_total
+  | Acp.Counts_per_session -> Runtime_usage_scope.Conversation_cumulative
+;;
+
 (* A Muse turn's token counts come from the host's session journal. The ledger
    and the response hold the sum of the model requests, the approval reviews
    and the observers' requests; this line is where the three can be told
@@ -1786,7 +1795,7 @@ let make_stream_projection
              ; model
              ; conversation_id = session_id
              ; position
-             ; usage_scope = Runtime_usage_scope.Turn_total
+             ; usage_scope = usage_scope_of_driver driver
              ; count =
                  Keeper_client_usage_report.Running_count
                    (Keeper_client_usage_report.counts_of_usage usage ~reported)
@@ -4123,7 +4132,7 @@ let run_without_lifecycle
                  (if resumed
                   then Keeper_usage_resolution.Resumed
                   else Keeper_usage_resolution.Fresh)
-             ; usage_scope = Runtime_usage_scope.Turn_total
+             ; usage_scope = usage_scope_of_driver config.driver
              ; count =
                  Keeper_client_usage_report.Running_count
                    (Keeper_client_usage_report.counts_of_usage usage ~reported:reported_cache)
@@ -4281,7 +4290,7 @@ let run_without_lifecycle
             ~capture
             ~attempt_details_source:("acp_" ^ Acp.driver_to_string config.driver)
             ~agent_core_internal_runtime_allowed:false
-            ~usage_scope:Runtime_usage_scope.Turn_total
+            ~usage_scope:(usage_scope_of_driver config.driver)
             ?request_context:
               (held_context_of_usage prompt_res.usage)
             ()
@@ -4690,6 +4699,7 @@ module For_testing = struct
   let project_stream_for_testing
         ?(server_isolation = Acp.Shared_or_multi_server)
         ?official_turn
+        ?(position = Keeper_usage_resolution.Fresh)
         ?on_effect_attempted
         ?on_native_action
         ?on_native_tool_completion
@@ -4724,7 +4734,7 @@ module For_testing = struct
         ~session_id
         ~turn_count
         ~official_turn:(Option.value official_turn ~default:turn_count)
-        ~position:Keeper_usage_resolution.Fresh
+        ~position
         ~native_posture
         ~allowed_tool_names
         ~receipts

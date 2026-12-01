@@ -145,6 +145,10 @@ type usage_channel =
   | Usage_in_muse_session_journal
   | Usage_in_grok_prompt_meta
 
+type usage_count_span =
+  | Counts_per_prompt
+  | Counts_per_session
+
 type compaction_record =
   | Compaction_in_usage
   | Compaction_in_kimi_session_record
@@ -211,6 +215,7 @@ type driver_profile =
   ; input_accounting : input_accounting
   ; output_accounting : output_accounting
   ; usage_channel : usage_channel
+  ; usage_count_span : usage_count_span
   ; compaction_record : compaction_record
   ; supports_skills_dir_flag : bool
   ; mode_for_native_none : string
@@ -259,6 +264,7 @@ let profile_of_driver = function
     ; input_accounting = Exclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_over_acp
+    ; usage_count_span = Counts_per_prompt
     ; compaction_record = Compaction_in_usage
     ; supports_skills_dir_flag = false
     ; mode_for_native_none = "default"
@@ -292,6 +298,7 @@ let profile_of_driver = function
     ; input_accounting = Inclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_over_acp
+    ; usage_count_span = Counts_per_prompt
     ; compaction_record = Compaction_in_kimi_session_record
     ; supports_skills_dir_flag = true
     ; mode_for_native_none = "default"
@@ -334,6 +341,7 @@ let profile_of_driver = function
     ; input_accounting = Inclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_over_acp
+    ; usage_count_span = Counts_per_session
     ; compaction_record = Compaction_in_usage
     ; supports_skills_dir_flag = false
     ; mode_for_native_none = "ask"
@@ -431,6 +439,7 @@ let profile_of_driver = function
     ; input_accounting = Inclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_in_muse_session_journal
+    ; usage_count_span = Counts_per_prompt
     ; compaction_record = Compaction_in_usage
     ; supports_skills_dir_flag = false
     (* Modes advertised by session/new: allowAll, promptUnmatched, onRequest
@@ -511,6 +520,7 @@ let profile_of_driver = function
     ; input_accounting = Inclusive_of_cached
     ; output_accounting = Inclusive_of_thought
     ; usage_channel = Usage_in_grok_prompt_meta
+    ; usage_count_span = Counts_per_prompt
     ; compaction_record = Compaction_in_usage
     ; supports_skills_dir_flag = false
     (* session/new advertises no modes. session/set_mode answers {} for

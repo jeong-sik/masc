@@ -358,6 +358,7 @@ module For_testing : sig
   val project_stream_for_testing
     :  ?server_isolation:Runtime_acp_client.mcp_server_isolation
     -> ?official_turn:int
+    -> ?position:Keeper_usage_resolution.cumulative_position
     -> ?on_effect_attempted:(unit -> unit)
     -> ?on_native_action:
          (official_turn:int

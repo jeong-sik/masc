@@ -301,7 +301,8 @@ let test_account_server_stop_needs_its_announced_port () =
     let base_path = Filename.concat root "workspace" and run_dir = Filename.concat root "run" in
     Unix.mkdir base_path 0o700; Unix.mkdir run_dir 0o700;
     let port = 9000 in
-    let stop port = Server_upgrade_preparation.stop_account_server ~run_dir ~base_path ~port in
+    let stop ?expected_pid port =
+      Server_upgrade_preparation.stop_account_server ?expected_pid ~run_dir ~base_path ~port () in
     (match stop port with
      | Error Owner_unavailable -> ()
      | _ -> Alcotest.fail "a workspace nobody holds was asked to stop");
@@ -311,11 +312,20 @@ let test_account_server_stop_needs_its_announced_port () =
        | _ -> Alcotest.fail "an owner that announces no port was asked to stop");
       Alcotest.(check bool) "it was sent nothing" true (still_runs ()));
     with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap ->
+      let pid =
+        match Upgrade.owner ~run_dir ~base_path ~port with
+        | Ok (Account_server_here { pid }) -> pid
+        | _ -> Alcotest.fail "the account server was not seen"
+      in
+      (match stop ~expected_pid:(Unix.getpid ()) port with
+       | Error Incumbent_changed -> ()
+       | _ -> Alcotest.fail "a different owner was asked to stop");
+      Alcotest.(check bool) "it was sent nothing" true (still_runs ());
       (match stop (port + 1) with
        | Error Incumbent_changed -> ()
        | _ -> Alcotest.fail "the owner of another port was asked to stop");
       Alcotest.(check bool) "it was sent nothing" true (still_runs ());
-      (match stop port with
+      (match stop ~expected_pid:pid port with
        | Ok () -> ()
        | Error _ -> Alcotest.fail "the owner that announces the port was not asked to stop");
       Alcotest.(check bool) "SIGTERM, no escalation" true (reap () = Unix.WSIGNALED Sys.sigterm)))
@@ -375,7 +385,8 @@ let test_a_lock_without_the_lease_is_no_account_server () =
     let base_path = Filename.concat root "workspace" and run_dir = Filename.concat root "run" in
     Unix.mkdir base_path 0o700; Unix.mkdir run_dir 0o700;
     let port = 9000 in
-    let stop port = Server_upgrade_preparation.stop_account_server ~run_dir ~base_path ~port in
+    let stop port =
+      Server_upgrade_preparation.stop_account_server ~run_dir ~base_path ~port () in
     let owner port = Upgrade.owner ~run_dir ~base_path ~port in
     Alcotest.(check string) "a workspace nobody holds" (owner_label (Ok Unowned)) (owner_label (owner port));
     with_byte_locker ~run_dir ~base_path ~byte:port (fun (_ : int) ->

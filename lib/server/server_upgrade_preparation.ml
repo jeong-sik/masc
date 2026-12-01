@@ -352,20 +352,24 @@ let replacement_readiness ~run_dir ~base_path ~port =
       (Server_startup_takeover.Owner_identity_unavailable
          (Owner_changed | Unsupported | Unavailable | Closed))
   | Error (Server_startup_takeover.Current_process_owner) -> Error Owner_unavailable
-let stop_account_server ~run_dir ~base_path ~port =
+let stop_account_server ?expected_pid ~run_dir ~base_path ~port () =
   match Server_startup_takeover.capture_existing_owner ~run_dir ~base_path with
   | Error (_ : Server_startup_takeover.owner_capture_error) -> Error Owner_unavailable
   | Ok owner ->
     Fun.protect ~finally:(fun () -> Owner_process_identity.close owner) (fun () ->
-      match Server_startup_takeover.account_server_port_holder ~run_dir ~base_path ~port with
-      | Error (_ : Server_startup_takeover.base_path_lock_rejection) -> Error Owner_unavailable
-      | Ok (Some holder) when holder = Owner_process_identity.pid owner ->
-        (match Owner_process_identity.request_termination owner with
-         | Ok () -> Ok ()
-         | Error Owner_process_identity.Owner_changed -> Error Incumbent_changed
-         | Error (Owner_process_identity.No_owner | Unsupported | Unavailable | Closed) ->
-           Error Owner_unavailable)
-      | Ok (Some (_ : int)) | Ok None -> Error Incumbent_changed)
+      let owner_pid = Owner_process_identity.pid owner in
+      match expected_pid with
+      | Some pid when pid <> owner_pid -> Error Incumbent_changed
+      | Some _ | None ->
+        (match Server_startup_takeover.account_server_port_holder ~run_dir ~base_path ~port with
+         | Error (_ : Server_startup_takeover.base_path_lock_rejection) -> Error Owner_unavailable
+         | Ok (Some holder) when holder = owner_pid ->
+           (match Owner_process_identity.request_termination owner with
+            | Ok () -> Ok ()
+            | Error Owner_process_identity.Owner_changed -> Error Incumbent_changed
+            | Error (Owner_process_identity.No_owner | Unsupported | Unavailable | Closed) ->
+              Error Owner_unavailable)
+         | Ok (Some (_ : int)) | Ok None -> Error Incumbent_changed))
 type readiness_answer =
   | Answered_ready
   | Not_ready

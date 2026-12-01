@@ -96,6 +96,13 @@ val examine : Workspace.config -> examination
     it. Every call logs that line again, so boot calls [examine] once and
     the line count equals the boot count. *)
 
+val examine_refusing_stores : base_path:string -> examination
+(** Read only the stores whose policy can refuse boot. [base_path] is the
+    canonical workspace path selected for the replacement. No config,
+    backend, workspace lease or store is created. Use with [admit] for a
+    live observation before requesting shutdown. Boot rechecks after it
+    takes ownership. *)
+
 val admit
   :  accept_quarantine:bool
   -> examination

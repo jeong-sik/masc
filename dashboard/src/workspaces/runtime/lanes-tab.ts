@@ -1295,7 +1295,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                 <button type="button" class="btn-ghost" onClick=${() => void loadResolved('manual')}>슬롯 새로 고침</button>
               </div>
               <p class="ap-muted">
-                현재 서버 프로세스에서 엔드포인트와 자격 증명이 같은 런타임은 슬롯을 공유합니다.
+                이 서버 프로세스에서 제공자 종류, 엔드포인트, 자격 증명이 같은 런타임은 슬롯을 공유합니다.
                 ${resolvedObs.kind === 'value' && resolvedObs.stale ? '이전 조회 결과입니다.' : ''}
                 ${resolvedData.generated_at_iso && html` <time datetime=${resolvedData.generated_at_iso}>${resolvedData.generated_at_iso}</time>`}
               </p>

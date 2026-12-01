@@ -1124,6 +1124,58 @@ let test_video_aliases_limits_and_poster () =
        | Error err -> Alcotest.fail ("video Force_png failed: " ^ A.derivative_error_to_string err)))
 ;;
 
+let test_byte_ranges () =
+  let module R = Attachment_range in
+  let asked header =
+    match R.of_header header with
+    | None -> "refused"
+    | Some range -> R.to_header range
+  in
+  List.iter
+    (fun (header, expected) ->
+       Alcotest.(check string) header expected (asked header))
+    [ "bytes=0-9", "bytes=0-9"
+    ; " BYTES=10- ", "bytes=10-"
+    ; "bytes= 0 - 9", "bytes=0-9"
+    ; "bytes=-8", "bytes=-8"
+    ; "bytes=20-10", "refused"
+    ; "bytes=-0", "refused"
+    ; "bytes=-", "refused"
+    ; "bytes=0-1,3-4", "refused"
+    ; "bytes=0x10-0x20", "refused"
+    ; "bytes=1_0-2_0", "refused"
+    ; "bytes=+0-5", "refused"
+    ; "bytes=-+5", "refused"
+    ; "bytes=99999999999999999999-", "refused"
+    ; "items=0-9", "refused"
+    ];
+  let resolved ~total header =
+    match R.of_header header with
+    | None -> "refused"
+    | Some range ->
+      (match R.resolve ~total range with
+       | R.Satisfiable { start_pos; end_pos } ->
+         Printf.sprintf "%d-%d" start_pos end_pos
+       | R.Unsatisfiable -> "unsatisfiable")
+  in
+  List.iter
+    (fun (total, header, expected) ->
+       Alcotest.(check string)
+         (Printf.sprintf "%s of %d" header total)
+         expected
+         (resolved ~total header))
+    [ 100, "bytes=0-9", "0-9"
+    ; 100, "bytes=90-200", "90-99"
+    ; 100, "bytes=10-", "10-99"
+    ; 100, "bytes=-8", "92-99"
+    ; 100, "bytes=-200", "0-99"
+    ; 100, "bytes=100-", "unsatisfiable"
+    ; 100, "bytes=100-120", "unsatisfiable"
+    ; 0, "bytes=0-", "unsatisfiable"
+    ; 0, "bytes=-1", "unsatisfiable"
+    ]
+;;
+
 let () =
   Alcotest.run
     "attachment_store"
@@ -1137,6 +1189,7 @@ let () =
         ; Alcotest.test_case "extract_att_ids boundary scanning" `Quick test_extract_att_ids
         ; Alcotest.test_case "image derivatives and non-image refusal" `Quick test_derivatives
         ; Alcotest.test_case "video MIME aliases, 50MiB limit, and ffmpeg poster frame" `Quick test_video_aliases_limits_and_poster
+        ; Alcotest.test_case "byte range grammar and the bytes it names" `Quick test_byte_ranges
         ] )
     ]
 ;;

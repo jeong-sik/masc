@@ -17,7 +17,9 @@ type t =
           any cause, over the {!trend_hours} hours that end with the newest
           such hour. *)
   ; read_error : string option
-      (** A failed inspection or read of the commit log. *)
+      (** A failed inspection or read, or a summary of undecodable complete
+          rows skipped during the read. Readable commits still contribute to
+          the trend when rows were skipped. *)
   }
 
 val read : keepers_dir:string -> keeper_id:string -> t

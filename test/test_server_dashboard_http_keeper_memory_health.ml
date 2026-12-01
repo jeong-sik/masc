@@ -511,6 +511,45 @@ let test_journal_failure_keeps_evidence_and_recovers_without_another_commit () =
     (latest_facts recovered)
 ;;
 
+let test_journal_skips_reported_rows_and_keeps_valid_commits () =
+  let base = fresh_dir "masc-memory-health-journal-skips" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
+  let keeper_id = "journal-skips" in
+  let now = Unix.gettimeofday () in
+  ignore (write_snapshot ~now:(now -. 3600.) ~keepers_dir ~keeper_id [ fact "one" ]);
+  ignore (write_snapshot ~now ~keepers_dir ~keeper_id [ fact "one"; fact "two" ]);
+  let path = Masc.Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let good_log = Fs_compat.load_file path in
+  let first_bad_offset = String.index good_log '\n' + 1 in
+  let first = String.sub good_log 0 first_bad_offset in
+  let rest =
+    String.sub good_log first_bad_offset (String.length good_log - first_bad_offset)
+  in
+  let replace bytes = Fs_compat.save_file_atomic_strict path bytes |> require_ok in
+  let row () =
+    Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:keeper_id
+    |> member "keeper"
+  in
+  replace (first ^ "{not JSON}\n{}\n" ^ rest);
+  let partial = row () in
+  Alcotest.(check (list int)) "valid commits before and after the invalid rows stay visible"
+    [ 1; 2 ]
+    (list_field "facts_by_hour" partial |> List.map (int_field "facts"));
+  let expected =
+    Printf.sprintf
+      "memory commit log: skipped 2 unreadable rows (first at byte %d, invalid JSON)"
+      first_bad_offset
+  in
+  Alcotest.(check string) "row identifies the rejected records" expected
+    (string_field "read_error" partial);
+  Alcotest.(check (list string)) "the existing client alert carries the warning"
+    [ expected ]
+    (list_field "alerts" partial |> List.map (string_field "message"));
+  replace good_log;
+  Alcotest.(check bool) "a repaired log clears the warning on reread"
+    true (is_null (member "read_error" (row ())))
+;;
+
 let test_corrupt_snapshot_is_visible_as_read_error () =
   let base = fresh_dir "masc-memory-health-corrupt" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
@@ -982,6 +1021,8 @@ let () =
             test_journal_outcome_distinguishes_unreadable_from_empty
         ; Alcotest.test_case "journal failure retains evidence and recovers" `Quick
             test_journal_failure_keeps_evidence_and_recovers_without_another_commit
+        ; Alcotest.test_case "journal reports skipped rows and retains valid commits" `Quick
+            test_journal_skips_reported_rows_and_keeps_valid_commits
         ; Alcotest.test_case "corrupt snapshot visible" `Quick
             test_corrupt_snapshot_is_visible_as_read_error
         ; Alcotest.test_case "sort and empty store" `Quick

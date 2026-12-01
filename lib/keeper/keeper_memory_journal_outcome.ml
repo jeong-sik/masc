@@ -52,6 +52,32 @@ let is_librarian_cause = function
   | Librarian_log.Checkpoint _ -> false
 ;;
 
+type skipped_rows =
+  { count : int
+  ; first_offset : int
+  ; first_reason : Librarian_log_store.undecodable
+  }
+
+let note_skipped_row skipped ~at ~reason =
+  match skipped with
+  | None -> Some { count = 1; first_offset = at; first_reason = reason }
+  | Some first -> Some { first with count = first.count + 1 }
+;;
+
+let skipped_rows_message { count; first_offset; first_reason } =
+  let reason =
+    match first_reason with
+    | Librarian_log_store.Not_json -> "invalid JSON"
+    | Librarian_log_store.Malformed _ -> "invalid commit log record"
+  in
+  Printf.sprintf
+    "skipped %d unreadable %s (first at byte %d, %s)"
+    count
+    (if count = 1 then "row" else "rows")
+    first_offset
+    reason
+;;
+
 let read ~keepers_dir ~keeper_id =
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
   let previous () = Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.find_opt kept log_path) in
@@ -67,8 +93,9 @@ let read ~keepers_dir ~keeper_id =
       { prior with read_error = Some (Printf.sprintf "%s: %s" log_path (Unix.error_message err)) }
     | _ ->
       (match
-         Librarian_log_store.fold log_path ~init:([], None)
-           ~f:(fun (commits_rev, last_success_at) ({ line; _ } : Librarian_log_store.scanned) ->
+         Librarian_log_store.fold log_path ~init:([], None, None)
+           ~f:(fun (commits_rev, last_success_at, skipped)
+                   ({ at; line } : Librarian_log_store.scanned) ->
              match line with
              | Ok (Librarian_log.Committed commit) ->
                let effects = Librarian_effects.ordinary_projection commit.effects in
@@ -80,17 +107,19 @@ let read ~keepers_dir ~keeper_id =
                  then Some commit.at
                  else last_success_at
                in
-               (commit.at, delta) :: commits_rev, last_success_at
-             | Ok (Librarian_log.Started _) | Error _ -> commits_rev, last_success_at)
+               (commit.at, delta) :: commits_rev, last_success_at, skipped
+             | Ok (Librarian_log.Started _) -> commits_rev, last_success_at, skipped
+             | Error reason -> commits_rev, last_success_at, note_skipped_row skipped ~at ~reason)
        with
        | Error err ->
          let prior = Option.value ~default:empty (previous ()) in
          { prior with read_error = Some (Private_jsonl_scan.error_to_string err) }
-       | Ok ([], last_success_at) ->
-         let outcome = { empty with last_success_at } in
+       | Ok ([], last_success_at, skipped) ->
+         let read_error = Option.map skipped_rows_message skipped in
+         let outcome = { empty with last_success_at; read_error } in
          store outcome;
          outcome
-       | Ok (commits_rev, last_success_at) ->
+       | Ok (commits_rev, last_success_at, skipped) ->
          let points_in_order =
            match Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id with
            | Ok (Some snap) ->
@@ -119,7 +148,8 @@ let read ~keepers_dir ~keeper_id =
              []
              points_in_order
          in
-         let outcome = { last_success_at; facts_by_hour; read_error = None } in
+         let read_error = Option.map skipped_rows_message skipped in
+         let outcome = { last_success_at; facts_by_hour; read_error } in
          store outcome;
          outcome))
 ;;

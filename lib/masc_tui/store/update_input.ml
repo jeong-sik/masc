@@ -1556,13 +1556,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
     Update_actions.execute_action ~now m Keymap.Open_external_editor
   else
     match printable_char with
-    | Some "."
-      when Option.is_some (Memory_diagram.active_memory_content_rect m)
-           || (Option.is_none m.nav.overlay
-               && Option.is_none (Model.active_inspector m)
-               && Nav.equal_workspace m.nav.workspace Nav.Knowledge
-               && Nav.equal_knowledge_tab m.knowledge.active_tab
-                    Nav.Knowledge_memory) ->
+    | Some "." when Option.is_some (Memory_diagram.active_memory_scope_rect m) ->
         Update_nav.open_memory_diagram ~now
           ~kind:Knowledge_store.Diagram_pele_card m
     | Some _ | None -> (

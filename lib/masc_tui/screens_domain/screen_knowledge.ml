@@ -3453,10 +3453,11 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                ~en:"[v] View · [M] Flow · [w] Window"))
        pills);
   let diagram_open =
-    match k.memory_diff_keeper, k.memory_diagram with
-    | Some kp, Some d ->
-        Knowledge_store.memory_diagram_matches_scope ~keeper_opt:(Some kp) d
-    | (Some _ | None), (Some _ | None) -> false
+    match k.memory_diagram with
+    | Some d ->
+        Knowledge_store.memory_diagram_matches_scope
+          ~keeper_opt:k.memory_diff_keeper d
+    | None -> false
   in
   let draw_right ~rect ~focused =
     if diagram_open then

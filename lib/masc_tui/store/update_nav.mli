@@ -275,6 +275,9 @@ val open_memory_diagram :
 val cycle_memory_diagram_mode :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
+val cycle_memory_diagram_kind :
+  now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+
 val refresh_open_memory_diagram :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

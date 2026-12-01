@@ -9,13 +9,15 @@
  * page load a remote image or link.
  */
 
+import { signal } from '@preact/signals'
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
-import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import type { ApiError } from '../../core/transport'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { FactDigest, FactSeen } from './keeper-memory-fact-cells'
@@ -23,24 +25,133 @@ import { fetchKeeperPersonalMemoryApi, type PersonalMemoryFact } from './keeper-
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { postKeeperMemoryRetractions } from './keepers-api'
 
-export function KeeperPersonalMemory(props: {
+interface RetractionIdentity {
+  readonly id: string
+  readonly keeperName: string
+  readonly epoch: number
+}
+
+type Retraction =
+  | { readonly kind: 'pending' | 'unconfirmed'; readonly identity: RetractionIdentity }
+  | { readonly kind: 'answered'; readonly identity: RetractionIdentity; readonly notified: boolean }
+  | { readonly kind: 'refused'; readonly identity: RetractionIdentity; readonly message: string }
+
+// The exact write survives leaving the Memory tab. Session changes drop its identity.
+const retractions = signal<ReadonlyMap<string, Retraction>>(new Map())
+sessionEpoch.subscribe(() => { retractions.value = new Map() })
+
+function publishRetraction(retraction: Retraction) {
+  const next = new Map(retractions.peek())
+  next.set(retraction.identity.keeperName, retraction)
+  retractions.value = next
+}
+
+function releaseRetraction(identity: RetractionIdentity): boolean {
+  const current = retractions.peek()
+  if (current.get(identity.keeperName)?.identity !== identity) return false
+  const next = new Map(current)
+  next.delete(identity.keeperName)
+  retractions.value = next
+  return true
+}
+
+function isPreWriteRefusal(error: ApiError): boolean {
+  switch (error.kind) {
+    case 'unauthorized':
+    case 'forbidden':
+    case 'csrf_rejected':
+    case 'not_found':
+      return true
+    case 'validation':
+      return error.code === 'invalid_request'
+    case 'aborted':
+    case 'epoch_stale':
+    case 'timeout':
+    case 'network':
+    case 'conflict_cas':
+    case 'server':
+    case 'decode':
+      return false
+  }
+}
+
+export function KeeperPersonalMemory({ keeperName, onRetracted }: {
   readonly keeperName: string
   readonly onRetracted: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const opened = useRef(false)
+  const ownerMounted = useRef(false)
+  useEffect(() => {
+    ownerMounted.current = true
+    return () => {
+      ownerMounted.current = false
+      opened.current = false
+    }
+  }, [])
+
+  const retract = async (id: string, reason: string) => {
+    const cur = authSession.peek()
+    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (retractions.peek().has(keeperName)) return
+
+    const identity = { id, keeperName, epoch: currentSessionEpoch() }
+    publishRetraction({ kind: 'pending', identity })
+    const res = await postKeeperMemoryRetractions(keeperName, [{ memory_id: id, reason }])
+    if (!isEpochCurrent(identity.epoch) || retractions.peek().get(keeperName)?.identity !== identity) return
+
+    if (!res.ok && isPreWriteRefusal(res.error)) {
+      if (opened.current) {
+        publishRetraction({ kind: 'refused', identity, message: res.error.message })
+      } else {
+        pushShellToast(res.error.message, 'error')
+        releaseRetraction(identity)
+      }
+      return
+    }
+    const receipt = res.ok ? res.value.find((row) => row.memoryId === id) : undefined
+    if (!receipt) {
+      publishRetraction({ kind: 'unconfirmed', identity })
+      if (!opened.current) {
+        pushShellToast('개인 기억 철회 결과를 확인할 수 없습니다. 목록을 다시 열어 확인하세요.', 'info')
+      }
+      return
+    }
+
+    pushShellToast(
+      receipt.outcome === 'retracted' ? '개인 기억을 철회했습니다.' : '이미 현재 메모리에 없는 개인 기억입니다.',
+      receipt.outcome === 'retracted' ? 'success' : 'info',
+    )
+    const notified = ownerMounted.current
+    publishRetraction({ kind: 'answered', identity, notified })
+    if (notified) onRetracted()
+  }
+
+  const currentRetraction = retractions.value.get(keeperName) ?? null
+
   return html`
     <details
       class="ap-disclosure"
       data-testid="personal-memory-disclosure"
       open=${open}
-      onToggle=${(e: Event) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      onToggle=${(e: Event) => {
+        const next = (e.currentTarget as HTMLDetailsElement).open
+        opened.current = next
+        setOpen(next)
+      }}
     >
       <summary class="ap-disclosure-trigger">
         <span>개인 기억 · Discord 계정별</span>
         <span aria-hidden="true">${open ? '▾' : '▸'}</span>
       </summary>
       <div class="ap-disclosure-body">
-        ${open && html`<${PersonalMemoryList} ...${props} />`}
+        ${open && html`<${PersonalMemoryList}
+          key=${keeperName}
+          keeperName=${keeperName}
+          retraction=${currentRetraction}
+          retract=${retract}
+          onRetracted=${onRetracted}
+        />`}
       </div>
     </details>
   `
@@ -62,7 +173,7 @@ function conversationLabel(fact: PersonalMemoryFact): string {
 }
 
 type RetractFeedback =
-  | { readonly kind: 'pending' }
+  | { readonly kind: 'still_present' }
   | { readonly kind: 'error'; readonly text: string }
 
 /** The fact the operator picked, with the snapshot revision it was picked from. */
@@ -71,28 +182,67 @@ interface RetractTarget {
   readonly revision: number
 }
 
-function PersonalMemoryList({ keeperName, onRetracted }: {
+function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
   readonly keeperName: string
+  readonly retraction: Retraction | null
+  readonly retract: (id: string, reason: string) => Promise<void>
   readonly onRetracted: () => void
 }) {
   const read = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperPersonalMemoryApi(keeperName, signal), [keeperName],
   ))
+  const refresh = read.refresh
   const [target, setTarget] = useState<RetractTarget | null>(null)
   const [reason, setReason] = useState('')
   const [feedback, setFeedback] = useState<RetractFeedback | null>(null)
-  // A retraction in flight is not aborted when the section closes: the server
-  // may already have committed it, so its outcome is still reported.
-  const sending = useRef(false)
-  const mounted = useRef(true)
+  const mounted = useRef(false)
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
 
+  const reconcile = useCallback(async (identity: RetractionIdentity) => {
+    if (!isEpochCurrent(identity.epoch)) return
+    const result = await refresh()
+    if (!mounted.current || !isEpochCurrent(identity.epoch) || result?.kind !== 'received' || result.data === null) return
+    if (!releaseRetraction(identity)) return
+    setTarget(null)
+    if (result.data.present && result.data.facts.some((fact) => fact.memory_id === identity.id)) {
+      setFeedback({ kind: 'still_present' })
+      return
+    }
+    setFeedback(null)
+    pushShellToast('다시 조회한 개인 기억 목록에 이 항목이 없습니다.', 'info')
+    onRetracted()
+  }, [refresh, onRetracted])
+
+  useEffect(() => {
+    if (!retraction || !isEpochCurrent(retraction.identity.epoch)) return
+    switch (retraction.kind) {
+      case 'pending':
+        break
+      case 'unconfirmed':
+        void reconcile(retraction.identity)
+        break
+      case 'answered':
+        setTarget(null)
+        setFeedback(null)
+        void refresh()
+        if (releaseRetraction(retraction.identity) && !retraction.notified) onRetracted()
+        break
+      case 'refused':
+        setFeedback({ kind: 'error', text: retraction.message })
+        releaseRetraction(retraction.identity)
+        break
+    }
+  }, [retraction, reconcile, refresh, onRetracted])
+
   const { data } = read
   const facts = data?.present ? data.facts : []
   const revision = data?.present ? data.revision : null
+  const writing = retraction?.kind === 'pending'
+  const locked = retraction !== null
+  const canSelect = read.received && !locked
 
   const columns = useMemo<readonly DataTableColumn<PersonalMemoryFact>[]>(() => [
     {
@@ -137,9 +287,9 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
         <button
           type="button"
           class="btn-ghost btn-compact"
-          disabled=${revision === null}
+          disabled=${!canSelect || revision === null}
           onClick=${() => {
-            if (revision === null || sending.current) return
+            if (!canSelect || revision === null) return
             setTarget({ fact: r, revision })
             setReason('')
             setFeedback(null)
@@ -149,48 +299,22 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
         </button>
       `,
     },
-  ], [revision])
+  ], [revision, canSelect])
 
-  const confirmRetraction = async () => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
-    if (sending.current || !target) return
+  const confirmRetraction = () => {
+    if (!canSelect || !target || revision !== target.revision) return
     const trimmed = reason.trim()
     if (!trimmed) {
       setFeedback({ kind: 'error', text: '철회 사유를 입력하세요.' })
       return
     }
-    const id = target.fact.memory_id
-    const epoch = currentSessionEpoch()
-    sending.current = true
-    setFeedback({ kind: 'pending' })
-    const res = await postKeeperMemoryRetractions(keeperName, [{ memory_id: id, reason: trimmed }])
-    sending.current = false
-    if (!isEpochCurrent(epoch)) return
-    const fail = (text: string) => {
-      if (mounted.current) setFeedback({ kind: 'error', text })
-      else pushShellToast(text, 'error')
-    }
-    if (!res.ok) {
-      fail(res.error.message)
-      return
-    }
-    const receipt = res.value.find((row) => row.memoryId === id)
-    if (!receipt) {
-      fail(`${id}의 철회 결과를 확인할 수 없습니다.`)
-      return
-    }
-    pushShellToast(
-      receipt.outcome === 'retracted' ? '개인 기억을 철회했습니다.' : '이미 현재 메모리에 없는 개인 기억입니다.',
-      receipt.outcome === 'retracted' ? 'success' : 'info',
-    )
-    if (mounted.current) {
-      setFeedback(null)
-      setTarget(null)
-      void read.refresh()
-    }
-    onRetracted()
+    setFeedback(null)
+    void retract(target.fact.memory_id, trimmed)
   }
+
+  const refreshList = retraction?.kind === 'unconfirmed'
+    ? () => reconcile(retraction.identity)
+    : refresh
 
   return html`
     <section class="kp-card" aria-label="Personal Memory Facts">
@@ -199,9 +323,22 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
         ${read.received && data?.present && html`
           <span class="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length} facts</span>
         `}
-        <${RefreshButton} onRefresh=${read.refresh} />
+        <${RefreshButton} onRefresh=${refreshList} />
       </div>
-      <${KeeperReadNotice} label="개인 기억" read=${read} />
+      ${retraction?.kind === 'unconfirmed'
+        ? (read.error === null
+          ? html`<p role="status">개인 기억 철회 결과를 다시 조회하는 중…</p>`
+          : html`
+              <p class="ap-error" role="alert">개인 기억 철회 결과를 확인할 수 없습니다. ${read.error}</p>
+              <button type="button" class="btn-ghost" onClick=${() => void refreshList()}>
+                철회 결과 다시 조회
+              </button>
+            `)
+        : html`<${KeeperReadNotice} label="개인 기억" read=${read} />`}
+      ${feedback?.kind === 'still_present' && html`
+        <p role="status">최신 목록에 이 항목이 있습니다. 다시 철회하려면 목록에서 항목을 다시 선택하세요.</p>
+      `}
+      ${feedback?.kind === 'error' && html`<div class="ap-error" role="alert">${feedback.text}</div>`}
       ${data && (data.present
         ? html`
             <${DataTable}
@@ -243,15 +380,15 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
             <button
               type="button"
               class="kp-btn-danger"
-              disabled=${feedback?.kind === 'pending'}
-              onClick=${() => void confirmRetraction()}
+              disabled=${!canSelect || revision !== target.revision}
+              onClick=${confirmRetraction}
             >
-              ${feedback?.kind === 'pending' ? html`<${InlineSpinner} size="xs" /> 철회 요청 중…` : '철회 확정'}
+              ${writing ? html`<${InlineSpinner} size="xs" /> 철회 요청 중…` : '철회 확정'}
             </button>
             <button
               type="button"
               class="btn-ghost"
-              disabled=${feedback?.kind === 'pending'}
+              disabled=${locked}
               onClick=${() => {
                 setTarget(null)
                 setFeedback(null)
@@ -260,7 +397,7 @@ function PersonalMemoryList({ keeperName, onRetracted }: {
               취소
             </button>
           <//>
-          ${feedback?.kind === 'error' && html`<div class="ap-error" role="alert">${feedback.text}</div>`}
+
         </section>
       `}
     </section>

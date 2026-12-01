@@ -1,7 +1,7 @@
 import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
@@ -49,6 +49,7 @@ describe('personal memory decoding', () => {
 describe('personal memory section', () => {
   beforeEach(() => {
     resetAuthStateForTests()
+    bumpSessionEpoch()
     resetShellStateForTests()
     resourceCache.clearAll()
     authSession.value = {
@@ -155,5 +156,144 @@ describe('personal memory section', () => {
 
     await waitFor(() => expect(onRetracted).toHaveBeenCalledTimes(1))
     expect(shellToasts.value.some((t) => t.message === '개인 기억을 철회했습니다.')).toBe(true)
+  })
+
+  it.each(['lost body', 'missing receipt', 'failed reconciliation'] as const)(
+    'reconciles the exact fact before a second write after %s',
+    async (scenario) => {
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      let reads = 0
+      let writes = 0
+      const onRetracted = vi.fn()
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/memory/personal')) {
+          reads += 1
+          if (reads === 1) return json(inventory([row]))
+          if (scenario === 'failed reconciliation' && reads === 2) return new Response('', { status: 503 })
+          const facts = scenario === 'missing receipt' ? [row] : []
+          return json({ ...inventory(facts), revision: 5 })
+        }
+        if (url.endsWith('/memory/retractions')) {
+          writes += 1
+          if (scenario !== 'missing receipt') return new Response('', { status: 200 })
+          const body = JSON.parse(String(init?.body))
+          return json({ ok: true, keeper: KEEPER, plan_id: body.plan_id, retractions: [] })
+        }
+        throw new Error(`unexpected request: ${url}`)
+      }))
+
+      const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`)
+      const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
+      disclosure.open = true
+      fireEvent(disclosure, new Event('toggle'))
+      await view.findByText(row.claim)
+      fireEvent.click(view.getByRole('button', { name: '철회' }))
+      fireEvent.input(view.getByLabelText('개인 기억 철회 사유'), { target: { value: 'asked to forget' } })
+      fireEvent.click(view.getByRole('button', { name: '철회 확정' }))
+      await waitFor(() => expect(reads).toBe(2))
+
+      if (scenario === 'failed reconciliation') {
+        const retry = await view.findByRole('button', { name: '철회 결과 다시 조회' })
+        const confirm = view.getByRole('button', { name: '철회 확정' }) as HTMLButtonElement
+        expect(confirm.disabled).toBe(true)
+        expect(onRetracted).not.toHaveBeenCalled()
+        fireEvent.click(retry)
+        await waitFor(() => expect(reads).toBe(3))
+      }
+      if (scenario === 'missing receipt') {
+        await view.findByText(/최신 목록에 이 항목이 있습니다/)
+        expect(view.queryByRole('button', { name: '철회 확정' })).toBeNull()
+        expect(onRetracted).not.toHaveBeenCalled()
+        expect((view.getByRole('button', { name: '철회' }) as HTMLButtonElement).disabled).toBe(false)
+      } else {
+        await view.findByText('개인 fact 없음')
+        await waitFor(() => expect(view.queryByRole('button', { name: '철회 확정' })).toBeNull())
+        expect(onRetracted).toHaveBeenCalledTimes(1)
+        expect(shellToasts.value.some((t) => t.message === '개인 기억을 철회했습니다.')).toBe(false)
+      }
+      expect(writes).toBe(1)
+    },
+  )
+
+  it.each(['disclosure', 'memory tab'] as const)('keeps an in-flight write locked across %s reopen', async (scope) => {
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    let answer: (response: Response) => void = () => {}
+    let present = true
+    let writes = 0
+    const onRetracted = vi.fn()
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/memory/personal')) return Promise.resolve(json(inventory(present ? [row] : [])))
+      if (url.endsWith('/memory/retractions')) {
+        writes += 1
+        return new Promise<Response>((resolve) => { answer = resolve })
+      }
+      return Promise.reject(new Error(`unexpected request: ${url}`))
+    }))
+
+    const component = html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`
+    let view = render(component)
+    const toggle = (open: boolean) => {
+      const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
+      disclosure.open = open
+      fireEvent(disclosure, new Event('toggle'))
+    }
+    toggle(true)
+    await view.findByText(row.claim)
+    fireEvent.click(view.getByRole('button', { name: '철회' }))
+    fireEvent.input(view.getByLabelText('개인 기억 철회 사유'), { target: { value: 'asked to forget' } })
+    fireEvent.click(view.getByRole('button', { name: '철회 확정' }))
+    await waitFor(() => expect(writes).toBe(1))
+
+    if (scope === 'memory tab') {
+      view.unmount()
+      view = render(component)
+    } else {
+      toggle(false)
+      await waitFor(() => expect(view.queryByText(row.claim)).toBeNull())
+    }
+    toggle(true)
+    await view.findByText(row.claim)
+    const action = view.getByRole('button', { name: '철회' }) as HTMLButtonElement
+    expect(action.disabled).toBe(true)
+
+    present = false
+    answer(new Response('', { status: 200 }))
+    await view.findByText('개인 fact 없음')
+    await waitFor(() => expect(onRetracted).toHaveBeenCalledTimes(1))
+    expect(writes).toBe(1)
+  })
+
+  it('shows a proven pre-write refusal and permits correcting the reason', async () => {
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+    let reads = 0
+    const onRetracted = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/memory/personal')) {
+        reads += 1
+        return json(inventory([row]))
+      }
+      if (url.endsWith('/memory/retractions')) {
+        return json({ error: { code: 'invalid_request', message: 'invalid cleanup reason' } }, 400)
+      }
+      throw new Error(`unexpected request: ${url}`)
+    }))
+    const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`)
+    const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
+    disclosure.open = true
+    fireEvent(disclosure, new Event('toggle'))
+    await view.findByText(row.claim)
+    fireEvent.click(view.getByRole('button', { name: '철회' }))
+    fireEvent.input(view.getByLabelText('개인 기억 철회 사유'), { target: { value: 'asked to forget' } })
+    fireEvent.click(view.getByRole('button', { name: '철회 확정' }))
+    expect((await view.findByRole('alert')).textContent).toContain('invalid cleanup reason')
+    expect((view.getByRole('button', { name: '철회 확정' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(reads).toBe(1)
+    expect(onRetracted).not.toHaveBeenCalled()
   })
 })

@@ -13,6 +13,55 @@ let refused_before_dispatch error =
   }
 ;;
 
+let dispatch_of_error (error : Agent_core.Error.t) =
+  match error with
+  | Agent_core.Error.Api
+      (Llm_provider.Retry.InvalidRequest { reason = Llm_provider.Retry.Attempt_rejected; _ }) ->
+    Keeper_attempt_dispatch.Rejected_before_dispatch
+  | Agent_core.Error.Api
+      (Llm_provider.Retry.InvalidRequest
+         { reason =
+             ( Llm_provider.Retry.Json_parse_error
+             | Llm_provider.Retry.Request_body_refused_by_provider _
+             | Llm_provider.Retry.Refusal_body_not_received
+             | Llm_provider.Retry.Unknown_invalid_request
+             | Llm_provider.Retry.Unclassified_status _ )
+         ; _
+         })
+  | Agent_core.Error.Api
+      ( Llm_provider.Retry.RateLimited _
+      | Llm_provider.Retry.Overloaded _
+      | Llm_provider.Retry.ServerError _
+      | Llm_provider.Retry.AuthError _
+      | Llm_provider.Retry.AuthorizationError _
+      | Llm_provider.Retry.PaymentRequired _
+      | Llm_provider.Retry.NotFound _
+      | Llm_provider.Retry.ContextOverflow _
+      | Llm_provider.Retry.InputCapacity _
+      | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _
+      | Llm_provider.Retry.Timeout _ )
+  | Agent_core.Error.Provider _
+  | Agent_core.Error.Agent _
+  | Agent_core.Error.Mcp _
+  | Agent_core.Error.Config _
+  | Agent_core.Error.Serialization _
+  | Agent_core.Error.Io _
+  | Agent_core.Error.Orchestration _
+  | Agent_core.Error.Media _
+  | Agent_core.Error.Internal _
+  | Agent_core.Error.Internal_carried _ -> Keeper_attempt_dispatch.Dispatched
+
+(* An official-client lane cannot apply a provider config transform, so a
+   transform on such a lane is refused before the client is invoked. *)
+let dispatch_of_client_result ~provider_config_transform result =
+  match provider_config_transform, result with
+  | Some _, _ -> Keeper_attempt_dispatch.Rejected_before_dispatch
+  | None, Ok _ -> Keeper_attempt_dispatch.Dispatched
+  | None, Error error ->
+    if Option.is_some (Keeper_internal_error.guidance_preparation_failure error)
+    then Keeper_attempt_dispatch.Rejected_before_dispatch
+    else dispatch_of_error error
+
 module Effect_cell = struct
   type t = Keeper_provider_attempt_effect.t Atomic.t
 

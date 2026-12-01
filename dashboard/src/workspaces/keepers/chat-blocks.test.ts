@@ -419,7 +419,9 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Thinking via snapshot', response: { content_generation: 0, stream_scope: 1 } } },
       { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
       { type: 'TOOL_CALL_START', toolCallName: 'Grep', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } } },
-      { type: 'TOOL_CALL_ARGS', snapshot: '{"path":"a.ts"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
+      { type: 'TOOL_CALL_ARGS', delta: '{"path":', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
+      // A provider snapshot that rewrites the text comes as a masc CUSTOM.
+      { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED', value: { threadId: 'keeper:code-reviewer-sister', toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'keeper-tool-keeper-operation-run-op-stream-1-0-0-0', snapshot: '{"path":"a.ts"}' } },
       { type: 'TOOL_CALL_ARGS', delta: '{"pattern":"foo"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 1 } } },
       { type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
       { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-0' } },
@@ -460,6 +462,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       'think-snap:0:1:0:Thinking via snapshot',
       'tool-start:Read:occ:0:0',
       'tool-start:Grep:occ:0:1',
+      'args-delta:occ:0:0:{"path":',
       'args-snap:occ:0:0:{"path":"a.ts"}',
       'args-delta:occ:0:1:{"pattern":"foo"}',
       'tool-end:occ:0:0',
@@ -566,7 +569,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
         const frames = [
           { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Inspecting live status' } },
           { type: 'TOOL_CALL_START', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
-          { type: 'TOOL_CALL_ARGS', snapshot: '{"command":"git status"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
+          { type: 'TOOL_CALL_ARGS', delta: '{"command":"git status"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
           { type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { toolStreamScope: 0, toolCallBlockIndex: 0, executionId: 'exec-live-1' } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'All clean.' },

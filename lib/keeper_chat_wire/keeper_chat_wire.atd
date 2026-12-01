@@ -230,16 +230,24 @@ type tool_call_start = {
   metadata : tool_metadata;
 }
 
-(* An arguments frame carries a delta or a snapshot of the arguments so
-   far, never both. The snapshot is the arguments text, sent as a JSON
-   string. The reader accepts both or neither. The server writes one because
-   Keeper_chat_events keeps Tool_call_args and Tool_call_args_snapshot apart. *)
+(* An arguments frame appends [delta] to the call's arguments text, as
+   AG-UI 1.0 has it. A provider snapshot that extends the text sent so far
+   goes as the added part. One that rewrites it has no 1.0 frame and goes as
+   masc.KEEPER_TOOL_CALL_ARGS_REPLACED (RFC-agui-1-0-conformance Q5). *)
 type tool_call_args = {
   inherit frame_base;
   tool_call_id <json name="toolCallId"> : string;
-  ?delta : string option;
-  ?snapshot : string option;
+  delta : string;
   metadata : tool_metadata;
+}
+
+(* The value of masc.KEEPER_TOOL_CALL_ARGS_REPLACED: the whole arguments
+   text that replaces what the call's TOOL_CALL_ARGS built, with the call's
+   ids as those frames carry them in metadata.masc. *)
+type tool_call_args_replaced = {
+  inherit masc_tool_occurrence;
+  tool_call_id <json name="toolCallId"> : string;
+  snapshot : string;
 }
 
 type tool_call_end = {
@@ -277,6 +285,7 @@ type custom_name = [
   | Keeper_tool_approval_requested <json name="masc.KEEPER_TOOL_APPROVAL_REQUESTED">
   | Keeper_tool_approval_settled <json name="masc.KEEPER_TOOL_APPROVAL_SETTLED">
   | Keeper_tool_call_admitted <json name="masc.KEEPER_TOOL_CALL_ADMITTED">
+  | Keeper_tool_call_args_replaced <json name="masc.KEEPER_TOOL_CALL_ARGS_REPLACED">
   | Keeper_tool_result_ready <json name="masc.KEEPER_TOOL_RESULT_READY">
   | Keeper_tool_transcript_committed <json name="masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED">
   | Keeper_native_tool_start <json name="masc.KEEPER_NATIVE_TOOL_START">

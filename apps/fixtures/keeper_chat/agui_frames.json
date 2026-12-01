@@ -330,22 +330,27 @@
     }
   },
   {
-    "case": "tool_call_args snapshot",
+    "case": "custom KEEPER_TOOL_CALL_ARGS_REPLACED",
     "frame": {
       "metadata": {
         "masc": {
-          "providerMessageId": "msg_01",
-          "providerToolCallId": "toolu_01",
           "runId": "keeper-operation-run-op-1",
-          "threadId": "keeper:imp",
-          "toolCallBlockIndex": 1,
-          "toolStreamScope": 3
+          "threadId": "keeper:imp"
         }
       },
-      "snapshot": "{\"cmd\":\"ls\"}",
+      "name": "masc.KEEPER_TOOL_CALL_ARGS_REPLACED",
       "timestamp": 1795821563250,
-      "toolCallId": "keeper-tool-keeper-operation-run-op-1-17-3-1",
-      "type": "TOOL_CALL_ARGS"
+      "type": "CUSTOM",
+      "value": {
+        "providerMessageId": "msg_01",
+        "providerToolCallId": "toolu_01",
+        "runId": "keeper-operation-run-op-1",
+        "snapshot": "{\"cmd\":\"ls\"}",
+        "threadId": "keeper:imp",
+        "toolCallBlockIndex": 1,
+        "toolCallId": "keeper-tool-keeper-operation-run-op-1-17-3-1",
+        "toolStreamScope": 3
+      }
     }
   },
   {

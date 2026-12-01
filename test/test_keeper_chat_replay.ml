@@ -197,6 +197,67 @@ let test_a_tool_event_with_no_open_turn_drops_only_its_frame () =
     true
     (List.exists (fun ((position : Chat_frame_position.t), _) -> position.seq = 9) replayed)
 
+(* A provider snapshot of a call's whole arguments text reaches a 1.0
+   client, which only appends (RFC-agui-1-0-conformance Q5): the first one
+   as the whole text, one that extends the text as the added part, the same
+   text again as nothing, and one that rewrites it as
+   masc.KEEPER_TOOL_CALL_ARGS_REPLACED. A replay from inside the call rebuilds
+   what was sent, so it writes the same frames. *)
+let test_argument_snapshots_append_or_replace () =
+  let occurrence : E.tool_stream_occurrence =
+    { stream_scope = 1; provider_message_id = None; block_index = 0 }
+  in
+  let snapshot text =
+    E.Tool_call_args_snapshot { occurrence; tool_call_id = Some "call-1"; snapshot = text }
+  in
+  let journal : L.journaled_event list =
+    List.mapi
+      (fun seq event -> { L.seq; ts = 1_762_300_000.0 +. (float_of_int seq *. 0.25); event })
+      [ E.Run_started { run_id = "run-args"; thread_id = "keeper:args" }
+      ; E.Tool_call_start { occurrence; tool_call_id = Some "call-1"; tool_call_name = "Read" }
+      ; snapshot {|{"a":|}
+      ; snapshot {|{"a":1}|}
+      ; snapshot {|{"a":1}|}
+      ; snapshot {|{"b":2}|}
+      ; E.Tool_call_args { occurrence; tool_call_id = Some "call-1"; delta = "" }
+      ; E.Tool_call_end { occurrence; tool_call_id = Some "call-1" }
+      ]
+  in
+  let described frames =
+    List.map
+      (fun (position, event) ->
+         let open Yojson.Safe.Util in
+         let json = Ag_ui.event_to_json event in
+         let detail =
+           match json |> member "type" |> to_string with
+           | "TOOL_CALL_ARGS" -> "TOOL_CALL_ARGS " ^ (json |> member "delta" |> to_string)
+           | "CUSTOM" ->
+             (match json |> member "name" |> to_string with
+              | "masc.KEEPER_TOOL_CALL_ARGS_REPLACED" as name ->
+                name ^ " " ^ (json |> member "value" |> member "snapshot" |> to_string)
+              | name -> name)
+           | kind -> kind
+         in
+         Chat_frame_position.to_sse_id position, detail)
+      frames
+  in
+  let whole = described (Replay.replay ~redact_text:Fun.id ~resume:Replay.Whole_turn journal) in
+  Alcotest.(check (list (pair string string)))
+    "the whole text, the added part, nothing, the replacement, then the empty delta as sent"
+    [ "0:0", "masc.KEEPER_TURN_STARTED"
+    ; "1:0", "TOOL_CALL_START"
+    ; "2:0", {|TOOL_CALL_ARGS {"a":|}
+    ; "3:0", "TOOL_CALL_ARGS 1}"
+    ; "5:0", {|masc.KEEPER_TOOL_CALL_ARGS_REPLACED {"b":2}|}
+    ; "6:0", "TOOL_CALL_ARGS "
+    ; "7:0", "TOOL_CALL_END"
+    ]
+    whole;
+  Alcotest.(check (list (pair string string)))
+    "a replay from the extending snapshot rebuilds what was sent"
+    (List.filter (fun (id, _) -> not (List.mem id [ "0:0"; "1:0"; "2:0" ])) whole)
+    (described (Replay.replay ~redact_text:Fun.id ~resume:(from 3) journal))
+
 let body ?since_seq () =
   let base =
     {|"request_id":"req-replay-fixture","name":"luna","message":"hello"|}
@@ -763,6 +824,8 @@ let () =
             test_projection_state_before_the_cut_is_kept
         ; Alcotest.test_case "tool and text events with no open turn drop only their frames" `Quick
             test_a_tool_event_with_no_open_turn_drops_only_its_frame
+        ; Alcotest.test_case "argument snapshots append or replace" `Quick
+            test_argument_snapshots_append_or_replace
         ] )
     ; ( "request"
       , [ Alcotest.test_case "parser reads since_seq" `Quick

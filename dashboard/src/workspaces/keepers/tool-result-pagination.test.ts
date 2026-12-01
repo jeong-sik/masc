@@ -514,7 +514,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     })
     pushFrame({
       type: 'TOOL_CALL_ARGS',
-      snapshot: '{"command":"git diff --stat"}',
+      delta: '{"command":"git diff --stat"}',
       metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
     })
     pushFrame({ type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })

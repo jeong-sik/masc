@@ -157,11 +157,15 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     }
     #expect(bareStart.metadata.masc.providerToolCallId == nil)
 
-    guard case .toolCallArgs(let snapshot) = try frame(cases, "tool_call_args snapshot") else {
+    // AG-UI 1.0 arguments only append; a rewrite comes as a masc CUSTOM.
+    guard case .toolCallArgs(let args) = try frame(cases, "tool_call_args delta") else {
         Issue.record("not TOOL_CALL_ARGS"); return
     }
-    #expect(snapshot.snapshot != nil)
-    #expect(snapshot.delta == nil)
+    #expect(!args.delta.isEmpty)
+    guard case .custom(let replaced) = try frame(cases, "custom KEEPER_TOOL_CALL_ARGS_REPLACED") else {
+        Issue.record("not CUSTOM"); return
+    }
+    #expect(replaced.name == .keeperToolCallArgsReplaced)
 
     guard case .custom(let connected) = try frame(cases, "custom with run_id and null value") else {
         Issue.record("not CUSTOM"); return

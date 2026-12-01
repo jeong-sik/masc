@@ -63,6 +63,22 @@ function toolOccurrence(blockIndex = 0, streamScope = 0) {
   return { toolStreamScope: streamScope, toolCallBlockIndex: blockIndex }
 }
 
+// A provider snapshot that rewrites a call's arguments text, as the server
+// sends it: a masc CUSTOM naming the call as TOOL_CALL_ARGS's metadata does.
+function argsReplaced(providerToolCallId: string, snapshot: string) {
+  return {
+    type: 'CUSTOM' as const,
+    name: 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED' as const,
+    value: {
+      threadId: 'keeper:sangsu',
+      ...toolOccurrence(),
+      providerToolCallId,
+      toolCallId: 'keeper-tool-keeper-operation-run-fixture-0-0-0',
+      snapshot,
+    },
+  }
+}
+
 function assistantEntry(operationId?: string): void {
   appendThreadEntry('sangsu', {
     id: 'reply-1',
@@ -569,7 +585,7 @@ describe('Keeper operation stream projection', () => {
     expect(before.responseState).toMatchObject({ phase: 'terminal' })
     expect(before.delivery).toBe('delivered')
     broadcast({ type: 'TOOL_CALL_START', ...toolOccurrence(), toolCallName: 'Read', toolCallId: 'late-tool' })
-    broadcast({ type: 'TOOL_CALL_ARGS', ...toolOccurrence(), toolCallId: 'late-tool', snapshot: '{"path":"file"}' })
+    broadcast({ type: 'TOOL_CALL_ARGS', ...toolOccurrence(), toolCallId: 'late-tool', delta: '{"path":"file"}' })
     broadcast({ type: 'TOOL_CALL_END', ...toolOccurrence(), toolCallId: 'late-tool' })
     broadcast({ type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY',
       value: { ...toolOccurrence(), toolCallId: 'late-tool', executionId: 'late-execution' } })
@@ -689,7 +705,7 @@ describe('Keeper operation stream projection', () => {
     mergeServerHistoryEntries('sangsu', [{ ...requiredFixture(keeperThreads.value.sangsu).find(row => row.id === 'reply-1')!,
       id: 'canonical-parent', delivery: 'history', traceSteps: undefined }])
     applyKeeperOperationTurnEvent('sangsu', { operationId, event: start })
-    applyKeeperOperationTurnEvent('sangsu', { operationId, event: { type: 'TOOL_CALL_ARGS', ...toolOccurrence(), toolCallId: 'reused-provider', snapshot: '{"path":"file"}' } })
+    applyKeeperOperationTurnEvent('sangsu', { operationId, event: { type: 'TOOL_CALL_ARGS', ...toolOccurrence(), toolCallId: 'reused-provider', delta: '{"path":"file"}' } })
     expect(applyKeeperOperationTurnEvent('sangsu', { operationId, event: { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY',
       value: { ...toolOccurrence(), toolCallId: 'reused-provider', executionId: 'stable-execution' } } })).toBeNull()
     const tools = requiredFixture(keeperThreads.value.sangsu).filter(row => row.role === 'tool')
@@ -2163,7 +2179,7 @@ describe('applyKeeperStreamEvent tool calls', () => {
     expect(finished?.streamState).toBeNull()
   })
 
-  it('replaces tool-call args when Agent Core emits argument snapshots', () => {
+  it('replaces tool-call args when a provider snapshot rewrites them', () => {
     assistantEntry()
     applyKeeperStreamEvent('sangsu', 'reply-1', {
       type: 'TOOL_CALL_START',
@@ -2175,14 +2191,9 @@ describe('applyKeeperStreamEvent tool calls', () => {
       type: 'TOOL_CALL_ARGS',
       ...toolOccurrence(),
       toolCallId: 'tc-snapshot',
-      snapshot: '{"limit":1}',
+      delta: '{"limit":1}',
     })
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'TOOL_CALL_ARGS',
-      ...toolOccurrence(),
-      toolCallId: 'tc-snapshot',
-      snapshot: '{"limit":2}',
-    })
+    applyKeeperStreamEvent('sangsu', 'reply-1', argsReplaced('tc-snapshot', '{"limit":2}'))
 
     const tool = keeperThreads.value.sangsu?.find(entry => entry.toolCallId === 'tc-snapshot')
     expect(tool?.text).toBe('{"limit":2}')
@@ -2634,7 +2645,7 @@ describe('applyKeeperStreamEvent tool calls', () => {
       type: 'TOOL_CALL_ARGS',
       ...toolOccurrence(),
       toolCallId: 'tc-quarantine-args',
-      snapshot: '{"path":"before.ml"}',
+      delta: '{"path":"before.ml"}',
     })
     applyKeeperStreamEvent('sangsu', 'reply-1', {
       type: 'CUSTOM',
@@ -2645,12 +2656,7 @@ describe('applyKeeperStreamEvent tool calls', () => {
         quarantined_occurrence: toolOccurrence(),
       },
     })
-    applyKeeperStreamEvent('sangsu', 'reply-1', {
-      type: 'TOOL_CALL_ARGS',
-      ...toolOccurrence(),
-      toolCallId: 'tc-quarantine-args',
-      snapshot: '{"path":"after.ml"}',
-    })
+    applyKeeperStreamEvent('sangsu', 'reply-1', argsReplaced('tc-quarantine-args', '{"path":"after.ml"}'))
 
     const thread = keeperThreads.value.sangsu ?? []
     const tool = thread.find(entry => entry.toolCallId === 'tc-quarantine-args')

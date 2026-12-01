@@ -97,9 +97,9 @@ let cases : (string * Ag_ui.event) list =
   ; ( "tool_call_start without provider ids",
       tool_call_start ~timestamp ~thread_id:thread ~tool_call_name:"shell" bare_call )
   ; ( "tool_call_args delta",
-      tool_call_args ~timestamp ~thread_id:thread call (Arguments_delta "{\"cmd\":") )
-  ; ( "tool_call_args snapshot",
-      tool_call_args ~timestamp ~thread_id:thread call (Arguments_snapshot "{\"cmd\":\"ls\"}") )
+      tool_call_args ~timestamp ~thread_id:thread call ~delta:"{\"cmd\":" )
+  ; ( "custom KEEPER_TOOL_CALL_ARGS_REPLACED",
+      tool_call_args_replaced ~timestamp ~thread_id:thread call ~snapshot:"{\"cmd\":\"ls\"}" )
   ; ( "tool_call_end",
       tool_call_end ~timestamp ~thread_id:thread call )
   ; ( "custom KEEPER_TURN_STARTED",

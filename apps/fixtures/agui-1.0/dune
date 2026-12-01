@@ -2,12 +2,12 @@
 ; upstream. SOURCE records its URL, day and sha256, and only a person
 ; replaces the copy (RFC-agui-1-0-conformance D1).
 ;
-; `dune build @apps/fixtures/agui-1.0/agui_schema` validates the Keeper chat
-; fixtures against it. No pull request builds this alias yet: stage 2-c moves
-; the rule to check once every fixture passes.
+; The check alias validates every Keeper chat fixture frame against it, so
+; the required type-check job refuses a frame AG-UI 1.0 does not accept
+; (RFC-agui-1-0-conformance D1).
 
 (rule
- (alias agui_schema)
+ (alias check)
  (action
   (run
    %{exe:../../../test/agui_schema/agui_schema_check.exe}

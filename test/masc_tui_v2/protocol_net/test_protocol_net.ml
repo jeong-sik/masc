@@ -3814,10 +3814,35 @@ let test_agui_chat_stream_and_history_provenance () =
   in
   (match tc_args with
   | Wire_fleet.Chunk_tool_args
-      { tool_use_id = "scope-2-block-1"; delta = Some "{\"path\":\"README.md\"}"; _ }
+      { tool_use_id = "scope-2-block-1"
+      ; arguments = Wire_fleet.Args_appended "{\"path\":\"README.md\"}"; _ }
     ->
       ()
   | _ -> Alcotest.fail "expected Chunk_tool_args");
+  (* A provider snapshot that rewrites the text comes as a masc CUSTOM whose
+     value names the same occurrence; it replaces the row's arguments. *)
+  (match
+     expect_ok "masc.KEEPER_TOOL_CALL_ARGS_REPLACED"
+       (Wire_fleet.decode_chat_stream_chunk
+          (parse_json
+             {|{
+               "type": "CUSTOM",
+               "timestamp": 1795252001.6,
+               "name": "masc.KEEPER_TOOL_CALL_ARGS_REPLACED",
+               "value": {
+                 "threadId": "keeper:alpha-leader",
+                 "toolStreamScope": 2,
+                 "toolCallBlockIndex": 1,
+                 "toolCallId": "keeper-tool-run-1-0-2-1",
+                 "snapshot": "{\"path\":\"CHANGELOG.md\"}"
+               },
+               "metadata": { "masc": { "threadId": "keeper:alpha-leader" } }
+             }|}))
+   with
+   | Wire_fleet.Chunk_tool_args
+       { tool_use_id = "scope-2-block-1"
+       ; arguments = Wire_fleet.Args_replaced "{\"path\":\"CHANGELOG.md\"}"; _ } -> ()
+   | _ -> Alcotest.fail "expected Chunk_tool_args replacing the arguments");
   let tc_end =
     expect_ok "TOOL_CALL_END closes arguments before result settlement"
       (Wire_fleet.decode_chat_stream_chunk

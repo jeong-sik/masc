@@ -286,7 +286,7 @@ const KEEPER_CHAT_AG_UI_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
   ['REASONING_MESSAGE_END', new Set(['type', 'timestamp', 'messageId', 'metadata'])],
   ['REASONING_END', new Set(['type', 'timestamp', 'messageId', 'metadata'])],
   ['TOOL_CALL_START', new Set(['type', 'timestamp', 'toolCallId', 'toolCallName', 'metadata'])],
-  ['TOOL_CALL_ARGS', new Set(['type', 'timestamp', 'toolCallId', 'delta', 'snapshot', 'metadata'])],
+  ['TOOL_CALL_ARGS', new Set(['type', 'timestamp', 'toolCallId', 'delta', 'metadata'])],
   ['TOOL_CALL_END', new Set(['type', 'timestamp', 'toolCallId', 'metadata'])],
   ['CUSTOM', new Set(['type', 'timestamp', 'name', 'value', 'metadata'])],
 ])
@@ -818,6 +818,10 @@ function validateKeeperCustomPayload(
       'toolStreamScope', 'toolCallBlockIndex', 'providerMessageId',
       'toolCallId', 'providerToolName', 'toolCallName',
     ],
+    'masc.KEEPER_TOOL_CALL_ARGS_REPLACED': [
+      'threadId', 'runId', 'toolStreamScope', 'toolCallBlockIndex', 'providerMessageId',
+      'providerToolCallId', 'toolCallId', 'snapshot',
+    ],
     'masc.KEEPER_TOOL_RESULT_READY': [
       'toolStreamScope',
       'toolCallBlockIndex',
@@ -900,6 +904,17 @@ function validateKeeperCustomPayload(
       if (ownership.status !== 'valid') return fail('ag_ui_event.value.deliveryKey', 'Expected exact tool delivery identity')
       const execution = requiredString(value, 'executionId')
       return execution.success ? requiredInteger(value, 'ordinal') : execution
+    }
+    case 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED': {
+      const occurrence = validateToolStreamOccurrence(value, 'ag_ui_event.value')
+      if (!occurrence.success) return occurrence
+      const threadId = requiredString(value, 'threadId')
+      if (!threadId.success) return threadId
+      const toolCallId = requiredString(value, 'toolCallId')
+      if (!toolCallId.success) return toolCallId
+      return typeof value.snapshot === 'string'
+        ? ok(true)
+        : fail('ag_ui_event.value.snapshot', 'Expected the replacing arguments text')
     }
     case 'masc.KEEPER_TOOL_CALL_ADMITTED': {
       const occurrence = validateToolStreamOccurrence(value, 'ag_ui_event.value')
@@ -1282,9 +1297,9 @@ function validateKeeperChatAgUiEvent(
         const call = validateToolCallFrame(value, owner, ownerPath)
         if (!call.success) return call
       }
-      return typeof value.delta === 'string' || typeof value.snapshot === 'string'
+      return typeof value.delta === 'string'
         ? ok(true)
-        : fail('ag_ui_event', 'Expected AG-UI tool args delta or snapshot')
+        : fail('ag_ui_event.delta', 'Expected AG-UI tool args delta')
     case 'TOOL_CALL_END':
       return validateToolCallFrame(value, owner, ownerPath)
     case 'CUSTOM':

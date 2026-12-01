@@ -2583,6 +2583,13 @@ type model_content_activity = {
   content_state : model_content_state;
 }
 
+(* How a tool call's arguments text changes: TOOL_CALL_ARGS appends;
+   masc.KEEPER_TOOL_CALL_ARGS_REPLACED replaces the whole text
+   (RFC-agui-1-0-conformance Q5). *)
+type tool_arguments =
+  | Args_appended of string
+  | Args_replaced of string
+
 type chat_stream_chunk =
   | Chunk_accepted of {
       operation_id : string;
@@ -2667,8 +2674,7 @@ type chat_stream_chunk =
   | Chunk_tool_args of {
       operation_id : string option;
       tool_use_id : string;
-      delta : string option;
-      snapshot : string option;
+      arguments : tool_arguments;
     }
   | Chunk_tool_block_end of { operation_id : string option; tool_use_id : string }
   | Chunk_tool_end of {
@@ -3942,6 +3948,15 @@ let decode_custom_chat_chunk json =
                  status_label = "admitted";
                  refresh_approvals = false;
                }))
+  | "masc.KEEPER_TOOL_CALL_ARGS_REPLACED" ->
+      (* The value carries the call's occurrence as TOOL_CALL_ARGS carries it
+         in metadata.masc, so the same row takes the new text. *)
+      let* value = required_object_field json "value" in
+      let* tool_use_id = resolve_agui_tool_use_id value in
+      let* snapshot = required_string_field value "snapshot" in
+      Ok
+        (Chunk_tool_args
+           { operation_id = outer_op_id; tool_use_id; arguments = Args_replaced snapshot })
   | "masc.KEEPER_CHAT_BATCH_BOUND" -> (
       let* value_opt = optional_object_field json "value" in
       match value_opt with
@@ -4088,14 +4103,8 @@ let decode_chat_stream_chunk json =
       let* masc = masc_metadata json in
       let* operation_id = chunk_operation_id masc in
       let* tool_use_id = resolve_agui_tool_use_id masc in
-      let* delta = optional_string_field json "delta" in
-      let snapshot =
-        match member "snapshot" json with
-        | `Null -> None
-        | `String s -> Some s
-        | other -> Some (Yojson.Safe.to_string other)
-      in
-      Ok (Chunk_tool_args { operation_id; tool_use_id; delta; snapshot })
+      let* delta = required_string_field json "delta" in
+      Ok (Chunk_tool_args { operation_id; tool_use_id; arguments = Args_appended delta })
   | "TOOL_CALL_END" ->
       let* masc = masc_metadata json in
       let* operation_id = chunk_operation_id masc in

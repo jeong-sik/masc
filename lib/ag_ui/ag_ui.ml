@@ -61,10 +61,6 @@ type reasoning =
   ; block_index : int
   }
 
-type tool_call_arguments =
-  | Arguments_delta of string
-  | Arguments_snapshot of string
-
 (* Rounding, not truncation, so a whole-millisecond time read back as
    seconds ([ms /. 1000.]) gives the same frame again. *)
 let timestamp_ms seconds = Float.to_int (Float.round (seconds *. 1000.))
@@ -197,15 +193,10 @@ let tool_call_start ?(timestamp = Time_compat.now ()) ~thread_id ~tool_call_name
     { timestamp; tool_call_id = tool_call_id call; tool_call_name
     ; metadata = tool_metadata ~thread_id call }
 
-let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id call arguments : event =
+let tool_call_args ?(timestamp = Time_compat.now ()) ~thread_id call ~delta : event =
   let timestamp = timestamp_ms timestamp in
-  let delta, snapshot =
-    match arguments with
-    | Arguments_delta delta -> Some delta, None
-    | Arguments_snapshot snapshot -> None, Some snapshot
-  in
   Tool_call_args
-    { timestamp; tool_call_id = tool_call_id call; delta; snapshot
+    { timestamp; tool_call_id = tool_call_id call; delta
     ; metadata = tool_metadata ~thread_id call }
 
 let tool_call_end ?(timestamp = Time_compat.now ()) ~thread_id call : event =
@@ -216,6 +207,22 @@ let tool_call_end ?(timestamp = Time_compat.now ()) ~thread_id call : event =
 let custom ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~name value : event =
   let timestamp = timestamp_ms timestamp in
   Custom { timestamp; name; value; metadata = frame_metadata ~thread_id ?run_id () }
+
+let tool_call_args_replaced ?timestamp ~thread_id call ~snapshot : event =
+  let ({ masc = occurrence } : Wire.tool_metadata) = tool_metadata ~thread_id call in
+  let value : Wire.tool_call_args_replaced =
+    { thread_id = occurrence.thread_id
+    ; run_id = occurrence.run_id
+    ; tool_stream_scope = occurrence.tool_stream_scope
+    ; provider_message_id = occurrence.provider_message_id
+    ; provider_tool_call_id = occurrence.provider_tool_call_id
+    ; tool_call_block_index = occurrence.tool_call_block_index
+    ; tool_call_id = tool_call_id call
+    ; snapshot
+    }
+  in
+  custom ?timestamp ~thread_id ~run_id:call.run_id ~name:Keeper_tool_call_args_replaced
+    (Yojson.Safe.from_string (Wire_json.string_of_tool_call_args_replaced value))
 
 let event_to_json (e : event) : Yojson.Safe.t =
   Yojson.Safe.from_string (Wire_json.string_of_frame e)

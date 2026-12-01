@@ -73,8 +73,7 @@ let tool_call_ids =
         Alcotest.(check (pair string (option string))) "toolCallId, providerToolCallId"
           (expected, Some "toolu_01") (tool_frame_ids event))
         [ Ag_ui.tool_call_start ~thread_id:"t" ~tool_call_name:"shell" call
-        ; Ag_ui.tool_call_args ~thread_id:"t" call (Ag_ui.Arguments_delta "{")
-        ; Ag_ui.tool_call_args ~thread_id:"t" call (Ag_ui.Arguments_snapshot "{}")
+        ; Ag_ui.tool_call_args ~thread_id:"t" call ~delta:"{"
         ; Ag_ui.tool_call_end ~thread_id:"t" call ])
   ; Alcotest.test_case "a call without a provider id still has the server id" `Quick (fun () ->
       Alcotest.(check (pair string (option string))) "toolCallId, providerToolCallId"

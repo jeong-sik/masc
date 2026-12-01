@@ -1852,6 +1852,33 @@ describe('admitted tool identity', () => {
   })
 })
 
+// AG-UI 1.0 arguments only append (RFC-agui-1-0-conformance Q5). A provider
+// snapshot that rewrites them comes as masc.KEEPER_TOOL_CALL_ARGS_REPLACED,
+// whose value names the call as a TOOL_CALL frame's metadata.masc does.
+describe('tool arguments: append, or replace through a masc CUSTOM', () => {
+  const metadata = { masc: { threadId: 'keeper:sangsu', runId: 'keeper-operation-run-1',
+    toolStreamScope: 3, toolCallBlockIndex: 7 } }
+  const replaced = { type: 'CUSTOM', timestamp: 1712000000, name: 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED',
+    value: { threadId: 'keeper:sangsu', runId: 'keeper-operation-run-1', toolStreamScope: 3,
+      toolCallBlockIndex: 7, providerToolCallId: 'toolu_01',
+      toolCallId: 'keeper-tool-keeper-operation-run-1-17-3-7', snapshot: '{"path":"b"}' },
+    metadata: { masc: { threadId: 'keeper:sangsu' } } }
+  it('refuses a TOOL_CALL_ARGS that carries a snapshot instead of a delta', () => {
+    expect(KeeperChatStreamEventSchema.safeParse({ type: 'TOOL_CALL_ARGS', timestamp: 1712000000,
+      toolCallId: 'keeper-tool-keeper-operation-run-1-17-3-7', snapshot: '{}', metadata }).success).toBe(false)
+  })
+  it('accepts the replacement with the call\'s occurrence and text', () => {
+    expect(KeeperChatStreamEventSchema.safeParse(replaced).success).toBe(true)
+  })
+  it('refuses a replacement without its occurrence, ids or text', () => {
+    for (const field of ['toolStreamScope', 'toolCallBlockIndex', 'threadId', 'toolCallId', 'snapshot']) {
+      const value: Record<string, unknown> = { ...replaced.value }
+      delete value[field]
+      expect(KeeperChatStreamEventSchema.safeParse({ ...replaced, value }).success).toBe(false)
+    }
+  })
+})
+
 describe('KEEPER_ATTACHMENT wire contract (Attachment_store.meta_to_wire_json parity)', () => {
   const sha = 'a'.repeat(64)
   const fullMetaPayload = {

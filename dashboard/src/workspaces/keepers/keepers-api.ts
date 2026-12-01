@@ -2173,12 +2173,9 @@ export function createChatStreamFrameDispatcher(params: {
         extractToolOccurrenceKey(parsed),
       )
     } else if (type === 'TOOL_CALL_ARGS') {
-      const tcId = asStr(parsed.toolCallId) ?? ''
-      const occKey = extractToolOccurrenceKey(parsed)
-      if (typeof parsed.snapshot === 'string') {
-        params.callbacks.onToolArgsSnapshot?.(tcId, parsed.snapshot, occKey)
-      } else if (typeof parsed.delta === 'string') {
-        params.callbacks.onToolArgsDelta?.(tcId, parsed.delta, occKey)
+      if (typeof parsed.delta === 'string') {
+        params.callbacks.onToolArgsDelta?.(
+          asStr(parsed.toolCallId) ?? '', parsed.delta, extractToolOccurrenceKey(parsed))
       }
     } else if (type === 'TOOL_CALL_END') {
       params.callbacks.onToolEnd?.(
@@ -2227,6 +2224,11 @@ export function createChatStreamFrameDispatcher(params: {
       } else if (name === 'masc.KEEPER_THINKING_SNAPSHOT' && val && typeof val.snapshot === 'string') {
         if (!admitMediaOwner(decodeTextOwner(val))) return { terminal }
         params.callbacks.onThinkingSnapshot?.(val.snapshot, extractThinkingBlockKey(val))
+      } else if (name === 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED' && val && typeof val.snapshot === 'string') {
+        // The value names the call as TOOL_CALL_ARGS's metadata.masc does; the
+        // provider's id is the one the tool rows carry.
+        params.callbacks.onToolArgsSnapshot?.(
+          asStr(val.providerToolCallId) ?? '', val.snapshot, extractToolOccurrenceKey(val))
       } else if (name === 'masc.KEEPER_TOOL_CALL_ADMITTED' && val) {
         const admittedName = asStr(val.toolCallName)
         if (admittedName) {

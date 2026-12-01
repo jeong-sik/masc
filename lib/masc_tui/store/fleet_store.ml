@@ -2311,17 +2311,16 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   active = true;
                 }
             | Wire_fleet.Chunk_tool_args
-                { operation_id; tool_use_id; delta; snapshot } ->
+                { operation_id; tool_use_id; arguments } ->
                 let tools =
                   List.map
                     (fun (c : active_tool_call) ->
                       if String.equal c.tool_use_id tool_use_id then
                         let args_preview =
-                          match snapshot, delta with
-                          | Some s, _ -> Some s
-                          | None, Some d ->
-                              Some (Option.value c.args_preview ~default:"" ^ d)
-                          | None, None -> c.args_preview
+                          match arguments with
+                          | Wire_fleet.Args_replaced text -> Some text
+                          | Wire_fleet.Args_appended delta ->
+                              Some (Option.value c.args_preview ~default:"" ^ delta)
                         in
                         { c with args_preview }
                       else c)

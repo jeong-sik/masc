@@ -128,14 +128,21 @@ let test_root_switch_ownership_is_domain_local () =
     "owner domain owns the root switch"
     true
     (Eio_context.root_switch_on_current_domain ());
-  let worker_saw_ownership =
+  let worker_saw_ownership, worker_saw_live_switch =
     Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
-      Eio_context.root_switch_on_current_domain ())
+      ( Eio_context.root_switch_on_current_domain ()
+      , Option.is_some (Eio_context.get_owner_root_switch_opt ()) ))
   in
   Alcotest.(check bool)
     "worker domain does not own the root switch"
     false
-    worker_saw_ownership
+    worker_saw_ownership;
+  Alcotest.(check bool) "worker cannot acquire a switch to fork into" false
+    worker_saw_live_switch;
+  Alcotest.(check bool) "owner can still acquire the same live switch" true
+    (match Eio_context.get_owner_root_switch_opt () with
+     | Some switch -> switch == root_sw
+     | None -> false)
 
 let test_run_on_owner_domain_inline_when_uninitialized () =
   let ran = Eio_context.run_on_owner_domain (fun () -> 42) in
@@ -256,6 +263,19 @@ let test_set_switch_clears_on_release () =
       (Option.is_some (Eio_context.get_root_switch_opt ())));
   Alcotest.(check bool) "root switch cleared after switch released" true
     (Option.is_none (Eio_context.get_root_switch_opt ()))
+
+let test_owner_lookup_refuses_finished_root () =
+  Eio_main.run @@ fun _env ->
+  let previous = Eio_context.snapshot_state () in
+  Fun.protect ~finally:(fun () -> Eio_context.restore_state previous) (fun () ->
+    let finished =
+      Eio.Switch.run (fun sw ->
+        Eio_context.set_switch sw;
+        Eio_context.snapshot_state ())
+    in
+    Eio_context.restore_state finished;
+    Alcotest.(check bool) "finished root is not available to its owner" true
+      (Option.is_none (Eio_context.get_owner_root_switch_opt ())))
 
 let test_joined_owner_cancellation_before_entry_and_during_wait () =
   Eio_main.run @@ fun env ->
@@ -453,6 +473,9 @@ let () =
           Alcotest.test_case "set_switch clears on release"
             `Quick
             test_set_switch_clears_on_release;
+          Alcotest.test_case "owner lookup refuses a finished root"
+            `Quick
+            test_owner_lookup_refuses_finished_root;
           Alcotest.test_case "posted tasks left at release are dropped"
             `Quick
             test_posted_tasks_left_at_release_are_dropped;

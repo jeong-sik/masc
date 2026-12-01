@@ -184,58 +184,18 @@ let clear_git_rev_parse_short_probe_hook_for_tests =
   Rev_parse_cache.clear_probe_hook_for_tests
 ;;
 
-let eio_switch_wrong_domain = function
-  | Invalid_argument msg ->
-    String_util.contains_substring msg "Switch accessed from wrong domain"
-  | _ -> false
-;;
-
-let eio_switch_finished = function
-  | Invalid_argument msg ->
-    String_util.contains_substring msg "Switch finished"
-  | _ -> false
-;;
-
-(* Dashboard shell projections may run on Domain_pool worker domains.  Those
-   domains can read the stale cache, but they must not fork fibers on the
-   server root switch owned by the main Eio domain. *)
-let background_refresh_unavailable_domains : (int, unit) Hashtbl.t = Hashtbl.create 4
-let background_refresh_unavailable_domains_mu = Stdlib.Mutex.create ()
-
-let current_domain_id () = (Domain.self () :> int)
-
-let background_refresh_domain_unavailable () =
-  Stdlib.Mutex.protect background_refresh_unavailable_domains_mu (fun () ->
-    Hashtbl.mem background_refresh_unavailable_domains (current_domain_id ()))
-;;
-
-let background_refresh_mark_domain_unavailable () =
-  Stdlib.Mutex.protect background_refresh_unavailable_domains_mu (fun () ->
-    Hashtbl.replace background_refresh_unavailable_domains (current_domain_id ()) ())
-;;
-
-let background_refresh_clear_unavailable_domains_for_tests () =
-  Stdlib.Mutex.protect background_refresh_unavailable_domains_mu (fun () ->
-    Hashtbl.clear background_refresh_unavailable_domains)
-;;
-
 let fork_background_refresh_or_cancel ~dir ~cancel_refresh run =
-  if background_refresh_domain_unavailable ()
-  then cancel_refresh dir
-  else match Eio_context.get_switch_opt () with
+  match Eio_context.get_owner_root_switch_opt () with
   | None -> cancel_refresh dir
-  | Some sw when Option.is_some (Eio.Switch.get_error sw) -> cancel_refresh dir
   | Some sw ->
-    (* No request waits on this refresh. *)
-    (try Eio.Fiber.fork ~sw (fun () -> Pool_lane.with_background run) with
-     | exn when eio_switch_wrong_domain exn ->
-       background_refresh_mark_domain_unavailable ();
-       cancel_refresh dir
-     | exn when eio_switch_finished exn ->
-       cancel_refresh dir
-     | exn ->
+    (* The live root belongs to this domain. There is no suspension before
+       the fork, so the root cannot settle between admission and dispatch. *)
+    (match Eio.Fiber.fork ~sw (fun () -> Pool_lane.with_background run) with
+     | () -> ()
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
        cancel_refresh dir;
-       raise exn)
+       Printexc.raise_with_backtrace exn backtrace)
 ;;
 
 let git_rev_parse_short_probe_argv dir =
@@ -586,7 +546,6 @@ let deployment_state_json
 ;;
 
 let clear_git_rev_parse_short_cache_for_tests () =
-  background_refresh_clear_unavailable_domains_for_tests ();
   Rev_parse_cache.clear_cache_for_tests ()
 ;;
 
@@ -594,7 +553,6 @@ let seed_git_rev_parse_short_cache_for_tests =
   Rev_parse_cache.seed_cache_for_tests
 
 let clear_git_upstream_status_cache_for_tests () =
-  background_refresh_clear_unavailable_domains_for_tests ();
   Upstream_status_cache.clear_cache_for_tests ()
 ;;
 

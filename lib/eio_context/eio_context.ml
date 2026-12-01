@@ -152,8 +152,8 @@ end
    Answering [None] instead lets [Keeper_lane.fork_server_owned] refuse the
    lane as having no owner.
 
-   Asking the switch is the only way to know: a finished switch is not a
-   failed one, so [get_error] answers [None] for it. *)
+   The slot alone does not identify a live switch. [Eio.Switch.check]
+   rejects both finished and cancelling switches. *)
 let get_root_switch_opt () =
   match Atomic.get current_sw with
   | None -> None
@@ -161,6 +161,14 @@ let get_root_switch_opt () =
     (match Eio.Switch.check binding.switch with
      | () -> Some binding.switch
      | exception _ -> None)  (* cancel-guard-ok: reports on another switch, not on the caller's fiber; every reason check raises means the same thing to someone asking for a switch to fork into *)
+
+let get_owner_root_switch_opt () =
+  match Atomic.get current_sw with
+  | Some { owner_domain; switch; _ }
+    when owner_domain = Domain.self () && Option.is_none (Eio.Switch.get_error switch) ->
+    Some switch
+  | Some _ | None -> None
+;;
 
 let root_switch_on_current_domain () =
   match Atomic.get current_sw with

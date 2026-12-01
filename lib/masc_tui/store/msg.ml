@@ -838,6 +838,10 @@ type http_reply =
       label : Say.t;
       result : (unit, http_error) result;
     }
+  | Reply_runtime_api_concurrency of {
+      label : Say.t;
+      result : (unit, http_error) result;
+    }
   | Reply_runtime_config_raw_preview of
       (Wire_runtime.runtime_raw_preview_result, http_error) result
   | Reply_lane_addon_declaration of {

@@ -284,6 +284,19 @@ let handle_runtime_routing_post state agent_name req reqd body_str =
   match parse_runtime_route_body body_str with
   | Error msg ->
     Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd msg
+  | Ok (Runtime_route_api_concurrency (runtime_id, limit, expected_source_revision)) ->
+    let operation = Runtime_config_api_concurrency (runtime_id, limit) in
+    (match Runtime.set_api_concurrency_if_revision ~runtime_id
+             ~max_concurrent:limit ~expected_source_revision () with
+     | Error (Runtime.Config_edit_failed detail) ->
+       audit_runtime_config_write state agent_name ~operation ~text:body_str
+         ~outcome:(Audit_log.Failure detail) ();
+       Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd detail
+     | Error (Runtime.Config_source_conflict _) ->
+       Keeper_api_types.respond_error ~status:`Conflict ~request:req reqd
+         "Runtime configuration changed; reload before saving"
+     | Ok receipt ->
+       respond_runtime_config_commit state agent_name ~operation ~receipt req reqd)
   | Ok (Runtime_route_runtime_id (Runtime_default, Some runtime_id)) ->
     (match Runtime.set_runtime_default ~runtime_id () with
      | Error msg ->
@@ -600,6 +613,8 @@ module For_testing = struct
     let open Runtime_request in
     match Runtime_request.parse_runtime_route_body body with
     | Error detail -> Error detail
+    | Ok (Runtime_route_api_concurrency (runtime_id, limit, _)) ->
+        Ok (runtime_id, "api_concurrency", [string_of_int limit])
     | Ok (Runtime_route_runtime_id (lane, runtime_id)) ->
         Ok
           ( lane_string lane

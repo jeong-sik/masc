@@ -127,6 +127,16 @@ let () =
               expect_error "malformed revision"
                 ~message:"expected_source_revision must be lowercase SHA-256 hex"
                 {|{"lane":"runpod_mtp.qwen","action":"set","runtime_ids":["openai.gpt"],"expected_source_revision":"bad"}|})
+        ; Alcotest.test_case "API concurrency is positive and revision-bound" `Quick
+            (fun () ->
+              let revision = String.make 64 'a' in
+              let body value = Printf.sprintf
+                {|{"action":"api_concurrency","runtime_id":"runpod_mtp.qwen","max_concurrent":%d,"expected_source_revision":"%s"}|}
+                value revision in
+              check_case "limit" (body 4) "runpod_mtp.qwen" "api_concurrency" ["4"];
+              expect_error "zero" ~message:"max_concurrent must be a positive integer" (body 0);
+              expect_error "missing revision" ~message:"expected_source_revision required"
+                {|{"action":"api_concurrency","runtime_id":"runpod_mtp.qwen","max_concurrent":4}|})
         ; Alcotest.test_case "named lane without runtime_ids is an error" `Quick
             (fun () ->
               with_declared_lane (fun () ->

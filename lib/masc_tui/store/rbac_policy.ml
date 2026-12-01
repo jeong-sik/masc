@@ -538,7 +538,8 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
       | Slash.Lane_exact_replace _
       | Slash.Lane_quarantines _
       | Slash.Lane_quarantine_recover _
-      | Slash.Lane_raw_preview ) ->
+      | Slash.Lane_raw_preview
+      | Slash.Lane_api_concurrency _ ) ->
       Rbac.Single_user_token_admin_only
   | Slash.Addon
       (Slash.Addon_asks _ | Slash.Addon_slice _ | Slash.Addon_decl_read _) ->

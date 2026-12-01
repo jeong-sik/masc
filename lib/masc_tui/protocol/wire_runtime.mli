@@ -1756,6 +1756,11 @@ val decode_runtime_params :
 (** {1 Wave 4 Layer 4: Runtime Lane CRUD, Exact Run Detail, Verifier, Quarantines, Add-ons & Browser Operator} *)
 
 type runtime_routing_action =
+  | Route_api_concurrency of {
+      runtime_id : string;
+      max_concurrent : int;
+      expected_source_revision : string;
+    }
   | Route_create of { lane : string; runtime_ids : string list }
   | Route_rename of { lane : string; to_lane : string }
   | Route_set_default of { runtime_id : string }

@@ -82,7 +82,7 @@ describe('routingTargetCandidates', () => {
 })
 
 describe('LanesTab routing target candidates', () => {
-  it('offers a declared lane to the default route and the Keeper assignment, and not to a media override', async () => {
+  it('lists targets for each routing form and rejects a stale API concurrency edit', async () => {
     authSession.value = {
       kind: 'single_user_local',
       mode: 'single_user',
@@ -94,7 +94,9 @@ describe('LanesTab routing target candidates', () => {
     }
     bumpSessionEpoch()
 
-    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const configRevision = 'a'.repeat(64)
+    const routingWrites: unknown[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
       const json = (body: unknown) =>
         new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
@@ -104,7 +106,7 @@ describe('LanesTab routing target candidates', () => {
           default_route: 'coding',
           default_runtime: runtime('openai.gpt-4o', true),
           runtimes: [
-            runtime('openai.gpt-4o', true),
+            { ...runtime('openai.gpt-4o', true), api_max_concurrent: 8 },
             runtime('anthropic.sonnet', false),
             { ...runtime('openai.gpt-4o', false), id: 'coding', credential_refused_at: 123 },
           ],
@@ -165,10 +167,17 @@ describe('LanesTab routing target candidates', () => {
           },
         })
       }
+      if (url.pathname === '/api/v1/runtime/config/routing' && init?.method === 'POST') {
+        routingWrites.push(JSON.parse(String(init.body)))
+        return new Response(JSON.stringify({ error: 'runtime configuration changed' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
       if (url.pathname === '/api/v1/runtime/config/raw') {
         return json({
           path: '/cfg/runtime.toml',
-          source_revision: 'rev-1',
+          source_revision: configRevision,
           source_text: '[runtime]\ndefault = "coding"\n\n[runtime.lanes.coding]\ncandidates = ["anthropic.sonnet", "openai.gpt-4o"]\n',
         })
       }
@@ -208,6 +217,25 @@ describe('LanesTab routing target candidates', () => {
     expect(media.getAttribute('list')).not.toBe(defaultRoute.getAttribute('list'))
     expect(optionValuesOf(container, media)).toEqual(['openai.gpt-4o', 'anthropic.sonnet', 'coding'])
     expect(optionLabelsOf(container, media)).toContain('coding (인증 거부)')
+
+    const runtimeSelect = () =>
+      view.getByLabelText('동시 실행 한도를 변경할 API 런타임') as HTMLSelectElement
+    const concurrencyLimit = () => view.getByLabelText('동시 실행 한도') as HTMLInputElement
+    await waitFor(() => expect(runtimeSelect().disabled).toBe(false))
+    expect(Array.from(runtimeSelect().options, option => option.value)).toEqual(['', 'openai.gpt-4o'])
+    fireEvent.input(runtimeSelect(), { target: { value: 'openai.gpt-4o' } })
+    await waitFor(() => expect(concurrencyLimit().value).toBe('8'))
+    fireEvent.input(concurrencyLimit(), { target: { value: '4' } })
+    await waitFor(() => expect(concurrencyLimit().value).toBe('4'))
+    fireEvent.submit(concurrencyLimit().form!)
+    await waitFor(() => expect(routingWrites).toEqual([{
+      action: 'api_concurrency',
+      runtime_id: 'openai.gpt-4o',
+      max_concurrent: 4,
+      expected_source_revision: configRevision,
+    }]))
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('runtime configuration changed'))
+    expect(concurrencyLimit().disabled).toBe(true)
     expect(view.queryByTestId('default-route-liveness-badge')).toBeNull()
     fireEvent.input(assignment, { target: { value: 'coding' } })
     expect(view.queryByTestId('assign-runtime-liveness-badge')).toBeNull()

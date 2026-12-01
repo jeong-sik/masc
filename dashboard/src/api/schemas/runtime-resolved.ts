@@ -89,6 +89,7 @@ const RuntimeResolutionSchema = object({
   model: string(),
   effective_max_context: number(),
   max_context_source: MaxContextSourceSchema,
+  api_max_concurrent: optional(nullable(number())),
   max_output_tokens: nullable(number()),
   is_local: boolean(),
   is_default: boolean(),

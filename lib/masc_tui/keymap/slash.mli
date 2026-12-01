@@ -139,6 +139,7 @@ type lane_action =
       quarantine_id : string;
     }
   | Lane_raw_preview
+  | Lane_api_concurrency of { runtime_id : string; max_concurrent : int }
 
 type addon_action =
   | Addon_attach of {

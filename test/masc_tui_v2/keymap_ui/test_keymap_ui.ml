@@ -414,6 +414,9 @@ let test_slash_37_commands () =
              { lane_id = "verifier"; runtime_id = "slot-b"; direction = `First }) );
       ("/lane run run-42", Slash.Lane (Slash.Lane_run_inspect "run-42"));
       ("/lane raw-preview", Slash.Lane Slash.Lane_raw_preview);
+      ( "/lane concurrency glm-coding.glm-5.3-flash 4",
+        Slash.Lane (Slash.Lane_api_concurrency
+          { runtime_id = "glm-coding.glm-5.3-flash"; max_concurrent = 4 }) );
       ( "/lane quarantines alpha",
         Slash.Lane (Slash.Lane_quarantines "alpha") );
       ( "/lane recover alpha part-1 cand-1 q-1",

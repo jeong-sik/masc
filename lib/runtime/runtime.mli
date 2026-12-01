@@ -953,6 +953,17 @@ val save_config_text_if_current :
     uses {!save_config_text}'s validation, durability and application contract.
     Invalid revisions and read/validation/write failures are [Config_edit_failed]. *)
 
+val set_api_concurrency_if_revision :
+  ?runtime_config_path:string ->
+  runtime_id:string ->
+  max_concurrent:int ->
+  expected_source_revision:string ->
+  unit ->
+  (config_commit_receipt, config_edit_error) result
+(** Change the declared allowance for all capped HTTP bindings sharing the
+    runtime's admission endpoint. The configuration revision is checked at
+    commit before replacing the file and publishing the scheduler allowance. *)
+
 val install_config_commit_observer : (runtime_config_path:string -> unit) -> unit
 (** Install the process-wide observer every {!commit_config_text_locked}
     call reports to after its attempt, however it ends (RFC-0480 §3.4). The

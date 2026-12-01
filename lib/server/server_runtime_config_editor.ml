@@ -210,6 +210,7 @@ let runtime_config_line_count = Server_skill_write_audit.line_count
 
 type runtime_config_write_operation =
   | Runtime_config_raw_save
+  | Runtime_config_api_concurrency of string * int
   | Runtime_config_routing of Runtime_request.runtime_route_lane * string option
   | Runtime_config_routing_list of Runtime_request.runtime_route_lane * string list
   | Runtime_config_lane_created of string * string list
@@ -229,6 +230,11 @@ let runtime_config_write_operation_details =
   let open Runtime_request in
   function
   | Runtime_config_raw_save -> [ ("operation", `String "raw_save") ]
+  | Runtime_config_api_concurrency (id, limit) ->
+    [ "operation", `String "api_concurrency"
+    ; "runtime_id", `String id
+    ; "max_concurrent", `Int limit
+    ]
   | Runtime_config_routing (lane, runtime_id) ->
     [ ("operation", `String "routing")
     ; ("lane", `String (runtime_route_lane_to_string lane))
@@ -318,6 +324,7 @@ let runtime_config_write_operation_details =
 
 let runtime_config_write_operation_label = function
   | Runtime_config_raw_save -> "raw_save"
+  | Runtime_config_api_concurrency _ -> "api_concurrency"
   | Runtime_config_routing _ | Runtime_config_routing_list _
   | Runtime_config_lane_created _ | Runtime_config_lane_removed _
   | Runtime_config_lane_renamed _

@@ -10648,6 +10648,39 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
+  | Msg.Reply_runtime_api_concurrency { label; result } ->
+      let next, cmds, refresh =
+        match result with
+        | Ok () ->
+            (Model.with_toast ~now ~level:Model.Toast_success label m, [], true)
+        | Error err ->
+            let refresh =
+              match err with
+              | Msg.Http_error { status; _ } -> status = 409 || status >= 500
+              | Msg.Transport _ | Msg.Decode_error _ -> true
+              | Msg.Workspace_mismatch _ -> false
+            in
+            let next, cmds =
+              record_http_incident ~now ~source:(Health.Source_runtime "config_raw")
+                ~context:(Say.make ~ko:"API 동시 실행 한도 저장"
+                  ~en:"Save API concurrency limit") err m
+            in
+            ( Model.with_toast ~now ~level:Model.Toast_error
+                (Msg.http_error_summary err) next
+            , cmds
+            , refresh )
+      in
+      if not refresh then (next, cmds)
+      else
+        let runtime =
+          { next.runtime with
+            runtime_config_raw = Observed.invalidate next.runtime.runtime_config_raw;
+            runtime_resolved = Observed.invalidate next.runtime.runtime_resolved }
+        in
+        ( { next with runtime }
+        , cmds
+          @ [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_runtime_config_raw };
+              Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_runtime_resolved } ] )
   | Msg.Reply_runtime_routing_action { label; result = Ok () } ->
       let close_modal =
         match m.inline_modal with

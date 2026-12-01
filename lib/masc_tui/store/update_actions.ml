@@ -3473,6 +3473,28 @@ let rec execute_slash ~now (m : Model.t) cmd =
                       };
                 };
             ] )
+      | Slash.Lane_api_concurrency { runtime_id; max_concurrent } ->
+          let revision =
+            if Observed.is_stale m.runtime.runtime_config_raw then None
+            else runtime_config_revision_opt m
+          in
+          (match revision with
+          | Some expected_source_revision ->
+              let label = Say.make
+                ~ko:(Printf.sprintf "%s 계정의 동시 실행 한도를 %d(으)로 저장했습니다"
+                       runtime_id max_concurrent)
+                ~en:(Printf.sprintf "Saved shared concurrency %d for %s"
+                       max_concurrent runtime_id) in
+              (m, [Cmd.Http_post { epoch = m.epoch;
+                req = Cmd.Post_runtime_routing_action {
+                  action = Wire_runtime.Route_api_concurrency
+                    { runtime_id; max_concurrent; expected_source_revision };
+                  label } }])
+          | None ->
+              (Model.with_toast ~now ~level:Model.Toast_info
+                 (Say.make ~ko:"런타임 설정을 읽는 중입니다. 완료 후 명령을 다시 실행하세요."
+                    ~en:"Reading runtime settings. Run the command again after the read completes.") m,
+               [Cmd.Http_get {epoch = m.epoch; req = Cmd.Get_runtime_config_raw}]))
       | Slash.Lane_raw_preview -> (
           match Observed.to_option m.runtime.runtime_config_raw with
           | Some { source_text = Some source_text; _ } ->

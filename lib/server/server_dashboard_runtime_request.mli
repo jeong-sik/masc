@@ -10,6 +10,7 @@ type runtime_route_lane =
   | Runtime_exact_lane of Runtime.exact_lane
 
 type runtime_route_body =
+  | Runtime_route_api_concurrency of string * int * string
   | Runtime_route_runtime_id of runtime_route_lane * string option
   | Runtime_route_runtime_ids of runtime_route_lane * string list
   | Runtime_route_named_lane_set_if_revision of string * string list * string

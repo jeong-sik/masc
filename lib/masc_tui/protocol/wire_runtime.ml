@@ -6606,6 +6606,11 @@ let decode_runtime_params json =
    Quarantines, Lane Add-ons Operator & Browser Operator ── *)
 
 type runtime_routing_action =
+  | Route_api_concurrency of {
+      runtime_id : string;
+      max_concurrent : int;
+      expected_source_revision : string;
+    }
   | Route_create of { lane : string; runtime_ids : string list }
   | Route_rename of { lane : string; to_lane : string }
   | Route_set_default of { runtime_id : string }
@@ -6656,6 +6661,13 @@ let set_routing_action ~lane ~runtime_ids ~expected_source_revision =
       Ok (Route_set_named { lane; runtime_ids; expected_source_revision })
 
 let encode_runtime_routing_action = function
+  | Route_api_concurrency { runtime_id; max_concurrent; expected_source_revision } ->
+      `Assoc
+        [ "action", `String "api_concurrency"
+        ; "runtime_id", `String runtime_id
+        ; "max_concurrent", `Int max_concurrent
+        ; "expected_source_revision", `String expected_source_revision
+        ]
   | Route_create { lane; runtime_ids } ->
       `Assoc
         [

@@ -3308,6 +3308,87 @@ let validate_config_text ?runtime_config_path content =
   Ok ()
 ;;
 
+let api_concurrency_tables source (peers : t list) =
+  let* toml = Otoml.Parser.from_string_result source in
+  let declared_tables provider_id =
+    match Otoml.find_opt toml Fun.id [provider_id] with
+    | None -> []
+    | Some table -> Otoml.get_table table
+  in
+  let table_for (rt : t) =
+    let provider_id = rt.binding.provider_id in
+    let is_source (model_id, table) =
+      match Runtime_toml_bindings.parse_binding_fields provider_id model_id table with
+      | Error _ -> false
+      | Ok bindings ->
+        List.exists (fun binding -> String.equal (Runtime_schema.binding_key binding) rt.id)
+          bindings
+    in
+    match List.find_opt is_source (declared_tables provider_id) with
+    | None -> Error (Printf.sprintf "%s has no editable binding declaration" rt.id)
+    | Some (model_id, _) ->
+        Ok (String.concat "." (List.map Toml_line_editor.render_key [provider_id; model_id]))
+  in
+  let+ tables = List.fold_left (fun result rt ->
+    let* tables = result in
+    let+ path = table_for rt in
+    path :: tables) (Ok []) peers in
+  List.sort_uniq String.compare tables
+;;
+
+let set_api_concurrency_if_revision ?runtime_config_path ~runtime_id ~max_concurrent
+    ~expected_source_revision () =
+  let invalid detail = Error (Config_edit_failed detail) in
+  let as_edit_error result = Result.map_error (fun detail -> Config_edit_failed detail) result in
+  if max_concurrent <= 0 then invalid "max_concurrent must be a positive integer"
+  else
+    let* observation = load_config_observation ?runtime_config_path () |> as_edit_error in
+    let path = observation.path in
+    if not (String.equal expected_source_revision
+              (config_source_revision_to_string observation.source_revision))
+    then Error (Config_source_conflict observation)
+    else
+      let* (loaded, _) =
+        materialize_runtime_config_text ~config_path:path observation.source_text
+        |> as_edit_error
+      in
+      let capped_api (rt : t) =
+        match rt.execution, rt.binding.max_concurrent with
+        | Runtime_execution.Agent_core api, Some _ -> Some (rt, api)
+        | ( Agent_core _ | Codex_app_server _ | Claude_code _
+          | Antigravity_cli _ | Acp _ ), _ -> None
+      in
+      let bindings = List.filter_map capped_api loaded.runtimes in
+      match List.find_opt (fun ((rt : t), _) -> String.equal rt.id runtime_id) bindings with
+      | None -> invalid "Select an HTTP runtime with a configured concurrency limit"
+      | Some (_, target) ->
+        let peers = List.filter_map (fun (rt, api) ->
+          if Runtime_account_access.same_api_admission_endpoint api target
+          then Some rt else None) bindings in
+        let* tables = api_concurrency_tables observation.source_text peers |> as_edit_error in
+        let* text =
+          List.fold_left (fun result table ->
+            let* text = result in
+            Toml_line_editor.edit_table_int text ~path:table ~key:"max-concurrent"
+              ~value:max_concurrent
+            |> Result.map_error (fun issue ->
+              Config_edit_failed (Toml_line_editor.unclosed_value_message issue)))
+            (Ok observation.source_text) tables
+        in
+        let* parsed = Runtime_toml.parse_string text
+          |> Result.map_error runtime_parse_errors_to_string
+          |> as_edit_error in
+        let reads_as_requested (rt : t) =
+          List.exists (fun (binding : Runtime_schema.binding) ->
+            String.equal rt.id (Runtime_schema.binding_key binding)
+            && binding.max_concurrent = Some max_concurrent)
+            parsed.bindings in
+        if not (List.for_all reads_as_requested peers)
+        then invalid "The selected bindings require explicit TOML tables for editing"
+        else save_config_text_if_current ?runtime_config_path ~expected_source_path:path
+          ~expected_source_revision text
+;;
+
 module For_testing = struct
   type snapshot =
     { loaded_state : loaded_state

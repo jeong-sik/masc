@@ -14,6 +14,8 @@ import {
   discordMessageUrl,
   discordReplyBody,
   discordReplyBodyFields,
+  discordVoiceSource,
+  repeatsAttachment,
   requestDiscordReply,
   type DiscordReplyAuthority,
   type DiscordReplyBody,
@@ -126,6 +128,8 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
         admitted = { ...entry, fingerprint: actualFingerprint }
         if (isFirstSend || entry.fingerprint === null) keepOperation(currentScope.storageKey, admitted)
         setAttempt(admitted)
+        // An earlier "no record" answer says nothing about this send.
+        setNotObserved(false)
       }
       const request = kind === 'send' && admitted.body !== undefined
         ? { kind: 'send' as const, body: admitted.body }
@@ -190,7 +194,7 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
   const terminal = receipt?.state === 'delivered' || receipt?.state === 'refused'
   const tooLong = [...draft].length > DISCORD_REPLY_CONTENT_LIMIT
   const ready = readyAttachmentsOf(files)
-  const voiceOffered = files.length === 1 && ready.length === 1 && ready[0]?.kind === 'audio'
+  const voiceOffered = files.length === 1 && ready.length === 1 && discordVoiceSource(ready[0]?.mime_type ?? '')
   const voice = voiceOffered && asVoice
   // A file still uploading or failed holds the reply back rather than leaving it out.
   const body = ready.length === files.length
@@ -225,6 +229,7 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
             음성 메시지로 보내기</label>
         `}
         ${voice && draft.trim() !== '' && html`<p role="alert">음성 메시지에는 글을 함께 보낼 수 없습니다.</p>`}
+        ${repeatsAttachment(ready.map(file => file.id)) && html`<p role="alert">내용이 같은 파일이 두 번 들어 있습니다. 하나를 빼 주세요.</p>`}
         ${tooLong && html`<p role="alert">Discord 답장은 2,000자까지 보낼 수 있습니다.</p>`}
         <button class="btn-primary" type="submit" disabled=${!canSend}>${resumeDraft ? '같은 작업으로 다시 보내기' : 'Discord로 보내기'}</button>
       `}
@@ -241,7 +246,13 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
             <button type="button" class="btn-ghost" disabled=${pending}
               onClick=${() => { void run(scope, attempt, 'send') }}>같은 요청 다시 보내기</button>
           `}
+          ${!receipt && notObserved && html`
+            <button type="button" class="btn-ghost" disabled=${pending} onClick=${newReply}>버리고 새 답장</button>
+          `}
         </div>
+        ${!receipt && notObserved && html`
+          <p>앞서 보낸 요청이 서버에 늦게 도착하면 답장이 두 번 올라갈 수 있습니다. Discord 원본을 확인한 뒤 버리세요.</p>
+        `}
       `}
       ${error && html`<div class="ap-error" role="alert">${error}</div>`}
     </form>

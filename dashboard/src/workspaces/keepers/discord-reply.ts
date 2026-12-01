@@ -34,6 +34,20 @@ export const DISCORD_REPLY_CONTENT_LIMIT = 2000
 // Discord carries at most ten files on one message.
 export const DISCORD_REPLY_FILE_LIMIT = 10
 
+// The sound the server can turn into a voice message. MIDI is left out: it
+// holds notes, not sound.
+const VOICE_SOURCE_MIME_TYPES: readonly string[] = ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/mp4', 'audio/webm']
+
+export function discordVoiceSource(mimeType: string): boolean {
+  return VOICE_SOURCE_MIME_TYPES.includes(mimeType)
+}
+
+// An attachment id names the bytes, so one id twice is one file twice. The
+// server refuses that.
+export function repeatsAttachment(attachmentIds: readonly string[]): boolean {
+  return new Set(attachmentIds).size !== attachmentIds.length
+}
+
 // A reply is text, files with or without text, or one voice message. Discord
 // allows no text on a voice message.
 export type DiscordReplyBody =
@@ -45,6 +59,7 @@ export type DiscordReplyBody =
 export function discordReplyBody(draft: string, attachmentIds: readonly string[], asVoice: boolean): DiscordReplyBody | null {
   const content = draft.trim() === '' ? '' : draft
   const [first, ...rest] = attachmentIds
+  if (repeatsAttachment(attachmentIds)) return null
   if (asVoice) {
     return first !== undefined && rest.length === 0 && content === '' ? { kind: 'voice', attachmentId: first } : null
   }

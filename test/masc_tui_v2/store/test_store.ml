@@ -12119,6 +12119,90 @@ let test_a_queue_failure_after_a_notice_is_retried () =
     (failed_with ~retryable:true after_notice);
   Alcotest.(check bool) "the queue is read again" true (asks_again after_notice)
 
+(* A reconnect during the harness read reaches the read's failure: the failure
+   becomes retryable and the harness is read again. Without it the same
+   failure is final. *)
+let test_a_harness_failure_after_a_notice_is_retried () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let model =
+    { base with
+      nav = { base.nav with workspace = Nav.Work };
+      work = Work_store.set_tab Nav.Work_harness base.work }
+  in
+  let receive (m : Model.t) reply =
+    Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply }) |> fst
+  in
+  let reading = receive model (Msg.Reply_harness_health_started t1) in
+  let forbidden =
+    Msg.Reply_harness_health
+      (Error (Msg.Http_error { status = 403; body = "forbidden"; api_error = None }))
+  in
+  let failed_with ~retryable (m : Model.t) =
+    match m.work.harness_read with
+    | Observed.Failed f -> Bool.equal f.retryable retryable
+    | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent -> false
+  in
+  let asks_again (m : Model.t) =
+    List.exists
+      (function
+        | Cmd.Http_get { req = Cmd.Get_harness_health; _ } -> true
+        | _ -> false)
+      (Cmd.flatten (View_fetches.fetches_for_current_view m))
+  in
+  Alcotest.(check bool) "the read is out" true (Observed.is_loading reading.work.harness_read);
+  let unnoticed = receive reading forbidden in
+  Alcotest.(check bool) "a failure with no notice is final" true
+    (failed_with ~retryable:false unnoticed);
+  Alcotest.(check bool) "a final failure is not read again" false (asks_again unnoticed);
+  let noticed = { reading with work = Work_store.mark_stale_all reading.work } in
+  let after_notice = receive noticed forbidden in
+  Alcotest.(check bool) "a failure after a notice is retryable" true
+    (failed_with ~retryable:true after_notice);
+  Alcotest.(check bool) "the harness is read again" true (asks_again after_notice)
+
+(* The same for a board thread read. *)
+let test_a_board_thread_failure_after_a_notice_is_retried () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base =
+    { base with knowledge = Knowledge_store.set_tab Nav.Knowledge_board base.knowledge }
+  in
+  let reading, _ = Update_nav.jump_to_knowledge_thread base "post-x" in
+  let gone (m : Model.t) =
+    Update.step ~now:t2 m
+      (Msg.Http_reply
+         { epoch = m.epoch;
+           reply =
+             Msg.Reply_board_thread
+               { post_id = "post-x";
+                 result =
+                   Error (Msg.Http_error { status = 404; body = "gone"; api_error = None }) } })
+    |> fst
+  in
+  let failed_with ~retryable (m : Model.t) =
+    match m.knowledge.active_thread with
+    | Observed.Failed f -> Bool.equal f.retryable retryable
+    | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent -> false
+  in
+  let asks_again (m : Model.t) =
+    List.exists
+      (function
+        | Cmd.Http_get { req = Cmd.Get_board_thread { post_id = "post-x"; _ }; _ } -> true
+        | _ -> false)
+      (Cmd.flatten (View_fetches.fetches_for_current_view m))
+  in
+  Alcotest.(check bool) "the read is out" true (Observed.is_loading reading.knowledge.active_thread);
+  let unnoticed = gone reading in
+  Alcotest.(check bool) "a failure with no notice is final" true
+    (failed_with ~retryable:false unnoticed);
+  Alcotest.(check bool) "a final failure is not read again" false (asks_again unnoticed);
+  let noticed =
+    { reading with knowledge = Knowledge_store.mark_stale_all reading.knowledge }
+  in
+  let after_notice = gone noticed in
+  Alcotest.(check bool) "a failure after a notice is retryable" true
+    (failed_with ~retryable:true after_notice);
+  Alcotest.(check bool) "the thread is read again" true (asks_again after_notice)
+
 (* Two queue reads overlap after a notice. The newer read's first page takes
    the queue and keeps the notice, since the store cannot tell whether it came
    before the newer read went out. The older read's later page is dropped, and
@@ -26374,6 +26458,10 @@ let () =
             `Quick test_queue_pages_keep_a_notice_from_the_first_page;
           Alcotest.test_case "A queue failure after a notice is retried"
             `Quick test_a_queue_failure_after_a_notice_is_retried;
+          Alcotest.test_case "A harness failure after a notice is retried"
+            `Quick test_a_harness_failure_after_a_notice_is_retried;
+          Alcotest.test_case "A board thread failure after a notice is retried"
+            `Quick test_a_board_thread_failure_after_a_notice_is_retried;
           Alcotest.test_case "Run-next overtakes the queue read out"
             `Quick test_run_next_overtakes_the_queue_read_out;
           Alcotest.test_case "A newer queue read takes the queue between pages"

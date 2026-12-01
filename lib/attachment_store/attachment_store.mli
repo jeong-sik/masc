@@ -8,10 +8,17 @@
     - [ephemeral/<keeper>/<64hex>]: LRU-bounded ephemeral frame pins for
       short-lived tool captures
     - [thumbs/<aa>/<64hex>_<variant>.<ext>]: cached downscaled or PNG-transcoded
-      image derivatives for [?max_px=] and [?format=png] *)
+      image derivatives for [?max_px=] and [?format=png]
+    - [renditions/<aa>/<64hex>/<renderer_key>/]: cached document renditions
+      (page PNGs, rendered PDF, extracted text) keyed by source digest and
+      renderer revision *)
 
 val dirname : string
 (** Directory name directly below [<base>/.masc]: ["attachments"]. *)
+
+val renditions_dirname : string
+(** Subdirectory below [<base>/.masc/attachments/] holding derived document
+    renditions: ["renditions"]. *)
 
 val legacy_media_dirname : string
 (** Legacy flat media directory name directly below [<base>/.masc]: ["media"].
@@ -309,6 +316,19 @@ val get_video_poster :
     I/O run through [blocking]. Rejects non-video attachments with
     {!Not_an_image}. *)
 
+val resize_png_to_cache_path :
+  ?blocking:blocking_runner ->
+  max_px:int ->
+  t ->
+  cache_path:string ->
+  png_bytes:string ->
+  (string, derivative_error) result
+(** Downscale a verified PNG to at most [quantize_thumb_px max_px] on its long
+    edge and cache the resized PNG atomically at caller-owned [cache_path]
+    (for example inside [<renditions>/<aa>/<source_sha256>/<renderer_key>/]).
+    Returns [png_bytes] unchanged without writing [cache_path] when its
+    dimensions are already within the quantized bound. *)
+
 val promote_to_durable : t -> id:string -> (meta option, get_error) result
 (** Atomically promote an [Ephemeral] attachment to [Durable]. Returns [Ok None]
     if absent. *)
@@ -342,10 +362,20 @@ val blob_last_modified_at : t -> sha256:string -> (float option, string) result
     entry, or stat failure). Used by GC grace-period gating. *)
 
 val delete_unreferenced : t -> sha256:string -> (bool, string) result
-(** Delete the blob, metadata sidecar, and cached thumbnails for [sha256].
-    Callers pass only digests a reachability scan found unreferenced; this
-    function does not check references itself. [Ok true] when a blob or
-    sidecar existed, [Ok false] when neither did. *)
+(** Delete the blob, metadata sidecar, cached thumbnails, and derived document
+    renditions for [sha256]. Callers pass only digests a reachability scan found
+    unreferenced; this function does not check references itself. [Ok true] when
+    a blob or sidecar existed, [Ok false] when neither did. *)
+
+val renditions_dir : t -> sha256:string -> (string, string) result
+(** Directory [<root>/renditions/<aa>/<sha256>] for a validated 64-hex source
+    digest. Does not touch the filesystem. *)
+
+val prune_stale_renditions : t -> current_renderer_key:string -> (int, string) result
+(** Remove cached document rendition subdirectories whose [<renderer_key>]
+    differs from [current_renderer_key], leaving current renditions intact.
+    Never removes renditions based on wall-clock age. Returns the number of
+    removed renderer directories. *)
 
 val extract_att_ids : string -> string list
 (** Scan arbitrary text/JSON/JSONL for canonical [att_<64hex>] identifiers

@@ -5646,6 +5646,7 @@
 (include stanzas/rbac_live_e2e_seed.inc)
 
 (include stanzas/test_attachment_store.inc)
+(include stanzas/test_document_renderer.inc)
 (include stanzas/test_media_format.inc)
 (include stanzas/test_media_format_compound.inc)
 

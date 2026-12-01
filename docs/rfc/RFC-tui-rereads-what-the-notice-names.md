@@ -30,7 +30,7 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 
 제안은 세 층이고, 층마다 PR 하나예요.
 
-1. Pulse 는 runtime/resolved 를 읽지 않아요.
+1. Pulse 는 runtime/resolved 를 다시 읽지 않아요. 시작 때 한 번만 읽어요.
 2. 모델 지표는 `model_metrics` 알림에만 다시 읽어요.
 3. Keeper 범위 알림은 그 Keeper 한 줄만 읽어 목록에 덧대요.
 
@@ -85,12 +85,22 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 
 ## 3. 제안
 
-### 3.1 1층: Pulse 는 runtime/resolved 를 읽지 않는다
+### 3.1 1층: Pulse 는 runtime/resolved 를 다시 읽지 않는다
 
 - provider 알림 갈래(`update_sse.ml:346`)에서 `Nav.Pulse` 를 뺀다. Keepers 는 그대로 둔다(3.4).
 - Pulse 계획(`view_fetches.ml:829-830`)에서 runtime/resolved 를 뺀다.
 - `screen_pulse.ml` 의 대체값은 「턴 수 → shell `total_runtimes`」 두 단계가 된다. 「슬롯 N」은 늘 shell 의 수를 보인다.
 - Runtime 화면은 지금처럼 읽는다.
+
+Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에서 시작하고, 시작 읽기(`bootstrap_fetches`)는 첫 화면의 계획을 돌린다. runtime 선택지를 그리는 곳은 Pulse 밖에 있다.
+
+- Keepers: dive 머리줄의 runtime 이름(`ops_common.ml:557`), 채팅(`keeper_dive.ml:452`), 이미지 pill(`keeper_dive.ml:4147`).
+- composer 의 `/model` 자동완성: 모든 화면(`update_nav.ml:350`).
+
+그래서 읽기 두 개를 더한다.
+
+- 시작 읽기의 공통 목록에 runtime/resolved 를 넣는다. 어느 화면에서 시작해도 `/model` 자동완성이 runtime 선택지를 안다.
+- Keepers 계획이 값이 없거나 낡았을 때 직접 읽는다. 같은 갈래가 Runtime 의 setup inventory 를 읽는 것과 같은 모양이다.
 
 ### 3.2 2층: 모델 지표는 `model_metrics` 알림에만 다시 읽는다
 
@@ -128,7 +138,7 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 
 - 서버 알림 형식과 서버 경로. 새 서버 경로를 만들지 않는다.
 - `Observed.t` 와 `needs_fetch`.
-- Keepers 화면의 runtime/resolved 읽기. Keepers 가 그 문서의 어느 부분을 쓰는지 아직 보지 않았다.
+- Keepers 화면에서 provider 알림 때 runtime/resolved 를 다시 읽는 것.
 - #55562·#55532.
 
 ### 3.5 기대 값 셈
@@ -170,7 +180,7 @@ Pulse 에서 모델 지표 stream(`/api/v1/models/metrics/stream`)을 열기:
 
 | 층 | store 시험 | 실측 |
 |---|---|---|
-| 1 | Pulse 에서 provider 알림이 GET 을 만들지 않는다. Pulse 계획에 runtime/resolved 가 없다. Runtime·Keepers 화면은 지금처럼 읽는다 | 1분 runtime/resolved 0번 |
+| 1 | Pulse 에서 provider 알림이 GET 을 만들지 않는다. Pulse 계획에 runtime/resolved 가 없다. Runtime·Keepers 화면은 알림 때 지금처럼 읽는다. Pulse 에서 Keepers 로 가면 읽는다. 시작 읽기는 어느 화면에서든 읽는다 | 1분 runtime/resolved 0번 |
 | 2 | `telemetry` 알림 뒤 모델 지표 칸이 stale 이 아니고 GET 이 없다. `model_metrics` 알림 뒤에는 GET 이 하나다 | 1분 모델 지표 읽기 ≤ `model_metrics` 알림 수 |
 | 3 | `Keeper alpha` 알림은 `Get_keeper_row alpha` 하나만 만든다. workspace 알림은 목록 전체를 읽는다. 줄 답은 목록의 같은 줄을 바꾼다. 늦게 시작한 줄 답을 오래된 목록 답이 덮지 않는다. unreadable 로 옮긴다 | 1분 Keeper 목록 바이트 |
 
@@ -194,6 +204,5 @@ Pulse 에서 모델 지표 stream(`/api/v1/models/metrics/stream`)을 열기:
 
 - `name=` 읽기의 실제 크기와 서버 비용. `fresh=true` 일 때 서버가 무엇을 다시 계산하는지.
 - 요청 수가 늘 때 읽기 quota(`check_agent_rate_limit`)에 걸리는지. 측정 동안 429 는 0건이었어요.
-- Keepers 화면이 runtime/resolved 의 어느 부분을 쓰는지.
 - 대시보드도 알림마다 목록 전체를 읽는지. #56018 의 HITL 다섯 경로도 frame 마다 다시 읽어요.
 - `keeper_chat_operation_event` 와 `chat_operation` 알림이 1분에 6,594·6,561건이에요. TUI 는 이 둘로 GET 을 만들지 않지만, frame 처리 비용은 재지 않았어요.

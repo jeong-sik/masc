@@ -5,7 +5,7 @@ import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type uPlot from 'uplot'
 import { resetTimeWindowForTests } from '../../core/time-window'
-import { UPlotChart, type UPlotSeriesSpec } from './uplot-chart'
+import { formatBrushRangeLabel, UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from './uplot-chart'
 import { LEGEND_NO_VALUE, LEGEND_TIME_LABEL } from './uplot-legend'
 import { LEGEND_TIME_STAMP } from './uplot-time'
 
@@ -207,5 +207,62 @@ describe('components/primitives uplot chart legend', () => {
     expect(hidden(1)).toEqual([false, false, false])
     legendRow(1, 1).querySelector('th')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(name.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('supports opt-in horizontal chart-brushing and reset without altering default charts', async () => {
+    const onBrushRange = vi.fn<(range: UPlotBrushRange | null) => void>()
+    const renderBrushable = (brushRange: UPlotBrushRange | null) => {
+      render(
+        html`
+          <${UPlotChart}
+            id="brush-chart"
+            title="Merge Flow"
+            data=${wholeData}
+            series=${wholeSeries}
+            brushRange=${brushRange}
+            onBrushRange=${onBrushRange}
+          />
+        `,
+        container,
+      )
+    }
+
+    renderBrushable(null)
+    await vi.waitFor(() => expect(container.querySelector('.u-over')).not.toBeNull())
+    expect(container.textContent).toContain('드래그하여 시간 범위 필터')
+
+    const over = container.querySelector<HTMLElement>('.u-over')!
+    const width = Math.max(200, Number.parseFloat(over.style.width) || 400)
+    vi.spyOn(over, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: width,
+      bottom: 200,
+      width,
+      height: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    over.dispatchEvent(new MouseEvent('mouseenter', { clientX: width * 0.2, clientY: 40, bubbles: true }))
+    over.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: width * 0.2, clientY: 40, bubbles: true }))
+    over.dispatchEvent(new MouseEvent('mousemove', { clientX: width * 0.7, clientY: 40, movementX: Math.round(width * 0.5), bubbles: true }))
+    document.dispatchEvent(new MouseEvent('mouseup', { clientX: width * 0.7, clientY: 40, bubbles: true }))
+
+    await vi.waitFor(() => expect(onBrushRange).toHaveBeenCalledTimes(1))
+    const selected = onBrushRange.mock.calls[0]![0]!
+    expect(selected.fromSec).toBeGreaterThanOrEqual(T0)
+    expect(selected.toSec).toBeLessThanOrEqual(T0 + 10 * HOUR)
+    expect(selected.toSec).toBeGreaterThan(selected.fromSec)
+
+    renderBrushable(selected)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="uplot-brush-active"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="uplot-brush-active"]')?.textContent).toContain(
+      formatBrushRangeLabel(selected),
+    )
+
+    container.querySelector<HTMLButtonElement>('[data-testid="uplot-brush-reset"]')!.click()
+    expect(onBrushRange).toHaveBeenLastCalledWith(null)
   })
 })

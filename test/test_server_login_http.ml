@@ -836,6 +836,21 @@ let the_preview_follows_a_login () =
       let reply = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
       reply.status, reply.body
     in
+    let expected_user = "X-MASC-Expected-User-Id", User_id.to_string user_id in
+    let selected =
+      send ~headers:[ expected_user ] admin router ~meth:"GET"
+        ~path:Masc.Auth_preview.provider_accounts_path
+    in
+    Alcotest.(check (pair int string)) "same expected person reads their accounts"
+      (accounts ()) (selected.status, selected.body);
+    let assert_refused headers =
+      let refused = send ~headers admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
+      Alcotest.(check int) "an unmatched expectation refuses the read" 403 refused.status;
+      Alcotest.(check bool) "the refusal contains no provider accounts" true
+        (Option.is_none (member "provider_accounts" refused))
+    in
+    assert_refused [ "X-MASC-Expected-User-Id", "another-user" ];
+    assert_refused [ expected_user; expected_user ];
     let account id fact = Printf.sprintf {|{"provider_account_id":"%s","kind":"login",%s}|} id fact in
     let runtime account model fact =
       Printf.sprintf {|{"runtime_id":"%s.%s","provider_account_id":"%s",%s}|} account model account fact

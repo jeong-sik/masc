@@ -79,7 +79,9 @@ val cookie_transport_of_authority
       are several credentials.
 
     - [GET /api/v1/auth/provider-accounts], the subscriptions of the person
-      ({!Auth_preview.provider_accounts})
+      ({!Auth_preview.provider_accounts}). When present,
+      [X-MASC-Expected-User-Id] must identify the authenticated person.
+      A mismatch is refused before reading the account list.
     - [GET /api/v1/auth/integrations], what the person may connect and
       whether its models are called here ({!Server_person_integrations},
       plan L2a)

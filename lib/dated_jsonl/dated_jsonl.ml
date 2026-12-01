@@ -1919,13 +1919,9 @@ let iter_range t ~since ~until f =
       end)
       months
 
-(* Per-file non-empty-line count cached as (boundary, count). Day-files are
-   append-only and split by date, so the count of newline-terminated lines
-   before a byte boundary is a pure function of the file prefix: a closed
-   (past-day) file hits the cache forever, and the growing current-day file
-   re-reads only the bytes appended since the last call instead of the whole
-   file. A boundary past the current size (prune/rewrite) falls back to a
-   full rescan, so the cached count never drifts.
+(* Per-file non-empty-line count bound to the file observation and complete
+   line boundary. A settled closed file hits the cache. A live append-only
+   day file normally reads only the bytes added since the last scan.
 
    Counting contract: only '\n'-terminated lines are counted. A trailing
    partially-flushed line is invisible until its newline lands — for the
@@ -1933,11 +1929,21 @@ let iter_range t ~since ~until f =
    correct staleness direction (undercount by at most the in-flight line).
    Audit callers that must count an unterminated trailing line use
    [count_entries_uncached]. *)
+type count_origin = Scanned | Restored
+
+type file_count_stamp =
+  { dev : int
+  ; ino : int
+  ; size : int
+  ; mtime : float
+  ; ctime : float
+  }
+
 type file_count_entry =
-  { fc_dev : int
-  ; fc_ino : int
+  { fc_stamp : file_count_stamp
   ; fc_boundary : int
   ; fc_count : int
+  ; fc_origin : count_origin
   }
 
 let file_count_cache : (string, file_count_entry) Hashtbl.t = Hashtbl.create 64
@@ -1972,95 +1978,131 @@ let prepare_for_directory_removal t =
   evict_count_cache_under ~base_dir:t.base_dir
 ;;
 
-let stat_file_identity path =
-  try
-    let st = Unix.stat path in
-    Some (st.Unix.st_dev, st.Unix.st_ino, st.Unix.st_size)
-  with Unix.Unix_error _ -> None
+let stat_for_count path =
+  match Unix.stat path with
+  | stats when stats.Unix.st_size >= 0 -> Some stats
+  | _ -> None
+  | exception Unix.Unix_error _ -> None
 ;;
 
-let count_non_empty_lines_cached path =
-  match stat_file_identity path with
+let file_count_stamp stats =
+  { dev = stats.Unix.st_dev
+  ; ino = stats.Unix.st_ino
+  ; size = stats.Unix.st_size
+  ; mtime = stats.Unix.st_mtime
+  ; ctime = stats.Unix.st_ctime
+  }
+;;
+
+let count_entry_can_resume entry observed =
+  let previous = entry.fc_stamp in
+  match entry.fc_origin with
+  | Restored -> previous = observed
+  | Scanned ->
+    previous = observed
+    || (previous.dev = observed.dev && previous.ino = observed.ino
+        && previous.size < observed.size)
+;;
+
+let scan_complete_lines ~path ~from =
+  Fs_compat.fold_appended_lines_observed ~path ~from ~init:0
+    ~f:(fun count _line -> count + 1)
+;;
+
+let count_non_empty_lines_cached_with
+      ~after_read
+      ~(scan : path:string -> from:int -> int Fs_compat.appended_read)
+      path
+  =
+  match stat_for_count path with
   | None -> count_non_empty_lines path
-  | Some (dev, ino, size) ->
-    if size < 0
-    then count_non_empty_lines path
-    else begin
-      let cached =
-        Stdlib.Mutex.protect file_count_cache_mu (fun () ->
-          Hashtbl.find_opt file_count_cache path)
-      in
-      match cached with
-      | Some e when e.fc_dev = dev && e.fc_ino = ino && e.fc_boundary = size -> e.fc_count
-      | cached ->
-        let store_label = Filename.basename (Filename.dirname path) in
-        let from, base =
-          match cached with
-          | Some e when e.fc_dev = dev && e.fc_ino = ino && e.fc_boundary < size ->
-            e.fc_boundary, e.fc_count
-          | Some _ ->
-            (* File identity changed or boundary past file size: full re-parse. *)
-            Otel_metric_store_core.inc_counter
-              Otel_builtin_metric_names.metric_telemetry_cache_rescans
-              ~labels:[ ("store", store_label) ]
-              ();
-            0, 0
-          | None -> 0, 0
-        in
-        let delta, boundary =
-          Fs_compat.fold_appended_lines ~path ~from ~init:0
-            ~f:(fun acc _line -> acc + 1)
-        in
-        let after_stat = stat_file_identity path in
-        let identity_changed =
-          match after_stat with
-          | Some (dev', ino', _) -> dev' <> dev || ino' <> ino
-          | None -> true
-        in
-        let count, final_boundary, scanned_bytes, final_stat =
-          if from > 0 && identity_changed then (
-            (* File was replaced or removed between stat and incremental read:
-               recount from byte 0 rather than adding [base] to a slice of a
-               different inode. *)
-            Otel_metric_store_core.inc_counter
-              Otel_builtin_metric_names.metric_telemetry_cache_rescans
-              ~labels:[ ("store", store_label) ]
-              ();
-            let count', boundary' =
-              Fs_compat.fold_appended_lines ~path ~from:0 ~init:0
-                ~f:(fun acc _line -> acc + 1)
-            in
-            count', boundary', boundary', stat_file_identity path)
-          else if from > 0 && boundary < from then (
-            (* File shrank between stat and read: [fold_appended_lines] reset
-               to byte 0 and returned the post-truncation total in [delta]. *)
-            Otel_metric_store_core.inc_counter
-              Otel_builtin_metric_names.metric_telemetry_cache_rescans
-              ~labels:[ ("store", store_label) ]
-              ();
-            delta, boundary, boundary, after_stat)
-          else
-            base + delta, boundary, max 0 (boundary - from), after_stat
-        in
+  | Some observed ->
+    let observed_stamp = file_count_stamp observed in
+    let cached =
+      Stdlib.Mutex.protect file_count_cache_mu (fun () ->
+        Hashtbl.find_opt file_count_cache path)
+    in
+    match cached with
+    | Some entry
+      when entry.fc_stamp = observed_stamp && entry.fc_boundary = observed_stamp.size ->
+      entry.fc_count
+    | cached ->
+      let labels = [ "store", Filename.basename (Filename.dirname path) ] in
+      let mark_rescan () =
         Otel_metric_store_core.inc_counter
-          Otel_builtin_metric_names.metric_telemetry_scanned_bytes
-          ~labels:[ ("store", store_label) ]
-          ~delta:(Float.of_int scanned_bytes)
-          ();
-        (match final_stat with
-         | Some (dev', ino', _) ->
-           Stdlib.Mutex.protect file_count_cache_mu (fun () ->
-             Hashtbl.replace file_count_cache path
-               { fc_dev = dev'
-               ; fc_ino = ino'
-               ; fc_boundary = final_boundary
-               ; fc_count = count
-               })
-         | None ->
-           Stdlib.Mutex.protect file_count_cache_mu (fun () ->
-             Hashtbl.remove file_count_cache path));
+          Otel_builtin_metric_names.metric_telemetry_cache_rescans ~labels ()
+      in
+      let from, base =
+        match cached with
+        | Some entry
+          when count_entry_can_resume entry observed_stamp
+               && entry.fc_boundary < observed_stamp.size ->
+          entry.fc_boundary, entry.fc_count
+        | Some _ ->
+          mark_rescan ();
+          0, 0
+        | None -> 0, 0
+      in
+      let publish stats boundary count =
+        after_read ();
+        let still_current =
+          match stat_for_count path with
+          | Some current ->
+            Fs_compat.jsonl_append_only_successor stats current
+          | None -> false
+        in
+        if still_current then
+          Stdlib.Mutex.protect file_count_cache_mu (fun () ->
+            let same_cache =
+              match cached, Hashtbl.find_opt file_count_cache path with
+              | None, None -> true
+              | Some prior, Some current -> prior == current
+              | Some _, None | None, Some _ -> false
+            in
+            if same_cache then
+              Hashtbl.replace file_count_cache path
+                { fc_stamp = file_count_stamp stats
+                ; fc_boundary = boundary
+                ; fc_count = count
+                ; fc_origin = Scanned
+                });
         count
-    end
+      in
+      let record_scanned_bytes bytes =
+        Otel_metric_store_core.inc_counter
+          Otel_builtin_metric_names.metric_telemetry_scanned_bytes ~labels
+          ~delta:(Float.of_int bytes) ()
+      in
+      let finish stats start boundary count =
+        record_scanned_bytes (boundary - start);
+        publish stats boundary count
+      in
+      let recount () =
+        mark_rescan ();
+        match scan ~path ~from:0 with
+        | Append_missing -> 0
+        | Append_changed ->
+          let count, boundary = Fs_compat.count_complete_lines_snapshot path in
+          record_scanned_bytes boundary;
+          count
+        | Append_read { stats; from; boundary; value } ->
+          finish stats from boundary value
+      in
+      match scan ~path ~from with
+      | Append_missing -> 0
+      | Append_changed -> recount ()
+      | Append_read { stats; from = 0; boundary; value } ->
+        if from <> 0 then mark_rescan ();
+        finish stats 0 boundary value
+      | Append_read { stats; from = start; boundary; value } ->
+        if Fs_compat.jsonl_append_only_successor observed stats
+        then finish stats start boundary (base + value)
+        else recount ()
+;;
+
+let count_non_empty_lines_cached =
+  count_non_empty_lines_cached_with ~after_read:ignore ~scan:scan_complete_lines
+;;
 
 let fold_day_file_counts t ~counter =
   let months = list_month_dirs t.base_dir in
@@ -2111,87 +2153,85 @@ let reset_count_cache_for_testing () =
    worst at 225.70s and 5,704MB against tool_calls 1.1GB +
    agent-core-events 935MB + trajectories 654MB.
 
-   Persisting (path, dev, ino, boundary, count) turns that back into the
-   incremental read it already is in steady state. The file is a cache and
-   never an authority: each entry is checked against the file's current device,
-   inode, and size on use, so an identical path backed by a replaced file or
-   smaller size falls back to a full rescan, while a matching file whose
-   boundary grew reads only the delta. Legacy cache entries without dev/ino are
-   dropped on load. A missing, truncated, or unreadable cache file costs
-   exactly what cold start costs. *)
+   Store the observation that supplied each count. After restart, a path with
+   the same device and inode may already name a recycled inode. A restored
+   entry can answer only for the original size and timestamps. Growing live
+   day files continue to read only new bytes under their append-only contract. *)
 
 let count_cache_rows () =
   Stdlib.Mutex.protect file_count_cache_mu (fun () ->
-    Hashtbl.fold
-      (fun path entry acc ->
-         (path, entry.fc_dev, entry.fc_ino, entry.fc_boundary, entry.fc_count) :: acc)
-      file_count_cache
-      [])
+    Hashtbl.fold (fun path entry acc -> (path, entry) :: acc) file_count_cache [])
 ;;
 
-(* Entries are merged rather than replacing the table: a load races nothing at
-   startup, but a caller that reloads later must not drop counts this process
-   has already measured. A live entry measured for a different file identity
-   or at least as advanced a boundary wins. *)
 let install_count_cache_rows rows =
   Stdlib.Mutex.protect file_count_cache_mu (fun () ->
     List.iter
-      (fun (path, dev, ino, boundary, count) ->
-         if String.length path > 0 && boundary >= 0 && count >= 0
-         then (
-           match Hashtbl.find_opt file_count_cache path with
-           | Some existing
-             when existing.fc_dev <> dev
-                  || existing.fc_ino <> ino
-                  || existing.fc_boundary >= boundary -> ()
-           | Some _ | None ->
-             Hashtbl.replace
-               file_count_cache
-               path
-               { fc_dev = dev
-               ; fc_ino = ino
-               ; fc_boundary = boundary
-               ; fc_count = count
-               }))
+      (fun (path, entry) ->
+         if not (Hashtbl.mem file_count_cache path) then
+           Hashtbl.add file_count_cache path entry)
       rows)
 ;;
 
+let count_cache_version = 2
+
 let count_cache_to_json rows =
-  `List
-    (List.map
-       (fun (path, dev, ino, boundary, count) ->
-          `Assoc
-            [ "path", `String path
-            ; "dev", `Int dev
-            ; "ino", `Int ino
-            ; "boundary", `Int boundary
-            ; "count", `Int count
-            ])
-       rows)
+  let rows =
+    List.map
+      (fun (path, entry) ->
+         let stamp = entry.fc_stamp in
+         `Assoc
+           [ "path", `String path
+           ; "dev", `Int stamp.dev
+           ; "ino", `Int stamp.ino
+           ; "size", `Int stamp.size
+           ; "mtime", `Float stamp.mtime
+           ; "ctime", `Float stamp.ctime
+           ; "boundary", `Int entry.fc_boundary
+           ; "count", `Int entry.fc_count
+           ])
+      rows
+  in
+  `Assoc [ "version", `Int count_cache_version; "rows", `List rows ]
 ;;
 
-let count_cache_of_json = function
-  | `List entries ->
-    List.filter_map
-      (fun entry ->
-         match entry with
-         | `Assoc fields ->
-           (match
-              ( List.assoc_opt "path" fields
-              , List.assoc_opt "dev" fields
-              , List.assoc_opt "ino" fields
-              , List.assoc_opt "boundary" fields
-              , List.assoc_opt "count" fields )
-            with
-            | ( Some (`String path)
-              , Some (`Int dev)
-              , Some (`Int ino)
-              , Some (`Int boundary)
-              , Some (`Int count) ) -> Some (path, dev, ino, boundary, count)
-            | _ -> None)
+let count_cache_of_json json =
+  let rows =
+    match json with
+    | `Assoc fields ->
+      (match List.assoc_opt "version" fields, List.assoc_opt "rows" fields with
+       | Some (`Int version), Some (`List rows) when version = count_cache_version ->
+         rows
+       | _ -> [])
+    | _ -> []
+  in
+  List.filter_map
+    (function
+      | `Assoc fields ->
+        (match
+           ( List.assoc_opt "path" fields
+           , List.assoc_opt "dev" fields
+           , List.assoc_opt "ino" fields
+           , List.assoc_opt "size" fields
+           , List.assoc_opt "mtime" fields
+           , List.assoc_opt "ctime" fields
+           , List.assoc_opt "boundary" fields
+           , List.assoc_opt "count" fields )
+         with
+         | ( Some (`String path)
+           , Some (`Int dev)
+           , Some (`Int ino)
+           , Some (`Int size)
+           , Some (`Float mtime)
+           , Some (`Float ctime)
+           , Some (`Int fc_boundary)
+           , Some (`Int fc_count) )
+           when path <> "" && fc_boundary >= 0 && fc_boundary <= size
+             && fc_count >= 0 && Float.is_finite mtime && Float.is_finite ctime ->
+           Some (path, { fc_stamp = { dev; ino; size; mtime; ctime }
+                       ; fc_boundary; fc_count; fc_origin = Restored })
          | _ -> None)
-      entries
-  | _ -> []
+      | _ -> None)
+    rows
 ;;
 
 let count_cache_filename = "dated-jsonl-count-cache.json"
@@ -2200,20 +2240,13 @@ let save_count_cache ~path =
   match count_cache_rows () with
   | [] -> Ok ()
   | rows ->
-    (try
-       Fs_compat.mkdir_p (Filename.dirname path);
-       let tmp = path ^ ".tmp" in
-       let oc = open_out tmp in
-       Fun.protect
-         ~finally:(fun () -> close_out_noerr oc)
-         (fun () ->
-            output_string oc (Yojson.Safe.to_string (count_cache_to_json rows)));
-       Sys.rename tmp path;
-       Ok ()
-     with
-     | Sys_error detail -> Error detail
-     | Unix.Unix_error (err, op, arg) ->
-       Error (Printf.sprintf "%s(%s): %s" op arg (Unix.error_message err)))
+    (match Fs_compat.mkdir_p (Filename.dirname path) with
+     | () ->
+       Fs_compat.save_file_atomic_rename_only path
+         (Yojson.Safe.to_string (count_cache_to_json rows))
+     | exception Sys_error detail -> Error detail
+     | exception Unix.Unix_error (error, operation, argument) ->
+       Error (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error)))
 ;;
 
 let load_count_cache ~path =
@@ -2387,14 +2420,6 @@ let append_snapshot_result t ~since ~until =
   inspect [] paths
 ;;
 
-let append_only_successor previous current =
-  same_file_identity previous current
-  && current.Unix.st_size >= previous.Unix.st_size
-  && (current.Unix.st_size > previous.Unix.st_size
-      || (current.Unix.st_mtime = previous.Unix.st_mtime
-          && current.Unix.st_ctime = previous.Unix.st_ctime))
-;;
-
 let appended_read_changed path =
   Io_error { operation = Read_file; path;
              detail = "dated files changed during incremental read" }
@@ -2471,7 +2496,7 @@ let fold_range_appended_result t ~since ~until ~cursor ~init ~f =
       (fun (path, prior, _) ->
          match List.assoc_opt path snapshot with
          | None -> true
-         | Some current -> not (append_only_successor prior current))
+         | Some current -> not (Fs_compat.jsonl_append_only_successor prior current))
       previous
   in
   if invalidated then Ok Cursor_invalidated
@@ -2485,7 +2510,7 @@ let fold_range_appended_result t ~since ~until ~cursor ~init ~f =
             Error (Io_error { operation = Inspect; path;
                               detail = Unix.error_message error })
         in
-        if not (append_only_successor captured opened)
+        if not (Fs_compat.jsonl_append_only_successor captured opened)
         then Error (appended_read_changed path)
         else
           let from =
@@ -2513,7 +2538,7 @@ let fold_range_appended_result t ~since ~until ~cursor ~init ~f =
       && List.for_all
            (fun (path, captured) ->
               match List.assoc_opt path after with
-              | Some current -> append_only_successor captured current
+              | Some current -> Fs_compat.jsonl_append_only_successor captured current
               | None -> false)
            snapshot
     in
@@ -2554,7 +2579,8 @@ let fold_file_appended path ~incomplete_tail ~cursor ~init ~f =
   let previous_matches captured =
     match previous with
     | [] -> true
-    | [(prior_path, prior, _)] -> String.equal prior_path path && append_only_successor prior captured
+    | [(prior_path, prior, _)] -> String.equal prior_path path
+      && Fs_compat.jsonl_append_only_successor prior captured
     | _ :: _ :: _ -> false
   in
   let already_read =
@@ -2589,7 +2615,8 @@ let fold_file_appended path ~incomplete_tail ~cursor ~init ~f =
         | stats -> Ok stats
         | exception Unix.Unix_error (error, _, _) ->
             Error (Io_error {operation=Inspect;path;detail=Unix.error_message error}) in
-      if not (append_only_successor captured opened) then Error (appended_read_changed path)
+      if not (Fs_compat.jsonl_append_only_successor captured opened)
+      then Error (appended_read_changed path)
       else
         let from = match previous with [] -> 0 | (_,_,offset) :: _ -> offset in
         let* value, boundary, fragment = fold_captured_entries_result channel ~path ~from
@@ -2604,7 +2631,7 @@ let fold_file_appended path ~incomplete_tail ~cursor ~init ~f =
             | Include_private_tail -> Ok (entry_of_physical_line ~path (Buffer.contents fragment))
         in
         let* after = inspect_path_result path in
-        if append_only_successor captured after then
+        if Fs_compat.jsonl_append_only_successor captured after then
           Ok (Appended ((value, tail), [(path,captured,boundary)]))
         else Error (appended_read_changed path))
 ;;
@@ -2965,6 +2992,13 @@ module For_testing = struct
 
   let in_registry location =
     File_system_named.has_entry registry (Store.absolute_dir location)
+
+  let count_entries_after_read t ~after_read =
+    fold_day_file_counts t
+      ~counter:(count_non_empty_lines_cached_with ~after_read ~scan:scan_complete_lines)
+
+  let count_entries_with_scan t ~scan =
+    fold_day_file_counts t ~counter:(count_non_empty_lines_cached_with ~after_read:ignore ~scan)
 
   let strict_dir_cache_hits () = Atomic.get dir_cache_strict_hits
 

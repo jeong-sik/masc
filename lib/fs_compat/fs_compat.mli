@@ -1429,6 +1429,36 @@ val fold_appended_lines
   -> f:('acc -> string -> 'acc)
   -> 'acc * int
 
+(** Whether the two observations can describe the same append-only file. *)
+val jsonl_append_only_successor : Unix.stats -> Unix.stats -> bool
+
+type 'a appended_read =
+  | Append_missing
+  | Append_changed
+  | Append_read of
+      { stats : Unix.stats
+      ; from : int
+      ; boundary : int
+      ; value : 'a
+      }
+
+(** Like [fold_appended_lines], with the opened file's stats and effective
+    start offset. [Append_changed] means a later chunk observed a
+    replacement, shrink, same-size mutation, or early EOF.
+    Callbacks can already have run before a change is observed. *)
+val fold_appended_lines_observed
+  :  path:string
+  -> from:int
+  -> init:'acc
+  -> f:('acc -> string -> 'acc)
+  -> 'acc appended_read
+
+(** Count non-blank, newline-terminated lines up to the size of one opened
+    descriptor. Used when a bounded scan is invalidated by file replacement.
+    Returns the count and last complete line's byte boundary. Holds the
+    append mutex for the scan. A missing file returns [(0, 0)]. *)
+val count_complete_lines_snapshot : string -> int * int
+
 module Private_jsonl_slice : sig
   type t =
     { bytes : string

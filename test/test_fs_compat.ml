@@ -1375,6 +1375,34 @@ let test_fold_appended_lines_raw_blank_and_multi_chunk () =
   check int "new boundary reaches EOF" (total_size + 2) boundary2
 ;;
 
+let test_fold_appended_lines_observed_rejects_replacement () =
+  with_tmp_dir @@ fun base ->
+  let path = Filename.concat base "appended.jsonl" in
+  let replacement = Filename.concat base "replacement" in
+  let old_row = String.make 1024 '1' ^ "\n" in
+  let replacement_row = String.make 1024 '2' ^ "\n" in
+  let write path row =
+    Out_channel.with_open_bin path (fun channel ->
+      for _ = 1 to 1100 do
+        output_string channel row
+      done)
+  in
+  write path old_row;
+  write replacement replacement_row;
+  let callbacks = ref 0 in
+  let result =
+    Fs_compat.fold_appended_lines_observed ~path ~from:0 ~init:()
+      ~f:(fun () line ->
+        if !callbacks = 0 then Unix.rename replacement path;
+        incr callbacks;
+        check bool "only the opened file reaches the callback" true (line.[0] = '1'))
+  in
+  check bool "processed at least one line of the old file" true (!callbacks > 0);
+  match result with
+  | Append_changed -> ()
+  | Append_read _ | Append_missing -> fail "expected a changed file"
+;;
+
 let test_is_directory_kinds () =
   with_tmp_dir @@ fun base ->
   let dir = Filename.concat base "dir" in
@@ -1772,6 +1800,10 @@ let () =
             "fold_appended_lines raw lines and multi-chunk boundary"
             `Quick
             test_fold_appended_lines_raw_blank_and_multi_chunk
+        ; test_case
+            "observed appended fold rejects replacement between chunks"
+            `Quick
+            test_fold_appended_lines_observed_rejects_replacement
         ] )
     ]
 ;;

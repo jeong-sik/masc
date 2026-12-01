@@ -236,8 +236,28 @@ let test_saved_cache_survives_a_restart () =
   check int "the restored count is the same count" 12 (Dated_jsonl.count_entries t)
 ;;
 
-(* The restored entry is still only a boundary claim. Growth behind it has to
-   show up, or the cache would serve a number the store no longer has. *)
+let replace_saved_count path ~expected ~count =
+  let module Json = Yojson.Safe in
+  let update_field = function
+    | "count", `Int actual when actual = expected -> "count", `Int count
+    | "count", _ -> fail "unexpected saved count"
+    | field -> field
+  in
+  let edited =
+    match Json.from_file path with
+    | `Assoc fields ->
+      (match List.assoc_opt "rows" fields with
+       | Some (`List [ `Assoc row ]) when List.mem_assoc "count" row ->
+         let rows = `List [ `Assoc (List.map update_field row) ] in
+         `Assoc (("rows", rows) :: List.remove_assoc "rows" fields)
+       | _ -> fail "expected one saved count row")
+    | _ -> fail "expected a versioned count cache"
+  in
+  Json.to_file path edited
+;;
+
+(* Growth after a restart requires a fresh count even if the device and
+   inode numbers still match. An unrelated file can reuse those numbers. *)
 let test_a_restored_entry_still_sees_growth () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_growth" in
@@ -248,6 +268,7 @@ let test_a_restored_entry_still_sees_growth () =
   let cache_file = Filename.concat (tmpdir "count_cache_file2") "counts.json" in
   (match Dated_jsonl.save_count_cache ~path:cache_file with
    | Ok () -> () | Error detail -> failf "save failed: %s" detail);
+  replace_saved_count cache_file ~expected:4 ~count:4242;
   Dated_jsonl.reset_count_cache_for_testing ();
   seed_store base 3;
   (match Dated_jsonl.load_count_cache ~path:cache_file with
@@ -312,8 +333,7 @@ let test_missing_and_corrupt_cache_files_are_survivable () =
    a value the file cannot produce while its boundary is left alone, so a
    count that still matches the file proves the load did nothing. This is also
    the honest shape of the cache's risk: a boundary that matches is trusted,
-   and the size check is the only thing standing between a stale row and a
-   wrong number. *)
+   so a mismatch in the real file observation must force a fresh count. *)
 let test_a_restored_entry_is_actually_used () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_consumed" in
@@ -324,34 +344,7 @@ let test_a_restored_entry_is_actually_used () =
   let cache_file = Filename.concat (tmpdir "count_cache_file6") "counts.json" in
   (match Dated_jsonl.save_count_cache ~path:cache_file with
    | Ok () -> () | Error detail -> failf "save failed: %s" detail);
-  let saved =
-    let ic = open_in cache_file in
-    Fun.protect
-      ~finally:(fun () -> close_in_noerr ic)
-      (fun () -> really_input_string ic (in_channel_length ic))
-  in
-  let replace_first ~needle ~replacement haystack =
-    let nlen = String.length needle and hlen = String.length haystack in
-    let rec scan i =
-      if i + nlen > hlen
-      then haystack
-      else if String.equal (String.sub haystack i nlen) needle
-      then
-        String.sub haystack 0 i
-        ^ replacement
-        ^ String.sub haystack (i + nlen) (hlen - i - nlen)
-      else scan (i + 1)
-    in
-    scan 0
-  in
-  let tampered =
-    replace_first ~needle:"\"count\":6" ~replacement:"\"count\":4242" saved
-  in
-  check bool "the fixture edited the saved count" true
-    (not (String.equal tampered saved));
-  let oc = open_out cache_file in
-  output_string oc tampered;
-  close_out oc;
+  replace_saved_count cache_file ~expected:6 ~count:4242;
   Dated_jsonl.reset_count_cache_for_testing ();
   (match Dated_jsonl.load_count_cache ~path:cache_file with
    | Ok _ -> () | Error detail -> failf "load failed: %s" detail);
@@ -359,8 +352,8 @@ let test_a_restored_entry_is_actually_used () =
     (Dated_jsonl.count_entries t)
 ;;
 
-(* Replace [path] via atomic rename so the replacement always carries a distinct
-   inode even on filesystems that eagerly reuse unlinked inodes. *)
+(* Create the replacement while the current file still owns its inode.
+   A later replacement may reuse the number of an older, removed file. *)
 let replace_via_rename path content =
   let dir = Filename.dirname path in
   if not (Sys.file_exists dir) then Unix.mkdir dir 0o755;
@@ -395,6 +388,61 @@ let test_replaced_file_same_or_larger_size_rescans () =
     (Dated_jsonl.count_entries_uncached t) (Dated_jsonl.count_entries t)
 ;;
 
+let test_count_cache_tracks_the_file_read () =
+  let location = temp_store "dated_jsonl_count_replace" in
+  let store = Dated_jsonl.open_store location in
+  let dir = Dated_jsonl.Store.dir location in
+  let path = today_day_path dir in
+  let replace = replace_via_rename path in
+  let check_replacement ~before ~after contents =
+    let old_size = (Unix.stat path).Unix.st_size in
+    check int "observed file's count" before
+      (Dated_jsonl.For_testing.count_entries_after_read store ~after_read:(fun () ->
+         replace contents;
+         check int "same-size replacement" old_size (Unix.stat path).Unix.st_size));
+    check int "current file's count" after (Dated_jsonl.count_entries store);
+    check int "warm cache still describes the current file" after
+      (Dated_jsonl.count_entries store)
+  in
+  replace "123\n\n";
+  check_replacement ~before:1 ~after:2 "1\n22\n";
+  write_raw path "3\n";
+  check_replacement ~before:3 ~after:1 "123456\n"
+;;
+
+let test_two_rotations_keep_count_available () =
+  Dated_jsonl.reset_count_cache_for_testing ();
+  let location = temp_store "count_cache_two_rotations" in
+  let path = today_day_path (Dated_jsonl.Store.dir location) in
+  let store = Dated_jsonl.open_store location in
+  let multi_chunk row =
+    String.concat "" (List.init 1100 (fun _ -> String.make 1024 row ^ "\n"))
+  in
+  replace_via_rename path (multi_chunk '1');
+  let replacements = ref [ multi_chunk '2'; "1\n22\n" ] in
+  let scan ~path ~from =
+    let ran = ref false in
+    Fs_compat.fold_appended_lines_observed ~path ~from ~init:0
+      ~f:(fun count _ ->
+        if not !ran then (
+          ran := true;
+          match !replacements with
+          | [] -> fail "unexpected third chunked scan"
+          | next :: remaining ->
+            replacements := remaining;
+            replace_via_rename path next);
+        count + 1)
+  in
+  check int "counts the single-descriptor snapshot after both rotations" 2
+    (Dated_jsonl.For_testing.count_entries_with_scan store ~scan);
+  check (list string) "both rotations happened" [] !replacements;
+  let rescanned = ref false in
+  check int "ordinary scan counts the settled file" 2
+    (Dated_jsonl.For_testing.count_entries_after_read store
+       ~after_read:(fun () -> rescanned := true));
+  check bool "unstable read did not publish cache state" true !rescanned
+;;
+
 let test_restored_cache_rescans_replaced_file_identity () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_restored_identity" in
@@ -418,21 +466,29 @@ let test_restored_cache_rescans_replaced_file_identity () =
   check int "restored cache rejects replaced larger file" 2 (Dated_jsonl.count_entries t)
 ;;
 
-let test_legacy_cache_rows_without_identity_are_ignored () =
+let test_unversioned_cache_rows_are_ignored () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_legacy" in
   let base = Dated_jsonl.Store.dir location in
   let path = today_day_path base in
   replace_via_rename path "{\"s\":1}\n";
   let cache_file = Filename.concat (tmpdir "count_cache_file8") "counts.json" in
+  let st = Unix.stat path in
   let legacy_json =
-    Printf.sprintf {|[{"path":%S,"boundary":8,"count":99}]|} path
+    `List
+      [ `Assoc
+          [ "path", `String path
+          ; "dev", `Int st.Unix.st_dev
+          ; "ino", `Int st.Unix.st_ino
+          ; "boundary", `Int st.Unix.st_size
+          ; "count", `Int 99
+          ]
+      ]
   in
-  let oc = open_out cache_file in
-  output_string oc legacy_json;
-  close_out oc;
+  Out_channel.with_open_bin cache_file (fun channel ->
+    output_string channel (Yojson.Safe.to_string legacy_json));
   (match Dated_jsonl.load_count_cache ~path:cache_file with
-   | Ok loaded -> check int "legacy rows without dev/ino are ignored" 0 loaded
+   | Ok loaded -> check int "unversioned cache ignored" 0 loaded
    | Error detail -> failf "load failed: %s" detail);
   let t = Dated_jsonl.open_store location in
   check int "count matches actual file" 1 (Dated_jsonl.count_entries t)
@@ -484,8 +540,12 @@ let () =
             test_replaced_file_same_or_larger_size_rescans
         ; test_case "restored cache rescans replaced file identity" `Quick
             test_restored_cache_rescans_replaced_file_identity
-        ; test_case "legacy cache rows without identity are ignored" `Quick
-            test_legacy_cache_rows_without_identity_are_ignored
+        ; test_case "count cache tracks the file read" `Quick
+            test_count_cache_tracks_the_file_read
+        ; test_case "two rotations keep count available" `Quick
+            test_two_rotations_keep_count_available
+        ; test_case "unversioned cache rows are ignored" `Quick
+            test_unversioned_cache_rows_are_ignored
         ; test_case "prepare_for_directory_removal evicts older day files" `Quick
             test_prepare_for_directory_removal_evicts_older_day_files
         ; test_case

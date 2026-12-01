@@ -105,7 +105,7 @@ let load_jsonl (path : string) : Yojson.Safe.t list = fst (load_jsonl_diagnostic
 type slice_chunk =
   | Slice_missing
   | Slice_present of
-      { file_size : int
+      { stats : Unix.stats
       ; actual_from : int
       ; data : string
       }
@@ -144,6 +144,56 @@ let trimmed_bounds s ofs len =
     Some (l, scan_right stop)
 ;;
 
+let with_open_slice_channel ~path ~open_path f =
+  match Unix.openfile open_path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+  | exception Unix.Unix_error (err, _, _) ->
+    raise (Sys_error (Printf.sprintf "%s: %s" path (Unix.error_message err)))
+  | fd ->
+    let ic =
+      match Unix.in_channel_of_descr fd with
+      | ic -> ic
+      | exception exn ->
+        let bt = Printexc.get_raw_backtrace () in
+        (try Unix.close fd with Unix.Unix_error _ -> ());
+        Printexc.raise_with_backtrace exn bt
+    in
+    Stdlib.Fun.protect ~finally:(fun () -> Stdlib.close_in_noerr ic) (fun () ->
+      let stats =
+        match Unix.fstat fd with
+        | stats -> stats
+        | exception Unix.Unix_error (err, _, _) ->
+          raise (Sys_error (Printf.sprintf "%s: %s" path (Unix.error_message err)))
+      in
+      Some (f stats ic))
+;;
+
+let read_channel_slice stats ic ~from ~clamp_beyond_eof ~max_len =
+  let size = stats.Unix.st_size in
+  let actual_from =
+    if from < 0 then 0
+    else if from > size then (if clamp_beyond_eof then size else 0)
+    else from
+  in
+  let to_read = Int.min max_len (size - actual_from) in
+  let data =
+    if to_read <= 0 then ""
+    else (
+      Stdlib.seek_in ic actual_from;
+      let buf = Bytes.create to_read in
+      let rec read_loop ofs =
+        if ofs >= to_read then ofs
+        else
+          let n = Stdlib.input ic buf ofs (to_read - ofs) in
+          if n = 0 then ofs else read_loop (ofs + n)
+      in
+      let n = read_loop 0 in
+      if n = to_read then Bytes.unsafe_to_string buf
+      else Bytes.sub_string buf 0 n)
+  in
+  Slice_present { stats; actual_from; data }
+;;
+
 let read_chunk_under_append_mutex ~label ~path ~key_ref ~from ~clamp_beyond_eof ~max_len =
   let read () =
     let key, open_path =
@@ -162,47 +212,11 @@ let read_chunk_under_append_mutex ~label ~path ~key_ref ~from ~clamp_beyond_eof 
            key, path)
     in
     with_captured_append_path_mutex key (fun () ->
-      match Unix.openfile open_path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
-      | exception Unix.Unix_error (err, _, _) when err = Unix.ENOENT ->
-        Slice_missing
-      | exception Unix.Unix_error (err, _, _) ->
-        raise (Sys_error (Printf.sprintf "%s: %s" path (Unix.error_message err)))
-      | fd ->
-        let ic =
-          match Unix.in_channel_of_descr fd with
-          | ic -> ic
-          | exception exn ->
-            let bt = Printexc.get_raw_backtrace () in
-            (try Unix.close fd with Unix.Unix_error _ -> ());
-            Printexc.raise_with_backtrace exn bt
-        in
-        Stdlib.Fun.protect
-          ~finally:(fun () -> Stdlib.close_in_noerr ic)
-          (fun () ->
-             let size = Stdlib.in_channel_length ic in
-             let actual_from =
-               if from < 0 then 0
-               else if from > size then (if clamp_beyond_eof then size else 0)
-               else from
-             in
-             let to_read = Int.min max_len (size - actual_from) in
-             if to_read <= 0 then
-               Slice_present { file_size = size; actual_from; data = "" }
-             else (
-               Stdlib.seek_in ic actual_from;
-               let buf = Bytes.create to_read in
-               let rec read_loop ofs =
-                 if ofs >= to_read then ofs
-                 else
-                   let n = Stdlib.input ic buf ofs (to_read - ofs) in
-                   if n = 0 then ofs else read_loop (ofs + n)
-               in
-               let n = read_loop 0 in
-               let data =
-                 if n = to_read then Bytes.unsafe_to_string buf
-                 else Bytes.sub_string buf 0 n
-               in
-               Slice_present { file_size = size; actual_from; data })))
+      match with_open_slice_channel ~path ~open_path (fun stats ic ->
+        read_channel_slice stats ic ~from ~clamp_beyond_eof ~max_len)
+      with
+      | None -> Slice_missing
+      | Some chunk -> chunk)
   in
   with_fs_or_fallback
     ~path
@@ -227,7 +241,7 @@ let read_slice ~path ~from ~len =
         ~max_len:len
     with
     | Slice_missing -> ""
-    | Slice_present { file_size = _; actual_from = _; data } -> data
+    | Slice_present { stats = _; actual_from = _; data } -> data
 ;;
 
 (* 1 MiB chunks reduce per-chunk open/seek/close and systhread-hop overhead 4x
@@ -246,58 +260,129 @@ let streaming_jsonl_chunk_bytes = 1_048_576
    via the returned boundary. Blank lines advance the boundary but are not
    folded. Each bounded chunk open/read/close is serialized under the
    per-path append mutex and released before calling [f]. *)
-let fold_appended_lines ~path ~from ~init ~f =
-  let key_ref = ref None in
+type 'a appended_read =
+  | Append_missing
+  | Append_changed
+  | Append_read of
+      { stats : Unix.stats
+      ; from : int
+      ; boundary : int
+      ; value : 'a
+      }
+
+let jsonl_append_only_successor previous current =
+  previous.Unix.st_dev = current.Unix.st_dev
+  && previous.Unix.st_ino = current.Unix.st_ino
+  && (current.Unix.st_size > previous.Unix.st_size
+      || (current.Unix.st_size = previous.Unix.st_size
+          && current.Unix.st_mtime = previous.Unix.st_mtime
+          && current.Unix.st_ctime = previous.Unix.st_ctime))
+;;
+
+let fold_appended_lines_from_chunks ~verify ~read_chunk ~from ~init ~f =
   let line_buf = Buffer.create 256 in
   let acc = ref init in
   let boundary = ref 0 in
   let pos = ref 0 in
-  let rec loop ~first =
-    let req_from = if first then from else !pos in
-    match
-      read_chunk_under_append_mutex
-        ~label:"fs-compat-fold-appended"
-        ~path
-        ~key_ref:(Some key_ref)
-        ~from:req_from
-        ~clamp_beyond_eof:(not first)
-        ~max_len:streaming_jsonl_chunk_bytes
-    with
-    | Slice_missing ->
-      if first then init, 0 else !acc, !boundary
-    | Slice_present { file_size; actual_from; data } ->
-      if first then (
-        boundary := actual_from;
-        pos := actual_from);
-      let n = String.length data in
-      if n > 0 then (
-        let rec scan seg_start =
-          if seg_start >= n then ()
-          else
-            match String.index_from_opt data seg_start '\n' with
-            | None ->
-              Buffer.add_substring line_buf data seg_start (n - seg_start)
-            | Some nl ->
-              let seg_len = nl - seg_start in
-              boundary := !pos + nl + 1;
-              if Buffer.length line_buf = 0 then (
-                if has_non_trim_space data seg_start seg_len
-                then acc := f !acc (String.sub data seg_start seg_len))
-              else (
-                Buffer.add_substring line_buf data seg_start seg_len;
-                let line = Buffer.contents line_buf in
-                Buffer.clear line_buf;
-                if has_non_trim_space line 0 (String.length line)
-                then acc := f !acc line);
-              scan (nl + 1)
-        in
-        scan 0;
-        pos := !pos + n;
-        if !pos < file_size then loop ~first:false
-        else !acc, !boundary)
-      else !acc, !boundary
+  let parsed stats from =
+    Append_read { stats; from; boundary = !boundary; value = !acc }
   in
-  loop ~first:true
+  let scan_chunk data n =
+    let rec scan seg_start =
+      if seg_start >= n then ()
+      else
+        match String.index_from_opt data seg_start '\n' with
+        | None ->
+          Buffer.add_substring line_buf data seg_start (n - seg_start)
+        | Some nl ->
+          let seg_len = nl - seg_start in
+          boundary := !pos + nl + 1;
+          if Buffer.length line_buf = 0 then (
+            if has_non_trim_space data seg_start seg_len
+            then acc := f !acc (String.sub data seg_start seg_len))
+          else (
+            Buffer.add_substring line_buf data seg_start seg_len;
+            let line = Buffer.contents line_buf in
+            Buffer.clear line_buf;
+            if has_non_trim_space line 0 (String.length line)
+            then acc := f !acc line);
+          scan (nl + 1)
+    in
+    scan 0
+  in
+  let rec loop previous started_at =
+    let first = Option.is_none previous in
+    let req_from = if first then from else !pos in
+    match read_chunk ~from:req_from ~clamp_beyond_eof:(not first) with
+    | Slice_missing ->
+      (match previous with
+       | None -> Append_missing
+       | Some _ when verify -> Append_changed
+       | Some stats -> parsed stats started_at)
+    | Slice_present { stats; actual_from; data } ->
+      let file_size = stats.Unix.st_size in
+      let n = String.length data in
+      if verify
+         && (n < Int.min streaming_jsonl_chunk_bytes (file_size - actual_from)
+             || Option.exists
+                  (fun prior ->
+                     actual_from <> req_from || not (jsonl_append_only_successor prior stats))
+                  previous)
+      then Append_changed
+      else (
+        let started_at =
+          if first then (
+            boundary := actual_from;
+            pos := actual_from;
+            actual_from)
+          else started_at
+        in
+        if n > 0 then (
+          scan_chunk data n;
+          pos := !pos + n;
+          if !pos < file_size then loop (Some stats) started_at
+          else parsed stats started_at)
+        else parsed stats started_at)
+  in
+  loop None 0
+;;
+
+let fold_appended_lines_impl ~verify ~path ~from ~init ~f =
+  let key_ref = ref None in
+  let read_chunk =
+    read_chunk_under_append_mutex ~label:"fs-compat-fold-appended"
+      ~path ~key_ref:(Some key_ref) ~max_len:streaming_jsonl_chunk_bytes
+  in
+  fold_appended_lines_from_chunks ~verify ~read_chunk ~from ~init ~f
+;;
+
+let fold_appended_lines ~path ~from ~init ~f =
+  match fold_appended_lines_impl ~verify:false ~path ~from ~init ~f with
+  | Append_read { value; boundary; stats = _; from = _ } -> value, boundary
+  | Append_missing | Append_changed -> init, 0
+;;
+
+let fold_appended_lines_observed ~path ~from ~init ~f =
+  fold_appended_lines_impl ~verify:true ~path ~from ~init ~f
+;;
+
+let count_complete_lines_snapshot path =
+  let read () =
+    with_append_path_mutex path (fun () ->
+      let count =
+        with_open_slice_channel ~path ~open_path:path (fun stats ic ->
+          let read_chunk = read_channel_slice stats ic ~max_len:streaming_jsonl_chunk_bytes in
+          match
+            fold_appended_lines_from_chunks ~verify:false ~read_chunk ~from:0 ~init:0
+              ~f:(fun count _line -> count + 1)
+          with
+          | Append_read { value; boundary; stats = _; from = _ } -> value, boundary
+          | Append_missing | Append_changed -> 0, 0)
+      in
+      Option.value count ~default:(0, 0))
+  in
+  with_fs_or_fallback ~path ~fallback:read (fun _fs ->
+    on_systhread ~label:(labelled "fs-compat-count-jsonl-snapshot" path) read)
 ;;
 
 (** Stream JSONL line-by-line, folding [f] over parsed values.
@@ -369,7 +454,8 @@ let fold_jsonl_lines ~init ~f path =
       else (
         if Buffer.length line_buf > 0 then emit_buffered_line ();
         !acc)
-    | Slice_present { file_size; actual_from = _; data } ->
+    | Slice_present { stats; actual_from = _; data } ->
+      let file_size = stats.Unix.st_size in
       let n = String.length data in
       if n > 0 then (
         let rec scan seg_start =

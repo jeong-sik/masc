@@ -964,6 +964,58 @@ let test_new_epoch_detaches_chat_streams () =
   Alcotest.(check bool) "the unanswered /btw fails" true
     (match m3.drafts.Drafts.btw with Drafts.Btw_failed _ -> true | _ -> false)
 
+(* A response to an operation that already settled has a head with the end
+   state, then the replay, then the run's end from the record
+   (RFC-agui-1-0-conformance D2). The head does not end the stream: the
+   replayed text and the run's end, a failure's message included, still
+   reach the buffer. *)
+let test_settled_head_keeps_the_stream_open_until_the_run_end () =
+  let accepted state =
+    Wire_fleet.Chunk_accepted
+      {
+        operation_id = "op-s";
+        queued_count = 0;
+        state;
+        interactive_outcome = None;
+        control_token = None;
+      }
+  in
+  let apply chunk fleet =
+    Fleet_store.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"req-s" chunk fleet
+  in
+  let buffer (fleet : Fleet_store.t) = Fleet_store.String_map.find "alpha" fleet.chat_streams in
+  let fresh =
+    Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id:"req-s"
+      (Model.initial ~auth_session:Rbac.single_user_local_admin ()).fleet
+  in
+  let after_head = apply (accepted Keeper_chat_operation.State_name.Succeeded) fresh in
+  Alcotest.(check bool) "the head does not end the stream" false (buffer after_head).ended;
+  let replayed =
+    apply
+      (Wire_fleet.Chunk_text_delta
+         { operation_id = Some "op-s"; delta = "Build passed."; owner = Wire_chat_journal.Unobserved_scope None })
+      after_head
+  in
+  Alcotest.(check string) "the replayed text" "Build passed." (buffer replayed).text;
+  let finished =
+    apply (Wire_fleet.Chunk_turn_done { operation_id = Some "op-s"; turn_ref = None; reply = None }) replayed
+  in
+  Alcotest.(check bool) "the run's end ends the stream" true
+    ((buffer finished).ended && (buffer finished).terminal_seen);
+  let failed =
+    fresh
+    |> apply (accepted Keeper_chat_operation.State_name.Failed)
+    |> apply
+         (Wire_fleet.Chunk_error
+            {
+              operation_id = Some "op-s";
+              code = Some "Turn_exception";
+              message = "The operation could not complete.";
+            })
+  in
+  Alcotest.(check (option string)) "the failure's message"
+    (Some "The operation could not complete.") (buffer failed).last_error
+
 (* A reattach POST that reaches a restarted server comes back 409. The old
    instance had accepted the request, so it waits for the history; a request
    refused on its first POST was never accepted and fails. *)
@@ -26792,6 +26844,8 @@ let () =
           Alcotest.test_case
             "PR #54538 P2 #2 Reply_artifacts dive target & P3 refire guards"
             `Quick test_pr54538_reply_artifacts_dive_target_and_p3_guards;
+          Alcotest.test_case "a settled head keeps the stream open until the run's end" `Quick
+            test_settled_head_keeps_the_stream_open_until_the_run_end;
         ] );
       ( "chat_cut_reply"
       , [

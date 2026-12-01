@@ -482,24 +482,30 @@ let with_bound_luna ?thread_id ?rows f =
 ;;
 
 (* With no bot token the reaction and the post both stop before the network.
-   The counted outcome shows which of the two the delivery chose. *)
-let delivery_outcome_labels =
-  [ "receipt_reaction_error"; "receipt_reacted"; "reply_send_error"; "reply_sent"
-  ; "empty_reply" ]
+   The counted outcomes show which of the two the delivery chose. A reply
+   counter moves only when the delivery tried to post. *)
+let delivery_counters =
+  let dispatch outcome =
+    Otel_transport_metric_names.metric_discord_inbound_dispatch, outcome
+  and reply outcome =
+    Otel_transport_metric_names.metric_discord_outbound_replies, outcome
+  in
+  [ dispatch "receipt_reaction_error"; dispatch "receipt_reacted"
+  ; dispatch "reply_send_error"; dispatch "reply_sent"; dispatch "empty_reply"
+  ; reply "send_error"; reply "sent"; reply "empty" ]
 ;;
 
-let delivery_outcome_counts () =
+let delivery_counter_values () =
   List.map
-    (fun outcome ->
-      Otel_metric_store_core.metric_value_or_zero
-        Otel_transport_metric_names.metric_discord_inbound_dispatch
+    (fun (metric, outcome) ->
+      Otel_metric_store_core.metric_value_or_zero metric
         ~labels:[ "outcome", outcome ] ())
-    delivery_outcome_labels
+    delivery_counters
 ;;
 
 let check_delivery_outcome ~content ~message_request ~expected =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
-  let before = delivery_outcome_counts () in
+  let before = delivery_counter_values () in
   with_bound_luna @@ fun ~base_dir ingress ->
   (* A reaction names numeric ids; the shared fixture's channel is not one. *)
   (match State.bind ~channel_id:"123" ~keeper_name:"luna" ~actor_name:"test" with
@@ -521,12 +527,16 @@ let check_delivery_outcome ~content ~message_request ~expected =
     ~dispatch_for_delivery:(fun _ -> dispatch)
     message;
   fun () ->
-    check (list (pair string (float 0.))) "counted delivery outcome"
-      (List.map
-         (fun label -> label, if String.equal label expected then 1. else 0.)
-         delivery_outcome_labels)
-      (List.combine delivery_outcome_labels
-         (List.map2 ( -. ) (delivery_outcome_counts ()) before))
+    let names =
+      List.map (fun (metric, outcome) -> metric ^ " " ^ outcome) delivery_counters
+    in
+    check (list (pair string (float 0.))) "counted delivery outcomes"
+      (List.map2
+         (fun name counter ->
+           name, if List.mem counter expected then 1. else 0.)
+         names delivery_counters)
+      (List.combine names
+         (List.map2 ( -. ) (delivery_counter_values ()) before))
 ;;
 
 let test_a_taken_message_is_marked_not_answered_with_a_receipt () =
@@ -544,12 +554,18 @@ let test_a_taken_message_is_marked_not_answered_with_a_receipt () =
          ; transport = Some State.channel
          ; metadata = []
          })
-    ~expected:"receipt_reaction_error"
+    ~expected:
+      [ ( Otel_transport_metric_names.metric_discord_inbound_dispatch
+        , "receipt_reaction_error" ) ]
 ;;
 
 let test_a_reply_that_is_the_answer_is_posted () =
   check_delivery_outcome ~content:"the answer" ~message_request:None
-    ~expected:"reply_send_error"
+    ~expected:
+      [ ( Otel_transport_metric_names.metric_discord_inbound_dispatch
+        , "reply_send_error" )
+      ; Otel_transport_metric_names.metric_discord_outbound_replies, "send_error"
+      ]
 ;;
 
 let test_the_receipt_mark_is_the_eyes_emoji () =

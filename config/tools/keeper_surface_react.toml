@@ -2,8 +2,10 @@ defer_loading = true
 name = "keeper_surface_react"
 description = """
 Add one emoji reaction to a Discord message, in a channel bound to this \
-Keeper or a thread under one. Use it to acknowledge a message without \
-posting a new message; it does not end the turn. \
+Keeper or a thread under one. Use it to answer a message without posting a \
+new message; it does not end the turn. When a Keeper's queue takes a Discord \
+message, MASC itself marks it with 👀 from the same bot account, so adding 👀 \
+to that message shows nothing new; pick another emoji there. \
 Reacting needs the bot's Read Message History permission, and Add Reactions \
 when nobody has used that emoji on the message yet."""
 
@@ -20,7 +22,7 @@ name = "emoji"
 type = "string"
 required = true
 description = """
-One Unicode emoji, such as 👍 or 👀, or a server emoji written name:id (the \
+One Unicode emoji, such as 👍 or ✅, or a server emoji written name:id (the \
 <:name:id> form from a message is accepted)."""
 
 [[params]]

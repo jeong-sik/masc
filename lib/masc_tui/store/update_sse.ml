@@ -740,7 +740,7 @@ let apply_agent_core (m : Model.t) (ev : Wire_observer.agent_core_event) =
       ({ m with infra }, [])
 
 let keeper_turns_changed ?keeper ?(preview_only = false) (m : Model.t) =
-  let wants_turns =
+  let wants_turns ~keeper ~preview_only =
     (match keeper_queue_target m with
     | Some target -> Option.fold ~none:true ~some:(String.equal target) keeper
     | None -> false)
@@ -763,21 +763,31 @@ let keeper_turns_changed ?keeper ?(preview_only = false) (m : Model.t) =
             && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_activity_logs
         | Nav.Work | Nav.Knowledge | Nav.Runtime -> false)
   in
-  let send_read = wants_turns && Rbac_policy.can_fetch_get m.auth_session Cmd.Get_keeper_turns in
+  let read_in_flight =
+    match m.fleet.turns with
+    | Observed.Value { reading = Observed.Reading read; _ } | Observed.Loading read ->
+        Epoch.equal read.epoch m.epoch
+    | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
+    | Observed.Absent | Observed.Failed _ | Observed.Unreported -> false
+  in
+  let can_read = Rbac_policy.can_fetch_get m.auth_session Cmd.Get_keeper_turns in
+  let wants_notice_read = wants_turns ~keeper ~preview_only in
+  let send_read =
+    can_read
+    && (wants_notice_read
+        || (read_in_flight && wants_turns ~keeper:None ~preview_only:false))
+  in
   let turns, turns_background_refresh =
     match keeper with
     | None -> Observed.invalidate m.fleet.turns, false
-    | Some _ when send_read ->
+    | Some _ when wants_notice_read && can_read ->
         Observed.invalidate m.fleet.turns, can_retain_keeper_turns m.fleet
     | Some name ->
-        (* The name's missing row triggers a read when that view opens. Keep
-           the other rows, but a read already out may contain the old row. *)
+        (* A hidden Keeper's row is no longer current. If this also
+           invalidates a read used by the visible view, send its follow-up
+           intent through the same reducer admission as any other read. *)
         let turns =
-          match m.fleet.turns with
-          | Observed.Value { reading = Observed.Reading _; _ } | Observed.Loading _ ->
-              Observed.invalidate m.fleet.turns
-          | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
-          | Observed.Absent | Observed.Failed _ | Observed.Unreported -> m.fleet.turns
+          if read_in_flight then Observed.invalidate m.fleet.turns else m.fleet.turns
         in
         Observed.map
           (List.filter (fun (row : Wire_fleet.keeper_turn_row) ->

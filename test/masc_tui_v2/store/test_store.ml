@@ -19024,6 +19024,40 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
                         reading = (Observed.Idle | Observed.Read_failed _); _ }
      | Observed.Absent | Observed.Unreported
      | Observed.Loading _ | Observed.Failed _ -> false);
+  let zoomed =
+    { running with
+      nav = { running.nav with zoomed = true };
+      fleet = { running.fleet with selected_keeper = Some keeper } }
+  in
+  Alcotest.(check bool) "the read owner is the zoomed Keeper" true
+    (Model.is_zoomed_active zoomed);
+  let lifecycle model name typ =
+    frame model (`Assoc [ "type", `String typ; "name", `String name ])
+  in
+  List.iter
+    (fun notification ->
+      let pending, request = lifecycle zoomed keeper "keeper_turn_changed" in
+      Alcotest.(check bool) "the visible Keeper starts an authoritative read" true
+        (has_fleet_read request);
+      let invalidated, commands = lifecycle pending "beta" notification in
+      Alcotest.(check bool) "the other Keeper invalidates and queues without overlap" true
+        (not (has_fleet_read commands) && invalidated.fleet.turns_refresh_queued);
+      let awaiting, followup = reply_step invalidated [ a; other ] in
+      let read_count =
+        Cmd.flatten followup
+        |> List.filter (function Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
+                              | _ -> false)
+        |> List.length
+      in
+      Alcotest.(check int) "the invalidated answer dispatches exactly one follow-up" 1
+        read_count;
+      Alcotest.(check bool) "the older response cannot grant fresh authority" true
+        (Option.is_none (Chat_transcript.fresh_turn_state ~model:awaiting ~keeper));
+      let recovered, extra = reply_step awaiting [ a; other ] in
+      Alcotest.(check bool) "the follow-up restores visible Keeper authority" true
+        (not (has_fleet_read extra)
+         && Option.is_some (Chat_transcript.fresh_turn_state ~model:recovered ~keeper)))
+    [ "keeper_turn_changed"; "keeper_turn_preview_changed" ];
   let repeated, repeat_cmds = refresh rereading in
   Alcotest.(check bool) "repeated notices retain display and defer the next read" true
     (not (has_fleet_read repeat_cmds) && repeated.fleet.turns_background_refresh);

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, render } from 'preact'
 import { act, fireEvent } from '@testing-library/preact'
 import { resetShellStateForTests } from '../../shell/shell-state'
+import { tCommon } from '../../lib/copy'
 import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { AppearancePanel } from './appearance-panel'
 import { MicrophonePrefsPanel } from './microphone-prefs-panel'
@@ -99,12 +100,31 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
     expect(document.documentElement.style.getPropertyValue('--ui-font-family')).toContain('serif')
     expect(document.documentElement.style.getPropertyValue('--code-font-family')).toBe('var(--font-sans)')
 
+    // Language selector via SegmentedControl reactively updates tCommon consumers
+    function ReactiveCopyProbe() {
+      return h('span', { 'data-testid': 'reactive-copy-probe' }, tCommon('apply'))
+    }
+    await act(async () => {
+      render(h('div', null, h(AppearancePanel, {}), h(ReactiveCopyProbe, {})), container)
+    })
+    expect(container.querySelector('[data-testid="reactive-copy-probe"]')?.textContent).toBe('적용')
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="language-option-en"]')!)
+    })
+    expect(userPrefs.value.language).toBe('en')
+    expect(document.documentElement.dataset.lang).toBe('en')
+    expect(document.documentElement.lang).toBe('en')
+    expect(container.querySelector('[data-testid="reactive-copy-probe"]')?.textContent).toBe('Apply')
+
     // Reset button restores defaults
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="appearance-reset-btn"]')!)
     })
     expect(userPrefs.value.theme).toBe('dark')
     expect(userPrefs.value.accent).toBe('brass')
+    expect(userPrefs.value.language).toBe('ko')
+    expect(document.documentElement.dataset.lang).toBe('ko')
+    expect(container.querySelector('[data-testid="reactive-copy-probe"]')?.textContent).toBe('적용')
     expect(userPrefs.value.uiScale).toBe(1)
     expect(userPrefs.value.density).toBe('normal')
     expect(userPrefs.value.uiFont).toBe('system')

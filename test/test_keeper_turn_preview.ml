@@ -908,6 +908,40 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
      [ Preview.Response_open { channel = Preview.No_content; started_at = 9.; since = 9. } ])
 ;;
 
+let test_only_generated_content_advances_response_activity () =
+  let module Preview = Keeper_turn_preview in
+  let writer = reset "observed-provider-output" ~now:1. in
+  let channel () =
+    match (Preview.snapshot writer).open_activities with
+    | [ Preview.Response_open response ] -> response.channel
+    | _ -> Alcotest.fail "expected one open response"
+  in
+  let writer = Some writer in
+  let same_channel what expected =
+    Alcotest.(check bool) what true (channel () = expected)
+  in
+  let redacted_snapshot data =
+    Agent_core.Types.ContentBlockDelta { index = 0; delta = RedactedThinkingSnapshot data }
+  in
+  let redacted_block data =
+    Agent_core.Types.ContentBlockStart
+      { index = 0; content_type = "redacted_thinking"; tool_id = Some data; tool_name = None }
+  in
+  Preview.note_request ~writer ~now:2.;
+  Preview.note_stream ~writer ~now:2.1 (text_delta "");
+  Preview.note_stream ~writer ~now:2.2 (thinking_delta "");
+  Preview.note_stream ~writer ~now:2.3 (redacted_snapshot "");
+  Preview.note_stream ~writer ~now:2.4 (redacted_block " ");
+  same_channel "empty frames keep waiting" Preview.No_content;
+  Preview.note_stream ~writer ~now:3. (redacted_block "opaque");
+  same_channel "redacted block is observed reasoning" Preview.Thinking;
+  Preview.note_stream ~writer ~now:3.1 (text_delta "");
+  same_channel "empty text does not replace reasoning" Preview.Thinking;
+  Preview.note_request ~writer ~now:4.;
+  Preview.note_stream ~writer ~now:4.1 (redacted_snapshot "opaque");
+  same_channel "redacted snapshot is observed reasoning" Preview.Thinking
+;;
+
 let test_parallel_tools_stay_open_one_by_one () =
   let module Preview = Keeper_turn_preview in
   let keeper_name = "open-parallel-tools" in
@@ -1496,6 +1530,8 @@ let () =
             test_a_tool_is_open_from_its_call_to_its_return
         ; Alcotest.test_case "reasoning and answer are two channels of one response"
             `Quick test_reasoning_and_answer_are_two_channels_of_one_response
+        ; Alcotest.test_case "only generated content advances response activity" `Quick
+            test_only_generated_content_advances_response_activity
         ; Alcotest.test_case "parallel tools stay open one by one" `Quick
             test_parallel_tools_stay_open_one_by_one
         ; Alcotest.test_case "a late return ends only its own call" `Quick

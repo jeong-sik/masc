@@ -27,7 +27,7 @@ The UI projects source facts from:
 - Fusion panel runs, individual results, Judge results, and failures;
 - Memory events and consolidation provenance;
 - agent core runtime/provider/model call telemetry, canonical IDE execution
-  identities, and Skill v6/v7 causal action facts.
+  identities, and Skill catalog/editor and tool execution telemetry.
 
 Every projection retains the source id, version, timestamp, and correlation
 needed to trace it back. Missing source data renders as an explicit unavailable
@@ -112,7 +112,7 @@ Running registry rows also expose a typed process-local stage (`accepted`,
 `panel`, `judge`, `computed`, or `recording_evidence`) and producer-observed
 panel counts. Stage observation is not resumable: replay drops stale running
 workers. Current successful completions may add a bounded decision and resolved
-answer summary; legacy success records without those additive fields remain
+answer summary; earlier success records without those additive fields remain
 valid. These previews improve scanning but do not replace the exact Board
 evidence join.
 
@@ -124,8 +124,8 @@ and truncation bits. The durable run ledger retains at most 256 events and
 reports every overflow in its drop count. A complete empty ledger proves no observed calls for the
 instrumented actors. EventBus overflow or a non-instrumented execution substrate
 makes the ledger partial and must expose its drop count or actor gap. Missing
-legacy data remains unavailable; clients must not normalize it to an empty
-complete ledger.
+historical ledger data remains unavailable; clients must not normalize it to an
+empty complete ledger.
 
 ## 6. Transport isolation
 
@@ -142,10 +142,10 @@ snapshots; it must not create a second mutable SSOT.
 ## 7. Observability
 
 The dashboard exposes turn duration, time-to-first-token, token throughput,
-provider/model, canonical IDE execution identities, Skill v6/v7 causal action
-facts, `/health` process identity (`pid`, RSS memory, build identity), tool
-latency, Job/Fusion/Gate latency, queue position, failures, and correlation
-ids. Metrics explain behavior; they do not authorize it.
+provider/model, canonical IDE execution identities, Skill catalog and tool
+execution telemetry, `/health` process identity (`pid`, RSS memory, build
+identity), tool latency, Job/Fusion/Gate latency, queue position, failures, and
+correlation ids. Metrics explain behavior; they do not authorize it.
 
 All error surfaces include a typed code and trace/correlation where available.
 Filtering and text search are presentation functions only and do not reclassify

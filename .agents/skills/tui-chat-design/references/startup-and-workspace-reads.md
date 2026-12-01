@@ -36,25 +36,19 @@
 - probe의 원래 관측 소유자는 byte filter 완료 뒤에도 남는다. 일반 입력 디코더가 읽은 늦은
   palette·theme·query graphics·cell size도 그 소유자에 반영하고, 바뀐 불변 관측만 전달한다.
   NO_COLOR·실제 graphics 거절·첫 유효 응답 정책을 유지하며 theme은 실제 후속 통지를 따른다.
-- 이미지·portrait·MSX·악보는 현재 기능 관측을 사용한다. 악보 실행 closure에 초기값을
+- 이미지·portrait·악보는 현재 기능 관측을 사용한다. 악보 실행 closure에 초기값을
   붙들지 않는다. 키 인계와 기능 반영은 첫 paint·실제 입력 반응·속도 개선 증거와 구분한다.
   검사는 실제 바이트·프로토콜·관측 소유권을 보고 화면 문구·배치·PTY 검사를 만들지 않는다.
-- `tui_startup_observation`은 probe dispatch·worker 진입·수집 종료·caller 관측·decoder 설치·
-  기능 적용·첫 입력 decode/loop 수신을 구분한다. 수집 종료를 worker 정리로, 입력 수신을
-  명령 성공·Task 진척·paint로 부르지 않는다. 실제 no-byte read를 EOF/timeout으로 추정하지
-  않는다. 중단 caller와 늦은 worker 결과, 끝까지 관측되지 않은 단계를 따로 보존한다.
-  원래 capture의 사실을 먼저 저장하고 로그를 보낸다. timing은 입력/효과 허가를 고르지 않는다.
-- 시작 기록의 오프라인 비교는 `scripts/harness/perf/tui_startup_report.py`와 그 packet 계약을
-  따른다. 미수신·중단·잘못된 표본도 전체 분모에 남긴다. 파일 해시 확인과 조건 선언의 일치를
-  실행·소스 증명이나 속도 verdict로 올리지 않는다. 서로 다른 process의 monotonic 시각을
-  빼거나 같은 capture를 여러 표본에 복제하지 않는다. 이 도구는 TUI/PTY/서버를 시작하지 않는다.
+- 시작 기록의 오프라인 비교는 미수신·중단·잘못된 표본도 전체 분모에 남긴다.
+  파일 해시 확인과 조건 선언의 일치를 실행·소스 증명이나 속도 verdict로 올리지 않는다.
+  서로 다른 process의 monotonic 시각을 빼거나 같은 capture를 여러 표본에 복제하지 않는다.
 
 ## workspace JSON 조회와 이력
 
 - Work Task 상세와 Tools 원본 Task 이력은 `/api/v1/dashboard/tasks/history/page`를 직접
   읽는다. 원래 Task·cursor echo·schema·page 수요를 CPU worker에서 검증하고 캡처한
   불변 prefix에만 붙인다. `H`는 알려진 이전 cursor로 이어 읽고 `r`은 새 prefix를 읽는다.
-  실패는 이전 관측과 같은 재시도 cursor를 남기며 자동으로 legacy 배열을 빌리지 않는다.
+  실패는 이전 관측과 같은 재시도 cursor를 남기며 다른 비페이지 배열로 자동 대체하지 않는다.
   주기 조회는 읽던 prefix를 초기화하지 않는다. 새 workspace/read authority는 기존
   owner를 회수하고 재확인 뒤 새 읽기를 시작한다. 이전 결과와 정리가 후속 요청을
   끝내지 않는다. 본문과 이력은 독립 job이며 이력 demand는 terminal 높이에서 온다.

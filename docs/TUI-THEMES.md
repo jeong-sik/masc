@@ -11,10 +11,11 @@ cp -r config/themes <base-path>/.masc/config/themes
 # edit <base-path>/.masc/config/themes/midnight.toml, then restart masc-tui
 ```
 
-`masc-tui` reads the directory once at startup (`Theme_file.load_overrides`).
-To read a different directory, pass `--themes-dir <path>`; existing
-`--theme <name>` then picks the edited palette automatically. There is no
-hot reload: restarting the TUI applies the edits.
+`masc-tui` reads `<base-path>/.masc/config/themes` once at startup
+(`Theme_file.load_overrides`). To read a different directory, pass
+`--themes-dir <path>`; existing `--theme <name>` then picks the edited palette
+automatically (see [MASC TUI Guide](TUI-GUIDE.md#themes-language-and-voice)).
+There is no hot reload: restarting the TUI applies the edits.
 
 | Preset file | Floors |
 | --- | --- |

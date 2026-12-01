@@ -1930,9 +1930,11 @@ let test_keeper_board_dispatch_uses_typed_tool_names () =
       ~name:"masc_board_curation_read"
       ~args:(make_args [])
   in
-  Alcotest.(check string) "typed curation read reaches board handler" "null" curation;
-  Alcotest.(check bool) "typed curation read is not unknown" false
-    (String_util.contains_substring curation "unknown_board_tool");
+  let curation_error body =
+    Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "error_code" |> to_string)
+  in
+  Alcotest.(check string) "Keeper curation read is refused before submission"
+    "permission_denied" (curation_error curation);
   let curation_submit =
     Keeper_tool_board_runtime.handle_board_tool
       ~meta:keeper_meta
@@ -1976,7 +1978,16 @@ let test_keeper_board_dispatch_uses_typed_tool_names () =
     Yojson.Safe.Util.(submit_json |> member "submitted_by" |> to_string);
   Alcotest.(check string) "curation summary persisted"
     "Two active threads need routing."
-    Yojson.Safe.Util.(submit_json |> member "summary" |> to_string)
+    Yojson.Safe.Util.(submit_json |> member "summary" |> to_string);
+  let after_submission =
+    Keeper_tool_board_runtime.handle_board_tool
+      ~meta:keeper_meta
+      ~result_projection:Tool_output.default_model_projection
+      ~name:"masc_board_curation_read"
+      ~args:(make_args [])
+  in
+  Alcotest.(check string) "Keeper gets the same refusal after its own submission"
+    curation after_submission
 
 let test_board_curation_read_empty_returns_json_null () =
   with_eio @@ fun env ->

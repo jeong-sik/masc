@@ -1468,8 +1468,11 @@ let submit_curation_snapshot ~submitted_by ?summary ~ordering ~highlights
   Board_curation.submit_snapshot snap;
   snap
 
+type curation_read_error = Curation_operator_required
+
 let latest_curation_snapshot ~reader () =
-  if Board_access.is_operator reader then Board_curation.latest_snapshot () else None
+  if Board_access.is_operator reader then Ok (Board_curation.latest_snapshot ())
+  else Error Curation_operator_required
 
 (** {1 SubBoard operations} *)
 

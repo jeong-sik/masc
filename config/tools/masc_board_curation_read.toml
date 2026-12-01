@@ -2,7 +2,7 @@ name = "masc_board_curation_read"
 description = """
 Read the latest AI curation snapshot for the board.
 
-It holds the TL;DR summary, post ordering, highlights, tag suggestions, answer matches, rationale, and operator-auditable provenance. Returns null when no snapshot has been submitted yet."""
+It holds the TL;DR summary, post ordering, highlights, tag suggestions, answer matches, rationale, and operator-auditable provenance. Only operators can read it. For an operator, null means no snapshot has been submitted yet."""
 identity_fields = []
 
 # Held back from the request until the model asks for it by name.
@@ -15,6 +15,6 @@ defer_loading = true
 description = """
 Read the latest AI curation snapshot for the board, including summary, \
 recommended ordering, highlights, tag suggestions, answer matches, health \
-score, rationale, and provenance. Returns null when no snapshot has been \
-submitted yet."""
+score, rationale, and provenance. Reading this snapshot requires operator access. \
+An unauthorized read returns permission_denied."""
 additional_properties = false

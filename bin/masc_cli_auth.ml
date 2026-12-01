@@ -408,6 +408,20 @@ let service_credential_list ~base_path =
 
 (* The Off depends on the log and the external store alone, so neither the
    public address nor the anonymous-mutation setting is read. *)
+let preflight_operator_keepers ~base_path =
+  match
+    with_lease ~held:T.base_path_contention_message ~base_path (fun base_path ->
+      Result.map_error
+        Server_accounts.keeper_migration_refusal_to_string
+        (Server_accounts.preflight_operator_keepers ~base_path))
+  with
+  | Error reason -> refused "preflight-operator-keepers" reason
+  | Ok names ->
+    Printf.printf "Keeper definitions checked: %d\n" (List.length names);
+    List.iter (fun name -> print_endline (Authz_types.Engine_name.to_string name)) names;
+    0
+;;
+
 let off ~base_path =
   let turn_off base_path =
     Eio_main.run (fun _env ->

@@ -55,6 +55,10 @@ val service_credential_revoke : base_path:string -> credential:string -> int
     the time it was issued and whether it is open. No secret is printed. *)
 val service_credential_list : base_path:string -> int
 
+(** [masc auth preflight-operator-keepers]: lists and validates the existing
+    Keeper definitions under the workspace lease, without registering them. *)
+val preflight_operator_keepers : base_path:string -> int
+
 (** [masc auth off]: turns the accounts of an activated workspace off with
     {!Authz_off.turn_off}, under the lease of {!bootstrap}, and prints the
     workspace (design 10.5, plan F3a-2). It reads neither the base URL

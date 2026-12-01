@@ -118,11 +118,10 @@ type refusal =
       }
       (** The folder the engine reads Keeper definitions from
           ([Config_dir_resolver.keepers_dir_for_base_path]) holds these
-          files. A multi-account installation runs only the Keepers its
-          authorization log names, and the log names none by the name of a
-          definition yet (RFC a-persons-keeper-runs-on-the-engine, S1). A
-          path that is not there, or is not a folder, holds none, as the
-          engine reads it. *)
+          files. The account engine currently runs only person Keepers
+          named in the authorization log. A missing path holds no definitions.
+          An existing path that is not a directory is refused with
+          [Keeper_definitions_not_read]. *)
   | Keeper_definitions_not_read of
       { folder : string
       ; detail : string
@@ -173,6 +172,21 @@ type refusal =
           so no boot of [masc start] meets it. *)
 
 val refusal_to_string : refusal -> string
+
+type keeper_migration_refusal =
+  | Boot_check_refused of refusal
+  | Invalid_definition of { path : string; detail : string }
+
+val keeper_migration_refusal_to_string : keeper_migration_refusal -> string
+
+(** Lists and validates the existing Keeper TOMLs before an operator migration.
+    Uses the same directory and journal checks as account boot and the
+    materialization validator for each definition. The result
+    contains engine names only and makes no registration or Runtime change.
+    The caller must hold the workspace lease. *)
+val preflight_operator_keepers
+  :  base_path:string
+  -> (Authz_types.Engine_name.t list, keeper_migration_refusal) result
 
 (** Registers what a person reaches from a browser or an MCP client: the
     login routes of [login] ({!Server_login_http.add_routes}), the routes of

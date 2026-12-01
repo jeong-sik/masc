@@ -1131,8 +1131,15 @@ let test_keeper_dive_all_5_tabs () =
               let text = grid_all_text grid in
               match tab with
               | Nav.Keeper_chat ->
+                  let thinking_fold =
+                    let label =
+                      match lang with Say.Lang_ko -> "추론" | Say.Lang_en -> "Thinking"
+                    in
+                    Glyph.to_utf8 Glyph.Expand_closed ^ " "
+                    ^ Glyph.to_utf8 Glyph.Ai_spark ^ " " ^ label
+                  in
                   Alcotest.(check bool) "shows thinking fold" true
-                    (contains_sub ~needle:"tok" text);
+                    (contains_sub ~needle:thinking_fold text);
                   Alcotest.(check bool) "shows tool card" true
                     (contains_sub ~needle:"gh_pr_view" text);
                   let expected_tx =

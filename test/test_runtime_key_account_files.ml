@@ -34,7 +34,8 @@ let rec remove_tree path =
 let with_root run () =
   Eio_main.run (fun env ->
     let root = Unix.realpath (Filename.temp_dir ~perms:0o700 "key-account-" "") in
-    let previous_umask = Unix.umask 0o077 in
+    (* Let the permission assertions observe the modes requested by production code. *)
+    let previous_umask = Unix.umask 0 in
     Fun.protect
       ~finally:(fun () ->
         ignore (Unix.umask previous_umask : int);
@@ -95,6 +96,18 @@ let test_key_status_and_cleanup =
      | Files.Key_not_read Key.Key_missing -> ()
      | _ -> fail "removed key should be reported missing");
     check bool "key-only cleanup keeps client state" true (Sys.file_exists history))
+
+let test_refused_replacement_preserves_files =
+  with_root (fun _ root ->
+    make root account;
+    let leftover = Filename.concat (key_dir root account) "previous.tmp" in
+    Out_channel.with_open_text leftover (fun file -> Out_channel.output_string file "leftover");
+    (match Files.replace ~runtime_root:root ~account_id:account ~generation:first (key rotated) with
+     | Error (Files.Key_not_written Key.Generation_taken) -> ()
+     | _ -> fail "replacement should refuse an existing generation");
+    check string "the original key survives" original (read root account first);
+    check string "the leftover file survives" "leftover"
+      (In_channel.with_open_text leftover In_channel.input_all))
 
 let test_http_key =
   with_root (fun _ root ->
@@ -196,6 +209,8 @@ let () =
       [ test_case "create, rotate and remove" `Quick test_lifecycle
       ; test_case "report key status and preserve client state on key-only cleanup" `Quick
           test_key_status_and_cleanup
+      ; test_case "refused replacement preserves both files" `Quick
+          test_refused_replacement_preserves_files
       ; test_case "HTTP key without a client home" `Quick test_http_key
       ; test_case "refuse a client directory readable by its group" `Quick test_private_home
       ; test_case "keep symlink targets intact" `Quick test_symlink

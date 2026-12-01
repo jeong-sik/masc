@@ -3,7 +3,7 @@ revision = "0.6.3"
 title = "Operator quiz"
 ui_category = "memory_judgment"
 contributions = ["derive", "act"]
-image = "masc-lane-operator-quiz:0.2.2"
+image = "masc-lane-operator-quiz:0.2.3"
 command = ["python3", "server.py", "--state", "/state"]
 
 [world]
@@ -96,7 +96,7 @@ binding_schema = '''{
           "additionalProperties": false},
         "description": "The scenes output of one operator-lesson installation. New questions come only from records the quiz read that the lesson cited; both declarations must give those records the same source_id. Records are read through binding.records either way."},
       "since": {"type": "number", "minimum": 0,
-        "description": "Unix time in seconds. For each record source, the quiz resumes from the cursor left by an earlier session that asked. If that source has no usable cursor, the quiz reads from this time. Use the lesson declaration's since."},
+        "description": "Unix time in seconds. For each record source, the quiz resumes from the most recent usable cursor left by an earlier session that posed questions. If that source has no usable cursor, the quiz reads from this time. Use the lesson declaration's since."},
       "language": {"type": "string", "minLength": 1,
         "description": "The language every question is written in, such as ko"},
       "timezone": {"type": "string", "minLength": 1,

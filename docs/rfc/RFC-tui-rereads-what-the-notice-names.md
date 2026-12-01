@@ -202,7 +202,9 @@ Pulse 에서 모델 지표 stream(`/api/v1/models/metrics/stream`)을 열기:
 
 ## 6. 열린 질문
 
-- `name=` 읽기의 실제 크기와 서버 비용. `fresh=true` 일 때 서버가 무엇을 다시 계산하는지.
+- `fresh=true` 나 `name=` 가 붙은 Keeper 목록 읽기는 서버의 2초 캐시를 건너뛰고 `masc_keeper_list` 도구를 매번 돌려요(`server_routes_http_routes_channel_gate.ml:581, 671-674`). 지금 TUI 는 `fresh=true` 로 읽으니 1분 257번이 모두 도구 실행이었어요.
+- 그 캐시는 stamp 가 같을 때만 답을 다시 써요(같은 파일 544-570행). stamp 는 Keeper 설정·runtime 폴더와 candle 파일의 stat, 대시보드 투영 캐시의 무효화 세대, registry 수예요. 알림을 만든 변화가 stamp 를 바꾸는지는 아직 안 봤어요. 바꾼다면 `fresh=true` 를 빼는 길도 3층과 견줄 수 있어요.
+- `name=` 한 줄 읽기의 실제 크기와 도구 실행 비용은 3층을 만들 때 재요.
 - 요청 수가 늘 때 읽기 quota(`check_agent_rate_limit`)에 걸리는지. 측정 동안 429 는 0건이었어요.
 - 대시보드도 알림마다 목록 전체를 읽는지. #56018 의 HITL 다섯 경로도 frame 마다 다시 읽어요.
 - `keeper_chat_operation_event` 와 `chat_operation` 알림이 1분에 6,594·6,561건이에요. TUI 는 이 둘로 GET 을 만들지 않지만, frame 처리 비용은 재지 않았어요.

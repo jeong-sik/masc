@@ -222,7 +222,8 @@ type acp_host =
 (* Grok Build names every tool in [_meta]; a host without that structured
    name could have a model-shaped title read as the image tool's name, so
    only Grok Build gets the grant. The tool list comes from the same arm as
-   the policy, or the host would offer only tools it is refused. *)
+   the policy, so an image run's host is offered the image tool its policy
+   admits. *)
 let acp_host ~driver grant =
   match grant, driver with
   | Host_image_generation, Runtime_acp_client.Grok_build ->

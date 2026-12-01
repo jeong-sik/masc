@@ -1613,7 +1613,9 @@ let test_sweep_retains_orphaned_antigravity_process_group () =
 
 (* Fusion takes an ACP host's tool list and its permission policy from one
    function. The image test in test_runtime_acp_client starts its host with
-   [Image_generation] given directly, so only this pins what Fusion picks. *)
+   [Image_generation] given directly, so only this pins what Fusion picks. It
+   does not pin that run_with_images passes both values on: that needs a
+   Fusion run against a stand-in Grok host. *)
 let test_acp_host_by_grant_and_driver () =
   let module F = Masc.Fusion_official_client in
   let use_name = function
@@ -1648,20 +1650,22 @@ let test_acp_host_by_grant_and_driver () =
          (seen ~driver F.Host_image_generation))
     Runtime_acp_client.all_drivers;
   let host = F.acp_host ~driver:Runtime_acp_client.Grok_build F.Host_image_generation in
-  match Runtime_grok_home.allowed_tools host.F.grok_host_use with
-  | None -> fail "an image run's Grok profile lists its tools"
-  | Some tools ->
-    List.iter
-      (fun tool ->
-         let name = Runtime_grok_home.host_tool_name tool in
-         check bool
-           (name ^ ", offered in an image run, is admitted by its policy")
-           true
-           (Runtime_acp_client.should_allow_tool_call
-              ~policy:host.F.permission_policy
-              (Runtime_acp_client.Native_tool
-                 { name = Some name; kind = Some Runtime_acp_client.Tool_other; locations = [] })))
-      tools
+  let offered =
+    match Runtime_grok_home.allowed_tools host.F.grok_host_use with
+    | None -> fail "an image run's Grok profile lists its tools"
+    | Some tools -> List.map Runtime_grok_home.host_tool_name tools
+  in
+  check (list string) "an image run's Grok profile offers image_gen alone" [ "image_gen" ] offered;
+  List.iter
+    (fun name ->
+       check bool
+         (name ^ ", offered in an image run, is admitted by its policy")
+         true
+         (Runtime_acp_client.should_allow_tool_call
+            ~policy:host.F.permission_policy
+            (Runtime_acp_client.Native_tool
+               { name = Some name; kind = Some Runtime_acp_client.Tool_other; locations = [] })))
+    offered
 ;;
 
 let () =

@@ -209,11 +209,13 @@ type acp_host =
   }
 
 val acp_host : driver:Runtime_acp_client.driver -> host_tool_grant -> acp_host
-(** Both fields come from one match, so the host is not offered only tools
-    its policy refuses. {!Host_image_generation} on Grok Build:
-    {!Runtime_grok_home.Image_generation} and
-    {!Runtime_acp_client.Allow_host_image_generation}. Every other pair:
-    {!Runtime_grok_home.Answer_only} and {!Runtime_acp_client.Deny_all}. *)
+(** Both fields come from one match. {!Host_image_generation} on Grok Build
+    gets {!Runtime_grok_home.Image_generation}, whose profile offers
+    [image_gen] alone, and {!Runtime_acp_client.Allow_host_image_generation},
+    which admits it. Every other pair gets {!Runtime_grok_home.Answer_only}
+    and {!Runtime_acp_client.Deny_all}: the host keeps its own tools, because
+    what it does with an empty list was not measured, and every call it asks
+    about is refused. *)
 
 type failure =
   | Missing_reply

@@ -61,6 +61,8 @@ let test_inbound_outcome_labels () =
     ; Shared.Empty_reply, "empty_reply"
     ; Shared.Reply_sent, "reply_sent"
     ; Shared.Reply_send_error, "reply_send_error"
+    ; Shared.Receipt_reacted, "receipt_reacted"
+    ; Shared.Receipt_reaction_error, "receipt_reaction_error"
     ]
 ;;
 

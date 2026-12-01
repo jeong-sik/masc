@@ -48,7 +48,8 @@ val metric_discord_gateway_reconnect_outcomes : string
 (** Triggered Discord inbound messages after keeper binding lookup.
     Labels: [outcome] =
     [dropped_unbound | dispatch_unavailable | gate_error | empty_reply |
-     reply_sent | reply_send_error]. *)
+     reply_sent | reply_send_error | receipt_reacted |
+     receipt_reaction_error]. *)
 val metric_discord_inbound_dispatch : string
 
 (** Ambient Discord messages that did not trigger a turn.

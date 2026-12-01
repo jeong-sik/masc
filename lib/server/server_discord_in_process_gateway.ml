@@ -680,6 +680,19 @@ let message_author_name ~author_name = function
   | Some _ as nickname -> nickname
   | None -> author_name
 
+(* The mark a message gets when its Keeper's queue takes it. *)
+let receipt_emoji = Discord_rest_client.reaction_emoji_of_string "👀"
+
+let react_with_receipt ~channel_id ~message_id =
+  let ( let* ) = Result.bind in
+  let* channel_id = Discord_rest_client.snowflake_of_string channel_id in
+  let* message_id = Discord_rest_client.snowflake_of_string message_id in
+  let* emoji = receipt_emoji in
+  State.add_reaction ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~message_id
+    ~emoji ()
+  |> Result.map_error (Format.asprintf "%a" State.pp_send_error)
+;;
+
 (* Files, said as references rather than carried as bytes.
 
    Discord gives a url, a name and a size; the bytes live behind that url and
@@ -848,7 +861,20 @@ let accept_message_create
             "discord inbound -> keeper failed (channel=%s keeper=%s): %s"
             channel_id keeper_name
             (Channel_gate.gate_error_to_string gate_err))
-     | Ok out ->
+     | Ok { message_request = Some request; _ } ->
+       (* The queue took the message and [content] only says so; the turn posts
+          its answer when it runs. The sender's message is marked instead. *)
+       (match react_with_receipt ~channel_id ~message_id with
+        | Ok () ->
+          Discord_observability.record_inbound_dispatch
+            Discord_observability.Receipt_reacted
+        | Error detail ->
+          Discord_observability.record_inbound_dispatch
+            Discord_observability.Receipt_reaction_error;
+          Log.Server.warn
+            "discord receipt reaction failed (channel=%s keeper=%s operation=%s): %s"
+            channel_id keeper_name request.request_id detail)
+     | Ok ({ message_request = None; _ } as out) ->
        if String.equal out.content "" then begin
                   Discord_observability.record_inbound_dispatch
            Discord_observability.Empty_reply;
@@ -1238,6 +1264,7 @@ let submit_ambient_event ?deliver ingress ~dispatch_for_delivery ~base_dir ev =
 ;;
 
 module For_testing = struct
+  let receipt_emoji = receipt_emoji
   let submit_triggered_event = submit_triggered_event
   let submit_ambient_event = submit_ambient_event
   let discord_channel_directory_entry = discord_channel_directory_entry

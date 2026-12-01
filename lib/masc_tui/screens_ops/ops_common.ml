@@ -210,6 +210,8 @@ let draw_verification_read_notices grid ~(rect : Rect.t) ~(theme : Theme.t) ~lan
   let notices = List.take (Int.max 0 rect.h) (Work_store.verification_read_notices work) in
   let tone =
     match work.verification_failure with
+    | Some { failure; _ } when Option.is_some (Observed.refusal_notice failure) ->
+        Theme.Status_attention
     | Some _ -> Theme.Status_critical
     | None when Observed.is_loading work.verifications -> Theme.Status_active
     | None -> Theme.Status_attention

@@ -5990,9 +5990,19 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           badge (Chat_transcript.progress_glyph model) Theme.Status_active
             (Ops_common.say model ~ko:("조회 중 · " ^ elapsed)
                ~en:("Reading · " ^ elapsed))
-      | Observed.Failed _, _ ->
-          badge Glyph.Live_failing Theme.Status_critical
-            (Ops_common.say model ~ko:"조회 실패" ~en:"Read failed")
+      | Observed.Failed failure, previous ->
+          (match Observed.refusal_notice failure, previous with
+           | Some notice, Some _ ->
+               let label = Say.concat ~sep:" · "
+                   [ notice; Say.make ~ko:"이전 표본" ~en:"Last sample" ] in
+               badge Glyph.Warning_triangle Theme.Status_attention (Say.resolve model.lang label)
+           | Some notice, None ->
+               if Rect.is_empty left_rect then
+                 badge Glyph.Warning_triangle Theme.Status_attention (Say.resolve model.lang notice)
+               else None
+           | None, _ ->
+               badge Glyph.Live_failing Theme.Status_critical
+                 (Ops_common.say model ~ko:"조회 실패" ~en:"Read failed"))
       | (Observed.Value _ | Observed.Absent | Observed.Unreported), Some hh ->
           let stale = Observed.is_stale model.work.harness_health in
           if stale then

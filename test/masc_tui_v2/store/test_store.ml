@@ -12526,6 +12526,69 @@ let test_a_harness_failure_after_a_notice_is_retried () =
     (failed_with ~retryable:true after_notice);
   Alcotest.(check bool) "the harness is read again" true (asks_again after_notice)
 
+let test_work_reads_keep_the_named_server_refusal () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let receive (m : Model.t) reply =
+    Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply })
+  in
+  let refusal ~status ~code =
+    let json = `Assoc [ "error", `String "read not admitted"; "code", `String code ] in
+    match Wire_common.decode_api_error json with
+    | Ok api_error ->
+        Msg.Http_error { status; body = Yojson.Safe.to_string json; api_error = Some api_error }
+    | Error detail -> Alcotest.fail detail
+  in
+  let check_failure ~expected ~request ~retryable (failure : Observed.failure) =
+    Alcotest.(check bool) "the reply keeps its server reason and request name" true
+      (match failure.server_refusal with
+       | Some (cause, name) -> cause = expected && Say.equal name request
+       | None -> false);
+    Alcotest.(check bool) "the refusal supplies a shared notice" true
+      (Option.is_some (Observed.refusal_notice failure));
+    Alcotest.(check bool) "the reply keeps its retry policy" retryable failure.retryable
+  in
+  let check_refusal ~status ~code ~expected ~retryable =
+    let err = refusal ~status ~code in
+    let receive_verifications (m : Model.t) =
+      receive m
+        (Msg.Reply_verifications
+           { view = m.work.verification_view;
+             generation = m.work.verification_generation;
+             result = Error err })
+      |> fst
+    in
+    let check_verifications =
+      check_failure ~expected ~retryable
+        ~request:(Say.make ~ko:"검증 목록 조회" ~en:"Verifications fetch")
+    in
+    let first = receive_verifications base in
+    (match first.work.verifications with
+     | Observed.Failed failure -> check_verifications failure
+     | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+         Alcotest.fail "expected the refusal on the first verification read");
+    let work = Work_store.apply_verifications ~observed_at:t0 [] base.work in
+    let retained = receive_verifications { base with work } in
+    Alcotest.(check bool) "the refusal leaves the verification rows visible and stale" true
+      (Observed.is_stale retained.work.verifications
+       && Observed.is_value retained.work.verifications);
+    (match retained.work.verification_failure with
+     | Some { failure; coverage = None } -> check_verifications failure
+     | Some { coverage = Some _; _ } | None ->
+         Alcotest.fail "expected a server refusal without new verification coverage");
+    let reading, _ = receive base (Msg.Reply_harness_health_started t1) in
+    let harness, _ = receive reading (Msg.Reply_harness_health (Error err)) in
+    match harness.work.harness_read with
+    | Observed.Failed failure ->
+        check_failure ~expected ~retryable
+          ~request:(Say.make ~ko:"하네스 상태 조회" ~en:"Harness health fetch") failure
+    | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+        Alcotest.fail "expected the refusal on the harness read"
+  in
+  check_refusal ~status:409 ~code:"workspace_precondition_failed"
+    ~expected:Observed.Workspace_precondition ~retryable:false;
+  check_refusal ~status:503 ~code:"server_booting"
+    ~expected:Observed.Server_starting ~retryable:true
+
 (* The same for a board thread read. The comment cursor stays for the read
    that follows a retryable failure. *)
 let test_a_board_thread_failure_after_a_notice_is_retried () =
@@ -28151,6 +28214,8 @@ let () =
             `Quick test_a_queue_failure_after_a_notice_is_retried;
           Alcotest.test_case "A harness failure after a notice is retried"
             `Quick test_a_harness_failure_after_a_notice_is_retried;
+          Alcotest.test_case "Work reads keep the named server refusal"
+            `Quick test_work_reads_keep_the_named_server_refusal;
           Alcotest.test_case "A board thread failure after a notice is retried"
             `Quick test_a_board_thread_failure_after_a_notice_is_retried;
           Alcotest.test_case "A first chat history failure after a notice is retried"
@@ -28862,8 +28927,9 @@ let () =
               Alcotest.(check bool) "a newer failure remains visible beside the previous read"
                 true (Observed.is_stale failed.work.verifications
                       && (match failed.work.verification_failure with
-                         | Some { reason; coverage = Some coverage } ->
-                             String.equal reason "current backlog unavailable"
+                         | Some { failure; coverage = Some coverage } ->
+                             String.equal failure.reason "current backlog unavailable"
+                             && Option.is_none failure.server_refusal
                              && coverage.unreadable_total = Some 11
                          | Some { coverage = None; _ } | None -> false)));
           Alcotest.test_case

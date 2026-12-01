@@ -2913,27 +2913,24 @@ let apply_http_reply ~now (m : Model.t) reply =
       let current =
         view = m.work.verification_view && generation = m.work.verification_generation
       in
+      let request = Say.make ~ko:"검증 목록 조회" ~en:"Verifications fetch" in
       (match result with
       | Error (Msg.Workspace_mismatch _ as err) ->
-          record_http_incident ~now ~source:Health.Source_client_http
-            ~context:(Say.make ~ko:"검증 목록 조회" ~en:"Verifications fetch") err m
+          record_http_incident ~now ~source:Health.Source_client_http ~context:request err m
       | Error ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err) ->
           if not current then (m, [])
           else
-            err_reply
-              ~fail:
-                (on_work (Work_store.fail_verifications ~now
-                     ~reason:(Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err))
-                     ~retryable:(Msg.http_error_retryable err)))
-              ~source:Health.Source_client_http ~ko:"검증 목록 조회"
-              ~en:"Verifications fetch" err
+            let failure = Msg.read_failure ~request ~at:now err in
+            err_reply ~fail:(on_work (Work_store.fail_verifications failure))
+              ~source:Health.Source_client_http ~ko:request.ko ~en:request.en err
       | Ok { requests; coverage } ->
           if not current then (m, [])
           else
             match coverage.backlog_issue with
             | Some (Backlog_unreadable raw) ->
                 let reason = Chat_transcript.scrub_secrets_in_text raw in
-                let work = Work_store.fail_verifications ~coverage ~now ~reason ~retryable:true m.work in
+                let failure = Observed.failure ~reason ~retryable:true ~at:now in
+                let work = Work_store.fail_verifications ~coverage failure m.work in
                 let incidents, _ =
                   Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix
                     ~source:Health.Source_client_http
@@ -7982,16 +7979,10 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
       , [] )
   | Msg.Reply_harness_health (Error err) ->
-      let reason =
-        Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
-      in
-      err_reply
-        ~fail:
-          (on_work
-             (Work_store.fail_harness_read ~at:now ~reason
-                ~retryable:(Msg.http_error_retryable err)))
-        ~source:Health.Source_client_http ~ko:"하네스 상태 조회"
-        ~en:"Harness health fetch" err
+      let request = Say.make ~ko:"하네스 상태 조회" ~en:"Harness health fetch" in
+      let failure = Msg.read_failure ~request ~at:now err in
+      err_reply ~fail:(on_work (Work_store.fail_harness_read failure))
+        ~source:Health.Source_client_http ~ko:request.ko ~en:request.en err
   | Msg.Reply_verification_evidence { verification_id; result = Ok bundle } ->
       if not (verification_evidence_matches_active m verification_id) then
         (m, [])

@@ -37,6 +37,11 @@ export interface UPlotSeriesSpec {
   readonly show?: boolean
 }
 
+export interface UPlotBrushRange {
+  readonly fromSec: number
+  readonly toSec: number
+}
+
 export interface UPlotChartProps {
   readonly id?: string
   readonly title?: string
@@ -49,6 +54,30 @@ export interface UPlotChartProps {
   readonly valueFormatter?: (seriesIdx: number, raw: number | null) => string
   readonly className?: string
   readonly emptyLabel?: string
+  /** Active brushed x-axis time window in Unix seconds (opt-in chart-brushing). */
+  readonly brushRange?: UPlotBrushRange | null
+  /** Enables non-destructive horizontal drag selection (`chart-brushing`). */
+  readonly onBrushRange?: (range: UPlotBrushRange | null) => void
+  readonly brushHint?: string
+}
+
+const MIN_BRUSH_DRAG_PX = 4
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+export function formatBrushRangeLabel(range: UPlotBrushRange): string {
+  const from = new Date(Math.round(range.fromSec * 1000))
+  const to = new Date(Math.round(range.toSec * 1000))
+  const sameDay = from.getFullYear() === to.getFullYear()
+    && from.getMonth() === to.getMonth()
+    && from.getDate() === to.getDate()
+  const fmtDate = (d: Date) => `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  const fmtTime = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  return sameDay
+    ? `${fmtDate(from)} ${fmtTime(from)} – ${fmtTime(to)}`
+    : `${fmtDate(from)} ${fmtTime(from)} – ${fmtDate(to)} ${fmtTime(to)}`
 }
 
 const DEFAULT_SERIES_TOKENS = [
@@ -122,12 +151,15 @@ export function UPlotChart(props: UPlotChartProps) {
   seriesRef.current = props.series
   const formatterRef = useRef(props.valueFormatter)
   formatterRef.current = props.valueFormatter
+  const onBrushRangeRef = useRef(props.onBrushRange)
+  onBrushRangeRef.current = props.onBrushRange
   const dataRef = useRef(props.data)
   dataRef.current = props.data
   const [themeRevision, setThemeRevision] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const height = props.height ?? 220
+  const brushingEnabled = typeof props.onBrushRange === 'function'
   const hasPoints = Array.isArray(props.data[0]) && props.data[0].length > 0
   const seriesSignature = computeSeriesSignature(props.series)
 
@@ -202,7 +234,9 @@ export function UPlotChart(props: UPlotChartProps) {
           height,
           series: seriesDefs,
           cursor: {
-            drag: { x: false, y: false },
+            drag: brushingEnabled
+              ? { x: true, y: false, setScale: false }
+              : { x: false, y: false },
             ...(sync ? { sync: { key: sync.key } } : {}),
           },
           scales: {
@@ -227,6 +261,24 @@ export function UPlotChart(props: UPlotChartProps) {
           hooks: {
             setData: [reserveLegend],
             setSeries: [reflectLegendToggle],
+            ...(brushingEnabled
+              ? {
+                  setSelect: [
+                    (u) => {
+                      const cb = onBrushRangeRef.current
+                      if (!cb) return
+                      const { left, width: selW } = u.select
+                      if (selW < MIN_BRUSH_DRAG_PX) return
+                      const x0 = u.posToVal(left, 'x')
+                      const x1 = u.posToVal(left + selW, 'x')
+                      if (!Number.isFinite(x0) || !Number.isFinite(x1)) return
+                      const fromSec = Math.min(x0, x1)
+                      const toSec = Math.max(x0, x1)
+                      if (toSec > fromSec) cb({ fromSec, toSec })
+                    },
+                  ],
+                }
+              : {}),
             setCursor: [
               (u) => {
                 const idx = u.cursor.idx
@@ -269,7 +321,7 @@ export function UPlotChart(props: UPlotChartProps) {
       plotRef.current?.destroy()
       plotRef.current = null
     }
-  }, [hasPoints, height, props.id, props.syncCrosshair, props.title, seriesSignature, themeRevision])
+  }, [brushingEnabled, hasPoints, height, props.id, props.syncCrosshair, props.title, seriesSignature, themeRevision])
 
   // Fast-path data update without tearing down canvas
   useEffect(() => {
@@ -278,12 +330,44 @@ export function UPlotChart(props: UPlotChartProps) {
     }
   }, [props.data, hasPoints])
 
+  // Clear canvas drag-selection box when parent clears brushRange
+  useEffect(() => {
+    if (!props.brushRange && plotRef.current) {
+      plotRef.current.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false)
+    }
+  }, [props.brushRange])
+
+  const clearBrush = () => {
+    plotRef.current?.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false)
+    props.onBrushRange?.(null)
+  }
+
   return html`
     <section class=${`uplot-host ${props.className ?? ''}`.trim()} aria-label=${props.title ?? 'Telemetry chart'}>
-      ${(props.title || props.subtitle) && html`
+      ${(props.title || props.subtitle || props.brushRange || brushingEnabled) && html`
         <header class="uplot-header">
           ${props.title && html`<h3 class="uplot-title">${props.title}</h3>`}
-          ${props.subtitle && html`<div>${props.subtitle}</div>`}
+          <div class="uplot-header-meta">
+            ${props.brushRange && html`
+              <span class="uplot-brush-pill" data-testid="uplot-brush-active">
+                <span class="mono">범위: ${formatBrushRangeLabel(props.brushRange)}</span>
+                ${brushingEnabled && html`
+                  <button
+                    type="button"
+                    class="btn-ghost uplot-brush-clear"
+                    data-testid="uplot-brush-reset"
+                    onClick=${clearBrush}
+                  >
+                    해제
+                  </button>
+                `}
+              </span>
+            `}
+            ${!props.brushRange && brushingEnabled && hasPoints && html`
+              <span class="uplot-brush-hint">${props.brushHint ?? '드래그하여 시간 범위 필터'}</span>
+            `}
+            ${props.subtitle && html`<div>${props.subtitle}</div>`}
+          </div>
         </header>
       `}
       ${loadError

@@ -28,8 +28,15 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
+import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
+import {
+  computeWorldFlowBucketSizeSec,
+  decodeWorldMemoryEdges,
+  matchesWorldFlowBrushRange,
+  parseStructuredDiffEntry,
+  type WorldMemoryEdge,
+} from './memory-graph-model'
 import {
   buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
@@ -61,8 +68,13 @@ function memoryDiffKey(win: TimeWindow) {
   return `kn:memory:diff:${win}`
 }
 
+interface WorldMemoryBundle {
+  readonly world: WorldMemoryViewModel
+  readonly edges: readonly WorldMemoryEdge[]
+}
+
 function loadWorld(reason: 'mount' | 'manual') {
-  return resourceCache.fetch<WorldMemoryViewModel>(
+  return resourceCache.fetch<WorldMemoryBundle>(
     WORLD_KEY,
     async (signal) => {
       const world = await apiGetV2('/api/v1/memory/world', {
@@ -70,7 +82,10 @@ function loadWorld(reason: 'mount' | 'manual') {
         decode: (raw) => {
           const decoded = decodeWorldMemory(raw)
           if (!decoded.ok) throw new Error(decoded.error)
-          return decoded.value
+          return {
+            world: decoded.value,
+            edges: decodeWorldMemoryEdges(raw),
+          } satisfies WorldMemoryBundle
         },
       })
       if (
@@ -83,7 +98,10 @@ function loadWorld(reason: 'mount' | 'manual') {
         decode: (raw) => {
           const decoded = decodeWorkspaceInventoryFallback(raw)
           if (!decoded.ok) throw new Error(decoded.error)
-          return decoded.value
+          return {
+            world: decoded.value,
+            edges: [],
+          } satisfies WorldMemoryBundle
         },
       })
     },
@@ -107,40 +125,21 @@ function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual') {
   )
 }
 
-function summarizeDiffEntry(entry: unknown, idx: number): string {
-  if (typeof entry === 'string') {
-    const trimmed = entry.trim()
-    return trimmed ? trimmed.slice(0, 96) : `항목 #${idx + 1}`
-  }
-  if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) {
-    const rec = entry as Record<string, unknown>
-    const parts: string[] = []
-    for (const key of ['claim', 'summary', 'title', 'claim_id', 'id', 'path', 'keeper', 'category']) {
-      const val = rec[key]
-      if (typeof val === 'string' && val.trim()) {
-        parts.push(val.trim())
-        if (parts.length >= 2) break
-      }
-    }
-    if (parts.length > 0) return parts.join(' · ').slice(0, 120)
-  }
-  return `항목 #${idx + 1}`
-}
-
 export function MemoryTab(_props: WorkspaceViewProps) {
   const session = authSession.value
   const canAdminRecovery = session.kind === 'single_user_local' && !isAdminLockedForSession('admin', session)
   const activeWin: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
-  const worldObs = resourceCache.observe<WorldMemoryViewModel>(WORLD_KEY).value
+  const worldObs = resourceCache.observe<WorldMemoryBundle>(WORLD_KEY).value
   const diffObs = resourceCache.observe<WorldDiffViewModel>(memoryDiffKey(activeWin)).value
   const worldLate = useLateRead(worldObs)
   const diffLate = useLateRead(diffObs)
-  const world = worldObs.kind === 'value' ? worldObs.data : null
+  const world = worldObs.kind === 'value' ? worldObs.data.world : null
   const diffData = diffObs.kind === 'value' ? diffObs.data : null
   const [section, setSection] = useState<MemorySection>('claims')
   const visibleSection = world === null ? 'diff' : section
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
+  const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
 
   // Librarian Recovery Act panel state
   const [actKeeper, setActKeeper] = useState<string | null>(null)
@@ -161,6 +160,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     setActKeeper(null)
   }, [epoch])
   useEffect(() => {
+    setBrushRange(null)
     void loadMemoryDiff(activeWin, 'mount')
   }, [activeWin, epoch])
   useEffect(() => {
@@ -357,13 +357,22 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     },
   ], [actBusy, epoch, canAdminRecovery])
 
-  const activeDiffList = diffData
-    ? diffSubTab === 'added'
+  const flowBucketSizeSec = useMemo(
+    () => (diffData ? computeWorldFlowBucketSizeSec(diffData.revisions) : null),
+    [diffData],
+  )
+
+  const activeDiffEntries = useMemo(() => {
+    if (!diffData) return []
+    const rawList = diffSubTab === 'added'
       ? diffData.added
       : diffSubTab === 'updated'
         ? diffData.updated
         : diffData.retracted
-    : []
+    const structured = rawList.map((entry, idx) => parseStructuredDiffEntry(entry, diffSubTab, idx))
+    if (!brushRange) return structured
+    return structured.filter((item) => matchesWorldFlowBrushRange(item.timestampSec, brushRange, flowBucketSizeSec))
+  }, [diffData, diffSubTab, brushRange, flowBucketSizeSec])
 
   const syncPill = (() => {
     const worldLoading = worldObs.kind === 'loading'
@@ -473,6 +482,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           data=${flowChartData}
           series=${MEMORY_FLOW_SERIES}
           height=${210}
+          brushRange=${brushRange}
+          onBrushRange=${setBrushRange}
+          brushHint="드래그하여 Diff 시간 범위 필터"
           emptyLabel="선택한 기간 내 메모리 변동 틱이 없습니다."
       />`}
 
@@ -583,16 +595,49 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                 </span>
               `}
             </div>
-            ${diffData !== null && (activeDiffList.length === 0
+            ${brushRange && html`
+              <div class="mg-brush-banner" role="status">
+                <span>차트 선택 범위 필터: <strong class="mono">${formatBrushRangeLabel(brushRange)}</strong> (${activeDiffEntries.length}건)</span>
+                <button type="button" class="mg-zoom-btn" onClick=${() => setBrushRange(null)}>필터 해제</button>
+              </div>
+            `}
+            ${diffData !== null && (activeDiffEntries.length === 0
               ? html`<span class="dtable-absent">${activeWin} 기간 내 ${diffSubTab} 항목이 없습니다.</span>`
-              : activeDiffList.map((entry, idx) => html`
-                  <details key=${idx} class="ap-disclosure" data-testid="memory-diff-entry">
+              : activeDiffEntries.map((item) => html`
+                  <details key=${item.key} class="ap-disclosure" data-testid="memory-diff-entry">
                     <summary class="ap-disclosure-trigger">
-                      <span class="kn-diff-summary-text">${summarizeDiffEntry(entry, idx)}</span>
-                      <span class="mono kn-sub-id">JSON ▸</span>
+                      <span class="kn-diff-summary-text">${item.summary}</span>
+                      <span class="kn-chips">
+                        ${item.authorKeeper && html`<${KeeperBadge} id=${item.authorKeeper} size="sm" />`}
+                        ${item.seq !== null && html`<span class="mono kn-sub-id">#${item.seq}</span>`}
+                        <span class="mono kn-sub-id">Before/After ▸</span>
+                      </span>
                     </summary>
-                    <div class="ap-disclosure-body">
-                      <pre class="kn-diff-box">${JSON.stringify(entry, null, 2)}</pre>
+                    <div class="ap-disclosure-body mg-diff-card">
+                      <div class="mg-diff-head">
+                        <span class="mono">${item.factId ?? item.key}</span>
+                        ${item.recordedAt && html`<span class="mono">${item.recordedAt}</span>`}
+                      </div>
+                      <div class="mg-diff-grid">
+                        ${item.beforeText && html`
+                          <div class="mg-diff-pane mg-diff-pane--before">
+                            <span class="mg-diff-label">Before</span>
+                            <p class="mg-diff-text">${item.beforeText}</p>
+                          </div>
+                        `}
+                        ${item.afterText && html`
+                          <div class="mg-diff-pane mg-diff-pane--after">
+                            <span class="mg-diff-label">After</span>
+                            <p class="mg-diff-text">${item.afterText}</p>
+                          </div>
+                        `}
+                      </div>
+                      <details class="ap-disclosure mg-diff-raw">
+                        <summary class="ap-disclosure-trigger">원본 JSON</summary>
+                        <div class="ap-disclosure-body">
+                          <pre class="kn-diff-box">${item.rawJson}</pre>
+                        </div>
+                      </details>
                     </div>
                   </details>
                 `))}

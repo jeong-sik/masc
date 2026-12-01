@@ -108,11 +108,11 @@ let disabled_reason_of_environment_error ?env_var = function
   | Login_client.Client_refused Login_client.Redirect_uri_not_https -> Redirect_uri_not_https
 ;;
 
-let disabled_reason_of_refusal = function
+let disabled_reason_of_config_refusal ?env_var = function
   | Google_client_refused error ->
-    Login_routes.Google, disabled_reason_of_environment_error error
+    Login_routes.Google, disabled_reason_of_environment_error ?env_var error
   | Github_client_refused error ->
-    Login_routes.Github, disabled_reason_of_environment_error error
+    Login_routes.Github, disabled_reason_of_environment_error ?env_var error
   | Redirect_not_the_callback { provider; callback_path; redirect_path } ->
     ( provider
     , Redirect_uri_callback_mismatch
@@ -121,6 +121,8 @@ let disabled_reason_of_refusal = function
     provider, Redirect_uri_origin_mismatch { base_url_origin; redirect_origin }
   | Redirect_not_read { provider; redirect_uri = _ } -> provider, Redirect_uri_malformed
 ;;
+
+let disabled_reason_of_refusal refusal = disabled_reason_of_config_refusal refusal
 
 let refusal_to_string refusal =
   let _, reason = disabled_reason_of_refusal refusal in
@@ -161,14 +163,6 @@ type clients =
   { google : Login_routes.google_login option
   ; github : Login_client.t option
   }
-
-let client ~getenv (configured : Masc_domain.login_client) =
-  Login_client.of_environment
-    ~getenv
-    ~client_id:configured.client_id
-    ~redirect_uri:configured.redirect_uri
-    ~client_secret_env:configured.client_secret_env
-;;
 
 let callback_path_of = function
   | Login_routes.Google -> Server_login_http.google_callback_path
@@ -216,6 +210,40 @@ let read_redirect written =
         (Server_request_authority.parse_serialized_origin origin_text))
 ;;
 
+(* Refine a declined HTTPS redirect without replacing the transport check.
+   A different scheme or a rejected path keeps the transport's reason. *)
+let has_malformed_https_origin redirect_uri =
+  match read_redirect redirect_uri with
+  | Ok _ -> false
+  | Error `Malformed ->
+    (match Uri.of_string redirect_uri with
+     | exception Failure _ -> false
+     | uri ->
+       (match Uri.scheme uri with
+        | Some "https" -> true
+        | Some _ | None -> false))
+;;
+
+let client ~getenv provider (configured : Masc_domain.login_client) =
+  let client_refused error =
+    match provider with
+    | Login_routes.Google -> Google_client_refused error
+    | Login_routes.Github -> Github_client_refused error
+  in
+  Login_client.of_environment
+    ~getenv
+    ~client_id:configured.client_id
+    ~redirect_uri:configured.redirect_uri
+    ~client_secret_env:configured.client_secret_env
+  |> Result.map_error (function
+    | Login_client.Client_refused Redirect_uri_not_https as error ->
+      if has_malformed_https_origin configured.redirect_uri
+      then Redirect_not_read { provider; redirect_uri = configured.redirect_uri }
+      else client_refused error
+    | (Login_client.Client_refused (Client_id_empty | Client_secret_empty)
+      | Login_client.Secret_variable_unset _) as error -> client_refused error)
+;;
+
 let redirect_of provider client =
   let redirect_uri = Login_client.redirect_uri client in
   Result.map_error
@@ -239,19 +267,16 @@ let clients_of_config ~getenv (configured : Authz_boot_mode_read.login_clients) 
     match configured.google with
     | None -> Ok None
     | Some configured ->
-      (match client ~getenv configured with
-       | Ok client ->
-         let* client = on_the_callback Login_routes.Google client in
-         Ok (Some { Login_routes.client; cache = Oidc_google_exchange.cache () })
-       | Error error -> Error (Google_client_refused error))
+      let* client = client ~getenv Login_routes.Google configured in
+      let* client = on_the_callback Login_routes.Google client in
+      Ok (Some { Login_routes.client; cache = Oidc_google_exchange.cache () })
   in
   let* github =
     match configured.github with
     | None -> Ok None
     | Some configured ->
-      (match client ~getenv configured with
-       | Ok client -> Result.map Option.some (on_the_callback Login_routes.Github client)
-       | Error error -> Error (Github_client_refused error))
+      let* client = client ~getenv Login_routes.Github configured in
+      Result.map Option.some (on_the_callback Login_routes.Github client)
   in
   Ok { google; github }
 ;;
@@ -308,12 +333,12 @@ type preflight =
 let preflight_provider ~getenv ~base_url provider = function
   | None -> Disabled Not_configured
   | Some (configured : Masc_domain.login_client) ->
-    (match client ~getenv configured with
-     | Error error ->
+    (match client ~getenv provider configured with
+     | Error refusal ->
        Disabled
-         (disabled_reason_of_environment_error
-            ~env_var:configured.client_secret_env
-            error)
+         (snd (disabled_reason_of_config_refusal
+                 ~env_var:configured.client_secret_env
+                 refusal))
      | Ok built ->
        (match on_the_callback provider built with
         | Error refusal -> Disabled (snd (disabled_reason_of_refusal refusal))

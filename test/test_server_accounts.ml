@@ -927,6 +927,11 @@ let test_reads_a_redirect_as_it_is_written () =
           ("https://masc.example:99999999999999999999" ^ github) )
     ; ( "https://person@masc.example" ^ github
       , Printf.sprintf "github redirect not read: %S" ("https://person@masc.example" ^ github) )
+    ; "https://masc.example:0" ^ github, "github client refused: the redirect is not https"
+    ; ( "https://masc.example:65536" ^ github
+      , Printf.sprintf "github redirect not read: %S" ("https://masc.example:65536" ^ github) )
+    ; "http://masc.example" ^ github, "github client refused: the redirect is not https"
+    ; "ftp://masc.example" ^ github, "github client refused: the redirect is not https"
     ; ( "https://masc.example/%61uth/github/callback"
       , "github redirect on /%61uth/github/callback, the callback is " ^ github )
     ; ( "https://masc.example/auth/%2e%2e/auth/github/callback"
@@ -938,7 +943,7 @@ let test_reads_a_redirect_as_it_is_written () =
     ; ( "https://masc.example/" ^ github
       , "github redirect on /" ^ github ^ ", the callback is " ^ github )
     ; ( "https://masc.example" ^ github ^ "\n"
-      , "github redirect on " ^ github ^ "\n, the callback is " ^ github )
+      , "github client refused: the redirect is not https" )
     ; "https://masc.example" ^ github ^ "?", "github client refused: the redirect is not https"
     ; "https://masc.example" ^ github ^ "#", "github client refused: the redirect is not https"
     ];
@@ -1899,6 +1904,17 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
      Alcotest.(check bool) "the boot refusal retains the malformed redirect code" true
        (contains_sub ~sub:"redirect_uri_malformed" message)
    | Ok _ -> Alcotest.fail "the malformed callback origin must be refused");
+  let preflight_malformed =
+    Server_account_login.preflight_of_config ~getenv ~base_url malformed_redirect
+  in
+  (match preflight_malformed.github with
+   | Server_account_login.Disabled reason ->
+     Alcotest.(check string) "preflight keeps the malformed redirect code"
+       "redirect_uri_malformed" (Server_account_login.disabled_reason_code reason)
+   | Server_account_login.Enabled -> Alcotest.fail "preflight accepted the malformed callback");
+  Alcotest.(check bool) "malformed redirect JSON omits embedded credentials" false
+    (contains_sub ~sub:sentinel_secret
+       (Yojson.Safe.to_string (Server_account_login.preflight_to_json preflight_malformed)));
   let preflight_empty =
     Server_account_login.preflight_of_config
       ~getenv

@@ -27,7 +27,7 @@ let fresh_test_base_path () =
   dir
 
 (* Replaces the board's [.masc] directory with a regular file so any
-   subsequent [Fs_compat.mkdir_p]/[append_file] under it raises
+   subsequent [Fs_compat.mkdir_p]/[append_lines] under it raises
    [Sys_error] (ENOTDIR). Same fixture as
    [test_board_vote_persistence.ml]; duplicated locally per that
    suite's per-file fixture convention. *)
@@ -950,7 +950,7 @@ let test_new_restrictive_board_rechecks_a_queued_unknown_hearth () =
 
 let test_partial_policy_source_refuses_only_hearth_posts () =
   ignore (board_result_exn (create_policy_board "partial-policy"));
-  Fs_compat.append_file (Board.sub_boards_path (Board.global ())) "{broken-policy-row\n";
+  Fs_compat.append_lines (Board.sub_boards_path (Board.global ())) "{broken-policy-row\n";
   restart_board ();
   Alcotest.(check int) "best-effort reads retain the valid policy row" 1
     (List.length (Board.list_sub_boards (Board.global ())));
@@ -985,7 +985,7 @@ let test_partial_policy_source_refuses_comment_publication () =
       Alcotest.fail (Board.Post_publication_failure.to_string failure)
   in
   let post_id = Board.Post_id.to_string post.id in
-  Fs_compat.append_file (Board.sub_boards_path (Board.global ())) "{broken-comment-policy-row\n";
+  Fs_compat.append_lines (Board.sub_boards_path (Board.global ())) "{broken-comment-policy-row\n";
   let policy_source = Fs_compat.load_file (Board.sub_boards_path (Board.global ())) in
   restart_board ();
   let observations = fanout_counts () in

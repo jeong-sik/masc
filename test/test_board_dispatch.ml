@@ -104,7 +104,7 @@ let seed_post_without_kind () =
         ("meta", `Assoc [ ("source", `String "masc_board_post") ]);
       ]
   in
-  Fs_compat.append_file path (Yojson.Safe.to_string json ^ "\n");
+  Fs_compat.append_lines path (Yojson.Safe.to_string json ^ "\n");
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
   Result.get_ok (Board_dispatch.init_jsonl

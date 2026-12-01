@@ -440,7 +440,7 @@ let test_observer_lookup_refuses_reused_and_unreadable_history () =
   check int "replay keeps only the bounded completed cache" R.max_completed_retained
     (List.length (R.list_runs replayed));
   let history = Fs_compat.load_file path in
-  Fs_compat.append_file path "{incomplete";
+  Test_file_fixture.append_bytes path "{incomplete";
   check bool "partial tail refuses stale fallback" true
     (Result.is_error (R.get_for_observer replayed ~run_id:"target"));
   Fs_compat.invalidate_cached_writer path;

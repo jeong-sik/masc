@@ -47,7 +47,7 @@ let write_raw_jsonl_rows dir rows =
         (float_of_int i) i)
     |> String.concat ""
   in
-  Fs_compat.append_file path content
+  Fs_compat.append_lines path content
 
 let jsonl_path_for_unix_seconds dir ts =
   let tm = Unix.gmtime ts in
@@ -59,7 +59,7 @@ let jsonl_path_for_unix_seconds dir ts =
 
 let append_jsonl_entry_for_ts dir ts json =
   let path = jsonl_path_for_unix_seconds dir ts in
-  Fs_compat.append_file path (Yojson.Safe.to_string json ^ "\n")
+  Fs_compat.append_lines path (Yojson.Safe.to_string json ^ "\n")
 
 let json_int_field name = function
   | `Assoc fields -> (
@@ -931,7 +931,7 @@ let test_summary_includes_trajectory_and_execution_receipt_sources () =
   let now = Unix.gettimeofday () in
   let trajectory_dir = Filename.concat root "trajectories/alice" in
   Fs_compat.mkdir_p trajectory_dir;
-  Fs_compat.append_file
+  Fs_compat.append_lines
     (Filename.concat trajectory_dir "trace-1.jsonl")
     (Yojson.Safe.to_string
        (`Assoc
@@ -994,7 +994,7 @@ let test_summary_includes_trajectory_and_execution_receipt_sources () =
   let next_ts = now +. 1.0 in
   let next_trajectory_dir = Filename.concat root "trajectories/bob" in
   Fs_compat.mkdir_p next_trajectory_dir;
-  Fs_compat.append_file (Filename.concat next_trajectory_dir "trace-2.jsonl")
+  Fs_compat.append_lines (Filename.concat next_trajectory_dir "trace-2.jsonl")
     (Yojson.Safe.to_string
        (`Assoc ["ts", `Float next_ts; "tool_name", `String "tool_execute"])
      ^ "\n");
@@ -1022,7 +1022,7 @@ let test_read_unified_reads_trajectory_and_execution_receipts () =
   let root = masc_root dir in
   let trajectory_dir = Filename.concat root "trajectories/alice" in
   Fs_compat.mkdir_p trajectory_dir;
-  Fs_compat.append_file
+  Fs_compat.append_lines
     (Filename.concat trajectory_dir "trace-1.jsonl")
     (Yojson.Safe.to_string
        (`Assoc
@@ -1090,7 +1090,7 @@ let test_scope_filter_matches_runtime_contract_fields () =
   let root = masc_root dir in
   let trajectory_dir = Filename.concat root "trajectories/alice" in
   Fs_compat.mkdir_p trajectory_dir;
-  Fs_compat.append_file
+  Fs_compat.append_lines
     (Filename.concat trajectory_dir "trace-1.jsonl")
     (Yojson.Safe.to_string
        (`Assoc
@@ -1147,7 +1147,7 @@ let test_goal_event_source_and_summary () =
   let newer_ts = Unix.gettimeofday () in
   let older_ts = newer_ts -. 1.0 in
   let path = Filename.concat root "goal_events.jsonl" in
-  Fs_compat.append_file path
+  Fs_compat.append_lines path
     (Yojson.Safe.to_string
        (`Assoc
           [
@@ -1157,7 +1157,7 @@ let test_goal_event_source_and_summary () =
             ("payload", `Assoc [ ("phase", `String "active") ]);
           ])
      ^ "\n");
-  Fs_compat.append_file path
+  Fs_compat.append_lines path
     (Yojson.Safe.to_string
        (`Assoc
           [
@@ -1226,14 +1226,14 @@ let test_goal_event_summary_cache_tracks_append_rewrite_and_removal () =
   let t1 = now -. 10.0 in
   let t2 = now -. 5.0 in
   let t3 = now in
-  Fs_compat.append_file path (event_line t1 "created");
+  Fs_compat.append_lines path (event_line t1 "created");
   let c1, ts1 = stats () in
   Alcotest.(check int) "initial count" 1 c1;
   Alcotest.(check (option (float 0.01))) "initial latest_ts" (Some t1) ts1;
   let c1_hit, ts1_hit = stats () in
   Alcotest.(check int) "unchanged cache hit keeps count" 1 c1_hit;
   Alcotest.(check (option (float 0.01))) "unchanged cache hit keeps latest_ts" (Some t1) ts1_hit;
-  Fs_compat.append_file path (event_line t2 "updated");
+  Fs_compat.append_lines path (event_line t2 "updated");
   let c2, ts2 = stats () in
   Alcotest.(check int) "append invalidates cache" 2 c2;
   Alcotest.(check (option (float 0.01))) "append updates latest_ts" (Some t2) ts2;
@@ -1298,7 +1298,7 @@ let test_fixed_source_bad_store_type_is_observed () =
   let root = masc_root dir in
   Fs_compat.mkdir_p root;
   let telemetry_path = Filename.concat root "telemetry" in
-  Fs_compat.append_file telemetry_path "not a directory\n";
+  Fs_compat.save_file telemetry_path "not a directory\n";
   let before = source_read_failure_metric "agent_event" "read_fixed_source_dir" in
   let entries =
     Telemetry_unified.read_unified ~masc_root:root
@@ -1323,7 +1323,7 @@ let test_keeper_discovery_bad_root_is_observed () =
   let dir = tmpdir "telem_bad_keeper_root" in
   let root = masc_root dir in
   Fs_compat.mkdir_p root;
-  Fs_compat.append_file (Filename.concat root "keepers") "not a directory\n";
+  Fs_compat.save_file (Filename.concat root "keepers") "not a directory\n";
   let before =
     source_read_failure_metric "keeper_metric" "discover_keeper_metric_root"
   in
@@ -1344,7 +1344,7 @@ let test_trajectory_parse_errors_are_aggregated_per_file () =
   let trajectory_dir = Filename.concat root "trajectories/alice" in
   Fs_compat.mkdir_p trajectory_dir;
   let path = Filename.concat trajectory_dir "trace-bad.jsonl" in
-  Fs_compat.append_file path
+  Fs_compat.append_lines path
     (String.concat "\n"
        [
          "{not-json";
@@ -1378,7 +1378,7 @@ let test_summary_bad_trajectory_root_observed_once () =
   let dir = tmpdir "telem_bad_trajectory_root" in
   let root = masc_root dir in
   Fs_compat.mkdir_p root;
-  Fs_compat.append_file (Filename.concat root "trajectories")
+  Fs_compat.save_file (Filename.concat root "trajectories")
     "not a directory\n";
   let before_summary =
     source_read_failure_metric "trajectory_tool_call"
@@ -1597,9 +1597,9 @@ let test_trajectory_summary_incremental () =
   let keeper_dir = Filename.concat root "trajectories/alice" in
   Fs_compat.mkdir_p keeper_dir;
   let trace = Filename.concat keeper_dir "trace-1.jsonl" in
-  Fs_compat.append_file trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
-  Fs_compat.append_file trace (thinking_row ~ts:150.0);
-  Fs_compat.append_file trace (trajectory_row ~ts:200.0 ~tool_name:"tool_b");
+  Fs_compat.append_lines trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
+  Fs_compat.append_lines trace (thinking_row ~ts:150.0);
+  Fs_compat.append_lines trace (trajectory_row ~ts:200.0 ~tool_name:"tool_b");
   let count, latest =
     Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
       ~masc_root:root
@@ -1609,7 +1609,7 @@ let test_trajectory_summary_incremental () =
     (Some 200.0) latest;
   (* Append behind the warm cache: the delta must be picked up without a
      reset (this is the property the 2 s snapshot loop depends on). *)
-  Fs_compat.append_file trace (trajectory_row ~ts:300.0 ~tool_name:"tool_c");
+  Fs_compat.append_lines trace (trajectory_row ~ts:300.0 ~tool_name:"tool_c");
   let count2, latest2 =
     Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
       ~masc_root:root
@@ -1640,8 +1640,8 @@ let test_trajectory_summary_cache_survives_a_restart () =
   let keeper_dir = Filename.concat root "trajectories/alice" in
   Fs_compat.mkdir_p keeper_dir;
   let trace = Filename.concat keeper_dir "trace-1.jsonl" in
-  Fs_compat.append_file trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
-  Fs_compat.append_file trace (trajectory_row ~ts:200.0 ~tool_name:"tool_b");
+  Fs_compat.append_lines trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
+  Fs_compat.append_lines trace (trajectory_row ~ts:200.0 ~tool_name:"tool_b");
   let warm, _ =
     Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
       ~masc_root:root
@@ -1657,7 +1657,7 @@ let test_trajectory_summary_cache_survives_a_restart () =
    | Error detail -> Alcotest.failf "load failed: %s" detail);
   (* Growth behind a restored boundary still has to be read: the row is a
      boundary claim, not a count the store no longer has. *)
-  Fs_compat.append_file trace (trajectory_row ~ts:300.0 ~tool_name:"tool_c");
+  Fs_compat.append_lines trace (trajectory_row ~ts:300.0 ~tool_name:"tool_c");
   let after, latest =
     Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
       ~masc_root:root
@@ -1679,7 +1679,7 @@ let test_a_restored_trajectory_row_is_actually_used () =
   let keeper_dir = Filename.concat root "trajectories/alice" in
   Fs_compat.mkdir_p keeper_dir;
   let trace = Filename.concat keeper_dir "trace-1.jsonl" in
-  Fs_compat.append_file trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
+  Fs_compat.append_lines trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
   let warm, _ =
     Telemetry_unified.For_testing.trajectory_tool_call_summary_stats
       ~masc_root:root
@@ -1730,7 +1730,7 @@ let test_missing_and_corrupt_trajectory_cache_are_survivable () =
   let keeper_dir = Filename.concat root "trajectories/alice" in
   Fs_compat.mkdir_p keeper_dir;
   let trace = Filename.concat keeper_dir "trace-1.jsonl" in
-  Fs_compat.append_file trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
+  Fs_compat.append_lines trace (trajectory_row ~ts:100.0 ~tool_name:"tool_a");
   (match
      Telemetry_unified.load_trajectory_summary_cache
        ~path:(Filename.concat dir "absent.json")
@@ -1769,7 +1769,7 @@ let test_summary_policy_deadline_and_failed_read_recovery () =
     empty.next_change_at_unix;
   Alcotest.(check bool) "missing stores are observed, not a failed read" false empty.read_failed;
   let since = now -. Telemetry_unified.source_freshness_slo_s Goal_event +. 1.0 in
-  Fs_compat.append_file (Filename.concat root "goal_events.jsonl")
+  Fs_compat.append_lines (Filename.concat root "goal_events.jsonl")
     (Yojson.Safe.to_string (`Assoc ["ts", `Float since; "event", `String "verified"]) ^ "\n");
   let fresh = observe now in
   let deadline = match fresh.next_change_at_unix with
@@ -1782,7 +1782,7 @@ let test_summary_policy_deadline_and_failed_read_recovery () =
   Alcotest.(check (option (float 0.0))) "stale rows do not create a display-age cadence"
     None expired.next_change_at_unix;
   let unreadable = Filename.concat root "telemetry" in
-  Fs_compat.append_file unreadable "a store directory was replaced by a file\n";
+  Fs_compat.save_file unreadable "a store directory was replaced by a file\n";
   Alcotest.(check bool) "a real invalid source retains failed-read debt" true
     (observe deadline).read_failed;
   Unix.unlink unreadable;

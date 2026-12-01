@@ -217,7 +217,7 @@ let damaged_journal_keeps_readable_history () = fixture (fun config scope day ->
   let location = Dated_jsonl.Store.at
     (Workspace_utils.dated_store_root config) Provider_usage_history in
   let dated = Dated_jsonl.Store.dated_path location ~ts:day in
-  Fs_compat.append_file dated.path "{broken-json\n";
+  Fs_compat.append_lines dated.path "{broken-json\n";
   Dated_jsonl.append journal (`Int 42);
   (* A later real complete report still replaces only its own current day;
      the other source's neighbors and the prior UTC day's cap survive. *)

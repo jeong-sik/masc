@@ -402,20 +402,9 @@ let fold_jsonl_lines ~init ~f path =
   loop ~first:true
 ;;
 
-(** Append JSON value as line to JSONL file.
-
-    Atomic per record (in-process): the same [append_path_mutex_registry]
-    used by {!append_file_unix} serializes callers against each
-    other, and the record plus its newline goes to the path's cached
-    descriptor in one append. Cross-domain safe. Records
-    of any size are written without interleaving (the mutex spans
-    the whole syscall sequence). Crash durability is not guaranteed
-    (no fsync).
-
-    PR #15936 introduced this helper with its own per-path
-    registry. This commit unifies the registry with
-    [append_file_unix] so a caller mixing the two helpers on a
-    single path remains race-free. *)
+(* [append_jsonl] shares the same path mutex and cached writer with
+   [append_lines]. The mutex spans the complete write even for large
+   records. These appends do not fsync. *)
 (* RFC-0162 §3.4: per-path fd cache (single fd per path, cross-domain
    serialized by [append_path_mutex_registry]).
 

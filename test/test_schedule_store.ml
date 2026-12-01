@@ -3056,9 +3056,9 @@ let test_corrupt_notes_log_fails_closed_and_torn_tail_recovers () =
   let int_ts_row =
     {|{"note_id":"99","schedule_id":"torn-and-corrupt","author_id":"operator","author_kind":"human_operator","created_at":101,"body":"int-ts"}|}
   in
-  Fs_compat.append_file notes_file (int_ts_row ^ "\n");
+  Fs_compat.append_lines notes_file (int_ts_row ^ "\n");
   (* A crash-torn trailing fragment without newline is ignored on read and cut on next append. *)
-  Fs_compat.append_file notes_file "{\"note_id\":\"torn-fragment";
+  Test_file_fixture.append_bytes notes_file "{\"note_id\":\"torn-fragment";
   check (list string) "torn tail ignored on read" [ "committed"; "int-ts" ]
     (List.map (fun (n : schedule_note) -> n.body)
        (read_notes_for_schedule config ~schedule_id:request.schedule_id));
@@ -3085,7 +3085,7 @@ let test_corrupt_notes_log_fails_closed_and_torn_tail_recovers () =
   (* A newline-terminated malformed row must fail closed on read and refuse append
      without modifying schedules.json. *)
   let ledger_before = Workspace_core.read_text config (schedules_path config) in
-  Fs_compat.append_file notes_file "{not-json\n";
+  Fs_compat.append_lines notes_file "{not-json\n";
   (match read_notes_for_schedule_result config ~schedule_id:request.schedule_id with
    | Error (Corrupt_notes_log _) -> ()
    | Error (Corrupt_notes_ledger err) ->

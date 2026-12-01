@@ -713,8 +713,8 @@ let test_primitives_agree_inside_and_outside_eio ~fs () =
   let run implementation =
     let target = Filename.concat base (implementation ^ ".txt") in
     Fs_compat.save_file target "first\n";
-    Fs_compat.append_file target "second\n";
-    Fs_compat.append_file target "third\n";
+    Fs_compat.append_lines target "second\n";
+    Fs_compat.append_lines target "third\n";
     let contents = Fs_compat.load_file target in
     let mode = (Unix.stat target).Unix.st_perm in
     contents, mode

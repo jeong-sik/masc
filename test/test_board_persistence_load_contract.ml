@@ -146,7 +146,7 @@ let test_loader_keeps_only_current_rows () =
   let canonical = Masc_board_handlers.Board_core.post_to_yojson post in
   let path = Board.persist_path source_store in
   let append json =
-    Fs_compat.append_file path (Yojson.Safe.to_string json ^ "\n")
+    Fs_compat.append_lines path (Yojson.Safe.to_string json ^ "\n")
   in
   append (remove_key canonical "pinned");
   append (prepend_field canonical ("meta_json", `String "{}"));

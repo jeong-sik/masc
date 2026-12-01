@@ -102,7 +102,7 @@ let test_concurrent_threads () =
     (n_threads * n_records_per_thread)
     (Hashtbl.length seen)
 
-let test_mixed_append_file_and_jsonl_share_mutex () =
+let test_mixed_append_lines_and_jsonl_share_mutex () =
   let dir = tmpdir "fs_compat_mixed_append" in
   let path = Filename.concat dir "out.jsonl" in
   let n_threads = 12 in
@@ -121,12 +121,12 @@ let test_mixed_append_file_and_jsonl_share_mutex () =
                   ("tid", `Int tid);
                   ("seq", `Int seq);
                   ( "writer",
-                    `String (if tid mod 2 = 0 then "append_jsonl" else "append_file") );
+                    `String (if tid mod 2 = 0 then "append_jsonl" else "append_lines") );
                   ("payload", `String payload);
                 ]
             in
             if tid mod 2 = 0 then Fs_compat.append_jsonl path json
-            else Fs_compat.append_file path (Yojson.Safe.to_string json ^ "\n")
+            else Fs_compat.append_lines path (Yojson.Safe.to_string json ^ "\n")
           done)
         ())
   in
@@ -151,7 +151,7 @@ let test_mixed_append_file_and_jsonl_share_mutex () =
       let seq = json |> member "seq" |> to_int in
       let writer = json |> member "writer" |> to_string in
       let expected_writer =
-        if tid mod 2 = 0 then "append_jsonl" else "append_file"
+        if tid mod 2 = 0 then "append_jsonl" else "append_lines"
       in
       check string "writer tag matches tid parity" expected_writer writer;
       let key = (tid, seq) in
@@ -247,7 +247,7 @@ let test_eio_mixed_writers () =
             [ (fun () -> Fs_compat.append_jsonl path (row "single" 1));
               (fun () -> Fs_compat.append_jsonl_batch path
                   [ row "batch" 1; row "batch" 2 ]);
-              (fun () -> Fs_compat.append_file path
+              (fun () -> Fs_compat.append_lines path
                   (Yojson.Safe.to_string (row "string" 1) ^ "\n")) ]));
       let actual = read_lines path |> List.map Yojson.Safe.from_string in
       let canonical rows = List.map Yojson.Safe.to_string rows |> List.sort String.compare in
@@ -351,8 +351,8 @@ let () =
       [
         test_case "16 threads × 100 multibyte records" `Quick
           test_concurrent_threads;
-        test_case "append_file and append_jsonl share path mutex" `Quick
-          test_mixed_append_file_and_jsonl_share_mutex;
+        test_case "append_lines and append_jsonl share path mutex" `Quick
+          test_mixed_append_lines_and_jsonl_share_mutex;
         test_case "Eio single appends yield to their FIFO reader" `Quick
           (fun () -> test_eio_fifo_append (fun path rows ->
             List.iter (Fs_compat.append_jsonl path) rows));

@@ -113,7 +113,7 @@ let test_read_recent_more_than_exists () =
 let write_dated_file dir month day lines =
   let month_dir = Filename.concat dir month in
   Fs_compat.mkdir_p month_dir;
-  Fs_compat.append_file
+  Fs_compat.append_lines
     (Filename.concat month_dir (day ^ ".jsonl"))
     (String.concat "\n" lines ^ "\n")
 
@@ -616,7 +616,7 @@ let test_read_recent_result_rejects_base_file () =
   let dir = tmpdir "dated_jsonl_base_file" in
   let location = store_under dir in
   let base_dir = Dated_jsonl.Store.dir location in
-  Fs_compat.append_file base_dir "not-a-directory";
+  Fs_compat.save_file base_dir "not-a-directory";
   let store = Dated_jsonl.open_store location in
   match Dated_jsonl.read_recent_result store 1 with
   | Error (Dated_jsonl.Not_a_directory { path }) ->
@@ -630,7 +630,7 @@ let test_read_recent_result_rejects_month_file () =
   let location = temp_store "dated_jsonl_month_file" in
   let base_dir = Dated_jsonl.Store.dir location in
   let month_path = Filename.concat base_dir "2026-01" in
-  Fs_compat.append_file month_path "not-a-directory";
+  Fs_compat.save_file month_path "not-a-directory";
   let store = Dated_jsonl.open_store location in
   match Dated_jsonl.read_recent_result store 1 with
   | Error (Dated_jsonl.Not_a_directory { path }) ->
@@ -706,8 +706,8 @@ let test_read_recent_result_skips_dot_entries () =
   let location = temp_store "dated_jsonl_dot_entries" in
   let base_dir = Dated_jsonl.Store.dir location in
   write_dated_file base_dir "2026-02" "01" [ {|{"i":1}|} ];
-  Fs_compat.append_file (Filename.concat base_dir ".DS_Store") "not dated";
-  Fs_compat.append_file
+  Fs_compat.save_file (Filename.concat base_dir ".DS_Store") "not dated";
+  Fs_compat.save_file
     (Filename.concat (Filename.concat base_dir "2026-02") ".DS_Store")
     "not dated";
   let store = Dated_jsonl.open_store location in
@@ -746,7 +746,7 @@ let test_strict_reads_pass_over_the_ledgers_read_index () =
   let base_dir = Dated_jsonl.Store.dir location in
   write_dated_file base_dir "2026-02" "01" [ {|{"i":1}|} ];
   List.iter
-    (fun name -> Fs_compat.append_file (Filename.concat base_dir name) "not dated")
+    (fun name -> Fs_compat.save_file (Filename.concat base_dir name) "not dated")
     read_index_names;
   let store = Dated_jsonl.open_store location in
   let month = Filename.concat base_dir "2026-02" in
@@ -790,7 +790,7 @@ let test_the_ledgers_summary_keeps_its_answer_beside_the_read_index () =
   let base_dir = Dated_jsonl.Store.dir location in
   write_dated_file base_dir "2026-02" "01" [ {|{"i":1}|}; {|{"i":2}|}; {|{"i":3}|} ];
   List.iter
-    (fun name -> Fs_compat.append_file (Filename.concat base_dir name) "not dated")
+    (fun name -> Fs_compat.save_file (Filename.concat base_dir name) "not dated")
     read_index_names;
   let store = Dated_jsonl.open_store location in
   let projected = ref 0 in
@@ -819,7 +819,7 @@ let test_a_side_file_name_fails_the_read_of_another_store () =
     (fun (label, location) ->
       let base_dir = Dated_jsonl.Store.dir location in
       write_dated_file base_dir "2026-02" "01" [ {|{"i":1}|} ];
-      Fs_compat.append_file (Filename.concat base_dir name) "not dated";
+      Fs_compat.save_file (Filename.concat base_dir name) "not dated";
       match Dated_jsonl.read_recent_result (Dated_jsonl.open_store location) 1 with
       | Error
           (Dated_jsonl.Invalid_layout_entry
@@ -841,7 +841,7 @@ let test_the_ledger_still_fails_on_what_it_did_not_declare () =
   let location = temp_tool_call_ledger "dated_jsonl_side_file_stray" in
   let base_dir = Dated_jsonl.Store.dir location in
   write_dated_file base_dir "2026-02" "01" [ {|{"i":1}|} ];
-  Fs_compat.append_file (Filename.concat base_dir stray) "not dated";
+  Fs_compat.save_file (Filename.concat base_dir stray) "not dated";
   (match Dated_jsonl.read_recent_result (Dated_jsonl.open_store location) 1 with
    | Error
        (Dated_jsonl.Invalid_layout_entry
@@ -855,7 +855,7 @@ let test_the_ledger_still_fails_on_what_it_did_not_declare () =
   let in_month = temp_tool_call_ledger "dated_jsonl_side_file_in_month" in
   let month = Filename.concat (Dated_jsonl.Store.dir in_month) "2026-02" in
   write_dated_file (Dated_jsonl.Store.dir in_month) "2026-02" "01" [ {|{"i":1}|} ];
-  Fs_compat.append_file (Filename.concat month name) "not dated";
+  Fs_compat.save_file (Filename.concat month name) "not dated";
   match Dated_jsonl.read_recent_result (Dated_jsonl.open_store in_month) 1 with
   | Error
       (Dated_jsonl.Invalid_layout_entry
@@ -887,7 +887,7 @@ let test_read_recent_result_rejects_invalid_layout () =
   let month_path = Filename.concat day_base_dir "2026-02" in
   Fs_compat.mkdir_p month_path;
   let invalid_day = "29.jsonl" in
-  Fs_compat.append_file (Filename.concat month_path invalid_day) "{}\n";
+  Fs_compat.append_lines (Filename.concat month_path invalid_day) "{}\n";
   let day_store = Dated_jsonl.open_store day_location in
   match Dated_jsonl.read_recent_result day_store 1 with
   | Error
@@ -959,7 +959,7 @@ let test_read_recent_result_keeps_unterminated_tail_row () =
   let base_dir = Dated_jsonl.Store.dir location in
   let month_path = Filename.concat base_dir "2026-01" in
   Fs_compat.mkdir_p month_path;
-  Fs_compat.append_file
+  Fs_compat.save_file
     (Filename.concat month_path "01.jsonl")
     {|{"i":1}
 {"i":2}|};
@@ -1031,7 +1031,7 @@ let test_a_backwards_scan_visits_every_line_once_newest_first () =
   in
   let month_dir = Filename.concat dir "2026-01" in
   Fs_compat.mkdir_p month_dir;
-  Fs_compat.append_file
+  Fs_compat.save_file
     (Filename.concat month_dir "01.jsonl")
     (String.concat "\n" (lines @ [ row 7 (3 * chunk) ]));
   let store = Dated_jsonl.open_store location in
@@ -1107,7 +1107,7 @@ let test_load_tail_lines_drops_partial_chunk_prefix () =
     ^ String.concat "\n" expected
     ^ "\n"
   in
-  Fs_compat.append_file path content;
+  Fs_compat.append_lines path content;
   let lines = Dated_jsonl.load_tail_lines path ~max_lines:5 in
   check (list string) "drops partial chunk prefix" expected lines
 
@@ -1161,7 +1161,7 @@ let test_load_tail_lines_matches_reference () =
       ^ if Random.State.bool state then "\n" else ""
     in
     let path = Filename.concat dir (Printf.sprintf "case%d.jsonl" case) in
-    Fs_compat.append_file path content;
+    Fs_compat.save_file path content;
     let max_lines = 1 + Random.State.int state 12 in
     check (list string)
       (Printf.sprintf "case %d (rows=%d, max_lines=%d)" case row_count max_lines)
@@ -1190,7 +1190,7 @@ let test_load_tail_lines_counts_nonempty_rows_exactly () =
     @ blanks
     @ [ List.nth expected 2 ]
   in
-  Fs_compat.append_file path (String.concat "\n" lines ^ "\n");
+  Fs_compat.append_lines path (String.concat "\n" lines ^ "\n");
   check (list string)
     "blank rows do not terminate the exact tail scan"
     expected
@@ -1201,7 +1201,7 @@ let test_load_tail_lines_counts_vertical_tab_as_physical_row () =
   let dir = tmpdir "dated_jsonl_vertical_tab_tail" in
   let path = Filename.concat dir "tail.jsonl" in
   let vertical_tab_row = String.make 9000 '\011' in
-  Fs_compat.append_file path ({|{"i":1}|} ^ "\n" ^ vertical_tab_row ^ "\n");
+  Fs_compat.append_lines path ({|{"i":1}|} ^ "\n" ^ vertical_tab_row ^ "\n");
   check
     (list string)
     "vertical-tab row uses the same non-empty predicate as final selection"
@@ -1221,7 +1221,7 @@ let test_load_tail_lines_keeps_first_data_after_blank_prefix () =
     ^ String.concat "\n" expected
     ^ "\n"
   in
-  Fs_compat.append_file path content;
+  Fs_compat.append_lines path content;
   let lines = Dated_jsonl.load_tail_lines path ~max_lines:5 in
   check (list string) "keeps first data row after blank partial prefix" expected lines
 
@@ -1231,7 +1231,7 @@ let test_load_tail_lines_keeps_first_when_full_file_spans_chunks () =
   let first = Printf.sprintf "{\"payload\":\"%s\"}" (String.make 9000 'a') in
   let rest = List.init 2 (fun i -> Printf.sprintf "{\"i\":%d}" (i + 1)) in
   let expected = first :: rest in
-  Fs_compat.append_file path (String.concat "\n" expected ^ "\n");
+  Fs_compat.append_lines path (String.concat "\n" expected ^ "\n");
   let lines = Dated_jsonl.load_tail_lines path ~max_lines:10 in
   check (list string) "keeps first row when full file spans chunks" expected lines
 
@@ -1265,7 +1265,7 @@ let test_count_entries () =
   done;
   let old_month = Filename.concat dir "2020-01" in
   Fs_compat.mkdir_p old_month;
-  Fs_compat.append_file (Filename.concat old_month "15.jsonl")
+  Fs_compat.append_lines (Filename.concat old_month "15.jsonl")
     "{\"i\":4}\n\n{\"i\":5}\n";
   check int "counts non-empty rows across dated files" 5
     (Dated_jsonl.count_entries store)
@@ -1443,8 +1443,8 @@ let test_iter_all_entries_result_continues_after_malformed () =
     "01"
     [ "not-json"; {|{"i":2}|} ];
   write_dated_file dir "2026-02" "02" [ {|{"i":3}|} ];
-  Fs_compat.append_file (Filename.concat dir ".DS_Store") "not dated";
-  Fs_compat.append_file
+  Fs_compat.save_file (Filename.concat dir ".DS_Store") "not dated";
+  Fs_compat.save_file
     (Filename.concat (Filename.concat dir "2026-02") ".DS_Store")
     "not dated";
   let path = Filename.concat (Filename.concat dir "2026-02") "01.jsonl" in
@@ -1475,7 +1475,7 @@ let test_iter_all_entries_result_surfaces_typed_io_error () =
   let dir = tmpdir "dated_jsonl_iter_entries_io" in
   let location = store_under dir in
   let base_dir = Dated_jsonl.Store.dir location in
-  Fs_compat.append_file base_dir "not-a-directory";
+  Fs_compat.save_file base_dir "not-a-directory";
   let store = Dated_jsonl.open_store location in
   match Dated_jsonl.iter_all_entries_result store ignore with
   | Error (Dated_jsonl.Not_a_directory { path }) ->
@@ -1569,7 +1569,7 @@ let test_prune () =
   (* Create a fake old month dir with a day file *)
   let old_month = Filename.concat dir "2020-01" in
   Fs_compat.mkdir_p old_month;
-  Fs_compat.append_file (Filename.concat old_month "15.jsonl")
+  Fs_compat.append_lines (Filename.concat old_month "15.jsonl")
     "{\"old\":true}\n";
   (* Also add today's data *)
   let store = Dated_jsonl.open_store location in
@@ -1598,7 +1598,7 @@ let test_prune_boundary_follows_the_writer_layout () =
   let write_day ~ts =
     let dated = Dated_jsonl.Store.dated_path location ~ts in
     Fs_compat.mkdir_p (Filename.concat dir dated.Dated_jsonl.Store.month_dir);
-    Fs_compat.append_file dated.Dated_jsonl.Store.path "{\"probe\":true}\n";
+    Fs_compat.append_lines dated.Dated_jsonl.Store.path "{\"probe\":true}\n";
     dated.Dated_jsonl.Store.path
   in
   (* One day past the cutoff and one day inside it. *)
@@ -1619,7 +1619,7 @@ let test_prune_keeps_the_cutoff_day_itself () =
   let now = Unix.gettimeofday () in
   let dated = Dated_jsonl.Store.dated_path location ~ts:(now -. (30.0 *. day)) in
   Fs_compat.mkdir_p (Filename.concat dir dated.Dated_jsonl.Store.month_dir);
-  Fs_compat.append_file dated.Dated_jsonl.Store.path "{\"probe\":true}\n";
+  Fs_compat.append_lines dated.Dated_jsonl.Store.path "{\"probe\":true}\n";
   let store = Dated_jsonl.open_store location in
   ignore (Dated_jsonl.prune store ~days:30);
   check
@@ -1643,7 +1643,7 @@ let test_prune_counts_only_removed_files () =
   let unremovable = Filename.concat january "14.jsonl" in
   Unix.mkdir unremovable 0o755;
   let removable = [ Filename.concat january "15.jsonl"; Filename.concat february "15.jsonl" ] in
-  List.iter (fun path -> Fs_compat.append_file path "{\"old\":true}\n") removable;
+  List.iter (fun path -> Fs_compat.append_lines path "{\"old\":true}\n") removable;
   let store = Dated_jsonl.open_store location in
   let deleted = Dated_jsonl.prune store ~days:30 in
   check int "only the removed files count" 2 deleted;
@@ -1659,7 +1659,7 @@ let test_prune_leaves_the_fiber_free () =
   let location = temp_store "dated_jsonl_prune_off_fiber" in
   let old_month = Filename.concat (Dated_jsonl.Store.dir location) "2020-01" in
   Fs_compat.mkdir_p old_month;
-  Fs_compat.append_file (Filename.concat old_month "15.jsonl") "{\"old\":true}\n";
+  Fs_compat.append_lines (Filename.concat old_month "15.jsonl") "{\"old\":true}\n";
   let store = Dated_jsonl.open_store location in
   let finished = ref false in
   let ran_during_prune = ref false in
@@ -1943,10 +1943,10 @@ let test_strict_incremental_read_keeps_complete_line_boundaries () =
   let repeated, cursor = require (read (Some cursor)) in
   check (list int) "unchanged bytes are not decoded again" [] repeated;
   check int "callback invoked only for original row" 1 !folded;
-  Fs_compat.append_file path {|{"i":2|};
+  Test_file_fixture.append_bytes path {|{"i":2|};
   let partial, cursor = require (read (Some cursor)) in
   check (list int) "incomplete appended row waits" [] partial;
-  Fs_compat.append_file path "}\n";
+  Test_file_fixture.append_bytes path "}\n";
   let completed, cursor = require (read (Some cursor)) in
   check (list int) "completed appended row is read once" [2] completed;
   check int "no prefix replay after append" 2 !folded;

@@ -1182,7 +1182,21 @@ let test_fd_pressure_exn_classification () =
     "a path that contains ENFILE does not trigger pressure"
     false
     (Workspace.is_fd_pressure_exn
-       (Sys_error "/data/tokenfile.jsonl: No such file or directory"))
+       (Sys_error "/data/tokenfile.jsonl: No such file or directory"));
+  let regular_file = Filename.temp_file "tokenfile" ".json" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove regular_file)
+    (fun () ->
+      let path = Filename.concat regular_file "agent.json" in
+      match Fs_compat.load_regular_file_opt path with
+      | Error (Fs_compat.Regular_file_unix_error
+          { error = Unix.ENOTDIR; function_name; argument }) ->
+        Alcotest.(check bool) "syscall is present" true (function_name <> "");
+        Alcotest.(check string) "syscall argument is unchanged" path argument
+      | Error error ->
+        Alcotest.failf "expected typed ENOTDIR, got %s"
+          (Fs_compat.regular_file_read_error_to_string error)
+      | Ok _ -> Alcotest.fail "a regular file cannot contain agent.json")
 
 (* ============================================================ *)
 (* Input Validation Tests                                       *)

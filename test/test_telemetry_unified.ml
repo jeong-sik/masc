@@ -1893,7 +1893,7 @@ let () =
             test_summary_includes_trajectory_and_execution_receipt_sources;
           Alcotest.test_case "surfaces coverage gaps" `Quick
             test_summary_surfaces_coverage_gaps;
-          test_case "coverage gap pressure requires errno" `Quick
+          Alcotest.test_case "coverage gap pressure requires errno" `Quick
             test_coverage_gap_pressure_requires_errno;
           Alcotest.test_case "ignores recovered coverage gaps" `Quick
             test_summary_ignores_recovered_coverage_gap;

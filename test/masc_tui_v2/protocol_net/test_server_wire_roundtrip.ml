@@ -921,8 +921,8 @@ let test_wiki_page_embeds_roundtrip () =
             |> List.map to_string
           in
           Alcotest.(check (list string))
-            "the explicit missing attachment is reported even when the alias exists"
-            [ sha ] missing
+            "both explicit missing attachments are reported even when their aliases exist"
+            [ sha; link_sha ] missing
       | Error (_, json) ->
           Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string json));
       let page_json =

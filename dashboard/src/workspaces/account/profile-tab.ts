@@ -9,6 +9,9 @@ import { useEffect, useState } from 'preact/hooks'
 import {
   activeWorkspaceId,
   bootstrapAuthSession,
+  currentSessionEpoch,
+  isEpochCurrent,
+  reconcileMultiAccountWhoami,
   selectWorkspace,
   sessionEpoch,
   workspaceTargets,
@@ -39,12 +42,17 @@ export function ProfileSessionsTab({
   useEffect(() => {
     let cancelled = false
     const ctrl = new AbortController()
+    const startEpoch = currentSessionEpoch()
     setWhoami(null)
     setWhoamiError(null)
     void fetchWhoami(undefined, ctrl.signal).then((res) => {
-      if (cancelled || ctrl.signal.aborted) return
-      if (res.ok) setWhoami(res.value)
-      else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
+      if (cancelled || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        if (!reconcileMultiAccountWhoami(startEpoch, res.value.id, res.value.role)) return
+        setWhoami(res.value)
+      } else if (res.error.kind === 'unauthorized') {
+        reconcileMultiAccountWhoami(startEpoch, null)
+      } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
         setWhoamiError(res.error.message)
       }
     })
@@ -53,6 +61,8 @@ export function ProfileSessionsTab({
       ctrl.abort()
     }
   }, [session.accountId, epoch])
+
+  const verifiedWhoami = whoami !== null && whoami.id === session.accountId ? whoami : null
 
   const handleSignOut = async () => {
     if (signingOut) return
@@ -92,7 +102,7 @@ export function ProfileSessionsTab({
 
         <dl class="ap-kv-grid mono">
           <div><dt>Principal</dt><dd>${session.displayName}</dd></div>
-          <div><dt>Account ID</dt><dd>${whoami?.id ?? session.accountId}</dd></div>
+          <div><dt>Account ID</dt><dd>${verifiedWhoami?.id ?? session.accountId}</dd></div>
           <div><dt>Role</dt><dd>${session.role === 'admin' ? 'Admin' : session.role === 'worker' ? 'Worker (Member)' : 'Viewer'}</dd></div>
           <div><dt>Email</dt><dd>${session.email ?? '없음'}</dd></div>
           <div><dt>Session Epoch</dt><dd class="tnum">${String(epoch)}</dd></div>

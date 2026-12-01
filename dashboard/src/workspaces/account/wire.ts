@@ -27,7 +27,7 @@ function safeTimestampMs(v: unknown): number | null {
 
 // ── Whoami & Logout ─────────────────────────────────────────────────────
 
-export type AccountWhoRole = 'admin' | 'member' | 'unrecognised'
+export type AccountWhoRole = 'admin' | 'worker' | 'viewer' | 'unrecognised'
 
 export interface WhoamiInfo {
   readonly id: string
@@ -43,11 +43,14 @@ export function decodeWhoami(raw: unknown): WhoamiInfo {
   if (!id || !roleRaw || raw.principal.kind !== 'human') {
     throw new Error('Invalid whoami payload: expected human principal')
   }
-  const role: AccountWhoRole = roleRaw === 'admin'
+  const normalized = roleRaw.trim().toLowerCase()
+  const role: AccountWhoRole = normalized === 'admin'
     ? 'admin'
-    : roleRaw === 'worker' || roleRaw === 'member'
-      ? 'member'
-      : 'unrecognised'
+    : normalized === 'worker'
+      ? 'worker'
+      : normalized === 'viewer' || normalized === 'member'
+        ? 'viewer'
+        : 'unrecognised'
   return { id, role }
 }
 

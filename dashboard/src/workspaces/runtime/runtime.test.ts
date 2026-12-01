@@ -20,6 +20,7 @@ import {
   startObserverStream,
 } from '../../core'
 import * as observer from '../../core/observer'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import {
@@ -1254,6 +1255,20 @@ describe('workspaces/runtime', () => {
             }, 503)
           }
           return jsonResponse(newAccount)
+        }
+        if (url === '/api/v1/setup/accounts/verify') {
+          return jsonResponse({
+            verification: {
+              schema: 'masc.runtime_verification.v1',
+              runtime_id: 'pa-codex-01.gpt-5-codex',
+              model: 'gpt-5-codex',
+              observed_model: 'gpt-5-codex',
+              status: 'verified',
+              checks: { response: true, tool_called: true, tool_roundtrip: true },
+              failure: null,
+            },
+            runtime: { runtime_id: 'pa-codex-01.gpt-5-codex', record: 'made' },
+          })
         }
         return jsonResponse({ ok: true })
       }
@@ -3051,5 +3066,158 @@ describe('workspaces/runtime', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {
+    resetShellStateForTests()
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'user-verify-1',
+      email: 'ops@example.com',
+      displayName: 'Ops',
+      role: 'worker',
+      csrfToken: 'csrf-verify',
+      authMethods: { google: true, github: false, dev_token: false },
+      workspaceId: 'default',
+      readsSharedSource: false,
+    }
+
+    const verifyPayloads: unknown[] = [
+      {
+        verification: {
+          schema: 'masc.runtime_verification.v1',
+          runtime_id: 'pa-codex-01.gpt-5-codex',
+          model: 'gpt-5-codex',
+          observed_model: null,
+          status: 'failed',
+          checks: { response: false, tool_called: false, tool_roundtrip: false },
+          failure: {
+            code: 'key_refused',
+            message: 'The provider refused the API key of this account.',
+            detail: null,
+          },
+        },
+        runtime: null,
+      },
+      {
+        verification: {
+          schema: 'masc.runtime_verification.v1',
+          runtime_id: 'pa-codex-01.gpt-5-codex',
+          model: 'gpt-5-codex',
+          observed_model: null,
+          status: 'unavailable',
+          checks: { response: false, tool_called: false, tool_roundtrip: false },
+          failure: {
+            code: 'client_not_authenticated',
+            message: 'The configured client reports no sign-in.',
+            detail: null,
+          },
+        },
+        runtime: null,
+      },
+      { ok: true },
+      {
+        verification: {
+          schema: 'masc.runtime_verification.v1',
+          runtime_id: 'pa-codex-01.gpt-5-codex',
+          model: 'gpt-5-codex',
+          observed_model: 'gpt-5-codex',
+          status: 'verified',
+          checks: { response: true, tool_called: true, tool_roundtrip: true },
+          failure: null,
+        },
+        runtime: { runtime_id: 'pa-codex-01.gpt-5-codex', record: 'made' },
+      },
+    ]
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
+        return jsonResponse(verifyPayloads.shift() ?? {})
+      }
+      if (url.startsWith('/api/v1/auth/provider-accounts')) {
+        return jsonResponse({
+          provider_accounts: [{
+            provider_account_id: 'pa-codex-01',
+            integration_id: 'openai_codex',
+            kind: 'key',
+          }],
+          runtimes: [],
+        })
+      }
+      if (url.startsWith('/api/v1/auth/integrations')) {
+        return jsonResponse({
+          integrations: [{
+            integration_id: 'openai_codex',
+            display_name: 'OpenAI Codex',
+            connect: ['login', 'key'],
+            models: ['gpt-5-codex'],
+            calls: 'allowed',
+          }],
+        })
+      }
+      if (url.startsWith('/api/v1/runtime/resolved')) {
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [], provider_usage_windows: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
+        return jsonResponse({ state: 'unavailable', reason: 'no history yet' })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+
+    const invToggle = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')
+      expect(el?.textContent).toContain('1개 계정')
+      return el!
+    })
+    invToggle.click()
+    await flushUi(15)
+
+    const clickVerify = () => {
+      const btn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.trim() === '검증',
+      ) as HTMLButtonElement
+      expect(btn).toBeDefined()
+      btn.click()
+    }
+
+    // 1. HTTP 200 with verification.status === "failed" -> error banner + error toast, NO green success
+    clickVerify()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('The provider refused the API key of this account.')
+    })
+    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
+    expect(shellToasts.value.at(-1)?.tone).toBe('error')
+    expect(shellToasts.value.at(-1)?.message).toContain('The provider refused the API key of this account.')
+
+    // 2. HTTP 200 with verification.status === "unavailable" -> error banner + error toast, NO green success
+    clickVerify()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('The configured client reports no sign-in.')
+    })
+    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
+    expect(shellToasts.value.at(-1)?.tone).toBe('error')
+
+    // 3. HTTP 200 with malformed payload -> fail-closed error banner + error toast, NO green success
+    clickVerify()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('서버 검증 응답 형식을 읽지 못했습니다.')
+    })
+    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
+    expect(shellToasts.value.at(-1)?.tone).toBe('error')
+
+    // 4. HTTP 200 with verification.status === "verified" + runtime -> clears error banner and emits green success toast
+    clickVerify()
+    await vi.waitFor(() => {
+      expect(shellToasts.value.at(-1)?.tone).toBe('success')
+    })
+    expect(shellToasts.value.at(-1)?.message).toContain('pa-codex-01 (gpt-5-codex) 계정 검증 완료.')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 })

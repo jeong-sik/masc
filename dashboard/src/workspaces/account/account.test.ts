@@ -528,4 +528,122 @@ describe('Unified /account wire parsers & workspace surface', () => {
     await act(async () => { render(null, container) })
     expect(capturedSignal?.aborted).toBe(true)
   })
+
+  it('transitions to account_changed banner instead of rendering mixed identity when whoami returns another account', async () => {
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'admin-alice-0001',
+      email: null,
+      displayName: 'admin-alice-0001',
+      role: 'admin',
+      csrfToken: 'csrf-alice',
+      authMethods: AUTH_METHODS,
+      workspaceId: 'default',
+      readsSharedSource: false,
+    }
+    const beforeEpoch = sessionEpoch.value
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResp({
+          principal: { kind: 'human', id: 'member-bob-0002' },
+          role: 'worker',
+        })
+      }
+      return jsonResp({})
+    })
+
+    await act(async () => {
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+    })
+
+    await waitFor(() => {
+      expect(authSession.value.kind).toBe('account_changed')
+    })
+    expect(sessionEpoch.value).toBeGreaterThan(beforeEpoch)
+    expect(authSession.value).toMatchObject({
+      kind: 'account_changed',
+      previousAccountId: 'admin-alice-0001',
+      nextAccountId: 'member-bob-0002',
+    })
+    const banner = container.querySelector('[data-testid="account-changed-banner"]')
+    expect(banner).not.toBeNull()
+    expect(banner?.textContent).toContain('admin-alice-0001')
+    expect(banner?.textContent).toContain('member-bob-0002')
+    expect(container.querySelector('[data-testid="account-profile-tab"]')).toBeNull()
+  })
+
+  it('transitions to account_changed on 401 whoami and reconciles same-account admin demotion', async () => {
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'admin-alice-0001',
+      email: null,
+      displayName: 'admin-alice-0001',
+      role: 'admin',
+      csrfToken: 'csrf-alice',
+      authMethods: AUTH_METHODS,
+      workspaceId: 'default',
+      readsSharedSource: false,
+    }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResp({ error: 'unauthorized' }, 401))
+
+    await act(async () => {
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+    })
+
+    await waitFor(() => {
+      expect(authSession.value).toMatchObject({
+        kind: 'account_changed',
+        previousAccountId: 'admin-alice-0001',
+        nextAccountId: null,
+      })
+    })
+    expect(container.querySelector('[data-testid="account-changed-banner"]')).not.toBeNull()
+
+    // Same-account demotion: updates role and bumps epoch without looping
+    await act(async () => { render(null, container) })
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'admin-alice-0001',
+      email: null,
+      displayName: 'admin-alice-0001',
+      role: 'admin',
+      csrfToken: 'csrf-alice',
+      authMethods: AUTH_METHODS,
+      workspaceId: 'default',
+      readsSharedSource: false,
+    }
+    const demotionEpoch = sessionEpoch.value
+    let whoamiCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/auth/whoami') {
+        whoamiCalls += 1
+        return jsonResp({
+          principal: { kind: 'human', id: 'admin-alice-0001' },
+          role: 'worker',
+        })
+      }
+      return jsonResp({})
+    })
+
+    await act(async () => {
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+    })
+
+    await waitFor(() => {
+      expect(authSession.value).toMatchObject({
+        kind: 'multi_account_signed_in',
+        accountId: 'admin-alice-0001',
+        role: 'worker',
+      })
+    })
+    expect(sessionEpoch.value).toBe(demotionEpoch + 1)
+    // Wait briefly to ensure no spurious re-fetch loop occurs after role settles
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(whoamiCalls).toBe(2)
+  })
 })

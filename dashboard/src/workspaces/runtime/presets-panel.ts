@@ -29,7 +29,7 @@
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
 import { html } from 'htm/preact'
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
-import { apiGet, apiMutate, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
+import { apiGet, apiMutate, authSession, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
 import type { Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
@@ -87,6 +87,8 @@ export interface PresetsPanelProps {
 }
 
 export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPanelProps) {
+  const session = authSession.value
+  const canReadPresets = session.kind === 'single_user_local'
   const epoch = sessionEpoch.value
   const obs = resourceCache.observe<PresetListing>(PRESET_LISTING_CACHE_KEY).value
   const [selected, setSelected] = useState<string | null>(null)
@@ -99,8 +101,9 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   const promptDrafts = [...promptEditsFor(epoch).drafts.keys()]
 
   useEffect(() => {
+    if (!canReadPresets) return
     void loadPresetListing('mount')
-  }, [epoch])
+  }, [epoch, canReadPresets])
 
   // An answer reads the preset on screen then, not the one when it left.
   useLayoutEffect(() => {
@@ -143,6 +146,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   }
 
   const save = async (target: TakenName, replace: boolean) => {
+    if (authSession.peek().kind !== 'single_user_local') return
     if (!beginWrite(epoch, { target: target.name, action: '저장' })) return
     const res = await apiMutate<PresetSaved>('POST', replace ? '/api/v1/presets' : '/api/v1/presets/create', target, { decode: decodePresetSaved })
     if (epoch !== sessionEpoch.peek()) return
@@ -167,6 +171,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   }
 
   const restore = async (target: string) => {
+    if (authSession.peek().kind !== 'single_user_local') return
     if (!beginWrite(epoch, { target, action: '복원' })) return
     const res = await apiMutate<PresetRestored>('POST', '/api/v1/presets/restore', { name: target }, { decode: decodePresetRestored })
     if (epoch !== sessionEpoch.peek()) return
@@ -188,6 +193,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   }
 
   const remove = async (target: string) => {
+    if (authSession.peek().kind !== 'single_user_local') return
     if (!beginWrite(epoch, { target, action: '삭제' })) return
     const res = await apiMutate<PresetDeleted>('POST', '/api/v1/presets/delete', { name: target }, { decode: decodePresetDeleted })
     if (epoch !== sessionEpoch.peek()) return

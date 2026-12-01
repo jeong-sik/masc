@@ -89,7 +89,8 @@ function matchesSearch(entry: PromptEntry, needle: string): boolean {
 export function PromptsTab(_props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const canEdit = !isAdminLockedForSession('admin', session)
+  const canReadPrompts = session.kind === 'single_user_local'
+  const canEdit = canReadPrompts && !isAdminLockedForSession('admin', session)
   const catalogObs = resourceCache.observe<PromptCatalog>(PROMPT_CATALOG_CACHE_KEY).value
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
@@ -100,8 +101,9 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   const [section, setSection] = useState<Section>('prompts')
 
   useEffect(() => {
+    if (!canReadPrompts) return
     void loadPromptCatalog('mount')
-  }, [epoch])
+  }, [epoch, canReadPrompts])
 
 
   const catalog = catalogObs.kind === 'value' ? catalogObs.data : null
@@ -132,6 +134,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
 
   /** Resolves to `true` once the server applied the request and the catalog read after it ended. */
   const send = async (request: PromptOverrideRequest): Promise<boolean> => {
+    if (authSession.peek().kind !== 'single_user_local') return false
     const { key } = request
     if (!beginPromptWrite(epoch, key)) return false
     const res = await apiMutate<OverrideApplied>('POST', '/api/v1/prompts', request, { decode: decodeOverrideApplied })
@@ -253,6 +256,22 @@ export function PromptsTab(_props: WorkspaceViewProps) {
         write=${writes.get(selected.key)}
         onSend=${send}
       />`
+
+  if (!canReadPrompts) {
+    return html`
+      <div class="ov ov--split" data-testid="runtime-prompts-tab">
+        <header class="ov-head" style=${{ flexShrink: 0 }}>
+          <div>
+            <span class="ov-eyebrow">5 RUNTIME · PROMPTS</span>
+            <h1>공유 프롬프트 · World · 프리셋</h1>
+          </div>
+        </header>
+        <div class="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
+          공유 프롬프트 및 프리셋(<span class="mono">/api/v1/prompts</span>, <span class="mono">/api/v1/presets</span>)은 <span class="mono">single_user</span> 모드 전용입니다.
+        </div>
+      </div>
+    `
+  }
 
   return html`
     <div class="ov ov--split" data-testid="runtime-prompts-tab">

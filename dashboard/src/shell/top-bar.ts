@@ -42,6 +42,7 @@ import {
   currentRoute,
   isAdminLockedForSession,
   isHiddenForSession,
+  isSingleUserOnlyLockedForSession,
   navigate,
 } from '../routes/router'
 import { PopoverMenu } from '../components/primitives/popover-menu'
@@ -537,28 +538,36 @@ export function TopBar(): VNode {
         path: `/keepers/${encodeURIComponent(route.entityId!)}/${tab}`,
         active: route.entityTab === tab,
         locked: false,
+        singleUserLocked: false,
       }))
     : route.workspace === 'account' && session.kind !== 'multi_account_signed_in'
       ? []
       : navDef.subtabs
         .filter((tab) => !isHiddenForSession(tab, session))
-        .map((tab) => ({
-          id: tab.id,
-          label: tab.label,
-          path: tab.path,
-          active: route.subroute === tab.id,
-          locked: isAdminLockedForSession(tab.access, session),
-        }))
+        .map((tab) => {
+          const adminLocked = isAdminLockedForSession(tab.access, session)
+          const singleUserLocked = isSingleUserOnlyLockedForSession(tab.access, session)
+          return {
+            id: tab.id,
+            label: tab.label,
+            path: tab.path,
+            active: route.subroute === tab.id,
+            locked: adminLocked || singleUserLocked,
+            singleUserLocked,
+          }
+        })
 
   const renderSubtabLink = (tab: (typeof subtabs)[number]) => {
     const subtabBadge = route.workspace === 'work' && tab.id === 'inbox'
       ? formattedBadge
       : null
-    const subtabLabel = tab.locked
-      ? `${tab.label} (관리자 전용)`
-      : subtabBadge !== null
-        ? `${tab.label} (${pendingLabel})`
-        : undefined
+    const subtabLabel = tab.singleUserLocked
+      ? `${tab.label} (단일 사용자 모드 전용)`
+      : tab.locked
+        ? `${tab.label} (관리자 전용)`
+        : subtabBadge !== null
+          ? `${tab.label} (${pendingLabel})`
+          : undefined
     return html`
       <a
         key=${tab.id}

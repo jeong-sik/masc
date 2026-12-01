@@ -519,4 +519,31 @@ describe('Runtime → Prompts', () => {
     expect(container.querySelector('[data-testid="prompts-admin-locked"]')).not.toBeNull()
     expect(server.posts).toEqual([])
   })
+
+  it.each(['worker', 'admin'] as const)(
+    'gates unbridged /api/v1/prompts and /api/v1/presets in multi_account mode (%s) with zero fetches',
+    async (role) => {
+      authSession.value = {
+        kind: 'multi_account_signed_in',
+        mode: 'multi_account',
+        accountId: `ma-${role}`,
+        email: `${role}@example.com`,
+        displayName: `MA ${role}`,
+        role,
+        csrfToken: 'csrf-ma',
+        authMethods: { google: true, github: true, dev_token: false },
+        workspaceId: 'default',
+        readsSharedSource: false,
+      }
+      const fetchSpy = vi.fn(async () => jsonResponse({ error: 'not found' }, 404))
+      globalThis.fetch = fetchSpy as typeof fetch
+
+      mount()
+      await flushUi(40)
+
+      expect(container.querySelector('[data-testid="prompts-mode-notice"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="prompts-admin-locked"]')).toBeNull()
+      expect(fetchSpy).not.toHaveBeenCalled()
+    },
+  )
 })

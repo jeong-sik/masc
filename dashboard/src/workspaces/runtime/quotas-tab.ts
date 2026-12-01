@@ -41,6 +41,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { isUtilizationSpent } from '../../lib/quota-window'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { saveRuntimeSetupCredential } from '../../api/dashboard-runtime'
+import { checkDeadlineMs, checkPath, readChecked, type Checked } from '../../accounts/check'
 import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from '../../accounts/key-add'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
@@ -998,15 +999,50 @@ export function QuotasTab(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     setActionBusy(`verify:${acctId}`)
     setActionBanner(null)
-    // Exact wire shape: lib/server/server_setup_account_login.ml:424-432 requires { provider_account_id, model }
-    const res = await apiMutate<unknown>('POST', '/api/v1/setup/accounts/verify', {
-      provider_account_id: acctId,
-      model,
-    })
+    // Exact wire shape: lib/server/server_setup_account_login.ml:711-736 requires { provider_account_id, model }
+    // and returns HTTP 200 with { verification: { schema, status, failure, ... }, runtime: ... | null }.
+    const res = await apiMutate<Checked>(
+      'POST',
+      checkPath,
+      {
+        provider_account_id: acctId,
+        model,
+      },
+      {
+        timeoutMs: checkDeadlineMs,
+        decode: (raw) => {
+          const checked = readChecked(raw)
+          if (checked === null) {
+            throw new Error('서버 검증 응답 형식을 읽지 못했습니다.')
+          }
+          return checked
+        },
+      },
+    )
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setActionBusy(null)
     if (!res.ok) {
-      setActionBanner({ kind: 'err', text: `검증 실패 (${acctId}): ${res.error.message}` })
+      if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+      const msg = `검증 실패 (${acctId} · ${model}): ${res.error.message}`
+      setActionBanner({ kind: 'err', text: msg })
+      pushShellToast(msg, 'error')
+      if (res.error.kind === 'decode' || res.error.kind === 'timeout' || res.error.kind === 'network') {
+        void loadAll('manual')
+      }
+      return
+    }
+    const checked = res.value
+    if (checked.kind === 'failed') {
+      const reason = checked.reason?.trim() ?? ''
+      const detail = reason.length > 0
+        ? reason
+        : checked.failure === 'unrecognised'
+          ? '모델 검증에 실패했습니다.'
+          : `검증 실패 코드: ${checked.failure}`
+      const msg = `검증 실패 (${acctId} · ${model}): ${detail}`
+      setActionBanner({ kind: 'err', text: msg })
+      pushShellToast(msg, 'error')
+      void loadAll('manual')
       return
     }
     setActionBanner(null)

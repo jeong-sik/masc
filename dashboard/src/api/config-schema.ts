@@ -48,7 +48,7 @@ export interface ConfigPatchChange {
 
 /**
  * Shared typed `ConfigPatchChange` builder (SSOT across Settings, Keeper Config, and Create Keeper).
- * Rejects invalid int/float strings (`null`) instead of silently submitting unparsed text.
+ * Returns null when a numeric or Boolean input cannot be encoded for the field.
  */
 export function patchOpForField(
   field: Pick<ConfigFieldSpec, 'table' | 'key' | 'full_key' | 'type'>,
@@ -61,8 +61,10 @@ export function patchOpForField(
   }
   const t = field.type.trim().toLowerCase()
   if (t === 'bool' || t === 'boolean') {
-    const b = typeof nextValue === 'boolean' ? nextValue : String(nextValue).trim().toLowerCase() === 'true'
-    return { op: 'set_bool', table: field.table, key: field.key, full_key: field.full_key, value: b }
+    const input = typeof nextValue === 'string' ? nextValue.trim().toLowerCase() : nextValue
+    if (input !== true && input !== false && input !== 'true' && input !== 'false') return null
+    const value = input === true || input === 'true'
+    return { op: 'set_bool', table: field.table, key: field.key, full_key: field.full_key, value }
   }
   if (t === 'int' || t === 'integer') {
     const n = typeof nextValue === 'number' ? nextValue

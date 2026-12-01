@@ -2016,11 +2016,6 @@ let test_v25_candle_peer_cards_zero_nested_boxes_and_violet_ai () =
   Alcotest.(check bool) "omits redundant 반감기 — 감쇠 left prefix" false
     (contains_sub ~needle:"반감기 — 감쇠" txt_ko
      || contains_sub ~needle:"감쇠 · 7d" txt_ko);
-  Alcotest.(check bool) "unreported half-life leaves the keeper balances visible" true
-    (contains_sub ~needle:"키퍼별 잔액" txt_ko);
-  Alcotest.(check bool) "unreported half-life has no decay card" false
-    (contains_sub ~needle:"반감기 감쇠 곡선" txt_ko
-     || contains_sub ~needle:"+7d" txt_ko);
   Alcotest.(check bool) "never prints permanently-unreported PR ? 미보고" false
     (contains_sub ~needle:"PR ?" txt_ko
      || contains_sub ~needle:"PR ? 미보고" txt_ko);

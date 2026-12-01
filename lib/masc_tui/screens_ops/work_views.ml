@@ -5370,7 +5370,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             | None | Some _ -> ());
             if not (Rect.is_empty rest_r) then begin
               let tbl_y =
-                if rest_r.h >= 3 then begin
+                if chart_h > 0 && rest_r.h >= 3 then begin
                   Card.draw_hairline ~pad_x:0 ~bg
                     ~label:
                       (Ops_common.say model ~ko:"키퍼별 잔액"

@@ -44,3 +44,28 @@
   masc.ag_ui
   masc.sse_wire
   yojson))
+
+; The Keeper chat responses the AG-UI 1.0 order test reads, written by the
+; route's own handler from hand-written journals
+; (apps/fixtures/keeper_chat/agui_responses).
+(library
+ (name agui_response_cases)
+ (modules agui_turn_events agui_response_cases)
+ (libraries
+  agui_frame_cases
+  eio
+  eio_main
+  keeper_chat_wire
+  masc
+  masc.ag_ui
+  masc.keeper_chat_operations
+  masc.keeper_operation_identity
+  masc.masc_types
+  masc.runtime
+  masc.server
+  yojson))
+
+(executable
+ (name emit_agui_responses)
+ (modules emit_agui_responses)
+ (libraries agui_response_cases))

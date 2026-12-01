@@ -1,0 +1,55 @@
+data: {"type":"RUN_STARTED","timestamp":1795821563250,"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","protocolVersion":"1.0","metadata":{"masc":{"operationId":"op-1","state":"Succeeded","queuedCount":0}}}
+
+id: 0:0
+data: {"type":"CUSTOM","timestamp":1795821563250,"name":"masc.KEEPER_TURN_STARTED","value":{},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 1:0
+data: {"type":"CUSTOM","timestamp":1795821563300,"name":"masc.KEEPER_CONNECTED","value":null,"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 2:0
+data: {"type":"CUSTOM","timestamp":1795821563350,"name":"masc.KEEPER_RUNTIME_ATTEMPT_STARTED","value":{"runtime_id":"claude-fixture","attempt_index":1},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 3:0
+data: {"type":"CUSTOM","timestamp":1795821563400,"name":"masc.KEEPER_STREAM_MESSAGE_START","value":{"stream_scope":1,"provider_message_id":"msg_1","model":"claude-fixture","content_generation":0},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 4:0
+data: {"type":"TOOL_CALL_START","timestamp":1795821563450,"toolCallId":"keeper-tool-keeper-operation-run-op-1-0-1-1","toolCallName":"shell","metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","toolStreamScope":1,"providerMessageId":"msg_1","providerToolCallId":"toolu_ls","toolCallBlockIndex":1}}}
+
+id: 5:0
+data: {"type":"TOOL_CALL_ARGS","timestamp":1795821563500,"toolCallId":"keeper-tool-keeper-operation-run-op-1-0-1-1","delta":"{\"cmd\":\"ls\"}","metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","toolStreamScope":1,"providerMessageId":"msg_1","providerToolCallId":"toolu_ls","toolCallBlockIndex":1}}}
+
+id: 6:0
+data: {"type":"TOOL_CALL_END","timestamp":1795821563550,"toolCallId":"keeper-tool-keeper-operation-run-op-1-0-1-1","metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","toolStreamScope":1,"providerMessageId":"msg_1","providerToolCallId":"toolu_ls","toolCallBlockIndex":1}}}
+
+id: 7:0
+data: {"type":"CUSTOM","timestamp":1795821563600,"name":"masc.KEEPER_STREAM_MESSAGE_STOP","value":{"content_generation":0,"stream_scope":1},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 8:0
+data: {"type":"CUSTOM","timestamp":1795821563650,"name":"masc.KEEPER_TOOL_RESULT_READY","value":{"toolStreamScope":1,"toolCallBlockIndex":1,"executionId":"exec-toolu_ls","providerMessageId":"msg_1","toolCallId":"toolu_ls","isError":false},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 9:0
+data: {"type":"CUSTOM","timestamp":1795821563700,"name":"masc.KEEPER_PROVIDER_RETRY","value":{"attempt":{"routing_run_id":"routing-1","runtime_id":"claude-fixture","lane_attempt_index":1},"retry":{"observation_id":"retry-1","attempt":1,"max_retries":10,"retry_delay_ms":615,"error_status":529}},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 10:0
+data: {"type":"CUSTOM","timestamp":1795821563750,"name":"masc.KEEPER_STREAM_MESSAGE_START","value":{"stream_scope":2,"provider_message_id":"msg_2","model":"claude-fixture","content_generation":0},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 11:0
+data: {"type":"TEXT_MESSAGE_START","timestamp":1795821563800,"messageId":"keeper-message-keeper-operation-run-op-1-0-2","role":"assistant","metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 11:1
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1795821563800,"messageId":"keeper-message-keeper-operation-run-op-1-0-2","delta":"Two files.","metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","textResponse":{"content_generation":0,"stream_scope":2}}}}
+
+id: 12:0
+data: {"type":"CUSTOM","timestamp":1795821563850,"name":"masc.KEEPER_STREAM_MESSAGE_STOP","value":{"content_generation":0,"stream_scope":2},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 13:0
+data: {"type":"CUSTOM","timestamp":1795821563900,"name":"masc.KEEPER_REPLY_DETAILS","value":{"reply":"Two files.","turn_outcome":"visible_reply","turn_ref":"trace-fixture#1","terminal_stream_scope":2},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 14:0
+data: {"type":"TEXT_MESSAGE_END","timestamp":1795821563950,"messageId":"keeper-message-keeper-operation-run-op-1-0-2","metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+id: 15:0
+data: {"type":"CUSTOM","timestamp":1795821564000,"name":"masc.KEEPER_TURN_FINISHED","value":{},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+
+data: {"type":"RUN_FINISHED","timestamp":1795821564100,"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","outcome":{"type":"success"}}
+

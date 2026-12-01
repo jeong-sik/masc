@@ -246,7 +246,7 @@ let sandbox_check ~sandbox ~base_path =
          [Configure_sandbox; Start_imp])
 
 let keeper_checks ~sandbox base_path =
-  let path = Keeper_sandbox_config.keeper_toml_path ~base_path ~agent_name:"imp" in
+  let path = Sandbox_readiness.imp_declaration_path ~base_path in
   if not (Sys.file_exists path) then
     [check Keeper_declaration Needs_setup "Your first Keeper, imp, has not been created."
        [Initialize_workspace];

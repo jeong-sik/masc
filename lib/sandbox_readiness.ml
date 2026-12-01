@@ -282,8 +282,10 @@ let declaration_fault_id = function
 let configuration_error_json {kind; detail} =
   `Assoc ["kind", `String (declaration_fault_id kind); "detail", `String detail]
 let selection_of_contents = select ~unnamed_backend:Refuse_unnamed
+let imp_declaration_path ~base_path =
+  Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "imp"
 let read_declaration ~unnamed_backend ~base_path =
-  let path = Keeper_sandbox_config.keeper_toml_path ~base_path ~agent_name:"imp" in
+  let path = imp_declaration_path ~base_path in
   let unreadable detail = Error {kind=Declaration_unreadable; detail} in
   match Fs_compat.load_file_opt path with
   | Some contents ->

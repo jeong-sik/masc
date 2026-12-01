@@ -7783,6 +7783,36 @@ let render_inspector
           let schema_opt =
             Runtime_store.mcp_tool_schema_for ~name:tool_name rt
           in
+          (* The catalog row shows only ERR for an unreadable field; the
+             decoder's message is on this Access line. An unreadable line
+             goes right after Surface so a short panel or a long MCP result
+             cannot hide it. A readable line goes after Schema and MCP so it
+             never pushes them out of a short panel. Either way it takes one
+             row, which [Update_nav.dive_max_scroll] counts. *)
+          let access_unreadable (e : Wire_runtime.tool_catalog_entry) =
+            let unreadable = function
+              | Wire_runtime.Field_unreadable _ -> true
+              | Wire_runtime.Field_reported _ | Wire_runtime.Field_not_reported
+                ->
+                  false
+            in
+            unreadable e.required_permission || unreadable e.visibility
+          in
+          let draw_access (e : Wire_runtime.tool_catalog_entry) =
+            let field_s to_string = function
+              | Wire_runtime.Field_reported value -> to_string value
+              | Wire_runtime.Field_not_reported -> "—"
+              | Wire_runtime.Field_unreadable message ->
+                  "ERR (" ^ H.sanitize_single_line message ^ ")"
+            in
+            H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
+              ~key_w:10 ~key:"Access"
+              (Printf.sprintf "Catalog permission=%s · Catalog visibility=%s"
+                 (field_s Masc_domain.permission_to_string
+                    e.required_permission)
+                 (field_s Wire_runtime.tool_visibility_to_wire e.visibility));
+            incr y
+          in
           (match entry_opt with
            | None ->
                H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
@@ -7813,7 +7843,8 @@ let render_inspector
                  H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
                    ~key_w:10 ~key:"Docs" (String.concat ", " e.doc_refs);
                  incr y
-               end);
+               end;
+               if access_unreadable e && !y < bot then draw_access e);
           (match schema_opt with
            | Some s when !y < bot ->
                let req_s =
@@ -7878,25 +7909,9 @@ let render_inspector
                      rest
                | [] -> ())
            | Observed.Loading _ | Observed.Failed _ | Observed.Value _ | Observed.Absent | Observed.Unreported -> ());
-          (* Access comes after the rows above so it never pushes them out of
-             a short panel; it takes a row from the description, which
-             [Update_nav.dive_max_scroll] counts. An unreadable field shows
-             the decoder's message here; the catalog row shows only ERR. *)
           (match entry_opt with
-           | Some e when !y < bot ->
-               let field_s to_string = function
-                 | Wire_runtime.Field_reported value -> to_string value
-                 | Wire_runtime.Field_not_reported -> "—"
-                 | Wire_runtime.Field_unreadable message ->
-                     "ERR (" ^ H.sanitize_single_line message ^ ")"
-               in
-               H.put_kv ~grid ~clip:mc ~x:mc.x ~y:!y ~max_w:mc.w ~theme
-                 ~key_w:10 ~key:"Access"
-                 (Printf.sprintf "Catalog permission=%s · Catalog visibility=%s"
-                    (field_s Masc_domain.permission_to_string
-                       e.required_permission)
-                    (field_s Wire_runtime.tool_visibility_to_wire e.visibility));
-               incr y
+           | Some e when (not (access_unreadable e)) && !y < bot ->
+               draw_access e
            | Some _ | None -> ());
           (let desc_opt =
              match entry_opt with

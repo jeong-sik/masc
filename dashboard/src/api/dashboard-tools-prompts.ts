@@ -32,7 +32,8 @@ export interface DashboardToolInventoryItem {
   doc_refs: string[]
   prompt_hints: string[]
   surfaces: string[]
-  visibility: string
+  /** Omitted for names the tool catalog does not register, like required_permission. */
+  visibility?: string
   lifecycle: string
   implementationStatus: string
   tier: string

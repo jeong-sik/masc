@@ -3594,8 +3594,30 @@ let execute_post t ~epoch req =
             Some
               (Msg.Reply_runtime_param_mutation
                  { param_key; cleared = true; result })
-        | Cmd.Post_runtime_routing_action { label; _ } ->
-            let result = post_ack t ~path ~body in
+        | Cmd.Post_runtime_routing_action { label; action } ->
+            let result =
+              match action with
+              | Wire_runtime.Route_api_concurrency _ ->
+                  let decode = function
+                    | `Assoc fields
+                      when List.assoc_opt "state" fields = Some (`String "committed")
+                           && List.assoc_opt "ok" fields = Some (`Bool true) ->
+                        (match List.assoc_opt "commit" fields with
+                        | Some (`Assoc receipt) ->
+                            (match List.assoc_opt "durability" receipt with
+                            | Some (`String "durable") -> Ok ()
+                            | Some (`String "unconfirmed") ->
+                                Error "Concurrency was saved, but disk durability is unconfirmed"
+                            | _ -> Error "Invalid runtime configuration commit receipt")
+                        | _ -> Error "Missing runtime configuration commit receipt")
+                    | _ -> Error "Concurrency save outcome is unconfirmed"
+                  in
+                  post_and_decode t ~path ~body ~decode
+              | Wire_runtime.(Route_create _ | Route_rename _ | Route_set_default _
+                | Route_set_named _ | Route_exact_append _ | Route_exact_drop _
+                | Route_exact_move _ | Route_exact_replace _) ->
+                  post_ack t ~path ~body
+            in
             Some (Msg.Reply_runtime_routing_action { label; result })
         | Cmd.Post_runtime_config_raw_preview _ ->
             let result =

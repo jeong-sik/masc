@@ -150,6 +150,7 @@ export interface RuntimeResolution {
   readonly model: string
   readonly effective_max_context: number
   readonly max_context_source: string
+  readonly api_max_concurrent?: number | null
   readonly max_output_tokens: number | null
   readonly is_local: boolean
   readonly is_default: boolean

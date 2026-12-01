@@ -19,6 +19,10 @@ let key_of_config (config : Provider_config.t) =
     ~secret:(Secret.identity config.api_key)
 ;;
 
+let same_endpoint left right =
+  State.key_equal (key_of_config left) (key_of_config right)
+;;
+
 let apply_transition transition =
   Stdlib.Mutex.protect state_mutex (fun () ->
     let next, output = transition !state in

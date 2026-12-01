@@ -9,6 +9,11 @@ val reject_obsolete_top_level_namespaces :
 
 val is_toml_table : Otoml.t -> bool
 
+val parse_binding_fields :
+  string -> string -> Otoml.t ->
+  (Runtime_schema.binding list, parse_error list) result
+(** Read one explicit binding table, including the bindings it expands into. *)
+
 val parse_bindings :
   declared_models:string list ->
   Otoml.t ->

@@ -2492,6 +2492,23 @@ async function postRuntimeTomlMutation(path: RuntimeTomlMutationPath, body: obje
   }
 }
 
+export async function patchRuntimeApiConcurrency(
+  runtimeId: string,
+  maxConcurrent: number,
+  expectedSourceRevision: string,
+  options: RuntimeTomlRequestOptions = {},
+): Promise<CommittedRuntimeTomlConfig> {
+  await ensureDevToken()
+  options.beforeDispatch?.()
+  const raw = await postRuntimeTomlMutation('/api/v1/runtime/config/routing', {
+    action: 'api_concurrency',
+    runtime_id: runtimeId,
+    max_concurrent: maxConcurrent,
+    expected_source_revision: expectedSourceRevision,
+  })
+  return receiveRuntimeTomlCommit(raw, options)
+}
+
 export async function patchRuntimeRouting(
   lane: RuntimeRoutingLane,
   routeId: string | null,

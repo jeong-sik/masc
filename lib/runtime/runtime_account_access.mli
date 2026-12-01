@@ -459,6 +459,9 @@ val api_admission_allowances
      , Llm_provider.Provider_admission.allowance_disagreement list )
      result
 
+val same_api_admission_endpoint : api_sealed -> api_sealed -> bool
+(** Whether the HTTP bindings share the provider admission scheduler. *)
+
 (** {!Llm_provider.Provider_admission.snapshot_for} the configuration. *)
 val api_admission_snapshot : api_sealed -> Llm_provider.Slot_scheduler.snapshot option
 

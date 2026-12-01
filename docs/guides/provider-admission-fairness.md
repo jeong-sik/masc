@@ -1,5 +1,12 @@
 # Sharing provider capacity between Keeper calls and memory work
 
+In Dashboard, open **Runtime → Lanes → Routing and lane settings** and select
+an API runtime under **API runtime concurrency**. In the TUI, use
+`/lane concurrency <runtime-id> <positive-integer>`. Both controls edit an
+existing cap and update all capped API bindings that share the same admission
+endpoint and credential. The server checks the configuration revision before
+saving and republishes the allowance to the running admission scheduler.
+
 Provider permits are shared by process, provider kind, endpoint and credential.
 Different models on the same account can therefore wait in the same queue.
 `max-concurrent` controls how many calls may run; it does not select which

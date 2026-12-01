@@ -147,6 +147,11 @@ let runtime_resolution_json ~now ~scope_label (rt : Runtime_instance.t) : Yojson
     ; ( "declared_image_output"
       , Json_util.bool_opt_to_json
           (Option.bind rt.model.capabilities (fun caps -> caps.Runtime_schema.supports_image_output)) )
+    ; ( "api_max_concurrent"
+      , Json_util.int_opt_to_json
+          (match rt.execution with
+           | Runtime_execution.Agent_core _ -> rt.binding.max_concurrent
+           | Codex_app_server _ | Claude_code _ | Antigravity_cli _ | Acp _ -> None) )
     ; "exact_slot_group", string_opt_json exact_slot_group
       (* An exact HTTP slot on this runtime would be refused on save: its
          provider declares no exact-body-timeout-s (rule 3, #38779). The

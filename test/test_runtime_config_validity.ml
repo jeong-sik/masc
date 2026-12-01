@@ -7500,6 +7500,59 @@ let test_context_scope_survives_config_edit () =
       check int "saved resolution remains scoped" 1000000 (Runtime_instance.max_context_of_runtime runtime)))
 ;;
 
+let test_api_concurrency_save_updates_shared_allowance () =
+  with_runtime_binding_targets @@ fun () ->
+  with_config_save_model_catalog @@ fun () ->
+  let original = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore original) @@ fun () ->
+  let content = {|[providers.local]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+[models.sample]
+api-name = "sample"
+max-context = 1024
+[models.lane]
+api-name = "lane"
+max-context = 1024
+[models.dormant]
+api-name = "dormant"
+max-context = 1024
+[local.sample]
+max-concurrent = 8 # shared
+[local.lane]
+max-concurrent = 8
+[local.dormant]
+[runtime]
+default = "local.sample"
+|} in
+  with_temp_runtime_toml content @@ fun path ->
+  (match Runtime.init_default ~config_path:path with
+   | Ok () -> () | Error detail -> failf "fixture setup: %s" detail);
+  let expected_source_revision = Runtime.config_source_revision_to_string
+      (Runtime.config_observation ~path content).source_revision in
+  let save max_concurrent =
+    Runtime.set_api_concurrency_if_revision ~runtime_id:"local.sample"
+      ~max_concurrent ~expected_source_revision in
+  (match save 4 with
+   | Ok _ -> ()
+   | Error (Runtime.Config_edit_failed detail) -> failf "concurrency save: %s" detail
+   | Error (Runtime.Config_source_conflict _) -> fail "fresh revision conflicted");
+  let after = Fs_compat.load_file path in
+  check bool "keeps comment" true
+    (String_util.contains_substring after "max-concurrent = 4 # shared");
+  let binding_limit key =
+    match Runtime.get_runtime_by_id key with
+    | None -> failf "missing runtime %s" key
+    | Some runtime -> runtime.Runtime_instance.binding.max_concurrent in
+  check (option int) "selected binding" (Some 4) (binding_limit "local.sample");
+  check (option int) "other capped binding" (Some 4) (binding_limit "local.lane");
+  check (option int) "uncapped binding" None (binding_limit "local.dormant");
+  (match save 6 with
+   | Error (Runtime.Config_source_conflict _) -> ()
+   | Error (Runtime.Config_edit_failed _) | Ok _ -> fail "a stale save must conflict");
+  check string "conflict preserves source" after (Fs_compat.load_file path)
+;;
+
 let test_browser_config_publication_follows_visible_file () =
   with_runtime_binding_targets @@ fun () ->
   with_config_save_model_catalog @@ fun () ->
@@ -7966,6 +8019,8 @@ let () =
       ( "runtime TOML gate",
         [ test_case "Browser settings and machine activity follow the visible config across save failure and reload" `Quick
             test_browser_config_publication_follows_visible_file;
+          test_case "API concurrency updates capped peers at one revision" `Quick
+            test_api_concurrency_save_updates_shared_allowance;
           test_case "same model serves three context windows concurrently" `Quick
             test_same_model_context_windows_coexist;
           test_case "context declarations resolve by deployment scope" `Quick

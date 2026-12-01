@@ -36,6 +36,7 @@ import { ApiRequestError } from '../../api/core'
 import {
   patchRuntimeAssignment,
   patchRuntimeRouting,
+  patchRuntimeApiConcurrency,
   RuntimeTomlRevisionConflict,
   RuntimeTomlSaveRejected,
   saveRuntimeTomlConfig,
@@ -150,7 +151,7 @@ function isCurrentLaneSource(source: LaneConfigSource): boolean {
     && source.generation === runtimeTomlSourceGeneration.peek()
 }
 
-type ConfigWriteKind = 'lane-apply' | 'routing' | 'assignment'
+type ConfigWriteKind = 'lane-apply' | 'routing' | 'assignment' | 'api-concurrency'
 type ConfigWriteReceipt = Awaited<ReturnType<typeof patchRuntimeAssignment>>
 
 function configCommitWarnings(receipt: CommittedRuntimeTomlConfig, kind: ConfigWriteKind): string[] {
@@ -315,6 +316,11 @@ export function LanesTab(props: WorkspaceViewProps) {
     readonly label: string
   } | null>(null)
   const [laneCasConflict, setLaneCasConflict] = useState<string | null>(null)
+  const [concurrencyDraft, setConcurrencyDraft] = useState<{
+    runtimeId: string
+    value: string
+    source: LaneConfigSource
+  } | null>(null)
 
   // Exact Output pagination & filter state
   const [runKindFilter, setRunKindFilter] = useState<'all' | LaneRunKind>('all')
@@ -348,7 +354,8 @@ export function LanesTab(props: WorkspaceViewProps) {
   }
 
   const laneEditActiveRef = useRef(false)
-  laneEditActiveRef.current = lanePreview !== null || laneEditor !== null || laneDeleteConfirm !== null || busy === 'lane-apply'
+  laneEditActiveRef.current = lanePreview !== null || laneEditor !== null || laneDeleteConfirm !== null
+    || concurrencyDraft !== null || busy === 'lane-apply'
 
   const loadFailover = (forceProbe = false, reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
@@ -943,6 +950,10 @@ export function LanesTab(props: WorkspaceViewProps) {
         setLaneCasConflict(detail)
       } else if (!dispatched || refusal) {
         setBanner({ kind: 'err', text: `runtime.toml 변경이 거절됐어요. ${detail}` })
+        if (kind === 'api-concurrency' && error instanceof ApiRequestError && error.status === 409) {
+          setConcurrencyDraft(null)
+          loadFailover(false, 'manual')
+        }
       } else {
         setBanner({ kind: 'err', text: `runtime.toml의 저장 여부를 확인하지 못했어요. 현재 설정을 다시 읽어요. ${detail}` })
         loadFailover(false, 'manual')
@@ -979,6 +990,25 @@ export function LanesTab(props: WorkspaceViewProps) {
     if (!targetRoute) return
     await runConfigWrite('routing', (options) => patchRuntimeRouting('default', targetRoute, options),
       `기본 라우트 ${targetRoute}를 runtime.toml에 저장했어요.`)
+  }
+
+  const handleSaveApiConcurrency = async (event: Event) => {
+    event.preventDefault()
+    const draft = concurrencyDraft
+    if (!draft || !isCurrentLaneSource(draft.source)) return
+    const limit = Number(draft.value)
+    if (!Number.isSafeInteger(limit) || limit <= 0) return
+    await runConfigWrite('api-concurrency', (options) => patchRuntimeApiConcurrency(
+      draft.runtimeId, limit, draft.source.sourceRevision, {
+        ...options,
+        beforeDispatch: () => {
+          if (!isCurrentLaneSource(draft.source)) throw new Error('런타임 설정이 바뀌었어요. 모델을 다시 선택하세요.')
+          options.beforeDispatch?.()
+        },
+      },
+    ), `제공자 계정의 동시 실행 한도를 ${limit}으로 저장했어요.`, () => {
+      setConcurrencyDraft(null)
+    })
   }
 
   const handleSaveAssignment = async (ev: Event) => {
@@ -1362,6 +1392,43 @@ export function LanesTab(props: WorkspaceViewProps) {
                     </div>
                   </form>
 
+                  ${resolvedData?.runtimes.some(rt => rt.api_max_concurrent != null) && html`
+                    <form class="wka-card" onSubmit=${handleSaveApiConcurrency}
+                      style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                      <label>
+                        API 런타임 동시 실행 한도
+                        <select aria-label="동시 실행 한도를 변경할 API 런타임"
+                          value=${concurrencyDraft?.runtimeId ?? ''}
+                          disabled=${!rawConfig || busy !== null}
+                          onInput=${(event: Event) => {
+                            const runtimeId = (event.target as HTMLSelectElement).value
+                            const limit = runtimeById.get(runtimeId)?.api_max_concurrent
+                            setConcurrencyDraft(rawConfig && limit != null
+                              ? { runtimeId, value: String(limit), source: rawConfig } : null)
+                          }}>
+                          <option value="">런타임 선택</option>
+                          ${resolvedData.runtimes.filter(rt => rt.api_max_concurrent != null).map(rt => html`
+                            <option key=${rt.id} value=${rt.id}>${rt.id} · ${rt.api_max_concurrent}</option>
+                          `)}
+                        </select>
+                      </label>
+                      <span>같은 제공자 계정의 API 런타임이 이 한도를 공유해요.</span>
+                      ${concurrencyDraft && !isCurrentLaneSource(concurrencyDraft.source) && html`
+                        <span role="status">설정이 바뀌었어요. 다른 항목을 선택했다가 다시 선택하세요.</span>
+                      `}
+                      <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+                        <input type="number" min="1" step="1" required aria-label="동시 실행 한도"
+                          disabled=${!concurrencyDraft || busy !== null}
+                          value=${concurrencyDraft?.value ?? ''}
+                          onInput=${(event: Event) => {
+                            const value = (event.target as HTMLInputElement).value
+                            setConcurrencyDraft(draft => draft ? { ...draft, value } : null)
+                          }} />
+                        <button type="submit" class="btn-primary"
+                          disabled=${busy !== null || !concurrencyDraft || !isCurrentLaneSource(concurrencyDraft.source)}>적용</button>
+                      </div>
+                    </form>
+                  `}
                   <form class="wka-card" onSubmit=${handleSaveAssignment} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>Keeper 런타임 할당 (/runtime/config/assignment)</h3>

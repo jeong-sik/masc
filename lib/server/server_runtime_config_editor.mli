@@ -5,6 +5,7 @@
     answer names it. *)
 type runtime_config_write_operation =
   | Runtime_config_raw_save
+  | Runtime_config_api_concurrency of string * int
   | Runtime_config_routing of
       Server_dashboard_runtime_request.runtime_route_lane * string option
   | Runtime_config_routing_list of

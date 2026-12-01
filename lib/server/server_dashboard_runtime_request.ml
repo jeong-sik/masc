@@ -67,6 +67,7 @@ let parse_runtime_route_lane lane =
             lane))
 
 type runtime_route_body =
+  | Runtime_route_api_concurrency of string * int * string
   | Runtime_route_runtime_id of runtime_route_lane * string option
   | Runtime_route_runtime_ids of runtime_route_lane * string list
   | Runtime_route_named_lane_set_if_revision of string * string list * string
@@ -266,6 +267,17 @@ let parse_append_route_body json lane =
 let parse_runtime_route_body body_str =
   Result.bind (Server_json_object_body.fields body_str) (fun fields ->
       let json = `Assoc fields in
+      match Json_util.assoc_member_opt "action" json with
+      | Some (`String "api_concurrency") ->
+        let open Result.Syntax in
+        let* runtime_id = required_string_field json "runtime_id" in
+        let* revision = expected_source_revision json in
+        (match Json_util.assoc_member_opt "max_concurrent" json, revision with
+         | Some (`Int limit), Some revision when limit > 0 ->
+           Ok (Runtime_route_api_concurrency (runtime_id, limit, revision))
+         | Some (`Int limit), None when limit > 0 -> Error "expected_source_revision required"
+         | _ -> Error "max_concurrent must be a positive integer")
+      | _ ->
       (match required_string_field json "lane", parse_runtime_lane_action json with
        | (Error _ as err), _ -> err
        | Ok _, (Error _ as err) -> err

@@ -132,6 +132,7 @@ type lane_action =
       quarantine_id : string;
     }
   | Lane_raw_preview
+  | Lane_api_concurrency of { runtime_id : string; max_concurrent : int }
 
 type addon_action =
   | Addon_attach of {
@@ -443,6 +444,7 @@ let lane_action_rank = function
   | Lane_quarantines _ -> 9
   | Lane_quarantine_recover _ -> 10
   | Lane_raw_preview -> 11
+  | Lane_api_concurrency _ -> 12
 
 let equal_move_dir a b =
   match (a, b) with
@@ -486,6 +488,9 @@ let equal_lane_action a b =
         && String.equal x.candidate_id y.candidate_id
         && String.equal x.quarantine_id y.quarantine_id
     | Lane_raw_preview, Lane_raw_preview -> true
+    | Lane_api_concurrency x, Lane_api_concurrency y ->
+        String.equal x.runtime_id y.runtime_id
+        && Int.equal x.max_concurrent y.max_concurrent
     | ( Lane_create _
       | Lane_remove _
       | Lane_rename _
@@ -497,7 +502,8 @@ let equal_lane_action a b =
       | Lane_run_inspect _
       | Lane_quarantines _
       | Lane_quarantine_recover _
-      | Lane_raw_preview ),
+      | Lane_raw_preview
+      | Lane_api_concurrency _ ),
       _ ->
         false
 
@@ -919,8 +925,8 @@ let all : spec list =
     mk Cmd_lane "/lane"
       ~arg_hint:
         (Say.make
-           ~ko:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview> ..."
-           ~en:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview> ...")
+           ~ko:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency> ..."
+           ~en:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency> ...")
       ~ko:"런타임 페일오버·Exact 레인 CRUD/재정렬, 실행 드릴다운, 격리 복구"
       ~en:"Failover/Exact lane CRUD & reorder, run drill-down, quarantine recovery"
       Slash_interaction;
@@ -1435,12 +1441,22 @@ let parse raw =
             invalid
               ~expected:
                 (Say.literal
-                   "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview")
+                   "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency")
               ""
         | Some raw_arg -> (
             let sub_raw, rest = split_command_and_arg raw_arg in
             let sub = String.lowercase_ascii sub_raw in
             match (sub, rest) with
+            | "concurrency", args ->
+                let expected = Say.literal "concurrency <runtime-id> <positive-integer>" in
+                (match args with
+                | None -> invalid ~expected ""
+                | Some a ->
+                    let runtime_id, value = split_first_token a in
+                    match Option.bind value int_of_string_opt with
+                    | Some max_concurrent when max_concurrent > 0 ->
+                        Ok (Lane (Lane_api_concurrency { runtime_id; max_concurrent }))
+                    | Some _ | None -> invalid ~expected a)
             | "create", Some a -> (
                 let lane, rids_opt = split_first_token a in
                 match rids_opt with
@@ -1687,7 +1703,7 @@ let parse raw =
                 invalid
                   ~expected:
                     (Say.literal
-                       "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview")
+                       "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency")
                   other))
     | "/addon" -> (
         let invalid ~expected got =
@@ -2289,6 +2305,7 @@ let complete ~prefix =
             "quarantines";
             "recover";
             "raw-preview";
+            "concurrency";
           ]
     | "/addon" ->
         complete_args ~cmd ~arg_prefix

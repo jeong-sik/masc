@@ -7,8 +7,8 @@ module Wiki = Server_dashboard_http_wiki
 
 type response = Server_shared_http.response
 
-let failure ?field code message : response =
-  Env.error_status code, Env.error_json ?field ~code message
+let failure code message : response =
+  Env.error_status code, Env.error_json ~code message
 ;;
 
 let not_found = failure Env.Not_found "Not found."
@@ -121,7 +121,7 @@ let pages ?now config ~base_path ~tag : response =
 let search ?now config ~base_path ~query ~limit : response =
   let query = String.trim query in
   if String.equal query ""
-  then failure ~field:"q" Env.Invalid_param "query parameter q is required"
+  then Wiki.search_without_words
   else (
     let limit = clamp ~min_v:1 ~max_v:Wiki.max_search_limit limit in
     let* readable = readable_chosen config ~base_path in

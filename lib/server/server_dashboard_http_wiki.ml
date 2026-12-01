@@ -395,6 +395,12 @@ let error_result ?field ?extra code message =
   Error (Env.error_status code, Env.error_json ?field ?extra ~code message)
 ;;
 
+(* The answer of every wiki search that has no words. *)
+let search_without_words =
+  ( Env.error_status Env.Invalid_param
+  , Env.error_json ~field:"q" ~code:Env.Invalid_param "query parameter q is required" )
+;;
+
 let list_json ?now ?tag ?source ?(sort = Sort_title) ~base_path () =
   (* Read log before pages, mirroring Tool_wiki.handle_lint consistency order. *)
   match read_log_raw ~base_path with
@@ -756,7 +762,7 @@ let max_search_limit = 100
 let search_json ?now ?(limit = default_search_limit) ~base_path ~query () =
   let query = String.trim query in
   if String.equal query ""
-  then error_result ~field:"q" Env.Invalid_param "query parameter q is required"
+  then Error search_without_words
   else (
     let limit = Server_utils.clamp ~min_v:1 ~max_v:max_search_limit limit in
     match load_pages ~base_path with

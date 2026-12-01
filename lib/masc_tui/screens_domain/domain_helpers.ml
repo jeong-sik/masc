@@ -381,7 +381,8 @@ let draw_observed_placeholder ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?b
                 else Say.literal ""
               in
               Say.concat ~sep:""
-                [ Say.make ~ko:"조회 실패: " ~en:"Fetch failed: "; Say.literal reason; retry ],
+                [ Say.literal (Glyph.to_utf8 Glyph.Live_failing ^ " ");
+                  Say.make ~ko:"조회 실패: " ~en:"Fetch failed: "; Say.literal reason; retry ],
               Theme.Status_critical
         in
         let cy = rect.y + (rect.h / 2) in

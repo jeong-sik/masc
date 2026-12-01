@@ -238,7 +238,9 @@ let draw_observed_empty grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang obs
           | Some notice -> notice, Theme.Status_attention
           | None ->
               let reason = scrub_secrets_in_text failure.reason in
-              Say.make ~ko:("조회 실패: " ^ reason) ~en:("Fetch failed: " ^ reason),
+              let prefix = Glyph.to_utf8 Glyph.Live_failing ^ " " in
+              Say.make ~ko:(prefix ^ "조회 실패: " ^ reason)
+                ~en:(prefix ^ "Fetch failed: " ^ reason),
               Theme.Status_critical
         in
         Card.draw_left_rail ~bg ~tone grid ~x:px ~y:py ~h:1 ~theme;

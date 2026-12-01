@@ -58,6 +58,7 @@ describe('parseGateConnectorsResponse', () => {
     const targets = [
       { target_kind: 'channel', target_id: '1001', keeper_name: 'alpha', trigger: null, unmentioned: 'wake' },
       { target_kind: 'server', target_id: '2002', keeper_name: 'beta', trigger: 'mention_only', unmentioned: 'ignore' },
+      { target_kind: 'channel', target_id: '3003', keeper_name: 'gamma', trigger: null, unmentioned: 'passive' },
     ]
     const { connectors } = parseGateConnectorsResponse({
       connectors: [{ ...discordRow, configured_targets: targets }, slackRow],
@@ -81,6 +82,10 @@ describe('parseGateConnectorsResponse', () => {
     [
       'a target of an unknown kind',
       { ...discordRow, configured_targets: [{ target_kind: 'guild', target_id: '1', keeper_name: 'a', trigger: null, unmentioned: 'wake' }] },
+    ],
+    [
+      'a target with an unknown unmentioned value',
+      { ...discordRow, configured_targets: [{ target_kind: 'channel', target_id: '1', keeper_name: 'a', trigger: null, unmentioned: 'silent' }] },
     ],
     [
       'a target without its stance',

@@ -30,7 +30,8 @@ type row =
   }
 
 val default_stance : stance
-(** Inherit the trigger policy and wake on the rest. *)
+(** The stance of a new row: inherit the trigger policy and record the rest as
+    passive rows. A stored row names its own [unmentioned]. *)
 
 val target_kind : target -> string
 (** ["channel"] or ["server"], as stored. *)

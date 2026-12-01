@@ -17,6 +17,14 @@ export const TRIGGER_CHOICES: readonly { readonly value: string; readonly label:
   { value: 'all', label: 'all' },
 ]
 
+// Per value: what the form offers and what a bound row says it does with a
+// message that does not mention the Keeper.
+export const UNMENTIONED_TEXT: Readonly<Record<Unmentioned, { readonly choice: string; readonly row: string }>> = {
+  passive: { choice: '기록만 (부를 때 읽음)', row: '멘션 없는 글은 기록만' },
+  wake: { choice: 'Keeper에게 알림', row: '멘션 없는 글도 Keeper에게 알림' },
+  ignore: { choice: '버림', row: '멘션 없는 글은 버림' },
+}
+
 export interface BindForm {
   readonly connectorId: string
   // Only Discord sends targets, so only its form has a kind and a stance.
@@ -36,7 +44,8 @@ export function emptyBindForm(row: Pick<GateConnectorRow, 'connector_id' | 'targ
     targetId: '',
     keeperName: '',
     trigger: '',
-    unmentioned: 'wake',
+    // The server's default for a new binding.
+    unmentioned: 'passive',
   }
 }
 
@@ -73,8 +82,7 @@ export function targetLabel(kind: TargetKind, id: string): string {
 
 export function stanceLabel(row: Pick<GateConnectorTarget, 'trigger' | 'unmentioned'>): string {
   const trigger = row.trigger ?? '커넥터 설정'
-  const unmentioned = row.unmentioned === 'wake' ? '멘션 없는 글도 Keeper에게 알림' : '멘션 없는 글은 버림'
-  return `트리거 ${trigger} · ${unmentioned}`
+  return `트리거 ${trigger} · ${UNMENTIONED_TEXT[row.unmentioned].row}`
 }
 
 const INPUT_STYLE = {
@@ -133,8 +141,7 @@ export function ConnectorBindForm(
           onChange=${(e: Event) => onChange({ ...form, unmentioned: (e.target as HTMLSelectElement).value as Unmentioned })}
           style=${INPUT_STYLE}
         >
-          <option value="wake">Keeper에게 알림</option>
-          <option value="ignore">버림</option>
+          ${(Object.keys(UNMENTIONED_TEXT) as Unmentioned[]).map((value) => html`<option key=${value} value=${value}>${UNMENTIONED_TEXT[value].choice}</option>`)}
         </select>
       `}
       <button type="submit" class="btn-primary" disabled=${!canSubmitBind(form)}>바인딩</button>

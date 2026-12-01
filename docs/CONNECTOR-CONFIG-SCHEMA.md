@@ -69,7 +69,10 @@ channel → keeper object.
 
 `target.kind` is `channel` or `server`. `trigger` takes the values of
 `[discord].trigger_policy` and is absent when the row inherits it.
-`unmentioned` is `wake` or `ignore`. An unknown field or value, a repeated
+`unmentioned` is what the row does with a message that does not start a turn:
+`passive` records it as conversation the Keeper reads when it is next called
+there, without queueing or waking anything; `wake` records it and wakes the
+Keeper; `ignore` drops it. An unknown field or value, a repeated
 target, and the former object shape are decode errors: the connector status
 reports them and no row answers until the file is rewritten. Upgrading from
 the former shape: move the old `bindings.json` away (or delete it) before
@@ -83,13 +86,27 @@ channel row answers it.
 
 - A row's `trigger` replaces the connector policy for its messages. A bound
   direct message without one starts a turn on every message a person wrote.
-- A bound message that does not start a turn is recorded and queued for the
-  Keeper (`wake`) or dropped without a record (`ignore`).
+- A bound message that does not start a turn is recorded as conversation
+  (`passive`), recorded and queued for the Keeper (`wake`), or dropped without
+  a record (`ignore`). The next turn of the same channel or thread quotes up to
+  eight passive messages that no succeeded turn has read; `keeper_surface_read`
+  returns all of them.
+- Under `mention_only` and `mention_or_thread`, a reply with the reply ping on
+  to a message the bot account posted calls the bot as an `@mention` typed in
+  the text does. Keepers and the operator post through that one account, so the
+  replied-to message need not be the answering Keeper's: the row that answers
+  the channel picks the Keeper, as it does for a mention. A reply with the ping
+  off and no typed `@mention` does not call the bot: outside a thread under
+  `mention_or_thread`, or anywhere under `mention_only`, it starts no turn. A
+  bot or webhook starts no turn by a mention or a reply under `all`,
+  `mention_only` or `mention_or_thread`. A message that starts no turn follows
+  the row's `unmentioned` value, so on a `passive` row it does not wake the
+  Keeper.
 
 HTTP. Every connector takes `{"channel_id", "keeper_name"}`. Discord also takes
 `target_kind` (`channel` or `server`) with `target_id` in place of
 `channel_id`, and the row's `trigger` and `unmentioned`; both are optional and
-default to inheriting the policy and `wake`. Binding a channel or server again
+default to inheriting the policy and `passive`. Binding a channel or server again
 replaces its row, stance included. `unbind` takes `channel_id` or
 `target_kind` with `target_id`, and `keeper_name` to remove the row only while
 that Keeper owns it. Another connector given `target_kind`, `target_id`,

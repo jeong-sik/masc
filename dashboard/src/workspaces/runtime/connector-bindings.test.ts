@@ -21,7 +21,7 @@ describe('bindRequestBody', () => {
       target_kind: 'server',
       target_id: '2002',
       keeper_name: 'luna',
-      unmentioned: 'wake',
+      unmentioned: 'passive',
     })
     expect(bindRequestBody({ ...discordForm, targetId: '1001', trigger: 'all', unmentioned: 'ignore' })).toEqual({
       target_kind: 'channel',
@@ -56,5 +56,6 @@ describe('labels', () => {
     expect(targetLabel('channel', '1001')).toBe('채널 1001')
     expect(stanceLabel({ trigger: null, unmentioned: 'wake' })).toBe('트리거 커넥터 설정 · 멘션 없는 글도 Keeper에게 알림')
     expect(stanceLabel({ trigger: 'all', unmentioned: 'ignore' })).toBe('트리거 all · 멘션 없는 글은 버림')
+    expect(stanceLabel({ trigger: null, unmentioned: 'passive' })).toBe('트리거 커넥터 설정 · 멘션 없는 글은 기록만')
   })
 })

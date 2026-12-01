@@ -6066,6 +6066,8 @@ let binding_stance_label ~lang (stance : Wire_runtime.binding_stance) =
     match stance.unmentioned with
     | Wire_runtime.Unmentioned_wake ->
         Say.resolve lang (Say.make ~ko:"깨움" ~en:"wake")
+    | Wire_runtime.Unmentioned_passive ->
+        Say.resolve lang (Say.make ~ko:"기록" ~en:"passive")
     | Wire_runtime.Unmentioned_ignore ->
         Say.resolve lang (Say.make ~ko:"무시" ~en:"ignore")
   in

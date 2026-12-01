@@ -49,9 +49,11 @@ val select :
     The trigger's own id is the upper bound. Discord message ids order by
     creation time and the id is already part of the accepted operation. The
     Discord server layer lists a passive write before it takes the next gateway
-    event and a triggered turn runs the listed writes before it reads, so the
-    rows of messages handled before a trigger are in the transcript the turn
-    selects from. A
+    event and a triggered turn runs the listed writes before it reads, so while
+    that process keeps running the rows of messages handled before a trigger
+    are in the transcript the turn selects from. The list is in memory: a
+    trigger that runs after a restart is quoted without a row that had not been
+    written, and nothing says so. A
     passive row of an older message that is written after a turn selected is
     appended after the read position, so the next trigger quotes it. The one
     row this never quotes is a newer message that sits before an older,

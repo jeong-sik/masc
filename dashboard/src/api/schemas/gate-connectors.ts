@@ -41,7 +41,7 @@ const ConnectorTargetSchema = object({
   target_id: NonBlankString,
   keeper_name: NonBlankString,
   trigger: nullable(NonBlankString),
-  unmentioned: picklist(['wake', 'ignore']),
+  unmentioned: picklist(['wake', 'passive', 'ignore']),
 })
 
 const ConnectorRowSchema = object({

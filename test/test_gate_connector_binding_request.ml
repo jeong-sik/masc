@@ -66,9 +66,9 @@ let test_other_connectors_refuse_discord_fields () =
 ;;
 
 let test_discord_channel_form_keeps_the_default_stance () =
-  check string "legacy body" "channel:C1 -> luna (trigger=inherit unmentioned=wake)"
+  check string "legacy body" "channel:C1 -> luna (trigger=inherit unmentioned=passive)"
     (bind ~connector:discord {|{"channel_id":"C1","keeper_name":"luna"}|});
-  check string "kind and id" "channel:C1 -> luna (trigger=inherit unmentioned=wake)"
+  check string "kind and id" "channel:C1 -> luna (trigger=inherit unmentioned=passive)"
     (bind ~connector:discord
        {|{"target_kind":"channel","target_id":"C1","keeper_name":"luna"}|})
 ;;
@@ -77,9 +77,14 @@ let test_discord_server_row_with_a_stance () =
   check string "server" "server:G1 -> luna (trigger=mention_only unmentioned=ignore)"
     (bind ~connector:discord
        {|{"target_kind":"server","target_id":"G1","keeper_name":"luna","trigger":"mention_only","unmentioned":"ignore"}|});
-  check string "channel with a stance" "channel:C1 -> luna (trigger=all unmentioned=wake)"
+  check string "channel with a trigger" "channel:C1 -> luna (trigger=all unmentioned=passive)"
     (bind ~connector:discord {|{"channel_id":"C1","keeper_name":"luna","trigger":"all"}|});
-  check string "null and blank inherit" "server:G1 -> luna (trigger=inherit unmentioned=wake)"
+  check string "wake is asked for by name" "channel:C1 -> luna (trigger=inherit unmentioned=wake)"
+    (bind ~connector:discord {|{"channel_id":"C1","keeper_name":"luna","unmentioned":"wake"}|});
+  check string "passive by name" "server:G1 -> luna (trigger=inherit unmentioned=passive)"
+    (bind ~connector:discord
+       {|{"target_kind":"server","target_id":"G1","keeper_name":"luna","unmentioned":"passive"}|});
+  check string "null and blank inherit" "server:G1 -> luna (trigger=inherit unmentioned=passive)"
     (bind ~connector:discord
        {|{"target_kind":"server","target_id":"G1","keeper_name":"luna","trigger":null,"unmentioned":" "}|})
 ;;
@@ -95,8 +100,8 @@ let test_discord_refuses_what_it_cannot_read () =
   refused "target_id is required" {|{"target_kind":"server","keeper_name":"luna"}|};
   refused "target_kind must be channel or server"
     {|{"target_kind":"guild","target_id":"G1","keeper_name":"luna"}|};
-  refused "unmentioned must be ignore or wake"
-    {|{"channel_id":"C1","keeper_name":"luna","unmentioned":"passive"}|};
+  refused "unmentioned must be ignore, passive or wake"
+    {|{"channel_id":"C1","keeper_name":"luna","unmentioned":"silent"}|};
   refused "channel_id is required" {|{"keeper_name":"luna"}|};
   refused "keeper_name is required" {|{"channel_id":"C1"}|};
   refused "channel_id must be a string" {|{"channel_id":12,"keeper_name":"luna"}|};

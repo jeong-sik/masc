@@ -548,7 +548,7 @@ let test_status_lists_every_row_with_its_stance () =
              [ "target_kind"; "target_id"; "keeper_name"; "trigger"; "unmentioned" ])
     in
     check (list (list string)) "channels first, then servers, each with its stance"
-      [ [ "channel"; "channel-1"; "luna"; "null"; "wake" ]
+      [ [ "channel"; "channel-1"; "luna"; "null"; "passive" ]
       ; [ "server"; "guild-1"; "alpha"; "all"; "ignore" ]
       ]
       (rows "configured_targets");

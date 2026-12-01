@@ -20,7 +20,7 @@ type row =
   ; stance : stance
   }
 
-let default_stance = { trigger = None; unmentioned = Wake }
+let default_stance = { trigger = None; unmentioned = Passive }
 
 let target_kind = function
   | Channel _ -> "channel"

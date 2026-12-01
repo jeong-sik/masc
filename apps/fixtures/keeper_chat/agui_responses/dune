@@ -1,0 +1,58 @@
+;; Keeper chat responses recorded for the AG-UI 1.0 order test
+;; (RFC-agui-1-0-conformance D1 「순서 시험」). Each file is what the route
+;; writes to a client that attaches after the operation settled: the head,
+;; the journal's replay, then the run's end from the record. The emitter
+;; stops when the targets and its case list differ.
+;;
+;; The check alias diffs every file against a fresh write and runs the order
+;; checker over the committed files.
+
+(rule
+ (targets
+  one_turn.sse.gen
+  continuation_two_turns.sse.gen
+  cancelled_in_queue.sse.gen
+  cancelled_after_gate_turn.sse.gen
+  provider_retry.sse.gen
+  failed_in_turn.sse.gen)
+ (action
+  (run
+   %{exe:../../../../test/keeper_chat_wire/emit_agui_responses.exe}
+   %{targets})))
+
+(rule
+ (alias check)
+ (action
+  (diff one_turn.sse one_turn.sse.gen)))
+
+(rule
+ (alias check)
+ (action
+  (diff continuation_two_turns.sse continuation_two_turns.sse.gen)))
+
+(rule
+ (alias check)
+ (action
+  (diff cancelled_in_queue.sse cancelled_in_queue.sse.gen)))
+
+(rule
+ (alias check)
+ (action
+  (diff cancelled_after_gate_turn.sse cancelled_after_gate_turn.sse.gen)))
+
+(rule
+ (alias check)
+ (action
+  (diff provider_retry.sse provider_retry.sse.gen)))
+
+(rule
+ (alias check)
+ (action
+  (diff failed_in_turn.sse failed_in_turn.sse.gen)))
+
+(rule
+ (alias check)
+ (deps
+  (glob_files *.sse))
+ (action
+  (run %{exe:../../../../test/agui_schema/agui_order_check.exe} %{deps})))

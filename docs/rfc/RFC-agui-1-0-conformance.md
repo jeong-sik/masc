@@ -159,6 +159,14 @@ related: []
     - message·tool call·reasoning 은 열고 닫는다. 열지 않은 id 에 content·end 를 보내지 않는다. 같은 id 를 두 번 열지 않는다.
     - 닫힌 run 뒤에는 `RUN_STARTED` 만 온다. `RUN_FINISHED` 뒤의 늦은 `RUN_ERROR` 는 예외다.
   - 녹화하는 응답: 턴 하나, continuation 으로 턴 둘, 큐에서 취소, 턴 중 provider 재시도, 턴 중 실패.
+    - 큐 취소는 둘이다. 턴 전에 취소한 것과, gate 승인을 기다리는 턴 뒤에 취소한 것이다(`Requeue_continuation` 으로 턴을 돌린 operation 도 `Cancelled` 가 된다).
+    - 턴 중 실패는 tool call 인자가 오는 중에 stream 이 끊긴다. journal 에 `TOOL_CALL_END` 와 message stop 이 없다.
+    - 응답은 끝난 operation 에 다시 붙은 클라이언트가 받는 것이다. route 의 `serve_accepted_chat` 이 머리, journal 전체의 재생, 기록으로 만든 끝을 붙인다. journal 은 route 가 턴을 쓰는 순서대로 손으로 쓰고(`test/keeper_chat_wire/agui_turn_events.ml`), journal codec 을 한 번 지나게 한다.
+    - 파일은 `apps/fixtures/keeper_chat/agui_responses/<case>.sse` 다. `check` 가 새로 만든 응답과 비교하고, 커밋된 파일에 순서 검사기를 돌린다.
+    - live 길(settle hook, heartbeat)이 끝을 넣는 순서와 실서버 녹화는 이 시험 밖이다.
+  - 검사기: `test/agui_schema/agui_order.ml`. 위 세 규칙과 `streaming.md` 「Open, content, close」를 본다. masc 규칙 둘을 더 본다.
+    - id 는 한 응답에서 한 번만 연다. 1.0 은 닫힌 message 를 다시 열어 덧붙이는 것을 허용하지만, masc 는 다시 열지 않으므로 두 번째 열기는 중복이다.
+    - 기록한 응답은 run 이 닫힌 채로 끝난다. 1.0 은 끝 전에 끊긴 stream 을 잘린 것으로 보고 틀렸다고 하지 않는다.
 - 도는 곳: 필수 `type-check`(`dune build --root . @check`)다.
   - fixture 어긋남 규칙(`apps/fixtures/keeper_chat/dune`)은 네이티브 생성물 규칙처럼 `check` alias 에 둔다.
   - 스키마 검사기는 OCaml 이다(Q4). `test/agui_schema` 의 JSON Schema 2020-12 검사기는 이 스키마가 쓰는 키워드만 받는다. 모르는 키워드가 나오면 스키마 컴파일이 실패한다. `pattern` 은 ECMA-262 문법 가운데 검사기가 아는 부분만 받는다.
@@ -479,6 +487,7 @@ related: []
    - 층 2-c: fixture 를 생성자마다 채우고 frame 시험과 순서 시험을 켠다.
      - 첫 PR: Q5(`TOOL_CALL_ARGS` 는 `delta` 만, 덮어쓰기는 `masc.KEEPER_TOOL_CALL_ARGS_REPLACED`)와 스키마 시험을 `check` 로 옮기기.
      - 둘째 PR: CUSTOM 이름마다 projection 으로 만든 fixture(이름 32개, fixture 모두 62개).
+     - 셋째 PR: 순서 검사기와 기록한 응답 6개.
      - TUI `fleet_store` 는 응답 머리의 끝 상태(`Succeeded`·`Failed`·`Cancelled`)로 stream 을 닫고, 뒤에 오는 재생 frame 을 받지 않는다. 이 RFC 전부터 있던 동작이고 「응답 머리의 끝 상태로는 run 을 닫지 않는다」와 다르다. 순서 시험을 켤 때 TUI 를 run 끝에서 닫게 고친다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**

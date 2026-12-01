@@ -1,10 +1,7 @@
 (include_subdirs no)
 
-;; Pure Turn FSM library — the agent turn-cycle state machine carved out of
-;; lib/keeper/keeper_turn_fsm.ml. Neutral: depends only on masc_types
-;; (Masc_domain) + ppx_tla; ZERO Keeper_* deps. Keeper depends on this lib,
-;; never the reverse. (wrapped false) keeps the bare `Turn_fsm` module name so
-;; the keeper-side shim can `include Turn_fsm`.
+;; The pure state machine uses the standard library. ppx_tla generates its
+;; state metadata at preprocessing time. Keeper emission is in the masc library.
 
 (library
  (name masc_turn)

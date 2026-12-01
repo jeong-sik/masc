@@ -3232,6 +3232,7 @@
 (include stanzas/test_keeper_turn_helpers_side_effect_metric.inc)
 
 (include stanzas/test_keeper_transition_audit_types.inc)
+(include stanzas/test_turn_fsm.inc)
 
 (include stanzas/test_keeper_path_rejection.inc)
 (include stanzas/test_keeper_path_containment_objective.inc)

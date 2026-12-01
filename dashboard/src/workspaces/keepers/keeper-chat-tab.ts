@@ -227,7 +227,11 @@ type KeeperMessagesState = {
  *  its tool stops offering the approval. */
 function settleToolAtRunEnd(tc: ChatToolBlock): ChatToolBlock {
   return tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
-    ? { ...tc, status: tc.executionId || tc.result !== undefined ? 'completed' : 'interrupted' }
+    ? {
+        ...tc,
+        status: tc.executionId || tc.result !== undefined ? 'completed' : 'interrupted',
+        progressLabel: undefined,
+      }
     : tc
 }
 

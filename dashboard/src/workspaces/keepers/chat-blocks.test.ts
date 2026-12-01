@@ -679,6 +679,8 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       expect(card).not.toBeNull()
       const tones = Array.from(card!.querySelectorAll('summary .kp-pill')).map(pill => pill.getAttribute('data-tone'))
       expect(tones).toEqual(['bad', 'bad'])
+      expect(card!.querySelector('summary')?.textContent).toContain('중단됨')
+      expect(card!.querySelector('summary')?.textContent).not.toContain('Run make clean?')
     })
   })
 })

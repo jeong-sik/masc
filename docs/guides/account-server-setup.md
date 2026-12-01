@@ -27,6 +27,8 @@ signed in. Two other guides go on from there:
   service credential reads no post detail, hearth, sub-board, artifact or
   attachment there. The account server takes no Board write; an Admin edits
   wiki pages.
+- With a `shared_source` in `config.json`, members read what another
+  installation chose to share instead, read only (step 8).
 - The dashboard there previews an HTML artifact without its `<style>`
   blocks, which the page's `style-src 'self'` refuses; `style` attributes
   and attachment images show. An older `/api/v1/media/` link, in an
@@ -337,6 +339,108 @@ signed in: its panels 초대 링크 (invitations), 허용 목록 (the allowlist)
   and no list shows the account.
 - Once a key was replaced, 0.73.1 and earlier builds do not read the
   records.
+
+## 8. Show the records of another installation
+
+The account server can show its members what another installation chose to
+share: Board posts and their comments, wiki pages, published artifacts and
+attachments, read only. That installation, the source below, can be your
+single-user server. Both run on one machine, and the source runs a release
+that has the shared routes. With a source, the account server shows no Board,
+wiki page, artifact or attachment of its own base path.
+
+On the source:
+
+- Name what to share in `<source base>/.masc/config/runtime.toml`. Nothing
+  is shared until a list names it.
+
+  ```toml
+  [share]
+  board_hearths = []   # a sub-board's slug is a hearth too
+  wiki_pages = []      # slug
+  artifacts = []       # artifact id
+  ```
+
+- Every post of a chosen hearth is shared with its comments, the later ones
+  too. A `Direct` post is never shared. Of a chosen artifact the current
+  revision is shared.
+- Whoever can post or comment in a chosen hearth, or edit a chosen wiki page,
+  can show the members any durable attachment whose digest they know: the
+  server does not check where an attached digest came from.
+- The server reads the table once, so restart it after an edit. An unknown
+  key, a value that is not a list of strings, an empty entry, a wiki slug no
+  page can have (`search` is one) or an id that is not an artifact id makes
+  every shared route answer 503 `share_config_invalid`, and the log of the
+  source names the cause.
+- Issue the credential the account server reads with:
+
+  ```sh
+  masc token shared-reader --base-path <source base>
+  ```
+
+  It prints the path of the file that holds the token,
+  `<source base>/.masc/auth/shared-reader.token`, readable by this user
+  only. Its role, `Reader`, has one permission, to read the shared routes.
+  The token does not expire. Running the command again replaces it, and
+  `masc token revoke shared-reader --base-path <source base>` closes it from
+  the next request. No other role's token is written to that file, so
+  `masc login --agent shared-reader` is refused.
+
+On the account server:
+
+- Add `shared_source` to `<base>/.masc/auth/config.json`:
+
+  ```json
+  "shared_source": {
+    "url": "http://127.0.0.1:<source port>",
+    "token_file": "<source base>/.masc/auth/shared-reader.token"
+  }
+  ```
+
+- `url` is an `http` origin on loopback (`localhost`, `127.0.0.0/8` or `::1`)
+  with its port, and with no user, path, query or fragment. `token_file` is
+  an absolute path that the user of the account server can read. The server
+  reads it at each request, so a new token needs no restart.
+- Restart the account server. A `url` or a `token_file` that breaks these
+  rules stops the boot, and the message names what to correct. The boot reads
+  no token and connects to nothing, so it starts while the source is down.
+  Its log says that it shows the shared records of the source.
+- The two servers run on one machine. `Reader` limits what the account
+  server reads through the source's routes. It does not keep an account
+  server that runs as the same user away from the source's files.
+
+What members see:
+
+- The Board, wiki pages and artifacts of the source that the lists name. The
+  dashboard says in the Knowledge view that it reads another installation
+  read only, and hides wiki editing, the lint and log views, the source
+  filter, the sort and this server's Memory. The source sends a wiki page's
+  title, tags, revision and body, its summary in the list, and no author,
+  dates, backlinks or link list. Wiki writes, the wiki log and lint answer
+  404 `not_shared`.
+- The source sends the account server no events, so an open screen does not
+  change by itself. The refresh button of the Board, wiki or artifact view
+  reads the list and the open item again. When the open item cannot be read
+  again, it stays on the screen with the error above it.
+- A durable attachment opens when a shared post, comment or wiki page
+  carries it, from `/api/v1/media/<sha256>` links too. A picture that only a
+  shared artifact points at does not load, and neither does a file of the
+  older media store.
+- A record the source does not share is a 404 `not_found`. When the source
+  is down or fails otherwise, a member reads 502
+  `shared_source_unavailable`, and so does a list on a source whose release
+  has no shared routes. When the source refuses the token, or the token file
+  cannot be read, a member reads 502 `shared_source_unauthorized`. The log
+  of the account server says why.
+- The source limits requests per client address (`MASC_RATE_LIMIT` per
+  second, bursts of `MASC_RATE_BURST`; 100 and 150 unless set), and every
+  request of the account server comes from one loopback address. The members
+  share that limit with the other clients of the source at that address.
+  Over it they read 502 `shared_source_unavailable`.
+
+To close the share, revoke the token on the source. To show the account
+server's own records again, take `shared_source` out of `config.json` and
+restart the account server.
 
 ## Try it on this machine first
 

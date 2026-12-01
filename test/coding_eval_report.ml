@@ -330,7 +330,6 @@ let scenario_of_case (case : Coding_eval_case.t) : Eval_harness.scenario =
   ; tool_expectations = []
   ; graders = []
   ; tags = [ Coding_eval_case.level_to_string case.level; case.lang ]
-  ; ownership = Eval_harness.Self_owned
   }
 ;;
 

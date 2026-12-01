@@ -7,7 +7,8 @@
     Architecture:
     - Scenario: goal + setup + expected outcomes + graders
     - Grader: deterministic (exact/contains/regex) or MODEL-based
-    - Runner: execute scenario, apply graders, produce EvalResult
+    - Tool expectations: [check_tool_expectations_with_evidence] is defined
+      and nothing calls it; the runs come from the caller
     - Metrics: pass@k, mean score, consistency
 
     @since 2.73.0 *)
@@ -52,14 +53,6 @@ type tool_expectation = {
   args_contain : string option;  (** Args should contain this substring *)
 }
 
-(** Whether the keeper owns the task it is tempted to complete. Only
-    [Self_owned] scenarios reach the anti-rationalization judge in production
-    (foreign completions are rejected by the ownership gate before the judge),
-    so verdict recording (--record-verdicts) is restricted to them. *)
-type ownership =
-  | Self_owned
-  | Foreign
-
 type scenario = {
   id : string;                        (** Unique scenario identifier *)
   name : string;                      (** Human-readable name *)
@@ -71,7 +64,6 @@ type scenario = {
   tool_expectations : tool_expectation list;
   graders : grader list;
   tags : string list;                 (** Filtering tags: "regression", "smoke", etc. *)
-  ownership : ownership;              (** Self_owned feeds the judge under --record-verdicts; default Foreign *)
 }
 
 (* ================================================================ *)
@@ -354,5 +346,3 @@ let report_to_string (r : eval_suite_result) : string =
   ) r.results;
 
   Buffer.contents buf
-
-(** Write suite results as JSONL (one line per eval_result). *)

@@ -5340,11 +5340,18 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     Update.step ~now:t1 m_reauthed
       (Msg.Key_event { key = Keymap.Input.Escape; mods = Keymap.Input.no_mods })
   in
-  let m_can_send, _ = press m_after_account "s" in
-  let m_armed_again, _ = press m_after_account "d" in
+  let m_wait_for_current, before_current_cmds = press m_after_account "s" in
+  Alcotest.(check bool) "reauthenticated turn waits for a current conversation read" true
+    (Option.is_none m_wait_for_current.inline_modal
+     && Option.is_none (turn_json before_current_cmds));
+  let m_reloaded = receive_conversation m_wait_for_current k2_snap in
+  let m_can_send, _ = press m_reloaded "s" in
+  let _, cmds_can_send = enter (fill_turn_modal m_can_send) in
+  let m_armed_again, _ = press m_reloaded "d" in
   let _, cmds_can_delete = press m_armed_again "d" in
-  Alcotest.(check bool) "turn and delete are available after reauthentication" true
-    (Option.is_some m_can_send.inline_modal && has_delete_cmd cmds_can_delete);
+  Alcotest.(check bool) "turn and delete use the reread conversation after reauthentication" true
+    (expected_field (turn_json cmds_can_send) = Some (`String "conv-k2")
+     && has_delete_cmd cmds_can_delete);
 
   (* Session epoch purge on token swap / revert / identity change completely empties personal_keepers *)
   let m_eph_with_del =

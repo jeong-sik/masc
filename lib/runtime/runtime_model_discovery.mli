@@ -23,6 +23,9 @@ type error = Invalid_connection | Credential_unavailable | Request_failed
   | Http_error of int | Invalid_response | Repeated_page
 val error_message : error -> string
 val connection_of_json : Yojson.Safe.t -> (connection, error) result
+val messages_model_list_uri : Uri.t -> Uri.t
+(** The model list for a Messages base URI. Retains the provider's path
+    prefix and avoids adding another [v1] or [models] segment. *)
 val discover_with : get:(url:string -> (string, error) result) -> connection ->
   (model list, error) result
 val resolve_credential : connection -> (Llm_provider.Secret.t, error) result

@@ -159,16 +159,26 @@ let with_catalog_image_input (connection : connection) (model : model) =
       | None, _ | Some _, Error _ -> None
     in
     {model with supports_image_input = catalog_capability}
+let model_list_base_path base =
+  let path = Uri.path base in
+  if String.ends_with ~suffix:"/" path then String.sub path 0 (String.length path - 1)
+  else path
+
+let messages_model_list_uri base =
+  let path = Uri.path base |> Masc_network_defaults.trim_trailing_slashes in
+  let path =
+    if String.ends_with ~suffix:"/models" path then path
+    else if String.ends_with ~suffix:"/v1" path then path ^ "/models"
+    else path ^ "/v1/models" in
+  Uri.with_path base path
+
 let discover_with ~get connection =
   if not (endpoint_valid connection.endpoint) then Error Invalid_connection else
   let base = Uri.of_string connection.endpoint in
-  let path = Uri.path base in
-  let path = if String.ends_with ~suffix:"/" path then String.sub path 0 (String.length path - 1) else path in
-  let suffix = match connection.protocol with
-    | Ollama -> "/api/tags"
-    | Openai -> "/models"
-    | Anthropic | Kimi -> if String.ends_with ~suffix:"/v1" path then "/models" else "/v1/models" in
-  let base = Uri.with_path base (path ^ suffix) in
+  let base = match connection.protocol with
+    | Ollama -> Uri.with_path base (model_list_base_path base ^ "/api/tags")
+    | Openai -> Uri.with_path base (model_list_base_path base ^ "/models")
+    | Anthropic | Kimi -> messages_model_list_uri base in
   let max_pages = 50 in
   let rec pages page_count seen cursor all =
     if page_count >= max_pages then Error Invalid_response else

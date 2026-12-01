@@ -1734,36 +1734,27 @@ let test_complete_transport_mock_emits_status () =
 
 (* ── Global metrics registry ──────────────────────────── *)
 
-let test_metrics_global_default_is_noop () =
-  let g = Metrics.get_global () in
-  (* Default state: the noop callbacks should not raise and should be
-     distinguishable by reference from a custom instance below. *)
-  g.on_cache_hit ~model_id:"m";
-  g.on_request_end ~model_id:"m" ~latency_ms:(Some 1);
-  g.on_http_status ~provider:"ollama" ~model_id:"m" ~status:200;
-  (* No side effects observable. *)
-  check bool "default global accepts noop calls" true true
-;;
-
-let test_metrics_global_set_and_get () =
-  let hits = ref 0 in
+let test_metrics_global_callbacks () =
   let previous = Metrics.get_global () in
-  (* Fun.protect guarantees the global is restored even if a check
-     assertion raises inside the body, preventing cross-test pollution
-     through the shared process-wide sink. *)
-  Fun.protect
-    ~finally:(fun () -> Metrics.set_global previous)
-    (fun () ->
-       let custom : Metrics.t =
-         { Metrics.noop with
-           on_http_status = (fun ~provider:_ ~model_id:_ ~status:_ -> incr hits)
-         }
-       in
-       Metrics.set_global custom;
-       let g = Metrics.get_global () in
-       g.on_http_status ~provider:"ollama" ~model_id:"m" ~status:429;
-       g.on_http_status ~provider:"glm" ~model_id:"m" ~status:429;
-       check int "global metric fired twice" 2 !hits)
+  previous.on_cache_hit ~model_id:"m";
+  previous.on_request_end ~model_id:"m" ~latency_ms:(Some 1);
+  previous.on_http_status ~provider:"ollama" ~model_id:"m" ~status:200;
+  let statuses = ref [] in
+  let custom : Metrics.t =
+    { Metrics.noop with
+      on_http_status = (fun ~provider ~model_id ~status ->
+        statuses := (provider, model_id, status) :: !statuses)
+    }
+  in
+  Fun.protect ~finally:(fun () -> Metrics.set_global previous) (fun () ->
+    Metrics.set_global custom;
+    let active = Metrics.get_global () in
+    active.on_http_status ~provider:"ollama" ~model_id:"m" ~status:429;
+    active.on_http_status ~provider:"glm" ~model_id:"m" ~status:429;
+    active.on_http_status ~provider:"glm" ~model_id:"other-model" ~status:200;
+    check (list (triple string string int)) "callbacks reach the registered sink in order"
+      [ "ollama", "m", 429; "glm", "m", 429; "glm", "other-model", 200 ]
+      (List.rev !statuses))
 ;;
 
 let test_metrics_global_used_when_no_per_call_metrics () =
@@ -6898,8 +6889,7 @@ let () =
             "transport mock emits status"
             `Quick
             test_complete_transport_mock_emits_status
-        ; test_case "global default is noop" `Quick test_metrics_global_default_is_noop
-        ; test_case "global set and get" `Quick test_metrics_global_set_and_get
+        ; test_case "global metric callbacks" `Quick test_metrics_global_callbacks
         ; test_case
             "global used when no per-call metrics"
             `Quick

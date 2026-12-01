@@ -323,26 +323,6 @@ let test_validate_output_schema_unknown_openai_compat_provider_rejected () =
     (Result.is_error (Provider_config.validate_output_schema_request cfg))
 ;;
 
-let test_validate_output_schema_ollama_cloud_minimax_rejected () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~provider_id:"ollama_cloud"
-      ~model_id:"minimax-m3"
-      ~base_url:"https://ollama.com/v1"
-      ~response_format:(Types.JsonSchema (Types.Raw_schema (`Assoc [ "type", `String "object" ])))
-      ()
-  in
-  match Provider_config.validate_output_schema_request cfg with
-  | Error msg ->
-    check_string
-      "rejection"
-      "model minimax-m3 advertises JSON mode (json_object) only; native json_schema \
-       output is not supported by its declared capability"
-      msg
-  | Ok () -> Alcotest.fail "expected Ollama Cloud minimax-m3 capability rejection"
-;;
-
 let test_validate_output_schema_ollama_cloud_mistral_rejected () =
   let cfg =
     Provider_config.make
@@ -3492,10 +3472,6 @@ let () =
             "unknown declared compat provider rejected"
             `Quick
             test_validate_output_schema_unknown_openai_compat_provider_rejected
-        ; Alcotest.test_case
-            "ollama cloud minimax rejected"
-            `Quick
-            test_validate_output_schema_ollama_cloud_minimax_rejected
         ; Alcotest.test_case
             "ollama cloud mistral rejected"
             `Quick

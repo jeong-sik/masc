@@ -331,16 +331,7 @@ let test_json_rejects_literal_credentials () =
             ] )
       ]
   in
-  match Agent_card.of_json json with
-  | Ok _ -> Alcotest.fail "expected error for literal credentials"
-  | Error (Error.Config (InvalidConfig { field; _ }))
-    when String.equal field "authentication.credentials" ->
-    Alcotest.(check bool) "rejects literal credentials" true true
-  | Error e ->
-    Alcotest.fail
-      (Printf.sprintf
-         "expected InvalidConfig(authentication.credentials), got %s"
-         (Error.to_string e))
+  Agent_card.of_json json |> expect_invalid_config ~field:"authentication.credentials"
 ;;
 
 let test_json_auth_no_credentials () =

@@ -3,38 +3,19 @@
 open Alcotest
 open Agent_core
 
-let test_null_tracer_no_op () =
+let test_null_tracer_spans () =
   let open Tracing.Null_tracer in
-  let span =
-    start_span
-      { kind = Agent_run
-      ; name = "test"
-      ; agent_name = "a"
-      ; turn = 0
-      ; extra = []
-      ; links = []
-      }
+  let exercise (kind, ok) =
+    let span =
+      start_span { kind; name = "test"; agent_name = "a"; turn = 0; extra = []; links = [] }
+    in
+    add_event span "msg";
+    add_attrs span [ "k", "v" ];
+    check (pair (option string) (option string)) "null spans have no trace context"
+      (None, None) (trace_id span, span_id span);
+    end_span span ~ok
   in
-  add_event span "msg";
-  add_attrs span [ "k", "v" ];
-  end_span span ~ok:true;
-  check pass "null_tracer completes without error" () ()
-;;
-
-let test_null_tracer_false_ok () =
-  let open Tracing.Null_tracer in
-  let span =
-    start_span
-      { kind = Api_call
-      ; name = "call"
-      ; agent_name = "a"
-      ; turn = 1
-      ; extra = []
-      ; links = []
-      }
-  in
-  end_span span ~ok:false;
-  check pass "null_tracer end_span ok:false succeeds" () ()
+  List.iter exercise [ Tracing.Agent_run, true; Tracing.Api_call, false ]
 ;;
 
 let test_fmt_tracer_outputs () =
@@ -453,9 +434,7 @@ let () =
   run
     "Tracing"
     [ ( "null_tracer"
-      , [ test_case "no-op operations" `Quick test_null_tracer_no_op
-        ; test_case "end_span ok:false" `Quick test_null_tracer_false_ok
-        ] )
+      , [ test_case "completed and failed null spans" `Quick test_null_tracer_spans ] )
     ; "fmt_tracer", [ test_case "outputs to stderr" `Quick test_fmt_tracer_outputs ]
     ; ( "with_span"
       , [ test_case "success path" `Quick test_with_span_success

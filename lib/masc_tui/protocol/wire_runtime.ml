@@ -4738,13 +4738,23 @@ type fusion_seat_route = {
   failed_attempts : fusion_seat_attempt list;
 }
 
+type fusion_tool_output_preview = {
+  text : string;
+  truncated : bool;
+}
+
+type fusion_tool_event_preview = {
+  summary : string;
+  output : fusion_tool_output_preview option;
+}
+
 type fusion_tool_trace = {
   status : string;
   observed_actors : string list;
   dropped_events : int;
   gaps : string list;
   events_count : int;
-  events_preview : string list;
+  events_preview : fusion_tool_event_preview list;
 }
 
 type fusion_evidence_post = {
@@ -5057,9 +5067,22 @@ let decode_fusion_tool_trace json =
   let* events = optional_list_field json "events" in
   let events_count = List.length events in
   let events_preview =
+    let decode_output event =
+      let* preview = optional_object_field event "output" in
+      match preview with
+      | None -> Ok None
+      | Some preview ->
+          let* text = required_string_field preview "text" in
+          let* truncated = required_bool_field preview "truncated" in
+          Ok (Some { text; truncated })
+    in
     events
     |> List.filteri (fun i _ -> i < 12)
-    |> List.map summarize_trace_event
+    |> List.map (fun event ->
+           let output =
+             match decode_output event with Ok output -> output | Error _ -> None
+           in
+           { summary = summarize_trace_event event; output })
   in
   Ok { status; observed_actors; dropped_events; gaps; events_count; events_preview }
 

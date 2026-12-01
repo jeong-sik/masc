@@ -8364,7 +8364,13 @@ let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
             (fun g -> push ("  gap: " ^ Chat_transcript.scrub_secrets_in_text g))
             tr.gaps;
           List.iter
-            (fun p -> push ("  · " ^ Chat_transcript.scrub_secrets_in_text p))
+            (fun (event : Wire_runtime.fusion_tool_event_preview) ->
+              push ("  · " ^ Chat_transcript.scrub_secrets_in_text event.summary);
+              Option.iter
+                (fun (output : Wire_runtime.fusion_tool_output_preview) ->
+                  push_wrapped "    " (Chat_transcript.scrub_secrets_in_text output.text);
+                  if output.truncated then push "    (output preview truncated)")
+                event.output)
             tr.events_preview
       | None -> ());
       if

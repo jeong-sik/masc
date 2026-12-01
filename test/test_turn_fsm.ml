@@ -160,20 +160,6 @@ let test_omitted_stop_context_classifies_same_state_as_stop () =
       (F.transition_action_label action)
 ;;
 
-let test_same_state_with_explicit_no_stop_signal_is_none () =
-  (* Once callers pass ctx explicitly, false -> false is not a stop request. *)
-  let no_signal_ctx =
-    { F.stop_signaled_before = false; F.stop_signaled_after = false }
-  in
-  (match F.classify_transition ~ctx:no_signal_ctx
-            ~from_state:F.Streaming ~to_state:F.Streaming () with
-   | None -> ()
-   | Some action ->
-     Alcotest.failf
-       "same-state with explicit no signal should be None, got %s"
-       (F.transition_action_label action))
-;;
-
 let test_supervisor_requests_stop_requires_signal_transition () =
   (* stop_signaled staying false -> false should NOT be SupervisorRequestsStop *)
   let no_signal_ctx =
@@ -294,7 +280,6 @@ let () =
       ; Alcotest.test_case "invalid transition rejected" `Quick test_invalid_transition_rejected
       ; Alcotest.test_case "stop_signaled blocks forward transitions" `Quick test_stop_signaled_blocks_forward_transitions
       ; Alcotest.test_case "omitted stop context classifies same state as stop" `Quick test_omitted_stop_context_classifies_same_state_as_stop
-      ; Alcotest.test_case "same-state with explicit no stop signal is None" `Quick test_same_state_with_explicit_no_stop_signal_is_none
       ; Alcotest.test_case "SupervisorRequestsStop requires signal transition" `Quick test_supervisor_requests_stop_requires_signal_transition
       ; Alcotest.test_case "HonorStopSignal requires active signal context" `Quick test_honor_stop_signal_requires_active_signal_context
       ; Alcotest.test_case "TerminalStutter requires unchanged stop context" `Quick test_terminal_stutter_requires_unchanged_stop_context

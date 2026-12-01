@@ -4,7 +4,7 @@
    labels, TLA symbols — lives in [Turn_fsm] (lib/turn_fsm/), which has zero
    Keeper_* dependencies. This module [include]s it and adds the keeper-coupled
    tail:
-     - [guard_transition] / [observe_phase_dwell] / [emit_transition]: telemetry
+     - [guard_transition] / [emit_transition]: telemetry
        / audit / metrics emission (Log.Keeper, Keeper_transition_audit,
        Otel_metric_store + Keeper_metrics, Keeper_fsm_guard_runtime).
 
@@ -65,38 +65,30 @@ let guard_transition ?ctx ~keeper_name ~turn_id ~from_state ~to_state () =
         (fun () -> invalid_arg detail);
       invalid_arg detail
 
-(* Per-keeper last-transition wallclock, used to record the dwell time
-   spent in [prev] state when a transition fires. Kept as an immutable
-   [StringMap] under an [Atomic.t] and updated with a CAS loop so
-   concurrent Eio fibers do not need a mutex. Stale entries left behind
-   by terminal transitions are bounded by keeper count. *)
+(* Duration between accepted transitions on the same Keeper. A timestamp is
+   sampled once. A later commit can already have recorded a newer sample. *)
 module StringMap = Set_util.StringMap
 
-let last_transition_at : float StringMap.t Atomic.t = Atomic.make StringMap.empty
+let last_transition_at : Mtime.t StringMap.t Atomic.t = Atomic.make StringMap.empty
 
-let observe_phase_dwell ~keeper_name ~from_label =
-  match StringMap.find_opt keeper_name (Atomic.get last_transition_at) with
-  | None -> ()
-  | Some prev_at ->
-    let now = Unix.gettimeofday () in
-    let dwell = Float.max 0.0 (now -. prev_at) in
-    Otel_metric_store.observe_histogram
-      Keeper_metrics.(to_string TurnPhaseDuration)
-      ~labels:[ ("keeper", keeper_name); ("from", from_label) ]
-      dwell
+let advance_phase_clock ~keeper_name =
+  let now = Mtime_clock.now () in
+  Lockfree_atomic.update_with_commit last_transition_at (fun times ->
+    match StringMap.find_opt keeper_name times with
+    | None ->
+      { next_state = StringMap.add keeper_name now times; result = None }
+    | Some previous when Mtime.is_later previous ~than:now ->
+      { next_state = times; result = Some Mtime.Span.zero }
+    | Some previous ->
+      { next_state = StringMap.add keeper_name now times; result = Some (Mtime.span previous now) })
+;;
 
 let emit_transition ?ctx ~keeper_name ~turn_id ?prev state =
-  let now = Unix.gettimeofday () in
   let prev_label =
     match prev with
     | Some s -> turn_state_label s
     | None -> "-"
   in
-  (match prev with
-   | Some _ -> observe_phase_dwell ~keeper_name ~from_label:prev_label
-   | None -> ());
-  Lockfree_atomic.update last_transition_at (fun m ->
-    StringMap.add keeper_name now m);
   let state_label = turn_state_label state in
   (* [guard_transition] calls [assert_transition_allowed], which classifies the
      transition once and raises on any unpermitted (from, to) pair. Returning
@@ -111,16 +103,17 @@ let emit_transition ?ctx ~keeper_name ~turn_id ?prev state =
         transition_action_label action
     | None -> "initial"
   in
-  let stop_signaled_before, stop_signaled_after, stop_label =
+  (match advance_phase_clock ~keeper_name, prev with
+   | Some span, Some _ ->
+     Otel_metric_store.observe_histogram
+       Keeper_metrics.(to_string TurnPhaseDuration)
+       ~labels:[ "keeper", keeper_name; "from", prev_label ]
+       (Mtime.Span.to_float_ns span *. 1e-9)
+   | None, _ | Some _, None -> ());
+  let stop_signaled_before, stop_signaled_after =
     match ctx with
-    | Some c ->
-      ( Some c.stop_signaled_before
-      , Some c.stop_signaled_after
-      , Printf.sprintf
-          " stop_before=%b stop_after=%b"
-          c.stop_signaled_before
-          c.stop_signaled_after )
-    | None -> None, None, ""
+    | Some c -> Some c.stop_signaled_before, Some c.stop_signaled_after
+    | None -> None, None
   in
   let transition : Keeper_transition_audit.turn_fsm_transition_record =
     { turn_fsm_turn_id = turn_id
@@ -129,7 +122,7 @@ let emit_transition ?ctx ~keeper_name ~turn_id ?prev state =
     ; turn_fsm_action = action_label
     ; turn_fsm_stop_signaled_before = stop_signaled_before
     ; turn_fsm_stop_signaled_after = stop_signaled_after
-    ; turn_fsm_wall_clock_at = now
+    ; turn_fsm_wall_clock_at = Unix.gettimeofday ()
     }
   in
   (* No log line for an ordinary transition. The record itself is kept: the

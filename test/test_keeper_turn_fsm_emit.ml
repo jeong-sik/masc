@@ -6,111 +6,54 @@ module P = Otel_metric_store
 
 let run_eio f = Eio_main.run (fun _env -> f ())
 
-(* ── Compile-time signature anchor ─────────────────────────── *)
-
-let test_emit_transition_signature_stable () =
-  (* Pass concrete values so a signature drift (e.g. removing
-     [?prev], or moving [keeper_name] off labelled args) fails
-     to type-check. *)
-  run_eio (fun () ->
-    F.emit_transition
-      ~keeper_name:"alice"
-      ~turn_id:42
-      ~prev:F.Phase_gating
-      (F.Cancelled F.Cancelled_supervisor_stop);
-    F.emit_transition
-      ~keeper_name:"bob"
-      ~turn_id:0
-      (F.Failed (F.Failure_runtime_error "noop"));
-    F.emit_transition ~keeper_name:"carol" ~turn_id:1 F.Idle);
-  Alcotest.(check bool)
-    "emit_transition accepts ?prev / labelled args / int turn_id"
-    true
-    true
-;;
-
-(* The transition record's home is [Keeper_transition_audit]'s durable sink,
-   which [MASC_KEEPER_TRANSITION_LOG] points at a file here. This used to read
-   the same record out of the operator log ring, back when [emit_transition]
-   also wrote an INFO line per transition; that line was a second copy of what
-   this sink already holds, so it went and the assertion followed the record
-   to the surface that owns it. *)
-let test_emit_transition_carries_typed_record () =
-  let keeper_name = "typed-fsm-log-details" in
-  let turn_id = 92417 in
-  let sink = Filename.temp_file "masc_turn_fsm_emit" ".jsonl" in
-  Unix.putenv "MASC_KEEPER_TRANSITION_LOG" sink;
-  let ctx =
-    { F.stop_signaled_before = false; stop_signaled_after = false }
-  in
+let with_audit_sink f =
+  let key = "MASC_KEEPER_TRANSITION_LOG" in
+  let previous = Sys.getenv_opt key in
+  let path = Filename.temp_file "masc_turn_fsm_emit" ".jsonl" in
   Fun.protect
     ~finally:(fun () ->
-      Unix.putenv "MASC_KEEPER_TRANSITION_LOG" "";
-      try Sys.remove sink with Sys_error _ -> ())
-    (fun () ->
-      run_eio (fun () ->
-        F.emit_transition
-          ~ctx
-          ~keeper_name
-          ~turn_id
-          ~prev:F.Streaming
-          F.Completing);
-      let rows =
-        let ic = open_in sink in
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr ic)
-          (fun () ->
-            let rec read acc =
-              match input_line ic with
-              | line -> read (line :: acc)
-              | exception End_of_file -> List.rev acc
-            in
-            read [])
+      (match previous with Some value -> Unix.putenv key value | None -> Unix.unsetenv key);
+      Sys.remove path)
+    (fun () -> Unix.putenv key path; f path)
+;;
+
+let read_audit_transitions path ~keeper_name ~turn_id =
+  let read line =
+    let row = Yojson.Safe.from_string line in
+    let field = Yojson.Safe.Util.member in
+    Alcotest.(check string) "Keeper" keeper_name
+      (field "keeper" row |> Yojson.Safe.Util.to_string);
+    match Keeper_transition_audit.turn_fsm_transition_of_json (field "turn_fsm_transition" row) with
+    | Error detail -> Alcotest.fail detail
+    | Ok transition ->
+      Alcotest.(check int) "turn" turn_id transition.turn_fsm_turn_id;
+      transition
+  in
+  In_channel.with_open_text path In_channel.input_lines |> List.map read
+;;
+
+let test_emit_transition_carries_typed_record () =
+  with_audit_sink (fun path ->
+    let keeper_name = "typed-fsm-log-details" and turn_id = 92417 in
+    let ctx = { F.stop_signaled_before = false; stop_signaled_after = false } in
+    run_eio (fun () ->
+      F.emit_transition ~keeper_name ~turn_id F.Streaming;
+      F.emit_transition ~ctx ~keeper_name ~turn_id ~prev:F.Streaming F.Completing);
+    match read_audit_transitions path ~keeper_name ~turn_id with
+    | [initial; completed] ->
+      let check_record ~prev ~state ~action ~before ~after
+          (r : Keeper_transition_audit.turn_fsm_transition_record) =
+        Alcotest.(check string) "previous state" prev r.turn_fsm_prev_state;
+        Alcotest.(check string) "new state" state r.turn_fsm_new_state;
+        Alcotest.(check string) "action" action r.turn_fsm_action;
+        Alcotest.(check (option bool)) "stop before" before r.turn_fsm_stop_signaled_before;
+        Alcotest.(check (option bool)) "stop after" after r.turn_fsm_stop_signaled_after
       in
-      let entry =
-        rows
-        |> List.filter_map (fun line ->
-          match Yojson.Safe.from_string line with
-          | json ->
-            if Yojson.Safe.Util.(json |> member "keeper" |> to_string_option)
-               = Some keeper_name
-            then Some (Yojson.Safe.Util.member "turn_fsm_transition" json)
-            else None
-          | exception Yojson.Json_error _ -> None)
-        |> List.rev
-        |> function
-        | [] -> None
-        | newest :: _ -> Some newest
-      in
-      match entry with
-      | None -> Alcotest.fail "typed FSM transition not found in the audit sink"
-      | Some transition_json ->
-        (match
-           Keeper_transition_audit.turn_fsm_transition_of_json transition_json
-         with
-         | Error error -> Alcotest.fail error
-         | Ok transition ->
-           Alcotest.(check int) "turn id" turn_id transition.turn_fsm_turn_id;
-           Alcotest.(check string)
-             "previous state"
-             "streaming"
-             transition.turn_fsm_prev_state;
-           Alcotest.(check string)
-             "new state"
-             "completing"
-             transition.turn_fsm_new_state;
-           Alcotest.(check string)
-             "action"
-             "StreamComplete"
-             transition.turn_fsm_action;
-           Alcotest.(check (option bool))
-             "stop before"
-             (Some false)
-             transition.turn_fsm_stop_signaled_before;
-           Alcotest.(check (option bool))
-             "stop after"
-             (Some false)
-             transition.turn_fsm_stop_signaled_after))
+      check_record ~prev:"-" ~state:"streaming" ~action:"initial"
+        ~before:None ~after:None initial;
+      check_record ~prev:"streaming" ~state:"completing" ~action:"StreamComplete"
+        ~before:(Some false) ~after:(Some false) completed
+    | rows -> Alcotest.failf "expected two audit transitions, got %d" (List.length rows))
 ;;
 
 let read_fsm_guard_count ~stage =
@@ -118,42 +61,57 @@ let read_fsm_guard_count ~stage =
     ~labels:[ "action", "KeeperTurnFSM.Next"; "stage", stage ]
     ()
 
-let test_invalid_emit_transition_fails_closed_and_bumps_counter () =
-  let stage = "idle->done" in
-  let before = read_fsm_guard_count ~stage in
-  let raised =
-    try
-      run_eio (fun () ->
-        F.emit_transition
-          ~keeper_name:"alice"
-          ~turn_id:13457
-          ~prev:F.Idle
-          F.Done);
-      None
-    with
-    | Invalid_argument message -> Some message
-  in
-  let after = read_fsm_guard_count ~stage in
-  (* The message an operator reads in a crash dump: the edge as TLA symbols
-     and the reason, built from the typed violation at this point. *)
-  Alcotest.(check (option string))
-    "invalid emit_transition re-raises with the edge and reason"
-    (Some
-       "fsm:transition:violation keeper=alice turn=13457 from=idle to=done \
-        reason=not_in_keeper_turn_fsm_next")
-    raised;
-  Alcotest.(check (float 0.0001))
-    "invalid emit_transition bumps fsm guard counter"
-    (before +. 1.0)
-    after
+let test_rejected_transition_preserves_phase_dwell () =
+  with_audit_sink (fun path ->
+    let keeper_name = Filename.remove_extension (Filename.basename path) in
+    let turn_id = 13457 in
+    let emit ~prev state = F.emit_transition ~keeper_name ~turn_id ~prev state in
+    let reject ~prev state =
+      let from_label = F.to_tla_symbol prev and to_label = F.to_tla_symbol state in
+      let stage = from_label ^ "->" ^ to_label in
+      let before = read_fsm_guard_count ~stage in
+      let detail =
+        Printf.sprintf "fsm:transition:violation keeper=%s turn=%d from=%s to=%s \
+                        reason=not_in_keeper_turn_fsm_next"
+          keeper_name turn_id from_label to_label
+      in
+      Alcotest.check_raises stage (Invalid_argument detail) (fun () -> emit ~prev state);
+      Alcotest.(check (float 0.)) (stage ^ " guard count")
+        (before +. 1.) (read_fsm_guard_count ~stage)
+    in
+    let check_dwell label from_phase expected =
+      let samples =
+        P.metric_value_or_zero
+          (P.histogram_count_name Keeper_metrics.(to_string TurnPhaseDuration))
+          ~labels:[ "keeper", keeper_name; "from", from_phase ] ()
+      in
+      Alcotest.(check (float 0.)) label expected samples
+    in
+    run_eio (fun () ->
+      reject ~prev:F.Idle F.Done;
+      check_dwell "first refusal records no sample" "idle" 0.;
+      emit ~prev:F.Idle F.Phase_gating;
+      check_dwell "first acceptance establishes the baseline" "idle" 0.;
+      reject ~prev:F.Phase_gating F.Streaming;
+      check_dwell "refusal after the baseline records no sample" "phase_gating" 0.;
+      emit ~prev:F.Phase_gating F.Done;
+      check_dwell "next acceptance records one sample" "phase_gating" 1.);
+    let edges =
+      read_audit_transitions path ~keeper_name ~turn_id
+      |> List.map (fun (r : Keeper_transition_audit.turn_fsm_transition_record) ->
+        r.turn_fsm_prev_state, r.turn_fsm_new_state)
+    in
+    Alcotest.(check (list (pair string string))) "audit contains only the accepted edges"
+      [ "idle", "phase_gating"; "phase_gating", "done" ] edges)
 ;;
 
 let () =
   Alcotest.run "keeper_turn_fsm_emit"
     [ "emission",
-      [ Alcotest.test_case "emit_transition surface stable" `Quick test_emit_transition_signature_stable
-      ; Alcotest.test_case "emit_transition carries typed log details" `Quick test_emit_transition_carries_typed_record
-      ; Alcotest.test_case "invalid emit_transition fails closed and bumps counter" `Quick test_invalid_emit_transition_fails_closed_and_bumps_counter
+      [ Alcotest.test_case "initial and classified transitions reach the audit sink" `Quick
+          test_emit_transition_carries_typed_record
+      ; Alcotest.test_case "rejected transitions preserve phase dwell" `Quick
+          test_rejected_transition_preserves_phase_dwell
       ]
     ]
 ;;

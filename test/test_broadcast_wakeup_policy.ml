@@ -30,6 +30,7 @@ let delivery ~target ~request_id ~seq ~content : Workspace_broadcast.broadcast_d
   ; seq
   ; rendered = content
   ; from_agent = "external-agent"
+  ; sender_origin = None
   ; content
   ; mention = Some target
   ; msg_type = "broadcast"
@@ -485,6 +486,7 @@ let fleet_delivery ~request_id ~from_agent ~content
   ; seq = 40
   ; rendered = content
   ; from_agent
+  ; sender_origin = None
   ; content
   ; mention = None
   ; msg_type = "broadcast"
@@ -762,7 +764,9 @@ let test_fleet_projection_from_a_keeper_is_keeper_speech () =
   Broadcast_wakeup.project_workspace_message_to_fleet
     ~base_path:config.base_path
     ~registered_keepers:(fun () -> [ "beta", "beta"; "alpha", "alpha" ])
-    (fleet_delivery ~request_id ~from_agent:"beta" ~content:"task-209 is mine");
+    { (fleet_delivery ~request_id ~from_agent:"beta" ~content:"task-209 is mine")
+      with sender_origin = Some Masc_domain.Keeper_runtime
+    };
   let speaker =
     speaker_of_row ~base_path:config.base_path ~keeper_name:"alpha" ~request_id
   in
@@ -787,6 +791,53 @@ let test_fleet_projection_from_an_unregistered_author_is_external () =
   check (option string) "external speaker id" (Some "external-agent")
     speaker.speaker_id;
   check bool "external authority" true
+    (speaker.speaker_authority = Keeper_chat_store.External)
+;;
+
+let test_external_sender_with_keeper_name_stays_external () =
+  with_workspace @@ fun config ->
+  List.iter (persist_meta config) [ "beta"; "alpha" ];
+  let from_agent = "beta" in
+  let content = "status from an external session" in
+  let receipt =
+    match
+      Workspace.broadcast config ~from_agent ~content
+        ~audience:Workspace_broadcast.Fleet_conversation
+        ~sender_origin:Masc_domain.External_request
+    with
+    | Ok receipt -> receipt
+    | Error error -> fail (Workspace.broadcast_error_to_string error)
+  in
+  let request_id = receipt.request_id in
+  let reloaded =
+    match Workspace_broadcast.find_broadcast ~request_id config ~from_agent ~content with
+    | Ok (Some delivery) -> delivery
+    | Ok None -> fail "expected a committed broadcast"
+    | Error error -> fail (Workspace.broadcast_error_to_string error)
+  in
+  check bool "source authorization survives the durable row" true
+    (reloaded.sender_origin = Some Masc_domain.External_request);
+  Broadcast_wakeup.project_workspace_message_to_fleet
+    ~base_path:config.base_path
+    ~registered_keepers:(fun () -> [ "beta", "beta"; "alpha", "alpha" ])
+    reloaded;
+  List.iter (fun keeper_name ->
+    let speaker = speaker_of_row ~base_path:config.base_path ~keeper_name ~request_id in
+    check (option string) "credential name retained" (Some from_agent) speaker.speaker_id;
+    check bool "name collision does not manufacture Keeper speech" true
+      (speaker.speaker_authority = Keeper_chat_store.External)) [ "beta"; "alpha" ];
+  let mention_request = "wmsg-00fleet0000000109" in
+  ignore
+    (Broadcast_wakeup.deliver_broadcast_mention
+       ~config ~base_path:config.base_path ~is_running:(fun _ -> true)
+       ~is_registered_keeper:(String.equal from_agent) ~wakeup:(fun _ -> ())
+       { (delivery ~target:"alpha" ~request_id:mention_request ~seq:42 ~content:"@alpha hello")
+         with from_agent; sender_origin = reloaded.sender_origin
+       });
+  let speaker =
+    speaker_of_row ~base_path:config.base_path ~keeper_name:"alpha" ~request_id:mention_request
+  in
+  check bool "mention transcript also uses committed origin" true
     (speaker.speaker_authority = Keeper_chat_store.External)
 ;;
 
@@ -1100,6 +1151,8 @@ let () =
             test_fleet_projection_from_a_keeper_is_keeper_speech
         ; test_case "an unregistered author stays external" `Quick
             test_fleet_projection_from_an_unregistered_author_is_external
+        ; test_case "external credential with a Keeper name stays external" `Quick
+            test_external_sender_with_keeper_name_stays_external
         ; test_case "a Keeper's mention is Keeper speech" `Quick
             test_mention_from_a_keeper_is_keeper_speech
         ; test_case "a system record is not projected" `Quick

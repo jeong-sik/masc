@@ -191,12 +191,9 @@ let resolve_broadcast_mention_target ~config target =
          config
          ~mention_target:name)
 
-(* Who wrote a workspace message, as the recipient's transcript records it.
-   A sender the Keeper registry holds under exactly this name is that Keeper;
-   anyone else is an external author. The registry match is the proof, not
-   the shape of [from_agent]: people and external bots mint the same id
-   shape. *)
-let workspace_message_speaker ~is_registered_keeper ~from_agent
+(* New broadcasts record which producer observed the sender. Existing
+   stored rows have only the sender name and keep their registry lookup. *)
+let workspace_message_speaker ~is_registered_keeper ~from_agent ~sender_origin
   : Keeper_chat_store.speaker
   =
   let external_author : Keeper_chat_store.speaker =
@@ -205,9 +202,14 @@ let workspace_message_speaker ~is_registered_keeper ~from_agent
     ; speaker_authority = Keeper_chat_store.External
     }
   in
+  let keeper_runtime =
+    match sender_origin with
+    | Some Masc_domain.Keeper_runtime -> true
+    | Some Masc_domain.External_request -> false
+    | None -> is_registered_keeper from_agent
+  in
   match Keeper_identity.Keeper_id.of_string from_agent with
-  | Some keeper_id when is_registered_keeper from_agent ->
-    Keeper_chat_store.keeper_speaker keeper_id
+  | Some keeper_id when keeper_runtime -> Keeper_chat_store.keeper_speaker keeper_id
   | Some _ | None -> external_author
 ;;
 
@@ -255,6 +257,7 @@ let deliver_broadcast_mention
             workspace_message_speaker
               ~is_registered_keeper
               ~from_agent:delivery.from_agent
+              ~sender_origin:delivery.sender_origin
           in
           let mention_ids =
             Keeper_lane_mentions.effective_target_ids
@@ -499,6 +502,7 @@ let project_workspace_message_to_fleet
             (fun (keeper_name, _agent_name) -> String.equal keeper_name name)
             registered)
         ~from_agent:delivery.from_agent
+        ~sender_origin:delivery.sender_origin
     in
     (* Exact comparison against the identities the registry holds, not a minted
        [Keeper_id]. That mint does not round-trip a keeper whose name has three
@@ -512,7 +516,9 @@ let project_workspace_message_to_fleet
           (String.lowercase_ascii (String.trim candidate))
           (String.lowercase_ascii (String.trim delivery.from_agent))
       in
-      same keeper_name || same agent_name
+      match delivery.sender_origin with
+      | Some Masc_domain.External_request -> false
+      | Some Masc_domain.Keeper_runtime | None -> same keeper_name || same agent_name
     in
     (* Fanout width is not otherwise observable: the registry keeps an entry
        until it is unregistered, so the recipient count drifts upward within a

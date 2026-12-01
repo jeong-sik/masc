@@ -83,6 +83,7 @@ type broadcast_delivery =
   ; seq : int
   ; rendered : string
   ; from_agent : string
+  ; sender_origin : Masc_domain.broadcast_sender_origin option
   ; content : string
   ; mention : string option
   ; msg_type : string
@@ -276,6 +277,7 @@ let delivery_of_message ~audience (message : Masc_domain.message) =
   ; rendered =
       Printf.sprintf "\xF0\x9F\x93\xA2 [%s] %s" message.from_agent message.content
   ; from_agent = message.from_agent
+  ; sender_origin = message.sender_origin
   ; content = message.content
   ; mention = message.mention
   ; msg_type = message.msg_type
@@ -826,7 +828,7 @@ let rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content =
 
 type fleet_delivery_mode = Immediate_fleet | Deferred_fleet | Deferred_passive_fleet
 
-let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_delivery ~msg_type ~audience
+let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_delivery ~msg_type ~audience ~sender_origin
     config ~from_agent ~content ~pre_extract_mention ~deferred_by_predecessor =
   let started_at = Time_compat.now () in
   let observe final_msg_type =
@@ -862,6 +864,7 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
     request_id;
     seq;
     from_agent = stored_agent;
+    sender_origin;
     msg_type = stored_msg_type;
     content = stored_content;
     mention;
@@ -877,6 +880,7 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
     ; seq
     ; rendered = Printf.sprintf "\xF0\x9F\x93\xA2 [%s] %s" stored_agent stored_content
     ; from_agent = stored_agent
+    ; sender_origin
     ; content = stored_content
     ; mention
     ; msg_type = stored_msg_type
@@ -1009,7 +1013,7 @@ let find_mention_outbox_message ~request_id config ~from_agent ~content =
         fanout_state = Fanout_not_started })
 
 let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery=Immediate_fleet) ?(msg_type = Msg_broadcast) ?task_cache_signal
-      ~audience config ~from_agent ~content =
+      ?sender_origin ~audience config ~from_agent ~content =
   ensure_initialized config;
   (* Preserve original content and extract mention tokens before any
      fleet-wide invariant rewrite. Explicit mentions share the recovery lock,
@@ -1027,6 +1031,7 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
         ?trace_context ?request_id ?on_committed ~fleet_delivery
         ~msg_type
         ~audience
+        ~sender_origin
         config
         ~from_agent
         ~content
@@ -1052,8 +1057,9 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
          in
          run deferred_by_predecessor))
 
-let broadcast ?trace_context ?msg_type ?task_cache_signal ~audience config ~from_agent ~content =
-  broadcast_internal ?trace_context ?msg_type ?task_cache_signal ~audience config ~from_agent ~content
+let broadcast ?trace_context ?msg_type ?task_cache_signal ?sender_origin ~audience config ~from_agent ~content =
+  broadcast_internal ?trace_context ?msg_type ?task_cache_signal ?sender_origin
+    ~audience config ~from_agent ~content
 
 (* The active operation owns message creation and fanout, but retries wait
    only for the authoritative row (or for an attempt that ended without it).

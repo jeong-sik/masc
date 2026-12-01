@@ -633,6 +633,7 @@ let handle_keeper_task_tool_with_outcome
            so this reaches every Keeper's conversation window. *)
         Workspace.broadcast
           ?task_cache_signal
+          ~sender_origin:Masc_domain.Keeper_runtime
           ~audience:Workspace_broadcast.Fleet_conversation
           config
           ~from_agent:(keeper_agent_sender ~meta)

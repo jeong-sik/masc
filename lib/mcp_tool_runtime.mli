@@ -32,4 +32,5 @@ type context = Mcp_tool_runtime_types.context = {
 
 (** {1 Dispatch} *)
 
-val dispatch : context -> name:string -> Tool_result.result option
+val dispatch : context -> name:string ->
+  broadcast_sender_origin:Masc_domain.broadcast_sender_origin -> Tool_result.result option

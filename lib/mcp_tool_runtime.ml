@@ -35,7 +35,7 @@ type context = Mcp_tool_runtime_types.context = {
 (** Dispatch a tool call.
     Returns [Some (Tool_result.result)] if the tool name is handled,
     [None] if the tool name is not recognized by this module. *)
-let dispatch (ctx : context) ~(name : string) : Tool_result.result option =
+let dispatch (ctx : context) ~(name : string) ~broadcast_sender_origin : Tool_result.result option =
   let start = Tool_timing.start () in
   let config = ctx.config in
   let agent_name = ctx.agent_name in
@@ -49,7 +49,8 @@ let dispatch (ctx : context) ~(name : string) : Tool_result.result option =
 
   (* ── Communication (delegated) ──────────────────────────────── *)
   | Some Tool_schemas_misc.Broadcast ->
-      Mcp_tool_runtime_comm.handle_broadcast ~tool_name:name ~start_time:start ctx
+      Mcp_tool_runtime_comm.handle_broadcast ~tool_name:name ~start_time:start
+        ~sender_origin:broadcast_sender_origin ctx
   | Some Tool_schemas_misc.Messages ->
       Mcp_tool_runtime_comm.handle_messages ~tool_name:name ~start_time:start ctx
 

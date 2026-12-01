@@ -339,10 +339,17 @@ val message_kind_to_string : message_kind -> string
 (** [None] for a type this build does not write. *)
 val message_kind_of_string : string -> message_kind option
 
+(** Where the broadcast was submitted, established by its producer. An
+    external request can use a Keeper's credential without being its runtime. *)
+type broadcast_sender_origin =
+  | Keeper_runtime
+  | External_request
+
 type message =
   { request_id : string
   ; seq : int
   ; from_agent : string [@key "from"]
+  ; sender_origin : broadcast_sender_origin option [@default None]
   ; msg_type : string [@key "type"] [@default "broadcast"]
   ; content : string
   ; mention : string option [@default None]

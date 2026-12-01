@@ -68,6 +68,7 @@ type broadcast_delivery =
   ; seq : int
   ; rendered : string
   ; from_agent : string
+  ; sender_origin : Masc_domain.broadcast_sender_origin option
   ; content : string
   ; mention : string option
   ; msg_type : string
@@ -157,6 +158,7 @@ val broadcast_delivery_to_yojson : broadcast_delivery -> Yojson.Safe.t
 val broadcast : ?trace_context:string ->
            ?msg_type:Masc_domain.message_kind ->
            ?task_cache_signal:task_cache_signal ->
+           ?sender_origin:Masc_domain.broadcast_sender_origin ->
            audience:audience ->
            Workspace_utils_backend_setup.config ->
            from_agent:string -> content:string ->

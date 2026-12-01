@@ -169,7 +169,8 @@ let fixture_work_mount_response ~root guest =
     match work_mounts with
     | [] -> "not_mounted\n"
     | [mount] ->
-      let expected = value (Microvm.work_volume_name ~keeper_name:keeper) in
+      let legacy_name = value (Microvm.work_volume_name ~keeper_name:keeper) in
+      let scoped_name = value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) in
       let volume_name = match field "type" mount with
         | `Assoc ["volume", `Assoc volume] ->
           (match List.assoc_opt "name" volume with
@@ -181,8 +182,11 @@ let fixture_work_mount_response ~root guest =
         | { Unix.st_kind = Unix.S_REG; _ } -> true
         | { Unix.st_kind = (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _ }
         | exception Unix.Unix_error _ -> false in
+      (* Both the legacy and workspace-scoped names are accepted: this
+         fixture probes those, and #54406 switched Apple guests to scoped
+         workspace storage. *)
       (match volume_name with
-       | Some name when name = expected && volume_exists name ->
+       | Some name when (name = legacy_name || name = scoped_name) && volume_exists name ->
          "mounted\n"
        | Some _ | None -> "")
     | _ :: _ :: _ -> fail "fixture has duplicate work mount destinations"
@@ -403,8 +407,28 @@ let start_fixture_agent ~root row =
      | _ -> Unix.close listener)
   | _ :: _ :: _ -> fail "the fixture guest publishes more than its agent socket"
 
-(* A guest that ends cleanly takes its agent with it, and the runtime
-   removes the published socket file. *)
+(* The discard default comes in as an argument: reading the [discard-absent]
+   marker here would couple the fresh-image encoding to write order, which is
+   how a seeded [discard-absent] test used to silently get a discard-set
+   image. *)
+let create_fake_volume_image ~root ~discard_absent name =
+  let bytes = Bytes.make 2048 '\000' in
+  Bytes.set_uint16_le bytes (1024 + 0x38) 0xEF53;
+  Bytes.set_int32_le bytes (1024 + 0x100) (if discard_absent then 0l else 0x0400l);
+  write (Filename.concat root (name ^ ".img")) (Bytes.to_string bytes)
+
+(* Tests that intend the legacy volume resolution must model a pre-existing
+   legacy volume image before boot (the creation path never writes one, so
+   the fake's inspect would otherwise lie about the volume). The seed also
+   mirrors the fake create handler's side effect of modeling the build
+   filesystem root for the build volume. *)
+let seed_legacy_volumes ~discard_absent root =
+  let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  let build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+  create_fake_volume_image ~root ~discard_absent work;
+  create_fake_volume_image ~root ~discard_absent build;
+  if models_build_filesystem root then Fs_compat.mkdir_p (fixture_build_root root)
+
 let retire_fixture_agent ~root row =
   List.iter (fun path ->
     match Unix.unlink path with
@@ -447,6 +471,10 @@ let rec provider_command root args =
     if Sys.file_exists (file "image-inspect-override") then print_string (read (file "image-inspect-override"))
     else answer (image_inspect root reference)
   | "volume" :: "inspect" :: name :: _ ->
+    (* A test that wants [Legacy] resolution seeds the legacy volume images
+       before boot (see [seed_legacy_volumes]); the real file is what the
+       fake's create handler would have built, so inspect and volume list
+       agree. Every other boot resolves to [Workspace_scoped]. *)
     if Sys.file_exists (file (name ^ ".img")) then
       answer (`List [`Assoc ["configuration", `Assoc ["name", `String name;
         "format", `String "ext4"; "source", `String (file (name ^ ".img"))]]])
@@ -456,21 +484,31 @@ let rec provider_command root args =
       if Filename.check_suffix leaf ".img" then Some (`Assoc ["id", `String (Filename.chop_suffix leaf ".img")]) else None)))
   | ["volume"; "delete"; name] ->
     if Sys.file_exists (file (name ^ ".img")) then Unix.unlink (file (name ^ ".img"));
-    if name = value (Microvm.work_volume_name ~keeper_name:keeper)
+    let work_names =
+      [ value (Microvm.work_volume_name ~keeper_name:keeper)
+      ; value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) ]
+    in
+    let build_names =
+      [ value (Microvm.build_volume_name ~keeper_name:keeper)
+      ; value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper) ]
+    in
+    (* #54406: Apple guests run with workspace-scoped volume names, so both
+       naming forms are accepted here and at creation. *)
+    if List.mem name work_names
        && Sys.file_exists (file "work-volume-claims.json") then
       Unix.unlink (file "work-volume-claims.json");
-    if models_build_filesystem root && name = value (Microvm.build_volume_name ~keeper_name:keeper)
+    if models_build_filesystem root && List.mem name build_names
        && Sys.file_exists (fixture_build_root root) then
       Fs_compat.remove_tree (fixture_build_root root)
   | "volume" :: "create" :: rest ->
     let name = List.hd (List.rev rest) in
-    let bytes = Bytes.make 2048 '\000' in
-    Bytes.set_uint16_le bytes (1024 + 0x38) 0xEF53;
-    Bytes.set_int32_le bytes (1024 + 0x100)
-      (if Sys.file_exists (file "discard-absent") then 0l else 0x0400l);
-    write (file (name ^ ".img")) (Bytes.to_string bytes);
-    if models_build_filesystem root && name = value (Microvm.build_volume_name ~keeper_name:keeper) then
-      Fs_compat.mkdir_p (fixture_build_root root)
+    create_fake_volume_image ~root ~discard_absent:(Sys.file_exists (file "discard-absent")) name;
+    (let build_names =
+       [ value (Microvm.build_volume_name ~keeper_name:keeper)
+       ; value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper) ]
+     in
+     if models_build_filesystem root && List.mem name build_names then
+       Fs_compat.mkdir_p (fixture_build_root root))
   | "run" :: rest ->
     if List.mem "-d" rest then (
       let row = inspect_from_run root rest in
@@ -487,12 +525,16 @@ let rec provider_command root args =
       let image = match List.rev rest with
         | _script :: "-c" :: "-eu" :: image :: _ -> image
         | _ -> fail "claims helper did not carry its command" in
-      let volume_name = value (Microvm.work_volume_name ~keeper_name:keeper) in
-      let expected = Microvm.apple_volume_claim_add_argv ~keeper_name:keeper
-        ~volume_name ~image ~claimant in
+      let legacy_name = value (Microvm.work_volume_name ~keeper_name:keeper) in
+      let expected =
+        Microvm.apple_volume_claim_add_argv ~keeper_name:keeper ~volume_name:legacy_name
+          ~image ~claimant
+      in
+      (* Production claims only in the [Legacy] resolution, so only the
+         legacy volume name is expected here. *)
       (match expected with
-       | "container" :: expected when args = expected -> ()
-       | [] | _ :: _ -> fail "unexpected non-guest helper");
+       | "container" :: e when args = e -> ()
+       | _ -> fail "unexpected non-guest helper");
       let marker = file "work-volume-claims.json" in
       let claims = if Sys.file_exists marker then match json marker with
         | `List rows -> List.map text rows
@@ -1832,6 +1874,9 @@ let with_fixture use =
     Unix.chmod (Filename.concat bin "container") 0o700;
     Unix.putenv "PATH" (bin ^ ":" ^ previous_path);
     write (Filename.concat root "calls") ""; write (Filename.concat root "requests") "";
+    (* Volume seeding is opt-in: a test that exercises the legacy branch
+       calls [seed_legacy_volumes] before booting. Every other boot takes
+       the [Workspace_scoped] path production uses on fresh hosts. *)
     use root)
 
 let step root operation =
@@ -1953,6 +1998,15 @@ let adoption_read = function
   | _ -> false
 
 let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fixture @@ fun root ->
+  let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  seed_legacy_volumes ~discard_absent:true root;
+  (* The seeded work image encodes the absent discard default the test is
+     about. *)
+  let read_path = Filename.concat root (work ^ ".img") in
+  check bool "the seeded work volume has no discard default" true
+    (match Keeper_volume_filesystem.read_discard_default_image ~path:read_path with
+     | Ok Keeper_volume_filesystem.Discard_default_absent -> true
+     | Ok Keeper_volume_filesystem.Discard_default_set | Error _ -> false);
   write (Filename.concat root "discard-absent") "";
   boot root;
   let operations = calls root in
@@ -1972,6 +2026,7 @@ let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fix
     [Keeper_sandbox_runtime_setup.normalize_base_path_for_hash root] (fixture_claimants root)
 
 let test_unconfirmed_claim_blocks_guest_and_retains_evidence () = with_fixture @@ fun root ->
+  seed_legacy_volumes ~discard_absent:false root;
   let failure = Filename.concat root "claim-report-failure" in
   write failure "";
   let status, stderr = step_captured root "turn" in
@@ -2073,6 +2128,7 @@ let assert_modeled_build_link root checkout =
 let test_work_resource_alias_does_not_cleanup_later_output () =
   List.iter (fun operation -> with_fixture (fun root ->
     initialize_build_filesystem root;
+    seed_legacy_volumes ~discard_absent:false root;
     let status, stderr = step_captured root operation in
     (match status with Unix.WEXITED 0 -> ()
      | _ -> failf "%s: resource alias handoff failed: %s" operation stderr);
@@ -2165,6 +2221,7 @@ let test_temporary_target_failure_recovers_without_invalidation () =
 let test_unknown_symlink_effect_survives_resource_aliases () =
   List.iter (fun operation -> with_fixture (fun root ->
     initialize_build_filesystem root;
+    seed_legacy_volumes ~discard_absent:false root;
     write (Filename.concat root "build-effect-status-2-link") "";
     write (Filename.concat root "apply-before-build-failure") "";
     let status, stderr = step_captured root operation in
@@ -2733,8 +2790,14 @@ let test_foreign_apple_guest_is_preserved () =
     save_json guest_path (foreign_guest (json guest_path) ~state);
     let original = read guest_path in
     let snapshot_inode = (Unix.lstat (snapshot_path root)).Unix.st_ino in
-    let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
-    let build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+    (* The boot above is unmarked, so production resolves to the
+       workspace-scoped names and creates their images. *)
+    let work =
+      value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper)
+    in
+    let build =
+      value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper)
+    in
     let images = List.map (fun name ->
       let path = Filename.concat root (name ^ ".img") in path, read path) [work; build] in
     let before = List.length (calls root) in
@@ -2858,6 +2921,7 @@ let test_checkout_observation_cannot_late_forget_handoff () = with_fixture @@ fu
   check int "race does not delete a guest" 0 (count "delete" root)
 
 let test_captured_authority_rechecks_sequential_replacement () = with_fixture @@ fun root ->
+  seed_legacy_volumes ~discard_absent:false root;
   let status, stderr = step_captured root "authority-collision" in
   (match status with Unix.WEXITED 0 -> () | _ -> failf "captured authority fixture failed: %s" stderr);
   check int "both owners boot their own guest" 2 (count_guest_runs root);
@@ -2999,6 +3063,59 @@ let test_unverified_work_mount_blocks_handoff () =
     ["work-mount-absent", "microvm_work_volume_not_mounted:"
     ; "work-mount-unverified", "microvm_work_volume_probe_unverified:"]
 
+(* With no pre-existing volume, a fresh Apple boot resolves to the
+   workspace-scoped names and mounts only those. This pins the fresh-host
+   default; the mount-probe fixture accepts either naming form, so without
+   this a legacy-mounting regression would slip through. *)
+let test_plain_boot_mounts_only_the_scoped_workspace_volumes () =
+  with_fixture @@ fun root ->
+  boot root;
+  let scoped_work =
+    value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper)
+  in
+  let scoped_build =
+    value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper)
+  in
+  let legacy_work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  let legacy_build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+  let guest = json (Filename.concat root "guest.json") in
+  let mounts =
+    match field "configuration" guest |> field "mounts" with
+    | `List mounts -> mounts
+    | _ -> fail "fixture guest mounts are not an array"
+  in
+  let mount_name destination =
+    let rec find = function
+      | [] -> None
+      | mount :: rest ->
+        (match field "destination" mount with
+         | `String name when name = destination ->
+           (match field "type" mount with
+            | `Assoc ["volume", `Assoc volume] ->
+              (match List.assoc_opt "name" volume with
+               | Some (`String name) -> Some name
+               | Some _ | None -> None)
+            | _ -> None)
+         | _ -> find rest)
+    in
+    find mounts
+  in
+  check (option string) "the work mount uses the workspace-scoped name"
+    (Some scoped_work) (mount_name (Microvm.work_volume_guest_root));
+  check (option string) "the build mount uses the workspace-scoped name"
+    (Some scoped_build) (mount_name (Microvm.build_volume_guest_root));
+  let created =
+    List.filter_map (function
+      | "volume" :: "create" :: rest -> Some (List.hd (List.rev rest))
+      | _ -> None) (calls root)
+  in
+  check bool "only scoped volumes are created" true
+    (List.for_all (fun name -> name = scoped_work || name = scoped_build) created);
+  check bool "the legacy work volume is never created" false
+    (List.mem legacy_work created);
+  check bool "the legacy build volume is never created" false
+    (List.mem legacy_build created)
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--provider" :: root :: arguments -> provider root arguments
@@ -3046,6 +3163,7 @@ let () =
         test_case "differently targeted build link is preserved without effects" `Quick test_differently_targeted_build_link_is_preserved_without_effects;
         test_case "real build warnings reach the actual scan path" `Quick test_real_build_warning_on_the_actual_scan_path;
         test_case "invalid or oversized scan dispatches no link effects" `Quick test_invalid_or_oversized_scan_never_dispatches_link_effects;
+        test_case "plain boot mounts only the scoped workspace volumes" `Quick test_plain_boot_mounts_only_the_scoped_workspace_volumes;
         test_case "forgotten guest rejects old scan completion" `Quick test_forgotten_guest_rejects_old_scan_completion;
         test_case "helper uncertainty preserves guest on adopt and replace" `Quick test_helper_uncertainty_preserves_guest_on_adopt_and_replace;
         test_case "wrapped image adopts without relabelling or boot effects" `Quick test_wrapped_image_adopts_without_relabelling_or_boot_effects;

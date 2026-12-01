@@ -1706,8 +1706,9 @@ let test_official_failure_observation_reaches_receipt () =
 
 let test_official_success_observation_is_preserved () =
   let open Masc in
-  let capture, _metrics = Runtime_observation.runtime_metrics_for_candidates ~runtime_id:"official.test" () in
-  let observed = Runtime_observation.runtime_observation_with_metrics ~selected_model:None ~capture () in
+  let capture = Runtime_observation.create_attempt_capture ~runtime_id:"official.test" () in
+  let observed = Runtime_observation.runtime_observation_of_capture
+      ~selected_model:None ~attempt_details_source:"official_client_fixture" ~capture () in
   let result = { (run_result ()) with Runtime_agent.runtime_observation = Some observed } in
   let actual = Masc.Keeper_turn_driver.For_testing.official_client_observation
     ~keeper_name:"test-keeper" ~runtime_id:"official.test"
@@ -1719,12 +1720,13 @@ let test_host_rejection_keeps_execution_identity_and_outcome () =
   let open Masc in
   Log.set_level Log.Info;
   let since_seq = (Log.Ring.bounds ()).total - 1 in
-  let capture, _metrics = Runtime_observation.runtime_metrics_for_candidates
+  let capture = Runtime_observation.create_attempt_capture
     ~runtime_id:"official.test" ~keeper_name:"test-keeper" ~turn_id:73 () in
   Runtime_observation.record_attempt_terminal capture ~model_id:"test-model"
     ~latency_ms:(Some 12) ~error:None;
-  let execution = Runtime_observation.runtime_observation_with_metrics
-    ~selected_model:(Some "test-model") ~capture () in
+  let execution = Runtime_observation.runtime_observation_of_capture
+    ~selected_model:(Some "test-model") ~attempt_details_source:"official_client_fixture"
+    ~capture () in
   let result = { (run_result ()) with Runtime_agent.runtime_observation = Some execution } in
   let rejected = Keeper_turn_driver.For_testing.apply_accept
     ~runtime_id:"official.test" ~accept:(fun _ -> false) result in
@@ -1737,10 +1739,11 @@ let test_host_rejection_keeps_execution_identity_and_outcome () =
     execution.observation_id observed.observation_id;
   Alcotest.(check bool) "provider success is not rewritten as a provider failure"
     true (execution.attempts = observed.attempts);
-  let next_capture, _ = Runtime_observation.runtime_metrics_for_candidates
+  let next_capture = Runtime_observation.create_attempt_capture
     ~runtime_id:"official.test" ~keeper_name:"test-keeper" ~turn_id:73 () in
-  let next = Runtime_observation.runtime_observation_with_metrics
-    ~selected_model:(Some "test-model") ~capture:next_capture () in
+  let next = Runtime_observation.runtime_observation_of_capture
+    ~selected_model:(Some "test-model") ~attempt_details_source:"official_client_fixture"
+    ~capture:next_capture () in
   Alcotest.(check bool) "a repeated display turn cannot reuse execution identity"
     false (String.equal observed.observation_id next.observation_id);
   Alcotest.(check bool) "receipt observes host rejection separately" true

@@ -1,11 +1,6 @@
-(** Runtime_observation — one runtime's per-turn observation: the attempts it
-    made, with their latency and errors, the model it selected, and its
-    streaming timings, captured through AGENT_CORE's per-call metrics sink.
-
-    Built per turn by the named-runtime runners through the
-    {!runtime_metrics_for_candidates} + {!runtime_observation_with_metrics}
-    pair. Dotted callers ({!Runtime_observation.X}) rely on the surface
-    pinned here. *)
+(** One runtime's per-turn observation. The runtime records each provider
+    attempt and materialises the result with its selected model and any
+    available request context. *)
 
 (** {1 Runtime observation types} *)
 
@@ -89,44 +84,25 @@ type runtime_observation = {
           The occupancy it bounds is [request_context]'s input plus output;
           it has no count of its own. *)
 }
-(** Per-turn runtime execution snapshot.  [attempts] is
-    in chronological order (the internal capture stores
-    it reversed and {!runtime_observation_with_metrics}
-    flips it on materialise).  [attempt_details_source]
-    distinguishes the capture path (the canonical
-    [agent_core_metrics_callbacks] tag vs legacy fallbacks) so
-    operators can tell at-a-glance whether the per-call
-    metrics sink was wired.
+(** Per-turn runtime execution snapshot. [attempts] is in chronological
+    order. [attempt_details_source] identifies the runtime's observation path.
+    The cross-runtime lane position is tracked separately on
+    {!Keeper_turn_driver.named_run_result}. *)
 
-    This record describes one runtime's own attempt sequence
-    ("runtime-internal candidate walk"). It carries no notion of
-    cross-runtime lane position — {!Keeper_turn_driver}'s lane walk
-    (which candidate runtime won, and at what index) is tracked
-    separately on {!Keeper_turn_driver.named_run_result}. *)
+(** {1 Runtime attempt capture} *)
 
-(** {1 Runtime metrics capture} *)
-
-type runtime_metrics_capture
-(** Mutable accumulator threaded through AGENT_CORE's per-call
-    metrics sink to record per-attempt latency / errors
-    and per-fallback events.  Held abstract because
-    callers do not pattern-match on the internal
-    counter / list state — they construct one via
-    {!runtime_metrics_for_candidates}, hand it to AGENT_CORE
-    through a direct [Llm_provider.Metrics.t] record, then materialise
-    a {!runtime_observation} via
-    {!runtime_observation_with_metrics}. *)
+type attempt_capture
+(** Mutable accumulator for one run's attempts. The runtime opens and closes
+    attempts with the handles below, then materialises an observation. *)
 
 val record_attempt_terminal :
-  runtime_metrics_capture ->
+  attempt_capture ->
   model_id:string ->
   latency_ms:int option ->
   error:string option ->
   unit
-(** Records one terminal provider attempt in [capture]. This is for
-    named-runtime runners that receive provider-attempt completion
-    directly but cannot thread AGENT_CORE's per-call metrics sink through the
-    provider invocation path. *)
+(** Records one terminal provider attempt when the named runtime receives
+    the provider completion directly. *)
 
 (** {2 Attempts closed by handle} *)
 
@@ -141,7 +117,7 @@ type attempt_terminal =
           attempt's [error] reads ["provider request cancelled before it
           returned"] and its terminal event has [outcome=cancelled]. *)
 
-val open_attempt : runtime_metrics_capture -> attempt_handle
+val open_attempt : attempt_capture -> attempt_handle
 (** Opens the next attempt in [capture]. Interrupted attempts still waiting
     for a terminal close as {!Attempt_cancelled} first: the run sent another
     request, so their requests returned no error to it. *)
@@ -157,47 +133,37 @@ val interrupt_attempt : attempt_handle -> latency_ms:int -> unit
     for {!settle_interrupted_attempts}. *)
 
 val settle_interrupted_attempts :
-  runtime_metrics_capture ->
+  attempt_capture ->
   (latency_ms:int option -> attempt_terminal) ->
   unit
 (** Closes every interrupted attempt with the terminal built from its
     latency, then forgets them. A run calls this once when it ends. *)
 
-val capture_has_attempts : runtime_metrics_capture -> bool
+val capture_has_attempts : attempt_capture -> bool
 (** [true] once [capture] holds an attempt, open or terminal. A provider
     request opened it; a capture without one never reached a provider. *)
 
-val runtime_metrics_for_candidates :
+val create_attempt_capture :
   runtime_id:string ->
   ?keeper_name:string ->
   ?turn_id:int ->
   unit ->
-  runtime_metrics_capture * Llm_provider.Metrics.t
-(** Builds the [(capture, metrics)] pair and its entropy-backed observation ID.
-    Runtime identity is bound here and cannot be replaced at materialisation.
-    Optional Keeper/turn fields are absent when the caller does not own them.
-    Three callbacks write to [capture]: a request start opens an attempt, a
-    request end closes it with its latency, an error closes it with the
-    message. Two more record the stream's first-chunk and inter-chunk
-    timings. The rest are no-ops, and nothing here reaches a metric store --
-    the capture is read back by {!runtime_observation_with_metrics} and
-    travels as part of the observation. *)
+  attempt_capture
+(** Start a capture with a fresh observation identity and bind its runtime.
+    Specify a Keeper and turn when the caller owns those fields. *)
 
-val runtime_observation_with_metrics :
+val runtime_observation_of_capture :
   selected_model:string option ->
-  capture:runtime_metrics_capture ->
-  ?attempt_details_source:string ->
+  capture:attempt_capture ->
+  attempt_details_source:string ->
   ?agent_core_internal_runtime_allowed:bool ->
   ?usage_scope:Runtime_usage_scope.t ->
   ?request_context:request_context ->
   ?reported_context_window:int ->
   unit ->
   runtime_observation
-(** Materialises a {!runtime_observation} with the capture's original identity.
-    This read does not emit new execution events. [attempts] is flipped into chronological order;
-    [attempt_details_source] is set to
-    ["agent_core_metrics_callbacks"] to flag that the per-call
-    metrics path was wired. *)
+(** Materialises the capture's attempts and original identity without
+    emitting new execution events. *)
 
 val record_host_acceptance :
   ?keeper_name:string ->

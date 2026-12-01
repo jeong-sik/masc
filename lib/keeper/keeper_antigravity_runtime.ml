@@ -1776,8 +1776,8 @@ let run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~arg
             |> Result.map_error (fun detail ->
               internal_error ("Antigravity session settlement failed: " ^ detail))
           in
-          let capture, _metrics =
-            Runtime_observation.runtime_metrics_for_candidates ~runtime_id ~keeper_name ()
+          let capture =
+            Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name ()
           in
           Runtime_observation.record_attempt_terminal
             capture
@@ -1785,7 +1785,7 @@ let run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~arg
             ~latency_ms:(Some latency_ms)
             ~error:None;
           let runtime_observation =
-            Runtime_observation.runtime_observation_with_metrics
+            Runtime_observation.runtime_observation_of_capture
               ~selected_model:(Some turn.model)
               ~capture
               ~attempt_details_source:"antigravity_cli"

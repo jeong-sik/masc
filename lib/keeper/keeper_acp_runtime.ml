@@ -4305,8 +4305,8 @@ let run_without_lifecycle
          | None ->
           if planned_fresh_rollover || force_fresh_retry
           then clear_rollover_marker ~base_path ~keeper_id:keeper_name);
-        let capture, _metrics =
-          Runtime_observation.runtime_metrics_for_candidates ~runtime_id ~keeper_name ()
+        let capture =
+          Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name ()
         in
         Runtime_observation.record_attempt_terminal
           capture
@@ -4314,7 +4314,7 @@ let run_without_lifecycle
           ~latency_ms:(Some latency_ms)
           ~error:None;
         let runtime_observation =
-          Runtime_observation.runtime_observation_with_metrics
+          Runtime_observation.runtime_observation_of_capture
             ~selected_model:(Some effective_model)
             ~capture
             ~attempt_details_source:("acp_" ^ Acp.driver_to_string config.driver)

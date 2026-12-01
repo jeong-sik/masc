@@ -12212,6 +12212,69 @@ let test_a_board_thread_failure_after_a_notice_is_retried () =
   Alcotest.(check (option string)) "a retried thread keeps the comment cursor" (Some "c-1")
     after_notice.knowledge.thread_selected_comment
 
+(* The same for a chat history's first read, which the step reserves when it
+   sends the first page. *)
+let test_a_first_chat_history_failure_after_a_notice_is_retried () =
+  let refresh (m : Model.t) =
+    Update.step ~now:t1 m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_action_ack
+               {
+                 label = Say.literal "refresh";
+                 ack_scope = Msg.Ack_refresh_view;
+                 for_modal = None;
+                 result = Ok ();
+               };
+         })
+    |> fst
+  in
+  let gone (m : Model.t) =
+    Update.step ~now:t2 m
+      (Msg.Http_reply
+         { epoch = m.epoch;
+           reply =
+             Msg.Reply_chat_history
+               { keeper = "alpha";
+                 result =
+                   Error (Msg.Http_error { status = 404; body = "gone"; api_error = None }) } })
+    |> fst
+  in
+  let history (m : Model.t) = Fleet_store.String_map.find_opt "alpha" m.fleet.chat_histories in
+  let failed_with ~retryable (m : Model.t) =
+    match history m with
+    | Some (Observed.Failed f) -> Bool.equal f.retryable retryable
+    | Some (Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent)
+    | None ->
+        false
+  in
+  let asks_again (m : Model.t) =
+    List.exists
+      (function
+        | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = "alpha"; cursor = None; _ }; _ } ->
+            true
+        | _ -> false)
+      (Cmd.flatten (View_fetches.fetches_for_current_view m))
+  in
+  let reading =
+    refresh (in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()))
+  in
+  Alcotest.(check bool) "the first page is out" true
+    (match history reading with Some h -> Observed.is_loading h | None -> false);
+  let unnoticed = gone reading in
+  Alcotest.(check bool) "a failure with no notice is final" true
+    (failed_with ~retryable:false unnoticed);
+  Alcotest.(check bool) "a final failure is not read again" false (asks_again unnoticed);
+  let noticed =
+    { reading with fleet = Fleet_store.mark_chat_history_stale ~keeper:"alpha" reading.fleet }
+  in
+  let after_notice = gone noticed in
+  Alcotest.(check bool) "a failure after a notice is retryable" true
+    (failed_with ~retryable:true after_notice);
+  Alcotest.(check bool) "the history is read again" true (asks_again after_notice)
+
 (* Two queue reads overlap after a notice. The newer read's first page takes
    the queue and keeps the notice, since the store cannot tell whether it came
    before the newer read went out. The older read's later page is dropped, and
@@ -26471,6 +26534,8 @@ let () =
             `Quick test_a_harness_failure_after_a_notice_is_retried;
           Alcotest.test_case "A board thread failure after a notice is retried"
             `Quick test_a_board_thread_failure_after_a_notice_is_retried;
+          Alcotest.test_case "A first chat history failure after a notice is retried"
+            `Quick test_a_first_chat_history_failure_after_a_notice_is_retried;
           Alcotest.test_case "Run-next overtakes the queue read out"
             `Quick test_run_next_overtakes_the_queue_read_out;
           Alcotest.test_case "A newer queue read takes the queue between pages"

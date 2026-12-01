@@ -49,6 +49,7 @@
   (`max_body_bytes`) and the failure body of a streaming request now come back
   empty at once; before, a streaming request with no idle limit never ended.
   piaf 0.2.0 does not finish iterating such a body.
+- Display the exact runtime ID in paused quota groups (#56001).
 
 ### Internal
 

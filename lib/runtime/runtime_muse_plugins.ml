@@ -16,15 +16,12 @@ let failure_to_string = function
   | Unreadable_output detail -> "printed output MASC cannot read: " ^ detail
 ;;
 
-(* Each command took 0.13 s on 2026-11-27 (muse 1.4.25, one plugin). The
-   deadlines keep a host start from waiting forever on a hung command or an
-   unbounded number of installed plugins. *)
+(* Bound waiting on external preparation commands before opening the host. *)
 let command_deadline_s = 30.0
 let total_deadline_s = 60.0
 let max_stdout_bytes = 1024 * 1024
 let stderr_excerpt_bytes = 512
 let stderr_capture_bytes = 4096
-let max_plugins = 64
 
 exception Output_too_large
 
@@ -219,20 +216,6 @@ let installed_capability_ids ~proc_mgr ~clock ?cwd ~env ~cli_path () =
   let list_argv = [ cli_path; "plugins"; "list"; "--json" ] in
   let* listed = run_bounded list_argv in
   let* plugin_ids = read_output list_argv plugin_ids_of_list listed in
-  let* () =
-    if List.length plugin_ids > max_plugins
-    then
-      Error
-        { argv = list_argv
-        ; failure =
-            Unreadable_output
-              (Printf.sprintf
-                 "plugins list exceeded %d entries (%d)"
-                 max_plugins
-                 (List.length plugin_ids))
-        }
-    else Ok ()
-  in
   let rec inspect_each acc = function
     | [] -> Ok (List.concat (List.rev acc))
     | plugin_id :: rest ->

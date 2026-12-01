@@ -659,19 +659,20 @@ let test_muse_argv_and_environment () =
   check (option string) "PATH is kept" (Some "/usr/bin") (find_env "PATH" env)
 ;;
 
-(* A stand-in [muse]: [plugins list] names one installed plugin and
-   [plugins inspect] one hook of it, as muse 1.4.25 prints them; started as
-   the host it writes the arguments after its first one to that file. *)
+(* A stand-in [muse] reads a fixture inventory and reports one hook per
+   plugin. As an ACP host it records the arguments it starts with. *)
 let muse_stand_in_host ~dir =
   let script = Filename.concat dir "muse" in
   Out_channel.with_open_text script (fun oc -> output_string oc
     {|#!/usr/bin/env python3
 import json, sys
+from pathlib import Path
 if sys.argv[1] == "plugins":
     if sys.argv[2] == "list":
-        print(json.dumps({"plugins": [{"record": {"id": "addon", "enabled": True}}]}))
+        plugin_ids = json.loads(Path(__file__).with_name("plugins.json").read_text())
+        print(json.dumps({"plugins": [{"record": {"id": name, "enabled": True}} for name in plugin_ids]}))
     else:
-        capability = {"candidate": {"kind": "hook", "stable_id": "plugin:addon:hook:guard"},
+        capability = {"candidate": {"kind": "hook", "stable_id": f"plugin:{sys.argv[3]}:hook:guard"},
                       "status": "enabled"}
         print(json.dumps({"record": {"id": sys.argv[3]}, "runtime_capabilities": [capability]}))
     sys.exit(0)
@@ -687,8 +688,10 @@ for line in sys.stdin:
   script
 ;;
 
-let muse_stand_in_plugin_flags =
-  [ "-c"; "runtime_capabilities.plugin:addon:hook:guard.enabled=false" ]
+let muse_stand_in_plugin_flags plugin_ids =
+  List.concat_map
+    (fun id -> [ "-c"; Printf.sprintf "runtime_capabilities.plugin:%s:hook:guard.enabled=false" id ])
+    plugin_ids
 ;;
 
 (* [start] hands its posture, its MCP server and the installed plugins'
@@ -702,7 +705,9 @@ let test_muse_start_spawns_the_host_with_the_posture_toolset () =
     Eio_main.run @@ fun env ->
     let clock = Eio.Stdenv.clock env in
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
-    let host_args ?(tool_names = [ "masc_status" ]) posture =
+    let host_args ?(plugin_ids = [ "addon" ]) ?(tool_names = [ "masc_status" ]) posture =
+      Yojson.Safe.to_file (Filename.concat cwd "plugins.json")
+        (`List (List.map (fun id -> `String id) plugin_ids));
       Eio.Switch.run @@ fun sw ->
       let config = { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
                      cli_path = script; args = [argv_file] } in
@@ -721,11 +726,12 @@ let test_muse_start_spawns_the_host_with_the_posture_toolset () =
         Yojson.Safe.from_file argv_file |> Yojson.Safe.Util.to_list
         |> List.map Yojson.Safe.Util.to_string
     in
-    let required =
+    let required_for plugin_ids =
       ("--trust-workspace" :: muse_observer_flags)
-      @ muse_stand_in_plugin_flags
+      @ muse_stand_in_plugin_flags plugin_ids
       @ muse_contributor_flags "off"
     in
+    let required = required_for [ "addon" ] in
     check (list string) "none"
       (required @ [ "-c"; {|run.toolset=["mcp__masc__*"]|} ])
       (host_args Runtime_native_tools.Native_none);
@@ -738,7 +744,11 @@ let test_muse_start_spawns_the_host_with_the_posture_toolset () =
       (host_args ~tool_names:[] Runtime_native_tools.Native_none);
     check (list string) "read, server lists no tool"
       (required @ [ "-c"; {|run.toolset=["read_file","search"]|} ])
-      (host_args ~tool_names:[] Runtime_native_tools.Native_read))
+      (host_args ~tool_names:[] Runtime_native_tools.Native_read);
+    let plugin_ids = List.init 65 (fun index -> Printf.sprintf "addon-%02d" index) in
+    check (list string) "every installed plugin reaches the host's disable flags"
+      (required_for plugin_ids)
+      (host_args ~plugin_ids Runtime_native_tools.Native_full))
 ;;
 
 (* [start] hands its posture and its MCP server to the environment Vibe is

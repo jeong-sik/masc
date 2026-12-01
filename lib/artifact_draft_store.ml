@@ -1,245 +1,988 @@
-module Draft = Artifact_draft
-module Engine = Artifact_document_engine
-module Artifacts = Published_artifact_store
-module Discussion = Artifact_discussion
-type error =
-  | Invalid of string
-  | Missing
-  | Generation_conflict of Draft.target
-  | Discussion_conflict of string
-  | Artifact_error of Artifacts.error
-  | Transform_error of Engine.error
-  | Unavailable of string
-  | Commit_uncertain of Draft.t
-type view = { draft : Draft.t; content : string; selection : (Draft.selection * int * int) option }
-type checkpoint_outcome = Checkpointed of view | Already_current of view
-type checkpoint_error =
-  | Draft_error of error
-  | Sequence_conflict of { expected : int; actual : int }
-  | Draft_snapshot_changed
-  | Published_content_mismatch
-  | Published_base_mismatch
-  | Published_format_mismatch
 open Result.Syntax
-let error_message = function
-  | Invalid message | Unavailable message | Discussion_conflict message -> message
-  | Missing -> "shared draft not found"
-  | Generation_conflict _ -> "shared draft generation changed; reopen the document"
-  | Artifact_error error -> Artifacts.error_message error
-  | Transform_error error -> Engine.error_message error
-  | Commit_uncertain _ -> "draft may have been saved; reread before retrying"
-let checkpoint_error_message = function
-  | Draft_error error -> error_message error
-  | Sequence_conflict { expected; actual } ->
-    Printf.sprintf "shared draft changed: expected sequence %d, current sequence %d" expected actual
-  | Draft_snapshot_changed -> "shared draft changed while checkpointing; reread before retrying"
-  | Published_content_mismatch -> "published source does not match the shared draft"
-  | Published_base_mismatch -> "shared draft publication base does not match the publication history"
-  | Published_format_mismatch -> "published format changed since the shared draft's base"
+
+module Draft = Artifact_draft
+module Discussion = Artifact_discussion
+module Artifacts = Published_artifact_store
+
+module Block_id_map = Map.Make (struct
+    type t = Draft_block.Block_id.t
+    let compare = Draft_block.Block_id.compare
+  end)
+
 let dirname = "artifact_drafts"
 
-let root ~base_path = Filename.concat (Common.masc_dir_from_base_path ~base_path) dirname
-let path ~base_path artifact_id = Filename.concat (root ~base_path) (artifact_id ^ ".json")
-let protect f = try f () with
-  | Sys_error message -> Error (Unavailable message)
-  | Unix.Unix_error (error, operation, _) -> Error (Unavailable (operation ^ ": " ^ Unix.error_message error))
+let root ~base_path =
+  Filename.concat (Common.masc_dir_from_base_path ~base_path) dirname
+
+let path ~base_path artifact_id =
+  Filename.concat (root ~base_path) (artifact_id ^ ".json")
+
+let file_exists_safe p =
+  try Sys.file_exists p with Sys_error _ -> false
+
+let is_known_keeper ~base_path name =
+  let raw = Keeper_id.Keeper_name.to_string name in
+  if Keeper_registry.is_registered ~base_path raw then true
+  else
+    let cfg =
+      Filename.concat
+        (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+        (raw ^ ".toml")
+    in
+    let runtime =
+      Filename.concat
+        (Common.keepers_runtime_dir_of_base ~base_path)
+        (raw ^ ".json")
+    in
+    file_exists_safe cfg || file_exists_safe runtime
+
+type open_error =
+  | Open_invalid of string
+  | Html_publication
+  | Open_publication_moved of { latest : int }
+  | Unsupported_markdown of
+      { line : int
+      ; structure : Draft_block_markdown.unsupported_structure
+      }
+  | Open_parse_error of string
+  | Open_artifact_error of Artifacts.error
+  | Open_unavailable of string
+  | Open_commit_uncertain
+
+let open_error_message = function
+  | Open_invalid msg | Open_parse_error msg | Open_unavailable msg -> msg
+  | Html_publication ->
+    "HTML publications are read-only and cannot be opened as a block draft"
+  | Open_publication_moved { latest } ->
+    Printf.sprintf
+      "artifact publication moved to revision %d; open the latest revision instead"
+      latest
+  | Unsupported_markdown { line; structure } ->
+    Printf.sprintf "line %d: unsupported markdown structure (%s)" line
+      (Draft_block_markdown.unsupported_structure_to_string structure)
+  | Open_artifact_error err -> Artifacts.error_message err
+  | Open_commit_uncertain ->
+    "draft creation may have committed; read the current draft before retrying"
+
+type read_error =
+  | Read_invalid of string
+  | Read_missing
+  | Read_generation_changed of Draft.target
+  | Read_unavailable of string
+
+let read_error_message = function
+  | Read_invalid msg | Read_unavailable msg -> msg
+  | Read_missing -> "shared draft not found"
+  | Read_generation_changed _ ->
+    "shared draft generation changed; reopen the document"
+
+type thread_view =
+  { thread : Discussion.thread
+  ; anchor_state : Discussion.anchor_state
+  }
+
+type full_view =
+  { draft : Draft.t
+  ; blocks : Draft.block list
+  ; content : string
+  ; threads : thread_view list
+  }
+
+type delta_view =
+  { target : Draft.target
+  ; base_publication : int
+  ; base_sha256 : string
+  ; delta : Draft.delta
+  ; threads : thread_view list
+  }
+
+type read_view =
+  | Full of full_view
+  | Delta of delta_view
+
+type discuss_error =
+  | Discuss_invalid of string
+  | Discuss_missing
+  | Discuss_generation_changed of Draft.target
+  | Discuss_conflict of string
+  | Discuss_anchor_unavailable of Discussion.anchor_state
+  | Discuss_unavailable of string
+  | Discuss_commit_uncertain
+
+let anchor_state_message = function
+  | Discussion.Anchored _ -> "anchor resolved"
+  | Discussion.Anchor_lost ->
+    "quoted text is no longer present in the target block"
+  | Discussion.Anchor_ambiguous count ->
+    Printf.sprintf "quoted text matches %d places in the target block" count
+  | Discussion.Block_gone -> "target block was deleted"
+
+let discuss_error_message = function
+  | Discuss_invalid msg | Discuss_conflict msg | Discuss_unavailable msg -> msg
+  | Discuss_missing -> "shared draft not found"
+  | Discuss_generation_changed _ ->
+    "shared draft generation changed; reopen the document"
+  | Discuss_anchor_unavailable state -> anchor_state_message state
+  | Discuss_commit_uncertain ->
+    "discussion command may have committed; read the current draft before retrying"
+
+type discuss_result =
+  { view : full_view
+  ; event : Discussion.event
+  ; replayed : bool
+  }
+
+type publish_result =
+  | Published of
+      { publication : Published_artifact.revision
+      ; draft : Draft.t
+      ; already_current : bool
+      }
+  | Publication_moved of { latest : int }
+  | Base_uncertain of { publication : int }
+  | Publish_invalid of string
+  | Publish_missing
+  | Publish_generation_changed of Draft.target
+  | Publish_artifact_error of Artifacts.error
+  | Publish_unavailable of string
+
+let valid_actor actor =
+  if String.trim actor <> "" && String.is_valid_utf_8 actor then Ok ()
+  else Error "actor must be nonblank UTF-8"
+
+let protect_io ~unavailable f =
+  try f () with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | Sys_error msg -> Error (unavailable msg)
+  | Unix.Unix_error (err, op, _) ->
+    Error (unavailable (op ^ ": " ^ Unix.error_message err))
+
 let directory ~base_path =
-  Fs_compat.read_owned_directory_if_present ~owner_uid:(Unix.geteuid ()) ~ownership_root:base_path (root ~base_path)
-  |> Result.map_error (fun error -> Unavailable (Fs_compat.owned_regular_file_read_error_to_string error))
+  Fs_compat.read_owned_directory_if_present
+    ~owner_uid:(Unix.geteuid ())
+    ~ownership_root:base_path
+    (root ~base_path)
+  |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
+
 let prepare ~base_path =
   let* _ = directory ~base_path in
-  let* _ = Keeper_fs_durable_directory.ensure ~before_prepare:(fun () -> ())
-    ~before_directory_fsync:(fun _ -> ()) ~ownership_root:base_path (root ~base_path)
-    |> Result.map_error (fun _ -> Unavailable "shared draft directory could not be prepared") in
-  let* _ = directory ~base_path in Ok ()
-let load ~base_path artifact_id =
+  let* _ =
+    Keeper_fs_durable_directory.ensure
+      ~before_prepare:(fun () -> ())
+      ~before_directory_fsync:(fun _ -> ())
+      ~ownership_root:base_path
+      (root ~base_path)
+    |> Result.map_error (fun _ ->
+      "shared draft directory could not be prepared")
+  in
+  let* _ = directory ~base_path in
+  Ok ()
+
+let load_history ~base_path artifact_id =
   let file = path ~base_path artifact_id in
-  let* snapshot = Fs_compat.read_owned_private_jsonl_durable_locked_result
-    ~owner_uid:(Unix.geteuid ()) ~ownership_root:base_path
-    ~permissions:Fs_compat.Owned_regular file ~after:None
+  let* snapshot =
+    Fs_compat.read_owned_private_jsonl_durable_locked_result
+      ~owner_uid:(Unix.geteuid ())
+      ~ownership_root:base_path
+      ~permissions:Fs_compat.Owned_regular
+      file
+      ~after:None
     |> Result.map_error (function
-      | Fs_compat.Owned_admission_failed _ | Owned_private_permissions_required _ ->
-        Unavailable "shared draft path is not an owned regular file"
-      | Owned_transaction_failed error ->
-        Unavailable (Fs_compat.private_jsonl_transaction_error_to_string error)) in
-  let* draft = if Fs_compat.Private_jsonl_cursor.is_missing snapshot.cursor then Ok None
-    else if not (String.is_valid_utf_8 snapshot.bytes) then Error (Unavailable "draft metadata is not UTF-8")
-    else match Yojson.Safe.from_string snapshot.bytes with
-      | json ->
-        let* draft = Draft.of_json json |> Result.map_error (fun message -> Unavailable message) in
-        if String.equal draft.target.artifact_id artifact_id then Ok (Some draft)
-        else Error (Unavailable "draft filename identity mismatch")
-      | exception Yojson.Json_error _ -> Error (Unavailable "invalid shared draft JSON") in
-  Ok (snapshot, draft)
-let transformed result = Result.map_error (fun error -> Transform_error error) result
-let source_limit (snapshot : Engine.snapshot) =
-  if String.length snapshot.content > Tool_blob_store.max_served_bytes then Error (Invalid "draft exceeds artifact body limit")
+      | Fs_compat.Owned_admission_failed _
+      | Owned_private_permissions_required _ ->
+        "shared draft path is not an owned regular file"
+      | Owned_transaction_failed err ->
+        Fs_compat.private_jsonl_transaction_error_to_string err)
+  in
+  if Fs_compat.Private_jsonl_cursor.is_missing snapshot.cursor then
+    Ok (snapshot, None)
+  else
+    let* history = Draft.fold_jsonl snapshot.bytes in
+    let cur = Draft.current history in
+    if String.equal cur.target.artifact_id artifact_id then
+      Ok (snapshot, Some history)
+    else Error "draft filename identity mismatch"
+
+type append_outcome =
+  | Appended
+  | Retry
+  | Uncertain
+  | Failed of string
+
+let rec classify_append_error = function
+  | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _ -> Retry
+  | Rewrite_published_durability_unknown _ -> Uncertain
+  | Transaction_append_failed { rollback_failures = _ :: _; _ } -> Uncertain
+  | Transaction_append_failed { rollback_failures = []; _ } as err ->
+    Failed (Fs_compat.private_jsonl_transaction_error_to_string err)
+  | Transaction_settlement_failed
+      { primary = Transaction_succeeded (Cursor_succeeded _); _ } ->
+    Uncertain
+  | (Transaction_settlement_failed
+       { primary = Transaction_failed inner; _ } as settlement) ->
+    (match classify_append_error inner with
+     | Uncertain -> Uncertain
+     | Appended | Retry | Failed _ ->
+       Failed (Fs_compat.private_jsonl_transaction_error_to_string settlement))
+  | (Transaction_settlement_failed
+       { primary =
+           Transaction_succeeded
+             (Snapshot_succeeded _ | Cursor_precondition_succeeded _)
+       ; _
+       }
+    | Stable_lock_contended _
+    | Unexpected_stable_lock_permissions _
+    | Invalid_stable_lock_state _
+    | Unexpected_transaction_file_kind _
+    | Ambiguous_transaction_file_identity _
+    | Transaction_path_binding_changed _
+    | Incomplete_transaction_tail _
+    | Invalid_transaction_suffix
+    | Private_jsonl_operation_failed _
+    | Rewrite_stage_failed _) as err ->
+    Failed (Fs_compat.private_jsonl_transaction_error_to_string err)
+
+let append_entry ~base_path ~artifact_id ~(snapshot : Fs_compat.private_jsonl_snapshot) entry =
+  let line = Draft.entry_to_jsonl_line entry in
+  match
+    Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
+      (path ~base_path artifact_id)
+      ~expected:snapshot
+      line
+  with
+  | Ok _ -> Appended
+  | Error err -> classify_append_error err
+
+let block_source_map (draft : Draft.t) =
+  List.fold_left
+    (fun acc (b : Draft.block) ->
+       Block_id_map.add b.id (Draft_block_markdown.render_body b.body) acc)
+    Block_id_map.empty draft.blocks
+
+let project_threads (draft : Draft.t) =
+  let* threads = Discussion.threads draft.discussion in
+  let sources = block_source_map draft in
+  Ok
+    (List.map
+       (fun (thread : Discussion.thread) ->
+          let block_source = Block_id_map.find_opt thread.anchor.block sources in
+          let anchor_state =
+            Discussion.resolve_anchor ~block_source thread.anchor
+          in
+          { thread; anchor_state })
+       threads)
+
+let build_full_view ?blocks (draft : Draft.t) =
+  let* content = Draft.render_markdown draft in
+  let* threads = project_threads draft in
+  let selected =
+    match blocks with
+    | None -> draft.blocks
+    | Some wanted ->
+      List.filter
+        (fun (b : Draft.block) ->
+           List.exists (Draft_block.Block_id.equal b.id) wanted)
+        draft.blocks
+  in
+  Ok { draft; blocks = selected; content; threads }
+
+let check_body_size content =
+  if String.length content > Tool_blob_store.max_served_bytes then
+    Error "draft exceeds artifact body limit"
   else Ok ()
-let observe ?runner draft =
-  let* snapshot = Engine.merge ?runner ~state:draft.Draft.state ~updates:[] () |> transformed in
-  let* () = source_limit snapshot in Ok { draft; content = snapshot.content; selection = None }
-let matching (target : Draft.target) (draft : Draft.t) =
-  if target = draft.target then Ok () else Error (Generation_conflict draft.target)
 
-(* A cursor mismatch proves this attempt did not commit. Merge/edit can be
-   recomputed against the winner. An uncertain commit is never retried. *)
-let rec write_error draft = function
-  | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _ -> Ok `Retry
-  | Rewrite_published_durability_unknown _ -> Error (Commit_uncertain draft)
-  | Transaction_settlement_failed { primary = Transaction_succeeded (Cursor_succeeded _); _ } -> Error (Commit_uncertain draft)
-  | (Transaction_settlement_failed { primary = Transaction_failed error; _ } as settlement) ->
-    (match write_error draft error with
-     | Error (Commit_uncertain _ as uncertain) -> Error uncertain
-     | Ok _
-     | Error (Invalid _ | Missing | Generation_conflict _ | Discussion_conflict _ | Artifact_error _
-             | Transform_error _ | Unavailable _) ->
-       Error (Unavailable (Fs_compat.private_jsonl_transaction_error_to_string settlement)))
-  | (Transaction_settlement_failed { primary = Transaction_succeeded (Snapshot_succeeded _ | Cursor_precondition_succeeded _); _ }
-    | Stable_lock_contended _ | Unexpected_stable_lock_permissions _ | Invalid_stable_lock_state _
-    | Unexpected_transaction_file_kind _ | Ambiguous_transaction_file_identity _ | Transaction_path_binding_changed _
-    | Incomplete_transaction_tail _ | Invalid_transaction_suffix
-    | Private_jsonl_operation_failed _ | Rewrite_stage_failed _ | Transaction_append_failed _) as error ->
-    Error (Unavailable (Fs_compat.private_jsonl_transaction_error_to_string error))
-let commit ~base_path (snapshot : Fs_compat.private_jsonl_snapshot) draft =
-  match Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-    (path ~base_path draft.Draft.target.artifact_id) ~expected:snapshot (Yojson.Safe.to_string (Draft.to_json draft) ^ "\n") with
-  | Ok _ -> Ok `Saved
-  | Error error -> write_error draft error
-let read ?runner ~base_path ~artifact_id () = protect (fun () ->
-  if not (Published_artifact.valid_id artifact_id) then Error (Invalid "invalid artifact id")
-  else let* exists = directory ~base_path in
-    match exists with None -> Error Missing | Some _ ->
-      let* _, draft = load ~base_path artifact_id in
-      match draft with None -> Error Missing | Some draft -> observe ?runner draft)
-
-let checkpoint ?runner ~base_path ~actor ~(target : Draft.target) ~expected_sequence ~revision () =
-  let draft_error result = Result.map_error (fun error -> Draft_error error) result in
-  let* () =
-    if String.trim actor = "" || not (String.is_valid_utf_8 actor) then
-      Error (Draft_error (Invalid "actor must be nonblank UTF-8"))
-    else if not (Published_artifact.valid_id target.artifact_id) then
-      Error (Draft_error (Invalid "invalid artifact id"))
-    else if expected_sequence < 0 || Int64.of_int expected_sequence > 9_007_199_254_740_991L then
-      Error (Draft_error (Invalid "invalid draft sequence"))
-    else if revision <= 0 || Int64.of_int revision > 9_007_199_254_740_991L then
-      Error (Draft_error (Invalid "invalid publication revision"))
-    else Ok () in
-  (* Rendering can start a transformer process. Observe it before taking the
-     publication lock, then require the exact draft cursor under that lock. *)
-  let* snapshot, view = protect (fun () ->
-    let* exists = directory ~base_path in
-    let* () = match exists with None -> Error Missing | Some _ -> Ok () in
-    let* snapshot, previous = load ~base_path target.artifact_id in
-    let* previous = match previous with None -> Error Missing | Some draft -> Ok draft in
-    let* () = matching target previous in
-    let* view = observe ?runner previous in
-    Ok (snapshot, view)) |> draft_error in
-  let* result = Artifacts.with_latest_locked ~base_path ~id:target.artifact_id
-    ~expected_revision:revision ~f:(fun latest published_content ->
-      let* current_snapshot, current = protect (fun () -> load ~base_path target.artifact_id) |> draft_error in
-      let* current = match current with None -> Error (Draft_error Missing) | Some draft -> Ok draft in
-      let* () = matching target current |> draft_error in
-      if not (Fs_compat.Private_jsonl_cursor.equal snapshot.cursor current_snapshot.cursor)
-         || not (String.equal snapshot.bytes current_snapshot.bytes) then
-        Error Draft_snapshot_changed
-      else if current.base_revision = revision then
-        if String.equal current.base_sha256 latest.Published_artifact.body.sha256 then
-          Ok (Already_current view)
-        else Error Published_base_mismatch
-      else if current.base_revision > revision then Error Published_base_mismatch
-      else if current.sequence <> expected_sequence then
-        Error (Sequence_conflict { expected = expected_sequence; actual = current.sequence })
-      else
-        let* _, base, _ = Artifacts.read ~base_path ~id:target.artifact_id
-          ~revision:(Some current.base_revision)
-          |> Result.map_error (fun error -> Draft_error (Artifact_error error)) in
-        if not (String.equal current.base_sha256 base.Published_artifact.body.sha256) then
-          Error Published_base_mismatch
-        else if base.format <> latest.Published_artifact.format then Error Published_format_mismatch
-        else if not (String.equal view.content published_content) then Error Published_content_mismatch
-        else
-        let* next = Draft.checkpoint current ~base_revision:revision
-          ~base_sha256:latest.body.sha256 ~actor ~at:(Types_core.now_iso ())
-          |> Result.map_error (fun message -> Draft_error (Invalid message)) in
-        let* committed = commit ~base_path current_snapshot next |> draft_error in
-        match committed with
-        | `Retry -> Error Draft_snapshot_changed
-        | `Saved -> Ok (Checkpointed { view with draft = next }))
-    |> Result.map_error (fun error -> Draft_error (Artifact_error error)) in
-  result
-
-let open_draft ?runner ~base_path ~actor ~artifact_id ~revision () =
-  let* _, base, content = Artifacts.read ~base_path ~id:artifact_id ~revision:(Some revision)
-    |> Result.map_error (fun error -> Artifact_error error) in
-  let* () = prepare ~base_path in
-  let rec attempt () =
-    let* snapshot, previous = load ~base_path artifact_id in
-    match previous with
-    | Some draft -> observe ?runner draft
+let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
+  protect_io ~unavailable:(fun m -> Open_unavailable m) (fun () ->
+    let* () =
+      valid_actor actor |> Result.map_error (fun m -> Open_invalid m)
+    in
+    let* () =
+      if Published_artifact.valid_id artifact_id then Ok ()
+      else Error (Open_invalid "invalid artifact id")
+    in
+    let* () =
+      if revision >= 1 then Ok ()
+      else Error (Open_invalid "revision must be a positive integer")
+    in
+    let* art, base, content =
+      Artifacts.read ~base_path ~id:artifact_id ~revision:(Some revision)
+      |> Result.map_error (fun e -> Open_artifact_error e)
+    in
+    let* () =
+      match base.Published_artifact.format with
+      | Published_artifact.Html -> Error Html_publication
+      | Published_artifact.Markdown -> Ok ()
+    in
+    let latest_rev_of (artifact : Published_artifact.t) fallback =
+      List.fold_left
+        (fun best (r : Published_artifact.revision) -> max best r.revision)
+        fallback artifact.revisions
+    in
+    let* existing_dir =
+      directory ~base_path |> Result.map_error (fun m -> Open_unavailable m)
+    in
+    let* existing_before_prepare =
+      match existing_dir with
+      | None -> Ok None
+      | Some _ ->
+        let* _, existing =
+          load_history ~base_path artifact_id
+          |> Result.map_error (fun m -> Open_unavailable m)
+        in
+        Ok existing
+    in
+    match existing_before_prepare with
+    | Some history ->
+      build_full_view (Draft.current history)
+      |> Result.map_error (fun m -> Open_unavailable m)
     | None ->
-      let* source = Engine.seed ?runner content |> transformed in let* () = source_limit source in
-      let target = { Draft.artifact_id; generation = Random_id.uuid_v7 () } in
-      let* draft = Draft.create ~target ~base_revision:base.revision ~base_sha256:base.body.sha256
-        ~state:source.state ~actor ~at:(Types_core.now_iso ()) |> Result.map_error (fun message -> Invalid message) in
-      let* committed = commit ~base_path snapshot draft in
-      match committed with `Retry -> attempt () | `Saved -> Ok { draft; content = source.content; selection = None } in
-  attempt ()
-let mutate ?runner ~base_path ~actor (target : Draft.target) transform =
-  if not (Published_artifact.valid_id target.artifact_id) then Error (Invalid "invalid artifact id")
-  else let* exists = directory ~base_path in match exists with None -> Error Missing | Some _ ->
-  let rec attempt () =
-    let* snapshot, previous = load ~base_path target.artifact_id in
-    let* previous = match previous with None -> Error Missing | Some draft -> Ok draft in
-    let* () = matching target previous in
-    let* source, selection, discussion = transform ?runner previous in let* () = source_limit source in
-    if String.equal source.state previous.state && discussion = previous.discussion then Ok { draft = previous; content = source.content; selection }
+      let initial_latest = latest_rev_of art base.revision in
+      let* () =
+        if base.revision = initial_latest then Ok ()
+        else Error (Open_publication_moved { latest = initial_latest })
+      in
+      let* () =
+        prepare ~base_path |> Result.map_error (fun m -> Open_unavailable m)
+      in
+      let keeper_pred =
+        match is_keeper with
+        | Some pred -> pred
+        | None -> is_known_keeper ~base_path
+      in
+      let rec attempt () =
+        let* snapshot, existing =
+          load_history ~base_path artifact_id
+          |> Result.map_error (fun m -> Open_unavailable m)
+        in
+        match existing with
+        | Some history ->
+          build_full_view (Draft.current history)
+          |> Result.map_error (fun m -> Open_unavailable m)
+        | None ->
+          let* latest_art, latest_pub, _ =
+            Artifacts.read ~base_path ~id:artifact_id ~revision:None
+            |> Result.map_error (fun e -> Open_artifact_error e)
+          in
+          let current_latest = latest_rev_of latest_art latest_pub.revision in
+          if base.revision <> current_latest then
+            Error (Open_publication_moved { latest = current_latest })
+          else
+            let* nodes =
+              Draft_block_markdown.parse ~is_keeper:keeper_pred content
+              |> Result.map_error (function
+                | Draft_block_markdown.Unsupported_markdown { line; structure } ->
+                  Unsupported_markdown { line; structure }
+                | Draft_block_markdown.Invalid_body { line; error } ->
+                  Open_parse_error
+                    (Printf.sprintf "line %d: %s" line
+                       (Draft_block.body_error_to_string error))
+                | Draft_block_markdown.Invalid_utf8 ->
+                  Open_parse_error "published markdown is not valid UTF-8")
+            in
+            let at = Types_core.now_iso () in
+            let blocks = Draft.blocks_of_doc_nodes ~actor ~at nodes in
+            let target = { Draft.artifact_id; generation = Random_id.uuid_v7 () } in
+            let* entry, history =
+              Draft.open_entry ~target ~base_publication:base.revision
+                ~base_sha256:base.body.sha256 ~blocks ~actor ~at
+              |> Result.map_error (fun m -> Open_invalid m)
+            in
+            let* view =
+              build_full_view (Draft.current history)
+              |> Result.map_error (fun m -> Open_unavailable m)
+            in
+            let* () =
+              check_body_size view.content
+              |> Result.map_error (fun m -> Open_invalid m)
+            in
+            (match append_entry ~base_path ~artifact_id ~snapshot entry with
+             | Appended -> Ok view
+             | Retry -> attempt ()
+             | Uncertain -> Error Open_commit_uncertain
+             | Failed msg -> Error (Open_unavailable msg))
+      in
+      attempt ())
+
+let read
+    ?require_generation
+    ?since_generation
+    ?since
+    ?blocks
+    ~base_path
+    ~artifact_id
+    () =
+  protect_io ~unavailable:(fun m -> Read_unavailable m) (fun () ->
+    let* () =
+      if Published_artifact.valid_id artifact_id then Ok ()
+      else Error (Read_invalid "invalid artifact id")
+    in
+    let* dir =
+      directory ~base_path |> Result.map_error (fun m -> Read_unavailable m)
+    in
+    match dir with
+    | None -> Error Read_missing
+    | Some _ ->
+      let* _, history_opt =
+        load_history ~base_path artifact_id
+        |> Result.map_error (fun m -> Read_unavailable m)
+      in
+      let* history =
+        match history_opt with
+        | None -> Error Read_missing
+        | Some h -> Ok h
+      in
+      let draft = Draft.current history in
+      let* () =
+        match require_generation with
+        | None -> Ok ()
+        | Some gen ->
+          if String.equal gen draft.target.generation then Ok ()
+          else Error (Read_generation_changed draft.target)
+      in
+      let generation_matches_for_delta =
+        match since_generation with
+        | None -> true
+        | Some gen -> String.equal gen draft.target.generation
+      in
+      match since with
+      | Some since_rev when generation_matches_for_delta ->
+        (match Draft.delta history ~since:since_rev with
+         | Some delta ->
+           let* threads =
+             project_threads draft
+             |> Result.map_error (fun m -> Read_unavailable m)
+           in
+           Ok
+             (Delta
+                { target = draft.target
+                ; base_publication = draft.base_publication
+                ; base_sha256 = draft.base_sha256
+                ; delta
+                ; threads
+                })
+         | None ->
+           let* view =
+             build_full_view ?blocks draft
+             |> Result.map_error (fun m -> Read_unavailable m)
+           in
+           Ok (Full view))
+      | Some _ | None ->
+        let* view =
+          build_full_view ?blocks draft
+          |> Result.map_error (fun m -> Read_unavailable m)
+        in
+        Ok (Full view))
+
+let ensure_attachments_durable ~base_path ~actor ~actor_is_keeper attachments =
+  if attachments = [] then Ok ()
+  else
+    let store = Attachment_store.create ~base_path in
+    let rec loop = function
+      | [] -> Ok ()
+      | att :: rest ->
+        let id = Draft_block.Attachment_id.to_string att in
+        if actor_is_keeper then
+          match Attachment_store.can_keeper_read store ~keeper:actor ~id_or_sha256:id with
+          | Error err ->
+            Error (`Unavailable (Attachment_store.get_error_to_string err))
+          | Ok false -> Error (`Invalid (Draft.Attachment_unreadable att))
+          | Ok true ->
+            (match Attachment_store.promote_to_durable store ~id with
+             | Error err ->
+               Error (`Unavailable (Attachment_store.get_error_to_string err))
+             | Ok None -> Error (`Invalid (Draft.Attachment_unreadable att))
+             | Ok (Some _) -> loop rest)
+        else
+          match Attachment_store.get_meta store ~id with
+          | Error err ->
+            Error (`Unavailable (Attachment_store.get_error_to_string err))
+          | Ok None -> Error (`Invalid (Draft.Attachment_unreadable att))
+          | Ok (Some meta) ->
+            (match meta.Attachment_store.retention with
+             | Attachment_store.Durable -> loop rest
+             | Attachment_store.Ephemeral _ ->
+               Error (`Invalid (Draft.Attachment_unreadable att)))
+    in
+    loop attachments
+
+let save ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
+  match valid_actor actor with
+  | Error msg -> Draft.Unavailable msg
+  | Ok () ->
+    if not (Published_artifact.valid_id save.target.artifact_id) then
+      Draft.Unavailable "invalid artifact id"
     else
-      let* draft = Draft.advance ~discussion previous ~state:source.state ~actor ~at:(Types_core.now_iso ())
-        |> Result.map_error (fun message -> Invalid message) in
-      let* committed = commit ~base_path snapshot draft in
-      match committed with `Retry -> attempt () | `Saved -> Ok { draft; content = source.content; selection } in
-  attempt ()
-let execute ?runner ~base_path ~actor command = protect (fun () ->
-  if String.trim actor = "" || not (String.is_valid_utf_8 actor) then Error (Invalid "actor must be nonblank UTF-8")
-  else match command with
-  | Draft.Open { artifact_id; revision } -> open_draft ?runner ~base_path ~actor ~artifact_id ~revision ()
-  | Merge { target; updates } -> mutate ?runner ~base_path ~actor target (fun ?runner draft ->
-      let* source = Engine.merge ?runner ~state:draft.Draft.state ~updates () |> transformed in Ok (source, None, draft.discussion))
-  | Select { target; anchor; head } ->
-    let* view = read ?runner ~base_path ~artifact_id:target.artifact_id () in let* () = matching target view.draft in
-    let* selected = Engine.select ?runner ~state:view.draft.state ~anchor ~head () |> transformed in
-    Ok { view with selection = Some ({ Draft.target; position = selected.selection }, selected.anchor, selected.head) }
-  | Edit { selection; expected; replacement } ->
-    mutate ?runner ~base_path ~actor selection.target (fun ?runner draft ->
-      let* edited = Engine.edit ?runner ~state:draft.Draft.state ~selection:selection.position ~expected ~replacement () |> transformed in
-      Ok (edited.snapshot, Some ({ Draft.target = selection.target; position = edited.selection }, edited.anchor, edited.head), draft.discussion))
-  | Resolve selection ->
-    let* view = read ?runner ~base_path ~artifact_id:selection.target.artifact_id () in
-    let* () = matching selection.target view.draft in
-    let* selected = Engine.resolve ?runner ~state:view.draft.state ~selection:selection.position () |> transformed in
-    Ok { view with selection = Some (selection, selected.anchor, selected.head) }
-  | Discuss { target; request } ->
-    mutate ?runner ~base_path ~actor target (fun ?runner draft ->
-      let* existing = Discussion.check draft.discussion ~actor request
-        |> Result.map_error (fun message -> Discussion_conflict message) in
-      let source () = Engine.merge ?runner ~state:draft.state ~updates:[] () |> transformed in
-      match existing with
-      | Some _ -> let* snapshot = source () in Ok (snapshot, None, draft.discussion)
-      | None ->
-        let* snapshot, selection, applied = match request.command with
-          | Discussion.Comment { position; quote; _ } ->
-            let* selected = Engine.resolve ?runner ~state:draft.state ~selection:position () |> transformed in
-            let* actual = Engine.selected_text selected |> transformed in
-            if actual <> quote then Error (Transform_error { Engine.kind = Changed_selection; message = "selected comment source changed; reread before commenting" })
-            else Ok (selected.snapshot, Some ({ Draft.target; position }, selected.anchor, selected.head), None)
-          | Accept thread_id ->
-            (* [check] proved this thread exists and still has a pending proposal. *)
-            let* threads = Discussion.threads draft.discussion |> Result.map_error (fun message -> Discussion_conflict message) in
-            let thread = List.find (fun (thread : Discussion.thread) -> thread.id = thread_id) threads in
-            let replacement = Option.get thread.proposal in
-            let* edited = Engine.edit ?runner ~state:draft.state ~selection:thread.position ~expected:thread.quote ~replacement () |> transformed in
-            Ok (edited.snapshot, Some ({ Draft.target; position = edited.selection }, edited.anchor, edited.head), Some edited.selection)
-          | Reply _ | Resolve _ | Reopen _ | Reject _ -> let* snapshot = source () in Ok (snapshot, None, None) in
-        let* discussion = Discussion.append draft.discussion ~actor ~at:(Types_core.now_iso ()) request ~applied
-          |> Result.map_error (fun message -> Discussion_conflict message) in
-        Ok (snapshot, selection, discussion)))
+      let run () =
+        match directory ~base_path with
+        | Error msg -> Draft.Unavailable msg
+        | Ok None -> Draft.Unavailable "shared draft not found"
+        | Ok (Some _) ->
+          let rec attempt () =
+            match load_history ~base_path save.target.artifact_id with
+            | Error msg -> Draft.Unavailable msg
+            | Ok (_, None) -> Draft.Unavailable "shared draft not found"
+            | Ok (snapshot, Some history) ->
+              let at = Types_core.now_iso () in
+              (match Draft.apply_save history ~actor ~at save with
+               | `Return res -> res
+               | `Commit (entry, next_history, res) ->
+                 (match Draft.render_markdown (Draft.current next_history) with
+                  | Error msg -> Draft.Unavailable msg
+                  | Ok rendered ->
+                    (match check_body_size rendered with
+                     | Error msg -> Draft.Unavailable msg
+                     | Ok () ->
+                       let atts = Draft.attachments_of_save save in
+                       (match
+                          ensure_attachments_durable
+                            ~base_path ~actor ~actor_is_keeper atts
+                        with
+                        | Error (`Invalid inv) -> Draft.Invalid inv
+                        | Error (`Unavailable msg) -> Draft.Unavailable msg
+                        | Ok () ->
+                          (match
+                             append_entry ~base_path
+                               ~artifact_id:save.target.artifact_id
+                               ~snapshot entry
+                           with
+                           | Appended -> res
+                           | Retry -> attempt ()
+                           | Uncertain -> Draft.Commit_uncertain
+                           | Failed msg -> Draft.Unavailable msg)))))
+          in
+          attempt ()
+      in
+      (try run () with
+       | Eio.Cancel.Cancelled _ as exn -> raise exn
+       | Sys_error msg -> Draft.Unavailable msg
+       | Unix.Unix_error (err, op, _) ->
+         Draft.Unavailable (op ^ ": " ^ Unix.error_message err))
+
+let mint_mentions command =
+  Discussion.mentions_of_command command
+  |> List.map (fun keeper ->
+    { Discussion.keeper
+    ; request_id = Workspace_request_id.(create () |> to_string)
+    })
+
+let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : Draft.target) request =
+  protect_io ~unavailable:(fun m -> Discuss_unavailable m) (fun () ->
+    let* () =
+      valid_actor actor |> Result.map_error (fun m -> Discuss_invalid m)
+    in
+    let* () =
+      if Published_artifact.valid_id target.artifact_id then Ok ()
+      else Error (Discuss_invalid "invalid artifact id")
+    in
+    let* dir =
+      directory ~base_path
+      |> Result.map_error (fun m -> Discuss_unavailable m)
+    in
+    match dir with
+    | None -> Error Discuss_missing
+    | Some _ ->
+      let keeper_pred =
+        match is_keeper with
+        | Some pred -> pred
+        | None -> is_known_keeper ~base_path
+      in
+      let rec attempt () =
+        let* snapshot, history_opt =
+          load_history ~base_path target.artifact_id
+          |> Result.map_error (fun m -> Discuss_unavailable m)
+        in
+        let* history =
+          match history_opt with
+          | None -> Error Discuss_missing
+          | Some h -> Ok h
+        in
+        let draft = Draft.current history in
+        let* () =
+          if Draft.equal_target target draft.target then Ok ()
+          else Error (Discuss_generation_changed draft.target)
+        in
+        let* existing =
+          Discussion.check draft.discussion ~actor request
+          |> Result.map_error (fun m -> Discuss_conflict m)
+        in
+        match existing with
+        | Some event ->
+          let* view =
+            build_full_view draft
+            |> Result.map_error (fun m -> Discuss_unavailable m)
+          in
+          Ok { view; event; replayed = true }
+        | None ->
+          let* updated_block, mentions =
+            match request.command with
+            | Discussion.Comment { anchor; body = _; proposal = _ } ->
+              let block_source =
+                Draft.find_block draft anchor.block
+                |> Option.map (fun (b : Draft.block) ->
+                  Draft_block_markdown.render_body b.body)
+              in
+              (match Discussion.resolve_anchor ~block_source anchor with
+               | Discussion.Anchored _ ->
+                 Ok (None, mint_mentions request.command)
+               | (Discussion.Anchor_lost | Discussion.Anchor_ambiguous _ | Discussion.Block_gone) as state ->
+                 Error (Discuss_anchor_unavailable state))
+            | Discussion.Reply _ ->
+              Ok (None, mint_mentions request.command)
+            | Discussion.Resolve _ | Discussion.Reopen _ | Discussion.Reject _ ->
+              Ok (None, [])
+            | Discussion.Accept thread_id ->
+              let* thread_opt =
+                Discussion.find_thread draft.discussion thread_id
+                |> Result.map_error (fun m -> Discuss_conflict m)
+              in
+              let* thread =
+                match thread_opt with
+                | Some t -> Ok t
+                | None -> Error (Discuss_conflict "discussion thread not found")
+              in
+              let* proposal =
+                match thread.proposal with
+                | Some p -> Ok p
+                | None ->
+                  Error (Discuss_conflict "discussion thread has no proposal")
+              in
+              let* target_block =
+                match Draft.find_block draft thread.anchor.block with
+                | Some b -> Ok b
+                | None -> Error (Discuss_anchor_unavailable Discussion.Block_gone)
+              in
+              let block_source =
+                Draft_block_markdown.render_body target_block.body
+              in
+              let* new_source =
+                Discussion.apply_proposal_to_source ~block_source thread.anchor ~proposal
+                |> Result.map_error (fun state -> Discuss_anchor_unavailable state)
+              in
+              let* parsed_bodies =
+                Draft_block_markdown.parse_flat ~is_keeper:keeper_pred new_source
+                |> Result.map_error (fun err ->
+                  Discuss_conflict
+                    ("accepted proposal produced invalid markdown: "
+                     ^ Draft_block_markdown.parse_error_to_string err))
+              in
+              let* new_body =
+                match parsed_bodies with
+                | [ single ] -> Ok single
+                | [] | _ :: _ :: _ ->
+                  Error
+                    (Discuss_conflict
+                       "accepted proposal must resolve to a single block")
+              in
+              let* () =
+                match
+                  ensure_attachments_durable
+                    ~base_path ~actor ~actor_is_keeper
+                    (Draft_block.attachments_of_body new_body)
+                with
+                | Ok () -> Ok ()
+                | Error (`Invalid inv) ->
+                  Error (Discuss_invalid (Draft.invalid_to_string inv))
+                | Error (`Unavailable msg) -> Error (Discuss_unavailable msg)
+              in
+              Ok (Some { target_block with body = new_body }, [])
+          in
+          let at = Types_core.now_iso () in
+          let* entry, next_history, event =
+            Draft.apply_discussion history ~actor ~at ~mentions ?updated_block request
+            |> Result.map_error (fun m -> Discuss_conflict m)
+          in
+          let* view =
+            build_full_view (Draft.current next_history)
+            |> Result.map_error (fun m -> Discuss_unavailable m)
+          in
+          let* () =
+            check_body_size view.content
+            |> Result.map_error (fun m -> Discuss_invalid m)
+          in
+          (match
+             append_entry ~base_path ~artifact_id:target.artifact_id ~snapshot entry
+           with
+           | Appended -> Ok { view; event; replayed = false }
+           | Retry -> attempt ()
+           | Uncertain -> Error Discuss_commit_uncertain
+           | Failed msg -> Error (Discuss_unavailable msg))
+      in
+      attempt ())
+
+let link_update_field key = function
+  | Published_artifact.Unspecified -> []
+  | Published_artifact.Clear -> [ key, `Null ]
+  | Published_artifact.Set value -> [ key, `String value ]
+
+let is_unspecified = function
+  | Published_artifact.Unspecified -> true
+  | Published_artifact.Clear | Published_artifact.Set _ -> false
+
+let make_revise_request
+    ~artifact_id
+    ~expected_revision
+    ~title
+    ~summary
+    ~content
+    ~task_id
+    ~goal_id =
+  let base_fields =
+    [ "id", `String artifact_id
+    ; "expected_revision", `Int expected_revision
+    ; "title", `String title
+    ; "summary", `String summary
+    ; "format", `String "markdown"
+    ; "content", `String content
+    ]
+  in
+  Published_artifact.request_of_json
+    (`Assoc
+       (base_fields
+        @ link_update_field "task_id" task_id
+        @ link_update_field "goal_id" goal_id))
+
+let publish_impl
+    ~after_publish
+    ~base_path
+    ~actor
+    ~(target : Draft.target)
+    ~draft_revision
+    ?title
+    ?summary
+    ?(task_id = Published_artifact.Unspecified)
+    ?(goal_id = Published_artifact.Unspecified)
+    () =
+  let run () =
+    match valid_actor actor with
+    | Error msg -> Publish_invalid msg
+    | Ok () ->
+      if not (Published_artifact.valid_id target.artifact_id) then
+        Publish_invalid "invalid artifact id"
+      else if draft_revision < 0 then
+        Publish_invalid "draft_revision must be non-negative"
+      else
+        match directory ~base_path with
+        | Error msg -> Publish_unavailable msg
+        | Ok None -> Publish_missing
+        | Ok (Some _) ->
+          (match load_history ~base_path target.artifact_id with
+           | Error msg -> Publish_unavailable msg
+           | Ok (_, None) -> Publish_missing
+           | Ok (initial_snapshot, Some initial_history) ->
+             let initial_draft = Draft.current initial_history in
+             if not (Draft.equal_target target initial_draft.target) then
+               Publish_generation_changed initial_draft.target
+             else if draft_revision > initial_draft.rev then
+               Publish_invalid "draft_revision is ahead of current draft"
+             else
+               match Draft.render_at_rev initial_history draft_revision with
+               | Error msg -> Publish_invalid msg
+               | Ok rendered_content ->
+                 let rendered_sha256 =
+                   Agent_core_sha256.(digest_string rendered_content |> to_hex)
+                 in
+                 let rec record_published_line
+                     (snapshot : Fs_compat.private_jsonl_snapshot)
+                     history
+                     (pub_rev : Published_artifact.revision) =
+                   let draft = Draft.current history in
+                   if not (Draft.equal_target target draft.target) then
+                     Base_uncertain { publication = pub_rev.revision }
+                   else if draft.base_publication >= pub_rev.revision then
+                     Published
+                       { publication = pub_rev
+                       ; draft
+                       ; already_current = false
+                       }
+                   else
+                     match
+                       Draft.apply_published history
+                         ~publication:pub_rev.revision
+                         ~base_sha256:pub_rev.body.sha256
+                         ~draft_revision
+                         ~actor
+                         ~at:(Types_core.now_iso ())
+                     with
+                     | Error _ -> Base_uncertain { publication = pub_rev.revision }
+                     | Ok (entry, next_history) ->
+                       (match
+                          append_entry ~base_path ~artifact_id:target.artifact_id
+                            ~snapshot entry
+                        with
+                        | Appended ->
+                          Published
+                            { publication = pub_rev
+                            ; draft = Draft.current next_history
+                            ; already_current = false
+                            }
+                        | Retry ->
+                          (match load_history ~base_path target.artifact_id with
+                           | Ok (next_snap, Some next_h) ->
+                             record_published_line next_snap next_h pub_rev
+                           | Ok (_, None) | Error _ ->
+                             Base_uncertain { publication = pub_rev.revision })
+                        | Uncertain | Failed _ ->
+                          Base_uncertain { publication = pub_rev.revision })
+                 in
+                 (match
+                    Artifacts.read ~base_path ~id:target.artifact_id ~revision:None
+                  with
+                  | Error err -> Publish_artifact_error err
+                  | Ok (_, latest, _) ->
+                    let metadata_unchanged =
+                      Option.is_none title
+                      && Option.is_none summary
+                      && is_unspecified task_id
+                      && is_unspecified goal_id
+                    in
+                    if latest.revision = initial_draft.base_publication + 1
+                       && String.equal latest.body.sha256 rendered_sha256
+                    then
+                      (* Idempotent recovery after Base_uncertain: publication
+                         already landed; only record the Published line in the
+                         draft journal without publishing another revision. *)
+                      record_published_line initial_snapshot initial_history latest
+                    else if latest.revision = initial_draft.base_publication
+                            && String.equal latest.body.sha256 initial_draft.base_sha256
+                            && String.equal latest.body.sha256 rendered_sha256
+                            && metadata_unchanged
+                    then
+                      Published
+                        { publication = latest
+                        ; draft = initial_draft
+                        ; already_current = true
+                        }
+                    else if latest.revision <> initial_draft.base_publication
+                            || not (String.equal latest.body.sha256 initial_draft.base_sha256)
+                    then Publication_moved { latest = latest.revision }
+                    else
+                      let effective_title =
+                        match title with Some t -> t | None -> latest.title
+                      in
+                      let effective_summary =
+                        match summary with Some s -> s | None -> latest.summary
+                      in
+                      (match
+                         make_revise_request
+                           ~artifact_id:target.artifact_id
+                           ~expected_revision:initial_draft.base_publication
+                           ~title:effective_title
+                           ~summary:effective_summary
+                           ~content:rendered_content
+                           ~task_id
+                           ~goal_id
+                       with
+                       | Error msg -> Publish_invalid msg
+                       | Ok req ->
+                         (match Artifacts.publish ~base_path ~author:actor req with
+                          | Error (Artifacts.Conflict { actual; _ }) ->
+                            Publication_moved { latest = actual }
+                          | Error
+                              ((Artifacts.Invalid _
+                               | Artifacts.Missing
+                               | Artifacts.Unavailable _
+                               | Artifacts.Commit_uncertain _) as err) ->
+                            Publish_artifact_error err
+                          | Ok (_, published_rev) ->
+                            (match after_publish () with
+                             | Error _ ->
+                               Base_uncertain { publication = published_rev.revision }
+                             | Ok () ->
+                               record_published_line
+                                 initial_snapshot initial_history published_rev)))))
+  in
+  try run () with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | Sys_error msg -> Publish_unavailable msg
+  | Unix.Unix_error (err, op, _) ->
+    Publish_unavailable (op ^ ": " ^ Unix.error_message err)
+
+let publish
+    ~base_path
+    ~actor
+    ~target
+    ~draft_revision
+    ?title
+    ?summary
+    ?task_id
+    ?goal_id
+    () =
+  publish_impl
+    ~after_publish:(fun () -> Ok ())
+    ~base_path
+    ~actor
+    ~target
+    ~draft_revision
+    ?title
+    ?summary
+    ?task_id
+    ?goal_id
+    ()
+
+let validate_all_files ~base_path =
+  let dir = root ~base_path in
+  match Unix.lstat dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+  | exception Unix.Unix_error (code, call, arg) ->
+    Error (Printf.sprintf "%s: %s %s: %s" dir call arg (Unix.error_message code))
+  | stat when stat.Unix.st_kind <> Unix.S_DIR ->
+    Error (dir ^ ": not a directory")
+  | _ ->
+    (match Sys.readdir dir with
+     | exception Sys_error detail -> Error (dir ^ ": " ^ detail)
+     | entries ->
+       let json_names =
+         Array.to_list entries
+         |> List.filter (fun name -> Filename.check_suffix name ".json")
+         |> List.sort String.compare
+       in
+       Ok
+         (List.map
+            (fun name ->
+               let file = Filename.concat dir name in
+               let expected_id =
+                 String.sub name 0 (String.length name - String.length ".json")
+               in
+               let verdict =
+                 match Unix.lstat file with
+                 | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+                 | exception exn -> Error (Printexc.to_string exn)
+                 | st when st.Unix.st_kind <> Unix.S_REG ->
+                   Error "not a regular file"
+                 | _ ->
+                   (match Fs_compat.load_file file with
+                    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+                    | exception exn -> Error (Printexc.to_string exn)
+                    | bytes ->
+                      let* history = Draft.fold_jsonl bytes in
+                      let cur = Draft.current history in
+                      if String.equal cur.target.artifact_id expected_id then Ok ()
+                      else Error "draft filename identity mismatch")
+               in
+               file, verdict)
+            json_names))
+
+module For_testing = struct
+  let publish_with_draft_append_hook
+      ~after_publish
+      ~base_path
+      ~actor
+      ~target
+      ~draft_revision
+      ?title
+      ?summary
+      ?task_id
+      ?goal_id
+      () =
+    publish_impl
+      ~after_publish
+      ~base_path
+      ~actor
+      ~target
+      ~draft_revision
+      ?title
+      ?summary
+      ?task_id
+      ?goal_id
+      ()
+end

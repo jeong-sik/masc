@@ -1,320 +1,704 @@
 module Draft = Masc.Artifact_draft
 module Store = Masc.Artifact_draft_store
-module Publications = Masc.Published_artifact_store
-module Engine = Artifact_document_engine
-let ok = function Ok value -> value | Error message -> Alcotest.fail message
-let stored result = Result.map_error Store.error_message result |> ok
-let target = { Draft.artifact_id = "artifact-" ^ String.make 32 'a'; generation = "019c6e27-e55b-73d1-87d8-4e01f1f75043" }
-let with_base f =
-  let base = Filename.temp_file "artifact_drafts_" "" in
-  Sys.remove base; Unix.mkdir base 0o700;
-  let rec remove path = match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path in
-  Eio.Switch.run (fun sw -> Eio.Switch.on_release sw (fun () -> remove base); f base)
-let publish ~base_path content =
-  let request = Masc.Published_artifact.request_of_json (`Assoc
-    ["title", `String "shared draft fixture"; "summary", `String "native integration";
-     "format", `String "markdown"; "content", `String content]) |> ok in
-  Publications.publish ~base_path ~author:"publisher" request |> Result.map_error Publications.error_message |> ok
-let revise ~base_path ~id ~expected_revision ~author ?(format = "markdown") content =
-  let request = Masc.Published_artifact.request_of_json (`Assoc
-    ["id", `String id; "expected_revision", `Int expected_revision;
-     "title", `String "shared draft fixture"; "summary", `String "native integration";
-     "format", `String format; "content", `String content]) |> ok in
-  Publications.publish ~base_path ~author request |> Result.map_error Publications.error_message |> ok
+module Discussion = Masc.Artifact_discussion
+module Artifacts = Masc.Published_artifact_store
+module Artifact = Masc.Published_artifact
 
-let test_owned_draft_preflight () = with_base (fun base_path ->
-  let workspace = Common.masc_dir_from_base_path ~base_path in
-  let directory = Filename.concat workspace Store.dirname in
-  Unix.mkdir workspace 0o700; Unix.mkdir directory 0o700;
-  let file = Filename.concat directory (target.artifact_id ^ ".json") in
-  let draft = Draft.create ~target ~base_revision:1 ~base_sha256:(String.make 64 'a')
-      ~state:"AAA=" ~actor:"fixture" ~at:"2026-11-17T00:00:00Z" |> ok in
-  Fs_compat.save_file file (Yojson.Safe.to_string (Draft.to_json draft) ^ "\n");
-  Unix.chmod file 0o600;
-  let rendered = ref 0 in
-  let runner _ = incr rendered; Error "fixture renderer reached" in
-  let read () = Store.read ~runner ~base_path ~artifact_id:target.artifact_id () in
-  let reaches_renderer () =
-    rendered := 0;
-    (match read () with
-     | Error (Store.Transform_error {kind = Engine.Unavailable; message}) ->
-       Alcotest.(check string) "valid stored state reached the supplied runner" "fixture renderer reached" message
-     | Error error -> Alcotest.fail (Store.error_message error)
-     | Ok _ -> Alcotest.fail "fixture renderer did not run");
-    Alcotest.(check int) "one render after authoritative read" 1 !rendered in
-  reaches_renderer ();
-  let refuse () =
-    rendered := 0;
-    (match read () with
-     | Error (Store.Unavailable _) -> ()
-     | Error error -> Alcotest.fail (Store.error_message error)
-     | Ok _ -> Alcotest.fail "unsafe draft was accepted");
-    Alcotest.(check int) "unsafe metadata never reaches the transformer" 0 !rendered in
-  let outside = Filename.concat base_path "outside-record" in
-  Fs_compat.save_file outside "external sentinel";
-  List.iter (fun leaf ->
-    let held = leaf ^ ".held" in
-    let before = Fs_compat.load_file leaf in
-    Unix.rename leaf held;
-    Unix.symlink outside leaf;
-    Fun.protect ~finally:(fun () -> Unix.unlink leaf; Unix.rename held leaf) (fun () ->
-      refuse ();
-      Alcotest.(check string) "external target is unchanged" "external sentinel" (Fs_compat.load_file outside);
-      Alcotest.(check string) "held draft or lock is unchanged" before (Fs_compat.load_file held));
-    reaches_renderer ()) [file; Fs_compat.private_jsonl_lock_path file];
-  let permissions = (Unix.stat directory).Unix.st_perm land 0o7777 in
-  Unix.chmod directory 0o777;
-  Fun.protect ~finally:(fun () -> Unix.chmod directory permissions) refuse;
-  reaches_renderer ())
+let require = function
+  | Ok v -> v
+  | Error msg -> Alcotest.fail msg
 
-let boundary_tests = [
-  "owned draft data and lock preflights run without a transformer", `Quick, test_owned_draft_preflight;
-  "strict request actor and target boundaries", `Quick, (fun () ->
-    let good = ["action", `String "select"; "target", Draft.target_to_json target; "anchor", `Int 0; "head", `Int 0] in
-    ignore (Draft.command_of_json (`Assoc good) |> ok);
-    List.iter (fun json -> match Draft.command_of_json json with Error _ -> () | Ok _ -> Alcotest.fail "invalid command accepted")
-      [`Assoc (("actor", `String "spoof") :: good); `Assoc (("action", `String "edit") :: good);
-       `Assoc (List.remove_assoc "target" good);
-       `Assoc ["action", `String "edit"; "selection", `Assoc ["position", `Assoc ["anchor", `List []; "head", `List []]];
-         "expected", `String ""; "replacement", `String "text"]]);
-  "stored state schema and generation", `Quick, (fun () ->
-    let draft = Draft.create ~target ~base_revision:1 ~base_sha256:(String.make 64 'a') ~state:"AAA=" ~actor:"server" ~at:"2026-10-25T13:00:00Z" |> ok in
-    let restored = Draft.of_json (Draft.to_json draft) |> ok in
-    Alcotest.(check string) "generation" target.generation restored.target.generation;
-    let fields = match Draft.to_json draft with `Assoc fields -> fields | _ -> Alcotest.fail "object fixture" in
-    List.iter (fun json -> match Draft.of_json json with Error _ -> () | Ok _ -> Alcotest.fail "invalid durable state accepted")
-      [`Assoc (("schema", `String "unknown") :: List.remove_assoc "schema" fields);
-       `Assoc (("state", `String "AB==") :: List.remove_assoc "state" fields);
-       `Assoc (("sequence", `Int 1) :: fields)]);
-  "catalog preserves earlier authors without changing the ordinary list", `Quick, (fun () -> with_base (fun base_path ->
-    let artifact, _ = publish ~base_path "one" in
-    ignore (revise ~base_path ~id:artifact.id ~expected_revision:1 ~author:"other" "two");
-    let ordinary = Publications.list ~base_path |> Result.map_error Publications.error_message |> ok in
-    let expanded = Publications.list_with_authors ~base_path |> Result.map_error Publications.error_message |> ok in
-    let member = Yojson.Safe.Util.member in
-    let normal = List.hd ordinary.artifacts and detailed = List.hd expanded.artifacts in
-    Alcotest.(check bool) "ordinary list shape unchanged" true (member "authors" normal = `Null);
-    Alcotest.(check bool) "all revision authors retained" true
-      (member "authors" detailed = `List [`String "other"; `String "publisher"]);
-    Alcotest.(check int) "latest revision" 2 (member "revision" detailed |> Yojson.Safe.Util.to_int)));
-  "revising preserves omitted Task and Goal links", `Quick, (fun () -> with_base (fun base_path ->
-    let make fields = Masc.Published_artifact.request_of_json (`Assoc
-      (fields @ ["title", `String "linked report"; "summary", `String "work links";
-        "format", `String "markdown"; "content", `String "body"])) |> ok in
-    let artifact, _ = Publications.publish ~base_path ~author:"one"
-      (make ["task_id", `String "task-1"; "goal_id", `String "goal-1"])
-      |> Result.map_error Publications.error_message |> ok in
-    let _, next = Publications.publish ~base_path ~author:"two"
-      (make ["id", `String artifact.id; "expected_revision", `Int 1])
-      |> Result.map_error Publications.error_message |> ok in
-    Alcotest.(check (option string)) "task inherited" (Some "task-1") next.task_id;
-    Alcotest.(check (option string)) "goal inherited" (Some "goal-1") next.goal_id;
-    let _, replaced = Publications.publish ~base_path ~author:"three"
-      (make ["id", `String artifact.id; "expected_revision", `Int 2;
-        "task_id", `String "task-2"; "goal_id", `Null])
-      |> Result.map_error Publications.error_message |> ok in
-    Alcotest.(check (option string)) "explicit task replaces" (Some "task-2") replaced.task_id;
-    Alcotest.(check (option string)) "null explicitly clears" None replaced.goal_id));
-  "publication lock propagates callback exceptions", `Quick, (fun () -> with_base (fun base_path ->
-    let artifact, _ = publish ~base_path "one" in
-    let propagated =
-      match Publications.with_latest_locked ~base_path ~id:artifact.id ~expected_revision:1
-        ~f:(fun _ _ -> raise (Sys_error "callback sentinel")) with
-      | _ -> false
-      | exception Sys_error message -> String.equal message "callback sentinel" in
-    Alcotest.(check bool) "callback exception preserved" true propagated;
-    ignore (revise ~base_path ~id:artifact.id ~expected_revision:1 ~author:"other" "two")));
-]
-let integration_tests runner =
-  let execute base_path actor command = Store.execute ~runner ~base_path ~actor command |> stored in
-  let open_draft base_path artifact_id = execute base_path "human" (Draft.Open { artifact_id; revision = 1 }) in
-  let selection base_path target anchor head =
-    match (execute base_path "reader" (Draft.Select { target; anchor; head })).selection with
-    | Some (selection, _, _) -> selection | None -> Alcotest.fail "selection absent" in
-  let edit base_path actor selection expected replacement = execute base_path actor (Draft.Edit { selection; expected; replacement }) in
-  [
-    "durable shared edit preserves publication", `Quick, (fun () -> with_base (fun base_path ->
-      let artifact, _ = publish ~base_path "before\n가나다\nend" in
-      let original = open_draft base_path artifact.id in
-      let selected = selection base_path original.draft.target 7 10 in
-      let prefix = selection base_path original.draft.target 0 0 in
-      ignore (edit base_path "human" prefix "" "새 줄\n");
-      let edited = edit base_path "keeper" selected "가나다" "함께 편집" in
-      Masc.Keeper_fs.clear_dir_cache ();
-      let recovered = Store.read ~runner ~base_path ~artifact_id:artifact.id () |> stored in
-      Alcotest.(check string) "source" "새 줄\nbefore\n함께 편집\nend" recovered.content;
-      Alcotest.(check int) "sequence" 2 recovered.draft.sequence;
-      Alcotest.(check string) "authenticated actor" "keeper" recovered.draft.updated_by;
-      Alcotest.(check string) "same generation" edited.draft.target.generation recovered.draft.target.generation;
-      let _, revision, body = Publications.read ~base_path ~id:artifact.id ~revision:None |> Result.map_error Publications.error_message |> ok in
-      Alcotest.(check int) "publication revision" 1 revision.revision;
-      Alcotest.(check string) "publication unchanged" "before\n가나다\nend" body;
-      let unchanged = execute base_path "idle reader" (Draft.Merge { target = recovered.draft.target; updates = [] }) in
-      Alcotest.(check int) "no-op does not advance" 2 unchanged.draft.sequence;
-      Alcotest.(check string) "no-op does not claim editing" "keeper" unchanged.draft.updated_by));
-    "publication checkpoint preserves edits and discussion across versions", `Quick, (fun () -> with_base (fun base_path ->
-      let artifact, _ = publish ~base_path "alpha beta" in
-      let opened = open_draft base_path artifact.id in
-      let left = selection base_path opened.draft.target 0 5 and right = selection base_path opened.draft.target 6 10 in
-      ignore (edit base_path "human" left "alpha" "ALPHA");
-      let edited = edit base_path "keeper" right "beta" "BETA" in
-      let chosen = selection base_path opened.draft.target 0 5 in
-      let request = { Masc.Artifact_discussion.id = Random_id.uuid_v7 ();
-        command = Masc.Artifact_discussion.Comment { position = chosen.position; quote = "ALPHA";
-          body = "shared comment"; proposal = None } } in
-      let discussed = execute base_path "human" (Draft.Discuss { target = opened.draft.target; request }) in
-      let prior_state = discussed.draft.state and prior_discussion = discussed.draft.discussion in
-      ignore (revise ~base_path ~id:artifact.id ~expected_revision:1 ~author:"keeper" edited.content);
-      let checkpoint = Store.checkpoint ~runner ~base_path ~actor:"keeper" ~target:opened.draft.target
-        ~expected_sequence:discussed.draft.sequence ~revision:2 () in
-      let settled = match checkpoint with
-        | Ok (Store.Checkpointed view) -> view
-        | Ok (Store.Already_current _) -> Alcotest.fail "new base was not committed"
-        | Error error -> Alcotest.fail (Store.checkpoint_error_message error) in
-      Alcotest.(check int) "base advanced" 2 settled.draft.base_revision;
-      Alcotest.(check int) "sequence advanced" (discussed.draft.sequence + 1) settled.draft.sequence;
-      Alcotest.(check string) "CRDT state unchanged" prior_state settled.draft.state;
-      Alcotest.(check bool) "discussion retained" true (prior_discussion = settled.draft.discussion);
-      let replay = Store.checkpoint ~runner ~base_path ~actor:"keeper" ~target:opened.draft.target
-        ~expected_sequence:discussed.draft.sequence ~revision:2 () in
-      (match replay with Ok (Store.Already_current view) ->
-        Alcotest.(check int) "repeat is observation only" settled.draft.sequence view.draft.sequence
-       | Ok (Store.Checkpointed _) -> Alcotest.fail "repeat committed another checkpoint"
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error));
-      let prefix = selection base_path opened.draft.target 0 0 in
-      let continued = edit base_path "other-keeper" prefix "" "next " in
-      let replay = Store.checkpoint ~runner ~base_path ~actor:"keeper" ~target:opened.draft.target
-        ~expected_sequence:discussed.draft.sequence ~revision:2 () in
-      (match replay with Ok (Store.Already_current view) ->
-        Alcotest.(check string) "later edit remains" "next ALPHA BETA" view.content
-       | Ok (Store.Checkpointed _) -> Alcotest.fail "repeat replaced later edit"
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error));
-      ignore (revise ~base_path ~id:artifact.id ~expected_revision:2 ~author:"other-keeper" continued.content);
-      (match Store.checkpoint ~runner ~base_path ~actor:"other-keeper" ~target:opened.draft.target
-          ~expected_sequence:continued.draft.sequence ~revision:3 () with
-       | Ok (Store.Checkpointed view) ->
-         Alcotest.(check int) "next base" 3 view.draft.base_revision;
-         Alcotest.(check string) "next source" "next ALPHA BETA" view.content;
-         Alcotest.(check bool) "discussion survives" true (prior_discussion = view.draft.discussion)
-       | Ok (Store.Already_current _) -> Alcotest.fail "third publication not checkpointed"
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error));
-      List.iter (fun (revision, expected) ->
-        let _, _, content = Publications.read ~base_path ~id:artifact.id ~revision:(Some revision)
-          |> Result.map_error Publications.error_message |> ok in
-        Alcotest.(check string) "immutable publication" expected content)
-        [1, "alpha beta"; 2, "ALPHA BETA"; 3, "next ALPHA BETA"]));
-    "checkpoint refuses stale sequence, changed publication and changed format", `Quick, (fun () -> with_base (fun base_path ->
-      let artifact, _ = publish ~base_path "source" in
-      let draft = open_draft base_path artifact.id in
-      ignore (revise ~base_path ~id:artifact.id ~expected_revision:1 ~author:"other" "different");
-      (match Store.checkpoint ~runner ~base_path ~actor:"keeper" ~target:draft.draft.target
-          ~expected_sequence:1 ~revision:2 () with
-       | Error (Store.Sequence_conflict { expected = 1; actual = 0 }) -> ()
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error)
-       | Ok _ -> Alcotest.fail "wrong draft sequence accepted");
-      (match Store.checkpoint ~runner ~base_path ~actor:"keeper" ~target:draft.draft.target
-          ~expected_sequence:0 ~revision:2 () with
-       | Error Store.Published_content_mismatch -> ()
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error)
-       | Ok _ -> Alcotest.fail "different publication accepted");
-      ignore (revise ~base_path ~id:artifact.id ~expected_revision:2 ~author:"other" ~format:"html" "source");
-      (match Store.checkpoint ~runner ~base_path ~actor:"keeper" ~target:draft.draft.target
-          ~expected_sequence:0 ~revision:2 () with
-       | Error (Store.Draft_error (Store.Artifact_error (Publications.Conflict { expected = 2; actual = 3 }))) -> ()
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error)
-       | Ok _ -> Alcotest.fail "older publication accepted");
-      (match Store.checkpoint ~runner ~base_path ~actor:"keeper" ~target:draft.draft.target
-          ~expected_sequence:0 ~revision:3 () with
-       | Error Store.Published_format_mismatch -> ()
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error)
-       | Ok _ -> Alcotest.fail "changed format accepted");
-      let current = Store.read ~runner ~base_path ~artifact_id:artifact.id () |> stored in
-      Alcotest.(check int) "old base retained" 1 current.draft.base_revision;
-      Alcotest.(check string) "draft source retained" "source" current.content));
-    "checkpoint detects an edit between observation and commit", `Quick, (fun () -> with_base (fun base_path ->
-      let artifact, _ = publish ~base_path "source" in
-      let draft = open_draft base_path artifact.id in
-      ignore (revise ~base_path ~id:artifact.id ~expected_revision:1 ~author:"other" "source");
-      let prefix = selection base_path draft.draft.target 0 0 in
-      let once = ref false in
-      let interleaved input =
-        let result = runner input in
-        if not !once then begin
-          once := true;
-          ignore (edit base_path "human" prefix "" "new ")
-        end;
-        result in
-      (match Store.checkpoint ~runner:interleaved ~base_path ~actor:"keeper" ~target:draft.draft.target
-          ~expected_sequence:0 ~revision:2 () with
-       | Error Store.Draft_snapshot_changed -> ()
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error)
-       | Ok _ -> Alcotest.fail "interleaved edit overwritten");
-      let current = Store.read ~runner ~base_path ~artifact_id:artifact.id () |> stored in
-      Alcotest.(check int) "base unchanged" 1 current.draft.base_revision;
-      Alcotest.(check string) "interleaved edit retained" "new source" current.content));
-    "checkpoint detects a publication after draft observation", `Quick, (fun () -> with_base (fun base_path ->
-      let artifact, _ = publish ~base_path "source" in
-      let draft = open_draft base_path artifact.id in
-      ignore (revise ~base_path ~id:artifact.id ~expected_revision:1 ~author:"other" "source");
-      let once = ref false in
-      let interleaved input =
-        let result = runner input in
-        if not !once then begin
-          once := true;
-          ignore (revise ~base_path ~id:artifact.id ~expected_revision:2 ~author:"other" "newer")
-        end;
-        result in
-      (match Store.checkpoint ~runner:interleaved ~base_path ~actor:"keeper" ~target:draft.draft.target
-          ~expected_sequence:0 ~revision:2 () with
-       | Error (Store.Draft_error (Store.Artifact_error (Publications.Conflict { expected = 2; actual = 3 }))) -> ()
-       | Error error -> Alcotest.fail (Store.checkpoint_error_message error)
-       | Ok _ -> Alcotest.fail "interleaved publication ignored");
-      let current = Store.read ~runner ~base_path ~artifact_id:artifact.id () |> stored in
-      Alcotest.(check int) "base unchanged" 1 current.draft.base_revision;
-      let _, latest, content = Publications.read ~base_path ~id:artifact.id ~revision:None
-        |> Result.map_error Publications.error_message |> ok in
-      Alcotest.(check int) "new publication retained" 3 latest.revision;
-      Alcotest.(check string) "new publication content retained" "newer" content));
-    "concurrent distinct edits recompute after CAS", `Quick, (fun () -> with_base (fun base_path ->
-      let artifact, _ = publish ~base_path "alpha beta" in
-      let draft = open_draft base_path artifact.id in
-      let left = selection base_path draft.draft.target 0 5 and right = selection base_path draft.draft.target 6 10 in
-      let a, b = Eio.Fiber.pair (fun () -> edit base_path "human" left "alpha" "ALPHA") (fun () -> edit base_path "keeper" right "beta" "BETA") in
-      let recovered = Store.read ~runner ~base_path ~artifact_id:artifact.id () |> stored in
-      Alcotest.(check string) "both writers retained" "ALPHA BETA" recovered.content;
-      Alcotest.(check int) "two commits" 2 recovered.draft.sequence;
-      Alcotest.(check bool) "distinct durable sequence" true (a.draft.sequence <> b.draft.sequence)));
-    "stale selected text and generation cannot overwrite", `Quick, (fun () -> with_base (fun base_path ->
-      let artifact, _ = publish ~base_path "original" in let draft = open_draft base_path artifact.id in
-      let selected = selection base_path draft.draft.target 0 8 in
-      ignore (edit base_path "human" selected "original" "changed");
-      (match Store.execute ~runner ~base_path ~actor:"keeper" (Draft.Edit { selection = selected; expected = "original"; replacement = "overwrite" }) with
-       | Error (Store.Transform_error { kind = Engine.Changed_selection; _ }) -> ()
-       | Error error -> Alcotest.fail (Store.error_message error) | Ok _ -> Alcotest.fail "stale edit accepted");
-      let other = { draft.draft.target with Draft.generation = Random_id.uuid_v7 () } in
-      (match Store.execute ~runner ~base_path ~actor:"keeper" (Draft.Merge { target = other; updates = [] }) with
-       | Error (Store.Generation_conflict _) -> () | Error error -> Alcotest.fail (Store.error_message error) | Ok _ -> Alcotest.fail "generation ignored");
-      Alcotest.(check string) "prior edit retained" "changed" (Store.read ~runner ~base_path ~artifact_id:artifact.id () |> stored).content));
-    "bound end selection edits its own document", `Quick, (fun () -> with_base (fun base_path ->
-      let a, _ = publish ~base_path "ABC" and b, _ = publish ~base_path "OTHER" in
-      let first = open_draft base_path a.id in ignore (open_draft base_path b.id);
-      let selected = selection base_path first.draft.target 3 3 in
-      ignore (edit base_path "keeper" selected "" "X");
-      Alcotest.(check string) "selected document" "ABCX" (Store.read ~runner ~base_path ~artifact_id:a.id () |> stored).content;
-      Alcotest.(check string) "other document" "OTHER" (Store.read ~runner ~base_path ~artifact_id:b.id () |> stored).content));
-    "corruption cannot silently reseed", `Quick, (fun () -> with_base (fun base_path ->
-      let artifact, _ = publish ~base_path "publication" in ignore (open_draft base_path artifact.id);
-      let file = Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "artifact_drafts") (artifact.id ^ ".json") in
-      Fs_compat.save_file file "{corrupt";
-      (match Store.execute ~runner ~base_path ~actor:"human" (Draft.Open { artifact_id = artifact.id; revision = 1 }) with
-       | Error (Store.Unavailable _) -> () | Error error -> Alcotest.fail (Store.error_message error) | Ok _ -> Alcotest.fail "corruption overwritten");
-      Alcotest.(check string) "corrupt bytes retained" "{corrupt" (Fs_compat.load_file file)));
-  ]
-let () = Eio_main.run (fun env ->
-  Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
-  let integration, argv = if Array.length Sys.argv = 3 && Sys.argv.(1) = "--transformer"
-    then integration_tests (Engine.default_runner ~executable:Sys.argv.(2)), [|Sys.argv.(0)|] else [], Sys.argv in
-  Eio.Switch.run (fun sw -> Eio.Switch.on_release sw Process_eio.reset_for_testing;
-    Alcotest.run ~argv "Artifact shared drafts" ["schema", boundary_tests; "durable", integration]))
+let rec rm_rf path =
+  if Sys.file_exists path then
+    if Sys.is_directory path then begin
+      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
+      Unix.rmdir path
+    end
+    else Unix.unlink path
+
+let with_temp_dir f =
+  let base = Filename.temp_file "artifact_drafts_v3_" "" in
+  Sys.remove base;
+  Unix.mkdir base 0o700;
+  Fun.protect ~finally:(fun () -> rm_rf base) (fun () -> f (Unix.realpath base))
+
+let publish_doc ~base_path ~format ~content =
+  let req =
+    Artifact.request_of_json
+      (`Assoc
+         [ "title", `String "Spec"
+         ; "summary", `String "Summary"
+         ; "format", `String format
+         ; "content", `String content
+         ])
+    |> require
+  in
+  match Artifacts.publish ~base_path ~author:"keeper-a" req with
+  | Ok (art, rev) -> art, rev
+  | Error err -> Alcotest.fail (Artifacts.error_message err)
+
+let para text =
+  Draft_block.paragraph [ Draft_block.Text text ]
+  |> Result.map_error Draft_block.body_error_to_string
+  |> require
+
+let code_txt text =
+  Draft_block.code ~language:"txt" text
+  |> Result.map_error Draft_block.body_error_to_string
+  |> require
+
+let toggle_body summary =
+  Draft_block.toggle ~summary:[ Draft_block.Text summary ]
+  |> Result.map_error Draft_block.body_error_to_string
+  |> require
+
+(* Minimal valid 1x1 PNG bytes for Attachment_store tests. *)
+let minimal_png_bytes =
+  "\x89PNG\r\n\x1a\n"
+  ^ "\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+  ^ "\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0"
+  ^ "\x00\x00\x00\x00IEND\xaeB`\x82"
+
+let minimal_png_bytes_2 =
+  "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a"
+  ^ "\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde"
+  ^ "\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\x60\xf8\xcf\x00\x00\x02\x02\x01\x00\x7b\x09\x81\x78"
+  ^ "\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"
+
+let test_open_restrictions () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let html_art, html_rev =
+    publish_doc ~base_path ~format:"html" ~content:"<h1>Hello</h1>"
+  in
+  (match Store.open_draft ~base_path ~actor:"op" ~artifact_id:html_art.id ~revision:html_rev.revision () with
+   | Error Store.Html_publication -> ()
+   | Ok _ -> Alcotest.fail "HTML artifact must not open as block draft"
+   | Error err -> Alcotest.fail ("unexpected error: " ^ Store.open_error_message err));
+  let bad_md_art, bad_md_rev =
+    publish_doc ~base_path ~format:"markdown"
+      ~content:"# Title\n\n<div>raw html</div>\n"
+  in
+  (match Store.open_draft ~base_path ~actor:"op" ~artifact_id:bad_md_art.id ~revision:bad_md_rev.revision () with
+   | Error (Store.Unsupported_markdown { line; structure = Draft_block_markdown.Html_block }) ->
+     Alcotest.(check bool) "line positive" true (line >= 1)
+   | Ok _ -> Alcotest.fail "HTML block in markdown must be rejected"
+   | Error err -> Alcotest.fail ("unexpected error: " ^ Store.open_error_message err));
+  (* Opening a brand-new draft at a non-latest revision must refuse without creating a draft file *)
+  let multi_art, multi_rev1 =
+    publish_doc ~base_path ~format:"markdown" ~content:"# Revision 1\n"
+  in
+  let rev2_req =
+    Artifact.request_of_json
+      (`Assoc
+         [ "id", `String multi_art.id
+         ; "expected_revision", `Int multi_rev1.revision
+         ; "title", `String "Spec v2"
+         ; "summary", `String "Summary v2"
+         ; "format", `String "markdown"
+         ; "content", `String "# Revision 2\n"
+         ])
+    |> require
+  in
+  let _, multi_rev2 =
+    match Artifacts.publish ~base_path ~author:"keeper-a" rev2_req with
+    | Ok pair -> pair
+    | Error err -> Alcotest.fail (Artifacts.error_message err)
+  in
+  (match Store.open_draft ~base_path ~actor:"op" ~artifact_id:multi_art.id ~revision:multi_rev1.revision () with
+   | Error (Store.Open_publication_moved { latest }) ->
+     Alcotest.(check int) "reports latest revision 2" multi_rev2.revision latest
+   | Ok _ -> Alcotest.fail "stale revision must not create an unpublishable draft"
+   | Error err -> Alcotest.fail ("unexpected error: " ^ Store.open_error_message err));
+  (match Store.read ~base_path ~artifact_id:multi_art.id () with
+   | Error Store.Read_missing -> ()
+   | Ok _ -> Alcotest.fail "refused stale open must not write any draft file"
+   | Error err -> Alcotest.fail ("unexpected read error: " ^ Store.read_error_message err));
+  match Store.open_draft ~base_path ~actor:"op" ~artifact_id:multi_art.id ~revision:multi_rev2.revision () with
+  | Ok view ->
+    Alcotest.(check int) "opened latest base_publication" multi_rev2.revision view.draft.base_publication
+  | Error err -> Alcotest.fail ("expected latest open to succeed: " ^ Store.open_error_message err)
+
+let test_concurrent_merge_partial_conflict_and_idempotency () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let art, rev =
+    publish_doc ~base_path ~format:"markdown"
+      ~content:"```txt\nline1\nline2\nline3\n```\n\n```txt\nsecond-line1\nsecond-line2\n```\n\npara-line1\npara-line2\n"
+  in
+  let view =
+    match Store.open_draft ~base_path ~actor:"alice" ~artifact_id:art.id ~revision:rev.revision () with
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Store.open_error_message err)
+  in
+  let b1, b2, b3 =
+    match view.blocks with
+    | [ a; b; c ] -> a, b, c
+    | _ -> Alcotest.fail "expected 3 blocks"
+  in
+  (* Disjoint concurrent edits on line-mergeable Code block at expected=0 *)
+  let req1 = Draft_block.Draft_request_id.fresh () in
+  let save1 =
+    { Draft.target = view.draft.target
+    ; expected = 0
+    ; request = req1
+    ; ops = [ Draft.Update { id = b1.id; body = code_txt "LINE1\nline2\nline3" } ]
+    ; answering = None
+    }
+  in
+  (match Store.save ~base_path ~actor:"alice" save1 with
+   | Draft.Saved { rev = 1; merged = []; _ } -> ()
+   | _ -> Alcotest.fail "expected Saved rev 1");
+  (* Idempotent replay of req1 does not bump rev *)
+  (match Store.save ~base_path ~actor:"alice" save1 with
+   | Draft.Saved { rev = 1; _ } -> ()
+   | _ -> Alcotest.fail "expected idempotent Saved rev 1");
+  (* Reusing req1 with different ops returns Request_reused *)
+  (match Store.save ~base_path ~actor:"alice"
+           { save1 with ops = [ Draft.Update { id = b2.id; body = code_txt "other" } ] } with
+   | Draft.Invalid Draft.Request_reused -> ()
+   | _ -> Alcotest.fail "expected Request_reused");
+  (* Bob edits b1 bottom line at expected=0 -> 3-way auto-merge with Alice's top line! *)
+  let save2 =
+    { Draft.target = view.draft.target
+    ; expected = 0
+    ; request = Draft_block.Draft_request_id.fresh ()
+    ; ops = [ Draft.Update { id = b1.id; body = code_txt "line1\nline2\nLINE3" } ]
+    ; answering = None
+    }
+  in
+  (match Store.save ~base_path ~actor:"bob" save2 with
+   | Draft.Saved { rev = 2; blocks; merged } ->
+     Alcotest.(check int) "1 merged block id" 1 (List.length merged);
+     (match blocks with
+      | [ updated ] ->
+        Alcotest.(check string) "3-way merged content"
+          "```txt\nLINE1\nline2\nLINE3\n```" (Draft_block_markdown.render_body updated.body)
+      | _ -> Alcotest.fail "expected 1 updated block")
+   | _ -> Alcotest.fail "expected clean 3-way auto-merge");
+  (* Now Alice edits b1 line1 and b2 line1 -> rev 3 *)
+  (match Store.save ~base_path ~actor:"alice"
+           { Draft.target = view.draft.target
+           ; expected = 2
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops =
+               [ Draft.Update { id = b1.id; body = code_txt "LINE1-a\nline2\nLINE3" }
+               ; Draft.Update { id = b2.id; body = code_txt "SECOND-ALICE\nsecond-line2" }
+               ]
+           ; answering = None
+           } with
+   | Draft.Saved { rev = 3; _ } -> ()
+   | _ -> Alcotest.fail "expected rev 3");
+  (* Bob at expected=2 edits b1 bottom line (auto-merges!) AND b2 line1 (overlaps!) *)
+  let partial =
+    Store.save ~base_path ~actor:"bob"
+      { Draft.target = view.draft.target
+      ; expected = 2
+      ; request = Draft_block.Draft_request_id.fresh ()
+      ; ops =
+          [ Draft.Update { id = b1.id; body = code_txt "LINE1\nline2\nLINE3-b" }
+          ; Draft.Update { id = b2.id; body = code_txt "SECOND-BOB\nsecond-line2" }
+          ]
+      ; answering = None
+      }
+  in
+  (match partial with
+   | Draft.Conflict { current_rev = 3; conflicts; merged } ->
+     Alcotest.(check int) "1 conflict" 1 (List.length conflicts);
+     Alcotest.(check int) "1 merged block carried over" 1 (List.length merged);
+     let merged_b1 =
+       match merged with [ m ] -> m | _ -> Alcotest.fail "expected 1 merged block"
+     in
+     Alcotest.(check string) "carried merged b1 combines alice+bob"
+       "```txt\nLINE1-a\nline2\nLINE3-b\n```" (Draft_block_markdown.render_body merged_b1.body);
+     (* Retry carrying merged_b1 + resolved b2 at expected=3 *)
+     (match Store.save ~base_path ~actor:"bob"
+              { Draft.target = view.draft.target
+              ; expected = 3
+              ; request = Draft_block.Draft_request_id.fresh ()
+              ; ops =
+                  [ Draft.Update { id = b1.id; body = merged_b1.body }
+                  ; Draft.Update { id = b2.id; body = code_txt "SECOND-RESOLVED\nsecond-line2" }
+                  ]
+              ; answering = None
+              } with
+      | Draft.Saved { rev = 4; _ } -> ()
+      | _ -> Alcotest.fail "expected retry save rev 4")
+   | _ -> Alcotest.fail "expected partial Conflict with merged carry-over");
+  (* RFC §4.2: Paragraph blocks conflict as whole blocks rather than line-merging *)
+  (match Store.save ~base_path ~actor:"alice"
+           { Draft.target = view.draft.target
+           ; expected = 4
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops = [ Draft.Update { id = b3.id; body = para "PARA-LINE1\npara-line2" } ]
+           ; answering = None
+           } with
+   | Draft.Saved { rev = 5; _ } -> ()
+   | _ -> Alcotest.fail "expected paragraph save rev 5");
+  match Store.save ~base_path ~actor:"bob"
+          { Draft.target = view.draft.target
+          ; expected = 4
+          ; request = Draft_block.Draft_request_id.fresh ()
+          ; ops = [ Draft.Update { id = b3.id; body = para "para-line1\nPARA-LINE2" } ]
+          ; answering = None
+          } with
+  | Draft.Conflict { current_rev = 5; conflicts = [ { block; reason = Draft.Overlap _ } ]; merged = [] }
+    when Draft_block.Block_id.equal block b3.id -> ()
+  | _ -> Alcotest.fail "expected whole-block Overlap conflict on concurrent Paragraph edits"
+
+let test_structure_delta_attachments_and_discussion () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let art, rev =
+    publish_doc ~base_path ~format:"markdown" ~content:"Intro paragraph\n"
+  in
+  let view =
+    match Store.open_draft ~base_path ~actor:"keeper-a" ~artifact_id:art.id ~revision:rev.revision () with
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Store.open_error_message err)
+  in
+  let intro =
+    match view.blocks with [ b ] -> b | _ -> Alcotest.fail "expected 1 block"
+  in
+  let tog_id = Draft_block.Block_id.fresh () in
+  let child_id = Draft_block.Block_id.fresh () in
+  (* Insert under non-toggle -> Structure Parent_not_toggle *)
+  (match Store.save ~base_path ~actor:"keeper-a"
+           { Draft.target = view.draft.target
+           ; expected = 0
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops =
+               [ Draft.Insert
+                   { id = child_id
+                   ; at = { parent = Some intro.id; after = None }
+                   ; body = para "bad child"
+                   }
+               ]
+           ; answering = None
+           } with
+   | Draft.Conflict { conflicts = [ { reason = Draft.Structure Draft.Parent_not_toggle; _ } ]; _ } -> ()
+   | _ -> Alcotest.fail "expected Parent_not_toggle conflict");
+  (* Insert toggle + child in one batch -> rev 1 *)
+  (match Store.save ~base_path ~actor:"keeper-a"
+           { Draft.target = view.draft.target
+           ; expected = 0
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops =
+               [ Draft.Insert
+                   { id = tog_id
+                   ; at = { parent = None; after = Some intro.id }
+                   ; body = toggle_body "Details"
+                   }
+               ; Draft.Insert
+                   { id = child_id
+                   ; at = { parent = Some tog_id; after = None }
+                   ; body = para "Nested detail"
+                   }
+               ]
+           ; answering = None
+           } with
+   | Draft.Saved { rev = 1; _ } -> ()
+   | _ -> Alcotest.fail "expected toggle+child insert rev 1");
+  (* Deleting toggle with children -> Structure Has_children *)
+  (match Store.save ~base_path ~actor:"keeper-a"
+           { Draft.target = view.draft.target
+           ; expected = 1
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops = [ Draft.Delete tog_id ]
+           ; answering = None
+           } with
+   | Draft.Conflict { conflicts = [ { reason = Draft.Structure Draft.Has_children; _ } ]; _ } -> ()
+   | _ -> Alcotest.fail "expected Has_children conflict");
+  (* Moving toggle under its own child -> Structure Cycle *)
+  (match Store.save ~base_path ~actor:"keeper-a"
+           { Draft.target = view.draft.target
+           ; expected = 1
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops =
+               [ Draft.Move
+                   { id = tog_id
+                   ; at = { parent = Some child_id; after = None }
+                   }
+               ]
+           ; answering = None
+           } with
+   | Draft.Conflict { conflicts = [ { reason = Draft.Structure Draft.Cycle; _ } ]; _ } -> ()
+   | _ -> Alcotest.fail "expected Cycle conflict");
+  (* Read delta since rev 0 includes block_order *)
+  (match Store.read ~since_generation:view.draft.target.generation ~since:0
+           ~base_path ~artifact_id:art.id () with
+   | Ok (Store.Delta d) ->
+     Alcotest.(check int) "delta rev" 1 d.delta.rev;
+     Alcotest.(check int) "2 changed blocks" 2 (List.length d.delta.changed_blocks);
+     Alcotest.(check int) "3 blocks in block_order" 3 (List.length d.delta.block_order)
+   | Ok (Store.Full _) -> Alcotest.fail "expected Delta view"
+   | Error err -> Alcotest.fail (Store.read_error_message err));
+  (* Ephemeral attachment authorization & durable promotion *)
+  let att_store = Attachment_store.create ~base_path in
+  let meta =
+    match Attachment_store.put att_store ~origin:Attachment_store.Tool_capture
+            ~created_by:"keeper-a"
+            ~retention:(Attachment_store.Ephemeral { keeper = "keeper-a" })
+            ~bytes:minimal_png_bytes with
+    | Ok m -> m
+    | Error err -> Alcotest.fail (Attachment_store.put_error_to_string err)
+  in
+  let att_id = Draft_block.Attachment_id.of_string meta.id |> require in
+  let media_body =
+    Draft_block.media ~attachment:att_id ~caption:[ Draft_block.Text "Chart" ]
+    |> Result.map_error Draft_block.body_error_to_string
+    |> require
+  in
+  let media_block_id = Draft_block.Block_id.fresh () in
+  (* keeper-b cannot attach keeper-a's ephemeral capture *)
+  (match Store.save ~actor_is_keeper:true ~base_path ~actor:"keeper-b"
+           { Draft.target = view.draft.target
+           ; expected = 1
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops =
+               [ Draft.Insert
+                   { id = media_block_id
+                   ; at = { parent = None; after = Some tog_id }
+                   ; body = media_body
+                   }
+               ]
+           ; answering = None
+           } with
+   | Draft.Invalid (Draft.Attachment_unreadable _) -> ()
+   | _ -> Alcotest.fail "keeper-b must not attach keeper-a ephemeral capture");
+  (* keeper-a succeeds and promotes attachment to Durable *)
+  (match Store.save ~actor_is_keeper:true ~base_path ~actor:"keeper-a"
+           { Draft.target = view.draft.target
+           ; expected = 1
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops =
+               [ Draft.Insert
+                   { id = media_block_id
+                   ; at = { parent = None; after = Some tog_id }
+                   ; body = media_body
+                   }
+               ]
+           ; answering = None
+           } with
+   | Draft.Saved { rev = 2; _ } -> ()
+   | _ -> Alcotest.fail "keeper-a media insert must succeed");
+  (match Attachment_store.get_meta att_store ~id:meta.id with
+   | Ok (Some m) ->
+     (match m.retention with
+      | Attachment_store.Durable -> ()
+      | Attachment_store.Ephemeral _ -> Alcotest.fail "attachment must be promoted to Durable")
+   | Ok None | Error _ -> Alcotest.fail "attachment metadata missing");
+  (* Comment + proposal + Accept + answering *)
+  let tid = Random_id.uuid_v7 () in
+  let comment_req =
+    { Discussion.id = tid
+    ; command =
+        Discussion.Comment
+          { anchor =
+              { block = intro.id; quote = "Intro"; prefix = ""; suffix = " paragraph" }
+          ; body = [ Draft_block.Text "Tighten opener" ]
+          ; proposal = Some "Executive"
+          }
+    }
+  in
+  (match Store.discuss ~base_path ~actor:"reviewer" ~target:view.draft.target comment_req with
+   | Ok { replayed = false; _ } -> ()
+   | Ok { replayed = true; _ } -> Alcotest.fail "should not be replayed"
+   | Error err -> Alcotest.fail (Store.discuss_error_message err));
+  let accept_req =
+    { Discussion.id = Random_id.uuid_v7 ()
+    ; command = Discussion.Accept tid
+    }
+  in
+  (match Store.discuss ~base_path ~actor:"keeper-a" ~target:view.draft.target accept_req with
+   | Ok { view = after_accept; _ } ->
+     Alcotest.(check int) "accept bumps rev to 3" 3 after_accept.draft.rev;
+     let updated_intro =
+       match Draft.find_block after_accept.draft intro.id with
+       | Some b -> b
+       | None -> Alcotest.fail "intro block missing after accept"
+     in
+     Alcotest.(check string) "proposal applied"
+       "Executive paragraph" (Draft_block_markdown.render_body updated_intro.body)
+   | Error err -> Alcotest.fail (Store.discuss_error_message err));
+  (* Answering thread on save *)
+  (match Store.save ~base_path ~actor:"keeper-a"
+           { Draft.target = view.draft.target
+           ; expected = 3
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops = [ Draft.Update { id = intro.id; body = para "Executive summary" } ]
+           ; answering = Some tid
+           } with
+   | Draft.Saved { rev = 4; _ } -> ()
+   | _ -> Alcotest.fail "expected save with answering=Some tid to succeed");
+  (* Accept proposal referencing Media attachment enforces authorization and promotes to Durable *)
+  let meta2 =
+    match Attachment_store.put att_store ~origin:Attachment_store.Tool_capture
+            ~created_by:"keeper-a"
+            ~retention:(Attachment_store.Ephemeral { keeper = "keeper-a" })
+            ~bytes:minimal_png_bytes_2 with
+    | Ok m -> m
+    | Error err -> Alcotest.fail (Attachment_store.put_error_to_string err)
+  in
+  let media_tid = Random_id.uuid_v7 () in
+  let media_comment =
+    { Discussion.id = media_tid
+    ; command =
+        Discussion.Comment
+          { anchor =
+              { block = intro.id; quote = "Executive summary"; prefix = ""; suffix = "" }
+          ; body = [ Draft_block.Text "Replace with diagram" ]
+          ; proposal = Some (Printf.sprintf "![Diagram](/api/v1/attachments/%s)" meta2.id)
+          }
+    }
+  in
+  (match Store.discuss ~base_path ~actor:"keeper-a" ~target:view.draft.target media_comment with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Store.discuss_error_message err));
+  (* Non-owner keeper and HTTP actor cannot accept an ephemeral keeper-a attachment *)
+  (match Store.discuss ~actor_is_keeper:true ~base_path ~actor:"keeper-b"
+           ~target:view.draft.target
+           { Discussion.id = Random_id.uuid_v7 (); command = Discussion.Accept media_tid } with
+   | Error (Store.Discuss_invalid _) -> ()
+   | Ok _ -> Alcotest.fail "keeper-b must not accept keeper-a ephemeral media proposal"
+   | Error err -> Alcotest.fail ("unexpected error: " ^ Store.discuss_error_message err));
+  (match Store.discuss ~actor_is_keeper:false ~base_path ~actor:"operator"
+           ~target:view.draft.target
+           { Discussion.id = Random_id.uuid_v7 (); command = Discussion.Accept media_tid } with
+   | Error (Store.Discuss_invalid _) -> ()
+   | Ok _ -> Alcotest.fail "HTTP actor must not accept ephemeral media proposal"
+   | Error err -> Alcotest.fail ("unexpected error: " ^ Store.discuss_error_message err));
+  (* Owner keeper-a succeeds and promotes meta2 to Durable *)
+  (match Store.discuss ~actor_is_keeper:true ~base_path ~actor:"keeper-a"
+           ~target:view.draft.target
+           { Discussion.id = Random_id.uuid_v7 (); command = Discussion.Accept media_tid } with
+   | Ok { view = after_media; _ } ->
+     Alcotest.(check int) "media accept bumps rev to 5" 5 after_media.draft.rev
+   | Error err -> Alcotest.fail (Store.discuss_error_message err));
+  match Attachment_store.get_meta att_store ~id:meta2.id with
+  | Ok (Some m) ->
+    (match m.retention with
+     | Attachment_store.Durable -> ()
+     | Attachment_store.Ephemeral _ ->
+       Alcotest.fail "accepted media proposal attachment must be promoted to Durable")
+  | Ok None | Error _ -> Alcotest.fail "meta2 missing after promote"
+
+let test_publish_base_uncertain_recovery_and_preflight () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let art, rev =
+    publish_doc ~base_path ~format:"markdown" ~content:"# Original\n"
+  in
+  let view =
+    match Store.open_draft ~base_path ~actor:"alice" ~artifact_id:art.id ~revision:rev.revision () with
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Store.open_error_message err)
+  in
+  let b1 = match view.blocks with [ b ] -> b | _ -> Alcotest.fail "expected 1 block" in
+  let h1_updated =
+    Draft_block.heading ~level:Draft_block.H1 ~text:[ Draft_block.Text "Updated" ]
+    |> Result.map_error Draft_block.body_error_to_string
+    |> require
+  in
+  (match Store.save ~base_path ~actor:"alice"
+           { Draft.target = view.draft.target
+           ; expected = 0
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops = [ Draft.Update { id = b1.id; body = h1_updated } ]
+           ; answering = None
+           } with
+   | Draft.Saved { rev = 1; _ } -> ()
+   | _ -> Alcotest.fail "expected save rev 1");
+  (* Simulate crash right after Artifacts.publish before draft Published line *)
+  (match Store.For_testing.publish_with_draft_append_hook
+           ~after_publish:(fun () -> Error "simulated crash")
+           ~base_path ~actor:"alice" ~target:view.draft.target ~draft_revision:1 () with
+   | Store.Base_uncertain { publication = 2 } -> ()
+   | _ -> Alcotest.fail "expected Base_uncertain { publication = 2 }");
+  (* Retrying publish recovers idempotently without creating revision 3 *)
+  (match Store.publish ~base_path ~actor:"alice" ~target:view.draft.target ~draft_revision:1 () with
+   | Store.Published { publication; draft; already_current = false } ->
+     Alcotest.(check int) "still publication rev 2" 2 publication.revision;
+     Alcotest.(check int) "draft base_publication updated" 2 draft.base_publication
+   | _ -> Alcotest.fail "expected idempotent recovery to publication rev 2");
+  (* External publish causes Publication_moved *)
+  let ext_req =
+    Artifact.request_of_json
+      (`Assoc
+         [ "id", `String art.id
+         ; "expected_revision", `Int 2
+         ; "title", `String "External"
+         ; "summary", `String "External"
+         ; "format", `String "markdown"
+         ; "content", `String "# External\n"
+         ])
+    |> require
+  in
+  (match Artifacts.publish ~base_path ~author:"external" ext_req with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Artifacts.error_message err));
+  (match Store.publish ~base_path ~actor:"alice" ~target:view.draft.target ~draft_revision:1 () with
+   | Store.Publication_moved { latest = 3 } -> ()
+   | _ -> Alcotest.fail "expected Publication_moved { latest = 3 }");
+  (* Keeper_durable_store preflight accepts valid v3 draft, rejects legacy v2 Yjs draft *)
+  let scan =
+    match Masc.Keeper_durable_store.preflight_scan Masc.Keeper_durable_store.Id.Artifact_drafts with
+    | Some s -> s
+    | None -> Alcotest.fail "Artifact_drafts must have preflight scan"
+  in
+  (match Masc.Keeper_durable_store.run scan ~base_path |> require with
+   | { rows = 1; refused = 0; first_refusal = None } -> ()
+   | report -> Alcotest.failf "expected 1 valid v3 row, got rows=%d refused=%d" report.rows report.refused);
+  let legacy_file =
+    Filename.concat
+      (Filename.concat (Common.masc_dir_from_base_path ~base_path) Store.dirname)
+      "artifact-00000000000000000000000000000001.json"
+  in
+  Fs_compat.save_file legacy_file
+    "{\"schema\":\"masc.artifact_draft.v2\",\"state\":\"AAAA\"}\n";
+  match Masc.Keeper_durable_store.run scan ~base_path |> require with
+  | { rows = 2; refused = 1; first_refusal = Some _ } -> ()
+  | report ->
+    Alcotest.failf "expected legacy v2 file refused, got rows=%d refused=%d"
+      report.rows report.refused
+
+let test_stale_move_conflict () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let art, rev =
+    publish_doc ~base_path ~format:"markdown"
+      ~content:"First paragraph\n\nSecond paragraph\n\nThird paragraph\n"
+  in
+  let view =
+    match Store.open_draft ~base_path ~actor:"alice" ~artifact_id:art.id ~revision:rev.revision () with
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Store.open_error_message err)
+  in
+  let b1, b2, b3 =
+    match view.blocks with
+    | [ a; b; c ] -> a, b, c
+    | _ -> Alcotest.fail "expected 3 blocks"
+  in
+  (* Alice moves b2 to the top (before b1) -> rev 1 *)
+  (match Store.save ~base_path ~actor:"alice"
+           { Draft.target = view.draft.target
+           ; expected = 0
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops = [ Draft.Move { id = b2.id; at = { parent = None; after = None } } ]
+           ; answering = None
+           } with
+   | Draft.Saved { rev = 1; _ } -> ()
+   | _ -> Alcotest.fail "expected Alice move to succeed at rev 1");
+  (* Bob with stale expected=0 attempts to move b2 after b3 -> Changed_meanwhile *)
+  (match Store.save ~base_path ~actor:"bob"
+           { Draft.target = view.draft.target
+           ; expected = 0
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops = [ Draft.Move { id = b2.id; at = { parent = None; after = Some b3.id } } ]
+           ; answering = None
+           } with
+   | Draft.Conflict { current_rev = 1; conflicts = [ { block; reason = Draft.Changed_meanwhile } ]; merged = [] }
+     when Draft_block.Block_id.equal block b2.id -> ()
+   | _ -> Alcotest.fail "expected stale Move after concurrent Move to conflict with Changed_meanwhile");
+  (* Alice edits b1 content -> rev 2 *)
+  (match Store.save ~base_path ~actor:"alice"
+           { Draft.target = view.draft.target
+           ; expected = 1
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops = [ Draft.Update { id = b1.id; body = para "Edited first paragraph" } ]
+           ; answering = None
+           } with
+   | Draft.Saved { rev = 2; _ } -> ()
+   | _ -> Alcotest.fail "expected Alice update to succeed at rev 2");
+  (* Bob with stale expected=1 attempts to move edited b1 -> Changed_meanwhile *)
+  match Store.save ~base_path ~actor:"bob"
+          { Draft.target = view.draft.target
+          ; expected = 1
+          ; request = Draft_block.Draft_request_id.fresh ()
+          ; ops = [ Draft.Move { id = b1.id; at = { parent = None; after = Some b3.id } } ]
+          ; answering = None
+          } with
+  | Draft.Conflict { current_rev = 2; conflicts = [ { block; reason = Draft.Changed_meanwhile } ]; merged = [] }
+    when Draft_block.Block_id.equal block b1.id -> ()
+  | _ -> Alcotest.fail "expected stale Move after concurrent Update to conflict with Changed_meanwhile"
+
+let test_publish_preserves_untouched_bare_urls () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let url_blocks =
+    [ "See https://github.com/o/r/pulls?q=is%3Apr&sort=updated and https://example.com/_next/static/app.js"
+    ; "Wiki https://en.wikipedia.org/wiki/Foo_(bar)_ plus https://x.com/a?b=$ref[0] and done https://x.com/yay!"
+    ; "Also www.example.com/?a=1&b=2"
+    ; "- https://claude.ai/_x/__init__.py"
+    ]
+  in
+  let original_content = String.concat "\n\n" ("# Release Notes" :: url_blocks) in
+  let art, rev =
+    publish_doc ~base_path ~format:"markdown" ~content:original_content
+  in
+  let view =
+    match Store.open_draft ~base_path ~actor:"alice" ~artifact_id:art.id ~revision:rev.revision () with
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Store.open_error_message err)
+  in
+  Alcotest.(check string) "open_draft preserves bare URLs verbatim" original_content view.content;
+  let heading_block =
+    match view.blocks with
+    | b1 :: _ :: _ :: _ :: _ :: [] -> b1
+    | blocks ->
+      Alcotest.failf "expected 5 blocks, got %d" (List.length blocks)
+  in
+  let updated_heading =
+    Draft_block.heading ~level:Draft_block.H1 ~text:[ Draft_block.Text "Updated Release Notes" ]
+    |> Result.map_error Draft_block.body_error_to_string
+    |> require
+  in
+  (match Store.save ~base_path ~actor:"alice"
+           { Draft.target = view.draft.target
+           ; expected = 0
+           ; request = Draft_block.Draft_request_id.fresh ()
+           ; ops = [ Draft.Update { id = heading_block.id; body = updated_heading } ]
+           ; answering = None
+           } with
+   | Draft.Saved { rev = 1; _ } -> ()
+   | _ -> Alcotest.fail "expected heading update to save at rev 1");
+  let pub_rev =
+    match Store.publish ~base_path ~actor:"alice" ~target:view.draft.target ~draft_revision:1 () with
+    | Store.Published { publication; already_current = false; _ } ->
+      Alcotest.(check int) "published revision 2" 2 publication.revision;
+      publication.revision
+    | _ -> Alcotest.fail "expected publish to create revision 2"
+  in
+  let _, _, published_content =
+    match Artifacts.read ~base_path ~id:art.id ~revision:(Some pub_rev) with
+    | Ok triple -> triple
+    | Error err -> Alcotest.fail (Artifacts.error_message err)
+  in
+  let expected_content =
+    String.concat "\n\n" ("# Updated Release Notes" :: url_blocks)
+  in
+  Alcotest.(check string)
+    "untouched bare URL blocks preserved verbatim after publish"
+    expected_content
+    published_content
+
+let () =
+  Alcotest.run "artifact_drafts"
+    [ "open", [ Alcotest.test_case "html, unsupported markdown & stale revision rejected" `Quick test_open_restrictions ]
+    ; "merge",
+      [ Alcotest.test_case "3-way merge, partial conflict & idempotency" `Quick test_concurrent_merge_partial_conflict_and_idempotency
+      ; Alcotest.test_case "stale move conflicts with Changed_meanwhile" `Quick test_stale_move_conflict
+      ]
+    ; "structure_media_discussion",
+      [ Alcotest.test_case "structure, delta, attachment promotion, discussion" `Quick test_structure_delta_attachments_and_discussion ]
+    ; "publish_preflight",
+      [ Alcotest.test_case "publish, base_uncertain recovery & preflight v2 refusal" `Quick test_publish_base_uncertain_recovery_and_preflight
+      ; Alcotest.test_case "publish preserves untouched bare URLs verbatim" `Quick test_publish_preserves_untouched_bare_urls
+      ]
+    ]

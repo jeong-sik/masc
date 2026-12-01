@@ -20,7 +20,7 @@
  (flags :standard -open Masc -open Masc_sqlite3 -w +33)
  (libraries
   masc.lockfree_atomic
-  masc.artifact_document_engine
+  masc.draft_block
   mcp_protocol
   masc.lane_addon_call_context
   masc.lane_addon_tool_result

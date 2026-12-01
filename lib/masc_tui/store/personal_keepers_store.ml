@@ -93,9 +93,13 @@ let conversation_for_selected t =
 
 let current_conversation_is_fresh t =
   match selected_keeper_id t, t.conversation with
-  | Some selected, Observed.Value { data = (keeper, _); freshness = Observed.Fresh; _ } ->
+  | Some selected, Observed.Value { data = (keeper, snapshot); freshness = Observed.Fresh; _ } ->
       String.equal selected keeper
-  | _ -> false
+      && Option.equal String.equal snapshot.conversation_id snapshot.current_conversation_id
+  | None, Observed.Value _
+  | Some _, Observed.Value { freshness = Observed.Stale; _ }
+  | _, (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
+      false
 
 let turn_retry_draft ~keeper_id t = List.assoc_opt keeper_id t.turn_retry_drafts
 

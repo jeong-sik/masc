@@ -15,10 +15,25 @@
 open Alcotest
 module Pcm = Masc.Voice_pcm
 
+let le32 value =
+  let buffer = Bytes.create 4 in
+  Bytes.set_uint8 buffer 0 (value land 0xff);
+  Bytes.set_uint8 buffer 1 ((value lsr 8) land 0xff);
+  Bytes.set_uint8 buffer 2 ((value lsr 16) land 0xff);
+  Bytes.set_uint8 buffer 3 ((value lsr 24) land 0xff);
+  Bytes.to_string buffer
+;;
+
+let junk_chunk contents =
+  let length = String.length contents in
+  let pad = if length mod 2 = 0 then "" else "\000" in
+  "JUNK" ^ le32 length ^ contents ^ pad
+;;
+
 (* A header that is not 44 bytes. The recorder wrote 80 in one measured case,
    so a reader that assumes the textbook size decodes its own header as audio.
    The padding sits in a chunk of its own so the file stays a valid WAV. *)
-let wav_of_samples ?(declared_length = None) ?(pad_chunk_bytes = 0) samples =
+let wav_of_samples ?(declared_length = None) ?(header_chunk = "") ?(trailing_chunk = "") samples =
   let data = Buffer.create (List.length samples * 2) in
   List.iter
     (fun sample ->
@@ -27,14 +42,6 @@ let wav_of_samples ?(declared_length = None) ?(pad_chunk_bytes = 0) samples =
        Buffer.add_char data (Char.chr ((raw lsr 8) land 0xff)))
     samples;
   let data = Buffer.contents data in
-  let le32 value =
-    let buffer = Bytes.create 4 in
-    Bytes.set_uint8 buffer 0 (value land 0xff);
-    Bytes.set_uint8 buffer 1 ((value lsr 8) land 0xff);
-    Bytes.set_uint8 buffer 2 ((value lsr 16) land 0xff);
-    Bytes.set_uint8 buffer 3 ((value lsr 24) land 0xff);
-    Bytes.to_string buffer
-  in
   let le16 value =
     let buffer = Bytes.create 2 in
     Bytes.set_uint8 buffer 0 (value land 0xff);
@@ -44,18 +51,14 @@ let wav_of_samples ?(declared_length = None) ?(pad_chunk_bytes = 0) samples =
   let fmt =
     "fmt " ^ le32 16 ^ le16 1 ^ le16 1 ^ le32 16_000 ^ le32 32_000 ^ le16 2 ^ le16 16
   in
-  let pad =
-    if pad_chunk_bytes = 0
-    then ""
-    else "LIST" ^ le32 pad_chunk_bytes ^ String.make pad_chunk_bytes '\000'
-  in
   let declared =
     match declared_length with
     | Some length -> length
     | None -> String.length data
   in
-  let body = "WAVE" ^ fmt ^ pad ^ "data" ^ le32 declared ^ data in
-  "RIFF" ^ le32 (String.length body) ^ body
+  let body = "WAVE" ^ fmt ^ header_chunk ^ "data" ^ le32 declared ^ data ^ trailing_chunk in
+  let riff_length = if declared = 0 || declared = -1 then declared else String.length body in
+  "RIFF" ^ le32 riff_length ^ body
 ;;
 
 let write_wav contents =
@@ -87,18 +90,47 @@ let test_a_constant_amplitude_reads_as_that_amplitude () =
     check rms "3277/32768" (3_277.0 /. 32_768.0) (read ~window_seconds:0.1 path))
 ;;
 
-(* The recorder writes the length field when it closes the file. Every read
-   before that sees zero, and a reader that trusts it measures nothing. *)
-let test_a_length_field_of_zero_does_not_hide_the_audio () =
+(* A live header may carry zero or all ones (unsigned 0xffffffff) for the
+   unfinished data length. The file already contains the complete samples. *)
+let test_a_provisional_length_does_not_hide_the_audio () =
   let samples = List.init 1600 (fun _ -> 1_000) in
-  with_wav (wav_of_samples ~declared_length:(Some 0) samples) (fun path ->
-    check rms "1000/32768" (1_000.0 /. 32_768.0) (read ~window_seconds:0.1 path))
+  List.iter
+    (fun declared_length ->
+      with_wav (wav_of_samples ~declared_length:(Some declared_length) samples)
+        (fun path ->
+          check rms "1000/32768" (1_000.0 /. 32_768.0) (read ~window_seconds:0.1 path)))
+    [ 0; -1 ]
 ;;
 
 let test_a_header_longer_than_44_bytes_is_still_found () =
   let samples = List.init 1600 (fun _ -> 2_000) in
-  with_wav (wav_of_samples ~pad_chunk_bytes:36 samples) (fun path ->
+  with_wav (wav_of_samples ~header_chunk:(junk_chunk (String.make 36 '\000')) samples) (fun path ->
     check rms "2000/32768" (2_000.0 /. 32_768.0) (read ~window_seconds:0.1 path))
+;;
+
+let test_a_half_written_sample_does_not_shift_the_window () =
+  let quiet = List.init 1_600 (fun _ -> -1) in
+  let loud = List.init 1_600 (fun _ -> 256) in
+  let contents = wav_of_samples ~declared_length:(Some 0) (quiet @ loud) ^ "\000" in
+  with_wav contents (fun path ->
+    check rms "complete samples end before the dangling byte"
+      (256.0 /. 32_768.0) (read ~window_seconds:0.1 path))
+;;
+
+let test_a_chunk_payload_cannot_supply_the_data_header () =
+  let quiet = List.init 1_600 (fun _ -> 1) in
+  let metadata = junk_chunk ("data" ^ String.make 1_025 '\x7f') in
+  with_wav (wav_of_samples ~header_chunk:metadata quiet) (fun path ->
+    check rms "the odd-length chunk is padded before the real data chunk"
+      (1.0 /. 32_768.0) (read ~window_seconds:1.0 path))
+;;
+
+let test_declared_data_length_excludes_trailing_chunks () =
+  let samples = List.init 1_600 (fun _ -> 1) in
+  let metadata = junk_chunk (String.make 3_200 '\x7f') in
+  with_wav (wav_of_samples ~trailing_chunk:metadata samples) (fun path ->
+    check rms "the completed capture ends before metadata"
+      (1.0 /. 32_768.0) (read ~window_seconds:0.1 path))
 ;;
 
 (* The reason the window exists. A capture that has been quiet for ten seconds
@@ -167,13 +199,19 @@ let () =
       ] )
   ; ( "a file the recorder still holds"
     , [ test_case
-          "a length field of zero does not hide the audio"
+          "a provisional length does not hide the audio"
           `Quick
-          test_a_length_field_of_zero_does_not_hide_the_audio
+          test_a_provisional_length_does_not_hide_the_audio
       ; test_case
           "a header longer than 44 bytes is still found"
           `Quick
           test_a_header_longer_than_44_bytes_is_still_found
+      ; test_case "a half-written sample does not shift the window" `Quick
+          test_a_half_written_sample_does_not_shift_the_window
+      ; test_case "a chunk payload cannot supply the data header" `Quick
+          test_a_chunk_payload_cannot_supply_the_data_header
+      ; test_case "the declared data length excludes trailing chunks" `Quick
+          test_declared_data_length_excludes_trailing_chunks
       ] )
   ; ( "nothing to read"
     , [ test_case

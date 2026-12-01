@@ -80,9 +80,9 @@ val position_of_string : string -> (cumulative_position, string) result
 
 (** A resumed conversation's delta is its count less the cursor's count. A
     cache count's delta is a count only when the count and the cursor both
-    reported it, and [None] otherwise. Whether the counter went back, and so
-    the status and the cost delta, is read from {!spend_usage} of both, so a
-    cache count that only one side reported does not change them. *)
+    reported it, and [None] otherwise. Regression checks compare the input
+    and output counters and any cache or cost counters reported on both
+    sides. An omitted cache counter cannot invalidate the reported deltas. *)
 val resolve :
   cursor:cursor option ->
   basis:basis ->

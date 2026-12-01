@@ -392,22 +392,18 @@ let reported_count_delta current previous =
 ;;
 
 let subtract current previous =
-  (* Whether the counter went back decides the status and the cost delta, and
-     spend reads those. Spend's reading answers it, so a cache count that only
-     one side reported changes neither. *)
-  let spend_current = spend_usage current in
-  let spend_previous = spend_usage previous in
-  let nonnegative a b = a >= b in
+  let input_tokens = current.input_tokens - previous.input_tokens in
+  let output_tokens = current.output_tokens - previous.output_tokens in
+  let cache_creation_input_tokens =
+    reported_count_delta current.cache_creation_input_tokens previous.cache_creation_input_tokens
+  in
+  let cache_read_input_tokens =
+    reported_count_delta current.cache_read_input_tokens previous.cache_read_input_tokens
+  in
+  let regressed = Option.exists (fun delta -> delta < 0) in
   if
-    not
-      (nonnegative spend_current.input_tokens spend_previous.input_tokens
-       && nonnegative spend_current.output_tokens spend_previous.output_tokens
-       && nonnegative
-            spend_current.cache_creation_input_tokens
-            spend_previous.cache_creation_input_tokens
-       && nonnegative
-            spend_current.cache_read_input_tokens
-            spend_previous.cache_read_input_tokens)
+    input_tokens < 0 || output_tokens < 0
+    || regressed cache_creation_input_tokens || regressed cache_read_input_tokens
   then None
   else
     let cost_delta =
@@ -419,16 +415,10 @@ let subtract current previous =
     in
     Option.map
       (fun (cost_usd, status) ->
-         ( { input_tokens = current.input_tokens - previous.input_tokens
-           ; output_tokens = current.output_tokens - previous.output_tokens
-           ; cache_creation_input_tokens =
-               reported_count_delta
-                 current.cache_creation_input_tokens
-                 previous.cache_creation_input_tokens
-           ; cache_read_input_tokens =
-               reported_count_delta
-                 current.cache_read_input_tokens
-                 previous.cache_read_input_tokens
+         ( { input_tokens
+           ; output_tokens
+           ; cache_creation_input_tokens
+           ; cache_read_input_tokens
            ; cost_usd
            }
          , status ))

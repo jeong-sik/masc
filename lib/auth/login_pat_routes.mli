@@ -40,8 +40,13 @@ val issue : Login_routes.t -> Authz_browser_request.request -> body:string -> Lo
     state lost an id that the same snapshot listed, which is a bug. No token
     and no digest is in the answer. The PATs come from the trusted snapshot
     that judged the session ({!Login_routes.acting_reading}), so a zone that
-    cannot be trusted gives the 503 of {!Login_routes.zone_uncertain}. *)
-val list : Login_routes.t -> Authz_browser_request.request -> Login_routes.answer
+    cannot be trusted gives the 503 of {!Login_routes.zone_uncertain}. If
+    supplied, [expected_user] must match that same authenticated session. *)
+val list :
+  ?expected_user:Login_routes.expected_user ->
+  Login_routes.t ->
+  Authz_browser_request.request ->
+  Login_routes.answer
 
 (** [pat_id] is the [<id>] of the path; one that is not an id is a 400. The
     answer is a 204, a 404 for an id that names no PAT of this person, and a

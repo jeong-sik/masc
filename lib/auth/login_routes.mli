@@ -160,6 +160,16 @@ val admin_reading : t -> Authz_browser_request.request -> (Authz_state.t, answer
 (** A JSON object answer with [cache-control: no-store]. *)
 val json : status -> (string * Yojson.Safe.t) list -> answer
 
+type expected_user
+
+(** An absent expectation leaves the authenticated read unchanged. A supplied
+    expectation must be one valid user ID. *)
+val expected_user_of_values : string list -> expected_user
+
+(** Compare against the user of the same trusted snapshot that serves the
+    read. A mismatched or invalid expectation refuses the read with 403. *)
+val require_expected_user : expected_user -> Authz_types.User_id.t -> (unit, answer) result
+
 (** Milliseconds since the epoch: the clock of [t.now] as the records keep
     time. *)
 val ms_of : Ptime.t -> int

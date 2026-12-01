@@ -155,7 +155,7 @@ export function createKeepers({ send, leave }: KeepersDeps): KeepersModel {
       const now = view.peek()
       if (mine === latest && now.kind === 'reading') view.value = { ...now, slow: true }
     }, slowAfterMs)
-    const found = await readList(send)
+    const found = await readList(send, forUser)
     clearTimeout(slow)
     if (mine !== latest || left) return
     if (found.ok && puts !== putsBefore) return read(forUser, attemptsBefore)

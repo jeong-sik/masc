@@ -699,6 +699,48 @@ describe('a request of a panel that the server refused', () => {
       stop()
     })
 
+    it('binds a Keeper list refresh to the displayed account and clears it on a different session', async () => {
+      const keepersPath = '/api/v1/auth/keepers'
+      const { model, sent } = shown([
+        aSession(), aWho(), json(200, { keepers: [{ keeper_id: 'alpha', runtime_id: null }] }),
+        notReady(), notAllowed(), ...them(),
+      ])
+      const panel = createKeepers({ send: model.send, leave: vi.fn() })
+      const stop = followKeepers(model.view, panel)
+      try {
+        await model.load()
+        await waitFor(() => expect(panel.view.value).toMatchObject({ kind: 'read', forUser: person }))
+        await panel.assign('alpha', 'runtime-a')
+        await waitFor(() => expect(model.view.value).toEqual({ kind: 'changed', next: 'idle' }))
+        expect(panel.view.value).toEqual({ kind: 'waiting' })
+        expect(sent.filter(({ path, init }) => path === keepersPath && init.method === 'GET')
+          .map(({ init }) => new Headers(init.headers).get(expectedUserIdHeader))).toEqual([person, person])
+      } finally {
+        stop()
+      }
+    })
+
+    it('binds a token list refresh to the displayed account and clears it on a different session', async () => {
+      const patsPath = '/api/v1/auth/pats'
+      const { model, sent } = shown([
+        aSession(), aWho(), json(200, { pats: [aPat('pat_1')] }),
+        new Response(null, { status: 204 }), notAllowed(), ...them(),
+      ])
+      const panel = createTokens({ send: model.send, leave: vi.fn(), now: () => 0 })
+      const stop = followTokens(model.view, panel)
+      try {
+        await model.load()
+        await waitFor(() => expect(panel.view.value).toMatchObject({ kind: 'read', forUser: person }))
+        await panel.revoke('pat_1')
+        await waitFor(() => expect(model.view.value).toEqual({ kind: 'changed', next: 'idle' }))
+        expect(panel.view.value).toEqual({ kind: 'waiting' })
+        expect(sent.filter(({ path, init }) => path === patsPath && init.method === 'GET')
+          .map(({ init }) => new Headers(init.headers).get(expectedUserIdHeader))).toEqual([person, person])
+      } finally {
+        stop()
+      }
+    })
+
     it('reads the Keepers again', async () => {
       const keepersPath = '/api/v1/auth/keepers'
       const { model, sent } = shown([

@@ -424,6 +424,24 @@ let user_of t browser =
   | _ -> Alcotest.failf "no user_id in %S" reply.body
 ;;
 
+let check_owner_bound_read ~router ~browser ~user_id ~path ~rows_field =
+  let get ?(headers = []) () = send ~headers browser router ~meth:"GET" ~path in
+  let header value = "X-MASC-Expected-User-Id", value in
+  let owner = header (User_id.to_string user_id) in
+  let legacy = get () in
+  let confirmed = get ~headers:[ owner ] () in
+  Alcotest.(check (pair int string)) "matching owner reads the same list"
+    (200, legacy.body)
+    (confirmed.status, confirmed.body);
+  List.iter
+    (fun headers ->
+      let refused = get ~headers () in
+      Alcotest.(check int) "a missing match refuses the read" 403 refused.status;
+      Alcotest.(check bool) "the refusal has no list rows" true
+        (Option.is_none (member rows_field refused)))
+    [ [ header "another-user" ]; [ header "" ]; [ owner; owner ] ]
+;;
+
 let registration_of reply =
   Alcotest.(check int) ("registered: " ^ reply.body) 200 reply.status;
   match member "registration_id" reply with
@@ -938,6 +956,7 @@ let the_preview_follows_a_login () =
       "the Keeper on its Runtime"
       (200, {|{"keepers":[{"keeper_id":"keeper-1","runtime_id":"account-1.claude-sonnet-5-5"}]}|})
       (keepers ());
+    check_owner_bound_read ~router ~browser:admin ~user_id ~path:made ~rows_field:"keepers";
     (* Plan D2-8: a turn is judged as [Manage_own_keeper] with the person's
        namespace. A turn of a Keeper no one made gets past the gate and stops
        at the records, before any client starts. *)
@@ -1089,6 +1108,8 @@ let a_pat_acts_until_it_is_revoked () =
       "the list holds the PAT and not its token"
       (true, false)
       (contains ~sub:pat_id listed.body, contains ~sub:token listed.body);
+    check_owner_bound_read ~router ~browser:admin ~user_id:(user_of t admin)
+      ~path:"/api/v1/auth/pats" ~rows_field:"pats";
     let bearer = [ "Authorization", "Bearer " ^ token ] in
     Alcotest.(check string)
       "the PAT acts as the Admin"

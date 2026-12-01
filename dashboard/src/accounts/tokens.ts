@@ -160,7 +160,7 @@ export function createTokens({ send, leave, now }: TokensDeps): TokensModel {
       const shown = view.peek()
       if (mine === latest && shown.kind === 'reading') view.value = { ...shown, slow: true }
     }, slowAfterMs)
-    const found = await list(send)
+    const found = await list(send, forUser)
     clearTimeout(slow)
     if (mine !== latest || left) return
     if (found.ok) {

@@ -2059,6 +2059,7 @@ let test_dashboard_runtime_probe_uses_messages_model_list () =
         (first_provider_probe json |> member "status" |> to_string))
     [ "https://example.invalid/kimi", None
     ; "https://example.invalid/kimi/v1/", None
+    ; "https://example.invalid/kimi/v1//", None
     ; "https://example.invalid/kimi/v1/models", None
     ; "https://example.invalid/kimi/?scope=read/", Some "read/"
     ]

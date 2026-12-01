@@ -165,7 +165,7 @@ let model_list_base_path base =
   else path
 
 let messages_model_list_uri base =
-  let path = model_list_base_path base in
+  let path = Uri.path base |> Masc_network_defaults.trim_trailing_slashes in
   let path =
     if String.ends_with ~suffix:"/models" path then path
     else if String.ends_with ~suffix:"/v1" path then path ^ "/models"

@@ -645,10 +645,6 @@ let read_event_heat_table ?(wanted = fun _ -> true) ~keepers_dir ~keeper_id () =
        { by_memory_id; total_events; unreadable_events }, tail)
 ;;
 
-let empty_event_heat_table =
-  { by_memory_id = Hashtbl.create 0; total_events = 0; unreadable_events = 0 }
-;;
-
 let lookup_event_heat ~now table memory_id =
   let retrieved_count, last_retrieved_at =
     match Hashtbl.find_opt table.by_memory_id memory_id with
@@ -659,28 +655,76 @@ let lookup_event_heat ~now table memory_id =
   { retrieved_count; last_retrieved_at; heat }
 ;;
 
-let build_event_heat_table ?wanted ~now ~keepers_dir ~keeper_id () =
-  let table =
-    read_event_heat_table ?wanted ~keepers_dir ~keeper_id ()
-    |> Result.map fst
-    |> Result.value ~default:empty_event_heat_table
-  in
-  lookup_event_heat ~now table, table.total_events, table.unreadable_events
+type heat_tally =
+  { hot : int
+  ; warm : int
+  ; cold : int
+  ; never : int
+  }
+
+let empty_heat_tally = { hot = 0; warm = 0; cold = 0; never = 0 }
+
+let count_heat ~now table tally memory_id =
+  match (lookup_event_heat ~now table memory_id).heat with
+  | Heat_hot -> { tally with hot = tally.hot + 1 }
+  | Heat_warm -> { tally with warm = tally.warm + 1 }
+  | Heat_cold -> { tally with cold = tally.cold + 1 }
+  | Heat_never -> { tally with never = tally.never + 1 }
+;;
+
+let complete_heat_json ~total_events tally =
+  `Assoc
+    [ "status", `String "complete"
+    ; "hot", `Int tally.hot
+    ; "warm", `Int tally.warm
+    ; "cold", `Int tally.cold
+    ; "never_retrieved", `Int tally.never
+    ; "total_events", `Int total_events
+    ; "unreadable_event_lines", `Int 0
+    ]
+;;
+
+let incomplete_heat_json
+    ~inventory_unavailable ~failed_event_sources ~failed_snapshots ~unreadable_event_lines =
+  `Assoc
+    [ "status", `String "incomplete"
+    ; "inventory_unavailable", `Bool inventory_unavailable
+    ; "failed_event_sources", `Int failed_event_sources
+    ; "failed_snapshots", `Int failed_snapshots
+    ; "unreadable_event_lines", `Int unreadable_event_lines
+    ]
+;;
+
+type event_heat =
+  | Complete_events of event_heat_table
+  | Unreadable_rows of int
+  | Unavailable_event_source
+
+let event_heat_of_read = function
+  | Ok ({ unreadable_events = 0; _ } as table) -> Complete_events table
+  | Ok { unreadable_events; _ } -> Unreadable_rows unreadable_events
+  | Error _ -> Unavailable_event_source
 ;;
 
 let fact_diff_entry_fields ~heat_lookup (fact : Types.fact) =
   let id = Types.memory_id fact in
-  let hs = heat_lookup id in
+  let retrieval_fields =
+    match heat_lookup id with
+    | Some hs ->
+      [ "retrieval_count", `Int hs.retrieved_count
+      ; "last_retrieved_at_unix", Json_util.float_opt_to_json hs.last_retrieved_at
+      ; "heat", `String (retrieval_heat_to_string hs.heat)
+      ]
+    | None ->
+      [ "retrieval_count", `Null; "last_retrieved_at_unix", `Null; "heat", `Null ]
+  in
   [ "memory_id", `String id
     ; "category", `String (Types.category_to_string fact.category)
     ; "origin", `String (Types.origin_kind_to_string fact.origin.kind)
     ; "text", `String fact.claim
     ; "first_seen_unix", `Float fact.first_seen
     ; "last_seen_unix", `Float fact.last_seen
-    ; "retrieval_count", `Int hs.retrieved_count
-    ; "last_retrieved_at_unix", Json_util.float_opt_to_json hs.last_retrieved_at
-    ; "heat", `String (retrieval_heat_to_string hs.heat)
-    ]
+    ] @ retrieval_fields
 ;;
 
 let keeper_diff_json ~now ~config ~keeper_id ~range =
@@ -719,8 +763,16 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
         | _, Diff.Added f -> remember f
         | _, Updated { before; after; _ } -> remember before; remember after
         | _, (Removed _ | Successor_unavailable _) -> ()) diff.events;
-      let heat_lookup, total_events, unreadable_events =
-        build_event_heat_table ~wanted:(Hashtbl.mem visible) ~now ~keepers_dir ~keeper_id () in
+      let heat =
+        read_event_heat_table ~wanted:(Hashtbl.mem visible) ~keepers_dir ~keeper_id ()
+        |> Result.map fst
+        |> event_heat_of_read
+      in
+      let heat_lookup id =
+        match heat with
+        | Complete_events table -> Some (lookup_event_heat ~now table id)
+        | Unreadable_rows _ | Unavailable_event_source -> None
+      in
       let fact_fields = fact_diff_entry_fields ~heat_lookup in
       let int_opt = Json_util.int_opt_to_json in
       let relation = function
@@ -774,9 +826,20 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
                  ; "added", `Int (List.length c.added); "removed", `Int (List.length c.removed)
                  ; "invalidated", `Int invalidated ] in
           if admit [(), row] then row :: ticks else ticks) [] (List.rev diff.ticks) in
-      let hot = ref 0 and warm = ref 0 and cold = ref 0 and never = ref 0 in
-      List.iter (fun fact -> match (heat_lookup (Types.memory_id fact)).heat with
-        | Heat_hot -> incr hot | Heat_warm -> incr warm | Heat_cold -> incr cold | Heat_never -> incr never) current;
+      let retrieval_heat =
+        match heat with
+        | Complete_events table ->
+          List.fold_left
+            (fun tally fact -> count_heat ~now table tally (Types.memory_id fact))
+            empty_heat_tally current
+          |> complete_heat_json ~total_events:table.total_events
+        | Unreadable_rows unreadable_event_lines ->
+          incomplete_heat_json ~inventory_unavailable:false ~failed_event_sources:0
+            ~failed_snapshots:0 ~unreadable_event_lines
+        | Unavailable_event_source ->
+          incomplete_heat_json ~inventory_unavailable:false ~failed_event_sources:1
+            ~failed_snapshots:0 ~unreadable_event_lines:0
+      in
       let first_rev = function [] -> None | (c : Librarian_memory_change.t) :: _ -> Some c.revision in
       let count rows = `Int (List.length !rows) and body rows = `List !rows in
       let unplaced =
@@ -820,8 +883,7 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
                               ; "retracted", count retracted; "invalidated", count invalidated
                               ; "journal_failures_in_window", `Int 0; "journal_quarantines_in_window", `Int 0
                               ; "undecodable_journal_lines", `Int (Librarian_history_window.undecodable_rows history) ]
-           ; "retrieval_heat", `Assoc [ "hot", `Int !hot; "warm", `Int !warm; "cold", `Int !cold; "never_retrieved", `Int !never
-                                      ; "total_events", `Int total_events; "unreadable_event_lines", `Int unreadable_events ]
+           ; "retrieval_heat", retrieval_heat
            ; "revisions", `List ticks; "added", body added; "updated", body updated; "retracted", body retracted
            ; "invalidated", body invalidated; "unresolved_links", body unresolved
            ; "writer_status", Keeper_memory_writer_health.keeper_rows ~config keeper_id ]))
@@ -930,52 +992,53 @@ let fleet_event_table ~keepers_dir ~keeper_id =
   let decode () =
     match read_event_heat_table ~keepers_dir ~keeper_id () with
     | Ok (table, Events.Complete_rows) -> Ok table
-    | Ok (table, Events.Unterminated_row) -> Error table
-    | Error _ -> Error empty_event_heat_table
+    | Ok (table, Events.Unterminated_row) -> Error (`Uncached table)
+    | Error error -> Error (`Read_failed error)
   in
   match load_fleet_projection fleet_event_tables path ~decode with
-  | Ok table | Error table -> table
+  | Ok table | Error (`Uncached table) -> event_heat_of_read (Ok table)
+  | Error (`Read_failed _) -> Unavailable_event_source
 ;;
 
 let fleet_retrieval_heat_json ~now ~keepers_dir =
-  let keeper_ids = Cur.list_keeper_ids_for_keepers_dir ~keepers_dir in
-  let hot = ref 0 in
-  let warm = ref 0 in
-  let cold = ref 0 in
-  let never = ref 0 in
-  let total_events = ref 0 in
-  let unreadable_events = ref 0 in
-  List.iter
-    (fun keeper_id ->
-       let table = fleet_event_table ~keepers_dir ~keeper_id in
-       total_events := !total_events + table.total_events;
-       unreadable_events := !unreadable_events + table.unreadable_events;
-       let current_path = Cur.path_for_keepers_dir ~keepers_dir ~keeper_id in
-       let current_ids =
-         load_fleet_projection fleet_current_ids current_path ~decode:(fun () ->
-           Cur.read_for_keepers_dir ~keepers_dir ~keeper_id
-           |> Result.map (function
-                | None -> []
-                | Some (snap : Cur.t) -> List.map Types.memory_id snap.facts))
-         |> Result.value ~default:[]
-       in
-       List.iter
-         (fun memory_id ->
-            match (lookup_event_heat ~now table memory_id).heat with
-            | Heat_hot -> incr hot
-            | Heat_warm -> incr warm
-            | Heat_cold -> incr cold
-            | Heat_never -> incr never)
-         current_ids)
-    keeper_ids;
-  `Assoc
-    [ "hot", `Int !hot
-    ; "warm", `Int !warm
-    ; "cold", `Int !cold
-    ; "never_retrieved", `Int !never
-    ; "total_events", `Int !total_events
-    ; "unreadable_event_lines", `Int !unreadable_events
-    ]
+  match Cur.list_keeper_ids_with_suffix ~keepers_dir ~suffix:Cur.suffix with
+  | Error _ ->
+    incomplete_heat_json ~inventory_unavailable:true ~failed_event_sources:0
+      ~failed_snapshots:0 ~unreadable_event_lines:0
+  | Ok keeper_ids ->
+    let tally = ref empty_heat_tally in
+    let total_events = ref 0 in
+    let unreadable_event_lines = ref 0 in
+    let failed_event_sources = ref 0 in
+    let failed_snapshots = ref 0 in
+    List.iter
+      (fun keeper_id ->
+         let heat = fleet_event_table ~keepers_dir ~keeper_id in
+         let current_path = Cur.path_for_keepers_dir ~keepers_dir ~keeper_id in
+         let current_ids =
+           load_fleet_projection fleet_current_ids current_path ~decode:(fun () ->
+             Cur.read_for_keepers_dir ~keepers_dir ~keeper_id
+             |> Result.map (function
+                  | None -> []
+                  | Some (snap : Cur.t) -> List.map Types.memory_id snap.facts))
+         in
+         (match current_ids with Ok _ -> () | Error _ -> incr failed_snapshots);
+         match heat with
+         | Complete_events table ->
+           total_events := !total_events + table.total_events;
+           (match current_ids with
+            | Ok ids -> tally := List.fold_left (count_heat ~now table) !tally ids
+            | Error _ -> ())
+         | Unreadable_rows count ->
+           unreadable_event_lines := !unreadable_event_lines + count
+         | Unavailable_event_source -> incr failed_event_sources)
+      keeper_ids;
+    if !failed_event_sources = 0 && !failed_snapshots = 0 && !unreadable_event_lines = 0
+    then complete_heat_json ~total_events:!total_events !tally
+    else
+      incomplete_heat_json ~inventory_unavailable:false
+        ~failed_event_sources:!failed_event_sources ~failed_snapshots:!failed_snapshots
+        ~unreadable_event_lines:!unreadable_event_lines
 ;;
 
 let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =

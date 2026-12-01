@@ -713,6 +713,12 @@ type memory_heat =
   | Heat_cold
   | Heat_never_retrieved
 
+type fact_retrieval = {
+  retrieval_count : int;
+  last_retrieved_at_unix : float option;
+  heat : memory_heat;
+}
+
 type modification_relation =
   | Revision
   | Program_revision
@@ -736,9 +742,8 @@ type memory_fact_entry = {
   text : string;
   first_seen_unix : float;
   last_seen_unix : float option;
-  retrieval_count : int;
-  last_retrieved_at_unix : float option;
-  heat : memory_heat;
+  retrieval : fact_retrieval option;
+  (** [None] means the retrieval source could not be fully observed. *)
 }
 
 type successor_body_source = Same_commit | Held_before | Current_snapshot | Archived_fact
@@ -896,7 +901,8 @@ type memory_diff_body =
 type memory_diff = {
   scope : memory_scope;
   range : memory_diff_range;
-  retrieval_heat : retrieval_heat_summary;
+  retrieval_heat : retrieval_heat_summary option;
+  (** [None] means the aggregate inputs were incomplete. *)
   body : memory_diff_body;
 }
 

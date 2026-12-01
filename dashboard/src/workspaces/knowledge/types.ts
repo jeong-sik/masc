@@ -960,7 +960,7 @@ export interface WorldDiffViewModel {
     readonly cold: number
     readonly neverRetrieved: number
     readonly totalEvents: number
-  }
+  } | null
   readonly revisions: readonly {
     readonly rev: number
     readonly batchId: string
@@ -985,7 +985,7 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
   if (!isRecord(raw)) return err('World Diff 응답이 JSON 객체가 아닙니다.')
   const range = isRecord(raw.range) ? raw.range : {}
   const counts = isRecord(raw.counts) ? raw.counts : {}
-  const heat = isRecord(raw.retrieval_heat) ? raw.retrieval_heat : {}
+  const heat = decodeWorldRetrievalHeat(raw.retrieval_heat)
   const revisionsRaw = Array.isArray(raw.revisions) ? raw.revisions : []
   const revisions: WorldDiffViewModel['revisions'][number][] = []
   for (const r of revisionsRaw) {
@@ -1008,18 +1008,24 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
       incompleteBatches: asSafeInt(counts.incomplete_batches) ?? 0,
       abortedBatches: asSafeInt(counts.aborted_batches) ?? 0,
     },
-    retrievalHeat: {
-      hot: asSafeInt(heat.hot) ?? 0,
-      warm: asSafeInt(heat.warm) ?? 0,
-      cold: asSafeInt(heat.cold) ?? 0,
-      neverRetrieved: asSafeInt(heat.never_retrieved) ?? 0,
-      totalEvents: asSafeInt(heat.total_events) ?? 0,
-    },
+    retrievalHeat: heat,
     revisions,
     added: Array.isArray(raw.added) ? raw.added : [],
     updated: Array.isArray(raw.updated) ? raw.updated : [],
     retracted: Array.isArray(raw.retracted) ? raw.retracted : [],
   })
+}
+
+function decodeWorldRetrievalHeat(raw: unknown): WorldDiffViewModel['retrievalHeat'] {
+  if (!isRecord(raw) || raw.status !== 'complete') return null
+  const hot = asSafeInt(raw.hot)
+  const warm = asSafeInt(raw.warm)
+  const cold = asSafeInt(raw.cold)
+  const neverRetrieved = asSafeInt(raw.never_retrieved)
+  const totalEvents = asSafeInt(raw.total_events)
+  if (hot === null || warm === null || cold === null || neverRetrieved === null || totalEvents === null) return null
+  if (Math.min(hot, warm, cold, neverRetrieved, totalEvents) < 0) return null
+  return { hot, warm, cold, neverRetrieved, totalEvents }
 }
 
 export interface MemoryFlowSeries {

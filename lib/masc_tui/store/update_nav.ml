@@ -11849,12 +11849,13 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
                          (Knowledge_store.memory_os_internals_for ~keeper:name
                             m.knowledge))
                   in
-                  let heat_total =
-                    heat.hot + heat.warm + heat.cold + heat.never_retrieved
-                  in
                   let base = 2 + if has_os then 1 else 0 in
                   let heat_rows =
-                    if heat_total > 0 && inner_h - base >= 4 then 3 else 0
+                    match heat with
+                    | Some h when h.hot + h.warm + h.cold + h.never_retrieved > 0
+                                  && inner_h - base >= 4 -> 3
+                    | None when inner_h > base -> 1
+                    | Some _ | None -> 0
                   in
                   let y_after_heat = base + heat_rows in
                   let flow_h =

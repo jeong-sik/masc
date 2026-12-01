@@ -2651,7 +2651,7 @@ let test_round2_store_regressions () =
           to_unix = None;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 1;
           warm = 0;
           cold = 0;
@@ -6143,7 +6143,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           to_unix = None;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 1;
           warm = 0;
           cold = 0;
@@ -6178,9 +6178,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
                   text = "One diff entry";
                   first_seen_unix = 100.0;
                   last_seen_unix = None;
-                  retrieval_count = 1;
-                  last_retrieved_at_unix = None;
-                  heat = Wire_knowledge.Heat_hot;
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = None; heat = Wire_knowledge.Heat_hot };
                 };
               ];
             updated = [];
@@ -8994,7 +8992,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           to_unix = None;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 1;
           warm = 0;
           cold = 0;
@@ -9029,9 +9027,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha diff entry";
                   first_seen_unix = 1795252000.0;
                   last_seen_unix = Some 1795252000.0;
-                  retrieval_count = 1;
-                  last_retrieved_at_unix = Some 1795252000.0;
-                  heat = Wire_knowledge.Heat_hot;
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_knowledge.Heat_hot };
                 };
               ];
             updated = [];
@@ -9194,7 +9190,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           to_unix = None;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 2;
           warm = 0;
           cold = 0;
@@ -9229,9 +9225,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha diff entry";
                   first_seen_unix = 1795252000.0;
                   last_seen_unix = Some 1795252000.0;
-                  retrieval_count = 1;
-                  last_retrieved_at_unix = Some 1795252000.0;
-                  heat = Wire_knowledge.Heat_hot;
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_knowledge.Heat_hot };
                 };
                 {
                   event_order = None;
@@ -9242,9 +9236,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha second diff entry";
                   first_seen_unix = 1795252100.0;
                   last_seen_unix = Some 1795252100.0;
-                  retrieval_count = 1;
-                  last_retrieved_at_unix = Some 1795252100.0;
-                  heat = Wire_knowledge.Heat_hot;
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252100.0; heat = Wire_knowledge.Heat_hot };
                 };
               ];
             updated = [];
@@ -23916,7 +23908,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
           to_unix = None;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 0;
           warm = 0;
           cold = 0;
@@ -31292,7 +31284,7 @@ let () =
                       to_unix = None;
                     };
                   retrieval_heat =
-                    {
+                    Some {
                       hot = 0;
                       warm = 0;
                       cold = 0;

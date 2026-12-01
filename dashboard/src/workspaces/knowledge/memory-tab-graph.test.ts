@@ -114,7 +114,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
             scope: { kind: 'world' },
             range: { window: '24h', from_rev: 1, to_rev: 8, from_unix: null, to_unix: null },
             counts: { total_claims_now: 2, added: 0, updated: 1, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-            retrieval_heat: { hot: 1, warm: 1, cold: 0, never_retrieved: 0, total_events: 2, unreadable_event_lines: 0 },
+            retrieval_heat: { status: 'complete', hot: 1, warm: 1, cold: 0, never_retrieved: 0, total_events: 2, unreadable_event_lines: 0 },
             revisions: [],
             added: [],
             updated: [
@@ -210,7 +210,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
             scope: { kind: 'world' },
             range: { window: '24h', from_rev: 1, to_rev: 3, from_unix: null, to_unix: null },
             counts: { total_claims_now: 3, added: 3, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-            retrieval_heat: { hot: 0, warm: 0, cold: 0, never_retrieved: 3, total_events: 0, unreadable_event_lines: 0 },
+            retrieval_heat: {
+              status: 'incomplete', inventory_unavailable: false,
+              failed_event_sources: 1, failed_snapshots: 0, unreadable_event_lines: 0,
+            },
             revisions: [
               { rev: 1, op: 'added', recorded_at: '2026-12-01T09:10:00Z' },
               { rev: 2, op: 'added', recorded_at: '2026-12-01T10:20:00Z' },
@@ -240,6 +243,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       .find((b) => b.textContent?.includes('Temporal Diff'))!
     diffTab.click()
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(3))
+    expect(container.textContent).toContain('Retrieval history unavailable')
 
     const over = container.querySelector<HTMLElement>('.u-over')!
     const width = Number.parseFloat(over.style.width) || 400

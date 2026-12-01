@@ -1034,7 +1034,7 @@ let test_wire_knowledge () =
                 "scope": { "kind": "keeper", "keeper": "k1" },
                 "range": { "window": "24h", "from_rev": null, "to_rev": 3828, "from_unix": 1795165692.0, "to_unix": 1795252092.0 },
                 "counts": { "total_facts_now": 10, "added": 1, "updated": 1, "retracted": 1, "invalidated": 0, "journal_failures_in_window": 0, "journal_quarantines_in_window": 0, "undecodable_journal_lines": 0 },
-                "retrieval_heat": { "hot": 4, "warm": 3, "cold": 2, "never_retrieved": 1, "total_events": 20, "unreadable_event_lines": 0 },
+                "retrieval_heat": { "status": "complete", "hot": 4, "warm": 3, "cold": 2, "never_retrieved": 1, "total_events": 20, "unreadable_event_lines": 0 },
                 "revisions": [{ "rev": 3828, "at_unix": 1795249100.0, "source": "librarian", "added": 1, "removed": 1, "invalidated": 0 }],
                 "added": [{ "added_at_rev": 3828, "memory_id": "m1", "category": "ci", "origin": "derived", "text": "Fact A", "first_seen_unix": 1795249100.0, "last_seen_unix": 1795249100.0, "retrieval_count": 6, "last_retrieved_at_unix": null, "heat": "hot" }],
                 "updated": [{
@@ -1072,7 +1072,26 @@ let test_wire_knowledge () =
        (p.retention_applies && p.limit_causes = [Archive_bytes; Result_rows] && p.missing_sequences = []
         && p.unreadable_lines = 1 && p.conflicting_sequences = 2)
    | _ -> Alcotest.fail "missing partial history");
-  Alcotest.(check int) "heat_hot" 4 kdiff.retrieval_heat.hot;
+  (match kdiff.retrieval_heat with
+   | Some heat -> Alcotest.(check int) "heat_hot" 4 heat.hot
+   | None -> Alcotest.fail "expected observed retrieval heat");
+  let incomplete_fixture =
+    parse_json {|{
+      "scope": { "kind": "keeper", "keeper": "k1" },
+      "range": { "window": "24h" },
+      "counts": { "total_facts_now": 1, "added": 1, "updated": 0, "retracted": 0, "invalidated": 0, "journal_failures_in_window": 0, "journal_quarantines_in_window": 0, "undecodable_journal_lines": 0 },
+      "retrieval_heat": { "status": "incomplete", "inventory_unavailable": false, "failed_event_sources": 1, "failed_snapshots": 0, "unreadable_event_lines": 0 },
+      "revisions": [],
+      "added": [{ "added_at_rev": 1, "memory_id": "m1", "category": "ci", "origin": "derived", "text": "Fact A", "first_seen_unix": 1750000000.0, "retrieval_count": null, "last_retrieved_at_unix": null, "heat": null }],
+      "updated": [],
+      "retracted": [],
+      "invalidated": []
+    }|}
+  in
+  (match decode incomplete_fixture with
+   | { retrieval_heat = None;
+       body = Keeper_diff { added = [{ retrieval = None; _ }]; _ }; _ } -> ()
+   | _ -> Alcotest.fail "the diff keeps the fact and leaves retrieval unobserved");
   (match kdiff.body with
   | Wire_knowledge.Keeper_diff
       {
@@ -1101,7 +1120,7 @@ let test_wire_knowledge () =
               "range": { "window": "24h", "from_rev": null, "to_rev": 5, "from_unix": 100.0, "to_unix": 200.0 },
               "counts": { "total_claims_now": 3, "added": 1, "updated": 1, "retracted": 0, "incomplete_batches": 0, "aborted_batches": 0 },
               "history": { "edge_changes": 2, "index_updates": 3, "digest_commits": 4, "missing_evidence": 5, "retained_from_seq": 2 },
-              "retrieval_heat": { "hot": 1, "warm": 0, "cold": 0, "never_retrieved": 2, "total_events": 1, "unreadable_event_lines": 0 },
+              "retrieval_heat": { "status": "complete", "hot": 1, "warm": 0, "cold": 0, "never_retrieved": 2, "total_events": 1, "unreadable_event_lines": 0 },
               "unparseable_timestamps": 0,
               "revisions": [
                 { "rev": 4, "batch_id": "b1", "fact_id": "f1", "recorded_at": "2026-11-21T18:00:00Z", "op": "added" },
@@ -3230,7 +3249,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
             "invalidated": 0, "journal_failures_in_window": 0,
             "journal_quarantines_in_window": 0, "undecodable_journal_lines": 0
           },
-          "retrieval_heat": { "hot": 0, "warm": 0, "cold": 0, "never_retrieved": 2, "total_events": 0, "unreadable_event_lines": 0 },
+          "retrieval_heat": { "status": "complete", "hot": 0, "warm": 0, "cold": 0, "never_retrieved": 2, "total_events": 0, "unreadable_event_lines": 0 },
           "revisions": [], "added": [], "updated": [], "retracted": [], "invalidated": [],
           "writer_status": {
             "kind": "writer",

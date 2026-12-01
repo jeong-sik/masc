@@ -1027,6 +1027,25 @@ let test_memory_v2_world_and_diff () =
       "updated after retrieval_count = 3"
       3
       (json_int_exn "retrieval_count" after_entry);
+    let event_path = Keeper_memory_os_events.path_for_keepers_dir ~keepers_dir ~keeper_id:"alpha" in
+    let saved_path = event_path ^ ".fixture" in
+    Unix.rename event_path saved_path;
+    Unix.mkdir event_path 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir event_path; Unix.rename saved_path event_path)
+      (fun () ->
+        let unavailable =
+          Memory_api.diff_json ~now ~config ~scope:(Scope_keeper "alpha")
+            ~range:(Range_window Window_24h) ()
+          |> ok_or_fail "Keeper diff with unreadable retrieval events"
+          |> json_member_exn "data"
+        in
+        let heat = json_member_exn "retrieval_heat" unavailable in
+        Alcotest.(check string) "retrieval coverage" "incomplete" (json_string_exn "status" heat);
+        Alcotest.(check int) "file failure is observable" 1 (json_int_exn "failed_event_sources" heat);
+        let after_entry = json_member_exn "after" (List.hd (json_list_exn "updated" unavailable)) in
+        List.iter
+          (fun key -> Alcotest.(check bool) key true (json_member_exn key after_entry = `Null))
+          [ "retrieval_count"; "last_retrieved_at_unix"; "heat" ]);
     (* 3. GET /api/v1/memory/diff?scope=world&window=24h — also verify P2-3 unparseable timestamps excluded *)
     (match
        Workspace_memory_log.append_batch
@@ -3467,26 +3486,50 @@ let test_world_diff_tracks_retrieval_changes () =
       | Error error -> Alcotest.fail (World_memory_store.error_to_string error)
     in
     ignore (World_memory_store.commit_digest ~base_path ~now ~actor:keeper_id () |> require);
+    let read_heat ~now =
+      Memory_api.diff_json ~now ~config ~scope:Scope_world ~range:(Range_window Window_24h) ()
+      |> ok_or_fail "World Memory diff" |> json_member_exn "data"
+      |> json_member_exn "retrieval_heat"
+    in
     let check_heat label ~now expected =
-      let heat =
-        Memory_api.diff_json ~now ~config ~scope:Scope_world ~range:(Range_window Window_24h) ()
-        |> ok_or_fail "World Memory diff" |> json_member_exn "data"
-        |> json_member_exn "retrieval_heat"
-      in
+      let heat = read_heat ~now in
+      Alcotest.(check string) "retrieval coverage" "complete" (json_string_exn "status" heat);
       Alcotest.(check (list int)) label expected
         (List.map (fun field -> json_int_exn field heat)
            ["hot"; "warm"; "cold"; "never_retrieved"; "total_events"; "unreadable_event_lines"])
+    in
+    let check_incomplete ~failed_events ~failed_snapshots ~unreadable_lines =
+      let heat = read_heat ~now in
+      Alcotest.(check string) "retrieval coverage" "incomplete" (json_string_exn "status" heat);
+      Alcotest.(check (list int)) "source failure versus unreadable rows"
+        [ failed_events; failed_snapshots; unreadable_lines ]
+        (List.map (fun field -> json_int_exn field heat)
+           [ "failed_event_sources"; "failed_snapshots"; "unreadable_event_lines" ]);
+      match heat with
+      | `Assoc fields ->
+        Alcotest.(check bool) "no unobserved count" false
+          (List.mem_assoc "never_retrieved" fields)
+      | _ -> Alcotest.fail "retrieval heat must be an object"
     in
     let event : Events.event =
       { recorded_at = now; memory_id = Types.memory_id fact; trace_id = "fixture"
       ; kind = Retrieved {query = "heat"} }
     in
     let event_path = Events.path_for_keepers_dir ~keepers_dir ~keeper_id in
+    check_heat "a missing event file has no retrievals" ~now [0; 0; 0; 1; 0; 0];
+    Unix.mkdir event_path 0o700;
+    check_incomplete ~failed_events:1 ~failed_snapshots:0 ~unreadable_lines:0;
+    Unix.rmdir event_path;
+    Unix.symlink (event_path ^ ".absent") event_path;
+    check_incomplete ~failed_events:1 ~failed_snapshots:0 ~unreadable_lines:0;
+    Unix.unlink event_path;
+    write_file_raw event_path "{\n";
+    check_incomplete ~failed_events:0 ~failed_snapshots:0 ~unreadable_lines:1;
     let line = Events.event_to_json event |> Yojson.Safe.to_string in
     write_file_raw event_path (String.make (String.length line + 1) '{');
     let pinned = 1_700_000_000. in
     Unix.utimes event_path pinned pinned;
-    check_heat "a torn final row stays visible as unreadable" ~now [0; 0; 0; 1; 0; 1];
+    check_incomplete ~failed_events:0 ~failed_snapshots:0 ~unreadable_lines:1;
     (match Events.append ~keepers_dir ~keeper_id event with
      | Ok () -> ()
      | Error error -> Alcotest.fail (Events.append_error_to_string error));
@@ -3496,10 +3539,31 @@ let test_world_diff_tracks_retrieval_changes () =
       ~now:(now +. 2. *. 86400.) [0; 1; 0; 0; 1; 0];
     check_heat "unchanged inputs age from warm to cold"
       ~now:(now +. 8. *. 86400.) [0; 0; 1; 0; 1; 0];
+    let previous_events = event_path ^ ".fixture" in
+    Unix.rename event_path previous_events;
+    Unix.mkdir event_path 0o700;
+    check_incomplete ~failed_events:1 ~failed_snapshots:0 ~unreadable_lines:0;
+    Unix.rmdir event_path;
+    Unix.rename previous_events event_path;
+    Unix.unlink current_path;
+    Unix.symlink (current_path ^ ".absent") current_path;
+    check_incomplete ~failed_events:0 ~failed_snapshots:1 ~unreadable_lines:0;
+    Unix.unlink current_path;
+    write_file_raw current_path "{";
+    check_incomplete ~failed_events:0 ~failed_snapshots:1 ~unreadable_lines:0;
     write_snapshot {snapshot with revision = 2; facts = []; change =
       {added = []; removed = [fact]; retained = 0; invalidated = []} };
     check_heat "atomic snapshot replacement drops the fact from the heat totals" ~now
-      [0; 0; 0; 0; 1; 0])
+      [0; 0; 0; 0; 1; 0];
+    let saved_keepers = keepers_dir ^ ".fixture" in
+    Unix.rename keepers_dir saved_keepers;
+    Fun.protect ~finally:(fun () -> Unix.unlink keepers_dir; Unix.rename saved_keepers keepers_dir)
+      (fun () ->
+        write_file_raw keepers_dir "unreadable inventory";
+        let heat = read_heat ~now in
+        Alcotest.(check string) "inventory coverage" "incomplete" (json_string_exn "status" heat);
+        Alcotest.(check bool) "inventory failure retained" true
+          (json_bool_exn "inventory_unavailable" heat)))
 ;;
 
 let test_memory_os_world_mvcc_and_keeper_internals () =

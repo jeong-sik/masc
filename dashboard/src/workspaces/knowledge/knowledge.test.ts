@@ -21,7 +21,7 @@ vi.mock('uplot', () => {
   }
   return { default: MockUPlot }
 })
-import { decodeWorkspaceInventoryFallback } from './types'
+import { decodeWorkspaceInventoryFallback, decodeWorldDiff } from './types'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -70,6 +70,24 @@ function setMultiAccountSessionForTest(role: 'admin' | 'worker' = 'admin', reads
 }
 
 describe('workspaces/knowledge', () => {
+  it('keeps the world diff when its retrieval history cannot be observed', () => {
+    const counts = { added: 2 }
+    const unavailable = decodeWorldDiff({
+      counts,
+      retrieval_heat: { status: 'incomplete', failed_event_sources: 1 },
+    })
+    expect(unavailable).toMatchObject({
+      ok: true, value: { counts: { added: 2 }, retrievalHeat: null },
+    })
+    const complete = decodeWorldDiff({
+      counts,
+      retrieval_heat: { status: 'complete', hot: 0, warm: 0, cold: 0, never_retrieved: 2, total_events: 0 },
+    })
+    expect(complete).toMatchObject({
+      ok: true, value: { retrievalHeat: { neverRetrieved: 2, totalEvents: 0 } },
+    })
+  })
+
   it('does not treat an unknown inventory status as missing', () => {
     expect(decodeWorkspaceInventoryFallback({ status: 'missing' }).ok).toBe(true)
     expect(decodeWorkspaceInventoryFallback({ status: 'available' }).ok).toBe(true)
@@ -1046,7 +1064,7 @@ describe('workspaces/knowledge', () => {
             scope: { kind: 'world' },
             range: { window: url.includes('7d') ? '7d' : '24h', from_rev: 1, to_rev: 3, from_unix: null, to_unix: null },
             counts: { total_claims_now: 1, added: 1, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-            retrieval_heat: { hot: 1, warm: 0, cold: 0, never_retrieved: 0, total_events: 1, unreadable_event_lines: 0 },
+            retrieval_heat: { status: 'complete', hot: 1, warm: 0, cold: 0, never_retrieved: 0, total_events: 1, unreadable_event_lines: 0 },
             revisions: [],
             added: [{ fact_id: 'c-1' }],
             updated: [],
@@ -1684,7 +1702,7 @@ describe('workspaces/knowledge', () => {
           data: {
             range: { window: '24h', from_rev: 1, to_rev: 2, from_unix: null, to_unix: null },
             counts: { added: 1, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-            retrieval_heat: { hot: 1, warm: 0, cold: 0, never_retrieved: 0 },
+            retrieval_heat: { status: 'complete', hot: 1, warm: 0, cold: 0, never_retrieved: 0, total_events: 1, unreadable_event_lines: 0 },
             added: [{ claim_id: 'c-1', claim: 'Compact UI saves vertical space' }],
             updated: [],
             retracted: [],

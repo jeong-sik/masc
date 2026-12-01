@@ -561,9 +561,7 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
       text;
       first_seen_unix = now_unix -. 7200.0;
       last_seen_unix = Some (now_unix -. 600.0);
-      retrieval_count = hits;
-      last_retrieved_at_unix = Some (now_unix -. 300.0);
-      heat;
+      retrieval = Some { retrieval_count = hits; last_retrieved_at_unix = Some (now_unix -. 300.0); heat };
     }
   in
   {
@@ -577,7 +575,7 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
         to_unix = Some now_unix;
       };
     retrieval_heat =
-      {
+      Some {
         hot = 12;
         warm = 8;
         cold = 3;

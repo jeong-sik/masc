@@ -217,6 +217,13 @@ are recorded directly on each committed line in
 (`Keeper_memory_activity`, `memory-facts`, `memory-journal`, and TUI v2
 `/api/v1/memory/diff`) project lineage directly from the commit log.
 
+The diff's `retrieval_heat.status` is `complete` when the retrieval events and
+required snapshots were readable. A missing event sidecar means zero recorded
+retrievals. An `incomplete` observation reports unavailable inventory,
+unreadable event sources, unreadable snapshots, and undecodable event lines
+without including heat totals. Keeper fact changes remain visible with null
+retrieval fields when their event source could not be fully observed.
+
 ## Shared Wiki System
 
 MASC provides a workspace-shared Wiki under `<base-path>/.masc/wiki/` (`lib/tool_wiki.ml`, `lib/wiki_page.ml`, and `lib/wiki_lint.ml`,

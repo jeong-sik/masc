@@ -55,7 +55,7 @@ type embed_kind =
   | Embed_artifact
 
 type embed_target =
-  | Media_embed of string
+  | Media_embed of Workspace_media.reference
       (** Valid 64-char lowercase hexadecimal SHA-256 workspace media token. *)
   | Wiki_embed of string
       (** Valid wiki page slug passing {!Wiki_page_name.validate_page_name}. *)
@@ -104,6 +104,11 @@ val extract_embeds : string -> embed list
 val media_refs_of_embeds : embed list -> string list
 (** Sorted, deduplicated workspace media SHA-256 digests referenced by
     {!Media_embed} entries. *)
+
+val page_media_references : string -> Workspace_media.reference list
+(** Typed media embed references, plus other digests found by the Markdown
+    inventory scanner. The latter have no known route and can refer to either
+    store. Identical references are returned once. *)
 
 val page_media_refs : string -> string list
 (** Every workspace media digest a page body references, sorted and

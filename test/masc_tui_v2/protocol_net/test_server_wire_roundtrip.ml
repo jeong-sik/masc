@@ -857,6 +857,25 @@ let test_wiki_page_embeds_roundtrip () =
       let base_path = config.Masc.Workspace.base_path in
       let slug = "embed-shapes" in
       let sha = String.make 64 'a' in
+      let legacy_dir = Filename.concat base ".masc/media" in
+      mkdir_p legacy_dir;
+      Out_channel.with_open_bin (Filename.concat legacy_dir (sha ^ ".png"))
+        (fun channel -> Out_channel.output_string channel "historical media");
+      let store = Attachment_store.create ~base_path in
+      let canonical =
+        match
+          Attachment_store.put
+            ~origin:Attachment_store.User_upload
+            ~created_by:"tester"
+            ~retention:Attachment_store.Durable
+            store
+            ~bytes:"GIF89a\001\000\001\000\000\000\000;"
+        with
+        | Ok meta -> meta
+        | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+      in
+      let canonical_url = Attachment_store.url_of_id canonical.id in
+      let legacy_url = Masc_network_defaults.media_path sha in
       let artifact = "artifact-" ^ String.make 32 'b' in
       let page_body =
         String.concat "\n"
@@ -866,6 +885,8 @@ let test_wiki_page_embeds_roundtrip () =
             "![[media:" ^ sha ^ "|Chart]]";
             "![Chart](/api/v1/media/" ^ sha ^ ")";
             "![Att](/api/v1/attachments/att_" ^ sha ^ ")";
+            "![[media:" ^ canonical.id ^ "|Canonical]]";
+            "![By digest](/api/v1/media/" ^ canonical.sha256 ^ ")";
             "![[artifact:" ^ artifact ^ "]]";
             "![[nope:x]]";
             "![[media:not-a-token]]";
@@ -888,7 +909,15 @@ let test_wiki_page_embeds_roundtrip () =
          Server_dashboard_http_wiki.put_page_json ~now ~config ~actor:"tester"
            ~slug ~body_str:put_body ()
        with
-      | Ok _ -> ()
+      | Ok json ->
+          let open Yojson.Safe.Util in
+          let missing =
+            json |> member "data" |> member "missing_media_refs" |> to_list
+            |> List.map to_string
+          in
+          Alcotest.(check (list string))
+            "the explicit missing attachment is reported even when the alias exists"
+            [ sha ] missing
       | Error (_, json) ->
           Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string json));
       let page_json =
@@ -910,9 +939,14 @@ let test_wiki_page_embeds_roundtrip () =
             in
             let target =
               match embed.target with
-              | Wire_knowledge.Embed_media { sha256; exists } ->
-                  Printf.sprintf "media %s %s" sha256
-                    (Option.fold ~none:"unknown" ~some:Bool.to_string exists)
+              | Wire_knowledge.Embed_media { sha256; media } ->
+                  let resolution =
+                    match media with
+                    | Media_ready { path } -> path
+                    | Media_missing -> "missing"
+                    | Media_unavailable -> "unavailable"
+                  in
+                  Printf.sprintf "media %s %s" sha256 resolution
               | Wire_knowledge.Embed_wiki { slug; exists } ->
                   Printf.sprintf "wiki %s %b" slug exists
               | Wire_knowledge.Embed_artifact { id; _ } -> "artifact " ^ id
@@ -931,13 +965,17 @@ let test_wiki_page_embeds_roundtrip () =
                  ("![[wiki:missing-page]]",
                   ("obsidian", "wiki missing-page false", None));
                  ("![[media:" ^ sha ^ "|Chart]]",
-                  ("obsidian", "media " ^ sha ^ " false", Some "Chart"));
-                 (* A Markdown image's raw is its URL, not the whole image. *)
-                 ("/api/v1/media/" ^ sha,
-                  ("markdown", "media " ^ sha ^ " false", Some "Chart"));
-                 (* An attachment URL names the same SHA-256 media. *)
+                  ("obsidian", "media " ^ sha ^ " " ^ legacy_url, Some "Chart"));
+                 (legacy_url,
+                  ("markdown", "media " ^ sha ^ " " ^ legacy_url, Some "Chart"));
                  ("/api/v1/attachments/att_" ^ sha,
-                  ("markdown", "media " ^ sha ^ " false", Some "Att"));
+                  ("markdown", "media " ^ sha ^ " missing", Some "Att"));
+                 ("![[media:" ^ canonical.id ^ "|Canonical]]",
+                  ("obsidian", "media " ^ canonical.sha256 ^ " " ^ canonical_url,
+                   Some "Canonical"));
+                 ("/api/v1/media/" ^ canonical.sha256,
+                  ("markdown", "media " ^ canonical.sha256 ^ " " ^ canonical_url,
+                   Some "By digest"));
                  ("![[artifact:" ^ artifact ^ "]]",
                   ("obsidian", "artifact " ^ artifact, None));
                  ("![[nope:x]]", ("obsidian", "unsupported", None));

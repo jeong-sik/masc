@@ -928,9 +928,9 @@ let test_wire_knowledge () =
       | Wire_knowledge.Embed_artifact _ | Wire_knowledge.Embed_invalid ->
           Alcotest.fail "an unknown scheme decodes as unsupported");
       (match media with
-      | Wire_knowledge.Embed_media { exists; _ } ->
-          Alcotest.(check (option bool))
-            "a media embed the server could not check keeps exists unknown" None exists
+      | Wire_knowledge.Embed_media { media = Media_unavailable; _ } -> ()
+      | Wire_knowledge.Embed_media _ ->
+          Alcotest.fail "an unchecked media embed stays unavailable"
       | Wire_knowledge.Embed_wiki _ | Wire_knowledge.Embed_artifact _
       | Wire_knowledge.Embed_invalid | Wire_knowledge.Embed_unsupported ->
           Alcotest.fail "the third embed decodes as media")

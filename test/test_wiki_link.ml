@@ -98,7 +98,7 @@ let test_title_and_angle_target () =
 ;;
 
 let embed_target_to_string = function
-  | L.Media_embed sha -> "media:" ^ sha
+  | L.Media_embed reference -> "media:" ^ Masc.Workspace_media.sha256 reference
   | L.Wiki_embed slug -> "wiki:" ^ slug
   | L.Artifact_embed id -> "artifact:" ^ id
   | L.Invalid_embed { kind; raw } ->

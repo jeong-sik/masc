@@ -2297,24 +2297,24 @@ let wiki_markdown_embeds ~lang t (detail : Wire_knowledge.wiki_page_detail) =
                  | Some true -> named ~ko:"아티팩트" ~en:"Artifact" name
                  | Some false -> named ~ko:"없는 아티팩트" ~en:"Missing artifact" name
                  | None -> named ~ko:"확인하지 못한 아티팩트" ~en:"Unchecked artifact" name))
-        | Wire_knowledge.Embed_media { sha256; exists = Some true } ->
+        | Wire_knowledge.Embed_media { sha256; media = Media_ready { path } } ->
             Some
               (Embed_image
                  {
                    label =
                      named ~ko:"그림" ~en:"Image"
                        (Option.value embed.label ~default:(String.sub sha256 0 (Int.min 12 (String.length sha256))));
-                   path = Wire_attachment.media_path_prefix ^ sha256;
+                   path;
                    rows = (if graphics then wiki_image_rows else 0);
                    fallback =
                      say ~ko:"그림을 불러오는 중이에요."
                        ~en:"Loading the image.";
                  })
-        | Wire_knowledge.Embed_media { sha256; exists = Some false } ->
+        | Wire_knowledge.Embed_media { sha256; media = Media_missing } ->
             Some
               (Embed_note
                  (named ~ko:"없는 그림" ~en:"Missing image" (Option.value embed.label ~default:sha256)))
-        | Wire_knowledge.Embed_media { sha256; exists = None } ->
+        | Wire_knowledge.Embed_media { sha256; media = Media_unavailable } ->
             Some
               (Embed_note
                  (named ~ko:"확인하지 못한 그림" ~en:"Unchecked image"

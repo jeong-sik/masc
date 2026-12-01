@@ -57,8 +57,8 @@ This RFC specifies a single non-duplicating layer stack on top of `Attachment_st
     - `/api/v1/attachments/att_<64hex>` (with optional query parameters such as `?max_px=640`, stripped before token validation),
     - legacy `/api/v1/media/<64hex>` and `/api/v1/media/att_<64hex>`,
     - Obsidian `![[media:att_<64hex>|caption]]` and `![[media:<64hex>|caption]]`.
-  - Normalized internal token for `Media_embed`, `media_refs`, and existence lookup is the bare 64-character lowercase hexadecimal SHA-256 (`Attachment_store.parse_id_or_sha256`).
-  - Media existence at the server/tool edge checks `Attachment_store.get_meta_by_sha256` first and falls back to `Keeper_chat_media_store.file_path_of_token` only when absent, matching `server_routes_http_routes_voice.ml`.
+  - `Media_embed` distinguishes explicit attachment IDs from bare media aliases. The `media_refs` inventory still records normalized SHA-256 digests for reachability.
+  - `Workspace_media` checks attachment metadata first. Only a bare alias with absent metadata can resolve to a historical keeper media file. Wiki detail projects the resolved content route in `path` beside `exists`. Both fields are null on a metadata lookup error. The content route authorizes the eventual read.
 
 ## 4. Attachment GC Reachability Coverage (`Tool_blob_maintenance`, `Tool_blob_sweep`, `Server_tool_blob_scope`)
 
@@ -103,7 +103,7 @@ All embed forms are skipped inside fenced code blocks (backtick or tilde fences)
   - Stores `embeds` per readable page and counts `Wiki_embed slug` alongside `Page slug` in `incoming` (excluding self-embeds) so transcluded pages are not flagged as `Orphan`.
 - `Wiki_lint`:
   - Adds `Broken_media_embed`, `Broken_wiki_embed`, `Broken_artifact_embed`, `Invalid_embed`, and `Unsupported_embed` to `Wiki_lint.finding`, updating `Wiki_lint_report` and `config/tools/masc_wiki_lint.toml` in lockstep.
-  - Parameterized by pure `?media_exists:(string -> bool)` and `?artifact_exists:(string -> (bool, string) result)` so store I/O errors are never misreported as `Broken_artifact_embed`.
+  - Parameterized by pure `?media_exists:(Workspace_media.reference -> (bool, string) result)` and `?artifact_exists:(string -> (bool, string) result)` so store I/O errors are never misreported as `Broken_artifact_embed`.
 - `Published_artifact` & `Published_artifact_store`:
   - Keeps `Published_artifact.revision` disk fields unchanged.
   - Adds `Published_artifact.extract_media_refs : format -> string -> string list` and `Published_artifact_store.exists : base_path:string -> id:string -> (bool, error) result`.

@@ -208,11 +208,11 @@ let embed_findings ~media_exists ~artifact_exists graph page =
          if Wiki_graph.file_exists graph slug
          then None
          else Some (Broken_wiki_embed { page; line = embed.line; target = embed.raw })
-       | Wiki_link.Media_embed sha256 ->
+       | Wiki_link.Media_embed reference ->
          (match media_exists with
           | None -> None
           | Some check ->
-            (match check sha256 with
+            (match check reference with
              | Ok true | Error _ -> None
              | Ok false ->
                Some (Broken_media_embed { page; line = embed.line; target = embed.raw })))

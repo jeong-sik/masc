@@ -913,8 +913,13 @@ type wiki_outgoing_link = {
   line : int;
 }
 
+type wiki_media =
+  | Media_ready of { path : string }
+  | Media_missing
+  | Media_unavailable
+
 type wiki_embed_target =
-  | Embed_media of { sha256 : string; exists : bool option }
+  | Embed_media of { sha256 : string; media : wiki_media }
   | Embed_wiki of { slug : string; exists : bool }
   | Embed_artifact of { id : string; exists : bool option }
   | Embed_invalid
@@ -1417,6 +1422,23 @@ let decode_wiki_outgoing_link json =
   let* line = required_nonnegative_int_field json "line" in
   Ok ({ text; target; raw; line } : wiki_outgoing_link)
 
+let decode_wiki_media json ~sha256 =
+  let* exists = required_nullable_bool_field json "exists" in
+  let* path = optional_string_field json "path" in
+  match exists, path with
+  | Some true, Some path ->
+      let matches_sha =
+        match Wire_attachment.served_path path with
+        | Some (Attachment_id id) -> String.equal id ("att_" ^ sha256)
+        | Some (Media_token token) -> String.equal token sha256
+        | None -> false
+      in
+      if matches_sha then Ok (Media_ready { path })
+      else Error "wiki media path does not match its SHA-256 target"
+  | Some false, None -> Ok Media_missing
+  | (Some true | None), None -> Ok Media_unavailable
+  | (Some false | None), Some _ -> Error "wiki media path requires exists=true"
+
 (* The [kind] and [syntax] spellings are the server's [embed_to_json] in
    server_dashboard_http_wiki.ml. *)
 let decode_wiki_embed json =
@@ -1425,8 +1447,11 @@ let decode_wiki_embed json =
     match kind with
     | "media" ->
         let* sha256 = required_nonblank_string json "target" in
-        let* exists = required_nullable_bool_field json "exists" in
-        Ok (Embed_media { sha256; exists })
+        if not (Wire_runtime.is_lowercase_sha256_hex sha256) then
+          Error "wiki media target must be a lowercase SHA-256 digest"
+        else
+          let* media = decode_wiki_media json ~sha256 in
+          Ok (Embed_media { sha256; media })
     | "wiki" ->
         let* slug = required_nonblank_string json "target" in
         let* exists = required_bool_field json "exists" in

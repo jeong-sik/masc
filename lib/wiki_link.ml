@@ -141,7 +141,7 @@ type embed_kind =
   | Embed_artifact
 
 type embed_target =
-  | Media_embed of string
+  | Media_embed of Workspace_media.reference
   | Wiki_embed of string
   | Artifact_embed of string
   | Invalid_embed of
@@ -185,16 +185,21 @@ let classify_wiki_embed raw =
     Invalid_embed { kind = Embed_wiki; raw }
 ;;
 
+let classify_media_embed ~allow_alias payload =
+  match Media_ref_scan.parse_attachment_id_token payload with
+  | Some sha256 -> Media_embed (Workspace_media.Attachment sha256)
+  | None when allow_alias && is_valid_media_token payload ->
+    Media_embed (Workspace_media.Media_alias payload)
+  | None -> Invalid_embed { kind = Embed_media; raw = payload }
+;;
+
 let classify_obsidian_embed raw_target =
   let target = String.trim raw_target in
   match Media_ref_scan.split_obsidian_scheme_payload target with
   | `Bare bare -> classify_wiki_embed bare
   | `Qualified (scheme, payload) ->
     (match scheme with
-     | "media" ->
-       (match Media_ref_scan.parse_media_token payload with
-        | Some sha256 -> Media_embed sha256
-        | None -> Invalid_embed { kind = Embed_media; raw = payload })
+     | "media" -> classify_media_embed ~allow_alias:true payload
      | "wiki" -> classify_wiki_embed payload
      | "artifact" ->
        if Published_artifact.valid_id payload
@@ -256,10 +261,7 @@ let scan_embeds_line ~line_no text found =
                    (String.length raw_url - attachment_prefix_len)
                  |> Media_ref_scan.strip_url_query
                in
-               Some
-                 (match Media_ref_scan.parse_attachment_id_token payload with
-                  | Some sha256 -> Media_embed sha256
-                  | None -> Invalid_embed { kind = Embed_media; raw = payload }))
+               Some (classify_media_embed ~allow_alias:false payload))
              else if String.starts_with ~prefix:media_prefix raw_url
              then (
                let payload =
@@ -269,10 +271,7 @@ let scan_embeds_line ~line_no text found =
                    (String.length raw_url - media_prefix_len)
                  |> Media_ref_scan.strip_url_query
                in
-               Some
-                 (match Media_ref_scan.parse_media_token payload with
-                  | Some sha256 -> Media_embed sha256
-                  | None -> Invalid_embed { kind = Embed_media; raw = payload }))
+               Some (classify_media_embed ~allow_alias:true payload))
              else None
            in
            (match matched_target with
@@ -300,22 +299,40 @@ let scan_embeds_line ~line_no text found =
 
 let extract_embeds body = Media_ref_scan.fold_unquoted_lines scan_embeds_line body
 
-let media_refs_of_embeds embeds =
+let media_references_of_embeds embeds =
   List.filter_map
     (fun (embed : embed) ->
        match embed.target with
-       | Media_embed sha256 -> Some sha256
+       | Media_embed reference -> Some reference
        | Wiki_embed _
        | Artifact_embed _
        | Invalid_embed _
        | Unsupported_embed _ -> None)
     embeds
-  |> List.sort_uniq String.compare
 ;;
 
-let page_media_refs body =
-  List.sort_uniq
-    String.compare
-    (media_refs_of_embeds (extract_embeds body)
-     @ Published_artifact.extract_media_refs Published_artifact.Markdown body)
+let media_refs_of_embeds embeds =
+  media_references_of_embeds embeds |> Workspace_media.digests
+;;
+
+module Media_digests = Set.Make (String)
+
+let page_media_references body =
+  let embeds = media_references_of_embeds (extract_embeds body) in
+  let classified =
+    List.fold_left
+      (fun digests reference -> Media_digests.add (Workspace_media.sha256 reference) digests)
+      Media_digests.empty
+      embeds
+  in
+  let other_references =
+    Published_artifact.extract_media_refs Published_artifact.Markdown body
+    |> List.filter_map (fun sha256 ->
+      if Media_digests.mem sha256 classified then None
+      else Some (Workspace_media.Media_alias sha256))
+  in
+  List.sort_uniq compare (embeds @ other_references)
+;;
+
+let page_media_refs body = page_media_references body |> Workspace_media.digests
 ;;

@@ -51,6 +51,9 @@ let test_completed_turn_json_round_trip () =
   let deferred = { record with outcome = T.Turn_deferred; wake = Some T.Chat_request } in
   check bool "deferred survives round trip" true
     (T.completed_turn_of_json (T.completed_turn_to_json deferred) = Some deferred);
+  let rested = { record with outcome = T.Turn_rested; wake = Some T.Proactive_tick } in
+  check bool "rested survives round trip"
+    true (T.completed_turn_of_json (T.completed_turn_to_json rested) = Some rested);
   let invalid_optional_wake =
     Yojson.Safe.from_string
       {|{"turn_id":42,"started_at":10,"ended_at":12,"outcome":"failed",

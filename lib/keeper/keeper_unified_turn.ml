@@ -314,6 +314,26 @@ let run_keeper_cycle
      deeply nested match arms.
 
      State-aware runtime routing resumes inside [main_path]. *)
+  let observation_token = Keeper_turn_observation_token.fresh () in
+  let finish_observation outcome =
+    (* The final turn result owns the audit. The registry's token check also
+       makes cleanup safe when the main path raised before installing it. *)
+    try
+      Eio.Cancel.protect (fun () ->
+        Keeper_registry.mark_turn_finished
+          ?outcome ~observation_token ~base_path:config.base_path meta.name)
+    with
+    | e -> (* cancel-guard-ok: the file write is protected from ambient cancellation. *)
+      Log.Keeper.warn
+        ~keeper_name:meta.name
+        "%s: mark_turn_finished in turn cleanup raised: %s"
+        meta.name
+        (Printexc.to_string e);
+      Otel_metric_store.inc_counter
+        Keeper_metrics.(to_string TurnCleanupFailures)
+        ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
+        ()
+  in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
     : (turn_success, Agent_core.Error.t) result
       * Keeper_unified_turn_execution.turn_state
@@ -643,7 +663,6 @@ let run_keeper_cycle
                let turn_state =
                  { turn_state with last_execution = Some initial_execution }
                in
-               let observation_token = Keeper_turn_observation_token.fresh () in
                let event_scope = Keeper_turn_scope.create ~keeper_turn_id in
                let turn_event_bus_state =
                  Keeper_unified_turn_event_bus.create
@@ -746,67 +765,20 @@ let run_keeper_cycle
                     Keeper_registry.Decision_active_guard_ok
                 | _ -> ());
                let (run_result, turn_state), latency_ms =
-                 (* Cancel-safe cleanup (#9747): stdlib [Fun.protect] wraps cleanup
-           exceptions in [Fun.Finally_raised], losing the outer
-           [Eio.Cancel.Cancelled]. Cleanup here logs its failures instead of
-           propagating them, so a cleanup fault cannot replace the turn's own
-           outcome.
-
-           Each step runs under [Eio.Cancel.protect]. Since #15932 put the turn
-           body inside [turn_sw], this cleanup runs in that switch's context,
-           and an Eio call made after it is cancelled raises before doing
-           anything. [mark_turn_finished] is a registry file write, so skipping
-           it leaves [current_turn_observation] set and the keeper reads as
-           mid-turn after its turn ended. The earlier reading — that the outer
-           cancellation makes the cleanup unnecessary — is what lost sandbox
-           containers in #30590.
-
-           Both steps stay bounded: the registry write takes the keeper key
-           lock, which raises [Flock_timeout] rather than waiting forever, so
-           [protect] cannot park the caller.
-
-           [Cancelled] is counted and logged like any other failure. A silent
-           arm here is why a skipped cleanup left no evidence at all.
-
-           The two [Otel_metric_store.inc_counter] bumps below are the tail of
-           each handler arm, outside [Eio.Cancel.protect]. Neither can raise
-           today: the store swallows every failure of its own and re-raises
-           only [Cancelled], which cannot originate under it (#37349). That
-           matters because a raise out of [cleanup ()] skips the
-           [Printexc.raise_with_backtrace] that carries the turn's own
-           exception, and the turn would then report the cleanup's failure
-           instead of its own. If the store ever gains a suspending call, wrap
-           these two bumps the way [Keeper_vision_tool] wraps its cancelled
-           observation. *)
-                 let cleanup ?outcome () =
-                   (try Eio.Cancel.protect unsubscribe_event_bus with
-                    | e -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it; see the cleanup comment above for why a raise here must not escape. *)
-                      Log.Keeper.warn
-                        ~keeper_name:meta.name
-                        "%s: unsubscribe_event_bus in turn cleanup raised: %s"
-                        meta.name
-                        (Printexc.to_string e);
-                      Otel_metric_store.inc_counter
-                        Keeper_metrics.(to_string TurnCleanupFailures)
-                        ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Unsubscribe_event_bus) ]
-                        ());
-                   try
-                     Eio.Cancel.protect (fun () ->
-                       Keeper_registry.mark_turn_finished
-                         ?outcome
-                         ~observation_token
-                         ~base_path:config.base_path
-                         meta.name)
-                   with
-                   | e -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it; see the cleanup comment above for why a raise here must not escape. *)
+                 (* Unsubscribe from the runtime event bus at the end of the
+                    runtime attempt. Finish the registry observation after
+                    the resulting turn has settled. *)
+                 let cleanup () =
+                   try Eio.Cancel.protect unsubscribe_event_bus with
+                   | e -> (* cancel-guard-ok: unsubscribe runs under Cancel.protect. *)
                      Log.Keeper.warn
                        ~keeper_name:meta.name
-                       "%s: mark_turn_finished in turn cleanup raised: %s"
+                       "%s: unsubscribe_event_bus in turn cleanup raised: %s"
                        meta.name
                        (Printexc.to_string e);
                      Otel_metric_store.inc_counter
                        Keeper_metrics.(to_string TurnCleanupFailures)
-                       ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
+                       ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Unsubscribe_event_bus) ]
                        ()
                  in
                  match
@@ -857,15 +829,12 @@ let run_keeper_cycle
                        run_result, turn_state
                     )
                  with
-                 | ((run_result, _), _) as result ->
-                   (match run_result with
-                    | Error error when not (EC.is_input_required_error error) ->
-                      cleanup ~outcome:Keeper_transition_audit.Turn_failed ()
-                    | Ok _ | Error _ -> cleanup ());
+                 | result ->
+                   cleanup ();
                    result
                  | exception e ->
                    let backtrace = Printexc.get_raw_backtrace () in
-                   cleanup ~outcome:Keeper_transition_audit.Turn_failed ();
+                   cleanup ();
                    Printexc.raise_with_backtrace e backtrace
                in
                let turn_event_bus =
@@ -1403,12 +1372,25 @@ let run_keeper_cycle
   | Keeper_unified_turn_phase_gate.Phase_gate_terminal_error err ->
     Error (failure_of_error err)
   | Keeper_unified_turn_phase_gate.Phase_gate_proceed ->
-    let result, turn_state = main_path turn_state in
-    (match result with
-     | Ok success -> Ok success
-     | Error error ->
+    (match main_path turn_state with
+     | Ok success, _ ->
+       let outcome : Keeper_transition_audit.completed_turn_outcome option =
+         match success with
+         | Turn_completed _ -> Some Turn_substantive
+         | Turn_checkpointed _ | Turn_input_required _ -> Some Turn_deferred
+         | Turn_rested _ -> Some Keeper_transition_audit.Turn_rested
+         | Turn_cancelled _ | Turn_skipped _ -> None
+       in
+       finish_observation outcome;
+       Ok success
+     | Error error, turn_state ->
+       finish_observation (Some Keeper_transition_audit.Turn_failed);
        Error
          (failure_of_error
             ?deferred_runtime_lane:turn_state.deferred_runtime_lane
-            error))
+            error)
+     | exception e ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       finish_observation (Some Keeper_transition_audit.Turn_failed);
+       Printexc.raise_with_backtrace e backtrace)
 ;;

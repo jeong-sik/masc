@@ -39,6 +39,7 @@ let to_json (r : transition_record) : Yojson.Safe.t =
 type completed_turn_outcome =
   | Turn_substantive
   | Turn_deferred
+  | Turn_rested
   | Turn_failed
 
 type turn_wake =
@@ -73,12 +74,14 @@ type turn_fsm_transition_record =
 let completed_turn_outcome_to_json = function
   | Turn_substantive -> `String "substantive"
   | Turn_deferred -> `String "deferred"
+  | Turn_rested -> `String "rested"
   | Turn_failed -> `String "failed"
 ;;
 
 let completed_turn_outcome_of_json = function
   | `String "substantive" -> Some Turn_substantive
   | `String "deferred" -> Some Turn_deferred
+  | `String "rested" -> Some Turn_rested
   | `String "failed" -> Some Turn_failed
   | _ -> None
 ;;

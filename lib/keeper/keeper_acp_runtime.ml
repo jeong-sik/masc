@@ -5,6 +5,7 @@ open Result.Syntax
 module Host = Keeper_official_client_host
 module Session_store = Keeper_official_client_session_store
 module Acp = Runtime_acp_client
+module Session = Keeper_acp_session
 module Muse_log = Runtime_muse_session_log
 
 let config_error = Host.config_error
@@ -613,88 +614,6 @@ let held_context_of_usage (u : Acp.usage) : Runtime_observation.request_context 
     (effective_context_used u)
 ;;
 
-(* The count a session's next prompt compares its first count with. A host
-   that reports only [used] shows a compaction as a count lower than the one
-   before (Antigravity, Vibe), so the next prompt needs the count the last one
-   left. *)
-type context_baseline =
-  | No_count
-  (* A session masc just opened, or resumed without a replayed count. *)
-  | Counted of int
-  | Count_lost
-(* A session kept across a Gate pause whose stopped prompt left no count. *)
-
-let prior_context_used = function
-  | Counted used -> Some used
-  | No_count | Count_lost -> None
-;;
-
-(* A completed prompt that reports no count leaves the one before. *)
-let baseline_after_completed ~before = function
-  | Some used -> Counted used
-  | None -> before
-;;
-
-(* A stopped prompt whose session is kept for the Gate continuation. A
-   cancelled response may carry no count; then the next prompt has nothing to
-   compare its first count with. *)
-let baseline_after_stopped = function
-  | Some used -> Counted used
-  | None -> Count_lost
-;;
-
-(* What a turn's settlement knows about the host compacting the session. *)
-type compaction_reading =
-  | Prompt_compaction of Acp.context_compaction
-  | No_prompt_compaction
-  (* The prompt's compaction never came back: the host stopped the turn before
-     the prompt returned, or the prompt returned an error. *)
-  | Session_count_lost
-(* The prompt saw no fall, but it started without the count to compare its
-   first count with. *)
-
-let compaction_reading ~baseline_at_start = function
-  | None -> No_prompt_compaction
-  | Some Acp.Not_compacted ->
-    (match baseline_at_start with
-     | Count_lost -> Session_count_lost
-     | No_count | Counted _ -> Prompt_compaction Acp.Not_compacted)
-  | Some ((Acp.Compacted | Acp.Compaction_unknown _) as compaction) ->
-    Prompt_compaction compaction
-;;
-
-(* Whether a turn's settlement clears held_context, so the next turn sends the
-   whole World State again: the host compacted the session during the turn, or
-   masc cannot rule it out. *)
-let settlement_clears_held ~keeper_name ~session_id = function
-  | Prompt_compaction Acp.Not_compacted -> false
-  | Prompt_compaction Acp.Compacted -> true
-  | Prompt_compaction (Acp.Compaction_unknown unknown) ->
-    Log.Keeper.warn
-      ~keeper_name
-      "ACP session %s may have compacted; the next turn sends the whole World State \
-       again: %s"
-      session_id
-      (Acp.compaction_unknown_to_string unknown);
-    true
-  | No_prompt_compaction ->
-    Log.Keeper.warn
-      ~keeper_name
-      "ACP session %s: the stopped prompt returned no compaction (stopped first or \
-       ended in an error), so it may have compacted; the next turn sends the whole \
-       World State again"
-      session_id;
-    true
-  | Session_count_lost ->
-    Log.Keeper.warn
-      ~keeper_name
-      "ACP session %s was kept after a stopped prompt that left no count, so a \
-       compaction at this prompt's start cannot be seen; the next turn sends the whole \
-       World State again"
-      session_id;
-    true
-;;
-
 let process_config_sha256
       ~(native_posture : Runtime_native_tools.posture)
       ~(skills_dirs : string list)
@@ -783,9 +702,7 @@ type pool_entry =
   ; turn_mutex : Eio.Mutex.t
   ; in_flight : bool Atomic.t
   ; mutable last_used_at : float
-  ; mutable session_id : string option
-  ; mutable session_info : Acp.session_info option
-  ; mutable context_baseline : context_baseline
+  ; session : Session.slot
   ; stop_owner : unit -> unit
   }
 
@@ -1049,9 +966,7 @@ let spawn_persistent_entry
                    ; turn_mutex = Eio.Mutex.create ()
                    ; in_flight = Atomic.make false
                    ; last_used_at = Time_compat.now ()
-                   ; session_id = None
-                   ; session_info = None
-                   ; context_baseline = No_count
+                   ; session = Session.create ()
                    ; stop_owner
                    }
                  in
@@ -3157,35 +3072,27 @@ let run_without_lifecycle
         && caps.antigravity_system_prompt_append
       in
       let open_fresh_session ~prompt_text:fresh_prompt ~system_prompt_append:sys_append ~msgs =
-        (match entry.session_id with
-         | Some old_sid ->
-           entry.session_id <- None;
-           entry.session_info <- None;
-           close_session_best_effort old_sid
-         | None -> ());
-        let* info =
-          Acp.new_session
-            entry.client
-            ~cwd:entry.acp_cwd
-            ?system_prompt_append:sys_append
-            ~mcp_server:entry.mcp_server
-            ~additional_directories:skills_dirs
-            ~mode:effective_mode
-            ~model:config.model
-            ?effort:effective_effort
-            ()
+        let* session =
+          Session.start entry.session ~close:close_session_best_effort ~open_session:(fun () ->
+            Acp.new_session
+              entry.client
+              ~cwd:entry.acp_cwd
+              ?system_prompt_append:sys_append
+              ~mcp_server:entry.mcp_server
+              ~additional_directories:skills_dirs
+              ~mode:effective_mode
+              ~model:config.model
+              ?effort:effective_effort
+              ())
           |> Result.map_error (fun err ->
             if should_evict_on_session_setup_error err then evict_or_close ();
             recovery_failure := recovery_failure_of_acp_error err;
             acp_error_to_core_error err)
         in
-        entry.session_id <- Some info.session_id;
-        entry.session_info <- Some info;
-        entry.context_baseline <- No_count;
-        Ok (info, false, fresh_prompt, msgs)
+        Ok (session, false, fresh_prompt, msgs)
       in
       (* Establish, reconfigure, or resume the ACP session on the persistent child. *)
-      let* session_info, resumed, active_prompt_text, transmitted_messages =
+      let* session, resumed, active_prompt_text, transmitted_messages =
         if not is_resume
         then (
           let* start_prompt_text, sys_append =
@@ -3199,9 +3106,9 @@ let run_without_lifecycle
           let active_resume_prompt =
             Option.value resume_prompt_opt ~default:goal_with_handoff
           in
-          match claim_plan.previous_settlement, entry.session_id, entry.session_info with
-          | Some { session_id; _ }, Some open_sid, Some open_info
-            when String.equal session_id open_sid ->
+          match claim_plan.previous_settlement, Session.current entry.session with
+          | Some { session_id; _ }, Some session
+            when String.equal session_id (Session.info session).session_id ->
             let latest = Acp.latest_session_context entry.client ~session_id in
             (match
                rollover_before_resume
@@ -3233,19 +3140,11 @@ let run_without_lifecycle
                  ~system_prompt_append:start_sys
                  ~msgs:start_msgs
              | None ->
-               (* The newest count is the size this turn starts from, the one
-                  a compaction during the turn falls below. A session kept
-                  across a Gate pause whose stopped prompt left no count keeps
-                  [Count_lost] so a stale pre-stop count cannot mask compaction. *)
-               (match entry.context_baseline, latest with
-                | Count_lost, (Some _ | None) -> ()
-                | (No_count | Counted _), Some { Acp.held_tokens; _ } ->
-                  entry.context_baseline <- Counted held_tokens
-                | (No_count | Counted _), None -> ());
-               let* updated_info =
-                 Acp.reconfigure_session
+               Session.observe_latest session latest;
+               let* () =
+                 Session.reconfigure
                    entry.client
-                   open_info
+                   session
                    ~mode:effective_mode
                    ~model:config.model
                    ?effort:effective_effort
@@ -3255,16 +3154,9 @@ let run_without_lifecycle
                    recovery_failure := recovery_failure_of_acp_error err;
                    acp_error_to_core_error err)
                in
-               entry.session_info <- Some updated_info;
-               Ok (updated_info, true, active_resume_prompt, prepared.messages))
-          | Some { session_id; _ }, _, _ ->
-            (match entry.session_id with
-             | Some old_sid when not (String.equal old_sid session_id) ->
-               entry.session_id <- None;
-               entry.session_info <- None;
-               entry.context_baseline <- No_count;
-               close_session_best_effort old_sid
-             | Some _ | None -> ());
+               Ok (session, true, active_resume_prompt, prepared.messages))
+          | Some { session_id; _ }, _ ->
+            Session.close_current entry.session ~close:close_session_best_effort;
             let resume_outcome =
               if caps.resume_session
               then (
@@ -3329,12 +3221,8 @@ let run_without_lifecycle
             in
             (match resume_outcome with
              | `Resumed info ->
-               entry.session_id <- Some info.session_id;
-               entry.session_info <- Some info;
-               (match info.replayed_context_used with
-                | Some n when n > 0 -> entry.context_baseline <- Counted n
-                | Some _ | None -> ());
-               Ok (info, true, active_resume_prompt, prepared.messages)
+               let session = Session.resume entry.session info in
+               Ok (session, true, active_resume_prompt, prepared.messages)
              | `Unsupported ->
                if is_gate_continuation
                then (
@@ -3374,7 +3262,7 @@ let run_without_lifecycle
                    ~prompt_text:fallback_prompt
                    ~system_prompt_append:fallback_sys
                    ~msgs:fallback_msgs))
-          | None, _, _ ->
+          | None, _ ->
             let* start_prompt_text, sys_append =
               build_start_prompt ~use_meta_append ~goal:goal_with_handoff ~prepared
             in
@@ -3383,6 +3271,7 @@ let run_without_lifecycle
               ~system_prompt_append:sys_append
               ~msgs:prepared.messages)
       in
+      let session_info = Session.info session in
       let session_id = session_info.session_id in
       let effective_model =
         match session_info.current_model_id with
@@ -3409,23 +3298,6 @@ let run_without_lifecycle
         List.map (fun (tool : Host.dynamic_tool) -> tool.name) dynamic_tools
       in
       let response_or_tool_activity = Atomic.make false in
-      let on_session_meta_updated = function
-        | Acp.Mode_updated m ->
-          (match entry.session_info with
-           | Some info -> entry.session_info <- Some { info with current_mode_id = Some m }
-           | None -> ())
-        | Acp.Config_options_updated (_ :: _ as opts) ->
-          (match entry.session_info with
-           | Some info -> entry.session_info <- Some { info with config_options = opts }
-           | None -> ())
-        | Acp.Text_delta _
-        | Acp.Thought_delta _
-        | Acp.Media_output _
-        | Acp.Tool_call_started _
-        | Acp.Tool_call_updated _
-        | Acp.Usage_updated _
-        | Acp.Config_options_updated [] -> ()
-      in
       let stream =
         make_stream_projection
           ~driver:config.driver
@@ -3443,7 +3315,7 @@ let run_without_lifecycle
           ~receipts
           ~observe_effect_attempted
           ~observe_activity:(fun () -> Atomic.set response_or_tool_activity true)
-          ~on_session_meta_updated
+          ~on_session_meta_updated:(Session.observe_metadata session)
           ~on_native_action
           ~on_native_tool_completion
           ~on_usage_report
@@ -3503,7 +3375,7 @@ let run_without_lifecycle
          prompt compares with. *)
       let prompt_compaction = ref None in
       let prompt_context_used = ref None in
-      let baseline_at_start = entry.context_baseline in
+      let baseline_at_start = Session.baseline session in
       let is_gate_pause = function
         | Runtime_official_client_tool.Terminal_tool_boundary
             { outcome = Runtime_official_client_tool.Durable_stimulus_deferred; _ } -> true
@@ -3528,7 +3400,7 @@ let run_without_lifecycle
                     ~permission_policy
                     ~on_event:(fun ev ->
                       if Option.is_none !host_stop_ref then stream.on_acp_event ev)
-                    ?prior_context_used:(prior_context_used baseline_at_start)
+                    ?prior_context_used:(Session.prior_context_used baseline_at_start)
                     ()
                 in
                 (match res with
@@ -3579,7 +3451,7 @@ let run_without_lifecycle
           && Acp.is_alive entry.client
         in
         if preserve_for_gate_continuation
-        then entry.context_baseline <- baseline_after_stopped !prompt_context_used
+        then Session.stopped session !prompt_context_used
         else evict_or_close ();
         Ok
           (`Stopped
@@ -3587,7 +3459,7 @@ let run_without_lifecycle
               , effective_model
               , resumed
               , stop
-              , compaction_reading ~baseline_at_start !prompt_compaction
+              , Session.compaction_reading ~baseline_at_start !prompt_compaction
               , stream.observed_tool_calls () ))
       | `Runtime (Ok prompt_res) ->
         let final_usage = api_usage_of_acp_usage ~driver:config.driver prompt_res.usage in
@@ -3596,16 +3468,15 @@ let run_without_lifecycle
           ~stop_reason:(stop_reason_of_acp_stop_reason prompt_res.stop_reason)
           ~usage:stream_usage;
         let cur_used = effective_context_used prompt_res.usage in
-        entry.context_baseline
-        <- baseline_after_completed ~before:entry.context_baseline cur_used;
+        Session.completed session cur_used;
         (* A compaction masc could not rule out counts as one: the session may
            hold the host's summary instead of what was sent, and sending the
            whole World State again is what keeps the next turn whole. *)
         let compacted =
-          settlement_clears_held
+          Session.settlement_clears_held
             ~keeper_name
             ~session_id:prompt_res.Acp.session_id
-            (compaction_reading
+            (Session.compaction_reading
                ~baseline_at_start
                (Some prompt_res.Acp.context_compaction))
         in
@@ -3804,9 +3675,7 @@ let run_without_lifecycle
           ; turn_mutex = Eio.Mutex.create ()
           ; in_flight = Atomic.make false
           ; last_used_at = Time_compat.now ()
-          ; session_id = None
-          ; session_info = None
-          ; context_baseline = No_count
+          ; session = Session.create ()
           ; stop_owner = ignore
           }
         in
@@ -3881,7 +3750,7 @@ let run_without_lifecycle
         (* The same rule as a completed turn: a compaction the stopped prompt
            saw, or one masc cannot rule out, clears held_context. *)
         let compacted =
-          settlement_clears_held ~keeper_name ~session_id stopped_compaction
+          Session.settlement_clears_held ~keeper_name ~session_id stopped_compaction
         in
         let* settled =
           (if compacted
@@ -4481,21 +4350,6 @@ module For_testing = struct
   let usage_is_nonzero = usage_is_nonzero
   let effective_context_used = effective_context_used
   let held_context_of_usage = held_context_of_usage
-  type nonrec context_baseline = context_baseline =
-    | No_count
-    | Counted of int
-    | Count_lost
-
-  type nonrec compaction_reading = compaction_reading =
-    | Prompt_compaction of Acp.context_compaction
-    | No_prompt_compaction
-    | Session_count_lost
-
-  let prior_context_used = prior_context_used
-  let baseline_after_completed = baseline_after_completed
-  let baseline_after_stopped = baseline_after_stopped
-  let compaction_reading = compaction_reading
-  let settlement_clears_held = settlement_clears_held
   let stop_reason_of_acp_stop_reason = stop_reason_of_acp_stop_reason
   let effective_context_limit_tokens = effective_context_limit_tokens
   let rollover_of_usage ~context_used ~context_size ~input_limit ~threshold =

@@ -1,0 +1,141 @@
+module Acp = Runtime_acp_client
+
+(* The count a session's next prompt compares its first count with. A host
+   that reports only [used] shows a compaction as a count lower than the one
+   before (Antigravity, Vibe), so the next prompt needs the count the last one
+   left. *)
+type baseline =
+  | No_count
+  (* A session masc just opened, or resumed without a replayed count. *)
+  | Counted of int
+  | Count_lost
+(* A session kept across a Gate pause whose stopped prompt left no count. *)
+
+let prior_context_used = function
+  | Counted used -> Some used
+  | No_count | Count_lost -> None
+;;
+
+type t =
+  { mutable info : Acp.session_info
+  ; mutable baseline : baseline
+  }
+
+type slot = t option ref
+
+let create () : slot = ref None
+let current (slot : slot) = !slot
+
+let close_current (slot : slot) ~close =
+  match !slot with
+  | None -> ()
+  | Some session ->
+    slot := None;
+    close session.info.session_id
+;;
+
+let attach slot info baseline =
+  let session = { info; baseline } in
+  slot := Some session;
+  session
+;;
+
+let start slot ~close ~open_session =
+  close_current slot ~close;
+  Result.map (fun info -> attach slot info No_count) (open_session ())
+;;
+
+let resume slot (info : Acp.session_info) =
+  let baseline =
+    match info.replayed_context_used with
+    | Some n when n > 0 -> Counted n
+    | None | Some _ -> No_count
+  in
+  attach slot info baseline
+;;
+
+let info session = session.info
+let baseline session = session.baseline
+
+let observe_latest session latest =
+  match session.baseline, latest with
+  | Count_lost, _ | (No_count | Counted _), None -> ()
+  | (No_count | Counted _), Some { Acp.held_tokens; _ } ->
+    session.baseline <- Counted held_tokens
+;;
+
+let reconfigure client session ~mode ~model ?effort () =
+  Acp.reconfigure_session client session.info ~mode ~model ?effort ()
+  |> Result.map (fun info -> session.info <- info)
+;;
+
+let observe_metadata session = function
+  | Acp.Mode_updated mode ->
+    session.info <- { session.info with current_mode_id = Some mode }
+  | Acp.Config_options_updated (_ :: _ as options) ->
+    session.info <- { session.info with config_options = options }
+  | Acp.Text_delta _ | Acp.Thought_delta _ | Acp.Media_output _
+  | Acp.Tool_call_started _ | Acp.Tool_call_updated _ | Acp.Usage_updated _
+  | Acp.Config_options_updated [] -> ()
+;;
+
+let completed session = function
+  | Some used -> session.baseline <- Counted used
+  | None -> ()
+;;
+
+let stopped session count =
+  session.baseline <- (match count with Some used -> Counted used | None -> Count_lost)
+;;
+
+(* What a turn's settlement knows about the host compacting the session. *)
+type compaction_reading =
+  | Prompt_compaction of Acp.context_compaction
+  | No_prompt_compaction
+  (* The prompt's compaction never came back: the host stopped the turn before
+     the prompt returned, or the prompt returned an error. *)
+  | Session_count_lost
+(* The prompt saw no fall, but it started without the count to compare its
+   first count with. *)
+
+let compaction_reading ~baseline_at_start = function
+  | None -> No_prompt_compaction
+  | Some Acp.Not_compacted ->
+    (match baseline_at_start with
+     | Count_lost -> Session_count_lost
+     | No_count | Counted _ -> Prompt_compaction Acp.Not_compacted)
+  | Some ((Acp.Compacted | Acp.Compaction_unknown _) as compaction) ->
+    Prompt_compaction compaction
+;;
+
+(* Whether a turn's settlement clears held_context, so the next turn sends the
+   whole World State again: the host compacted the session during the turn, or
+   masc cannot rule it out. *)
+let settlement_clears_held ~keeper_name ~session_id = function
+  | Prompt_compaction Acp.Not_compacted -> false
+  | Prompt_compaction Acp.Compacted -> true
+  | Prompt_compaction (Acp.Compaction_unknown unknown) ->
+    Log.Keeper.warn
+      ~keeper_name
+      "ACP session %s may have compacted; the next turn sends the whole World State \
+       again: %s"
+      session_id
+      (Acp.compaction_unknown_to_string unknown);
+    true
+  | No_prompt_compaction ->
+    Log.Keeper.warn
+      ~keeper_name
+      "ACP session %s: the stopped prompt returned no compaction (stopped first or \
+       ended in an error), so it may have compacted; the next turn sends the whole \
+       World State again"
+      session_id;
+    true
+  | Session_count_lost ->
+    Log.Keeper.warn
+      ~keeper_name
+      "ACP session %s was kept after a stopped prompt that left no count, so a \
+       compaction at this prompt's start cannot be seen; the next turn sends the whole \
+       World State again"
+      session_id;
+    true
+;;

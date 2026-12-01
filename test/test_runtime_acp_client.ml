@@ -2739,94 +2739,71 @@ let read_file_text path =
   In_channel.with_open_text path In_channel.input_all
 ;;
 
-(* A settlement clears held_context when the host compacted the session or
-   masc cannot rule it out, whether the turn completed or the host stopped it.
-   A stopped turn whose prompt never returned has no count at all. *)
-let test_settlement_clears_held_context () =
-  let module T = Keeper_acp_runtime.For_testing in
-  let clears reading =
-    T.settlement_clears_held
-      ~keeper_name:"settlement-test"
-      ~session_id:"session-settlement-test"
-      reading
+(* A Gate can stop a prompt either side of its last occupancy report. The next
+   prompt compares counts only within the vendor session it actually resumes. *)
+let test_acp_session_owns_its_context () =
+  let module Session = Keeper_acp_session in
+  let info session_id replayed_context_used : Runtime_acp_client.session_info =
+    { session_id; replayed_context_used; current_mode_id = None; available_modes = []
+    ; current_model_id = None; available_models = []; config_options = []
+    ; antigravity_tier = None; replayed_context_size = None }
   in
-  check bool "no compaction keeps what the session holds" false
-    (clears (T.Prompt_compaction Runtime_acp_client.Not_compacted));
-  check bool "a compaction clears it" true
-    (clears (T.Prompt_compaction Runtime_acp_client.Compacted));
-  check bool "a compaction masc could not rule out clears it" true
-    (clears
-       (T.Prompt_compaction
-          (Runtime_acp_client.Compaction_unknown
-             (Runtime_acp_client.Kimi_session_record_unreadable
-                Runtime_kimi_session_log.Home_unavailable))));
-  check bool "a stopped prompt that returned no compaction clears it" true
-    (clears T.No_prompt_compaction);
-  check bool "a prompt that started without a count to compare clears it" true
-    (clears T.Session_count_lost)
-;;
-
-(* A session kept across a Gate pause. The counts are Vibe's from the RFC:
-   the turn before ended at 8,829, the stopped turn grew to 70,944, and the
-   continuation compacted at its start and reported 0 then 8,939. The steps
-   are the ones the stopped branch and the next prompt take. *)
-let test_kept_session_compares_with_the_stopped_prompts_count () =
-  let module T = Keeper_acp_runtime.For_testing in
-  let fell = Runtime_acp_client.For_testing.occupancy_fell in
-  let continuation_counts = List.filter (fun used -> used > 0) [ 0; 8939 ] in
-  let settle ~baseline_at_start ~prompt_saw_fall =
-    let compaction =
-      if prompt_saw_fall
-      then Runtime_acp_client.Compacted
-      else Runtime_acp_client.Not_compacted
-    in
-    T.settlement_clears_held
-      ~keeper_name:"kept-session-test"
-      ~session_id:"session-kept"
-      (T.compaction_reading ~baseline_at_start (Some compaction))
+  let prior session = Session.prior_context_used (Session.baseline session) in
+  let clears session outcome =
+    Session.settlement_clears_held ~keeper_name:"session-test"
+      ~session_id:(Session.info session).session_id
+      (Session.compaction_reading ~baseline_at_start:(Session.baseline session) outcome)
   in
-  let before_stop =
-    T.baseline_after_completed ~before:T.No_count (Some 8829)
+  let open Runtime_acp_client in
+  let slot = Session.create () in
+  let old =
+    match Session.start slot ~close:(fun _ -> fail "empty slot closed a session")
+            ~open_session:(fun () -> Ok (info "old" None)) with
+    | Ok session -> session
+    | Error () -> fail "fresh setup failed"
   in
-  (* The stopped prompt returned with its count: the continuation compares
-     with 70,944 and sees the compaction. *)
-  let counted = T.baseline_after_stopped (Some 70944) in
-  check (option int) "the kept session compares with the stopped prompt's count"
-    (Some 70944) (T.prior_context_used counted);
-  let saw_fall =
-    fell ~prior_context_used:(T.prior_context_used counted) continuation_counts
+  Session.completed old (Some 8829);
+  let fell session =
+    For_testing.occupancy_fell ~prior_context_used:(prior session) [8939]
   in
-  check bool "the continuation's first count is below it" true saw_fall;
-  check bool "the compaction clears held context" true
-    (settle ~baseline_at_start:counted ~prompt_saw_fall:saw_fall);
-  (* Before this change the kept session still compared with the turn before
-     the stop, and 8,939 is not below 8,829. *)
-  check bool "the count before the stop misses the compaction" false
-    (fell ~prior_context_used:(T.prior_context_used before_stop) continuation_counts);
-  (* The stopped prompt returned no count: nothing to compare with, so the
-     settlement cannot rule a compaction out. *)
-  let lost = T.baseline_after_stopped None in
-  check (option int) "a lost count gives the prompt nothing to compare" None
-    (T.prior_context_used lost);
-  let saw_fall_without_count =
-    fell ~prior_context_used:(T.prior_context_used lost) continuation_counts
+  check bool "count before the stop would miss the compaction" false (fell old);
+  Session.stopped old (Some 70944);
+  check bool "the stopped prompt supplies the comparison count" true (fell old);
+  List.iter (fun (outcome, expected) ->
+    check bool "settlement clears uncertain or compacted context" expected (clears old outcome))
+    [ Some Not_compacted, false; Some Compacted, true; None, true
+    ; Some (Compaction_unknown (Kimi_session_record_unreadable Runtime_kimi_session_log.Home_unavailable)), true ];
+  Session.stopped old None;
+  Session.observe_latest old (Some {held_tokens = 70944; window_tokens = None});
+  Session.completed old None;
+  check (option int) "an old frame cannot restore a lost count" None (prior old);
+  check bool "a kept session that lost the count clears held context" true
+    (clears old (Some Not_compacted));
+  Session.completed old (Some 8939);
+  Session.completed old None;
+  check (option int) "a completed prompt retains the latest known count" (Some 8939) (prior old);
+  Session.observe_latest old (Some {held_tokens = 9400; window_tokens = None});
+  check (option int) "late occupancy refreshes a completed prompt" (Some 9400) (prior old);
+  let closed = ref [] in
+  let close id =
+    check bool "old session detaches before close" true (Option.is_none (Session.current slot));
+    closed := id :: !closed
   in
-  check bool "the continuation sees no fall on its own" false saw_fall_without_count;
-  check bool "the settlement clears held context anyway" true
-    (settle ~baseline_at_start:lost ~prompt_saw_fall:saw_fall_without_count);
-  check bool "the reading says the count was lost" true
-    (T.compaction_reading ~baseline_at_start:lost
-       (Some Runtime_acp_client.Not_compacted)
-     = T.Session_count_lost);
-  (* A completed continuation that reports a count gives the next prompt one
-     again; one that reports none keeps the lost count. *)
-  check bool "a counted continuation restores the baseline" true
-    (T.baseline_after_completed ~before:lost (Some 8939) = T.Counted 8939);
-  check bool "an uncounted continuation keeps it lost" true
-    (T.baseline_after_completed ~before:lost None = T.Count_lost);
-  (* A stopped prompt that returned no compaction has its own reading. *)
-  check bool "a prompt that returned no compaction" true
-    (T.compaction_reading ~baseline_at_start:counted None = T.No_prompt_compaction)
+  let failed = Session.start slot ~close ~open_session:(fun () -> Error "refused") in
+  check bool "setup refusal reaches the caller" true (failed = Error "refused");
+  check bool "failed replacement leaves the child without a session" true (Option.is_none (Session.current slot));
+  check (list string) "the previous vendor session closed once" ["old"] !closed;
+  List.iter (fun (replayed, expected) ->
+    Session.close_current slot ~close;
+    let next = Session.resume slot (info "replacement" replayed) in
+    check (option int) "replacement starts from its own replay" expected (prior next);
+    check bool "no recorded compaction in the replacement keeps held context" false
+      (clears next (Some Not_compacted));
+    Session.observe_metadata old (Mode_updated "old-mode");
+    check (option string) "old metadata belongs to the old session" None (Session.info next).current_mode_id)
+    [ None, None; Some 0, None; Some (-1), None; Some 173, Some 173 ];
+  check (option string) "active metadata still updates its owner" (Some "old-mode")
+    (Session.info old).current_mode_id
 ;;
 
 (* code-reviewer-father, 11-27: turn 3910 settled with no count, Kimi Code
@@ -8855,10 +8832,8 @@ let () =
     ; ( "rollover_and_vibe310"
       , [ test_case "80% hysteresis rollover, durable marker & ContextOverflow classification" `Quick
             test_acp_80_pct_rollover_marker_and_overflow_classification
-        ; test_case "a settlement clears held context after a compaction" `Quick
-            test_settlement_clears_held_context
-        ; test_case "a kept session compares with the stopped prompt's count" `Quick
-            test_kept_session_compares_with_the_stopped_prompts_count
+        ; test_case "ACP sessions own their occupancy and Gate continuation" `Quick
+            test_acp_session_owns_its_context
         ; test_case "a late count rolls the session over before it resumes" `Quick
             test_a_late_count_rolls_the_session_over_before_it_resumes
         ; test_case "Vibe 3.1.0 configOptions clamping & permission hardening" `Quick

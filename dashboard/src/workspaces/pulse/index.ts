@@ -37,6 +37,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import type { WorkspaceViewProps } from '../types'
+import { OperatorBroadcast } from './operator-broadcast'
 import { loadPulseBundle, PULSE_OBSERVER_TOPICS, readPulseBundle } from './pulse-data'
 import {
   buildAttentionQueue,
@@ -401,6 +402,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           <h1>Fleet Pulse</h1>
         </div>
         <div class="pulse-header-meta">
+          <${OperatorBroadcast} />
           <${RefreshButton} onRefresh=${() => refresh('manual')} />
         </div>
       </header>

@@ -7371,7 +7371,9 @@ let test_typed_checkpoint_is_the_same_run_retry_authority () =
       ~run_attempt:(fun ~idx:_ ~runtime_id:_ candidate ->
         if candidate <> "primary.test_model" then
           Alcotest.fail "checkpoint stage must block same-run fallback";
-        Progress.reach_stage progress;
+        let snapshot = progress_snapshot Agent_core.Agent.After_tool_results_appended in
+        Alcotest.(check (result unit string)) "stage without an owner" (Ok ())
+          (Progress.observe_sink progress None snapshot);
         attempt_without_effect (Error primary_error) None)
       [ "primary.test_model"; "fallback.test_model" ]
   in

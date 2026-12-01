@@ -2473,6 +2473,10 @@ let test_configured_keeper_groups_read_past_stale_shell () =
       in
       Alcotest.(check bool) "Keeper creation changed profiles" true
         (json_bool_exn "changed" (json_member_exn "data" result));
+      Alcotest.(check bool) "the new Keeper still needs instructions before execution" true
+        (Result.is_error
+           (Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+              ~base_path "new-keeper"));
       let current = read_groups () in
       Alcotest.(check (list (option string))) "new configured group is immediately visible"
         [ Some "New" ]

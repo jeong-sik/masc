@@ -109,6 +109,16 @@ val load_keeper_profile_defaults_result_for_base_path :
     from [<name>] is refused with kind [Invalid_name], matching
     {!snapshot_profile_defaults}. *)
 
+type keeper_declaration =
+  { declared_group : string option
+  ; profile_defaults : (keeper_profile_defaults, keeper_toml_load_error) result
+  }
+(** A parsed and named declaration has a group even when its instructions
+    are missing or invalid. [profile_defaults] still refuses materialization. *)
+
+val load_keeper_declaration_for_base_path :
+  base_path:string -> string -> (keeper_declaration, keeper_toml_load_error) result
+
 (** One projection's immutable declaration reads. Capture a new snapshot for
     each projection so edits, additions, removals, and parse/instruction errors
     are observed without a freshness interval. A capture lists the keepers
@@ -127,6 +137,8 @@ val load_keeper_profile_defaults_result_for_base_path :
 type keeper_profile_snapshot
 val read_keeper_profile_snapshot : base_path:string -> keeper_profile_snapshot
 val snapshot_configured_keeper_names : keeper_profile_snapshot -> string list
+val snapshot_keeper_declaration :
+  keeper_profile_snapshot -> string -> (keeper_declaration, keeper_toml_load_error) result
 val snapshot_profile_defaults :
   keeper_profile_snapshot -> string ->
   (keeper_profile_defaults, keeper_toml_load_error) result

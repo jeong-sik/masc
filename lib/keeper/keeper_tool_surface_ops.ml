@@ -344,10 +344,11 @@ type keeper_list_row_shape =
   | Detail_row
 
 let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
-  let load_profile keeper =
-    Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+  let load_declaration keeper =
+    Keeper_types_profile.load_keeper_declaration_for_base_path
       ~base_path:config.Workspace.base_path keeper
   in
+  let group_of_declaration declaration = declaration.Keeper_types_profile.declared_group in
   let effective_meta, persisted_meta, profile_group =
     match
       Keeper_stored_meta.read config name ~read_file:(fun () ->
@@ -356,24 +357,24 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
     with
     | Error err ->
         let group =
-          match load_profile name with
-          | Ok defaults -> Some defaults.Keeper_types_profile.group
-          | Error _ -> None
+          Result.to_option (load_declaration name) |> Option.map group_of_declaration
         in
         Error err, None, group
     | Ok None -> Ok None, None, None
     | Ok (Some persisted) ->
-        (match load_profile persisted.name with
+        let declaration = load_declaration persisted.name in
+        let group = Result.to_option declaration |> Option.map group_of_declaration in
+        (match Result.bind declaration (fun declaration -> declaration.profile_defaults) with
          | Error error ->
              Error
                (Printf.sprintf
                   "invalid keeper profile for keeper %s: %s"
                   persisted.name
                   (Keeper_types_profile.keeper_toml_load_error_to_string error)),
-             Some persisted, None
+             Some persisted, group
          | Ok defaults ->
              let resolved = Keeper_meta_contract.effective_meta_of_profile_defaults defaults persisted in
-             Result.map Option.some resolved, Some persisted, Some defaults.group)
+             Result.map Option.some resolved, Some persisted, group)
   in
   match effective_meta with
   | Error err ->

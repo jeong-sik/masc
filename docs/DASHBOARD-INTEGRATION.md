@@ -26,7 +26,8 @@ status: reference
 - `GET /api/v1/dashboard/keeper-groups`
   - Returns `groups` in the same format from the current Keeper declarations.
     `configured_keeper_names` includes every discovered Keeper name, including
-    declarations whose group could not be read.
+    declarations whose group could not be read. A parsed group is shown even
+    when the declaration still needs instructions before execution.
 - `GET /api/v1/dashboard/project-snapshot`
   - journey / agents / shared project snapshot
   - goal navigator runtime status

@@ -291,8 +291,8 @@ let keeper_groups_json (keepers : (string * string option) list) : Yojson.Safe.t
 let keeper_groups_of_snapshot snapshot configured_names =
   configured_names
   |> List.filter_map (fun name ->
-       match Keeper_types_profile.snapshot_profile_defaults snapshot name with
-       | Ok defaults -> Some (name, defaults.group)
+       match Keeper_types_profile.snapshot_keeper_declaration snapshot name with
+       | Ok declaration -> Some (name, declaration.declared_group)
        | Error _ -> None)
   |> keeper_groups_json
 ;;

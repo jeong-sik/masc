@@ -88,11 +88,77 @@ let served_path path =
     Some (Media_token (rest media_path_prefix))
   else None
 
+let strip_query path =
+  match String.index_opt path '?' with
+  | Some idx -> String.sub path 0 idx
+  | None -> path
+
 let is_attachment_path path = Option.is_some (served_path path)
+
+let is_attachment_store_path path =
+  let base = strip_query (String.trim path) in
+  match served_path base with
+  | Some (Attachment_id rest) ->
+      let id_seg =
+        match String.index_opt rest '/' with
+        | Some idx -> String.sub rest 0 idx
+        | None -> rest
+      in
+      not (String.equal id_seg "")
+  | Some (Media_token _) | None -> false
 
 let attachment_path id = attachment_path_prefix ^ percent_encode (String.trim id)
 
 let attachment_meta_path id = attachment_path id ^ "/meta"
+
+let canonical_attachment_base_path raw =
+  let base = strip_query (String.trim raw) in
+  if String.starts_with ~prefix:attachment_path_prefix base then
+    let plen = String.length attachment_path_prefix in
+    let rest = String.sub base plen (String.length base - plen) in
+    let id_seg =
+      match String.index_opt rest '/' with
+      | Some idx -> String.sub rest 0 idx
+      | None -> rest
+    in
+    attachment_path_prefix ^ id_seg
+  else if String.starts_with ~prefix:media_path_prefix base then base
+  else if String.length base > 0 && Char.equal base.[0] '/' then base
+  else if String.equal base "" then ""
+  else attachment_path base
+
+let attachment_rendition_path raw =
+  canonical_attachment_base_path raw ^ "/rendition"
+
+let attachment_page_path ?max_px ~page raw =
+  let p = Int.max 1 page in
+  let base =
+    Printf.sprintf "%s/pages/%d" (canonical_attachment_base_path raw) p
+  in
+  match max_px with
+  | Some px when px > 0 -> Printf.sprintf "%s?max_px=%d" base px
+  | Some _ | None -> base
+
+let attachment_rendition_pdf_path ?(download = false) raw =
+  let base = canonical_attachment_base_path raw ^ "/rendition.pdf" in
+  if download then base ^ "?download=1" else base
+
+let attachment_text_path raw = canonical_attachment_base_path raw ^ "/text"
+
+let is_document_page_path path =
+  let base = strip_query (String.trim path) in
+  if not (String.starts_with ~prefix:attachment_path_prefix base) then false
+  else
+    let plen = String.length attachment_path_prefix in
+    let rest = String.sub base plen (String.length base - plen) in
+    match String.split_on_char '/' rest with
+    | [ id; "pages"; page_str ] ->
+        (not (String.equal id ""))
+        &&
+        (match int_of_string_opt page_str with
+        | Some n -> n >= 1 && String.equal (Int.to_string n) page_str
+        | None -> false)
+    | [ _; _; _ ] | [] | [ _ ] | [ _; _ ] | _ :: _ :: _ :: _ :: _ -> false
 
 let encode_filename_header raw =
   let trimmed = String.trim raw in
@@ -106,11 +172,6 @@ let encode_filename_header raw =
         if code >= 0x20 && code <> 0x7F then Buffer.add_char clean c)
       base;
     percent_encode (String.trim (Buffer.contents clean))
-
-let strip_query path =
-  match String.index_opt path '?' with
-  | Some idx -> String.sub path 0 idx
-  | None -> path
 
 let attachment_render_path ?format ?max_px ?(download = false) path =
   if not (is_attachment_path path) then path
@@ -137,7 +198,79 @@ let normalize_mime mime =
   | "audio/x-wav" | "audio/wave" -> "audio/wav"
   | "audio/x-m4a" -> "audio/mp4"
   | "video/x-m4v" -> "video/mp4"
+  | "application/haansofthwp"
+  | "application/vnd.hancom.hwp"
+  | "application/vnd.haansoft-hwp"
+  | "application/x-hwp-v5" ->
+      Document_format.wire_mime Document_format.Hwp
+  | "application/hwpx"
+  | "application/x-hwpx"
+  | "application/vnd.hancom.hwpx"
+  | "application/vnd.hancom.hwpx+zip" ->
+      Document_format.wire_mime Document_format.Hwpx
   | other -> other
+
+type document_format =
+  | Doc_pdf
+  | Doc_hwp
+  | Doc_hwpx
+  | Doc_doc
+  | Doc_docx
+  | Doc_xls
+  | Doc_xlsx
+  | Doc_ppt
+  | Doc_pptx
+
+let document_format_of_media = function
+  | Document_format.Pdf -> Doc_pdf
+  | Document_format.Hwp -> Doc_hwp
+  | Document_format.Hwpx -> Doc_hwpx
+  | Document_format.Doc -> Doc_doc
+  | Document_format.Docx -> Doc_docx
+  | Document_format.Xls -> Doc_xls
+  | Document_format.Xlsx -> Doc_xlsx
+  | Document_format.Ppt -> Doc_ppt
+  | Document_format.Pptx -> Doc_pptx
+
+let document_format_of_mime mime =
+  Option.map document_format_of_media
+    (Document_format.of_wire_mime (normalize_mime mime))
+
+let is_document_mime mime = Option.is_some (document_format_of_mime mime)
+
+let format_token_of_document_format = function
+  | Doc_pdf -> "pdf"
+  | Doc_hwp -> "hwp"
+  | Doc_hwpx -> "hwpx"
+  | Doc_doc -> "doc"
+  | Doc_docx -> "docx"
+  | Doc_xls -> "xls"
+  | Doc_xlsx -> "xlsx"
+  | Doc_ppt -> "ppt"
+  | Doc_pptx -> "pptx"
+
+let equal_document_format a b =
+  String.equal
+    (format_token_of_document_format a)
+    (format_token_of_document_format b)
+
+let document_format_of_token raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "pdf" -> Some Doc_pdf
+  | "hwp" -> Some Doc_hwp
+  | "hwpx" -> Some Doc_hwpx
+  | "doc" -> Some Doc_doc
+  | "docx" -> Some Doc_docx
+  | "xls" -> Some Doc_xls
+  | "xlsx" -> Some Doc_xlsx
+  | "ppt" -> Some Doc_ppt
+  | "pptx" -> Some Doc_pptx
+  | _ -> None
+
+let document_format_badge mime =
+  match document_format_of_mime mime with
+  | Some fmt -> String.uppercase_ascii (format_token_of_document_format fmt)
+  | None -> "DOC"
 
 let is_raster_image_mime mime =
   match normalize_mime mime with
@@ -181,14 +314,13 @@ let extension_of_mime mime =
      | "video/quicktime" -> ".mov"
      | _ -> ".bin")
 
-let extension_mime_opt filename =
+let non_document_extension_mime_opt filename =
   let ext = String.lowercase_ascii (Filename.extension filename) in
   match ext with
   | ".png" -> Some "image/png"
   | ".jpg" | ".jpeg" -> Some "image/jpeg"
   | ".webp" -> Some "image/webp"
   | ".gif" -> Some "image/gif"
-  | ".pdf" -> Some "application/pdf"
   | ".mp3" -> Some "audio/mpeg"
   | ".wav" -> Some "audio/wav"
   | ".ogg" | ".oga" -> Some "audio/ogg"
@@ -200,8 +332,13 @@ let extension_mime_opt filename =
   | ".webm" -> Some "video/webm"
   | _ -> None
 
+let supported_document_extensions =
+  List.map Document_format.extension Document_format.all
+
 let has_supported_media_extension path =
-  Option.is_some (extension_mime_opt path)
+  let ext = String.lowercase_ascii (Filename.extension path) in
+  Option.is_some (non_document_extension_mime_opt path)
+  || List.exists (String.equal ext) supported_document_extensions
 
 let starts_with_at ~offset ~prefix s =
   let plen = String.length prefix in
@@ -354,9 +491,15 @@ let looks_like_forbidden_markup bytes =
   || String.starts_with ~prefix:"<!doctype html" prefix
   || String.starts_with ~prefix:"<html" prefix
 
-let sniff_magic bytes =
+type sniff_result =
+  | Sniff_ok of string
+  | Sniff_encrypted of document_format option
+  | Sniff_forbidden_markup
+  | Sniff_unsupported
+
+let sniff_non_document_magic bytes =
   let len = String.length bytes in
-  if len = 0 || looks_like_forbidden_markup bytes then None
+  if len = 0 then None
   else if len >= 8 && starts_with_at ~offset:0 ~prefix:"\137PNG\r\n\026\n" bytes then
     Some "image/png"
   else if
@@ -375,8 +518,6 @@ let sniff_magic bytes =
     && starts_with_at ~offset:0 ~prefix:"RIFF" bytes
     && starts_with_at ~offset:8 ~prefix:"WEBP" bytes
   then Some "image/webp"
-  else if len >= 5 && starts_with_at ~offset:0 ~prefix:"%PDF-" bytes then
-    Some "application/pdf"
   else if
     len >= 12
     && starts_with_at ~offset:0 ~prefix:"RIFF" bytes
@@ -399,12 +540,30 @@ let sniff_magic bytes =
             then Some "audio/mpeg"
             else None)
 
-let sniff_mime ?filename bytes =
-  if String.length bytes = 0 || looks_like_forbidden_markup bytes then None
+let sniff_attachment ?filename bytes =
+  if String.length bytes = 0 then Sniff_unsupported
+  else if looks_like_forbidden_markup bytes then Sniff_forbidden_markup
   else
-    match sniff_magic bytes with
-    | Some _ as m -> m
-    | None -> Option.bind filename extension_mime_opt
+    match Media_format.detect bytes with
+    | Media_format.Document fmt -> Sniff_ok (Document_format.wire_mime fmt)
+    | Media_format.Encrypted fmt_opt ->
+        Sniff_encrypted (Option.map document_format_of_media fmt_opt)
+    | Media_format.Unknown
+        (Media_format.Zip_package _ | Media_format.Compound_file _) ->
+        (* Unrecognized ZIP or OLE2 container: never misclassify via filename. *)
+        Sniff_unsupported
+    | Media_format.Unknown Media_format.No_document_signature -> (
+        match sniff_non_document_magic bytes with
+        | Some mime -> Sniff_ok mime
+        | None -> (
+            match Option.bind filename non_document_extension_mime_opt with
+            | Some mime -> Sniff_ok mime
+            | None -> Sniff_unsupported))
+
+let sniff_mime ?filename bytes =
+  match sniff_attachment ?filename bytes with
+  | Sniff_ok mime -> Some mime
+  | Sniff_encrypted _ | Sniff_forbidden_markup | Sniff_unsupported -> None
 
 let hex_digit_val c =
   match c with
@@ -499,7 +658,14 @@ let normalize_pasted_path raw =
     then Some cleaned
     else None
 
-let sniff_file_header path =
+let looks_like_document_container_prefix bytes =
+  let len = String.length bytes in
+  (len >= 4 && starts_with_at ~offset:0 ~prefix:"PK\003\004" bytes)
+  || (len >= 8
+     && starts_with_at ~offset:0
+          ~prefix:"\208\207\017\224\161\177\026\225" bytes)
+
+let sniff_file_contents path ~file_size =
   match open_in_bin path with
   | exception Sys_error _ -> None
   | ch ->
@@ -511,26 +677,44 @@ let sniff_file_header path =
             try input ch buf 0 512 with Sys_error _ -> 0
           in
           if n <= 0 then None
-          else sniff_magic (Bytes.sub_string buf 0 n))
+          else
+            let head = Bytes.sub_string buf 0 n in
+            if
+              looks_like_document_container_prefix head
+              && Int64.compare file_size (Int64.of_int max_non_video_upload_bytes) <= 0
+            then
+              let total = Int64.to_int file_size in
+              if total <= n then sniff_mime head
+              else
+                let rest_len = total - n in
+                let full = Bytes.create total in
+                Bytes.blit_string head 0 full 0 n;
+                match really_input ch full n rest_len with
+                | () -> sniff_mime (Bytes.unsafe_to_string full)
+                | exception (End_of_file | Sys_error _) -> None
+            else sniff_mime head)
 
 let resolve_local_media_file raw =
   match normalize_pasted_path raw with
   | None -> None
   | Some path -> (
-      let is_non_empty_file =
+      let file_size_opt =
         try
-          Sys.file_exists path
-          && (not (Sys.is_directory path))
-          && In_channel.with_open_bin path (fun ch ->
-                 Int64.compare (In_channel.length ch) 0L > 0)
-        with Sys_error _ -> false
+          if Sys.file_exists path && not (Sys.is_directory path) then
+            In_channel.with_open_bin path (fun ch ->
+                let len = In_channel.length ch in
+                if Int64.compare len 0L > 0 then Some len else None)
+          else None
+        with Sys_error _ -> None
       in
-      if not is_non_empty_file then None
-      else if has_supported_media_extension path then Some path
-      else
-        match sniff_file_header path with
-        | Some _ -> Some path
-        | None -> None)
+      match file_size_opt with
+      | None -> None
+      | Some file_size ->
+          if has_supported_media_extension path then Some path
+          else
+            match sniff_file_contents path ~file_size with
+            | Some _ -> Some path
+            | None -> None)
 
 (* Splits a paste at line breaks and at the spaces a shell would split on: a
    space that is neither escaped nor inside quotes. Each word keeps its quotes
@@ -736,3 +920,338 @@ let format_chip (a : t) =
         if String.equal sz "" then "" else " " ^ sz
   in
   Printf.sprintf "[%s: %s%s]" prefix name detail
+
+(* --- Document rendition wire decoders (RFC §3.3 / §3.4) ------------------ *)
+
+type rendition_renderer = {
+  runtime : string;
+  image_digest : string;
+  revision : string;
+}
+
+type page_box = {
+  index : int;
+  width_pt : float;
+  height_pt : float;
+}
+
+type page_image = {
+  index : int;
+  png_sha256 : string;
+  width_px : int;
+  height_px : int;
+}
+
+type rendition_pages =
+  | Pages_from_pdf of { boxes : page_box list; first : page_image }
+  | Pages_prerendered of { images : page_image list }
+
+type rendition_pdf =
+  | Pdf_ready of { sha256 : string }
+  | Pdf_on_request
+
+type rendition_text =
+  | Text_extracted of { sha256 : string }
+  | Text_builtin_pdf_reader
+
+type rendition = {
+  source_sha256 : string;
+  renderer : rendition_renderer;
+  format : document_format;
+  page_count : int;
+  pages : rendition_pages;
+  pdf : rendition_pdf;
+  text : rendition_text;
+}
+
+type rendition_refusal =
+  | Refusal_corrupt of { evidence : string }
+  | Refusal_empty_document
+  | Refusal_output_too_large of { bytes : int }
+
+type rendition_unavailable =
+  | Unavailable_engine_unreachable of { fault : string; detail : string }
+  | Unavailable_image_missing of { setup_command : string }
+  | Unavailable_spawn_failed of { detail : string }
+  | Unavailable_timed_out
+  | Unavailable_output_invalid of { detail : string }
+  | Unavailable_cancelled
+
+type rendition_outcome =
+  | Rendition_rendered of rendition
+  | Rendition_refused of rendition_refusal
+  | Rendition_unavailable of rendition_unavailable
+
+let equal_rendition_renderer (a : rendition_renderer) (b : rendition_renderer) =
+  String.equal a.runtime b.runtime
+  && String.equal a.image_digest b.image_digest
+  && String.equal a.revision b.revision
+
+let equal_page_box (a : page_box) (b : page_box) =
+  Int.equal a.index b.index
+  && Float.equal a.width_pt b.width_pt
+  && Float.equal a.height_pt b.height_pt
+
+let equal_page_image (a : page_image) (b : page_image) =
+  Int.equal a.index b.index
+  && String.equal a.png_sha256 b.png_sha256
+  && Int.equal a.width_px b.width_px
+  && Int.equal a.height_px b.height_px
+
+let equal_rendition_pages a b =
+  match a, b with
+  | Pages_from_pdf a, Pages_from_pdf b ->
+      List.equal equal_page_box a.boxes b.boxes
+      && equal_page_image a.first b.first
+  | Pages_prerendered a, Pages_prerendered b ->
+      List.equal equal_page_image a.images b.images
+  | Pages_from_pdf _, Pages_prerendered _
+  | Pages_prerendered _, Pages_from_pdf _ ->
+      false
+
+let equal_rendition_pdf a b =
+  match a, b with
+  | Pdf_ready a, Pdf_ready b -> String.equal a.sha256 b.sha256
+  | Pdf_on_request, Pdf_on_request -> true
+  | Pdf_ready _, Pdf_on_request | Pdf_on_request, Pdf_ready _ -> false
+
+let equal_rendition_text a b =
+  match a, b with
+  | Text_extracted a, Text_extracted b -> String.equal a.sha256 b.sha256
+  | Text_builtin_pdf_reader, Text_builtin_pdf_reader -> true
+  | Text_extracted _, Text_builtin_pdf_reader
+  | Text_builtin_pdf_reader, Text_extracted _ ->
+      false
+
+let equal_rendition (a : rendition) (b : rendition) =
+  String.equal a.source_sha256 b.source_sha256
+  && equal_rendition_renderer a.renderer b.renderer
+  && equal_document_format a.format b.format
+  && Int.equal a.page_count b.page_count
+  && equal_rendition_pages a.pages b.pages
+  && equal_rendition_pdf a.pdf b.pdf
+  && equal_rendition_text a.text b.text
+
+let equal_rendition_refusal a b =
+  match a, b with
+  | Refusal_corrupt a, Refusal_corrupt b -> String.equal a.evidence b.evidence
+  | Refusal_empty_document, Refusal_empty_document -> true
+  | Refusal_output_too_large a, Refusal_output_too_large b ->
+      Int.equal a.bytes b.bytes
+  | Refusal_corrupt _, (Refusal_empty_document | Refusal_output_too_large _)
+  | Refusal_empty_document, (Refusal_corrupt _ | Refusal_output_too_large _)
+  | Refusal_output_too_large _, (Refusal_corrupt _ | Refusal_empty_document) ->
+      false
+
+let equal_rendition_unavailable a b =
+  match a, b with
+  | Unavailable_engine_unreachable a, Unavailable_engine_unreachable b ->
+      String.equal a.fault b.fault && String.equal a.detail b.detail
+  | Unavailable_image_missing a, Unavailable_image_missing b ->
+      String.equal a.setup_command b.setup_command
+  | Unavailable_spawn_failed a, Unavailable_spawn_failed b ->
+      String.equal a.detail b.detail
+  | Unavailable_timed_out, Unavailable_timed_out -> true
+  | Unavailable_output_invalid a, Unavailable_output_invalid b ->
+      String.equal a.detail b.detail
+  | Unavailable_cancelled, Unavailable_cancelled -> true
+  | ( Unavailable_engine_unreachable _
+    , ( Unavailable_image_missing _
+      | Unavailable_spawn_failed _
+      | Unavailable_timed_out
+      | Unavailable_output_invalid _
+      | Unavailable_cancelled ) )
+  | ( Unavailable_image_missing _
+    , ( Unavailable_engine_unreachable _
+      | Unavailable_spawn_failed _
+      | Unavailable_timed_out
+      | Unavailable_output_invalid _
+      | Unavailable_cancelled ) )
+  | ( Unavailable_spawn_failed _
+    , ( Unavailable_engine_unreachable _
+      | Unavailable_image_missing _
+      | Unavailable_timed_out
+      | Unavailable_output_invalid _
+      | Unavailable_cancelled ) )
+  | ( Unavailable_timed_out
+    , ( Unavailable_engine_unreachable _
+      | Unavailable_image_missing _
+      | Unavailable_spawn_failed _
+      | Unavailable_output_invalid _
+      | Unavailable_cancelled ) )
+  | ( Unavailable_output_invalid _
+    , ( Unavailable_engine_unreachable _
+      | Unavailable_image_missing _
+      | Unavailable_spawn_failed _
+      | Unavailable_timed_out
+      | Unavailable_cancelled ) )
+  | ( Unavailable_cancelled
+    , ( Unavailable_engine_unreachable _
+      | Unavailable_image_missing _
+      | Unavailable_spawn_failed _
+      | Unavailable_timed_out
+      | Unavailable_output_invalid _ ) ) ->
+      false
+
+let equal_rendition_outcome a b =
+  match a, b with
+  | Rendition_rendered a, Rendition_rendered b -> equal_rendition a b
+  | Rendition_refused a, Rendition_refused b -> equal_rendition_refusal a b
+  | Rendition_unavailable a, Rendition_unavailable b ->
+      equal_rendition_unavailable a b
+  | Rendition_rendered _, (Rendition_refused _ | Rendition_unavailable _)
+  | Rendition_refused _, (Rendition_rendered _ | Rendition_unavailable _)
+  | Rendition_unavailable _, (Rendition_rendered _ | Rendition_refused _) ->
+      false
+
+let required_positive_int_field json key =
+  let* n = required_int_field json key in
+  if n >= 1 then Ok n
+  else Error (Printf.sprintf "field '%s' must be a positive integer" key)
+
+let required_positive_float_field json key =
+  match required_member json key with
+  | Error _ as err -> err
+  | Ok (`Float f) when Float.is_finite f && f > 0.0 -> Ok f
+  | Ok (`Int i) when i > 0 -> Ok (float_of_int i)
+  | Ok other -> field_type_error key "positive number" other
+
+let decode_rendition_renderer json =
+  let* runtime = required_nonempty_string_field json "runtime" in
+  let* image_digest = required_nonempty_string_field json "image_digest" in
+  let* revision = required_nonempty_string_field json "revision" in
+  Ok { runtime; image_digest; revision }
+
+let decode_page_box json =
+  let* index = required_positive_int_field json "index" in
+  let* width_pt = required_positive_float_field json "width_pt" in
+  let* height_pt = required_positive_float_field json "height_pt" in
+  Ok ({ index; width_pt; height_pt } : page_box)
+
+let decode_page_image json =
+  let* index = required_positive_int_field json "index" in
+  let* png_sha256 = required_nonempty_string_field json "png_sha256" in
+  let* width_px = required_positive_int_field json "width_px" in
+  let* height_px = required_positive_int_field json "height_px" in
+  Ok ({ index; png_sha256; width_px; height_px } : page_image)
+
+let decode_rendition_pages json =
+  let* kind = required_nonempty_string_field json "kind" in
+  match kind with
+  | "from_pdf" ->
+      let* raw_boxes = required_list_field json "boxes" in
+      let* boxes = decode_list "boxes" decode_page_box raw_boxes in
+      if boxes = [] then Error "rendition pages.boxes must not be empty"
+      else
+        let* first_obj = required_object_field json "first" in
+        let* first = decode_page_image first_obj in
+        Ok (Pages_from_pdf { boxes; first })
+  | "prerendered" ->
+      let* raw_images = required_list_field json "images" in
+      let* images = decode_list "images" decode_page_image raw_images in
+      if images = [] then Error "rendition pages.images must not be empty"
+      else Ok (Pages_prerendered { images })
+  | other -> Error ("unknown rendition pages kind: " ^ other)
+
+let decode_rendition_pdf json =
+  let* kind = required_nonempty_string_field json "kind" in
+  match kind with
+  | "ready" ->
+      let* sha256 = required_nonempty_string_field json "sha256" in
+      Ok (Pdf_ready { sha256 })
+  | "on_request" -> Ok Pdf_on_request
+  | other -> Error ("unknown rendition pdf kind: " ^ other)
+
+let decode_rendition_text json =
+  let* kind = required_nonempty_string_field json "kind" in
+  match kind with
+  | "extracted" ->
+      let* sha256 = required_nonempty_string_field json "sha256" in
+      Ok (Text_extracted { sha256 })
+  | "builtin_pdf_reader" -> Ok Text_builtin_pdf_reader
+  | other -> Error ("unknown rendition text kind: " ^ other)
+
+let decode_rendition json =
+  let* source_sha256 = required_nonempty_string_field json "source_sha256" in
+  let* renderer_obj = required_object_field json "renderer" in
+  let* renderer = decode_rendition_renderer renderer_obj in
+  let* fmt_raw = required_nonempty_string_field json "format" in
+  let* format =
+    match document_format_of_token fmt_raw with
+    | Some fmt -> Ok fmt
+    | None -> Error ("unknown rendition document format: " ^ fmt_raw)
+  in
+  let* page_count = required_positive_int_field json "page_count" in
+  let* pages_obj = required_object_field json "pages" in
+  let* pages = decode_rendition_pages pages_obj in
+  let actual_pages =
+    match pages with
+    | Pages_from_pdf { boxes; _ } -> List.length boxes
+    | Pages_prerendered { images } -> List.length images
+  in
+  if actual_pages <> page_count then
+    Error
+      (Printf.sprintf "rendition page_count (%d) does not match pages length (%d)"
+         page_count actual_pages)
+  else
+    let* pdf_obj = required_object_field json "pdf" in
+    let* pdf = decode_rendition_pdf pdf_obj in
+    let* text_obj = required_object_field json "text" in
+    let* text = decode_rendition_text text_obj in
+    Ok { source_sha256; renderer; format; page_count; pages; pdf; text }
+
+let decode_rendition_refusal json =
+  let* kind = required_nonempty_string_field json "kind" in
+  match kind with
+  | "corrupt" ->
+      let* evidence = required_string_field json "evidence" in
+      Ok (Refusal_corrupt { evidence })
+  | "empty_document" -> Ok Refusal_empty_document
+  | "output_too_large" ->
+      let* bytes = required_nonnegative_int_field json "bytes" in
+      Ok (Refusal_output_too_large { bytes })
+  | other -> Error ("unknown rendition refusal kind: " ^ other)
+
+let decode_rendition_unavailable json =
+  let* kind = required_nonempty_string_field json "kind" in
+  match kind with
+  | "engine_unreachable" ->
+      let* fault = required_nonempty_string_field json "fault" in
+      let* detail = required_string_field json "detail" in
+      Ok (Unavailable_engine_unreachable { fault; detail })
+  | "image_missing" ->
+      let* setup_command = required_nonempty_string_field json "setup_command" in
+      Ok (Unavailable_image_missing { setup_command })
+  | "spawn_failed" ->
+      let* detail = required_string_field json "detail" in
+      Ok (Unavailable_spawn_failed { detail })
+  | "timed_out" -> Ok Unavailable_timed_out
+  | "output_invalid" ->
+      let* detail = required_string_field json "detail" in
+      Ok (Unavailable_output_invalid { detail })
+  | "cancelled" -> Ok Unavailable_cancelled
+  | other -> Error ("unknown rendition unavailable kind: " ^ other)
+
+let decode_rendition_outcome json =
+  let* status = required_nonempty_string_field json "status" in
+  match status with
+  | "rendered" ->
+      let* r_obj = required_object_field json "rendition" in
+      let* r = decode_rendition r_obj in
+      Ok (Rendition_rendered r)
+  | "refused" ->
+      let* r_obj = required_object_field json "refusal" in
+      let* r = decode_rendition_refusal r_obj in
+      Ok (Rendition_refused r)
+  | "unavailable" ->
+      let* u_obj = required_object_field json "unavailable" in
+      let* u = decode_rendition_unavailable u_obj in
+      Ok (Rendition_unavailable u)
+  | other -> Error ("unknown rendition status: " ^ other)
+
+let decode_rendition_response json =
+  let* _, body = unwrap_v2_or_raw json in
+  match optional_object_field body "data" with
+  | Ok (Some data_obj) -> decode_rendition_outcome data_obj
+  | Ok None -> decode_rendition_outcome body
+  | Error _ as err -> err

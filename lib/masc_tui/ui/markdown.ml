@@ -63,7 +63,12 @@ type embed_shown =
   | Embed_video of { label : string; attachment : string; poster : embed_image option }
   | Embed_midi of { label : string; attachment : string }
   | Embed_youtube of { video_id : string; start_s : int option; label : string option }
-  | Embed_document of { label : string; attachment : string; format_badge : string }
+  | Embed_document of {
+      label : string;
+      attachment : string;
+      format_badge : string;
+      preview : embed_image option;
+    }
   | Embed_note of string
 
 type embed = { raw : string; shown : embed_shown }
@@ -407,7 +412,7 @@ let inline_rows ~(theme : Theme.t) ~defs ~osc8 ~embeds ~(base : Style.t) inline 
                   | Some _ | None -> "[YT] " ^ video_id
                 in
                 emit (link_style style) (Some uri) shown
-            | Embed_document { label; attachment; format_badge } ->
+            | Embed_document { label; attachment; format_badge; preview = _ } ->
                 let shown =
                   if String.equal (String.trim label) "" then attachment else label
                 in
@@ -770,6 +775,98 @@ let headings raw =
   in
   Folder.fold_doc (Folder.make ~block ()) [] doc |> List.rev
 
+let image_dest_of_node defs node =
+  match Inline.Link.reference_definition defs node with
+  | Some (Cmarkit.Link_definition.Def (definition, _)) ->
+      Option.map fst (Cmarkit.Link_definition.dest definition)
+  | _ -> None
+
+let strip_callout_inline (inline : Cmarkit.Inline.t) =
+  let drop_leading_break = function
+    | Inline.Break _ :: rest -> rest
+    | xs -> xs
+  in
+  let split_first_line text =
+    match String.index_opt text '\n' with
+    | None -> (text, None)
+    | Some idx ->
+        let first = String.sub text 0 idx in
+        let rest = String.sub text (idx + 1) (String.length text - idx - 1) in
+        (first, if String.equal rest "" then None else Some rest)
+  in
+  match inline with
+  | Inline.Text (text, meta) -> (
+      let first, rest = split_first_line text in
+      match parse_callout_marker first with
+      | None -> None
+      | Some kind ->
+          let rem = Option.map (fun r -> Inline.Text (r, meta)) rest in
+          Some (kind, rem))
+  | Inline.Inlines (Inline.Text (text, tmeta) :: tail, meta) -> (
+      let first, rest = split_first_line text in
+      match parse_callout_marker first with
+      | None -> None
+      | Some kind ->
+          let rem_nodes =
+            match rest with
+            | Some r -> Inline.Text (r, tmeta) :: tail
+            | None -> drop_leading_break tail
+          in
+          let rem =
+            match rem_nodes with
+            | [] -> None
+            | nodes -> Some (Inline.Inlines (nodes, meta))
+          in
+          Some (kind, rem))
+  | _ -> None
+
+let callout_of_quote inner_block =
+  match inner_block with
+  | Block.Paragraph (p, _) -> (
+      match strip_callout_inline (Block.Paragraph.inline p) with
+      | Some (kind, rem) -> Some (kind, rem, [])
+      | None -> None)
+  | Block.Blocks (Block.Paragraph (p, _) :: rest, _) -> (
+      match strip_callout_inline (Block.Paragraph.inline p) with
+      | Some (kind, rem) -> Some (kind, rem, rest)
+      | None -> None)
+  | _ -> None
+
+let standalone_image_targets raw =
+  if not (safe_link_depth raw) then []
+  else
+    let locs = String.contains raw '|' || String.contains raw '[' in
+    let doc = Cmarkit.Doc.of_string ~strict:false ~locs raw in
+    let defs = Cmarkit.Doc.defs doc in
+    let rev_targets = ref [] in
+    let rec walk = function
+      | Block.Blocks (blocks, _) -> List.iter walk blocks
+      | Block.Paragraph (p, meta) -> (
+          match table_without_outer_pipes ~defs raw meta with
+          | Some table -> walk table
+          | None -> (
+              match Block.Paragraph.inline p with
+              | Inline.Image (node, _) ->
+                  Option.iter
+                    (fun dest -> rev_targets := dest :: !rev_targets)
+                    (image_dest_of_node defs node)
+              | _ -> ()))
+      | Block.Block_quote (quote, _) -> (
+          let inner_block = Block.Block_quote.block quote in
+          match callout_of_quote inner_block with
+          | Some (_, _, rest_blocks) -> List.iter walk rest_blocks
+          | None -> walk inner_block)
+      | Block.List (items, _) ->
+          List.iter
+            (fun (item, _) -> walk (Block.List_item.block item))
+            (Block.List'.items items)
+      | Block.Ext_footnote_definition (footnote, _) ->
+          walk (Block.Footnote.block footnote)
+      | _ -> ()
+    in
+    walk (Cmarkit.Doc.block doc);
+    List.rev !rev_targets
+
 let render_document ~(theme : Theme.t) ~width ~osc8 ~embeds ~(base_style : Style.t) raw =
   let bg = base_style.bg in
   let muted_style = Typography.whisper ~bg ~italic:false theme in
@@ -834,20 +931,20 @@ let render_document ~(theme : Theme.t) ~width ~osc8 ~embeds ~(base_style : Style
      retained image covers once it loads. Until then, or when it cannot be
      drawn, the first of them shows [fallback]. *)
   let paragraph_image inline =
-    let image_path node =
-      match Inline.Link.reference_definition defs node with
-      | Some (Cmarkit.Link_definition.Def (definition, _)) ->
-          Option.map fst (Cmarkit.Link_definition.dest definition)
-      | _ -> None
-    in
     List.find_map
       (fun (embed : embed) ->
         match (embed.shown, inline) with
-        | (Embed_image image | Embed_video { poster = Some image; _ }), Inline.Text (text, _)
+        | ( Embed_image image
+          | Embed_video { poster = Some image; _ }
+          | Embed_document { preview = Some image; _ } ),
+          Inline.Text (text, _)
           when image.rows > 0 && String.equal (String.trim text) embed.raw ->
             Some image
-        | (Embed_image image | Embed_video { poster = Some image; _ }), Inline.Image (node, _)
-          when image.rows > 0 && Option.equal String.equal (image_path node) (Some embed.raw) ->
+        | ( Embed_image image
+          | Embed_video { poster = Some image; _ }
+          | Embed_document { preview = Some image; _ } ),
+          Inline.Image (node, _)
+          when image.rows > 0 && Option.equal String.equal (image_dest_of_node defs node) (Some embed.raw) ->
             Some image
         | ( ( Embed_image _
             | Embed_video _
@@ -1141,59 +1238,8 @@ let render_document ~(theme : Theme.t) ~width ~osc8 ~embeds ~(base_style : Style
                 draw_inlines layout inline;
                 Option.iter (draw_embedded_image layout) (inline_image_def defs inline)))
     | Block.Block_quote (quote, _) -> (
-        let strip_callout_inline (inline : Cmarkit.Inline.t) =
-          let drop_leading_break = function
-            | Inline.Break _ :: rest -> rest
-            | xs -> xs
-          in
-          let split_first_line text =
-            match String.index_opt text '\n' with
-            | None -> (text, None)
-            | Some idx ->
-                let first = String.sub text 0 idx in
-                let rest = String.sub text (idx + 1) (String.length text - idx - 1) in
-                (first, if String.equal rest "" then None else Some rest)
-          in
-          match inline with
-          | Inline.Text (text, meta) -> (
-              let first, rest = split_first_line text in
-              match parse_callout_marker first with
-              | None -> None
-              | Some kind ->
-                  let rem = Option.map (fun r -> Inline.Text (r, meta)) rest in
-                  Some (kind, rem))
-          | Inline.Inlines (Inline.Text (text, tmeta) :: tail, meta) -> (
-              let first, rest = split_first_line text in
-              match parse_callout_marker first with
-              | None -> None
-              | Some kind ->
-                  let rem_nodes =
-                    match rest with
-                    | Some r -> Inline.Text (r, tmeta) :: tail
-                    | None -> drop_leading_break tail
-                  in
-                  let rem =
-                    match rem_nodes with
-                    | [] -> None
-                    | nodes -> Some (Inline.Inlines (nodes, meta))
-                  in
-                  Some (kind, rem))
-          | _ -> None
-        in
         let inner_block = Block.Block_quote.block quote in
-        let callout =
-          match inner_block with
-          | Block.Paragraph (p, _) -> (
-              match strip_callout_inline (Block.Paragraph.inline p) with
-              | Some (kind, rem) -> Some (kind, rem, [])
-              | None -> None)
-          | Block.Blocks (Block.Paragraph (p, _) :: rest, _) -> (
-              match strip_callout_inline (Block.Paragraph.inline p) with
-              | Some (kind, rem) -> Some (kind, rem, rest)
-              | None -> None)
-          | _ -> None
-        in
-        match callout with
+        match callout_of_quote inner_block with
         | Some (kind, first_inline_opt, rest_blocks) ->
             let badge_style, badge_label =
               match kind with

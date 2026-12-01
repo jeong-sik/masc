@@ -2157,6 +2157,338 @@ let test_rich_media_pele_alphatex_and_playback () =
        (Media_player.plan_youtube_open ~os:Media_player.Os_macos
           ~resolve:resolve_macos ~video_id:"dQw4w9WgXcQ" ~start_s:(-5) ()))
 
+(* --- 15. Wave 2 A-L3 L1: 9-format Media_format sniffing, rendition wire decoders, Embed_document --- *)
+
+let make_test_zip members =
+  let add archive (path, data) =
+    match Zipc.File.deflate_of_binary_string data with
+    | Error msg -> fail ("zipc deflate failed: " ^ msg)
+    | Ok file -> (
+        match Zipc.Member.make ~path (Zipc.Member.File file) with
+        | Error msg -> fail ("zipc member failed: " ^ msg)
+        | Ok member -> Zipc.add member archive)
+  in
+  match Zipc.to_binary_string (List.fold_left add Zipc.empty members) with
+  | Ok bytes -> bytes
+  | Error msg -> fail ("zipc encode failed: " ^ msg)
+
+let make_ooxml_zip ~part ~content_type =
+  make_test_zip
+    [
+      ( "[Content_Types].xml",
+        Printf.sprintf
+          {|<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/%s" ContentType="%s"/></Types>|}
+          part content_type );
+      ( "_rels/.rels",
+        Printf.sprintf
+          {|<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="%s"/></Relationships>|}
+          part );
+      (part, "<root/>");
+    ]
+
+let make_hwpx_zip manifest_body =
+  make_test_zip
+    [
+      ("mimetype", "application/hwp+zip");
+      ("Contents/header.xml", "<head/>");
+      ( "META-INF/manifest.xml",
+        Printf.sprintf
+          {|<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">%s</odf:manifest>|}
+          manifest_body );
+    ]
+
+let test_9format_documents_sniff_rendition_wire_and_markdown_embed () =
+  let docx_bytes =
+    make_ooxml_zip ~part:"word/document.xml"
+      ~content_type:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+  in
+  let xlsx_bytes =
+    make_ooxml_zip ~part:"xl/workbook.xml"
+      ~content_type:
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+  in
+  let pptx_bytes =
+    make_ooxml_zip ~part:"ppt/presentation.xml"
+      ~content_type:
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"
+  in
+  let hwpx_bytes = make_hwpx_zip "" in
+  let encrypted_hwpx_bytes =
+    make_hwpx_zip
+      {|<odf:file-entry full-path="Contents/section0.xml"><odf:encryption-data/></odf:file-entry>|}
+  in
+  let plain_zip_bytes = make_test_zip [ ("readme.txt", "plain") ] in
+  (* Content-based detection wins over misleading filename extensions. *)
+  check (option string) "DOCX named fake.doc detects as DOCX"
+    (Some
+       "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    (Wire_attachment.sniff_mime ~filename:"fake.doc" docx_bytes);
+  check (option string) "XLSX detects by content"
+    (Some "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    (Wire_attachment.sniff_mime xlsx_bytes);
+  check (option string) "PPTX detects by content"
+    (Some
+       "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+    (Wire_attachment.sniff_mime pptx_bytes);
+  check (option string) "HWPX detects by content" (Some "application/hwp+zip")
+    (Wire_attachment.sniff_mime hwpx_bytes);
+  (* Encrypted documents and plain ZIPs NEVER fall back to filename extensions. *)
+  check bool "expected Sniff_encrypted (Some Doc_hwpx)" true
+    (match
+       Wire_attachment.sniff_attachment ~filename:"secret.hwpx"
+         encrypted_hwpx_bytes
+     with
+    | Wire_attachment.Sniff_encrypted (Some fmt) ->
+        Wire_attachment.equal_document_format fmt Wire_attachment.Doc_hwpx
+    | Wire_attachment.Sniff_encrypted None
+    | Wire_attachment.Sniff_ok _
+    | Wire_attachment.Sniff_forbidden_markup
+    | Wire_attachment.Sniff_unsupported ->
+        false);
+  check (option string) "sniff_mime rejects encrypted HWPX" None
+    (Wire_attachment.sniff_mime ~filename:"secret.hwpx" encrypted_hwpx_bytes);
+  (match
+     Wire_attachment.sniff_attachment ~filename:"fake.docx" plain_zip_bytes
+   with
+  | Wire_attachment.Sniff_unsupported -> ()
+  | Wire_attachment.Sniff_ok _
+  | Wire_attachment.Sniff_encrypted _
+  | Wire_attachment.Sniff_forbidden_markup ->
+      fail "expected Sniff_unsupported for plain ZIP named fake.docx");
+  (match
+     Wire_attachment.sniff_attachment ~filename:"report.pdf"
+       "not actually a pdf"
+   with
+  | Wire_attachment.Sniff_unsupported -> ()
+  | Wire_attachment.Sniff_ok _
+  | Wire_attachment.Sniff_encrypted _
+  | Wire_attachment.Sniff_forbidden_markup ->
+      fail "expected Sniff_unsupported when non-PDF bytes use .pdf extension");
+  (* Supported extensions cover all 9 formats + extensionless DOCX resolves via content. *)
+  List.iter
+    (fun ext ->
+      check bool ("supported extension " ^ ext) true
+        (Wire_attachment.has_supported_media_extension ("doc" ^ ext)))
+    [ ".pdf"; ".hwp"; ".hwpx"; ".doc"; ".docx"; ".xls"; ".xlsx"; ".ppt"; ".pptx" ];
+  with_temp_file ~suffix:"" ~contents:docx_bytes (fun path ->
+      check (option string) "extensionless DOCX resolves via content"
+        (Some path) (Wire_attachment.resolve_local_media_file path));
+  (* Normalized HWP/HWPX aliases and document format helpers. *)
+  check bool "is_document_mime recognizes HWP alias" true
+    (Wire_attachment.is_document_mime "application/vnd.haansoft-hwp");
+  check bool "is_document_mime recognizes HWPX alias" true
+    (Wire_attachment.is_document_mime "application/x-hwpx");
+  check string "document_format_badge for HWPX alias" "HWPX"
+    (Wire_attachment.document_format_badge "application/x-hwpx");
+  check bool "is_document_mime rejects PNG" false
+    (Wire_attachment.is_document_mime "image/png");
+  (* Rendition URL builders and page path classifier. *)
+  let att_base = "/api/v1/attachments/" ^ sample_att_id in
+  check string "canonical_attachment_base_path strips sub-route & query"
+    att_base
+    (Wire_attachment.canonical_attachment_base_path
+       (att_base ^ "/pages/3?max_px=240"));
+  check string "canonical_attachment_base_path builds path from raw id" att_base
+    (Wire_attachment.canonical_attachment_base_path sample_att_id);
+  check string "attachment_rendition_path" (att_base ^ "/rendition")
+    (Wire_attachment.attachment_rendition_path sample_att_id);
+  check string "attachment_page_path clamps < 1 to 1" (att_base ^ "/pages/1")
+    (Wire_attachment.attachment_page_path ~page:0 sample_att_id);
+  check string "attachment_page_path with max_px"
+    (att_base ^ "/pages/4?max_px=320")
+    (Wire_attachment.attachment_page_path ~max_px:320 ~page:4 att_base);
+  check string "attachment_rendition_pdf_path download"
+    (att_base ^ "/rendition.pdf?download=1")
+    (Wire_attachment.attachment_rendition_pdf_path ~download:true att_base);
+  check string "attachment_text_path" (att_base ^ "/text")
+    (Wire_attachment.attachment_text_path att_base);
+  check bool "is_document_page_path accepts /pages/2?max_px=240" true
+    (Wire_attachment.is_document_page_path (att_base ^ "/pages/2?max_px=240"));
+  check bool "is_document_page_path rejects /pages/0" false
+    (Wire_attachment.is_document_page_path (att_base ^ "/pages/0"));
+  check bool "is_document_page_path rejects bare attachment" false
+    (Wire_attachment.is_document_page_path att_base);
+  check bool "is_attachment_store_path accepts /api/v1/attachments/<id>" true
+    (Wire_attachment.is_attachment_store_path att_base);
+  check bool "is_attachment_store_path accepts query & sub-route" true
+    (Wire_attachment.is_attachment_store_path (att_base ^ "/pages/2?max_px=240"));
+  check bool "is_attachment_store_path rejects /api/v1/media/<tok>" false
+    (Wire_attachment.is_attachment_store_path "/api/v1/media/tok_abc123");
+  check bool "is_attachment_store_path rejects empty attachment id" false
+    (Wire_attachment.is_attachment_store_path "/api/v1/attachments/");
+  check bool "is_attachment_store_path rejects external URL" false
+    (Wire_attachment.is_attachment_store_path "https://example.com/spec.pdf");
+  (* Document page PNG fetches use document_rendition_timeout_sec (90s), not 10s. *)
+  check (float 0.001) "raw_timeout_sec_for_path uses 90s for /pages/1"
+    Masc_tui_net.Http_client.document_rendition_timeout_sec
+    (Masc_tui_net.Http_client.raw_timeout_sec_for_path (att_base ^ "/pages/1"));
+  check (float 0.001) "raw_timeout_sec_for_path uses 90s for /pages/2?max_px=240"
+    Masc_tui_net.Http_client.document_rendition_timeout_sec
+    (Masc_tui_net.Http_client.raw_timeout_sec_for_path
+       (att_base ^ "/pages/2?max_px=240"));
+  check (float 0.001) "raw_timeout_sec_for_path keeps 10s for raster attachment"
+    10.0
+    (Masc_tui_net.Http_client.raw_timeout_sec_for_path (att_base ^ "?format=png"));
+  check (float 0.001) "raw_timeout_sec_for_path keeps 10s for /api/v1/media/<tok>"
+    10.0
+    (Masc_tui_net.Http_client.raw_timeout_sec_for_path "/api/v1/media/tok_abc123");
+  (* Cmarkit-exact standalone_image_targets excludes multi-inline, fenced, and callout-header images. *)
+  check (list string) "standalone_image_targets detects standalone paragraph & list item"
+    [ att_base; att_base ]
+    (Markdown.standalone_image_targets
+       (Printf.sprintf "![spec](%s)\n\n- ![item](%s)" att_base att_base));
+  check (list string) "standalone_image_targets excludes adjacent text line without blank"
+    []
+    (Markdown.standalone_image_targets
+       (Printf.sprintf "See attached:\n![spec](%s)" att_base));
+  check (list string) "standalone_image_targets excludes two images on one line"
+    []
+    (Markdown.standalone_image_targets
+       (Printf.sprintf "![a](%s) ![b](%s)" att_base "/api/v1/attachments/att_other"));
+  check (list string) "standalone_image_targets excludes fenced code block"
+    []
+    (Markdown.standalone_image_targets
+       (Printf.sprintf "```md\n![spec](%s)\n```" att_base));
+  check (list string) "standalone_image_targets excludes callout first paragraph"
+    []
+    (Markdown.standalone_image_targets
+       (Printf.sprintf "> [!NOTE]\n> ![spec](%s)" att_base));
+  check (list string) "standalone_image_targets includes callout subsequent paragraph"
+    [ att_base ]
+    (Markdown.standalone_image_targets
+       (Printf.sprintf "> [!NOTE]\n>\n> ![spec](%s)" att_base));
+  (* Strict rendition JSON decoders: rendered (from_pdf & prerendered), refused, unavailable. *)
+  let sha64 c = String.make 64 c in
+  let rendered_docx_json =
+    Yojson.Safe.from_string
+      (Printf.sprintf
+         {|{"ok":true,"data":{"status":"rendered","rendition":{"source_sha256":"%s","renderer":{"runtime":"docker","image_digest":"sha256:abc","revision":"1"},"format":"docx","page_count":2,"pages":{"kind":"from_pdf","boxes":[{"index":1,"width_pt":595,"height_pt":842},{"index":2,"width_pt":595.5,"height_pt":842.5}],"first":{"index":1,"png_sha256":"%s","width_px":900,"height_px":1270}},"pdf":{"kind":"ready","sha256":"%s"},"text":{"kind":"extracted","sha256":"%s"}}}}|}
+         (sha64 'a') (sha64 'b') (sha64 'c') (sha64 'd'))
+  in
+  (match Wire_attachment.decode_rendition_response rendered_docx_json with
+  | Ok (Wire_attachment.Rendition_rendered r) ->
+      check bool "decoded format is Doc_docx" true
+        (Wire_attachment.equal_document_format r.format Wire_attachment.Doc_docx);
+      check int "decoded page_count" 2 r.page_count
+  | Ok (Wire_attachment.Rendition_refused _ | Wire_attachment.Rendition_unavailable _) ->
+      fail "expected Rendition_rendered for docx"
+  | Error msg -> fail ("decode_rendition_response docx failed: " ^ msg));
+  let rendered_hwpx_json =
+    Yojson.Safe.from_string
+      (Printf.sprintf
+         {|{"status":"rendered","rendition":{"source_sha256":"%s","renderer":{"runtime":"docker","image_digest":"sha256:abc","revision":"1"},"format":"hwpx","page_count":1,"pages":{"kind":"prerendered","images":[{"index":1,"png_sha256":"%s","width_px":910,"height_px":1287}]},"pdf":{"kind":"on_request"},"text":{"kind":"extracted","sha256":"%s"}}}|}
+         (sha64 'e') (sha64 'f') (sha64 '0'))
+  in
+  (match Wire_attachment.decode_rendition_response rendered_hwpx_json with
+  | Ok (Wire_attachment.Rendition_rendered r) ->
+      check bool "decoded format is Doc_hwpx" true
+        (Wire_attachment.equal_document_format r.format Wire_attachment.Doc_hwpx);
+      check int "decoded hwpx page_count" 1 r.page_count
+  | Ok (Wire_attachment.Rendition_refused _ | Wire_attachment.Rendition_unavailable _) ->
+      fail "expected Rendition_rendered for hwpx"
+  | Error msg -> fail ("decode_rendition_response hwpx failed: " ^ msg));
+  let refused_json =
+    Yojson.Safe.from_string
+      {|{"ok":true,"data":{"status":"refused","refusal":{"kind":"corrupt","evidence":"soffice exited 1"}}}|}
+  in
+  check bool "decode Refusal_corrupt" true
+    (match Wire_attachment.decode_rendition_response refused_json with
+    | Ok outcome ->
+        Wire_attachment.equal_rendition_outcome outcome
+          (Wire_attachment.Rendition_refused
+             (Wire_attachment.Refusal_corrupt { evidence = "soffice exited 1" }))
+    | Error _ -> false);
+  let missing_img_json =
+    Yojson.Safe.from_string
+      {|{"ok":true,"data":{"status":"unavailable","unavailable":{"kind":"image_missing","setup_command":"masc document-renderer-setup"}}}|}
+  in
+  check bool "decode Unavailable_image_missing" true
+    (match Wire_attachment.decode_rendition_response missing_img_json with
+    | Ok outcome ->
+        Wire_attachment.equal_rendition_outcome outcome
+          (Wire_attachment.Rendition_unavailable
+             (Wire_attachment.Unavailable_image_missing
+                { setup_command = "masc document-renderer-setup" }))
+    | Error _ -> false);
+  (* Strict rejection of unknown status, unknown format, and page_count mismatch. *)
+  check bool "reject unknown rendition status" true
+    (Result.is_error
+       (Wire_attachment.decode_rendition_response
+          (Yojson.Safe.from_string {|{"status":"pending"}|})));
+  check bool "reject unknown document format token" true
+    (Result.is_error
+       (Wire_attachment.decode_rendition_response
+          (Yojson.Safe.from_string
+             (Printf.sprintf
+                {|{"status":"rendered","rendition":{"source_sha256":"%s","renderer":{"runtime":"docker","image_digest":"sha256:a","revision":"1"},"format":"odt","page_count":1,"pages":{"kind":"prerendered","images":[{"index":1,"png_sha256":"%s","width_px":910,"height_px":1287}]},"pdf":{"kind":"on_request"},"text":{"kind":"builtin_pdf_reader"}}}|}
+                (sha64 'a') (sha64 'b')))));
+  check bool "reject page_count mismatch" true
+    (Result.is_error
+       (Wire_attachment.decode_rendition_response
+          (Yojson.Safe.from_string
+             (Printf.sprintf
+                {|{"status":"rendered","rendition":{"source_sha256":"%s","renderer":{"runtime":"docker","image_digest":"sha256:a","revision":"1"},"format":"hwp","page_count":3,"pages":{"kind":"prerendered","images":[{"index":1,"png_sha256":"%s","width_px":910,"height_px":1287}]},"pdf":{"kind":"on_request"},"text":{"kind":"extracted","sha256":"%s"}}}|}
+                (sha64 'a') (sha64 'b') (sha64 'c')))));
+  (* Markdown standalone Embed_document reserves Document_graphics page PNG rows. *)
+  let page1_url = Wire_attachment.attachment_page_path ~page:1 sample_att_id in
+  let embeds : Markdown.embed list =
+    [
+      {
+        raw = "![[doc:" ^ sample_att_id ^ "]]";
+        shown =
+          Markdown.Embed_document
+            {
+              label = "spec.docx";
+              attachment = att_base;
+              format_badge = "DOCX";
+              preview =
+                Some
+                  {
+                    Markdown.label = "[DOCX] spec.docx · 1쪽";
+                    path = page1_url;
+                    rows = 5;
+                    fallback = "Loading page 1...";
+                  };
+            };
+      };
+    ]
+  in
+  let md_lines =
+    Markdown.render_lines ~theme:Theme.default ~width:80 ~embeds
+      ("![[doc:" ^ sample_att_id ^ "]]")
+  in
+  let attached_page_rows =
+    List.filter
+      (fun (l : Markdown.rendered_line) ->
+        match l.image_part with
+        | Some
+            {
+              Cell_grid.rows =
+                { source = Cell_grid.Retained_image { path; _ }; _ };
+              _;
+            } ->
+            String.equal path page1_url
+        | Some
+            {
+              Cell_grid.rows =
+                {
+                  source =
+                    ( Cell_grid.Mermaid _
+                    | Cell_grid.Pele_scene _
+                    | Cell_grid.Embedded_png _
+                    | Cell_grid.Retained_png _ );
+                  _;
+                };
+              _;
+            }
+        | None ->
+            false)
+      md_lines
+  in
+  check int "Embed_document attaches 5 Document_graphics preview rows" 5
+    (List.length attached_page_rows)
+
 let () =
   run "masc_tui_v2_vision_attachments"
     [
@@ -2190,5 +2522,7 @@ let () =
             test_png_decode_sub_byte_and_inflate_cap;
           test_case "Rich media: Pele charts/svg/graph, AlphaTex, video poster, /play & /stop" `Quick
             test_rich_media_pele_alphatex_and_playback;
+          test_case "9-format content sniffing, rendition wire decoders, Embed_document" `Quick
+            test_9format_documents_sniff_rendition_wire_and_markdown_embed;
         ] );
     ]

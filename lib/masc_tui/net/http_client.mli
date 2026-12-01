@@ -104,7 +104,22 @@ val get_raw :
   path:string ->
   (string, http_error) result
 
-type limited_body_error = Limit_exceeded | Retry_after of float | Unavailable
+type limited_body_error =
+  | Limit_exceeded
+  | Retry_after of float
+  | Unavailable
+  | Unavailable_reason of string
+
+val document_rendition_timeout_sec : float
+(** HTTP timeout (90 s) for on-demand 9-format document rendition endpoints
+    ([/rendition], [/pages/<n>], [/text]), whose cold container render may take
+    longer than ordinary raster image fetches. *)
+
+val raw_timeout_sec_for_path : string -> float
+(** Timeout selected by {!get_raw_limited} for [path]: returns
+    {!document_rendition_timeout_sec} for document page PNG routes
+    ({!Wire_attachment.is_document_page_path}) and the default raw timeout
+    otherwise. *)
 
 val get_raw_limited :
   io:Io_domain.t ->
@@ -115,6 +130,8 @@ val get_raw_limited :
   (string, limited_body_error) result
 (** Read a bounded body and distinguish an oversized response, a failure that
     can be retried after the indicated delay, and an unavailable resource.
+    Selects {!raw_timeout_sec_for_path} so cold document page renders are not
+    aborted at the shorter raster image timeout.
     The caller owns the retry and cancellation policy. *)
 
 val post_response :
@@ -228,8 +245,9 @@ val upload_attachment :
   endpoint ->
   (Wire_attachment.t, http_error) result
 (** Upload raw binary bytes to [POST /api/v1/attachments], detecting MIME from
-    magic bytes / filename when [content_type] is omitted and attaching
-    sanitized [X-Filename]. *)
+    bytes via {!Wire_attachment.sniff_attachment} (rejecting encrypted documents
+    and forbidden markup) when [content_type] is omitted or
+    [application/octet-stream], and attaching sanitized [X-Filename]. *)
 
 val upload_attachment_file :
   io:Io_domain.t ->
@@ -238,8 +256,8 @@ val upload_attachment_file :
   path:string ->
   endpoint ->
   (Wire_attachment.t, http_error) result
-(** Validate a readable local file within {!max_attachment_upload_bytes}, read
-    its bytes, sniff MIME type, and upload via {!upload_attachment}. *)
+(** Validate a readable local file within {!max_video_attachment_upload_bytes},
+    read its bytes, sniff MIME type, and upload via {!upload_attachment}. *)
 
 val get_attachment_bytes :
   io:Io_domain.t ->
@@ -250,3 +268,35 @@ val get_attachment_bytes :
   path:string ->
   (string, http_error) result
 (** Fetch raw binary bytes from an authenticated attachment or media URL path. *)
+
+val get_attachment_rendition :
+  io:Io_domain.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  endpoint ->
+  attachment_path_or_id:string ->
+  (Wire_attachment.rendition_outcome, http_error) result
+(** Fetch [GET /api/v1/attachments/<id>/rendition] and strictly decode the
+    closed {!Wire_attachment.rendition_outcome}. *)
+
+val get_attachment_page_png :
+  io:Io_domain.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  ?max_px:int ->
+  ?max_body_bytes:int ->
+  endpoint ->
+  page:int ->
+  attachment_path_or_id:string ->
+  (string, http_error) result
+(** Fetch [GET /api/v1/attachments/<id>/pages/<page>] PNG bytes. *)
+
+val get_attachment_text :
+  io:Io_domain.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  ?max_body_bytes:int ->
+  endpoint ->
+  attachment_path_or_id:string ->
+  (string, http_error) result
+(** Fetch [GET /api/v1/attachments/<id>/text] extracted UTF-8 Markdown. *)

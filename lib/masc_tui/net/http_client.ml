@@ -328,6 +328,12 @@ let transport_error_of_failure ?path ?(streaming = false) = function
           Health.Protocol_error (Masc_http_client.Pool.request_error_to_string err))
 
 let default_raw_timeout_sec = 10.0
+let document_rendition_timeout_sec = 90.0
+
+let raw_timeout_sec_for_path path =
+  if Wire_attachment.is_document_page_path path then
+    document_rendition_timeout_sec
+  else default_raw_timeout_sec
 
 let request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
     ?content_type ~method_ ?body ep ~path =
@@ -367,7 +373,40 @@ let decode_body ~decode body =
 let get_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ep ~path =
   send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ~method_:`GET ep ~path
 
-type limited_body_error = Limit_exceeded | Retry_after of float | Unavailable
+type limited_body_error =
+  | Limit_exceeded
+  | Retry_after of float
+  | Unavailable
+  | Unavailable_reason of string
+
+let terminal_attachment_error_reason ~status ~body =
+  let string_field fields key =
+    match List.assoc_opt key fields with
+    | Some (`String s) when not (String.equal (String.trim s) "") ->
+        Some (String.trim s)
+    | Some _ | None -> None
+  in
+  let unavailable_kind fields =
+    match List.assoc_opt "unavailable" fields with
+    | Some (`Assoc ufields) -> string_field ufields "kind"
+    | Some _ | None -> None
+  in
+  if not (status = 404 || status = 422 || status = 503) then None
+  else
+    match Yojson.Safe.from_string body with
+    | exception Yojson.Json_error _ -> None
+    | `Assoc fields -> (
+        match string_field fields "code", string_field fields "error" with
+        | Some "page_out_of_range", Some msg when status = 404 -> Some msg
+        | Some "document_refused", Some msg when status = 422 -> Some msg
+        | Some "document_renderer_unavailable", Some msg
+          when status = 503
+               && Option.equal String.equal (unavailable_kind fields)
+                    (Some "image_missing") ->
+            Some msg
+        | Some _, Some _ | Some _, None | None, Some _ | None, None -> None)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+        None
 
 let get_raw_limited ~io ~clock ~max_body_bytes ep ~path =
   let open Masc_http_client.Pool in
@@ -384,12 +423,19 @@ let get_raw_limited ~io ~clock ~max_body_bytes ep ~path =
     | Client_failure _ -> Error Unavailable
     | No_addresses | Dns_failure _ | Tcp_failure _ | Establishment_timeout -> retry
   in
-  match request_raw ~io ~clock ~timeout_sec:default_raw_timeout_sec
+  let timeout_sec = raw_timeout_sec_for_path path in
+  match request_raw ~io ~clock ~timeout_sec
           ~max_body_bytes
           ~extra_headers:[ ("Accept", "image/png, image/*;q=0.9, */*;q=0.5") ]
           ~method_:`GET ep ~path with
   | Ok response when is_success_status response.status -> Ok response.body
-  | Ok response -> failed_status response.status
+  | Ok response -> (
+      match
+        terminal_attachment_error_reason ~status:response.status
+          ~body:response.body
+      with
+      | Some msg -> Error (Unavailable_reason msg)
+      | None -> failed_status response.status)
   | Error Masc_http_client.Pool_unavailable -> Error Unavailable
   | Error (Masc_http_client.Request_failed failure) -> (
       match failure with
@@ -490,18 +536,36 @@ let upload_attachment ~io ~clock ?(timeout_sec = 30.0) ?filename ?content_type
   if len = 0 then
     Error (Decode_error "cannot upload an empty attachment")
   else
-    let mime_opt =
+    let resolved =
       match content_type with
-      | Some ct when not (String.equal (String.trim ct) "") ->
-          Some (Wire_attachment.normalize_mime ct)
-      | Some _ | None -> Wire_attachment.sniff_mime ?filename bytes
+      | Some ct ->
+          let norm = Wire_attachment.normalize_mime ct in
+          if
+            String.equal norm ""
+            || String.equal norm "application/octet-stream"
+          then Wire_attachment.sniff_attachment ?filename bytes
+          else Wire_attachment.Sniff_ok norm
+      | None -> Wire_attachment.sniff_attachment ?filename bytes
     in
-    match mime_opt with
-    | None ->
+    match resolved with
+    | Wire_attachment.Sniff_encrypted fmt_opt ->
+        let msg =
+          match fmt_opt with
+          | Some fmt ->
+              Printf.sprintf
+                "password-protected %s documents cannot be uploaded"
+                (String.uppercase_ascii
+                   (Wire_attachment.format_token_of_document_format fmt))
+          | None -> "password-protected documents cannot be uploaded"
+        in
+        Error (Decode_error msg)
+    | Wire_attachment.Sniff_forbidden_markup ->
+        Error (Decode_error "HTML/SVG markup attachments are not allowed")
+    | Wire_attachment.Sniff_unsupported ->
         Error
           (Decode_error
-             "unsupported or unrecognized attachment type (expected PNG/JPEG/WebP/GIF/PDF/audio/MIDI/video)")
-    | Some mime ->
+             "unsupported or unrecognized attachment type (expected PNG/JPEG/WebP/GIF/PDF/HWP/HWPX/DOC/DOCX/XLS/XLSX/PPT/PPTX/audio/MIDI/video)")
+    | Wire_attachment.Sniff_ok mime ->
         let limit = Wire_attachment.max_upload_bytes_for_mime mime in
         if len > limit then
           Error
@@ -565,4 +629,29 @@ let get_attachment_bytes ~io ~clock ?(timeout_sec = 20.0)
     ?(max_body_bytes = max_video_attachment_upload_bytes) ep ~path =
   get_raw ~io ~clock ~timeout_sec ~max_body_bytes
     ~extra_headers:[ ("Accept", "image/png, image/*;q=0.9, */*;q=0.5") ]
+    ep ~path
+
+let get_attachment_rendition ~io ~clock
+    ?(timeout_sec = document_rendition_timeout_sec) ep ~attachment_path_or_id =
+  let path = Wire_attachment.attachment_rendition_path attachment_path_or_id in
+  get_json ~io ~clock ~timeout_sec ep ~path
+    ~decode:Wire_attachment.decode_rendition_response
+
+let get_attachment_page_png ~io ~clock
+    ?(timeout_sec = document_rendition_timeout_sec) ?max_px
+    ?(max_body_bytes = max_attachment_upload_bytes) ep ~page
+    ~attachment_path_or_id =
+  let path =
+    Wire_attachment.attachment_page_path ?max_px ~page attachment_path_or_id
+  in
+  get_raw ~io ~clock ~timeout_sec ~max_body_bytes
+    ~extra_headers:[ ("Accept", "image/png") ]
+    ep ~path
+
+let get_attachment_text ~io ~clock
+    ?(timeout_sec = document_rendition_timeout_sec)
+    ?(max_body_bytes = max_attachment_upload_bytes) ep ~attachment_path_or_id =
+  let path = Wire_attachment.attachment_text_path attachment_path_or_id in
+  get_raw ~io ~clock ~timeout_sec ~max_body_bytes
+    ~extra_headers:[ ("Accept", "text/markdown, text/plain;q=0.9") ]
     ep ~path

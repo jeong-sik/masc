@@ -272,6 +272,7 @@ let discord_message ~message_id =
     ; mention_user_ids = []
     ; mentions_bot = true
     ; explicit_mentions_bot = true
+    ; replies_to_bot_with_ping = false
     ; author_is_bot = false
     ; author_is_user_message = false
     ; message_reference_channel_id = None
@@ -648,20 +649,31 @@ let test_thread_and_guild_nickname_survive_ingress () =
 
 (* A message that does not mention the bot, as the state machine would hand
    it to the ambient path under the connector policy. *)
-let plain_message ?(guild = true) ?(content = "그냥 말") ~channel_id ~message_id
+let plain_message ?(guild = true) ?(content = "그냥 말") ?reply_ping ~channel_id ~message_id
     () =
   let guild_fields = if guild then [ "guild_id", `String "G123" ] else [] in
+  (* A reply to one of the bot's messages, with the reply ping on or off. *)
+  let message_type, reply_fields =
+    match reply_ping with
+    | None -> 0, []
+    | Some ping ->
+      let bot = `Assoc [ "id", `String discord_bot_id ] in
+      ( 19
+      , [ "referenced_message", `Assoc [ "author", bot ]
+        ; "mentions", `List (if ping then [ bot ] else [])
+        ] )
+  in
   let payload =
     `Assoc
       ([ "id", `String message_id
-       ; "type", `Int 0
+       ; "type", `Int message_type
        ; "channel_id", `String channel_id
        ; "content", `String content
        ; ( "author"
          , `Assoc
              [ "id", `String "900000000000000007"; "username", `String "operator" ] )
        ]
-       @ guild_fields)
+       @ guild_fields @ reply_fields)
   in
   match
     Discord_gateway_state.decode_dispatch ~bot_user_id:(Some discord_bot_id)
@@ -681,7 +693,7 @@ let recorded_message_ids ~base_dir =
 
 (* Runs one plain message through [rows] and reports whether it started a
    turn and what was recorded. *)
-let route_plain_message ~rows ?guild ~channel_id () =
+let route_plain_message ~rows ?guild ?reply_ping ~channel_id () =
   let turns = ref 0 in
   let recorded = ref [] in
   with_bound_luna ~rows (fun ~base_dir ingress ->
@@ -694,7 +706,7 @@ let route_plain_message ~rows ?guild ~channel_id () =
     in
     G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
       ~dispatch_for_delivery
-      (plain_message ?guild ~channel_id ~message_id:"9200" ());
+      (plain_message ?guild ?reply_ping ~channel_id ~message_id:"9200" ());
     fun () -> recorded := recorded_message_ids ~base_dir);
   !turns, !recorded
 
@@ -706,6 +718,15 @@ let test_row_stance_decides_an_unmentioned_message () =
   outcome "a row trigger replaces the connector policy" (1, [ "9200" ])
     (route_plain_message
        ~rows:[ row ~trigger:Discord_gateway_state.All channel ]
+       ~channel_id:"C123" ());
+  let mention_only =
+    row ~trigger:Discord_gateway_state.Mention_only channel
+  in
+  outcome "a row trigger counts a reply that pings the bot" (1, [ "9200" ])
+    (route_plain_message ~rows:[ mention_only ] ~reply_ping:true
+       ~channel_id:"C123" ());
+  outcome "and not a reply with the ping off" (0, [ "9200" ])
+    (route_plain_message ~rows:[ mention_only ] ~reply_ping:false
        ~channel_id:"C123" ());
   outcome "a passive row records it" (0, [ "9200" ])
     (route_plain_message

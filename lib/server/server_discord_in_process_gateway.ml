@@ -639,7 +639,7 @@ let log_binding_lookup_failure ~channel_id error =
    turn on each message a person wrote. *)
 let message_starts_turn ~(resolution : State.keeper_binding_resolution)
       ~passed_connector_policy ~channel_id ~guild_id ~author_id ~author_is_bot
-      ~author_is_user_message ~explicit_mentions_bot =
+      ~author_is_user_message ~explicit_mentions_bot ~replies_to_bot_with_ping =
   match resolution.stance.Channel_gate_discord_binding.trigger, guild_id with
   | Some policy, _ ->
     Discord_gateway_state.message_starts_turn
@@ -647,6 +647,7 @@ let message_starts_turn ~(resolution : State.keeper_binding_resolution)
       ~author_id
       ~author_is_bot
       ~explicit_mentions_bot
+      ~replies_to_bot_with_ping
       ~is_thread:(State.is_known_thread ~channel_id)
   | None, None -> author_is_user_message
   | None, Some _ -> passed_connector_policy
@@ -1124,6 +1125,7 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
       ; bot_user_id
       ; mentions_bot
       ; explicit_mentions_bot
+      ; replies_to_bot_with_ping
       ; author_is_bot
       ; author_is_user_message
       ; message_reference_channel_id
@@ -1161,7 +1163,7 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
        if
          message_starts_turn ~resolution ~passed_connector_policy ~channel_id
            ~guild_id ~author_id ~author_is_bot ~author_is_user_message
-           ~explicit_mentions_bot
+           ~explicit_mentions_bot ~replies_to_bot_with_ping
        then (
          match
            accept_message_create ~resolution ~dispatch_for_delivery ~channel_id

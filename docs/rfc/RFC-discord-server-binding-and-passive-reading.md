@@ -89,6 +89,14 @@ does today (`message_passes_policy`). `unmentioned` decides what happens to a
 message that does not start one. "Unmentioned" names the operator's mental
 model; precisely it means "did not pass this binding's trigger".
 
+A reply that pings the bot calls it as a typed mention does, under
+`mention_only` and `mention_or_thread`: a `REPLY` message whose replied-to
+author is the bot and whose `mentions` name the bot. A reply with the ping off
+does not, and a bot or webhook author starts no turn by either. Discord
+documents the message type and `referenced_message`; that `mentions` carries
+the reply ping is not in its documentation and has not been checked against a
+live guild.
+
 Ingress resolves the binding once before classifying a Discord message. The gateway state machine decodes the event and provides its thread parent, guild and message facts. The binding resolver supplies the effective stance. Only then does ingress apply `message_passes_policy` to select the triggered, passive, wake or ignore path. All delivery and observation paths use this decision.
 
 Defaults for a new server or guild-channel binding are inherited trigger and `unmentioned = Passive`. A bound DM without an explicit trigger starts a turn on each ordinary human message. An explicit DM trigger uses the same binding policy as a guild channel. DMs never inherit a server binding.

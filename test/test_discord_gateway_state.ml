@@ -383,7 +383,7 @@ let test_heartbeat_tick_when_connected () =
 let message_create_payload
     ~id ~channel_id ~author_id ?guild_id ?username ?global_name
     ?message_reference_channel_id ?message_reference_message_id
-    ?referenced_message_author_id ?author_bot ?webhook_id
+    ?referenced_message_author_id ?author_bot ?webhook_id ?message_type
     ?(mentions = [])
     ?(attachments : Yojson.Safe.t list = [])
     ~content ~mention_ids ()
@@ -433,6 +433,9 @@ let message_create_payload
        | items -> [ ("attachments", `List items) ])
     @ (match webhook_id with
        | Some w -> [ ("webhook_id", `String w) ]
+       | None -> [])
+    @ (match message_type with
+       | Some kind -> [ ("type", `Int kind) ]
        | None -> [])
   in
   let with_guild =
@@ -827,6 +830,7 @@ let test_decode_message_create_reply_ping_is_not_explicit_mention () =
       ~message_reference_channel_id:"CH1"
       ~message_reference_message_id:"BOTMSG"
       ~referenced_message_author_id:"BOT"
+      ~message_type:19
       ()
   in
   match
@@ -839,6 +843,7 @@ let test_decode_message_create_reply_ping_is_not_explicit_mention () =
       (S.Message_create
         { mentions_bot = true
         ; explicit_mentions_bot = false
+        ; replies_to_bot_with_ping = true
         ; message_reference_channel_id = Some "CH1"
         ; message_reference_message_id = Some "BOTMSG"
         ; referenced_message_author_id = Some "BOT"
@@ -1386,18 +1391,25 @@ let test_ambient_mention_only_plain_message () =
   check bool "ambient delivery for non-mention" true
     (has_emit_ambient effects)
 
-let test_ambient_mention_only_reply_ping_is_ambient () =
-  let m = connected_with_policy ~policy:S.Mention_only ~bot_user_id:"BOT" in
+(* A message in a channel that is not a thread, replying to an earlier one
+   with no typed mention. Says whether it started a turn and whether it was
+   delivered as ambient. *)
+let reply_effects ?(policy = S.Mention_only) ?(message_type = 19)
+      ?(referenced_author = Some "BOT") ?(mention_ids = [ "BOT" ]) ?author_bot
+      () =
+  let m = connected_with_policy ~policy ~bot_user_id:"BOT" in
   let payload =
     message_create_payload
       ~id:"REPLY1"
       ~channel_id:"C1"
       ~author_id:"U1"
       ~content:"reply without visible mention"
-      ~mention_ids:[ "BOT" ]
+      ~message_type
+      ~mention_ids
       ~message_reference_channel_id:"C1"
       ~message_reference_message_id:"BOTMSG"
-      ~referenced_message_author_id:"BOT"
+      ?referenced_message_author_id:referenced_author
+      ?author_bot
       ()
   in
   let _, effects =
@@ -1405,10 +1417,23 @@ let test_ambient_mention_only_reply_ping_is_ambient () =
       (S.Frame_received
          (dispatch_frame ~event_name:"MESSAGE_CREATE" ~payload ~seq:9))
   in
-  check bool "reply-ping does not start a turn" false
-    (has_emit_event effects);
-  check bool "reply-ping is still recorded as ambient" true
-    (has_emit_ambient effects)
+  has_emit_event effects, has_emit_ambient effects
+
+let test_reply_ping_to_the_bot_starts_a_turn () =
+  let outcome = check (pair bool bool) in
+  outcome "mention_only" (true, false) (reply_effects ());
+  outcome "mention_or_thread outside a thread" (true, false)
+    (reply_effects ~policy:S.Mention_or_thread ())
+
+let test_other_replies_are_ambient () =
+  let outcome = check (pair bool bool) in
+  outcome "the ping is off" (false, true) (reply_effects ~mention_ids:[] ());
+  outcome "a reply to someone else's message" (false, true)
+    (reply_effects ~referenced_author:(Some "OTHER") ());
+  outcome "the replied-to message was not sent" (false, true)
+    (reply_effects ~referenced_author:None ());
+  outcome "not a reply" (false, true) (reply_effects ~message_type:0 ());
+  outcome "a bot replying" (false, true) (reply_effects ~author_bot:true ())
 
 let test_ambient_absent_when_policy_passes () =
   let m = connected_with_policy ~policy:S.Mention_only ~bot_user_id:"BOT" in
@@ -2746,8 +2771,10 @@ let () =
     ; ( "ambient lane (RFC-0226)"
       , [ test_case "mention_only + plain message => Emit_ambient" `Quick
             test_ambient_mention_only_plain_message
-        ; test_case "mention_only + reply-ping => Emit_ambient" `Quick
-            test_ambient_mention_only_reply_ping_is_ambient
+        ; test_case "a reply that pings the bot => Emit_event" `Quick
+            test_reply_ping_to_the_bot_starts_a_turn
+        ; test_case "other replies => Emit_ambient" `Quick
+            test_other_replies_are_ambient
         ; test_case "policy pass => Emit_event only, no ambient" `Quick
             test_ambient_absent_when_policy_passes
         ; test_case "user_only + other author => Emit_ambient" `Quick

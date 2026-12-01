@@ -91,12 +91,13 @@ channel row answers it.
   a record (`ignore`). The next turn of the same channel or thread quotes up to
   eight passive messages that no succeeded turn has read; `keeper_surface_read`
   returns all of them.
-- A reply to the Keeper's message does not start a turn by itself under
-  `mention_only`, or under `mention_or_thread` outside a thread: only an
-  `@mention` typed in the message text counts. A mention written by a bot or a
-  webhook starts no turn under `all`, `mention_only` or `mention_or_thread`.
-  Such a message follows the row's `unmentioned` value, so on a `passive` row it
-  does not wake the Keeper.
+- Under `mention_only` and `mention_or_thread`, a reply to the Keeper's message
+  with the reply ping on calls it as an `@mention` typed in the text does. A
+  reply with the ping off does not: outside a thread under `mention_or_thread`,
+  or anywhere under `mention_only`, it starts no turn. A bot or webhook starts no
+  turn by a mention or a reply under `all`, `mention_only` or
+  `mention_or_thread`. A message that starts no turn follows the row's
+  `unmentioned` value, so on a `passive` row it does not wake the Keeper.
 
 HTTP. Every connector takes `{"channel_id", "keeper_name"}`. Discord also takes
 `target_kind` (`channel` or `server`) with `target_id` in place of

@@ -45,6 +45,7 @@
  (deps ../scripts/measure-tool-efficiency.py
        ../scripts/lib/masc_base_path.py
        ../scripts/lib/recorded_tool_outcome.py
+       ../scripts/lib/tool_call_log_paths.py
        ../scripts/tests/test_measure_tool_efficiency.py)
  (action (run python3 %{dep:../scripts/tests/test_measure_tool_efficiency.py})))
 

@@ -5728,13 +5728,14 @@ let test_lifecycle_event_for_a_declared_keeper_invalidates_the_execution_cache (
       ; "continuity_briefs", `List []
       ]
   in
+  let module Attempt = Server_dashboard_http_execution_surfaces.For_testing in
+  let owner = Attempt.owner_for_state ~state in
   List.iter
     (fun event ->
        let label = Keeper_lifecycle_events.lifecycle_event_to_string event in
-       with_cached_surface_success
-         (Server_dashboard_http_execution_surfaces.execution_cache ~state)
-         surface
-       @@ fun () ->
+       let attempt = Attempt.begin_execution_attempt ~owner () in
+       check bool (label ^ " admits the declaration observation") true
+         (Attempt.publish_execution_attempt_success attempt surface);
        Server_dashboard_http_execution_surfaces.patch_keeper_dependent_caches
          ~keeper_name:"imp"
          ~event;

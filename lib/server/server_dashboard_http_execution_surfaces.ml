@@ -312,14 +312,18 @@ let execution_cached_observation_for_scope ~state scope =
   let owner = execution_owner_for_scope ~state scope in
   with_execution_publication_lock ~owner (fun () ->
     let source = Server_dashboard_http_cache.snapshot owner.cache in
-    let completeness = match !(owner.retained_read) with
-      | Some (generation, completeness) when generation = !(owner.generation) -> Some completeness
-      | Some _ | None ->
-          (match source.last_error, source.last_success_unix with
-           | Some detail, _ -> Some (Dashboard_projection_read.Partial detail)
-           | None, Some _ -> Some Dashboard_projection_read.Complete
-           | None, None -> None) in
-    source, completeness)
+    match !(owner.retained_read) with
+    | Some (generation, completeness) when generation = !(owner.generation) ->
+        source, Some completeness
+    | Some _ | None ->
+        match source.last_success_unix, source.last_error with
+        | Some _, Some detail -> source, Some (Dashboard_projection_read.Partial detail)
+        | Some _, None -> source, Some Dashboard_projection_read.Complete
+        | None, detail ->
+            (* The raw cache retains its retired rows for diagnostics. Namespace
+               can still report a failed read and updated Shell independently. *)
+            {source with json = `Assoc []},
+            Option.map (fun message -> Dashboard_projection_read.Partial message) detail)
 ;;
 
 let subscribe_execution_completion ~owner completed =
@@ -1616,9 +1620,9 @@ let start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock =
                | Some publication ->
                    broadcast_cached_surface ~target:owner.target ~encoding:Encode_inline
                      ~event_type:Dashboard_event_slices.execution_snapshot_type
-                     (execution_ready_alert ~owner ~generation:source.generation ~publication));
-              !broadcast_namespace_truth_ref state
-            end)) selected
+                     (execution_ready_alert ~owner ~generation:source.generation ~publication))
+            end)) selected;
+        if is_current () then !broadcast_namespace_truth_ref state
       in
       let enqueue = Execution_completions.start ~sw ~mono_clock
           ~publish:(fun () -> publish_current ()) in

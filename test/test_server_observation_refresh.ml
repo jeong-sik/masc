@@ -394,6 +394,13 @@ let test_http_wins_before_source_read_and_shell_completion_still_publishes ~forc
     (* Link the real namespace callback. These metadata projections do not
        invoke the fixture's loopback provider endpoint. *)
     ignore (Server_dashboard_http_namespace_truth.namespace_truth_snapshot_from_caches state);
+    let module Attempt = Surfaces.For_testing in
+    let owner = Attempt.owner_for_state ~state in
+    let old = Attempt.begin_execution_attempt ~owner () in
+    check bool "prior Task queue is admitted" true
+      (Attempt.publish_execution_attempt_success old
+         (`Assoc ["execution_queue", `List [`Assoc ["title", `String "retired Task"]]]));
+    Attempt.invalidate owner;
     let first, signal_first = Eio.Promise.create () in
     let release, release_first = Eio.Promise.create () in
     let third, signal_third = Eio.Promise.create () in
@@ -417,6 +424,18 @@ let test_http_wins_before_source_read_and_shell_completion_still_publishes ~forc
       Surfaces.start_execution_refresh_loop ~state ~sw ~clock:(Eio.Stdenv.clock env)
         ~net:(Eio.Stdenv.net env) ~mono_clock:(Eio.Stdenv.mono_clock env);
       Eio.Promise.await first;
+      let failed = Attempt.begin_execution_attempt ~owner () in
+      check bool "failure after invalidation is recorded" true
+        (Attempt.publish_execution_attempt_failure_message failed "Task store unavailable");
+      let partial = Eio.Stream.take projects in
+      let open Yojson.Safe.Util in
+      check string "namespace publishes the read fault while the source is held"
+        "Task store unavailable"
+        (partial |> member "projection_diagnostics" |> member "read_error" |> to_string);
+      check bool "namespace omits the retired queue entry" true
+        (partial |> member "execution" |> member "top_queue" = `Null);
+      check bool "failure has not announced an execution publication" true
+        (Eio.Stream.is_empty executions);
       let request = Httpun.Request.create `GET
           (if force then "/api/v1/dashboard/execution?force=1" else "/api/v1/dashboard/execution") in
       let response = Surfaces.dashboard_execution_http_json ~state ~sw

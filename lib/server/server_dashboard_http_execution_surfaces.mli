@@ -38,10 +38,10 @@ val execution_cache_for_scope :
 val execution_cached_observation_for_scope :
   state:Mcp_server.server_state -> Mcp_server.workspace_scope ->
   Server_dashboard_http_cache.surface_snapshot * Dashboard_projection_read.completeness option
-(** Capture one immutable cache source and its typed read outcome under the
+(** Capture the readable surface and its typed read outcome under the
     same owner lock. [None] means no admitted observation/error in the current
     hard generation; it must not become a complete namespace observation.
-    Actual failure with no body is [Partial] for canonical error reporting,
+    Failure without a current read yields an empty body and [Partial] diagnostics,
     while default Execution GET still distinguishes it from retained rows.
     An explicit canonical cache success marker is also complete; ordinary
     invalidation clears both success and error markers. *)

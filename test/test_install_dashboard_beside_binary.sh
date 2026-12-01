@@ -140,6 +140,20 @@ assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
 [ "$(count_backups "$prefix")" = 1 ] || fail "rollback left an extra backup"
 
+# A failed first Dashboard publication must also restore an absent prefix
+# assets root so the preceding server can still use its workspace assets.
+if (
+    dashboard_install_replace() {
+        if [ "$2" = "$headless/masc" ]; then return 1; fi
+        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+    }
+    run_pair "$checkout" "$headless" "$old_binary"
+) >"$OUT" 2>"$ERR"; then
+    fail "a failed first Dashboard publication returned success"
+fi
+assert_server "$headless" "$old_commit"
+[ ! -e "$headless/assets" ] || fail "rollback left newly created assets"
+
 # Refused workspace preparation happens before either prepared path is visible.
 deny() { return 1; }
 if run_pair "$checkout" "$prefix" "$old_binary" deny >"$OUT" 2>"$ERR"; then

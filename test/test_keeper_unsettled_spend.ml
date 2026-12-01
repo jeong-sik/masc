@@ -71,7 +71,8 @@ let raw
       ( Some response_id
       , Some (conversation_id, Keeper_usage_resolution.Fresh)
       , Keeper_spend_observation.Client_report
-          { official_turn = ordinal
+          { client_kind = Keeper_semantic_execution.Codex
+          ; official_turn = ordinal
           ; response_id
           ; model = "glm-fixture"
           ; conversation_id
@@ -513,7 +514,8 @@ let test_observations_round_trip () =
        { response_id = ""; ordinal = 4; model = "m"; usage = Some (sample ~cost_usd:0.5 120) });
   observation_round_trips
     (Keeper_spend_observation.Client_report
-       { official_turn = 2
+       { client_kind = Keeper_semantic_execution.Codex
+       ; official_turn = 2
        ; response_id = "turn-2"
        ; model = "m"
        ; conversation_id = "thread"
@@ -530,7 +532,8 @@ let test_observations_round_trip () =
     (fun (cache_creation_input_tokens, written) ->
        let observation =
          Keeper_spend_observation.Client_report
-           { official_turn = 3
+           { client_kind = Keeper_semantic_execution.Codex
+           ; official_turn = 3
            ; response_id = "turn-3"
            ; model = "m"
            ; conversation_id = "thread"

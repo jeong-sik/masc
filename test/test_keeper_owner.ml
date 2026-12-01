@@ -95,7 +95,7 @@ let usage_commit ?next_trace_id (meta : Keeper_meta_contract.keeper_meta)
     ; next_keeper_id = meta.keeper_id
     ; next_trace_id = Option.value next_trace_id ~default:meta.runtime.trace_id
     ; proactive_observation = Unchanged
-    ; usage_cursor = Unchanged
+    ; usage_cursors = Unchanged
     ; last_usage_resolution = Unchanged
     ; message_scope_ack_id = Unchanged
     ; updated_at = meta.updated_at

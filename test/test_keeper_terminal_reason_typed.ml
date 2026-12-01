@@ -1749,9 +1749,9 @@ max-concurrent = 1
              Masc.Keeper_usage_resolution.Unavailable)
         usage_basis
     in
-    let usage_resolution, usage_cursor =
+    let usage_resolution, usage_cursors =
       Masc.Keeper_usage_resolution.resolve
-        ~cursor:prior.runtime.usage_cursor
+        ~cursors:prior.runtime.usage_cursors
         ~basis
         ~observation:(Some (reported_sample usage))
         ~observed_at:42.0
@@ -1761,7 +1761,7 @@ max-concurrent = 1
       ~latency_ms:1
       ~observation
       ~usage_resolution
-      ~usage_cursor
+      ~usage_cursors
       ~is_autonomous_turn:false
       result
     in
@@ -1872,7 +1872,8 @@ max-concurrent = 1
       ~usage_scope:Runtime_usage_scope.Conversation_cumulative
       ~usage_basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Fresh
            })
@@ -1907,7 +1908,8 @@ max-concurrent = 1
       ~usage_scope:Runtime_usage_scope.Conversation_cumulative
       ~usage_basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
@@ -1924,12 +1926,19 @@ max-concurrent = 1
   check
     "resumed cumulative cost adds only the exact delta"
     (Float.abs (resumed.runtime.usage.total_cost_usd.known_cost_usd -. 13.9) < 0.000_001);
-  let resumed_without_baseline, established_cursor =
+  let antigravity_cursor cursors runtime_id =
+    Masc.Keeper_usage_resolution.find_cursor
+      cursors
+      ~client_kind:Keeper_semantic_execution.Antigravity
+      ~runtime_id
+  in
+  let resumed_without_baseline, established_cursors =
     Masc.Keeper_usage_resolution.resolve
-      ~cursor:None
+      ~cursors:Masc.Keeper_usage_resolution.no_cursors
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-after-restart"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
@@ -1940,14 +1949,15 @@ max-concurrent = 1
     "resumed cumulative without a durable baseline stays unavailable"
     (resumed_without_baseline.status = Masc.Keeper_usage_resolution.Baseline_missing
      && Option.is_none resumed_without_baseline.delta
-     && Option.is_some established_cursor);
+     && Option.is_some (antigravity_cursor established_cursors "antigravity"));
   let regressed_usage = { cumulative_usage with input_tokens = 8_999 } in
-  let regressed, retained_cursor =
+  let regressed, retained_cursors =
     Masc.Keeper_usage_resolution.resolve
-      ~cursor:cumulative.runtime.usage_cursor
+      ~cursors:cumulative.runtime.usage_cursors
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
@@ -1960,9 +1970,10 @@ max-concurrent = 1
      && Option.is_none regressed.delta);
   check
     "a counter regression re-baselines the cursor on the observed value"
-    (retained_cursor
+    (antigravity_cursor retained_cursors "antigravity"
      = Some
-         { Masc.Keeper_usage_resolution.runtime_id = "antigravity"
+         { Masc.Keeper_usage_resolution.client_kind = Keeper_semantic_execution.Antigravity
+         ; runtime_id = "antigravity"
          ; conversation_id = "conversation-1"
          ; cumulative = reported_sample regressed_usage
          });
@@ -1981,7 +1992,8 @@ max-concurrent = 1
       ~usage_scope:Runtime_usage_scope.Conversation_cumulative
       ~usage_basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
@@ -2010,10 +2022,11 @@ max-concurrent = 1
   in
   let stalled, _ =
     Masc.Keeper_usage_resolution.resolve
-      ~cursor:cumulative.runtime.usage_cursor
+      ~cursors:cumulative.runtime.usage_cursors
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
@@ -2031,7 +2044,8 @@ max-concurrent = 1
       ~usage_scope:Runtime_usage_scope.Conversation_cumulative
       ~usage_basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
@@ -2066,7 +2080,8 @@ max-concurrent = 1
       ~usage_scope:Runtime_usage_scope.Conversation_cumulative
       ~usage_basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
@@ -2081,10 +2096,11 @@ max-concurrent = 1
   let cost_regressed_usage = { resumed_usage with cost_usd = Some 11.0 } in
   let cost_regressed, _ =
     Masc.Keeper_usage_resolution.resolve
-      ~cursor:cumulative.runtime.usage_cursor
+      ~cursors:cumulative.runtime.usage_cursors
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Masc.Keeper_usage_resolution.Resumed
            })
@@ -2095,28 +2111,29 @@ max-concurrent = 1
     "cost counter regression cannot be labeled exact"
     (cost_regressed.status = Masc.Keeper_usage_resolution.Counter_regressed
      && Option.is_none cost_regressed.delta);
-  let switched, switched_cursor =
+  let switched, switched_cursors =
     Masc.Keeper_usage_resolution.resolve
-      ~cursor:cumulative.runtime.usage_cursor
+      ~cursors:cumulative.runtime.usage_cursors
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity-next"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity-next"
            ; conversation_id = "conversation-2"
            ; position = Masc.Keeper_usage_resolution.Fresh
            })
       ~observation:(Some (reported_sample cumulative_usage))
       ~observed_at:45.0
   in
+  let conversation_on runtime_id =
+    Option.map
+      (fun (cursor : Masc.Keeper_usage_resolution.cursor) -> cursor.conversation_id)
+      (antigravity_cursor switched_cursors runtime_id)
+  in
   check
-    "runtime and conversation switch with Fresh replaces the cursor"
-    ( switched.delta
-      = Some (reported_sample cumulative_usage)
-      && Option.fold
-           ~none:false
-           ~some:(fun cursor ->
-             String.equal cursor.Masc.Keeper_usage_resolution.runtime_id "antigravity-next"
-             && String.equal cursor.conversation_id "conversation-2")
-           switched_cursor );
+    "a fresh conversation on another runtime gets its own cursor beside the first"
+    (switched.delta = Some (reported_sample cumulative_usage)
+     && conversation_on "antigravity-next" = Some "conversation-2"
+     && conversation_on "antigravity" = Some "conversation-1");
   let per_request_usage =
     { Masc.Inference_utils.zero_usage with
       input_tokens = 40

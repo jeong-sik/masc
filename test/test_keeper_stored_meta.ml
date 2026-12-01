@@ -168,23 +168,22 @@ let accounted_meta name : Meta.keeper_meta =
     ; cost_usd = Some 0.125
     }
   in
-  let resolution, cursor =
+  let resolution, cursors =
     Usage.resolve
-      ~cursor:None
+      ~cursors:Usage.no_cursors
       ~basis:
         (Usage.Conversation_counter
-           { runtime_id = "runtime-a"
+           { client_kind = Keeper_semantic_execution.Codex
+           ; runtime_id = "runtime-a"
            ; conversation_id = "conversation-7"
            ; position = Usage.Fresh
            })
       ~observation:(Some sample)
       ~observed_at:(1_700_000_050.0 +. (0.1 +. 0.2))
   in
-  let cursor =
-    match cursor with
-    | Some cursor -> cursor
-    | None -> Alcotest.fail "the usage resolver kept no cursor for a fresh counter"
-  in
+  (match (cursors :> Usage.cursor list) with
+   | [ (_ : Usage.cursor) ] -> ()
+   | _ -> Alcotest.fail "the usage resolver kept no single cursor for a fresh counter");
   let total_cost_usd =
     match
       Keeper_cost_coverage.observe
@@ -213,7 +212,7 @@ let accounted_meta name : Meta.keeper_meta =
   ; runtime =
       { meta.runtime with
         usage = { meta.runtime.usage with total_cost_usd }
-      ; usage_cursor = Some cursor
+      ; usage_cursors = cursors
       ; last_usage_resolution = Some resolution
       }
   }
@@ -1011,7 +1010,7 @@ let test_read_back_of_a_decoded_meta_is_that_meta () =
     Alcotest.(check bool)
       (label ^ ": the file's usage cursor was decoded")
       true
-      (Option.is_some decoded.runtime.usage_cursor);
+      ((decoded.runtime.usage_cursors :> Masc.Keeper_usage_resolution.cursor list) <> []);
     check_same_meta label decoded (read_back label decoded)
   | Ok None -> Alcotest.fail "the fixture file holds no meta"
   | Error detail -> Alcotest.failf "the fixture file did not read: %s" detail

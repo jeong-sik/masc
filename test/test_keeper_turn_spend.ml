@@ -11,6 +11,7 @@ let usage ~input ~output : Keeper_usage_resolution.sample =
 ;;
 
 let report
+      ?(client_kind = Keeper_semantic_execution.Codex)
       ?(scope = Runtime_usage_scope.Conversation_cumulative)
       ?(conversation_id = "thread-1")
       ?(position = Keeper_usage_resolution.Fresh)
@@ -20,7 +21,8 @@ let report
       count
   : Keeper_client_usage_report.t
   =
-  { official_turn
+  { client_kind
+  ; official_turn
   ; response_id
   ; model
   ; conversation_id
@@ -254,15 +256,44 @@ let delta_inputs (resolved : Keeper_turn_spend.resolved list) =
     resolved
 ;;
 
-let cursor_input (cursor : Keeper_usage_resolution.cursor option) =
+(* The conversation and input count of one client and runtime's cursor; the
+   Codex client on runtime "codex" unless named. *)
+let cursor_input
+      ?(client_kind = Keeper_semantic_execution.Codex)
+      ?(runtime_id = "codex")
+      (cursors : Keeper_usage_resolution.cursors)
+  =
   Option.map
     (fun (cursor : Keeper_usage_resolution.cursor) ->
        cursor.conversation_id, cursor.cumulative.input_tokens)
-    cursor
+    (Keeper_usage_resolution.find_cursor cursors ~client_kind ~runtime_id)
 ;;
 
-let resolve ?cursor t =
-  Keeper_turn_spend.resolve ~cursor ~observed_at:0.0 (Keeper_turn_spend.attempts t)
+(* Every cursor as ((client, runtime), (conversation, input count)), in the
+   order the cursors keep. *)
+let cursor_rows (cursors : Keeper_usage_resolution.cursors) =
+  List.map
+    (fun (cursor : Keeper_usage_resolution.cursor) ->
+       ( ( Keeper_semantic_execution.official_client_kind_to_string cursor.client_kind
+         , cursor.runtime_id )
+       , (cursor.conversation_id, cursor.cumulative.input_tokens) ))
+    (cursors :> Keeper_usage_resolution.cursor list)
+;;
+
+let cursor_rows_t = list (pair (pair string string) (pair string int))
+
+let codex_cursor ~conversation_id cumulative =
+  Keeper_usage_resolution.with_cursor
+    Keeper_usage_resolution.no_cursors
+    { client_kind = Keeper_semantic_execution.Codex
+    ; runtime_id = "codex"
+    ; conversation_id
+    ; cumulative
+    }
+;;
+
+let resolve ?(cursors = Keeper_usage_resolution.no_cursors) t =
+  Keeper_turn_spend.resolve ~cursors ~observed_at:0.0 (Keeper_turn_spend.attempts t)
 ;;
 
 let second_attempt t =
@@ -278,27 +309,22 @@ let test_a_conversations_deltas_add_up_to_its_last_count () =
       (second_attempt t)
       (report ~position:Keeper_usage_resolution.Resumed (counted ~input:250 ~output:30))
   in
-  let resolved, cursor = resolve t in
+  let resolved, cursors = resolve t in
   check
     (list (pair string (option int)))
     "each attempt's delta"
     [ "exact_cost_unavailable", Some 100; "exact_cost_unavailable", Some 150 ]
     (delta_inputs resolved);
   check (option (pair string int)) "the cursor ends at the last count"
-    (Some ("thread-1", 250)) (cursor_input cursor)
+    (Some ("thread-1", 250)) (cursor_input cursors)
 ;;
 
 let test_the_turn_resumes_from_the_cursor_it_started_with () =
-  let cursor : Keeper_usage_resolution.cursor =
-    { runtime_id = "codex"
-    ; conversation_id = "thread-1"
-    ; cumulative = usage ~input:40 ~output:4
-    }
-  in
+  let cursors = codex_cursor ~conversation_id:"thread-1" (usage ~input:40 ~output:4) in
   let t =
     observe started (report ~position:Keeper_usage_resolution.Resumed (counted ~input:100 ~output:10))
   in
-  let resolved, _ = resolve ~cursor t in
+  let resolved, _ = resolve ~cursors t in
   check
     (list (pair string (option int)))
     "the count less the cursor"
@@ -327,12 +353,7 @@ let test_a_repeated_count_adds_nothing () =
    after it. Nothing before the overflow is lost, and nothing is counted
    twice. *)
 let test_a_fill_loses_nothing_before_it_and_restarts_after_it () =
-  let cursor : Keeper_usage_resolution.cursor =
-    { runtime_id = "codex"
-    ; conversation_id = "thread-1"
-    ; cumulative = usage ~input:40 ~output:4
-    }
-  in
+  let cursors = codex_cursor ~conversation_id:"thread-1" (usage ~input:40 ~output:4) in
   let t =
     List.fold_left
       observe
@@ -342,14 +363,14 @@ let test_a_fill_loses_nothing_before_it_and_restarts_after_it () =
       ; report ~position:Keeper_usage_resolution.Resumed (counted ~input:30 ~output:3)
       ]
   in
-  let resolved, cursor = resolve ~cursor t in
+  let resolved, cursors = resolve ~cursors t in
   check
     (list (pair string (option int)))
     "before the fill, then after it"
     [ "exact_cost_unavailable", Some 60; "exact_cost_unavailable", Some 30 ]
     (delta_inputs resolved);
   check (option (pair string int)) "the cursor is the count after the fill"
-    (Some ("thread-1", 30)) (cursor_input cursor)
+    (Some ("thread-1", 30)) (cursor_input cursors)
 ;;
 
 let test_a_fill_that_ends_the_turn_leaves_the_cursor_at_zero () =
@@ -361,14 +382,14 @@ let test_a_fill_that_ends_the_turn_leaves_the_cursor_at_zero () =
       ; report Keeper_client_usage_report.Count_replaced
       ]
   in
-  let resolved, cursor = resolve t in
+  let resolved, cursors = resolve t in
   check
     (list (pair string (option int)))
     "the count before the fill"
     [ "exact_cost_unavailable", Some 100 ]
     (delta_inputs resolved);
   check (option (pair string int)) "the next count starts from zero"
-    (Some ("thread-1", 0)) (cursor_input cursor)
+    (Some ("thread-1", 0)) (cursor_input cursors)
 ;;
 
 (* A per-request or client-turn reading is its own spend and leaves the
@@ -386,13 +407,13 @@ let test_per_request_readings_leave_the_cursor_alone () =
     | Ok t -> t
     | Error Keeper_turn_spend.No_attempt_started -> fail "a response found no attempt"
   in
-  let resolved, cursor = resolve t in
+  let resolved, cursors = resolve t in
   check
     (list (pair string (option int)))
     "the response's own count"
     [ "exact", Some 5 ]
     (delta_inputs resolved);
-  check (option (pair string int)) "no cursor" None (cursor_input cursor)
+  check cursor_rows_t "no cursor" [] (cursor_rows cursors)
 ;;
 
 let test_a_response_without_usage_resolves_as_missing () =
@@ -414,6 +435,121 @@ let test_a_response_without_usage_resolves_as_missing () =
     "no count, no delta"
     [ "usage_missing", None ]
     (delta_inputs resolved)
+;;
+
+let attempt_on runtime_id =
+  Keeper_turn_spend.start_attempt
+    Keeper_turn_spend.empty
+    ~routing_run_id:"run-1"
+    ~runtime_id
+    ~lane_attempt_index:0
+;;
+
+(* The Codex client's conversation on runtime-a, counted to [input]. *)
+let codex_on_a ?(position = Keeper_usage_resolution.Fresh) input =
+  observe
+    (attempt_on "runtime-a")
+    (report ~position ~conversation_id:"thread-a" (counted ~input ~output:1))
+;;
+
+(* The Antigravity client's conversation on [runtime_id], counted to [input]. *)
+let antigravity_on runtime_id input =
+  observe
+    (attempt_on runtime_id)
+    (report
+       ~client_kind:Keeper_semantic_execution.Antigravity
+       ~conversation_id:"cascade-b"
+       (counted ~input ~output:1))
+;;
+
+(* A Keeper keeps one resumable session for each client and runtime, so a
+   turn on another runtime can come between two turns of one conversation.
+   The conversation resumes from its own cursor and counts only what it
+   added. *)
+let test_a_conversation_resumed_after_another_runtime_counts_its_increase () =
+  let _, cursors = resolve (codex_on_a 100) in
+  let _, cursors = resolve ~cursors (antigravity_on "runtime-b" 40) in
+  let resolved, cursors =
+    resolve ~cursors (codex_on_a ~position:Keeper_usage_resolution.Resumed 130)
+  in
+  check
+    (list (pair string (option int)))
+    "the resumed conversation's increase"
+    [ "exact_cost_unavailable", Some 30 ]
+    (delta_inputs resolved);
+  check cursor_rows_t "each client and runtime keeps its own cursor"
+    [ ("antigravity", "runtime-b"), ("cascade-b", 40)
+    ; ("codex", "runtime-a"), ("thread-a", 130)
+    ]
+    (cursor_rows cursors)
+;;
+
+(* A runtime id names a provider and model, which two clients can both run.
+   Each client's conversation keeps its own cursor on it. *)
+let test_two_clients_on_one_runtime_keep_their_own_cursors () =
+  let _, cursors = resolve (codex_on_a 100) in
+  let _, cursors = resolve ~cursors (antigravity_on "runtime-a" 10) in
+  let resolved, cursors =
+    resolve ~cursors (codex_on_a ~position:Keeper_usage_resolution.Resumed 150)
+  in
+  check
+    (list (pair string (option int)))
+    "the resumed conversation's increase"
+    [ "exact_cost_unavailable", Some 50 ]
+    (delta_inputs resolved);
+  check cursor_rows_t "one cursor for each client"
+    [ ("antigravity", "runtime-a"), ("cascade-b", 10)
+    ; ("codex", "runtime-a"), ("thread-a", 150)
+    ]
+    (cursor_rows cursors)
+;;
+
+(* A conversation its pair's cursor does not count has no baseline, whatever
+   the other pairs hold, and its count becomes that pair's cursor. *)
+let test_a_conversation_its_cursor_does_not_count_has_no_baseline () =
+  let _, cursors = resolve (antigravity_on "runtime-b" 40) in
+  let cursors =
+    Keeper_usage_resolution.with_cursor
+      cursors
+      { client_kind = Keeper_semantic_execution.Codex
+      ; runtime_id = "runtime-a"
+      ; conversation_id = "thread-old"
+      ; cumulative = usage ~input:70 ~output:7
+      }
+  in
+  let resolved, cursors =
+    resolve ~cursors (codex_on_a ~position:Keeper_usage_resolution.Resumed 100)
+  in
+  check
+    (list (pair string (option int)))
+    "no baseline, no delta"
+    [ "baseline_missing", None ]
+    (delta_inputs resolved);
+  check cursor_rows_t "the count becomes its pair's cursor"
+    [ ("antigravity", "runtime-b"), ("cascade-b", 40)
+    ; ("codex", "runtime-a"), ("thread-a", 100)
+    ]
+    (cursor_rows cursors)
+;;
+
+(* A fill restarts its own pair's count at zero and leaves every other cursor
+   where it was. *)
+let test_a_fill_moves_only_its_own_cursor () =
+  let _, cursors = resolve (antigravity_on "runtime-b" 40) in
+  let t =
+    List.fold_left
+      observe
+      (attempt_on "runtime-a")
+      [ report ~conversation_id:"thread-a" (counted ~input:100 ~output:10)
+      ; report ~conversation_id:"thread-a" Keeper_client_usage_report.Count_replaced
+      ]
+  in
+  let _, cursors = resolve ~cursors t in
+  check cursor_rows_t "the fill's cursor at zero, the other unchanged"
+    [ ("antigravity", "runtime-b"), ("cascade-b", 40)
+    ; ("codex", "runtime-a"), ("thread-a", 0)
+    ]
+    (cursor_rows cursors)
 ;;
 
 let meta_fixture () =
@@ -441,11 +577,11 @@ let test_a_failed_turns_spend_joins_the_totals () =
     | Ok t -> t
     | Error Keeper_turn_spend.No_attempt_started -> fail "a response found no attempt"
   in
-  let resolved, usage_cursor = resolve t in
+  let resolved, usage_cursors = resolve t in
   let meta = meta_fixture () in
   let before = meta.runtime.usage in
   let after =
-    (Keeper_unified_metrics.with_attempt_spend meta ~resolved ~usage_cursor).runtime
+    (Keeper_unified_metrics.with_attempt_spend meta ~resolved ~usage_cursors).runtime
   in
   check int "input" (before.total_input_tokens + 105) after.usage.total_input_tokens;
   check int "output" (before.total_output_tokens + 11) after.usage.total_output_tokens;
@@ -456,7 +592,7 @@ let test_a_failed_turns_spend_joins_the_totals () =
   check int "winner priced reading retained" 1 cost.priced_readings;
   check int "turns are the failure's to count" before.total_turns after.usage.total_turns;
   check (option (pair string int)) "the cursor" (Some ("thread-1", 100))
-    (cursor_input after.usage_cursor)
+    (cursor_input after.usage_cursors)
 ;;
 
 let with_temp_dir f =
@@ -548,17 +684,15 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
         ; cost_usd = None
         }
     in
-    let cursor : Keeper_usage_resolution.cursor =
-      { runtime_id = "codex"
-      ; conversation_id = "thread-resumed"
-      ; cumulative =
-          { input_tokens = 40
-          ; output_tokens = 1
-          ; cache_creation_input_tokens = Some 5
-          ; cache_read_input_tokens = None
-          ; cost_usd = None
-          }
-      }
+    let cursors =
+      codex_cursor
+        ~conversation_id:"thread-resumed"
+        { input_tokens = 40
+        ; output_tokens = 1
+        ; cache_creation_input_tokens = Some 5
+        ; cache_read_input_tokens = None
+        ; cost_usd = None
+        }
     in
     let t =
       List.fold_left
@@ -576,7 +710,7 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
             (cache_counted ~input:100 ~creation:(Some 12) ~read:(Some 9))
         ]
     in
-    let resolved, _ = resolve ~cursor t in
+    let resolved, _ = resolve ~cursors t in
     (match
        Keeper_turn_spend_ledger.write
          ~masc_root
@@ -695,7 +829,7 @@ let test_an_ended_turn_counts_itself_and_its_spend () =
              after.runtime.usage.total_cost_usd.unpriced_readings;
            check (option (pair string int)) (label ^ ": the cursor")
              (Some ("thread-1", 100))
-             (cursor_input after.runtime.usage_cursor))
+             (cursor_input after.runtime.usage_cursors))
         [ "returned", committed; "stored", stored ];
       check (list (option int)) "one row under the turn's id" [ Some keeper_turn_id ]
         (List.map row_turn (spend_rows config)))
@@ -855,8 +989,48 @@ let test_a_refused_commit_keeps_the_start () =
     check int "the next execution settled the raw row" 1 (List.length (resolved_rows config)))
 ;;
 
+(* The cursors live in the Keeper meta. A conversation resumed after a turn
+   on another runtime finds its count in the meta the Owner stored, and the
+   other runtime's cursor stays beside it. *)
+let test_stored_cursors_carry_a_conversation_across_another_runtimes_turn () =
+  with_owned_keeper (fun config meta ->
+    let commit_turn (before : Keeper_meta_contract.keeper_meta) t =
+      match
+        Keeper_turn_spend_commit.commit
+          ~config
+          ~keeper_turn_id:(before.runtime.usage.total_turns + 1)
+          ~before
+          ~attempt_spend:(Keeper_turn_spend.attempts t)
+          ~settled_start:None
+          (Keeper_turn_spend_commit.count_turn before)
+      with
+      | Error error -> fail (Keeper_turn_spend_commit.error_to_string error)
+      | Ok (_ : Keeper_meta_contract.keeper_meta) ->
+        (match Keeper_meta_store.read_meta config before.name with
+         | Ok (Some stored) -> stored
+         | Ok None -> fail "the committed meta is gone"
+         | Error detail -> fail detail)
+    in
+    let after_a = commit_turn meta (codex_on_a 100) in
+    let after_b = commit_turn after_a (antigravity_on "runtime-b" 40) in
+    let after_a_again =
+      commit_turn after_b (codex_on_a ~position:Keeper_usage_resolution.Resumed 130)
+    in
+    check int "every turn's increase, once"
+      (meta.runtime.usage.total_input_tokens + 170)
+      after_a_again.runtime.usage.total_input_tokens;
+    check cursor_rows_t "the stored cursors"
+      [ ("antigravity", "runtime-b"), ("cascade-b", 40)
+      ; ("codex", "runtime-a"), ("thread-a", 130)
+      ]
+      (cursor_rows after_a_again.runtime.usage_cursors))
+;;
+
 let resolve_turn t =
-  Keeper_turn_spend.resolve_turn ~cursor:None ~observed_at:0.0 (Keeper_turn_spend.attempts t)
+  Keeper_turn_spend.resolve_turn
+    ~cursors:Keeper_usage_resolution.no_cursors
+    ~observed_at:0.0
+    (Keeper_turn_spend.attempts t)
 ;;
 
 let reading_name (resolved : Keeper_turn_spend.resolved) =
@@ -981,6 +1155,18 @@ let () =
             test_a_commit_whose_rows_are_not_written_keeps_the_start
         ; test_case "a commit the Owner refuses keeps the start" `Quick
             test_a_refused_commit_keeps_the_start
+        ] )
+    ; ( "cursors for each client and runtime"
+      , [ test_case "a conversation resumed after another runtime counts its increase" `Quick
+            test_a_conversation_resumed_after_another_runtime_counts_its_increase
+        ; test_case "two clients on one runtime keep their own cursors" `Quick
+            test_two_clients_on_one_runtime_keep_their_own_cursors
+        ; test_case "a conversation its cursor does not count has no baseline" `Quick
+            test_a_conversation_its_cursor_does_not_count_has_no_baseline
+        ; test_case "a fill moves only its own cursor" `Quick
+            test_a_fill_moves_only_its_own_cursor
+        ; test_case "stored cursors carry a conversation across another runtime's turn" `Quick
+            test_stored_cursors_carry_a_conversation_across_another_runtimes_turn
         ] )
     ]
 ;;

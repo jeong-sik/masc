@@ -53,7 +53,6 @@ let wrong_value = function
 
 let nullable_field_names =
   [ "message_scope_ack_id"
-  ; "usage_cursor"
   ; "last_usage_resolution"
   ; "latched_reason"
   ; "current_task_id"
@@ -210,26 +209,22 @@ let test_v1_requires_reset_and_v2_usage_state_roundtrips () =
   in
   let basis =
     Keeper_usage_resolution.Conversation_counter
-      { runtime_id = "antigravity"
+      { client_kind = Keeper_semantic_execution.Antigravity
+      ; runtime_id = "antigravity"
       ; conversation_id = "conversation-1"
       ; position = Keeper_usage_resolution.Resumed
       }
   in
-  let resolution, cursor =
+  let resolution, cursors =
     Keeper_usage_resolution.resolve
-      ~cursor:None
+      ~cursors:Keeper_usage_resolution.no_cursors
       ~basis
       ~observation:(Some sample)
       ~observed_at:1_700_000_000.0
   in
   let json =
     current_json ()
-    |> replace_field
-         "usage_cursor"
-         (Option.fold
-            ~none:`Null
-            ~some:Keeper_usage_resolution.cursor_to_json
-            cursor)
+    |> replace_field "usage_cursors" (Keeper_usage_resolution.cursors_to_json cursors)
     |> replace_field
          "last_usage_resolution"
          (Keeper_usage_resolution.to_json resolution)
@@ -246,7 +241,7 @@ let test_v1_requires_reset_and_v2_usage_state_roundtrips () =
   match Keeper_meta_json_parse.meta_of_json json with
   | Error detail -> failf "v2 usage state rejected: %s" detail
   | Ok meta ->
-    check bool "cursor roundtrips" true (meta.runtime.usage_cursor = cursor);
+    check bool "cursors roundtrip" true (meta.runtime.usage_cursors = cursors);
     check bool
       "last resolution roundtrips"
       true
@@ -261,33 +256,33 @@ let test_client_turn_totals_do_not_use_the_conversation_cursor () =
     ; cost_usd = None
     }
   in
-  let prior : Usage.cursor option =
-    Some
-      { runtime_id = "cumulative-runtime"; conversation_id = "conversation-1"
+  let prior : Usage.cursors =
+    Usage.with_cursor Usage.no_cursors
+      { client_kind = Keeper_semantic_execution.Codex
+      ; runtime_id = "cumulative-runtime"; conversation_id = "conversation-1"
       ; cumulative = { sample with input_tokens = 1000; output_tokens = 200 }
       }
   in
-  let first, cursor =
-    Usage.resolve ~cursor:prior ~basis:Usage.Turn_total
+  let first, cursors =
+    Usage.resolve ~cursors:prior ~basis:Usage.Turn_total
       ~observation:(Some sample) ~observed_at:1.
   in
   check bool "first client-turn total is its exact delta" true
     (first.observation = Some sample && first.delta = Some sample
      && first.status = Usage.Exact_cost_unavailable);
-  check bool "a client turn leaves the conversation cursor alone" true (cursor = prior);
+  check bool "a client turn leaves the conversation cursor alone" true (cursors = prior);
   let smaller = { sample with input_tokens = 120; output_tokens = 10 } in
-  let second, cursor =
-    Usage.resolve ~cursor ~basis:Usage.Turn_total
+  let second, cursors =
+    Usage.resolve ~cursors ~basis:Usage.Turn_total
       ~observation:(Some smaller) ~observed_at:2.
   in
   check bool "next smaller client turn is not a counter regression or subtraction" true
     (second.observation = Some smaller && second.delta = Some smaller
      && second.status = Usage.Exact_cost_unavailable);
-  check bool "next client turn still preserves the unrelated cursor" true (cursor = prior);
+  check bool "next client turn still preserves the unrelated cursor" true (cursors = prior);
   let json =
     current_json ()
-    |> replace_field "usage_cursor"
-         (Option.fold ~none:`Null ~some:Usage.cursor_to_json cursor)
+    |> replace_field "usage_cursors" (Usage.cursors_to_json cursors)
     |> replace_field "last_usage_resolution" (Usage.to_json second)
   in
   (match Keeper_meta_json_parse.meta_of_json json with
@@ -296,11 +291,98 @@ let test_client_turn_totals_do_not_use_the_conversation_cursor () =
      check bool "typed client-turn resolution roundtrips" true
        (meta.runtime.last_usage_resolution = Some second);
      check bool "conversation cursor roundtrips unchanged" true
-       (meta.runtime.usage_cursor = prior));
+       (meta.runtime.usage_cursors = prior));
   let inconsistent = { second with delta = Some sample } in
   (match Usage.of_json (Usage.to_json inconsistent) with
    | Error _ -> ()
    | Ok _ -> fail "a client-turn delta differing from its observation was accepted")
+;;
+
+(* Before cursors were kept for each client and runtime, a meta held one
+   cursor or null under usage_cursor. That meta is not current. *)
+let test_the_single_cursor_key_requires_reset () =
+  let old_cursor =
+    `Assoc
+      [ "runtime_id", `String "codex"
+      ; "conversation_id", `String "thread-1"
+      ; ( "cumulative"
+        , Keeper_usage_resolution.sample_to_json
+            { input_tokens = 100
+            ; output_tokens = 10
+            ; cache_creation_input_tokens = Some 0
+            ; cache_read_input_tokens = Some 0
+            ; cost_usd = None
+            } )
+      ]
+  in
+  let single = current_json () |> remove_field "usage_cursors" in
+  expect_rejected "a meta with one cursor" (single |> replace_field "usage_cursor" old_cursor);
+  expect_rejected "a meta with no cursor" (single |> replace_field "usage_cursor" `Null);
+  expect_rejected "the old key beside the new"
+    (current_json () |> replace_field "usage_cursor" `Null)
+;;
+
+let usage_cursor ~client_kind ~runtime_id ~conversation_id input
+  : Keeper_usage_resolution.cursor
+  =
+  { client_kind
+  ; runtime_id
+  ; conversation_id
+  ; cumulative =
+      { input_tokens = input
+      ; output_tokens = 1
+      ; cache_creation_input_tokens = Some 0
+      ; cache_read_input_tokens = Some 0
+      ; cost_usd = None
+      }
+  }
+;;
+
+(* The writer keeps one cursor for each client and runtime, ordered by
+   client and then runtime; the reader refuses any other array. *)
+let test_usage_cursors_name_each_pair_once_in_order () =
+  let module Usage = Keeper_usage_resolution in
+  let cursors =
+    List.fold_left
+      Usage.with_cursor
+      Usage.no_cursors
+      [ usage_cursor ~client_kind:Keeper_semantic_execution.Codex ~runtime_id:"runtime-a"
+          ~conversation_id:"thread-a" 100
+      ; usage_cursor ~client_kind:Keeper_semantic_execution.Antigravity ~runtime_id:"runtime-b"
+          ~conversation_id:"cascade-b" 40
+      ; usage_cursor ~client_kind:Keeper_semantic_execution.Codex ~runtime_id:"runtime-a"
+          ~conversation_id:"thread-a" 130
+      ]
+  in
+  check (list (pair string string)) "one cursor for each pair, in order"
+    [ "antigravity", "runtime-b"; "codex", "runtime-a" ]
+    (List.map
+       (fun (cursor : Usage.cursor) ->
+          Keeper_semantic_execution.official_client_kind_to_string cursor.client_kind,
+          cursor.runtime_id)
+       (cursors :> Usage.cursor list));
+  let items =
+    match Usage.cursors_to_json cursors with
+    | `List items -> items
+    | _ -> fail "usage cursors must encode as an array"
+  in
+  (match Keeper_meta_json_parse.meta_of_json
+           (current_json () |> replace_field "usage_cursors" (`List items)) with
+   | Error detail -> failf "ordered cursors rejected: %s" detail
+   | Ok meta -> check bool "ordered cursors roundtrip" true (meta.runtime.usage_cursors = cursors));
+  let with_cursors label value =
+    expect_rejected label (current_json () |> replace_field "usage_cursors" value)
+  in
+  with_cursors "cursors out of order" (`List (List.rev items));
+  with_cursors "one pair twice" (`List (List.hd items :: items));
+  with_cursors "a client no build names"
+    (`List
+       (List.map
+          (function
+            | `Assoc fields ->
+              `Assoc (("client_kind", `String "unknown") :: List.remove_assoc "client_kind" fields)
+            | other -> other)
+          items))
 ;;
 
 let () =
@@ -335,6 +417,10 @@ let () =
             test_v1_requires_reset_and_v2_usage_state_roundtrips
         ; test_case "client-turn totals preserve the conversation cursor" `Quick
             test_client_turn_totals_do_not_use_the_conversation_cursor
+        ; test_case "the single cursor key requires reset" `Quick
+            test_the_single_cursor_key_requires_reset
+        ; test_case "usage cursors name each pair once, in order" `Quick
+            test_usage_cursors_name_each_pair_once_in_order
         ] )
     ]
 ;;

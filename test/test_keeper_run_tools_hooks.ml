@@ -1390,7 +1390,8 @@ let client_report_row (report : Masc.Keeper_client_usage_report.t) =
 ;;
 
 let client_report count : Masc.Keeper_client_usage_report.t =
-  { official_turn = 2
+  { client_kind = Keeper_semantic_execution.Codex
+  ; official_turn = 2
   ; response_id = "turn-2"
   ; model = "gpt-fixture"
   ; conversation_id = "thread-1"

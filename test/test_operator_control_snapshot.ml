@@ -94,10 +94,11 @@ let test_usage_does_not_create_context_snapshot () =
   in
   let cumulative_resolution, _ =
     Keeper_usage_resolution.resolve
-      ~cursor:None
+      ~cursors:Keeper_usage_resolution.no_cursors
       ~basis:
         (Keeper_usage_resolution.Conversation_counter
-           { runtime_id = "antigravity"
+           { client_kind = Keeper_semantic_execution.Antigravity
+           ; runtime_id = "antigravity"
            ; conversation_id = "conversation-1"
            ; position = Keeper_usage_resolution.Fresh
            })

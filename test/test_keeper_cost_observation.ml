@@ -35,7 +35,7 @@ let response state id usage = get (Spend.observe_agent_core_response state
   ~response_id:id ~ordinal:1 ~model:"cost-fixture" usage)
 let capture state =
   let attempts = Spend.attempts state in
-  let resolved, _ = Spend.resolve ~cursor:None ~observed_at:1. attempts in
+  let resolved, _ = Spend.resolve ~cursors:Keeper_usage_resolution.no_cursors ~observed_at:1. attempts in
   get (Spend.cost_coverage ~resolved attempts)
 
 let actual_readings_and_empty_attempts () =
@@ -62,17 +62,19 @@ let unavailable_price_baseline_is_unresolved () =
   let sample : Keeper_usage_resolution.sample =
     {input_tokens=10;output_tokens=0;cache_creation_input_tokens=Some 0;
      cache_read_input_tokens=Some 0;cost_usd=None} in
-  let cursor : Keeper_usage_resolution.cursor =
-    {runtime_id="client";conversation_id="conversation";cumulative=sample} in
+  let cursors =
+    Keeper_usage_resolution.with_cursor Keeper_usage_resolution.no_cursors
+      {client_kind=Keeper_semantic_execution.Codex;runtime_id="client";
+       conversation_id="conversation";cumulative=sample} in
   let report : Keeper_client_usage_report.t =
-    {official_turn=1;response_id="next";model="fixture";conversation_id="conversation";
+    {client_kind=Keeper_semantic_execution.Codex;official_turn=1;response_id="next";model="fixture";conversation_id="conversation";
      position=Keeper_usage_resolution.Resumed;usage_scope=Runtime_usage_scope.Conversation_cumulative;
      count=Keeper_client_usage_report.Running_count
        {input_tokens=20;output_tokens=0;cache_creation_input_tokens=Some 0;
         cache_read_input_tokens=Some 0;cost_usd=Some 2.};vendor_total_tokens=None} in
   let started = Spend.start_attempt Spend.empty ~routing_run_id:"run" ~runtime_id:"client" ~lane_attempt_index:0 in
   let attempts = Spend.attempts (get (Spend.observe_client_report started report)) in
-  let resolved, _ = Spend.resolve ~cursor:(Some cursor) ~observed_at:2. attempts in
+  let resolved, _ = Spend.resolve ~cursors ~observed_at:2. attempts in
   let captured = get (Spend.cost_coverage ~resolved attempts) in
   check int "provider did price; missing baseline is not unpriced" 0 captured.unpriced_readings;
   check int "unknown cost delta retained" 1 captured.unresolved_readings

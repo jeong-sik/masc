@@ -591,7 +591,6 @@ type digest_skill_error_kind =
 
 type digest_skill_kind =
   | Digest_instruction
-  | Digest_composition
   | Digest_invalid
   | Digest_missing_configured
 
@@ -639,7 +638,6 @@ let digest_skill_error_kind_to_string = function
 
 let digest_skill_kind_to_string = function
   | Digest_instruction -> "instruction"
-  | Digest_composition -> "composition"
   | Digest_invalid -> "invalid"
   | Digest_missing_configured -> "missing_configured"
 ;;

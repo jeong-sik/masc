@@ -16,7 +16,7 @@ val mcp_exn_level_and_tag : exn -> Log.level * string
     [Yojson.Safe.Util.Type_error]) map to [(Log.Info, "")]; any other exception
     maps to [(Log.Warn, "[UNEXPECTED] ")].  Exposed so the regression suite can
     prove an unrecognised exception is not emitted at [Info]
-    (docs/spec/18-log-severity-taxonomy.md § 3.6). *)
+    (docs/spec/18-log-severity-taxonomy.md). *)
 
 val log_mcp_exn : label:string -> exn -> unit
 (** Log an MCP server-side exception at the severity given by

@@ -15,7 +15,7 @@
     [Warn] so it surfaces above the [Info] noise floor.  It stays at [Warn]
     rather than [Error] because the caller still recovers (the side channel is
     swallowed and the SSE loop continues), and [Error] is reserved for
-    unrecoverable faults (docs/spec/18-log-severity-taxonomy.md § 2 / § 3.6). *)
+    unrecoverable faults (docs/spec/18-log-severity-taxonomy.md). *)
 let mcp_exn_level_and_tag exn : Log.level * string =
   match exn with
   | Sys_error _ | Fs_compat.Append_io_error _ | Failure _ | Not_found | End_of_file

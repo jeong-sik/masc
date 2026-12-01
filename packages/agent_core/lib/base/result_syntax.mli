@@ -23,8 +23,8 @@ include module type of Result.Syntax
 
 (** ppx_let integration module.
 
-    Callers using the PPX can open this module for [bind], [map],
-    [return], and [both]. *)
+    Callers enabling [ppx_let] can [open Result_syntax] to bring
+    [Let_syntax.bind], [map], [return], and [both] into scope for expansion. *)
 module Let_syntax : sig
   val return : 'a -> ('a, 'e) result
   val bind : ('a, 'e) result -> f:('a -> ('b, 'e) result) -> ('b, 'e) result

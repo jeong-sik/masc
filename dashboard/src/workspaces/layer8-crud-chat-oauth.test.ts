@@ -297,7 +297,14 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
       }
       if (url === '/api/v1/runtime/config/raw/preview' && init?.method === 'POST') {
         previewBodies.push(JSON.parse(String(init.body)))
-        return jsonResponse({ ok: true, can_save: true, runtime_validation: null })
+        return jsonResponse({
+          ok: true,
+          can_save: true,
+          runtime_validation: null,
+          exact_output_warnings: previewBodies.length === 2
+            ? ['verifier_exact omits the binding with no catalog model']
+            : [],
+        })
       }
       if (url === '/api/v1/runtime/config/raw' && init?.method === 'POST') {
         const save = JSON.parse(String(init.body)) as { source_text: string; expected_source_path: string }
@@ -377,6 +384,9 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
     exactPreview.click()
     await vi.waitFor(() => expect(previewBodies).toHaveLength(2))
     const exactSave = await vi.waitFor(() => {
+      const preview = container.querySelector('[data-testid="lane-diff-preview"]')
+      expect(preview?.querySelector('[role="status"]')?.textContent)
+        .toContain('verifier_exact omits the binding with no catalog model')
       const button = [...container.querySelectorAll('[data-testid="lane-diff-preview"] button')].find((b) =>
         b.textContent?.includes('변경 적용 (CAS Save)'),
       ) as HTMLButtonElement | undefined

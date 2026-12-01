@@ -828,9 +828,6 @@ let fetches_for_workspace ~force (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.runtime.efficiency)
            (Cmd.Get_efficiency { month = None })
-      |> add_if
-           (needs_fetch ~force m.runtime.runtime_resolved)
-           Cmd.Get_runtime_resolved
   | Nav.Work -> (
       match m.work.active_tab with
       | Nav.Work_pipeline ->
@@ -1120,6 +1117,12 @@ let fetches_for_workspace ~force (m : Model.t) =
         |> add_if
              (needs_fetch ~force m.work.schedules)
              (Cmd.Get_schedules { cursor = None })
+        (* The dive header's runtime label, the chat and the image pills
+           draw the runtime options in runtime/resolved, another Runtime
+           screen read shared through the store. *)
+        |> add_if
+             (needs_fetch ~force m.runtime.runtime_resolved)
+             Cmd.Get_runtime_resolved
         (* The runtime label names the account its provider runs on. The
            setup inventory holds it; it is the Runtime screen's own read,
            shared through the store. *)
@@ -1914,6 +1917,9 @@ let bootstrap_fetches (m : Model.t) =
       Cmd.Get_planning;
       Cmd.Get_schedules { cursor = None };
       Cmd.Get_lane_addon_asks { include_resolved = false };
+      (* The composer completes /model from the runtime options on every
+         workspace. *)
+      Cmd.Get_runtime_resolved;
     ]
   in
   let view_reqs =

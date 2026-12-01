@@ -335,12 +335,9 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
           | Some n -> fmt_turns n
           | None ->
               let slot_n =
-                match Observed.to_option model.runtime.runtime_resolved with
-                | Some rr -> List.length rr.runtimes
-                | None -> (
-                    match Observed.to_option model.fleet.shell with
-                    | Some sh -> sh.counts.total_runtimes
-                    | None -> 0)
+                match Observed.to_option model.fleet.shell with
+                | Some sh -> sh.counts.total_runtimes
+                | None -> 0
               in
               match lang with
               | Say.Lang_ko -> "슬롯 " ^ int_s slot_n

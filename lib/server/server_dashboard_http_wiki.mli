@@ -72,6 +72,9 @@ val extract_snippets : query:string -> string -> Yojson.Safe.t list
 val default_search_limit : int
 val max_search_limit : int
 
+val search_without_words : Httpun.Status.t * Yojson.Safe.t
+(** The answer of a wiki search with no words: 400 [invalid_param] on [q]. *)
+
 val search_json :
   ?now:float ->
   ?limit:int ->

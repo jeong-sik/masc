@@ -7,8 +7,8 @@
     boots. {!fetch} asks the installation for one answer.
 
     The account server sends the installation three things and no more: a path
-    that this module builds from a parsed id, the query names this module
-    lists, and the bearer. A cookie, a token or a path of the member never goes
+    that this module builds from a parsed id or page name, the query names this
+    module lists, and the bearer. A cookie, a token or a path of the member never goes
     with it. {!fetch} reads the token file for each request, so a token issued
     after the boot is used by the next request and the server is not restarted. *)
 
@@ -63,6 +63,20 @@ val board_sub_boards : request
 (** [GET /api/v1/shared/board/sub-boards/<id>]. [None] when [sub_board_id] is
     not a sub-board id. *)
 val board_sub_board : sub_board_id:string -> request option
+
+(** [GET /api/v1/shared/wiki], with the name [tag] of [query]. *)
+val wiki_pages : query:(string -> string option) -> request
+
+(** [GET /api/v1/shared/wiki/search]. The words are [q] of [query], or
+    [query] when there is no [q], as the account server's own wiki search
+    reads them. They are asked as [q], with [limit]. [None] when there are no
+    words: the installation answers such a search with an error. *)
+val wiki_search : query:(string -> string option) -> request option
+
+(** [GET /api/v1/shared/wiki/<slug>]. [None] when [slug] is not a page name
+    that can be shared: lowercase letters, digits and inner dashes, not one of
+    the wiki's own names, and not [search]. *)
+val wiki_page : slug:string -> request option
 
 (** The path and query that {!fetch} sends for [request], percent-encoded. *)
 val target_of_request : request -> string

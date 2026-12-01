@@ -59,6 +59,27 @@ let board_post ~prefix source ~clock ~with_member =
       Shared_source.board_post ~query:(Server_utils.query_param request) ~post_id))
 ;;
 
+let wiki_pages source ~clock ~with_member =
+  relay source ~clock ~with_member (fun request ->
+    Some (Shared_source.wiki_pages ~query:(Server_utils.query_param request)))
+;;
+
+(* A search with no words answers as the account server's own wiki search
+   does, and the installation is not asked. *)
+let wiki_search source ~clock ~with_member request reqd =
+  with_member request reqd (fun () ->
+    match Shared_source.wiki_search ~query:(Server_utils.query_param request) with
+    | Some asked -> answer ~request reqd (Shared_source.fetch source ~clock asked)
+    | None ->
+      let status, body = Server_dashboard_http_wiki.search_without_words in
+      Http.Response.json_value ~status ~request ~extra_headers:no_store body reqd)
+;;
+
+let wiki_page ~prefix source ~clock ~with_member =
+  relay source ~clock ~with_member (fun request ->
+    Option.bind (id_after ~prefix request) (fun slug -> Shared_source.wiki_page ~slug))
+;;
+
 let board_hearths source ~clock ~with_member =
   relay source ~clock ~with_member (fun (_ : Httpun.Request.t) ->
     Some Shared_source.board_hearths)

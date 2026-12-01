@@ -163,6 +163,10 @@ let member_query =
   ; "author", "someone"
   ; "exclude_system", "true"
   ; "token", "member-secret"
+  ; "tag", "a/b c&d"
+  ; "query", "other words"
+  ; "source", "research"
+  ; "sort", "updated"
   ]
 ;;
 
@@ -224,6 +228,17 @@ let test_only_listed_names_are_asked () =
     "sub-board"
     (asked "sub-board" (S.board_sub_board ~sub_board_id:"sb-1"))
     ~path:"/api/v1/shared/board/sub-boards/sb-1"
+    ~kept:[];
+  check "wiki pages" (S.wiki_pages ~query) ~path:"/api/v1/shared/wiki" ~kept:[ "tag" ];
+  check
+    "wiki search"
+    (asked "wiki search" (S.wiki_search ~query))
+    ~path:"/api/v1/shared/wiki/search"
+    ~kept:[ "q"; "limit" ];
+  check
+    "wiki page"
+    (asked "wiki page" (S.wiki_page ~slug:"a-page-2"))
+    ~path:"/api/v1/shared/wiki/a-page-2"
     ~kept:[]
 ;;
 
@@ -238,7 +253,53 @@ let test_ids_that_are_not_ids () =
          (Printf.sprintf "sub-board %S" id)
          true
          (Option.is_none (S.board_sub_board ~sub_board_id:id)))
-    [ ""; ".."; "p/1"; "p%2F1"; "p 1"; "p?limit=9"; "p#1"; String.make 65 'a' ]
+    [ ""; ".."; "p/1"; "p%2F1"; "p 1"; "p?limit=9"; "p#1"; String.make 65 'a' ];
+  List.iter
+    (fun slug ->
+       Alcotest.(check bool)
+         (Printf.sprintf "wiki page %S" slug)
+         true
+         (Option.is_none (S.wiki_page ~slug)))
+    [ ""
+    ; ".."
+    ; "a/b"
+    ; "a%2Fb"
+    ; "a b"
+    ; "A-page"
+    ; "a_b"
+    ; "-a"
+    ; "a-"
+    ; "a.md"
+    ; "a?limit=9"
+    ; "a#1"
+    ; "index"
+    ; "log"
+    ; "search"
+    ]
+;;
+
+(* The search words are [q], or [query] without a [q]; with no words nothing is
+   asked. *)
+let test_the_search_words () =
+  let only pairs name = List.assoc_opt name pairs in
+  let words_of label pairs =
+    match S.wiki_search ~query:(only pairs) with
+    | None -> None
+    | Some request ->
+      let target = S.target_of_request request in
+      Alcotest.(check string) (label ^ ": path") "/api/v1/shared/wiki/search" (path_of target);
+      Server_utils.query_param (Httpun.Request.create `GET target) "q"
+  in
+  List.iter
+    (fun (label, pairs, expected) ->
+       Alcotest.(check (option string)) label expected (words_of label pairs))
+    [ "q", [ "q", "words here" ], Some "words here"
+    ; "query without q", [ "query", "other words" ], Some "other words"
+    ; "q over query", [ "q", "first"; "query", "second" ], Some "first"
+    ; "none", [], None
+    ; "a blank q", [ "q", "   "; "query", "ignored" ], None
+    ; "an empty query", [ "query", "" ], None
+    ]
 ;;
 
 (* ---- the answers of the installation ---- *)
@@ -359,6 +420,21 @@ let test_what_an_answer_means () =
           , S.board_hearths
           , "unauthorized" )
         ; "a role without the permission", 403, "{}", post, "unauthorized"
+        ; ( "a wiki page that is not there"
+          , 404
+          , "{}"
+          , asked "a page" (S.wiki_page ~slug:"a-page")
+          , "no such record" )
+        ; ( "a wiki search with no route"
+          , 404
+          , "{}"
+          , asked "a search" (S.wiki_search ~query)
+          , "unavailable" )
+        ; ( "a wiki list with no route"
+          , 404
+          , "{}"
+          , S.wiki_pages ~query
+          , "unavailable" )
         ; ( "a broken installation"
           , 500
           , {|{"error":"installation-detail"}|}
@@ -427,6 +503,7 @@ let () =
     ; ( "requests"
       , [ Alcotest.test_case "only listed names" `Quick test_only_listed_names_are_asked
         ; Alcotest.test_case "ids that are not ids" `Quick test_ids_that_are_not_ids
+        ; Alcotest.test_case "the search words" `Quick test_the_search_words
         ] )
     ; ( "answers"
       , [ Alcotest.test_case "what is sent" `Quick test_what_the_installation_is_sent

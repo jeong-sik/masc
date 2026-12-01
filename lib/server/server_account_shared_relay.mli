@@ -1,11 +1,12 @@
 (** The routes of an account server that show the records of another
     installation (RFC accounts-read-a-running-installation 3.5).
 
-    When [config.json] has a [shared_source], a member who reads the Board
-    reads the hearths that the operator of that installation chose, through
-    {!Shared_source}, and never the Board of this server's own base path. A
-    route that would read a wiki page, a published artifact or an attachment of
-    that base path has no relay yet and answers {!closed}.
+    When [config.json] has a [shared_source], a member who reads the Board or
+    the wiki reads the hearths and wiki pages that the operator of that
+    installation chose, through {!Shared_source}, and never those of this
+    server's own base path. The wiki log, lint and writes are not shown. A
+    route that would read a published artifact or an attachment of that base
+    path has no relay yet. Both answer {!closed}.
 
     A handler asks nothing of the installation before [with_member] has run
     it, and sends nothing of the request except what {!Shared_source} lists. It
@@ -56,7 +57,32 @@ val board_sub_board
   -> with_member:with_member
   -> Http_server_eio.request_handler
 
-(** 404 [{"error":"not_shared"}] for a member. The route would read or write a
-    wiki page, a published artifact or an attachment of this server's own base
-    path, which an account server with a [shared_source] does not show. *)
+(** [GET /api/v1/wiki] asks [/api/v1/shared/wiki]. *)
+val wiki_pages
+  :  Shared_source.t
+  -> clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> with_member:with_member
+  -> Http_server_eio.request_handler
+
+(** [GET /api/v1/wiki/search] asks [/api/v1/shared/wiki/search]. A search
+    with no words answers 400 [invalid_param], as the account server's own
+    wiki search does, and the installation is not asked. *)
+val wiki_search
+  :  Shared_source.t
+  -> clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> with_member:with_member
+  -> Http_server_eio.request_handler
+
+(** The wiki page whose name follows [prefix] in the path. *)
+val wiki_page
+  :  prefix:string
+  -> Shared_source.t
+  -> clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> with_member:with_member
+  -> Http_server_eio.request_handler
+
+(** 404 [{"error":"not_shared"}] for a member. The route reads the wiki log or
+    lint, writes a wiki page, or would read a published artifact or an
+    attachment of this server's own base path, none of which an account server
+    with a [shared_source] shows. *)
 val closed : with_member:with_member -> Http_server_eio.request_handler

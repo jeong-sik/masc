@@ -54,6 +54,7 @@ let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
     approval_lifecycle = None;
     delivery_provenance = None;
     disposition = Store.Conversation;
+    passive_quote = None;
   }
 
 let external_speaker ?name id : Store.speaker =

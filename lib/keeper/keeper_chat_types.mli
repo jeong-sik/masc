@@ -148,6 +148,16 @@ type disposition =
   | Conversation
   | Passive_row
 
+(** The passive rows a triggered turn quoted, recorded on its user row.
+    [through_row_id] is the newest of them and [earlier_row_ids] are the others,
+    oldest first. [omitted_older] counts the eligible rows older than those,
+    which the preview limit left out. *)
+type passive_quote =
+  { earlier_row_ids : string list
+  ; through_row_id : string
+  ; omitted_older : int
+  }
+
 type chat_message = {
   id : string;
       (** R3: producer-assigned stable message id, minted once at append by
@@ -241,6 +251,13 @@ type chat_message = {
           persistence read drop) and fails the strict read with
           [Invalid_row_contract]: reading it as [Conversation] would show a
           passive row as ordinary conversation. *)
+  passive_quote : passive_quote option;
+      (** Present only on a [Conversation] user row of a delivery that quoted
+          passive rows. {!Keeper_passive_context} derives from it, and from the
+          replies, how far the conversation's passive rows have been read. A
+          persisted value that does not decode, or one on any other row, drops
+          the row on the lenient read and fails the strict read with
+          [Invalid_row_contract]. *)
 }
 
 

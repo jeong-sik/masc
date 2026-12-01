@@ -332,7 +332,27 @@ let parse_json_decoded ~file_path json : parsed_line =
             (Printf.sprintf "unknown chat row disposition %s"
                (Yojson.Safe.to_string other))
     in
-    let strict_decode_error = match disposition, strict_decode_error with
+    let passive_quote =
+      (* A quote says how far a conversation has been read, so one that cannot
+         be trusted is not read as absent: the row is dropped and reported. It
+         belongs only to a conversation user row. *)
+      match Json_util.assoc_member_opt "passive_quote" json with
+      | None -> Ok None
+      | Some quote_json ->
+        (match disposition, Role.of_label role_label with
+         | Ok Conversation, Some Role.User ->
+           Result.map Option.some (passive_quote_of_json quote_json)
+         | Ok Passive_row, Some Role.User
+         | ( Ok (Conversation | Passive_row)
+           , ( Some (Role.Assistant | Role.System | Role.Tool | Role.Request_failure)
+             | None ) )
+         | Error _, _ -> Error "passive_quote belongs only to a conversation user row")
+    in
+    let row_kind =
+      Result.bind disposition (fun disposition ->
+        Result.map (fun quote -> disposition, quote) passive_quote)
+    in
+    let strict_decode_error = match row_kind, strict_decode_error with
       | Error detail, None -> Some (Invalid_row_contract detail)
       | Error _, Some _ | Ok _, (Some _ | None) -> strict_decode_error
     in
@@ -375,14 +395,14 @@ let parse_json_decoded ~file_path json : parsed_line =
              provenance.Keeper_chat_delivery_identity.transcript_slot) delivery_provenance
     in
     let message =
-      match disposition with
+      match row_kind with
       | Error detail ->
           report_persistence_read_drop
             ~reason:Read_drop_reason.Invalid_payload
             ~path:file_path
             ~detail;
           None
-      | Ok disposition ->
+      | Ok (disposition, passive_quote) ->
       if Option.is_some surface_error then None
       else if not delivery_execution_identity_valid then None
       else if role_label = "" || (content = "" && not has_structured_payload) then (
@@ -437,7 +457,8 @@ let parse_json_decoded ~file_path json : parsed_line =
                      tool_call_name; surface; conversation_id;
                      external_message_id; workspace_id; speaker; audio; blocks;
                      mentions; turn_ref; failure_kind; stream_lifecycle;
-                     approval_lifecycle; delivery_provenance; disposition })
+                     approval_lifecycle; delivery_provenance; disposition;
+                     passive_quote })
     in
     { message; strict_decode_error }
   with Yojson.Json_error detail -> json_error_result ~file_path detail

@@ -51,4 +51,10 @@ val encode_line :
   ?approval_lifecycle:approval_lifecycle ->
   ?provenance:Keeper_chat_delivery_identity.delivery_provenance ->
   ?disposition:disposition ->
+  ?passive_quote:passive_quote ->
   unit -> string
+
+val passive_quote_of_json : Yojson.Safe.t -> (passive_quote, string) result
+(** The ["passive_quote"] field of a row. Exactly [through_row_id],
+    [earlier_row_ids] and a non-negative [omitted_older], with nonblank row
+    ids that do not repeat; anything else is [Error]. *)

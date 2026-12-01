@@ -165,7 +165,13 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
 
   // The three reads start together. The promise ends when all have ended: the
   // refresh button waits on it.
-  const loadAll = () => Promise.all([factsRead.refresh(), internalsRead.refresh(), journalRead.refresh()])
+  const { refresh: refreshFacts } = factsRead
+  const { refresh: refreshInternals } = internalsRead
+  const { refresh: refreshJournal } = journalRead
+  const loadAll = useCallback(
+    () => Promise.all([refreshFacts(), refreshInternals(), refreshJournal()]),
+    [refreshFacts, refreshInternals, refreshJournal],
+  )
 
   useEffect(() => () => {
     actRequest.current?.abort()
@@ -654,7 +660,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
       </section>
 
       <!-- Personal facts of each Discord account, read only when opened -->
-      <${KeeperPersonalMemory} keeperName=${keeperName} onRetracted=${() => void loadAll()} />
+      <${KeeperPersonalMemory} keeperName=${keeperName} onRetracted=${loadAll} />
 
       <!-- Memory Recovery (memory/act) & Retraction Cleanup (memory/retractions) -->
       <details

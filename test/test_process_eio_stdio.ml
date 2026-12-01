@@ -41,17 +41,30 @@ let ready input =
   | [child; descendant] -> [int_of_string child; int_of_string descendant]
   | [] | [_] | _ :: _ :: _ :: _ -> fail "invalid child readiness line"
 
+let read_fd_all fd =
+  let chunk = Bytes.create 4096 in
+  let buffer = Buffer.create 512 in
+  let rec loop () =
+    match Unix.read fd chunk 0 (Bytes.length chunk) with
+    | 0 -> Buffer.contents buffer
+    | count -> Buffer.add_subbytes buffer chunk 0 count; loop ()
+  in
+  loop ()
+
 let running pid =
   let path = Printf.sprintf "/proc/%d/stat" pid in
-  match Unix.openfile path [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 with
-  | fd ->
-    let channel = Unix.in_channel_of_descr fd in
-    let text = Fun.protect ~finally:(fun () -> close_in channel)
-        (fun () -> In_channel.input_all channel) in
+  (* A task exiting under us can fail the open with ENOENT or ESRCH, and it
+     can also fail the read after a successful open with ESRCH (procfs
+     resolves the task again on read).  Reading through [Unix.read] keeps
+     both stages in [Unix_error], so only those two errnos mean "no longer
+     running" and every other failure still propagates. *)
+  match
+    let fd = Unix.openfile path [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> read_fd_all fd)
+  with
+  | text ->
     let state = text.[String.rindex text ')' + 2] in
     state <> 'Z'
-  (* A task exiting under us can make the open fail with ESRCH, which is the
-     same "no longer running" answer as ENOENT here. *)
   | exception Unix.Unix_error ((Unix.ENOENT | Unix.ESRCH), _, _) -> false
 
 let with_group f =

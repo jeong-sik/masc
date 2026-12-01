@@ -504,7 +504,16 @@ let test_a_queue_failure_records_no_answer () =
   Fs_compat.mkdir_p (Filename.dirname queue_path);
   Fs_compat.save_file queue_path "invalid queue snapshot";
   (match answer_as_the_route ~base_path ~keeper_name:"alpha" ~ask_id:ask.ask_id ~now:200. with
-   | Error (Wake.Answer_refused (Keeper_ask_store.Admission_failed _)) -> ()
+   | Error (Wake.Answer_refused (Keeper_ask_store.Admission_failed _) as failure) ->
+     let status, body =
+       Server_routes_http_keeper_asks.ask_answer_refusal_response ~ask_id:ask.ask_id failure
+     in
+     check bool "admission failure remains a server error" true (status = `Internal_server_error);
+     let open Yojson.Safe.Util in
+     check string "the refusal identifies this Ask" ask.ask_id (body |> member "ask_id" |> to_string);
+     check bool "admission did not record the answer" false (body |> member "recorded" |> to_bool);
+     check string "the admission reason is preserved" (refusal_text failure)
+       (body |> member "error" |> to_string)
    | Error failure -> fail (refusal_text failure)
    | Ok _ -> fail "an answer was recorded without its pointer");
   check int "the question stays open" 1 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha");
@@ -631,6 +640,31 @@ let test_already_answered_receipt_keeps_the_conflict () =
   check bool "no separate delivery claim" true (member "delivered" body = `Null);
   check string "canonical state is answered" "answered" (body |> member "state" |> to_string);
   check bool "no requesting losing actor is called winner" true (member "actor" body = `Null)
+;;
+
+let test_withdrawn_question_has_a_distinct_conflict_receipt () =
+  with_persistence @@ fun config ensure_keeper ->
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  ensure_keeper keeper_name;
+  let ask = record_open_ask ~base_path ~keeper_name ~ask_id:"withdrawn-question" () in
+  (match Keeper_ask_store.withdraw ~base_path ~keeper_name ~ask_id:ask.ask_id
+           ~reason:"no longer needed" ~now:200. with
+   | Ok () -> ()
+   | Error failure -> fail (Keeper_ask_store.withdraw_failure_to_string failure));
+  match answer_as_the_route ~base_path ~keeper_name ~ask_id:ask.ask_id ~now:201. with
+  | Error failure ->
+    let status, body =
+      Server_routes_http_keeper_asks.ask_answer_refusal_response ~ask_id:ask.ask_id failure
+    in
+    let open Yojson.Safe.Util in
+    check bool "withdrawal is HTTP409" true (status = `Conflict);
+    check string "receipt uses exact ask id" ask.ask_id (body |> member "ask_id" |> to_string);
+    check string "canonical state is withdrawn" "withdrawn" (body |> member "state" |> to_string);
+    check bool "no answer was recorded" false (body |> member "recorded" |> to_bool);
+    check (float 0.) "recorded withdrawal time" 200. (body |> member "withdrawn_at" |> to_float);
+    check int "a withdrawn question admits no pointer" 0
+      (List.length (pending_asks ~base_path ~keeper_name))
+  | Ok _ -> fail "answer was recorded after the question was withdrawn"
 ;;
 
 let test_followup_publishes_sources_before_join () =
@@ -1029,7 +1063,8 @@ let () =
             test_a_consumed_answer_admits_no_second_pointer
         ; test_case "already answered receipt keeps the conflict" `Quick
             test_already_answered_receipt_keeps_the_conflict
-
+        ; test_case "withdrawal has its own conflict receipt" `Quick
+            test_withdrawn_question_has_a_distinct_conflict_receipt
         ] )
     ; ( "row"
       , [ test_case "the row says what the human picked" `Quick

@@ -235,7 +235,7 @@ describe('core/transport', () => {
   })
   it('preserves parsed JSON error body on ApiError for HTTP 500 recovery inspection', async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse({ recorded: true, state: 'wakeup_deferred', error: 'wakeup queued' }, 500),
+      jsonResponse({ recorded: true, state: 'recording_unconfirmed', ask_id: 'a1', error: 'reload the question' }, 500),
     )
 
     const res = await apiMutate('POST', '/api/v1/keepers/ask-answer', { ask_id: 'a1' }, {
@@ -246,8 +246,9 @@ describe('core/transport', () => {
       expect(res.error.status).toBe(500)
       expect(res.error.body).toEqual({
         recorded: true,
-        state: 'wakeup_deferred',
-        error: 'wakeup queued',
+        state: 'recording_unconfirmed',
+        ask_id: 'a1',
+        error: 'reload the question',
       })
     }
   })

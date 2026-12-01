@@ -37,6 +37,7 @@
 
 - The Muse permission test in `test_runtime_acp_client` starts its stand-in host through `muse_python_shim`, as the other Muse host tests do. Since #55128 a Muse start first lists plugins with `<cli> plugins list --json`, which the test's `python3 <mock>` start could not answer, so the case failed on main. No behavior change (#55956)
 - The last step after #55934: `Keeper_owned_job_runtime.handle` no longer takes `owned_job_replay`, and the branches that took a value are gone, with the code only they called (`Keeper_owned_job_invocation.replay`, `replay_source` and `reserve_existing`, and `Keeper_owned_job_store.source_absent` and `load_any`). `Fs_compat.update_private_file_durable_locked_result` loses its `?create` argument, which only `reserve_existing` passed. Without it the call creates the file, as every remaining caller already did. No behavior change (#55968)
+- Fusion picks an ACP host's Grok tool list and its prompt's permission policy in one function, `Fusion_official_client.acp_host`, and a test checks every driver and grant. Before, two separate matches chose them and no test pinned the tool list. No behavior change (#55984)
 
 ## [0.83.19] - 2026-12-01
 

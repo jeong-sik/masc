@@ -580,12 +580,15 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
             ~conversation_id:"thread-resumed"
             ~position:Keeper_usage_resolution.Resumed
             (cache_counted ~input:100 ~creation:(Some 12) ~read:(Some 9) ~cost:(Some 1.5))
-        ; report
-            ~conversation_id:"thread-resumed"
-            ~position:Keeper_usage_resolution.Resumed
-            ~response_id:"turn-2" ~official_turn:2
-            (cache_counted ~input:140 ~creation:None ~read:None ~cost:(Some 2.0))
         ]
+    in
+    let t =
+      observe (second_attempt t)
+        (report
+           ~conversation_id:"thread-resumed"
+           ~position:Keeper_usage_resolution.Resumed
+           ~response_id:"turn-2" ~official_turn:2
+           (cache_counted ~input:140 ~creation:None ~read:None ~cost:(Some 2.0)))
     in
     let resolved, _ = resolve ~cursor t in
     (match
@@ -603,11 +606,11 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
       let field name = Yojson.Safe.to_string (Yojson.Safe.Util.member name json) in
       match Cost_ledger.of_json json with
       | Ok
-          { usage_projection = Cost_ledger.Resolved_attempt_delta { reading_index; _ }
+          { usage_projection = Cost_ledger.Resolved_attempt_delta { lane_attempt_index; reading_index; _ }
           ; usage = Cost_ledger.Usage_reported { input_tokens; cost_usd; _ }
           ; _
           } ->
-        ( reading_index, input_tokens
+        ( (lane_attempt_index, reading_index), input_tokens
         , field "cache_creation_tokens", field "cache_read_tokens", cost_usd )
       | Ok _ -> fail "a reading was not written as its resolved, reported delta"
       | Error error -> failf "cost row: %s" (Cost_ledger.decode_error_to_string error)
@@ -618,10 +621,10 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
         (List.map row_of (Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10))
     in
     check
-      (list (pair (pair int int) (pair string string)))
+      (list (pair (pair (pair int int) int) (pair string string)))
       "each row's input, cache write and cache read"
-      [ (0, 100), ("null", "30"); (1, 20), ("0", "0"); (2, 60), ("7", "null");
-        (3, 40), ("null", "null") ]
+      [ ((0, 0), 100), ("null", "30"); ((0, 1), 20), ("0", "0");
+        ((0, 2), 60), ("7", "null"); ((1, 0), 40), ("null", "null") ]
       (List.map (fun (index, input, creation, read, _) -> (index, input), (creation, read)) rows);
     check (list (float 1e-9)) "resolved cost remains chargeable when cache counts disappear"
       [ 0.0; 0.0; 0.5; 0.5 ]

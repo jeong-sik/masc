@@ -207,7 +207,7 @@ is-non-interactive = true
 |} ^ provider_fields ^ {|
 [models.main]
 api-name = "primary-model"
-max-context = 1024
+max-context = 100000
 tools-support = true
 [models.old]
 api-name = "old-model"
@@ -223,7 +223,11 @@ wizard-default = true
       let prepared = Runtime_setup_spec.resolve_provider raw parsed.providers |> Result.get_ok in
       let added = Runtime_setup_spec.render prepared in
       let selected = ["primary.main"; added.runtime_id] in
-      ignore (get (apply base binary [raw] selected (get (Batch.observe ~base_path:base)) false));
+      (match apply base binary [raw] selected (get (Batch.observe ~base_path:base)) false with
+       | Ok _ -> ()
+       | Error error ->
+         let detail = Option.fold ~none:"" ~some:(fun text -> "\n" ^ text) (Batch.error_detail error) in
+         Alcotest.failf "%s: %s%s" name (Batch.error_message error) detail);
       let after = Runtime_toml.parse_file runtime |> Result.get_ok in
       let provider = List.find (fun (p:Runtime_schema.provider) -> p.id="operator_account") after.providers in
       let chosen = match Runtime_wizard_inventory.binding_for_provider after provider with

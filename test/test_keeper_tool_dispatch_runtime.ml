@@ -292,9 +292,6 @@ let with_exec_fixture
       ?(always_allow = false)
       ?(bind_eio_context = false)
       ?(require_sandbox = false)
-      (* Own the actual native browser attachment around only the cases that
-         need one; other fixtures do not attach or adopt a browser. *)
-      ?with_browser
       name
       fn
   =
@@ -367,18 +364,15 @@ let with_exec_fixture
                    ~publication_recovery
                    ~ctx_work:(make_ctx ())
                in
-               match with_browser with
-               | Some with_browser -> with_browser ~env ~config run
-               | None ->
-                 if bind_eio_context
-                 then
-                   Eio_context.with_test_env
-                     ~net:(Eio.Stdenv.net env)
-                     ~clock:(Eio.Stdenv.clock env)
-                     ~mono_clock:(Eio.Stdenv.mono_clock env)
-                     ~sw
-                     run
-                 else run ())))
+               if bind_eio_context
+               then
+                 Eio_context.with_test_env
+                   ~net:(Eio.Stdenv.net env)
+                   ~clock:(Eio.Stdenv.clock env)
+                   ~mono_clock:(Eio.Stdenv.mono_clock env)
+                   ~sw
+                   run
+               else run ())))
 
 let parse_json raw =
   let cleaned =
@@ -6590,6 +6584,120 @@ let test_direct_pre_effect_and_readonly_failures_remain_correction_capable () =
 let _links_workspace_dispatch_registration =
   Masc.Mcp_server_eio_execute.resolve_bind_state
 
+let test_lane_status_observation_per_profile () =
+  let module Profile = Masc.Keeper_types_profile in
+  with_exec_fixture
+    ~always_allow:true
+    "lane-status-observations"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       List.iter
+         (fun (sandbox_profile, observation_field) ->
+            let meta = { meta with sandbox_profile } in
+            let result =
+              KET.execute_keeper_tool_call_with_outcome
+                ~config ~meta ~publication_recovery ~ctx_work
+                ~name:"keeper_lane_status" ~input:(`Assoc []) ()
+            in
+            check string "status observation completes without a guest"
+              "success" (outcome_label result.KTE.disposition);
+            match result.KTE.data with
+            | None -> fail "lane status lost its structured observation"
+            | Some data ->
+              check string "the selected profile reaches the producer"
+                (Profile.sandbox_profile_to_string sandbox_profile)
+                Yojson.Safe.Util.(data |> member "profile" |> to_string);
+              (match Yojson.Safe.Util.member observation_field data with
+               | `String detail ->
+                 check bool "the profile-specific observation is present"
+                   true (String.length detail > 0)
+               | _ -> fail "lane status lost its profile-specific observation"))
+         [ Profile.Docker, "note"
+         ; Profile.Micro_vm, "unreachable"
+         ; Profile.Remote_ssh, "unreachable"
+         ])
+
+(* The paging alternatives of [keeper_tasks_list] run through the Keeper
+   handler: a truncated first page, an unchanged revision and a last page. *)
+let test_tasks_list_pages_through_dispatch () =
+  with_exec_fixture ~always_allow:true "tasks-list-pages"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       ignore (Workspace.init config ~agent_name:None);
+       let invoke input =
+         let result = KET.execute_keeper_tool_call_with_outcome
+           ~config ~meta ~publication_recovery ~ctx_work
+           ~name:"keeper_tasks_list" ~input () in
+         check string "tasks producer succeeds" "success" (outcome_label result.KTE.disposition);
+         match result.KTE.data with
+         | None -> fail "tasks producer returned no structured data"
+         | Some data -> data
+       in
+       let open Yojson.Safe.Util in
+       let empty = invoke (`Assoc []) in
+       check (list string) "empty producer snapshot" []
+         (empty |> member "snapshot" |> to_list |> List.map (fun row -> row |> member "id" |> to_string));
+       List.iter (fun title -> ignore (Workspace.add_task config
+         ~created_by:"dispatch-observation-test" ~title ~priority:3 ~description:""))
+         [ "first alternative"; "second alternative" ];
+       let first = invoke (`Assoc [ "limit", `Int 1 ]) in
+       check bool "first page is truncated" true (first |> member "truncated" |> to_bool);
+       let cursor = first |> member "next_cursor" |> to_string in
+       let revision = first |> member "revision" |> to_string in
+       let unchanged = invoke (`Assoc [ "limit", `Int 1; "if_revision", `String revision ]) in
+       check string "conditional producer branch" "unchanged" (unchanged |> member "kind" |> to_string);
+       check bool "unchanged carries no snapshot or cursor" true
+         (member "snapshot" unchanged = `Null && member "next_cursor" unchanged = `Null);
+       let last = invoke (`Assoc [ "limit", `Int 1; "cursor", `String cursor ]) in
+       check bool "last page is not truncated" false (last |> member "truncated" |> to_bool);
+       check bool "last page omits cursor" true (member "next_cursor" last = `Null);
+       let rows data = data |> member "snapshot" |> to_list in
+       check int "one row on each page" 1 (List.length (rows first));
+       check int "one final row" 1 (List.length (rows last));
+       check bool "continuation does not repeat the first row" true (rows first <> rows last))
+;;
+
+let test_metric_observation_through_dispatch () =
+  with_exec_fixture ~always_allow:true "metric-observations"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       ignore (Workspace.init config ~agent_name:None);
+       let name = "exact-unobserved-metric-agent" in
+       let input = `Assoc [ "agent_name", `String name ] in
+       let invoke tool_name =
+         KET.execute_keeper_tool_call_with_outcome
+           ~config ~meta ~publication_recovery ~ctx_work ~name:tool_name ~input () in
+       let success_data tool_name =
+         let result = invoke tool_name in
+         check string "metric producer succeeds" "success" (outcome_label result.KTE.disposition);
+         match result.KTE.data with
+         | None -> fail "metric producer returned no data"
+         | Some data -> data in
+       let open Yojson.Safe.Util in
+       let missing = success_data "masc_agent_fitness" in
+       let row = missing |> member "agents" |> to_list |> function
+         | [ row ] -> row | _ -> fail "missing named observation lost its exact row" in
+       check string "unobserved exact identity" name (row |> member "agent_id" |> to_string);
+       check bool "missing observation keeps both nested values null" true
+         (member "metrics" row = `Null && member "components" row = `Null);
+       let missing_metrics = invoke "masc_get_metrics" in
+       check bool "missing metrics is a tool failure, not a success-schema value" true
+         (outcome_label missing_metrics.KTE.disposition <> "success");
+       let metric = Masc.Metrics_store_eio.create_metric ~agent_id:name ~task_id:"pending-observation" () in
+       (match Masc.Metrics_store_eio.record config metric with
+        | Ok Masc.Metrics_store_eio.Written -> ()
+        | Ok Enqueued -> Masc.Metrics_store_eio.flush_pending ()
+        | Error error -> fail (Masc.Metrics_store_eio.record_error_to_string error));
+       let observed = success_data "masc_get_metrics" in
+       check int "actual pending observation emitted" 1 (observed |> member "record_count" |> to_int);
+       List.iter (fun field -> check bool (field ^ " remains null without an outcome") true
+         (member field observed = `Null))
+         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ];
+       let fitness = success_data "masc_agent_fitness" in
+       let row = fitness |> member "agents" |> to_list |> function
+         | [ row ] -> row | _ -> fail "observed named pool changed cardinality" in
+       check bool "recorded fitness uses an object rather than missing observation" true
+         (match member "metrics" row, member "components" row with
+          | `Assoc _, `Assoc _ -> true | _ -> false))
+;;
+
 let test_native_filesystem_approval_preserves_producer_boundary () =
   with_exec_fixture "native-filesystem-approval-boundary"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
@@ -7938,6 +8046,14 @@ let () =
         test_descriptor_route_miss_payload_is_typed_runtime_failure;
       test_case "masc_tools_enabled false fails closed across frozen and compat dispatch" `Quick
         test_masc_tools_disabled_rejects_dispatch;
+    ]);
+    ("tool_observations_through_dispatch", [
+      test_case "lane status keeps its per-profile observation" `Quick
+        test_lane_status_observation_per_profile;
+      test_case "tasks list pages through dispatch" `Quick
+        test_tasks_list_pages_through_dispatch;
+      test_case "metric observations through dispatch" `Quick
+        test_metric_observation_through_dispatch;
     ]);
     ("agent_core_descriptor", [
       test_case "catalog flags do not infer Agent Core descriptors" `Quick

@@ -22,6 +22,7 @@ Scale-out은 검증된 완료 처리량을 높이는 기능으로 개발한다. 
 | 영역 | 재사용할 구현 | 이번 로드맵에서 보완할 것 |
 | --- | --- | --- |
 | 변경의 실행 | Keeper의 기존 tool dispatch·sandbox·Gate | 명령 응답, 외부 효과, acceptance 결과를 구분해 Task 결과까지 연결 |
+| 절차·합성 | Instruction Skill, batch 실행 | 실제 선택·결과 측정; 고정 workflow부터 재개 위치와 대상 확인 연결 |
 | 복구 | 승인 소비·replay·indeterminate, Keeper 지속 상태 | 효과 이후 crash window의 대상 조회와 다음 단계 재개 |
 | 병렬 처리 | dependency graph와 Eio batch 실행 | 의존성이 준비된 작업의 실행, 충돌 소유권, 공통 검증, 장애 격리 |
 | 결과 확인 | Task·Goal verifier, run/turn/receipt | 요청·attempt·수정 revision·대상 결과·독립 검증 사이의 정확한 연결 |

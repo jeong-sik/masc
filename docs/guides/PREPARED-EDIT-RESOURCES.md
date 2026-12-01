@@ -59,20 +59,13 @@ Read projection. The returned `via` is `owned_capability`.
 
 The shared implementation is `Keeper_prepared_file`. The opaque operation
 (`Keeper_prepared_inline_files.operation`) travels through Handler and runtime
-dispatch. Reads open at execution, so the same entry's preceding atomic Edit is
-visible. An Edit that replaces a symlink can be followed by a Read of that exact
-claimed entry through its original pinned parent; a redirect to another new
-source is refused. Gate and publication recovery remain on the Edit consumer.
+dispatch. The frozen public bundle prepares Edit and Write operations only.
+Gate and publication recovery remain on the Edit consumer.
 
-Mixed feature scenarios in `test_keeper_prepared_edit` cover two published
-Skills sharing a real Read while their independent write boundaries overlap,
-a Read after a same-file Edit, a Read after symlink-entry replacement, and
-prepared Read owner/input/release and line-window behavior. These scenarios
-also cover missing and nonregular Read resources retaining ordinary admission,
-and streaming past a line larger than the Read byte bound or reaching EOF
-before a large offset. These scenarios are authored source until executed for
-the reported head. The fallback scenario observes ordinary handler selection
-without launching its sandbox process; file preparation and cleanup remain real.
+Direct `prepare_read` scenarios in `test_keeper_prepared_edit` cover prepared
+Read owner/input/release and line-window behavior, and streaming past a line
+larger than the Read byte bound or reaching EOF before a large offset. These
+scenarios are authored source until executed for the reported head.
 
 No general Bash,
 endpoint write, Async admission, cross-process exclusion or measured model

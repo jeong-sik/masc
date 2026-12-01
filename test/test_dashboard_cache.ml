@@ -697,6 +697,9 @@ let test_task_mutation_wakes_health_before_slow_subscriber ~clock () =
 let test_execution_publication_rises_only_for_new_bytes () =
   let module T = Server_dashboard_http_execution_surfaces.For_testing in
   let owner = T.create_owner () in
+  let attempt = T.begin_execution_attempt ~owner () in
+  Alcotest.(check bool) "an actual source observation is admitted" true
+    (T.publish_execution_attempt_success attempt (`Assoc []));
   let record = T.record_publication ~owner in
   Alcotest.(check (option int)) "the first projection is publication 1" (Some 1) (record {|{"n":1}|});
   Alcotest.(check (option int)) "the same bytes announce nothing" None (record {|{"n":1}|});

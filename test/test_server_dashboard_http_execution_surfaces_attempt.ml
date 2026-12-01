@@ -237,11 +237,96 @@ let test_partial_observation_preserves_rows_and_hard_fences () =
       (Attempt.publish_execution_observation retired partial))
 ;;
 
+let test_lifecycle_patch_cannot_revive_invalidated_task_rows () =
+  with_execution_surface (fun () ->
+    let open Alcotest in
+    let open Yojson.Safe.Util in
+    let owner = Attempt.create_owner () in
+    let surface () = Server_dashboard_http_cache.snapshot (Attempt.cache owner) in
+    let keeper = `Assoc [ "name", `String "life";
+      "status", `String "idle"; "phase", `String "running";
+      "keepalive_running", `Bool true ] in
+    let payload status =
+      `Assoc [ "keepers", `List [keeper];
+        "tasks", `List [`Assoc ["id", `String "task-1"; "status", `String status]] ]
+    in
+    let task_status () = (surface ()).json |> member "tasks" |> index 0 |> member "status" |> to_string in
+    let current_body () = Yojson.Safe.to_string (surface ()).json in
+    let patch () =
+      Execution.patch_keeper_dependent_caches ~keeper_name:"life"
+        ~event:(Keeper_lifecycle_events.Phase_event Keeper_state_machine.Paused)
+    in
+    let attempt = Attempt.begin_execution_attempt ~owner () in
+    check bool "old Task status came from a real read" true
+      (Attempt.publish_execution_attempt_success attempt (payload "claimed"));
+    check (option int) "old Task observation was announced" (Some 1)
+      (Attempt.record_publication ~owner (current_body ()));
+    let old_json = (surface ()).json in
+    Attempt.invalidate owner;
+    let invalidated = Attempt.execution_publication_generation ~owner () in
+    patch ();
+    check bool "the patch does not stamp or alter old Task rows" true
+      ((surface ()).json = old_json);
+    check bool "an in-flight read under the old lifecycle is still fenced" true
+      (Attempt.execution_publication_generation ~owner () > invalidated);
+    let failed = Attempt.begin_execution_attempt ~owner () in
+    check bool "the refresh failure is recorded" true
+      (Attempt.publish_execution_attempt_failure_message failed "cannot read Task rows");
+    check (option string) "the source fault remains visible" (Some "cannot read Task rows")
+      (surface ()).last_error;
+    check string "the old cached row remains retained for diagnostics" "claimed" (task_status ());
+    check (option int) "a failure cannot announce the invalidated Task rows" None
+      (Attempt.record_publication ~owner (current_body ()));
+    let recovered = Attempt.begin_execution_attempt ~owner () in
+    check bool "a real partial read with changed Task rows is admitted" true
+      (Attempt.publish_execution_observation recovered {
+        json = payload "done"; next_deadline_unix = None;
+        completeness = Dashboard_projection_read.Partial "one Keeper was unreadable" });
+    patch ();
+    check string "the lifecycle patch acts on the new Keeper row" "paused"
+      ((surface ()).json |> member "keepers" |> index 0 |> member "phase" |> to_string);
+    check string "the recovered Task row reports its new status" "done" (task_status ());
+    check (option string) "the patch preserves the partial read's fault" (Some "one Keeper was unreadable")
+      (surface ()).last_error;
+    check (option int) "the new partial observation can be announced" (Some 2)
+      (Attempt.record_publication ~owner (current_body ())))
+;;
+
+let test_invalidation_retires_an_execution_body_during_preparation () =
+  with_execution_surface (fun () ->
+    let open Alcotest in
+    let owner = Attempt.create_owner () in
+    let surface () = Server_dashboard_http_cache.snapshot (Attempt.cache owner) in
+    let seed label =
+      let attempt = Attempt.begin_execution_attempt ~owner () in
+      check bool "source observation is admitted" true
+        (Attempt.publish_execution_attempt_success attempt (`Assoc ["marker", `String label]));
+      Yojson.Safe.to_string (surface ()).json
+    in
+    let retired_body = seed "retired" in
+    let prepared = ref false in
+    let prepare body =
+      prepared := true;
+      Attempt.invalidate owner;
+      Http_response_payload.prepare body
+    in
+    check (option int) "retired source cannot install its encoded body" None
+      (Attempt.record_publication ~prepare ~owner retired_body);
+    check bool "invalidation happened inside the real preparation boundary" true !prepared;
+    let current_body = seed "current" in
+    check (option int) "only the current body uses a publication sequence number" (Some 1)
+      (Attempt.record_publication ~owner current_body))
+;;
+
 let () =
   Alcotest.run
     "execution publication attempt"
     [ ( "attempt"
-      , [ Alcotest.test_case "partial observation retains rows and hard fences" `Quick
+      , [ Alcotest.test_case "lifecycle patch cannot revive invalidated Task rows" `Quick
+            test_lifecycle_patch_cannot_revive_invalidated_task_rows
+        ; Alcotest.test_case "invalidation retires a body during preparation" `Quick
+            test_invalidation_retires_an_execution_body_during_preparation
+        ; Alcotest.test_case "partial observation retains rows and hard fences" `Quick
             test_partial_observation_preserves_rows_and_hard_fences
         ; Alcotest.test_case
             "a published answer survives the attempt's own failure"

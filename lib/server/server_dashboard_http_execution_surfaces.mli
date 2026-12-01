@@ -119,10 +119,12 @@ module For_testing : sig
     | Cache_patched
     | Shell_installed
   val create_owner : unit -> owner
-  val record_publication : owner:owner -> string -> int option
-  (** Keep [body] as the owner's announced projection. [Some n] names the new
-      publication; [None] means the bytes equal the last one and nothing is
-      announced. *)
+  val record_publication :
+    ?prepare:(string -> Http_response_payload.prepared) ->
+    owner:owner -> string -> int option
+  (** Exercises the production selection and installation checks. [Some n]
+      names the new publication. A retired source or unchanged bytes produce
+      no announcement. [prepare] runs outside the publication lock. *)
   val owner_for_state : state:Mcp_server.server_state -> owner
   val cache : owner -> cached_surface
   val invalidate : owner -> unit

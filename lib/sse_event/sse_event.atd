@@ -62,11 +62,13 @@ type agent_started_payload = {
 type tool_called_payload = {
   agent_name: string;
   tool_name: string;
+  ?execution_id : string option;
 }
 
 type tool_completed_payload = {
   agent_name: string;
   tool_name: string;
+  ?execution_id : string option;
 }
 
 type turn_started_payload = {

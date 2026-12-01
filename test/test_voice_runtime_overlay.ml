@@ -474,6 +474,10 @@ let test_playback_timeout_parsers_and_budget () =
     (Voice_bridge_core.parse_ffprobe_duration "61.25\n");
   check (option (float 0.001)) "ffprobe N/A is None" None
     (Voice_bridge_core.parse_ffprobe_duration "N/A");
+  check (option (float 0.001)) "non-finite duration is unusable" None
+    (Voice_bridge_core.parse_ffprobe_duration "inf");
+  check (option (float 0.001)) "negative duration is unusable" None
+    (Voice_bridge_core.parse_afinfo_duration "estimated duration: -1.0 sec\n");
   check (float 0.001) "known duration gets margin"
     (100.0 +. Voice_bridge_core.playback_timeout_margin_sec)
     (Voice_bridge_core.playback_timeout_sec_for ~duration_sec:(Some 100.0));
@@ -956,6 +960,43 @@ let test_playback_open_fallback_reports_handoff () =
     | `Skipped reason -> fail ("expected open handoff, got skipped: " ^ reason))
 ;;
 
+let test_playback_short_success_is_terminal () =
+  Eio_main.run
+  @@ fun _env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  write_local_playback_config ();
+  let bin_dir = Filename.concat voice_test_base "early-playback-bin" in
+  mkdir_if_missing bin_dir;
+  let audio_file = Filename.concat voice_test_base "voice-early-exit.mp3" in
+  let fallback_marker = audio_file ^ ".fallback" in
+  let player name script =
+    let path = Filename.concat bin_dir name in
+    write_file path ("#!/bin/sh\n" ^ script ^ "\n");
+    Unix.chmod path 0o755
+  in
+  write_file audio_file "fake audio bytes";
+  player "ffprobe" "printf '60.000\\n'";
+  player "afplay" "exit 0";
+  player "open" {| : > "$1.fallback" |};
+  with_env "PATH" (Some bin_dir) (fun () ->
+    match
+      Voice_bridge_core.run_local_playback
+        ~sw
+        ~agent_id:"alpha"
+        ~message:"early blocking-player exit regression"
+        ~audio_file
+        ()
+    with
+    | `Failed reason ->
+      check bool "diagnostic reports the probed clip length" true
+        (String_util.contains_substring reason "60.00s audio clip");
+      check bool "an early player cannot trigger a replay" false
+        (Sys.file_exists fallback_marker)
+    | `Dedup_hit | `Opened _ | `Played _ | `Skipped _ ->
+      fail "expected early exit to fail playback")
+;;
+
 let () =
   run
     "voice_runtime_overlay"
@@ -1062,6 +1103,10 @@ let () =
             "open fallback reports handoff"
             `Quick
             test_playback_open_fallback_reports_handoff
+        ; test_case
+            "early zero exit reports failed playback without replay"
+            `Quick
+            test_playback_short_success_is_terminal
         ] )
     ]
 ;;

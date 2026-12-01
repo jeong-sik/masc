@@ -184,8 +184,9 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const booted = isKeeperBooted(keeper)
   const isPaused = keeper.paused || keeper.phase.trim().toLowerCase() === 'paused'
   const resting = isKeeperPathResting(keeper)
-  const showHealth = keeper.active_turn === null || keeper.health !== 'idle'
-    || failing || resting || keeper.paused
+  const idleHealth = keeper.health === 'idle'
+  const showHealth = !idleHealth || keeper.active_turn === null || failing || resting || keeper.paused
+  const healthLabel = idleHealth && failing ? '점검 필요' : keeper.health
   // The turn in the Chat progress line's words. The server's own sentence stays behind the pill.
   const turnPreview = keeper.active_turn?.preview ?? null
   const turnIsDoing = turnPreview ? turnDoing(turnPreview) : null
@@ -349,7 +350,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
             <div class="kp-pill-row">
               ${showHealth && html`
                 <span class="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : 'ok'}>
-                  ${failing ? `⚠ ${keeper.health}` : resting ? '⏸ 휴식 중' : keeper.paused ? 'Paused' : keeper.health}
+                  ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? 'Paused' : healthLabel}
                 </span>
               `}
               <span

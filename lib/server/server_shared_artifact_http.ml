@@ -33,6 +33,19 @@ let log_unreadable what error =
     (Store.error_message error)
 ;;
 
+let log_no_such_artifact id =
+  Log.Server.warn "shared artifacts: chosen artifact %s does not exist" id
+;;
+
+(* The latest revision of each chosen id. With no artifact chosen the store is
+   not read. *)
+let chosen_latest config ~base_path =
+  match Share_config.artifacts config with
+  | [] -> Ok []
+  | _ :: _ as ids ->
+    Eio_unix.run_in_systhread (fun () -> Store.latest_revisions ~base_path ~ids)
+;;
+
 (* A step that can end the request with its answer. *)
 let ( let* ) result continue =
   match result with
@@ -63,11 +76,7 @@ let newest_first left right =
 ;;
 
 let artifacts config ~base_path : response =
-  let chosen = Share_config.artifacts config in
-  match
-    Eio_unix.run_in_systhread (fun () ->
-      Store.latest_revisions ~base_path ~ids:chosen)
-  with
+  match chosen_latest config ~base_path with
   | Error error ->
     log_unreadable "the artifact directory" error;
     unavailable
@@ -77,7 +86,9 @@ let artifacts config ~base_path : response =
         (fun (id, result) ->
            match result with
            | Ok latest -> Shared_artifact.of_latest config ~id latest
-           | Error Store.Missing -> None
+           | Error Store.Missing ->
+             log_no_such_artifact id;
+             None
            | Error
                ((Store.Invalid _ | Store.Conflict _ | Store.Unavailable _
                 | Store.Commit_uncertain _) as error) ->
@@ -102,7 +113,9 @@ let artifact config ~base_path ~id ~revision : response =
     match
       Eio_unix.run_in_systhread (fun () -> Store.read ~base_path ~id ~revision:None)
     with
-    | Error Store.Missing -> not_found
+    | Error Store.Missing ->
+      log_no_such_artifact id;
+      not_found
     | Error
         ((Store.Invalid _ | Store.Conflict _ | Store.Unavailable _
          | Store.Commit_uncertain _) as error) ->

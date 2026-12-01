@@ -114,7 +114,7 @@ flowchart LR
 
 - 화면이 꼭 요구하는 칸은 빈 목록이나 null 로 채운다(`dashboard/src/api/published-artifacts.ts` 의 `diagnostics`, `revisions`, `task_id`).
 - artifact 의 `url` 은 dashboard 안의 상대 경로다. 문서의 `?revision` 은 지금 revision 번호만 받고, 지난 번호는 404 다.
-- 목록은 고른 id 의 metadata 만 읽는다. 읽지 못하는 고른 artifact 는 목록에서 빼고 log 에 남기며, 문서로 물으면 503 이다.
+- 목록은 고른 id 의 metadata 만 읽는다. metadata 를 읽지 못하는 고른 artifact 는 목록에서 빼고 log 에 남기며, 문서로 물으면 503 이다. 본문만 읽지 못하는 것은 목록에 남고 문서만 503 이다. 고른 id 의 artifact 가 없으면 log 에 남기고, 목록에서 빠지며 문서는 404 다. 고른 것이 없으면 저장소를 읽지 않는다.
 
 ### 3.4 무엇을 고르나
 

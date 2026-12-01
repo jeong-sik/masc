@@ -10,10 +10,13 @@
     that route fills from the whole store left empty. The external share setting
     of an artifact does not matter here.
 
-    A chosen artifact that cannot be read is left out of the list, and asked by
-    id it answers 503. An id that was not chosen answers 404, the same as an
-    artifact that does not exist. When no artifact is chosen the list is
-    empty. *)
+    A chosen artifact whose metadata cannot be read is left out of the list,
+    and asked by id it answers 503. The list reads no body, so one whose latest
+    body cannot be read stays in it, and asked by id it answers 503. A chosen
+    id that no artifact has is left out of the list and answers 404, and the
+    log names it. An id that was not chosen answers 404, the same as an
+    artifact that does not exist. When no artifact is chosen the store is not
+    read and the list is empty. *)
 
 type response = Server_shared_http.response
 

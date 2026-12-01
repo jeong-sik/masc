@@ -8223,7 +8223,7 @@ let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
   (match detail_opt, evidence_post_opt with
   | _, Some ev ->
       push ~tone:Line_section
-        "── Pipeline: Question -> Panel -> Judge -> Evidence ──";
+        "Pipeline: Question -> Panel -> Judge -> Evidence";
       push
         (Printf.sprintf "Board Evidence: %s (%s)%s" ev.post_id ev.title
            (if reloaded_board_post then " [board]" else ""));
@@ -8232,7 +8232,7 @@ let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
         ev.question;
       if ev.panel <> [] then (
         push ~tone:Line_section
-          (Printf.sprintf "── Panel (%d) ──" (List.length ev.panel));
+          (Printf.sprintf "Panel (%d)" (List.length ev.panel));
         List.iter
           (fun (pe : Wire_runtime.fusion_panel_entry) ->
             let st, tone =
@@ -8261,7 +8261,7 @@ let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
           ev.panel);
       if ev.seat_routes <> [] then (
         push ~tone:Line_section
-          (Printf.sprintf "── Seat Routing (%d) ──"
+          (Printf.sprintf "Seat Routing (%d)"
              (List.length ev.seat_routes));
         List.iter
           (fun (sr : Wire_runtime.fusion_seat_route) ->
@@ -8280,7 +8280,7 @@ let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
                   (Chat_transcript.scrub_secrets_in_text att.detail))
               sr.failed_attempts)
           ev.seat_routes);
-      push ~tone:Line_section "── Judge Synthesis ──";
+      push ~tone:Line_section "Judge Synthesis";
       (match ev.judge_status, ev.judge_decision with
       | Some st, Some dec ->
           push (Printf.sprintf "  status=%s · decision=%s" st dec)
@@ -8320,7 +8320,7 @@ let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
       (match ev.tool_trace with
       | Some tr ->
           push ~tone:Line_section
-            (Printf.sprintf "── Tool Trace (%s · %d events · %d dropped) ──"
+            (Printf.sprintf "Tool Trace (%s · %d events · %d dropped)"
                tr.status tr.events_count tr.dropped_events);
           if tr.observed_actors <> [] then
             push ("  actors: " ^ String.concat ", " tr.observed_actors);
@@ -8336,7 +8336,7 @@ let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
         && Option.is_none ev.judge_synthesis
         && not (String.equal (String.trim ev.body) "")
       then (
-        push ~tone:Line_section "── Board Body ──";
+        push ~tone:Line_section "Board Body";
         List.iter (fun ln -> push ln)
           (wrap_lines ~width:w (Chat_transcript.scrub_secrets_in_text ev.body)))
   | Some { evidence = Wire_runtime.Evidence_pending; _ }, None ->
@@ -8421,7 +8421,7 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
   (match sample with
   | Some hh ->
       let c = hh.calibration in
-      push ~tone:Line_section "── Evaluator Calibration ──";
+      push ~tone:Line_section "Evaluator Calibration";
       push
         (Printf.sprintf "Evaluator at sample: %s · Fallback ratio: %.1f%%"
            hh.evaluator_status (hh.fallback_ratio *. 100.0));
@@ -8500,7 +8500,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
   match k.memory_subview with
   | Knowledge_store.Mem_diff_flow -> []
   | Knowledge_store.Mem_health_ledger ->
-      push ~tone:Line_section "── Fleet Keeper Memory Health ──";
+      push ~tone:Line_section "Fleet Keeper Memory Health";
       (match Observed.to_option k.keeper_memory_health with
       | None -> push "  (loading /api/v1/dashboard/keeper-memory-health...)"
       | Some fl ->
@@ -8531,7 +8531,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
                           al.code al.message)))
                 row.alerts)
             fl.keepers);
-      push ~tone:Line_section "── Workspace Memory Ledger ──";
+      push ~tone:Line_section "Workspace Memory Ledger";
       (match k.workspace_memory_ledger with
       | Observed.Failed { reason; _ } ->
           push ~tone:Line_error
@@ -8568,7 +8568,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
             led.facts);
       List.rev !lines
   | Knowledge_store.Mem_context ->
-      push ~tone:Line_section "── Workspace Memory Context ──";
+      push ~tone:Line_section "Workspace Memory Context";
       (match k.workspace_memory_context with
       | Observed.Failed { reason; _ } ->
           push ~tone:Line_error
@@ -8616,7 +8616,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
   match k.keeper_memory_subview with
   | Knowledge_store.Kmem_diff_flow -> []
   | Knowledge_store.Kmem_health ->
-      push ~tone:Line_section ("── Memory Health: " ^ name ^ " ──");
+      push ~tone:Line_section ("Memory Health: " ^ name);
       (match Knowledge_store.memory_health_for_keeper ~keeper:name k with
       | None -> push "  (no health observation for this keeper yet)"
       | Some row ->
@@ -8705,7 +8705,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
       List.rev !lines
   | Knowledge_store.Kmem_facts_tree ->
       push ~tone:Line_section
-        ("── Facts Tree: " ^ name ^ " ([Space/Enter] fold/expand) ──");
+        ("Facts Tree: " ^ name ^ " ([Space/Enter] fold/expand)");
       (match Knowledge_store.memory_facts_for_keeper ~keeper:name k with
       | None -> (
           match Knowledge_store.keeper_memory_facts_for ~keeper:name k with
@@ -8774,7 +8774,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
             cats;
           if src_facts <> [] then (
             push ~tone:Line_section
-              (Printf.sprintf "── Source-Bound Facts (%d) ──"
+              (Printf.sprintf "Source-Bound Facts (%d)"
                  (List.length src_facts));
             List.iter
               (fun (sf : Wire_knowledge.keeper_source_fact) ->
@@ -8784,7 +8784,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
               src_facts));
       List.rev !lines
   | Knowledge_store.Kmem_journal ->
-      push ~tone:Line_section ("── Memory Journal & Activity: " ^ name ^ " ──");
+      push ~tone:Line_section ("Memory Journal & Activity: " ^ name);
       (match Knowledge_store.memory_journal_for_keeper ~keeper:name k with
       | None -> (
           match k.keeper_memory_journal with
@@ -8818,7 +8818,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
               Option.iter (fun err -> push ("    err: " ^ err)) e.error)
             j.entries;
           if j.activity_events <> [] then (
-            push ~tone:Line_section "── Activity Stream ──";
+            push ~tone:Line_section "Activity Stream";
             List.iter
               (fun (ev : Wire_knowledge.journal_activity_event) ->
                 push
@@ -8842,7 +8842,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
   match ks.logs_subview with
   | Keeper_context_store.Logs_metrics ->
       push ~tone:Line_section
-        ("── Keeper Metrics: " ^ name ^ " ([v] Sandbox Logs) ──");
+        ("Keeper Metrics: " ^ name ^ " ([v] Sandbox Logs)");
       (match ks.metrics with
       | Observed.Failed { reason; _ } ->
           push ~tone:Line_error
@@ -8859,7 +8859,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
             (Printf.sprintf "  Scanned rows: %d · Skipped: %d" snap.scanned_rows
                snap.skipped_rows);
           if snap.top_tools <> [] then (
-            push ~tone:Line_section "── Top Tools ──";
+            push ~tone:Line_section "Top Tools";
             List.iter
               (fun (tool, cnt) ->
                 push
@@ -8868,7 +8868,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
                      cnt))
               snap.top_tools);
           push ~tone:Line_section
-            (Printf.sprintf "── Recent Points (%d) ──" (List.length snap.series));
+            (Printf.sprintf "Recent Points (%d)" (List.length snap.series));
           List.iter
             (fun (pt : Wire_keeper_context.keeper_metrics_point) ->
               let cost_s =
@@ -8884,7 +8884,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
       List.rev !lines
   | Keeper_context_store.Logs_sandbox ->
       push ~tone:Line_section
-        ("── Remote Sandbox Logs: " ^ name ^ " ([v] Metrics) ──");
+        ("Remote Sandbox Logs: " ^ name ^ " ([v] Metrics)");
       (match ks.sandbox_logs with
       | Observed.Failed { reason; _ } ->
           push ~tone:Line_error
@@ -8911,7 +8911,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
                   | None -> "unknown"
                 in
                 push ~tone:Line_section
-                  (Printf.sprintf "── Instance %s (%s · %s) ──"
+                  (Printf.sprintf "Instance %s (%s · %s)"
                      inst.instance_name inst.instance_id run_s);
                 Option.iter
                   (fun e ->
@@ -8947,7 +8947,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   let push_all ?(tone = Line_plain) xs =
     List.iter (fun s -> push ~tone s) xs
   in
-  push ~tone:Line_section ("── Keeper Identity: " ^ name ^ " ──");
+  push ~tone:Line_section ("Keeper Identity: " ^ name);
   if ks.oauth_auth_denied then
     push ~tone:Line_warn
       "  [CanAdmin required] OAuth identity endpoints returned 401/403";
@@ -8958,7 +8958,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
         (fun pr -> push ~tone:Line_warn ("  Callback problem: " ^ pr))
         p.callback_problem
   | None -> ());
-  push ~tone:Line_section "── Providers & GitHub ──";
+  push ~tone:Line_section "Providers & GitHub";
   List.iteri
     (fun idx entry ->
       let is_sel = idx = sel in
@@ -8999,7 +8999,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   (match ks.oauth_pending_login with
   | Some (Wire_keeper_context.Oauth_login_exchange ex) ->
       push ~tone:Line_section
-        (Printf.sprintf "── OAuth Login Pending (%s · attempt=%s) ──"
+        (Printf.sprintf "OAuth Login Pending (%s · attempt=%s)"
            ex.provider_label ex.attempt_id);
       push_all (wrap_lines ~width:w ("  URL: " ^ ex.authorize_url));
       push "  Press [y] to copy URL · [L] to poll attempt status"
@@ -9029,7 +9029,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
             p.problem)
         att.providers
   | None -> ());
-  push ~tone:Line_section "── GitHub Identity Detail ──";
+  push ~tone:Line_section "GitHub Identity Detail";
   if ks.github_auth_denied then
     push ~tone:Line_warn
       "  [CanAdmin required] GitHub identity endpoint returned 401/403"
@@ -9059,7 +9059,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
     || Option.is_some ks.github_login.error
   then (
     push ~tone:Line_section
-      (Printf.sprintf "── GitHub Device Flow (%s) ──"
+      (Printf.sprintf "GitHub Device Flow (%s)"
          (if ks.github_login.running then "running..." else "finished"));
     Option.iter
       (fun u -> push ("  Verification URL: " ^ u))

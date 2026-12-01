@@ -4156,11 +4156,7 @@ let render_fusion ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               in
               match ln.tone with
               | Update_nav.Line_section ->
-                  let lbl =
-                    Option.value (Card.legacy_rule_label ln.text)
-                      ~default:ln.text
-                  in
-                  Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:c ~y:py
+                  Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:c ~y:py
                     ~theme
               | Update_nav.Line_warn ->
                   put
@@ -5197,8 +5193,8 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                 sec
                   (Say.resolve lang
                      (Say.make
-                        ~ko:"── 상위 도구 (호출수 · 성공률 · 평균ms · 절단)"
-                        ~en:"── Top Tools (calls · ok% · avg_ms · trunc)"));
+                        ~ko:"상위 도구 (호출수 · 성공률 · 평균ms · 절단)"
+                        ~en:"Top Tools (calls · ok% · avg_ms · trunc)"));
               ]
               @ List.map
                   (fun (r : Wire_runtime.tool_quality_tool_row) ->
@@ -5213,8 +5209,8 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                    plain ""
                    :: sec
                         (Say.resolve lang
-                           (Say.make ~ko:"── 실패 범주 (Failure Categories)"
-                              ~en:"── Failure Categories"))
+                           (Say.make ~ko:"실패 범주 (Failure Categories)"
+                              ~en:"Failure Categories"))
                    :: List.map
                         (fun (fc : Wire_runtime.tool_quality_failure_cat) ->
                           plain
@@ -5226,7 +5222,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                    plain ""
                    :: sec
                         (Say.resolve lang
-                           (Say.make ~ko:"── 키퍼별 성공률" ~en:"── By Keeper"))
+                           (Say.make ~ko:"키퍼별 성공률" ~en:"By Keeper"))
                    :: List.map
                         (fun (rk : Wire_runtime.tool_quality_rate_row) ->
                           plain
@@ -5239,7 +5235,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                    plain ""
                    :: sec
                         (Say.resolve lang
-                           (Say.make ~ko:"── 런타임별 성공률" ~en:"── By Runtime"))
+                           (Say.make ~ko:"런타임별 성공률" ~en:"By Runtime"))
                    :: List.map
                         (fun (rr : Wire_runtime.tool_quality_rate_row) ->
                           plain
@@ -5260,11 +5256,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                   let py = lc.y + idx - skip in
                   match tone with
                   | Update_nav.Line_section ->
-                      let lbl =
-                        Option.value (Card.legacy_rule_label line)
-                          ~default:(String.trim line)
-                      in
-                      Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:lc
+                      Card.draw_hairline ~pad_x:0 ~bg ~label:line grid ~rect:lc
                         ~y:py ~theme
                   | Update_nav.Line_accent ->
                       ignore
@@ -5370,8 +5362,8 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                   else
                     sec
                       (Say.resolve lang
-                         (Say.make ~ko:"── 도구 거부 상위"
-                            ~en:"── Top Tool Rejections"))
+                         (Say.make ~ko:"도구 거부 상위"
+                            ~en:"Top Tool Rejections"))
                     :: List.map
                          (fun (r : Wire_work.gate_tool_rejection_row) ->
                            plain
@@ -5387,8 +5379,8 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
               :: sec
                    (Say.resolve lang
                       (Say.make
-                         ~ko:("── 대기 인벤토리 (@" ^ keeper ^ ")")
-                         ~en:("── Waiting Inventory (@" ^ keeper ^ ")")))
+                         ~ko:("대기 인벤토리 (@" ^ keeper ^ ")")
+                         ~en:("Waiting Inventory (@" ^ keeper ^ ")")))
               ::
               match rt.keeper_waiting_inventory with
               | Observed.Value { data = k, inv; _ }
@@ -5469,11 +5461,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
               let py = rc.y + idx - skip in
               match tone with
               | Update_nav.Line_section ->
-                  let lbl =
-                    Option.value (Card.legacy_rule_label line)
-                      ~default:(String.trim line)
-                  in
-                  Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:rc
+                  Card.draw_hairline ~pad_x:0 ~bg ~label:line grid ~rect:rc
                     ~y:py ~theme
               | Update_nav.Line_accent ->
                   ignore
@@ -5777,7 +5765,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                         (Printf.sprintf "Category: %s · Surface: %s · Vars: %s"
                            p.category p.operator_surface vars);
                       plain ("Description: " ^ H.redact_secrets_in_text p.description);
-                      sec "── Effective Prompt Body";
+                      sec "Effective Prompt Body";
                     ]
                   in
                   hdr
@@ -5838,7 +5826,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                             ])
                     | Some d ->
                         [
-                          sec "── Saved Settings & Default Comparison";
+                          sec "Saved Settings & Default Comparison";
                           plain
                             (Printf.sprintf "  saved_settings: %s%s"
                                d.saved_settings_status
@@ -5851,15 +5839,15 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                                d.default_prompts_changes_count);
                           plain ("  directory: " ^ d.directory);
                           sec
-                            ("── Prompt Overrides: "
+                            ("Prompt Overrides: "
                             ^ (if d.override_keys = [] then "none"
                                else String.concat ", " d.override_keys));
                           sec
-                            ("── Keeper Instructions: "
+                            ("Keeper Instructions: "
                             ^ (if d.keeper_files = [] then "none"
                                else String.concat ", " d.keeper_files));
                           sec
-                            ("── Exact Lanes: "
+                            ("Exact Lanes: "
                             ^ (if d.lane_ids = [] then "none"
                                else String.concat ", " d.lane_ids));
                         ]
@@ -5947,7 +5935,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                         ])
                 | Some r ->
                     [
-                      sec "── Request Detail";
+                      sec "Request Detail";
                       plain ("Request ID: " ^ r.request_id);
                       plain
                         (Printf.sprintf "Keeper: @%s · Submitted By: %s"
@@ -5967,7 +5955,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                     ]
                     @ (match r.result_preview with
                       | Some pv ->
-                          sec "── Result Preview"
+                          sec "Result Preview"
                           :: List.map plain
                                (String.split_on_char '\n'
                                   (H.redact_secrets_in_text pv))
@@ -5989,11 +5977,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
               let py = rc.y + idx - skip in
               match tone with
               | Update_nav.Line_section ->
-                  let lbl =
-                    Option.value (Card.legacy_rule_label line)
-                      ~default:(String.trim line)
-                  in
-                  Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:rc
+                  Card.draw_hairline ~pad_x:0 ~bg ~label:line grid ~rect:rc
                     ~y:py ~theme
               | Update_nav.Line_accent ->
                   ignore
@@ -7997,7 +7981,7 @@ let render_inspector
                           (fun d -> warn ("  [DIAG] " ^ H.redact_secrets_in_text d))
                           pv.diagnostics
                     in
-                    sec "── Preview" :: diag_part
+                    sec "Preview" :: diag_part
               in
               let all_lines =
                 [
@@ -8011,7 +7995,7 @@ let render_inspector
                        sources_s tools_n);
                 ]
                 @ preview_lines
-                @ (sec "── SKILL.md Source"
+                @ (sec "SKILL.md Source"
                   :: List.map plain
                        (String.split_on_char '\n'
                           (H.redact_secrets_in_text loaded.source_text)))
@@ -8029,11 +8013,7 @@ let render_inspector
                   if !y < bot then begin
                     (match tone with
                      | Update_nav.Line_section ->
-                         let lbl =
-                           Option.value (Card.legacy_rule_label ln)
-                             ~default:(String.trim ln)
-                         in
-                         Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid
+                         Card.draw_hairline ~pad_x:0 ~bg ~label:ln grid
                            ~rect:content ~y:!y ~theme
                      | Update_nav.Line_accent ->
                          ignore
@@ -8115,7 +8095,7 @@ let render_inspector
                 match j_opt with
                 | None -> []
                 | Some j ->
-                    sec ("── " ^ heading)
+                    sec heading
                     :: List.map plain
                          (String.split_on_char '\n'
                             (H.redact_secrets_in_text
@@ -8151,11 +8131,7 @@ let render_inspector
                   if !y < bot then begin
                     (match tone with
                      | Update_nav.Line_section ->
-                         let lbl =
-                           Option.value (Card.legacy_rule_label ln)
-                             ~default:(String.trim ln)
-                         in
-                         Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid
+                         Card.draw_hairline ~pad_x:0 ~bg ~label:ln grid
                            ~rect:content ~y:!y ~theme
                      | Update_nav.Line_accent ->
                          ignore

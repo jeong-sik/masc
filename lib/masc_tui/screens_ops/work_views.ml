@@ -6154,11 +6154,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               in
               match ln.tone with
               | Update_nav.Line_section ->
-                  let lbl =
-                    Option.value (Card.legacy_rule_label ln.text)
-                      ~default:ln.text
-                  in
-                  Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:content
+                  Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                     ~y:py ~theme
               | Update_nav.Line_accent ->
                   put (Typography.accent ~bg ~bold:true theme)

@@ -372,6 +372,57 @@
     }
   },
   {
+    "case": "messages_snapshot with each message kind",
+    "frame": {
+      "messages": [
+        {
+          "content": "Hello",
+          "id": "msg-1795821563000000-1",
+          "role": "user"
+        },
+        {
+          "id": "msg-1795821563000000-2",
+          "role": "assistant",
+          "toolCalls": [
+            {
+              "function": {
+                "arguments": "{\"cmd\":\"ls\"}",
+                "name": "shell"
+              },
+              "id": "msg-1795821563000000-2",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "Done.",
+          "id": "msg-1795821563000000-3",
+          "role": "assistant"
+        },
+        {
+          "content": "Keeper resumed.",
+          "id": "msg-1795821563000000-4",
+          "role": "system"
+        },
+        {
+          "content": "Next",
+          "id": "agui-3980faf1614c11842a40c24a35c9f1ca",
+          "role": "user"
+        }
+      ],
+      "timestamp": 1795821563250,
+      "type": "MESSAGES_SNAPSHOT"
+    }
+  },
+  {
+    "case": "messages_snapshot empty",
+    "frame": {
+      "messages": [],
+      "timestamp": 1795821563250,
+      "type": "MESSAGES_SNAPSHOT"
+    }
+  },
+  {
     "case": "projected masc.KEEPER_TURN_STARTED",
     "frame": {
       "metadata": {

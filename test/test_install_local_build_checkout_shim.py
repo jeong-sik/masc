@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -253,6 +254,8 @@ class CheckoutGuestShim(unittest.TestCase):
             before = {path: path.read_bytes() for path in (server, shim, sidecar, previous)}
 
             helper = repo / "scripts/lib/install-dashboard-beside-binary.sh"
+            # Dune may stage the source helper as read-only.
+            helper.chmod(helper.stat().st_mode | stat.S_IWUSR)
             with helper.open("a") as script:
                 script.write("""
 dashboard_install_replace() {

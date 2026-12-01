@@ -263,6 +263,25 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('h2.kn-heading')?.textContent).toBe('Archived post title')
   })
 
+  it.each([false, true])('shows absence for a Board deep link with 404 (cached post: %s)', async (cachedPost) => {
+    const post = { id: 'post-missing', title: 'Stale Board title', body: 'Stale content', author: 'librarian' }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [] })
+      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      if (url.startsWith('/api/v1/board?')) return jsonResponse({ posts: cachedPost ? [post] : [] })
+      if (url.startsWith('/api/v1/board/post-missing?')) return jsonResponse({ error: 'Board read failed' }, 404)
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi()
+
+    expect(container.textContent).toContain('게시글을 찾지 못했습니다.')
+    expect(container.querySelector('h2.kn-heading')).toBeNull()
+    expect(container.textContent).not.toContain('게시글 상세/댓글 조회 실패')
+  })
+
   it('Board resets reply draft and parent reply target when switching posts and supports Cmd+Enter reply submit', async () => {
     const commentPosts: unknown[] = []
     const detailReads: string[] = []
@@ -1774,7 +1793,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname === '/api/v1/board') return jsonResponse({ posts: [] })
-      if (url.pathname === '/api/v1/board/post-gone') return jsonResponse({ error: 'post not found' }, 404)
+      if (url.pathname === '/api/v1/board/post-gone') return jsonResponse({ error: 'Board read failed' }, 503)
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1782,7 +1801,8 @@ describe('workspaces/knowledge', () => {
     await flushUi()
 
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
-    expect(container.querySelector('.md-detail [role="alert"]')).not.toBeNull()
+    expect(container.querySelector('.md-detail [role="alert"]')?.textContent).toContain('게시글 상세/댓글 조회 실패')
+    expect(container.querySelector('.md-detail')?.textContent).not.toContain('게시글을 찾지 못했습니다.')
   })
 
   it('Wiki opens on the detail for a link to one page', async () => {

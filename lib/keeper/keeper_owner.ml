@@ -1811,6 +1811,41 @@ let start_impl
     (* Only an exact child request carrying the positive preparation marker
        can retry a failed wait write during that child's settlement. *)
     let unpersisted_preparation_wait : preparation_wait_intent option ref = ref None in
+    (* A deferred child can still publish the turn's last frames after its
+       operation goes back to the queue. Do not commit cancellation while
+       that same execution can still write: replay and the heartbeat both
+       derive the run's end from the committed operation. *)
+    let publishing_chat_operation = ref None in
+    let cancels_after_child = ref [] in
+    let cancel_queued operation_id =
+      let response =
+        run_operation_command t ~label:"cancel queued Keeper chat operation" (fun () ->
+          Chat_operation_store.cancel_queued
+            t.operation_store ~now:(t.now ()) ~operation_id)
+        |> Result.map fst
+      in
+      (match response with
+       | Ok _ -> project_queued_cancellation t operation_id
+       | Error _ -> ());
+      response
+    in
+    let waits_for_publishing_child operation_id =
+      match !publishing_chat_operation with
+      | None -> Ok false
+      | Some child_operation_id ->
+        run_operation_read t ~label:"read queue cancellation target" (fun () ->
+          Chat_operation_store.get t.operation_store operation_id)
+        |> Result.map (function
+          | Some { Chat_operation.state = Queued; batch_membership; _ } ->
+            let execution_id =
+              match batch_membership with
+              | Some membership -> membership.execution_id
+              | None -> operation_id
+            in
+            Operation_id.equal child_operation_id execution_id
+          | Some { state = Running _ | Succeeded _ | Failed _ | Cancelled _; _ }
+          | None -> false)
+    in
     let fail_running_operation ~operation_id ~kind ~detail ~outcome_ref =
       run_operation_command t ~label:"fail running Keeper chat operation" (fun () ->
         Chat_operation_store.fail_running
@@ -2042,7 +2077,9 @@ let start_impl
             let claim () =
               match request t Claim_next_operation with
               | Ok (Some operation) as result ->
-                claimed_operation_id := Some operation.Chat_operation.operation_id;
+                let operation_id = operation.Chat_operation.operation_id in
+                claimed_operation_id := Some operation_id;
+                publishing_chat_operation := Some operation_id;
                 result
               | (Ok None | Error _) as result -> result
             in
@@ -3155,19 +3192,10 @@ let start_impl
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Cancel_queued_operation operation_id, resolve) ->
-          let response =
-            reject_if_stopping state (fun () ->
-              run_operation_command t ~label:"cancel queued Keeper chat operation" (fun () ->
-                Chat_operation_store.cancel_queued
-                  t.operation_store
-                  ~now:(t.now ())
-                  ~operation_id)
-              |> Result.map fst)
-          in
-          (match response with
-           | Ok _ -> project_queued_cancellation t operation_id
-           | Error _ -> ());
-          Eio.Promise.resolve resolve response;
+          (match reject_if_stopping state (fun () -> waits_for_publishing_child operation_id) with
+           | Ok true -> cancels_after_child := (operation_id, resolve) :: !cancels_after_child
+           | Ok false -> Eio.Promise.resolve resolve (cancel_queued operation_id)
+           | Error error -> Eio.Promise.resolve resolve (Error error));
           loop state
         | Command (Batch_operations operation_id, resolve) ->
           let response = run_operation_read t ~label:"read shared chat execution" (fun () ->
@@ -3440,6 +3468,11 @@ let start_impl
               Eio.Promise.resolve autonomous_resolve response;
               Ok ()
           in
+          publishing_chat_operation := None;
+          let pending_cancels = List.rev !cancels_after_child in
+          cancels_after_child := [];
+          List.iter (fun (operation_id, resolve) ->
+            Eio.Promise.resolve resolve (cancel_queued operation_id)) pending_cancels;
           publish_turn_in_flight t None;
           Eio.Promise.resolve resolve result;
           let stopping_waiters = List.rev !(t.stopping_waiters) in

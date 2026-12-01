@@ -5339,6 +5339,58 @@ let test_queue_cancel_hands_the_committed_batch_to_the_runner () =
   check int "a cancel that commits nothing calls no hook" 1 (List.length !hooked)
 ;;
 
+let test_queue_cancel_waits_for_the_publishing_child () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let owner_p, resolve_owner = Eio.Promise.create () in
+  let deferred, resolve_deferred = Eio.Promise.create () in
+  let release, resolve_release = Eio.Promise.create () in
+  let cancel_done, resolve_cancel_done = Eio.Promise.create () in
+  let last_frame_published = ref false in
+  let projected = ref false in
+  let checkpoint = Keeper_checkpoint_ref.of_persisted
+      ~trace_id:(Keeper_id.Trace_id.of_string "cancel-deferred-child" |> Result.get_ok)
+      ~turn_count:1
+      ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "cancel checkpoint") |> Result.get_ok in
+  let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.0)
+      ~checkpoint ~assignment_id:"frozen-lane" ~failed_runtime_id:"primary.test_model"
+      ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
+  let execute ~sw:_ ~keeper_name:_ ~claim =
+    let owner = Eio.Promise.await owner_p in
+    let operation : Chat_operation.t = owner_ok (claim ()) |> Option.get in
+    Owner.defer_direct_runtime_retry owner ~operation_id:operation.operation_id
+      ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
+    Eio.Promise.resolve resolve_deferred ();
+    Eio.Promise.await release;
+    last_frame_published := true;
+    Owner.Operation_deferred
+  in
+  let on_queued_operation_cancelled ~keeper_name:_ ~operations:_ =
+    check bool "child publishes before the run end" true !last_frame_published;
+    projected := true
+  in
+  let keeper_name = "queue-cancel-deferred-child" in
+  let owner = start_owner_with_executor_ready ~operation_ready:(fun ~keeper_name:_ -> true)
+      ~on_queued_operation_cancelled ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:(Some execute) ~keeper_name
+      ~initial_meta:(Some (make_meta keeper_name)) () |> owner_ok in
+  Eio.Promise.resolve resolve_owner owner;
+  let id = operation_id "kmsg-cancel-deferred-child" in
+  Owner.submit_operation owner ~operation_id:id ~source:operation_source
+    ~input:(operation_input "defer once") |> owner_ok |> ignore;
+  Eio.Promise.await deferred;
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Promise.resolve resolve_cancel_done (Owner.cancel_queued_operation owner id));
+  let still_queued = Owner.exact_operation owner id |> owner_ok |> Option.get in
+  check string "no terminal record while the child still publishes" "Queued"
+    (Chat_operation.state_to_string still_queued.state);
+  Eio.Promise.resolve resolve_release ();
+  let cancelled = Eio.Promise.await cancel_done |> owner_ok in
+  check string "the cancellation committed" "Cancelled" (Chat_operation.state_to_string cancelled.state);
+  check bool "projection precedes cancellation acknowledgment" true !projected
+;;
+
 let test_owner_shutdown_linearizes_and_awaits_child () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -8943,6 +8995,10 @@ let () =
             "queue cancel hands the committed batch to the runner"
             `Quick
             test_queue_cancel_hands_the_committed_batch_to_the_runner
+        ; test_case
+            "queue cancellation waits for the publishing child"
+            `Quick
+            test_queue_cancel_waits_for_the_publishing_child
         ; test_case
             "Owner shutdown linearizes and awaits child"
             `Quick

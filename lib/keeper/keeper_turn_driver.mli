@@ -706,12 +706,14 @@ module For_testing : sig
     ?turn_id:int ->
     runtime_id:string ->
     prompt_sent_at:float option ->
+    ?failed_execution:Runtime_observation.runtime_observation ->
     execution_result:(Runtime_agent.run_result, Agent_core.Error.t) result ->
     (Runtime_agent.run_result, Agent_core.Error.t) result ->
     Runtime_observation.runtime_observation option
   (** A successful execution retains its identity and attempts when the host
-      accepts or rejects it. After prompt transmission, a failure without a
-      retained capture is explicit missing evidence, never another attempt. *)
+      accepts or rejects it. A producer's completed execution evidence also
+      survives an error result. After prompt transmission, a failure without
+      that evidence remains an explicit gap. *)
 
   val apply_official_client_accept :
     runtime_id:string ->

@@ -11,6 +11,8 @@ type invocation
 type outcome = private
   { invocation : invocation
   ; result : (Runtime_agent.run_result, Agent_core.Error.t) result
+  ; failed_execution : Runtime_observation.runtime_observation option
+      (** Execution the client measured before returning its failure. *)
   ; settled_session : Keeper_official_client_session_store.t option
   ; pending_result_receipts : Keeper_client_tool_outbox.consumption option
       (** [Some] names exact receipt snapshots of a durably settled candidate,
@@ -68,6 +70,7 @@ val fence_effect_capable_call :
 type recorder =
   { on_session_settled : Keeper_official_client_session_store.t -> unit
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
+  ; on_failed_execution : Runtime_observation.runtime_observation -> unit
   ; effect_cell : Effect_cell.t
   }
 (** Where one attempt reports what {!outcome} carries. The last report wins. *)

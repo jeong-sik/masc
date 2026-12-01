@@ -2279,7 +2279,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
   let outcome =
     Keeper_official_client_attempt.run ~event_bus ~keeper_name
       (fun ~result_scope
-           { Keeper_official_client_attempt.on_session_settled; on_results_ready; effect_cell } ->
+           { Keeper_official_client_attempt.on_session_settled; on_results_ready; effect_cell; _ } ->
       let observe_effect_attempted () =
         Keeper_official_client_attempt.Effect_cell.attempted effect_cell
       in

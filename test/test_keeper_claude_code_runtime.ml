@@ -452,7 +452,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
     ?required_native_posture
     ?event_capture ?on_child_content_observation ?on_native_task_observation ?on_native_tool_progress ?on_native_tool_completion ?on_event ?agent_core_checkpoint ?runtime_manifest_context
     ?runtime_manifest_append ?raw_trace ?on_official_client_native_action
-    ?on_official_client_usage_report ?on_runtime_attempt
+    ?on_official_client_usage_report ?on_runtime_attempt ?on_runtime_observation
     ?on_refused_model_input
     ?(system_prompt = "pre-dispatch fixture system prompt")
     ?on_request_attribution ?official_client_continuation ?session_id ?accept ~base_path ~cli_path ~goal () =
@@ -506,7 +506,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
                            ?runtime_manifest_append
                            ~raw_trace
                            ?on_official_client_native_action
-                           ?on_official_client_usage_report ?on_runtime_attempt
+                           ?on_official_client_usage_report ?on_runtime_attempt ?on_runtime_observation
                            ?on_refused_model_input
                            ?on_request_attribution
                            ?official_client_continuation
@@ -2982,7 +2982,9 @@ let test_quota_enters_typed_recovery () =
     ~finally:(fun () -> cleanup_tree base_path)
     (fun () ->
        with_fixture [ Emit rate_limit_rejected; Emit quota_result ] (fun cli_path ->
-         (match run_keeper_turn ~base_path ~cli_path ~goal:"QUOTA_GOAL" () with
+         let observations = ref [] in
+         let on_runtime_observation observation = observations := observation :: !observations in
+         (match run_keeper_turn ~base_path ~cli_path ~goal:"QUOTA_GOAL" ~on_runtime_observation () with
           | Error
               (Agent_core.Error.Provider
                  (Llm_provider.Error.HardQuota { detail; _ })) ->
@@ -2990,6 +2992,24 @@ let test_quota_enters_typed_recovery () =
               (Astring.String.is_infix ~affix:"quota" detail)
           | Error error -> fail (Agent_core.Error.to_string error)
           | Ok _ -> fail "quota rejection completed the Keeper turn");
+         (match !observations with
+          | [ (observed : Masc.Runtime_observation.runtime_observation) ] ->
+              check bool "terminal HTTP 429 produces one captured execution" true
+                (observed.execution_evidence = Masc.Runtime_observation.Captured_execution);
+              check string "execution source" "claude_code_http_error" observed.attempt_details_source;
+              check (option string) "no reported model invented" None observed.selected_model;
+              (match observed.attempts with
+               | [ attempt ] ->
+                   check (option string) "terminal HTTP status retained"
+                     (Some "Claude Code reported HTTP 429") attempt.error;
+                   check bool "latency from the prompt handoff retained" true
+                     (Option.is_some attempt.latency_ms)
+               | _ -> fail "expected one observed Claude Code terminal");
+              check bool "host still rejects the failed turn" true
+                (match observed.host_acceptance with
+                 | Some (Masc.Runtime_observation.Rejected _) -> true
+                 | Some Masc.Runtime_observation.Accepted | None -> false)
+          | _ -> fail "expected one observation for the failed turn");
          let state = load_state base_path in
          match state.phase with
          | Recovery_required required ->

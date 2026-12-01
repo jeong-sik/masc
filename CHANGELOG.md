@@ -1,5 +1,304 @@
 ## [Unreleased]
 
+## [0.83.21] - 2026-12-01
+
+### Upgrade notes
+
+- A response on `POST /api/v1/keepers/chat/stream` now opens with `RUN_STARTED` carrying `protocolVersion` `"1.0"`, `threadId` `keeper:<name>` and the operation's run id, with the acceptance (`operationId`, `state`, `queuedCount`, `interactive`) in `metadata.masc`. The `masc.KEEPER_CHAT_OPERATION_ACCEPTED` CUSTOM event is gone: a client that waits for it never sees the acceptance (#55930).
+- A turn's start, finish and failure arrive as the CUSTOM events `masc.KEEPER_TURN_STARTED`, `masc.KEEPER_TURN_FINISHED` and `masc.KEEPER_TURN_FAILED` instead of `RUN_STARTED`, `RUN_FINISHED` and `RUN_ERROR`. Open messages, reasoning and tool calls end before them (#55930).
+- The run ends once per response, built from the operation record: `Succeeded` sends `RUN_FINISHED` with outcome `success`, `Cancelled` sends `RUN_FINISHED` with outcome `cancelled`, and `Failed` sends `RUN_ERROR` with the failure kind as `code`. A resumed response gets the end after the replay. The server, TUI and Dashboard change together, and a `RUN_FINISHED` without an outcome is refused (#55930).
+- Point remote MCP clients at `POST /mcp`. Send `Accept: application/json, text/event-stream` and read the response according to its `Content-Type`. The server chooses the representation for each request. Clients must accept either a JSON result or an SSE stream carrying it (#55999).
+- For session-based MCP, use `initialize` with version `2025-03-26`, `2025-06-18`, or `2025-11-25`. For stateless requests, use `2026-07-28`. An external MCP server connected to a Keeper must negotiate one of these four versions. If the peers have no version in common, the connection fails during negotiation (#55999).
+- Subscribe to presence at `GET /events/presence`. Use `GET /mcp?sse_kind=observer` for a single-user dashboard. An unrecognized `sse_kind` returns HTTP 400. When reconnecting, send both the admitted observer instance and the last complete event ID (#55999).
+- Transport monitors can read `transport.http.mcp_url` and `transport.http.sse_url` from `/health`, and `transport.enabled_protocols` for the advertised protocol list. The dashboard transport-health endpoint reports `streamable_http.supports_sse_stream` for SSE support (#55999).
+
+### Fresh state required
+
+- Existing Keeper usage metadata is readable by this release. A binary
+  built before #55953 cannot read metadata written with multiple
+  conversation baselines (#55953).
+
+### Added
+
+- Record operator Keeper ownership separately from person Keeper ownership in the authorization log, with unique engine names across both (#55933).
+- Add `masc auth preflight-operator-keepers` to validate existing Keeper definitions before multi-account migration and detect an unfinished Keeper configuration change (#55937).
+- Add `masc auth register-operator-keepers` so the local operator can explicitly record ownership of existing Keeper definitions before their account migration (#55942). The registration reserves the engine name permanently, and older binaries without operator ownership support cannot replay a log containing the new record.
+- `masc.ag_ui_run_input` reads an AG-UI 1.0 `RunAgentInput` into a Keeper request for the coming RunAgentInput path (RFC-agui-1-0-conformance D3): the last user message's text parts become the turn, other parts (including types 1.0 does not name) are reported as skipped, and blank text makes no turn. Another thread, another major version, a resume, or a body that is not one JSON object of the 1.0 shape is a 400. The operation id is `agui-` and 32 hex digits of the sha256 of sender, Keeper and message id (#55989).
+- Operators can edit the shared API provider concurrency limit from Dashboard Runtime Lanes or with `/lane concurrency <runtime-id> <limit>` in the TUI. Saving updates the capped bindings on that provider account together and rejects a stale source revision (#56000).
+- A reaction someone puts on a Discord message is now recorded as a typed chat
+  row on `passive` and `wake` bindings. It starts no turn and wakes no Keeper.
+  The next turn whose message is newer than the reacted-to message quotes up to
+  eight of them, counted apart from passive messages, and
+  `keeper_surface_read` marks them with a `reaction` field. A reaction row takes
+  none of the 100 conversation rows of the chat history window. Older rows read
+  as before. A server older than this change stops a strict transcript read at a
+  reaction row (#56017).
+- Project sanitized Discord, Slack, and Telegram server/workspace/group and `#channel` names from stored surface metadata and `Keeper_connector_names` across chat history APIs, `keeper_chat_appended` SSE events, Dashboard Keeper chat headers (`KeeperChatTab` and `DiscordReplyPanel`), and TUI `Keeper_dive.peer_label` (#56043).
+- Unify Dashboard attachment media cards (`AudioAttachmentCard` with Web Audio peak waveform scrubber, `VideoAttachmentCard` with playback rate toggle, `MidiAttachmentCard`, `DocumentAttachmentCard` closed 9-format badges, and click-to-play `YoutubeEmbedCard`), migrate `WorkspaceChatImage` to the shared LRU media cache, and replace duplicate image modals with unified zoom `<MediaLightbox>` (also exports preparatory `TtsAudioClipCard` and `<MediaLightbox hotspots>` primitives not yet wired into product callers) (#56046).
+- Add GitHub Alert callouts, safe TeX-to-MathML inline/display math, standalone and Obsidian YouTube click-to-play embeds, non-image Markdown attachment fallback via `/meta`, lazy 11-language syntax highlighting with line numbers and wrap/copy controls, semantic dual-gutter `UnifiedDiffView`, and AlphaTab playback speed/copy controls (#56047).
+- Upgrade `StructuredPayloadView` with per-node JSON path/value copy, Expand/Collapse All, inline key/value search, secret redaction toggle matching TUI `Json_tree`, and syntax-highlighted Raw JSON, and wire it into `QuickPeekDrawer` and `KeeperToolCallInspector` (#56048).
+- Add TUI Markdown GitHub callout blockquotes (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`) and AlphaTex failure diagnostics, zero-retransmit Kitty `put_png`/`delete_placement` scroll, and rich multi-mode `Screen_file_peek` with rendered-row scroll bounds (`Update_nav.dive_max_scroll`) and 1:1 target-line source fidelity (also adds preparatory library primitives not yet wired into TUI screens: `Markdown.Embed_audio|video|midi|youtube|document`, `Markdown.code_blocks`, `Json_tree.copy_payload_of_line`, `Media_player.active_playback`, and `Media_player.plan_youtube_open`) (#56049).
+- Expose additive `edges` and public-filtered `provenance` on `/api/v1/memory/world`, additive `merged_from` commit-log lineage on `/api/v1/keepers/:k/memory-facts`, and compound `clusters`, `category` badges, and midpoint `edge.label` rendering in `tools/pele/graph.mjs` (#56051).
+- Add multi-node `Memory_lineage` builders, Pele JSON encoders, and subgraph-safe adaptive Mermaid renderers for Keeper category/derivation graphs, full merge pipelines, consolidation metrics charts, and World Memory graphs (#56052).
+- Add multi-node TUI Formation Tree (`Memory_tree.draw_multi`), category distribution & merge breakdown charts (`Memory_charts`), mirrored merge-velocity Braille flow (`Memory_flow`), and unit tests (#56053).
+- Add opt-in horizontal `chart-brushing` to Dashboard `UPlotChart`, pure multi-node memory graph layout & Mermaid engine (`memory-graph-model.ts`), and structured Before/After World Memory temporal diff cards (#56054).
+- Add interactive OKLCH-tokenized `<MemoryGraphView>` (pan/zoom SVG, minimap, inspector, Pele/Mermaid, Formation Tree) and wire World Memory synthesis & conflict graph in `Knowledge > Memory` (#56055).
+- Wire Keeper Memory OS multi-node category/derivation & merge pipeline graph, category distribution filter chips, `UPlotChart` merge-velocity `chart-brushing`, strict wire decoders (`keeper-memory-graph-api.ts`), and live compaction observations (purging dead `verified_facts_count` display and flat event pills) (#56056).
+- Add persisted bilingual UI language preference (`ko`/`en` with `?lang=` query support) to dashboard user preferences and AppearancePanel (#56061).
+- Persist per-turn Keeper assembled prompt captures in a dated JSONL history store (`Dated_jsonl.Store.Keeper.Prompt_captures`) backed by content-addressed `Tool_blob_store` blobs with `read_turn` and `list_recent` APIs (#56062).
+- Add structural and linear-space Hirschberg line-level prompt diff computation (`Keeper_prompt_capture.diff_turns`) and `CanAdmin` endpoints `/prompt-captures`, `/prompt-capture`, and `/prompt-diff` (#56064).
+- Add strict Dashboard wire decoders (`masc.prompt-capture.v1`, `masc.prompt-capture-index.v1`, `masc.prompt-diff.v1`), standalone prompt-history API client, OKLCH scoped styles, and historical turn selection in `KeeperDebugCompanion` (#56065).
+- Upgrade `Keeper → Prompt` in the Dashboard to a multi-turn Prompt & Context Time-Machine with keyboard-scrubbable turn timeline, per-turn context window and 4-segment cache breakdown, recalled-memory filters, and unified line-level cross-turn diff viewer (#56066).
+- Add accessible SegmentedControl, OverflowTabs, and SlashCommandMenu primitives and upgrade Dashboard common widgets and Settings workspace with table view, slash quick-jump, and inline validation (#56067).
+- Add container-isolated 9-format document renderer engine, on-disk rendition cache, attachment GC hooks, and `masc document-renderer-setup` CLI (#56068).
+- Add `/api/v1/attachments/<id>/{rendition,pages/<n>,rendition.pdf,text}` HTTP routes and `builtin.document_text` Keeper media reader for non-PDF document formats (#56069).
+- Support all 9 document formats in Dashboard upload validation and add lazy vertical page viewer modal with extracted text drawer and renderer setup guidance (#56070).
+- The operator reply to a Discord message (`POST /api/v1/keepers/discord/reply`) takes `attachment_ids` and `as_voice_message`, so one reply can carry up to ten stored files or one voice message. The files must be readable by the answered Keeper and are checked before the reply is recorded (#56091).
+- The Dashboard Discord reply takes up to ten files or one voice message. Sending waits for every upload, a repeated file or a MIDI voice message is stopped before sending, and an operation the server has no record of can be dropped by hand (#56092).
+- Show a Keeper turn badge on Board posts when the post records its originating Keeper turn (#56117).
+- Show the provider's active, free, and queued request slots in TUI and Dashboard Runtime lanes. (#56132)
+- The terminal client sends files or one voice message with a Discord reply: paste a file path into the reply form (Ctrl+V for a clipboard image), pick files or voice with Tab and the arrow keys, and remove a file with Ctrl+D. Sending waits for every upload, and a Discord refusal gives the text and files back to the form (#56168).
+- Upgrade TUI `Keeper → Trace → Context → Prompt Blocks` to a 4-mode multi-turn Time-Machine and unified Diff viewer (`Block Text`, `Turn Diff`, `System`, `Extra Ctx`) with `[Space]` mode cycling, `[w]` compare-base turn cycling, block destination column, and retained-capture indicator (#56208).
+
+### Changed
+
+- Cancelling a queued Keeper chat operation now ends its open `POST /api/v1/keepers/chat/stream` response at once with the record's `RUN_FINISHED` (outcome `cancelled`), and observers get the same end. Before, the response waited for its next quiet interval, up to 180 seconds, to send it (#55950).
+- Keeper chat `TOOL_CALL_ARGS` frames carry only `delta`, as AG-UI 1.0 requires. A provider snapshot of the whole arguments text sends no frame when it equals the text sent, the added part when it extends it, and `masc.KEEPER_TOOL_CALL_ARGS_REPLACED` (the call's occurrence, ids and new text) when it rewrites it. The TUI, Dashboard and native wire types read the new CUSTOM, and a `TOOL_CALL_ARGS` with `snapshot` is refused (#55961).
+- The `masc.KEEPER_ATTACHMENT` fixture is projected through a temp attachment store, so it holds the store's meta the live and replay paths send (`sha256`, `created_at_unix` and the rest), and the generator stops when the frame has no store meta. An attachment before any run is a projected case too, and hand-written cases the projection writes the same are gone; the checkpoint smoke test reads the projected ones (#55973).
+- The `masc.MASC_EVENT` fixture is built by the `/ag-ui/events` endpoint's bus-delivery builder (`masc_event_of_delivery`), so a change to how the endpoint wraps a bus delivery changes the fixture. The hand-written `of_custom MASC_EVENT` case is gone (#55974). The fixture covers the event payload and metadata; the endpoint's SSE id is assigned by its response writer. Swift and Kotlin use the projected `masc.KEEPER_CONNECTED` frame for their run id and null-value checks.
+- RFC-agui-1-0-conformance settles the `RunAgentInput` stage before it is built (#55982).
+  - A request that creates its operation streams live frames after a `MESSAGES_SNAPSHOT`. Reattaching to a queued or running operation waits for its end, because no first claim fact is stored or inferred.
+  - Snapshot messages carry masc ids only (row id, or the operation id for a user message whose row is not written yet), since `@ag-ui/client` 1.0.5 appends unmatched ids and would reorder a partially matching snapshot.
+  - This path excludes reasoning frames, thinking snapshots, and signature deltas from the live response. The snapshot uses chat rows, which contain no thinking text. Redacted thinking can remain in the separate, retained operation journal. `@ag-ui/client` 1.0.5 moves live reasoning above its question when the next snapshot has no corresponding reasoning.
+  - A message re-sent under a masc id with changed text is refused with `idempotency_conflict`.
+  - CopilotKit 1.90.2's measured input is recorded: protocol 1.0, a per-agent UUID thread id that React `CopilotChat` or Core must set to `keeper:<name>`, the whole thread in `messages`, empty `tools` and `context` by default in Core, `__copilotkitRequestId` in `forwardedProps`.
+- The Keeper thread id `keeper:<name>` is defined once, in `Ag_ui.keeper_thread_id`, and the chat stream, the gate Keeper backend, the Keeper tool surface and the autonomous stream build it there (#55989).
+- Store dashboard theme and contrast in user preferences for startup, settings, commands and shortcuts (#55994).
+- The Tinker guide distinguishes checkpoint sampling capacity from training context and explains publication through the server editor (#56006).
+- Simplified the runtime key account file tests around account lifecycle, filesystem boundaries and partial removal (#56007).
+- Quoted lines in a Discord turn now start with the row's typed record,
+  `[message_id N]` or `[reaction on message_id N]`, ahead of the name and text
+  their writer chose, so a quoted message that types reaction words still reads
+  as a message. A participant's `message_count` leaves reaction rows out
+  (#56017).
+- `masc_board_post_get`, `masc_board_list` and `masc_board_search` mark a post that is at the comment cap, in the post header, as taking no more comments and not closed. Before, only the refusal of `masc_board_comment` said so, after the comment had been written. The marker is computed on each read with the predicate the comment write uses; a closed post keeps its marker and the refusal text is unchanged. The descriptions of `masc_board_comment`, `masc_board_post_get` and `masc_board_close` say the same (#56023).
+- While the account server shows another installation, the dashboard now says it is read only and hides what that source does not serve: wiki editing, lint, log, the source filter, sorting and the Memory tab (#56037). Wiki columns the source does not send are left out, and a page link to a listed `<slug>.md` opens inside the wiki.
+- The dashboard now reads `reads_shared_source` from `GET /auth/session` as a required value (#56037).
+- Unify dashboard design-system SPEC, OKLCH tokens, bilingual copy table, Pattern Atlas styles, and 44px mobile touch targets while purging unused legacy source stylesheets (#56060).
+- Add shared bilingual `Say.Common` terms, closed `Layout.density` type, TUI table/form scroll and error cues, UTF-8-safe localized composer progress, empty/error render helpers, and top-rail workspace tab overflow windowing (#56063).
+- The TUI Pulse view no longer re-reads `/api/v1/runtime/resolved` on provider standing or usage notices (49 reads and 10.25 MB in one measured idle minute). The TUI reads it once at start-up whatever view opens first, Keepers reads it when it has none or it is stale, and the Pulse turns-cell fallback shows the shell's `total_runtimes` (#56073).
+- Remove references to deleted RFCs from Keeper, build and test annotations (#56082).
+- Tell Keepers, in the scheduled-wake note and the schedule create and cancel tool descriptions, that a delivered one_shot schedule is succeeded without waiting for the turn that reads it and does not fire again, and in `masc_keeper_delegate_cancel` that a cancelled operation sends no completion notice and the tool does not stop a running turn (#56083).
+- Show who decided a HITL Gate request in the resolution log and Dashboard decision history. (#56089)
+- Runtime attempt observations now use the provider request capture directly. (#56099)
+- Keeper failover tracks checkpoint progress through a single dispatch-owned handle. Context-only saves allow resumption, while only a confirmed tool-result write counts toward completing a quiet turn (#56173).
+- Keeper turns share the candidate's media projection rules between initial admission and later requests, preserving canonical messages for failover and counting each projected occurrence in read order (#56175).
+- Agent Core uses the OCaml standard Result binding operators. MASC now declares its direct base64 and HTTP dependencies and drops the unused ppx_let preprocessor from its install requirements (#56183).
+- Agent Core emits synthetic stream blocks in order with immutable cursors and records content-to-stream positions only for responses carrying inline replay metadata (#56184).
+- Replace the single-turn TUI `/last-prompt` store slot and command with turn-indexed `/prompt-captures`, `/prompt-capture`, and `/prompt-diff` state, stale-reply guards, and `CanAdmin` RBAC demotion purging (#56207).
+- Keeper log tests now follow an emitted entry through the ring and check the Keeper name and turn number in its JSON row (#56212).
+- Agent Core decodes an Anthropic message-start frame and its cache-write breakdown once while preserving the cache-lifetime event sent to stream consumers (#56223).
+- Agent Core keeps synthetic response emission in its own module and verifies malformed Anthropic frames through the public streaming API (#56227).
+- Keeper admission uses the typed account attached to a personal HTTP execution for call serialization. CLI and host executions retain their existing slot behavior (#56231).
+- Keeper runtime attempts share one account admission path for fallback, bounded waiting and refusal reporting. The final candidate reads the configured lane wait budget directly (#56234).
+- Official-client result classification now lives with the Keeper attempt that supplied it, with the same handling for local preparation and transport errors (#56244).
+- Turn-state, stop-signal and label tests now run against the pure Turn_fsm library independently of Keeper telemetry and audit dependencies (#56249).
+
+### Removed
+
+- Remove the PR-time runtime source-text check and its exact-count baseline (#55995).
+- Purge unreachable legacy dashboard router (`src/router.ts`), unused `nav-telemetry` module, broken `2026-11-19-provider-credit-balances` fixture, 8 dead `chat.css` selectors, and stale `(Legacy API)` TUI labels (#56011).
+- Remove the unused Dashboard SSE decoder generator and its build dependency. (#56085)
+- Use the approval snapshot as the single TUI reply for gate reads and retire the separate pending-only decoder. (#56110)
+- Removed legacy MASC TUI v2.5 `--reasoning` and `--tool-view` CLI flag migration error shims; unknown flags now use the standard `unknown argument` parse error (exit code 2). (#56186)
+- Remove the retired single-turn `/api/v1/keepers/:name/last-prompt` server route, `Keeper_prompt_capture.to_json`, and Dashboard `fetchKeeperLastPromptApi` shim, and migrate `scripts/harness_coding_eval.sh` to `/prompt-captures` and `/prompt-capture` (#56209).
+- Removed the obsolete Keeper E0 campaign and its retired composition fixtures. (#56277)
+
+### Fixed
+
+- Mistral Vibe ACP token counts are read as session totals. A Keeper adds the
+  difference between complete counts. The first observed count on a resumed
+  session without a baseline establishes one. Usage can remain unavailable
+  for cancelled prompts or prompts without a complete count (#55953).
+- A Keeper retains each cumulative usage baseline by runtime and
+  conversation, so switching between active conversations does not drop
+  their next token or cost delta (#55953).
+- Dashboard: a Keeper chat run that ends cancelled now settles its open tools as a finished run does. A continuation that waited for gate approval and was cancelled in the queue no longer leaves its tool showing "approval pending" (#55963).
+- TUI: a `/btw` cancelled in the queue shows "Cancelled". "Cancelled before it ran" was wrong when a continuation's turn had already run (#55963).
+- The TUI keeps a Keeper chat stream open after a head that says the operation already settled, so the replayed reply and the run's end, a failure's message included, still reach the chat. The run's end closes the stream (#55969). If the connection closes after acceptance and before the run's end, the TUI reattaches from its last journal position.
+- A Keeper chat run that a restart put back in the queue and a cancel then settled no longer ends with its cut turn's message and tool calls left open. Every path that sends the run's end (settle and queue-cancel hooks, heartbeat, the end after a replay) closes the items the journal left open first (#55970).
+- A Keeper chat operation that a restart cut mid-turn and that then runs again closes the cut turn's message and tool calls on the live stream before its next turn starts, with the frames and positions a replay gives. Both live paths start each turn's projection from the journal before that turn, and a settle's item ends and run end reach every live sink before any observer (#55977).
+- Verify MCP Skill reads against the published size and revision using the catalog's owned-file boundary (#55992).
+  A changed size reports the expected and observed sizes and omits the observed digest.
+- Dashboard and TUI streams validate the SSE response and dispatch complete events.
+  MCP clients read JSON and SSE responses by media type and request ID.
+  Server discovery and health report the active SSE sessions (#55999).
+- Runtime configuration reads, previews and saves report invalid Keeper turn timeouts before the server restarts. A preset restore also preserves a concurrent edit to runtime.toml (#56006).
+- Align Dashboard personal keeper name validation with server lowercase and reserved root store directory rules, and harden TUI personal keepers conversation delete/turn recovery and in-flight reentrancy guards (#56010).
+- Dashboard tabs whose credentials are rejected no longer re-fire the five
+  gated HITL paths on every notification frame; observer-driven pulls stop
+  once the server refuses the credentials in the current epoch (#56018).
+- Keeper 기억 조회가 다시 추가한 기억의 압축 전 철회 횟수를 보존하고, 접힌 횟수를 알 수 없으면 응답에 표시합니다. (#56024)
+- 웹이 설정 저장 영수증의 revision, 순서, 경고 코드를 서버 계약대로 확인합니다. (#56027)
+- Write schedule notes only to `schedule_notes.jsonl`. The Schedule runner's retention pass uses committed notes and the current instance's last finished wake. When the note log is unreadable, the runner skips deletion on that tick and still marks due work. The separate daily maintenance prune removes terminal schedules regardless of note log readability (#56029).
+- 세션 편지함이 찼을 때 이미 접수한 변경이 새 요청에 추월당하지 않도록 합니다. (#56030)
+- Dashboard: stop observer-driven HITL refires after credential rejection (#56031, fixes #56018).
+- Only a `Reader` token is written to the token file of the `shared-reader` credential, so `masc login --agent shared-reader` can no longer give the account server that reads that file an `Admin` token of the source installation (#56032).
+- `masc token revoke shared-reader` now says to issue it again with `masc token shared-reader` (#56032).
+- A token file that already holds another role, for example after `masc login --agent shared-reader`, keeps that token until it is replaced. `masc token shared-reader` refuses to write over another role and now says to run `masc token revoke shared-reader` first. Run that, then `masc token shared-reader` (#56032).
+- Use workspace-resolved attachment paths for TUI Wiki images and report missing explicit attachments even when an older file has the same digest (#56038).
+- 샌드박스 첫 조회가 관측 완료를 기다리지 않고 대기 상태를 반환합니다. 갱신이 끝나면 열린 화면에서 결과를 다시 읽습니다. (#56042)
+- Retry Discord passive messages whose transcript append failed and report incomplete context while an earlier write is pending (#56044).
+- Restrict local `admin.token` discovery to loopback targets and require an explicit workspace for `--url`, show Multi-Account REST reads as on-demand snapshots with a refresh hint, and auto-load remaining personal keeper history after deleting the active conversation (#56058).
+- The server's daily tool blob sweep deletes nothing: no tool blob and no attachment. It scans and records what a deleting sweep would delete (#56059).
+  Some blob references that reach a model are held by no durable record the scan reads: demoted tool results sent to a CLI or ACP lane, markers made while a request is assembled for recent own actions and recent work, and web fetch full text. Until those are held and the scan reads the execution journal, a deleting sweep could remove a blob the model still reads.
+  Tool blob and attachment disk use is therefore not reclaimed by the daily sweep. The separate pruning of ephemeral attachments is unchanged.
+- Dashboard Multi-Account provider verification (`POST /api/v1/setup/accounts/verify`) now strictly decodes `masc.runtime_verification.v1` responses and surfaces `failed`, `unavailable`, or malformed HTTP 200 payloads as error alerts and toasts instead of a false-positive green success toast (#56075).
+- Dashboard `#/runtime/prompts` is now gated as `single_user_only` across routing, top bar, command palette, `PromptsTab`, and `PresetsPanel`, eliminating unbridged 404 fetches to `/api/v1/prompts` and `/api/v1/presets` in Multi-Account mode while preserving Single-User behavior (#56075).
+- Dashboard Account Profile now reconciles `GET /api/v1/auth/whoami` against the active Multi-Account session, transitioning to the canonical cross-tab `account_changed` banner on account switches or 401s and reconciling same-account role changes instead of rendering mixed-identity state (#56075).
+- Return the existing login validation error when a configured redirect or a Google discovery endpoint has a numeric host the URI parser cannot represent (#56076).
+- Explain how operator-quiz and operator-lesson use `since` for record sources without a usable cursor. (#56077)
+- Report provider-stated wait times that fall outside the supported calendar without failing Exact lane diagnostics. (#56078)
+- Recover durably admitted Discord passive messages and reactions after a restart without duplicating transcript rows (#56079).
+- GIF still previews keep the image canvas and can use ffmpeg when other converters are unavailable (#56080).
+- Include the rotated tool ledger reader in the isolated tool-efficiency test rule. (#56084)
+- Account dashboards can start a fresh conversation when the current one was deleted and earlier conversations remain (#56086).
+- Show the Memory tab's reported compaction observations and coverage, and surface invalid responses instead of displaying fabricated zero counts (#56087).
+- Show field constraints for rejected lane schema alternatives and count overlapping alternatives. (#56090)
+- Preserve the terminal result when MCP task cancellation and completion race across processes (#56093).
+- Retry interrupted child waits in the repository Git and Goal FIFO tests on macOS. (#56094)
+- Workspace search now reports when its process output exceeds the capture limit. (#56095)
+- Explain when a changed MCP tool schema blocks dispatch and requires a catalog refresh and fresh authorization (#56096).
+- In Dashboard Infra → Repos, refreshing keeps keyboard focus on the refresh button. A second press replaces the previous read. (#56097)
+- While the account server shows another installation, the dashboard no longer draws the "Memory →" buttons or the time window that led to or sat on the hidden Memory page (#56098).
+- While the account server shows another installation, a manual refresh on the Board, wiki and artifact screens now reads the open post and its comments, wiki page or artifact again, because that installation's changes are not pushed to the account screen (#56098).
+- A wiki page or artifact whose re-read fails now shows the error above the kept text instead of showing the old text with no message (#56098).
+- Keep a Keeper visible in operator snapshots when its recent activity cannot be read, and report the partial read (#56101).
+- Show when a linked Board post is unavailable by address and keep temporary read failures distinct. (#56102)
+- Close signed-in Observer streams when their workspace is replaced, so the browser reconnects to the current workspace. (#56103)
+- The VST Phrase add-on reports a failed export when the host retains a copy of the input snapshot. (#56104)
+- Keep the last observed Candle ledger on read failures and show the decay forecast only when the server reports a valid half-life and supply. (#56105)
+- The Dashboard roster shows when a Keeper is paused or automatic execution is off before its waiting count. Idle Keepers with only future schedules show no waiting count. (#56106)
+- Lane Detach distinguishes invalid declaration files from duplicate installation IDs (#56114).
+- Preserve reported token and cost deltas when a resumed Keeper omits a cache counter. (#56115)
+- Local voice playback reports failure when a foreground player exits substantially before the probed clip duration, while keeping the synthesized clip available (#56116).
+- Keep Browser Add-on and egress proxy listeners available when a single connection is cancelled (#56118).
+- Let the setup wizard reuse saved models that inherit image input support from the provider catalog. Explicit model settings still take precedence. (#56121)
+- Workspace broadcast message reads show sequence numbers and resume from a cursor without skipping unread messages (#56122).
+- Board post reads through MCP show attached links and artifact hashes (#56123).
+- Reject ambiguous JSON wire names in the native ATD generator. (#56125)
+- Recover the latest completed model request when resuming a Muse session with a long journal. (#56126)
+- Bare Qwen model catalog entries preserve request serialization on Messages, GenerateContent, and Responses while applying initial-System lowering on compatible codecs (#56128).
+- Keeper chat reuses an already recorded detailed request failure when the same delivery settles (#56129).
+- Use Muse journal compaction events to decide when a completed prompt cleared held context. (#56130)
+- Avoid showing the same turn activity in both the header and the work details of focused TUI Keeper chat. (#56133)
+- Keep a recurring schedule and its wake history for the configured retention window after cancellation. (#56135)
+- Preserve child input and output when the guest execution relay starts with closed standard descriptors. (#56136)
+- Restore and update Keeper assignments written as dotted keys or inline tables. (#56137)
+- Keep a provider's Retry-After when an older request answers after the rate limit was recorded (#56138).
+- Remove the retired Dashboard Execution renderer and its unused timeout setting. (#56139)
+- Show when operator quiz questions exceed the host request frame instead of leaving the quiz waiting. (#56140)
+- Runtime Quotas shows an unreported state when account quota windows are missing and preserves observed zero balances and usage (#56141).
+- Count all visible posts and comments in a Board author profile, including activity outside the feeds' display limits (#56142).
+- Omit redundant provider-call lifecycle rows from TUI Infra Activity while retaining agent results and tool activity (#56143).
+- Hide the idle badge in the Dashboard Keeper header while a turn is active. (#56147)
+- Preserve exact JSON numbers when decoding Swift AG-UI frames. (#56148)
+- Warn when Memory Health skips unreadable commit log rows and keep the readable commits visible in the trend (#56151).
+- HTTP authentication keeps credential store diagnostics in server logs and returns a stable message and code when the store is unavailable (#56152).
+- Render the first frame of an animated WebP as a single PNG preview through ImageMagick (#56153).
+- Allow an explicit null due date to clear a Goal's deadline and reject blank date strings (#56154).
+- Report insufficient permission when a Keeper reads the full Board curation snapshot (#56155).
+- Setup status reads the first Keeper's declaration and sandbox selection from the configured workspace directory (#56156).
+- Keep installation-wide Librarian and memory curator lanes disabled in the multi-account engine (#56157).
+- Automatic schedule cleanup now honors the configured terminal retention period (#56158).
+- Report runtime store coverage and retire totals when the current observation is incomplete. (#56159)
+- Keeper roster and provider standing updates recognize the first rest recorded after the broadcaster is installed (#56160).
+- Name signals such as SIGKILL when a server started by the TUI or setup exits before it is ready (#56161).
+- Retry scheduled Keeper receipts when their configured runtime is temporarily unavailable (#56163).
+- Dashboard and terminal personal Keeper chats keep drafts and reload the current conversation when a message targets a conversation that has changed (#56169).
+- Harden MASC TUI rendering, wrapping, `[Space]` payload folding, clamped `{`/`}`/`=` split-pane resizing across all 6 workspaces and 5 inspectors, and inset toast placement so extreme payloads and narrow-to-ultrawide viewports avoid clipping, 4-char orphan wrapping, scroll-bound drift, and bottom-border overwrite (#56170).
+- Fusion detail in the TUI shows recorded tool output previews with literal comments and punctuation (#56171).
+- Keep the account integration list readable when the server working directory has been removed, and report when a relative official client path cannot be resolved for sign-in (#56172).
+- TUI Code Review now identifies added, deleted, binary, and mode-changed files when Git provides no text hunks. (#56174)
+- The automatic merge worker sends pull requests that move workflow files to the manual merge path. (#56178)
+- Keeper registration and lookup now share the same workspace identity for paths with nested `.masc` components. (#56179)
+- TUI composer suggestions keep keyboard selections with the menu and query where they were made, so editing a slash command cannot submit a choice from another menu. (#56180)
+- Muse can start with more than 64 installed plugins when their capability inventory can be read within the preparation bounds. (#56182)
+- Keep readable Keeper decisions available and identify failed logs when the decisions feed has a partial read failure (#56187).
+- Keeper ACP pool cleanup now attempts to close every removed child and stop its owner even if a client fails to close. Replacing a child looks up only its Keeper (#56188).
+- The Board labels Keeper-authored posts even when no turn reference is available (#56193).
+- The account console shows a Runtime as unavailable when its model declaration has been removed, and leaves it out of the Keeper Runtime selector. (#56194)
+- The account console clears its subscription panel when a refresh finds a different signed-in account (#56196).
+- Account Members can read published artifacts in the TUI. Wiki embeds on the account server can use the catalog title, and shared artifact responses carry the MIME type the viewer needs. The viewer omits external-sharing and check states it has not received (#56198).
+- `masc restart` checks the replacement build's boot-refusing Keeper stores before stopping a running server. On refusal it reports the affected files and leaves the current server running. (#56199)
+- After a rejected ACP session replacement, a Keeper can recover the earlier token count when it resumes the same vendor session. A different session starts with its own reported occupancy (#56200).
+- Saving or clearing an unrelated prompt leaves refused overrides inactive and visible as held back (#56202).
+- Keeper Memory selection shows first and last observation times as UTC ISO 8601 strings, matching Memory search. (#56205)
+- Work Inbox stops automatically retrying a source that returned HTTP 401 in the current session. Other sources continue to refresh, and a successful manual refresh resumes updates. (#56211)
+- Slack and Discord preserve Markdown reference images when their definitions are separated by a code fence (#56213).
+- Keeper logs identify the Keeper for turn failures, context-window decisions, and metrics snapshot failures (#56215).
+- Keeper checkpoint, canonical history and official-client ledger errors now carry the originating turn number in structured logs (#56216).
+- Lane Add-on status stops reporting a question as awaiting the operator as soon as its answer is recorded, even if other host work is still running. (#56218)
+- The account console withholds Claude Code and Codex subscription models whose runtime declarations cannot pass verification (#56220).
+- TUI Sandbox links keep their selected Keeper when its row is temporarily missing. Detail reads, settings and probes follow that Keeper after its row appears. (#56221)
+- Prevent invalidated Task rows from being announced as a new Dashboard execution snapshot when a Keeper lifecycle update and a failed refresh overlap (#56222).
+- Account server startup and preflight report malformed HTTPS OAuth redirect origins with the same structured reason (#56224).
+- The live voice meter reads complete PCM samples, follows WAV chunk boundaries, and keeps metadata out of the measured audio. (#56225)
+- Setup verifies the running server uses the selected Keeper configuration before applying imp's sandbox settings (#56229).
+- The Dashboard checks the current Personal Facts list after losing a retraction receipt and blocks repeat submissions while the outcome is unconfirmed, even when switching tabs. (#56230)
+- Keep external MCP broadcasts distinct from Keeper speech in fleet and mention transcripts, even when the sender uses the Keeper's agent credential. (#56232)
+- The pre-push hook follows GitHub pull request pages when it needs more history to check a branch and accepts an open same-repository pull request as soon as it finds one. (#56233)
+- Runtime: probe the versioned Messages model list so model resolution matches the declared versions (#56236).
+- Keeper creation previews and applies only valid settings. The form includes all writable non-secret fields from the creation schema. (#56237)
+- Retry a Board deletion marker read after a temporary failure, so Board data can reload without a server restart (#56238).
+- Identify a server-declined workspace request in TUI without reconnecting unrelated sources. (#56239)
+- Mark authenticated HTTP broadcasts as external speech, including when the sender name matches a Keeper (#56240).
+- Keep account-console Keeper and token lists bound to the person shown when another tab changes the session. (#56242)
+- Restart a TUI interrupted-reply read from the beginning when its journal cursor is refused (#56243).
+- MCP idle cleanup preserves sessions that have just received activity. Requests and same-ID initialization respect the completed cleanup before continuing. (#56245)
+- Keeper account or runtime admission that returns before an official client starts is recorded as rejected before dispatch, including a busy Codex or Claude Code account (#56246).
+- Keeper setup now accepts explicit null values to clear a group, a MicroVM backend, or a remote SSH endpoint. (#56250)
+- Explain when the starting server declined a scoped workspace read in TUI. (#56251)
+- File and JSONL appenders share the line boundary. A complete record stays separate from unfinished bytes left by an interrupted writer. (#56253)
+- Runtime: admit direct Grok 4.7 requests to exact-output lanes (#56254).
+- Rejected Keeper turn transitions increment the guard counter and preserve the previous phase clock. Accepted transitions measure elapsed time from a monotonic clock (#56255).
+- Confirmed broadcasts from a signed-in workspace administrator show operator
+  attribution in Keeper transcripts. Explicit mentions wake their recipients
+  immediately, even when the operator and a Keeper share a name (#56258).
+- Transport: validate MCP response identity and add SSE delivery coverage (#56261).
+- Setup stops waiting when the workspace server leaves model activation unanswered. (#56263)
+- The Memory diff shows unavailable retrieval history when its sources cannot be read, and keeps the fact changes visible. (#56264)
+- Classify file descriptor, disk and permission failures from operating system error codes and preserve the original diagnostic for text-only errors. (#56273)
+- Retain Claude Code HTTP failure evidence when a submitted turn ends with a status. (#56276)
+
+### Performance
+
+- Eliminate Dashboard `VirtualList` scroll-idle re-renders and transient empty-state container unmounts, suppress `ResourceCache` `absent`->`loading`->`absent` background refresh flashes, batch `ViewStreamSlot` lifecycle state transitions, and pause `SharedTicker` timers while the browser tab is hidden (#56033).
+- Optimize TUI single-chunk `Terminal_out` writes, unboxed `Halfblock` sampling, zero-chunk-copy Kitty/iTerm2/tmux `Graphics` serialization, O(1) `Frame_scheduler` rolling telemetry, and split `SIGCONT` from `SIGWINCH` signal counters while removing unused legacy v1 `Graphics` helpers (#56034).
+- Frame TUI graphics clear/place payloads with cell diffs inside a single atomic CSI 2026 synchronized-output write, localize iTerm2 clearing to `Presenter.invalidate_rect`, skip full repaints on metadata-only terminal probe updates, restore the frame on same-size `SIGWINCH`, avoid redundant cursor/DECSCUSR escapes, and collapse emoji `Grapheme.truncate_to_width` into a single pass (#56035).
+- Eliminate per-entry heap allocations and short-circuit `Log.Ring.recent` filtering with an exhaustive category bitmask and zero-allocation ASCII case-insensitive module matching (#56189).
+- Index `Run_registry_core` and `Exact_lane_run_registry` incrementally in O(log N) with delta projection updates, evicted-only payload cleanup, and O(log N + limit) cursor pagination (#56190).
+- Decode keeper chat rows in a single O(F) pass with direct slice streaming and reuse domain-local compiled `Keeper_secret_redaction` patterns across `Domain_pool` jobs (#56191).
+
+### Documentation
+
+- Sync `docs/TUI-GUIDE.md` (6-tab Keeper Dive, 34 sidebar targets, CLI flags, 8 slash commands, memory scope keybinding), `docs/TUI-THEMES.md`, `docs/spec/10-dashboard.md`, `docs/DASHBOARD-INTEGRATION.md`, and `.agents/skills/tui-chat-design/` with current code (#56012).
+- The account server setup guide now says how an account server shows what another installation chose to share, and how to close that share (#56113).
+- Clarify that the ACP client calls MASC tools over loopback MCP and MASC executes them (#56214).
+
+### Internal
+
+- `Keeper_owner.operation_runner` gains `on_queued_operation_cancelled`, which the Owner calls with the cancelled batch after a queue cancel commits and before it answers. Code that builds a runner must supply it (#55950).
+- The AG-UI 1.0 schema test over the Keeper chat fixtures runs in the `check` alias (#55961).
+- The Keeper chat AG-UI fixtures hold one frame per CUSTOM name, built by passing journal events through the server projection, so every name's value is the server's own. The fixture emitter reads the CUSTOM names and frame types from the wire ATD and fails when a frame type has no case (#55964).
+- The check alias runs an AG-UI 1.0 order test over six recorded Keeper chat responses (one turn, a continuation, two queue cancels, a provider retry, a failure). The checker reads SSE and names the first frame that breaks the 1.0 lifecycle or streaming rules, or opens an id twice (#55967).
+- Audit schedule-note bookkeeping so note reads and writes stay paired across sessions (#55996).
+- Shard the full test suite in `test.yml` (`SUITE_SHARD_COUNT=8`) so each slice removes its `_build/default/test` before the next slice builds, cutting the runner disk peak (#56176). `ci-run-test-suite.sh` now collects `(test`/`(tests`/`(inline_tests ...)` stanza spellings (multi-line, single-line, and indented) into the shard target list, caps each shard at the remaining run-wide budget (`MASC_TEST_SUITE_TOTAL_DEADLINE`, default equal to the per-suite deadline), and reports the shard count in the final OK line. `scripts/ci/tests/test_shard_target_list.py` pins the stanza-spelling coverage.
+- Extracted `normalizeKeeperDiagnostic` into `dashboard/src/lib/keeper-diagnostic.ts`, deleted 19 unreachable old-shell keeper state/stream/delivery/observation/output-store modules and their dead tests, and tracked newly exposed unreached API barrel modules in `dashboard/scripts/check-unreached-modules.mjs` under #55575 and #56181. (#56186)
+- Telemetry: pair persisted tool starts with their completions so usage counters do not drift (#56197).
+- Add strict OCaml TUI wire decoders and endpoint builders for `/prompt-captures`, `/prompt-capture`, and `/prompt-diff` (`masc.prompt-capture-index.v1`, `masc.prompt-capture.v1`, `masc.prompt-diff.v1`) (#56206).
+- Telemetry: retain the cause of a completed Keeper turn in the persisted record (#56219).
+
 ## [0.83.20] - 2026-12-01
 
 ### Fresh state required

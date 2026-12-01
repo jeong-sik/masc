@@ -233,8 +233,14 @@ class AuthorRequestExceedsFrame:
     request_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class AskRequestExceedsFrame:
+    """The complete ask cannot fit alone in the host request listing frame."""
+    request_id: str
+
+
 Failure = Union[NotAllowed, AuthorInvalidOutput, AuthorInputRefused, AuthorOutcomeUnknown, NoQuestionPassed,
-                NoMaterial, ResultExceedsFrame, AuthorRequestExceedsFrame]
+                NoMaterial, ResultExceedsFrame, AuthorRequestExceedsFrame, AskRequestExceedsFrame]
 
 
 def failure_to_json(failure: Failure) -> dict:
@@ -255,6 +261,8 @@ def failure_to_json(failure: Failure) -> dict:
             return {"kind": "result_exceeds_frame", "request_id": request_id}
         case AuthorRequestExceedsFrame(request_id):
             return {"kind": "author_request_exceeds_frame", "request_id": request_id}
+        case AskRequestExceedsFrame(request_id):
+            return {"kind": "ask_request_exceeds_frame", "request_id": request_id}
 
 
 def failure_of_json(value: Any) -> Failure:
@@ -286,6 +294,9 @@ def failure_of_json(value: Any) -> Failure:
         case "author_request_exceeds_frame":
             fields = _exact(value, {"kind", "request_id"}, "reason")
             return AuthorRequestExceedsFrame(_text(fields["request_id"], "reason.request_id"))
+        case "ask_request_exceeds_frame":
+            fields = _exact(value, {"kind", "request_id"}, "reason")
+            return AskRequestExceedsFrame(_text(fields["request_id"], "reason.request_id"))
         case other:
             raise LogError(f"reason.kind {other!r} is not a session failure")
 

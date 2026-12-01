@@ -265,6 +265,38 @@ describe('SSEMessageSchema', () => {
     expect(r.success).toBe(false)
   })
 
+  it('accepts optional server_name and channel_name on keeper_chat_appended and rejects wrong types', () => {
+    const valid = SSEMessageSchema.safeParse({
+      type: 'keeper_chat_appended',
+      name: 'keeper-1',
+      connector: 'discord',
+      server_name: '연구실',
+      channel_name: 'general',
+      ts_unix: 1_712_000_000,
+    })
+    expect(valid.success).toBe(true)
+    if (valid.success) {
+      expect(valid.data.server_name).toBe('연구실')
+      expect(valid.data.channel_name).toBe('general')
+    }
+    expect(
+      SSEMessageSchema.safeParse({
+        type: 'keeper_chat_appended',
+        name: 'keeper-1',
+        connector: 'discord',
+        server_name: 123,
+      }).success,
+    ).toBe(false)
+    expect(
+      SSEMessageSchema.safeParse({
+        type: 'keeper_chat_appended',
+        name: 'keeper-1',
+        connector: 'discord',
+        channel_name: ['general'],
+      }).success,
+    ).toBe(false)
+  })
+
   it('accepts an operation-keyed Keeper AG-UI event', () => {
     const r = SSEMessageSchema.safeParse({
       type: 'keeper_chat_operation_event',

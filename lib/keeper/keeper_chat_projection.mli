@@ -1,7 +1,29 @@
-(** Pure chat projections. Audio expiry and trace lookup are resolved by the
-    caller before rendering; this module does not read files or run callbacks. *)
+(** Chat projections for persisted rows and HTTP responses. Audio expiry and
+    trace lookup are resolved by the caller; when [base_dir] is supplied,
+    connector location names are enriched from {!Keeper_connector_names}. *)
 
 open Keeper_chat_types
+
+type connector_location = {
+  server_name : string option;
+  channel_name : string option;
+}
+(** Optional sanitized display names for a connector surface.
+    [server_name] holds the guild / workspace / Telegram group title;
+    [channel_name] holds the channel name. Each field is [None] when unknown
+    or empty after stripping control characters — never synthesized from IDs. *)
+
+val resolve_connector_location :
+  ?base_dir:string -> Surface_ref.t -> connector_location
+(** Resolve sanitized connector location names from stored surface metadata
+    first, falling back to {!Keeper_connector_names.recall} when [base_dir] is
+    supplied. Non-connector surfaces yield [{ server_name = None; channel_name = None }]. *)
+
+val surface_to_projected_json :
+  ?base_dir:string -> Surface_ref.t -> Yojson.Safe.t
+(** Serialize [Surface_ref.t] for HTTP read projections with optional sanitized
+    [server_name] and [channel_name] fields. Persisted JSONL rows continue to
+    use {!Surface_ref.to_json} unchanged. *)
 
 val speaker_fields : speaker option -> (string * Yojson.Safe.t) list
 val audio_fields : audio_clip option -> (string * Yojson.Safe.t) list

@@ -144,6 +144,10 @@ export interface SSEEvent {
   // 'discord' | 'slack' | 'agent' | gate channel). Distinct from
   // [source], which is reserved for the journal origin.
   connector?: string
+  // Optional sanitized connector location names projected on
+  // keeper_chat_appended (guild/workspace/group title and channel name).
+  server_name?: string
+  channel_name?: string
   agent?: string
   from?: string
   from_agent?: string

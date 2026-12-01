@@ -29,7 +29,7 @@ let audio_clip_to_json (clip : Keeper_chat_types.audio_clip) =
   in
   with_optional base
 
-let chat_appended ~keeper_name ?connector ?audio () =
+let chat_appended ~keeper_name ?connector ?server_name ?channel_name ?audio () =
   try
     (* Field is named [connector], not [source]: the dashboard SSE
        vocabulary already reserves [source] for the journal origin
@@ -37,6 +37,10 @@ let chat_appended ~keeper_name ?connector ?audio () =
        different boundary. [audio] is a separate boundary: only
        present when the row carries a synthesized clip, and the dashboard
        decodes it into a typed record at the SSE edge. *)
+    let sanitize_opt = function
+      | None -> None
+      | Some raw -> Keeper_connector_names.sanitize_display_name raw
+    in
     let fields =
       [ ("type", `String "keeper_chat_appended");
         ("name", `String keeper_name);
@@ -47,6 +51,16 @@ let chat_appended ~keeper_name ?connector ?audio () =
       match connector with
       | None -> fields
       | Some connector -> fields @ [ ("connector", `String connector) ]
+    in
+    let fields =
+      match sanitize_opt server_name with
+      | None -> fields
+      | Some name -> fields @ [ ("server_name", `String name) ]
+    in
+    let fields =
+      match sanitize_opt channel_name with
+      | None -> fields
+      | Some name -> fields @ [ ("channel_name", `String name) ]
     in
     let fields =
       match audio with

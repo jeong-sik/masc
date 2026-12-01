@@ -25,6 +25,7 @@ module Row_route :
   end
 
 val announce_if_appended :
+  base_dir:string ->
   keeper_name:string ->
   route:Row_route.t lazy_t ->
   (append_once_result, 'a) result ->

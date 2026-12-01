@@ -169,21 +169,23 @@ let test_build_auth_test_request_url_and_headers () =
 let test_parse_auth_test_response_ok_returns_identity () =
   match
     R.parse_auth_test_response ~status:200
-      ~body:{|{"ok":true,"user_id":"U123","team_id":"T999"}|}
+      ~body:{|{"ok":true,"user_id":"U123","team_id":"T999","team":"Acme Labs"}|}
   with
-  | Ok { R.user_id; team_id } ->
+  | Ok { R.user_id; team_id; team_name } ->
       check string "user_id" "U123" user_id;
-      check (option string) "team_id" (Some "T999") team_id
+      check (option string) "team_id" (Some "T999") team_id;
+      check (option string) "team_name" (Some "Acme Labs") team_name
   | Error err ->
       failf "expected Ok identity, got %s" (Format.asprintf "%a" R.pp_error err)
 
 let test_parse_auth_test_response_ok_without_team () =
   match
-    R.parse_auth_test_response ~status:200 ~body:{|{"ok":true,"user_id":"U123"}|}
+    R.parse_auth_test_response ~status:200 ~body:{|{"ok":true,"user_id":"U123","team":"   "}|}
   with
-  | Ok { R.user_id; team_id } ->
+  | Ok { R.user_id; team_id; team_name } ->
       check string "user_id" "U123" user_id;
-      check (option string) "team_id absent" None team_id
+      check (option string) "team_id absent" None team_id;
+      check (option string) "blank team_name absent" None team_name
   | Error err ->
       failf "unexpected error: %s" (Format.asprintf "%a" R.pp_error err)
 

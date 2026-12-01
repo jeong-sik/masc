@@ -26,6 +26,7 @@ val append_line_once :
 val append_chat_payload_durable : string -> string -> unit
 
 val announce_appended :
+  ?base_dir:string ->
   keeper_name:string ->
   ?surface:Surface_ref.t ->
   ?audio:audio_clip -> unit -> unit

@@ -385,7 +385,13 @@ let start ~sw ~env ~state =
          Log.Server.error
            "slack-lane: auth.test failed, poll lane not started (%s)"
            (error_to_string e)
-       | Ok { Rest.user_id; _ } ->
+       | Ok { Rest.user_id; team_id; team_name } ->
+        (match team_id, team_name with
+         | Some id, Some name ->
+           Keeper_connector_names.remember ~base_dir
+             ~connector:Channel_gate_slack_state.channel
+             ~scope:Keeper_connector_names.Server ~id ~name ()
+         | Some _, None | None, (Some _ | None) -> ());
         let bot_user_id = Some user_id in
         Log.Server.info
           "slack-lane: starting poll fiber (interval %.0fs, capacity %d/channel)"

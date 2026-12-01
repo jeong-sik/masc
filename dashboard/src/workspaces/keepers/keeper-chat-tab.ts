@@ -54,6 +54,7 @@ import {
   fetchKeeperToolResultApi,
   fetchKeeperWaitingInventoryApi,
   fetchQueuedChatOperations,
+  formatChatSurfaceLabel,
   formatContextDetail,
   moveQueuedChatOperationToEndApi,
   observeRosterContextPct,
@@ -3362,6 +3363,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 
                     const { msg, blocks } = item.entry
                     const timeLabel = formatChatTime(msg.ts)
+                    const surfaceLabel = msg.surface ? formatChatSurfaceLabel(msg.surface) : null
                     const showThinking = Boolean(blocks.thinkingText && blockPrefs.thinking !== 'hidden')
                     const showTools = blocks.toolBlocks.length > 0 && blockPrefs.tools !== 'hidden'
                     const showMemory = blocks.memoryItems.length > 0 && blockPrefs.internal === 'shown'
@@ -3393,8 +3395,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                           </span>
                           <div class="kp-pill-row">
                             ${timeLabel && html`<time class="kp-msg-time tnum">${timeLabel}</time>`}
-                            ${msg.surface && msg.surface !== 'chat' && msg.surface !== 'dashboard' && html`
-                              <span class="kp-pill" data-tone="info">${msg.surface}</span>
+                            ${surfaceLabel && html`
+                              <span class="kp-pill" data-tone="info">${surfaceLabel}</span>
                             `}
                             ${msg.runtimeAttempt && runtimeAttemptLabel(msg.runtimeAttempt) && html`
                               <span class="kp-pill" data-tone="info" data-testid="chat-runtime-attempt">
@@ -3551,6 +3553,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                             key=${JSON.stringify([discordOperator, msg.id])}
                             target=${{ keeperName: keeper.name, chatId: msg.id, origin: msg.discordReplyOrigin }}
                             authority=${discordOperator}
+                            originLabel=${surfaceLabel ?? undefined}
                             onClose=${() => {
                               setDiscordReplyId(null)
                               discordReplyTrigger.current?.focus()

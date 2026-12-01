@@ -4647,7 +4647,10 @@ let test_chat_history_speaker () =
     = Wire_fleet.Role_peer
         {
           peer = Wire_fleet.Peer_external "slack-author";
-          surface = Some Wire_fleet.Surface_slack;
+          surface =
+            Some
+              (Wire_fleet.Surface_slack
+                 { server_name = None; channel_name = None });
         });
   Alcotest.(check bool) "row without an authority is unresolved, not the operator's"
     true
@@ -4670,6 +4673,185 @@ let test_chat_history_speaker () =
              {|[{"id":"u-8","role":"user","content":"h","ts":8.0,
                  "speaker_id":"leader-1","speaker_authority":"keeper",
                  "surface":{"kind":"pigeon"}}]|}))
+      : string)
+
+let test_connector_location_wire_decoding () =
+  let rows =
+    expect_ok "decode connector surfaces with locations"
+      (Wire_fleet.decode_chat_history
+         (parse_json
+            {|
+              [
+                {"id":"d-full","role":"user","content":"a","ts":1.0,
+                 "speaker_id":"U1","speaker_name":"minsu","speaker_authority":"external",
+                 "external_message_id":"301",
+                 "surface":{"kind":"discord","guild_id":"100","channel_id":"200",
+                            "server_name":"연구실","channel_name":"general"}},
+                {"id":"d-no-origin","role":"user","content":"b","ts":2.0,
+                 "speaker_id":"U1","speaker_name":"minsu","speaker_authority":"external",
+                 "surface":{"kind":"discord","guild_id":"100","channel_id":"200",
+                            "server_name":"연구실","channel_name":"general"}},
+                {"id":"d-partial","role":"user","content":"c","ts":3.0,
+                 "speaker_id":"U1","speaker_name":"minsu","speaker_authority":"external",
+                 "surface":{"kind":"discord","channel_id":"200","server_name":null,"channel_name":"   "}},
+                {"id":"s-full","role":"user","content":"d","ts":4.0,
+                 "speaker_id":"U2","speaker_name":"alice","speaker_authority":"external",
+                 "surface":{"kind":"slack","team_id":"T1","channel_id":"C1",
+                            "server_name":"Acme","channel_name":"ops"}},
+                {"id":"tg-group","role":"user","content":"e","ts":5.0,
+                 "speaker_id":"U3","speaker_name":"bob","speaker_authority":"external",
+                 "surface":{"kind":"gate","label":"telegram",
+                            "address":{"chat_id":"-100999"},
+                            "server_name":"운영팀 그룹"}},
+                {"id":"gate-other","role":"user","content":"f","ts":6.0,
+                 "speaker_id":"U4","speaker_name":"carol","speaker_authority":"external",
+                 "surface":{"kind":"gate","label":"imessage","channel_name":"family"}}
+              ]
+            |}))
+  in
+  let role_of id =
+    (List.find (fun (m : Wire_fleet.chat_message) -> String.equal m.id id) rows).role
+  in
+  Alcotest.(check bool) "discord keeps reply_origin AND location" true
+    (role_of "d-full"
+    = Wire_fleet.Role_peer
+        {
+          peer = Wire_fleet.Peer_external "minsu";
+          surface =
+            Some
+              (Wire_fleet.Surface_discord
+                 {
+                   reply_origin =
+                     Some
+                       {
+                         Wire_discord_reply.guild_id = Some "100";
+                         channel_id = "200";
+                         original_message_id = "301";
+                       };
+                   location =
+                     {
+                       Wire_fleet.server_name = Some "연구실";
+                       channel_name = Some "general";
+                     };
+                 });
+        });
+  Alcotest.(check bool) "discord keeps location even when reply_origin is None" true
+    (role_of "d-no-origin"
+    = Wire_fleet.Role_peer
+        {
+          peer = Wire_fleet.Peer_external "minsu";
+          surface =
+            Some
+              (Wire_fleet.Surface_discord
+                 {
+                   reply_origin = None;
+                   location =
+                     {
+                       Wire_fleet.server_name = Some "연구실";
+                       channel_name = Some "general";
+                     };
+                 });
+        });
+  Alcotest.(check bool) "discord null/blank location fields decode as None" true
+    (role_of "d-partial"
+    = Wire_fleet.Role_peer
+        {
+          peer = Wire_fleet.Peer_external "minsu";
+          surface =
+            Some
+              (Wire_fleet.Surface_discord
+                 {
+                   reply_origin = None;
+                   location = { server_name = None; channel_name = None };
+                 });
+        });
+  Alcotest.(check bool) "slack decodes workspace server_name and channel_name" true
+    (role_of "s-full"
+    = Wire_fleet.Role_peer
+        {
+          peer = Wire_fleet.Peer_external "alice";
+          surface =
+            Some
+              (Wire_fleet.Surface_slack
+                 { server_name = Some "Acme"; channel_name = Some "ops" });
+        });
+  Alcotest.(check bool) "telegram gate decodes into closed Surface_telegram" true
+    (role_of "tg-group"
+    = Wire_fleet.Role_peer
+        {
+          peer = Wire_fleet.Peer_external "bob";
+          surface =
+            Some
+              (Wire_fleet.Surface_telegram
+                 { server_name = Some "운영팀 그룹"; channel_name = None });
+        });
+  Alcotest.(check bool) "other gate preserves label and location" true
+    (role_of "gate-other"
+    = Wire_fleet.Role_peer
+        {
+          peer = Wire_fleet.Peer_external "carol";
+          surface =
+            Some
+              (Wire_fleet.Surface_gate
+                 {
+                   label = "imessage";
+                   location = { server_name = None; channel_name = Some "family" };
+                 });
+        });
+  (* Fail-closed on malformed location field types *)
+  List.iter
+    (fun (label, payload) ->
+      ignore
+        (expect_err label (Wire_fleet.decode_chat_history (parse_json payload))
+          : string))
+    [
+      ( "discord server_name int rejected",
+        {|[{"id":"bad-1","role":"user","content":"x","ts":1.0,
+            "speaker_id":"U1","speaker_authority":"external",
+            "surface":{"kind":"discord","channel_id":"200","server_name":123}}]|} );
+      ( "discord channel_name object rejected",
+        {|[{"id":"bad-2","role":"user","content":"x","ts":1.0,
+            "speaker_id":"U1","speaker_authority":"external",
+            "surface":{"kind":"discord","channel_id":"200","channel_name":{}}}]|} );
+      ( "slack channel_name array rejected",
+        {|[{"id":"bad-3","role":"user","content":"x","ts":1.0,
+            "speaker_id":"U1","speaker_authority":"external",
+            "surface":{"kind":"slack","channel_id":"C1","channel_name":["ops"]}}]|} );
+      ( "telegram server_name bool rejected",
+        {|[{"id":"bad-4","role":"user","content":"x","ts":1.0,
+            "speaker_id":"U1","speaker_authority":"external",
+            "surface":{"kind":"gate","label":"telegram","server_name":true}}]|} );
+    ];
+  (* Wire_observer keeper_chat_appended location decoding + fail-closed rejection *)
+  (match
+     Wire_observer.event_of_json
+       (parse_json
+          {|{"type":"keeper_chat_appended","name":"alpha","ts_unix":100.0,
+             "connector":"discord","server_name":"연구실","channel_name":"general"}|})
+   with
+  | Ok
+      (Wire_observer.Keeper_chat_appended
+        {
+          keeper = "alpha";
+          connector = Some "discord";
+          server_name = Some "연구실";
+          channel_name = Some "general";
+          _;
+        }) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "expected keeper_chat_appended with connector location");
+  ignore
+    (expect_err "keeper_chat_appended rejects non-string server_name"
+       (Wire_observer.event_of_json
+          (parse_json
+             {|{"type":"keeper_chat_appended","name":"alpha","ts_unix":100.0,
+                "connector":"discord","server_name":42}|}))
+      : string);
+  ignore
+    (expect_err "keeper_chat_appended rejects non-string channel_name"
+       (Wire_observer.event_of_json
+          (parse_json
+             {|{"type":"keeper_chat_appended","name":"alpha","ts_unix":100.0,
+                "connector":"discord","channel_name":[]}|}))
       : string)
 
 (* A quota window that still has room plus a $0 credit window is a live
@@ -8928,6 +9110,8 @@ let () =
             test_host_storage_enospc_recency_and_voice_rms;
           Alcotest.test_case "tools dashboard: visibility and requiredPermission per row" `Quick
             test_tools_dashboard_access_fields;
+          Alcotest.test_case "Connector location wire decoding (Wire_fleet & Wire_observer)" `Quick
+            test_connector_location_wire_decoding;
         ] );
       ( "net"
       , [

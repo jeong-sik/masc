@@ -26,10 +26,12 @@ let test_credential_is_one_segment () =
   check (option string) "credential cannot change path/query/fragment"
     (Some "https://api.telegram.org/bot123%3Asecret%2Fa%3Fb%23c%25/getUpdates") !seen
 let test_update_decode () =
-  let body={|{"ok":true,"result":[{"update_id":2147483648,"message":{"message_id":5,"chat":{"id":-1001234567890},"message_thread_id":7,"from":{"id":4503599627370495,"is_bot":false,"first_name":"Ada"},"text":"hello"}},{"update_id":2147483650,"edited_message":{"message_id":5,"chat":{"id":-1001234567890},"text":"edited"}},{"update_id":2147483651,"callback_query":{}}]}|} in
+  let body={|{"ok":true,"result":[{"update_id":2147483648,"message":{"message_id":5,"chat":{"id":-1001234567890,"title":"운영팀 그룹"},"message_thread_id":7,"from":{"id":4503599627370495,"is_bot":false,"first_name":"Ada"},"text":"hello"}},{"update_id":2147483650,"edited_message":{"message_id":5,"chat":{"id":-1001234567890},"text":"edited"}},{"update_id":2147483651,"callback_query":{}}]}|} in
   match R.parse_updates_response ~status:200 ~body |> ok with
   | [{update_id=2147483648L;kind=R.Message m};{kind=R.Edited_message edited;_};{kind=R.Unsupported;_}] ->
     check int64 "signed chat" (-1001234567890L) m.chat_id;
+    check (option string) "group chat title" (Some "운영팀 그룹") m.chat_title;
+    check (option string) "absent title is None" None edited.chat_title;
     check (option int) "topic" (Some 7) m.message_thread_id;
     check int64 "52bit user" 4503599627370495L (Option.get m.from_user).id;
     check (option string) "edited content" (Some "edited") edited.text
@@ -47,6 +49,7 @@ let test_invalid_pages () =
       {|{"ok":true,"result":[{"update_id":1,"callback_query":null}]}|};
       {|{"ok":true,"result":[{"update_id":1,"message":{"message_id":1,"chat":{"id":1,"id":2}}}]}|};
       {|{"ok":true,"result":[{"update_id":1,"message":{"message_id":1,"chat":{"id":1.0}}}]}|};
+      {|{"ok":true,"result":[{"update_id":1,"message":{"message_id":1,"chat":{"id":1,"title":123}}}]}|};
       {|{"ok":true,"ok":false,"result":[]}|};
       {|{"result":[]}|}; {|{"ok":true}|}; ""; "not json" ]
 let test_native_send_and_edit () =

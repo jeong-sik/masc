@@ -830,6 +830,7 @@ let start ~sw ~env ~state =
           construction); plain-message mention detection on the [message]
           event degrades, and the bot's mention keeps its Slack name. *)
        State.clear_workspace_id ();
+       let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
        let bot_user_id, team_id, user_directory =
          match Env_config_slack.bot_token_opt () with
          | None ->
@@ -852,9 +853,15 @@ let start ~sw ~env ~state =
                   ())
            in
            (match Slack_rest_client.auth_test ~clock ~token:bot_token () with
-            | Ok { user_id; team_id } ->
+            | Ok { user_id; team_id; team_name } ->
               State.record_ready ~bot_user_id:user_id;
               Option.iter State.record_workspace_id team_id;
+              (match team_id, team_name with
+               | Some id, Some name ->
+                 Keeper_connector_names.remember ~base_dir:gateway_base_path
+                   ~connector:State.channel ~scope:Keeper_connector_names.Server
+                   ~id ~name ()
+               | Some _, None | None, (Some _ | None) -> ());
               Log.Server.info "Slack auth.test ok (bot_user_id=%s)"
                 user_id;
               Some user_id, team_id, user_directory
@@ -865,7 +872,6 @@ let start ~sw ~env ~state =
                 (Format.asprintf "%a" Slack_rest_client.pp_error e);
               None, None, user_directory)
        in
-       let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
        let ingress =
          Connector_ingress_lane.create
            ~sw

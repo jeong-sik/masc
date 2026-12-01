@@ -291,6 +291,21 @@ export type ChatEntryKind =
 
 export type ChatSpeakerAuthority = 'owner' | 'keeper' | 'external'
 
+export interface ConnectorLocation {
+  readonly serverName: string | null
+  readonly channelName: string | null
+}
+
+export type ChatSurface =
+  | { readonly kind: 'dashboard' }
+  | { readonly kind: 'agent' }
+  | { readonly kind: 'broadcast' }
+  | { readonly kind: 'discord'; readonly location: ConnectorLocation }
+  | { readonly kind: 'slack'; readonly location: ConnectorLocation }
+  | { readonly kind: 'telegram'; readonly location: ConnectorLocation }
+  | { readonly kind: 'webhook'; readonly source: string | null }
+  | { readonly kind: 'gate'; readonly label: string; readonly location: ConnectorLocation }
+
 export interface KeeperToolApprovalModesData {
   readonly defaultMode: string
   readonly overrides: Readonly<Record<string, string>>
@@ -337,7 +352,7 @@ export interface ChatTranscriptEntry {
   readonly speakerAuthority?: ChatSpeakerAuthority | null
   readonly speakerName?: string | null
   readonly speakerId?: string | null
-  readonly surface?: string | null
+  readonly surface?: ChatSurface | null
   readonly discordReplyOrigin?: DiscordReplyOrigin | null
 }
 

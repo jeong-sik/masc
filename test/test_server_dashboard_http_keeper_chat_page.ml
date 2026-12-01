@@ -606,6 +606,58 @@ let test_http_cached_head_page_refreshes_redaction () =
       (field "next_cursor" before = field "next_cursor" after))
 ;;
 
+let test_http_history_and_page_refresh_connector_names () =
+  with_history_state (fun state config ->
+    let name = "connector-names-refresh" in
+    let base_dir = config.Workspace.base_path in
+    Keeper_chat_store.append_user_message ~base_dir ~keeper_name:name ~content:"hi from discord"
+      ~surface:
+        (Surface_ref.Discord
+           { guild_id = Some "100"; channel_id = "200"; channel_name = None
+           ; parent_channel_id = None; thread_id = None })
+      ();
+    let surface_of_history body =
+      match body with
+      | `List [ row ] -> field "surface" row
+      | _ -> Alcotest.fail "expected single history row"
+    in
+    let surface_of_page body =
+      match messages_of body with
+      | [ row ] -> field "surface" row
+      | _ -> Alcotest.fail "expected single page row"
+    in
+    let status, hist_before = get_history state name in
+    Alcotest.(check int) "initial history 200" 200 status;
+    let status, page_before = get_history_page ~limit:5 state name in
+    Alcotest.(check int) "initial page 200" 200 status;
+    (match surface_of_history hist_before, surface_of_page page_before with
+     | Some hs, Some ps ->
+       Alcotest.(check bool) "history omits unknown server_name" true (field "server_name" hs = None);
+       Alcotest.(check bool) "history omits unknown channel_name" true (field "channel_name" hs = None);
+       Alcotest.(check bool) "page omits unknown server_name" true (field "server_name" ps = None);
+       Alcotest.(check bool) "page omits unknown channel_name" true (field "channel_name" ps = None)
+     | _ -> Alcotest.fail "expected surface object");
+    Keeper_connector_names.remember ~base_dir ~connector:"discord"
+      ~scope:Keeper_connector_names.Server ~id:"100" ~name:"연구실" ();
+    Keeper_connector_names.remember ~base_dir ~connector:"discord"
+      ~scope:Keeper_connector_names.Channel ~id:"200" ~name:"general" ();
+    let status, hist_after = get_history state name in
+    Alcotest.(check int) "refreshed history 200" 200 status;
+    let status, page_after = get_history_page ~limit:5 state name in
+    Alcotest.(check int) "refreshed page 200" 200 status;
+    (match surface_of_history hist_after, surface_of_page page_after with
+     | Some hs, Some ps ->
+       Alcotest.(check bool) "cached history invalidated & projects server_name" true
+         (field "server_name" hs = Some (`String "연구실"));
+       Alcotest.(check bool) "cached history invalidated & projects channel_name" true
+         (field "channel_name" hs = Some (`String "general"));
+       Alcotest.(check bool) "cached head page projects server_name" true
+         (field "server_name" ps = Some (`String "연구실"));
+       Alcotest.(check bool) "cached head page projects channel_name" true
+         (field "channel_name" ps = Some (`String "general"))
+     | _ -> Alcotest.fail "expected refreshed surface object"))
+;;
+
 let () =
   Server_startup_state.mark_state_ready () |> Result.get_ok;
   Alcotest.run "server_dashboard_http_keeper_chat_page"
@@ -621,6 +673,7 @@ let () =
       ; Alcotest.test_case "oversize row fails without skipping" `Quick test_oversize_row_is_an_error_instead_of_exhaustion
       ; Alcotest.test_case "HTTP head page caches fresh reads, invalidates on append, and normalizes limits" `Quick test_http_page_get_cache_freshness_and_limit_normalization
       ; Alcotest.test_case "HTTP cached head page refreshes secret redaction" `Quick test_http_cached_head_page_refreshes_redaction
+      ; Alcotest.test_case "HTTP cached history and head page refresh connector names" `Quick test_http_history_and_page_refresh_connector_names
       ]
     ; "legacy history truth boundary",
       [ Alcotest.test_case "unknown names never register or cache empty success" `Quick test_unknown_names_never_register_or_cache_empty_history

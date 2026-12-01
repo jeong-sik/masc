@@ -8052,6 +8052,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
                         {
                           keeper = "alpha-leader";
                           connector = None;
+                          server_name = None;
+                          channel_name = None;
                           at_unix = 101.0;
                         });
                };

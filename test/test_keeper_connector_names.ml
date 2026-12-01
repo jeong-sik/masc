@@ -119,6 +119,97 @@ let test_entries_project_latest_names_in_id_order () =
     [ ("U1", "First"); ("U2", "Renamed") ]
     (Names.entries ~base_dir ~connector:"slack" ~scope:Names.Person)
 
+let test_sanitize_display_name_and_revision () =
+  check (option string) "strips ANSI CSI/OSC and C0/C1/bidi while keeping Hangul/emoji"
+    (Some "연구실 🚀 ops")
+    (Names.sanitize_display_name
+       " \x1b[31m연구실\x1b[0m \x1b]0;evil\x07\x00🚀\u{202E} ops\r\n\x7f ");
+  check (option string) "control-only name becomes None"
+    None
+    (Names.sanitize_display_name "\x1b[31m\x00\x1f\r\n\t \u{202E}");
+  with_temp_base @@ fun base_dir ->
+  let r0 = Names.revision () in
+  Names.remember ~base_dir ~connector:"discord" ~scope:Names.Server ~id:"100"
+    ~name:"연구실" ();
+  let r1 = Names.revision () in
+  check bool "revision increments on write" true (r1 > r0);
+  Names.remember ~base_dir ~connector:"discord" ~scope:Names.Server ~id:"100"
+    ~name:"연구실" ();
+  check int "duplicate write does not bump revision" r1 (Names.revision ())
+
+let test_chat_projection_enriches_connector_locations () =
+  with_temp_base @@ fun base_dir ->
+  Names.remember ~base_dir ~connector:"discord" ~scope:Names.Server ~id:"100"
+    ~name:"\x1b[31m연구실\n" ();
+  Names.remember ~base_dir ~connector:"discord" ~scope:Names.Channel ~id:"200"
+    ~name:"general" ();
+  Names.remember ~base_dir ~connector:"discord" ~scope:Names.Channel ~id:"201"
+    ~name:"\x1b[31m\x00" ();
+  Names.remember ~base_dir ~connector:"slack" ~scope:Names.Server ~id:"T1"
+    ~name:"Acme" ();
+  Names.remember ~base_dir ~connector:"slack" ~scope:Names.Channel ~id:"C1"
+    ~name:"ops" ();
+  Names.remember ~base_dir ~connector:"telegram" ~scope:Names.Channel ~id:"-100999"
+    ~name:"운영팀 그룹" ();
+  let field k = function
+    | `Assoc fs -> List.assoc_opt k fs
+    | _ -> None
+  in
+  let proj s = Masc.Keeper_chat_projection.surface_to_projected_json ~base_dir s in
+  (* Discord persisted row without stored channel_name resolves both guild & channel *)
+  let d_full =
+    proj
+      (Masc.Surface_ref.Discord
+         { guild_id = Some "100"; channel_id = "200"; channel_name = None
+         ; parent_channel_id = None; thread_id = None })
+  in
+  check bool "discord server_name sanitized" true
+    (field "server_name" d_full = Some (`String "연구실"));
+  check bool "discord channel_name recalled" true
+    (field "channel_name" d_full = Some (`String "general"));
+  (* Stored channel_name takes precedence after sanitizing *)
+  let d_stored =
+    proj
+      (Masc.Surface_ref.Discord
+         { guild_id = Some "100"; channel_id = "200"
+         ; channel_name = Some "  live-room\x07 "
+         ; parent_channel_id = None; thread_id = None })
+  in
+  check bool "stored channel_name wins and strips controls" true
+    (field "channel_name" d_stored = Some (`String "live-room"));
+  (* Control-only cached name and unknown guild are omitted honestly *)
+  let d_unknown =
+    proj
+      (Masc.Surface_ref.Discord
+         { guild_id = None; channel_id = "201"; channel_name = None
+         ; parent_channel_id = None; thread_id = None })
+  in
+  check bool "DM omits server_name" true (field "server_name" d_unknown = None);
+  check bool "control-only channel_name omitted" true
+    (field "channel_name" d_unknown = None);
+  (* Slack resolves team_id -> server_name and channel_id -> channel_name *)
+  let s_full =
+    proj
+      (Masc.Surface_ref.Slack
+         { team_id = Some "T1"; channel_id = "C1"; channel_name = None
+         ; thread_ts = None })
+  in
+  check bool "slack server_name" true (field "server_name" s_full = Some (`String "Acme"));
+  check bool "slack channel_name" true (field "channel_name" s_full = Some (`String "ops"));
+  (* Telegram Gate resolves chat_id -> server_name *)
+  let tg_surface =
+    Masc.Keeper_telegram_coordinates.surface ~bot_user_id:777L ~chat_id:(-100999L)
+      ~message_thread_id:None ~direct_messages_topic_id:None ~reply_to_message_id:None
+  in
+  let tg_proj = proj tg_surface in
+  check bool "telegram group projected as server_name" true
+    (field "server_name" tg_proj = Some (`String "운영팀 그룹"));
+  check bool "telegram omits channel_name" true (field "channel_name" tg_proj = None);
+  (* Backwards compatibility: Surface_ref.of_json still parses projected Discord/Slack/Telegram *)
+  check bool "discord roundtrip compatible" true (Result.is_ok (Masc.Surface_ref.of_json d_full));
+  check bool "slack roundtrip compatible" true (Result.is_ok (Masc.Surface_ref.of_json s_full));
+  check bool "telegram roundtrip compatible" true (Result.is_ok (Masc.Surface_ref.of_json tg_proj))
+
 let () =
   run "connector names"
     [ ( "recall"
@@ -138,5 +229,9 @@ let () =
             test_servers_have_their_own_id_space
         ; test_case "entries expose latest names in ID order" `Quick
             test_entries_project_latest_names_in_id_order
+        ; test_case "sanitize_display_name and revision" `Quick
+            test_sanitize_display_name_and_revision
+        ; test_case "chat projection enriches connector locations" `Quick
+            test_chat_projection_enriches_connector_locations
         ] )
     ]

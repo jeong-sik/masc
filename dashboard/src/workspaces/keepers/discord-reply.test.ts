@@ -82,6 +82,23 @@ describe('Dashboard Discord reply', () => {
     expect(decodeHistoryRow(row)?.discordReplyOrigin).toEqual(target.origin)
     expect(decodeHistoryRow({ ...row, speaker_authority: 'owner' })?.discordReplyOrigin).toBeNull()
     expect(decodeHistoryRow({ ...row, surface: { ...row.surface, thread_id: '201' } })?.discordReplyOrigin).toBeNull()
+    expect(decodeHistoryRow({ ...row, surface: { ...row.surface, server_name: 123 } })?.discordReplyOrigin).toBeNull()
+    expect(decodeHistoryRow({ ...row, surface: { ...row.surface, channel_name: ['support'] } })?.discordReplyOrigin).toBeNull()
+  })
+
+  it('renders the connector origin pill in the DiscordReplyPanel header when supplied', async () => {
+    await act(async () => {
+      render(
+        html`<${DiscordReplyPanel}
+          target=${target}
+          authority=${{ actor: 'local-admin', epoch: currentSessionEpoch(), workspace }}
+          originLabel="Discord · 연구실 · #support"
+          onClose=${() => {}}
+        />`,
+        container,
+      )
+    })
+    expect(container.querySelector('.kp-msg-head .kp-pill')?.textContent?.trim()).toBe('Discord · 연구실 · #support')
   })
 
   it('sends only the stored chat row ID and restores the receipt across remount', async () => {

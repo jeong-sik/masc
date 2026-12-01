@@ -2409,14 +2409,26 @@ let decode_fleet_stream_event json =
       Ok (Fleet_degraded { revision; degradation })
   | other -> Error (Printf.sprintf "unknown fleet stream event %S" other)
 
+type connector_location = {
+  server_name : string option;
+  channel_name : string option;
+}
+
 type chat_surface =
   | Surface_dashboard
   | Surface_agent
   | Surface_broadcast
-  | Surface_discord of Wire_discord_reply.origin option
-  | Surface_slack
+  | Surface_discord of {
+      reply_origin : Wire_discord_reply.origin option;
+      location : connector_location;
+    }
+  | Surface_slack of connector_location
+  | Surface_telegram of connector_location
   | Surface_webhook
-  | Surface_gate of string
+  | Surface_gate of {
+      label : string;
+      location : connector_location;
+    }
 
 type chat_peer =
   | Peer_keeper of string
@@ -2764,6 +2776,11 @@ let encode_chat_submit_request req =
     @ channel_field @ instructions_field @ since_seq_field @ admission_field
     @ attachments_field)
 
+let decode_connector_location json =
+  let* server_name = optional_nonblank_string json "server_name" in
+  let* channel_name = optional_nonblank_string json "channel_name" in
+  Ok { server_name; channel_name }
+
 (* The server's closed [Surface_ref.t] vocabulary; it rejects an unknown kind
    the same way. *)
 let decode_chat_surface ~message json =
@@ -2772,12 +2789,23 @@ let decode_chat_surface ~message json =
   | "dashboard" -> Ok Surface_dashboard
   | "agent" -> Ok Surface_agent
   | "broadcast" -> Ok Surface_broadcast
-  | "discord" -> Ok (Surface_discord (Wire_discord_reply.decode_origin ~message ~surface:json))
-  | "slack" -> Ok Surface_slack
+  | "discord" ->
+      let* location = decode_connector_location json in
+      Ok
+        (Surface_discord
+           {
+             reply_origin = Wire_discord_reply.decode_origin ~message ~surface:json;
+             location;
+           })
+  | "slack" ->
+      let* location = decode_connector_location json in
+      Ok (Surface_slack location)
   | "webhook" -> Ok Surface_webhook
   | "gate" ->
       let* label = required_nonblank_string json "label" in
-      Ok (Surface_gate label)
+      let* location = decode_connector_location json in
+      if String.equal label "telegram" then Ok (Surface_telegram location)
+      else Ok (Surface_gate { label; location })
   | other -> Error (Printf.sprintf "unknown surface kind value %S" other)
 
 type speaker_authority =

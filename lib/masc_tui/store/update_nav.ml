@@ -2874,13 +2874,15 @@ let discord_sources_in_history ~keeper (m : Model.t) =
         None
     | Wire_fleet.Role_peer { peer = Wire_fleet.Peer_external name; surface } ->
         (match surface with
-         | Some (Wire_fleet.Surface_discord (Some origin)) -> discord_source name origin
-         | Some (Wire_fleet.Surface_discord None)
+         | Some (Wire_fleet.Surface_discord { reply_origin = Some origin; _ }) ->
+             discord_source name origin
+         | Some (Wire_fleet.Surface_discord { reply_origin = None; _ })
          | Some
              ( Wire_fleet.Surface_dashboard
              | Wire_fleet.Surface_agent
              | Wire_fleet.Surface_broadcast
-             | Wire_fleet.Surface_slack
+             | Wire_fleet.Surface_slack _
+             | Wire_fleet.Surface_telegram _
              | Wire_fleet.Surface_webhook
              | Wire_fleet.Surface_gate _ )
          | None -> None)

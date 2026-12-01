@@ -3,6 +3,110 @@
 open Keeper_chat_types
 open Keeper_approval_lifecycle
 
+type connector_location = {
+  server_name : string option;
+  channel_name : string option;
+}
+
+let empty_connector_location = { server_name = None; channel_name = None }
+
+let sanitize_name_opt = function
+  | None -> None
+  | Some raw -> Keeper_connector_names.sanitize_display_name raw
+
+let recall_sanitized ?base_dir ~connector ~scope id =
+  match base_dir with
+  | None -> None
+  | Some base_dir ->
+      Keeper_connector_names.recall ~base_dir ~connector ~scope ~id
+      |> sanitize_name_opt
+
+let first_some primary fallback =
+  match primary with
+  | Some _ -> primary
+  | None -> fallback ()
+
+let resolve_connector_location ?base_dir = function
+  | Surface_ref.Discord { guild_id; channel_id; channel_name; parent_channel_id = _; thread_id = _ } ->
+      let server_name =
+        Option.bind guild_id
+          (recall_sanitized ?base_dir ~connector:"discord" ~scope:Keeper_connector_names.Server)
+      in
+      let channel_name =
+        first_some (sanitize_name_opt channel_name) (fun () ->
+          recall_sanitized ?base_dir ~connector:"discord"
+            ~scope:Keeper_connector_names.Channel channel_id)
+      in
+      { server_name; channel_name }
+  | Surface_ref.Slack { team_id; channel_id; channel_name; thread_ts = _ } ->
+      let server_name =
+        Option.bind team_id
+          (recall_sanitized ?base_dir ~connector:"slack" ~scope:Keeper_connector_names.Server)
+      in
+      let channel_name =
+        first_some (sanitize_name_opt channel_name) (fun () ->
+          recall_sanitized ?base_dir ~connector:"slack"
+            ~scope:Keeper_connector_names.Channel channel_id)
+      in
+      { server_name; channel_name }
+  | Surface_ref.Gate { label; address } ->
+      if String.equal label "telegram" then
+        let server_name =
+          Option.bind (List.assoc_opt "chat_id" address) (fun chat_id ->
+            first_some
+              (recall_sanitized ?base_dir ~connector:"telegram"
+                 ~scope:Keeper_connector_names.Server chat_id)
+              (fun () ->
+                recall_sanitized ?base_dir ~connector:"telegram"
+                  ~scope:Keeper_connector_names.Channel chat_id))
+        in
+        { server_name; channel_name = None }
+      else
+        let server_id =
+          first_some (List.assoc_opt "guild_id" address) (fun () ->
+            List.assoc_opt "server_id" address)
+        in
+        let server_name =
+          Option.bind server_id
+            (recall_sanitized ?base_dir ~connector:label ~scope:Keeper_connector_names.Server)
+        in
+        let channel_name =
+          Option.bind (List.assoc_opt "channel_id" address)
+            (recall_sanitized ?base_dir ~connector:label ~scope:Keeper_connector_names.Channel)
+        in
+        { server_name; channel_name }
+  | Surface_ref.Dashboard _ | Surface_ref.Webhook _ | Surface_ref.Agent | Surface_ref.Broadcast ->
+      empty_connector_location
+
+let surface_to_projected_json ?base_dir surface =
+  let { server_name; channel_name } = resolve_connector_location ?base_dir surface in
+  match surface with
+  | Surface_ref.Discord { guild_id; channel_id; channel_name = _; parent_channel_id; thread_id } ->
+      `Assoc
+        ([ ("kind", `String "discord"); ("channel_id", `String channel_id) ]
+        @ Json_util.string_field_if_present "channel_name" channel_name
+        @ Json_util.string_field_if_present "guild_id" guild_id
+        @ Json_util.string_field_if_present "server_name" server_name
+        @ Json_util.string_field_if_present "parent_channel_id" parent_channel_id
+        @ Json_util.string_field_if_present "thread_id" thread_id)
+  | Surface_ref.Slack { team_id; channel_id; channel_name = _; thread_ts } ->
+      `Assoc
+        ([ ("kind", `String "slack"); ("channel_id", `String channel_id) ]
+        @ Json_util.string_field_if_present "channel_name" channel_name
+        @ Json_util.string_field_if_present "team_id" team_id
+        @ Json_util.string_field_if_present "server_name" server_name
+        @ Json_util.string_field_if_present "thread_ts" thread_ts)
+  | Surface_ref.Gate { label; address } ->
+      `Assoc
+        ([ ("kind", `String "gate")
+         ; ("label", `String label)
+         ; ("address", Json_util.string_assoc_to_json address)
+         ]
+        @ Json_util.string_field_if_present "server_name" server_name
+        @ Json_util.string_field_if_present "channel_name" channel_name)
+  | (Surface_ref.Dashboard _ | Surface_ref.Webhook _ | Surface_ref.Agent | Surface_ref.Broadcast) as s ->
+      Surface_ref.to_json s
+
 let speaker_fields = function
   | None -> []
   | Some sp ->
@@ -330,7 +434,7 @@ let message_to_json ?base_dir ?(omit_stream_contract = false) ~trace_lookup_avai
        @ Json_util.string_field_if_present "tool_call_name" m.tool_call_name
        @ (match m.surface with
           | None -> []
-          | Some s -> [ ("surface", Surface_ref.to_json s) ])
+          | Some s -> [ ("surface", surface_to_projected_json ?base_dir s) ])
        @ Json_util.string_field_if_present "conversation_id" m.conversation_id
        @ Json_util.string_field_if_present "external_message_id" m.external_message_id
        @ Json_util.string_field_if_present "workspace_id" m.workspace_id

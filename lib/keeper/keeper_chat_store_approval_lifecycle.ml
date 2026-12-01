@@ -121,7 +121,7 @@ let append_approval_lifecycle_at_slot_once
        match append_line_once path ~provenance ~row_id line with
        | Error _ as error -> error
        | Ok (Appended _ as result) ->
-         announce_appended ~keeper_name ();
+         announce_appended ~base_dir ~keeper_name ();
          Ok (Approval_lifecycle_exact result)
        | Ok (Already_present { row_id } as result) ->
          (match

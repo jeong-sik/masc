@@ -5434,6 +5434,63 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     (contains_sub ~needle:"Partial · binary (base64) slice" txt_chat_bin_partial
      && not (contains_sub ~needle:"Loaded all" txt_chat_bin_partial))
 
+let test_keeper_dive_peer_label_connector_locations () =
+  let open Wire_fleet in
+  let discord ?server_name ?channel_name () =
+    Some
+      (Surface_discord
+         { reply_origin = None; location = { server_name; channel_name } })
+  in
+  let slack ?server_name ?channel_name () =
+    Some (Surface_slack { server_name; channel_name })
+  in
+  let telegram ?server_name ?channel_name () =
+    Some (Surface_telegram { server_name; channel_name })
+  in
+  Alcotest.(check string) "discord full"
+    "minsu · Discord · 연구실 · #general"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_external "minsu")
+       (discord ~server_name:"연구실" ~channel_name:"general" ()));
+  Alcotest.(check string) "discord channel only"
+    "minsu · Discord · #general"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_external "minsu")
+       (discord ~channel_name:"general" ()));
+  Alcotest.(check string) "discord server only"
+    "minsu · Discord · 연구실"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_external "minsu")
+       (discord ~server_name:"연구실" ()));
+  Alcotest.(check string) "discord bare/DM"
+    "minsu · Discord"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_external "minsu") (discord ()));
+  Alcotest.(check string) "slack full"
+    "alice · Slack · Acme · #ops"
+    (Keeper_dive.peer_label Say.Lang_en (Peer_external "alice")
+       (slack ~server_name:"Acme" ~channel_name:"ops" ()));
+  Alcotest.(check string) "slack channel only"
+    "alice · Slack · #ops"
+    (Keeper_dive.peer_label Say.Lang_en (Peer_external "alice")
+       (slack ~channel_name:"ops" ()));
+  Alcotest.(check string) "telegram group"
+    "bob · Telegram · 운영팀 그룹"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_external "bob")
+       (telegram ~server_name:"운영팀 그룹" ()));
+  Alcotest.(check string) "telegram DM"
+    "bob · Telegram"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_external "bob") (telegram ()));
+  Alcotest.(check string) "strips ANSI/C0/bidi controls and omits control-only channel"
+    "minsu · Discord · 연구실"
+    (Keeper_dive.peer_label Say.Lang_ko
+       (Peer_external "\x1b[31mminsu\x1b[0m\r\n")
+       (discord ~server_name:"\x1b]0;evil\x07연구실\u{202E}"
+          ~channel_name:"\x1b[31m\x00\x1f" ()));
+  Alcotest.(check string) "control-only author falls back honestly"
+    "보낸 사람 모름 · Discord · #general"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_external "\x1b[31m \r\n")
+       (discord ~channel_name:"general" ()));
+  Alcotest.(check string) "direct agent omits surface"
+    "sangsu"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_keeper "sangsu") (Some Surface_agent))
+
 let () =
   Alcotest.run "masc_tui_screens_ops"
     [
@@ -5482,6 +5539,8 @@ let () =
             `Quick test_p1_chat_transcript_render_parity;
           Alcotest.test_case "Chat rows from another Keeper name their author, not Operator"
             `Quick test_chat_peer_rows_name_their_author;
+          Alcotest.test_case "Keeper_dive.peer_label formats connector locations & sanitizes controls"
+            `Quick test_keeper_dive_peer_label_connector_locations;
           Alcotest.test_case "kept chat history rows draw what a fresh layout draws"
             `Quick test_chat_history_rows_kept_draw_a_fresh_layout;
           Alcotest.test_case

@@ -23,6 +23,7 @@ val create : token:string -> (t, error) result
 type user = { id : int64; is_bot : bool; first_name : string; username : string option }
 type message = {
   chat_id : int64;
+  chat_title : string option;
   message_id : int;
   message_thread_id : int option;
   direct_messages_topic_id : int64 option;

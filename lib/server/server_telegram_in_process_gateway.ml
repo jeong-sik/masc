@@ -2,7 +2,7 @@ module Api=Telegram_rest_client
 module Custody=Telegram_poll_custody
 module State=Channel_gate_telegram_state
 let ( let* )=Result.bind
-let accept_update ~claim_root ~resolve ~dispatch_for_delivery ~bot_user_id ~operation_id (update:Api.update) =
+let accept_update ?base_dir ~claim_root ~resolve ~dispatch_for_delivery ~bot_user_id ~operation_id (update:Api.update) =
   let ignore reason =
     let* () = Keeper_telegram_ingress_claim.ensure_unclaimed ~root:claim_root ~operation_id
       |> Result.map_error Keeper_telegram_ingress_claim.error_to_string in
@@ -17,10 +17,16 @@ let accept_update ~claim_root ~resolve ~dispatch_for_delivery ~bot_user_id ~oper
       let content=match message.text,message.caption with Some text,_ -> text | None,Some caption -> caption | None,None -> "" in
       if String.trim content="" then ignore Custody.Empty_message
       else
-        let* keeper=resolve ~channel_id:(Int64.to_string message.chat_id) in
+        let channel_id=Int64.to_string message.chat_id in
+        let* keeper=resolve ~channel_id in
         match keeper with
         | None -> ignore Custody.Unbound_chat
         | Some keeper_name ->
+          (match base_dir, message.chat_title with
+           | Some base_dir, Some title ->
+             Keeper_connector_names.remember ~base_dir ~connector:State.channel
+               ~scope:Keeper_connector_names.Channel ~id:channel_id ~name:title ()
+           | None, (Some _ | None) | Some _, None -> ());
           let reply_to_message_id=Some message.message_id in
           let* continuation_channel=Keeper_continuation_channel.telegram ~bot_user_id ~chat_id:message.chat_id
             ~message_thread_id:message.message_thread_id ~direct_messages_topic_id:message.direct_messages_topic_id
@@ -97,7 +103,7 @@ let start ~sw ~env ~state =
           let* custody=Custody.open_cursor ~clock ~client ~path () in
           let bot_user_id=Custody.bot_user_id custody in
           let* report=Custody.step ~clock custody ~now:(fun()->Eio.Time.now clock) ~poll_timeout_sec:30
-            ~accept:(accept_update ~claim_root:(Filename.concat (bot_root ~bot_user_id) "claims")
+            ~accept:(accept_update ~base_dir:config.base_path ~claim_root:(Filename.concat (bot_root ~bot_user_id) "claims")
               ~resolve ~dispatch_for_delivery ~bot_user_id) () in
           Ok(bot_user_id,report) in
         (match result with

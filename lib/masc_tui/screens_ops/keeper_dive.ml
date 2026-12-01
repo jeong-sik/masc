@@ -381,28 +381,59 @@ let markdown_rows ?rail_rgb ~(theme : Theme.t) ~width ~prefix ~cont_prefix
       in
       head :: tail
 
+let sanitize_peer_part text =
+  let cleaned = text |> Grapheme.sanitize_controls |> String.trim in
+  if String.equal cleaned "" then None else Some cleaned
+
+let format_connector_route ~name ~hash_channel
+    ({ server_name; channel_name } : Wire_fleet.connector_location) =
+  let server_part = Option.bind server_name sanitize_peer_part in
+  let channel_part =
+    Option.bind channel_name sanitize_peer_part
+    |> Option.map (fun ch -> if hash_channel then "#" ^ ch else ch)
+  in
+  String.concat " · " (name :: List.filter_map Fun.id [ server_part; channel_part ])
+
 (* The header of a [user] row the operator did not write: the author the server
    recorded, and the route when it is not a direct message. *)
 let peer_label (lang : Say.lang) (peer : Wire_fleet.chat_peer)
     (surface : Wire_fleet.chat_surface option) =
+  let unknown_sender () =
+    say_in lang ~ko:"보낸 사람 모름" ~en:"unknown sender"
+  in
   let author =
     match peer with
-    | Wire_fleet.Peer_keeper name | Wire_fleet.Peer_external name -> name
-    | Wire_fleet.Peer_unresolved None ->
-        say_in lang ~ko:"보낸 사람 모름" ~en:"unknown sender"
+    | Wire_fleet.Peer_keeper name | Wire_fleet.Peer_external name ->
+        (match sanitize_peer_part name with
+         | Some clean -> clean
+         | None -> unknown_sender ())
+    | Wire_fleet.Peer_unresolved None -> unknown_sender ()
     | Wire_fleet.Peer_unresolved (Some id) ->
-        Printf.sprintf "%s (%s)" id
-          (say_in lang ~ko:"확인 안 됨" ~en:"unverified")
+        (match sanitize_peer_part id with
+         | None -> unknown_sender ()
+         | Some clean ->
+             Printf.sprintf "%s (%s)" clean
+               (say_in lang ~ko:"확인 안 됨" ~en:"unverified"))
   in
   let route =
     match surface with
-    | None | Some (Wire_fleet.Surface_dashboard | Wire_fleet.Surface_agent) -> None
+    | None | Some (Wire_fleet.Surface_dashboard | Wire_fleet.Surface_agent) ->
+        None
     | Some Wire_fleet.Surface_broadcast ->
         Some (say_in lang ~ko:"방송" ~en:"broadcast")
-    | Some (Wire_fleet.Surface_discord _) -> Some "Discord"
-    | Some Wire_fleet.Surface_slack -> Some "Slack"
+    | Some (Wire_fleet.Surface_discord { location; _ }) ->
+        Some (format_connector_route ~name:"Discord" ~hash_channel:true location)
+    | Some (Wire_fleet.Surface_slack location) ->
+        Some (format_connector_route ~name:"Slack" ~hash_channel:true location)
+    | Some (Wire_fleet.Surface_telegram location) ->
+        Some
+          (format_connector_route ~name:"Telegram" ~hash_channel:false location)
     | Some Wire_fleet.Surface_webhook -> Some "Webhook"
-    | Some (Wire_fleet.Surface_gate label) -> Some label
+    | Some (Wire_fleet.Surface_gate { label; location }) ->
+        Option.map
+          (fun clean ->
+            format_connector_route ~name:clean ~hash_channel:true location)
+          (sanitize_peer_part label)
   in
   match route with
   | None -> author

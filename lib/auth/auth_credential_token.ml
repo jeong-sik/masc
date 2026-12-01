@@ -606,6 +606,9 @@ let create_file_backed_login_token config ~agent_name ~role ~lifetime =
   | Admin | Worker | Reader ->
     with_credential_transaction config (fun transaction ->
       let ( let* ) = Result.bind in
+      (* Asked before [prepare_login_auth], so a refused login changes no
+         config. *)
+      let* () = shared_reader_file_admits ~agent_name ~role in
       let* current = current_credential_in_transaction transaction agent_name in
       let* () = reader_replaces_no_other_role ~agent_name ~role current in
       let* () = reader_never_expires ~agent_name ~role lifetime in

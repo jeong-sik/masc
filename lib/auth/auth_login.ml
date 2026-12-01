@@ -107,7 +107,7 @@ let mint ~base_path ~host ~port ~agent_name ~role ~token_env_var
    to share (RFC accounts-read-a-running-installation 3.1). Its name and its
    lifetime are fixed here, so no caller can aim a Reader at the operator's own
    name or give it a window that closes the shared view a day later. *)
-let shared_reader_name = "shared-reader"
+let shared_reader_name = Auth.shared_reader_name
 
 let mint_shared_reader ~base_path =
   let base_path = normalize_base_path base_path in

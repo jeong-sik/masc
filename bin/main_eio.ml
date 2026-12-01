@@ -1200,10 +1200,15 @@ let token_revoke_cmd_exit base_path agent =
       "no credential named %S; `masc token list` shows what this workspace holds\n" agent;
     Cmd.Exit.some_error
   | Ok true ->
+    let reissue =
+      if Auth.takes_shared_reader_file agent
+      then "masc token shared-reader"
+      else Printf.sprintf "masc login --agent %s" agent
+    in
     Printf.printf
       "retired %s. Its bearer stops validating from the next request; anything \
-       still exporting it needs a new one from `masc login --agent %s`.\n"
-      agent agent;
+       still exporting it needs a new one from `%s`.\n"
+      agent reissue;
     Cmd.Exit.ok
 
 (* The credential an account server holds to read what the operator chose to

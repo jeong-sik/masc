@@ -452,6 +452,34 @@ let raw_token_file config agent_name =
   Filename.concat (auth_dir config) (Common.safe_filename agent_name ^ ".token")
 ;;
 
+(* The account server of a shared view reads this name's token file at each
+   request (RFC accounts-read-a-running-installation 3.5). A token of another
+   role in it would give that server the role's reach over the installation. *)
+let shared_reader_name = "shared-reader"
+
+(* Judged by the file the name writes, as [raw_token_file] spells it:
+   [Shared-Reader] writes the same file. *)
+let takes_shared_reader_file agent_name =
+  String.equal (Common.safe_filename agent_name) shared_reader_name
+;;
+
+let shared_reader_file_admits ~agent_name ~(role : agent_role) =
+  match role with
+  | Reader -> Ok ()
+  | Admin | Worker | Player ->
+    if takes_shared_reader_file agent_name
+    then
+      Error
+        (Auth
+           (Auth_error.Forbidden
+              { agent = agent_name
+              ; action =
+                  "put a token of another role in the shared reader's token file; \
+                   issue it with `masc token shared-reader`"
+              }))
+    else Ok ()
+;;
+
 (* Decode an already-read JSON value and retain credential parse diagnostics. *)
 let credential_of_json agent_name json : agent_credential option =
   match agent_credential_of_yojson json with
@@ -1450,6 +1478,13 @@ let observe_credential_publication config (expected : agent_credential) =
 let publish_file_backed_credential_in_transaction
     ((Credential_transaction config) as transaction) credential ~raw_token =
   let open Result.Syntax in
+  (* Every writer of a token file comes through here: login, MCP config,
+     Keeper and startup credentials, and rotation. *)
+  let* () =
+    shared_reader_file_admits ~agent_name:credential.agent_name ~role:credential.role
+    |> Result.map_error (fun error ->
+      { error; raw_token = Not_published; credential = Not_published })
+  in
   let saved_bytes path =
     let* present = credential_path_exists path in
     if present then read_regular_credential_file path |> Result.map Option.some

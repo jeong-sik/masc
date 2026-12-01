@@ -208,6 +208,17 @@ val raw_token_file : string -> string -> string
     survives a mint — which is what makes its presence worth reporting and its
     removal part of {!delete_credential}. *)
 
+val shared_reader_name : string
+(** The name a [Reader] credential is issued under
+    ([masc token shared-reader]). The account server of a shared view reads
+    this name's token file, so only a Reader's token is published to it:
+    {!create_file_backed_login_token} refuses another role before any effect,
+    and every other writer of a token file refuses it too. *)
+
+val takes_shared_reader_file : string -> bool
+(** Whether an agent name writes the token file of {!shared_reader_name}, as
+    {!raw_token_file} spells it: [Shared-Reader] writes the same file. *)
+
 val delete_credential : string -> string -> unit
 (** Retire [agent_name]: the credential, its redirect stub and UUID file, and
     the raw token file, then invalidate the credential cache. The bearer stops
@@ -394,7 +405,8 @@ val create_file_backed_login_token :
     effects; enable required bearer auth and publish both files under one
     transaction, using the explicit lifetime. Player login is refused before
     effects. So is a Reader login while bearer auth is off, over a credential
-    of another role, or with any lifetime but [No_expiry]. Errors report
+    of another role, or with any lifetime but [No_expiry], and so is a login
+    of another role under a name that {!takes_shared_reader_file}. Errors report
     partial publication; bootstrap config changes may
     survive failure. This operation does not promise crash rollback. *)
 

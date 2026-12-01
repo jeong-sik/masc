@@ -2,6 +2,7 @@ open Alcotest
 open Masc
 module Cost = Keeper_cost_coverage
 module Spend = Keeper_turn_spend
+module Usage = Keeper_usage_resolution
 module Owner = Keeper_owner_reducer
 
 let get = function Ok value -> value | Error _ -> fail "unexpected typed refusal"
@@ -35,7 +36,7 @@ let response state id usage = get (Spend.observe_agent_core_response state
   ~response_id:id ~ordinal:1 ~model:"cost-fixture" usage)
 let capture state =
   let attempts = Spend.attempts state in
-  let resolved, _ = Spend.resolve ~cursor:None ~observed_at:1. attempts in
+  let resolved, _ = Spend.resolve ~cursor:Usage.empty_cursors ~observed_at:1. attempts in
   get (Spend.cost_coverage ~resolved attempts)
 
 let actual_readings_and_empty_attempts () =
@@ -72,7 +73,8 @@ let unavailable_price_baseline_is_unresolved () =
         cache_read_input_tokens=Some 0;cost_usd=Some 2.};vendor_total_tokens=None} in
   let started = Spend.start_attempt Spend.empty ~routing_run_id:"run" ~runtime_id:"client" ~lane_attempt_index:0 in
   let attempts = Spend.attempts (get (Spend.observe_client_report started report)) in
-  let resolved, _ = Spend.resolve ~cursor:(Some cursor) ~observed_at:2. attempts in
+  let cursors = Usage.set_cursor Usage.empty_cursors cursor in
+  let resolved, _ = Spend.resolve ~cursor:cursors ~observed_at:2. attempts in
   let captured = get (Spend.cost_coverage ~resolved attempts) in
   check int "provider did price; missing baseline is not unpriced" 0 captured.unpriced_readings;
   check int "unknown cost delta retained" 1 captured.unresolved_readings

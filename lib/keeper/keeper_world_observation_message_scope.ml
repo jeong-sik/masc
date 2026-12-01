@@ -106,6 +106,14 @@ let speaker_display (m : Keeper_chat_store.chat_message) : string =
      | _ -> "someone")
 ;;
 
+(* A passive row is conversation the Keeper was not asked to answer: it is not
+   a line the Keeper owes, and not part of its recent direct conversation. *)
+let is_conversation_row (m : Keeper_chat_store.chat_message) : bool =
+  match m.disposition with
+  | Keeper_chat_store.Conversation -> true
+  | Keeper_chat_store.Passive_row -> false
+;;
+
 let default_recent_direct_limit = 8
 let recent_direct_content_max_len = 600
 
@@ -125,6 +133,7 @@ let recent_direct_conversation_of_messages
   : recent_direct_line list
   =
   messages
+  |> List.filter is_conversation_row
   |> List.filter_map (fun (m : Keeper_chat_store.chat_message) ->
     let content = collapse_line_breaks m.content in
     if content = "" then None
@@ -163,7 +172,10 @@ let collect_recent_direct_conversation
       ()
   : recent_direct_line list
   =
-  Keeper_chat_store.load ~base_dir:config.base_path ~keeper_name:meta.name
+  (* The whole transcript, not [load]'s window: that window counts passive rows
+     before they are left out here, so enough of them would push every direct
+     line out of it. *)
+  Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name:meta.name
   |> recent_direct_conversation_of_messages ?limit
 ;;
 
@@ -241,7 +253,9 @@ let is_scope_line (m : Keeper_chat_store.chat_message) : bool =
    reach both. Splitting the classification would leave disjointness as a
    property of two expressions staying complements, which nothing checks. *)
 let lane_of ~target_ids (m : Keeper_chat_store.chat_message) : pending_kind option =
-  if Keeper_lane_mentions.ids_match ~target_ids m.mentions
+  if not (is_conversation_row m)
+  then None
+  else if Keeper_lane_mentions.ids_match ~target_ids m.mentions
   then Some Mention
   else if is_scope_line m
   then Some Scope

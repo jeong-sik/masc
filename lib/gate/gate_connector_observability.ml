@@ -30,6 +30,8 @@ type ambient_outcome =
   | Ambient_dropped_empty
   | Ambient_dropped_too_long
   | Ambient_ignored_by_binding
+  | Ambient_recorded_passive
+  | Ambient_record_failed
 
 type reply_outcome =
   | Reply_empty
@@ -56,6 +58,8 @@ let ambient_outcome_label = function
   | Ambient_dropped_empty -> "dropped_empty"
   | Ambient_dropped_too_long -> "dropped_too_long"
   | Ambient_ignored_by_binding -> "ignored_by_binding"
+  | Ambient_recorded_passive -> "recorded_passive"
+  | Ambient_record_failed -> "record_failed"
 
 let reply_outcome_label = function
   | Reply_empty -> "empty"

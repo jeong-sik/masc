@@ -6,6 +6,7 @@ type target =
 
 type unmentioned =
   | Ignore
+  | Passive
   | Wake
 
 type stance =
@@ -45,11 +46,13 @@ let compare_target a b =
 
 let unmentioned_to_string = function
   | Ignore -> "ignore"
+  | Passive -> "passive"
   | Wake -> "wake"
 ;;
 
 let unmentioned_of_string = function
   | "ignore" -> Some Ignore
+  | "passive" -> Some Passive
   | "wake" -> Some Wake
   | _ -> None
 ;;

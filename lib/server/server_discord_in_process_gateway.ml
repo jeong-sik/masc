@@ -557,6 +557,17 @@ let request_directory_refresh ~sw ~clock ~base_dir =
           stop_worker ();
           raise exn))
 
+(* One Discord message in one conversation has one identity: the attention
+   row's dedupe key and the event id derived from it. *)
+let discord_attention_dedupe_key
+      ~(conversation : Keeper_external_attention.conversation_ref) ~message_id =
+  Keeper_external_attention.discord_message_dedupe_key
+    ~conversation_id:conversation.conversation_id ~message_id
+
+let discord_attention_event_id ~conversation ~message_id =
+  Keeper_external_attention.event_id_of_dedupe_key
+    (discord_attention_dedupe_key ~conversation ~message_id)
+
 let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
       ~(conversation : Keeper_external_attention.conversation_ref)
       ~message_id ~author_id ~author_name ~display_name ~content ~mentions_bot
@@ -567,11 +578,8 @@ let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
       Keeper_connector_names.remember ~base_dir ~connector:State.channel
         ~scope:Keeper_connector_names.Person ~id:author_id ~name ())
     author_name;
-  let dedupe_key =
-    Keeper_external_attention.discord_message_dedupe_key
-      ~conversation_id:conversation.conversation_id ~message_id
-  in
-  let event_id = Keeper_external_attention.event_id_of_dedupe_key dedupe_key in
+  let dedupe_key = discord_attention_dedupe_key ~conversation ~message_id in
+  let event_id = discord_attention_event_id ~conversation ~message_id in
   let item : Keeper_external_attention.item =
     { event_id
     ; dedupe_key
@@ -891,6 +899,56 @@ let accept_control_event (ev : Gw.gateway_event) =
   | Gw.Ignored _ -> ()
 ;;
 
+(* The text, room and author of a bound message that does not start a turn,
+   read the same way whatever the row then does with it. *)
+type unmentioned_message =
+  { content : string
+  ; conversation : Keeper_external_attention.conversation_ref
+  ; thread_id : string option
+  ; display_name : string option
+  }
+
+(* [Error] names why the message cannot be recorded at all. *)
+let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
+      ~base_dir ~channel_id ~guild_id ~author_name ~guild_nickname ~raw_content
+      ~resolved_mentions ~bot_user_id ~attachments =
+    let keeper_name = resolution.State.keeper_name in
+    (* A photo with no caption is a message. Trimming the text alone read it
+       as empty and dropped it, so a file posted without words never reached
+       the Keeper at all. *)
+    let content =
+      Discord_gateway_state.content_with_attachments
+        ~content:
+          (render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions
+             raw_content)
+        ~attachments
+    in
+    if String.equal (String.trim content) "" then
+      Error Discord_observability.Ambient_dropped_empty
+    else if String.length content > Channel_gate.max_content_length () then
+      (* Same inbound bound the turn path enforces
+         ([Channel_gate.handle_inbound] validation): a message this
+         size cannot become a turn either; it is rejected, not
+         truncated. *)
+      Error Discord_observability.Ambient_dropped_too_long
+    else begin
+      (* Resolved once for this message, so the attention record and the
+         durable chat row name the same room. *)
+      let channel_name = resolve_channel_name ~base_dir ~channel_id in
+      let conversation, thread_id =
+        discord_conversation ~guild_id ~channel_id ~channel_name
+          ~parent_channel_id:resolution.parent_channel_id
+      in
+      let display_name = message_author_name ~author_name guild_nickname in
+      Ok { content; conversation; thread_id; display_name }
+    end
+
+let external_speaker ~author_id ~display_name =
+  { Keeper_chat_store.speaker_id = Some author_id
+  ; speaker_name = display_name
+  ; speaker_authority = Keeper_chat_store.External
+  }
+
 (* A bound message that does not start a turn, on a row that wakes the
    Keeper, is still conversation the Keeper sits in: persist a single user
    line and queue it for the Keeper to judge. *)
@@ -904,35 +962,14 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(bot_user_id : string option)
       ~(attachments : Discord_gateway_state.inbound_attachment list) () =
     let keeper_name = resolution.State.keeper_name in
-    (* A photo with no caption is a message. Trimming the text alone read it
-       as empty and dropped it, so a file posted without words never reached
-       the Keeper at all. *)
-    let content =
-      Discord_gateway_state.content_with_attachments
-        ~content:
-          (render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions
-             raw_content)
-        ~attachments
-    in
-    if String.equal (String.trim content) "" then
-      Discord_observability.record_ambient
-        Discord_observability.Ambient_dropped_empty
-    else if String.length content > Channel_gate.max_content_length () then
-      (* Same inbound bound the turn path enforces
-         ([Channel_gate.handle_inbound] validation): a message this
-         size cannot become a turn either; it is rejected, not
-         truncated. *)
-      Discord_observability.record_ambient
-        Discord_observability.Ambient_dropped_too_long
-    else begin
-      (* Resolved once for this message, so the attention record and the
-         durable chat row name the same room. *)
-      let channel_name = resolve_channel_name ~base_dir ~channel_id in
+    match
+      read_unmentioned_message ~resolution ~base_dir ~channel_id ~guild_id
+        ~author_name ~guild_nickname ~raw_content ~resolved_mentions
+        ~bot_user_id ~attachments
+    with
+    | Error outcome -> Discord_observability.record_ambient outcome
+    | Ok { content; conversation; thread_id; display_name } ->
       let parent_channel_id = resolution.parent_channel_id in
-      let conversation, thread_id =
-        discord_conversation ~guild_id ~channel_id ~channel_name ~parent_channel_id
-      in
-      let display_name = message_author_name ~author_name guild_nickname in
       let attention_event_id =
         record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
           ~message_id ~author_id ~author_name ~display_name ~content
@@ -944,18 +981,17 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
         ~surface:conversation.surface
         ~conversation_id:conversation.conversation_id
         ~external_message_id:message_id
-        ~speaker:
-          { Keeper_chat_store.speaker_id = Some author_id
-          ; speaker_name = display_name
-          ; speaker_authority = Keeper_chat_store.External
-          }
+        ~speaker:(external_speaker ~author_id ~display_name)
         ();
-      (* Every accepted Connector event is a durable per-Keeper stimulus. The
-         event identity comes from the producer-owned external-attention row;
-         no content, channel activity, elapsed-time window, or rollout flag may
-         suppress it. The wake is only a hint after the durable commit, so a
-         busy or lifecycle-deferred Keeper retains the exact event for its next
-         lane cycle. *)
+      (* On a [Wake] row every accepted Connector event is a durable
+         per-Keeper stimulus. The event identity comes from the producer-owned
+         external-attention row; no content, channel activity, elapsed-time
+         window, or rollout flag may suppress it. What a row does with such a
+         message is the operator's written stance, applied when the event is
+         accepted: a [Passive] row never reaches this path and queues nothing.
+         The wake is only a hint after the durable commit, so a busy or
+         lifecycle-deferred Keeper retains the exact event for its next lane
+         cycle. *)
       (match attention_event_id with
        | Some event_id ->
          let channel =
@@ -982,7 +1018,66 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
        | None -> ());
       Discord_observability.record_ambient
         Discord_observability.Ambient_recorded
-    end
+
+(* A bound message that does not start a turn, on a [Passive] row, is
+   conversation the Keeper sits in and was not asked to answer. It is kept as a
+   passive chat row under the Discord message's own identity, with the
+   attention row as evidence, so a redelivery handled as passive again finds
+   the chat row instead of writing a second one. The other paths key their rows
+   differently, so a redelivery that one of them handles writes its own row.
+   Nothing is queued and nothing wakes. The chat row is what later reads select,
+   so it is written even when the evidence row could not be. *)
+let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
+      ~(channel_id : string) ~(guild_id : string option) ~(message_id : string)
+      ~(author_id : string) ~(author_name : string option)
+      ~guild_nickname
+      ~author_is_user_message
+      ~(raw_content : string)
+      ~(resolved_mentions : Discord_gateway_state.resolved_mention list)
+      ~(bot_user_id : string option)
+      ~(attachments : Discord_gateway_state.inbound_attachment list) () =
+    let keeper_name = resolution.State.keeper_name in
+    match
+      read_unmentioned_message ~resolution ~base_dir ~channel_id ~guild_id
+        ~author_name ~guild_nickname ~raw_content ~resolved_mentions
+        ~bot_user_id ~attachments
+    with
+    | Error outcome -> Discord_observability.record_ambient outcome
+    | Ok { content; conversation; thread_id = _; display_name } ->
+      ignore
+        (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
+           ~conversation ~message_id ~author_id ~author_name ~display_name
+           ~content ~mentions_bot:false ~author_is_user_message ~route:"passive"
+           ~urgency:Keeper_external_attention.Ambient
+         : string option);
+      let stored =
+        let open Result.Syntax in
+        let* request_id =
+          Keeper_chat_delivery_identity.Request_id.of_string
+            (discord_attention_event_id ~conversation ~message_id)
+        in
+        Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
+          ~delivery_key:
+            (Keeper_chat_delivery_identity.Connector_message request_id)
+          ~content ~surface:conversation.surface
+          ~conversation_id:conversation.conversation_id
+          ~external_message_id:message_id
+          ~speaker:(external_speaker ~author_id ~display_name)
+          ~mention_policy:Keeper_chat_store.Passive_context
+          ~disposition:Keeper_chat_store.Passive_row ()
+      in
+      (match stored with
+       | Ok
+           ( Keeper_chat_store.Appended _
+           | Keeper_chat_store.Already_present _ ) ->
+         Discord_observability.record_ambient
+           Discord_observability.Ambient_recorded_passive
+       | Error detail ->
+         Log.Server.error
+           "discord passive row was not written (channel=%s keeper=%s): %s"
+           channel_id keeper_name detail;
+         Discord_observability.record_ambient
+           Discord_observability.Ambient_record_failed)
 
 let submit_ingress ingress ~lane ~event_id run =
   match Connector_ingress_lane.submit ingress ~lane ~event_id run with
@@ -1074,6 +1169,16 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
          | Channel_gate_discord_binding.Ignore ->
            Discord_observability.record_ambient
              Discord_observability.Ambient_ignored_by_binding
+         | Channel_gate_discord_binding.Passive ->
+           submit_ingress
+             ingress
+             ~lane
+             ~event_id:{ source = "discord_passive"; opaque_id = message_id }
+             (fun () ->
+                handle_passive ~resolution ~base_dir ~channel_id ~guild_id
+                  ~message_id ~author_id ~author_name ~guild_nickname
+                  ~raw_content ~resolved_mentions ~bot_user_id ~attachments
+                  ~author_is_user_message ())
          | Channel_gate_discord_binding.Wake ->
            submit_ingress
              ingress

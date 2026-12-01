@@ -124,10 +124,9 @@ let keeper_speaker keeper_id =
   { speaker_id = Some id; speaker_name = Some id; speaker_authority = Keeper }
 
 (* What a persisted row is for. A passive row marks conversation a Keeper sits
-   in but was not asked to answer. The type only records the mark: no reader
-   treats a passive row differently yet (RFC
-   discord-server-binding-and-passive-reading, section 2.2, plans that). A row
-   with no persisted disposition is [Conversation]. *)
+   in but was not asked to answer. It carries no mention and the pending lanes
+   and recent direct conversation leave it out. A row with no persisted
+   disposition is [Conversation]. *)
 type disposition =
   | Conversation
   | Passive_row

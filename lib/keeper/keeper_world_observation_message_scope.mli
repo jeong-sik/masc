@@ -73,6 +73,9 @@ type recent_direct_line = {
     synthesized voice audio are also omitted from this prompt context so the
     keeper does not quote its own spoken output back into the next turn. *)
 
+(** The newest [limit] lines of the transcript, oldest first. A passive row is
+    left out before the limit applies, so passive chatter never pushes a direct
+    line out. *)
 val recent_direct_conversation_of_messages
   :  ?limit:int
   -> Keeper_chat_store.chat_message list
@@ -93,7 +96,7 @@ val render_recent_direct_conversation_context
     Paired turns are acknowledged by an assistant utterance with the same
     typed [turn_ref], or by a terminal assistant transcript row with the same
     typed delivery key. An unrelated assistant row and a transport-failure row
-    never clear input. *)
+    never clear input. A passive row is never in a lane. *)
 val pending_messages_of_messages
   :  ?ack_id:string
   -> targets:string list

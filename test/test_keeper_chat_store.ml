@@ -950,6 +950,50 @@ let test_direct_owner_context_excludes_connector_turns () =
         Alcotest.(check string) "non-direct turn suppresses transcript" ""
           (context ~direct_reply:false ~channel:"" ())))
 
+let test_passive_rows_never_evict_the_direct_preview () =
+  with_eio_fs (fun () ->
+    let base_dir = temp_base_path "keeper-chat-direct-preview-passive" in
+    Fun.protect
+      ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+      (fun () ->
+        let meta = make_meta "keeper-chat-direct-preview-passive" in
+        let keeper_name = meta.name in
+        K.append_turn ~base_dir ~keeper_name
+          ~user_content:"what did you just say"
+          ~user_attachments:[]
+          ~surface:(Masc.Surface_ref.Dashboard { session_id = None })
+          ~assistant_content:"I just answered from direct chat."
+          ();
+        (* [load] keeps the newest 100 conversation rows. More passive rows than
+           that arrive after the direct exchange. *)
+        for index = 1 to 120 do
+          let request_id =
+            match
+              Keeper_chat_delivery_identity.Request_id.of_string
+                (Printf.sprintf "overheard-%d" index)
+            with
+            | Ok id -> id
+            | Error detail -> Alcotest.fail detail
+          in
+          match
+            K.append_user_message_once ~base_dir ~keeper_name
+              ~delivery_key:
+                (Keeper_chat_delivery_identity.Connector_message request_id)
+              ~content:(Printf.sprintf "overheard %d" index)
+              ~disposition:K.Passive_row ()
+          with
+          | Ok (K.Appended _) -> ()
+          | Ok (K.Already_present _) ->
+            Alcotest.failf "passive row %d was already present" index
+          | Error error -> Alcotest.fail error
+        done;
+        let config = Masc.Workspace.default_config base_dir in
+        Alcotest.(check (list string))
+          "the preview keeps the direct exchange behind the passive rows"
+          [ "what did you just say"; "I just answered from direct chat." ]
+          (MS.collect_recent_direct_conversation ~config ~meta ()
+           |> List.map (fun (line : MS.recent_direct_line) -> line.content))))
+
 let test_append_turn_redacts_projected_secrets () =
   let base_dir = temp_base_path "keeper-chat-store-redact" in
   Fun.protect
@@ -4428,6 +4472,8 @@ let () =
             test_request_failure_roundtrip;
           Alcotest.test_case "passive row keeps its disposition and names no mention" `Quick
             test_passive_row_disposition_roundtrip;
+          Alcotest.test_case "passive rows never evict the direct preview" `Quick
+            test_passive_rows_never_evict_the_direct_preview;
           Alcotest.test_case "completed output survives failure reload" `Quick
             test_failure_completed_output_roundtrip;
           Alcotest.test_case "failure after reply preserves terminal authority" `Quick

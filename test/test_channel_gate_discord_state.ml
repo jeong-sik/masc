@@ -452,6 +452,7 @@ let test_binding_file_is_decoded_strictly () =
   in
   let stored =
     {|[{"target":{"kind":"server","id":"123"},"keeper_name":"k1","trigger":"mention_only","unmentioned":"ignore"},
+       {"target":{"kind":"channel","id":"789"},"keeper_name":"k3","unmentioned":"passive"},
        {"target":{"kind":"channel","id":"456"},"keeper_name":"k2","unmentioned":"wake"}]|}
   in
   (match decode stored with
@@ -460,13 +461,13 @@ let test_binding_file_is_decoded_strictly () =
              (Binding_store_decode_failed { path = "bindings.json"; error }))
    | Ok rows ->
      check string "rows are written channel first, then server"
-       {|[{"target":{"kind":"channel","id":"456"},"keeper_name":"k2","unmentioned":"wake"},{"target":{"kind":"server","id":"123"},"keeper_name":"k1","trigger":"mention_only","unmentioned":"ignore"}]|}
+       {|[{"target":{"kind":"channel","id":"456"},"keeper_name":"k2","unmentioned":"wake"},{"target":{"kind":"channel","id":"789"},"keeper_name":"k3","unmentioned":"passive"},{"target":{"kind":"server","id":"123"},"keeper_name":"k1","trigger":"mention_only","unmentioned":"ignore"}]|}
        (Yojson.Safe.to_string (Discord_binding.encode rows)));
   refused "the former channel map" {|{"456":"k2"}|};
   refused "an unknown target kind"
     {|[{"target":{"kind":"guild","id":"1"},"keeper_name":"k","unmentioned":"wake"}]|};
   refused "an unknown unmentioned value"
-    {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k","unmentioned":"passive"}]|};
+    {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k","unmentioned":"silent"}]|};
   refused "a missing unmentioned"
     {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k"}]|};
   refused "an unknown trigger"

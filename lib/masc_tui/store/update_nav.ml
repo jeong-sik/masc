@@ -14018,7 +14018,8 @@ let apply_move (m : Model.t) dir =
                         match
                           ( Keeper_context_store.selected_turn_entry ks,
                             Keeper_context_store.selected_prompt_block ks,
-                            Observed.to_option ks.last_prompt )
+                            Keeper_context_store.prompt_capture_for_selected_turn
+                              ks )
                         with
                         | Some entry, Some block, Some capture -> (
                             let block_text =

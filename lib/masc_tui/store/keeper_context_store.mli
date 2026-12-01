@@ -44,8 +44,14 @@ type context_subtab =
   | Ctx_input_map
   | Ctx_response
   | Ctx_prompt_blocks
-      (** The selected turn's prompt blocks with their text, read from the
-          keeper's last prompt capture by digest. *)
+      (** The selected turn's prompt blocks, turn-indexed capture text,
+          system prompt, extra context, and turn-to-turn unified diff. *)
+
+type prompt_blocks_mode =
+  | Prompt_mode_block_text
+  | Prompt_mode_block_diff
+  | Prompt_mode_system_prompt
+  | Prompt_mode_assembled
 
 type logs_subview =
   | Logs_metrics
@@ -82,8 +88,18 @@ type keeper_state = {
   absent_cache_outcome_ref : string option;
   next_request : Wire_keeper_context.next_request_forecast Observed.t;
   next_request_absent : bool;
-  last_prompt : Wire_keeper_context.last_prompt_capture Observed.t;
-  last_prompt_absent : bool;
+  prompt_captures : Wire_keeper_context.prompt_capture_index Observed.t;
+  prompt_captures_absent : bool;
+  prompt_capture_auth_denied : bool;
+  prompt_capture : (string * Wire_keeper_context.prompt_capture) Observed.t;
+  absent_prompt_capture_ref : string option;
+  compare_turn_ref : string option;
+      (** Explicit base [turn_ref] for diffing against [selected_turn_ref].
+          [None] selects the immediately preceding captured turn. *)
+  prompt_diff :
+    (string * string * Wire_keeper_context.prompt_diff) Observed.t;
+  absent_prompt_diff_pair : (string * string) option;
+  prompt_blocks_mode : prompt_blocks_mode;
   selected_block_idx : int;
   turn_transcript : (string * Wire_keeper_context.turn_transcript) Observed.t;
   absent_transcript_ref : string option;
@@ -157,10 +173,26 @@ val all_context_subtabs : context_subtab list
 val context_subtab_label : context_subtab -> Say.t
 val next_context_subtab : context_subtab -> context_subtab
 
+val equal_prompt_blocks_mode : prompt_blocks_mode -> prompt_blocks_mode -> bool
+val all_prompt_blocks_modes : prompt_blocks_mode list
+val prompt_blocks_mode_label : prompt_blocks_mode -> Say.t
+val next_prompt_blocks_mode : prompt_blocks_mode -> prompt_blocks_mode
+
 val selected_turn_entry :
   keeper_state -> Wire_keeper_context.turn_record_entry option
 
 val selected_turn_ref : keeper_state -> string option
+val selected_turn_capture_indexed :
+  keeper_state -> Wire_keeper_context.prompt_index_entry option
+val prompt_capture_for_selected_turn :
+  keeper_state -> Wire_keeper_context.prompt_capture option
+val compare_turn_candidates : keeper_state -> string list
+(** Captured base [turn_ref]s strictly older than [selected_turn_ref],
+    newest first. Empty when the selected turn is not in the capture index or
+    has no older captured turn. *)
+val effective_compare_turn_ref : keeper_state -> string option
+val prompt_diff_for_selected_turn :
+  keeper_state -> Wire_keeper_context.prompt_diff option
 val selected_provider_part :
   keeper_state -> Wire_keeper_context.provider_input_part option
 
@@ -180,7 +212,7 @@ type block_text =
       (** The capture has no block with this id. *)
 
 val block_text_in_capture :
-  Wire_keeper_context.last_prompt_capture ->
+  Wire_keeper_context.prompt_capture ->
   Turn_record.t ->
   Turn_record.prompt_block ->
   block_text
@@ -256,6 +288,10 @@ val next_tool_result_params :
 
 val cycle_subtab : keeper:string -> t -> t
 val set_subtab : keeper:string -> context_subtab -> t -> t
+val cycle_prompt_blocks_mode : keeper:string -> t -> t
+val set_prompt_blocks_mode : keeper:string -> prompt_blocks_mode -> t -> t
+val cycle_compare_turn : keeper:string -> t -> t
+val set_compare_turn_ref : keeper:string -> string option -> t -> t
 val step_turn : keeper:string -> delta:int -> t -> t
 val move_scroll : keeper:string -> ?max_scroll:int -> delta:int -> t -> t
 val move_part_selection : keeper:string -> delta:int -> t -> t
@@ -295,7 +331,35 @@ val mark_cache_outcome_absent : keeper:string -> turn_ref:string -> t -> t
 val mark_turn_transcript_absent : keeper:string -> turn_ref:string -> t -> t
 val mark_call_evidence_absent : keeper:string -> turn_ref:string -> t -> t
 val mark_next_request_absent : keeper:string -> t -> t
-val mark_last_prompt_absent : keeper:string -> t -> t
+val mark_prompt_captures_absent : keeper:string -> t -> t
+val mark_prompt_capture_denied :
+  at:Clock.Mono.t ->
+  keeper:string ->
+  ?turn_ref:string ->
+  ?diff_pair:(string * string) ->
+  reason:string ->
+  t ->
+  t
+val mark_prompt_capture_absent : keeper:string -> turn_ref:string -> t -> t
+val mark_prompt_capture_failed :
+  at:Clock.Mono.t ->
+  keeper:string ->
+  turn_ref:string ->
+  reason:string ->
+  retryable:bool ->
+  t ->
+  t
+val mark_prompt_diff_absent :
+  keeper:string -> from_ref:string -> to_ref:string -> t -> t
+val mark_prompt_diff_failed :
+  at:Clock.Mono.t ->
+  keeper:string ->
+  from_ref:string ->
+  to_ref:string ->
+  reason:string ->
+  retryable:bool ->
+  t ->
+  t
 val mark_tool_calls_absent : keeper:string -> t -> t
 val mark_tool_stats_absent : keeper:string -> t -> t
 val mark_tool_result_denied :
@@ -330,10 +394,27 @@ val apply_next_request :
   t ->
   t
 
-val apply_last_prompt :
+val apply_prompt_captures :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.last_prompt_capture ->
+  Wire_keeper_context.prompt_capture_index ->
+  t ->
+  t
+
+val apply_prompt_capture :
+  observed_at:Clock.Mono.t ->
+  keeper:string ->
+  turn_ref:string ->
+  Wire_keeper_context.prompt_capture ->
+  t ->
+  t
+
+val apply_prompt_diff :
+  observed_at:Clock.Mono.t ->
+  keeper:string ->
+  from_ref:string ->
+  to_ref:string ->
+  Wire_keeper_context.prompt_diff ->
   t ->
   t
 

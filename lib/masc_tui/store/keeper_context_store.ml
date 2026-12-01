@@ -34,6 +34,12 @@ type context_subtab =
   | Ctx_response
   | Ctx_prompt_blocks
 
+type prompt_blocks_mode =
+  | Prompt_mode_block_text
+  | Prompt_mode_block_diff
+  | Prompt_mode_system_prompt
+  | Prompt_mode_assembled
+
 type logs_subview =
   | Logs_metrics
   | Logs_sandbox
@@ -78,8 +84,16 @@ type keeper_state = {
   absent_cache_outcome_ref : string option;
   next_request : Wire_keeper_context.next_request_forecast Observed.t;
   next_request_absent : bool;
-  last_prompt : Wire_keeper_context.last_prompt_capture Observed.t;
-  last_prompt_absent : bool;
+  prompt_captures : Wire_keeper_context.prompt_capture_index Observed.t;
+  prompt_captures_absent : bool;
+  prompt_capture_auth_denied : bool;
+  prompt_capture : (string * Wire_keeper_context.prompt_capture) Observed.t;
+  absent_prompt_capture_ref : string option;
+  compare_turn_ref : string option;
+  prompt_diff :
+    (string * string * Wire_keeper_context.prompt_diff) Observed.t;
+  absent_prompt_diff_pair : (string * string) option;
+  prompt_blocks_mode : prompt_blocks_mode;
   selected_block_idx : int;
   turn_transcript : (string * Wire_keeper_context.turn_transcript) Observed.t;
   absent_transcript_ref : string option;
@@ -150,8 +164,15 @@ let empty_keeper_state =
     absent_cache_outcome_ref = None;
     next_request = Observed.unreported;
     next_request_absent = false;
-    last_prompt = Observed.unreported;
-    last_prompt_absent = false;
+    prompt_captures = Observed.unreported;
+    prompt_captures_absent = false;
+    prompt_capture_auth_denied = false;
+    prompt_capture = Observed.unreported;
+    absent_prompt_capture_ref = None;
+    compare_turn_ref = None;
+    prompt_diff = Observed.unreported;
+    absent_prompt_diff_pair = None;
+    prompt_blocks_mode = Prompt_mode_block_text;
     selected_block_idx = 0;
     turn_transcript = Observed.unreported;
     absent_transcript_ref = None;
@@ -316,6 +337,35 @@ let next_context_subtab = function
   | Ctx_response -> Ctx_prompt_blocks
   | Ctx_prompt_blocks -> Ctx_composition
 
+let prompt_blocks_mode_rank = function
+  | Prompt_mode_block_text -> 0
+  | Prompt_mode_block_diff -> 1
+  | Prompt_mode_system_prompt -> 2
+  | Prompt_mode_assembled -> 3
+
+let equal_prompt_blocks_mode a b =
+  Int.equal (prompt_blocks_mode_rank a) (prompt_blocks_mode_rank b)
+
+let all_prompt_blocks_modes =
+  [
+    Prompt_mode_block_text;
+    Prompt_mode_block_diff;
+    Prompt_mode_system_prompt;
+    Prompt_mode_assembled;
+  ]
+
+let prompt_blocks_mode_label = function
+  | Prompt_mode_block_text -> Say.make ~ko:"본문" ~en:"Block Text"
+  | Prompt_mode_block_diff -> Say.make ~ko:"턴 비교 Diff" ~en:"Turn Diff"
+  | Prompt_mode_system_prompt -> Say.make ~ko:"System" ~en:"System"
+  | Prompt_mode_assembled -> Say.make ~ko:"추가 맥락" ~en:"Extra Ctx"
+
+let next_prompt_blocks_mode = function
+  | Prompt_mode_block_text -> Prompt_mode_block_diff
+  | Prompt_mode_block_diff -> Prompt_mode_system_prompt
+  | Prompt_mode_system_prompt -> Prompt_mode_assembled
+  | Prompt_mode_assembled -> Prompt_mode_block_text
+
 let selected_turn_entry ks =
   match Observed.to_option ks.turn_records with
   | None -> None
@@ -331,10 +381,62 @@ let selected_turn_ref ks =
       Ids.Turn_ref.to_string e.record.turn_ref)
     (selected_turn_entry ks)
 
+let selected_turn_capture_indexed ks =
+  match (selected_turn_ref ks, Observed.to_option ks.prompt_captures) with
+  | Some tr, Some idx ->
+      List.find_opt
+        (fun (e : Wire_keeper_context.prompt_index_entry) ->
+          String.equal e.pie_turn_ref tr)
+        idx.pci_entries
+  | Some _, None | None, (Some _ | None) -> None
+
+let prompt_capture_for_selected_turn ks =
+  match (selected_turn_ref ks, Observed.to_option ks.prompt_capture) with
+  | Some tr, Some (stored_tr, capture) when String.equal tr stored_tr ->
+      Some capture
+  | Some _, Some _ | Some _, None | None, (Some _ | None) -> None
+
+let compare_turn_candidates ks =
+  match (selected_turn_ref ks, Observed.to_option ks.prompt_captures) with
+  | Some target, Some idx ->
+      let rec after_target = function
+        | [] -> []
+        | (e : Wire_keeper_context.prompt_index_entry) :: rest ->
+            if String.equal e.pie_turn_ref target then
+              List.map
+                (fun (older : Wire_keeper_context.prompt_index_entry) ->
+                  older.pie_turn_ref)
+                rest
+            else after_target rest
+      in
+      after_target idx.pci_entries
+  | Some _, None | None, (Some _ | None) -> []
+
+let effective_compare_turn_ref ks =
+  let candidates = compare_turn_candidates ks in
+  match ks.compare_turn_ref with
+  | Some explicit when List.exists (String.equal explicit) candidates ->
+      Some explicit
+  | Some _ | None -> List.nth_opt candidates 0
+
+let prompt_diff_for_selected_turn ks =
+  match
+    ( effective_compare_turn_ref ks,
+      selected_turn_ref ks,
+      Observed.to_option ks.prompt_diff )
+  with
+  | Some from_ref, Some to_ref, Some (sf, st, diff)
+    when String.equal sf from_ref && String.equal st to_ref ->
+      Some diff
+  | Some _, Some _, (Some _ | None)
+  | Some _, None, (Some _ | None)
+  | None, (Some _ | None), (Some _ | None) ->
+      None
+
 let provider_input_for_selected_turn ks =
   match selected_turn_ref ks, Observed.to_option ks.provider_input with
   | Some tr, Some (stored_tr, mf) when String.equal tr stored_tr -> Some mf
-  | _ -> None
+  | Some _, Some _ | Some _, None | None, (Some _ | None) -> None
 
 let selected_provider_part ks =
   match provider_input_for_selected_turn ks with
@@ -359,36 +461,35 @@ type block_text =
   | Block_text_differs
   | Block_text_not_captured
 
-(* A turn record keeps each block's sha256, never its text; the capture keeps
-   the text of the keeper's last assembly. A block reads the captured text when
-   both its id and its sha256 match, so an earlier turn whose block did not
-   change shows it too, and a changed block never shows another turn's text.
-   When the capture is this very turn but the digest differs, the capture is
-   this turn's text as the server kept it: secrets redacted, and connector
-   personal memory taken out of the turn context. *)
-let block_text_in_capture (capture : Wire_keeper_context.last_prompt_capture)
+(* A turn record keeps each block's sha256, never its text; the turn capture
+   keeps the text assembled on that turn. A block reads the captured text when
+   both its id and its sha256 match; when the capture is this very turn but
+   the digest differs, the capture is this turn's text as the server kept it:
+   secrets redacted, and connector personal memory taken out of the turn
+   context. *)
+let block_text_in_capture (capture : Wire_keeper_context.prompt_capture)
     (record : Turn_record.t) (block : Turn_record.prompt_block) =
   let same_id =
     List.filter
-      (fun (c : Wire_keeper_context.captured_block) ->
-        Prompt_block_id.equal c.cb_id block.block)
-      capture.lp_blocks
+      (fun (c : Wire_keeper_context.prompt_captured_block) ->
+        Prompt_block_id.equal c.pcb_id block.block)
+      capture.pc_blocks
   in
   match
     List.find_opt
-      (fun (c : Wire_keeper_context.captured_block) ->
-        String.equal c.cb_sha256 block.digest)
+      (fun (c : Wire_keeper_context.prompt_captured_block) ->
+        String.equal c.pcb_sha256 block.digest)
       same_id
   with
-  | Some c -> Block_text c.cb_text
+  | Some c -> Block_text c.pcb_text
   | None -> (
       match same_id with
       | [] -> Block_text_not_captured
       | c :: _ ->
           if
-            String.equal capture.lp_trace_id record.trace_id
-            && Int.equal capture.lp_absolute_turn record.absolute_turn
-          then Block_text_rewritten c.cb_text
+            String.equal capture.pc_trace_id record.trace_id
+            && Int.equal capture.pc_absolute_turn record.absolute_turn
+          then Block_text_rewritten c.pcb_text
           else Block_text_differs)
 
 type prompt_blocks_layout = {
@@ -605,6 +706,21 @@ let cycle_subtab ~keeper t =
 let set_subtab ~keeper subtab t =
   update_keeper ~keeper (fun ks -> { ks with subtab; scroll_offset = 0 }) t
 
+let cycle_prompt_blocks_mode ~keeper t =
+  update_keeper ~keeper
+    (fun ks ->
+      {
+        ks with
+        prompt_blocks_mode = next_prompt_blocks_mode ks.prompt_blocks_mode;
+        scroll_offset = 0;
+      })
+    t
+
+let set_prompt_blocks_mode ~keeper prompt_blocks_mode t =
+  update_keeper ~keeper
+    (fun ks -> { ks with prompt_blocks_mode; scroll_offset = 0 })
+    t
+
 let slot_matches_turn_ref target_ref slot =
   match target_ref, Observed.to_option slot with
   | Some tr, Some (stored_tr, _) -> String.equal tr stored_tr
@@ -615,6 +731,61 @@ let part_slot_matches_turn_ref target_ref slot =
   | Some tr, Some (stored_tr, _, _) -> String.equal tr stored_tr
   | Some _, None | None, (Some _ | None) -> false
 
+let diff_slot_matches_pair from_ref to_ref slot =
+  match (from_ref, to_ref, Observed.to_option slot) with
+  | Some f, Some t, Some (sf, st, _) -> String.equal f sf && String.equal t st
+  | Some _, Some _, None
+  | Some _, None, (Some _ | None)
+  | None, (Some _ | None), (Some _ | None) ->
+      false
+
+let sync_prompt_diff_slot ks =
+  let from_ref = effective_compare_turn_ref ks in
+  let to_ref = selected_turn_ref ks in
+  let prompt_diff =
+    if diff_slot_matches_pair from_ref to_ref ks.prompt_diff then ks.prompt_diff
+    else Observed.unreported
+  in
+  let absent_prompt_diff_pair =
+    match (from_ref, to_ref, ks.absent_prompt_diff_pair) with
+    | Some f, Some t, Some (af, at)
+      when String.equal f af && String.equal t at ->
+        Some (af, at)
+    | Some _, Some _, (Some _ | None)
+    | Some _, None, (Some _ | None)
+    | None, (Some _ | None), (Some _ | None) ->
+        None
+  in
+  { ks with prompt_diff; absent_prompt_diff_pair }
+
+let set_compare_turn_ref ~keeper compare_turn_ref t =
+  update_keeper ~keeper
+    (fun ks ->
+      sync_prompt_diff_slot { ks with compare_turn_ref; scroll_offset = 0 })
+    t
+
+let cycle_compare_turn ~keeper t =
+  update_keeper ~keeper
+    (fun ks ->
+      let cands = compare_turn_candidates ks in
+      match cands with
+      | [] -> ks
+      | first :: _ ->
+          let cur = effective_compare_turn_ref ks in
+          let next_ref =
+            let rec find_next = function
+              | [] -> first
+              | [ _ ] -> first
+              | a :: b :: rest ->
+                  if Option.equal String.equal cur (Some a) then b
+                  else find_next (b :: rest)
+            in
+            find_next cands
+          in
+          sync_prompt_diff_slot
+            { ks with compare_turn_ref = Some next_ref; scroll_offset = 0 })
+    t
+
 let reset_turn_scoped_slots ks =
   let target_ref = selected_turn_ref ks in
   let reset_if_mismatch pred slot =
@@ -624,20 +795,24 @@ let reset_turn_scoped_slots ks =
     | Some r when Option.equal String.equal target_ref (Some r) -> Some r
     | Some _ | None -> None
   in
-  {
-    ks with
-    provider_input = reset_if_mismatch slot_matches_turn_ref ks.provider_input;
-    absent_provider_input_ref = reset_absent_ref ks.absent_provider_input_ref;
-    part_content = reset_if_mismatch part_slot_matches_turn_ref ks.part_content;
-    cache_outcome = reset_if_mismatch slot_matches_turn_ref ks.cache_outcome;
-    absent_cache_outcome_ref = reset_absent_ref ks.absent_cache_outcome_ref;
-    turn_transcript = reset_if_mismatch slot_matches_turn_ref ks.turn_transcript;
-    absent_transcript_ref = reset_absent_ref ks.absent_transcript_ref;
-    call_evidence = reset_if_mismatch slot_matches_turn_ref ks.call_evidence;
-    absent_call_evidence_ref = reset_absent_ref ks.absent_call_evidence_ref;
-    turn_flow = reset_if_mismatch slot_matches_turn_ref ks.turn_flow;
-    absent_turn_flow_ref = reset_absent_ref ks.absent_turn_flow_ref;
-  }
+  sync_prompt_diff_slot
+    {
+      ks with
+      provider_input = reset_if_mismatch slot_matches_turn_ref ks.provider_input;
+      absent_provider_input_ref = reset_absent_ref ks.absent_provider_input_ref;
+      part_content = reset_if_mismatch part_slot_matches_turn_ref ks.part_content;
+      cache_outcome = reset_if_mismatch slot_matches_turn_ref ks.cache_outcome;
+      absent_cache_outcome_ref = reset_absent_ref ks.absent_cache_outcome_ref;
+      prompt_capture = reset_if_mismatch slot_matches_turn_ref ks.prompt_capture;
+      absent_prompt_capture_ref = reset_absent_ref ks.absent_prompt_capture_ref;
+      compare_turn_ref = None;
+      turn_transcript = reset_if_mismatch slot_matches_turn_ref ks.turn_transcript;
+      absent_transcript_ref = reset_absent_ref ks.absent_transcript_ref;
+      call_evidence = reset_if_mismatch slot_matches_turn_ref ks.call_evidence;
+      absent_call_evidence_ref = reset_absent_ref ks.absent_call_evidence_ref;
+      turn_flow = reset_if_mismatch slot_matches_turn_ref ks.turn_flow;
+      absent_turn_flow_ref = reset_absent_ref ks.absent_turn_flow_ref;
+    }
 
 let step_turn ~keeper ~delta t =
   update_keeper ~keeper
@@ -909,9 +1084,131 @@ let mark_next_request_absent ~keeper t =
     (fun ks -> { ks with next_request = Observed.absent; next_request_absent = true })
     t
 
-let mark_last_prompt_absent ~keeper t =
+let mark_prompt_captures_absent ~keeper t =
   update_keeper ~keeper
-    (fun ks -> { ks with last_prompt = Observed.absent; last_prompt_absent = true })
+    (fun ks ->
+      sync_prompt_diff_slot
+        {
+          ks with
+          prompt_captures = Observed.absent;
+          prompt_captures_absent = true;
+        })
+    t
+
+let mark_prompt_capture_denied ~at ~keeper ?turn_ref ?diff_pair ~reason t =
+  update_keeper ~keeper
+    (fun ks ->
+      let ks = { ks with prompt_capture_auth_denied = true } in
+      match (turn_ref, diff_pair) with
+      | None, None ->
+          {
+            ks with
+            prompt_captures = Observed.failed ~reason ~retryable:false ~at;
+          }
+      | Some tr, None -> (
+          match selected_turn_ref ks with
+          | Some cur when not (String.equal cur tr) -> ks
+          | Some _ | None ->
+              {
+                ks with
+                prompt_capture = Observed.failed ~reason ~retryable:false ~at;
+              })
+      | None, Some (f, to_r) -> (
+          match (effective_compare_turn_ref ks, selected_turn_ref ks) with
+          | Some cf, Some ct
+            when not (String.equal cf f && String.equal ct to_r) ->
+              ks
+          | Some _, Some _ | Some _, None | None, (Some _ | None) ->
+              {
+                ks with
+                prompt_diff = Observed.failed ~reason ~retryable:false ~at;
+              })
+      | Some tr, Some (f, to_r) ->
+          let ks =
+            match selected_turn_ref ks with
+            | Some cur when not (String.equal cur tr) -> ks
+            | Some _ | None ->
+                {
+                  ks with
+                  prompt_capture = Observed.failed ~reason ~retryable:false ~at;
+                }
+          in
+          match (effective_compare_turn_ref ks, selected_turn_ref ks) with
+          | Some cf, Some ct
+            when not (String.equal cf f && String.equal ct to_r) ->
+              ks
+          | Some _, Some _ | Some _, None | None, (Some _ | None) ->
+              {
+                ks with
+                prompt_diff = Observed.failed ~reason ~retryable:false ~at;
+              })
+    t
+
+let mark_prompt_capture_absent ~keeper ~turn_ref t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        match selected_turn_ref ks with
+        | Some cur -> String.equal cur turn_ref
+        | None -> true
+      in
+      if not matches then ks
+      else
+        {
+          ks with
+          prompt_capture = Observed.absent;
+          absent_prompt_capture_ref = Some turn_ref;
+        })
+    t
+
+let mark_prompt_capture_failed ~at ~keeper ~turn_ref ~reason ~retryable t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        match selected_turn_ref ks with
+        | Some cur -> String.equal cur turn_ref
+        | None -> true
+      in
+      if not matches then ks
+      else
+        {
+          ks with
+          prompt_capture =
+            settle_failed ~reason ~retryable ~at ks.prompt_capture;
+        })
+    t
+
+let mark_prompt_diff_absent ~keeper ~from_ref ~to_ref t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        match (effective_compare_turn_ref ks, selected_turn_ref ks) with
+        | Some cf, Some ct -> String.equal cf from_ref && String.equal ct to_ref
+        | Some _, None | None, (Some _ | None) -> false
+      in
+      if not matches then ks
+      else
+        {
+          ks with
+          prompt_diff = Observed.absent;
+          absent_prompt_diff_pair = Some (from_ref, to_ref);
+        })
+    t
+
+let mark_prompt_diff_failed ~at ~keeper ~from_ref ~to_ref ~reason ~retryable t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        match (effective_compare_turn_ref ks, selected_turn_ref ks) with
+        | Some cf, Some ct -> String.equal cf from_ref && String.equal ct to_ref
+        | Some _, None | None, (Some _ | None) -> false
+      in
+      if not matches then ks
+      else
+        {
+          ks with
+          prompt_diff = settle_failed ~reason ~retryable ~at ks.prompt_diff;
+        })
     t
 
 let mark_tool_calls_absent ~keeper t =
@@ -1036,15 +1333,61 @@ let apply_next_request ~observed_at ~keeper forecast t =
       })
     t
 
-let apply_last_prompt ~observed_at ~keeper capture t =
+let apply_prompt_captures ~observed_at ~keeper index t =
   update_keeper ~keeper
     (fun ks ->
-      {
-        ks with
-        last_prompt =
-          Observed.settle (Observed.answer ~observed_at capture) ks.last_prompt;
-        last_prompt_absent = false;
-      })
+      sync_prompt_diff_slot
+        {
+          ks with
+          prompt_captures =
+            Observed.settle
+              (Observed.answer ~observed_at index)
+              ks.prompt_captures;
+          prompt_captures_absent = false;
+          prompt_capture_auth_denied = false;
+        })
+    t
+
+let apply_prompt_capture ~observed_at ~keeper ~turn_ref capture t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        match selected_turn_ref ks with
+        | Some cur -> String.equal cur turn_ref
+        | None -> true
+      in
+      if not matches then ks
+      else
+        {
+          ks with
+          prompt_capture =
+            Observed.settle
+              (Observed.answer ~observed_at (turn_ref, capture))
+              ks.prompt_capture;
+          prompt_capture_auth_denied = false;
+          absent_prompt_capture_ref = None;
+        })
+    t
+
+let apply_prompt_diff ~observed_at ~keeper ~from_ref ~to_ref diff t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        match (effective_compare_turn_ref ks, selected_turn_ref ks) with
+        | Some cf, Some ct -> String.equal cf from_ref && String.equal ct to_ref
+        | Some _, None | None, (Some _ | None) -> false
+      in
+      if not matches then ks
+      else
+        {
+          ks with
+          prompt_diff =
+            Observed.settle
+              (Observed.answer ~observed_at (from_ref, to_ref, diff))
+              ks.prompt_diff;
+          prompt_capture_auth_denied = false;
+          absent_prompt_diff_pair = None;
+        })
     t
 
 let apply_turn_transcript ~observed_at ~keeper ~turn_ref trs t =
@@ -1431,8 +1774,13 @@ let mark_stale_all t =
             part_content = Observed.invalidate ks.part_content;
             cache_outcome = Observed.invalidate ks.cache_outcome;
             next_request = Observed.invalidate ks.next_request;
-            last_prompt = Observed.invalidate ks.last_prompt;
-            last_prompt_absent = false;
+            prompt_captures = Observed.invalidate ks.prompt_captures;
+            prompt_captures_absent = false;
+            prompt_capture_auth_denied = false;
+            prompt_capture = Observed.invalidate ks.prompt_capture;
+            absent_prompt_capture_ref = None;
+            prompt_diff = Observed.invalidate ks.prompt_diff;
+            absent_prompt_diff_pair = None;
             turn_transcript = Observed.invalidate ks.turn_transcript;
             call_evidence = Observed.invalidate ks.call_evidence;
             call_evidence_auth_denied = false;
@@ -1470,8 +1818,18 @@ let mark_keeper_context_stale ~keeper t =
         turn_records = Observed.invalidate ks.turn_records;
         next_request = Observed.invalidate ks.next_request;
         next_request_absent = false;
-        last_prompt = Observed.invalidate ks.last_prompt;
-        last_prompt_absent = false;
+        prompt_captures =
+          (if ks.prompt_capture_auth_denied then ks.prompt_captures
+           else Observed.invalidate ks.prompt_captures);
+        prompt_captures_absent = false;
+        prompt_capture =
+          (if ks.prompt_capture_auth_denied then ks.prompt_capture
+           else Observed.invalidate ks.prompt_capture);
+        absent_prompt_capture_ref = None;
+        prompt_diff =
+          (if ks.prompt_capture_auth_denied then ks.prompt_diff
+           else Observed.invalidate ks.prompt_diff);
+        absent_prompt_diff_pair = None;
         turn_flow = Observed.invalidate ks.turn_flow;
         absent_turn_flow_ref = None;
         checkpoints =

@@ -88,7 +88,13 @@ type get_request =
     }
   | Get_keeper_cache_outcome of { keeper : string; turn_ref : string }
   | Get_keeper_next_request of { keeper : string }
-  | Get_keeper_last_prompt of { keeper : string }
+  | Get_keeper_prompt_captures of { keeper : string; limit : int option }
+  | Get_keeper_prompt_capture of { keeper : string; turn_ref : string }
+  | Get_keeper_prompt_diff of {
+      keeper : string;
+      from_ref : string;
+      to_ref : string;
+    }
   | Get_keeper_turn_transcript of { keeper : string; turn_ref : string }
   | Get_keeper_tool_stats of { keeper : string; window_hours : int option }
   | Get_keeper_tool_calls of {

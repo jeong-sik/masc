@@ -420,9 +420,20 @@ type http_reply =
       keeper : string;
       result : (Wire_keeper_context.next_request_forecast, http_error) result;
     }
-  | Reply_keeper_last_prompt of {
+  | Reply_keeper_prompt_captures of {
       keeper : string;
-      result : (Wire_keeper_context.last_prompt_capture, http_error) result;
+      result : (Wire_keeper_context.prompt_capture_index, http_error) result;
+    }
+  | Reply_keeper_prompt_capture of {
+      keeper : string;
+      turn_ref : string;
+      result : (Wire_keeper_context.prompt_capture, http_error) result;
+    }
+  | Reply_keeper_prompt_diff of {
+      keeper : string;
+      from_ref : string;
+      to_ref : string;
+      result : (Wire_keeper_context.prompt_diff, http_error) result;
     }
   | Reply_keeper_turn_transcript of {
       keeper : string;

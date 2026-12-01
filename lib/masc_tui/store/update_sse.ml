@@ -1466,9 +1466,10 @@ let allow_stream_takeover ~keeper ~request_id (m : Model.t) =
         | Some _, None -> false
         | None, None -> not b.active)
 
-(* What a /btw cancelled while queued shows: no turn ran, so there is no
-   answer and no server message. *)
-let btw_cancelled_reason = "Cancelled before it ran"
+(* What a /btw still waiting for its answer shows when cancelled while
+   queued: before any turn, or between a continuation's turns that gave no
+   answer (a gate wait, a retry). The server sends no message. *)
+let btw_cancelled_reason = "Cancelled"
 
 let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
     (m : Model.t) =

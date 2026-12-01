@@ -119,7 +119,7 @@ describe('workspaces/infra', () => {
       await flushUi(40)
       expect(container.querySelector('[data-testid="sandbox-probe-state"]')?.textContent).toContain('fresh')
     } finally {
-      controller.close()
+      try { controller.close() } catch { /* observer may have cancelled the body on an invalid handshake */ }
       await stream
     }
   })

@@ -230,10 +230,11 @@ let resolve_entry
   =
   let decision_str = approval_decision_to_string decision in
   Log.Keeper.info
-    "HITL_APPROVAL_RESOLVED: id=%s keeper=%s tool=%s decision=%s"
+    "HITL_APPROVAL_RESOLVED: id=%s keeper=%s tool=%s decision_source=%s decision=%s"
     entry.id
     entry.keeper_name
     entry.tool_name
+    (decision_source_to_string source)
     decision_str;
   let resolved_receipt =
     record_resolution_row

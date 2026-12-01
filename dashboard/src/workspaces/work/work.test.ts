@@ -1425,11 +1425,11 @@ describe('workspaces/work', () => {
     expect(verificationReads).toEqual(['first', 'second'])
   })
 
-  it('says a recorded Gate decision in the word of the button that makes it', async () => {
-    const resolved = (id: string, decision: 'approve' | 'reject') => ({
+  it('renders Gate decision labels and distinguishes recorded decision sources', async () => {
+    const resolved = (id: string, decision: 'approve' | 'reject', source?: string) => ({
       id, keeper_name: 'fixture-sender', tool_name: 'fixture-tool', decision_kind: decision,
-      decision_source: 'human_operator', decision_reason: decision === 'reject' ? 'not now' : null,
-      actor: 'op-1', resolved_at: Date.now() / 1000 - 60,
+      decision_source: source, decision_reason: decision === 'reject' ? 'not now' : null,
+      actor: 'fixture-actor', resolved_at: Date.now() / 1000 - 60,
     })
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
@@ -1438,7 +1438,12 @@ describe('workspaces/work', () => {
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({
           approval_queue: [],
-          recent_resolved: [resolved('res-approve', 'approve'), resolved('res-reject', 'reject')],
+          recent_resolved: [
+            resolved('human', 'approve', 'human_operator'),
+            resolved('auto', 'reject', 'auto_judge'),
+            resolved('policy', 'approve', 'always_allowed'),
+            resolved('unknown', 'approve'),
+          ],
         }))
       }
       if (url.startsWith('/api/v1/dashboard/planning')) return Promise.resolve(jsonResponse({ goals: [], tasks: [] }))
@@ -1452,7 +1457,12 @@ describe('workspaces/work', () => {
     await flushUi()
 
     const decisions = [...container.querySelectorAll('.wk-badge--ok, .wk-badge--err')].map((badge) => badge.textContent?.trim())
-    expect(decisions.sort()).toEqual(['거절', '승인'])
+    expect(decisions.sort()).toEqual(['거절', '승인', '승인', '승인'])
+    expect(container.querySelector('.wk-badge--brass')?.textContent?.trim()).toBe('Human')
+    expect(container.querySelector('.wk-badge--info')?.textContent?.trim()).toBe('Auto Judge')
+    expect(container.querySelector('.wk-badge--idle')?.textContent?.trim()).toBe('Always Allowed')
+    expect(container.textContent).toContain('판단 주체 미확인')
+    expect(container.textContent).toContain('not now')
     expect(container.textContent).not.toMatch(/\b(approve|reject)\b/)
   })
 

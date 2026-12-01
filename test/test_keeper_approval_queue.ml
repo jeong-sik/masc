@@ -7472,6 +7472,43 @@ let test_resolved_audit_event_carries_judge_evidence () =
            (row |> member "exact_attempt"))
 ;;
 
+let test_resolution_log_carries_decision_source () =
+  let base_path = temp_dir () in
+  let keeper_name = "queue-decision-source" in
+  Fun.protect
+    ~finally:(fun () ->
+      AQ.For_testing.reset_runtime_state ();
+      cleanup_dir base_path)
+    (fun () ->
+       ignore (install_exn ~base_path);
+       List.iter
+         (fun (source, expected) ->
+            let input = `Assoc [ "target", `String expected ] in
+            let id = submit ~base_path ~keeper_name ~input in
+            (match
+               AQ.resolve_with_policy
+                 ~base_path
+                 ~id
+                 ~decision:Rule_types.Decision.Approve
+                 ~source
+                 ~created_by:"resolver"
+                 ()
+             with
+             | Ok _ -> ()
+             | Error error -> Alcotest.fail (AQ.resolve_error_to_string error));
+            let prefix = Printf.sprintf "HITL_APPROVAL_RESOLVED: id=%s " id in
+            let matches (entry : Log.Ring.entry) =
+              String.starts_with ~prefix entry.message
+            in
+            match List.find_opt matches (Log.Ring.recent ~module_filter:"Keeper" ()) with
+            | None -> Alcotest.failf "resolution log missing for %s" expected
+            | Some entry ->
+              Alcotest.(check bool) expected true
+                (String_util.contains_substring entry.message
+                   (" decision_source=" ^ expected ^ " ")))
+         [ Rule_types.Human_operator, "human_operator"; Rule_types.Auto_judge, "auto_judge" ])
+;;
+
 (* RFC main-domain-scheduler-latency §8.5 P4e: a mutation appends the rows
    it changed instead of rewriting the snapshot. The snapshot file lags, the
    log carries the difference, and a restart loads both. *)
@@ -7915,6 +7952,10 @@ let () =
             "resolved audit event carries judge evidence"
             `Quick
             test_resolved_audit_event_carries_judge_evidence
+        ; Alcotest.test_case
+            "resolution log carries the decision source"
+            `Quick
+            test_resolution_log_carries_decision_source
         ; Alcotest.test_case
             "expired rule reapproval reaches Gate and HTTP readback"
             `Quick

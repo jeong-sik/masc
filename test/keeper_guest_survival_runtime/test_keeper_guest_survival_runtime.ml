@@ -1838,6 +1838,17 @@ let with_fixture use =
     Unix.chmod (Filename.concat bin "container") 0o700;
     Unix.putenv "PATH" (bin ^ ":" ^ previous_path);
     write (Filename.concat root "calls") ""; write (Filename.concat root "requests") "";
+    (* Pre-seed legacy work/build volumes so the Apple resolution takes the
+       [Legacy] branch: claims helper runs and the volume checks see legacy
+       names, which post-#54406 production does not do for fresh hosts. *)
+    (let volume_file name =
+       let bytes = Bytes.make 2048 '\000' in
+       Bytes.set_uint16_le bytes (1024 + 0x38) 0xEF53;
+       write (Filename.concat root (name ^ ".img")) (Bytes.to_string bytes)
+     in
+     let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+     let build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+     volume_file work; volume_file build);
     use root)
 
 let step root operation =

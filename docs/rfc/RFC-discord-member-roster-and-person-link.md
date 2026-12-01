@@ -147,7 +147,7 @@ type link_event =
 **동시에 온 요청**
 
 - 서버가 하나여도 HTTP 요청 둘은 겹쳐요. 한 계정을 서로 다른 인물에 연결하는 두 요청이 둘 다 "아직 연결 안 됨"을 확인할 수 있어요.
-- 그래서 지금 상태로 검증하는 일, append, 초기화는 모두 writer 하나의 구간에서 차례로 해요. append 는 검증할 때 읽은 cursor 와 같을 때만 써요(`Fs_compat.append_private_jsonl_durable_locked_at_cursor_result`). cursor 에는 파일 identity 가 들어 있어서, 파일이 바뀌었는데 길이만 같은 경우를 같은 파일로 보지 않아요. 비슷한 선례는 `lib/auth/authz_jsonl_file.mli` 예요. 디스크에 확정한 뒤에만 성공을 답해요.
+- 그래서 지금 상태로 검증하는 일(파일 읽기 포함), append, 초기화는 모두 writer 하나의 구간에서 차례로 해요. append 는 파일 끝이 검증할 때 읽은 마지막 개행 위치와 같을 때만 써요(`Fs_compat.append_private_jsonl_durable_locked_at_end_offset_result`). 이 함수는 그 뒤에 남은 잘린 꼬리를 잘라내고 써요. 위치 숫자만 비교해도 되는 것은, 파일을 바꾸는 초기화도 같은 구간 안에서만 일어나서 읽은 파일과 쓰는 파일이 달라지지 않기 때문이에요. 파일 identity 까지 비교하는 cursor 방식은 잘린 꼬리를 만나면 자르지 않고 실패해서 쓰지 않아요. 비슷한 선례는 `lib/auth/authz_jsonl_file.mli` 예요. 디스크에 확정한 뒤에만 성공을 답해요.
 
 **읽기는 닫힌 채로 실패해요**
 

@@ -8616,7 +8616,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
   match k.keeper_memory_subview with
   | Knowledge_store.Kmem_diff_flow -> []
   | Knowledge_store.Kmem_health ->
-      push ~tone:Line_section ("Memory Health: " ^ name ^ "");
+      push ~tone:Line_section ("Memory Health: " ^ name);
       (match Knowledge_store.memory_health_for_keeper ~keeper:name k with
       | None -> push "  (no health observation for this keeper yet)"
       | Some row ->
@@ -8784,7 +8784,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
               src_facts));
       List.rev !lines
   | Knowledge_store.Kmem_journal ->
-      push ~tone:Line_section ("Memory Journal & Activity: " ^ name ^ "");
+      push ~tone:Line_section ("Memory Journal & Activity: " ^ name);
       (match Knowledge_store.memory_journal_for_keeper ~keeper:name k with
       | None -> (
           match k.keeper_memory_journal with
@@ -8947,7 +8947,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   let push_all ?(tone = Line_plain) xs =
     List.iter (fun s -> push ~tone s) xs
   in
-  push ~tone:Line_section ("Keeper Identity: " ^ name ^ "");
+  push ~tone:Line_section ("Keeper Identity: " ^ name);
   if ks.oauth_auth_denied then
     push ~tone:Line_warn
       "  [CanAdmin required] OAuth identity endpoints returned 401/403";

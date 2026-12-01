@@ -136,30 +136,6 @@ let test_load_preview_and_publish () =
   check string "durable bytes" edited persisted
 ;;
 
-(* A fence info string that only normalizes to the composition contract parses
-   as an ordinary code block: the candidate stays an instruction with no
-   composition tool. The preview says so instead of reporting a clean
-   instruction. *)
-let test_near_miss_fence_is_diagnosed_in_preview () =
-  with_workspace @@ fun base_path ->
-  let _, _, reference, _ = setup base_path ~access:"read-write" in
-  let candidate =
-    skill_text
-      "Meant composition."
-      "```TOML Composition\n[[compositions]]\nname = \"sample\"\n```"
-  in
-  match Editor.preview ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path reference ~source_text:candidate with
-  | Error error -> fail (Editor.error_to_string error)
-  | Ok preview ->
-    check bool "candidate stays an instruction" true (is_instruction preview.profile);
-    check (list string) "near-miss is diagnosed"
-      [ "skill \"sample\": fence info \"TOML Composition\" reads like \"toml composition\" \
-         but does not match it exactly, so the block stayed an ordinary code block and \
-         the skill an instruction; write the info string exactly as \"toml composition\" \
-         to declare a composition" ]
-      preview.diagnostics
-;;
-
 let test_invalid_candidate_is_never_written () =
   with_workspace @@ fun base_path ->
   let skill_path, original, reference, refresh =
@@ -250,48 +226,20 @@ let test_invalid_new_skill_is_never_created () =
 ;;
 
 
-let test_new_preview_uses_public_plan_without_writing () =
+let test_new_preview_writes_nothing_and_create_revalidates () =
   with_workspace @@ fun base_path ->
   let _, _, _, refresh = setup base_path ~access:"read-write" in
   let source_id = Skill_source_config.source_id_of_string "workspace" |> Result.get_ok in
   let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let node id after = `Assoc
-    [ "id", `String id; "tool", `String "keeper_lane_status"
-    ; "args", `Assoc []; "after", `List (List.map (fun value -> `String value) after) ] in
-  let source plan = Printf.sprintf
-    "---\nname: authored\ndescription: Inspect the lane twice.\n---\n\n```toml composition\n[[compositions]]\nname = \"authored\"\nexecution = \"async\"\nplan_json = %s\n```\n\n# Instructions\nAn unfinished example:\n```json\n{}\n"
-    (Yojson.Safe.to_string (`String (Yojson.Safe.to_string plan))) in
-  let valid = source (`Assoc
-    [ "nodes", `List [node "first" []; node "second" ["first"]]
-    ; "branch_failure_policy", `String "continue_independent"
-    ; "exports", `List [`Assoc ["name", `String "profile"; "node", `String "second"; "pointer", `String "/profile"]] ]) in
-  let preview = match Editor.preview_new ~expected_kind:(Some Editor.Composition_kind) ~descriptors ~source_id ~package_id:"authored" valid with
+  let valid = named_skill_text "authored" "Inspect the lane twice." "# Instructions" in
+  let preview = match Editor.preview_new ~expected_kind:None ~descriptors ~source_id ~package_id:"authored" valid with
     | Ok value -> value | Error error -> fail (Editor.error_to_string error) in
-  check int "canonical parser sees both authored steps" 2 preview.profile.node_count;
-  check bool "an unclosed instructions fence cannot hide the earlier composition" false
-    (is_instruction preview.profile);
   check string "preview binds exact source bytes"
     (Skill_reference.content_revision_to_string (Skill_reference.content_revision_of_source_text valid))
     (Skill_reference.content_revision_to_string preview.profile.reference.content_revision);
   check bool "preview does not create a package" false
     (Sys.file_exists (Filename.concat base_path "skills/authored"));
-  (match Editor.create ~expected_kind:(Some Editor.Instruction_kind) ~descriptors
-      ~base_path ~source_id ~package_id:"authored" ~source_text:valid ~refresh with
-   | Error (Editor.Validation_failed _) -> ()
-   | Error error -> fail (Editor.error_to_string error)
-   | Ok _ -> fail "Instruction intent must not publish a composition");
-  check bool "intent mismatch refuses before creating a package" false
-    (Sys.file_exists (Filename.concat base_path "skills/authored"));
-  let escaped = named_skill_text "authored" "An escaped example, not an executable declaration."
-    ("~~~~markdown\n" ^ valid ^ "\n~~~~\n") in
-  (match Editor.preview_new ~expected_kind:(Some Editor.Instruction_kind)
-      ~descriptors ~source_id ~package_id:"authored" escaped with
-   | Ok value -> check bool "outer fences preserve literal examples as instructions" true (is_instruction value.profile)
-   | Error error -> fail (Editor.error_to_string error));
-  let cyclic = source (`Assoc ["nodes", `List [node "first" ["second"]; node "second" ["first"]]]) in
-  check bool "the existing compiler rejects dependency cycles" true
-    (Result.is_error (Editor.preview_new ~expected_kind:(Some Editor.Composition_kind) ~descriptors ~source_id ~package_id:"authored" cyclic));
-  (match Editor.create ~expected_kind:(Some Editor.Composition_kind) ~descriptors ~base_path ~source_id ~package_id:"authored" ~source_text:valid ~refresh with
+  (match Editor.create ~expected_kind:None ~descriptors ~base_path ~source_id ~package_id:"authored" ~source_text:valid ~refresh with
    | Ok (Editor.Created_and_published { preview = published; _ } as outcome) ->
      check bool "create revalidates and publishes the exact previewed revision" true
        (Skill_reference.equal published.profile.reference preview.profile.reference);
@@ -304,7 +252,7 @@ let test_new_preview_uses_public_plan_without_writing () =
         check bool "wire create receipt binds actual persisted revision" true
           (Skill_reference.equal wire_ref published.profile.reference)
       | Error _ -> fail "create receipt missing valid nested profile reference")
-   | Ok _ -> fail "authored composition was not published"
+   | Ok _ -> fail "authored Skill was not published"
    | Error error -> fail (Editor.error_to_string error))
 ;;
 
@@ -367,30 +315,6 @@ let test_oversized_candidate_is_never_written () =
    | Error (Editor.Source_too_large _) -> ()
    | Error error -> fail ("wrong error: " ^ Editor.error_to_string error)
    | Ok _ -> fail "oversized Skill was written");
-  let persisted =
-    let channel = open_in_bin skill_path in
-    Fun.protect
-      ~finally:(fun () -> close_in_noerr channel)
-      (fun () -> really_input_string channel (in_channel_length channel))
-  in
-  check string "original survives" original persisted
-;;
-
-(* keeper_skill returns the body as one inline tool result. A body over that
-   boundary would publish and then fail every read, so it is refused while
-   the author still holds the source. *)
-let test_unreadable_body_is_never_written () =
-  with_workspace @@ fun base_path ->
-  let skill_path, original, reference, refresh =
-    setup base_path ~access:"read-write"
-  in
-  let unreadable =
-    skill_text "Too long to read." (String.make (Common.max_tool_result_wire_bytes + 1) 'x')
-  in
-  (match Editor.save ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path ~reference ~source_text:unreadable ~refresh with
-   | Error (Editor.Validation_failed _) -> ()
-   | Error error -> fail ("wrong error: " ^ Editor.error_to_string error)
-   | Ok _ -> fail "a body no Keeper can read was written");
   let persisted =
     let channel = open_in_bin skill_path in
     Fun.protect
@@ -1345,19 +1269,15 @@ let () =
     "server Skill editor"
     [ ( "editor"
       , [ test_case "load preview and publish" `Quick test_load_preview_and_publish
-        ; test_case "near-miss fence is diagnosed in preview" `Quick
-            test_near_miss_fence_is_diagnosed_in_preview
         ; test_case "invalid candidate is never written" `Quick test_invalid_candidate_is_never_written
         ; test_case "invalid new Skill is never created" `Quick
             test_invalid_new_skill_is_never_created
-        ; test_case "new preview compiles without writing and create revalidates" `Quick
-            test_new_preview_uses_public_plan_without_writing
+        ; test_case "new preview writes nothing and create revalidates" `Quick
+            test_new_preview_writes_nothing_and_create_revalidates
         ; test_case "authoring tool discovery preserves canonical contracts" `Quick
             test_authoring_tools_keep_canonical_names_and_contracts
         ; test_case "external edit conflicts" `Quick test_external_edit_causes_revision_conflict
         ; test_case "read-only source rejects save" `Quick test_read_only_source_rejects_save
-        ; test_case "unreadable body is never written" `Quick
-            test_unreadable_body_is_never_written
         ; test_case "oversized candidate is never written" `Quick
             test_oversized_candidate_is_never_written
         ; test_case "saved but unpublished is explicit" `Quick

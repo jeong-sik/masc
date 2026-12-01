@@ -158,7 +158,6 @@ type http_reply =
   | Reply_asks of (Wire_work.ask_row list, http_error) result
   | Reply_tool_approvals of
       (Wire_work.held_tool_approval list, http_error) result
-  | Reply_gate_pending of (Wire_work.gate_pending list, http_error) result
   | Reply_candle_ledger of (Wire_work.candle_ledger, http_error) result
   | Reply_work_mutation of {
       label : Say.t;

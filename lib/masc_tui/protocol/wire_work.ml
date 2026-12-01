@@ -1687,24 +1687,6 @@ let decode_gate_pending json =
   let* phase = required_nonblank_string json "phase" in
   Ok { id; keeper; tool_name; input_preview; waiting_s; phase }
 
-(* Dashboard_gate.dashboard_json sends approval_queue = null with
-   approval_queue_state.state = "unavailable" when the queue store cannot be
-   read. That is a failed read, not an empty queue: Keepers may be waiting on
-   approvals the store holds. *)
-let decode_gate_pending_list json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* queue_state = required_object_field body "approval_queue_state" in
-  let* state = required_nonblank_string queue_state "state" in
-  match state with
-  | "ready" ->
-      let* items = required_list_field body "approval_queue" in
-      decode_list "approval_queue" decode_gate_pending items
-  | "unavailable" ->
-      let* title = required_nonblank_string queue_state "title" in
-      let* detail = required_nonblank_string queue_state "operator_detail" in
-      Error (title ^ ": " ^ detail)
-  | other -> Error (Printf.sprintf "unknown approval_queue_state %S" other)
-
 let decode_ask_answers json =
   let* items = match json with
     | `List items -> Ok items

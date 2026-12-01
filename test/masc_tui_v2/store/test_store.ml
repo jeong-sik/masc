@@ -18227,18 +18227,25 @@ let test_ux_sweep_12_fixes () =
     (Some "gate:gate-b2")
     (Option.map (fun (e : Attention.entry) -> e.id)
        (Model.fast_approval_strip_item m_f_restored));
+  let gate_snapshot pending : Wire_work.gate_snapshot =
+    { generated_at = None; pending; pending_error = None; retry_meta = [];
+      rules = []; rules_error = None; recent_resolved = [];
+      recent_resolved_error = None; recent_resolved_partial = false; hitl = None }
+  in
   let m_inventory =
     let work =
       m_f_detail.work
       |> Work_store.apply_tool_approvals ~observed_at:t0 [ ta0 ]
-      |> Work_store.apply_gate_pending ~observed_at:t0 [ g_beta1; g_beta2 ]
+      |> Work_store.apply_gate_snapshot ~observed_at:t0
+           (gate_snapshot [ g_beta1; g_beta2 ])
     in
     Model.rebuild_attention { m_f_detail with work }
   in
   let m_f_gone, _ =
     Update.step ~now:t0 m_inventory
       (Msg.Http_reply
-         { epoch = m_inventory.epoch; reply = Msg.Reply_gate_pending (Ok [ g_beta1 ]) })
+         { epoch = m_inventory.epoch;
+           reply = Msg.Reply_gate_snapshot (Ok (gate_snapshot [ g_beta1 ])) })
   in
   check_disarmed "server removes the selected Beta row" m_f_gone;
   let m_f_moved, _ = step m_f_gone (mk_key Keymap.Input.Down) in

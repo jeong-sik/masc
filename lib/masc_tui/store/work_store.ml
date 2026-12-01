@@ -312,13 +312,6 @@ let apply_tool_approvals ~observed_at tool_approvals t =
       Observed.settle (Observed.answer ~observed_at tool_approvals) t.tool_approvals;
   }
 
-let apply_gate_pending ~observed_at gate_pending t =
-  {
-    t with
-    gate_pending =
-      Observed.settle (Observed.answer ~observed_at gate_pending) t.gate_pending;
-  }
-
 let apply_candle_ledger ~observed_at candle_ledger t =
   {
     t with

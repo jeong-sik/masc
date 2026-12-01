@@ -22,6 +22,11 @@ let measured_context ratio : Wire_fleet.context_reading =
 let t0 = Clock.Mono.of_ns 1_000_000_000L
 let obs v = Observed.known ~observed_at:t0 v
 
+let gate_snapshot pending : Wire_work.gate_snapshot =
+  { generated_at = None; pending; pending_error = None; retry_meta = [];
+    rules = []; rules_error = None; recent_resolved = [];
+    recent_resolved_error = None; recent_resolved_partial = false; hitl = None }
+
 let mk_key ?(ctrl = false) ?(alt = false) ?(shift = false) key :
     Keymap.Input.key_event =
   { key; mods = { Keymap.Input.ctrl; alt; shift } }
@@ -492,7 +497,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     |> Work_store.apply_schedules ~observed_at:t0 (schedules, None)
     |> Work_store.apply_asks ~observed_at:t0 asks
     |> Work_store.apply_tool_approvals ~observed_at:t0 tool_approvals
-    |> Work_store.apply_gate_pending ~observed_at:t0 gate_pending
+    |> Work_store.apply_gate_snapshot ~observed_at:t0 (gate_snapshot gate_pending)
     |> Work_store.apply_candle_ledger ~observed_at:t0 candle_ledger
   in
   let posts =
@@ -2497,7 +2502,7 @@ let test_journeys_tab_multipane_dives_safety () =
         base.work
         |> Work_store.apply_asks ~observed_at:t0 asks
         |> Work_store.apply_tool_approvals ~observed_at:t0 tool_approvals
-        |> Work_store.apply_gate_pending ~observed_at:t0 gates
+        |> Work_store.apply_gate_snapshot ~observed_at:t0 (gate_snapshot gates)
         |> Work_store.set_tab Nav.Work_inbox;
     }
     |> Model.rebuild_attention

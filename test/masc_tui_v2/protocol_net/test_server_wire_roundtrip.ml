@@ -535,25 +535,29 @@ let test_gate_queue_state_roundtrip () =
   let gate ~queue ~state =
     `Assoc [ ("approval_queue", queue); ("approval_queue_state", state) ]
   in
-  (match
-     Wire_work.decode_gate_pending_list
-       (gate ~queue:(`List []) ~state:Queue_result.approval_queue_ready_state_json)
-   with
-  | Ok [] -> ()
-  | Ok _ -> Alcotest.fail "ready empty queue decodes to no rows"
-  | Error e -> Alcotest.fail ("ready gate decode failed: " ^ e));
-  match
-    Wire_work.decode_gate_pending_list
+  let decode json =
+    match Wire_work.decode_gate_snapshot json with
+    | Ok snapshot -> snapshot
+    | Error error -> Alcotest.fail ("gate snapshot decode failed: " ^ error)
+  in
+  let ready =
+    decode (gate ~queue:(`List []) ~state:Queue_result.approval_queue_ready_state_json)
+  in
+  Alcotest.(check int) "ready queue has no rows" 0 (List.length ready.pending);
+  Alcotest.(check (option string)) "ready queue has no error" None ready.pending_error;
+  let unavailable =
+    decode
       (gate ~queue:`Null
          ~state:
            (Queue_result.approval_queue_unavailable_state_json
               { Queue_result.path = "/srv/masc/.masc/approvals"; reason = "corrupt" }))
-  with
-  | Error reason ->
+  in
+  match unavailable.pending_error with
+  | Some reason ->
       Alcotest.(check bool) "failure names the server's title" true
         (String.starts_with
            ~prefix:Queue_result.approval_queue_unavailable_title reason)
-  | Ok _ -> Alcotest.fail "an unavailable queue must not decode as empty"
+  | None -> Alcotest.fail "the snapshot must retain the queue failure"
 
 (* POST /api/v1/keepers/chat/stream: a follow-up carries no admission intent,
    so the server queues it behind the running turn. A steer names only the
@@ -2298,7 +2302,7 @@ let () =
         [
           Alcotest.test_case "schedule wake record -> decode_schedules_snapshot"
             `Quick test_schedule_wake_roundtrip;
-          Alcotest.test_case "approval queue state -> decode_gate_pending_list"
+          Alcotest.test_case "approval queue state survives snapshot decoding"
             `Quick test_gate_queue_state_roundtrip;
           Alcotest.test_case
             "goal transition body -> validate_expected_workspace" `Quick

@@ -6,10 +6,10 @@ open Result.Syntax
 include Runtime_acp_driver
 include Runtime_acp_profile
 
-(* Public printers include this module name in their output. Re-exporting the
-   representations here keeps those diagnostics stable and checks each constructor
-   against the closed driver type. *)
-type driver = Runtime_acp_driver.driver =
+(* With a local open in each manifest, deriving.show uses this public module
+   name for the constructor in diagnostics. The type equations keep these
+   representations identical to the closed driver types. *)
+type driver = Runtime_acp_driver.(driver) =
   | Antigravity
   | Kimi_code
   | Mistral_vibe
@@ -17,22 +17,22 @@ type driver = Runtime_acp_driver.driver =
   | Grok_build
 [@@deriving show]
 
-type contributor_mode = Runtime_acp_driver.contributor_mode =
+type contributor_mode = Runtime_acp_driver.(contributor_mode) =
   | Contributor_off
   | Contributor_on
 [@@deriving show]
 
-type model_selection = Runtime_acp_driver.model_selection =
+type model_selection = Runtime_acp_driver.(model_selection) =
   | Keep_cli_default
   | Explicit_model of string
 [@@deriving show]
 
-type mcp_server_isolation = Runtime_acp_driver.mcp_server_isolation =
+type mcp_server_isolation = Runtime_acp_driver.(mcp_server_isolation) =
   | Single_pinned_server of string
   | Shared_or_multi_server
 [@@deriving show]
 
-type mcp_identifier_syntax = Runtime_acp_driver.mcp_identifier_syntax =
+type mcp_identifier_syntax = Runtime_acp_driver.(mcp_identifier_syntax) =
   | Mcp_call_wrapper
   | Mcp_paren_wrapper
   | Mcp_double_underscore

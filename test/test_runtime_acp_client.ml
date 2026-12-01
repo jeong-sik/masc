@@ -2,6 +2,8 @@ open Alcotest
 open Masc
 
 let test_driver_profiles () =
+  check string "public driver diagnostic" "Runtime_acp_client.Antigravity"
+    (Runtime_acp_client.show_driver Antigravity);
   check int "five ACP drivers" 5 (List.length Runtime_acp_client.all_drivers);
   List.iter
     (fun driver ->

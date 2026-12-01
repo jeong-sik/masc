@@ -387,16 +387,6 @@
     }
   },
   {
-    "case": "of_custom MASC_EVENT",
-    "frame": {
-      "metadata": { "masc": { "threadId": "default" } },
-      "name": "masc.MASC_EVENT",
-      "timestamp": 1795821563250,
-      "type": "CUSTOM",
-      "value": { "type": "task_updated" }
-    }
-  },
-  {
     "case": "projected masc.KEEPER_TURN_STARTED",
     "frame": {
       "metadata": {

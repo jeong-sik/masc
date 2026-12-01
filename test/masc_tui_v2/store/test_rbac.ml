@@ -5193,6 +5193,72 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     (pk_after_stray_k1.turn_in_flight = Some ("k2", "first prompt")
      && Option.is_none pk_after_k2_done.turn_in_flight);
 
+  let press m key = Update.step ~now:t1 m (Msg.Key_event (char_key key)) in
+  let m_delete_armed, _ = press m_turn_sent "d" in
+  let m_pending, cmds_delete = press m_delete_armed "d" in
+  Alcotest.(check bool) "turn and delete are both awaiting a reply" true
+    (Option.is_some m_pending.personal_keepers.turn_in_flight
+     && Option.is_some m_pending.personal_keepers.delete_in_flight
+     && has_delete_cmd cmds_delete);
+  let m_same_epoch, _ = press m_pending "r" in
+  Alcotest.(check bool) "view refresh keeps mutation guards in the same epoch" true
+    (Epoch.equal m_pending.epoch m_same_epoch.epoch
+     && m_same_epoch.personal_keepers.turn_in_flight
+        = m_pending.personal_keepers.turn_in_flight
+     && m_same_epoch.personal_keepers.delete_in_flight
+        = m_pending.personal_keepers.delete_in_flight);
+  let m_account, _ = Update_nav.open_overlay m_pending Nav.Account in
+  let m_reconnect, _ = press m_account "r" in
+  Alcotest.(check bool) "account re-handshake releases both guards with a warning" true
+    (not (Epoch.equal m_pending.epoch m_reconnect.epoch)
+     && Option.is_none m_reconnect.personal_keepers.turn_in_flight
+     && Option.is_none m_reconnect.personal_keepers.delete_in_flight
+     && is_warning_toast m_reconnect);
+  let m_after_old_replies =
+    List.fold_left
+      (fun model reply ->
+        let next, cmds =
+          Update.step ~now:t1 model (Msg.Http_reply { epoch = m_pending.epoch; reply })
+        in
+        Alcotest.(check bool) "old-epoch mutation reply emits no recovery commands" true
+          (cmds = []);
+        next)
+      m_reconnect
+      [ Msg.Reply_auth_keeper_turn
+          { keeper_id = "k2"; message = ko_msg; result = Error (Msg.Transport Health.Timeout) }
+      ; Msg.Reply_auth_keeper_conversation_delete
+          { keeper_id = "k2"; conversation_id = "conv-k2";
+            result = Error (Msg.Transport Health.Timeout) }
+      ]
+  in
+  let m_healthy, _ =
+    Update.step ~now:t1 m_after_old_replies
+      (Msg.Server_health_result
+         { epoch = m_after_old_replies.epoch;
+           result = Ok (sample_health ~mode:Rbac.Multi_account ()) })
+  in
+  let whoami : Wire_common.auth_whoami =
+    { principal = { kind = Rbac.Human; id = "usr-worker" };
+      role = Rbac.Worker;
+      binding = { kind = Rbac.Pat; id = "pat-2" } }
+  in
+  let m_reauthed, cmds_reauthed =
+    Update.step ~now:t1 m_healthy
+      (Msg.Http_reply { epoch = m_healthy.epoch; reply = Msg.Reply_auth_whoami (Ok whoami) })
+  in
+  Alcotest.(check bool) "same-account handshake rereads the selected Keeper" true
+    (Rbac.is_authenticated m_reauthed.auth_session
+     && has_conv_reload ~keeper_id:"k2" cmds_reauthed);
+  let m_after_account, _ =
+    Update.step ~now:t1 m_reauthed
+      (Msg.Key_event { key = Keymap.Input.Escape; mods = Keymap.Input.no_mods })
+  in
+  let m_can_send, _ = press m_after_account "s" in
+  let m_armed_again, _ = press m_after_account "d" in
+  let _, cmds_can_delete = press m_armed_again "d" in
+  Alcotest.(check bool) "turn and delete are available after reauthentication" true
+    (Option.is_some m_can_send.inline_modal && has_delete_cmd cmds_can_delete);
+
   (* Session epoch purge on token swap / revert / identity change completely empties personal_keepers *)
   let m_eph_with_del =
     {

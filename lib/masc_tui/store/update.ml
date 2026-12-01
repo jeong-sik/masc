@@ -715,6 +715,8 @@ let clear_work_reads (work : Work_store.t) =
    - Chat stream frames carry the epoch they were sent in, and the guard
      drops them from now on. Each open chat request waits for the history
      instead, the way a stream that closed without a terminal does.
+   - Personal Keeper mutations also lose their replies. Release their guards
+     and reconcile the conversation after the handshake.
    - The same Keeper and path can name a file in another workspace, so the
      File inspector forgets its body and reads again. *)
 let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
@@ -787,34 +789,50 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         }
       else infra
     in
-    {
-      after with
-      infra =
-        Infra_store.detach_keeper_sandbox_reads infra
-        |> Infra_store.drop_file_peek_content;
-      fleet =
-        Fleet_store.detach_chat_streams
-          { after.fleet with worked = Fleet_store.String_map.empty }
-        |> Fleet_store.clear_turn_preview_updates;
-      drafts = Drafts.detach_streams ~now after.drafts;
-      attention = Attention.clear_all_in_flight after.attention;
-      work = clear_work_reads after.work |> Work_store.detach_harness;
-      nav;
-      inline_modal;
-      ask_modal;
-      config = Config_store.clear_in_flight after.config;
-      knowledge;
-      runtime;
-      keeper_context =
-        Keeper_context_store.clear_epoch_logins after.keeper_context;
-      keeper_resume_op_ids = [];
-      account = Account_store.disarm_clear_token after.account;
-      personal_keepers =
-        Personal_keepers_store.disarm_delete after.personal_keepers;
-      (* A first [U] asked about a target of the epoch that just ended. *)
-      unbind_armed = None;
-    }
-    |> Model.disarm_keeper_stop
+    let pk = after.personal_keepers in
+    let outcome_unknown =
+      Option.is_some pk.turn_in_flight || Option.is_some pk.delete_in_flight
+    in
+    let personal_keepers =
+      if outcome_unknown then Personal_keepers_store.detach_epoch_mutations pk
+      else Personal_keepers_store.disarm_delete pk
+    in
+    let next =
+      {
+        after with
+        infra =
+          Infra_store.detach_keeper_sandbox_reads infra
+          |> Infra_store.drop_file_peek_content;
+        fleet =
+          Fleet_store.detach_chat_streams
+            { after.fleet with worked = Fleet_store.String_map.empty }
+          |> Fleet_store.clear_turn_preview_updates;
+        drafts = Drafts.detach_streams ~now after.drafts;
+        attention = Attention.clear_all_in_flight after.attention;
+        work = clear_work_reads after.work |> Work_store.detach_harness;
+        nav;
+        inline_modal;
+        ask_modal;
+        config = Config_store.clear_in_flight after.config;
+        knowledge;
+        runtime;
+        keeper_context =
+          Keeper_context_store.clear_epoch_logins after.keeper_context;
+        keeper_resume_op_ids = [];
+        account = Account_store.disarm_clear_token after.account;
+        personal_keepers;
+        (* A first [U] asked about a target of the epoch that just ended. *)
+        unbind_armed = None;
+      }
+      |> Model.disarm_keeper_stop
+    in
+    if outcome_unknown then
+      Model.with_toast ~now ~level:Model.Toast_warning
+        (Say.make
+           ~ko:"개인 Keeper 요청의 결과를 확인하지 못했습니다. 세션을 다시 확인한 뒤 대화를 확인하세요."
+           ~en:"A Personal Keeper request has an unconfirmed outcome. Check the conversation after reconnecting.")
+        next
+    else next
 
 (* The view planner only returns commands. Reserve its inventory read before the
    next UI event can plan the same generation or submit from the previous read.

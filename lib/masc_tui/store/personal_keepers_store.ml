@@ -433,6 +433,20 @@ let arm_delete ~conversation_id t =
 
 let disarm_delete t = { t with delete_armed_conv_id = None }
 
+let detach_epoch_mutations t =
+  let t =
+    match t.delete_in_flight, t.requested_conversation_id with
+    | Some deleting, Some requested when String.equal deleting requested ->
+        set_requested_conversation None t
+    | _ -> t
+  in
+  { t with
+    turn_in_flight = None;
+    delete_armed_conv_id = None;
+    delete_in_flight = None;
+    conversation = Observed.invalidate t.conversation;
+  }
+
 let start_delete_in_flight ~conversation_id t =
   {
     t with

@@ -16,6 +16,6 @@ val emit_transition :
   ?prev:_ turn_state ->
   _ turn_state ->
   unit
-(** Build one structured FSM transition record and send that value to the log
-    details, [Keeper_transition_audit] WAL, and Otel_metric_store boundary. A
-    missing [?prev] records ["-"]. Pinned by [test_keeper_turn_fsm_emit]. *)
+(** An accepted transition updates the audit record and transition counter.
+    A missing [?prev] seeds the phase clock and records ["-"]. A rejected edge
+    increments the guard counter and raises before updating phase dwell. *)

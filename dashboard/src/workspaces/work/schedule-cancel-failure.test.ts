@@ -20,8 +20,10 @@ describe('schedule cancellation failure', () => {
 
   it('explains the named queue at the stage that refused the cancellation', () => {
     const read = response({ stage: 'inspect', reason: 'queue_unreadable', keeper_name: 'queue-reader' })
+    const verify = response({ stage: 'verify', reason: 'queue_unreadable', keeper_name: 'queue-reader' })
     const withdraw = response({ stage: 'withdraw', reason: 'withdrawal_failed', keeper_name: 'queue-writer' })
     expect(scheduleCancelFailure(read, 'schedule-one')).toBe('Keeper ‘queue-reader’의 큐를 읽을 수 없습니다.')
+    expect(scheduleCancelFailure(verify, 'schedule-one')).toBe('최종 확인에서 Keeper ‘queue-reader’의 큐를 읽을 수 없습니다.')
     expect(scheduleCancelFailure(withdraw, 'schedule-one')).toBe('Keeper ‘queue-writer’의 큐에서 예약 실행을 철회하지 못했습니다.')
   })
 

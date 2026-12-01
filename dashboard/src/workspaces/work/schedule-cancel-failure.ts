@@ -23,7 +23,8 @@ export function scheduleCancelFailure(error: ApiError, requestedScheduleId: stri
 
   switch (reason) {
     case 'queue_unreadable':
-      if (stage === 'inspect' || stage === 'verify') return `Keeper ‘${keeper}’의 큐를 읽을 수 없습니다.`
+      if (stage === 'inspect') return `Keeper ‘${keeper}’의 큐를 읽을 수 없습니다.`
+      if (stage === 'verify') return `최종 확인에서 Keeper ‘${keeper}’의 큐를 읽을 수 없습니다.`
       break
     case 'transfer_pending':
       if (stage === 'inspect' || stage === 'verify') return `Keeper ‘${keeper}’에서 진행 중인 큐 이전을 복구한 뒤 다시 시도하세요.`

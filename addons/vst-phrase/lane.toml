@@ -1,9 +1,9 @@
 id = "vst-phrase"
-revision = "0.1.0"
+revision = "0.1.1"
 title = "Native MIDI phrase playback"
 ui_category = "voice_media"
 contributions = ["observe"]
-image = "masc-lane-vst-phrase:0.1.0"
+image = "masc-lane-vst-phrase:0.1.1"
 command = ["python3", "server.py"]
 
 [world.outputs.phrase]

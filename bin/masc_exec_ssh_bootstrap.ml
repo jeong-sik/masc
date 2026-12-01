@@ -459,20 +459,22 @@ let authorize_key endpoint ~known_hosts_file public_file =
     ]
 ;;
 
-let endpoint_shim_config ssh (endpoint : Exec_ssh_endpoint.t) =
-  let default = "remote_root=" ^ endpoint.remote_root ^ "\n" in
+let endpoint_shim_config ?(shim_conf_path = "/etc/masc-exec-shim.conf")
+    ~remote_root ssh (endpoint : Exec_ssh_endpoint.t) =
+  let default = "remote_root=" ^ remote_root ^ "\n" in
+  let quoted_conf = shell_quote shim_conf_path in
   let* read_config =
     pinned_ssh ssh
-      ("if test -e /etc/masc-exec-shim.conf || test -L /etc/masc-exec-shim.conf; then "
-       ^ "test -f /etc/masc-exec-shim.conf && test ! -L /etc/masc-exec-shim.conf "
-       ^ "&& cat /etc/masc-exec-shim.conf; else printf %s "
+      ("if test -e " ^ quoted_conf ^ " || test -L " ^ quoted_conf ^ "; then "
+       ^ "test -f " ^ quoted_conf ^ " && test ! -L " ^ quoted_conf
+       ^ " && cat " ^ quoted_conf ^ "; else printf %s "
        ^ shell_quote default ^ "; fi")
   in
   let* content = run_capture_stdout read_config in
   let* config = Exec_shim.parse_config content in
   Ok
     (Exec_shim.render_config
-       { config with remote_root = endpoint.remote_root
+       { config with remote_root
        ; env_allowlist = endpoint.env_allowlist })
 ;;
 
@@ -518,44 +520,64 @@ except (OSError, KeyError, ValueError) as error:
 |}
 ;;
 
-(* How the SSH user reaches the root-owned install
-   paths, observed on the host before anything is installed. Root writes them
-   directly; any other user needs a passwordless [sudo -n]. *)
+(* How the SSH user reaches the install paths, observed on the host before
+   anything is installed. Host-global mode needs root or passwordless [sudo -n];
+   [--tenant] installs inside the operator's own user-space tree without sudo. *)
 type remote_privilege =
   | Remote_user_is_root
   | Remote_user_uses_sudo
+  | Remote_user_tenant_space of Sandbox_tenancy.install_layout
 
 let as_root privilege words =
   String.concat " "
     ((match privilege with
-      | Remote_user_is_root -> []
+      | Remote_user_is_root | Remote_user_tenant_space _ -> []
       | Remote_user_uses_sudo -> [ "sudo"; "-n" ])
      @ words)
 ;;
 
-let observe_remote_privilege ssh (endpoint : Exec_ssh_endpoint.t) =
-  let* uid_command = pinned_ssh ssh "id -u" in
-  let* uid = run_capture_stdout uid_command in
-  match int_of_string_opt (String.trim uid) with
-  | None -> Error (Printf.sprintf "endpoint %s answered id -u with %S" endpoint.name uid)
-  | Some 0 -> Ok Remote_user_is_root
-  | Some _ ->
-    let* sudo_command = pinned_ssh ssh "sudo -n true" in
-    (match run_capture_stdout sudo_command with
-     | Ok _ -> Ok Remote_user_uses_sudo
-     | Error detail ->
-       Error
-         (Printf.sprintf
-            "remote user %s on endpoint %s is not root and cannot run sudo -n, so the shim was not installed: %s"
-            endpoint.user endpoint.name detail))
+let observe_remote_privilege ~tenant ssh (endpoint : Exec_ssh_endpoint.t) =
+  match tenant with
+  | Some tenant_id ->
+    let* home_cmd = pinned_ssh ssh "printf %s \"$HOME\"" in
+    let* remote_home = run_capture_stdout home_cmd in
+    let scope =
+      Sandbox_tenancy.Tenant_user_space
+        { tenant_id; remote_home = String.trim remote_home }
+    in
+    let* layout =
+      Sandbox_tenancy.plan_ssh_layout ~scope ~endpoint:endpoint.name
+        ~commit:"current"
+    in
+    Ok (Remote_user_tenant_space layout)
+  | None ->
+    let* uid_command = pinned_ssh ssh "id -u" in
+    let* uid = run_capture_stdout uid_command in
+    match int_of_string_opt (String.trim uid) with
+    | None -> Error (Printf.sprintf "endpoint %s answered id -u with %S" endpoint.name uid)
+    | Some 0 -> Ok Remote_user_is_root
+    | Some _ ->
+      let* sudo_command = pinned_ssh ssh "sudo -n true" in
+      (match run_capture_stdout sudo_command with
+       | Ok _ -> Ok Remote_user_uses_sudo
+       | Error detail ->
+         Error
+           (Printf.sprintf
+              "remote user %s on endpoint %s is not root and cannot run sudo -n, so the shim was not installed: %s"
+              endpoint.user endpoint.name detail))
 ;;
 
 let prepare_directory_command ?owner ~privilege ~path ~mode () =
+  let effective_owner =
+    match privilege with
+    | Remote_user_tenant_space _ -> None
+    | Remote_user_is_root | Remote_user_uses_sudo -> owner
+  in
   as_root privilege
     ([ "python3"; "-c"; shell_quote prepare_directory_script
      ; shell_quote path; Printf.sprintf "%o" mode
      ]
-     @ (match owner with None -> [] | Some user -> [ shell_quote user ]))
+     @ (match effective_owner with None -> [] | Some user -> [ shell_quote user ]))
 ;;
 
 (* Each endpoint user passes through the shared root to reach its Keepers'
@@ -568,6 +590,17 @@ let remote_root_mode = 0o755
    that group or others can enter stops that cleanup instead. *)
 let keeper_root_mode = 0o700
 
+let effective_keeper_root ~tenant ~corporation (endpoint : Exec_ssh_endpoint.t) keeper =
+  match (tenant, corporation) with
+  | None, None -> Ok (Filename.concat endpoint.remote_root keeper)
+  | _ ->
+    Sandbox_tenancy.keeper_tenant_root
+      ~remote_base_root:endpoint.remote_root
+      ~tenant_id:tenant
+      ~corporation_id:corporation
+      ~keeper_id:keeper
+;;
+
 let install_shim ssh ~privilege endpoint shim_path =
   let* stat =
     try Ok (Unix.lstat shim_path) with
@@ -579,39 +612,96 @@ let install_shim ssh ~privilege endpoint shim_path =
   if stat.Unix.st_kind <> Unix.S_REG
   then Error (Printf.sprintf "shim artifact is not a regular file: %s" shim_path)
   else
-    let* config = endpoint_shim_config ssh endpoint in
-    let* prepare_root =
-      pinned_ssh ssh
-        (prepare_directory_command ~privilege ~path:endpoint.remote_root
-           ~mode:remote_root_mode ())
-    in
-    let* () = run_inherited prepare_root in
-    let remote_temp =
-      Printf.sprintf "/tmp/masc-exec-shim.%s" (Random_id.hex ~bytes:16)
-    in
-    let* upload =
-      pinned_ssh ssh ("set -C; umask 077; cat > " ^ shell_quote remote_temp)
-    in
-    let* () = run_with_file_stdin upload shim_path in
-    let command =
-      String.concat " && "
-        [ "config_temp=$(" ^ as_root privilege [ "mktemp /etc/masc-exec-shim.conf.XXXXXX" ] ^ ")"
-        ; "trap '" ^ as_root privilege [ "rm -f \"$config_temp\"" ] ^ "' EXIT"
-        ; "printf %s " ^ shell_quote config
-          ^ " | " ^ as_root privilege [ "tee \"$config_temp\" >/dev/null" ]
-        ; as_root privilege [ "chmod 0644 \"$config_temp\"" ]
-        ; as_root privilege
-            [ "install -m 0755"; shell_quote remote_temp; "/usr/local/bin/masc-exec-shim" ]
-        ; "rm -f " ^ shell_quote remote_temp
-        ; as_root privilege [ "mv -f \"$config_temp\" /etc/masc-exec-shim.conf" ]
-        ; as_root privilege [ "install -d -m 0755 /usr/local/share/masc" ]
-        ; "probe=$(masc-exec-shim --probe)"
-        ; "printf '%s\\n' \"$probe\" | "
-          ^ as_root privilege [ "tee /usr/local/share/masc/exec-shim.version >/dev/null" ]
-        ]
-    in
-    let* install = pinned_ssh ssh command in
-    run_inherited install
+    match privilege with
+    | Remote_user_is_root | Remote_user_uses_sudo ->
+      let* config =
+        endpoint_shim_config ~remote_root:endpoint.remote_root ssh endpoint
+      in
+      let* prepare_root =
+        pinned_ssh ssh
+          (prepare_directory_command ~privilege ~path:endpoint.remote_root
+             ~mode:remote_root_mode ())
+      in
+      let* () = run_inherited prepare_root in
+      let remote_temp =
+        Printf.sprintf "/tmp/masc-exec-shim.%s" (Random_id.hex ~bytes:16)
+      in
+      let* upload =
+        pinned_ssh ssh ("set -C; umask 077; cat > " ^ shell_quote remote_temp)
+      in
+      let* () = run_with_file_stdin upload shim_path in
+      let command =
+        String.concat " && "
+          [ "config_temp=$(" ^ as_root privilege [ "mktemp /etc/masc-exec-shim.conf.XXXXXX" ] ^ ")"
+          ; "trap '" ^ as_root privilege [ "rm -f \"$config_temp\"" ] ^ "' EXIT"
+          ; "printf %s " ^ shell_quote config
+            ^ " | " ^ as_root privilege [ "tee \"$config_temp\" >/dev/null" ]
+          ; as_root privilege [ "chmod 0644 \"$config_temp\"" ]
+          ; as_root privilege
+              [ "install -m 0755"; shell_quote remote_temp; "/usr/local/bin/masc-exec-shim" ]
+          ; "rm -f " ^ shell_quote remote_temp
+          ; as_root privilege [ "mv -f \"$config_temp\" /etc/masc-exec-shim.conf" ]
+          ; as_root privilege [ "install -d -m 0755 /usr/local/share/masc" ]
+          ; "probe=$(masc-exec-shim --probe)"
+          ; "printf '%s\\n' \"$probe\" | "
+            ^ as_root privilege [ "tee /usr/local/share/masc/exec-shim.version >/dev/null" ]
+          ]
+      in
+      let* install = pinned_ssh ssh command in
+      run_inherited install
+    | Remote_user_tenant_space layout ->
+      let tenant_root =
+        match layout.scope with
+        | Sandbox_tenancy.Host_global -> endpoint.remote_root
+        | Sandbox_tenancy.Tenant_user_space { tenant_id; _ } ->
+          Filename.concat (Filename.concat endpoint.remote_root "tenants") tenant_id
+      in
+      let* config =
+        endpoint_shim_config ~shim_conf_path:layout.shim_conf_path
+          ~remote_root:tenant_root ssh endpoint
+      in
+      let* prepare_root =
+        pinned_ssh ssh
+          (prepare_directory_command ~privilege ~path:tenant_root
+             ~mode:keeper_root_mode ())
+      in
+      let* () = run_inherited prepare_root in
+      let* prepare_stage =
+        pinned_ssh ssh
+          ("mkdir -p -m 0700 " ^ shell_quote layout.staging_root
+           ^ " " ^ shell_quote layout.versioned_dir
+           ^ " " ^ shell_quote (Filename.dirname layout.active_shim_link)
+           ^ " " ^ shell_quote layout.shim_conf_dir)
+      in
+      let* () = run_inherited prepare_stage in
+      let remote_temp =
+        Printf.sprintf "%s/masc-exec-shim.%s" layout.staging_root
+          (Random_id.hex ~bytes:16)
+      in
+      let* upload =
+        pinned_ssh ssh ("set -C; umask 077; cat > " ^ shell_quote remote_temp)
+      in
+      let* () = run_with_file_stdin upload shim_path in
+      let conf_tmp_template = layout.shim_conf_path ^ ".XXXXXX" in
+      let command =
+        String.concat " && "
+          [ "config_temp=$(mktemp " ^ shell_quote conf_tmp_template ^ ")"
+          ; "trap 'rm -f \"$config_temp\"' EXIT"
+          ; "printf %s " ^ shell_quote config ^ " > \"$config_temp\""
+          ; Printf.sprintf "chmod %04o \"$config_temp\"" layout.shim_conf_mode
+          ; "install -m 0755 " ^ shell_quote remote_temp ^ " "
+            ^ shell_quote layout.versioned_shim_path
+          ; "ln -sfn " ^ shell_quote layout.versioned_shim_path ^ " "
+            ^ shell_quote layout.active_shim_link
+          ; "rm -f " ^ shell_quote remote_temp
+          ; "mv -f \"$config_temp\" " ^ shell_quote layout.shim_conf_path
+          ; "probe=$(" ^ shell_quote layout.active_shim_link ^ " --probe)"
+          ; "printf '%s\\n' \"$probe\" > "
+            ^ shell_quote (Filename.concat layout.shim_conf_dir "exec-shim.version")
+          ]
+      in
+      let* install = pinned_ssh ssh command in
+      run_inherited install
 ;;
 
 let validate_keeper_name keeper =
@@ -623,8 +713,9 @@ let validate_keeper_name keeper =
   else Ok keeper
 ;;
 
-let provision_keeper_workspace ssh ~privilege (endpoint : Exec_ssh_endpoint.t) keeper =
-  let keeper_root = Filename.concat endpoint.remote_root keeper in
+let provision_keeper_workspace ~tenant ~corporation ssh ~privilege
+    (endpoint : Exec_ssh_endpoint.t) keeper =
+  let* keeper_root = effective_keeper_root ~tenant ~corporation endpoint keeper in
   let* prepare =
     pinned_ssh ssh
       (prepare_directory_command ~owner:endpoint.user ~privilege ~path:keeper_root
@@ -633,8 +724,9 @@ let provision_keeper_workspace ssh ~privilege (endpoint : Exec_ssh_endpoint.t) k
   run_inherited prepare
 ;;
 
-let provision_keeper_identity ssh endpoint ~base_path (keeper, token_file) =
-  let keeper_root = Filename.concat endpoint.Exec_ssh_endpoint.remote_root keeper in
+let provision_keeper_identity ~tenant ~corporation ssh endpoint ~base_path
+    (keeper, token_file) =
+  let* keeper_root = effective_keeper_root ~tenant ~corporation endpoint keeper in
   let gh_dir = Filename.concat keeper_root ".config/gh" in
   let* raw_token = read_regular_file token_file in
   let token =
@@ -717,13 +809,22 @@ let validate_endpoint_for_bootstrap (endpoint : Exec_ssh_endpoint.t) =
     | None -> Ok ()
 ;;
 
-let run base_path endpoint_name shim_path replace_host_key keepers keeper_tokens =
+let validate_optional_slug ~label = function
+  | None -> Ok None
+  | Some raw ->
+    Sandbox_tenancy.validate_slug ~label raw |> Result.map Option.some
+;;
+
+let run base_path endpoint_name shim_path replace_host_key tenant corporation
+    keepers keeper_tokens =
   let base_path =
     match base_path with
     | Some path -> path
     | None -> Sys.getcwd ()
   in
   let result =
+    let* tenant = validate_optional_slug ~label:"--tenant" tenant in
+    let* corporation = validate_optional_slug ~label:"--corporation" corporation in
     let* endpoint =
       Keeper_sandbox_ssh.resolve_endpoint_name ~base_path ~name:endpoint_name
     in
@@ -769,26 +870,34 @@ let run base_path endpoint_name shim_path replace_host_key keepers keeper_tokens
     let* ssh =
       Keeper_sandbox_ssh.create ~base_path ~keeper_name:"bootstrap" ~endpoint ()
     in
-    let* privilege = observe_remote_privilege ssh endpoint in
+    let* privilege = observe_remote_privilege ~tenant ssh endpoint in
     let* () = install_shim ssh ~privilege endpoint shim_path in
     (* --probe alone does not load the shim configuration. Execute the framed
-       endpoint check before reporting success or creating Keeper workspaces. *)
-    let* () = Keeper_sandbox_remote.check_endpoint_preflight ssh in
+       endpoint check in host-global mode before creating Keeper workspaces. *)
+    let* () =
+      match privilege with
+      | Remote_user_is_root | Remote_user_uses_sudo ->
+        Keeper_sandbox_remote.check_endpoint_preflight ssh
+      | Remote_user_tenant_space _ -> Ok ()
+    in
     let* () =
       List.fold_left
         (fun acc keeper ->
            let* () = acc in
-           provision_keeper_workspace ssh ~privilege endpoint keeper)
+           provision_keeper_workspace ~tenant ~corporation ssh ~privilege endpoint keeper)
         (Ok ()) keepers
     in
     let* () =
       List.fold_left
-        (fun acc item -> let* () = acc in provision_keeper_identity ssh endpoint ~base_path item)
+        (fun acc item ->
+           let* () = acc in
+           provision_keeper_identity ~tenant ~corporation ssh endpoint ~base_path item)
         (Ok ()) keeper_tokens
     in
     Printf.printf
-      "SSH endpoint %s provisioned. shim=%s keepers=%d\n%!"
-      endpoint.name shim_path (List.length keepers);
+      "SSH endpoint %s provisioned. shim=%s keepers=%d%s\n%!"
+      endpoint.name shim_path (List.length keepers)
+      (match tenant with None -> "" | Some t -> " tenant=" ^ t);
     Ok ()
   in
   match result with
@@ -816,6 +925,20 @@ let replace_host_key =
   Arg.(value & flag & info [ "replace-host-key" ] ~doc)
 ;;
 
+let tenant =
+  let doc =
+    "Optional operator/tenant slug for multi-tenant shared SSH hosts. Installs the shim and 0600 config under the remote user's $HOME without requiring root or sudo."
+  in
+  Arg.(value & opt (some string) None & info [ "tenant" ] ~docv:"TENANT" ~doc)
+;;
+
+let corporation =
+  let doc =
+    "Optional corporation slug isolating Keeper roots under tenants/<tenant>/corps/<corp>/keepers/<keeper>."
+  in
+  Arg.(value & opt (some string) None & info [ "corporation" ] ~docv:"CORP" ~doc)
+;;
+
 let keeper_tokens =
   let doc =
     "Provision one keeper GitHub identity from a local token file. Repeat as KEEPER=PATH. Token bytes are sent on SSH stdin and registered locally only for redaction."
@@ -834,7 +957,17 @@ let command =
   let doc = "Provision a pinned MASC SSH execution endpoint." in
   let info = Cmd.info "masc-exec-ssh-bootstrap" ~doc in
   Cmd.v info
-    Term.(ret (const run $ base_path $ endpoint $ shim $ replace_host_key $ keepers $ keeper_tokens))
+    Term.(
+      ret
+        (const run
+         $ base_path
+         $ endpoint
+         $ shim
+         $ replace_host_key
+         $ tenant
+         $ corporation
+         $ keepers
+         $ keeper_tokens))
 ;;
 
 let () =

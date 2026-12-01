@@ -1,0 +1,14 @@
+(include_subdirs no)
+
+;; Core-abstracted Unified Signal Protocol across providers, multi-slot
+;; System-1 + System-2 cognitive router, 3-stage judgment pipeline
+;; (Hook -> Exact -> Fusion), pluggable Add-on Lane contract, and external
+;; Multimodal perception delegation.
+
+(library
+ (name core_signal)
+ (public_name masc.core_signal)
+ (wrapped true)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries yojson))

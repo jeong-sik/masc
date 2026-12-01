@@ -4132,3 +4132,72 @@ status: reference
   is CLI-only`·`JEV unavailable: Board lane is not ready`는 JEV 모델 자체의 상태가
   아니라 그 lane이 JEV를 쓸 수 있는지의 구성 상태다. decode는 `state` 값 `off`·
   `configured`(+`model`)·`cli_only`·`lane_unavailable`을 받는다.
+
+## Mega-Corporation Decision Farm
+
+**Corporation Farm Charter**
+: 복수 코퍼레이션 의사결정 Farm 의 세계관 식별자, 잠금·주의력 예산, Candle 시장 정책, 샌드박스 우선순위,
+  TUI 모달 키맵, 외부 위트 카탈로그 참조를 코드 밖 TOML 로 정의하는 정본 설정(`corporation_farm.toml`).
+  `strict_parse_no_default` 규칙에 따라 알 수 없는 열거값이나 음수 상한은 즉시 거절한다.
+  → [Farm_charter](../../lib/farm_charter/farm_charter.mli) ·
+  [RFC-mega-corporation-decision-farm](../rfc/RFC-mega-corporation-decision-farm.md)
+
+**Lock Hierarchy (Static GADT)**
+: `L1_intake < L2_lifecycle < L3_storage_wal < L4_cell_atomic` 4계층 잠금 순서를 유령 타입과 GADT 증거
+  `('held, 'target) can_acquire` 로 인코딩해 역방향 잠금 획득(Lock-Order Inversion)을 컴파일 타임에 차단하는 규약.
+  → [Lock_hierarchy](../../lib/attention_scheduler/lock_hierarchy.mli)
+
+**Salience Queue & Paused Quarantine**
+: Keeper 유입 자극을 `Q0_interrupt`·`Q1_contract_sla`·`Q2_governance`·`Q3_ambient`·`Q4_dream` 5개 레인으로
+  분류하고 동일 `(keeper_id, lane, topic_key)` 의 중복 자극을 증거 ID 손실 없이 단일 다이제스트로 응집하는 주의력 큐.
+  일시정지된 Keeper 의 항목은 시계로 지우지 않고(`no_wall_clock_death`) `Paused_quarantine` 뷰로 분리한다.
+  → [Salience_queue](../../lib/attention_scheduler/salience_queue.mli)
+
+**Candle Corporate Exchange (Two-Ledger)**
+: 물리적 추론 원가 관측 원장(`Observational Compute Ledger`)과 분리된 `Zarith` 복식부기 기반 법인 자본·주식 거래소.
+  법인 설립(`incorporate`), 에스크로 기반 지속적 양방향 경매(CDA) 지정가 호가창(`place_limit_order`),
+  `Largest_remainder` 무손실 주주 배당(`distribute_dividend`), 주주 정족수 의결(`check_governance_quorum`)을 집행한다.
+  → [Candle_exchange](../../lib/candle_exchange/candle_exchange.mli) ·
+  [Candle_exchange_mcp](../../lib/candle_exchange_mcp/candle_exchange_mcp.mli)
+
+**Sandbox Tenancy**
+: 다중 운영자·다중 법인이 단일 원격 기기를 공유할 때 루트 권한 없이 테넌트별 사용자 공간(`tenants/<operator>/...`, `0600`)으로
+  RemoteSSH 심과 소켓을 격리하는 1순위 백엔드, 워크스페이스 다이제스트 기반 Firecracker MicroVM 2순위 백엔드,
+  Docker 최후순위 폴백을 결정론적으로 선택하는 격리 계층.
+  → [Sandbox_tenancy](../../lib/sandbox_tenancy/sandbox_tenancy.mli)
+
+**Checkpoint Header & Digest Gate**
+: 최대 수십 MB 의 체크포인트 본문을 열지 않고 `<= 4096` 바이트 고정 헤더만으로 다음 턴 토큰을 `O(1)` 예측하고,
+  롤링 SHA-256 체인으로 재개 시 증분 델타만 직렬화하며, 소스 SHA-256 이 같으면 깨움을 0회로 억제하는 I/O 게이트.
+  → [Checkpoint_header](../../lib/checkpoint_header/checkpoint_header.mli)
+
+**Core Signal & 3-Stage Judgment Pipeline**
+: 벤더 중립 대수적 신호 봉투(`Core_signal.envelope`), 상수 `"runtime"` 모델 ID 오염 차단 검증기,
+  System-1 다중 슬롯 폴백과 System-2 숙고 에스컬레이션, `Hook -> Exact -> Fusion` 3단 판정기,
+  그리고 멀티모달 입력을 외부 지각 도구로 위임하는 라우터.
+  → [Core_signal](../../lib/core_signal/core_signal.mli)
+
+**Bi-Temporal Graph**
+: 모든 사실 간선에 실세계 유효 구간 `[valid_from, valid_to)` 과 원장 기록 구간 `[recorded_at, superseded_at)` 을
+  함께 부여해 과거 시점 재현(`query_active_as_of`), 비파괴 대체 계보(`supersede_edge`), 모순 탐지(`detect_contradictions`)를 지원하는 기억 그래프.
+  → [Temporal_graph](../../lib/temporal_graph/temporal_graph.mli)
+
+**Tool Morphism (`5x *-as-a-Tool`)**
+: `Anything_as_tool`·`Keeper_as_tool`·`Async_as_tool`·`Batch_as_tool`·`Memory_as_tool` 5가지 실행 형태를
+  단일 대수적 계약과 지연 스키마(`Summary_stub` vs `Expanded_full`)로 합성해 프롬프트 스키마 점유율을 낮추는 계층.
+  → [Tool_morphism](../../lib/tool_morphism/tool_morphism.mli)
+
+**TUI Studio**
+: `masc-tui` 의 일관된 모달 문법(`Mode_normal` / `Mode_command` / `Mode_perform`) 위에서 동작하는 순수 Elm 음악 워크벤치 서브스토어.
+  16스텝 DAW 시퀀서, 어레인지먼트 리전, 실시간 MIDI 트리거, 6현 기타 탭 뷰, `alphaTex` 스코어 커밋을 통합한다.
+  → [Tui_studio](../../lib/tui_studio/tui_studio.mli)
+
+**RBAC Projection**
+: 외부 대시보드 요청자의 역할(`Public_spectator` .. `Farm_governor`)에 따라 민감 필드(SSH URI, 개별 원장 잔고 등)를
+  직렬화 전에 서버에서 원천 제거하고, 초기의 중복 폴링 라우트를 숙청·리다이렉트하는 프로젝션 계층.
+  → [Rbac_projection](../../lib/rbac_projection/rbac_projection.mli)
+
+**World Pack & Dry-Wit Catalog**
+: 법인 정관, Keeper 설정, 스킬, 위키 스키마, 외부 유머 카탈로그(`dry_wit_catalog.toml`)를 SHA-256 매니페스트로 묶어
+  세계관을 무손실 Export/Import 하고, 비밀 파일을 제외한 `<base-path>` 증분 동기화 계획을 생성하는 이식 계층.
+  → [World_pack](../../lib/world_pack/world_pack.mli)

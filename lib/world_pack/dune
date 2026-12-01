@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+;; Worldview Export/Import content-addressed packager, <base-path> portable
+;; backup/sync planner, and externalized TOML dry-wit micro-copy catalog.
+
+(library
+ (name world_pack)
+ (public_name masc.world_pack)
+ (wrapped true)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries yojson otoml masc.checkpoint_header))

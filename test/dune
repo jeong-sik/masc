@@ -5645,5 +5645,6 @@
 (include stanzas/test_media_format.inc)
 (include stanzas/test_media_format_compound.inc)
 (include stanzas/test_mega_corp_foundation.inc)
+(include stanzas/test_mega_corp_fullstack.inc)
 
 (include stanzas/test_attachments_http_and_gc.inc)

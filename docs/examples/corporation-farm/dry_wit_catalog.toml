@@ -1,0 +1,22 @@
+# Externalized Dry-Wit & Operator Micro-Copy Catalog
+# Loaded at runtime via masc.world_pack — zero hardcoded wit strings in OCaml.
+
+[entries.coalesced_board_flood]
+ko = "게시판 알림 61건이 한 줄 요약으로 압축되었습니다. 귀하의 주의력은 소중하니까요."
+en = "61 duplicate board pings were folded into one digest. Attention is scarce; noise is free."
+
+[entries.docker_tier_demoted]
+ko = "RemoteSSH와 MicroVM이 모두 바빠서 최후의 보루인 Docker를 깨웠습니다. 자존심은 잠시 접어둡니다."
+en = "Both RemoteSSH and Firecracker declined the call; waking legacy Docker under protest."
+
+[entries.checkpoint_head_saved_io]
+ko = "83MB 체크포인트 통독을 거절하고 4KB 헤더만 읽었습니다. 디스크가 조용히 감사 인사를 전합니다."
+en = "Skipped reading an 83 MB checkpoint in favor of a 4 KB header. Your NVMe sends its regards."
+
+[entries.quorum_shortfall]
+ko = "주주총회 정족수 미달입니다. 지분 없는 웅변은 원장을 움직이지 못합니다."
+en = "Governance quorum missed. Eloquence without equity does not move the double-entry ledger."
+
+[entries.studio_take_committed]
+ko = "새 기타 타브 테이크가 박제되었습니다. 틀린 음도 반복하면 재즈라고 우길 수 있습니다."
+en = "Guitar tab take committed. Play the wrong fret twice and the graph records it as jazz."

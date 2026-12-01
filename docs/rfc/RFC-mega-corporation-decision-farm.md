@@ -114,10 +114,10 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 
 | 단계 | Keeper 토폴로지 (K) | 다중 큐 아키텍처 (Q) | 능동성 루프 (P) | 핵심 달성 마일스톤 및 산출물 |
 |---|---|---|---|---|
-| **Horizon N (기반 정립 — 본 브랜치 구현)** | 법인 내 역할 분화 Keeper (`Executive`, `Builder`, `Auditor`, `Curator`) | **5-Lane 살리언스 응집 큐** (`Q0_interrupt` .. `Q4_dream`) + `Paused_quarantine` | 결정론적 틱 격자 + 토픽 무손실 다이제스트 응집 | `masc.attention_scheduler`(정적 잠금 GADT + 5-큐 응집 스케줄러), `masc.candle_exchange`(복식부기 + 법인 설립 + CDA 주식 호가창 + 배당), `masc.farm_charter`(외부 TOML 정관 로더) 구현 완료. |
-| **Horizon N+1 (I/O 혁신 & 샌드박스 격리)** | 10~50 Keepers (다중 운영자 원격 협업) | SQLite WAL 영속 큐 + 증분 체크포인트 헤더(상수 시간 예측) | 콘텐츠 해시 게이트형 반응(`unchanged -> 0 wake`) + 지수 백오프 펄스 | 멀티테넌트 사용자 공간 RemoteSSH, `task-1650`/`1651`/`1664`/`1667` 근절, Docker Add-on 네이티브 전환. |
-| **Horizon N+2 (유니버설 도구 & 그래프 기억)** | 복수 전문 코퍼레이션 (3~10 Corps, 법인별 이사회 보유) | 법인 간 SLA 계약 큐(`Q1`) + 백그라운드 기억 컴파일 큐(`Q4`) | `P2` Karpathy Wiki 자율 반성(`raw -> wiki -> schema`) + 모순 탐지 깨움 | 양시성 지식 그래프, 5대 `*-as-a-Tool` 모피즘, 멀티모달 외부 위임, `masc-tui` 모듈 분해 + `Studio`(DAW/MIDI/`alphaTex`) 통합. |
-| **Horizon N+3 (자본 시장 & 세계관 이식)** | 메가 코퍼레이션 지주사 + 자회사 생태계 (100+ Keepers) | 주문집행·배당 결제 전용 원자적 채널 + 크로스-법인 청산 큐 | `P3` 시장 신호(주가·현상금 스프레드·예산 예측) 기반 자율 사업 재편 | `Candle_exchange` 실시간 TUI/대시보드 호가창 연결, RBAC 프로젝션 대시보드 완비, `.masc-world.tar.zst` 세계관 완전 Export/Import. |
+| **Horizon N (기반 정립 — 본 브랜치 구현 완료)** | 법인 내 역할 분화 Keeper (`Executive`, `Builder`, `Auditor`, `Curator`) | **5-Lane 살리언스 응집 큐** (`Q0_interrupt` .. `Q4_dream`) + `Paused_quarantine` | 결정론적 틱 격자 + 토픽 무손실 다이제스트 응집 | `masc.attention_scheduler`(정적 잠금 GADT + 5-큐 응집 스케줄러), `masc.candle_exchange`(복식부기 + 법인 설립 + CDA 주식 호가창 + 배당), `masc.farm_charter`(외부 TOML 정관 로더) 구현 완료. |
+| **Horizon N+1 (I/O 혁신 & 샌드박스 격리 — 본 브랜치 구현 완료)** | 10~50 Keepers (다중 운영자 원격 협업) | 체크포인트 헤더 프로젝션(`<= 4 KB`, 상수 시간 예측) + 증분 델타 체인 | 콘텐츠 해시 게이트형 반응(`unchanged -> 0 wake`) + System-1 다중 슬롯 폴백 | `masc.sandbox_tenancy` + `masc_exec_ssh_bootstrap --tenant/--corporation`, `masc.checkpoint_header`(`task-1650`/`1651`/헛폴링 근절), `masc.core_signal`(통합 신호 + `Hook->Exact->Fusion` 3단 판정 + 멀티모달 외부 위임) 구현 완료. |
+| **Horizon N+2 (유니버설 도구 & 그래프 기억 — 본 브랜치 구현 완료)** | 복수 전문 코퍼레이션 (3~10 Corps, 법인별 이사회 보유) | 법인 간 SLA 계약 큐(`Q1`) + 백그라운드 기억 컴파일 큐(`Q4`) | `P2` Karpathy Wiki 자율 반성(`raw -> wiki -> schema`) + 모순 탐지 깨움 | `masc.temporal_graph`(양시성 속성 그래프 + 모순 탐지), `masc.tool_morphism`(5대 `*-as-a-Tool` 지연 스키마 모피즘), `masc.tui_studio`(모달 DAW 시퀀서·MIDI·Guitar Tab/`alphaTex` Elm 서브스토어) 구현 완료. |
+| **Horizon N+3 (자본 시장 & 세계관 이식 — 본 브랜치 구현 완료)** | 메가 코퍼레이션 지주사 + 자회사 생태계 (100+ Keepers) | 주문집행·배당 결제 전용 MCP 디스패처 + 크로스-법인 청산 | `P3` 시장 신호(주가·배당·토큰 효율 통계) 기반 자율 사업 재편 | `masc.candle_exchange_mcp`(법인 거래소 MCP 7종 도구 + 토큰 통계 분석기), `masc.rbac_projection`(5단계 권한 프로젝션 + 레거시 라우트 숙청), `masc.world_pack`(세계관 번들 Export/Import + 비밀 제외 `<base-path>` 증분 동기화 + 외부 위트 카탈로그) 구현 완료. |
 | **Horizon N+M (자기 진화형 OxCaml Farm)** | 다중 클러스터 연합 에이전트 경제 (1,000+ Keepers, Firecracker 플릿) | [OxCaml](https://oxcaml.org/) `local`/`unique` 제로-할당 락프리 멀티코어 도메인 큐 | `P_M` 토큰/수익률 통계 기반 자율 R&D(스킬 합성·분사·합병 제안) | OxCaml 모드 어노테이션 전면 활성화, MicroVM 스냅샷 라이브 마이그레이션, 인간 운영자는 헌법 개정과 주주총회 거부권(Veto)만 행사하는 자율 의사결정 Farm 완성. |
 
 ## 5. 헌법(`docs/constitution.xml`) 개정 문안
@@ -128,10 +128,24 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 - **복식부기 보존 (`double_entry_conservation`)**: 모든 Candle 발행, 법인 출자, 지정가 주문 에스크로, 주식 체결, 배당, 장신구 구매는 정수(`Zarith`) 복식부기 차변·대변 일치 불변식을 만족해야 한다.
 - **화폐 감쇠 예외 (`demurrage_exception`)**: 화폐 반감기 감쇠를 켤 경우 이는 화폐 단위의 평가식이므로 Task·Goal·큐 항목의 상태를 시계로 만료시키지 않는다(`no_wall_clock_death` 준수).
 
-## 6. Phase N 즉시 구현 범위 (본 워크트리 수록 모듈)
+## 6. 전 스택(Horizons N ~ N+3) 구현 수록 모듈 일람
 
-1. **`lib/attention_scheduler/lock_hierarchy.{mli,ml}`**: 4계층(`L1_intake < L2_lifecycle < L3_storage_wal < L4_cell_atomic`) GADT 정적 잠금 순서 증명기 및 획득 감사 추적기.
-2. **`lib/attention_scheduler/salience_queue.{mli,ml}`**: 5-Lane(`Q0`..`Q4`) x `Wake_now | Wake_at_tick | Carry_only` x `Paused_quarantine` x 토픽별 무손실 다이제스트 응집(`occurrence_count`, 전체 `evidence_ids` 보존) x 턴 주의력 예산 슬라이서.
-3. **`lib/candle_exchange/candle_exchange.{mli,ml}`**: `Zarith` 완전 정수 복식부기 원장, 코퍼레이션 설립(`incorporate`), 가격-시간 우선 지정가 주식 호가창(`place_limit_order`, 에스크로 원자성 및 매수 차액 즉시 환급 포함), `Largest_remainder` 주주 배당(`distribute_dividend`), 지분율 정족수 의결(`check_governance_quorum`).
-4. **`lib/farm_charter/farm_charter.{mli,ml}` & `docs/examples/corporation-farm/corporation_farm.toml`**: 코드 내 매직 넘버와 하드코딩 프롬프트 문자열을 배제한 엄격한(`strict_parse_no_default`) TOML 법인 농장 설정 파서.
-5. **`test/test_mega_corp_foundation.ml`**: 위 모듈들의 대수적 불변식, 61건 중복 신호 응집, 복식부기 대차평형, 호가 매칭 및 배당 정합성을 검증하는 단위 시험 스위트.
+1. **Horizon N — 주의력·경제·외부 정관 기반**:
+   - `lib/attention_scheduler/lock_hierarchy.{mli,ml}`: 4계층(`L1_intake < L2_lifecycle < L3_storage_wal < L4_cell_atomic`) GADT 정적 잠금 순서 증명기.
+   - `lib/attention_scheduler/salience_queue.{mli,ml}`: 5-Lane(`Q0`..`Q4`) x `Paused_quarantine` x 토픽별 무손실 다이제스트 응집 스케줄러.
+   - `lib/candle_exchange/candle_exchange.{mli,ml}`: `Zarith` 복식부기 원장, 법인 설립(`incorporate`), 지속적 양방향 경매(CDA) 지정가 주식 호가창(`place_limit_order`), `Largest_remainder` 배당(`distribute_dividend`), 주주 정족수 의결(`check_governance_quorum`).
+   - `lib/farm_charter/farm_charter.{mli,ml}` & `docs/examples/corporation-farm/corporation_farm.toml`: 외부 TOML 법인 농장 정관 로더.
+2. **Horizon N+1 — 멀티테넌트 샌드박스·O(1) I/O·통합 신호**:
+   - `lib/sandbox_tenancy/sandbox_tenancy.{mli,ml}` & `bin/masc_exec_ssh_bootstrap.ml`: 무특권 사용자 공간 멀티테넌트 RemoteSSH(`--tenant`, `--corporation`), 워크스페이스 다이제스트 기반 Firecracker MicroVM 볼륨·vsock CID 플래너, `RemoteSSH -> MicroVM -> Docker` 계층 선택기.
+   - `lib/checkpoint_header/checkpoint_header.{mli,ml}`: 순수 RFC-6234 SHA-256, `<= 4 KB` 고정 상한 체크포인트 헤더 `O(1)` 토큰 예측기(`task-1651` 해결), 롤링 해시 체인 증분 재개 슬라이서(`task-1650` 해결), 콘텐츠 해시 커서 게이트(`wkbl-pbp` 헛폴링 해결).
+   - `lib/core_signal/core_signal.{mli,ml}`: 프로바이더 중립 신호 봉투, `"runtime"` 상수 오염을 차단하는 엄격한 모델 정체성 검증(`task-1656` 해결), System-1 다중 슬롯 폴백(`task-1667` 해결) + System-2 에스컬레이션, `Hook -> Exact -> Fusion` 3단 판정기, 동적 Add-on Lane 매니페스트 검증기, 멀티모달 외부 지각 도구 라우터.
+3. **Horizon N+2 — 양시성 그래프·5대 도구 모피즘·TUI 음악 스튜디오**:
+   - `lib/temporal_graph/temporal_graph.{mli,ml}`: `[valid_from, valid_to) x [recorded_at, superseded_at)` 양시성 속성 그래프, 비파괴 간선 대체(`supersede_edge`), 시점 질의(`query_active_as_of`), 모순 탐지기(`detect_contradictions`).
+   - `lib/tool_morphism/tool_morphism.{mli,ml}`: `Anything / Keeper / Async / Batch / Memory-as-a-Tool` 단일 모피즘 지연 스키마 합성기(`PROMPT-MAP.md` 도구 스키마 `43.4%` 점유 절감), 비동기 핸들 상태 기계, 순수 배치 플래너, 그래프 기억 회상기.
+   - `lib/tui_studio/tui_studio.{mli,ml}`: `< 500` LOC 순수 Elm 서브스토어로 구현한 일관된 모달(`Normal` / `Command` / `Perform`) 음악 워크벤치 — 16스텝 DAW 시퀀서, 어레인지먼트 리전, 실시간 MIDI 노트 트리거, 6현 ASCII 기타 탭 렌더러, `alphaTex` 스코어 커밋.
+4. **Horizon N+3 — 자본 시장 MCP·RBAC 대시보드 프로젝션·세계관 이식**:
+   - `lib/candle_exchange_mcp/candle_exchange_mcp.{mli,ml}`: 법인 거래소 7종 MCP 도구 디스패처(`masc_corp_*`) 및 토큰 효율·모델 ROI 통계 분석기(`evaluate_token_efficiency`).
+   - `lib/rbac_projection/rbac_projection.{mli,ml}`: 5단계 역할(`Public_spectator` .. `Farm_governor`) 서버 사이드 JSON 프로젝션 직렬화기 및 레거시 폴링 라우트 숙청 분류기.
+   - `lib/world_pack/world_pack.{mli,ml}` & `docs/examples/corporation-farm/dry_wit_catalog.toml`: SHA-256 매니페스트 검증형 세계관 번들 Export/Import, 비밀 키를 자동 배제하는 `<base-path>` 증분 동기화 플래너, 외부 TOML 건조한 위트 카탈로그 로더.
+5. **통합 검증 스위트**:
+   - `test/test_mega_corp_foundation.ml` 및 `test/test_mega_corp_fullstack.ml`: 전 12개 라이브러리와 외부 TOML·헌법 정합성을 검증하는 단위 시험 스위트.

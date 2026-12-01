@@ -165,8 +165,10 @@ let of_body (body : Authz_body.t) =
     else if String.equal event operator_registered_label
     then (
       match members with
-      | [ ("engine_name", Authz_body.String engine_name) ] ->
-        Result.map (fun name -> Operator_registered name) (engine_name_of engine_name)
+      | [ ("engine_name", value) ] ->
+        (match Authz_body.string_value value with
+         | Some name -> Result.map (fun name -> Operator_registered name) (engine_name_of name)
+         | None -> Error Wrong_members)
       | _ -> Error Wrong_members)
     else Error (Unknown_event event)
   | Authz_body.Object _ -> Error Wrong_members

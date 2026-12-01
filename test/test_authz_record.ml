@@ -420,6 +420,7 @@ let kind_labels_are_the_names_on_disk () =
     ; "provider_account"
     ; "runtime"
     ; "keeper"
+    ; "operator_keeper"
     ; "purge"
     ; "legacy_attribution"
     ]

@@ -2239,6 +2239,19 @@ let test_operator_keeper_ownership () =
     (Option.is_none (Ks.find_by_engine_name registered.S.keepers "kp-engine-1"));
   refuse_collision registered person_record;
   refuse_collision registered register_record;
+  let coexist =
+    applied_change
+      "person registers a different engine name"
+      registered
+      (keeper_record ~author:(human user) (keeper_made ~engine_name:second_engine_name ~by:user ()))
+      None
+  in
+  Alcotest.(check bool)
+    "the same state retains both distinct owners"
+    true
+    (Ks.engine_owner coexist.S.keepers "kp-engine-1" = Some Ks.Operator
+     && Ks.engine_owner coexist.S.keepers (Authz_types.Engine_name.to_string second_engine_name)
+        = Some (Ks.Person (user, first_keeper)));
   let personal = applied_change "person makes a Keeper" state person_record None in
   refuse_collision personal register_record;
   let wrong_kind = record_by ~author:(human user) K.Keeper register_record.R.body in

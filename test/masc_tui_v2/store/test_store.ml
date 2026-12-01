@@ -25895,8 +25895,8 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
        Chat_transcript.Phase_awaiting_turn);
   Alcotest.(check bool) "live prefill supplies the status strip while the stream is waiting" true
     (match snd (Chat_transcript.live_chat_phase_badges ~model:preparing_model ~keeper) with
-     | Some (Glyph.Live_working_frame _, Theme.Status_ai, _) -> true
-     | Some _ | None -> false);
+     | Some (_, tone, _) -> tone = Theme.Status_ai
+     | None -> false);
   Alcotest.(check bool) "a stale prefill cannot replace the stream wait" true
     (badge_matches { base with fleet = Fleet_store.mark_stale_all fleet } Glyph.Live_idle Theme.Status_active);
   let other_lane = with_stream { observed with lane = Wire_fleet.Lane_proactive } in

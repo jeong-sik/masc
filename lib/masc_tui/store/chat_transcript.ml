@@ -1743,7 +1743,14 @@ let observed_chat_prefill ~model ~keeper (turn : Wire_fleet.active_turn) =
        (fun (preview : Wire_fleet.turn_preview) ->
           match Fleet_store.open_work_of_preview preview with
           | Some { kind = Fleet_store.Open_prefill; _ } -> true
-          | Some _ | None -> false)
+          | Some
+              { kind =
+                  ( Fleet_store.Open_tool_running | Fleet_store.Open_tool_called
+                  | Fleet_store.Open_reasoning | Fleet_store.Open_answer
+                  | Fleet_store.Open_nothing_yet | Fleet_store.Open_nothing );
+                _
+              }
+          | None -> false)
        turn.preview
 
 let status_strip_phase ~model ~keeper =

@@ -13,16 +13,19 @@
 
 type response = Httpun.Status.t * Yojson.Safe.t
 
-val posts : Share_config.t -> Httpun.Request.t -> response
+val posts : Share_config.t -> base_path:string -> Httpun.Request.t -> response
 (** [GET /api/v1/shared/board/posts]. Query: [hearth], [q], [sort_by],
     [limit] (1 to 200, default 50) and [offset] (default 0, with no upper
     bound, so a reader that follows [has_more] reaches every chosen post). A
-    [hearth] that was not chosen gives an empty list. *)
+    [hearth] that was not chosen gives an empty list. [base_path] is where the
+    attachments of the shown posts are read. *)
 
-val post : Share_config.t -> Httpun.Request.t -> post_id:string -> response
+val post :
+  Share_config.t -> base_path:string -> Httpun.Request.t -> post_id:string -> response
 (** [GET /api/v1/shared/board/posts/<id>]: the post and one page of its
     comments, oldest first. Query: [comment_offset] (default 0) and
-    [comment_limit]. *)
+    [comment_limit]. [base_path] is where the attachments of the shown post and
+    comments are read. *)
 
 val hearths : Share_config.t -> response
 (** [GET /api/v1/shared/board/hearths]: each chosen hearth that holds a chosen

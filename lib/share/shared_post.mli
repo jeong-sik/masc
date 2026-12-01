@@ -28,4 +28,7 @@ val hearth_counts : Share_config.t -> Board.post list -> (string * int) list
     by name. A hearth without a chosen post is absent. Counts only what
     {!selected} chooses. *)
 
-val to_yojson : t -> Yojson.Safe.t
+val to_yojson :
+  attachment_meta:(string -> Attachment_store.meta option) -> t -> Yojson.Safe.t
+(** The columns of [t]. [attachments] is the {!Shared_attachment_ref} list of
+    the [attachment_ids] of [t]. *)

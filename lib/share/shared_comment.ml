@@ -32,7 +32,7 @@ let of_comment ~post (comment : Board.comment) =
 
 let attachment_ids t = t.attachment_ids
 
-let to_yojson t : Yojson.Safe.t =
+let to_yojson ~attachment_meta t : Yojson.Safe.t =
   `Assoc
     [ "id", `String t.id
     ; "post_id", `String t.post_id
@@ -46,5 +46,6 @@ let to_yojson t : Yojson.Safe.t =
     ; "votes_up", `Int t.votes_up
     ; "votes_down", `Int t.votes_down
     ; "attachment_ids", `List (List.map (fun id -> `String id) t.attachment_ids)
+    ; "attachments", Shared_attachment_ref.to_yojson ~attachment_meta t.attachment_ids
     ]
 ;;

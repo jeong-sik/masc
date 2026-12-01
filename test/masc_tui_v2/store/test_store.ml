@@ -1105,26 +1105,34 @@ let test_workspace_mismatch_recovery () =
           (Observed.known ~observed_at:t0 prior) infra }
   in
   let e1 = m0.epoch in
-  let refused_json =
-    `Assoc [ "error", `String "workspace precondition failed"
-           ; "code", `String "workspace_precondition_failed" ]
+  let check_source_refusal ~status ~code ~retryable =
+    let refused_json =
+      `Assoc [ "error", `String "read not admitted"; "code", `String code ]
+    in
+    let refusal =
+      match Wire_common.decode_api_error refused_json with
+      | Ok api_error ->
+        Msg.Http_error
+          { status; body = Yojson.Safe.to_string refused_json; api_error = Some api_error }
+      | Error detail -> Alcotest.fail detail
+    in
+    let refused, refused_cmds =
+      Update.step ~now:t0 m0
+        (Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Error refusal) })
+    in
+    Alcotest.(check bool) "source refusal preserves the workspace epoch" true
+      (Epoch.equal refused.epoch e1);
+    Alcotest.(check bool) "source refusal emits no global re-handshake" false
+      (has_get_health refused_cmds);
+    Alcotest.(check bool) "source refusal retains sibling sandbox observation" true
+      (Option.is_some (Observed.to_option refused.infra.sandboxes));
+    Alcotest.(check (option bool)) "source failure keeps the status retry policy" (Some retryable)
+      (match refused.fleet.turns with
+       | Observed.Failed failure -> Some failure.retryable
+       | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported -> None)
   in
-  let refusal =
-    match Wire_common.decode_api_error refused_json with
-    | Ok api_error when api_error.code = Wire_common.Workspace_precondition_failed ->
-      Msg.Http_error { status = 409; body = Yojson.Safe.to_string refused_json; api_error = Some api_error }
-    | Ok _ | Error _ -> Alcotest.fail "expected typed workspace refusal"
-  in
-  let refused, refused_cmds =
-    Update.step ~now:t0 m0
-      (Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Error refusal) })
-  in
-  Alcotest.(check bool) "source refusal preserves the workspace epoch" true
-    (Epoch.equal refused.epoch e1);
-  Alcotest.(check bool) "source refusal emits no global re-handshake" false
-    (has_get_health refused_cmds);
-  Alcotest.(check bool) "source refusal retains sibling sandbox observation" true
-    (Option.is_some (Observed.to_option refused.infra.sandboxes));
+  check_source_refusal ~status:409 ~code:"workspace_precondition_failed" ~retryable:false;
+  check_source_refusal ~status:503 ~code:"server_booting" ~retryable:true;
   let mismatch =
     Msg.Workspace_mismatch
       {

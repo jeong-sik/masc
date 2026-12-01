@@ -180,6 +180,7 @@ type api_error_code =
   | Conflict_cas
   | Workspace_mismatch
   | Workspace_precondition_failed
+  | Server_booting
   | Validation_failed
   | Store_unavailable
   | Other_code of string

@@ -2801,98 +2801,90 @@ let test_notes_live_in_separate_append_only_jsonl_not_schedules_json () =
        (read_notes_for_schedule config ~schedule_id:request.schedule_id))
 ;;
 
-let test_legacy_inline_notes_migrate_losslessly_and_idempotently () =
+let test_invalid_ledger_fields_block_mutation () =
   with_workspace @@ fun config ->
-  let request = insert_ok config (make_request ~schedule_id:"legacy-sched" ()) in
-  let state = read_state config in
-  let legacy_note id created_at body =
-    { note_id = id
-    ; schedule_id = request.schedule_id
-    ; author_id = "operator"
-    ; author_kind = Human_operator
-    ; created_at
-    ; body
-    }
+  let request = insert_ok config (make_request ~schedule_id:"schedule-a" ()) in
+  let primary = schedules_path config in
+  let fields =
+    match Workspace_core.read_json config primary with
+    | `Assoc fields -> fields
+    | _ -> fail "expected a schedule ledger object"
   in
-  let n1 = legacy_note "10" 110.0 "legacy-one" in
-  let n2 = legacy_note "11" 120.0 "legacy-two" in
-  (* Keep [version] well below [n2.note_id] ("11") so the new id check below
-     proves [max_numeric_id] is honored rather than just [state.version + 1]. *)
-  let legacy_json =
-    `Assoc
-      [ "version", `Int 2
-      ; "updated_at", `Float state.updated_at
-      ; "schedules", `List (List.map schedule_request_to_yojson state.schedules)
-      ; "wakes", `List (List.map wake_record_to_yojson state.wakes)
-      ; "notes", `List [ schedule_note_to_yojson n1; schedule_note_to_yojson n2 ]
-      ]
+  let invalid_ledgers =
+    [ "inline notes", ("notes", `List []) :: fields
+    ; "duplicate version", ("version", `Int 0) :: fields
+    ; ( "duplicate note timestamp"
+      , ("note_last_written_at", `Assoc [ request.schedule_id, `Int 1; request.schedule_id, `Int 2 ])
+        :: List.remove_assoc "note_last_written_at" fields )
+    ]
   in
-  Workspace_core.write_text config (schedules_path config) (Yojson.Safe.to_string legacy_json);
-  (* Read-only path must merge legacy notes without creating schedule_notes.jsonl. *)
-  check bool "notes log absent before write" false (Sys.file_exists (schedule_notes_path config));
-  check (list string) "read sees unmigrated legacy notes" [ "legacy-one"; "legacy-two" ]
-    (List.map (fun (n : schedule_note) -> n.body)
-       (read_notes_for_schedule config ~schedule_id:request.schedule_id));
-  check bool "read_notes_for_schedule never writes to disk" false
-    (Sys.file_exists (schedule_notes_path config));
-  let loaded_state = read_state config in
-  check (option (float 0.001)) "legacy notes populate note_last_written_at" (Some 120.0)
-    (List.assoc_opt request.schedule_id loaded_state.note_last_written_at);
-  (* Simulate a crashed partial migration where n1 already landed in schedule_notes.jsonl. *)
-  Fs_compat.save_file (schedule_notes_path config)
-    (Yojson.Safe.to_string (schedule_note_to_yojson n1) ^ "\n");
-  check (list string) "partial migration deduplicates by note_id" [ "legacy-one"; "legacy-two" ]
-    (List.map (fun (n : schedule_note) -> n.body)
-       (read_notes_for_schedule config ~schedule_id:request.schedule_id));
-  (* Appending n3 migrates only missing n2, writes n3, and strips inline notes from schedules.json. *)
-  let n3, count =
-    store_ok "append after legacy"
-      (append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
-         ~author_kind:Human_operator ~body:"post-migration" ~now:130.0)
+  List.iter
+    (fun (label, invalid) ->
+      let content = Yojson.Safe.to_string (`Assoc invalid) in
+      Workspace_core.write_text config primary content;
+      (match
+         append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
+           ~author_kind:Human_operator ~body:"must not append" ~now:130.0
+       with
+       | Error (Primary_ledger_unavailable Primary_unusable) -> ()
+       | Error error -> fail (label ^ ": " ^ store_error_to_string error)
+       | Ok _ -> fail (label ^ " allowed an authoritative write"));
+      check string (label ^ " leaves the primary untouched") content
+        (Fs_compat.load_file primary);
+      check bool (label ^ " leaves the note log untouched") false
+        (Sys.file_exists (schedule_notes_path config)))
+    invalid_ledgers
+;;
+
+let test_inline_notes_in_both_ledgers_are_corrupt () =
+  with_workspace @@ fun config ->
+  let request = insert_ok config (make_request ~schedule_id:"before-note-split" ()) in
+  let append body now =
+    append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
+      ~author_kind:Human_operator ~body ~now
   in
-  check int "note count includes migrated and new notes" 3 count;
-  check int "new note id stays above legacy max numeric id" 12 (int_of_string n3.note_id);
-  let disk_lines =
-    Fs_compat.load_file (schedule_notes_path config)
-    |> String.split_on_char '\n'
-    |> List.filter (fun l -> String.trim l <> "")
+  ignore (store_ok "seed note log" (append "already split" 101.0));
+  let primary = schedules_path config in
+  let mirror = schedules_recovery_path config in
+  let note_log = schedule_notes_path config in
+  let notes_before = Fs_compat.load_file note_log in
+  let fields =
+    match Workspace_core.read_json config primary with
+    | `Assoc fields -> List.remove_assoc "note_last_written_at" fields
+    | _ -> fail "expected a schedule ledger object"
   in
-  check int "schedule_notes.jsonl on disk has exactly 3 deduplicated lines" 3
-    (List.length disk_lines);
-  check (list string) "all three notes survive without duplicates"
-    [ "legacy-one"; "legacy-two"; "post-migration" ]
-    (List.map (fun (n : schedule_note) -> n.body)
-       (read_notes_for_schedule config ~schedule_id:request.schedule_id));
-  (match Workspace_core.read_json config (schedules_path config) with
-   | `Assoc fields ->
-     check bool "migrated schedules.json no longer carries inline notes" true
-       (List.assoc_opt "notes" fields = None)
-   | _ -> fail "migrated schedules.json is not an object");
-  (* Non-note mutation ([insert_request] via [observed_write]) also migrates inline legacy notes. *)
-  let state_after = read_state config in
-  let n4 = legacy_note "20" 140.0 "migrated-by-insert" in
-  let legacy_for_insert =
-    `Assoc
-      [ "version", `Int state_after.version
-      ; "updated_at", `Float state_after.updated_at
-      ; "schedules", `List (List.map schedule_request_to_yojson state_after.schedules)
-      ; "wakes", `List (List.map wake_record_to_yojson state_after.wakes)
-      ; "notes", `List [ schedule_note_to_yojson n4 ]
-      ]
+  let assert_refusal notes =
+    let old_ledger = Yojson.Safe.to_string (`Assoc (("notes", `List notes) :: fields)) in
+    Workspace_core.write_text config primary old_ledger;
+    Workspace_core.write_text config mirror old_ledger;
+    (match read_state_observed config with
+     | Error (Corrupt_read_ledger { primary_err = _; recovery_err = Some _ }) -> ()
+     | Error error -> fail (read_error_to_string error)
+     | Ok _ -> fail "an older mirror was accepted for observation");
+    (match read_notes_for_schedule_result config ~schedule_id:request.schedule_id with
+     | Error (Corrupt_notes_ledger _) -> ()
+     | Error _ -> fail "expected a corrupt notes ledger error"
+     | Ok _ -> fail "notes escaped ledger validation");
+    (match append "must not append" 102.0 with
+     | Error (Corrupt_ledger { primary_err = _; recovery_err = Some _ }) -> ()
+     | Error error -> fail (store_error_to_string error)
+     | Ok _ -> fail "two older ledgers allowed an authoritative write");
+    check string "primary preserved" old_ledger (Fs_compat.load_file primary);
+    check string "mirror preserved" old_ledger (Fs_compat.load_file mirror);
+    check string "notes log preserved" notes_before (Fs_compat.load_file note_log)
   in
-  Workspace_core.write_text config (schedules_path config) (Yojson.Safe.to_string legacy_for_insert);
-  ignore (insert_ok config (make_request ~schedule_id:"triggers-migration" ()));
-  let disk_lines_after_insert =
-    Fs_compat.load_file (schedule_notes_path config)
-    |> String.split_on_char '\n'
-    |> List.filter (fun l -> String.trim l <> "")
+  let inline_note =
+    Schedule_domain.schedule_note_to_yojson
+      { note_id = "1"
+      ; schedule_id = request.schedule_id
+      ; author_id = "operator"
+      ; author_kind = Human_operator
+      ; created_at = 100.0
+      ; body = "only in the legacy ledger"
+      }
   in
-  check int "non-note mutation migrated legacy note to disk" 4
-    (List.length disk_lines_after_insert);
-  check (list string) "all four notes readable after non-note migration"
-    [ "legacy-one"; "legacy-two"; "post-migration"; "migrated-by-insert" ]
-    (List.map (fun (n : schedule_note) -> n.body)
-       (read_notes_for_schedule config ~schedule_id:request.schedule_id))
+  assert_refusal [];
+  assert_refusal [ inline_note ]
 ;;
 
 let test_corrupt_notes_log_fails_closed_and_torn_tail_recovers () =
@@ -3155,8 +3147,10 @@ let () =
             test_contract_vocabularies_own_strings_and_errors;
           test_case "notes live in separate append-only jsonl not schedules.json" `Quick
             test_notes_live_in_separate_append_only_jsonl_not_schedules_json;
-          test_case "legacy inline notes migrate losslessly and idempotently" `Quick
-            test_legacy_inline_notes_migrate_losslessly_and_idempotently;
+          test_case "invalid schedule ledger fields block writes" `Quick
+            test_invalid_ledger_fields_block_mutation;
+          test_case "inline notes in both ledgers are corrupt" `Quick
+            test_inline_notes_in_both_ledgers_are_corrupt;
           test_case "corrupt notes log fails closed and torn tail recovers" `Quick
             test_corrupt_notes_log_fails_closed_and_torn_tail_recovers;
           test_case "notes split works on memory backend" `Quick

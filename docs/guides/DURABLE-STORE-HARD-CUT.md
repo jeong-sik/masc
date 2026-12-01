@@ -71,6 +71,42 @@ _build/default/bin/deployment_preflight_helper.exe validate-stores \
 
 ## What goes with each store
 
+### Schedule ledgers
+
+The FileSystem Schedule store holds `.masc/schedules.json`, its
+`.masc/schedules.json.last-good` recovery mirror, and the append-only
+`.masc/schedule_notes.jsonl` note history. Readers after #55996 reject an inline
+`notes` key, even when its list is empty. A readable mirror supports observation
+when the primary is refused. If both ledgers carry `notes`, Schedule reads
+and mutations report corruption and the files stay intact.
+
+If either ledger still has `notes`, finish the existing #55230 cutover before
+upgrading. If you already installed the new build and Schedule reports this
+refusal, use the same procedure to recover:
+
+1. Stop the workspace writers. Back up the primary, mirror and note log if
+   present. Keep the current primary as the source of authority. If it is
+   missing or unreadable even by the transitional build, recover the
+   authoritative primary before proceeding.
+2. Run a released build containing the #55230 inline import, such as `v0.83.19`,
+   on that workspace. Commit a Schedule write. For example, add a note to an
+   existing schedule with `masc_schedule_note_add`. A read or a no-op does not
+   rewrite the ledgers.
+3. Stop the writers again. Run the candidate's `validate-schedule-ledger`
+   against both files:
+
+   ```sh
+   _build/default/bin/deployment_preflight_helper.exe validate-schedule-ledger \
+     /path/to/workspace/.masc/schedules.json
+   _build/default/bin/deployment_preflight_helper.exe validate-schedule-ledger \
+     /path/to/workspace/.masc/schedules.json.last-good
+   ```
+
+   Verify that the note IDs and contents from the backed-up primary appear in
+   `schedule_notes.jsonl` before starting the candidate. If the mirror still
+   has `notes`, check the mirror write error and finish the rewrite in the
+   transitional build before upgrading.
+
 ### Keeper chat operation journals
 
 The journal is

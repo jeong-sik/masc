@@ -169,9 +169,8 @@ let fixture_work_mount_response ~root guest =
     match work_mounts with
     | [] -> "not_mounted\n"
     | [mount] ->
-      (* #54406: Apple guests run with a workspace-scoped volume name
-         instead of the legacy work_volume_name, and this probe greps only
-         the mountpoint, so any named volume at the work root counts. *)
+      let legacy_name = value (Microvm.work_volume_name ~keeper_name:keeper) in
+      let scoped_name = value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) in
       let volume_name = match field "type" mount with
         | `Assoc ["volume", `Assoc volume] ->
           (match List.assoc_opt "name" volume with
@@ -183,9 +182,12 @@ let fixture_work_mount_response ~root guest =
         | { Unix.st_kind = Unix.S_REG; _ } -> true
         | { Unix.st_kind = (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _ }
         | exception Unix.Unix_error _ -> false in
+      (* Both the legacy and workspace-scoped names are accepted: this
+         fixture probes those, and #54406 switched Apple guests to scoped
+         workspace storage. *)
       (match volume_name with
-       | Some name when volume_exists name ->
-         "mounted\n"
+       | Some name when (name = legacy_name || name = scoped_name) && volume_exists name ->
+         "mounted\\n"
        | Some _ | None -> "")
     | _ :: _ :: _ -> fail "fixture has duplicate work mount destinations"
 
@@ -449,7 +451,16 @@ let rec provider_command root args =
     if Sys.file_exists (file "image-inspect-override") then print_string (read (file "image-inspect-override"))
     else answer (image_inspect root reference)
   | "volume" :: "inspect" :: name :: _ ->
-    if Sys.file_exists (file (name ^ ".img")) then
+    (* A test that wants the legacy resolution writes the [legacy-volumes]
+       marker before boot; its volume inspect answers present for the
+       legacy names, as the fake's create handler would have built them.
+       All other boots resolve to [Workspace_scoped]. *)
+    if Sys.file_exists (file "legacy-volumes")
+       && (name = value (Microvm.work_volume_name ~keeper_name:keeper)
+           || name = value (Microvm.build_volume_name ~keeper_name:keeper))
+    then answer (`List [`Assoc ["configuration", `Assoc ["name", `String name;
+        "format", `String "ext4"; "source", `String (file (name ^ ".img"))]]])
+    else if Sys.file_exists (file (name ^ ".img")) then
       answer (`List [`Assoc ["configuration", `Assoc ["name", `String name;
         "format", `String "ext4"; "source", `String (file (name ^ ".img"))]]])
     else exit 1
@@ -458,10 +469,20 @@ let rec provider_command root args =
       if Filename.check_suffix leaf ".img" then Some (`Assoc ["id", `String (Filename.chop_suffix leaf ".img")]) else None)))
   | ["volume"; "delete"; name] ->
     if Sys.file_exists (file (name ^ ".img")) then Unix.unlink (file (name ^ ".img"));
-    if name = value (Microvm.work_volume_name ~keeper_name:keeper)
+    let work_names =
+      [ value (Microvm.work_volume_name ~keeper_name:keeper)
+      ; value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) ]
+    in
+    let build_names =
+      [ value (Microvm.build_volume_name ~keeper_name:keeper)
+      ; value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper) ]
+    in
+    (* #54406: Apple guests run with workspace-scoped volume names, so both
+       naming forms are accepted here and at creation. *)
+    if List.mem name work_names
        && Sys.file_exists (file "work-volume-claims.json") then
       Unix.unlink (file "work-volume-claims.json");
-    if models_build_filesystem root && name = value (Microvm.build_volume_name ~keeper_name:keeper)
+    if models_build_filesystem root && List.mem name build_names
        && Sys.file_exists (fixture_build_root root) then
       Fs_compat.remove_tree (fixture_build_root root)
   | "volume" :: "create" :: rest ->
@@ -471,8 +492,12 @@ let rec provider_command root args =
     Bytes.set_int32_le bytes (1024 + 0x100)
       (if Sys.file_exists (file "discard-absent") then 0l else 0x0400l);
     write (file (name ^ ".img")) (Bytes.to_string bytes);
-    if models_build_filesystem root && name = value (Microvm.build_volume_name ~keeper_name:keeper) then
-      Fs_compat.mkdir_p (fixture_build_root root)
+    (let build_names =
+       [ value (Microvm.build_volume_name ~keeper_name:keeper)
+       ; value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper) ]
+     in
+     if models_build_filesystem root && List.mem name build_names then
+       Fs_compat.mkdir_p (fixture_build_root root))
   | "run" :: rest ->
     if List.mem "-d" rest then (
       let row = inspect_from_run root rest in
@@ -1838,17 +1863,9 @@ let with_fixture use =
     Unix.chmod (Filename.concat bin "container") 0o700;
     Unix.putenv "PATH" (bin ^ ":" ^ previous_path);
     write (Filename.concat root "calls") ""; write (Filename.concat root "requests") "";
-    (* Pre-seed legacy work/build volumes so the Apple resolution takes the
-       [Legacy] branch: claims helper runs and the volume checks see legacy
-       names, which post-#54406 production does not do for fresh hosts. *)
-    (let volume_file name =
-       let bytes = Bytes.make 2048 '\000' in
-       Bytes.set_uint16_le bytes (1024 + 0x38) 0xEF53;
-       write (Filename.concat root (name ^ ".img")) (Bytes.to_string bytes)
-     in
-     let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
-     let build = value (Microvm.build_volume_name ~keeper_name:keeper) in
-     volume_file work; volume_file build);
+    (* Volume seeding is opt-in: a test that exercises the legacy branch
+       writes the [legacy-volumes] marker before booting. Every other boot
+       takes the [Workspace_scoped] path production uses on fresh hosts. *)
     use root)
 
 let step root operation =
@@ -1970,6 +1987,7 @@ let adoption_read = function
   | _ -> false
 
 let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fixture @@ fun root ->
+  write (Filename.concat root "legacy-volumes") "";
   write (Filename.concat root "discard-absent") "";
   boot root;
   let operations = calls root in
@@ -1989,6 +2007,7 @@ let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fix
     [Keeper_sandbox_runtime_setup.normalize_base_path_for_hash root] (fixture_claimants root)
 
 let test_unconfirmed_claim_blocks_guest_and_retains_evidence () = with_fixture @@ fun root ->
+  write (Filename.concat root "legacy-volumes") "";
   let failure = Filename.concat root "claim-report-failure" in
   write failure "";
   let status, stderr = step_captured root "turn" in

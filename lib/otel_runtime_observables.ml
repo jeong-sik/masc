@@ -110,14 +110,18 @@ let observe_directory root =
        | Error () -> mark Scan_read_failed)
     | { st_kind = (Unix.S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } -> ()
   in
+  let observed () =
+    match !reasons with
+    | [] -> Complete !totals
+    | _ :: _ -> Partial (!totals, List.sort compare !reasons)
+  in
   let read =
     match children ~depth:1 root with
+    | Ok () -> observed ()
     | Error () when !visited = 1 -> Unavailable Root_read_failed
-    | result ->
-      (match result with Ok () -> () | Error () -> mark Scan_read_failed);
-      (match !reasons with
-       | [] -> Complete !totals
-       | _ :: _ -> Partial (!totals, List.sort compare !reasons))
+    | Error () ->
+      mark Scan_read_failed;
+      observed ()
   in
   read, !visited
 ;;

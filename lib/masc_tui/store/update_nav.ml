@@ -7362,7 +7362,8 @@ let submit_inline_modal ~now (m : Model.t) =
                               epoch = m.epoch;
                               req =
                                 Cmd.Post_auth_keeper_turn
-                                  { keeper_id; message; expected_conversation_id };
+                                  { keeper_id; message;
+                                    expected_conversation_id = Some expected_conversation_id };
                             };
                         ] ))) ))
 

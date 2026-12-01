@@ -2066,31 +2066,27 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                              tk)
                   in
                   Some (Model.with_toast ~now ~level:Model.Toast_warning msg m, [])
-              | None ->
+              | None -> (
                   let pk = m.personal_keepers in
-                  if Option.is_some (Personal_keepers_store.turn_retry_draft ~keeper_id pk)
-                     && not (Personal_keepers_store.current_conversation_is_fresh pk)
-                  then
+                  match Personal_keepers_store.fresh_current_conversation_for_selected pk with
+                  | None ->
                     let personal_keepers =
                       Personal_keepers_store.set_requested_conversation None pk
                     in
                     Some
                       ( Model.with_toast ~now ~level:Model.Toast_warning
-                          (Say.make ~ko:"현재 대화를 읽으면 저장한 초안을 열 수 있어요."
-                             ~en:"Refreshing the current conversation before opening your saved draft.")
+                          (Say.make
+                             ~ko:"현재 대화를 불러오고 있어요. 확인한 뒤 [s]로 메시지를 작성하세요."
+                             ~en:"Refreshing the current conversation. Review it, then press [s] to compose.")
                           { m with personal_keepers }
                       , [ Cmd.Http_get
                             { epoch = m.epoch; req = Cmd.Get_auth_keeper_conversation
                                 { keeper_id; conversation_id = None } } ] )
-                  else
-                    let expected_conversation_id =
-                      Personal_keepers_store.conversation_for_selected pk
-                      |> Option.map (fun (snap : Wire_personal_keepers.conversation_snapshot) ->
-                             snap.current_conversation_id)
-                    in
+                  | Some snapshot ->
                     Some
                       (Update_nav.open_inline_modal m
-                         (Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id })))
+                         (Nav.Ma_keeper_turn_form
+                            { keeper_id; expected_conversation_id = snapshot.current_conversation_id }))))
           | Some { keeper_id; runtime_id = None } ->
               Some
                 ( Model.with_toast ~now ~level:Model.Toast_warning

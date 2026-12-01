@@ -3976,8 +3976,8 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id } ->
       let target =
         match expected_conversation_id with
-        | Some (Some id) -> keeper_id ^ " · " ^ id
-        | Some None | None -> keeper_id
+        | Some id -> keeper_id ^ " · " ^ id
+        | None -> keeper_id
       in
       Say.resolve lang
         (Say.make

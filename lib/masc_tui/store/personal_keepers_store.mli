@@ -45,8 +45,9 @@ val keepers_list : t -> Wire_personal_keepers.personal_keeper list
 val selected_keeper : t -> Wire_personal_keepers.personal_keeper option
 val selected_keeper_id : t -> string option
 val conversation_for_selected : t -> Wire_personal_keepers.conversation_snapshot option
-val current_conversation_is_fresh : t -> bool
-(** A fresh response displaying the selected Keeper's current conversation. *)
+val fresh_current_conversation_for_selected : t -> Wire_personal_keepers.conversation_snapshot option
+(** A fresh response displaying the selected Keeper's current conversation,
+    including a successful read with no current conversation. *)
 val turn_retry_draft : keeper_id:string -> t -> string option
 val selected_conversation_summary : t -> Wire_personal_keepers.conversation_summary option
 val delete_target_conversation_id : t -> string option

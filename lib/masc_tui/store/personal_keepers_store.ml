@@ -91,15 +91,17 @@ let conversation_for_selected t =
   | Some kid, Some (ckid, snap) when String.equal kid ckid -> Some snap
   | Some _, Some _ | Some _, None | None, _ -> None
 
-let current_conversation_is_fresh t =
+let fresh_current_conversation_for_selected t =
   match selected_keeper_id t, t.conversation with
   | Some selected, Observed.Value { data = (keeper, snapshot); freshness = Observed.Fresh; _ } ->
-      String.equal selected keeper
-      && Option.equal String.equal snapshot.conversation_id snapshot.current_conversation_id
+      if String.equal selected keeper
+         && Option.equal String.equal snapshot.conversation_id snapshot.current_conversation_id
+      then Some snapshot
+      else None
   | None, Observed.Value _
   | Some _, Observed.Value { freshness = Observed.Stale; _ }
   | _, (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
-      false
+      None
 
 let turn_retry_draft ~keeper_id t = List.assoc_opt keeper_id t.turn_retry_drafts
 

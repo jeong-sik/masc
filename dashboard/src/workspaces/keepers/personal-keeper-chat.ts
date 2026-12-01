@@ -168,6 +168,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   const isViewingHistorical =
     selectedConversationId !== null
     && (conversation === null || selectedConversationId !== conversation.current_conversation_id)
+  const canTargetCurrentConversation = !loading && conversation !== null && !isViewingHistorical
 
   const handleSelectConversation = (conv: PersonalConversationSummary) => {
     if (busy || conv.deletion === 'failed') return
@@ -301,7 +302,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   }
 
   const handleSendTurn = async () => {
-    if (mutInFlightRef.current || busy || isViewingHistorical || authSession.peek().kind !== 'multi_account_signed_in') return
+    if (mutInFlightRef.current || busy || !canTargetCurrentConversation || authSession.peek().kind !== 'multi_account_signed_in') return
     if (keeper.runtime_id === null) {
       setActionError('먼저 상단에서 개인 런타임을 연결하세요.')
       return
@@ -328,7 +329,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
 
     try {
       const res = await sendPersonalKeeperTurnApi(targetKeeper, messageToSend, {
-        expectedConversationId: conversation?.current_conversation_id,
+        expectedConversationId: conversation.current_conversation_id,
         signal: ctrl.signal,
       })
       if (
@@ -741,7 +742,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               type="button"
               class="btn-primary"
               data-testid="ma-send-turn-btn"
-              disabled=${busy || keeper.runtime_id === null || isViewingHistorical || overByteLimit}
+              disabled=${busy || keeper.runtime_id === null || !canTargetCurrentConversation || overByteLimit}
               onClick=${() => void handleSendTurn()}
             >
               ${sendingMessage !== null ? html`<${InlineSpinner} size="xs" /> 대기 중…` : '메시지 보내기'}

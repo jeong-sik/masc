@@ -4639,10 +4639,11 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     m_del_mouse.personal_keepers.delete_armed_conv_id;
 
   (* P2-4: UTF-8 multi-byte Korean turn preview does not split codepoints mid-sequence *)
-  let m_turn_modal, _ = Update.step ~now:t1 m_k2_loaded (Msg.Key_event (char_key "s")) in
+  let open_turn model = Update.step ~now:t1 model (Msg.Key_event (char_key "s")) in
+  let m_turn_modal, _ = open_turn m_k2_loaded in
   let ko_msg = String.concat "" (List.init 35 (fun _ -> "가")) in
-  let m_turn_filled =
-    match m_turn_modal.inline_modal with
+  let fill_turn_modal (model : Model.t) =
+    match model.inline_modal with
     | Some md ->
         let fields =
           List.map
@@ -4651,7 +4652,7 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
               else f)
             md.fields
         in
-        { m_turn_modal with inline_modal = Some { md with fields } }
+        { model with inline_modal = Some { md with fields } }
     | None -> Alcotest.fail "expected Ma_keeper_turn_form modal"
   in
   let refreshed_snap =
@@ -4682,8 +4683,28 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     | Some (`Assoc fields) -> List.assoc_opt "expected_conversation_id" fields
     | _ -> None
   in
+  let reads_current cmds =
+    List.exists
+      (function
+        | Cmd.Http_get
+            { req = Cmd.Get_auth_keeper_conversation { keeper_id = "k2"; conversation_id = None }; _ } -> true
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  let m_waiting, waiting_cmds = open_turn m_on_k2 in
+  Alcotest.(check bool) "An unread conversation requests a read before opening a draft"
+    true (Option.is_none m_waiting.inline_modal && reads_current waiting_cmds
+          && Option.is_none (turn_json waiting_cmds));
+  let no_current =
+    { k2_snap with current_conversation_id = None; conversation_id = None;
+                   conversations = [] }
+  in
+  let empty_modal, _ = open_turn (receive_conversation m_waiting no_current) in
+  let _, empty_cmds = enter (fill_turn_modal empty_modal) in
+  Alcotest.(check bool) "An observed empty conversation binds the first send to null"
+    true (expected_field (turn_json empty_cmds) = Some `Null);
   let m_turn_sent, first_cmds =
-    enter (receive_conversation m_turn_filled refreshed_snap)
+    enter (receive_conversation (fill_turn_modal m_turn_modal) refreshed_snap)
   in
   Alcotest.(check bool) "The open draft keeps its original current conversation after refresh"
     true (expected_field (turn_json first_cmds) = Some (`String "conv-k2"));
@@ -4714,17 +4735,11 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
     (Personal_keepers_store.turn_retry_draft ~keeper_id:"k2" m_conflict.personal_keepers = Some ko_msg
      && Option.is_none m_conflict.personal_keepers.turn_in_flight
      && Option.is_none (turn_json refresh_cmds)
-     && List.exists
-          (function
-            | Cmd.Http_get
-                { req = Cmd.Get_auth_keeper_conversation { keeper_id = "k2"; conversation_id = None }; _ } -> true
-            | _ -> false)
-          (Cmd.flatten refresh_cmds));
-  let reopen model = Update.step ~now:t1 model (Msg.Key_event (char_key "s")) in
-  let still_waiting, _ = reopen m_conflict in
+     && reads_current refresh_cmds);
+  let still_waiting, _ = open_turn m_conflict in
   Alcotest.(check bool) "The draft waits for a new conversation observation" true
     (Option.is_none still_waiting.inline_modal);
-  let reopened, _ = reopen (receive_conversation m_conflict refreshed_snap) in
+  let reopened, _ = open_turn (receive_conversation m_conflict refreshed_snap) in
   Alcotest.(check (option string)) "The reopened draft preserves the typed message" (Some ko_msg)
     (Option.map (Model.modal_field_raw_value ~key:"ma_turn_message") reopened.inline_modal);
   let _, retry_cmds = enter reopened in

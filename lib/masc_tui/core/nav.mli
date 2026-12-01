@@ -193,7 +193,7 @@ type inline_action_kind =
   | Ma_keeper_assign_form of { keeper_id : string }
   | Ma_keeper_turn_form of {
       keeper_id : string;
-      expected_conversation_id : string option option;
+      expected_conversation_id : string option;
     }
 
 type system_gate_kind =

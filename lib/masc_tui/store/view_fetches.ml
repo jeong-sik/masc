@@ -151,7 +151,11 @@ let candle_ledger_reqs ~force (m : Model.t) acc =
     match m.work.candle_ledger with
     | Observed.Value { reading = Observed.Read_failed { retryable = false; _ }; _ } ->
         force
-    | slot -> needs_fetch ~force slot
+    | (Observed.Value
+         { reading = (Observed.Idle | Observed.Reading _
+                     | Observed.Read_failed { retryable = true; _ }); _ }
+      | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) as slot ->
+        needs_fetch ~force slot
   in
   add_if due (Cmd.Get_candle_ledger { limit = Some 50 }) acc
 

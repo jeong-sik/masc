@@ -41,6 +41,7 @@ import {
   type ProviderUsageHistoryResponse,
 } from '../../api/provider-usage-history'
 import { runtimeIsAvailable } from './runtime-liveness'
+import type { RuntimeProviderAdmission } from '../../api/schemas/runtime-resolved'
 
 export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '../../api/provider-usage-history'
 
@@ -241,6 +242,7 @@ export interface RuntimeResolvedPayload {
   readonly media?: RuntimeMediaOverrides | null
   readonly provider_usage_windows_since?: number
   readonly provider_usage_windows?: readonly ProviderUsageScope[]
+  readonly provider_admission?: readonly RuntimeProviderAdmission[]
 }
 
 /** GET /api/v1/runtime/resolved decoded at the boundary. A payload the schema

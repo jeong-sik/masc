@@ -2869,10 +2869,10 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
   let now_unix = model.freshness.last_wall_unix in
   let active_probes, outside_probes = Runtime_store.active_and_outside_probes rt in
   let lanes = Runtime_store.filtered_lanes rt in
-  let runtimes =
-    match Observed.to_option rt.runtime_resolved with
-    | Some snap -> snap.runtimes
-    | None -> []
+  let resolved = Observed.to_option rt.runtime_resolved in
+  let runtimes = Option.fold ~none:[] ~some:(fun snap -> snap.Wire_runtime.runtimes) resolved in
+  let admission rid =
+    Option.bind resolved (fun snap -> List.assoc_opt rid snap.Wire_runtime.provider_admission)
   in
   let runtimes_tbl : (string, Wire_runtime.runtime_option) Hashtbl.t =
     Hashtbl.create 32
@@ -3616,7 +3616,22 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   inv.account_emails
             | (Some _ | None), _ -> None
           in
-          let avail_slot_rows = Int.max 1 (bot - !y) in
+          let has_admission = List.exists (fun rid -> Option.is_some (admission rid)) lane.runtime_ids in
+          (match resolved with
+          | Some snap when !y < bot - 2 && has_admission ->
+              let label =
+                if Observed.is_stale rt.runtime_resolved
+                then Say.make ~ko:"공유 슬롯 · 이전 조회" ~en:"Shared slots · stale"
+                else Say.make ~ko:"공유 슬롯 · 조회" ~en:"Shared slots · sampled"
+              in
+              ignore
+                (H.put_clipped ~grid ~clip:body_area ~x:body_area.x ~y:!y
+                   ~max_w:body_area.w ~style:(H.text_style ~theme ())
+                   (Say.resolve lang label ^ " " ^ snap.generated_at_iso));
+              incr y
+          | Some _ | None -> ());
+          let row_height = if has_admission then 2 else 1 in
+          let avail_slot_rows = Int.max 1 ((bot - !y) / row_height) in
           let slot_skip =
             Int.min
               (Int.max 0 (slot_n - avail_slot_rows))
@@ -3672,6 +3687,24 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                           | None -> (Glyph.Live_idle, Theme.Status_active, pr.status))
                       | None -> (Glyph.Live_idle, Theme.Status_historical, "—"))
                 in
+                let admission_s =
+                  match admission rid with
+                  | None -> ""
+                  | Some { snapshot = Some counts; enforced_for_runtime; _ } ->
+                      let prefix =
+                        if enforced_for_runtime then ""
+                        else Say.resolve lang (Say.make ~ko:"제한 미적용 · " ~en:"Bypass · ")
+                      in
+                      let active = Say.resolve lang (Say.make ~ko:"사용" ~en:"Active") in
+                      let free = Say.resolve lang (Say.make ~ko:"빈" ~en:"Free") in
+                      let queued = Say.resolve lang (Say.make ~ko:"대기" ~en:"Queued") in
+                      Printf.sprintf "%s%s %d/%d · %s %d · %s %d" prefix active
+                        counts.active counts.max_slots free counts.available queued counts.queue_length
+                  | Some { snapshot = None; declared_max = Some limit; _ } ->
+                      Printf.sprintf "%s %d"
+                        (Say.resolve lang (Say.make ~ko:"미관측 · 설정" ~en:"Unobserved · Limit")) limit
+                  | Some { snapshot = None; declared_max = None; _ } -> ""
+                in
                 let right_s = Printf.sprintf "%s · %s" transport_s st_val in
                 let sx = if body_area.w >= 28 then body_area.x + 2 else body_area.x in
                 H.put_left_right ~grid ~clip:body_area ~x:sx
@@ -3680,9 +3713,16 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   ~right_style:(H.status_style ~theme st_tone)
                   ~left:(Printf.sprintf "%d %s %s" (idx + 1) (Glyph.to_utf8 st_g) lbl)
                   ~right:right_s ();
-                incr y
+                incr y;
+                if has_admission && !y < bot then begin
+                  ignore
+                    (H.put_clipped ~grid ~clip:body_area ~x:sx ~y:!y
+                       ~max_w:(Rect.right body_area - sx)
+                       ~style:(H.text_style ~theme ()) admission_s);
+                  incr y
+                end
               end)
-            (Store_scroll.drop slot_skip lane.runtime_ids)
+            (Store_scroll.drop slot_skip lane.runtime_ids |> List.take avail_slot_rows)
         end
   end;
   (* Bottom Right Card: Unified Exact Output + Fusion Panel Fan-Out *)

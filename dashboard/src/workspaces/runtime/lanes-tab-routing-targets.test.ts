@@ -82,6 +82,40 @@ describe('routingTargetCandidates', () => {
 })
 
 describe('LanesTab routing target candidates', () => {
+  it('shows observed account slots and refreshes their sample on demand', async () => {
+    authSession.value = {
+      kind: 'single_user_local', mode: 'single_user', role: 'admin', tokenPresent: true,
+      canTokenAdmin: true, authMethods: { google: false, github: false, dev_token: false },
+      workspaceId: 'default',
+    }
+    bumpSessionEpoch()
+    let reads = 0
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input), window.location.origin)
+      const body = pathname === '/api/v1/runtime/resolved' ? {
+        generated_at_iso: '2026-12-01T00:00:00Z',
+        config_path: null, default_route: null, default_runtime: null, lanes: [], assignments: [],
+        runtimes: [runtime('openai.gpt-4o', false)],
+        provider_admission: [{
+          runtime_id: 'openai.gpt-4o',
+          admission: {
+            scope: 'process_endpoint_credential', declared_max: 4, enforced_for_runtime: true,
+            snapshot: { max_slots: 4, active: 4, available: 0, queue_length: reads++ === 0 ? 20 : 3 },
+          },
+        }],
+      } : {}
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(html`<${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const section = await view.findByRole('region', { name: '제공자 동시 요청 슬롯' })
+    const observedCells = () => Array.from(section.querySelectorAll('tbody td'), cell => cell.textContent)
+    expect(observedCells()).toEqual(['openai.gpt-4o', '4', '4 / 4', '0', '20'])
+    fireEvent.click(view.getByRole('button', { name: '슬롯 새로 고침' }))
+    await waitFor(() => expect(observedCells()).toEqual(['openai.gpt-4o', '4', '4 / 4', '0', '3']))
+    expect(reads).toBe(2)
+  })
+
   it('lists targets for each routing form and rejects a stale API concurrency edit', async () => {
     authSession.value = {
       kind: 'single_user_local',

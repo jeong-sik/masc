@@ -724,6 +724,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   let runtime_resolved : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-22T00:00:00Z";
+      provider_admission = [];
       config_path = Some "config/runtime.toml";
       default_route = Some "lane-primary";
       lanes =
@@ -4514,6 +4515,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     let rr : Wire_runtime.runtime_resolved_snapshot =
       {
         generated_at_iso = "2026-11-22T00:00:00Z";
+        provider_admission = [];
         config_path = None;
         default_route = Some "lane-00";
         lanes = many_lanes;
@@ -5014,6 +5016,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let big_lane_rr : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-22T00:00:00Z";
+      provider_admission = [];
       config_path = None;
       default_route = Some "lane-big";
       lanes =

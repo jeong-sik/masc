@@ -1277,12 +1277,26 @@ type runtime_media_overrides = {
   image_generator : string option;
 }
 
+type provider_admission_snapshot = {
+  max_slots : int;
+  active : int;
+  available : int;
+  queue_length : int;
+}
+
+type provider_admission = {
+  declared_max : int option;
+  enforced_for_runtime : bool;
+  snapshot : provider_admission_snapshot option;
+}
+
 type runtime_resolved_snapshot = {
   generated_at_iso : string;
   config_path : string option;
   default_route : string option;
   lanes : failover_lane list;
   runtimes : runtime_option list;
+  provider_admission : (string * provider_admission) list;
   usage_windows : provider_usage_windows option;
   media : runtime_media_overrides option;
 }
@@ -1378,6 +1392,29 @@ let decode_runtime_option ~default_route json =
       supports_image_output;
     }
 
+let decode_provider_admission json =
+  let* id = required_nonblank_string json "runtime_id" in
+  let* admission = required_object_field json "admission" in
+  let* scope = required_string_field admission "scope" in
+  let* () =
+    if String.equal scope "process_endpoint_credential" then Ok ()
+    else Error "unexpected provider admission scope"
+  in
+  let* declared_max = required_nullable_int_field admission "declared_max" in
+  let* enforced_for_runtime = required_bool_field admission "enforced_for_runtime" in
+  let* snapshot = required_member admission "snapshot" in
+  let* snapshot =
+    match snapshot with
+    | `Null -> Ok None
+    | row ->
+        let* max_slots = required_nonnegative_int_field row "max_slots" in
+        let* active = required_nonnegative_int_field row "active" in
+        let* available = required_nonnegative_int_field row "available" in
+        let* queue_length = required_nonnegative_int_field row "queue_length" in
+        Ok (Some { max_slots; active; available; queue_length })
+  in
+  Ok (id, { declared_max; enforced_for_runtime; snapshot })
+
 let decode_runtime_resolved json =
   let* _, body = unwrap_v2_or_raw json in
   let* generated_at_iso = required_nonblank_string body "generated_at_iso" in
@@ -1405,8 +1442,10 @@ let decode_runtime_resolved json =
       Ok (Some u)
     else Ok None
   in
+  let* admission_items = optional_list_field body "provider_admission" in
+  let* provider_admission = decode_list "provider_admission" decode_provider_admission admission_items in
   let media = decode_media_overrides body in
-  Ok { generated_at_iso; config_path; default_route; lanes; runtimes; usage_windows; media }
+  Ok { generated_at_iso; config_path; default_route; lanes; runtimes; provider_admission; usage_windows; media }
 
 type runtime_standing = {
   quota_rest_cause : string option;

@@ -397,7 +397,7 @@ let usage_scope_json ~scope_label (scope, providers) : Yojson.Safe.t =
     ] @ report_fields)
 ;;
 
-let build_at ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t =
+let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t =
   (* One read of the loaded state: a reload between two reads could pair a
      default runtime with a list that no longer holds it, and its scope with
      no label. The default is grouped too; [usage_scopes] adds a provider to a
@@ -427,8 +427,23 @@ let build_at ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t
     | Some (_, label) -> label
     | None -> failwith "runtime quota scope missing from resolved projection"
   in
+  let admission_fields =
+    if include_provider_admission
+    then
+      let rows =
+        List.filter_map
+          (fun (rt : Runtime_instance.t) ->
+             match Server_dashboard_http_runtime_info.runtime_admission_json rt with
+             | `Null -> None
+             | observation ->
+               Some (`Assoc ["runtime_id", `String rt.id; "admission", observation]))
+          runtimes
+      in
+      ["provider_admission", `List rows]
+    else []
+  in
   `Assoc
-    [ "generated_at_iso", `String generated_at_iso
+    ([ "generated_at_iso", `String generated_at_iso
     ; "source", `String "/api/v1/runtime/resolved"
     ; "config_path", string_opt_json snapshot.rs_config_path
     ; "default_route", string_opt_json default_route
@@ -447,15 +462,18 @@ let build_at ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t
     ; "provider_usage_windows_since", `Float Usage.recording_since
     ; ( "provider_usage_windows"
       , `List (List.map (usage_scope_json ~scope_label) scopes) )
-    ]
+    ] @ admission_fields)
 ;;
+
+let build_at ~now ~generated_at_iso ~config =
+  build_projection ~include_provider_admission:true ~now ~generated_at_iso ~config
 
 let build ~generated_at_iso ~config =
   build_at ~now:(Time_compat.now ()) ~generated_at_iso ~config
 
-(* The document as of [now] without the time of the read, so two readings
-   compare equal unless something they show changed. *)
-let standing ~now ~config = build_at ~now ~generated_at_iso:"" ~config
+(* Sampled admission counters do not constitute a standing change. *)
+let standing ~now ~config =
+  build_projection ~include_provider_admission:false ~now ~generated_at_iso:"" ~config
 
 let next_standing_change_at ~now =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in

@@ -889,6 +889,7 @@ let make_rich_model ~lang ~cols ~rows =
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-21T20:00:00Z";
+      provider_admission = [];
       config_path = Some ".masc/runtime.toml";
       default_route = Some "sonnet-then-glm";
       lanes =
@@ -2140,6 +2141,7 @@ let test_p1_p2_verifier_regressions () =
     | None ->
         {
           Wire_runtime.generated_at_iso = "2026-11-21T20:00:00Z";
+          provider_admission = [];
           config_path = None;
           default_route = None;
           lanes = many_lanes;
@@ -2549,6 +2551,7 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-22T02:00:00Z";
+      provider_admission = [];
       config_path = Some ".masc/runtime.toml";
       default_route = Some "default";
       lanes = [];
@@ -3316,6 +3319,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-22T02:00:00Z";
+      provider_admission = [];
       config_path = Some ".masc/runtime.toml";
       default_route = Some "lane-honesty";
       lanes =
@@ -4530,6 +4534,7 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-26T02:00:00Z";
+      provider_admission = [];
       config_path = Some ".masc/runtime.toml";
       default_route = Some "default";
       lanes = [];
@@ -4713,6 +4718,7 @@ let test_pr2_rail_focus_and_runtime_p3_invariants () =
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-11-26T02:00:00Z";
+      provider_admission = [];
       config_path = Some ".masc/runtime.toml";
       default_route = Some "default";
       lanes = [];

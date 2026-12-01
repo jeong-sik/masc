@@ -788,7 +788,9 @@ let test_operations_beginning_with_counts_only_accepted_rows () =
    key range are intact. A row it cannot read is not counted and does not fail
    it, whoever submitted the row; [get] reports that row when asked for it. The
    rows are rewritten beside the store: they are queued, and the schema lets an
-   UPDATE change a queued row. *)
+   UPDATE change a queued row. In key order a row of Alice's that stays readable
+   follows the rewritten sources, and another follows the rewritten id, so a
+   read that stops at a rewritten row answers differently. *)
 let test_operations_beginning_with_passes_over_unreadable_rows () =
   with_store "id-beginning-unreadable" @@ fun path store ->
   List.iteri
@@ -802,11 +804,12 @@ let test_operations_beginning_with_passes_over_unreadable_rows () =
             ~input:(input operation_id)
           |> store_ok
           |> accepted))
-    [ "kmsg-ca01", "alice"
-    ; "kmsg-ca02", "bob"
+    [ "kmsg-ca00", "bob"
+    ; "kmsg-ca01", "alice"
     ; "kmsg-cb01", "alice"
     ; "kmsg-cc01", "alice"
     ; "kmsg-cd01", "alice"
+    ; "kmsg-cd02", "alice"
     ];
   let alice_asks store prefix =
     store_ok
@@ -834,7 +837,7 @@ let test_operations_beginning_with_passes_over_unreadable_rows () =
        List.iter
          (fun sql -> check bool sql true (Sqlite3.Rc.is_success (Sqlite3.exec db sql)))
          [ (* Bob's source parses, but is not the canonical text. *)
-           "UPDATE operations SET source_json = ' ' || source_json WHERE operation_id = 'kmsg-ca02'"
+           "UPDATE operations SET source_json = ' ' || source_json WHERE operation_id = 'kmsg-ca00'"
          ; (* So does Alice's. *)
            "UPDATE operations SET source_json = source_json || ' ' WHERE operation_id = 'kmsg-cb01'"
          ; (* Does not parse. *)
@@ -853,16 +856,26 @@ let test_operations_beginning_with_passes_over_unreadable_rows () =
          (alice_asks store "kmsg-ca");
        check
          id_prefix_match
-         "a row whose stored id is not an id is not counted"
+         "the caller's row whose source is not canonical is not counted"
          Store.No_counted_operation
+         (alice_asks store "kmsg-cb");
+       check
+         id_prefix_match
+         "the caller's row whose source does not parse is not counted"
+         Store.No_counted_operation
+         (alice_asks store "kmsg-cc");
+       check
+         id_prefix_match
+         "a row whose stored id is not an id is passed over"
+         (one "kmsg-cd02")
          (alice_asks store "kmsg-cd");
        check
          id_prefix_match
-         "a row whose source is not read is not counted"
-         (one "kmsg-ca01")
+         "the read goes on past every unreadable row"
+         Store.Several_counted_operations
          (alice_asks store "kmsg-c");
        (* The rewritten row is one no other read accepts. *)
-       match Store.get store (id "kmsg-ca02") with
+       match Store.get store (id "kmsg-ca00") with
        | Error (Store.Integrity_error _) -> ()
        | Ok _ -> fail "a source that is not canonical JSON was read"
        | Error error -> fail (Store.error_to_string error))

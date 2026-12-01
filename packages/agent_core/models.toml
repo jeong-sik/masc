@@ -2405,6 +2405,22 @@ supports_image_input = true
 supports_native_streaming = true
 
 [[models]]
+model_id = "grok-4.7"
+base = "openai_chat_extended"
+provider_name = "xai"
+accepted_reasoning_efforts = ["low", "medium", "high", "xhigh"]
+max_context_tokens = 500000
+supports_tools = true
+supports_tool_choice = true
+supports_reasoning = true
+thinking_control_format = "reasoning_effort"
+supports_response_format_json = true
+supports_structured_output = true
+supports_multimodal_inputs = true
+supports_image_input = true
+supports_native_streaming = true
+
+[[models]]
 model_id = "grok-latest"
 base = "openai_chat_extended"
 # No accepted_reasoning_efforts: xAI's model data documents no "grok-latest"

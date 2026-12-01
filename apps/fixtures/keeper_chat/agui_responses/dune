@@ -13,6 +13,7 @@
   continuation_two_turns.sse.gen
   cancelled_in_queue.sse.gen
   cancelled_after_gate_turn.sse.gen
+  cancelled_after_cut_turn.sse.gen
   provider_retry.sse.gen
   failed_in_turn.sse.gen)
  (action
@@ -39,6 +40,11 @@
  (alias check)
  (action
   (diff cancelled_after_gate_turn.sse cancelled_after_gate_turn.sse.gen)))
+
+(rule
+ (alias check)
+ (action
+  (diff cancelled_after_cut_turn.sse cancelled_after_cut_turn.sse.gen)))
 
 (rule
  (alias check)

@@ -699,7 +699,7 @@ let step_raw ~now (m : Model.t) = function
                         st.fetched
                   | Error reason ->
                       Observed.settle
-                        (Observed.answer_failed { reason; retryable = true; at = now })
+                        (Observed.answer_failed (Observed.failure ~reason ~retryable:true ~at:now))
                         (Observed.without_value st.fetched)
                 in
                 ({ m with image_inspector = Some { st with fetched } }, [])

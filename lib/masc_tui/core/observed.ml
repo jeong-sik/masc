@@ -29,12 +29,43 @@ let equal_read a b =
 let still_out held ~next =
   Epoch.equal held.epoch next.epoch && Clock.Mono.compare next.since_ns held.deadline_ns < 0
 
-type failure = { reason : string; retryable : bool; at : Clock.Mono.t }
+type server_refusal = Workspace_precondition | Server_starting
+
+type failure = {
+  reason : string;
+  retryable : bool;
+  at : Clock.Mono.t;
+  server_refusal : (server_refusal * Say.t) option;
+}
+
+let failure ~reason ~retryable ~at = { reason; retryable; at; server_refusal = None }
+
+let refused ~request refusal ~detail ~retryable ~at =
+  { reason = detail; retryable; at; server_refusal = Some (refusal, request) }
+
+let refusal_reason = function
+  | Workspace_precondition ->
+      Say.make ~ko:"워크스페이스 조건 불일치" ~en:"Workspace condition did not match"
+  | Server_starting ->
+      Say.make ~ko:"서버 시작 중" ~en:"Server is starting"
+
+let refusal_notice failure =
+  Option.map
+    (fun (refusal, request) ->
+      Say.concat ~sep:" · "
+        [ refusal_reason refusal;
+          Say.concat ~sep:" "
+            [ request; Say.make ~ko:"서버가 받지 않음" ~en:"declined by server" ] ])
+    failure.server_refusal
+
+let equal_server_refusal (a, request_a) (b, request_b) =
+  a = b && Say.equal request_a request_b
 
 let equal_failure a b =
   String.equal a.reason b.reason
   && Bool.equal a.retryable b.retryable
   && Clock.Mono.equal a.at b.at
+  && Option.equal equal_server_refusal a.server_refusal b.server_refusal
 
 type reading = Idle | Reading of read | Read_failed of failure
 
@@ -62,7 +93,7 @@ type +'a t =
 
 let absent = Absent
 let unreported = Unreported
-let failed ~reason ~retryable ~at = Failed { reason; retryable; at }
+let failed ~reason ~retryable ~at = Failed (failure ~reason ~retryable ~at)
 
 type 'a answer =
   | Data of { data : 'a; observed_at : Clock.Mono.t }

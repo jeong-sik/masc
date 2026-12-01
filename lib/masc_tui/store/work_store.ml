@@ -23,7 +23,7 @@ type decision_audit_entry = {
 }
 
 type verification_read_failure = {
-  reason : string;
+  failure : Observed.failure;
   coverage : Wire_work.verification_coverage option;
 }
 
@@ -268,11 +268,10 @@ let apply_verifications
     verification_failure = None;
   }
 
-let fail_verifications ?coverage ~now ~reason ~retryable t =
+let fail_verifications ?coverage failure t =
   { t with
-    verifications =
-      Observed.settle (Observed.answer_failed { reason; retryable; at = now }) t.verifications;
-    verification_failure = Some { reason; coverage };
+    verifications = Observed.settle (Observed.answer_failed failure) t.verifications;
+    verification_failure = Some { failure; coverage };
   }
 
 let invalidate_verifications t =
@@ -440,13 +439,24 @@ let verification_read_notices t =
   in
   let status, coverage, failure =
     match t.verification_failure with
-    | Some { reason; coverage } ->
-        let status =
-          if Observed.is_value t.verifications then
-            Say.make ~ko:"검증 조회 실패 · 마지막 기록 표시" ~en:"Verification read failed · showing last rows"
-          else Say.make ~ko:"검증 조회 실패" ~en:"Verification read failed"
-        in
-        Some status, coverage, Some (Say.literal reason)
+    | Some { failure; coverage } ->
+        let has_retained_rows = Observed.is_value t.verifications in
+        (match Observed.refusal_notice failure with
+         | Some notice ->
+             let status =
+               if has_retained_rows then
+                 Say.concat ~sep:" · "
+                   [ notice; Say.make ~ko:"마지막 기록 표시" ~en:"Showing last rows" ]
+               else notice
+             in
+             Some status, coverage, None
+         | None ->
+             let status =
+               if has_retained_rows then
+                 Say.make ~ko:"검증 조회 실패 · 마지막 기록 표시" ~en:"Verification read failed · showing last rows"
+               else Say.make ~ko:"검증 조회 실패" ~en:"Verification read failed"
+             in
+             Some status, coverage, Some (Say.literal failure.reason))
     | None ->
         (match t.verifications with
         | Observed.Loading _ ->
@@ -1518,13 +1528,13 @@ let start_harness_read ~read t =
     harness_read = Observed.reserve read Observed.unreported;
   }
 
-let fail_harness_read ~at ~reason ~retryable t =
+let fail_harness_read failure t =
   {
     t with
     harness_health = Observed.invalidate t.harness_health;
     harness_read =
       Observed.settle
-        (Observed.answer_failed { reason; retryable; at })
+        (Observed.answer_failed failure)
         (Observed.without_value t.harness_read);
   }
 
@@ -1641,7 +1651,7 @@ let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
     | None -> Observed.settle (Observed.answer ~observed_at snap.pending) t.gate_pending
     | Some reason ->
         Observed.settle
-          (Observed.answer_failed { reason; retryable = true; at = observed_at })
+          (Observed.answer_failed (Observed.failure ~reason ~retryable:true ~at:observed_at))
           t.gate_pending
   in
   let base =

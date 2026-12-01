@@ -805,6 +805,12 @@ reflects the **actual** data mode of the active view in the top bar and footer:
     stale and immediately re-fetch only global attention surfaces (approvals,
     asks, gate, keepers) or datasets visible in the currently active view.
   - Press **`r`** at any time to force-refresh the active view manually.
+The shared read panels show a one-line notice with the reason and the named
+read when the server declines it before its handler. This covers a workspace
+precondition failure and a server that is still starting. A read suppressed
+before dispatch has no server response. The affected slot follows its existing
+retry and data-retention policy.
+
 
 ## Themes, Language, and Voice
 

@@ -27,7 +27,7 @@ type decision_audit_entry = {
 }
 
 type verification_read_failure = {
-  reason : string;
+  failure : Observed.failure;
   coverage : Wire_work.verification_coverage option;
 }
 
@@ -157,7 +157,7 @@ val invalidate_planning : t -> t
     [Get_planning] answers turn stale. *)
 val fail_verifications :
   ?coverage:Wire_work.verification_coverage ->
-  now:Clock.Mono.t -> reason:string -> retryable:bool -> t -> t
+  Observed.failure -> t -> t
 val apply_schedules :
   observed_at:Clock.Mono.t ->
   Wire_work.schedule_row list * string option ->
@@ -293,7 +293,7 @@ val set_verification_dive_tab : verification_dive_tab -> t -> t
 val apply_harness_health :
   observed_at:Clock.Mono.t -> Wire_work.harness_health -> t -> t
 val start_harness_read : read:Observed.read -> t -> t
-val fail_harness_read : at:Clock.Mono.t -> reason:string -> retryable:bool -> t -> t
+val fail_harness_read : Observed.failure -> t -> t
 val detach_harness : t -> t
 val filtered_harness_verdicts : t -> Wire_work.harness_verdict_row list
 val selected_harness_verdict : t -> Wire_work.harness_verdict_row option

@@ -370,30 +370,28 @@ let draw_observed_placeholder ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?b
               (Say.make ~ko:"서버 미보고" ~en:"Unreported by server")
         in
         draw_empty_notice ~grid ~rect ~theme ?bg line
-    | Observed.Failed { reason; retryable; at = _ } ->
-        let clean_reason = Chat_transcript.scrub_secrets_in_text reason in
-        let suffix =
-          if retryable then
-            Say.resolve lang
-              (Say.make ~ko:" (재시도 가능)" ~en:" (retryable)")
-          else ""
-        in
-        let line =
-          Glyph.to_utf8 Glyph.Live_failing
-          ^ " "
-          ^ Say.resolve lang
-              (Say.make
-                 ~ko:("조회 실패: " ^ clean_reason ^ suffix)
-                 ~en:("Fetch failed: " ^ clean_reason ^ suffix))
+    | Observed.Failed failure ->
+        let label, tone =
+          match Observed.refusal_notice failure with
+          | Some notice -> notice, Theme.Status_attention
+          | None ->
+              let reason = Chat_transcript.scrub_secrets_in_text failure.reason in
+              let retry =
+                if failure.retryable then Say.make ~ko:" (재시도 가능)" ~en:" (retryable)"
+                else Say.literal ""
+              in
+              Say.concat ~sep:""
+                [ Say.literal (Glyph.to_utf8 Glyph.Live_failing ^ " ");
+                  Say.make ~ko:"조회 실패: " ~en:"Fetch failed: "; Say.literal reason; retry ],
+              Theme.Status_critical
         in
         let cy = rect.y + (rect.h / 2) in
-        Card.draw_left_rail ~bg:bg_color ~tone:Theme.Status_critical grid
-          ~x:rect.x ~y:cy ~h:1 ~theme;
+        Card.draw_left_rail ~bg:bg_color ~tone grid ~x:rect.x ~y:cy ~h:1 ~theme;
         ignore
           (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:cy
              ~max_w:(Int.max 0 (rect.w - 2))
-             ~style:(Typography.status ~bg:bg_color ~bold:true theme Theme.Status_critical)
-             line)
+             ~style:(Typography.status ~bg:bg_color ~bold:true theme tone)
+             (Say.resolve lang label))
     | Observed.Value _ ->
         let trimmed_q = String.trim filter_query in
         if not (String.equal trimmed_q "") then

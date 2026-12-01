@@ -1107,7 +1107,7 @@ let test_workspace_mismatch_recovery () =
           (Observed.known ~observed_at:t0 prior) infra }
   in
   let e1 = m0.epoch in
-  let check_source_refusal ~status ~code ~retryable =
+  let check_source_refusal ~status ~code ~retryable expected_refusal =
     let refused_json =
       `Assoc [ "error", `String "read not admitted"; "code", `String code ]
     in
@@ -1118,23 +1118,58 @@ let test_workspace_mismatch_recovery () =
           { status; body = Yojson.Safe.to_string refused_json; api_error = Some api_error }
       | Error detail -> Alcotest.fail detail
     in
-    let refused, refused_cmds =
-      Update.step ~now:t0 m0
-        (Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Error refusal) })
-    in
+    let reply = Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Error refusal) } in
+    let refused, refused_cmds = Update.step ~now:t0 m0 reply in
     Alcotest.(check bool) "source refusal preserves the workspace epoch" true
       (Epoch.equal refused.epoch e1);
     Alcotest.(check bool) "source refusal emits no global re-handshake" false
       (has_get_health refused_cmds);
     Alcotest.(check bool) "source refusal retains sibling sandbox observation" true
       (Option.is_some (Observed.to_option refused.infra.sandboxes));
-    Alcotest.(check (option bool)) "source failure keeps the status retry policy" (Some retryable)
-      (match refused.fleet.turns with
-       | Observed.Failed failure -> Some failure.retryable
-       | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported -> None)
+    let check_failure (failure : Observed.failure) =
+      Alcotest.(check bool) "source failure keeps the status retry policy"
+        retryable failure.retryable;
+      match expected_refusal, failure.server_refusal with
+      | Some expected, Some (actual, request) ->
+        Alcotest.(check bool) "keeps the typed reason and the affected read"
+          true
+          (actual = expected
+           && Say.equal request (Say.make ~ko:"키퍼 턴 상태 조회" ~en:"Keeper turns fetch"))
+      | None, None -> ()
+      | Some _, None | None, Some _ ->
+        Alcotest.fail "recognized and ordinary HTTP failures must stay distinct"
+    in
+    (match refused.fleet.turns with
+     | Observed.Failed failure -> check_failure failure
+     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+       Alcotest.fail "expected the refusal on the affected slot");
+    let existing =
+      { m0 with fleet = { m0.fleet with turns = Observed.known ~observed_at:t0 [] } }
+    in
+    let retained, _ = Update.step ~now:t1 existing reply in
+    (match retained.fleet.turns with
+     | Observed.Value { data; freshness; reading; _ } ->
+       Alcotest.(check bool) "the previous turns stay visible as stale" true
+         (data = [] && freshness = Observed.Stale);
+       (match reading with
+        | Observed.Read_failed failure -> check_failure failure
+        | Observed.Idle | Observed.Reading _ -> Alcotest.fail "expected the retained refusal")
+     | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
+       Alcotest.fail "existing turns and their refusal must both survive");
+    let recovered, _ =
+      Update.step ~now:t1 retained
+        (Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Ok []) })
+    in
+    Alcotest.(check bool) "a successful read replaces the refusal" true
+      (match recovered.fleet.turns with
+       | Observed.Value { reading; _ } -> reading = Observed.Idle
+       | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ -> false)
   in
-  check_source_refusal ~status:409 ~code:"workspace_precondition_failed" ~retryable:false;
-  check_source_refusal ~status:503 ~code:"server_booting" ~retryable:true;
+  check_source_refusal ~status:409 ~code:"workspace_precondition_failed" ~retryable:false
+    (Some Observed.Workspace_precondition);
+  check_source_refusal ~status:503 ~code:"server_booting" ~retryable:true
+    (Some Observed.Server_starting);
+  check_source_refusal ~status:503 ~code:"store_unavailable" ~retryable:true None;
   let mismatch =
     Msg.Workspace_mismatch
       {
@@ -9412,7 +9447,7 @@ let test_failure_is_asked_again_for_a_new_question () =
   (match
      Observed.invalidate
        (Observed.settle
-          (Observed.answer_failed { reason = "board[0]: drift"; retryable = false; at = t0 })
+          (Observed.answer_failed (Observed.failure ~reason:"board[0]: drift" ~retryable:false ~at:t0))
           Observed.unreported)
    with
   | Observed.Failed { retryable; reason; _ } ->
@@ -10410,7 +10445,7 @@ let test_infra_changes_follow_the_selected_repository () =
          masc_answer
     |> Infra_store.fail_repo_activity ~repo_id:"masc"
          (Observed.settle
-            (Observed.answer_failed { reason = "HTTP 503"; retryable = true; at = t1 }))
+            (Observed.answer_failed (Observed.failure ~reason:"HTTP 503" ~retryable:true ~at:t1)))
   in
   Alcotest.(check (list string))
     "a late answer for the previous repository is dropped" [] (paths inf3);
@@ -12482,6 +12517,69 @@ let test_a_harness_failure_after_a_notice_is_retried () =
   Alcotest.(check bool) "a failure after a notice is retryable" true
     (failed_with ~retryable:true after_notice);
   Alcotest.(check bool) "the harness is read again" true (asks_again after_notice)
+
+let test_work_reads_keep_the_named_server_refusal () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let receive (m : Model.t) reply =
+    Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply })
+  in
+  let refusal ~status ~code =
+    let json = `Assoc [ "error", `String "read not admitted"; "code", `String code ] in
+    match Wire_common.decode_api_error json with
+    | Ok api_error ->
+        Msg.Http_error { status; body = Yojson.Safe.to_string json; api_error = Some api_error }
+    | Error detail -> Alcotest.fail detail
+  in
+  let check_failure ~expected ~request ~retryable (failure : Observed.failure) =
+    Alcotest.(check bool) "the reply keeps its server reason and request name" true
+      (match failure.server_refusal with
+       | Some (cause, name) -> cause = expected && Say.equal name request
+       | None -> false);
+    Alcotest.(check bool) "the refusal supplies a shared notice" true
+      (Option.is_some (Observed.refusal_notice failure));
+    Alcotest.(check bool) "the reply keeps its retry policy" retryable failure.retryable
+  in
+  let check_refusal ~status ~code ~expected ~retryable =
+    let err = refusal ~status ~code in
+    let receive_verifications (m : Model.t) =
+      receive m
+        (Msg.Reply_verifications
+           { view = m.work.verification_view;
+             generation = m.work.verification_generation;
+             result = Error err })
+      |> fst
+    in
+    let check_verifications =
+      check_failure ~expected ~retryable
+        ~request:(Say.make ~ko:"검증 목록 조회" ~en:"Verifications fetch")
+    in
+    let first = receive_verifications base in
+    (match first.work.verifications with
+     | Observed.Failed failure -> check_verifications failure
+     | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+         Alcotest.fail "expected the refusal on the first verification read");
+    let work = Work_store.apply_verifications ~observed_at:t0 [] base.work in
+    let retained = receive_verifications { base with work } in
+    Alcotest.(check bool) "the refusal leaves the verification rows visible and stale" true
+      (Observed.is_stale retained.work.verifications
+       && Observed.is_value retained.work.verifications);
+    (match retained.work.verification_failure with
+     | Some { failure; coverage = None } -> check_verifications failure
+     | Some { coverage = Some _; _ } | None ->
+         Alcotest.fail "expected a server refusal without new verification coverage");
+    let reading, _ = receive base (Msg.Reply_harness_health_started t1) in
+    let harness, _ = receive reading (Msg.Reply_harness_health (Error err)) in
+    match harness.work.harness_read with
+    | Observed.Failed failure ->
+        check_failure ~expected ~retryable
+          ~request:(Say.make ~ko:"하네스 상태 조회" ~en:"Harness health fetch") failure
+    | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+        Alcotest.fail "expected the refusal on the harness read"
+  in
+  check_refusal ~status:409 ~code:"workspace_precondition_failed"
+    ~expected:Observed.Workspace_precondition ~retryable:false;
+  check_refusal ~status:503 ~code:"server_booting"
+    ~expected:Observed.Server_starting ~retryable:true
 
 (* The same for a board thread read. The comment cursor stays for the read
    that follows a retryable failure. *)
@@ -28133,6 +28231,8 @@ let () =
             `Quick test_a_queue_failure_after_a_notice_is_retried;
           Alcotest.test_case "A harness failure after a notice is retried"
             `Quick test_a_harness_failure_after_a_notice_is_retried;
+          Alcotest.test_case "Work reads keep the named server refusal"
+            `Quick test_work_reads_keep_the_named_server_refusal;
           Alcotest.test_case "A board thread failure after a notice is retried"
             `Quick test_a_board_thread_failure_after_a_notice_is_retried;
           Alcotest.test_case "A first chat history failure after a notice is retried"
@@ -28844,8 +28944,9 @@ let () =
               Alcotest.(check bool) "a newer failure remains visible beside the previous read"
                 true (Observed.is_stale failed.work.verifications
                       && (match failed.work.verification_failure with
-                         | Some { reason; coverage = Some coverage } ->
-                             String.equal reason "current backlog unavailable"
+                         | Some { failure; coverage = Some coverage } ->
+                             String.equal failure.reason "current backlog unavailable"
+                             && Option.is_none failure.server_refusal
                              && coverage.unreadable_total = Some 11
                          | Some { coverage = None; _ } | None -> false)));
           Alcotest.test_case

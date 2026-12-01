@@ -29,6 +29,8 @@ val http_error_retryable : http_error -> bool
 (** [true] for transport failures, HTTP 5xx and 429. A decode error or a 4xx
     fails the same way on the next poll. *)
 
+val read_failure : request:Say.t -> at:Clock.Mono.t -> http_error -> Observed.failure
+
 type ack_effect =
   | Ack_toast_only
   | Ack_close_modal

@@ -110,13 +110,10 @@ val chat_reattach_delay :
   reattaches:int ->
   (unit, Msg.http_error) result ->
   float option
-(** Seconds to wait before posting the same chat request again with the last
-    journal seq it received, or [None] when the stream's result is final: the
-    server never accepted the request, its last acceptance reports the
-    operation settled, a terminal frame arrived, the error is not retryable,
-    or the reattach budget is spent. A clean close without a terminal while
-    the operation is queued or running also reattaches; the server then
-    replays the missed terminal. *)
+(** Seconds to wait before posting the same accepted chat request again from
+    its last journal position. Acceptance records operation state; a terminal
+    frame ends the stream. A clean EOF or retryable error after acceptance
+    may reattach until the existing transport retries are exhausted. *)
 
 val chat_reattach_same_instance :
   submitted_to:Http_client.workspace_guard -> Http_client.workspace_guard -> bool

@@ -3896,31 +3896,22 @@ let execute_delete t ~epoch req =
    from [since_seq] on, that event included, before going live
    (Server_routes_http_keeper_stream serve_accepted_chat). The re-POST sends
    the seq of the last frame's position, and the store drops the frames at
-   or before positions it already applied. The stream is attached again only while the last
-   acceptance reports the operation queued or running and no terminal frame
-   arrived; a failure before acceptance stays the submit's own error. An
-   acceptance that reports the operation settled is followed by a close
-   without a terminal when none was journaled, and the store then settles the
-   request from the history. *)
+   or before positions it already applied. Every acceptance allows this
+   replay, including a settled operation whose response was cut before the
+   terminal. A failure before acceptance stays the submit's own error. *)
 let chat_reattach_backoff_s = [| 1.0; 2.0; 4.0; 8.0; 15.0 |]
 
 let chat_reattach_delay ~(acceptance : Keeper_chat_operation.State_name.t option)
     ~terminal_seen ~reattaches (result : (unit, Msg.http_error) result) =
-  match acceptance with
-  | None
-  | Some
-      ( Keeper_chat_operation.State_name.Succeeded | Keeper_chat_operation.State_name.Failed
-      | Keeper_chat_operation.State_name.Cancelled ) ->
-      None
-  | Some (Keeper_chat_operation.State_name.Queued | Keeper_chat_operation.State_name.Running) -> (
-      if terminal_seen || reattaches >= Array.length chat_reattach_backoff_s
-      then None
-      else
-        match result with
-        | Ok () -> Some chat_reattach_backoff_s.(reattaches)
-        | Error err when Msg.http_error_retryable err ->
-            Some chat_reattach_backoff_s.(reattaches)
-        | Error _ -> None)
+  if Option.is_none acceptance || terminal_seen
+     || reattaches >= Array.length chat_reattach_backoff_s
+  then None
+  else
+    match result with
+    | Ok () -> Some chat_reattach_backoff_s.(reattaches)
+    | Error err when Msg.http_error_retryable err ->
+        Some chat_reattach_backoff_s.(reattaches)
+    | Error _ -> None
 
 (* Only the server process that accepted a request runs its turn, and the
    guard names that process. A reattach goes out only while the endpoint

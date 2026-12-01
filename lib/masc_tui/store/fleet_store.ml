@@ -2182,27 +2182,12 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   | Keeper_chat_operation.State_name.Cancelled ->
                       false
                 in
-                let terminal =
-                  match state with
-                  | Keeper_chat_operation.State_name.Queued
-                  | Keeper_chat_operation.State_name.Running ->
-                      false
-                  | Keeper_chat_operation.State_name.Succeeded
-                  | Keeper_chat_operation.State_name.Failed
-                  | Keeper_chat_operation.State_name.Cancelled ->
-                      true
-                in
-                let ended = prev.ended || terminal in
-                let terminal_seen = prev.terminal_seen || terminal in
-                {
-                  prev with
-                  operation_id = Some operation_id;
-                  run_started;
-                  active;
-                  ended;
-                  terminal_seen;
-                  tools = if ended then retire_pending_tools prev.tools else prev.tools;
-                }
+                (* The head's state is the operation's when the submit
+                   was taken. A settled operation's head is followed by its
+                   replay and then its run's end, which ends the stream
+                   (RFC-agui-1-0-conformance D2 「응답 머리」), so the head
+                   ends nothing. *)
+                { prev with operation_id = Some operation_id; run_started; active }
             | Wire_fleet.Chunk_run_started { operation_id } ->
                 {
                   prev with

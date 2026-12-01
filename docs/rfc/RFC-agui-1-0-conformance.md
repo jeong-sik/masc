@@ -488,7 +488,8 @@ related: []
      - 첫 PR: Q5(`TOOL_CALL_ARGS` 는 `delta` 만, 덮어쓰기는 `masc.KEEPER_TOOL_CALL_ARGS_REPLACED`)와 스키마 시험을 `check` 로 옮기기.
      - 둘째 PR: CUSTOM 이름마다 projection 으로 만든 fixture(이름 32개, fixture 모두 62개).
      - 셋째 PR: 순서 검사기와 기록한 응답 6개.
-     - TUI `fleet_store` 는 응답 머리의 끝 상태(`Succeeded`·`Failed`·`Cancelled`)로 stream 을 닫고, 뒤에 오는 재생 frame 을 받지 않는다. 이 RFC 전부터 있던 동작이고 「응답 머리의 끝 상태로는 run 을 닫지 않는다」와 다르다. 순서 시험을 켤 때 TUI 를 run 끝에서 닫게 고친다.
+     - 넷째 PR: TUI 가 응답 머리가 아니라 run 끝에서 stream 을 닫는다.
+     - TUI `fleet_store` 는 run 끝(`Chunk_turn_done`·`Chunk_run_cancelled`·`Chunk_error`)에서 stream 을 닫는다. 응답 머리의 끝 상태(`Succeeded`·`Failed`·`Cancelled`)로는 닫지 않으므로, 끝난 operation 에 붙어도 재생 frame 과 실패 메시지를 받는다. 이 RFC 전에는 머리로 닫았다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**
    - 먼저 정할 것: 첫 claim 사실(「이벤트 순서」)을 어디에 둘지와, 그 사실이 없는 기존 기록을 어떻게 읽을지. 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim 한 경로를 쓴다는 규칙은 그대로다.

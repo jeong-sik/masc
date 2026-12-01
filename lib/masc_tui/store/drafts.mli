@@ -291,11 +291,13 @@ val append_btw_delta :
   delta:string ->
   t ->
   t
+val set_btw_reply : request_id:string -> reply:string -> t -> t
+(** Retain a turn's complete reply while the operation is still open. *)
+
 val finish_btw : request_id:string -> reply:string -> t -> t
-val finalize_btw_eof : request_id:string -> t -> t
-(** Resolve an in-flight [/btw] query when its stream closes cleanly without an
-    explicit [Chunk_turn_done]: commits non-empty buffered text as
-    {!Btw_answered} or fails cleanly as {!Btw_failed}. *)
+val finish_btw_buffered : request_id:string -> t -> t
+(** Settle a successful operation with its latest turn's buffered reply. *)
+
 val fail_btw : request_id:string -> reason:string -> t -> t
 val clear_btw : t -> t
 

@@ -964,6 +964,58 @@ let test_new_epoch_detaches_chat_streams () =
   Alcotest.(check bool) "the unanswered /btw fails" true
     (match m3.drafts.Drafts.btw with Drafts.Btw_failed _ -> true | _ -> false)
 
+(* A response to an operation that already settled has a head with the end
+   state, then the replay, then the run's end from the record
+   (RFC-agui-1-0-conformance D2). The head does not end the stream: the
+   replayed text and the run's end, a failure's message included, still
+   reach the buffer. *)
+let test_settled_head_keeps_the_stream_open_until_the_run_end () =
+  let accepted state =
+    Wire_fleet.Chunk_accepted
+      {
+        operation_id = "op-s";
+        queued_count = 0;
+        state;
+        interactive_outcome = None;
+        control_token = None;
+      }
+  in
+  let apply chunk fleet =
+    Fleet_store.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"req-s" chunk fleet
+  in
+  let buffer (fleet : Fleet_store.t) = Fleet_store.String_map.find "alpha" fleet.chat_streams in
+  let fresh =
+    Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id:"req-s"
+      (Model.initial ~auth_session:Rbac.single_user_local_admin ()).fleet
+  in
+  let after_head = apply (accepted Keeper_chat_operation.State_name.Succeeded) fresh in
+  Alcotest.(check bool) "the head does not end the stream" false (buffer after_head).ended;
+  let replayed =
+    apply
+      (Wire_fleet.Chunk_text_delta
+         { operation_id = Some "op-s"; delta = "Build passed."; owner = Wire_chat_journal.Unobserved_scope None })
+      after_head
+  in
+  Alcotest.(check string) "the replayed text" "Build passed." (buffer replayed).text;
+  let finished =
+    apply (Wire_fleet.Chunk_turn_done { operation_id = Some "op-s"; turn_ref = None; reply = None }) replayed
+  in
+  Alcotest.(check bool) "the run's end ends the stream" true
+    ((buffer finished).ended && (buffer finished).terminal_seen);
+  let failed =
+    fresh
+    |> apply (accepted Keeper_chat_operation.State_name.Failed)
+    |> apply
+         (Wire_fleet.Chunk_error
+            {
+              operation_id = Some "op-s";
+              code = Some "Turn_exception";
+              message = "The operation could not complete.";
+            })
+  in
+  Alcotest.(check (option string)) "the failure's message"
+    (Some "The operation could not complete.") (buffer failed).last_error
+
 (* A reattach POST that reaches a restarted server comes back 409. The old
    instance had accepted the request, so it waits for the history; a request
    refused on its first POST was never accepted and fails. *)
@@ -1891,54 +1943,58 @@ let test_verifier_regressions () =
   in
   Alcotest.(check bool) "stream failure after acceptance waits for operation evidence" true
     (Drafts.equal_tx_state final_state Drafts.Confirming_delivery);
-  (* /btw EOF without Chunk_turn_done finalizes cleanly *)
+  (* A checkpoint reply remains provisional through cancellation and retry. *)
   let m_btw, _ = Update.execute_slash ~now:t0 m_hist (Slash.Btw "ping") in
   let btw_id =
     match m_btw.drafts.btw with
     | Drafts.Btw_sending { request_id; _ } -> request_id
-    | Drafts.Btw_idle
-    | Drafts.Btw_streaming _
-    | Drafts.Btw_answered _
-    | Drafts.Btw_failed _ ->
+    | Drafts.Btw_idle | Drafts.Btw_streaming _
+    | Drafts.Btw_answered _ | Drafts.Btw_failed _ ->
         Alcotest.fail "expected Btw_sending"
   in
-  let m_btw2, _ =
-    Update.step ~now:t1 m_btw
+  let chunk (m : Model.t) chunk =
+    Update.step ~now:t1 m
       (Msg.Chat_stream_chunk
-         {
-           epoch = m_btw.epoch;
-           keeper = "alpha";
-           request_id = btw_id;
-           is_btw = true;
-           position = None;
-           chunk =
-             Wire_fleet.Chunk_text_delta
-               {
-                 operation_id = Some "op-b";
-                 delta = "pong";
-                 owner = Wire_chat_journal.Unobserved_scope None;
-               };
-         })
+         { epoch = m.epoch; keeper = "alpha"; request_id = btw_id
+         ; is_btw = true; position = None; chunk })
+    |> fst
   in
-  let m_btw3, _ =
-    Update.step ~now:t2 m_btw2
+  let operation_id = Some "op-b" in
+  let reply m reply =
+    chunk m (Wire_fleet.Chunk_reply_details
+      { reply; operation_id; turn_outcome = None; turn_ref = None })
+  in
+  let provisional = reply m_btw "checkpoint" in
+  (match provisional.drafts.btw with
+   | Drafts.Btw_streaming { request_id; buffer; _ } ->
+       Alcotest.(check string) "request kept" btw_id request_id;
+       Alcotest.(check string) "provisional reply" "checkpoint" buffer
+   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_answered _ | Drafts.Btw_failed _ ->
+       Alcotest.fail "checkpoint ended /btw");
+  let cancelled = chunk provisional (Wire_fleet.Chunk_run_cancelled { operation_id }) in
+  (match cancelled.drafts.btw with
+   | Drafts.Btw_failed { reason; _ } -> Alcotest.(check string) "reason" "Cancelled" reason
+   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _ | Drafts.Btw_answered _ ->
+       Alcotest.fail "cancellation was ignored");
+  let continued = chunk provisional (Wire_fleet.Chunk_run_started { operation_id }) in
+  let finished =
+    chunk (reply continued "final")
+      (Wire_fleet.Chunk_turn_done { operation_id; turn_ref = None; reply = None })
+  in
+  (match finished.drafts.btw with
+   | Drafts.Btw_answered { reply; _ } -> Alcotest.(check string) "reply" "final" reply
+   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _ | Drafts.Btw_failed _ ->
+       Alcotest.fail "expected /btw answer after operation settlement");
+  let cut, _ =
+    Update.step ~now:t2 provisional
       (Msg.Chat_stream_done
-         {
-           epoch = m_btw2.epoch;
-           keeper = "alpha";
-           request_id = btw_id;
-           is_btw = true;
-           result = Ok ();
-         })
+         { epoch = provisional.epoch; keeper = "alpha"; request_id = btw_id
+         ; is_btw = true; result = Ok () })
   in
-  (match m_btw3.drafts.btw with
-  | Drafts.Btw_answered { reply; _ } when String.equal reply "pong" -> ()
-  | Drafts.Btw_answered _
-  | Drafts.Btw_idle
-  | Drafts.Btw_sending _
-  | Drafts.Btw_streaming _
-  | Drafts.Btw_failed _ ->
-      Alcotest.fail "expected /btw finalized to Btw_answered on EOF");
+  (match cut.drafts.btw with
+   | Drafts.Btw_failed _ -> ()
+   | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _ | Drafts.Btw_answered _ ->
+       Alcotest.fail "EOF must not publish a checkpoint as the answer");
 
   (* P1-5: Live server routes + Goal confirmation strip dives instead of fabricating *)
   Alcotest.(check string) "Get_artifacts path" "/api/v1/published-artifacts"
@@ -26856,6 +26912,8 @@ let () =
           Alcotest.test_case
             "PR #54538 P2 #2 Reply_artifacts dive target & P3 refire guards"
             `Quick test_pr54538_reply_artifacts_dive_target_and_p3_guards;
+          Alcotest.test_case "a settled head keeps the stream open until the run's end" `Quick
+            test_settled_head_keeps_the_stream_open_until_the_run_end;
         ] );
       ( "chat_cut_reply"
       , [

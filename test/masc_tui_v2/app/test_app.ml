@@ -3258,14 +3258,21 @@ let test_chat_reattach_decision () =
     None (delay ~acceptance:None dropped);
   Alcotest.(check (option (float 0.0))) "a queued operation reattaches" (Some 1.0)
     (delay ~acceptance:(Some Keeper_chat_operation.State_name.Queued) dropped);
-  Alcotest.(check (option (float 0.0)))
-    "a close after an acceptance that reports the operation succeeded is final"
-    None
-    (delay ~acceptance:(Some Keeper_chat_operation.State_name.Succeeded) (Ok ()));
-  Alcotest.(check (option (float 0.0)))
-    "a close after an acceptance that reports the operation cancelled is final"
-    None
-    (delay ~acceptance:(Some Keeper_chat_operation.State_name.Cancelled) (Ok ()));
+  List.iter
+    (fun state ->
+       let acceptance = Some state in
+       Alcotest.(check (option (float 0.0)))
+         "a clean cut after settled acceptance reattaches for replay"
+         (Some 1.0) (delay ~acceptance (Ok ()));
+       Alcotest.(check (option (float 0.0)))
+         "a transport cut after settled acceptance reattaches for replay"
+         (Some 1.0) (delay ~acceptance dropped);
+       Alcotest.(check (option (float 0.0)))
+         "a settled operation's terminal prevents a reattach"
+         None (delay ~acceptance ~terminal_seen:true (Ok ())))
+    [ Keeper_chat_operation.State_name.Succeeded
+    ; Keeper_chat_operation.State_name.Failed
+    ; Keeper_chat_operation.State_name.Cancelled ];
   Alcotest.(check (option (float 0.0))) "a terminal frame ends the stream" None
     (delay ~terminal_seen:true (Ok ()));
   Alcotest.(check (option (float 0.0))) "a 4xx is final" None

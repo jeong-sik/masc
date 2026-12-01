@@ -657,8 +657,15 @@ let test_operator_keeper_migration_preflight () =
     let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
     let definition name = Filename.concat folder (name ^ ".toml") in
     let preflight () = Server_accounts.preflight_operator_keepers ~base_path:base in
-    write_file (definition "fleet-b") "[keeper]\n";
-    write_file (definition "fleet-a") "[keeper]\nname = \"fleet-a\"\n";
+    write_file folder "a file at the Keepers directory path";
+    (match preflight () with
+     | Error (Server_accounts.Boot_check_refused (Server_accounts.Keeper_definitions_not_read _)) -> ()
+     | Error _ | Ok _ -> Alcotest.fail "a non-directory Keepers path must prevent preflight");
+    Unix.unlink folder;
+    write_file (definition "fleet-b") "[keeper]\ninstructions = \"Review the work.\"\n";
+    write_file
+      (definition "fleet-a")
+      "[keeper]\nname = \"fleet-a\"\ninstructions = \"Review the work.\"\n";
     (match preflight () with
      | Error error -> Alcotest.fail (Server_accounts.keeper_migration_refusal_to_string error)
      | Ok names ->
@@ -666,13 +673,21 @@ let test_operator_keeper_migration_preflight () =
          "the existing definitions are listed in a stable order"
          [ "fleet-a"; "fleet-b" ]
          (List.map Authz_types.Engine_name.to_string names));
-    let wrong_name = definition "fleet-c" in
-    write_file wrong_name "[keeper]\nname = \"fleet-b\"\n";
-    (match preflight () with
-     | Error (Server_accounts.Invalid_definition { path; detail = _ }) ->
-       Alcotest.(check string) "the filename and engine name must agree" wrong_name path
-     | Error (Server_accounts.Boot_check_refused _) | Ok _ ->
-       Alcotest.fail "a misnamed definition was not refused");
+    let invalid_definition = definition "fleet-c" in
+    List.iter
+      (fun (label, contents) ->
+         write_file invalid_definition contents;
+         match preflight () with
+         | Error (Server_accounts.Invalid_definition { path; detail = _ }) ->
+           Alcotest.(check string) label invalid_definition path
+         | Error (Server_accounts.Boot_check_refused _) | Ok _ ->
+           Alcotest.fail (label ^ " was not refused"))
+      [ ( "a mismatched name"
+        , "[keeper]\nname = \"fleet-b\"\ninstructions = \"Review the work.\"\n" )
+      ; "missing instructions", "[keeper]\n"
+      ; "whitespace instructions", "[keeper]\ninstructions = \"   \"\n"
+      ; "placeholder instructions", "[keeper]\ninstructions = \"OPERATOR_TODO\"\n"
+      ];
     let journal = Keeper_config_journal.journal_path_for_base_path ~base_path:base in
     write_file journal "unfinished";
     match preflight () with

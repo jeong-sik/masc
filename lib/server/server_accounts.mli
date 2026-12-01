@@ -164,7 +164,8 @@ type keeper_migration_refusal =
 val keeper_migration_refusal_to_string : keeper_migration_refusal -> string
 
 (** Lists and validates the existing Keeper TOMLs before an operator migration.
-    Uses the same directory and journal checks as account boot. The result
+    Uses the same directory and journal checks as account boot and the
+    materialization validator for each definition. The result
     contains engine names only and makes no registration or Runtime change.
     The caller must hold the workspace lease. *)
 val preflight_operator_keepers

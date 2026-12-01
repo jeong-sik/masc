@@ -235,7 +235,8 @@ let keeper_definition_paths folder =
   | (_ : Unix.stats) ->
     (match Keeper_types_profile_toml_io.keeper_toml_files folder with
      | exception Sys_error detail -> not_read detail
-     | files -> Ok (Option.value ~default:[] files))
+     | Some files -> Ok files
+     | None -> not_read "expected a directory")
 ;;
 
 (* The account engine currently runs only person Keepers. The migration
@@ -296,17 +297,21 @@ let preflight_operator_keepers ~base_path =
       | stats ->
         if stats.Unix.st_kind = Unix.S_REG then Ok () else invalid "expected a regular TOML file"
     in
-    match Keeper_types_profile_toml_io.inspect_keeper_toml path with
-    | Error error ->
-      invalid (Keeper_types_profile_toml_io.keeper_toml_load_error_to_string error)
-    | Ok (name, _) ->
-      let file_name = Filename.remove_extension (Filename.basename path) in
-      if not (String.equal file_name name)
-      then invalid (Printf.sprintf "Keeper name %S differs from file name %S" name file_name)
-      else (
-        match Authz_types.Engine_name.of_string name with
-        | Ok engine_name -> Ok (engine_name :: names)
-        | Error error -> invalid (Authz_id.error_to_string error))
+    let* contents =
+      match Fs_compat.load_file path with
+      | contents -> Ok contents
+      | exception Sys_error detail -> invalid detail
+    in
+    let* (_ : Keeper_types_profile.keeper_profile_defaults) =
+      Keeper_types_profile.materialization_defaults_of_content ~path contents
+      |> Result.map_error (fun error ->
+        Invalid_definition
+          { path; detail = Keeper_types_profile.keeper_toml_load_error_to_string error })
+    in
+    let name = Filename.remove_extension (Filename.basename path) in
+    match Authz_types.Engine_name.of_string name with
+    | Ok engine_name -> Ok (engine_name :: names)
+    | Error error -> invalid (Authz_id.error_to_string error)
   in
   Result.map List.rev (List.fold_left read (Ok []) paths)
 ;;

@@ -3,9 +3,8 @@
 
 This runner belongs in CI as precise contract evidence.  It intentionally
 invokes Dune test aliases; callers that only want to inspect an existing
-bundle use ``--verify`` and never rebuild.  It is not the product acceptance
-authority: release acceptance requires RW01-RW16 from
-``keeper_multi_collaboration_acceptance.py`` against an isolated real runtime.
+bundle use ``--verify`` and never rebuild. The release evidence procedure in
+docs/RELEASE-EVIDENCE.md also captures installation and runtime smoke.
 """
 
 from __future__ import annotations

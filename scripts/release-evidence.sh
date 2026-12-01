@@ -12,7 +12,6 @@ The bundle includes:
   - MCP initialize + tools/list + masc_status captures
   - dashboard read-path captures for briefing + project snapshot
   - verified Keeper V01-V15 compile/regression conformance receipt
-  - RW01-RW16 real-world multi-Keeper bundle is verified separately after an isolated runtime run
 
 The default report is artifacts/release-evidence/release-evidence.md.
 Only the Markdown report is written to the requested output directory.

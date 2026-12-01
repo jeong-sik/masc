@@ -545,6 +545,14 @@ val freeze_for_request : t -> t
 (** Capture the catalog resolution for this request without changing explicit
     overrides. Idempotent while provider/model identity is unchanged. *)
 
+val http_supports_initial_system : kind:provider_kind -> request_path:string -> bool
+(** Whether the resolved HTTP codec can apply initial-System control lowering. *)
+
+val request_policy_for_http :
+  kind:provider_kind -> request_path:string -> Capabilities.request_policy -> Capabilities.request_policy
+(** Project a selected catalog policy before merging a runtime capability
+    declaration for this exact HTTP request. *)
+
 val anthropic_thinking_control : t -> Capabilities.anthropic_thinking_control option
 (** Policy from the same authoritative row as capabilities. Missing scoped
     policy stays absent. Bare rows require provider permission; only anonymous

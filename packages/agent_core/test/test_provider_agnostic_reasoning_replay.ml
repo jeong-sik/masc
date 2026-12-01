@@ -2766,6 +2766,90 @@ let test_request_tools_selects_full_history_reasoning () =
        projection.reasoning_replay_drops)
 ;;
 
+let test_bare_model_control_lowering_respects_wire () =
+  let catalog =
+    match Model_catalog.of_toml_string ~source:"bare replay fixture" {|
+[[providers]]
+id = "qwen-proxy"
+kind = "openai_compat"
+base_url = "https://template.example"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+serves_bare_models = ["qwen3.6"]
+
+[[models]]
+model_id = "qwen3.6"
+base = "openai_chat"
+supports_reasoning = true
+reasoning_replay = "initial_system_latest_user_turn_tool_calls"
+
+[[models]]
+model_id = "strict-template"
+provider_name = "qwen-proxy"
+base = "openai_chat"
+reasoning_replay = "initial_system_latest_user_turn_tool_calls"
+|} with
+    | Ok catalog -> catalog
+    | Error error -> Alcotest.fail error
+  in
+  let config ?provider_id ?request_path ~kind ~model_id () =
+    let provider = match provider_id with
+      | Some id -> Model_catalog.Declared_provider id
+      | None -> Model_catalog.Anonymous_wire kind
+    in
+    let policy = Capabilities.resolve_request_policy_from_catalog ~catalog:(Some catalog)
+        ~wire:kind ~provider ~model_id in
+    Provider_config.make ?provider_id ?request_path ~kind ~model_id
+      ~base_url:"https://template.example" ~max_tokens:1024 ()
+    |> Provider_config.with_request_policy policy
+  in
+  let replay config =
+    match Provider_config.capabilities_for_config_model config with
+    | Some caps -> caps.reasoning_replay_override
+    | None -> Alcotest.fail "fixture did not select the catalog model"
+  in
+  let origin_policy config expected =
+    match Message_origin_lowering.policy_for_provider_config config with
+    | Ok actual -> check_bool "control lowering matches the wire" true (actual = expected)
+    | Error error -> Alcotest.fail (Message_origin_lowering.error_to_string error)
+  in
+  let messages = [message User [Text "Read this"]] in
+  let check_wire config path body =
+    check_bool "keeps latest-turn tool-call replay" true
+      (replay config = Force_latest_user_turn_tool_calls);
+    let payload = Yojson.Safe.from_string body in
+    check_bool ("built wire request with " ^ path) true
+      (Yojson.Safe.Util.member path payload <> `Null)
+  in
+  let anthropic = config ~kind:Anthropic ~model_id:"qwen3.6" () in
+  origin_policy anthropic Message_origin_lowering.Preserve_positions;
+  check_wire anthropic "messages"
+    (Backend_anthropic.build_request ~config:anthropic ~messages ());
+  let gemini = config ~kind:Gemini ~model_id:"qwen3.6" () in
+  origin_policy gemini Message_origin_lowering.Omit_historical_system_context;
+  check_wire gemini "contents" (Backend_gemini.build_request ~config:gemini ~messages ());
+  let chat = config ~kind:OpenAI_compat ~provider_id:"qwen-proxy" ~model_id:"qwen3.6" () in
+  origin_policy chat Message_origin_lowering.Initial_system_tool_response_media;
+  check_bool "chat retains initial-System declaration" true
+    (replay chat = Force_initial_system_latest_user_turn_tool_calls);
+  let responses = { chat with request_path = "/v1/responses?fixture=1" } in
+  origin_policy responses Message_origin_lowering.Omit_historical_system_context;
+  check_wire responses "input"
+    (Backend_openai_responses.build_request ~config:responses ~messages ());
+  let strict_config = config ~kind:OpenAI_compat ~provider_id:"qwen-proxy"
+      ~request_path:"/v1/responses" ~model_id:"strict-template" () in
+  let assert_refused config =
+    match Message_origin_lowering.policy_for_provider_config config with
+    | Error Unsupported_codec -> ()
+    | Error error -> Alcotest.fail (Message_origin_lowering.error_to_string error)
+    | Ok _ -> Alcotest.fail "incompatible explicit wire declaration must be refused"
+  in
+  assert_refused strict_config;
+  assert_refused { responses with
+    model_capabilities_override = Provider_config.capabilities_for_config_model chat }
+;;
+
 let test_initial_system_control_lowering () =
   let caps = {latest_user_turn_capabilities with
       reasoning_replay_override = Force_initial_system_latest_user_turn_tool_calls;
@@ -3132,6 +3216,8 @@ let () =
             test_other_providers_omit_historical_context
         ; Alcotest.test_case "initial System preserves the native caller boundary" `Quick
             test_initial_system_control_lowering
+        ; Alcotest.test_case "bare initial-System replay respects the actual codec" `Quick
+            test_bare_model_control_lowering_respects_wire
         ; Alcotest.test_case "request tools select full-history replay" `Quick
             test_request_tools_selects_full_history_reasoning
         ; Alcotest.test_case

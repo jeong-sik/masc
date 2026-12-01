@@ -93,6 +93,7 @@ val catalog_anthropic_thinking_control
 
 val capabilities_of_catalog_binding
   :  ?wire:Provider_config.provider_kind
+  -> ?request_path:string
   -> Model_catalog.provider_entry
   -> Model_catalog.model_entry
   -> Capabilities.capabilities
@@ -102,7 +103,8 @@ val capabilities_of_catalog_binding
     can name a different capability base per wire
     ([[providers]] capabilities_base_by_identity_kind), and only a binding
     knows which one this deployment speaks. Omitting it keeps the row's own
-    base. *)
+    base. [request_path] defaults to the declared provider route. It distinguishes
+    Chat and Responses when projecting initial-System replay for a bare row. *)
 
 val anthropic_thinking_control_of_model
   :  Model_catalog.model_entry

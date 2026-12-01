@@ -555,21 +555,39 @@ let pricing_source (config : t) =
     (Capabilities.request_policy_pricing_source policy)
 ;;
 
+let request_path_targets_responses_api request_path =
+  let lower = String.lowercase_ascii (String.trim request_path) in
+  let path =
+    match String.index_opt lower '?' with
+    | Some i -> String.sub lower 0 i
+    | None -> lower
+  in
+  String.equal path "/v1/responses" || String.equal path "/responses"
+;;
+
+let http_supports_initial_system ~kind ~request_path =
+  match kind with
+  | Glm | Ollama -> true
+  | OpenAI_compat -> not (request_path_targets_responses_api request_path)
+  | Anthropic | Kimi | Gemini -> false
+;;
+
+let request_policy_for_http ~kind ~request_path policy =
+  Capabilities.project_request_control_replay
+    ~supports_initial_system:(http_supports_initial_system ~kind ~request_path)
+    policy
+;;
+
 let capabilities_for_config_model (config : t) =
   match config.model_capabilities_override with
   | Some caps -> Some caps
   | None ->
-    (match matching_request_policy config with
-     | Some policy -> Capabilities.request_policy_capabilities policy
-     | None ->
-       (* The typed reference preserves provider authority; [kind] says which of its
-          wires this config resolved to. Both are needed: a provider that admits
-          two wires ([[providers]] identity_kinds) can differ between them in what
-          a request can express, and identity alone cannot tell them apart. *)
-       Capabilities.for_provider_model_id
-         ~wire:(Some config.kind)
-         ~provider:(provider_reference config)
-         ~model_id:config.model_id)
+    let policy = match matching_request_policy config with
+      | Some policy -> policy
+      | None -> resolve_request_policy config
+    in
+    request_policy_for_http ~kind:config.kind ~request_path:config.request_path policy
+    |> Capabilities.request_policy_capabilities
 ;;
 
 let supports_deferred_tool_loading (config : t) =
@@ -1033,16 +1051,6 @@ let structured_schema_requested (config : t) : bool =
   match config.response_format with
   | Types.JsonSchema _ -> true
   | Types.JsonMode | Types.Off -> false
-;;
-
-let request_path_targets_responses_api request_path =
-  let lower = String.lowercase_ascii (String.trim request_path) in
-  let path =
-    match String.index_opt lower '?' with
-    | Some i -> String.sub lower 0 i
-    | None -> lower
-  in
-  String.equal path "/v1/responses" || String.equal path "/responses"
 ;;
 
 let validate_request_path (config : t) =

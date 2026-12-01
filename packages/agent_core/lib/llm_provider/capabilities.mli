@@ -467,6 +467,12 @@ val resolve_bound_request_policy :
 
 val request_policy_catalog_answer : request_policy -> catalog_answer
 
+val project_request_control_replay :
+  supports_initial_system:bool -> request_policy -> request_policy
+(** On codecs without initial-System lowering, a bare model row supplies
+    latest-user-turn replay without imposing that envelope. A provider-scoped
+    row remains an explicit request-wire declaration. *)
+
 val request_policy_capabilities : request_policy -> capabilities option
 (** The capabilities of {!request_policy_catalog_answer}, whichever layer
     answered. *)
@@ -545,9 +551,11 @@ val with_context_size : capabilities -> ctx_size:int -> capabilities
     select its admitted provider/wire base. [base] supplies that selection's
     effective provider capabilities when the row has no explicit base.
     Lookup, request preparation and exact-output admission share this function;
-    it reads no process-global source. *)
+    it reads no process-global source. When [supports_initial_system] is false,
+    bare rows keep their replay rule without imposing an initial-System envelope. *)
 val apply_catalog_entry :
-  ?base:capabilities -> provider_entry:Model_catalog.provider_entry option ->
+  ?base:capabilities -> ?supports_initial_system:bool ->
+  provider_entry:Model_catalog.provider_entry option ->
   wire:Provider_kind.t option -> Model_catalog.model_entry -> capabilities
 
 (** {2 Capability Drift Detection} *)

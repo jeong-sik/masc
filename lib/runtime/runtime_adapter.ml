@@ -1252,7 +1252,8 @@ let provider_config_from_declared_provider ?(person_api = false) ?binding_max_co
        let model_capabilities_override =
          model_capabilities_override_of_model_spec
            ~wire:kind
-           ~request_policy
+           ~request_policy:(Llm_provider.Provider_config.request_policy_for_http
+             ~kind ~request_path request_policy)
            spec
        in
        let* model_anthropic_thinking_control_override =

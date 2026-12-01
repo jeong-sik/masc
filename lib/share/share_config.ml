@@ -12,6 +12,7 @@ type key =
   | Artifacts
 
 let table_name = Runtime_toml_namespace.(key Share)
+let reserved_wiki_page = "search"
 
 let key_name = function
   | Board_hearths -> "board_hearths"
@@ -87,6 +88,17 @@ let of_share_table share =
     in
     let* wiki_pages =
       entries_of_key share Wiki_pages ~normalize:String.trim ~valid:page_name
+    in
+    let* () =
+      if List.mem reserved_wiki_page wiki_pages
+      then
+        Error
+          (Printf.sprintf
+             "[%s] %s cannot name %S: the shared search route has that path"
+             table_name
+             (key_name Wiki_pages)
+             reserved_wiki_page)
+      else Ok ()
     in
     let* artifacts =
       entries_of_key share Artifacts ~normalize:String.trim ~valid:Published_artifact.valid_id

@@ -79,6 +79,7 @@ let test_a_mistake_is_an_error_not_a_smaller_selection () =
     ; "a wiki slug with a slash", "[share]\nwiki_pages = [\"runbooks/deploy\"]\n"
     ; "an uppercase wiki slug", "[share]\nwiki_pages = [\"Deploy\"]\n"
     ; "a wiki slug of the wiki's own file", "[share]\nwiki_pages = [\"index\"]\n"
+    ; "a wiki slug of the search route", "[share]\nwiki_pages = [\"search\"]\n"
     ; "an artifact id of the wrong shape", "[share]\nartifacts = [\"artifact-1\"]\n"
     ; "an uppercase artifact id"
     , "[share]\nartifacts = [\"artifact-0123456789ABCDEF0123456789ABCDEF\"]\n"

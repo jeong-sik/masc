@@ -2,9 +2,9 @@
    and 3.3): only the pages the operator chose, only the columns the RFC
    lists, and a list, tag counts and search ranking computed from the chosen
    pages alone. The fixture puts chosen pages beside a page it did not choose,
-   a chosen page that does not read, a chosen name that is a symbolic link to
-   the page not chosen, and a chosen name with no page. Every answer is read as
-   text for what must not be there. *)
+   a chosen page that does not read, a chosen one over the size limit, a chosen
+   name that is a symbolic link to the page not chosen, and a chosen name with
+   no page. Every answer is read as text for what must not be there. *)
 
 open Alcotest
 open Masc
@@ -34,7 +34,7 @@ let chosen =
   config_of
     "[share]\n\
      wiki_pages = [\"deploy-runbook\", \"team-notes\", \"broken-page\",\n\
-    \              \"linked-page\", \"not-written\"]\n"
+    \              \"large-page\", \"linked-page\", \"not-written\"]\n"
 ;;
 
 let line text =
@@ -107,12 +107,13 @@ let write_fixture base_path =
        "One release at a time.\n");
   write_hidden_page ~base_path "secret-plan";
   write_file ~base_path "broken-page" ("no header at all " ^ broken_marker ^ "\n");
+  write_file ~base_path "large-page" (String.make (Tool_wiki.max_page_bytes + 1) 'x');
   Unix.symlink
     (Tool_wiki.page_path ~base_path "secret-plan")
     (Tool_wiki.page_path ~base_path "linked-page")
 ;;
 
-let with_wiki f () =
+let with_base f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -122,8 +123,13 @@ let with_wiki f () =
       (Printf.sprintf "masc-test-shared-wiki-%d-%06x" (Unix.getpid ()) (Random.bits ()))
   in
   Fs_compat.mkdir_p base_path;
-  write_fixture base_path;
   f base_path
+;;
+
+let with_wiki f () =
+  with_base (fun base_path ->
+    write_fixture base_path;
+    f base_path)
 ;;
 
 let contains haystack needle =
@@ -254,6 +260,7 @@ let test_a_name_without_a_chosen_page_is_not_found base_path =
        check int (Printf.sprintf "%S is not found" slug) 404 status)
     [ "secret-plan" (* not chosen *)
     ; "not-written" (* chosen, no file *)
+    ; "large-page" (* chosen, over the size limit *)
     ; "linked-page" (* chosen, a link to the page not chosen *)
     ; "../secret-plan"
     ; "Deploy-Runbook"
@@ -344,6 +351,39 @@ let test_nothing_is_shown_without_a_chosen_page base_path =
   check int "a page is not found" 404 status
 ;;
 
+let test_a_wiki_that_cannot_be_listed_matters_only_when_a_page_is_chosen () =
+  with_base
+  @@ fun base_path ->
+  let root = Tool_wiki.wiki_root ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname root);
+  Out_channel.with_open_bin root (fun channel ->
+    Out_channel.output_string channel "a file where the directory belongs");
+  let status_of what answer = fst (read what answer) in
+  check
+    int
+    "with nothing chosen the list answers"
+    200
+    (status_of
+       "the empty list"
+       (Server_shared_wiki_http.pages Share_config.empty ~base_path ~tag:None));
+  check
+    int
+    "and so does a search"
+    200
+    (status_of
+       "the empty search"
+       (Server_shared_wiki_http.search
+          Share_config.empty
+          ~base_path
+          ~query:"release"
+          ~limit:30));
+  check
+    int
+    "with a page chosen the list cannot be read"
+    503
+    (status_of "the list" (Server_shared_wiki_http.pages chosen ~base_path ~tag:None))
+;;
+
 let () =
   let case name f = test_case name `Quick (with_wiki f) in
   run
@@ -377,6 +417,10 @@ let () =
       , [ case
             "nothing is shown without a chosen page"
             test_nothing_is_shown_without_a_chosen_page
+        ; test_case
+            "a wiki that cannot be listed matters only when a page is chosen"
+            `Quick
+            test_a_wiki_that_cannot_be_listed_matters_only_when_a_page_is_chosen
         ] )
     ]
 ;;

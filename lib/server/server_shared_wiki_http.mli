@@ -10,9 +10,11 @@
     [/api/v1/wiki] ({!Server_dashboard_http_v2_envelope}).
 
     A chosen page that cannot be read is left out of the list and the search,
-    and asked by name it answers 503. A name that was not chosen answers 404,
-    the same as a page that does not exist. When no page is chosen every list
-    is empty. *)
+    and asked by name it answers 503. A chosen name that is not a page the wiki
+    lists (no file, a symbolic link, a file over {!Tool_wiki.max_page_bytes})
+    answers 404, and the log names it. A name that was not chosen answers 404,
+    the same as a page that does not exist. When no page is chosen the wiki is
+    not read and every list is empty. *)
 
 type response = Server_shared_http.response
 

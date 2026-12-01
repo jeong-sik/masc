@@ -27,20 +27,24 @@ let ( let* ) result continue =
 
 (* The files of the chosen pages, by name. A chosen name is only matched
    against what {!Tool_wiki.list_pages} lists, which leaves symbolic links
-   and oversized files out; it is never joined into a path. *)
+   and oversized files out; it is never joined into a path. With no page
+   chosen the wiki is not read. *)
 let chosen_files config ~base_path =
-  match Tool_wiki.list_pages ~base_path with
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception Sys_error message ->
-    Log.Server.warn "shared wiki: the pages cannot be listed: %s" message;
-    Error unavailable
-  | paths ->
-    Ok
-      (List.filter_map
-         (fun path ->
-            let slug = Filename.chop_suffix (Filename.basename path) ".md" in
-            if Shared_page.selected config ~slug then Some (slug, path) else None)
-         paths)
+  match Share_config.wiki_pages config with
+  | [] -> Ok []
+  | _ :: _ ->
+    (match Tool_wiki.list_pages ~base_path with
+     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+     | exception Sys_error message ->
+       Log.Server.warn "shared wiki: the pages cannot be listed: %s" message;
+       Error unavailable
+     | paths ->
+       Ok
+         (List.filter_map
+            (fun path ->
+               let slug = Filename.chop_suffix (Filename.basename path) ".md" in
+               if Shared_page.selected config ~slug then Some (slug, path) else None)
+            paths))
 ;;
 
 type read =
@@ -159,7 +163,9 @@ let page ?now config ~base_path ~slug : response =
   else (
     let* files = chosen_files config ~base_path in
     match List.assoc_opt slug files with
-    | None -> not_found
+    | None ->
+      Log.Server.warn "shared wiki: chosen page %s is not a page the wiki lists" slug;
+      not_found
     | Some path ->
       (match read_chosen config (slug, path) with
        | Page page -> `OK, Env.ok ?now (Shared_page.to_yojson page)
@@ -170,8 +176,8 @@ let page ?now config ~base_path ~slug : response =
 (* Routes. *)
 
 let list_path = "/api/v1/shared/wiki"
-let search_path = "/api/v1/shared/wiki/search"
 let page_prefix = "/api/v1/shared/wiki/"
+let search_path = page_prefix ^ Share_config.reserved_wiki_page
 
 (* A blank value is no value. *)
 let trimmed_param request name =

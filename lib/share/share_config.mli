@@ -11,6 +11,10 @@
 
 type t
 
+val reserved_wiki_page : string
+(** ["search"]. A page of this name cannot be chosen: the shared search route
+    has its path. *)
+
 val empty : t
 (** Shares nothing. A missing table, a missing file and an empty list all give
     this. *)

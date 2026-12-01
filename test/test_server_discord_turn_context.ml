@@ -312,10 +312,13 @@ let discord_source ~trigger_message_id =
   | Error detail -> fail detail
 ;;
 
-let quote_for ~base_path ~op ~trigger_message_id =
+(* [succeeded] stands for the operation ledger. *)
+let quote_for ?(succeeded = []) ~base_path ~op ~trigger_message_id () =
   Context.passive
     ~base_path
     ~keeper_name
+    ~succeeded:(fun id ->
+      Ok (List.mem (Keeper_chat_delivery_identity.Request_id.to_string id) succeeded))
     ~delivery_key:(operation op)
     (discord_source ~trigger_message_id)
 ;;
@@ -338,7 +341,7 @@ let test_passive_rows_are_quoted_as_data () =
            else Printf.sprintf "line %d" index))
     in
     let newer = overheard ~base_path ~message_id:"900" "sent after the trigger" in
-    let passive = quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" in
+    let passive = quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" () in
     check (list string) "the newest rows older than the trigger"
       (List.filteri (fun index _ -> index >= 2) rows)
       (quoted_ids passive);
@@ -367,7 +370,7 @@ let test_passive_rows_are_quoted_as_data () =
 let test_a_written_delivery_quotes_what_it_recorded () =
   with_transcript "discord-passive-retry" (fun base_path ->
     let first = overheard ~base_path ~message_id:"101" "one" in
-    let quoted = quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" in
+    let quoted = quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" () in
     check (list string) "the first execution quotes the row" [ first ]
       (quoted_ids quoted);
     ignore
@@ -377,9 +380,9 @@ let test_a_written_delivery_quotes_what_it_recorded () =
          ~external_message_id:"200"
          ?passive_quote:(Context.passive_quote quoted)
          "trigger");
-    ignore (overheard ~base_path ~message_id:"102" "written later, still older");
+    let later = overheard ~base_path ~message_id:"102" "written later, still older" in
     check (list string) "a retry quotes the recorded row only" [ first ]
-      (quoted_ids (quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200"));
+      (quoted_ids (quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" ()));
     ignore
       (append
          ~base_path
@@ -388,23 +391,51 @@ let test_a_written_delivery_quotes_what_it_recorded () =
          "trigger without a quote");
     check (list string) "a delivery that recorded nothing quotes nothing" []
       (Context.passive_lines
-         (quote_for ~base_path ~op:"op-2" ~trigger_message_id:"300")))
+         (quote_for ~base_path ~op:"op-2" ~trigger_message_id:"300" ()));
+    check (list string) "an unsettled operation leaves its rows to the next trigger"
+      [ first; later ]
+      (quoted_ids (quote_for ~base_path ~op:"op-3" ~trigger_message_id:"400" ()));
+    check (list string) "after its success the next trigger skips them"
+      [ later ]
+      (quoted_ids
+         (quote_for
+            ~succeeded:[ "op-1" ]
+            ~base_path
+            ~op:"op-3"
+            ~trigger_message_id:"400"
+            ())))
+;;
+
+let append_unreadable_line ~base_path =
+  let path =
+    Filename.concat
+      (Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper_chat")
+      (keeper_name ^ ".jsonl")
+  in
+  let channel = open_out_gen [ Open_append ] 0o600 path in
+  output_string channel "not a row\n";
+  close_out channel
+;;
+
+let test_a_conversation_without_passive_rows_is_left_alone () =
+  with_transcript "discord-passive-none" (fun base_path ->
+    ignore
+      (append
+         ~base_path
+         ~delivery_key:(operation "op-0")
+         ~external_message_id:"100"
+         "an ordinary trigger");
+    append_unreadable_line ~base_path;
+    check (list string) "no notice where there is nothing to quote" []
+      (Context.passive_lines
+         (quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" ())))
 ;;
 
 let test_an_unreadable_transcript_quotes_nothing () =
   with_transcript "discord-passive-unreadable" (fun base_path ->
     ignore (overheard ~base_path ~message_id:"101" "one");
-    let path =
-      Filename.concat
-        (Filename.concat
-           (Common.masc_dir_from_base_path ~base_path)
-           "keeper_chat")
-        (keeper_name ^ ".jsonl")
-    in
-    let channel = open_out_gen [ Open_append ] 0o600 path in
-    output_string channel "not a row\n";
-    close_out channel;
-    let passive = quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" in
+    append_unreadable_line ~base_path;
+    let passive = quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" () in
     check bool "nothing is recorded" true
       (Option.is_none (Context.passive_quote passive));
     check (list string) "the prompt says the rows could not be read"
@@ -433,6 +464,8 @@ let () =
             test_a_written_delivery_quotes_what_it_recorded
         ; test_case "unreadable transcript" `Quick
             test_an_unreadable_transcript_quotes_nothing
+        ; test_case "no passive rows" `Quick
+            test_a_conversation_without_passive_rows_is_left_alone
         ] )
     ; ( "location"
       , [ test_case "thread and direct message" `Quick test_location_names_thread_and_server ] )

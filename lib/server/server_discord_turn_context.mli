@@ -109,10 +109,12 @@ type passive =
 val passive :
   base_path:string ->
   keeper_name:string ->
+  succeeded:(Keeper_chat_delivery_identity.Request_id.t -> (bool, string) result) ->
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
   Keeper_chat_operation_payload.decoded_source ->
   passive
-(** Read the whole transcript strictly. A delivery whose user row is already
+(** A conversation with no passive row answers [No_passive_rows]. Otherwise the
+    whole transcript is read strictly. A delivery whose user row is already
     written quotes what that row recorded, even when that is nothing, so a
     retry or a resumed turn sees the rows its first execution saw. *)
 

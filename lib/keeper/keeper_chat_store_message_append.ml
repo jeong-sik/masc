@@ -334,9 +334,15 @@ let append_user_message_once
       ?(extra_mentions = [])
       ()
   =
-  match disposition, passive_quote with
-  | Passive_row, Some _ -> Error "a passive row cannot carry a passive quote"
-  | Passive_row, None | Conversation, (Some _ | None) ->
+  let quote_check =
+    match disposition, passive_quote with
+    | Passive_row, Some _ -> Error "a passive row cannot carry a passive quote"
+    | (Passive_row | Conversation), None -> Ok ()
+    | Conversation, Some quote -> check_passive_quote quote
+  in
+  match quote_check with
+  | Error detail -> Error detail
+  | Ok () ->
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in

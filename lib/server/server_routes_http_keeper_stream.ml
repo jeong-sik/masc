@@ -743,6 +743,26 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          Ok (with_images ~message:row.content images, true)))
 ;;
 
+(* A passive quote counts as read once the ledger holds its operation as
+   succeeded. An operation the ledger does not hold has not succeeded. *)
+let operation_succeeded ~base_path ~keeper_name request_id =
+  let open Result.Syntax in
+  let* operation_id =
+    Keeper_chat_operation.Operation_id.of_string
+      (Keeper_chat_delivery_identity.Request_id.to_string request_id)
+  in
+  match Keeper_owner_registry.exact_operation ~base_path ~keeper_name operation_id with
+  | Error error -> Error (Keeper_owner_registry.command_error_to_string error)
+  | Ok None -> Ok false
+  | Ok (Some operation) ->
+    (match operation.Keeper_chat_operation.state with
+     | Keeper_chat_operation.Succeeded _ -> Ok true
+     | Keeper_chat_operation.Queued
+     | Keeper_chat_operation.Running _
+     | Keeper_chat_operation.Failed _
+     | Keeper_chat_operation.Cancelled _ -> Ok false)
+;;
+
 let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_name ~operation_id ~source ~input () =
   let open Result.Syntax in
   let resolved_base_path =
@@ -788,6 +808,7 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
         (Server_discord_turn_context.passive
            ~base_path
            ~keeper_name
+           ~succeeded:(operation_succeeded ~base_path ~keeper_name)
            ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
            source)
     | Some _ | None -> Ok Server_discord_turn_context.No_passive_rows

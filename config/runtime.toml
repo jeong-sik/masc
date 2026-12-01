@@ -9,13 +9,6 @@
 # sustained turns prove the local box can absorb more load. AGENT_CORE handles Gemma 4
 # thinking through the chat-template control token path, not Ollama think:true.
 
-[memory]
-# Ordinary current working-set targets, including custom categories.
-# Initial rollout: Librarian consolidation guidance and context-status reporting.
-# Existing facts are preserved when targets are exceeded. Counts, not tokens.
-category_cap = 30
-facts_per_category_cap = 30
-
 [wiki_contents]
 # Each Keeper turn carries the wiki table of contents: one line per wiki page
 # (title, file, summary), built from the pages at the start of the turn.

@@ -52,7 +52,7 @@ let run_probe () =
             |> List.sort (fun (a,_) (b,_) -> String.compare a b)
             |> List.map (fun (key,n) -> key,`Int n) in
           let sample = `Assoc
-            ["schema",`String "masc.memory-write-growth-probe.v2";
+            ["schema",`String "masc.memory-write-growth-probe.v3";
              "cohort",`String cohort;"writes",`Int writes;
              "input_sha256",`String input_sha256;
              "declared_final_knowledge_branches",`Int declared_knowledge_branches;
@@ -61,7 +61,6 @@ let run_probe () =
              "pending_candidates",`Int 0;
              "serialized_pending_fact_bytes",`Int 0;
              "write_receipt_outcomes",`Assoc outcomes;
-             "effective_limits",Masc.Keeper_memory_limits.(current facts |> to_json);
              "librarian_executed",`Bool false;"provider_calls",`Int 0] in
           Printf.printf "MEMORY_WRITE_GROWTH %s\n%!" (Yojson.Safe.to_string sample))) inputs) cohorts)
 

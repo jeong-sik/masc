@@ -3863,10 +3863,10 @@ status: reference
 **Memory OS (키퍼 자기 기억)**
 : 개별 Keeper가 장기적으로 유지하는 독립적인 사적 사실(`Fact`) 저장소.
   - **저장 위치와 격리**: 작업공간의 `.masc/config/keepers/<keeper-id>.memory-current.json`(일반 사실) 및 `<keeper-id>.memory-source-current.json`(소스 파일 결속 사실)에 저장된다. 각 Keeper가 자신의 기억 파일을 독립적으로 소유하며, 다른 Keeper가 직접 읽거나 수정할 수 없다.
-  - **용량 및 상한 규격**: 다음 카테고리 집계는 일반 current 사실에만 적용하며, 소스 결속·보관 사실은 제외한다. 카테고리 수 상한은 기본 30개(설정 `memory.category_cap`), 카테고리당 사실 수 상한은 기본 30개(설정 `memory.facts_per_category_cap`)다. 두 상한은 `keeper_context_status` 의 `memory_limits` 보고에만 쓰인다(`Keeper_memory_limits.current`, `enforcement=advisory`). 상한을 넘은 쓰기를 거절하지 않고, 넘은 개수를 보고 정리를 시작하는 코드는 없다. 전체 기억 용량 기본값은 Keeper당 512KiB(`facts_max_bytes_default`)다.
+  - **용량**: 크기는 그린 현재 사실의 바이트로 잰다. 기준은 Keeper당 기본 512KiB(`facts_max_bytes_default`, 환경 변수 `MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES`)다. Librarian 커밋은 일반 사실만 재고, 소스 결속 커밋은 일반 사실과 소스 결속 사실을 함께 잰다. 커밋이 잰 크기를 기준 너머로 키우면 Librarian 에 molt 를 요청한다. 일반 커밋은 크기 때문에 거절되지 않으며, molt 후에도 크기가 줄지 않을 수 있다. molt 를 받을 Librarian 이 없거나 멈춰 있으면, 합계를 기준의 4배 너머로 키우는 소스 결속 커밋은 거절된다.
   - **조작 도구**: 키퍼 본인만이 `keeper_memory_write`(기록), `keeper_memory_search`(검색), `keeper_memory_retract`(철회) 도구를 통해 자기 기억을 관리한다.
   - **원장과의 경계**: 키퍼의 자기 기억은 사적 상태로 보존된다. Workspace Memory Ledger에 수집되어 분류되더라도 키퍼의 원본 기억 파일이 직접 수정되거나 다른 키퍼의 메모리와 합쳐지지 않는다.
-  → [Keeper_memory_os_current](../../lib/keeper/keeper_memory_os_current.mli) · [Keeper_memory_limits](../../lib/keeper/keeper_memory_limits.mli) · [Keeper_memory_source_current](../../lib/keeper/keeper_memory_source_current.mli)
+  → [Keeper_memory_os_current](../../lib/keeper/keeper_memory_os_current.mli) · [Keeper_memory_os_render](../../lib/keeper/keeper_memory_os_render.mli) · [Keeper_memory_source_current](../../lib/keeper/keeper_memory_source_current.mli)
 
 **Memory OS Recall (기억 회상 / 전송 투영)**
 : Keeper Memory OS의 저장 사실을 턴별 모델 문맥으로 전달하는 투영 경계. 저장된 사실과 프롬프트에 들어가는 내용은 같은 범위가 아니다.

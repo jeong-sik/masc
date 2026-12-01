@@ -1113,8 +1113,6 @@ let keeper_context_status_json
          @ Keeper_sandbox.context_status_fields sandbox
          @ [ "sandbox_live", sandbox_live
            ; "memory_facts_total", `Int (List.length memory_facts)
-           ; "memory_limits", Keeper_memory_limits.to_json
-               (Keeper_memory_limits.current memory_facts)
            ; "source_memory_facts_total", `Int source_memory_facts_total
            ; ( "source_memory_invalidations_total"
              , `Int source_memory_invalidations_total )

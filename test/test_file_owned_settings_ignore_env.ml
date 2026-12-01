@@ -67,8 +67,6 @@ let file_owned_keys =
   ; "metrics.max_bytes"
   ; "metrics.max_rotated"
   ; "metrics.store_max_bytes"
-  ; "memory.category_cap"
-  ; "memory.facts_per_category_cap"
   ; "wiki_contents.enabled"
   ; "vision.max_output_tokens"
   ; "vision.max_dimension"

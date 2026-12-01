@@ -28,7 +28,6 @@ type t =
   | Turn
   | Supervisor
   | Metrics
-  | Memory
   | Wiki_contents
   | Vision
   | Maintenance
@@ -69,7 +68,6 @@ let key = function
   | Turn -> "turn"
   | Supervisor -> "supervisor"
   | Metrics -> "metrics"
-  | Memory -> "memory"
   | Wiki_contents -> "wiki_contents"
   | Vision -> "vision"
   | Maintenance -> "maintenance"

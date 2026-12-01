@@ -1,37 +1,31 @@
-# Keeper memory category and item limits
+# Keeper memory compaction threshold
 
-Configure the ordinary current working set in
-`<resolved-config-root>/runtime.toml`:
+Keeper memory growth is measured in rendered bytes.
+`MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES` sets the threshold for requesting a
+Librarian molt. The default is
+524,288 bytes (512 KiB, `facts_max_bytes_default`). An empty value uses the
+default. Any other value that is not a positive integer is a configuration
+error when a commit reads it: a source-bound commit is refused, and a Librarian
+commit is stored first, then the caller receives an unavailable error and the
+writer stops until it is resumed.
 
-```toml
-[memory]
-category_cap = 30
-facts_per_category_cap = 30
-```
+What a commit measures depends on what it writes:
 
-Both values are positive integers. Built-in and custom categories share the
-category limit. Only occupied categories count; each current fact is one item,
-regardless of its sentence or token count. Source-bound facts have no category
-and are outside these two counts. Archived originals and conversation history
-are also outside the current working set.
+- A Librarian commit, including an explicit `keeper_memory_write` without a
+  source path, measures the ordinary current facts alone. When it grows them
+  past the threshold, the write is committed and requests a molt. The molt
+  needs a declared Librarian lane and may leave the memory the same size.
+- A source-bound memory commit measures ordinary and source-bound facts
+  together. When it grows that total past the threshold, it asks the Librarian for
+  the same molt. While the Librarian's molt receiver is not installed or is
+  stopped, a source-bound commit that grows the total past four times the threshold
+  is refused.
 
-These two settings are reported, not enforced.
-`keeper_context_status.memory_limits` shows the limits, each occupied category's
-count and how far each is over. `enforcement=advisory` means the store accepts
-an excess; the settings do not reject writes. No code compares a count with its
-limit to start a cleanup. Apart from the settings registry, which displays them,
-nothing else reads the two settings, so the Librarian does not receive them. An
-excess stays until facts are removed. The existing aggregate rendered-byte
-commit boundary is separate. There is no new token injection budget.
+Archived originals and conversation history are outside the current memory and
+do not count toward the threshold.
 
-The settings registry seeds these keys at process startup. Restart after editing
-this TOML; saving the file alone does not reload these values.
-The process environment is not read for `memory.category_cap` and
-`memory.facts_per_category_cap`; only the TOML values apply.
-
-The current memory recall path already supplies a discovery notice and on-demand
-retrieval, rather than injecting all stored facts. Changing these two settings
-changes the report only.
+The current memory recall path supplies a discovery notice and on-demand
+retrieval, rather than injecting all stored facts.
 
 Historical lookup uses `keeper_memory_search(source="dropped")` for journaled
 removals, or `source="absorbed"` for originals merged into newer claims.

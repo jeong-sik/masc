@@ -547,27 +547,7 @@ let all =
       ~default:"524288"
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory commits" ]
       ~category:Memory
-      "Maximum rendered current facts bytes per Keeper"
-  ; setting
-      ~range:(int_range ~min:1 ())
-      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.category_cap ())))
-      ~env_name:Env_config_keeper.KeeperMemoryOs.category_cap_env_key
-      ~exposure:(Toml_only "memory.category_cap")
-      ~value_kind:Integer
-      ~default:"30"
-      ~consumers:[ "Keeper_librarian"; "Keeper_tool_memory_runtime" ]
-      ~category:Memory
-      "Ordinary current category count target, including custom categories; advisory"
-  ; setting
-      ~range:(int_range ~min:1 ())
-      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.facts_per_category_cap ())))
-      ~env_name:Env_config_keeper.KeeperMemoryOs.facts_per_category_cap_env_key
-      ~exposure:(Toml_only "memory.facts_per_category_cap")
-      ~value_kind:Integer
-      ~default:"30"
-      ~consumers:[ "Keeper_librarian"; "Keeper_tool_memory_runtime" ]
-      ~category:Memory
-      "Ordinary current items per category target; advisory, not a token budget"
+      "Rendered current facts size in bytes that triggers a Keeper memory molt"
   ; setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWikiContents.enabled ())))
       ~env_name:Env_config_keeper.KeeperWikiContents.enabled_env_key

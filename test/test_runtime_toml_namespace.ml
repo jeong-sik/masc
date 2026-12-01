@@ -545,11 +545,7 @@ let test_typed_boot_overrides_decoded_without_string_roundtrip () =
   Sys.mkdir (Filename.concat base_path ".masc") 0o755;
   Sys.mkdir cfg_dir 0o755;
   let toml =
-    {|[memory]
-category_cap = 42
-facts_per_category_cap = 17
-
-[wiki_contents]
+    {|[wiki_contents]
 enabled = false
 
 [wire_capture]
@@ -583,8 +579,8 @@ http_base_url = "https://masc-accounts.example.test/"
            (Keeper_runtime_config.load_failure_to_string failure)
        | Ok _ ->
          Alcotest.(check bool) "typed int stored directly (not string)" true
-           (match Config_boot_overrides.get_typed_opt "MASC_KEEPER_MEMORY_CATEGORY_CAP" with
-            | Some (Config_boot_overrides.Int 42) -> true
+           (match Config_boot_overrides.get_typed_opt "MASC_KEEPER_WIRE_CAPTURE_RETENTION_DAYS" with
+            | Some (Config_boot_overrides.Int 14) -> true
             | Some (Config_boot_overrides.Bool _ | Float _ | String _ | Int _) | None -> false);
          Alcotest.(check bool) "typed bool stored directly (not string)" true
            (match Config_boot_overrides.get_typed_opt Env_config_keeper.KeeperWikiContents.enabled_env_key with
@@ -594,10 +590,6 @@ http_base_url = "https://masc-accounts.example.test/"
            (match Config_boot_overrides.get_typed_opt "MASC_KEEPER_UNIFIED_TEMP" with
             | Some (Config_boot_overrides.Float f) -> Float.equal f 0.25
             | Some (Config_boot_overrides.Bool _ | Int _ | String _) | None -> false);
-         Alcotest.(check int) "memory.category_cap consumer" 42
-           (Env_config_keeper.KeeperMemoryOs.category_cap ());
-         Alcotest.(check int) "memory.facts_per_category_cap consumer" 17
-           (Env_config_keeper.KeeperMemoryOs.facts_per_category_cap ());
          Alcotest.(check bool) "wiki_contents.enabled consumer" false
            (Env_config_keeper.KeeperWikiContents.enabled ());
          Alcotest.(check int) "wire_capture.retention_days consumer" 14

@@ -634,6 +634,55 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     })
     expect(requestedUrls.some((u) => u.includes('/tool-result?execution_id=exec-live-1'))).toBe(true)
   })
+
+  // A continuation waiting for gate approval goes back to the queue, and a
+  // queue cancel then ends its run cancelled. The turn that ran left its tool
+  // awaiting approval: the run's end settles it as a finished run does, so no
+  // approval stays offered for a run that is over.
+  it('settles a tool left awaiting approval when the run ends cancelled', async () => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) {
+        return json({ schema: 'masc.keeper_chat_operations.list.v1', state: 'Queued', operations: [] })
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        const frames = [
+          runStarted({ operationId: 'op-gate-1', state: 'Running', queuedCount: 0 }),
+          turnStarted(),
+          { type: 'TOOL_CALL_START', toolCallId: 'keeper-tool-keeper-operation-run-op-gate-1-0-0-0', toolCallName: 'Execute',
+            metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'toolu_gate' } } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED', value: {
+            approval_id: 'approval-1', tool_call_id: 'toolu_gate', tool_call_name: 'Execute',
+            args: '{"command":"make clean"}', question: 'Run make clean?', because: 'gate' } },
+          runFinished('cancelled'),
+        ]
+        const sse = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return json({})
+    }))
+
+    const { container, getByLabelText } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'Clean the build' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('작업이 취소됐어요.')
+      const card = container.querySelector('[data-testid="chat-tool-card"]')
+      expect(card).not.toBeNull()
+      const tones = Array.from(card!.querySelectorAll('summary .kp-pill')).map(pill => pill.getAttribute('data-tone'))
+      expect(tones).toEqual(['bad', 'bad'])
+      expect(card!.querySelector('summary')?.textContent).toContain('중단됨')
+      expect(card!.querySelector('summary')?.textContent).not.toContain('Run make clean?')
+    })
+  })
 })
 
 describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waiting Inventory', () => {

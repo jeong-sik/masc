@@ -1630,14 +1630,48 @@ let test_cancelled_run_settles_without_an_error () =
     chunk m_btw ~request_id:btw_id ~is_btw:true
       (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-b" })
   in
-  match m_btw_cancelled.drafts.btw with
-  | Drafts.Btw_failed { reason; _ } ->
-      Alcotest.(check string) "/btw names the cancel" "Cancelled before it ran" reason
-  | Drafts.Btw_idle
-  | Drafts.Btw_sending _
-  | Drafts.Btw_streaming _
-  | Drafts.Btw_answered _ ->
-      Alcotest.fail "expected a cancelled /btw to fail"
+  let check_cancelled label (m : Model.t) =
+    match m.drafts.btw with
+    | Drafts.Btw_failed { reason; _ } ->
+        Alcotest.(check string) label "Cancelled" reason
+    | Drafts.Btw_idle
+    | Drafts.Btw_sending _
+    | Drafts.Btw_streaming _
+    | Drafts.Btw_answered _ ->
+        Alcotest.fail "expected a cancelled /btw to fail"
+  in
+  check_cancelled "/btw names the cancel" m_btw_cancelled;
+  (* A continuation whose turn streamed text and then waited (a gate, a
+     retry) goes back to the queue with no answer; its cancel does not claim
+     that nothing ran. *)
+  let m_btw2, _ = Update.execute_slash ~now:t0 m_hist (Slash.Btw "again") in
+  let btw2_id =
+    match m_btw2.drafts.btw with
+    | Drafts.Btw_sending { request_id; _ } -> request_id
+    | Drafts.Btw_idle
+    | Drafts.Btw_streaming _
+    | Drafts.Btw_answered _
+    | Drafts.Btw_failed _ ->
+        Alcotest.fail "expected Btw_sending"
+  in
+  let m_streamed, _ =
+    chunk m_btw2 ~request_id:btw2_id ~is_btw:true
+      (Wire_fleet.Chunk_text_delta
+         { operation_id = Some "op-b2"; delta = "checking";
+           owner = Wire_chat_journal.Unobserved_scope None })
+  in
+  (match m_streamed.drafts.btw with
+   | Drafts.Btw_streaming _ -> ()
+   | Drafts.Btw_idle
+   | Drafts.Btw_sending _
+   | Drafts.Btw_answered _
+   | Drafts.Btw_failed _ ->
+       Alcotest.fail "expected the /btw to stream");
+  let m_streamed_cancelled, _ =
+    chunk m_streamed ~request_id:btw2_id ~is_btw:true
+      (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-b2" })
+  in
+  check_cancelled "a /btw cancelled between turns names the cancel" m_streamed_cancelled
 
 let test_verifier_regressions () =
   (* P1-3: Keeper_asks_changed and Agent_input_required emit single global Get_asks *)

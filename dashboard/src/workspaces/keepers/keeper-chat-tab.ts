@@ -222,6 +222,20 @@ type KeeperMessagesState = {
   readonly entries: readonly ChatTranscriptEntry[]
 }
 
+/** A tool still open when its run ends, finished or cancelled: it completed
+ *  if it has a result, else the run left it interrupted. A continuation that
+ *  waited for gate approval and was cancelled in the queue ends here too, so
+ *  its tool stops offering the approval. */
+function settleToolAtRunEnd(tc: ChatToolBlock): ChatToolBlock {
+  return tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
+    ? {
+        ...tc,
+        status: tc.executionId || tc.result !== undefined ? 'completed' : 'interrupted',
+        progressLabel: undefined,
+      }
+    : tc
+}
+
 function formatChatTime(ts: number): string | null {
   if (!Number.isFinite(ts) || ts <= 0) return null
   const ms = ts < 1_000_000_000_000 ? ts * 1000 : ts
@@ -1466,29 +1480,31 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         }), 'Failed')
       },
       onCancelled: () => {
-        // Cancelled while queued: no turn ran, so no tool is open. The row
-        // reads the same as a response that opened on a Cancelled operation.
+        // Cancelled while queued: before any turn, or a continuation put back
+        // in the queue after its turns ran. Those turns' tools settle as at
+        // a finished run's end. The row reads the same as a response that
+        // opened on a Cancelled operation.
         markUserDelivered()
+        flushPendingDeltas()
+        liveTools = liveTools.map(settleToolAtRunEnd)
+        const snapshotTools = liveTools.length > 0 ? liveTools : undefined
         const cancelled = acceptedReplyState('Cancelled')
         updateAssistant((m) => ({
           ...m,
           deliveryState: cancelled.delivery,
           errorDetail: cancelled.detail ?? m.errorDetail,
+          toolCalls: snapshotTools ?? m.toolCalls?.map(settleToolAtRunEnd),
         }), cancelled.delivery)
       },
       onFinished: () => {
         markUserDelivered()
         flushPendingDeltas()
-        const settleOnFinish = (tc: ChatToolBlock): ChatToolBlock =>
-          tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
-            ? { ...tc, status: tc.executionId || tc.result !== undefined ? 'completed' : 'interrupted' }
-            : tc
-        liveTools = liveTools.map(settleOnFinish)
+        liveTools = liveTools.map(settleToolAtRunEnd)
         const snapshotTools = liveTools.length > 0 ? liveTools : undefined
         updateExistingAssistant((m) => ({
           ...m,
           deliveryState: m.deliveryState === 'Failed' ? 'Failed' : 'Delivered',
-          toolCalls: snapshotTools ?? m.toolCalls?.map(settleOnFinish),
+          toolCalls: snapshotTools ?? m.toolCalls?.map(settleToolAtRunEnd),
         }))
       },
     }

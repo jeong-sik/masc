@@ -2440,8 +2440,9 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   tools = retire_pending_tools prev.tools;
                 }
             | Wire_fleet.Chunk_run_cancelled { operation_id } ->
-                (* Cancelled while queued: no turn ran, so there is no reply
-                   to keep and no error to show. *)
+                (* Cancelled while queued: before any turn, or between a
+                   continuation's turns, whose text stays. There is no error
+                   to show. *)
                 {
                   prev with
                   operation_id = merge_opt_op prev.operation_id operation_id;

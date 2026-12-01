@@ -1119,6 +1119,71 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
            Discord_observability.Ambient_record_failed;
          Error detail)
 
+let reaction_text ~emoji ~message_id ~message_author_id ~bot_user_id =
+  let own =
+    match message_author_id, bot_user_id with
+    | Some author, Some bot when String.equal author bot ->
+      ", which this bot account posted"
+    | Some _, (Some _ | None) | None, (Some _ | None) -> ""
+  in
+  Printf.sprintf "reacted %s to message_id %s%s" emoji message_id own
+;;
+
+(* A reaction on a bound conversation is kept as a row a later turn can quote.
+   It starts no turn and wakes no Keeper. A redelivery of the same account's
+   same emoji on the same message finds the row it wrote. A turn about to read
+   the transcript may run this, so it makes no REST call. *)
+let handle_reaction ~(resolution : State.keeper_binding_resolution) ~base_dir
+      ~channel_id ~guild_id ~message_id ~user_id ~reactor_name ~emoji
+      ~message_author_id ~bot_user_id () =
+  let keeper_name = resolution.State.keeper_name in
+  let conversation, _thread_id =
+    discord_conversation ~guild_id ~channel_id
+      ~channel_name:(recall_channel_name ~base_dir ~channel_id)
+      ~parent_channel_id:resolution.parent_channel_id
+  in
+  let display_name =
+    match reactor_name with
+    | Some _ -> reactor_name
+    | None ->
+      Keeper_connector_names.recall ~base_dir ~connector:State.channel
+        ~scope:Keeper_connector_names.Person ~id:user_id
+  in
+  let stored =
+    let open Result.Syntax in
+    let* request_id =
+      Keeper_chat_delivery_identity.Request_id.of_string
+        (Keeper_external_attention.event_id_of_dedupe_key
+           (String.concat "\n"
+              [ "discord-reaction"; conversation.conversation_id; message_id
+              ; user_id; emoji ]))
+    in
+    Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
+      ~delivery_key:(Keeper_chat_delivery_identity.Connector_message request_id)
+      ~content:(reaction_text ~emoji ~message_id ~message_author_id ~bot_user_id)
+      ~surface:conversation.surface
+      ~conversation_id:conversation.conversation_id
+      ~speaker:(external_speaker ~author_id:user_id ~display_name)
+      ~mention_policy:Keeper_chat_store.Passive_context
+      ~disposition:
+        (Keeper_chat_store.Reaction_row
+           { emoji; reacted_message_id = message_id })
+      ()
+  in
+  match stored with
+  | Ok (Keeper_chat_store.Appended _ | Keeper_chat_store.Already_present _) ->
+    Discord_observability.record_ambient
+      Discord_observability.Ambient_recorded_reaction;
+    Ok ()
+  | Error detail ->
+    Log.Server.error
+      "discord reaction row was not written (channel=%s keeper=%s): %s"
+      channel_id keeper_name detail;
+    Discord_observability.record_ambient
+      Discord_observability.Ambient_record_failed;
+    Error detail
+;;
+
 (* Convert unexpected exceptions to failed writes and leave cancellation
    with the scope running the write. *)
 let write_passive_row ~channel_id ~keeper_name write =
@@ -1245,7 +1310,7 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
              (fun () ->
                 ignore
                   (Server_discord_passive_writes.write_pending ~base_path:base_dir
-                     ~keeper_name ~scope:(One { conversation_id; message_id })
+                     ~keeper_name ~scope:(One { conversation_id; message_id; item = Message })
                     : (unit, string) result);
                 (* A name not on file is learned after the write attempt. *)
                 ignore (resolve_channel_name ~base_dir ~channel_id : string option))
@@ -1259,8 +1324,55 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
                   ~message_id ~author_id ~author_name ~guild_nickname
                   ~raw_content ~resolved_mentions ~bot_user_id ~attachments
                   ~author_is_user_message ())))
+  | Gw.Reaction_add
+      { channel_id
+      ; message_id
+      ; guild_id
+      ; user_id
+      ; reactor_name
+      ; emoji
+      ; message_author_id
+      ; bot_user_id
+      } ->
+    Option.iter
+      (fun guild_id -> State.register_channel_guild ~channel_id ~guild_id)
+      guild_id;
+    (match State.resolve_keeper_for_channel_result ~channel_id ~guild_id with
+     | Error error ->
+       log_binding_lookup_failure ~channel_id error;
+       Discord_observability.record_ambient
+         Discord_observability.Ambient_binding_store_error
+     | Ok None ->
+       Discord_observability.record_ambient
+         Discord_observability.Ambient_dropped_unbound
+     | Ok (Some resolution) ->
+       (match resolution.stance.Channel_gate_discord_binding.unmentioned with
+        | Channel_gate_discord_binding.Ignore ->
+          Discord_observability.record_ambient
+            Discord_observability.Ambient_ignored_by_binding
+        | Channel_gate_discord_binding.Passive
+        | Channel_gate_discord_binding.Wake ->
+          let keeper_name = resolution.State.keeper_name in
+          let conversation_id = discord_conversation_id ~guild_id ~channel_id in
+          let item = Server_discord_passive_writes.Reaction { user_id; emoji } in
+          Server_discord_passive_writes.add ~base_path:base_dir ~keeper_name
+            ~conversation_id ~message_id ~item (fun () ->
+               write_passive_row ~channel_id ~keeper_name (fun () ->
+                 handle_reaction ~resolution ~base_dir ~channel_id ~guild_id
+                   ~message_id ~user_id ~reactor_name ~emoji
+                   ~message_author_id ~bot_user_id ()));
+          submit_ingress
+            ingress
+            ~lane:(Connector_ingress_lane.Keeper_lane keeper_name)
+            ~event_id:
+              { source = "discord_reaction"
+              ; opaque_id = message_id ^ ":" ^ user_id ^ ":" ^ emoji
+              }
+            (fun () ->
+               ignore (Server_discord_passive_writes.write_pending ~base_path:base_dir
+                 ~keeper_name ~scope:(One { conversation_id; message_id; item })
+                 : (unit, string) result))))
   | Gw.Ready _
-  | Gw.Reaction_add _
   | Gw.Thread_tracked _
   | Gw.Threads_bulk_tracked _
   | Gw.Thread_removed _

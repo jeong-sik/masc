@@ -127,6 +127,40 @@ let validate_row_fields fields =
   | Some (key, _) -> Error (Printf.sprintf "unknown chat row field %S" key)
 ;;
 
+let reaction_to_json (reaction : reaction) : Yojson.Safe.t =
+  `Assoc
+    [ "kind", `String "reaction"
+    ; "emoji", `String reaction.emoji
+    ; "message_id", `String reaction.reacted_message_id
+    ]
+;;
+
+let check_reaction (reaction : reaction) =
+  if String.trim reaction.emoji = "" || String.trim reaction.reacted_message_id = ""
+  then Error "a reaction row names an emoji and the message it was put on"
+  else Ok ()
+;;
+
+let reaction_of_json (json : Yojson.Safe.t) : (reaction, string) result =
+  let invalid = Error "disposition is not a valid reaction" in
+  match json with
+  | `Assoc fields ->
+    (match
+       ( List.sort String.compare (List.map fst fields)
+       , List.assoc_opt "kind" fields
+       , List.assoc_opt "emoji" fields
+       , List.assoc_opt "message_id" fields )
+     with
+     | ( [ "emoji"; "kind"; "message_id" ]
+       , Some (`String "reaction")
+       , Some (`String emoji)
+       , Some (`String reacted_message_id) ) ->
+       let reaction = { emoji; reacted_message_id } in
+       Result.map (fun () -> reaction) (check_reaction reaction)
+     | _ -> invalid)
+  | _ -> invalid
+;;
+
 let passive_quote_to_json (quote : passive_quote) : Yojson.Safe.t =
   `Assoc
     [ "through_row_id", `String quote.through_row_id
@@ -265,7 +299,8 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
     @ approval_lifecycle_fields approval_lifecycle
     @ (match disposition with
        | Conversation -> []
-       | Passive_row -> [ ("disposition", `String "passive") ])
+       | Passive_row -> [ ("disposition", `String "passive") ]
+       | Reaction_row reaction -> [ ("disposition", reaction_to_json reaction) ])
     @ (match passive_quote with
        | None -> []
        | Some quote -> [ ("passive_quote", passive_quote_to_json quote) ])

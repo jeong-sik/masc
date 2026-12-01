@@ -8,7 +8,8 @@ participant roster. With mode='channel', 'messages', 'members', 'member', \
 channel and server read surface from the keeper's bound channels. 'emojis' \
 lists the server's custom emojis (react with one as name:id), 'roles' names \
 the role ids members carry, and 'channels' lists the channels the bot can see \
-(threads are not included)."""
+(threads are not included). A transcript row with a 'reaction' field is not a \
+message: its speaker put that emoji on that message_id."""
 
 [[params]]
 name = "surface"

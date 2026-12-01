@@ -181,15 +181,17 @@ val keeper_speaker : Keeper_identity.Keeper_id.t -> speaker
     [speaker_name] both carry the Keeper id, since a Keeper has exactly one
     name. *)
 
-(** What a persisted row is for. [Passive_row] marks conversation a Keeper
-    sits in but was not asked to answer. The writer never gives it a mention,
-    and {!Keeper_world_observation_message_scope} leaves it out of the pending
-    lanes and of the recent direct conversation. Transcript reads such as
-    [keeper_surface_read] return it like any other row. A row with no persisted
-    disposition is [Conversation]. *)
+(** See {!Keeper_chat_types.reaction}. *)
+type reaction = Keeper_chat_types.reaction =
+  { emoji : string
+  ; reacted_message_id : string
+  }
+
+(** See {!Keeper_chat_types.disposition}. *)
 type disposition = Keeper_chat_types.disposition =
   | Conversation
   | Passive_row
+  | Reaction_row of reaction
 
 (** See {!Keeper_chat_types.passive_quote}. *)
 type passive_quote = Keeper_chat_types.passive_quote =

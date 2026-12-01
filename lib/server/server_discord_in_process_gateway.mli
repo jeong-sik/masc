@@ -100,8 +100,9 @@ module For_testing : sig
     base_dir:string ->
     Discord_gateway_client.gateway_event ->
     unit
-  (** A message that failed the connector policy. The channel's binding may
-      still start a turn for it. *)
+  (** A message that failed the connector policy, or a reaction. The
+      channel's binding may still start a turn for such a message; a reaction
+      is only recorded. *)
 end
 
 val start :

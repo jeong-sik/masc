@@ -56,8 +56,12 @@ type gateway_event = Discord_gateway_state.dispatched_event =
   | Reaction_add of
       { channel_id : string
       ; message_id : string
+      ; guild_id : string option
       ; user_id : string
+      ; reactor_name : string option
       ; emoji : string
+      ; message_author_id : string option
+      ; bot_user_id : string option
       }
   | Thread_tracked of
       { thread_id : string

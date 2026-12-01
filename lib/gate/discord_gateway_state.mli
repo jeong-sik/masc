@@ -209,9 +209,17 @@ type dispatched_event =
       }
   | Reaction_add of
       { channel_id : string
-      ; message_id : string
-      ; user_id : string
-      ; emoji : string
+      ; message_id : string  (** The message the reaction was put on. *)
+      ; guild_id : string option  (** [None] in a direct message. *)
+      ; user_id : string  (** The account that reacted. *)
+      ; reactor_name : string option
+        (** The server nickname, else the display name, from [member]. [None]
+            when Discord sends no [member], as for a direct message. *)
+      ; emoji : string  (** One Unicode emoji, or a server emoji as [name:id]. *)
+      ; message_author_id : string option
+        (** Who wrote the reacted-to message, when Discord says. *)
+      ; bot_user_id : string option
+        (** The bot identity the event was decoded against. *)
       }
   | Thread_tracked of
       { thread_id : string
@@ -311,10 +319,11 @@ type gateway_effect =
   | Schedule_backoff of { delay_ms : int }
   | Emit_event of dispatched_event   (** Surface to caller's on_event. *)
   | Emit_ambient of dispatched_event
-      (** Record-only delivery: a [Message_create] that
-          failed [trigger_policy] but is not the bot's own echo. The
-          I/O layer persists it to the bound keeper's lane history;
-          it must not start a turn. *)
+      (** Record-only delivery of what the bot did not do itself: a
+          [Message_create] that failed [trigger_policy], or a
+          [Reaction_add] under any policy. The I/O layer persists it to the
+          bound keeper's lane history as the binding's stance says; it must
+          not start a turn. *)
   | Log of { level : [ `Info | `Warn | `Error ]; message : string }
 
 (** {1 Configuration} *)

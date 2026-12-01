@@ -31,7 +31,8 @@ let passive_rows ~conversation_id messages =
   List.filter
     (fun (message : Keeper_chat_store.chat_message) ->
       match message.disposition with
-      | Keeper_chat_store.Passive_row -> in_conversation ~conversation_id message
+      | Keeper_chat_store.Passive_row | Keeper_chat_store.Reaction_row _ ->
+        in_conversation ~conversation_id message
       | Keeper_chat_store.Conversation -> false)
     messages
 ;;
@@ -101,6 +102,35 @@ let message_precedes_trigger ~trigger_message_id message_id =
   && older_message ~than:trigger_message_id message_id
 ;;
 
+(* The Discord message a row is ordered by: its own, or the one reacted to. *)
+let ordering_message_id (row : Keeper_chat_store.chat_message) =
+  match row.disposition with
+  | Keeper_chat_store.Passive_row -> row.external_message_id
+  | Keeper_chat_store.Reaction_row reaction -> Some reaction.reacted_message_id
+  | Keeper_chat_store.Conversation -> None
+;;
+
+let is_reaction (row : Keeper_chat_store.chat_message) =
+  match row.disposition with
+  | Keeper_chat_store.Reaction_row _ -> true
+  | Keeper_chat_store.Conversation | Keeper_chat_store.Passive_row -> false
+;;
+
+(* Messages and reactions are cut to the limit separately, so a burst of
+   reactions does not push a message out of the quote. The kept rows stay in
+   transcript order. *)
+let newest_within_limits eligible =
+  let reactions, messages = List.partition is_reaction eligible in
+  let newest rows =
+    List_util.take_last Scope.default_recent_direct_limit rows
+    |> List.map (fun (row : Keeper_chat_store.chat_message) -> row.id)
+  in
+  let kept = newest messages @ newest reactions in
+  List.filter
+    (fun (row : Keeper_chat_store.chat_message) -> List.mem row.id kept)
+    eligible
+;;
+
 let uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messages =
   let open Result.Syntax in
   let covered ~before message_id =
@@ -134,7 +164,7 @@ let uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messa
   let rec collect position before pending eligible = function
     | [] -> Ok eligible
     | (row : Keeper_chat_store.chat_message) :: rest ->
-      (match row.external_message_id with
+      (match ordering_message_id row with
        | Some id when message_precedes_trigger ~trigger_message_id id ->
          let* before, pending = extend ~position ~message_id:id before pending in
          let eligible = if covered ~before id then eligible else row :: eligible in
@@ -145,7 +175,7 @@ let uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messa
 ;;
 
 let make_quote eligible =
-  let quoted = List_util.take_last Scope.default_recent_direct_limit eligible in
+  let quoted = newest_within_limits eligible in
   match List.rev_map (fun (row : Keeper_chat_store.chat_message) -> row.id) quoted with
   | [] -> None
   | through_row_id :: older ->
@@ -164,8 +194,13 @@ let select ~succeeded ~conversation_id ~trigger_message_id messages =
   else Error (Trigger_id_not_a_message_id { message_id = trigger_message_id })
 ;;
 
+type source =
+  | Message of { message_id : string option }
+  | Reaction of Keeper_chat_store.reaction
+
 type line =
   { speaker_id : string option
+  ; source : source
   ; speaker : string
   ; text : string
   }
@@ -184,8 +219,15 @@ let quoted_lines ~conversation_id (quote : Keeper_chat_store.passive_quote) mess
         Option.bind row.speaker (fun (speaker : Keeper_chat_store.speaker) ->
           speaker.speaker_id)
       in
+      let source =
+        match row.disposition with
+        | Keeper_chat_store.Reaction_row reaction -> Reaction reaction
+        | Keeper_chat_store.Passive_row | Keeper_chat_store.Conversation ->
+          Message { message_id = row.external_message_id }
+      in
       Ok
         { speaker_id = Option.map Scope.preview_text speaker_id
+        ; source
         ; speaker = Scope.preview_text (Scope.speaker_display row)
         ; text = Scope.preview_text row.content
         }

@@ -145,8 +145,12 @@ type dispatched_event =
   | Reaction_add of
       { channel_id : string
       ; message_id : string
+      ; guild_id : string option
       ; user_id : string
+      ; reactor_name : string option
       ; emoji : string
+      ; message_author_id : string option
+      ; bot_user_id : string option
       }
   | Thread_tracked of
       { thread_id : string
@@ -774,7 +778,7 @@ let decode_message_create ~bot_user_id ~payload =
   | _ ->
       Error "MESSAGE_CREATE payload: missing channel_id / id / author.id"
 
-let decode_reaction_add ~payload =
+let decode_reaction_add ~bot_user_id ~payload =
   let channel_id = field_string_opt "channel_id" payload in
   let message_id = field_string_opt "message_id" payload in
   let user_id = field_string_opt "user_id" payload in
@@ -789,9 +793,29 @@ let decode_reaction_add ~payload =
          | Some n, Some i -> Some (Printf.sprintf "%s:%s" n i)
          | None, _ -> None)
   in
+  (* Only a server reaction carries [member]; its [nick] is the name the
+     server shows. *)
+  let reactor_name =
+    match assoc_opt "member" payload with
+    | None -> None
+    | Some member ->
+      (match field_string_opt "nick" member with
+       | Some nick when String.trim nick <> "" -> Some (String.trim nick)
+       | Some _ | None -> Option.bind (assoc_opt "user" member) user_display_name)
+  in
   match channel_id, message_id, user_id, emoji with
   | Some channel_id, Some message_id, Some user_id, Some emoji ->
-      Ok (Reaction_add { channel_id; message_id; user_id; emoji })
+      Ok
+        (Reaction_add
+           { channel_id
+           ; message_id
+           ; guild_id = field_string_opt "guild_id" payload
+           ; user_id
+           ; reactor_name
+           ; emoji
+           ; message_author_id = field_string_opt "message_author_id" payload
+           ; bot_user_id
+           })
   | _ ->
       Error
         "MESSAGE_REACTION_ADD payload: missing channel_id / message_id / \
@@ -858,7 +882,7 @@ let decode_dispatch ~bot_user_id ~event_name ~payload =
   match event_name with
   | "READY" -> decode_ready ~payload
   | "MESSAGE_CREATE" -> decode_message_create ~bot_user_id ~payload
-  | "MESSAGE_REACTION_ADD" -> decode_reaction_add ~payload
+  | "MESSAGE_REACTION_ADD" -> decode_reaction_add ~bot_user_id ~payload
   | "THREAD_CREATE" -> decode_thread_create ~payload
   | "THREAD_UPDATE" -> decode_thread_update ~payload
   | "THREAD_DELETE" -> decode_thread_delete ~payload
@@ -912,15 +936,6 @@ let message_passes_policy policy ~bot_user_id ~author_id ~author_is_bot
   (not (is_self ~bot_user_id author_id))
   && message_starts_turn policy ~author_id ~author_is_bot
        ~explicit_mentions_bot ~replies_to_bot_with_ping ~is_thread
-
-let reaction_passes_policy policy ~bot_user_id ~user_id =
-  if is_self ~bot_user_id user_id then false
-  else
-    match policy with
-    | All -> true
-    | Mention_only -> false
-    | Mention_or_thread -> false
-    | User_only id -> String.equal user_id id
 
 (* ── Outbound frame builders (internal) ────────────────────────── *)
 
@@ -1125,11 +1140,11 @@ let rec apply_dispatch t ~seq ~event_name ~payload =
       (match t.config.bot_user_id with
        | None -> defer_until_ready t ~event_name ~payload
        | Some bot_user_id ->
-           if
-             reaction_passes_policy t.config.trigger_policy
-               ~bot_user_id ~user_id
-           then (t, [ Emit_event ev ])
-           else no_op t)
+           (* A reaction starts no turn under any trigger policy: it is
+              delivered for record-only handling. The bot's own reactions are
+              its receipts and its Keepers' answers, and stay out. *)
+           if is_self ~bot_user_id user_id then no_op t
+           else (t, [ Emit_ambient ev ]))
   | Ok (Thread_tracked { thread_id; parent_channel_id } as ev) ->
       let thread_parents' =
         StringMap.add thread_id parent_channel_id t.thread_parents

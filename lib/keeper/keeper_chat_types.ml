@@ -123,13 +123,22 @@ let keeper_speaker keeper_id =
   let id = Keeper_identity.Keeper_id.to_string keeper_id in
   { speaker_id = Some id; speaker_name = Some id; speaker_authority = Keeper }
 
+(* A reaction someone put on a Discord message. The row that records it is not
+   that message and has no message id of its own. *)
+type reaction =
+  { emoji : string
+  ; reacted_message_id : string
+  }
+
 (* What a persisted row is for. A passive row marks conversation a Keeper sits
-   in but was not asked to answer. It carries no mention and the pending lanes
-   and recent direct conversation leave it out. A row with no persisted
-   disposition is [Conversation]. *)
+   in but was not asked to answer, and a reaction row a reaction on a message
+   there. Neither carries a mention, and the pending lanes and recent direct
+   conversation leave both out. A row with no persisted disposition is
+   [Conversation]. *)
 type disposition =
   | Conversation
   | Passive_row
+  | Reaction_row of reaction
 
 (* The passive rows a triggered turn quoted, recorded on its user row. The
    newest one is separate, so an empty quote cannot be written. *)

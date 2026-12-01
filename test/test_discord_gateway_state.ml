@@ -1110,12 +1110,52 @@ let test_decode_reaction_add_unicode () =
       (S.Reaction_add
         { channel_id = "CH1"
         ; message_id = "MSG1"
+        ; guild_id = None
         ; user_id = "USER1"
+        ; reactor_name = None
         ; emoji = "👍"
+        ; message_author_id = None
+        ; bot_user_id = None
         }) ->
       ()
   | Ok _ -> fail "decoded wrong reaction fields"
   | Error msg -> fail msg
+
+(* A server reaction names the account through [member] and may name the
+   author of the message it was put on. *)
+let test_decode_reaction_add_server_fields () =
+  let decode member =
+    let payload =
+      `Assoc
+        [ "channel_id", `String "CH1"
+        ; "message_id", `String "MSG1"
+        ; "guild_id", `String "G1"
+        ; "user_id", `String "USER1"
+        ; "message_author_id", `String "BOT"
+        ; "member", member
+        ; "emoji", `Assoc [ "name", `String "👍" ]
+        ]
+    in
+    S.decode_dispatch ~bot_user_id:(Some "BOT")
+      ~event_name:"MESSAGE_REACTION_ADD" ~payload
+  in
+  let user = `Assoc [ "username", `String "alice_handle"; "global_name", `String "Alice" ] in
+  let check_name member expected =
+    match decode member with
+    | Ok
+        (S.Reaction_add
+          { guild_id = Some "G1"
+          ; reactor_name
+          ; message_author_id = Some "BOT"
+          ; bot_user_id = Some "BOT"
+          ; _
+          }) ->
+      check (option string) "reactor name" expected reactor_name
+    | Ok _ -> fail "decoded wrong server reaction fields"
+    | Error msg -> fail msg
+  in
+  check_name (`Assoc [ "nick", `String " 앨리스 "; "user", user ]) (Some "앨리스");
+  check_name (`Assoc [ "nick", `Null; "user", user ]) (Some "Alice")
 
 let test_decode_reaction_add_custom_emoji () =
   let payload =
@@ -1265,19 +1305,24 @@ let test_policy_mention_only_message_without_mention_filtered () =
   check bool "Emit_event suppressed for mention_only + non-mention"
     false (has_emit_event effects)
 
-let test_policy_mention_only_reaction_filtered () =
-  let m = connected_with_policy ~policy:S.Mention_only ~bot_user_id:"BOT" in
+(* Under every trigger policy a reaction someone else put on a message is
+   delivered for record-only handling. It never starts a turn. *)
+let check_reaction_is_record_only ~policy ~user_id =
+  let m = connected_with_policy ~policy ~bot_user_id:"BOT" in
   let payload =
     reaction_add_payload
-      ~channel_id:"C1" ~message_id:"M1" ~user_id:"U1" ~emoji_name:"👍" ()
+      ~channel_id:"C1" ~message_id:"M1" ~user_id ~emoji_name:"👍" ()
   in
   let _, effects =
     S.step m ~now_mono:3.0
       (S.Frame_received
          (dispatch_frame ~event_name:"MESSAGE_REACTION_ADD" ~payload ~seq:5))
   in
-  check bool "Emit_event suppressed for mention_only + reaction"
-    false (has_emit_event effects)
+  check bool "no turn-starting event" false (has_emit_event effects);
+  check bool "one record-only event" true (has_emit_ambient effects)
+
+let test_policy_mention_only_reaction_is_record_only () =
+  check_reaction_is_record_only ~policy:S.Mention_only ~user_id:"U1"
 
 let test_policy_user_only_message_matching_author_passes () =
   let m =
@@ -1318,23 +1363,8 @@ let test_policy_user_only_message_other_author_filtered () =
      (mention bypass not applied)"
     false (has_emit_event effects)
 
-let test_policy_user_only_reaction_matching_reactor_passes () =
-  let m =
-    connected_with_policy
-      ~policy:(S.User_only "VINCENT") ~bot_user_id:"BOT"
-  in
-  let payload =
-    reaction_add_payload
-      ~channel_id:"C1" ~message_id:"M1" ~user_id:"VINCENT" ~emoji_name:"💯"
-      ()
-  in
-  let _, effects =
-    S.step m ~now_mono:3.0
-      (S.Frame_received
-         (dispatch_frame ~event_name:"MESSAGE_REACTION_ADD" ~payload ~seq:5))
-  in
-  check bool "Emit_event produced when reactor matches user_only id"
-    true (has_emit_event effects)
+let test_policy_user_only_reaction_is_record_only () =
+  check_reaction_is_record_only ~policy:(S.User_only "VINCENT") ~user_id:"VINCENT"
 
 let test_policy_all_emits_messages_and_reactions () =
   let m = connected_with_policy ~policy:S.All ~bot_user_id:"BOT" in
@@ -1361,8 +1391,10 @@ let test_policy_all_emits_messages_and_reactions () =
          (dispatch_frame ~event_name:"MESSAGE_REACTION_ADD" ~payload:react
             ~seq:6))
   in
-  check bool "Emit_event for any reaction under All" true
-    (has_emit_event react_effects)
+  check bool "a reaction starts no turn even under All" false
+    (has_emit_event react_effects);
+  check bool "it is delivered for record-only handling" true
+    (has_emit_ambient react_effects)
 
 (* ---------------------------------------------------------------- *)
 (* Ambient lane recording. A message that fails the                 *)
@@ -1461,20 +1493,6 @@ let test_ambient_never_for_self () =
   check bool "self echo never ambient (outbound persisted at send)"
     false (has_emit_ambient effects)
 
-let test_ambient_not_for_reactions () =
-  let m = connected_with_policy ~policy:S.Mention_only ~bot_user_id:"BOT" in
-  let payload =
-    reaction_add_payload
-      ~channel_id:"C1" ~message_id:"M1" ~user_id:"U1" ~emoji_name:"👍" ()
-  in
-  let _, effects =
-    S.step m ~now_mono:3.0
-      (S.Frame_received
-         (dispatch_frame ~event_name:"MESSAGE_REACTION_ADD" ~payload ~seq:9))
-  in
-  check bool "a reaction is a trigger signal, not conversation" false
-    (has_emit_ambient effects)
-
 (* ---------------------------------------------------------------- *)
 (* self-skip guard. Bot-authored events *)
 (* are suppressed regardless of trigger policy so a misconfigured   *)
@@ -1532,7 +1550,8 @@ let test_self_reaction_suppressed_under_all_policy () =
   in
   check bool
     "bot's own reaction suppressed even under All policy"
-    false (has_emit_event effects)
+    false (has_emit_event effects);
+  check bool "and it is not recorded" false (has_emit_ambient effects)
 
 let test_non_self_message_still_emitted_under_all () =
   (* Regression guard: self-skip must not break the non-self path. *)
@@ -1662,7 +1681,9 @@ let test_pre_ready_self_reaction_suppressed () =
   let _, after = step_ready m ~bot_user_id:"BOT" in
   check bool "the bot's own reaction stays suppressed after READY" false
     (List.exists
-       (function S.Emit_event (S.Reaction_add _) -> true | _ -> false)
+       (function
+         | S.Emit_event (S.Reaction_add _) | S.Emit_ambient (S.Reaction_add _) -> true
+         | _ -> false)
        after)
 
 (* ---------------------------------------------------------------- *)
@@ -2392,19 +2413,8 @@ let test_policy_mention_or_thread_unknown_thread_still_requires_mention () =
   check bool "Mention_or_thread: unknown thread => suppressed (no mention)"
     false (has_emit_event effects)
 
-let test_policy_mention_or_thread_reaction_suppressed () =
-  let m = connected_with_policy ~policy:S.Mention_or_thread ~bot_user_id:"BOT" in
-  let payload =
-    reaction_add_payload
-      ~channel_id:"C1" ~message_id:"M1" ~user_id:"U1" ~emoji_name:"👍" ()
-  in
-  let _, effects =
-    S.step m ~now_mono:3.0
-      (S.Frame_received
-         (dispatch_frame ~event_name:"MESSAGE_REACTION_ADD" ~payload ~seq:5))
-  in
-  check bool "Mention_or_thread: reaction suppressed (same as mention_only)"
-    false (has_emit_event effects)
+let test_policy_mention_or_thread_reaction_is_record_only () =
+  check_reaction_is_record_only ~policy:S.Mention_or_thread ~user_id:"U1"
 
 (* Regression: Mention_only ignores is_thread entirely *)
 let test_policy_mention_only_ignores_thread () =
@@ -2748,14 +2758,16 @@ let () =
             test_decode_reaction_add_unicode
         ; test_case "MESSAGE_REACTION_ADD custom emoji => name:id" `Quick
             test_decode_reaction_add_custom_emoji
+        ; test_case "server reaction names the account and the author" `Quick
+            test_decode_reaction_add_server_fields
         ] )
     ; ( "trigger_policy filter"
       , [ test_case "mention_only + mentioned message => Emit_event" `Quick
             test_policy_mention_only_message_with_mention_passes
         ; test_case "mention_only + plain message => suppressed" `Quick
             test_policy_mention_only_message_without_mention_filtered
-        ; test_case "mention_only + reaction => suppressed (always)" `Quick
-            test_policy_mention_only_reaction_filtered
+        ; test_case "mention_only + reaction => record-only" `Quick
+            test_policy_mention_only_reaction_is_record_only
         ; test_case "user_only id + matching author => Emit_event" `Quick
             test_policy_user_only_message_matching_author_passes
         ; test_case
@@ -2763,9 +2775,9 @@ let () =
              bypass)"
             `Quick test_policy_user_only_message_other_author_filtered
         ; test_case
-            "user_only id + matching reactor => Emit_event"
-            `Quick test_policy_user_only_reaction_matching_reactor_passes
-        ; test_case "all + any message + any reaction => both Emit_event"
+            "user_only id + matching reactor => record-only"
+            `Quick test_policy_user_only_reaction_is_record_only
+        ; test_case "all => a message starts a turn, a reaction is record-only"
             `Quick test_policy_all_emits_messages_and_reactions
         ] )
     ; ( "ambient lane (RFC-0226)"
@@ -2781,8 +2793,6 @@ let () =
             test_ambient_user_only_other_author
         ; test_case "self echo => neither event nor ambient" `Quick
             test_ambient_never_for_self
-        ; test_case "reactions never ambient" `Quick
-            test_ambient_not_for_reactions
         ] )
     ; ( "self-skip guard"
       , [ test_case "self message suppressed under All" `Quick
@@ -2906,8 +2916,8 @@ let () =
             "Mention_or_thread: unknown thread => suppressed"
             `Quick test_policy_mention_or_thread_unknown_thread_still_requires_mention
         ; test_case
-            "Mention_or_thread: reaction suppressed"
-            `Quick test_policy_mention_or_thread_reaction_suppressed
+            "Mention_or_thread: reaction is record-only"
+            `Quick test_policy_mention_or_thread_reaction_is_record_only
         ; test_case
             "Mention_only: ignores is_thread (no auto-respond in threads)"
             `Quick test_policy_mention_only_ignores_thread

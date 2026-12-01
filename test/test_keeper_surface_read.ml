@@ -134,6 +134,44 @@ let test_roster_groups_by_id_latest_name_wins () =
   check string "roster order: most recent first" "55500001111"
     (to_string_j (member "id" (List.hd participants)))
 
+(* A reaction is shown with what it is, and does not make its account a
+   participant or count as something it said. *)
+let test_a_reaction_row_is_typed_and_not_counted () =
+  let reaction : Store.reaction = { emoji = "👍"; reacted_message_id = "101" } in
+  let row speaker_id ~ts =
+    { (msg ~ts ~lane:"discord" ~speaker:(external_speaker speaker_id)
+         ~role:Store.Role.User "reacted 👍 to message_id 101")
+      with disposition = Store.Reaction_row reaction
+    }
+  in
+  let json =
+    answered
+      (respond ~surface:"discord" ~cursor:None ~next_cursor:None
+         (discord_fixture @ [ row "98791450001" ~ts:8.0; row "700" ~ts:9.0 ]))
+  in
+  let participants = to_list (member "participants" json) in
+  check int "a reaction adds no participant" 2 (List.length participants);
+  let minsu =
+    List.find
+      (fun p -> String.equal (to_string_j (member "id" p)) "98791450001")
+      participants
+  in
+  check int "message_count leaves reactions out" 2
+    (to_int (member "message_count" minsu));
+  let reactions =
+    to_list (member "messages" json)
+    |> List.filter_map (fun m ->
+      match member "reaction" m with
+      | `Null -> None
+      | reaction -> Some reaction)
+  in
+  check int "both reaction rows are marked" 2 (List.length reactions);
+  List.iter
+    (fun found ->
+       check string "emoji" "👍" (to_string_j (member "emoji" found));
+       check string "reacted message" "101" (to_string_j (member "message_id" found)))
+    reactions
+
 let test_page_preserves_all_lane_rows () =
   let json = answered (respond ~surface:"discord" ~cursor:None ~next_cursor:None discord_fixture) in
   check int "all page rows returned" 4 (to_int (member "returned" json));
@@ -325,6 +363,8 @@ let () =
             test_roster_groups_by_id_latest_name_wins;
           test_case "keeper's own lines are not participants" `Quick
             test_keeper_own_lines_are_not_participants;
+          test_case "a reaction row is typed and not counted" `Quick
+            test_a_reaction_row_is_typed_and_not_counted;
         ] );
       ( "refused labels (task-1596)",
         [

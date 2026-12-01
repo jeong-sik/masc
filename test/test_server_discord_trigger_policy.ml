@@ -904,6 +904,121 @@ let test_passive_row_records_and_queues_nothing () =
       (List.length redelivered)
   | other -> failf "expected one chat row, got %d" (List.length other)
 
+(* One reaction by the account [plain_message] writes as. *)
+let reaction_event ?(guild = true) ?(emoji = "👍") ?message_author_id ~channel_id
+    ~message_id () =
+  let guild_fields =
+    if guild
+    then
+      [ "guild_id", `String "G123"
+      ; ( "member"
+        , `Assoc
+            [ "nick", `String "오퍼레이터"
+            ; "user", `Assoc [ "username", `String "operator" ]
+            ] )
+      ]
+    else []
+  in
+  let author_fields =
+    match message_author_id with
+    | Some id -> [ "message_author_id", `String id ]
+    | None -> []
+  in
+  let payload =
+    `Assoc
+      ([ "channel_id", `String channel_id
+       ; "message_id", `String message_id
+       ; "user_id", `String "900000000000000007"
+       ; "emoji", `Assoc [ "name", `String emoji ]
+       ]
+       @ guild_fields @ author_fields)
+  in
+  match
+    Discord_gateway_state.decode_dispatch ~bot_user_id:(Some discord_bot_id)
+      ~event_name:"MESSAGE_REACTION_ADD" ~payload
+  with
+  | Ok event -> event
+  | Error detail -> fail detail
+
+(* Delivers [events] to a channel bound with [unmentioned] and reports the chat
+   rows, how many entries the Keeper's queue holds and how many lines it owes.
+   [no_turn] fails the test if any of them starts a turn. *)
+let stored_after_reactions ~unmentioned events =
+  let rows = ref [] and queued = ref (-1) in
+  let channel = Channel_gate_discord_binding.Channel "C123" in
+  with_bound_luna ~rows:[ row ~unmentioned channel ] (fun ~base_dir ingress ->
+    List.iter
+      (G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress
+         ~base_dir ~dispatch_for_delivery:no_turn)
+      events;
+    fun () ->
+      rows := Keeper_chat_store.load ~base_dir ~keeper_name:"luna";
+      queued :=
+        (match
+           Keeper_registry_event_queue.snapshot_result ~base_path:base_dir "luna"
+         with
+         | Ok queue -> Keeper_event_queue.length queue
+         | Error detail -> fail detail));
+  let owed =
+    Keeper_world_observation_message_scope.pending_messages_of_messages
+      ~targets:[ "luna" ] !rows
+  in
+  !rows, !queued, List.length owed
+
+(* A reaction is recorded where the channel's messages are, and never wakes the
+   Keeper, whatever the row says about messages that start no turn. *)
+let test_a_reaction_is_recorded_and_wakes_nobody () =
+  let on_own_message () =
+    reaction_event ~message_author_id:discord_bot_id ~channel_id:"C123"
+      ~message_id:"9400" ()
+  in
+  List.iter
+    (fun (label, unmentioned) ->
+       let rows, queued, owed =
+         stored_after_reactions ~unmentioned [ on_own_message () ]
+       in
+       check (pair int int) (label ^ ": queued, owed") (0, 0) (queued, owed);
+       match rows with
+       | [ stored ] ->
+         check bool (label ^ ": a typed reaction row") true
+           (stored.Keeper_chat_store.disposition
+            = Keeper_chat_store.Reaction_row
+                { emoji = "👍"; reacted_message_id = "9400" });
+         check string (label ^ ": what it says")
+           "reacted 👍 to message_id 9400, which this bot account posted"
+           stored.Keeper_chat_store.content;
+         check (option string) (label ^ ": no message id of its own") None
+           stored.Keeper_chat_store.external_message_id;
+         check (option (pair (option string) (option string)))
+           (label ^ ": who reacted")
+           (Some (Some "900000000000000007", Some "오퍼레이터"))
+           (Option.map
+              (fun (speaker : Keeper_chat_store.speaker) ->
+                 speaker.speaker_id, speaker.speaker_name)
+              stored.Keeper_chat_store.speaker)
+       | other -> failf "%s: expected one chat row, got %d" label (List.length other))
+    [ "wake", Channel_gate_discord_binding.Wake
+    ; "passive", Channel_gate_discord_binding.Passive
+    ];
+  let ignored, _, _ =
+    stored_after_reactions ~unmentioned:Channel_gate_discord_binding.Ignore
+      [ on_own_message () ]
+  in
+  check int "an ignoring row records nothing" 0 (List.length ignored)
+
+(* One row per account, emoji and message: a redelivery adds none. *)
+let test_a_redelivered_reaction_is_one_row () =
+  let react ?emoji () =
+    reaction_event ?emoji ~channel_id:"C123" ~message_id:"9401" ()
+  in
+  let rows, _, _ =
+    stored_after_reactions ~unmentioned:Channel_gate_discord_binding.Passive
+      [ react (); react (); react ~emoji:"🔥" () ]
+  in
+  check (list string) "one row for each emoji"
+    [ "reacted 👍 to message_id 9401"; "reacted 🔥 to message_id 9401" ]
+    (List.map (fun (stored : Keeper_chat_store.chat_message) -> stored.content) rows)
+
 (* What the executor of a turn the gateway admitted would decode: the delivery's
    own coordinates. *)
 let admitted_source (delivery : Gate_keeper_backend.connector_delivery)
@@ -1363,6 +1478,10 @@ let () =
             test_a_turn_quotes_a_passive_row_while_the_lane_is_held
         ; test_case "a trigger retries a failed passive append" `Quick
             test_a_trigger_retries_a_failed_passive_append
+        ; test_case "a reaction is recorded and wakes nobody" `Quick
+            test_a_reaction_is_recorded_and_wakes_nobody
+        ; test_case "a redelivered reaction is one row" `Quick
+            test_a_redelivered_reaction_is_one_row
         ; test_case "Discord thread and guild nickname survive ingress" `Quick
             test_thread_and_guild_nickname_survive_ingress
         ] )

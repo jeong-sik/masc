@@ -91,6 +91,14 @@ channel row answers it.
   a record (`ignore`). The next turn of the same channel or thread quotes up to
   eight passive messages that no succeeded turn has read; `keeper_surface_read`
   returns all of them.
+- A reaction that a person or another bot puts on a message starts no turn
+  under any trigger policy. A `passive` or `wake` row records it without
+  queueing or waking anything, and an `ignore` row drops it. The next turn
+  whose message is newer than the reacted-to message quotes up to eight
+  recorded reactions, counted apart from the eight messages. The bot account's
+  own reactions are not recorded, and removing a reaction records nothing.
+  `keeper_surface_read` marks these rows with a `reaction` field and leaves
+  them out of a participant's `message_count`.
 - Under `mention_only` and `mention_or_thread`, a reply with the reply ping on
   to a message the bot account posted calls the bot as an `@mention` typed in
   the text does. Keepers and the operator post through that one account, so the

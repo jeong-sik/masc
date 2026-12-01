@@ -36,6 +36,15 @@ let message_json (m : Store.chat_message) : Yojson.Safe.t =
     @ opt_string_field "source" (Option.map Surface_ref.lane_label m.surface)
     @ opt_string_field "conversation_id" m.conversation_id
     @ opt_string_field "external_message_id" m.external_message_id
+    @ (match m.disposition with
+       | Store.Reaction_row reaction ->
+         [ ( "reaction"
+           , `Assoc
+               [ "emoji", `String reaction.emoji
+               ; "message_id", `String reaction.reacted_message_id
+               ] )
+         ]
+       | Store.Conversation | Store.Passive_row -> [])
     @ opt_string_field "tool_call_name" m.tool_call_name
     @ speaker_fields)
 
@@ -49,6 +58,12 @@ let participant_json (p : participant) : Yojson.Safe.t =
       ; ("message_count", `Int p.message_count) ])
 
 module String_map = Map.Make (String)
+
+(* A reaction row records an emoji, not something its account said. *)
+let said_something (m : Store.chat_message) =
+  match m.disposition with
+  | Store.Conversation | Store.Passive_row -> true
+  | Store.Reaction_row _ -> false
 
 (* Roster fold: one bucket per speaker_id over user lines. The most
    recent non-empty name wins (people rename; the log remembers, the
@@ -82,7 +97,7 @@ let roster (lane : Store.chat_message list) : participant list =
            String_map.add id updated acc
          | Some { speaker_id = None; _ } | None -> acc)
       String_map.empty
-      lane
+      (List.filter said_something lane)
   in
   String_map.fold (fun _id p acc -> p :: acc) by_id []
   |> List.sort (fun a b -> Float.compare b.last_seen a.last_seen)

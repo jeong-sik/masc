@@ -466,7 +466,7 @@ type shell_counts = {
 }
 
 type shell_group = {
-  group : string;
+  group : string option;
   keeper_count : int;
   keepers : string list;
 }

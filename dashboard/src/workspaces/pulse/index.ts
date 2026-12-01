@@ -1,3 +1,4 @@
+import { keeperGroupLabel } from '../../lib/keeper-group'
 /**
  * Workspace 1: `1 Pulse` (`/pulse`)
  *
@@ -218,7 +219,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     goals: useLateRead(bundle.goals),
   }
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
-  const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string>>(() => new Set())
+  const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -466,10 +467,13 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                           const restedTurns = group.restedTurnsInWindow ?? 0
                           const failedTurns = group.failedTurnsInWindow ?? 0
                           const restingCount = group.restingCount ?? 0
+                          const groupLabel = keeperGroupLabel(group.group)
+                          const groupKey = group.group === undefined ? 'unknown'
+                            : group.group === null ? 'unassigned' : `named-${group.group}`
                           return html`
-                            <article key=${group.company} class="pulse-fleet-group">
+                            <article key=${groupKey} class="pulse-fleet-group">
                               <div class="pulse-fleet-group-head">
-                                <span class="pulse-fleet-group-name">${group.company}</span>
+                                <span class="pulse-fleet-group-name">${groupLabel}</span>
                                 <div class="pulse-header-meta">
                                   <span class="pulse-pill" data-tone=${group.activeCount > 0 ? 'ok' : 'default'}>
                                     ${group.activeCount}/${group.keepers.length} active
@@ -562,28 +566,28 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                               <details
                                 class="ap-disclosure pulse-spark-disclosure"
                                 data-testid="pulse-sparkline-disclosure"
-                                open=${openSparklines.has(group.company) || undefined}
+                                open=${openSparklines.has(group.group) || undefined}
                                 onToggle=${(e: Event) => {
                                   const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                                   setOpenSparklines((prev) => {
-                                    if (prev.has(group.company) === nextOpen) return prev
+                                    if (prev.has(group.group) === nextOpen) return prev
                                     const next = new Set(prev)
-                                    if (nextOpen) next.add(group.company)
-                                    else next.delete(group.company)
+                                    if (nextOpen) next.add(group.group)
+                                    else next.delete(group.group)
                                     return next
                                   })
                                 }}
                               >
                                 <summary class="ap-disclosure-trigger">
-                                  <span>추이 보기 · ${group.company} (${turnFmt.short} turns/24h)</span>
-                                  <span aria-hidden="true">${openSparklines.has(group.company) ? '▾' : '▸'}</span>
+                                  <span>추이 보기 · ${groupLabel} (${turnFmt.short} turns/24h)</span>
+                                  <span aria-hidden="true">${openSparklines.has(group.group) ? '▾' : '▸'}</span>
                                 </summary>
                                 <div class="ap-disclosure-body">
-                                  ${openSparklines.has(group.company) && html`
+                                  ${openSparklines.has(group.group) && html`
                                     <div class="pulse-spark-wrap">
                                       <${UPlotChart}
-                                        id=${`pulse-spark-${group.company}`}
-                                        title=${`${group.company} · 24h 턴 추이`}
+                                        id=${`pulse-spark-${groupKey}`}
+                                        title=${`${groupLabel} · 24h 턴 추이`}
                                         data=${group.sparklineData}
                                         series=${SPARKLINE_SERIES}
                                         height=${92}

@@ -2319,6 +2319,13 @@ let test_board_succession_chains_shared_cache_and_bounded_scope () =
   Dashboard_cache.invalidate_all ()
 ;;
 
+let keeper_group_name_exn row =
+  match json_member_exn "group" row with
+  | `Null -> None
+  | `String name -> Some name
+  | _ -> Alcotest.fail "expected group name or null"
+;;
+
 let test_dashboard_24h_rollup_and_groups () =
   let now = 1_760_000_000.0 in
   let recent_iso = Masc_domain.iso8601_of_unix_seconds (now -. 3600.0) in
@@ -2363,23 +2370,79 @@ let test_dashboard_24h_rollup_and_groups () =
   match groups with
   | `List rows ->
     let pairs =
-      List.map (fun r -> json_string_exn "group" r, json_int_exn "keeper_count" r) rows
+      List.map (fun r -> keeper_group_name_exn r, json_int_exn "keeper_count" r) rows
     in
-    Alcotest.(check (list (pair string int)))
+    Alcotest.(check (list (pair (option string) int)))
       "3 distinct groups sorted alphabetically with ungrouped last"
-      [ "infra", 2; "knowledge", 1; "ungrouped", 1 ]
+      [ Some "infra", 2; Some "knowledge", 1; None, 1 ]
       pairs
   | _ -> Alcotest.fail "expected list of groups"
 ;;
 
+let test_keeper_group_patch_roundtrips_toml_layouts () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    let path = Filename.concat base_path ".masc/config/keepers/alpha.toml" in
+    let profile () =
+      match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+              ~base_path "alpha" with
+      | Ok profile -> profile
+      | Error error ->
+        Alcotest.fail (Keeper_types_profile.keeper_toml_load_error_to_string error)
+    in
+    let patch op =
+      let before = read_file_raw path in
+      let body_str =
+        Yojson.Safe.to_string
+          (`Assoc
+             [ "target", `String "keeper:alpha"
+             ; "expected_sha256", `String (Env.sha256_hex before)
+             ; "dry_run", `Bool false
+             ; "changes", `List [ `Assoc (("full_key", `String "keeper.group") :: op) ]
+             ])
+      in
+      let result =
+        Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str ()
+        |> ok_or_fail "PATCH keeper.group"
+      in
+      Alcotest.(check bool) "writes the requested change" true (json_bool_exn "changed" result)
+    in
+    List.iter
+      (fun source ->
+        write_file_raw path source;
+        Alcotest.(check (option string)) "recognized initial group"
+          (Some "Old") (profile ()).group;
+        patch [ "op", `String "set_string"; "value", `String "General" ];
+        Alcotest.(check (option string)) "retains exact configured name"
+          (Some "General") (profile ()).group;
+        patch [ "op", `String "remove" ];
+        Alcotest.(check (option string)) "unsets the group" None (profile ()).group;
+        Alcotest.(check (option string)) "preserves other fields"
+          (Some "Keep this") (profile ()).instructions)
+      [ {|[keeper]
+name = "alpha"
+group = "Old"
+instructions = "Keep this"
+|}
+      ; {|keeper.name = "alpha"
+keeper.group = "Old"
+keeper.instructions = "Keep this"
+|}
+      ; {|keeper = { name = "alpha", group = "Old", instructions = "Keep this" }
+|}
+      ])
+;;
+
 let test_v25_neutral_keeper_groups_and_config_entity_metadata () =
   (* 1. Deployment-neutral keeper grouping uses explicit [keeper.group] (trimmed),
-     falls back to "ungrouped", sorts named groups alphabetically with "ungrouped"
+     emits null for absent groups, sorts named groups alphabetically with null
      last, and never relies on hardcoded deployment names. *)
   let sample_entries =
     [ "keeper-z", Some "  zeta  "
     ; "keeper-a2", Some "alpha"
     ; "keeper-a1", Some "alpha"
+    ; "keeper-explicit", Some "ungrouped"
+    ; "keeper-general", Some "General"
     ; "keeper-blank", Some "   "
     ; "keeper-empty", Some ""
     ; "keeper-none", None
@@ -2391,19 +2454,21 @@ let test_v25_neutral_keeper_groups_and_config_entity_metadata () =
      let summary =
        List.map
          (fun r ->
-            ( json_string_exn "group" r
+            ( keeper_group_name_exn r
             , json_int_exn "keeper_count" r
             , List.map
                 (function `String s -> s | _ -> Alcotest.fail "expected keeper string")
                 (json_list_exn "keepers" r) ))
          rows
      in
-     Alcotest.(check (list (triple string int (list string))))
+     Alcotest.(check (list (triple (option string) int (list string))))
        "named groups alphabetical, ungrouped last, members sorted"
-       [ "alpha", 2, [ "keeper-a1"; "keeper-a2" ]
-       ; "beta", 1, [ "keeper-b" ]
-       ; "zeta", 1, [ "keeper-z" ]
-       ; "ungrouped", 3, [ "keeper-blank"; "keeper-empty"; "keeper-none" ]
+       [ Some "General", 1, [ "keeper-general" ]
+       ; Some "alpha", 2, [ "keeper-a1"; "keeper-a2" ]
+       ; Some "beta", 1, [ "keeper-b" ]
+       ; Some "ungrouped", 1, [ "keeper-explicit" ]
+       ; Some "zeta", 1, [ "keeper-z" ]
+       ; None, 3, [ "keeper-blank"; "keeper-empty"; "keeper-none" ]
        ]
        summary
    | _ -> Alcotest.fail "expected JSON list of groups");
@@ -2442,11 +2507,11 @@ let test_v25_neutral_keeper_groups_and_config_entity_metadata () =
     match Server_dashboard_http_core.keeper_groups_json entries with
     | `List rows ->
       let pairs =
-        List.map (fun r -> json_string_exn "group" r, json_int_exn "keeper_count" r) rows
+        List.map (fun r -> keeper_group_name_exn r, json_int_exn "keeper_count" r) rows
       in
-      Alcotest.(check (list (pair string int)))
+      Alcotest.(check (list (pair (option string) int)))
         "TOML keeper.group snapshot grouping"
-        [ "analytics", 1; "platform", 1; "ungrouped", 2 ]
+        [ Some "analytics", 1; Some "platform", 1; None, 2 ]
         pairs
     | _ -> Alcotest.fail "expected JSON list of groups from TOML snapshot");
   (* 2. Server runtime schema recategorization (no catch-all leaks) +
@@ -4135,6 +4200,8 @@ let () =
         ; Alcotest.test_case "board signal_only expanding pagination + full-board succession chains" `Quick test_board_signal_pagination_and_full_succession_chains
         ; Alcotest.test_case "board succession chains shared cache + bounded scope" `Quick test_board_succession_chains_shared_cache_and_bounded_scope
         ; Alcotest.test_case "dashboard 24h rollup + groups" `Quick test_dashboard_24h_rollup_and_groups
+        ; Alcotest.test_case "keeper group patch handles TOML layouts" `Quick
+            test_keeper_group_patch_roundtrips_toml_layouts
         ; Alcotest.test_case "v2.5 neutral keeper.group grouping + config entity metadata" `Quick test_v25_neutral_keeper_groups_and_config_entity_metadata
         ; Alcotest.test_case "Track A3/A5 scorecard_24h + capabilities advertisement" `Quick test_track_a_scorecard_and_capabilities
         ] )

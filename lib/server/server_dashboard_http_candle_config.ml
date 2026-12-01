@@ -2656,13 +2656,25 @@ let parse_target_json fields =
   | _ -> Error ("target", "target is required")
 ;;
 
-let apply_patch_op text op =
+let apply_patch_op ~target text op =
   let closed = Result.map_error Toml_line_editor.unclosed_value_message in
+  let edit_string ~table ~key ~value =
+    match target with
+    | Target_runtime ->
+      closed (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value)
+    | Target_keeper _ | Target_keeper_create ->
+      (match Toml_line_editor.key_path_of_line (table ^ " = true") with
+       | None -> Error (Printf.sprintf "invalid TOML table path %S" table)
+       | Some path ->
+         Toml_line_editor.edit_nested_scalar text ~path ~key
+           ~value:(Option.map (fun s -> Toml_line_editor.String s) value)
+         |> Result.map_error Toml_line_editor.nested_edit_error_message)
+  in
   match op with
   | Op_remove { table; key } ->
     if String.equal table ""
     then Error "removing a root-level key is not supported; specify table"
-    else closed (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value:None)
+    else edit_string ~table ~key ~value:None
   | Op_set { table; key; value } ->
     if String.equal table ""
     then (
@@ -2673,7 +2685,7 @@ let apply_patch_op text op =
     else (
       match value with
       | Val_string s ->
-        closed (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value:(Some s))
+        edit_string ~table ~key ~value:(Some s)
       | Val_int i -> closed (Toml_line_editor.edit_table_int text ~path:table ~key ~value:i)
       | Val_float f -> closed (Toml_line_editor.edit_table_float text ~path:table ~key ~value:f)
       | Val_bool b -> closed (Toml_line_editor.edit_table_bool text ~path:table ~key ~value:b)
@@ -2995,7 +3007,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                    List.fold_left
                      (fun acc op ->
                         let* txt = acc in
-                        apply_patch_op txt op)
+                        apply_patch_op ~target txt op)
                      (Ok edit_base_text)
                      file_ops
                  in

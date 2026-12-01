@@ -35,7 +35,7 @@ import {
 import { KeeperRoster, type KeeperRosterProps } from './keeper-roster'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
-import { KeeperGroupBar, normalizeKeeperGroup } from './keeper-group-bar'
+import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { loadSetupInventory } from '../runtime/setup-inventory-read'
@@ -130,7 +130,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     ? { observedAt: turns.updatedAt, live: !turns.stale }
     : null
   const [localSelectedName, setLocalSelectedName] = useState<string | null>(props.entityId ?? null)
-  const [selectedGroup, setSelectedGroup] = useState<string | null>(null)
+  const [selectedGroup, setSelectedGroup] = useState<KeeperGroupFilter>(null)
+  const [groupsRevision, setGroupsRevision] = useState(0)
   const kpRootRef = useRef<HTMLDivElement>(null)
   const { size: rosterWidth, setSize: setRosterWidth } = useSplitSize({
     id: 'keepers-roster',
@@ -174,6 +175,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     let pending = false
     let running = false
     let disposed = false
+    let membershipChanged = false
     const schedule = () => {
       if (disposed) return
       pending = true
@@ -181,6 +183,10 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       timer = setTimeout(() => {
         timer = null
         pending = false
+        if (membershipChanged) {
+          membershipChanged = false
+          setGroupsRevision((revision) => revision + 1)
+        }
         running = true
         void refreshRoster('sse').finally(() => {
           running = false
@@ -188,16 +194,20 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         })
       }, 450)
     }
+    const refreshMembership = () => {
+      membershipChanged = true
+      schedule()
+    }
     const unsub = subscribeObserverFrames((frame) => {
-      if (extractObserverTopics(frame).some((topic) => KEEPER_ROSTER_OBSERVER_TOPICS.includes(topic))) {
-        schedule()
-      }
+      const topics = extractObserverTopics(frame)
+      if (topics.includes('keeper_roster_changed')) refreshMembership()
+      else if (topics.some((topic) => KEEPER_ROSTER_OBSERVER_TOPICS.includes(topic))) schedule()
     })
-    const unsubResync = subscribeObserverResync(schedule)
-    const unsubReconnect = subscribeObserverReconnect(schedule)
+    const unsubResync = subscribeObserverResync(refreshMembership)
+    const unsubReconnect = subscribeObserverReconnect(refreshMembership)
     let wasConnected = observerConnected.peek()
     const unsubConnection = observerConnected.subscribe((connected) => {
-      if (connected && !wasConnected) schedule()
+      if (connected && !wasConnected) refreshMembership()
       wasConnected = connected
     })
     return () => {
@@ -236,7 +246,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     if (!selectedGroup || roster.kind !== 'value') return roster
     return {
       ...roster,
-      data: roster.data.filter((k) => normalizeKeeperGroup(k.company) === selectedGroup),
+      data: roster.data.filter((k) => k.group === selectedGroup.group),
     }
   }, [roster, selectedGroup])
 
@@ -269,20 +279,25 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     [props, activeKeeper],
   )
 
+  const refreshGroupMembership = useCallback(() => {
+    setGroupsRevision((revision) => revision + 1)
+    void refreshRoster('manual')
+  }, [refreshRoster])
+
   const handleCreatedKeeper = useCallback(
     (name: string) => {
       setLocalSelectedName(name)
-      void refreshRoster('manual')
+      refreshGroupMembership()
       props.onNavigate(`/keepers/${encodeURIComponent(name)}/chat`)
     },
-    [props, refreshRoster],
+    [props, refreshGroupMembership],
   )
 
   const handleDeletedKeeper = useCallback(() => {
     setLocalSelectedName(null)
-    void refreshRoster('manual')
+    refreshGroupMembership()
     props.onNavigate('/keepers')
-  }, [props, refreshRoster])
+  }, [props, refreshGroupMembership])
 
   if (session.kind === 'multi_account_signed_in') {
     return html`
@@ -319,11 +334,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     <div class="kp-workspace-shell" data-workspace="keepers">
       <${KeeperGroupBar}
         keepers=${rosterItems}
+        groupsRevision=${groupsRevision}
         selectedGroup=${selectedGroup}
         onSelectGroup=${setSelectedGroup}
         activeKeeper=${activeKeeper}
         onSelectKeeper=${handleSelectKeeper}
-        onGroupAssigned=${() => void refreshRoster('manual')}
+        onGroupAssigned=${refreshGroupMembership}
       />
       <div
         ref=${kpRootRef}

@@ -1,3 +1,4 @@
+import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
 /**
  * Pulse Workspace — Epoch-fenced, ResourceCache-backed data loaders.
  *
@@ -32,7 +33,6 @@ import type {
   PulseProviderUsagePoint,
   PulseProviderUsageSnapshot,
   PulseReportedNoWindows,
-  PulseShellGroup,
   PulseShellSnapshot,
   PulseTurnSlot,
   PulseUsageUtilization,
@@ -56,22 +56,7 @@ function decodeShell(raw: unknown): PulseShellSnapshot {
   const counts = isRecord(rec.counts) ? rec.counts : {}
   const scorecard = isRecord(rec.scorecard_24h) ? rec.scorecard_24h : {}
   const status = isRecord(rec.status) ? rec.status : {}
-  const rawGroups = Array.isArray(rec.groups) ? rec.groups : []
-
-  const groups: PulseShellGroup[] = []
-  for (const g of rawGroups) {
-    if (!isRecord(g)) continue
-    const group = asStr(g.group)
-    if (!group) continue
-    const keepers = Array.isArray(g.keepers)
-      ? g.keepers.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-      : []
-    groups.push({
-      group,
-      keeper_count: asNum(g.keeper_count) ?? keepers.length,
-      keepers,
-    })
-  }
+  const groups = rec.groups === undefined ? [] : decodeDashboardShellGroups(rec.groups)
 
   return {
     generated_at: asStr(rec.generated_at),

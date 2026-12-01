@@ -52,3 +52,6 @@ type keeper_profile_defaults = {
 }
 
 val empty_keeper_profile_defaults : keeper_profile_defaults
+
+val normalize_keeper_group : string option -> string option
+(** Trim a configured group name. A missing or blank group is [None]. *)

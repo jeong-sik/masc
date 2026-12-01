@@ -253,29 +253,19 @@ let tasks_24h_rollup_json ~now (tasks : Masc_domain.task list) : Yojson.Safe.t =
     ]
 ;;
 
-let ungrouped_group_name = "ungrouped"
-
-let normalize_keeper_group (group : string option) : string =
-  match group with
-  | Some raw ->
-    let trimmed = String.trim raw in
-    if String.equal trimmed "" then ungrouped_group_name else trimmed
-  | None -> ungrouped_group_name
-;;
-
-let compare_group_names (a : string) (b : string) : int =
-  match String.equal a ungrouped_group_name, String.equal b ungrouped_group_name with
-  | true, true -> 0
-  | true, false -> 1
-  | false, true -> -1
-  | false, false -> String.compare a b
+let compare_group_names a b =
+  match a, b with
+  | None, None -> 0
+  | None, Some _ -> 1
+  | Some _, None -> -1
+  | Some a, Some b -> String.compare a b
 ;;
 
 let keeper_groups_json (keepers : (string * string option) list) : Yojson.Safe.t =
-  let tbl : (string, string list) Hashtbl.t = Hashtbl.create 8 in
+  let tbl : (string option, string list) Hashtbl.t = Hashtbl.create 8 in
   List.iter
     (fun (name, group_opt) ->
-      let g = normalize_keeper_group group_opt in
+      let g = Keeper_types_profile.normalize_keeper_group group_opt in
       let prev = Option.value ~default:[] (Hashtbl.find_opt tbl g) in
       Hashtbl.replace tbl g (name :: prev))
     keepers;
@@ -285,7 +275,7 @@ let keeper_groups_json (keepers : (string * string option) list) : Yojson.Safe.t
         let sorted = List.sort String.compare members in
         ( group
         , `Assoc
-            [ "group", `String group
+            [ "group", Json_util.string_opt_to_json group
             ; "keeper_count", `Int (List.length sorted)
             ; "keepers", `List (List.map (fun s -> `String s) sorted)
             ] )
@@ -568,16 +558,11 @@ let dashboard_shell_payload_json
            @ additive_fields))
     in
     let keeper_group_entries =
-      List.map
+      List.filter_map
         (fun name ->
-          let group =
-            match
-              Keeper_types_profile.snapshot_profile_defaults profile_snapshot name
-            with
-            | Ok defaults -> defaults.group
-            | Error _ -> None
-          in
-          name, group)
+          match Keeper_types_profile.snapshot_profile_defaults profile_snapshot name with
+          | Ok defaults -> Some (name, defaults.group)
+          | Error _ -> None)
         configured_names
     in
     let groups_json = keeper_groups_json keeper_group_entries in

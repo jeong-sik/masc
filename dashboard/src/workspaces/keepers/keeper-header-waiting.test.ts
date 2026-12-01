@@ -11,7 +11,7 @@ import type { KeeperRosterItem, KeeperWaitingHead } from './types'
 
 const keeper = (heads: readonly KeeperWaitingHead[]): KeeperRosterItem => ({
   name: 'alpha', status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
-  activation_mode: 'autonomous', runtime_id: 'rt-1', sandbox_profile: 'microvm', company: 'co',
+  activation_mode: 'autonomous', runtime_id: 'rt-1', sandbox_profile: 'microvm', group: 'co',
   context_ratio: 0.4, context_tokens: 1, context_max: 2, context_unavailable_reason: null,
   runtime_blocker_summary: null, last_failure: null, directory_issue: null, turns_24h: 3,
   candle_balance_milli: '0', portrait_equipment: null, chat_control_token: null, active_turn: null,

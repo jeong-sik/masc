@@ -256,13 +256,34 @@ describe('Pulse Workspace — Model & Formatters', () => {
     })
 
     expect(groups).toHaveLength(1)
-    expect(groups[0]!.company).toBe('Reviewers')
+    expect(groups[0]!.group).toBe('Reviewers')
     expect(groups[0]!.window).toBe('24h')
     expect(groups[0]!.turnsInWindow).toBe(5)
     expect(groups[0]!.sparklineData[0]).toHaveLength(48)
     // Prior unobserved slots before known_since must be null (gap), NEVER fabricated 0
     expect(groups[0]!.sparklineData[1]![0]).toBeNull()
     expect(groups[0]!.sparklineData[1]![47]).toBe(5)
+  })
+
+  it('keeps named, unassigned, and unobserved group identities separate', () => {
+    const groups = buildCompanyFleetGroups({
+      keepers: [
+        makeKeeper({ name: 'general-keeper' }),
+        makeKeeper({ name: 'unassigned-keeper' }),
+        makeKeeper({ name: 'unobserved-keeper' }),
+      ],
+      shellGroups: [
+        { group: 'General', keeper_count: 1, keepers: ['general-keeper'] },
+        { group: null, keeper_count: 1, keepers: ['unassigned-keeper'] },
+      ],
+      window: '24h',
+      nowSec: USAGE_NOW,
+    })
+    expect(groups.map((group) => [group.group, group.keepers[0]?.name])).toEqual([
+      ['General', 'general-keeper'],
+      [null, 'unassigned-keeper'],
+      [undefined, 'unobserved-keeper'],
+    ])
   })
 
   it('keeps Turns/Spend KPIs honestly labeled 24h even when global timeWindow is 7d/30d', () => {

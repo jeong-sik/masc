@@ -198,6 +198,6 @@ val verifications_24h_of_runs :
 
 val keeper_groups_json : (string * string option) list -> Yojson.Safe.t
 (** Deployment-neutral grouping of configured keepers by their optional
-    [keeper.group] TOML field (trimmed; absent or blank maps to
-    ["ungrouped"]). Named groups are sorted alphabetically with ["ungrouped"]
-    last, and keepers within each group are sorted alphabetically. *)
+    [keeper.group] TOML field. Each row has [group] (a name or explicit
+    JSON null), [keeper_count] and [keepers]. Named groups and member names
+    are sorted alphabetically, with the null group last. *)

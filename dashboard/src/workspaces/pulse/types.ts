@@ -2,6 +2,8 @@
  * Pulse Workspace wire models.
  */
 
+import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import type { KeeperGroupName } from '../../lib/keeper-group'
 import type { Observed } from '../../core/resource-cache'
 import type uPlot from 'uplot'
 
@@ -66,12 +68,6 @@ export interface PulseKeeperRow {
   readonly directory_issue?: string | null
 }
 
-export interface PulseShellGroup {
-  readonly group: string
-  readonly keeper_count: number
-  readonly keepers: readonly string[]
-}
-
 export interface PulseShellSnapshot {
   readonly generated_at: string | null
   readonly project: string | null
@@ -94,7 +90,7 @@ export interface PulseShellSnapshot {
     readonly verifications_rejected_24h: number | null
     readonly goals_completed_24h: number | null
   }
-  readonly groups: readonly PulseShellGroup[]
+  readonly groups: readonly DashboardShellGroup[]
 }
 
 export interface PulseKeeperCostRow {
@@ -293,7 +289,7 @@ export interface PulseAttentionItem {
 }
 
 export interface PulseFleetGroup {
-  readonly company: string
+  readonly group: KeeperGroupName | undefined
   readonly keepers: readonly PulseKeeperRow[]
   readonly activeCount: number
   readonly failingCount: number

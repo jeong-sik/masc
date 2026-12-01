@@ -1,3 +1,4 @@
+import { keeperGroupName } from '../../lib/keeper-group'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
  * Keepers Workspace — Epoch-fenced, mode-aware API & AG-UI SSE transport layer.
@@ -403,7 +404,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       activation_mode: asStr(raw.activation_mode) ?? 'manual',
       runtime_id: asStr(raw.runtime_id) ?? 'unassigned',
       sandbox_profile: meta ? asStr(meta.sandbox_profile) : null,
-      company: asStr(raw.group) ?? 'General',
+      group: raw.group === null || typeof raw.group === 'string' ? keeperGroupName(raw.group) : undefined,
       context_ratio: asNum(raw.context_ratio),
       context_tokens: asNum(raw.context_tokens),
       context_max: asNum(raw.context_max),
@@ -447,7 +448,7 @@ export function filterAndSortRoster(
     ? [...items]
     : items.filter((k) =>
         k.name.toLowerCase().includes(q)
-        || k.company.toLowerCase().includes(q)
+        || (k.group?.toLowerCase().includes(q) ?? false)
         || k.runtime_id.toLowerCase().includes(q)
         || k.health.toLowerCase().includes(q)
         || (k.runtime_blocker_summary?.toLowerCase().includes(q) ?? false),
@@ -476,7 +477,7 @@ export function filterAndSortRoster(
     })
   }
   return filtered.sort((a, b) => {
-    const c = a.company.localeCompare(b.company)
+    const c = (a.group ?? '').localeCompare(b.group ?? '')
     return c !== 0 ? c : a.name.localeCompare(b.name)
   })
 }

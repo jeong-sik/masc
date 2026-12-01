@@ -1,3 +1,4 @@
+import type { KeeperGroupObservation } from '../../lib/keeper-group'
 import type { DiscordReplyOrigin } from './discord-reply'
 /**
  * Keepers Workspace wire types (#36).
@@ -214,7 +215,7 @@ export interface KeeperRosterItem {
   readonly activation_mode: string
   readonly runtime_id: string
   readonly sandbox_profile: string | null
-  readonly company: string
+  readonly group: KeeperGroupObservation
   readonly context_ratio: number | null
   readonly context_tokens: number | null
   readonly context_max: number | null

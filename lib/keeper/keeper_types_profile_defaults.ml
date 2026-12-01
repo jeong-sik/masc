@@ -88,3 +88,9 @@ let empty_keeper_profile_defaults =
     agent_core_env = [];
   }
 ;;
+
+let normalize_keeper_group group =
+  Option.bind group (fun name ->
+    let trimmed = String.trim name in
+    if String.equal trimmed "" then None else Some trimmed)
+;;

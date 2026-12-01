@@ -628,7 +628,7 @@ type shell_counts = {
 }
 
 type shell_group = {
-  group : string;
+  group : string option;
   keeper_count : int;
   keepers : string list;
 }
@@ -2187,7 +2187,7 @@ let decode_daily_scorecard ~observed_at json =
     }
 
 let decode_shell_group json =
-  let* group = required_nonblank_string json "group" in
+  let* group = required_nullable_nonblank_string_field json "group" in
   let* keeper_count = required_nonnegative_int_field json "keeper_count" in
   let* keepers = required_string_list json "keepers" in
   Ok { group; keeper_count; keepers }

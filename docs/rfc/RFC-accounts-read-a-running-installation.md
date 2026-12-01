@@ -169,7 +169,11 @@ artifacts = []       # artifact id
 ### 3.6 화면
 
 - 계정 dashboard 는 지금의 Knowledge 화면을 쓴다.
-- 원본을 읽는 중이면 `/auth/session` 의 `reads_shared_source` 가 `true` 다. 원본의 `url` 과 `token_file` 은 알리지 않는다. 화면은 wiki 편집, log, lint 와 memory 탭(계정 서버 자기의 기록)을 감추고 "다른 설치를 읽기 전용으로 보는 중"을 적는다.
+- 원본을 읽는 중이면 `/auth/session` 의 `reads_shared_source` 가 `true` 다. 원본의 `url` 과 `token_file` 은 알리지 않는다. 화면은 이 칸이 없으면 session 을 읽지 못한 것으로 본다.
+- 원본을 읽는 중이면 Knowledge 화면에 "다른 설치를 읽기 전용으로 보는 중입니다."를 적고, wiki 의 편집, log, lint, 출처 필터, 정렬을 감춘다. 계정 서버 자기의 기록을 보이는 memory 탭은 하위 탭과 command palette 에서 뺀다. 주소로 열면 보여 주지 않는다는 안내만 적고 memory 를 묻지 않는다.
+- 원본이 싣지 않는 칸(wiki 의 출처, 작성자, 날짜, backlink 수, 연결 문서)은 그리지 않는다. `0` 이나 "없음"으로 채우지 않는다.
+- 원본은 wiki 의 link 목록을 보내지 않는다(3.3). 본문의 `<slug>.md` 링크가 공유 목록의 쪽을 가리키면 화면 안에서 연다. 그 밖의 링크는 지금처럼 새 창으로 연다.
+- 계정 dashboard 의 Board 는 원래 읽기 전용이고 artifact 화면에는 쓰는 control 이 없어서, 두 화면은 바꾸지 않는다.
 
 ## 4. 고르지 않은 길
 
@@ -219,6 +223,7 @@ artifacts = []       # artifact id
 | rotation 뒤 계정 서버가 재시작 없이 새 자격을 읽어 복구된다 | token 을 바꾼 뒤 계정 서버를 재시작하지 않고 부른다 |
 | service 자격은 넘기는 경로에서 403 이다 | 두 서버 시험 |
 | loopback 이 아닌 `url` 은 boot 거절이다 | boot 시험 |
+| 원본을 읽는 중인 화면은 읽기 전용이고, 원본이 싣지 않는 칸을 그리지 않고, 목록의 쪽을 가리키는 본문 링크를 화면 안에서 연다 | 원본 응답 모양을 흉내 낸 `wiki-tab.test.ts` 가 계정 admin 으로 본다. 탐색에서 memory 를 빼는 것은 `router.test.ts`, `reads_shared_source` 해석은 `auth.test.ts` 가 본다 |
 | 화면이 고른 것만 보인다 | 임시 설치 둘을 띄워 browser 로 확인 |
 
 ## 7. 층
@@ -251,3 +256,4 @@ artifacts = []       # artifact id
 - 2026-12-01: shared 글·댓글에 `attachments` 항목을 더했다. dashboard 는 `attachment_ids` 만으로는 첨부를 그리지 않는다.
 - 2026-12-01: 계정 서버의 첨부·media relay 를 구현하며 3.5 에 보내는 값, 묻지 않고 답하는 경우, 옮기는 header 와 bytes 상한을 적었다.
 - 2026-12-01: dashboard 가 Board 에 보내는 `exclude_system`·`exclude_automation` 을 원본 글 목록도 읽고 계정 서버가 넘긴다. 계정 서버의 `/auth/session` 은 `reads_shared_source` 로 원본을 읽는지 알린다. 화면이 이 값으로 읽기 전용 상태를 고른다.
+- 2026-12-01: dashboard 층을 구현하며 3.6 의 감추는 목록에 출처 필터와 정렬을 더했다. 원본이 싣지 않는 칸은 그리지 않고, 목록의 쪽을 가리키는 `<slug>.md` 링크는 화면 안에서 연다.

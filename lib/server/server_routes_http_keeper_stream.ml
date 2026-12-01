@@ -3752,10 +3752,10 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
                 "keeper_chat_interrupt incident_id=%s code=%s detail=%s"
                 public.incident_id public.code
                 (Keeper_secret_redaction.redact_text interrupt_redaction detail);
-              { Keeper_chat_wire.Keeper_chat_wire_t.message = public.message
-              ; code = public.code
-              ; incident_id = public.incident_id
-              }) receipt.interrupt_error
+              ({ message = public.message
+               ; code = public.code
+               ; incident_id = public.incident_id
+               } : Keeper_chat_wire.Keeper_chat_wire_t.interrupt_error)) receipt.interrupt_error
             in
             { Keeper_chat_wire.Keeper_chat_wire_t.outcome =
                 (match receipt.outcome with

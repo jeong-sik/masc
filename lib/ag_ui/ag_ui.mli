@@ -235,6 +235,28 @@ val tool_call_args_replaced :
     the arguments text the call's [TOOL_CALL_ARGS] built. AG-UI 1.0 only
     appends, so a 1.0 client keeps its text (RFC-agui-1-0-conformance Q5). *)
 
+val input_part_skipped :
+  ?timestamp:float ->
+  thread_id:string ->
+  run_id:string ->
+  message_id:string ->
+  Keeper_chat_wire.Keeper_chat_wire_t.skipped_input_part
+  * Keeper_chat_wire.Keeper_chat_wire_t.skipped_input_part list ->
+  event
+(** [masc.KEEPER_INPUT_PART_SKIPPED]: the parts of the client's user message
+    [message_id] that the run did not read, at least one
+    (RFC-agui-1-0-conformance D3 「입력 해석」). *)
+
+val restore_failed :
+  ?timestamp:float ->
+  thread_id:string ->
+  run_id:string ->
+  Keeper_chat_wire.Keeper_chat_wire_t.restore_failed ->
+  event
+(** [masc.KEEPER_RESTORE_FAILED]: the response could not read the rows its
+    [MESSAGES_SNAPSHOT] needs and sends no snapshot, so the client keeps the
+    messages it has (RFC-agui-1-0-conformance D3 「이벤트 순서」). *)
+
 (** {1 Serialization} *)
 
 val event_to_json : event -> Yojson.Safe.t

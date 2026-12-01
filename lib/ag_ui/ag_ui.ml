@@ -270,6 +270,15 @@ let tool_call_args_replaced ?timestamp ~thread_id call ~snapshot : event =
   custom ?timestamp ~thread_id ~run_id:call.run_id ~name:Keeper_tool_call_args_replaced
     (Yojson.Safe.from_string (Wire_json.string_of_tool_call_args_replaced value))
 
+let input_part_skipped ?timestamp ~thread_id ~run_id ~message_id (first, rest) : event =
+  let value : Wire.input_part_skipped = { message_id; parts = first :: rest } in
+  custom ?timestamp ~thread_id ~run_id ~name:Keeper_input_part_skipped
+    (Yojson.Safe.from_string (Wire_json.string_of_input_part_skipped value))
+
+let restore_failed ?timestamp ~thread_id ~run_id (value : Wire.restore_failed) : event =
+  custom ?timestamp ~thread_id ~run_id ~name:Keeper_restore_failed
+    (Yojson.Safe.from_string (Wire_json.string_of_restore_failed value))
+
 let event_to_json (e : event) : Yojson.Safe.t =
   Yojson.Safe.from_string (Wire_json.string_of_frame e)
 

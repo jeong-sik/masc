@@ -211,6 +211,50 @@ let test_sweep_takes_an_expired_reply_out_of_the_post_count () =
      | Ok (_, comments) -> List.length comments
      | Error e -> Alcotest.fail (show_board_read_error e))
 
+(* A comment past its expiry stops counting toward the cap before the sweeper
+   removes its row. This store runs no sweeper actor, so the expired rows are
+   still in it when the next comment lands. *)
+let test_expired_comments_leave_room_under_the_cap () =
+  let store = create_store
+      ~base_path:(Env_config_core.base_path ()) () in
+  load_sources store;
+  let post_id =
+    match
+      create_post store ~author:"test-agent"
+        ~content:"Post filled with timed replies" ~post_kind:Human_post ()
+    with
+    | Ok post -> Post_id.to_string post.id
+    | Error e -> Alcotest.fail (Post_publication_failure.to_string e)
+  in
+  let add ~ttl_hours content =
+    match
+      add_comment store ~post_id ~author:"commenter" ~content ~ttl_hours ()
+    with
+    | Ok comment -> Comment_id.to_string comment.id
+    | Error e -> Alcotest.fail (show_board_error e)
+  in
+  let cap = Limits.comment_count_cap in
+  let timed_ids =
+    List.init cap (fun n -> add ~ttl_hours:1 (Printf.sprintf "timed reply %d" n))
+  in
+  let intake () = comment_intake store (Hashtbl.find store.posts post_id) in
+  (match intake () with
+   | Comment_cap_reached _ -> ()
+   | Takes_comments | Closed_to_comments _ ->
+     Alcotest.fail "timed replies that have not expired fill the post");
+  List.iter
+    (fun id ->
+       let comment = Hashtbl.find store.comments id in
+       Hashtbl.replace store.comments id { comment with expires_at = 1.0 })
+    timed_ids;
+  (match intake () with
+   | Takes_comments -> ()
+   | Closed_to_comments _ | Comment_cap_reached _ ->
+     Alcotest.fail "expired replies must not count toward the cap");
+  let (_ : string) = add ~ttl_hours:0 "a reply after the others expired" in
+  Alcotest.(check int) "the expired rows were still stored" (cap + 1)
+    (List.length (Hashtbl.find store.comments_by_post post_id))
+
 (* A swept post takes its comments with it, or they strand with a dangling
    post_id no read can reach. *)
 let test_sweep_cascades_an_expired_post_to_its_comments () =
@@ -568,6 +612,8 @@ let () =
           Alcotest.test_case "sweep takes an expired reply out of the post count"
             `Quick
             (with_eio test_sweep_takes_an_expired_reply_out_of_the_post_count);
+          Alcotest.test_case "expired comments leave room under the cap" `Quick
+            (with_eio test_expired_comments_leave_room_under_the_cap);
           Alcotest.test_case "sweep cascades an expired post to its comments"
             `Quick
             (with_eio test_sweep_cascades_an_expired_post_to_its_comments);

@@ -5,7 +5,9 @@ post_id is visible from board context, masc_board_list, masc_board_search, or \
 masc_board_post_get to contribute your perspective, ask a question, or provide \
 feedback. The result carries comment_offset, the offset of your comment in the \
 thread, and comments_total, the thread's comment count right after the write; \
-masc_board_post_get takes the same offset as comment_offset."""
+masc_board_post_get takes the same offset as comment_offset. A closed post, \
+and a post at the comment cap, take no more comments; the post header from \
+masc_board_post_get, masc_board_list and masc_board_search marks such a post."""
 
 identity_fields = ["author"]
 
@@ -63,7 +65,9 @@ description = """
 Add a comment to one existing board post by exact post_id. Use to respond to \
 questions, provide feedback, or continue a discussion thread only after the \
 post_id is visible from board activity, masc_board_list, masc_board_search, \
-or masc_board_post_get."""
+or masc_board_post_get. A closed post, and a post at the comment cap, take no \
+more comments; the post header from masc_board_post_get, masc_board_list and \
+masc_board_search marks such a post."""
 additional_properties = false
 
 [[keeper_projection.params]]

@@ -42,14 +42,26 @@ val parse_visibility_arg :
   default:Board.visibility -> Yojson.Safe.t -> (Board.visibility, string) Result.t
 val parse_visibility_filter_arg :
   Yojson.Safe.t -> (Board.visibility option, string) Result.t
-val format_post : ?viewer_vote:Board.vote_direction -> replies:int -> Board.post -> string
+val comment_intake_marker : Board.comment_intake -> string
+(** The marker a post header carries for [intake]: empty for
+    [Takes_comments]. A closed post names who closed it and the successor when
+    there is one; a post at the comment cap names the cap and is not closed. *)
+
+val format_post
+  :  ?viewer_vote:Board.vote_direction
+  -> replies:int
+  -> intake:Board.comment_intake
+  -> Board.post
+  -> string
 (** [viewer_vote] is the reading agent's own vote on the post, rendered as a
     "내 투표" marker beside the tallies so the next turn's read carries what
     the vote tool's "Already voted" answer only said once (task-839).
     [replies] is the count the caller read: a thread read passes the length of
-    the comment list it is paging, so the header and the page agree. *)
+    the comment list it is paging, so the header and the page agree.
+    [intake] is what the store answered for the post; the header carries
+    {!comment_intake_marker} of it. *)
 
-val format_post_compact : replies:int -> Board.post -> string
+val format_post_compact : replies:int -> intake:Board.comment_intake -> Board.post -> string
 
 (** One search hit in the two shapes a result can carry it: the whole post, and the
     one line [format_post_compact] gives it. *)

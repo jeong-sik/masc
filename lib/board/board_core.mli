@@ -502,6 +502,14 @@ val add_comment_with_audience
 (** Validate and freeze comment routing before the Board mutation, returning
     the same audience with the committed comment. *)
 
+val comment_intake : store -> post -> comment_intake
+(** Whether [post] takes another comment: the closed state of the row the
+    caller read, then the comment cap as the write boundary counts it (live
+    comments, expired rows excluded). A projection of the write's own checks;
+    the write decides again when a comment arrives. Source unreadability is
+    not folded in: the write reports that itself. Takes the state lock when
+    the post is open. *)
+
 val observe_comments : store -> post_id:string -> (comments_observation, board_read_error) Result.t
 (** Display rows with their completeness captured in the same persistence then
     state critical section. Incomplete rows cannot establish absence or totals. *)

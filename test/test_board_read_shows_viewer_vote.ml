@@ -106,6 +106,7 @@ let test_the_post_header_carries_the_readers_vote () =
     F.format_post
       ~viewer_vote:Board.Down
       ~replies:0
+      ~intake:Board.Takes_comments
       (post ~id:"p-0123456789abcdef0123456789abcdef" ~author:"analyst")
   in
   Alcotest.(check bool)
@@ -119,6 +120,7 @@ let test_the_post_header_carries_the_readers_vote () =
        ~needle:"내 투표"
        (F.format_post
           ~replies:0
+          ~intake:Board.Takes_comments
           (post ~id:"p-0123456789abcdef0123456789abcdef" ~author:"analyst")))
 ;;
 

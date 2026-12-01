@@ -207,6 +207,16 @@ type post = {
       Empty when absent on read. *)
 }
 
+(** Whether a post takes another comment: its closed state, then the comment
+    cap. Derived on every read; nothing stores it. *)
+type comment_intake =
+  | Takes_comments
+  | Closed_to_comments of post_close_state
+      (** [post.closed] is [Some]. Carries the successor when one is named. *)
+  | Comment_cap_reached of { cap : int }
+      (** Open, and holding [cap] live comments or more. [cap] is
+          {!Limits.comment_count_cap} at the read. *)
+
 (** Replaced in [comments], never changed in place, as [post] is. *)
 type comment = {
   id : Comment_id.t;

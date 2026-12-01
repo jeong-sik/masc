@@ -5477,6 +5477,228 @@ let test_wave2_live_wire_codecs () =
        (Wire_keeper_context.decode_last_prompt_capture
           (capture_with_block {|{"id":"dynamic_context","bytes":2,"text":"x"}|})));
 
+  (* 2c. Multi-turn prompt captures index, turn capture, and turn diff *)
+  Alcotest.(check string) "prompt-captures path"
+    "/api/v1/keepers/alpha/prompt-captures?limit=60"
+    (Wire_keeper_context.keeper_prompt_captures_path ~keeper:"alpha" ());
+  Alcotest.(check string) "prompt-capture path"
+    "/api/v1/keepers/alpha/prompt-capture?turn_ref=trace-abc%2342"
+    (Wire_keeper_context.keeper_prompt_capture_path ~keeper:"alpha"
+       ~turn_ref:"trace-abc#42");
+  Alcotest.(check string) "prompt-diff path"
+    "/api/v1/keepers/alpha/prompt-diff?from=trace-abc%2341&to=trace-abc%2342"
+    (Wire_keeper_context.keeper_prompt_diff_path ~keeper:"alpha"
+       ~from_ref:"trace-abc#41" ~to_ref:"trace-abc#42");
+  let hello_sha =
+    "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+  in
+  let world_sha =
+    "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7"
+  in
+  let pc_index =
+    expect_ok "decode_prompt_capture_index"
+      (Wire_keeper_context.decode_prompt_capture_index
+         (parse_json
+            (Printf.sprintf
+               {|{
+                 "dashboard_surface": "/api/v1/keepers/:name/prompt-captures",
+                 "schema": "masc.prompt-capture-index.v1",
+                 "keeper": "alpha",
+                 "count": 1,
+                 "skipped_rows": 0,
+                 "entries": [
+                   {
+                     "turn_ref": "trace-abc#42",
+                     "trace_id": "trace-abc",
+                     "absolute_turn": 42,
+                     "captured_at": 1795000000.25,
+                     "block_count": 1,
+                     "total_block_bytes": 5,
+                     "assembled_bytes": 5,
+                     "has_assembled": true,
+                     "system_prompt_bytes": 0,
+                     "has_system_prompt": false,
+                     "blocks": [
+                       {
+                         "id": "keeper_instructions",
+                         "bytes": 5,
+                         "sha256": "%s",
+                         "destination": "system_prompt"
+                       }
+                     ]
+                   }
+                 ]
+               }|}
+               hello_sha)))
+  in
+  Alcotest.(check int) "prompt-captures index count" 1 pc_index.pci_count;
+  Alcotest.(check bool) "prompt-captures index block destination" true
+    (match pc_index.pci_entries with
+    | [ { pie_blocks = [ { pib_destination; _ } ]; _ } ] ->
+        Wire_keeper_context.equal_prompt_block_destination pib_destination
+          Wire_keeper_context.Dest_system_prompt
+    | [] | _ :: _ -> false);
+  Alcotest.(check bool) "prompt-captures refuses unknown schema" true
+    (Result.is_error
+       (Wire_keeper_context.decode_prompt_capture_index
+          (parse_json
+             {|{"schema":"masc.prompt-capture-index.v99","keeper":"alpha","count":0,"skipped_rows":0,"entries":[]}|})));
+  let pc =
+    expect_ok "decode_prompt_capture"
+      (Wire_keeper_context.decode_prompt_capture
+         (parse_json
+            (Printf.sprintf
+               {|{
+                 "dashboard_surface": "/api/v1/keepers/:name/prompt-capture",
+                 "schema": "masc.prompt-capture.v1",
+                 "keeper": "alpha",
+                 "turn_ref": "trace-abc#42",
+                 "trace_id": "trace-abc",
+                 "absolute_turn": 42,
+                 "captured_at": 1795000000.25,
+                 "blocks": [
+                   {
+                     "id": "keeper_instructions",
+                     "bytes": 5,
+                     "sha256": "%s",
+                     "destination": "system_prompt",
+                     "text": "hello"
+                   }
+                 ],
+                 "assembled": "hello",
+                 "assembled_bytes": 5,
+                 "system_prompt": "sys",
+                 "system_prompt_partition": {"blocks":["keeper_instructions"]}
+               }|}
+               hello_sha)))
+  in
+  Alcotest.(check string) "prompt-capture turn_ref" "trace-abc#42"
+    pc.pc_turn_ref;
+  Alcotest.(check (option string)) "prompt-capture system_prompt" (Some "sys")
+    pc.pc_system_prompt;
+  Alcotest.(check bool) "prompt-capture refuses half-present system_prompt" true
+    (Result.is_error
+       (Wire_keeper_context.decode_prompt_capture
+          (parse_json
+             (Printf.sprintf
+                {|{
+                  "schema": "masc.prompt-capture.v1",
+                  "keeper": "alpha",
+                  "turn_ref": "trace-abc#42",
+                  "trace_id": "trace-abc",
+                  "absolute_turn": 42,
+                  "captured_at": 1795000000.25,
+                  "blocks": [{"id":"keeper_instructions","bytes":5,"sha256":"%s","destination":"extra_context","text":"hello"}],
+                  "assembled": "hello",
+                  "assembled_bytes": 5,
+                  "system_prompt": "sys",
+                  "system_prompt_partition": null
+                }|}
+                hello_sha))));
+  Alcotest.(check bool) "prompt-capture refuses sha256 mismatch" true
+    (Result.is_error
+       (Wire_keeper_context.decode_prompt_capture
+          (parse_json
+             (Printf.sprintf
+                {|{
+                  "schema": "masc.prompt-capture.v1",
+                  "keeper": "alpha",
+                  "turn_ref": "trace-abc#42",
+                  "trace_id": "trace-abc",
+                  "absolute_turn": 42,
+                  "captured_at": 1795000000.25,
+                  "blocks": [{"id":"keeper_instructions","bytes":5,"sha256":"%s","destination":"extra_context","text":"hello"}],
+                  "assembled": "hello",
+                  "assembled_bytes": 5,
+                  "system_prompt": null,
+                  "system_prompt_partition": null
+                }|}
+                world_sha))));
+  let pd =
+    expect_ok "decode_prompt_diff"
+      (Wire_keeper_context.decode_prompt_diff
+         (parse_json
+            (Printf.sprintf
+               {|{
+                 "dashboard_surface": "/api/v1/keepers/:name/prompt-diff",
+                 "schema": "masc.prompt-diff.v1",
+                 "keeper": "alpha",
+                 "from_turn_ref": "trace-abc#41",
+                 "to_turn_ref": "trace-abc#42",
+                 "from_captured_at": 1795000000.0,
+                 "to_captured_at": 1795000001.0,
+                 "summary": {
+                   "from_total_bytes": 5,
+                   "to_total_bytes": 5,
+                   "delta_bytes": 0,
+                   "blocks_added": 0,
+                   "blocks_removed": 0,
+                   "blocks_changed": 1,
+                   "blocks_unchanged": 0
+                 },
+                 "blocks": [
+                   {
+                     "status": "changed",
+                     "id": "dynamic_context",
+                     "from_bytes": 5,
+                     "to_bytes": 5,
+                     "delta_bytes": 0,
+                     "from_sha256": "%s",
+                     "to_sha256": "%s",
+                     "from_destination": "extra_context",
+                     "to_destination": "extra_context",
+                     "added_lines": 1,
+                     "removed_lines": 1,
+                     "hunks": [
+                       {
+                         "old_start": 1,
+                         "old_count": 1,
+                         "new_start": 1,
+                         "new_count": 1,
+                         "lines": [
+                           { "kind": "removed", "old_line": 1, "text": "hello" },
+                           { "kind": "added", "new_line": 1, "text": "world" }
+                         ]
+                       }
+                     ]
+                   }
+                 ],
+                 "system_prompt": { "status": "both_absent" },
+                 "assembled": { "status": "same", "bytes": 5, "sha256": "%s" }
+               }|}
+               hello_sha world_sha world_sha)))
+  in
+  Alcotest.(check int) "prompt-diff changed blocks count" 1
+    pd.pd_summary.pds_blocks_changed;
+  Alcotest.(check bool) "prompt-diff refuses unknown line kind" true
+    (Result.is_error
+       (Wire_keeper_context.decode_prompt_diff
+          (parse_json
+             (Printf.sprintf
+                {|{
+                  "schema": "masc.prompt-diff.v1",
+                  "keeper": "alpha",
+                  "from_turn_ref": "trace-abc#41",
+                  "to_turn_ref": "trace-abc#42",
+                  "from_captured_at": 1.0,
+                  "to_captured_at": 2.0,
+                  "summary": {
+                    "from_total_bytes": 0, "to_total_bytes": 5, "delta_bytes": 5,
+                    "blocks_added": 1, "blocks_removed": 0, "blocks_changed": 0, "blocks_unchanged": 0
+                  },
+                  "blocks": [
+                    {
+                      "status": "added", "id": "dynamic_context",
+                      "to_bytes": 5, "to_sha256": "%s", "to_destination": "extra_context",
+                      "added_lines": 1,
+                      "hunks": [{"old_start":0,"old_count":0,"new_start":1,"new_count":1,"lines":[{"kind":"bogus","new_line":1,"text":"hello"}]}]
+                    }
+                  ],
+                  "system_prompt": { "status": "both_absent" },
+                  "assembled": { "status": "both_absent" }
+                }|}
+                hello_sha))));
+
   (* 3. Cache outcome (reusing live Keeper_cache_outcome_reading.of_json) *)
   let co_json =
     parse_json

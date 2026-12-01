@@ -9371,7 +9371,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
     }
   in
   let authorized =
-    reply (reply m (Msg.Reply_sandboxes (Ok fleet)))
+    reply (reply m (Msg.Reply_sandboxes (Ok (Some fleet))))
       (Msg.Reply_keeper_sandbox { keeper = "alpha"; result = Ok detail })
   in
   let named_denied =
@@ -9510,7 +9510,7 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
   let reply ~now (m : Model.t) reply =
     Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
   in
-  let settled_fleet = Msg.Reply_sandboxes (Ok fleet) in
+  let settled_fleet = Msg.Reply_sandboxes (Ok (Some fleet)) in
   let settled_detail =
     Msg.Reply_keeper_sandbox { keeper = "alpha"; result = Ok detail }
   in

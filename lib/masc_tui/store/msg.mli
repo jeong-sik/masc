@@ -418,7 +418,7 @@ type http_reply =
     }
   | Reply_mcp_clients of (Wire_runtime.mcp_client_row list, http_error) result
   (* Infra *)
-  | Reply_sandboxes of (Wire_infra.sandboxes_snapshot, http_error) result
+  | Reply_sandboxes of (Wire_infra.sandboxes_snapshot option, http_error) result
   | Reply_keeper_sandbox of {
       keeper : string;
       result : (Wire_infra.keeper_sandbox_response, http_error) result;

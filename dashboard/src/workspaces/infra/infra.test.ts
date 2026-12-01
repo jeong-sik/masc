@@ -90,6 +90,18 @@ describe('workspaces/infra', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps the first pending inventory distinct from a measured empty fleet', async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({
+      schema_version: 1, instance_id: 'cold', generated_at_unix: 1700000000,
+      data: { observation: 'pending' },
+    })) as typeof fetch
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(40)
+    expect(container.textContent).toContain('샌드박스 관측 대기 중')
+    expect(container.querySelector('.ov-kpis')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('unwraps V2Envelope on Sandboxes, renders shim_parity, unobserved_reasons, null ssh_active_sessions as "미보고", and triggers probe POST', async () => {
     const calls: { url: string; method: string }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

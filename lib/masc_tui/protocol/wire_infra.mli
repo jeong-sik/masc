@@ -243,6 +243,9 @@ type keeper_sandbox_response = {
   sandbox : keeper_sandbox_detail;
 }
 
+val decode_sandboxes_read :
+  observed_at:Clock.Mono.t -> Yojson.Safe.t -> (sandboxes_snapshot option, string) result
+
 val decode_sandboxes_snapshot :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (sandboxes_snapshot, string) result
 

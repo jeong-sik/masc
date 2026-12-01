@@ -6712,7 +6712,10 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with mcp_clients = failed_slot err x.mcp_clients }))
         ~source:(Health.Source_runtime "clients") ~ko:"클라이언트 조회"
         ~en:"MCP clients fetch" err
-  | Msg.Reply_sandboxes (Ok sb) ->
+  | Msg.Reply_sandboxes (Ok None) ->
+      let sandboxes = Observed.settle Observed.answer_not_ready m.infra.sandboxes in
+      { m with infra = { m.infra with sandboxes } }, []
+  | Msg.Reply_sandboxes (Ok (Some sb)) ->
       finish_fleet_sandboxes (Infra_store.apply_sandboxes ~observed_at:now sb m.infra) m
   | Msg.Reply_sandboxes (Error err) -> (
       match err with

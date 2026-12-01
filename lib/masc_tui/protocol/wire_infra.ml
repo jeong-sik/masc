@@ -750,6 +750,13 @@ let decode_sandboxes_snapshot ~observed_at json =
       unobserved_reasons;
     }
 
+let decode_sandboxes_read ~observed_at json =
+  let* _, body = unwrap_v2_or_raw json in
+  match body with
+  | `Assoc [ "observation", `String "pending" ] -> Ok None
+  | _ -> Result.map Option.some (decode_sandboxes_snapshot ~observed_at json)
+  [@@warning "-4"]
+
 let decode_keeper_sandbox ~observed_at json =
   let* _, body = unwrap_v2_or_raw json in
   let* keeper = required_nonblank_string body "keeper" in

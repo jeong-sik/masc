@@ -491,6 +491,34 @@ let test_wiki_api_roundtrip_and_lint () =
 
 (* ── 3. Contract 2 — Infra Sandboxes / microVM / SSH Fleet API ─────────── *)
 
+let test_first_sandbox_observation () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    Eio_main.run @@ fun env ->
+    let clock = Eio.Stdenv.clock env in
+    let exception Stop_probe in
+    let attempt () =
+      try Eio.Switch.run (fun sw ->
+        let fleet = Sandbox_api.get_fleet_json ~sw ~clock ~base_path () in
+        let data = json_member_exn "data" fleet in
+        Alcotest.(check string) "first observation pending" "pending" (json_string_exn "observation" data);
+        Alcotest.(check bool) "probe already reserved" false
+          (Sandbox_api.trigger_probe ~sw ~clock ~base_path ());
+        (match Sandbox_api.get_keeper_json ~sw ~clock ~base_path ~keeper:"first-keeper" () with
+         | Error (status, _) -> Alcotest.(check int) "unknown inventory" 503 (Httpun.Status.to_code status)
+         | Ok _ -> Alcotest.fail "there is no measured inventory yet");
+        raise Stop_probe)
+      with Stop_probe -> ()
+    in
+    attempt ();
+    (* The cancelled first worker left the next switch free to reserve a probe. *)
+    try Eio.Switch.run (fun sw ->
+      Alcotest.(check bool) "probe may start after cancellation" true
+        (Sandbox_api.trigger_probe ~sw ~clock ~base_path ());
+      raise Stop_probe)
+    with Stop_probe -> ())
+;;
+
 let test_infra_sandboxes_api () =
   Sandbox_api.clear_cache_for_testing ();
   with_temp_workspace (fun config ->
@@ -3979,7 +4007,8 @@ let () =
         ; Alcotest.test_case "TUI reads every lint kind" `Quick test_tui_reads_every_wiki_lint_kind
         ] )
     ; ( "infra_sandboxes"
-      , [ Alcotest.test_case "non-blocking fleet + 24h failures" `Quick test_infra_sandboxes_api ] )
+      , [ Alcotest.test_case "pending first observation and cancellation" `Quick test_first_sandbox_observation
+        ; Alcotest.test_case "non-blocking fleet + 24h failures" `Quick test_infra_sandboxes_api ] )
     ; ( "memory_v2"
       , [ Alcotest.test_case "world conflicts + keeper diff + heat" `Quick test_memory_v2_world_and_diff
         ; Alcotest.test_case "recent Keeper diff is complete with a folded archive" `Quick test_keeper_diff_complete_with_retention

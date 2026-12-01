@@ -1517,10 +1517,18 @@ let test_preflight_failure_proves_tool_was_not_sent () =
   let error =
     Identity_tools.Mcp
       { phase = Identity_tools.Tool_call
-      ; error = Mcp_client.Before_tool_call (Mcp_client.Malformed "schema changed") }
+      ; error = Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed }
   in
   check Alcotest.bool "preflight proves no tool request" true
-    (Identity_tools.effect_disposition_of_call_error error = Tool_result.Proven_pre_effect)
+    (Identity_tools.effect_disposition_of_call_error error = Tool_result.Proven_pre_effect);
+  match small_answer_view (Error error) with
+  | Error result ->
+    check Alcotest.bool "catalog drift requires a new decision" false result.Agent_core.Types.recoverable;
+    check Alcotest.string "catalog refusal detail"
+      ("the tool request was not sent: the tool schema changed since approval "
+       ^ "(input schema or read-only status). Refresh the service catalog and authorize a new request.")
+      result.Agent_core.Types.message
+  | Ok _ -> Alcotest.fail "catalog drift became success"
 
 let test_post_send_errors_do_not_prove_no_effect () =
   List.iter (fun error ->

@@ -478,24 +478,27 @@ let test_modern_schema_headers_and_invalid_tools () =
        (List.map (fun (tool : Mcp_client.tool) -> tool.name) tools)
    | Error error -> Alcotest.failf "list: %s" (Mcp_client.error_to_string error));
   let before_drift = List.length !sent in
-  List.iter
-    (fun authority ->
-      match Mcp_client.call_tool ~post ~catalog_authority:authority client ~name:"valid"
-              ~arguments:(`Assoc []) with
-      | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
-      | Error error -> Alcotest.failf "wrong drift error: %s" (Mcp_client.error_to_string error)
-      | Ok _ -> Alcotest.fail "unbound or changed approval schema was accepted")
-    [ Mcp_client.Bound None;
-      Mcp_client.Bound (Some { Mcp_client.input_schema = `Assoc []; read_only = None }) ];
+  (match Mcp_client.call_tool ~post ~catalog_authority:(Mcp_client.Bound None)
+           client ~name:"valid" ~arguments:(`Assoc []) with
+   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+   | Error error -> Alcotest.failf "wrong missing binding error: %s" (Mcp_client.error_to_string error)
+   | Ok _ -> Alcotest.fail "missing approval binding was accepted");
+  (match Mcp_client.call_tool ~post
+           ~catalog_authority:(Mcp_client.Bound (Some { input_schema = `Assoc []; read_only = None }))
+           client ~name:"valid" ~arguments:(`Assoc []) with
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
+   | Error error -> Alcotest.failf "wrong drift error: %s" (Mcp_client.error_to_string error)
+   | Ok _ -> Alcotest.fail "changed approval schema was accepted");
   check Alcotest.int "schema mismatch sends no tool request" before_drift (List.length !sent);
   let reordered_schema = Yojson.Safe.from_string
       {|{"properties":{"text":{"x-mcp-header":"Text","type":"string"},"flag":{"type":"boolean","x-mcp-header":"Flag"},"count":{"minimum":1.0,"x-mcp-header":"Count","type":"integer"}},"type":"object"}|} in
   (match Mcp_client.call_tool ~post ~catalog_authority:
            (Mcp_client.Bound (Some { Mcp_client.input_schema = reordered_schema; read_only = Some true }))
            client ~name:"valid" ~arguments:(`Assoc []) with
-   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
    | Error error -> Alcotest.failf "wrong annotation drift error: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "changed read-only hint was accepted");
+  check Alcotest.int "annotation mismatch sends no tool request" before_drift (List.length !sent);
   (match Mcp_client.call_tool ~post ~catalog_authority:
            (Mcp_client.Bound (Some { Mcp_client.input_schema = reordered_schema; read_only = None })) client ~name:"valid"
            ~arguments:(`Assoc [ "count", `Int 42; "flag", `Bool false; "text", `String "line\nvalue" ]) with
@@ -628,7 +631,7 @@ let test_continuation_rechecks_catalog_and_does_not_replay_lost_response () =
     | Error error -> Alcotest.fail (Mcp_client.error_to_string error) in
   schema := `Assoc [ "type", `String "object"; "properties", `Assoc [ "changed", `Assoc [ "type", `String "boolean" ] ] ];
   (match Mcp_client.resume_tool_with_state ~post continuation with
-   | Error (Mcp_client.Continuation_failed (Mcp_client.Before_tool_call (Mcp_client.Malformed _))) -> ()
+   | Error (Mcp_client.Continuation_failed (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed)) -> ()
    | Ok _ | Error _ -> Alcotest.fail "changed catalog did not block the continuation");
   check Alcotest.int "catalog drift sends no continuation" 1 !calls;
   schema := `Assoc [ "type", `String "object" ];
@@ -790,7 +793,7 @@ let test_legacy_bound_call_checks_the_live_catalog () =
    | Ok _ -> Alcotest.fail "legacy call accepted an approval without a schema");
   let changed = Mcp_client.Bound (Some { Mcp_client.input_schema = `Assoc []; read_only = Some true }) in
   (match Mcp_client.call_tool ~post ~catalog_authority:changed client ~name:"remote" ~arguments:(`Assoc []) with
-   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
    | Error error -> Alcotest.failf "wrong changed-schema error: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "legacy call accepted changed authority");
   check (Alcotest.list str) "changed schema sends a list but no tool call"

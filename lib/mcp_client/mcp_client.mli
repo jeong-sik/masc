@@ -70,9 +70,12 @@ type error =
       (** The operation has not completed. The opaque request state and
           server input requests are retained; this client does not replay the
           operation or claim that it succeeded. *)
+  | Tool_schema_changed
+      (** The current catalog's input schema or read-only annotation differs
+          from the bound one. Reported as a cause of [Before_tool_call]. *)
   | Before_tool_call of error
-      (** Catalog discovery or header preparation failed before the tool
-          request was sent. The inner error preserves the actual cause. *)
+      (** Catalog discovery, binding validation or header preparation failed
+          before the tool request was sent. The inner error preserves the cause. *)
   | Malformed of string
 
 val error_to_string : error -> string

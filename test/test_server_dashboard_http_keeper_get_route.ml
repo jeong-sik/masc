@@ -86,6 +86,9 @@ let test_sensitive_routes_require_admin () =
   in
   check_admin "trajectory without include_thinking still requires CanAdmin" R.Trajectory;
   check_admin "last-prompt requires CanAdmin" R.Last_prompt;
+  check_admin "prompt-captures requires CanAdmin" R.Prompt_captures;
+  check_admin "prompt-capture requires CanAdmin" R.Prompt_capture;
+  check_admin "prompt-diff requires CanAdmin" R.Prompt_diff;
   check_admin "next-request requires CanAdmin" R.Next_request
 ;;
 

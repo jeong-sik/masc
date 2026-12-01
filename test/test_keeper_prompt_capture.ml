@@ -201,6 +201,101 @@ let test_never_captured_is_its_own_error () =
       Alcotest.failf "expected Not_captured, got %s" (Capture.read_error_to_string error))
 ;;
 
+let test_diff_turns_structural_and_line_hunks () =
+  with_workspace (fun config ->
+    let module A = Masc.Keeper_context_assembly in
+    let base_memory =
+      String.concat "\n"
+        (List.init 15 (fun i -> Printf.sprintf "line-%02d: stable content" (i + 1)))
+      ^ "\n"
+    in
+    let updated_memory =
+      String.concat "\n"
+        (List.init 15 (fun i ->
+           match i + 1 with
+           | 2 -> "line-02: updated early"
+           | 13 -> "line-13: updated late"
+           | n -> Printf.sprintf "line-%02d: stable content" n))
+      ^ "\n"
+    in
+    let extra_1 =
+      A.assemble ~dynamic_context_partition:None ~existing_extra_system_context:None
+        ~blocks:[ Block_id.Memory_os_recall, base_memory ]
+    in
+    let issued_1 =
+      A.with_system_observations ~base_text:"system v1"
+        ~observations:[ A.Active_goals "goal-1: pending" ] extra_1
+    in
+    let extra_2 =
+      A.assemble ~dynamic_context_partition:None ~existing_extra_system_context:None
+        ~blocks:[ Block_id.Memory_os_recall, updated_memory ]
+    in
+    let issued_2 =
+      A.with_system_observations ~base_text:"system v1"
+        ~observations:[ A.Active_goals "goal-1: done" ] extra_2
+    in
+    let stable_instructions = "You are a disciplined keeper.\nNever fabricate results.\n" in
+    Capture.write ~config ~keeper ~trace_id:"trace-diff" ~absolute_turn:10
+      ~blocks:
+        [ Block_id.Keeper_instructions, stable_instructions
+        ; Block_id.Memory_os_recall, base_memory
+        ; Block_id.Dynamic_context, "turn 10 dynamic\n"
+        ]
+      ~assembled:issued_1.extra_system_context ~system_prompt:issued_1.system_prompt;
+    Capture.write ~config ~keeper ~trace_id:"trace-diff" ~absolute_turn:11
+      ~blocks:
+        [ Block_id.Keeper_instructions, stable_instructions
+        ; Block_id.Memory_os_recall, updated_memory
+        ; Block_id.Recalled_memory, "new recall hit\n"
+        ]
+      ~assembled:issued_2.extra_system_context ~system_prompt:issued_2.system_prompt;
+    let from_ref = Ids.Turn_ref.make ~trace_id:"trace-diff" ~absolute_turn:10 in
+    let to_ref = Ids.Turn_ref.make ~trace_id:"trace-diff" ~absolute_turn:11 in
+    let diff =
+      match Capture.diff_turns ~config ~keeper ~from_ref ~to_ref with
+      | Ok d -> d
+      | Error error -> Alcotest.fail (Capture.read_error_to_string error)
+    in
+    Alcotest.(check int) "delta matches total bytes difference"
+      (diff.pd_to_total_bytes - diff.pd_from_total_bytes) diff.pd_delta_bytes;
+    let find_block target =
+      List.find_opt
+        (function
+          | Capture.Block_added { id; _ }
+          | Capture.Block_removed { id; _ }
+          | Capture.Block_changed { id; _ }
+          | Capture.Block_unchanged { id; _ } -> Block_id.equal id target)
+        diff.pd_blocks
+    in
+    (match find_block Block_id.Keeper_instructions with
+     | Some (Capture.Block_unchanged _) -> ()
+     | _ -> Alcotest.fail "expected Keeper_instructions to be Block_unchanged");
+    (match find_block Block_id.Memory_os_recall with
+     | Some (Capture.Block_changed { added_lines; removed_lines; hunks; _ }) ->
+       Alcotest.(check int) "two added lines" 2 added_lines;
+       Alcotest.(check int) "two removed lines" 2 removed_lines;
+       Alcotest.(check int) "two disjoint hunks" 2 (List.length hunks)
+     | _ -> Alcotest.fail "expected Memory_os_recall to be Block_changed");
+    (match find_block Block_id.Recalled_memory with
+     | Some (Capture.Block_added { added_lines; hunks; _ }) ->
+       Alcotest.(check int) "one added line" 1 added_lines;
+       Alcotest.(check int) "one hunk" 1 (List.length hunks)
+     | _ -> Alcotest.fail "expected Recalled_memory to be Block_added");
+    (match find_block Block_id.Dynamic_context with
+     | Some (Capture.Block_removed { removed_lines; hunks; _ }) ->
+       Alcotest.(check int) "one removed line" 1 removed_lines;
+       Alcotest.(check int) "one hunk" 1 (List.length hunks)
+     | _ -> Alcotest.fail "expected Dynamic_context to be Block_removed");
+    (match diff.pd_system_prompt with
+     | Capture.Carrier_changed { added_lines; removed_lines; _ } ->
+       Alcotest.(check int) "system prompt added 1 line" 1 added_lines;
+       Alcotest.(check int) "system prompt removed 1 line" 1 removed_lines
+     | _ -> Alcotest.fail "expected system_prompt Carrier_changed");
+    let diff_json = Capture.prompt_diff_to_json diff in
+    Alcotest.(check string) "diff schema" Capture.diff_schema
+      (Yojson.Safe.Util.(diff_json |> member "schema" |> to_string)))
+;;
+
 let test_system_observation_has_a_separate_physical_capture () =
   with_workspace (fun config ->
     let module A = Masc.Keeper_context_assembly in
@@ -420,6 +515,8 @@ let () =
     ; ( "multi-turn history"
       , [ Alcotest.test_case "turns accumulate and read back by turn_ref" `Quick
             test_multi_turn_history_and_read_turn
+        ; Alcotest.test_case "structural and line-level diff across turns" `Quick
+            test_diff_turns_structural_and_line_hunks
         ] )
     ; ( "boundaries"
       , [ Alcotest.test_case "never captured is its own error" `Quick

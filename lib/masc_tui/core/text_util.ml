@@ -63,7 +63,7 @@ let skip_ansi_escape s len i =
         scan (i + 2)
     | _ -> i + 2
 
-let sanitize_single_line s =
+let sanitize_line ~preserve_spacing s =
   let len = String.length s in
   if len = 0 then ""
   else
@@ -73,7 +73,7 @@ let sanitize_single_line s =
         let c = String.unsafe_get s i in
         let code = Char.code c in
         if code < 32 || code = 0x7F then false
-        else if Char.equal c ' ' then
+        else if not preserve_spacing && Char.equal c ' ' then
           if prev_space || i = 0 || i = len - 1 then false
           else is_clean (i + 1) true
         else is_clean (i + 1) false
@@ -89,21 +89,25 @@ let sanitize_single_line s =
         if code = 0x1B then i := skip_ansi_escape s len !i
         else begin
           if Char.equal c '\n' || Char.equal c '\r' || Char.equal c '\t' then begin
-            if not !prev_space then begin
+            if preserve_spacing || not !prev_space then begin
               Buffer.add_char buf ' ';
               prev_space := true
             end
           end
           else if code >= 32 && code <> 0x7F then begin
             let is_sp = Char.equal c ' ' in
-            if not (is_sp && !prev_space) then Buffer.add_char buf c;
+            if preserve_spacing || not (is_sp && !prev_space) then Buffer.add_char buf c;
             prev_space := is_sp
           end;
           incr i
         end
       done;
-      String.trim (Buffer.contents buf)
+      let clean = Buffer.contents buf in
+      if preserve_spacing then clean else String.trim clean
     end
+
+let sanitize_single_line = sanitize_line ~preserve_spacing:false
+let sanitize_literal_line = sanitize_line ~preserve_spacing:true
 
 let is_utf8_cont b = b land 0xC0 = 0x80
 

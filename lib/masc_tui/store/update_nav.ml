@@ -8150,41 +8150,7 @@ let wiki_preview_max_scroll ~bp ~theme ~lang (frame : Wiki_card_layout.frame)
 let wrap_lines ~width text =
   Chat_transcript.wrap_plain_lines ~width:(max 1 width) text
 
-let wrap_prefixed_lines ~width ~prefix text =
-  let w = max 1 width in
-  let clean_prefix = Masc_tui_core.Text_util.sanitize_single_line prefix in
-  let pw = Masc_tui_term.Grapheme.display_width clean_prefix in
-  if pw + 4 > w then
-    wrap_lines ~width:w (clean_prefix ^ text)
-  else
-    let first_w = max 1 (w - pw) in
-    let cont_indent_w = min pw (max 0 (w / 3)) in
-    let cont_indent = String.make cont_indent_w ' ' in
-    let cont_w = max 1 (w - cont_indent_w) in
-    let segs = String.split_on_char '\n' text in
-    let is_first = ref true in
-    let acc = ref [] in
-    List.iter
-      (fun seg ->
-        let seg = Masc_tui_core.Text_util.sanitize_single_line seg in
-        let lead = if !is_first then clean_prefix else cont_indent in
-        let avail = if !is_first then first_w else cont_w in
-        is_first := false;
-        let wrapped = wrap_lines ~width:avail seg in
-        match wrapped with
-        | [] -> acc := lead :: !acc
-        | head :: tail ->
-            acc := (lead ^ head) :: !acc;
-            List.iter
-              (fun t ->
-                let t_wrapped =
-                  if Masc_tui_term.Grapheme.display_width t <= cont_w then [ t ]
-                  else wrap_lines ~width:cont_w t
-                in
-                List.iter (fun tw -> acc := (cont_indent ^ tw) :: !acc) t_wrapped)
-              tail)
-      segs;
-    List.rev !acc
+let wrap_prefixed_lines = Chat_transcript.wrap_prefixed_lines
 
 type line_tone =
   | Line_plain

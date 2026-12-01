@@ -13,6 +13,10 @@ val sanitize_single_line : string -> string
     and DEL ([0x7F]), collapse whitespace controls ([\n], [\r], [\t]) and runs
     of spaces into single ASCII spaces, and trim leading/trailing whitespace. *)
 
+val sanitize_literal_line : string -> string
+(** Like {!sanitize_single_line}, but preserve spacing and replace each
+    newline, carriage return, or tab with one ASCII space. *)
+
 val short_hash : ?len:int -> string -> string
 (** Trim [s] and return at most [len] leading bytes (default [8]). *)
 

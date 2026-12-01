@@ -55,6 +55,20 @@ let check_styled_max_width ~label ~width (lines : Update_nav.styled_line list) =
 (* 1. UI Primitives: Json_tree, Html_doc, Chat_transcript hanging wrap       *)
 (* ========================================================================= *)
 
+let test_prefixed_payload_preserves_structure () =
+  let wrap width prefix payload =
+    Chat_transcript.wrap_prefixed_lines ~width ~prefix payload
+  in
+  Alcotest.(check (list string)) "retain prefix spacing and remove controls"
+    [ "    key: value  with spaces" ]
+    (wrap 80 "\027[36m    key: \027[0m" "value  with spaces\000");
+  Alcotest.(check (list string)) "retain nesting in a multiline payload"
+    [ "  jobs:"; "    build:"; "      steps:"; "        - run: make" ]
+    (wrap 80 "  " "jobs:\n  build:\n    steps:\n      - run: make");
+  Alcotest.(check (list string)) "retain nesting through overflow"
+    [ "    step: one"; "    two three" ]
+    (wrap 14 "  " "  step: one two three")
+
 let test_json_tree_deep_expand_and_control_sanitization () =
   let rec make_deep depth =
     if depth <= 0 then
@@ -1035,6 +1049,8 @@ let () =
       , [
           Alcotest.test_case "Json_tree deep expand & control sanitization"
             `Quick test_json_tree_deep_expand_and_control_sanitization;
+          Alcotest.test_case "prefixed payload preserves structure" `Quick
+            test_prefixed_payload_preserves_structure;
           Alcotest.test_case "Html_doc 12-col table & narrow wrap bounds"
             `Quick test_html_doc_wide_table_and_narrow_wrap;
           Alcotest.test_case "Chat_transcript single-pass tool output wrap"

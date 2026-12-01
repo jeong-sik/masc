@@ -550,7 +550,7 @@ let split_overlong_word ~max_w word =
   | [] -> [ "" ]
   | xs -> xs
 
-let wrap_plain_lines ~width text =
+let wrap_plain_lines_with ~preserve_indent ~width text =
   let max_w = Int.max 1 width in
   let raw_lines = String.split_on_char '\n' text in
   List.concat_map
@@ -558,7 +558,23 @@ let wrap_plain_lines ~width text =
       let clean = String.map (function '\r' | '\t' -> ' ' | c -> c) raw in
       if Grapheme.display_width clean <= max_w then [ clean ]
       else
-        let words = String.split_on_char ' ' clean in
+        let prefix_len =
+          if preserve_indent then
+            let rec count i =
+              if i < String.length clean && Char.equal clean.[i] ' '
+              then count (i + 1) else i
+            in
+            count 0
+          else 0
+        in
+        let indent_width = Int.min prefix_len (max_w - 1) in
+        let indent = String.make indent_width ' ' in
+        let max_w = max_w - indent_width in
+        let body =
+          if prefix_len = 0 then clean
+          else String.sub clean prefix_len (String.length clean - prefix_len)
+        in
+        let words = String.split_on_char ' ' body in
         let rec push_chunks acc = function
           | [] -> ("", acc)
           | [ last ] -> (last, acc)
@@ -578,8 +594,40 @@ let wrap_plain_lines ~width text =
                   in
                   pack next_cur next_acc ws
         in
-        pack "" [] words)
+        let wrapped = pack "" [] words in
+        if indent_width = 0 then wrapped else List.map (fun line -> indent ^ line) wrapped)
     raw_lines
+
+let wrap_plain_lines = wrap_plain_lines_with ~preserve_indent:false
+
+let wrap_prefixed_lines ~width ~prefix text =
+  let width = Int.max 1 width in
+  let clean = Text_util.sanitize_literal_line in
+  let prefix = clean prefix in
+  let prefix_width = Grapheme.display_width prefix in
+  let first_prefix, first_body_prefix, continuation, first_width =
+    if prefix_width + 4 > width then "", prefix, "", width
+    else
+      let continuation_width = Int.min prefix_width (width / 3) in
+      ( prefix, "", String.make continuation_width ' ', width - prefix_width )
+  in
+  let continuation_width = width - String.length continuation in
+  let wrap ~width ~prefix ~body_prefix raw =
+    match
+      wrap_plain_lines_with ~preserve_indent:true ~width (body_prefix ^ clean raw)
+    with
+    | [] -> [ prefix ]
+    | head :: tail ->
+        (prefix ^ head) :: List.map (fun line -> continuation ^ line) tail
+  in
+  match String.split_on_char '\n' text with
+  | [] -> []
+  | first :: rest ->
+      wrap ~width:first_width ~prefix:first_prefix ~body_prefix:first_body_prefix
+        first
+      @ List.concat_map
+          (wrap ~width:continuation_width ~prefix:continuation ~body_prefix:"")
+          rest
 
 let tool_call_tree_cache_mu = Stdlib.Mutex.create ()
 let tool_call_tree_cache :

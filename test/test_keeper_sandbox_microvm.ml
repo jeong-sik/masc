@@ -3968,6 +3968,11 @@ esac
    | Error detail -> Alcotest.failf "absent helpers refused teardown: %s" detail)
 ;;
 
+(* The fixture CLI logs each call as its argv joined by spaces. Apple's stop
+   carries [--time 0] (see [stop_argv_for]), so the logged stop line is not the
+   bare [stop <guest>] the other runtimes log. *)
+let apple_stop_call guest = "stop --time 0 " ^ guest
+
 (* An unowned helper must not spare owned guests, while an unverified guest
    blocks the whole preflight before any guest or helper effect. *)
 let test_teardown_removes_guests_despite_unowned_helper () =
@@ -4051,7 +4056,7 @@ esac
     |> String.split_on_char '\n'
   in
   let attempted lines name =
-    List.mem ("stop " ^ name) lines && List.mem ("delete --force " ^ name) lines
+    List.mem (apple_stop_call name) lines && List.mem ("delete --force " ^ name) lines
   in
   let other_base = Filename.concat dir "other-workspace" in
   Unix.mkdir other_base 0o700;
@@ -4090,7 +4095,7 @@ esac
       Alcotest.(check bool) ("absent guest inspected: " ^ guest) true
         (List.mem ("inspect " ^ guest) first_calls);
       Alcotest.(check bool) "absent guest is never stopped" false
-        (List.mem ("stop " ^ guest) first_calls);
+        (List.mem (apple_stop_call guest) first_calls);
       Alcotest.(check bool) "absent guest is never deleted" false
         (List.mem ("delete --force " ^ guest) first_calls))) guests;
   Alcotest.(check bool) "unowned helper is not deleted" false
@@ -4132,7 +4137,7 @@ esac
       Alcotest.(check bool) ("other mode inspected: " ^ guest) true
         (List.mem ("inspect " ^ guest) second_calls);
       Alcotest.(check bool) "absent mode has no stop or delete" false
-        (List.mem ("stop " ^ guest) second_calls || List.mem ("delete --force " ^ guest) second_calls))) guests;
+        (List.mem (apple_stop_call guest) second_calls || List.mem ("delete --force " ^ guest) second_calls))) guests;
   Sys.remove stuck;
   Sys.remove (path stuck_guest);
   List.iter (fun (kind, make_bad, prefix) ->
@@ -4574,7 +4579,7 @@ esac
      A failing run names the error the request ended with, because nothing
      else in the log does. *)
   let outcome = attempt () in
-  let stopped = List.mem ("stop " ^ guest) (calls ()) in
+  let stopped = List.mem (apple_stop_call guest) (calls ()) in
   let why = match outcome with
     | Error detail when not stopped -> ": the request ended with " ^ detail
     | Error _ | Ok _ -> "" in

@@ -64,6 +64,11 @@ val shim_exec_prefix_for :
 
 val stop_argv_for :
   Keeper_microvm_backend.t -> container_name:string -> string list
+(** Stops a guest that the caller deletes next ({!delete_force_argv_for}).
+    Apple's [container stop] gets [--time 0], so it does not wait the CLI's
+    default 5 second grace before killing the guest. [nerdctl] and [msb] get
+    the bare [stop <name>]. Success is not read from this command's exit
+    code: the caller reads the guest inventory afterwards. *)
 
 val delete_force_argv_for :
   Keeper_microvm_backend.t -> container_name:string -> string list

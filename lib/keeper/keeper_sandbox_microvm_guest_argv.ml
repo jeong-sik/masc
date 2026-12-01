@@ -280,8 +280,31 @@ let shim_exec_prefix_for ?(stdin = true) runtime ~container_name ~uid ~gid ~remo
        @ Backend.command_separator backend)
 ;;
 
+(* The one caller deletes the guest right after this returns and reads the
+   guest inventory to decide success, so nothing needs the guest to exit
+   cleanly.
+
+   apple/container 1.6.1 [stop] sends the stop signal (SIGTERM by default),
+   waits up to [--time] seconds (default 5) for the guest's first process to
+   exit, then sends SIGKILL. It does not wait once that process has exited.
+   The guest's first process is the shim agent, started without [--init] in a
+   new PID namespace, so it is that namespace's PID 1. A signal sent to PID 1
+   from outside the namespace is delivered only if PID 1 installed a handler
+   for it (pid_namespaces(7)); SIGKILL is the exception. The shim agent
+   installs no SIGTERM handler (it changes only SIGPIPE), so the default
+   [stop] uses the whole grace period and then kills the guest. [--time 0]
+   sends SIGKILL right after the signal. The teardown after that (the guest
+   process ending, the VM stopping) does not depend on this value.
+
+   nerdctl and msb keep the bare [stop <name>]: the grace period was not
+   measured there. *)
 let stop_argv_for backend ~container_name =
-  command_argv_for backend @ [ "stop"; container_name ]
+  match (backend : Backend.t) with
+  | Backend.Apple_container ->
+    let no_grace = [ "--time"; "0" ] in
+    command_argv_for backend @ [ "stop" ] @ no_grace @ [ container_name ]
+  | Backend.Microsandbox | Backend.Nerdctl_kata ->
+    command_argv_for backend @ [ "stop"; container_name ]
 ;;
 
 let delete_force_argv_for backend ~container_name =

@@ -1645,6 +1645,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
       | Turn_inflight { session_id; turn_id = Some turn_id; _ } ->
         let projected =
           Host.host_stop_result
+            ~keeper_name
             ~runtime_id
             ~model:(Option.value client_config.model ~default:runtime_id)
             ~session_id

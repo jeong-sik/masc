@@ -280,7 +280,8 @@ let test_retention_failure_cannot_claim_safe_consumption () = with_workspace (fu
       check bool "storage diagnosis is preserved" true (message <> "");
       stop
     | Some _ | None -> fail "retention refusal must replace a safe scheduling stop with typed failure" in
-  (match Host.host_stop_result ~runtime_id:"fixture" ~model:"fixture" ~session_id:"session"
+  (match Host.host_stop_result ~keeper_name:"fixture-keeper" ~runtime_id:"fixture"
+      ~model:"fixture" ~session_id:"session"
       ~turn_id:"turn" ~provider_turn_ordinal:0 ~turns_used:1 ~latency_ms:None ~request_context:None stop with
    | Error error ->
      (match Keeper_internal_error.classify_masc_internal_error error with

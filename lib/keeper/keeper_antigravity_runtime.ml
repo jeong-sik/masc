@@ -1429,6 +1429,7 @@ let run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~arg
         in
         let projected =
           Host.host_stop_result
+            ~keeper_name
             ~runtime_id
             ~model:config.model
             ~session_id

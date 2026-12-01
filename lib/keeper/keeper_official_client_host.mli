@@ -940,6 +940,7 @@ val with_run_lifecycle_events :
     the single MASC owner for those events. *)
 
 val host_stop_result :
+  keeper_name:string ->
   runtime_id:string ->
   model:string ->
   session_id:string ->
@@ -962,7 +963,8 @@ val host_stop_result :
     unavailable. [request_context] is the context the newest request
     occupied when the adapter saw one (Claude Code's assistant frames).
 
-    Non-failed stops carry a one-attempt runtime observation (masc#31312):
+    Non-failed stops carry a one-attempt runtime observation (masc#31312)
+    with its terminal log attributed to [keeper_name]:
     the vendor loop did run to reach this boundary, and a [None] observation
     here made every host-stopped turn classify as [Runtime_not_observed],
     which the operator disposition surfaced as "unmapped_runtime_state". *)

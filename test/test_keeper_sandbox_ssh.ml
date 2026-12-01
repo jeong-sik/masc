@@ -568,8 +568,13 @@ let test_validation_refusals_keep_the_captured_endpoint_namespace () =
   Fs_compat.mkdir_p keepers;
   save (Filename.concat base_path ".masc/config/runtime.toml")
     (Exec_ssh_endpoint.to_toml endpoint);
-  save (Filename.concat keepers "keeper-a.toml")
-    "[keeper]\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"build-box\"\n";
+  let save_profile remote_endpoint =
+    save (Filename.concat keepers "keeper-a.toml")
+      (Printf.sprintf
+         "[keeper]\ninstructions = \"Remote input validation fixture\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = %S\n"
+         remote_endpoint)
+  in
+  save_profile endpoint.name;
   let meta = match Masc_test_deps.meta_of_json_fixture
     (`Assoc [ "name", `String "keeper-a" ]) with
     | Error error -> fail error
@@ -590,8 +595,13 @@ let test_validation_refusals_keep_the_captured_endpoint_namespace () =
           ~turn_sandbox_factory:None ~config ~meta
           ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
           ~result_projection:Tool_output.default_model_projection ~args () in
-        check bool "the typed failure class is preserved" true
-          (result.disposition = Tool_result.Failed class_);
+        (match result.disposition with
+         | Tool_result.Failed actual ->
+           check string ("typed refusal: " ^ result.raw_output)
+             (Tool_result.tool_failure_class_to_string class_)
+             (Tool_result.tool_failure_class_to_string actual)
+         | Tool_result.Completed _ | Tool_result.Deferred _ ->
+           fail "the validation refusal produced no failure");
         check bool "the refusal remains proven pre-effect" true
           (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
         check int "no shell dispatch" 0 !dispatched;
@@ -626,8 +636,7 @@ let test_validation_refusals_keep_the_captured_endpoint_namespace () =
         | Error refusal -> Keeper_remote_path.jail_refusal_to_string refusal in
       check string "the namespace is resolved even when its cwd is refused" reason
         (member "execution_location" rejected |> member "reason" |> to_string);
-      save (Filename.concat keepers "keeper-a.toml")
-        "[keeper]\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"absent\"\n";
+      save_profile "absent";
       let unavailable = refuse ~class_:Tool_result.Dependency_unavailable
         (`Assoc [ "argv", `List [] ]) in
       check bool "an unresolved endpoint invents no execution location" true

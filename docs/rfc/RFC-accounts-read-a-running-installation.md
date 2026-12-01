@@ -94,6 +94,8 @@ flowchart LR
 
 고르지 않은 id 와 slug 는 404 다. 첨부의 `/meta` 와 Ephemeral 첨부는 없다.
 
+글 목록은 `exclude_system` 과 `exclude_automation` 을 원본의 Board 경로처럼 읽는다. 두 제외는 page 를 자르기 전에 적용한다.
+
 첨부는 저장한 bytes 를 그대로 준다. byte `Range` 는 받고, query 로 크기·형식·poster 를 바꾸지 않는다. 밖의 구성원이 원본에서 이미지·영상 변환을 돌리지 않게 하려는 것이다. 고른 hearth 도 wiki 쪽도 없으면 아무것도 읽지 않고 404 다. 있으면 원본은 첨부의 metadata 를 먼저 읽고, 그 id 의 Durable 첨부가 없으면 Board 를 찾지 않고 404 다. 첨부가 있으면 Board 를 먼저 찾고, 없으면 고른 wiki 쪽을 읽는다.
 
 가리키는 기록을 찾지 못했는데 읽지 못한 것이 있으면 404 가 아니라 503 이다. Board 의 글이나 댓글 원본이 온전히 읽히지 않았거나, 고른 wiki 쪽 하나나 wiki 목록을 읽지 못한 때다. 읽지 못한 것이 그 첨부를 가리킬 수 있어서다. 온전하지 않은 원본이라도 읽힌 행이 가리키면 준다.
@@ -152,7 +154,7 @@ artifacts = []       # artifact id
   - `/api/v1/media/<sha256>`(`shared_source` 가 있을 때만 등록한다. wiki 쪽과 artifact 문서가 이 경로로 첨부를 가리킨다)
 - wiki `PUT`, wiki log, wiki lint 는 404 `not_shared` 다.
 - 이 경로는 모두 `Member_read` 로 판정한다. 지금 service 도 읽는 `/api/v1/dashboard/board` 와 wiki 도 사람의 세션과 읽기 PAT 만 부른다.
-- 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 목록에 hearth, sort_by, limit, offset, q 를, 글 상세에 comment_offset 과 comment_limit 을 넘기고 그 밖의 것은 넘기지 않는다. 이름은 원본의 기존 Board 경로와 같다.
+- 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 목록에 hearth, sort_by, limit, offset, q, exclude_system, exclude_automation 을, 글 상세에 comment_offset 과 comment_limit 을 넘기고 그 밖의 것은 넘기지 않는다. 이름은 원본의 기존 Board 경로와 같다.
 - wiki 목록에는 tag 를, wiki 검색에는 q 와 limit 을 넘긴다. 검색어는 q 이고, q 가 없으면 계정 서버의 자기 검색처럼 query 를 읽어 q 로 넘긴다. 검색어가 비면 원본에 묻지 않고 400 `invalid_param` 이다. slug 는 wiki 쪽 이름 규칙에 맞고 `search` 가 아닐 때만 원본에 묻고, 그 밖에는 404 `not_found` 다.
 - artifact 문서에는 revision 만 넘긴다. 양의 정수가 아닌 revision 은 원본에 묻지 않고 계정 서버의 자기 artifact 읽기와 같은 400 `invalid_artifact_request` 다. artifact id 모양이 아닌 id 는 원본에 묻지 않고 404 `not_found` 다.
 - 첨부와 media 는 path 의 digest 로 만든 `/api/v1/shared/attachments/att_<sha256>` 와 parse 한 `Range` 하나만 넘긴다. media path 는 `att_<sha256>` 도 받는다. 옛 media 저장소의 token 과 id 모양이 아닌 것은 404 `not_found` 다.
@@ -167,7 +169,7 @@ artifacts = []       # artifact id
 ### 3.6 화면
 
 - 계정 dashboard 는 지금의 Knowledge 화면을 쓴다.
-- 원본을 읽는 중이면 `/auth/session` 이 그 사실을 알린다. 화면은 wiki 편집, log, lint 와 memory 탭(계정 서버 자기의 기록)을 감추고 "다른 설치를 읽기 전용으로 보는 중"을 적는다.
+- 원본을 읽는 중이면 `/auth/session` 의 `reads_shared_source` 가 `true` 다. 원본의 `url` 과 `token_file` 은 알리지 않는다. 화면은 wiki 편집, log, lint 와 memory 탭(계정 서버 자기의 기록)을 감추고 "다른 설치를 읽기 전용으로 보는 중"을 적는다.
 
 ## 4. 고르지 않은 길
 
@@ -211,6 +213,8 @@ artifacts = []       # artifact id
 | 원본의 기존 응답은 그대로다 | 기존 경로를 바꾸지 않는다. diff 가 증명이다 |
 | 계정 서버는 parse 한 path 와 정한 query 만 보낸다 | 원본 역할의 시험 서버가 받은 요청을 본다 |
 | 첨부 bytes 는 원본의 type·disposition 과 계정 서버의 보안 header 로 나가고, 원본이 주지 않는 것은 묻지 않는다 | 원본 역할의 시험 서버와 실제 원본에 묻는다 |
+| 계정 서버의 `/auth/session` 은 원본을 읽는지 알린다 | 원본을 주고 뺀 계정 route 에서 session 을 읽는다 |
+| 원본 글 목록의 두 제외는 page 를 자르기 전에 적용한다 | system·automation 글을 더하고 `limit` 과 함께 읽는다 |
 | 원본이 꺼지면 502 이고 자기 기록을 읽지 않는다. 원본의 401·403 은 `shared_source_unauthorized` 이다 | 두 서버 시험 |
 | rotation 뒤 계정 서버가 재시작 없이 새 자격을 읽어 복구된다 | token 을 바꾼 뒤 계정 서버를 재시작하지 않고 부른다 |
 | service 자격은 넘기는 경로에서 403 이다 | 두 서버 시험 |
@@ -246,3 +250,4 @@ artifacts = []       # artifact id
 - 2026-12-01: 계정 서버의 artifact relay 를 구현하며 3.5 에 revision 과 id 판정, 원본 답의 크기 상한을 적었다.
 - 2026-12-01: shared 글·댓글에 `attachments` 항목을 더했다. dashboard 는 `attachment_ids` 만으로는 첨부를 그리지 않는다.
 - 2026-12-01: 계정 서버의 첨부·media relay 를 구현하며 3.5 에 보내는 값, 묻지 않고 답하는 경우, 옮기는 header 와 bytes 상한을 적었다.
+- 2026-12-01: dashboard 가 Board 에 보내는 `exclude_system`·`exclude_automation` 을 원본 글 목록도 읽고 계정 서버가 넘긴다. 계정 서버의 `/auth/session` 은 `reads_shared_source` 로 원본을 읽는지 알린다. 화면이 이 값으로 읽기 전용 상태를 고른다.

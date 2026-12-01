@@ -28,11 +28,6 @@ import type {
   FleetCompositeSnapshot,
 } from './schemas/keeper-composite'
 import type { KeeperChatHistoryMessage } from './schemas/keeper-chat-history'
-import type {
-  KeeperTransition,
-  KeeperTransitionsResponse,
-} from './schemas/keeper-transitions'
-
 export type {
   KeeperCompositeSnapshot,
   KeeperCompositeInvariants,
@@ -42,7 +37,6 @@ export type {
   FleetCompositeSnapshot,
 } from './schemas/keeper-composite'
 export type { KeeperChatHistoryMessage } from './schemas/keeper-chat-history'
-export type { KeeperTransition, KeeperTransitionsResponse }
 
 export interface KeeperSandboxContainer {
   id: string
@@ -128,36 +122,6 @@ export async function fetchKeeperSandboxLiveStatus(
   const path = `/api/v1/gate/keeper-status?name=${encodeURIComponent(name)}`
   return parseKeeperSandboxLiveStatus(await get<unknown>(path, opts))
 }
-
-// --- Runtime trace evidence (split to keeper-runtime-trace.ts) ---
-export type {
-  KeeperRuntimeTraceTurnIdentity,
-  KeeperRuntimeTraceEventBusSummary,
-  KeeperRuntimeLensTurnClock,
-  KeeperRuntimeLensLifecycleAxis,
-  KeeperRuntimeLensProviderLaneAxis,
-  KeeperRuntimeLensPayloadRoleAxis,
-  KeeperRuntimeLensSourceClockAxis,
-  KeeperRuntimeLensConfigDriftAxis,
-  KeeperRuntimeLensContextAxis,
-  KeeperRuntimeLensAxes,
-  KeeperRuntimeLensLaneEvent,
-  KeeperRuntimeLensLaneCompletenessReading,
-  KeeperRuntimeLensLane,
-  KeeperRuntimeLensSwimlanes,
-  KeeperRuntimeLensGap,
-  KeeperRuntimeLensClockEdgeLinks,
-  KeeperRuntimeLensClockEdge,
-  KeeperRuntimeLensClockGroup,
-  KeeperRuntimeLens,
-  KeeperRuntimeTraceLinkedArtifact,
-  KeeperRuntimeTraceLinkedArtifacts,
-  KeeperRuntimeTraceResponse,
-} from './keeper-runtime-trace'
-export {
-  parseKeeperRuntimeTrace,
-  fetchKeeperRuntimeTrace,
-} from './keeper-runtime-trace'
 
 // --- Keeper lifecycle (split to keeper-lifecycle.ts) ---
 export type {
@@ -1094,21 +1058,6 @@ export interface KeeperStateDiagramResponse {
   keeper: string
   current_phase: string
   mermaid: string
-}
-
-export async function fetchKeeperTransitions(
-  name: string,
-  limit = 20,
-  opts?: { signal?: AbortSignal },
-): Promise<KeeperTransitionsResponse> {
-  const resp = await fetchWithTimeout(
-    `/api/v1/keepers/${encodeURIComponent(name)}/transitions?limit=${limit}`,
-    { headers: jsonHeaders(), signal: opts?.signal },
-    DEFAULT_GET_TIMEOUT_MS,
-  )
-  if (!resp.ok) throw new Error(`transitions fetch failed: ${resp.status}`)
-  const { parseKeeperTransitionsResponse } = await import('./schemas/keeper-transitions')
-  return parseKeeperTransitionsResponse(await resp.json())
 }
 
 // --- Keeper lifecycle timeline (#12798) ---

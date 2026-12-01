@@ -532,6 +532,76 @@ let resolve_local_media_file raw =
         | Some _ -> Some path
         | None -> None)
 
+(* Splits a paste at line breaks and at the spaces a shell would split on: a
+   space that is neither escaped nor inside quotes. Each word keeps its quotes
+   and escapes, so [resolve_local_media_file] can read it as it reads one path. *)
+let split_pasted_words raw =
+  let len = String.length raw in
+  let word = Buffer.create 64 in
+  let words = ref [] in
+  let flush () =
+    if Buffer.length word > 0 then begin
+      words := Buffer.contents word :: !words;
+      Buffer.clear word
+    end
+  in
+  let rec loop i quote =
+    if i >= len then flush ()
+    else
+      let c = raw.[i] in
+      match quote with
+      | Some q ->
+          Buffer.add_char word c;
+          loop (i + 1) (if Char.equal c q then None else quote)
+      | None ->
+          if Char.equal c '\\' && i + 1 < len then begin
+            Buffer.add_char word c;
+            Buffer.add_char word raw.[i + 1];
+            loop (i + 2) None
+          end
+          else if Char.equal c '\'' || Char.equal c '"' then begin
+            Buffer.add_char word c;
+            loop (i + 1) (Some c)
+          end
+          else if
+            Char.equal c ' ' || Char.equal c '\t' || Char.equal c '\n'
+            || Char.equal c '\r'
+          then begin
+            flush ();
+            loop (i + 1) None
+          end
+          else begin
+            Buffer.add_char word c;
+            loop (i + 1) None
+          end
+  in
+  loop 0 None;
+  List.rev !words
+
+(* The files of every word, or none at all when one word is not a file. It stops
+   at the first word that is not one, so ordinary text costs one lookup a pass. *)
+let every_media_file words =
+  let rec resolve acc = function
+    | [] -> List.rev acc
+    | word :: rest -> (
+        match resolve_local_media_file word with
+        | Some path -> resolve (path :: acc) rest
+        | None -> [])
+  in
+  resolve [] words
+
+(* Finder copies several files as one path per line, spaces left as they are, so a
+   line is tried whole before the line is cut into words. *)
+let pasted_media_files raw =
+  let lines =
+    List.filter
+      (fun line -> not (String.equal line ""))
+      (List.map String.trim (String.split_on_char '\n' raw))
+  in
+  match every_media_file lines with
+  | _ :: _ as files -> files
+  | [] -> every_media_file (split_pasted_words raw)
+
 let decode_attachment_ref json =
   let* id_opt = optional_nonblank_string json "id" in
   let* att_id_opt = optional_nonblank_string json "attachment_id" in

@@ -607,30 +607,37 @@ let step_raw ~now (m : Model.t) = function
               Drafts.dec_uploading ~keeper m.drafts
           | Cmd.Upload_for_board ->
               Drafts.dec_board_uploading m.drafts
+          | Cmd.Upload_for_discord_reply _ -> m.drafts
         in
         (match result with
         | Ok att ->
-            let accepted, drafts =
+            let accepted, m =
               match target with
               | Cmd.Upload_for_keeper keeper ->
-                  (true, Drafts.add_attachment ~keeper att drafts0)
+                  ( true
+                  , { m with drafts = Drafts.add_attachment ~keeper att drafts0 }
+                  )
               | Cmd.Upload_for_board -> (
                   match m.inline_modal with
                   | Some modal
                     when Nav.equal_inline_action_kind modal.kind
                            Nav.Board_new_post ->
-                      (true, Drafts.add_board_attachment att drafts0)
-                  | Some _ | None -> (false, drafts0))
+                      ( true
+                      , { m with
+                          drafts = Drafts.add_board_attachment att drafts0 } )
+                  | Some _ | None -> (false, { m with drafts = drafts0 }))
+              | Cmd.Upload_for_discord_reply { upload_id } ->
+                  Update_nav.finish_discord_reply_upload ~upload_id result m
             in
             let next =
               if accepted then
                 let chip = Wire_attachment.format_chip att in
-                { m with drafts }
+                m
                 |> Model.with_toast ~now ~level:Model.Toast_success
                      (Say.make
                         ~ko:(Printf.sprintf "첨부 완료 %s" chip)
                         ~en:(Printf.sprintf "Attached %s" chip))
-              else { m with drafts }
+              else m
             in
             (next, [])
         | Error reason ->
@@ -640,12 +647,21 @@ let step_raw ~now (m : Model.t) = function
                   String.trim s
               | Some _ | None -> "attachment"
             in
+            let accepted, m =
+              match target with
+              | Cmd.Upload_for_keeper _ | Cmd.Upload_for_board ->
+                  (true, { m with drafts = drafts0 })
+              | Cmd.Upload_for_discord_reply { upload_id } ->
+                  Update_nav.finish_discord_reply_upload ~upload_id result m
+            in
             let next =
-              { m with drafts = drafts0 }
-              |> Model.with_toast ~now ~level:Model.Toast_warning
-                   (Say.make
-                      ~ko:(Printf.sprintf "첨부 실패 (%s): %s" label reason)
-                      ~en:(Printf.sprintf "Attach failed (%s): %s" label reason))
+              if accepted then
+                m
+                |> Model.with_toast ~now ~level:Model.Toast_warning
+                     (Say.make
+                        ~ko:(Printf.sprintf "첨부 실패 (%s): %s" label reason)
+                        ~en:(Printf.sprintf "Attach failed (%s): %s" label reason))
+              else m
             in
             (next, []))
   | Msg.Inspector_image_fetched { epoch; url; result } ->

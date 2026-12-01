@@ -1878,19 +1878,198 @@ let activate_sidebar_cursor (m : Model.t) =
   | None -> (exit_sidebar_focus m, [])
   | Some it -> navigate_menu_target ~keep_sidebar_focus:false m it.target
 
-let discord_reply_attempt (m : Model.t) kind =
+(* The target and workspace of a reply form that names the workspace in view. *)
+let discord_reply_form (m : Model.t) kind =
   match expected_workspace_of m, Discord_reply_store.target_of_form kind with
   | Some current_workspace, Some (target, workspace) when current_workspace = workspace ->
-      Discord_reply_store.find ~epoch:m.epoch ~workspace target m.discord_replies
-  | _ -> None
+      Some (target, workspace)
+  | Some _, (Some _ | None) | None, (Some _ | None) -> None
+
+let discord_reply_attempt (m : Model.t) kind =
+  Option.bind (discord_reply_form m kind) (fun (target, workspace) ->
+      Discord_reply_store.find ~epoch:m.epoch ~workspace target m.discord_replies)
+
+let discord_reply_files (m : Model.t) kind =
+  match discord_reply_form m kind with
+  | Some (target, workspace) ->
+      Discord_reply_store.files ~epoch:m.epoch ~workspace target
+        m.discord_replies
+  | None -> []
+
+let discord_reply_fields_holding body fields =
+  List.map
+    (fun (f : Model.modal_form_field) ->
+      match Discord_reply_store.field_of_key f.key with
+      | Some Discord_reply_store.Content ->
+          { f with value = Wire_discord_reply.body_content body }
+      | Some Discord_reply_store.Delivery ->
+          { f with
+            value =
+              Discord_reply_store.delivery_value
+                (Wire_discord_reply.body_delivery body)
+          }
+      | None -> f)
+    fields
+
+let discord_reply_unknown_delivery =
+  let allowed = String.concat " | " Discord_reply_store.delivery_values in
+  Say.make
+    ~ko:("첨부 보내기 방식은 " ^ allowed ^ " 중 하나입니다")
+    ~en:("Send attachments as one of " ^ allowed)
 
 let discord_reply_fields attempt (modal : Model.inline_modal_state) =
   if not (Discord_reply_store.can_compose attempt) then []
   else
-    match Discord_reply_store.rejected_content attempt with
+    match Discord_reply_store.refused_body attempt with
     | None -> modal.fields
-    | Some value ->
-        List.map (fun (f : Model.modal_form_field) -> { f with value }) modal.fields
+    | Some body -> discord_reply_fields_holding body modal.fields
+
+(* A path pasted on the reply form and a pasted clipboard image upload through
+   the composer's own commands. The file is on the form before its upload
+   starts, so the reply waits for it. *)
+let attach_to_discord_reply ~now (m : Model.t) (modal : Model.inline_modal_state)
+    ~name ~upload =
+  let started =
+    Option.bind (discord_reply_form m modal.kind) (fun (target, workspace) ->
+        Discord_reply_store.begin_upload ~epoch:m.epoch ~workspace target ~name
+          m.discord_replies)
+  in
+  match started with
+  | None ->
+      ( Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make ~ko:"지금은 이 답장에 파일을 붙일 수 없습니다"
+             ~en:"This reply takes no file now")
+          m
+      , [] )
+  | Some (discord_replies, upload_id) ->
+      ( Model.with_toast ~now ~level:Model.Toast_info
+          (Say.make
+             ~ko:(Printf.sprintf "첨부 업로드 중: %s…" name)
+             ~en:(Printf.sprintf "Uploading attachment: %s…" name))
+          { m with
+            discord_replies
+          ; inline_modal = Some { modal with error = None }
+          }
+      , [ upload (Cmd.Upload_for_discord_reply { upload_id }) ] )
+
+(* An upload fills only the form file that waits for it. When no file does, the
+   result is dropped. *)
+let finish_discord_reply_upload ~upload_id result (m : Model.t) =
+  (* The form may have left the screen by any path that clears the modal, not
+     only Esc. A result that arrives then belongs to nothing on screen. *)
+  match m.inline_modal with
+  | None -> (false, m)
+  | Some modal -> (
+      match discord_reply_form m modal.kind with
+      | None -> (false, m)
+      | Some _ -> (
+          match
+            Discord_reply_store.finish_upload ~epoch:m.epoch ~upload_id result
+              m.discord_replies
+          with
+          | None -> (false, m)
+          | Some discord_replies ->
+              (* A refusal to send that named this upload no longer holds. *)
+              let inline_modal = Some { modal with error = None } in
+              (true, { m with discord_replies; inline_modal })))
+
+(* Ctrl+D takes one file off the reply form. After the server answered that it
+   has no record of the operation, it drops that operation instead. *)
+let remove_from_discord_reply ~now (m : Model.t)
+    (modal : Model.inline_modal_state) =
+  match discord_reply_form m modal.kind with
+  | None -> (m, [])
+  | Some (target, workspace) -> (
+      match
+        Discord_reply_store.discard ~epoch:m.epoch ~workspace target
+          m.discord_replies
+      with
+      | Some (discord_replies, body) ->
+          let fresh = Model.inline_modal_for modal.kind in
+          let modal =
+            match body with
+            | None -> fresh
+            | Some body ->
+                { fresh with
+                  fields = discord_reply_fields_holding body fresh.fields
+                }
+          in
+          let modal_edit_cursor =
+            String.length (Model.modal_active_field_value modal)
+          in
+          ( { m with
+              discord_replies
+            ; inline_modal = Some modal
+            ; nav = { m.nav with modal_edit_cursor }
+            }
+          , [] )
+      | None -> (
+          match
+            Discord_reply_store.remove_file ~epoch:m.epoch ~workspace target
+              m.discord_replies
+          with
+          | None ->
+              if
+                Discord_reply_store.can_resend
+                  (discord_reply_attempt m modal.kind)
+              then
+                ( Model.with_toast ~now ~level:Model.Toast_warning
+                    (Say.make
+                       ~ko:"먼저 Enter 로 같은 작업을 다시 보내세요"
+                       ~en:"Resend the same operation with Enter first")
+                    m
+                , [] )
+              else (m, [])
+          | Some (discord_replies, gone) ->
+              ( Model.with_toast ~now ~level:Model.Toast_info
+                  (Say.make
+                     ~ko:("첨부 제거됨: " ^ gone.name)
+                     ~en:("Removed attachment: " ^ gone.name))
+                  { m with
+                    discord_replies
+                  ; inline_modal = Some { modal with error = None }
+                  }
+              , [] )))
+
+let discord_reply_held_back (held : Discord_reply_store.held_back) =
+  let file_label = Wire_attachment.format_chip in
+  match held with
+  | Discord_reply_store.Not_composable ->
+      Say.make ~ko:"앞선 답장의 결과를 먼저 확인하세요"
+        ~en:"Check the earlier reply first"
+  | Discord_reply_store.Upload_running ->
+      Say.make ~ko:"업로드 중인 파일이 있어 아직 보낼 수 없습니다"
+        ~en:"A file is still uploading"
+  | Discord_reply_store.Upload_broken ->
+      Say.make ~ko:"업로드에 실패한 파일이 있습니다. [Ctrl+D]로 뺀 뒤 보내세요"
+        ~en:"A file failed to upload. Take it off with [Ctrl+D]"
+  | Discord_reply_store.Unsendable error -> (
+      match error with
+      | Wire_discord_reply.Empty_reply ->
+          Say.make ~ko:"답장 내용을 입력하세요" ~en:"Enter a reply"
+      | Wire_discord_reply.Too_many_files ->
+          let limit = Wire_discord_reply.max_files in
+          Say.make
+            ~ko:(Printf.sprintf "답장 하나에는 파일을 %d개까지 보냅니다" limit)
+            ~en:(Printf.sprintf "One reply carries at most %d files" limit)
+      | Wire_discord_reply.Repeated_file file ->
+          Say.make
+            ~ko:("같은 파일이 두 번 들어 있습니다: " ^ file_label file)
+            ~en:("The same file is attached twice: " ^ file_label file)
+      | Wire_discord_reply.Voice_needs_one_file ->
+          Say.make ~ko:"음성 메시지는 음성 파일 1개로 보냅니다"
+            ~en:"A voice message takes exactly one sound file"
+      | Wire_discord_reply.Voice_carries_no_text ->
+          Say.make ~ko:"음성 메시지에는 글을 함께 보낼 수 없습니다"
+            ~en:"A voice message carries no text"
+      | Wire_discord_reply.Voice_needs_audio file ->
+          Say.make
+            ~ko:
+              ("음성 메시지는 MP3·WAV·OGG·MP4·WebM 음성만 보냅니다: "
+              ^ file_label file)
+            ~en:
+              ("A voice message takes MP3, WAV, OGG, MP4 or WebM audio: "
+              ^ file_label file))
 
 let open_inline_modal (m : Model.t) kind =
   match Rbac_policy.decide_inline_action m.auth_session kind with
@@ -2071,7 +2250,22 @@ let open_inline_modal (m : Model.t) kind =
   let ask_modal =
     if Model.has_preserved_ask_return nav then m.ask_modal else None
   in
-  ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
+  let discord_replies =
+    match discord_reply_form m kind with
+    | Some (target, workspace) ->
+        Discord_reply_store.open_form ~epoch:m.epoch ~workspace target
+          m.discord_replies
+    | None -> m.discord_replies
+  in
+  ( { m with
+      nav
+    ; drafts
+    ; config
+    ; discord_replies
+    ; inline_modal = Some modal
+    ; ask_modal
+    }
+  , [] )
 
 let open_ask_modal ?preselect_choice_1based (m : Model.t)
     (ask : Wire_work.ask_row) =
@@ -6728,28 +6922,56 @@ let submit_inline_modal ~now (m : Model.t) =
                     set_modal_error
                       "preserve_system_prompt must be 'true' or 'false'")
           | Nav.Discord_reply_form _ ->
-              (match expected_workspace_of m, Discord_reply_store.target_of_form modal.kind with
-               | Some current_workspace, Some (target, workspace)
-                 when current_workspace = workspace ->
-                   let content = Model.modal_field_raw_value ~key:"discord_content" modal in
-                   let attempt = discord_reply_attempt m modal.kind in
-                   (match Discord_reply_store.next_request ~target ~content attempt with
-                    | None when Discord_reply_store.can_compose attempt ->
-                        set_modal_error
-                          (Say.resolve m.lang
-                             (Say.make ~ko:"답장 내용을 입력하세요" ~en:"Enter a reply"))
-                    | None -> (m, [])
-                    | Some request ->
-                        let discord_replies =
-                          Discord_reply_store.submit ~epoch:m.epoch ~workspace request m.discord_replies
-                        in
-                        let inline_modal =
-                          Some { modal with fields = []; submitting = true; error = None }
-                        in
-                        let nav = { m.nav with modal_edit_cursor = 0 } in
-                        ({ m with discord_replies; inline_modal; nav },
-                         [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_discord_reply { request; workspace } } ]))
-               | _ ->
+              (match discord_reply_form m modal.kind with
+               | Some (target, workspace) ->
+                   let send (discord_replies, request) =
+                     let inline_modal =
+                       Some
+                         { modal with
+                           fields = []
+                         ; active_field = 0
+                         ; submitting = true
+                         ; error = None
+                         }
+                     in
+                     let nav = { m.nav with modal_edit_cursor = 0 } in
+                     ({ m with discord_replies; inline_modal; nav },
+                      [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_discord_reply { request; workspace } } ])
+                   in
+                   if Discord_reply_store.can_compose (discord_reply_attempt m modal.kind) then
+                     let content =
+                       Model.modal_field_raw_value
+                         ~key:(Discord_reply_store.field_key Discord_reply_store.Content)
+                         modal
+                     in
+                     (match
+                        Discord_reply_store.delivery_of_value
+                          (Model.modal_field_value
+                             ~key:
+                               (Discord_reply_store.field_key
+                                  Discord_reply_store.Delivery)
+                             modal)
+                      with
+                      | None ->
+                          set_modal_error
+                            (Say.resolve m.lang discord_reply_unknown_delivery)
+                      | Some delivery ->
+                          (match
+                             Discord_reply_store.compose ~epoch:m.epoch ~workspace target
+                               ~content ~delivery m.discord_replies
+                           with
+                           | Error held ->
+                               set_modal_error
+                                 (Say.resolve m.lang (discord_reply_held_back held))
+                           | Ok composed -> send composed))
+                   else
+                     (match
+                        Discord_reply_store.resume ~epoch:m.epoch ~workspace target
+                          m.discord_replies
+                      with
+                      | Some resumed -> send resumed
+                      | None -> (m, []))
+               | None ->
                    set_modal_error
                      (Say.resolve m.lang
                         (Say.make ~ko:"워크스페이스 확인 후 다시 시도하세요"

@@ -5356,6 +5356,11 @@ and execute_action ~now (m : Model.t) action =
             | Nav.Setup_login_input_form _ ->
                 m.drafts
           in
+          let discord_replies =
+            match Discord_reply_store.target_of_form kind with
+            | Some _ -> Discord_reply_store.close_form m.discord_replies
+            | None -> m.discord_replies
+          in
           let closed =
             {
               m with
@@ -5368,6 +5373,7 @@ and execute_action ~now (m : Model.t) action =
                 };
               config = Config_store.cancel_edit_field m.config;
               drafts;
+              discord_replies;
               inline_modal = None;
             }
             |> Update_nav.sync_config_for_keeper_view

@@ -12,7 +12,8 @@ let requirement =
     ~schema:(`Assoc [ "type", `String "object" ])
     ~minimum_guarantee:EO.Json_syntax
 
-let runtime_toml ?(bindings = [ "probe" ]) ?(default = "probe") ~connect ~body () =
+let runtime_toml ?(bindings = [ "probe" ]) ?(default = "probe")
+    ?(librarian_slots = [ "openai-responses.probe" ]) ~connect ~body () =
   let deadline key = function
     | None -> ""
     | Some value -> Printf.sprintf "%s = %.1f\n" key value
@@ -31,7 +32,12 @@ key = "OPENAI_API_KEY"
     default
     (String.concat "\n"
        (List.map
-          (fun lane -> Printf.sprintf "[runtime.exact_output_lanes.%s]\nslots = [\"openai-responses.probe\"]\nmax_output_tokens = 4096" lane)
+          (fun lane ->
+             let slots =
+               if String.equal lane lane_id then librarian_slots else [ "openai-responses.probe" ]
+             in
+             let slots = List.map (Printf.sprintf "%S") slots |> String.concat ", " in
+             Printf.sprintf "[runtime.exact_output_lanes.%s]\nslots = [%s]\nmax_output_tokens = 4096" lane slots)
           (List.sort_uniq String.compare
              (lane_id :: Standalone_lane.required_ids))))
     (deadline Runtime_schema.connect_timeout_s_key connect)
@@ -419,10 +425,10 @@ let test_preview_reports_omissions_without_publishing () =
   let original = runtime_toml ~connect:None ~body:(Some 91.5) () in
   boot original;
   let published = Registry.current () |> require_ok "published registry" in
-  let draft = original ^ {|
-[runtime.exact_output_lanes.librarian_memory]
-slots = ["openai-responses.probe", "openai-responses.missing"]
-|} in
+  let draft =
+    runtime_toml ~connect:None ~body:(Some 91.5)
+      ~librarian_slots:[ "openai-responses.probe"; "openai-responses.missing" ] ()
+  in
   let warnings =
     match Runtime.preview_config_text ~runtime_config_path:path draft with
     | Ok warnings -> warnings
@@ -430,7 +436,7 @@ slots = ["openai-responses.probe", "openai-responses.missing"]
   in
   (match warnings with
    | [ warning ] ->
-     check bool "names the lane" true (contains ~needle:"librarian_memory" warning);
+     check bool "names the lane" true (contains ~needle:lane_id warning);
      check bool "names the omitted binding" true (contains ~needle:"openai-responses.missing" warning)
    | warnings -> failf "expected one omission, got %d" (List.length warnings));
   check string "preview leaves the current file" original (Fs_compat.load_file path);
@@ -439,7 +445,7 @@ slots = ["openai-responses.probe", "openai-responses.missing"]
   ignore (save draft |> require_ok "save candidate");
   let committed = Registry.current () |> require_ok "registry after save" in
   match Registry.rejected_slots committed with
-  | [ { lane_id = "librarian_memory"; slot_id = "openai-responses.missing"; _ } ] -> ()
+  | [ { lane_id = "librarian_exact"; slot_id = "openai-responses.missing"; _ } ] -> ()
   | _ -> fail "committed registry should omit the exact binding preview named"
 
 (* A save whose text the registry cannot be rebuilt from is refused before the

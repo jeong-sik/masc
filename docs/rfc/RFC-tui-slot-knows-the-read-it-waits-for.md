@@ -451,7 +451,7 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
   - 서버는 Keeper 이름이 틀렸거나 메타가 없을 때만 이 404 를 줘서, 드물어요.
   - 고치려면 key 를 칸 밖으로 꺼내요. 새 core 타입 없이 `wiki_pages` 같은 key map 이나 `(key * 'a Observed.t)` 로 할 수 있어요.
 - `view_fetches.ml` 의 `freshness` 갈래는 한꺼번에 바꾸지 않아요. `skills_fresh` 처럼 다시 읽을지가 아니라 요청의 전제를 보는 자리가 있어요.
-- 대기열과 board 복구는 `needs_fetch` 와 따로 `is_loading` 을 봐요(`view_fetches.ml:395`, `:582`). 이 두 곳도 같이 바꿔야 해요.
+- `view_fetches.ml` 에서 `needs_fetch` 와 별도로 `is_loading` 을 보는 네 곳을 함께 확인해요. Keeper 대기열(395행), board 복구(582행), 파일 인스펙터(740행), harness(883행)예요. 대기열·파일 인스펙터·harness 는 수동 갱신이 가드를 넘지만 board 복구는 수동 갱신에도 읽는 중이면 기다려요. 읽기 정책을 바꿀 때 이 차이를 보존할지 먼저 확인해요.
 - epoch 를 떠날 때의 정리는 예약하는 모든 칸에 해야 해요. 두 칸만 더하면 다음 예약이 또 빠뜨려요(4절 A).
 
 ## 6. 열린 질문

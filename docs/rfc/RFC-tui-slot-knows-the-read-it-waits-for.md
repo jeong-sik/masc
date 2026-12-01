@@ -243,7 +243,7 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 
 - 알림·쓰기 뒤의 다시 읽기는 이래요. asks 는 `Agent_input_required`·`Keeper_asks_changed`, gate 는 승인 대기열·규칙·gate 모드 알림과 gate 결정·gate 변경 결과(`Work_store.invalidate_gate`), tool approvals 는 `Tool_approval_waits_changed`, planning 은 `Pending_confirms_changed`·`Goal_projection_changed`·검증 결정(`Work_store.invalidate_planning`)이에요. 쓰기의 ack 가 화면을 force 로 다시 읽을 때(`Reply_action_ack`)는 그 읽기가 다시 읽는 Work 칸(asks·tool approvals·gate·planning·검증 목록)을 먼저 `invalidate` 해요. ack 는 쓰기가 어느 답을 바꿨는지 모르거든요. 1e-2a 까지는 `Update.start` 가 이 칸의 GET 을 예약할 때 값을 stale 로 둬서, 이 자리들은 `invalidate` 를 부르지 않았어요.
 - 알림 없는 다시 읽기는 최신으로 남아요. 이미 연 파일을 다시 여는 운영자, gate 재시도(`Slash.Gate_retry`), 권한이 바뀐 뒤의 force 읽기, Keeper 수명 작업 뒤 Keeper 탭의 force 읽기예요.
-- key 를 data 에 두는 칸은 key 가 같을 때만 그 칸을 넘기고, 다르면 `unreported` 를 넘겨요. 열린 파일(`Infra_store.open_file_for_current`)과 저장소 변경(`repo_id`)이 이렇게 해요.
+- key 를 data 에 두는 칸은 key 가 같을 때만 그 칸을 넘기고, 다르면 `unreported` 를 넘겨요. 열린 파일(`Infra_store.open_file_for_current`)과 저장소 변경(`repo_id`)이 지금 이렇게 읽기를 예약해요. 실패를 받는 칸을 바꿀 때는 5.1의 조건을 따라요.
 - 아래 자리는 지금처럼 값을 버리고 「불러오는 중」으로 읽어요. 칸 대신 `unreported` 를 넘겨서 `Loading r` 가 돼요.
   - 대기열 읽기(`Fleet_store.queue_read_slot`), board 복구 목록, harness 읽기(`harness_read`): data 가 없거나, `view_fetches.ml` 의 `is_loading` 가드(대기열·board 복구·harness)가 `Loading` 만 읽기로 봐요. 값을 두면 읽는 동안 planner 가 다시 요청해요.
   - 브라우저 탭 목록, 이미지 inspector 의 r 키: 화면이 `Loading` 에만 spinner 를 그려요.
@@ -448,7 +448,7 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 - 다른 key 의 실패를 `unreported` 칸으로 받으면 안 돼요. 값이 있던 칸이 다시 해도 안 될 `Failed` 가 되어, 세 번째 key 까지 막아요(`observed.ml:98-104`).
 - key 를 data 에 두는 칸은 34개예요. 값이 없는 칸의 최종 실패에는 key 가 없어서 다른 key 를 막아요.
   - runtime trace 에서 시험으로 확인했어요(run 46599986511). alpha 의 404 뒤에 beta 로 옮겨도 beta 를 읽지 않았어요.
-  - 서버는 Keeper 이름이 틀렸거나 메타가 없을 때만 이 404 를 줘서, 드물어요.
+  - 서버는 유효하지 않은 Keeper 이름에 404를 줘요. `trace_id`를 넘기지 않은 경우에는 Keeper 메타가 없거나 메타 읽기에 실패해도 404를 줘요.
   - 고치려면 key 를 칸 밖으로 꺼내요. 새 core 타입 없이 `wiki_pages` 같은 key map 이나 `(key * 'a Observed.t)` 로 할 수 있어요.
 - `view_fetches.ml` 의 `freshness` 갈래는 한꺼번에 바꾸지 않아요. `skills_fresh` 처럼 다시 읽을지가 아니라 요청의 전제를 보는 자리가 있어요.
 - `view_fetches.ml` 에서 `needs_fetch` 와 별도로 `is_loading` 을 보는 네 곳을 함께 확인해요. Keeper 대기열(395행), board 복구(582행), 파일 인스펙터(740행), harness(883행)예요. 대기열·파일 인스펙터·harness 는 수동 갱신이 가드를 넘지만 board 복구는 수동 갱신에도 읽는 중이면 기다려요. 읽기 정책을 바꿀 때 이 차이를 보존할지 먼저 확인해요.
@@ -460,7 +460,7 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 
 - 2단계: 다른 칸의 답에서 만든 값이나 로컬 편집을 칸에 쓰는 곳도 지금은 `settle` 이에요. sandboxes 대체 값(`Infra_store.apply_sandboxes_fallback`, roster·tool series 답마다 다시 계산), candle 대체 값(`Work_store.apply_candle_ledger_fallback`), 설정 편집(`Config_store.apply_tui_pref_op`), POST 결과 덧붙이기(`Knowledge_store` 의 artifact check·공유 결과)예요. 1e-2b 의 `settle` 은 칸의 읽기를 끝내요. 알림 뒤 이런 쓰기가 먼저 오면 쓴 값이 stale 로 들어가고, 뒤에 온 진짜 답은 읽기가 끝난 칸에 fresh 로 들어가요. 알림을 잃는 것은 지금과 같아요. 1e-3c 에서 세어 보니 이 칸들(`sandboxes`·`candle_ledger`·`preferences`·`artifact_checks`·`active_artifact_detail`)은 예약되지 않아 끝낼 읽기가 없어요. 2단계가 이 칸들을 예약할 때 읽기를 끝내지 않는 전이를 같이 둬요.
 - 2단계: 값이 있는 대화 기록의 실패는 값과 `Reading` 을 그대로 둬요(1e-3c). 3.5 의 `Read_failed` 행이 들어올 때 `settle (answer_failed f)` 로 바꿔요. 실패를 바로 쓰던 다른 자리는 1e-3a·1e-3b·1e-3c 가 바꿨어요.
-- 2단계: key 를 data 에 두는 칸의 실패에는 key 가 없어요. `runtime_trace`·`fusion_detail`·`fusion_board_evidence`·`keeper_waiting_inventory` 의 실패는 `failed_slot` 이 다른 key 의 값에 `Read_failed` 를 남기고, 값이 없던 칸이면 key 없는 `Failed` 가 돼요. key 로 고르는 planner 14곳은 `Failed` 를 `needs_fetch` 에 넘겨요. 그래서 다시 해도 안 될 실패 뒤에는 다른 key 도 알림이나 r 전까지 읽지 않아요. 지금 main 도 값이 없던 칸에서는 같아요. 3.5 의 `Read_failed` 행을 넣기 전에 칸이 실패한 읽기의 key 를 알아야 해요. `keeper_context_store` 의 `tool_result`·`part_content`·`turn_flow` 와 `knowledge_store` 의 `memory_health_keeper`·`keeper_memory_journal` 도 key 를 data 에 둬요. 이 칸들의 실패는 칸이 든 읽기에 `settle` 해요. 2단계가 이 칸들을 예약하면, 다른 key 의 읽기에 온 알림이 이 실패를 다시 해 볼 실패로 만들어요. 예약할 때 다른 key 의 칸은 `unreported` 로 받아요(1e-3a 의 개인 Keeper 대화처럼).
+- 2단계: key 를 data 에 두는 칸의 실패에는 key 가 없어요. `runtime_trace`·`fusion_detail`·`fusion_board_evidence`·`keeper_waiting_inventory` 의 실패는 `failed_slot` 이 다른 key 의 값에 `Read_failed` 를 남기고, 값이 없던 칸이면 key 없는 `Failed` 가 돼요. key 로 고르는 planner 14곳은 `Failed` 를 `needs_fetch` 에 넘겨요. 그래서 다시 해도 안 될 실패 뒤에는 다른 key 도 알림이나 r 전까지 읽지 않아요. 지금 main 도 값이 없던 칸에서는 같아요. 3.5 의 `Read_failed` 행을 넣기 전에 칸이 실패한 읽기의 key 를 알아야 해요. `keeper_context_store` 의 `tool_result`·`part_content`·`turn_flow` 와 `knowledge_store` 의 `memory_health_keeper`·`keeper_memory_journal` 도 key 를 data 에 둬요. 이 칸들의 실패는 칸이 든 읽기에 `settle` 해요. 2단계를 다시 열면 5.1의 조건대로 먼저 key를 칸 밖에 둬요. 어느 key의 읽기가 실패했는지 구분한 뒤 예약을 적용하고, 그 읽기에 온 알림으로 같은 key의 실패를 다시 읽을 수 있게 해요.
 - 2단계: 예약하지 않는 읽기는 알림을 담지 못해요. `invalidate` 는 `Idle` 을 그대로 두므로, 그 읽기의 최종 실패는 알림 뒤에도 최종이에요. `Read_failed` 행은 이 읽기들을 예약한 뒤에 넣어요.
 - 2단계: 쓰기 뒤의 다시 읽기 가운데 1e-2a 까지도 stale 로 두지 않던 자리는 그대로예요. provider 계정·integration, tool approval mode, 늦은 승인 시도예요. `Read_slot` 과 같이 쓰기 뒤 읽기를 봐요.
 - 2단계: executor 는 나가 있는 GET 과 같은 GET 을 뒤에 한 번 더 보내요(1절). 칸은 그 뒤 호출을 몰라요. `reserve` 는 살아 있는 앞 읽기를 두고, 그 답이 `settle` 로 읽기를 끝낸 뒤 뒤 호출이 나가요. 그 사이 온 알림은 값을 stale 로만 두고, 뒤 호출의 답이 fresh 로 덮어요. 뒤 호출을 칸에 적을지(앞 읽기의 답이 그 칸을 뒤 읽기로 넘김), executor 의 다시 보내기도 `step` 의 예약을 지나게 할지 `Read_slot` 과 같이 정해요.

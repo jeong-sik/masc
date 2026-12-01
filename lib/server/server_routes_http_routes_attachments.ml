@@ -522,14 +522,20 @@ let invalid_query message =
 ;;
 
 let etag_for_query ~(meta : Attachment_store.meta) (q : fetch_query) =
-  if q.poster || (meta.kind = Attachment_store.Video && q.target_format = Attachment_store.Force_png)
-  then Printf.sprintf "%s-poster-%d" meta.sha256 (Option.value q.max_px ~default:640)
-  else
-    match q.target_format, q.max_px with
-    | Attachment_store.Native_format, None -> meta.sha256
-    | Attachment_store.Force_png, None -> meta.sha256 ^ "-png"
-    | Attachment_store.Native_format, Some px -> Printf.sprintf "%s-max%d" meta.sha256 px
-    | Attachment_store.Force_png, Some px -> Printf.sprintf "%s-max%d-png" meta.sha256 px
+  let etag =
+    if q.poster || (meta.kind = Attachment_store.Video && q.target_format = Attachment_store.Force_png)
+    then Printf.sprintf "%s-poster-%d" meta.sha256 (Option.value q.max_px ~default:640)
+    else
+      match q.target_format, q.max_px with
+      | Attachment_store.Native_format, None -> meta.sha256
+      | Attachment_store.Force_png, None -> meta.sha256 ^ "-png"
+      | Attachment_store.Native_format, Some px -> Printf.sprintf "%s-max%d" meta.sha256 px
+      | Attachment_store.Force_png, Some px -> Printf.sprintf "%s-max%d-png" meta.sha256 px
+  in
+  if (q.poster || q.target_format = Attachment_store.Force_png)
+     && String.equal meta.mime_type "image/gif"
+  then etag ^ "-gif-canvas"
+  else etag
 ;;
 
 type byte_range_outcome =

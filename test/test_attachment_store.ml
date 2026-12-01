@@ -795,24 +795,68 @@ let test_extract_att_ids () =
    tool-dependent sub-cases are skipped there instead of failing. *)
 let image_transform_tools = [ "sips"; "magick"; "convert" ]
 
-let executable_on_path name =
-  let path =
-    match Sys.getenv_opt "PATH" with
-    | Some value -> value
-    | None -> ""
-  in
+let executable_path name =
+  let path = Option.value (Sys.getenv_opt "PATH") ~default:"" in
   String.split_on_char ':' path
-  |> List.exists (fun dir ->
+  |> List.find_map (fun dir ->
     if String.equal dir ""
-    then false
+    then None
     else (
+      let dir = if Filename.is_relative dir then Filename.concat (Sys.getcwd ()) dir else dir in
       let candidate = Filename.concat dir name in
       match Unix.access candidate [ Unix.X_OK ] with
-      | () -> not (Sys.is_directory candidate)
-      | exception Unix.Unix_error _ -> false))
+      | () when not (Sys.is_directory candidate) -> Some candidate
+      | () | exception Unix.Unix_error _ -> None))
 ;;
 
+let executable_on_path name = Option.is_some (executable_path name)
 let image_transform_tool_available () = List.exists executable_on_path image_transform_tools
+
+(* Two distinct 2x2 frames at offset (1,1) in a 4x4 logical GIF canvas. *)
+let offset_animated_gif =
+  "GIF89a\x04\x00\x04\x00\xf0\x00\x00\xff\x00\x00\x00\x00\x00"
+  ^ "\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+  ^ "\x21\xf9\x04\x00\x00\x00\x00\x00\x2c\x01\x00\x01\x00\x02\x00\x02\x00\x00\x02\x02\x84\x51\x00"
+  ^ "\x21\xf9\x04\x00\x00\x00\x00\x00\x2c\x01\x00\x01\x00\x02\x00\x02\x00\x80\x00\x00\xff\x00\x00\x00\x02\x02\x84\x51\x00\x3b"
+;;
+
+let test_gif_still_frame_fallback () =
+  let decoder_paths =
+    List.filter_map
+      (fun tool -> Option.map (fun path -> tool, path) (executable_path tool))
+      [ "magick"; "convert"; "ffmpeg" ]
+  in
+  if decoder_paths = []
+  then Printf.printf "SKIP GIF fallback: no ImageMagick or ffmpeg executable on PATH\n%!";
+  List.iter
+    (fun (tool, executable) ->
+      with_temp_base_path (fun base_path ->
+        let decoder_dir = Filename.concat base_path "decoder" in
+        Unix.mkdir decoder_dir 0o700;
+        Unix.symlink executable (Filename.concat decoder_dir tool);
+        let store = A.create ~base_path in
+        let meta =
+          A.put ~origin:A.User_upload ~created_by:"u" ~retention:A.Durable
+            store ~bytes:offset_animated_gif
+          |> Result.get_ok
+        in
+        let previous_path = Sys.getenv_opt "PATH" in
+        Unix.putenv "PATH" decoder_dir;
+        Fun.protect
+          ~finally:(fun () ->
+            match previous_path with
+            | Some value -> Unix.putenv "PATH" value
+            | None -> Unix.unsetenv "PATH")
+          (fun () ->
+            match A.get_image_derivative ~target_format:A.Force_png store ~meta
+                    ~raw_bytes:offset_animated_gif with
+            | Error err -> Alcotest.fail (tool ^ ": " ^ A.derivative_error_to_string err)
+            | Ok (mime, bytes) ->
+              Alcotest.(check string) (tool ^ " emits PNG") "image/png" mime;
+              Alcotest.(check (option (pair int int))) (tool ^ " preserves canvas")
+                (Some (4, 4)) (A.detect_image_dimensions bytes))))
+    decoder_paths
+;;
 
 let test_derivatives () =
   with_temp_base_path (fun base_path ->
@@ -1188,6 +1232,7 @@ let () =
         ; Alcotest.test_case "put_opaque binary preservation and fail-closed pin scan" `Quick test_put_opaque_and_fail_closed_pins
         ; Alcotest.test_case "extract_att_ids boundary scanning" `Quick test_extract_att_ids
         ; Alcotest.test_case "image derivatives and non-image refusal" `Quick test_derivatives
+        ; Alcotest.test_case "GIF still preview fallback preserves its canvas" `Quick test_gif_still_frame_fallback
         ; Alcotest.test_case "video MIME aliases, 50MiB limit, and ffmpeg poster frame" `Quick test_video_aliases_limits_and_poster
         ; Alcotest.test_case "byte range grammar and the bytes it names" `Quick test_byte_ranges
         ] )

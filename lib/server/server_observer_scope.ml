@@ -18,6 +18,15 @@ type stream_admission_error =
 
 let stream_config owner = owner.scope.config
 let stream_instance owner = owner.instance
+let response_headers ~instance =
+  Httpun.Headers.of_list
+    (Http_server_eio.Response.scoped_headers ()
+     @ Server_sse_headers.stream Revalidate
+     @ [ Sse_wire.instance_header, instance
+       ; Server_mcp_transport_http_headers.observer_idle_timeout_header,
+         string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms ])
+;;
+
 let stream_is_current owner =
   Mcp_server.Workspace_scope_epoch.equal owner.scope.epoch
     (Mcp_server.workspace_scope owner.state).epoch

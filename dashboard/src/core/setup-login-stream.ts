@@ -21,7 +21,7 @@ import {
 } from './auth'
 import { apiMutate, type ApiError } from './transport'
 import type { Result } from '../lib/result'
-import { readSse } from '../lib/sse-reader'
+import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
 
 export interface SetupLoginReceipt {
@@ -304,22 +304,8 @@ export async function streamSetupAccountLogin(params: {
       return { terminal: true, completed: false, loginId: null, error: msg }
     }
 
-    const contentType = res.headers.get('content-type') ?? ''
-    // Fallback if a proxy/test responded with a single JSON receipt
-    if (contentType.includes('application/json')) {
-      const payload: unknown = await res.json().catch(() => ({}))
-      const receipt = decodeSetupLoginReceipt(payload, params.integrationId)
-      currentLoginId = receipt.loginId || null
-      params.callbacks.onStarted?.(receipt)
-      if (receipt.status === 'complete' || receipt.status === 'completed') {
-        params.callbacks.onComplete?.(receipt)
-        return { terminal: true, completed: true, loginId: currentLoginId, error: null }
-      }
-      return { terminal: false, completed: false, loginId: currentLoginId, error: null }
-    }
-
-    if (!res.body) {
-      const msg = 'SSE 스트림 본문이 비어 있습니다.'
+    if (!isSseResponse(res)) {
+      const msg = '로그인 SSE 스트림을 받을 수 없습니다.'
       params.callbacks.onError?.(msg, null)
       return { terminal: true, completed: false, loginId: currentLoginId, error: msg }
     }

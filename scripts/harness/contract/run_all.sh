@@ -80,7 +80,7 @@ wait_for_mcp_initialize_ready() {
   fi
 
   while [[ "$(date +%s)" -lt "$deadline" ]]; do
-    local status raw normalized
+    local status normalized
     local body_file stderr_file
     body_file="$(mcp_mktemp_file "masc-contract-init-ready-${RANDOM:-0}-$$" ".json")"
     stderr_file="$(mcp_mktemp_file "masc-contract-ready-stderr" ".log")"
@@ -91,23 +91,24 @@ wait_for_mcp_initialize_ready() {
     if [[ -n "$auth_header_file" ]]; then
       headers+=( -H "@$auth_header_file" )
     fi
+    local header_file
+    header_file="$(mcp_mktemp_file "masc-contract-ready-headers")"
     status="$(
-      curl -sS -o "$body_file" -w '%{http_code}' --max-time 2 \
+      curl -sS -D "$header_file" -o "$body_file" -w '%{http_code}' --max-time 2 \
         -X POST "$mcp_url" \
         "${headers[@]}" \
         -d "$body" 2>"$stderr_file" || true
     )"
     last_status="$status"
     if [[ "$status" == "200" ]]; then
-      raw="$(cat "$body_file" 2>/dev/null || true)"
-      normalized="$(jsonrpc_normalize_response "$raw" 0 2>/dev/null || true)"
+      normalized="$(python3 "$ROOT_DIR/scripts/lib/mcp_http_wire.py" 0 --headers "$header_file" <"$body_file" 2>/dev/null || true)"
       if printf '%s' "$normalized" | jq -e '.result != null and .error == null' >/dev/null 2>&1; then
-        rm -f "$body_file" "$stderr_file" "$auth_header_file"
+        rm -f "$body_file" "$stderr_file" "$header_file" "$auth_header_file"
         return 0
       fi
       last_status="200-jsonrpc-error"
     fi
-    rm -f "$body_file" "$stderr_file"
+    rm -f "$body_file" "$stderr_file" "$header_file"
     sleep 1
   done
 

@@ -1,3 +1,4 @@
+import { isSseResponse, readSse } from '../lib/sse-reader'
 import { KeeperChatStreamEventSchema } from '../schemas/sse'
 // MASC Dashboard — Keeper operation messaging and SSE streaming
 
@@ -363,42 +364,18 @@ export async function answerKeeperToolApproval(
 
 // --- SSE streaming ---
 
-function parseSseFrames(chunk: string): { frames: string[]; rest: string } {
-  const normalized = chunk.replace(/\r\n/g, '\n')
-  const frames: string[] = []
-  let start = 0
-  for (;;) {
-    const split = normalized.indexOf('\n\n', start)
-    if (split < 0) {
-      return {
-        frames,
-        rest: normalized.slice(start),
-      }
-    }
-    frames.push(normalized.slice(start, split))
-    start = split + 2
-  }
-}
-
-function parseSseEvent(frame: string, onDecodeError?: (reason: string) => void): { event: KeeperChatStreamEvent; sequence?: number } | null {
-  const dataLines = frame
-    .split('\n')
-    .filter(line => line.startsWith('data:'))
-    .map(line => line.slice(5).trimStart())
-  if (dataLines.length === 0) return null
+function decodeKeeperStreamEvent(data: string, id: string | null, onDecodeError?: (reason: string) => void): { event: KeeperChatStreamEvent; sequence?: number } | null {
   try {
-    const ids = frame.split('\n').filter(line => line.startsWith('id:')).map(line => line.slice(3).trim())
-    if (ids.length > 1) { onDecodeError?.('Keeper stream frame has duplicate event identity.'); return null }
     let sequence: unknown
     try {
-      sequence = ids.length ? JSON.parse(ids[0]!) : undefined
+      sequence = id !== null ? JSON.parse(id) : undefined
     } catch {
       onDecodeError?.('Keeper stream frame has invalid event identity.'); return null
     }
     if (sequence !== undefined && (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 0)) {
       onDecodeError?.('Keeper stream frame has invalid event identity.'); return null
     }
-    const parsed = KeeperChatStreamEventSchema.safeParse(JSON.parse(dataLines.join('\n')))
+    const parsed = KeeperChatStreamEventSchema.safeParse(JSON.parse(data))
     if (!parsed.success) { onDecodeError?.('A Keeper stream frame does not match the protocol.'); return null }
     return { event: parsed.data,
       ...(typeof sequence === 'number' ? { sequence } : {}) }
@@ -621,52 +598,20 @@ export async function streamKeeperMessage(
     }
   }
 
-  if (!res.body) {
-    throw new Error('스트리밍 응답 본문 사용 불가')
+  if (!isSseResponse(res)) {
+    throw new Error('SSE 스트림을 받을 수 없습니다.')
   }
 
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
-      const { frames, rest } = parseSseFrames(buffer)
-      buffer = rest
-      for (const frame of frames) {
-        const parsed = parseSseEvent(frame, onDecodeError)
-        if (!parsed) continue
-        const { event, sequence } = parsed
-        if (sequence === undefined) onEvent(event)
-        else onEvent(event, sequence)
-        if (isTerminalKeeperStreamEvent(event)) {
-          try {
-            await reader.cancel()
-          } catch {
-            // Ignore stream cancellation errors after terminal events.
-          }
-          return { terminal: true }
-        }
-      }
-      if (done) break
-    }
-    const tail = buffer.trim()
-    if (tail) {
-      const parsed = parseSseEvent(tail, onDecodeError)
-      if (parsed) {
-        const { event, sequence } = parsed
-        if (sequence === undefined) onEvent(event)
-        else onEvent(event, sequence)
-        if (isTerminalKeeperStreamEvent(event)) return { terminal: true }
-      }
-    }
-    // Connection closed without RUN_FINISHED / RUN_ERROR: mid-stream cut.
-    return { terminal: false }
-  } finally {
-    reader.releaseLock()
-  }
+  let terminal = false
+  await readSse(res.body, (_name, data, id) => {
+    const parsed = decodeKeeperStreamEvent(data, id, onDecodeError)
+    if (!parsed) return
+    const { event, sequence } = parsed
+    if (sequence === undefined) onEvent(event)
+    else onEvent(event, sequence)
+    terminal = isTerminalKeeperStreamEvent(event)
+  }, { signal, until: () => terminal })
+  return { terminal }
 }
 
 function parseKeeperChatOperation(value: unknown): KeeperChatOperation {

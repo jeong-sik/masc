@@ -28,16 +28,8 @@ let is_invalidation (event : Sse.external_event) =
 ;;
 
 let response_headers owner =
-  Httpun.Headers.of_list
-    (Http_server_eio.Response.scoped_headers ()
-     @ [ "content-type", "text/event-stream"; "cache-control", "no-cache"
-       ; "connection", "close"; "x-accel-buffering", "no"
-       ; Sse_wire.instance_header, Server_observer_scope.stream_instance owner
-       ; Server_mcp_transport_http_headers.observer_idle_timeout_header,
-         string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms ])
+  Server_observer_scope.response_headers ~instance:(Server_observer_scope.stream_instance owner)
 ;;
-
-let data_frame json = "data: " ^ Yojson.Safe.to_string json ^ "\n\n"
 
 let serve ~sw ~clock ~owner ~request reqd =
   let config = Server_observer_scope.stream_config owner in
@@ -71,8 +63,8 @@ let serve ~sw ~clock ~owner ~request reqd =
           let result = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
             read_snapshot ~config ~request ~now:(Time_compat.now ()))) in
           match result with
-          | Error detail -> ignore (send (data_frame (`Assoc ["error", `String detail])))
-          | Ok snapshot -> if send (data_frame snapshot.json) then wait snapshot.next_change_at
+          | Error detail -> ignore (send (Sse_wire.format_event_yojson (`Assoc ["error", `String detail])))
+          | Ok snapshot -> if send (Sse_wire.format_event_yojson snapshot.json) then wait snapshot.next_change_at
       and wait deadline =
         let remaining = max 0.0 (deadline -. Time_compat.now ()) in
         let action = Eio.Fiber.first

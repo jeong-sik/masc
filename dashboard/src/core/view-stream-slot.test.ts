@@ -1,3 +1,5 @@
+import { observerHeaders } from '../../fixtures/observer/headers'
+import { OBSERVER_INSTANCE_HEADER } from '../lib/observer-protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from '@preact/signals'
 import {
@@ -8,7 +10,6 @@ import {
   setSingleUserToken,
 } from './auth'
 import {
-  OBSERVER_SSE_INSTANCE_HEADER,
   extractObserverTopics,
   getObserverSseInstanceId,
   markStreamGap,
@@ -16,7 +17,7 @@ import {
   observerConnected,
   observerLastEventId,
   observerSseInstanceId,
-  parseSseBlock,
+  observerFrame,
   resetObserverStateForTests,
   resolveObserverEndpoint,
   startObserverStream,
@@ -180,7 +181,7 @@ describe('core/observer & core/time-window', () => {
     const preview = { type: 'keeper_turn_preview_changed', name: 'alpha', observation: { owner_key: 'owner', preview: { revision: 3 } } }
     const send = async (...payloads: unknown[]) => {
       const body = payloads.map((data) => `data: ${JSON.stringify(data)}\n\n`).join('')
-      await startObserverStream({ fetchImpl: async () => new Response(body), autoReconnect: false })
+      await startObserverStream({ fetchImpl: async () => new Response(body, { headers: observerHeaders }), autoReconnect: false })
     }
     await send(preview, preview, { jsonrpc: '2.0', method: 'notifications/message', params: observation })
     await Promise.all([gateRead(), fleetRead()])
@@ -220,14 +221,14 @@ describe('core/observer & core/time-window', () => {
   })
 
   it('parses SSE frames and transitions provenance to STREAM_GAP on observer_resync_required', async () => {
-    const parsed = parseSseBlock('id: 99\nevent: board_changed\ndata: {"type":"board_changed"}\n')
+    const parsed = observerFrame('board_changed', '{"type":"board_changed"}', '99')
     expect(parsed?.id).toBe('99')
     expect(parsed?.event).toBe('board_changed')
 
     // JSON-RPC framed notifications/board carrying params.type or params.event_type
-    const jsonRpcFrame = parseSseBlock(
-      'id: 100\nevent: message\ndata: {"jsonrpc":"2.0","method":"notifications/board","params":{"type":"board_changed","event_type":"post_created"}}\n',
-    )!
+    const jsonRpcFrame = observerFrame(
+      'message', '{"jsonrpc":"2.0","method":"notifications/board","params":{"type":"board_changed","event_type":"post_created"}}', '100',
+    )
     expect(extractObserverTopics(jsonRpcFrame)).toEqual(
       expect.arrayContaining(['notifications/board', 'board_changed', 'post_created']),
     )
@@ -309,6 +310,37 @@ describe('core/observer & core/time-window', () => {
     expect(syncSpy).toHaveBeenCalledWith(CROSSHAIR_SYNC_KEY)
   })
 
+  it('resumes /mcp with its issuing instance and rejects an unscoped response before dispatch', async () => {
+    authSession.value = {
+      kind: 'single_user_local', mode: 'single_user', tokenPresent: true, workspaceId: 'default',
+      authMethods: { google: false, github: false, dev_token: false },
+    }
+    const frames = vi.fn()
+    const unsubscribe = subscribeObserverFrames(frames)
+    const connect = (headers: HeadersInit, id: number) => {
+      const fetchImpl: typeof fetch = vi.fn(async (_url, init) => {
+        const requested = new Headers(init?.headers)
+        if (id > 1) {
+          expect(requested.get('last-event-id')).toBe(String(id - 1))
+          expect(requested.get(OBSERVER_INSTANCE_HEADER)).toBe('test-observer')
+        }
+        return new Response(`id: ${id}\ndata: {}\n\n`, { headers })
+      })
+      return startObserverStream({ fetchImpl, autoReconnect: false })
+    }
+    try {
+      await connect(observerHeaders, 1)
+      await connect({ ...observerHeaders, 'x-masc-sse-replay': 'resumed' }, 2)
+      expect(observerLastEventId.value).toBe('2')
+      await connect({ 'Content-Type': 'text/event-stream' }, 3)
+      expect(frames).toHaveBeenCalledTimes(2)
+      expect(observerLastEventId.value).toBeNull()
+      expect(viewProvenance.value).toBe('STREAM_GAP')
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it('captures x-masc-sse-instance-id response header from observer stream, clears it on EOF/idle-timeout and sessionEpoch bump', async () => {
     let streamCtrl!: ReadableStreamDefaultController<Uint8Array>
     const stream = new ReadableStream<Uint8Array>({
@@ -323,8 +355,8 @@ describe('core/observer & core/time-window', () => {
         return new Response(stream, {
           status: 200,
           headers: {
-            'Content-Type': 'text/event-stream',
-            [OBSERVER_SSE_INSTANCE_HEADER]: 'rt-inst-8935.epoch-4',
+            ...observerHeaders,
+            [OBSERVER_INSTANCE_HEADER]: 'rt-inst-8935.epoch-4',
           },
         })
       }
@@ -363,8 +395,8 @@ describe('core/observer & core/time-window', () => {
       fetchImpl: vi.fn(async () => new Response(openStream, {
         status: 200,
         headers: {
-          'Content-Type': 'text/event-stream',
-          [OBSERVER_SSE_INSTANCE_HEADER]: 'rt-inst-8935.epoch-5',
+          ...observerHeaders,
+          [OBSERVER_INSTANCE_HEADER]: 'rt-inst-8935.epoch-5',
         },
       })) as unknown as typeof fetch,
       autoReconnect: false,
@@ -386,9 +418,9 @@ describe('core/observer & core/time-window', () => {
     expect(viewProvenance.value).toBe('STREAM_GAP')
 
     // 2. extractObserverTopics extracts server dataset, topic, payload.topic + maps aliases
-    const dsFrame = parseSseBlock(
-      'event: workspace_dataset_changed\ndata: {"dataset":"provider_standing","type":"keeper_row_changed","topic":"scheduled_automation","payload":{"topic":"keeper_tool_approval_mode_changed"}}\n',
-    )!
+    const dsFrame = observerFrame(
+      'workspace_dataset_changed', '{"dataset":"provider_standing","type":"keeper_row_changed","topic":"scheduled_automation","payload":{"topic":"keeper_tool_approval_mode_changed"}}',
+    )
     expect(extractObserverTopics(dsFrame)).toEqual(
       expect.arrayContaining([
         'workspace_dataset_changed',
@@ -418,7 +450,7 @@ describe('core/observer & core/time-window', () => {
       })
       return new Response(stream, {
         status: 200,
-        headers: { 'Content-Type': 'text/event-stream' },
+        headers: observerHeaders,
       })
     })
 
@@ -440,6 +472,82 @@ describe('core/observer & core/time-window', () => {
     expect(calls).toBe(2)
     expect(observerConnected.value).toBe(true)
     expect(viewProvenance.value).toBe('LIVE SSE')
+  })
+
+  it('retries a malformed first observer handshake with no cursor', async () => {
+    authSession.value = {
+      kind: 'single_user_local', mode: 'single_user', tokenPresent: true,
+      authMethods: { google: false, github: false, dev_token: false }, workspaceId: 'default',
+    }
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('', { headers: { 'Content-Type': 'text/event-stream' } }))
+      .mockResolvedValueOnce(new Response(new ReadableStream(), { headers: observerHeaders }))
+    vi.useFakeTimers()
+    try {
+      await startObserverStream({ fetchImpl: fetchMock })
+      expect(viewProvenance.peek()).toBe('STREAM_GAP')
+      await vi.advanceTimersByTimeAsync(999)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).has('Last-Event-ID')).toBe(false)
+      expect(observerConnected.peek()).toBe(true)
+    } finally {
+      resetObserverStateForTests()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a server retry floor beyond a single browser timer and cancels it on epoch change', async () => {
+    authSession.value = {
+      kind: 'single_user_local', mode: 'single_user', tokenPresent: true,
+      authMethods: { google: false, github: false, dev_token: false }, workspaceId: 'default',
+    }
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('retry: 2147483650\n\n', { headers: observerHeaders }))
+    vi.useFakeTimers()
+    try {
+      await startObserverStream({ fetchImpl: fetchMock })
+      await vi.advanceTimersByTimeAsync(2_147_483_648)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      bumpSessionEpoch()
+      await vi.advanceTimersByTimeAsync(5)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      resetObserverStateForTests()
+      vi.useRealTimers()
+    }
+  })
+
+  it('honors the server retry hint and increases the delay across failed reconnects', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('retry: 3000\n\n', { headers: observerHeaders }))
+      .mockImplementation(async () => new Response(null, { status: 503 }))
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      authMethods: { google: false, github: false, dev_token: false },
+      workspaceId: 'default',
+    }
+
+    vi.useFakeTimers()
+    try {
+      await startObserverStream({ fetchImpl: fetchMock })
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(3_999)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchMock).toHaveBeenCalledTimes(4)
+    } finally {
+      resetObserverStateForTests()
+      vi.useRealTimers()
+    }
   })
 
   it('does not coalesce post-invalidation reconnect fetch into stale in-flight request or clear invalidation on stale arrival', async () => {
@@ -517,7 +625,7 @@ describe('core/observer & core/time-window', () => {
     expect(postObs.kind === 'value' && postObs.data).toBe('post-invalidation-payload')
     expect(postObs.kind === 'value' && postObs.stale).toBe(false)
   })
-  it('enforces x-masc-observer-idle-timeout-ms, clears sseInstanceId on idle timeout, and expands new runtime/addon topic aliases', async () => {
+  it('enforces x-masc-sse-idle-timeout-ms, clears sseInstanceId on idle timeout, and expands new runtime/addon topic aliases', async () => {
     const stalledStream = new ReadableStream<Uint8Array>({
       start() { /* intentionally never emits or closes */ },
     })
@@ -532,9 +640,9 @@ describe('core/observer & core/time-window', () => {
       fetchImpl: vi.fn(async () => new Response(stalledStream, {
         status: 200,
         headers: {
-          'Content-Type': 'text/event-stream',
-          [OBSERVER_SSE_INSTANCE_HEADER]: 'inst-idle-1',
-          'x-masc-observer-idle-timeout-ms': '25',
+          ...observerHeaders,
+          [OBSERVER_INSTANCE_HEADER]: 'inst-idle-1',
+          'x-masc-sse-idle-timeout-ms': '25',
         },
       })) as unknown as typeof fetch,
       autoReconnect: false,
@@ -543,9 +651,9 @@ describe('core/observer & core/time-window', () => {
     expect(observerSseInstanceId.value).toBeNull()
     expect(viewProvenance.value).toBe('STREAM_GAP')
 
-    const frame = parseSseBlock(
-      'event: workspace_dataset_changed\ndata: {"datasets":["runtime_resolved","lane_addon_asks_changed","gate_connector_changed","ide_presence","model_metrics"]}\n',
-    )!
+    const frame = observerFrame(
+      'workspace_dataset_changed', '{"datasets":["runtime_resolved","lane_addon_asks_changed","gate_connector_changed","ide_presence","model_metrics"]}',
+    )
     expect(extractObserverTopics(frame)).toEqual(
       expect.arrayContaining(['runtime', 'provider_usage', 'lane_addon', 'connectors', 'clients', 'keeper_costs']),
     )
@@ -598,7 +706,7 @@ describe('core/observer & core/time-window', () => {
     await startObserverStream({
       fetchImpl: async () => new Response(stream, {
         status: 200,
-        headers: { 'Content-Type': 'text/event-stream' },
+        headers: observerHeaders,
       }),
       autoReconnect: false,
     })

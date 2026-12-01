@@ -55,12 +55,8 @@ val handle_ag_ui_events :
 
     {1 Boot-time fast path}
 
-    When [deps.get_runtime_result ()] returns [Error] (runtime not
-    yet bootstrapped), the handler skips fiber spawn and logs at
-    {!Log.Server.debug}.  The HTTP response is already in flight at
-    this point — clients see a stream that emits the prime event
-    and any replay events but no live updates.  The client SDK is
-    expected to retry on stream end.
+    If the runtime is unavailable, the handler unregisters this client
+    and closes the response with an empty body.
 
     {1 Keepalive interval}
 

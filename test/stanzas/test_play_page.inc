@@ -12,7 +12,8 @@
 
 (rule
  (alias runtest-test_play_page_client)
- (deps test_play_page_client.cjs ../lib/server/server_routes_http_routes_play_page.ml)
+ (deps test_play_page_client.cjs ../lib/server/server_routes_http_routes_play_page.ml
+       ../dashboard/src/lib/sse-wire.mjs)
  (action (run node --test %{dep:test_play_page_client.cjs})))
 
 (alias

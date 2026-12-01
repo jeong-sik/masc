@@ -39,6 +39,7 @@ from typing import Any, Callable, Iterable
 SCRIPT_PATH = pathlib.Path(__file__).resolve()
 REPO_ROOT = SCRIPT_PATH.parents[3]
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
+from mcp_http_wire import response_for
 
 from recorded_tool_outcome import RecordedCallOutcome, recorded_call_outcome  # noqa: E402
 
@@ -572,32 +573,6 @@ class McpClient:
         self._request_id += 1
         return self._request_id
 
-    def _decode_response(self, body: bytes, request_id: int) -> dict[str, Any]:
-        raw = body.decode("utf-8", errors="replace")
-        stripped = raw.strip()
-        if stripped.startswith("{"):
-            value = json.loads(stripped)
-            if not isinstance(value, dict):
-                raise AcceptanceError("MCP response is not a JSON object")
-            return value
-        candidates: list[dict[str, Any]] = []
-        for line in raw.splitlines():
-            if not line.startswith("data:"):
-                continue
-            payload = line[5:].strip()
-            if not payload or payload == "[DONE]":
-                continue
-            try:
-                value = json.loads(payload)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(value, dict):
-                candidates.append(value)
-        for value in reversed(candidates):
-            if value.get("id") == request_id:
-                return value
-        raise AcceptanceError("MCP SSE response had no matching JSON-RPC payload")
-
     def request(
         self,
         method: str,
@@ -631,6 +606,7 @@ class McpClient:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                response_headers = response.headers.items()
                 body = response.read()
                 session_id = response.headers.get("Mcp-Session-Id")
                 if session_id:
@@ -697,7 +673,10 @@ class McpClient:
                     _rate_limit_retries=_rate_limit_retries,
                 )
             raise AcceptanceError(f"MCP transport failed: {error}") from error
-        value = self._decode_response(body, request_id)
+        try:
+            value = response_for(body, response_headers, request_id)
+        except ValueError as error:
+            raise AcceptanceError(f"Invalid MCP response: {error}") from error
         if value.get("error") is not None:
             error_value = value["error"]
             starting_up = (

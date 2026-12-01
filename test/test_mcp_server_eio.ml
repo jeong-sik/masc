@@ -3590,32 +3590,6 @@ let test_handle_request_method_not_found () =
 
   cleanup_dir base_path
 
-(* The dashboard-ws.v1 methods are gone: they are unknown methods, where they
-   used to answer Invalid Request for want of a WebSocket session. *)
-let test_handle_request_dashboard_methods_are_not_found () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let clock = Eio.Stdenv.clock env in
-  Eio.Switch.run @@ fun sw ->
-  let base_path = temp_dir () in
-  let state = Mcp_eio.For_testing.create_state ~base_path () in
-  List.iter
-    (fun method_ ->
-      let request =
-        Yojson.Safe.to_string
-          (`Assoc
-            [
-              ("jsonrpc", `String "2.0");
-              ("id", `Int 242);
-              ("method", `String method_);
-              ("params", `Assoc []);
-            ])
-      in
-      let response = Mcp_eio.handle_request ~sender:Mcp_eio.Unadmitted ~clock ~sw state request in
-      Alcotest.(check int) (method_ ^ " is not found") (-32601) (error_code_exn response))
-    [ "dashboard/hello"; "dashboard/subscribe"; "dashboard/unsubscribe"; "dashboard/ping" ];
-  cleanup_dir base_path
-
 let test_handle_request_tools_list_rejects_empty_cursor () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5218,8 +5192,6 @@ let eio_tests = [
     test_handle_request_tools_call_internal_keeper_runtime_rejects_unknown_execute;
   "handle invalid json", `Quick, test_handle_request_invalid_json;
   "handle method not found", `Quick, test_handle_request_method_not_found;
-  "handle dashboard/* methods are not found", `Quick,
-    test_handle_request_dashboard_methods_are_not_found;
   (* TRPG tool tests removed — modules archived *)
   "explicit agent_name not overridden", `Quick, test_execute_tool_explicit_agent_name_not_overridden;
   "tool-domain agent_name does not reuse bound nickname", `Quick,

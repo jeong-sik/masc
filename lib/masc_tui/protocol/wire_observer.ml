@@ -5,44 +5,8 @@ let ( let* ) = Result.bind
 
 let observer_stream_path = "/mcp?sse_kind=observer"
 
-let initialize_request_body ~client_version =
-  Yojson.Safe.to_string
-    (`Assoc
-      [
-        ("jsonrpc", `String "2.0");
-        ("id", `Int 1);
-        ("method", `String "initialize");
-        ( "params"
-        , `Assoc
-            [
-              ("protocolVersion", `String "2025-06-18");
-              ("capabilities", `Assoc []);
-              ( "clientInfo"
-              , `Assoc
-                  [
-                    ("name", `String "masc-tui");
-                    ("version", `String client_version);
-                  ] );
-            ] );
-      ])
-
-let session_header = "mcp-session-id"
-
-let session_id_of_headers headers =
-  match
-    List.find_map
-      (fun (name, value) ->
-        if String.equal (String.lowercase_ascii name) session_header then
-          Some (String.trim value)
-        else None)
-      headers
-  with
-  | Some id when not (String.equal id "") -> Ok id
-  | Some _ | None ->
-      Error "initialize answered without an Mcp-Session-Id header"
-
 type handshake_result = {
-  handshake : Sse_wire.observer_handshake option;
+  handshake : Sse_wire.observer_handshake;
   identity : Sse_wire.observer_identity option;
   needs_cold_resync : bool;
 }
@@ -55,10 +19,9 @@ let validate_handshake ~cursor ~headers =
       | Error detail -> Error (Sse_wire.Invalid_observer_response detail)
       | Ok identity ->
           let needs_cold_resync =
-            match handshake with
-            | None -> Option.is_some cursor
-            | Some { replay = Fresh | Resumed; _ } -> false
-            | Some { replay = Resumed_after_gap _ | Reset _; _ } -> true
+            match handshake.replay with
+            | Fresh | Resumed -> false
+            | Resumed_after_gap _ | Reset _ -> true
           in
           Ok { handshake; identity; needs_cold_resync })
 
@@ -201,7 +164,6 @@ type event =
   | Runtime_config_changed
   | Internal_agent_runs_changed of Sse_event.Internal_agent_runs.registry
   | Transport_health_snapshot
-  | Ignored_legacy of string
   | Other of string
 
 type decoded =
@@ -212,13 +174,6 @@ type delivery = {
   cursor : int option;
   decoded : decoded;
 }
-
-let is_legacy_stripped_type t =
-  String.starts_with ~prefix:"msx_" t
-  || String.starts_with ~prefix:"msx:" t
-  || String.starts_with ~prefix:"keeper_skill_activation" t
-  || String.equal t "skill_catalog_published"
-  || String.equal t "installation_asks_changed"
 
 let is_lane_addon_event_type t =
   String.starts_with ~prefix:"lane_addon" t
@@ -307,8 +262,6 @@ let decode_agent_core json =
   let* event_type = required_nonblank_string json "event_type" in
   if is_lane_addon_event_type event_type then
     Ok (Dataset_changed Dataset_lane_addons)
-  else if String.starts_with ~prefix:"msx" event_type then
-    Ok (Ignored_legacy event_type)
   else
     let* at_unix = required_finite_float json "ts_unix" in
     let* agent = optional_nonblank_string json "agent_name" in
@@ -352,7 +305,6 @@ let decode_internal_agent_runs json =
 let decode_typed_event type_name json =
   if is_lane_addon_event_type type_name then
     Ok (Dataset_changed Dataset_lane_addons)
-  else if is_legacy_stripped_type type_name then Ok (Ignored_legacy type_name)
   else if String.starts_with ~prefix:"agent_core:" type_name then
     decode_agent_core json
   else if String.equal type_name Sse_event.Internal_agent_runs.event_type then
@@ -579,10 +531,7 @@ let event_of_json json =
           let* params = required_object_field json "params" in
           let* post_id = optional_nonblank_string params "post_id" in
           Ok (Board_changed { post_id })
-      | Ok None, Ok (Some other_method) ->
-          if is_legacy_stripped_type other_method then
-            Ok (Ignored_legacy other_method)
-          else Ok (Other other_method)
+      | Ok None, Ok (Some other_method) -> Ok (Other other_method)
       | Ok None, Ok None -> Error "observer event carries neither type nor method"
       | Error _ as err, _ | _, (Error _ as err) -> err)
   | bad -> field_type_error "observer event" "a JSON object" bad

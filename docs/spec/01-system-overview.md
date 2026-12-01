@@ -197,4 +197,3 @@ MASC의 현재 canonical front door는 3가지다.
 | OQ-SYS-001 | Sub-library 경계를 어디까지 세분화할 것인가? | `lib/keeper/`, `lib/server/` | Open |
 | OQ-SYS-002 | HTTP/2 h2c를 기본 transport로 전환할 시점은? | `lib/server/server_bootstrap_http.ml` | Closed: 경로 표가 하나라 전환할 것이 없다. 브라우저와 cloudflared 는 TLS 리스너 8938 의 ALPN 으로 HTTP/2 를 고르고, h2c 는 prior-knowledge 클라이언트용으로 8935 에 남는다. |
 | OQ-SYS-003 | MASC와 `packages/agent_core` 사이의 장기 경계는 어떻게 유지할 것인가? | `packages/agent_core/`, `lib/keeper/` | Open |
-| OQ-SYS-004 | Multi-protocol transport(SSE/WebSocket) 중 어디를 canonical으로 수렴할 것인가? | `lib/sse.ml` | Closed: WebSocket MCP(`/ws`)와 gRPC 가 없어져 이벤트 스트림은 SSE 하나다. |

@@ -60,7 +60,7 @@ type resolved_document_request =
     [sw] is the server-lifetime switch (LSP processes + their reader
     fibers are spawned on it).  Per-connection reclamation is explicit
     via {!disconnect} rather than switch teardown, because under the
-    Gluten upgrade model ({!Server_mcp_transport_ws.respond_and_drive_upgrade})
+    Gluten upgrade model ({!Server_websocket_upgrade.respond_and_drive_upgrade})
     the upgrade handler cannot block to hold a per-connection switch
     open. *)
 (** Per-language LSP health (task-1691). A language is [Connected] once its
@@ -1233,11 +1233,11 @@ let add_routes ~transport_sw:sw ~clock router =
                     auto-replies to pings, so [on_message] receives a complete
                     LSP message and a violation surfaces as on_close/on_error. *)
                  (match
-                    Server_mcp_transport_ws.respond_and_drive_upgrade
+                    Server_websocket_upgrade.respond_and_drive_upgrade
                       ~upgrade
                       ~reqd
-                      ~max_message:(Server_mcp_transport_ws.max_inbound_message_bytes ())
-                      ~max_frame:(Server_mcp_transport_ws.max_inbound_frame_bytes ())
+                      ~max_message:(Server_websocket_upgrade.max_inbound_message_bytes ())
+                      ~max_frame:(Server_websocket_upgrade.max_inbound_frame_bytes ())
                       ~handler:(fun wsd ->
                         Log.Server.info "LSP WebSocket connected from %s" origin;
                         let cs =

@@ -167,7 +167,7 @@ let sanitize_event_traced (value : event) : event =
 
 
 let format_sse_event_data ~seq data =
-  Printf.sprintf "id: %d\nevent: activity\ndata: %s\n\n" seq data
+  Sse_wire.format_event ~id:seq ~event_type:"activity" data
 
 
 (* ================================================================ *)

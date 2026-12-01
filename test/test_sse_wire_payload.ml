@@ -16,6 +16,8 @@ let test_payload_framing_roundtrip () =
        |> Sse_wire.data_payloads_of_stream)) [ ""; "hello"; "one\ntwo"; "one\n" ]
 
 let test_fields_are_literal () =
+  check (list string) "all payload lines stay in one event" ["a\nb\n\nevent: other"]
+    (Sse_wire.format_event "a\rb\r\n\revent: other" |> Sse_wire.data_payloads_of_stream);
   check (list string) "no leading-whitespace or case normalization" [ " value" ]
     (Sse_wire.data_payloads_of_stream
        " data:ignored\nData:ignored\ndata:  value\n\n");
@@ -27,9 +29,9 @@ let test_observer_replay_headers () =
   let open Sse_wire in
   let ordinary = { instance_id = "process-a"; replay = Resumed } in
   check bool "valid metadata round trips" true
-    (decode_observer_response (observer_response_headers ordinary) = Ok (Some ordinary));
-  check bool "an old peer without metadata remains distinguishable" true
-    (decode_observer_response [] = Ok None);
+    (decode_observer_response (observer_response_headers ordinary) = Ok ordinary);
+  check bool "observer requires replay metadata" true
+    (Result.is_error (decode_observer_response []));
   List.iter (fun headers ->
     check bool "ambiguous or contradictory metadata is rejected" true
       (Result.is_error (decode_observer_response headers)))
@@ -60,11 +62,11 @@ let test_observer_replay_headers () =
   check bool "the next event id is a future-cursor reset" true
     (ahead.replay = Reset Cursor_ahead && ahead_cursor = None);
   check bool "the future-cursor reset round trips" true
-    (decode_observer_response (observer_response_headers ahead) = Ok (Some ahead));
+    (decode_observer_response (observer_response_headers ahead) = Ok ahead);
   let resumed = observer_response_headers ordinary in
   let requested = Some { instance_id = "process-a"; event_id = 50 } in
   check bool "a matching requested cursor can resume" true
-    (validate_observer_response ~cursor:requested resumed = Ok (Some ordinary));
+    (validate_observer_response ~cursor:requested resumed = Ok ordinary);
   check bool "a fresh request cannot be answered as resumed" true
     (Result.is_error (validate_observer_response ~cursor:None resumed));
   check bool "another process cannot resume this cursor" true
@@ -118,7 +120,7 @@ let test_observer_cursor_recovery () =
     | Error (Invalid_observer_response detail) -> failf "%s: rejected: %s" label detail
     | Ok _ -> failf "%s: accepted a response before retry" label
   in
-  retry "unadvertised replay" [];
+  retry "missing replay headers" [];
   retry "unscoped reset" (headers "reset-unscoped-cursor");
   retry "incomplete replay metadata" [ "x-masc-sse-instance-id", "process-a" ];
   retry "duplicate replay metadata"

@@ -111,10 +111,6 @@ val protocol_version_from_body : string -> string option
 (** Re-export of
     {!Mcp_transport_protocol.protocol_version_from_body}. *)
 
-val request_force_json_response : Httpun.Request.t -> bool
-(** Re-export of
-    {!Server_mcp_transport_http_headers.request_force_json_response}. *)
-
 val classify_mcp_accept :
   Httpun.Request.t -> Mcp_transport_protocol.Http_negotiation.accept_mode
 (** Re-export of
@@ -138,9 +134,3 @@ val should_use_sse_for_body :
   bool
 (** Re-export of
     {!Server_mcp_transport_http_headers.should_use_sse_for_body}. *)
-
-val force_json_response : bool
-(** Re-export of
-    {!Server_mcp_transport_http_headers.force_json_response}.
-    [true] iff [MASC_FORCE_JSON_RESPONSE]
-    is set at module init. *)

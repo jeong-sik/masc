@@ -1,7 +1,7 @@
 (** WebSocket upgrade helper tests: the RFC 6455 handshake accept proof,
     upgrade request scrutiny and the inbound size caps. *)
 
-module Ws = Server_mcp_transport_ws
+module Ws = Server_websocket_upgrade
 
 let test_sha1_produces_20_bytes () =
   let result = Agent_core_sha1.raw_digest_string "test" in

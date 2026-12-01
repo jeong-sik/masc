@@ -38,28 +38,13 @@ let input_response_error_status =
       | Keeper_owner.Response_commit_unconfirmed _) -> `Internal_server_error
 ;;
 
-let github_login_stream_headers origin =
-  Httpun.Headers.of_list
-    ([ "content-type", "text/event-stream"
-     ; "cache-control", "no-cache"
-     ; "connection", "close"
-     ; "x-accel-buffering", "no"
-     ]
-     @ Server_auth.cors_headers origin)
-;;
-
 let github_login_stream_request_headers req =
   Httpun.Headers.of_list
-    ([ "content-type", "text/event-stream"
-     ; "cache-control", "no-cache"
-     ; "connection", "close"
-     ; "x-accel-buffering", "no"
-     ]
-     @ Server_auth.admitted_cors_headers req)
+    (Server_sse_headers.stream Revalidate @ Server_auth.admitted_cors_headers req)
 ;;
 
 let github_login_stream_frame event json =
-  Printf.sprintf "event: %s\ndata: %s\n\n" event (Yojson.Safe.to_string json)
+  Sse_wire.format_event_yojson ~event_type:event json
 ;;
 
 (* A response that did not take the frame is closed, so [is_closed] reports it
@@ -1566,7 +1551,7 @@ let parse_bulk_directive_json json =
   | None -> Error "missing \"action\" field"
 
 module For_testing = struct
-  let github_login_stream_headers = github_login_stream_headers
+  let github_login_stream_request_headers = github_login_stream_request_headers
   let github_login_stream_frame = github_login_stream_frame
   let respond_config_refusal = respond_config_refusal
 

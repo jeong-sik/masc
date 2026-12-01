@@ -1,3 +1,4 @@
+import { observerHeaders } from '../../../fixtures/observer/headers'
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -183,7 +184,7 @@ describe('the Keepers workspace between two reads of the turns', () => {
       const url = String(input)
       if (url === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream' } })
+          { headers: observerHeaders })
       }
       if (url.includes('/api/v1/gate/keepers')) return Response.json({ keepers: [row('alpha-one'), row('beta-two')] })
       if (url.includes('/api/v1/keepers/turns')) {

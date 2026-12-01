@@ -21,6 +21,7 @@ val admit_stream :
 
 val stream_config : stream_owner -> Workspace.config
 val stream_instance : stream_owner -> string
+val response_headers : instance:string -> Httpun.Headers.t
 val stream_is_current : stream_owner -> bool
 val await_stream_replaced : stream_owner -> unit
 (** The owner captures the server state and immutable scope together. Test

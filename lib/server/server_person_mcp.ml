@@ -352,7 +352,7 @@ let initialize ~id params =
     P.make_response
       ~id
       (`Assoc
-          [ "protocolVersion", `String (P.negotiate_legacy_protocol_version requested)
+          [ "protocolVersion", `String (P.negotiate_initialize_version requested)
           ; "serverInfo", Mcp_server.server_info
           ; "capabilities", capabilities
           ])

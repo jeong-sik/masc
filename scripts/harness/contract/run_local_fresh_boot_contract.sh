@@ -33,33 +33,6 @@ header_value() {
   ' "$header_file"
 }
 
-normalize_json() {
-  local src="$1"
-  local dest="$2"
-  python3 - "$src" "$dest" <<'PY'
-import json
-import sys
-
-src, dest = sys.argv[1], sys.argv[2]
-text = open(src, encoding="utf-8").read()
-payload = None
-stripped = text.lstrip()
-if stripped.startswith("{") or stripped.startswith("["):
-    payload = text
-else:
-    for line in text.splitlines():
-        if line.startswith("data: "):
-            payload = line[6:]
-            break
-if payload is None:
-    raise SystemExit(f"no JSON payload found in {src}")
-obj = json.loads(payload)
-with open(dest, "w", encoding="utf-8") as fh:
-    json.dump(obj, fh, indent=2, ensure_ascii=False, sort_keys=True)
-    fh.write("\n")
-PY
-}
-
 require_command() {
   local cmd="$1"
   if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -248,7 +221,7 @@ if [[ "$init_code" != "200" ]]; then
   exit 1
 fi
 
-normalize_json "$INIT_BODY" "$INIT_JSON"
+python3 "$ROOT_DIR/scripts/lib/mcp_http_wire.py" 1 --headers "$INIT_HEADERS" <"$INIT_BODY" >"$INIT_JSON"
 if ! assert_initialize_contract "$INIT_JSON"; then
   echo "FAIL: initialize payload contract mismatch" >&2
   cat "$INIT_JSON" >&2 || true
@@ -298,7 +271,7 @@ if [[ "$tools_code" != "200" ]]; then
   exit 1
 fi
 
-normalize_json "$TOOLS_BODY" "$TOOLS_JSON"
+python3 "$ROOT_DIR/scripts/lib/mcp_http_wire.py" 2 --headers "$TOOLS_HEADERS" <"$TOOLS_BODY" >"$TOOLS_JSON"
 if ! assert_tools_list_contract "$TOOLS_JSON"; then
   echo "FAIL: tools/list payload contract mismatch" >&2
   cat "$TOOLS_JSON" >&2 || true

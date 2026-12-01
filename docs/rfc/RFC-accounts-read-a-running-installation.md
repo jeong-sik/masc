@@ -72,7 +72,7 @@ flowchart LR
 ### 3.1 `Reader` 자격
 
 - `agent_role` 에 `Reader` 를, 권한에 `CanReadShared` 를 더한다. `Reader` 는 `CanReadShared` 하나만 가진다. `Worker`, `Player` 는 가지지 않고, `Admin` 은 모든 권한을 가지니 이것도 가진다. `Reader` 의 나머지 권한은 하나씩 거짓으로 적는다.
-- 그래서 `CanReadShared` 가 아닌 권한을 요구하는 기존 경로는 모두 `Reader` 를 거절한다. `/mcp` 와 WebSocket 도 그렇다.
+- 그래서 `CanReadShared` 가 아닌 권한을 요구하는 기존 경로는 모두 `Reader` 를 거절한다. `/mcp` 도 그렇다.
 - shared 경로는 기존 `Token_permission CanReadShared` 로 등록한다. 새 경로 종류를 만들지 않는다. 이 종류는 auth 가 켜져 있고 token 이 필수일 때만, 자격에 묶인 bearer 로 연다(`Server_auth.authorize_token_bound_permission_request`). 자격 없음과 auth 를 끈 설치는 strict 여부와 상관없이 거절한다. 그래서 이 경로는 원본이 이미 auth 가 켜진 설치에서만 열린다. `require_token` 이 켜진 원본은 token 없는 요청을 `Token_required` 로 거절한다.
 - 응답은 부르는 자격으로 달라지지 않는다. `Admin` token 을 넣어도 고른 것만 나간다.
 - 발급은 새 명령이 한다. 이름은 `shared-reader` 로 고정하고, 만료 없는 token 을 권한 0600 인 token file 에 쓴다. 같은 이름의 다른 역할 자격이 있으면 거절한다. 다시 부르면 token 을 바꾼다.

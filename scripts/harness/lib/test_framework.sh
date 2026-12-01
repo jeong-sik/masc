@@ -2,7 +2,6 @@
 # Shared test framework for MCP contract harness scripts.
 #
 # Source this file after setting MCP_URL and other env vars.
-# Depends on: jsonrpc_sse.sh (auto-sourced)
 
 : "${MCP_URL:=http://127.0.0.1:8935/mcp}"
 : "${CURL_RETRY_COUNT:=4}"
@@ -20,53 +19,8 @@ require_cmd() {
 }
 
 _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=scripts/harness/jsonrpc_sse.sh
-source "${_HARNESS_DIR}/jsonrpc_sse.sh"
 # shellcheck source=scripts/harness/lib/mcp_jsonrpc.sh
 source "${_HARNESS_DIR}/lib/mcp_jsonrpc.sh"
-
-# Contract harness validates MCP semantics, not h2c prior-knowledge support.
-# Use normal HTTP negotiation here so the suite doesn't hang when the server
-# speaks HTTP/1.1 on localhost.
-# POST a JSON body to the MCP endpoint with retry logic.
-# Includes mcp-session-id header when MCP_SESSION_ID is set.
-# Usage: curl_post_mcp '{"jsonrpc":"2.0",...}'
-curl_post_mcp() {
-  local body="$1"
-  local attempt=1
-  local output=""
-  local auth_token
-  auth_token="$(mcp_default_auth_token)"
-  local auth_header_file=""
-  if [ -n "$auth_token" ]; then
-    auth_header_file="$(_mcp_auth_header_file "$auth_token")" || auth_header_file=""
-  fi
-  local -a headers=(
-    -H 'Content-Type: application/json'
-    -H 'Accept: application/json, text/event-stream'
-  )
-  if [ -n "$MCP_SESSION_ID" ]; then
-    headers+=( -H "mcp-session-id: $MCP_SESSION_ID" )
-  fi
-  if [ -n "$auth_header_file" ]; then
-    headers+=( -H "@$auth_header_file" )
-  fi
-  while [ "$attempt" -le "$CURL_RETRY_COUNT" ]; do
-    if output="$(curl -sS -m "$CURL_TIMEOUT_SEC" -X POST "$MCP_URL" \
-      "${headers[@]}" \
-      -d "$body" 2>/dev/null)"; then
-      rm -f "$auth_header_file"
-      printf "%s" "$output"
-      return 0
-    fi
-    if [ "$attempt" -lt "$CURL_RETRY_COUNT" ]; then
-      sleep "$CURL_RETRY_DELAY_SEC"
-    fi
-    attempt=$((attempt + 1))
-  done
-  rm -f "$auth_header_file"
-  return 1
-}
 
 initialize_mcp_session() {
   local headers_file body_file auth_header_file=""
@@ -135,10 +89,8 @@ call_tool() {
   local id="$1"
   local name="$2"
   local args_json="$3"
-  local raw
   ensure_mcp_session
-  raw="$(curl_post_mcp "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args_json}}")"
-  jsonrpc_normalize_response "$raw" "$id"
+  mcp_call_tool "$id" "$name" "$args_json"
 }
 
 extract_text() {

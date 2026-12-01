@@ -12,7 +12,7 @@ build:
 dashboard:
 	cd dashboard && pnpm install --frozen-lockfile && pnpm run build
 
-# Dashboard dev server (Vite HMR, proxies /api + /sse to MASC :8935)
+# Dashboard dev server (Vite HMR, proxies /api + /mcp to MASC :8935)
 dev-dashboard:
 	cd dashboard && pnpm dev
 

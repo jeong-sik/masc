@@ -171,7 +171,7 @@
 
 (rule
  (alias runtest-test_dashboard_observation_quota)
- (deps test_dashboard_observation_quota.py ../bin/main_eio.exe
+ (deps test_dashboard_observation_quota.py ../scripts/lib/mcp_http_wire.py ../bin/main_eio.exe
   ../scripts/fixtures/release-evidence/runtime.toml)
  (action (run python3 %{dep:test_dashboard_observation_quota.py} --binary %{dep:../bin/main_eio.exe})))
 
@@ -3085,7 +3085,7 @@
 
 (rule
  (alias runtest-test_keeper_checkpoint_smoke)
- (deps test_keeper_checkpoint_smoke.py ../scripts/keeper-first-turn-smoke.py
+ (deps test_keeper_checkpoint_smoke.py ../scripts/keeper-first-turn-smoke.py ../scripts/lib/mcp_http_wire.py
   ../apps/fixtures/keeper_chat/agui_frames.json)
  (action (run python3 %{dep:test_keeper_checkpoint_smoke.py})))
 
@@ -3462,7 +3462,6 @@
 
 (include stanzas/test_trajectory_next_round_concurrent.inc)
 
-(include stanzas/test_transport_bridge_seal.inc)
 
 (include stanzas/test_work_as_heartbeat.inc)
 
@@ -4682,6 +4681,7 @@
   ../scripts/analyze-keeper-execute-failures.sh
   ../scripts/audit-keeper-fleet-readiness.py
   ../scripts/bench-web-tools.py
+  ../scripts/lib/mcp_http_wire.py
   ../scripts/board-slo-extractor.sh
   ../scripts/capture-dashboard-screenshots.py
   ../scripts/keeper-production-readiness-gate.py
@@ -5664,3 +5664,9 @@
 (include stanzas/test_shared_board_routes.inc)
 
 (include stanzas/test_shared_source.inc)
+
+
+(rule
+ (alias runtest)
+ (deps ../scripts/tests/test_mcp_http_wire.py ../scripts/lib/mcp_http_wire.py)
+ (action (run python3 -I %{dep:../scripts/tests/test_mcp_http_wire.py})))

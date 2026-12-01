@@ -265,7 +265,7 @@ let test_turn_scoped_capability_and_protocol () =
   check int "subsequent protocol header is required" 400 missing_protocol_header.status;
   let mismatched_protocol_header =
     request
-      ~protocol_version:"2024-11-05"
+      ~protocol_version:"2025-06-18"
       ~sw
       ~net:env#net
       ~endpoint

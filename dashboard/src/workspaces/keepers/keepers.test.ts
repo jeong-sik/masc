@@ -1,3 +1,4 @@
+import { observerHeaders } from '../../../fixtures/observer/headers'
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
@@ -504,7 +505,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       if (url === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream' } })
+          { headers: observerHeaders })
       }
       if (url.includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
       if (url.includes('/api/v1/keepers/turns')) {
@@ -566,7 +567,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       if (url === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream' } })
+          { headers: observerHeaders })
       }
       if (url.includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
       if (url.includes('/api/v1/keepers/turns')) {
@@ -1175,7 +1176,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       if (url === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start(c) { observerCtrl = c } }), {
-          headers: { 'Content-Type': 'text/event-stream' },
+          headers: observerHeaders,
         })
       }
       if (url.includes('/chat/operations')) {
@@ -1224,16 +1225,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const json = (data: unknown) => new Response(JSON.stringify(data), {
       headers: { 'Content-Type': 'application/json' },
     })
-    const stream = (ready: (controller: ReadableStreamDefaultController<Uint8Array>) => void) =>
+    const stream = (ready: (controller: ReadableStreamDefaultController<Uint8Array>) => void, headers = { 'Content-Type': 'text/event-stream' }) =>
       new Response(new ReadableStream({ start: ready }), {
-        headers: { 'Content-Type': 'text/event-stream' },
+        headers,
       })
     let queue = queuedOperations()
     const messages: object[] = [{ id: 'before', role: 'assistant', content: 'Stored before opening', ts: 1 }]
     let queueReads = 0
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') return stream((c) => { observer = c })
+      if (url === '/mcp?sse_kind=observer') return stream((c) => { observer = c }, observerHeaders)
       if (url.includes('/chat/history/page')) {
         const response = json({ messages })
         if (holdHistory) return new Promise<Response>((resolve) => {
@@ -1354,7 +1355,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream' } })
+          { headers: observerHeaders })
       }
       if (String(input).endsWith('/api/v1/keepers/turns')) return Response.json({ keepers: rows })
       return Response.json({ operations: [], messages: [], rows: [] })
@@ -1417,7 +1418,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream' } })
+          { headers: observerHeaders })
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
@@ -1478,7 +1479,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream' } })
+          { headers: observerHeaders })
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
@@ -1527,7 +1528,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream' } })
+          { headers: observerHeaders })
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
@@ -1599,7 +1600,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream' } })
+          { headers: observerHeaders })
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
@@ -1650,15 +1651,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const heldEarlierReads: { signal?: AbortSignal | null; release: () => void }[] = []
     const json = (data: unknown) =>
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    const stream = (onStart: (controller: ReadableStreamDefaultController<Uint8Array>) => void) =>
+    const stream = (onStart: (controller: ReadableStreamDefaultController<Uint8Array>) => void, headers = { 'Content-Type': 'text/event-stream' }) =>
       new Response(new ReadableStream<Uint8Array>({ start: onStart }), {
         status: 200,
-        headers: { 'Content-Type': 'text/event-stream' },
+        headers,
       })
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') return stream((c) => { observer = c })
+      if (url === '/mcp?sse_kind=observer') return stream((c) => { observer = c }, observerHeaders)
       if (url.includes('/chat/history/page')) {
         if (url.includes('cursor=cur-1')) {
           return json({
@@ -3248,7 +3249,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    const { container, getByLabelText, findByRole } = render(
+    const { container, getByLabelText, getByRole, findByRole } = render(
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
@@ -3268,6 +3269,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.input(input, { target: { value: 'Follow-up queued mid-stream' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(streamCalls.length).toBe(2))
+    await waitFor(() => expect(getByRole('button', { name: 'Queue ↵' }).hasAttribute('disabled')).toBe(false))
     expect(streamCalls[1]!.message).toBe('Follow-up queued mid-stream')
     expect(firstAborted).toBe(false)
 
@@ -3551,7 +3553,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       if (url === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (c) => { observer = c } }), {
-          headers: { 'Content-Type': 'text/event-stream' },
+          headers: observerHeaders,
         })
       }
       if (url.includes('/chat/history/page')) {
@@ -3755,7 +3757,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       if (url === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (c) => { observer = c } }), {
-          headers: { 'Content-Type': 'text/event-stream' },
+          headers: observerHeaders,
         })
       }
       if (url.includes('/chat/history/page')) {
@@ -3821,7 +3823,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       if (url === '/mcp?sse_kind=observer') {
         return new Response(new ReadableStream({ start: (c) => { observer = c } }), {
-          headers: { 'Content-Type': 'text/event-stream' },
+          headers: observerHeaders,
         })
       }
       if (url.includes('/chat/history/page')) {

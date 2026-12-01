@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,8 +19,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# Zero-filled stand-ins for the three C-BIOS ROMs and one cartridge, as sizes
-# in bytes. Paths are inside the worker's /state volume.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from mcp_http_wire import response_for
+
+
+# Zero-filled stand-ins for the C-BIOS ROMs and cartridge, keyed by worker volume path.
 MSX_FIXTURE_CART = 'fixture.rom'
 MSX_FIXTURE_FILES = (
     ('/state/.masc/msx/bios/cbios_main_msx2.rom', 32768),
@@ -101,21 +105,8 @@ class Host:
             session = response.headers.get('Mcp-Session-Id')
             if session:
                 self.session = session
-            if 'text/event-stream' in response.headers.get('Content-Type', ''):
-                value = None
-                event = []
-                for raw in response:
-                    line = raw.decode().rstrip('\r\n')
-                    if line.startswith('data:'):
-                        event.append(line[5:].lstrip())
-                    elif not line and event:
-                        item = json.loads('\n'.join(event))
-                        event = []
-                        if rpc_id is not None and item.get('id') == rpc_id:
-                            value = item
-                            break
-                if value is None:
-                    raise RuntimeError('SSE ended without matching response')
+            if rpc_id is not None and status == 200:
+                value = response_for(response, response.headers.items(), rpc_id)
             else:
                 body = response.read()
                 value = json.loads(body) if body else None

@@ -101,23 +101,12 @@ let body_tools_call_name body_str =
     | _ -> None
   with Yojson.Json_error _ -> None
 
-let session_cookie_headers = Server_mcp_transport_http_headers.session_cookie_headers
-
 let sse_headers = Server_mcp_transport_http_headers.sse_headers
 
 let sse_stream_headers = Server_mcp_transport_http_headers.sse_stream_headers
 
 let stream_post_sse_headers ~deps ~origin ~session_id ~protocol_version =
-  Httpun.Headers.of_list
-    ([
-        ("content-type", Http_negotiation.sse_content_type);
-        ("cache-control", "no-cache");
-        ("connection", "close");
-        ("x-accel-buffering", "no");
-      ]
-      @ session_cookie_headers protocol_version session_id
-      @ mcp_headers session_id protocol_version
-      @ deps.cors_headers origin)
+  Httpun.Headers.of_list (sse_stream_headers ~deps session_id protocol_version origin)
 
 (* A tools/call POST stream stays out of the SSE registry. Only its handler
    and keepalive fiber write it, both on the connection's domain, so it uses
@@ -162,9 +151,8 @@ let body_is_subscriptions_listen body_str =
   | Some ("subscriptions/listen", true) -> true
   | _ -> false
 
-(* The seat opens no server stream. Both kinds carry the workspace: the GET
-   agent stream receives task events through [Sse.broadcast], and a listen
-   stream carries resources/updated for workspace resources. *)
+(* The seat opens no server stream. The GET agent stream and the
+   subscription stream can carry workspace resource notifications. *)
 let profile_opens_server_stream = function
   | Full | Managed_agent | Operator_remote -> true
   | Seat -> false
@@ -213,8 +201,6 @@ let serve_subscriptions_listen ~deps ~origin ~session_id ~protocol_version
 
 let should_stream_post_tools_call request body_str accept_mode =
   should_use_sse_for_body request body_str accept_mode
-  && not force_json_response
-  && not (request_force_json_response request)
   && (not (request_uses_stateless_protocol request body_str)
       || (not (Mcp_transport_protocol.request_has_continuation_fields
                  (body_jsonrpc_params body_str))
@@ -287,7 +273,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
         Httpun.Headers.of_list
           (("content-length", string_of_int (String.length body))
           :: Server_mcp_transport_http_headers.sessionless_json_headers
-               ~deps protocol_version origin)
+               ~cors_headers:(deps.cors_headers origin) protocol_version)
       in
       let response = Httpun.Response.create ~headers `Bad_request in
       Http_reqd.respond_with_string reqd response body
@@ -551,8 +537,6 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                               in
                               let wants_sse =
                                 should_use_sse_for_body request body_str accept_mode
-                                && not force_json_response
-                                && not (request_force_json_response request)
                               in
                               if serves_subscriptions_listen ~profile body_str
                                  && (match response_json with
@@ -586,50 +570,6 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                 in
                                 Http_reqd.respond_with_string reqd
                                   (Httpun.Response.create ~headers status) body
-                              | None when wants_sse ->
-                                (match response_json with
-                                | `Null ->
-                                    let headers =
-                                      timed_headers
-                                        (("content-length", "0")
-                                        :: mcp_headers session_id protocol_version)
-                                    in
-                                    let response =
-                                      Httpun.Response.create ~headers `Accepted
-                                    in
-                                    Http_reqd.respond_with_string reqd response ""
-                                | json when Mcp_error_code.is_http_error_response json ->
-                                    let body = Yojson.Safe.to_string json in
-                                    let headers =
-                                      timed_headers
-                                        (("content-length",
-                                          string_of_int (String.length body))
-                                        :: json_headers ~deps session_id
-                                            protocol_version origin)
-                                    in
-                                    let response =
-                                      Httpun.Response.create ~headers `Bad_request
-                                    in
-                                    Http_reqd.respond_with_string reqd response
-                                      body
-                                | json ->
-                                    let event =
-                                      Sse.format_event ~event_type:"message"
-                                        (Yojson.Safe.to_string json)
-                                    in
-                                    let body = sse_prime_event () ^ event in
-                                    let headers =
-                                      timed_headers
-                                        (("content-length",
-                                          string_of_int (String.length body))
-                                        :: sse_headers ~deps session_id
-                                            protocol_version origin)
-                                    in
-                                    let response =
-                                      Httpun.Response.create ~headers `OK
-                                    in
-                                    Http_reqd.respond_with_string reqd response
-                                      body)
                               | None ->
                                 match response_json with
                                 | `Null ->
@@ -656,16 +596,25 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                     in
                                     Http_reqd.respond_with_string reqd response
                                       body
+                                | json when wants_sse ->
+                                    let event =
+                                      Sse.format_event ~event_type:"message"
+                                        (Yojson.Safe.to_string json)
+                                    in
+                                    let body = sse_prime_event () ^ event in
+                                    let headers =
+                                      timed_headers
+                                        (("content-length",
+                                          string_of_int (String.length body))
+                                        :: sse_headers ~deps session_id
+                                            protocol_version origin)
+                                    in
+                                    let response =
+                                      Httpun.Response.create ~headers `OK
+                                    in
+                                    Http_reqd.respond_with_string reqd response
+                                      body
                                 | json ->
-                                    (* Chunked first-flush.
-                                       Body bytes + Content-Type identical
-                                       to the non-chunked form; only the
-                                       framing changes (content-length →
-                                       transfer-encoding: chunked).
-                                       Well-behaved JSON clients are
-                                       unaffected; this opt-out can be
-                                       re-introduced via env knob if a
-                                       legacy client surface needs it. *)
                                     let body = Yojson.Safe.to_string json in
                                     let headers =
                                       timed_headers
@@ -704,8 +653,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                       ~protocol_version
                                       "Internal server error")))))))
 
-let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
-    request reqd =
+let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
   let request_authority = Server_request_authority.current_exn () in
   if not (deps.is_ready ()) then
     respond_not_ready ~deps request reqd
@@ -714,35 +662,39 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
   let requested_session_id = get_session_id_any request in
   let session_id = Mcp_session.get_or_generate requested_session_id in
   let protocol_version = get_protocol_version_for_session ~session_id request in
+  let session_kind = match sse_kind with
+    | `Observer -> Sse.Observer
+    | `Agent_stream -> Sse.Agent_stream
+  in
   let machine =
     match Server_machine_spectator.machine_of_request_target request.target with
     | Error _ as error -> error
     | Ok machine ->
         (match machine, sse_kind with
-         | Some _, (Sse.Agent_stream | Sse.Presence) ->
+         | Some _, `Agent_stream ->
              Error "the machine query requires an observer stream"
-         | None, (Sse.Agent_stream | Sse.Presence) -> Ok None
-         | (Some _ | None), Sse.Observer -> Ok machine)
+         | None, `Agent_stream -> Ok None
+         | (Some _ | None), `Observer -> Ok machine)
   in
   let browser =
     match Server_browser_spectator.scope_of_request_target request.target with
     | Error _ as error -> error
     | Ok browser ->
         (match browser, sse_kind with
-         | Some _, (Sse.Agent_stream | Sse.Presence) ->
+         | Some _, `Agent_stream ->
              Error "a browser query requires an observer stream"
-         | None, (Sse.Agent_stream | Sse.Presence) -> Ok None
-         | (Some _ | None), Sse.Observer -> Ok browser)
+         | None, `Agent_stream -> Ok None
+         | (Some _ | None), `Observer -> Ok browser)
   in
   let play =
     match Server_play_room_events.room_scope_of_request_target request.target with
     | Error _ as error -> error
     | Ok play ->
         (match play, sse_kind with
-         | Some _, (Sse.Agent_stream | Sse.Presence) ->
+         | Some _, `Agent_stream ->
              Error "a play query requires an observer stream"
-         | None, (Sse.Agent_stream | Sse.Presence) -> Ok None
-         | (Some _ | None), Sse.Observer -> Ok play)
+         | None, `Agent_stream -> Ok None
+         | (Some _ | None), `Observer -> Ok play)
   in
   match machine, browser, play with
   | Error detail, _, _ | _, Error detail, _ | _, _, Error detail ->
@@ -753,43 +705,25 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
   | Ok machine, Ok browser, Ok play ->
   let observer_scope =
     match sse_kind with
-    | Sse.Observer ->
+    | `Observer ->
       Option.map (fun state -> state, Mcp_server.workspace_scope state)
         (deps.get_server_state ())
-    | Sse.Agent_stream | Sse.Presence -> None
+    | `Agent_stream -> None
   in
   let scope_is_current () =
     match sse_kind, observer_scope with
-    | Sse.Observer, Some (state, scope) ->
+    | `Observer, Some (state, scope) ->
       Option.exists (fun current -> current == state) (deps.get_server_state ())
       && Mcp_server.Workspace_scope_epoch.equal scope.epoch
            (Mcp_server.workspace_scope state).epoch
-    | Sse.Observer, None -> false
-    | (Sse.Agent_stream | Sse.Presence), _ -> true
+    | `Observer, None -> false
+    | `Agent_stream, _ -> true
   in
   let base_path = match observer_scope with
     | Some (_, scope) -> scope.config.base_path
     | None -> deps.get_base_path ()
   in
-  let auth_result =
-    match profile with
-    | Full | Managed_agent ->
-        (match sse_kind with
-         | Sse.Observer | Sse.Presence ->
-             deps.verify_mcp_observer_stream_auth ~base_path request
-         | Sse.Agent_stream ->
-             deps.verify_mcp_auth ~base_path request)
-    | Operator_remote ->
-        deps.verify_operator_mcp_auth ~base_path request
-    (* No route reaches this arm: /mcp/play registers no GET, since
-       [profile_opens_server_stream Seat] is false. *)
-    | Seat ->
-        Error
-          { Server_mcp_transport_http_types.message =
-              "the seat endpoint offers no server stream"
-          ; auth_error_code = None
-          }
-  in
+  let auth_result = authenticate ~base_path request in
   let last_event_id = Server_mcp_transport_http_headers.get_last_event_id request in
   match validate_mcp_session_profile ~profile session_id with
   | Error msg ->
@@ -833,15 +767,15 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
           | Ok last_event_id ->
       let admission =
         match sse_kind, observer_scope with
-        | Sse.Observer, None -> Error `Not_ready
-        | Sse.Observer, Some (_, scope) ->
+        | `Observer, None -> Error `Not_ready
+        | `Observer, Some (_, scope) ->
           (match Server_auth.validate_read_workspace_precondition
                    ~config:scope.config request with
            | Ok Server_auth.Workspace_read_unbound -> Ok []
            | Ok Server_auth.Workspace_read_matched ->
              Ok [Workspace.read_precondition_admission_header]
            | Error error -> Error (`Workspace error))
-        | (Sse.Agent_stream | Sse.Presence), _ -> Ok []
+        | `Agent_stream, _ -> Ok []
       in
       let refuse_workspace error =
         let json, status = Server_auth.read_workspace_precondition_error_response error in
@@ -856,7 +790,7 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
        | Ok admission_headers ->
       let observer_handshake, last_event_id =
         match sse_kind with
-        | Sse.Observer ->
+        | `Observer ->
             (* Replay is retained by process and base path. A same-path
                workspace replacement must still reset the previous cursor. *)
             let instance_id =
@@ -871,16 +805,16 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
                 ~headers:(Httpun.Headers.to_list request.headers) ~last_event_id
             in
             Some handshake, cursor
-        | Sse.Agent_stream | Sse.Presence -> None, last_event_id
+        | `Agent_stream -> None, last_event_id
       in
       let observer_instance_id = Option.map
           (fun handshake -> handshake.Sse_wire.instance_id) observer_handshake in
       let standalone_observer_instance =
         match sse_kind, requested_session_id, observer_instance_id with
-        | Sse.Observer, None, Some instance -> Some instance
-        | Sse.Observer, None, None
-        | Sse.Observer, Some _, _
-        | (Sse.Agent_stream | Sse.Presence), _, _ -> None
+        | `Observer, None, Some instance -> Some instance
+        | `Observer, None, None
+        | `Observer, Some _, _
+        | `Agent_stream, _, _ -> None
       in
       let otel_transport_context = transport_context_of_reqd reqd in
       (match standalone_observer_instance with
@@ -890,9 +824,9 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
              remember_mcp_profile ~otel_transport_context session_id profile);
       let token =
         match sse_kind with
-        | Sse.Observer | Sse.Presence ->
+        | `Observer ->
             Server_auth.observer_sse_auth_token_from_request request
-        | Sse.Agent_stream ->
+        | `Agent_stream ->
             Server_auth.auth_token_from_request request
       in
       let auth = { Sse.config = base_path; token } in
@@ -1011,7 +945,7 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
                       check_standalone_observer_connect_guard ~observer_instance_id ~credential)
                     ~on_disconnect session_id ~last_event_id
                | None ->
-                 Sse.register_session_with_client ~kind:sse_kind ~auth ?observer_instance_id
+                 Sse.register_session_with_client ~kind:session_kind ~auth ?observer_instance_id
                     ~admit:(fun _credential -> check_sse_connect_guard session_id)
                     ~on_disconnect session_id ~last_event_id)
            with
@@ -1038,7 +972,7 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
               stop_sse_session_before ~client_id:client.id session_id;
               cleanup_previous ();
               refuse_workspace Workspace.Workspace_precondition_failed
-           | Ok (client, previous) when sse_kind = Sse.Observer && not (deps.is_ready ()) ->
+           | Ok (client, previous) when sse_kind = `Observer && not (deps.is_ready ()) ->
               Atomic.set previous_cleanup previous;
               Sse.unregister_if_current session_id client.id;
               stop_sse_session_before ~client_id:client.id session_id;
@@ -1050,10 +984,10 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
               let event_stream = client.event_stream in
               let attested_runtime =
                 match sse_kind, admission_headers with
-                | Sse.Observer, [receipt]
+                | `Observer, [receipt]
                   when receipt = Workspace.read_precondition_admission_header ->
                     Some (deps.get_runtime_result ())
-                | (Sse.Observer | Sse.Agent_stream | Sse.Presence), _ -> None
+                | (`Observer | `Agent_stream), _ -> None
               in
               (* Read after registering, which the live handoff below needs,
                  and before responding: an observer's response headers say
@@ -1062,7 +996,7 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
               let replay =
                 Option.map
                   (Sse.replay_after_for_session
-                     ?observer_instance_id ~client_id ~session_id ~kind:sse_kind)
+                     ?observer_instance_id ~client_id ~session_id ~kind:session_kind)
                   last_event_id
               in
               let observer_headers =
@@ -1088,13 +1022,13 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
                 | None | Some (Error _) -> []
                 | Some (Ok runtime) ->
                     (match sse_kind, observer_handshake, admission_headers, observer_scope with
-                     | Sse.Observer, Some _, [receipt], Some (_, scope)
+                     | `Observer, Some _, [receipt], Some (_, scope)
                        when receipt = Workspace.read_precondition_admission_header
                             && String.equal runtime.base_path scope.config.base_path ->
                          Sse_wire.observer_identity_headers
                            { version = Build_version.current
                            ; binary_commit = Build_identity.embedded_commit }
-                     | (Sse.Observer | Sse.Agent_stream | Sse.Presence), _, _, _ -> [])
+                     | (`Observer | `Agent_stream), _, _, _ -> [])
               in
               let stream_headers =
                 let headers = sse_stream_headers ~deps session_id protocol_version origin in
@@ -1118,7 +1052,7 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
               if not (scope_is_current ()) then begin
                 Sse.unregister_if_current session_id client_id;
                 refuse_workspace Workspace.Workspace_precondition_failed
-              end else if sse_kind = Sse.Observer && not (deps.is_ready ()) then begin
+              end else if sse_kind = `Observer && not (deps.is_ready ()) then begin
                 Sse.unregister_if_current session_id client_id;
                 respond_not_ready ~deps request reqd
               end else (
@@ -1218,24 +1152,33 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = Sse.Agent_stream)
               session_id client_count Sse.max_clients))))))))
 
 
-let handle_get_operator_mcp ~deps request reqd =
-  let request_authority = Server_request_authority.current_exn () in
-  let session_id = Mcp_session.get_or_generate (get_session_id_any request) in
-  let protocol_version = get_protocol_version_for_session ~session_id request in
-  let base_path = deps.get_base_path () in
-  match deps.verify_operator_mcp_auth ~base_path request with
-  | Error failure ->
-      respond_mcp_auth_error
-        ~deps
-        ~request_authority
-        ~endpoint:(get_endpoint_label Operator_remote)
-        request
-        reqd
-        ~session_id
-        ~protocol_version
-        failure
-  | Ok _ ->
-      handle_get_mcp ~deps ~profile:Operator_remote request reqd
+let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = `Agent_stream) request reqd =
+  let serve authenticate =
+    serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd
+  in
+  match profile with
+  | Full | Managed_agent ->
+      serve (match sse_kind with
+        | `Observer -> deps.verify_mcp_observer_stream_auth
+        | `Agent_stream -> deps.verify_mcp_auth)
+  | Operator_remote ->
+      (* Authorize this route before reporting readiness or session errors. *)
+      let authorized_base = deps.get_base_path () in
+      (match deps.verify_operator_mcp_auth ~base_path:authorized_base request with
+       | Error failure ->
+           let request_authority = Server_request_authority.current_exn () in
+           let session_id = Mcp_session.get_or_generate (get_session_id_any request) in
+           let protocol_version = get_protocol_version_for_session ~session_id request in
+           respond_mcp_auth_error ~deps ~request_authority
+             ~endpoint:(get_endpoint_label profile) request reqd ~session_id
+             ~protocol_version failure
+       | Ok principal ->
+           serve (fun ~base_path request ->
+             if String.equal base_path authorized_base then Ok principal
+             else deps.verify_operator_mcp_auth ~base_path request))
+  | Seat ->
+      serve (fun ~base_path:_ _ ->
+        Error { message = "the seat endpoint offers no server stream"; auth_error_code = None })
 
 let verify_delete_session_owner ~(principal : Auth.request_principal) ~session_id =
   match Session.McpSessionStore.peek session_id with
@@ -1288,7 +1231,7 @@ let handle_delete_mcp ~deps ?(profile = Full) request reqd =
         Httpun.Headers.of_list
           (("content-length", string_of_int (String.length body))
           :: Server_mcp_transport_http_headers.sessionless_json_headers
-               ~deps protocol_version origin)
+               ~cors_headers:(deps.cors_headers origin) protocol_version)
       in
       let response = Httpun.Response.create ~headers `Bad_request in
       Http_reqd.respond_with_string reqd response body

@@ -300,28 +300,11 @@ let rec until predicate = if not (predicate ()) then (Eio.Fiber.yield ();until p
 
 (* The shared transport streams a 200 reply as SSE when the request accepts
    text/event-stream, as it does on HTTP/1.1; the reply is the last message. *)
-let json_of_reply reply =
-  let body = read_complete reply in
-  let is_sse =
-    match H2.Headers.get reply.response.H2.Response.headers "content-type" with
-    | Some value -> String.starts_with ~prefix:"text/event-stream" value
-    | None -> false
-  in
-  if is_sse
-  then (
-    match
-      List.rev
-        (List.filter_map
-           (fun line ->
-             if String.starts_with ~prefix:"data: " line
-             then Some (String.sub line 6 (String.length line - 6))
-             else None)
-           (String.split_on_char '\n' body))
-    with
-    | [] -> fail "SSE reply carried no data line"
-    | last :: _ -> Yojson.Safe.from_string last)
-  else Yojson.Safe.from_string body
-
+let json_of_reply ~id reply =
+  let headers = H2.Headers.to_list reply.response.H2.Response.headers in
+  match Protocol.decode_http_response ~id ~headers (read_complete reply) with
+  | Ok json -> json
+  | Error detail -> fail detail
 
 let test_actual_modern_admission_errors () =
   let make_handler ~gateway = gateway in
@@ -345,7 +328,7 @@ let test_actual_modern_admission_errors () =
       in
       let check_error label ~status ~code ~id reply =
         check int (label ^ " HTTP status") status (H2.Status.to_code reply.response.status);
-        let json = json_of_reply reply in
+        let json = json_of_reply ~id reply in
         check int (label ^ " JSON-RPC code") code
           Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_int);
         check bool (label ^ " request ID") true (Yojson.Safe.Util.member "id" json = id)
@@ -353,17 +336,16 @@ let test_actual_modern_admission_errors () =
       let discover id version = `Assoc
         [ "jsonrpc", `String "2.0"; "id", id; "method", `String "server/discover"
         ; "params", `Assoc [ "_meta", meta version ] ] in
-      (* The shared ingress refuses an unsupported mcp-protocol-version header
-         before it reads the body, with the HTTP/1.1 code and no request id. *)
       check_error "unsupported version" ~status:400
-        ~code:(Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_request) ~id:`Null
+        ~code:(Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Unsupported_protocol_version)
+        ~id:(`Int 81)
         (post ~header_version:"2099-01-01" ~method_:"server/discover"
            (discover (`Int 81) "2099-01-01"));
-      (* A supported header that disagrees with the body's own stateless
+      (* A supported header that disagrees with the body's
          revision is the mirror check's to refuse, and that check echoes the id. *)
       check_error "mismatched version" ~status:400 ~code:(-32020) ~id:(`Int 82)
         (post ~header_version:"2026-07-28" ~method_:"server/discover"
-           (discover (`Int 82) "DRAFT-2026-v1"));
+           (discover (`Int 82) "2025-11-25"));
       let unknown = `Assoc
         [ "jsonrpc", `String "2.0"; "id", `Int 83; "method", `String "unknown/method"
         ; "params", `Assoc [ "_meta", meta "2026-07-28" ] ] in
@@ -448,7 +430,7 @@ let test_modern_requests_ignore_legacy_session_state () =
         (H2.Status.to_code reply.response.status);
       check (option string) "modern response has no session header" None
         (H2.Headers.get reply.response.headers "mcp-session-id");
-      let json = json_of_reply reply in
+      let json = json_of_reply ~id:(`Int 91) reply in
       check bool "discovery succeeds" true
         (Yojson.Safe.Util.member "result" json <> `Null);
       for id = 92 to 94 do
@@ -461,7 +443,7 @@ let test_modern_requests_ignore_legacy_session_state () =
             ~body:(Yojson.Safe.to_string call) |> response in
         check int "stateless managed call receives a response" 200
           (H2.Status.to_code reply.response.status);
-        let json = json_of_reply reply in
+        let json = json_of_reply ~id:(`Int id) reply in
         check bool "managed call reached the tool" true
           (Yojson.Safe.Util.member "result" json <> `Null)
       done;

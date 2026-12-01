@@ -2,7 +2,6 @@ import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  OBSERVER_SSE_INSTANCE_HEADER,
   activeViewStreamKey,
   authSession,
   registerWorkspaceTargets,
@@ -14,7 +13,7 @@ import {
   setObserverSseInstanceId,
 } from '../../core'
 import { startObserverStream } from '../../core/observer'
-import { OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
+import { OBSERVER_INSTANCE_HEADER, OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { InfraWorkspace, type WorkspaceInspectPayload } from './index'
 
@@ -30,7 +29,7 @@ const TEST_LOG_INSTANCE = 'inst-live-infra.9'
 function logsSseHeaders(idleTimeoutMs = 30_000): Record<string, string> {
   return {
     'Content-Type': 'text/event-stream',
-    [OBSERVER_SSE_INSTANCE_HEADER]: TEST_LOG_INSTANCE,
+    [OBSERVER_INSTANCE_HEADER]: TEST_LOG_INSTANCE,
     [OBSERVER_IDLE_TIMEOUT_HEADER]: String(idleTimeoutMs),
   }
 }
@@ -697,7 +696,7 @@ describe('workspaces/infra', () => {
       const url = String(input)
       if (url.includes('/api/v1/dashboard/logs/stream')) {
         const hdrs = (init?.headers ?? {}) as Record<string, string>
-        seenStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_SSE_INSTANCE_HEADER] })
+        seenStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
         return pendingSseResponse()
       }
       if (url.includes('/api/v1/dashboard/logs')) {

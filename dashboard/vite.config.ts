@@ -178,7 +178,6 @@ export default defineConfig(({ command }) => {
             '/health': proxyTarget,
             '/api': proxyTarget,
             '/mcp': { target: proxyTarget, changeOrigin: true },
-            '/sse': { target: proxyTarget },
           },
         }
       : undefined,

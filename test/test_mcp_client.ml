@@ -234,13 +234,22 @@ let test_an_event_stream_answer_is_read () =
      fun _ ->
        response
          ~headers:[ ("content-type", "text/event-stream; charset=utf-8") ]
-         (Printf.sprintf "event: message\r\ndata: %s\r\n\r\n"
+         (Printf.sprintf "\239\187\191event: message\rdata: %s\r\r"
             (one_line tools_answer)));
   match Mcp_client.list_tools ~post client with
   | Ok tools -> check Alcotest.int "same answer, other framing" 2 (List.length tools)
   | Error err ->
       Alcotest.failf "an event stream was not read: %s"
         (Mcp_client.error_to_string err)
+
+let test_an_unterminated_reply_is_not_settled () =
+  let post, _, answer = recording () in
+  let client = connect_or_fail post answer in
+  answer := (fun _ -> response ~headers:[ "content-type", "text/event-stream" ]
+    ("data: " ^ one_line tools_answer ^ "\n"));
+  match Mcp_client.list_tools ~post client with
+  | Error (Mcp_client.Malformed _) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "accepted a stream without a complete reply"
 
 let test_a_stream_ignores_what_came_before_the_answer () =
   let post, _, answer = recording () in
@@ -1052,6 +1061,8 @@ let () =
             test_continuation_does_not_renew_the_deadline;
           Alcotest.test_case "an event stream answer is read" `Quick
             test_an_event_stream_answer_is_read;
+          Alcotest.test_case "EOF before reply dispatch" `Quick
+            test_an_unterminated_reply_is_not_settled;
           Alcotest.test_case "a stream ignores what came before the answer"
             `Quick test_a_stream_ignores_what_came_before_the_answer;
           Alcotest.test_case "a payload split across data lines is joined"

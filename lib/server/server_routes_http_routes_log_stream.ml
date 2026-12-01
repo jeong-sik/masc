@@ -1,16 +1,7 @@
 let stream_path = "/api/v1/dashboard/logs/stream"
 
 let response_headers ~instance =
-  Httpun.Headers.of_list
-    (Http_server_eio.Response.scoped_headers ()
-     @ [ "content-type", "text/event-stream"
-       ; "cache-control", "no-cache"
-       ; "connection", "close"
-       ; "x-accel-buffering", "no"
-       ; Sse_wire.instance_header, instance
-       ; Server_mcp_transport_http_headers.observer_idle_timeout_header,
-         string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms
-       ])
+  Server_observer_scope.response_headers ~instance
 ;;
 
 type frame =
@@ -50,8 +41,6 @@ let frame_json ~config (query : Server_logs_query.t) frame =
   | `Assoc fields -> `Assoc (("reset", `Bool frame.reset) :: fields)
   | other -> `Assoc [ "reset", `Bool frame.reset; "payload", other ]
 ;;
-
-let sse_frame json = "data: " ^ Yojson.Safe.to_string json ^ "\n\n"
 
 let worth_sending frame =
   frame.reset
@@ -126,5 +115,5 @@ let add_routes ~sw ~clock router =
            ~instance:(Server_observer_scope.stream_instance owner)
            ~current:(fun () -> Server_observer_scope.stream_is_current owner)
            ~replaced:(fun () -> Server_observer_scope.await_stream_replaced owner)
-           ~encode:(fun frame -> sse_frame (frame_json ~config query frame)))))
+           ~encode:(fun frame -> Sse_wire.format_event_yojson (frame_json ~config query frame)))))
 ;;

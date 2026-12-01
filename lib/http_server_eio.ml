@@ -956,6 +956,20 @@ module Router = struct
             | None -> unmatched ()))
     | None -> unmatched ()
 
+  let has_access router request access =
+    match resolve router request with
+    | `Matched route -> route.access = access
+    | `Not_found -> false
+    | `Method_not_allowed ->
+      let path = Request.path request in
+      let methods = Option.value ~default:[] (Hashtbl.find_opt router.exact_paths path) in
+      List.exists (fun meth ->
+        match method_routes router meth with
+        | None -> false
+        | Some routes ->
+          Option.exists (fun route -> route.access = access)
+            (Hashtbl.find_opt routes.exact_by_path path)) methods
+
   let dispatch router request reqd =
     match resolve router request with
     | `Matched route -> (

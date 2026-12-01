@@ -7282,6 +7282,19 @@ let apply_http_reply ~now (m : Model.t) reply =
         List.fold_left invalidate_reread_work_slot next.work (Cmd.flatten cmds)
       in
       ({ next with work }, cmds)
+  | Msg.Reply_mcp_action_refused { modal; reason } ->
+      let detail = Chat_transcript.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
+      let short = Masc_tui_term.Grapheme.truncate_to_width ~max_width:200 ~ellipsis:"..." detail in
+      let summary = Say.make ~ko:("요청 거절: " ^ short) ~en:("Request refused: " ^ short) in
+      let inline_modal = Option.map (fun (current : Model.inline_modal_state) ->
+          if current.submitting && Nav.equal_inline_action_kind current.kind modal
+          then { current with submitting = false; error = Some detail }
+          else current) m.inline_modal in
+      let incidents, _ =
+        Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix ~source:Health.Source_client_http
+          ~summary ~detail ~status:Health.Resolved m.incidents
+      in
+      Model.with_toast ~now ~level:Model.Toast_error summary { m with inline_modal; incidents }, []
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result = Error err } ->
       let touches_modal =
         match ack_scope with

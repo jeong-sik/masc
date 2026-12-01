@@ -191,7 +191,7 @@ module For_testing : sig
     receipt:Yojson.Safe.t option ->
     unit
 
-  val github_login_stream_headers : string -> Httpun.Headers.t
+  val github_login_stream_request_headers : Httpun.Request.t -> Httpun.Headers.t
   val github_login_stream_frame : string -> Yojson.Safe.t -> string
 
   val parse_resume_request :

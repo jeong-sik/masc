@@ -1,16 +1,9 @@
-(** Typed SSE Observer event and handshake decoder.
-
-    Built over {!Sse_wire} and {!Sse_event}, routing live [lane_addon*] events
-    into {!Dataset_lane_addons} while stripping dead legacy MSX and
-    skill-activation events into {!Ignored_legacy}. *)
+(** Typed SSE Observer event and handshake decoder. *)
 
 val observer_stream_path : string
-val initialize_request_body : client_version:string -> string
-val session_header : string
-val session_id_of_headers : (string * string) list -> (string, string) result
 
 type handshake_result = {
-  handshake : Sse_wire.observer_handshake option;
+  handshake : Sse_wire.observer_handshake;
   identity : Sse_wire.observer_identity option;
   needs_cold_resync : bool;
 }
@@ -166,7 +159,6 @@ type event =
   | Runtime_config_changed
   | Internal_agent_runs_changed of Sse_event.Internal_agent_runs.registry
   | Transport_health_snapshot
-  | Ignored_legacy of string
   | Other of string
 
 type decoded =

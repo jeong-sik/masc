@@ -337,7 +337,7 @@ let request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
       Masc_http_client.request ~clock ~timeout_sec
         ~max_body_bytes ~method_ ~url ~headers ?body ())
 
-let send_raw ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
+let send_response ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
     ?(max_body_bytes = default_max_body_bytes) ?extra_headers ?content_type
     ~method_ ?body ep ~path =
   match request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
@@ -345,7 +345,15 @@ let send_raw ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
   | Error failure ->
       Error
         (Transport (transport_error_of_failure ~path ~streaming:false failure))
-  | Ok resp -> classify_response ep ~status:resp.status ~body:resp.body
+  | Ok resp ->
+      classify_response ep ~status:resp.status ~body:resp.body
+      |> Result.map (fun _ -> resp)
+
+let send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ?content_type
+    ~method_ ?body ep ~path =
+  send_response ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ?content_type
+    ~method_ ?body ep ~path
+  |> Result.map (fun (resp : Masc_http_client.response) -> resp.body)
 
 let decode_body ~decode body =
   match Yojson.Safe.from_string body with
@@ -400,6 +408,10 @@ let get_raw_limited ~io ~clock ~max_body_bytes ep ~path =
           failed_connection failure (Error (Retry_after retry_in_seconds))
       | Timed_out _ | Idle_timed_out _ | Exchange_failed _ -> default_retry)
 
+let post_response ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path =
+  send_response ~io ~clock ?timeout_sec ?extra_headers ~content_type ~method_:`POST
+    ~body ep ~path
+
 let post_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path =
   send_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~method_:`POST
     ~body ep ~path
@@ -413,6 +425,12 @@ let delete_raw ~io ~clock ?timeout_sec ?extra_headers ?content_type ?body ep
   send_raw ~io ~clock ?timeout_sec ?extra_headers ?content_type ~method_:`DELETE
     ?body ep ~path
 
+let validate_event_stream ~status ~headers =
+  match status, Mcp_transport_protocol.Http_negotiation.response_media headers with
+  | 200, Some Event_stream -> Ok ()
+  | _, (Some Json | None) | _, Some Event_stream ->
+      Error (Printf.sprintf "expected HTTP 200 with text/event-stream (status %d)" status)
+
 let post_stream ~io ~clock ?(idle_timeout_sec = 120.0) ?header_timeout_sec
     ?(extra_headers = []) ~content_type ~body ~on_response ~on_chunk ep ~path =
   let url = build_url ep ~path in
@@ -421,14 +439,22 @@ let post_stream ~io ~clock ?(idle_timeout_sec = 120.0) ?header_timeout_sec
       ~extra:(("Accept", "text/event-stream") :: extra_headers)
       ~content_type ep
   in
-  let result =
+  let exception Invalid_event_stream of string in
+  let on_response ~status ~headers =
+    if is_success_status status then (
+      match validate_event_stream ~status ~headers with
+      | Ok () -> ()
+      | Error message -> raise (Invalid_event_stream message));
+    on_response ~status ~headers
+  in
+  match
     Io_domain.run io (fun () ->
         Masc_http_client.request_stream
           ~retention:Masc_http_client.Pool.Discard_body ~clock ~idle_timeout_sec
           ?header_timeout_seconds:header_timeout_sec ~method_:`POST ~url
           ~headers ~body ~on_response ~on_chunk ())
-  in
-  match result with
+  with
+  | exception Invalid_event_stream detail -> Error (Decode_error detail)
   | Error failure ->
       Error
         (Transport (transport_error_of_failure ~path ~streaming:true failure))

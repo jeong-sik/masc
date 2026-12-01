@@ -371,7 +371,7 @@ let handle_initialize_eio ?(profile = Full) id params =
   | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
   | Ok requested_version ->
     let protocol_version =
-      Mcp_transport_protocol.negotiate_legacy_protocol_version requested_version
+      Mcp_transport_protocol.negotiate_initialize_version requested_version
     in
        make_response
          ~id

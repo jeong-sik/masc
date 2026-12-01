@@ -21,17 +21,6 @@ val is_dashboard_spa_deep_link : string -> bool
     classification — pinning so the SPA fallback does not
     accidentally swallow API routes. *)
 
-(** {1 CORS} *)
-
-val cors_preflight_headers : string -> (string * string) list
-(** [cors_preflight_headers origin] returns the 4-header
-    CORS preflight response for [OPTIONS] requests:
-    [access-control-allow-origin] / [-allow-methods]
-    ([GET, POST, DELETE, OPTIONS]) / [-allow-headers] /
-    [-expose-headers] ([Mcp-Session-Id, Mcp-Protocol-Version]).
-    Pinned method set + exposed headers are the operator-visible
-    contract — runbook integrations key off these literals. *)
-
 (** {1 JSON-RPC error envelope} *)
 
 val json_rpc_error : Mcp_error_code.t -> string -> string

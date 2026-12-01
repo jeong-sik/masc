@@ -1,10 +1,12 @@
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 // @vitest-environment jsdom
 
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  OBSERVER_SSE_INSTANCE_HEADER,
+  acquireViewStream,
   activeViewStreamKey,
   authSession,
   bumpSessionEpoch,
@@ -225,7 +227,7 @@ describe('Runtime Efficiency coverage aggregation', () => {
   })
 })
 
-function pendingSseResponse(): Response {
+function pendingSseResponse(instance: string): Response {
   const stream = new ReadableStream<Uint8Array>({
     start() {
       // keep open until aborted
@@ -233,7 +235,7 @@ function pendingSseResponse(): Response {
   })
   return new Response(stream, {
     status: 200,
-    headers: { 'Content-Type': 'text/event-stream' },
+    headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: instance },
   })
 }
 
@@ -739,8 +741,8 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (url.includes('/stream')) {
         const hdrs = (init?.headers ?? {}) as Record<string, string>
-        sseCalls.push({ url, instanceHeader: hdrs[OBSERVER_SSE_INSTANCE_HEADER] })
-        return pendingSseResponse()
+        sseCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
+        return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
       if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
         keeperCostUrls.push(url)
@@ -1036,7 +1038,7 @@ describe('workspaces/runtime', () => {
       autoReconnect: false,
       fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({
         start(controller) { stream = controller },
-      }), { headers: { 'content-type': 'text/event-stream' } }),
+      }), { headers: observerHeaders }),
     })
 
     const notify = (status: 'completed' | 'failed') => {
@@ -1068,8 +1070,8 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (url.includes('/tool-metrics/series/stream')) {
         const hdrs = (init?.headers ?? {}) as Record<string, string>
-        toolStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_SSE_INSTANCE_HEADER] })
-        return pendingSseResponse()
+        toolStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
+        return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
       if (url.startsWith('/api/v1/dashboard/fusion-runs')) {
         return jsonResponse({
@@ -1513,11 +1515,11 @@ describe('workspaces/runtime', () => {
     let streamController: ReadableStreamDefaultController<Uint8Array> | null = null
     const mockSseFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       fetchedSseUrl = String(input)
-      fetchedInstanceHeader = ((init?.headers ?? {}) as Record<string, string>)[OBSERVER_SSE_INSTANCE_HEADER]
+      fetchedInstanceHeader = ((init?.headers ?? {}) as Record<string, string>)[OBSERVER_INSTANCE_HEADER]
       const stream = new ReadableStream<Uint8Array>({
         start(ctrl) { streamController = ctrl },
       })
-      return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      return new Response(stream, { status: 200, headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: 'inst-alpha.7' } })
     }) as typeof fetch
 
     const received: unknown[] = []
@@ -1533,6 +1535,48 @@ describe('workspaces/runtime', () => {
     await flushUi(20)
     expect(received).toHaveLength(0)
     ac.abort()
+  })
+
+  it('paces metric retries by the server floor and increasing local backoff until the account changes', async () => {
+    setObserverSseInstanceId(observerHeaders['x-masc-sse-instance-id'])
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('retry: 3000\n\n', { headers: observerHeaders }))
+      .mockImplementation(async () => new Response(null, { status: 503 }))
+    vi.useFakeTimers()
+    try {
+      acquireViewStream('runtime-tools', signal => {
+        openViewSseStream('/api/v1/tool-metrics/series/stream', signal, () => {}, undefined, fetchImpl)
+      })
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(3_001)
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(3_999)
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchImpl).toHaveBeenCalledTimes(4)
+      bumpSessionEpoch()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(fetchImpl).toHaveBeenCalledTimes(4)
+    } finally {
+      releaseAllViewStreams()
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops a metrics response from another observer instance before publishing frames', async () => {
+    setObserverSseInstanceId('requested-instance')
+    const frame = vi.fn()
+    const status = vi.fn()
+    const fetchImpl = vi.fn(async () => new Response('data: {"type":"metrics"}\n\n', { headers: observerHeaders }))
+    const controller = new AbortController()
+    try {
+      openViewSseStream('/api/v1/models/metrics/stream', controller.signal, frame, status, fetchImpl)
+      await vi.waitFor(() => expect(status).toHaveBeenCalledWith('error', 'observer_invalid_handshake'))
+      expect(frame).not.toHaveBeenCalled()
+    } finally {
+      controller.abort()
+    }
   })
 
   it('humanizes quota_rest causes, formats local release times, and groups/sorts/filters paused runtimes', () => {

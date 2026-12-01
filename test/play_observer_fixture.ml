@@ -122,7 +122,7 @@ let with_fixture env ?(ready = fun () -> true) fn =
         let request = Httpun.Reqd.request gluten_reqd.Gluten.Reqd.reqd in
         let reqd = Masc.Http_reqd.of_gluten gluten_reqd in
         Server_request_authority.with_current authority (fun () ->
-          Transport.handle_get_mcp ~deps ~sse_kind:Masc.Sse.Observer request reqd) in
+          Transport.handle_get_mcp ~deps ~sse_kind:`Observer request reqd) in
       let auth = Masc_test_deps.make_sse_auth workspace "play-observer" in
       let token = Option.get auth.Masc.Sse.token in
       ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());

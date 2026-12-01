@@ -10,11 +10,25 @@ describe('authenticated SSE framing', () => {
     await readSse(chunks(Array.from(bytes, byte => Uint8Array.of(byte))), (event, data) => events.push({ event, data }))
     expect(events).toEqual([{ event: 'draft', data: '한글 😀\n indented' }, { event: 'ignored', data: 'next' }])
   })
-  it('discards truncated frames and rejects invalid UTF-8', async () => {
+  it('discards truncated frames and decodes malformed UTF-8 with replacement', async () => {
     const events: string[] = []
     await readSse(chunks([new TextEncoder().encode('data: incomplete\n')]), (_, data) => events.push(data))
     expect(events).toEqual([])
-    await expect(readSse(chunks([Uint8Array.of(0xff)]), () => {})).rejects.toThrow()
+    await readSse(chunks([new TextEncoder().encode('data: '), Uint8Array.of(0xff, 13, 13)]), (_, data) => events.push(data))
+    expect(events).toEqual(['�'])
+  })
+  it('honors cursor resets, ignores NUL ids and only accepts decimal retry fields', async () => {
+    const events: unknown[] = []
+    const cursors: string[] = []
+    const delays: number[] = []
+    const bytes = new TextEncoder().encode('id:a\r\rid:b\0x\rdata:x\r\rid:\r\rretry: 20\rretry: 1.5\r')
+    await readSse(chunks([bytes]), (event, data, id) => events.push({ event, data, id }), {
+      onCursor: id => cursors.push(id),
+      onRetry: delay => delays.push(delay),
+    })
+    expect(events).toEqual([{ event: 'message', data: 'x', id: null }])
+    expect(cursors).toEqual(['a', ''])
+    expect(delays).toEqual([20])
   })
   it('cancels the body after failed event validation', async () => {
     let cancelled = false

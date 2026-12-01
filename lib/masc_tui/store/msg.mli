@@ -449,6 +449,7 @@ type http_reply =
       dry_run : bool;
       result : (Wire_config.patch_response, http_error) result;
     }
+  | Reply_mcp_action_refused of { modal : Nav.inline_action_kind; reason : string }
   | Reply_action_ack of {
       label : Say.t;
       ack_scope : ack_effect;

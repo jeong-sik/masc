@@ -9666,7 +9666,8 @@ let test_sandbox_probe_reopens_named_absence () =
   let pending, _ = observe t1 settled probe in
   let event =
     Msg.Sse_observer_handshake
-      { handshake = None; identity = None; needs_cold_resync = true }
+      { handshake = { instance_id = "server-b"; replay = Reset Instance_changed };
+        identity = None; needs_cold_resync = true }
   in
   let resync, cmds =
     Update.step ~now:t1 pending (Msg.Sse_event { epoch = pending.epoch; event })
@@ -19572,9 +19573,10 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
           { handshake; identity = None; needs_cold_resync } }
   in
   check_restart "cold reconnect retires the old process revision"
-    (reconnect ~handshake:None ~needs_cold_resync:true);
+    (reconnect ~handshake:{ instance_id = "after-restart"; replay = Reset Instance_changed }
+       ~needs_cold_resync:true);
   check_restart "a fresh observer instance retires the old process revision"
-    (reconnect ~handshake:(Some { instance_id = "after-restart"; replay = Fresh })
+    (reconnect ~handshake:{ instance_id = "after-restart"; replay = Fresh }
        ~needs_cold_resync:false);
   check_restart "a new server epoch retires the old process revision"
     (Msg.Server_start_result (Ok ()))
@@ -20793,22 +20795,20 @@ let test_work_and_board_crud_requests_and_guards () =
   | _ -> Alcotest.fail "quantity measure parse failed");
   Alcotest.(check bool) "invalid count measure refused" true
     (Result.is_error (Wire_work.parse_goal_measure_input ~kind:"count" ~spec:"0 files"));
-  Alcotest.(check bool) "MCP ack Ok on plain JSON" true
-    (Result.is_ok
-       (Wire_work.decode_mcp_tool_call_ack
-          {|{"jsonrpc":"2.0","id":"1","result":{"content":[{"type":"text","text":"ok"}],"isError":false}}|}));
-  Alcotest.(check bool) "MCP ack Ok on SSE data frame" true
-    (Result.is_ok
-       (Wire_work.decode_mcp_tool_call_ack
-          "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"isError\":false}}\n\n"));
-  Alcotest.(check bool) "MCP ack Error on result.isError=true" true
-    (Result.is_error
-       (Wire_work.decode_mcp_tool_call_ack
-          {|{"jsonrpc":"2.0","id":"1","result":{"content":[{"type":"text","text":"goal closed"}],"isError":true}}|}));
-  Alcotest.(check bool) "MCP ack Error on JSON-RPC error" true
-    (Result.is_error
-       (Wire_work.decode_mcp_tool_call_ack
-          {|{"jsonrpc":"2.0","id":"1","error":{"code":-32602,"message":"invalid params"}}|}));
+  let ack raw = Wire_work.decode_mcp_tool_call_ack (Yojson.Safe.from_string raw) in
+  Alcotest.(check bool) "ack accepts a successful call" true
+    (ack {|{"result":{"content":[],"isError":false}}|} = Ok Wire_work.Accepted);
+  Alcotest.(check bool) "tool refusal preserves its reason" true
+    (ack {|{"result":{"isError":true,"content":[{"text":"goal closed"}]}}|}
+     = Ok (Wire_work.Refused "goal closed"));
+  Alcotest.(check bool) "RPC refusal preserves its reason" true
+    (ack {|{"error":{"code":-32602,"message":"invalid params"}}|}
+     = Ok (Wire_work.Refused "invalid params"));
+  Alcotest.(check bool) "structured refusal preserves its reason" true
+    (ack {|{"result":{"structuredContent":{"ok":false,"error":"goal closed"}}}|}
+     = Ok (Wire_work.Refused "goal closed"));
+  Alcotest.(check bool) "malformed response stays a decoding error" true
+    (Result.is_error (ack {|{"result":42}|}));
   let ws : Wire_work.expected_workspace =
     { base_path = "/repo"; masc_root = "/repo/.masc" }
   in

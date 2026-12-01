@@ -3536,16 +3536,7 @@ let operation_runner ~state ~clock : Keeper_owner.operation_runner =
 
 let keeper_chat_stream_request_headers request =
   Httpun.Headers.of_list
-    ([
-       ("content-type", "text/event-stream");
-       ("cache-control", "no-cache");
-       (* This route is a per-turn SSE response. Httpun does not add a
-          Content-Length for streaming bodies, so the terminal delimiter is the
-          writer close; advertising keep-alive makes clients wait for a
-          response end that cannot be framed. *)
-       ("connection", "close");
-       ("x-accel-buffering", "no");
-     ]
+    (Server_sse_headers.stream Revalidate
     @ admitted_cors_headers request)
 
 
@@ -3814,7 +3805,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
          frames are built (and their failures logged) either way. *)
       let retry, submitted =
         send_retry_beside_submit ~send
-          ~retry_frame:(Printf.sprintf "retry: %d\n\n" sse_dashboard_retry_backoff_ms)
+          ~retry_frame:(Sse_wire.retry_frame ~milliseconds:sse_dashboard_retry_backoff_ms)
         @@ fun () ->
         let open Result.Syntax in
         let* source =

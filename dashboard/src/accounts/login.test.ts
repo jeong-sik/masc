@@ -36,7 +36,7 @@ function broken(body: string): Response {
       if (given) controller.error(new TypeError('network error'))
       else { given = true; controller.enqueue(bytes) }
     },
-  }), { status: 200 })
+  }), { headers: { 'Content-Type': 'text/event-stream' } })
 }
 
 interface Sent { readonly path: string; readonly init: RequestInit }
@@ -138,19 +138,21 @@ describe('connect', () => {
     ['an error with no sentence', started + frame('error', receipt('failed'))],
     ['an error that says the login is complete', started + frame('error', receipt('complete', { account: 'linked', authentication: 'authenticated' }))],
     ['an event this console does not know', started + frame('progress', {})],
-    ['a frame with a comment line', `: keep-alive\r\n${started}`],
     ['a frame with a second data line', `${started}event: input_ready\r\ndata: {}\r\ndata: {}\r\n\r\n`],
     ['a frame whose data is not JSON', 'event: started\r\ndata: {\r\n\r\n'],
   ])('refuses %s', async (_name, body) => {
     expect(await connect(sending(streamed(body)).send, 'csrf', 'claude_code', kept(), ignore)).toEqual({ kind: 'problem', problem: { kind: 'unreadable' } })
   })
 
+  it('accepts SSE comments and drops an incomplete event at EOF', async () => {
+    const answer = streamed(`: keep-alive\r\n${started}${linked}event: outp`, 1)
+    expect(await connect(sending(answer).send, 'csrf', 'claude_code', kept(), ignore)).toEqual({ kind: 'linked' })
+  })
+
   // Sizes that end a piece at the end of the last frame, before it and after it.
   it.each([1, 2, 7, linked.length, 4096])('refuses text after the last frame when the bytes come %i at a time', async (size) => {
-    for (const after of [frame('output', { stream: 'stdout', text: 'x' }), 'event: outp']) {
-      const answer = streamed(started + linked + after, size)
-      expect(await connect(sending(answer).send, 'csrf', 'claude_code', kept(), ignore)).toEqual({ kind: 'problem', problem: { kind: 'unreadable' } })
-    }
+    const answer = streamed(started + linked + frame('output', { stream: 'stdout', text: 'x' }), size)
+    expect(await connect(sending(answer).send, 'csrf', 'claude_code', kept(), ignore)).toEqual({ kind: 'problem', problem: { kind: 'unreadable' } })
   })
 })
 

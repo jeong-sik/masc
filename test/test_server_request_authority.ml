@@ -870,6 +870,7 @@ let test_auth_and_cors_consume_admitted_authority () =
 
 let test_mcp_origin_validation_uses_admitted_authority () =
   let request_authority = admitted_http1 [ "host", "localhost:8935" ] in
+  let router = Server_routes_http_routes_frontend.add_routes (Masc.Http_server_eio.Router.create ()) in
   let valid origin =
     Server_routes_http_common.validate_origin
       ~request_authority
@@ -889,27 +890,27 @@ let test_mcp_origin_validation_uses_admitted_authority () =
        (http1_request "/mcp"));
   check
     bool
-    "POST root is MCP transport"
+    "POST /mcp is MCP transport"
     true
-    (Server_routes_http_common.is_mcp_transport_request
-       (Httpun.Request.create `POST "/"));
+    (Server_routes_http_common.is_mcp_transport_request router
+       (Httpun.Request.create `POST "/mcp"));
   check
     bool
     "GET root is dashboard"
     false
-    (Server_routes_http_common.is_mcp_transport_request
+    (Server_routes_http_common.is_mcp_transport_request router
        (http1_request "/"));
   check
     bool
     "GET /ag-ui/events is MCP transport"
     true
-    (Server_routes_http_common.is_mcp_transport_request
+    (Server_routes_http_common.is_mcp_transport_request router
        (http1_request "/ag-ui/events"));
   check
     bool
     "GET /events/presence is MCP transport"
     true
-    (Server_routes_http_common.is_mcp_transport_request
+    (Server_routes_http_common.is_mcp_transport_request router
        (http1_request "/events/presence"))
 ;;
 

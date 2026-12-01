@@ -65,9 +65,9 @@ let frame change =
     | Seats -> ["change", `String "seats"]
     | Room -> ["change", `String "room"]
     | Keeper name -> ["change", `String "keeper"; "keeper", `String name] in
-  "event: play\ndata: " ^ Yojson.Safe.to_string (`Assoc fields) ^ "\n\n"
+  Sse_wire.format_event_yojson ~event_type:"play" (`Assoc fields)
 
-let unavailable = "event: unavailable\ndata: {}\n\n"
+let unavailable = Sse_wire.format_event_yojson ~event_type:"unavailable" (`Assoc [])
 
 let query request =
   let fields = Uri.query (Uri.of_string request.Httpun.Request.target) in
@@ -107,8 +107,7 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
       ~flush_headers_immediately:true reqd
       (Httpun.Response.create ~headers:(Httpun.Headers.of_list
         (Http_server_eio.Response.scoped_headers () @
-         ["content-type", "text/event-stream"; "cache-control", "private, no-store";
-          "connection", "close"; "x-accel-buffering", "no"])) `OK) in
+         Server_sse_headers.stream Private_no_store)) `OK) in
   Server_sse_response.serve ~sw response (fun () ->
     Eio.Switch.run (fun connection ->
       let stopped, stop = Eio.Promise.create () in

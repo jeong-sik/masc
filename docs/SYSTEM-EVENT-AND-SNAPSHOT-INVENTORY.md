@@ -298,8 +298,8 @@ Meaning:
 
 Meaning:
 
-- observer and agent stream sessions both receive the live agent core tail
-- lifecycle detail now carries `phase`, so the payload can replace the removed legacy direct SSE
+- observers receive this agent core event as a MASC payload
+- `phase` identifies the lifecycle transition
 - dashboard runtime state ingests this as agent core telemetry, while main keeper transition journaling still comes from `keeper_phase_changed`
 
 ## Variantization Status
@@ -329,7 +329,7 @@ Meaning:
 ## Source Pointers
 
 - Dashboard event union: `dashboard/src/types/sse.ts`
-- Composite signal router: `dashboard/src/sse-store.ts`, `dashboard/src/composite-signals.ts`
+- Dashboard observer connection and frame decoding: `dashboard/src/core/observer.ts`
 - Composite producer: `lib/keeper/keeper_registry.ml`
 - Heartbeat snapshot writer: `lib/keeper/keeper_keepalive.ml`
 - MASC domain event publisher: `lib/keeper/keeper_event_publisher.ml`

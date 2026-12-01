@@ -146,10 +146,6 @@ module Rest = struct
 
   let operation_tag_groups =
     [
-      ( "transport",
-        [
-          "masc_transport_status";
-        ] );
       ( "tasks",
         [
           "masc_status";

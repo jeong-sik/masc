@@ -26,7 +26,7 @@ The standard runtime is Effect v3. Use `Effect`, `Schema`, `Option`, and
 representation.
 
 ```text
-HTTP / SSE / WebSocket / Storage unknown
+HTTP / SSE / Storage unknown
   -> Effect Schema decode
   -> domain value or closed domain variant
   -> pure decision / projection

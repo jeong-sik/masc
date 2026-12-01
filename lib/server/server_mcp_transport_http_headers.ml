@@ -3,21 +3,6 @@ module Http_negotiation = Mcp_transport_protocol.Http_negotiation
 
 type deps = Server_mcp_transport_http_types.deps
 
-let truthy raw = Option.value ~default:false (String_util.bool_of_word raw)
-
-let env_flag name =
-  match Sys.getenv_opt name with
-  | Some raw -> truthy raw
-  | None -> false
-
-let request_force_json_response (request : Httpun.Request.t) =
-  match
-    Server_mcp_transport_http_session.get_header_any_case request.headers
-      "x-masc-force-json"
-  with
-  | Some value -> truthy value
-  | None -> false
-
 let classify_mcp_accept (request : Httpun.Request.t) =
   Http_negotiation.classify_mcp_accept
     (Httpun.Headers.get request.headers "accept")
@@ -272,19 +257,17 @@ let should_use_sse_for_body (request : Httpun.Request.t) body_str accept_mode =
       && Http_negotiation.accepts_sse_header
            (Httpun.Headers.get request.headers "accept")
 
-let force_json_response = env_flag "MASC_FORCE_JSON_RESPONSE"
-
 let sse_retry_ms = 3000
 
 let sse_prime_event () =
-  Printf.sprintf "retry: %d\n\n" sse_retry_ms
+  Sse_wire.retry_frame ~milliseconds:sse_retry_ms
 
 (* SSE comment line + reconnect [retry:] directive, sourced from the
    [sse_retry_ms] SSOT. Stream priming sites (presence, activity) used to inline
    "retry: 3000", which would silently diverge from [sse_retry_ms] if the
    reconnect interval were ever tuned. *)
 let sse_comment_with_retry ~comment =
-  Printf.sprintf ": %s\nretry: %d\n\n" comment sse_retry_ms
+  ": " ^ comment ^ "\n" ^ sse_prime_event ()
 
 let sse_ping_interval_s = 30.0
 
@@ -339,30 +322,25 @@ let session_cookie_headers protocol_version session_id =
   if Mcp_transport_protocol.is_stateless_protocol_version protocol_version then []
   else [ session_cookie_header session_id ]
 
-let sse_headers ~(deps : deps) session_id protocol_version origin =
-  [ ("content-type", Http_negotiation.sse_content_type) ]
-  @ session_cookie_headers protocol_version session_id
+let session_response_headers ~(deps : deps) session_id protocol_version origin =
+  session_cookie_headers protocol_version session_id
   @ mcp_headers session_id protocol_version
   @ deps.cors_headers origin
 
-let sse_stream_headers ~(deps : deps) session_id protocol_version origin =
-  (* Httpun streams without a content length, so the connection must close
-     when the writer closes for clients to observe the end of the response. *)
-  [
-    ("content-type", Http_negotiation.sse_content_type);
-    ("cache-control", "no-cache");
-    ("connection", "close");
-  ]
-  @ session_cookie_headers protocol_version session_id
-  @ mcp_headers session_id protocol_version
-  @ deps.cors_headers origin
+let sse_headers ~deps session_id protocol_version origin =
+  ("content-type", Http_negotiation.sse_content_type)
+  :: session_response_headers ~deps session_id protocol_version origin
+
+let sse_stream_headers ~deps session_id protocol_version origin =
+  Server_sse_headers.stream Revalidate
+  @ session_response_headers ~deps session_id protocol_version origin
 
 let json_headers ~(deps : deps) session_id protocol_version origin =
   [ ("content-type", "application/json") ]
   @ mcp_headers session_id protocol_version
   @ deps.cors_headers origin
 
-let sessionless_json_headers ~(deps : deps) protocol_version origin =
+let sessionless_json_headers ~cors_headers protocol_version =
   [ ("content-type", "application/json") ]
   @ protocol_version_headers protocol_version
-  @ deps.cors_headers origin
+  @ cors_headers

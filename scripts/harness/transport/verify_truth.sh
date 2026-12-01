@@ -2,7 +2,7 @@
 # E2E: Compare transport read-model truth with actual reachability probes.
 #
 # The transport dashboard can drift from the real listener state. This harness
-# keeps `/health`, `/api/v1/dashboard/transport-health`, `masc_transport_status`,
+# keeps `/health`, `/api/v1/dashboard/transport-health`,
 # and live probes in one report so task-050 style fixes have a regression target.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,8 +12,11 @@ source "${SCRIPT_DIR}/common.sh"
 HARNESS_NAME="Transport-Truth"
 
 require_server
+auth_args=()
+token="$(transport_auth_token)"
+if [[ -n "$token" ]]; then auth_args=(-H "Authorization: Bearer ${token}"); fi
 
-for tool in curl jq python3; do
+for tool in curl jq; do
   if ! require_tool "$tool"; then
     echo "ERROR: ${tool} required for transport truth harness" >&2
     exit 2
@@ -32,7 +35,7 @@ json_bool() {
 fetch_transport_health_json() {
   local body=""
   for _ in {1..25}; do
-    if body="$(curl -fsS --max-time 5 \
+    if body="$(curl -fsS --max-time 5 "${auth_args[@]}" \
       "${MASC_HTTP_BASE_URL}/api/v1/dashboard/transport-health" 2>/dev/null)" &&
       jq -e '.streamable_http and .http2' \
         <<<"$body" >/dev/null 2>&1; then
@@ -49,98 +52,13 @@ fetch_transport_health_json() {
   return 1
 }
 
-mcp_response_text() {
-  local payload
-  payload="$(cat)"
-  MCP_RESPONSE_PAYLOAD="$payload" python3 - <<'PY'
-import json
-import os
-import sys
-
-payload = os.environ.get("MCP_RESPONSE_PAYLOAD", "")
-candidates = []
-for raw in payload.splitlines():
-    line = raw.strip()
-    if line.startswith("data:"):
-        line = line[len("data:"):].strip()
-    elif not line.startswith("{"):
-        continue
-    try:
-        obj = json.loads(line)
-    except json.JSONDecodeError:
-        continue
-    result = obj.get("result") or {}
-    envelopes = [result]
-    # The call envelope sits under the server's own _meta key: CallToolResult
-    # defines no member for it.
-    call_meta = (result.get("_meta") or {}).get("com.github.yousleepwhen.masc/call")
-    if isinstance(call_meta, dict) and isinstance(call_meta.get("envelope"), dict):
-        envelopes.append(call_meta["envelope"])
-    for envelope in envelopes:
-        for item in envelope.get("content") or []:
-            if item.get("type") == "text":
-                candidates.append(item.get("text", ""))
-
-if not candidates:
-    sys.exit(1)
-print(candidates[-1])
-PY
-}
-
-mcp_error_message() {
-  local payload
-  payload="$(cat)"
-  MCP_RESPONSE_PAYLOAD="$payload" python3 - <<'PY'
-import json
-import os
-import sys
-
-payload = os.environ.get("MCP_RESPONSE_PAYLOAD", "")
-for raw in payload.splitlines():
-    line = raw.strip()
-    if line.startswith("data:"):
-        line = line[len("data:"):].strip()
-    elif not line.startswith("{"):
-        continue
-    try:
-        obj = json.loads(line)
-    except json.JSONDecodeError:
-        continue
-    error = obj.get("error")
-    if isinstance(error, dict):
-        print(error.get("message", "unknown MCP error"))
-        sys.exit(0)
-sys.exit(1)
-PY
-}
-
-probe_sse() {
-  local headers
-  headers="$(mktemp "${TMPDIR:-/tmp}/masc-transport-truth-sse.XXXXXX")"
-  local status
-  status="$(curl -sS -N --max-time 2 -D "$headers" -o /dev/null \
-    -w '%{http_code}' \
-    -H "Accept: application/json, text/event-stream" \
-    "${MASC_HTTP_BASE_URL}/mcp?sse_kind=observer&session_id=transport-truth-$$" \
-    2>/dev/null || printf '000')"
-  if grep -qi "content-type:.*text/event-stream" "$headers"; then
-    rm -f "$headers"
-    return 0
-  fi
-  rm -f "$headers"
-  if [[ "$status" = "401" || "$status" = "403" ]]; then
-    return 2
-  fi
-  return 1
-}
-
 probe_h2c() {
   if ! grep -q "HTTP2" <<<"$(curl --version)"; then
     return 2
   fi
   local mcp_probe health_probe status version
   mcp_probe="$(curl --http2-prior-knowledge -sS --max-time 3 -o /dev/null \
-    -w '%{http_code} %{http_version}' -X POST \
+    -w '%{http_code} %{http_version}' -X POST "${auth_args[@]}" \
     "${MASC_HTTP_BASE_URL}/mcp" \
     -H "Content-Type: application/json" \
     -H "Accept: application/json, text/event-stream" \
@@ -154,7 +72,7 @@ probe_h2c() {
   status="${status:-000}"
   version="${version:-0}"
   case "$status" in
-    200|202)
+    200)
       [[ "$version" = "2" || "$version" = "2.0" ]]
       ;;
     401|403)
@@ -169,14 +87,14 @@ probe_h2c() {
 
 probe_mcp_post() {
   local status
-  status="$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' -X POST \
+  status="$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' -X POST "${auth_args[@]}" \
     "${MASC_HTTP_BASE_URL}/mcp" \
     -H "Content-Type: application/json" \
     -H "Accept: application/json, text/event-stream" \
     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"transport-truth-http","version":"1.0"}}}' \
-    2>/dev/null || printf '000')"
+    2>/dev/null || true)"
   case "$status" in
-    200|202) return 0 ;;
+    200) return 0 ;;
     401|403) return 2 ;;
     *) return 1 ;;
   esac
@@ -185,7 +103,7 @@ probe_mcp_post() {
 compare_truth() {
   local name="$1"
   local dashboard="$2"
-  local tool="$3"
+  local health="$3"
   local actual="$4"
   local detail="$5"
   local mismatches=()
@@ -195,14 +113,14 @@ compare_truth() {
     return
   fi
   if [[ "$actual" = "auth_blocked" ]]; then
-    auth_blocked "${name} truth" "dashboard=${dashboard} tool=${tool} ${detail}"
+    auth_blocked "${name} truth" "dashboard=${dashboard} health=${health} ${detail}"
     return
   fi
-  if [[ "$dashboard" != "missing" && "$dashboard" != "$actual" ]]; then
+  if [[ "$dashboard" != "$actual" ]]; then
     mismatches+=("dashboard=${dashboard}")
   fi
-  if [[ "$tool" != "missing" && "$tool" != "$actual" ]]; then
-    mismatches+=("tool=${tool}")
+  if [[ "$health" != "$actual" ]]; then
+    mismatches+=("health=${health}")
   fi
   if [[ "${#mismatches[@]}" -gt 0 ]]; then
     fail "${name} truth mismatch" "${mismatches[*]} actual=${actual} ${detail}"
@@ -211,7 +129,7 @@ compare_truth() {
   fi
 }
 
-health_json="$(curl -fsS --max-time 5 "${MASC_HTTP_BASE_URL}/health")"
+health_json="$(curl -fsS --max-time 5 "${auth_args[@]}" "${MASC_HTTP_BASE_URL}/health")"
 if jq -e '.version and .paths and .startup' <<<"$health_json" >/dev/null; then
   pass "/health returns structured server health"
 else
@@ -224,22 +142,7 @@ else
   fail "dashboard transport-health" "missing one of streamable_http/http2"
 fi
 
-transport_status_json='{}'
-if session_id="$(mcp_initialize_session 2>/dev/null)"; then
-  transport_status_response="$(mcp_call_tool "$session_id" "masc_transport_status" '{}' 21 2>/dev/null || true)"
-  transport_status_text="$(printf '%s' "$transport_status_response" | mcp_response_text || true)"
-  if jq -e '.http and .enabled_protocols' \
-    <<<"$transport_status_text" >/dev/null 2>&1; then
-    transport_status_json="$transport_status_text"
-    pass "masc_transport_status returns transport read model"
-  elif tool_error="$(printf '%s' "$transport_status_response" | mcp_error_message)"; then
-    skip "masc_transport_status" "$tool_error"
-  else
-    fail "masc_transport_status" "could not decode JSON tool content"
-  fi
-else
-  auth_blocked "masc_transport_status" "MCP initialize blocked; likely auth-required endpoint"
-fi
+transport_status_json="$(jq -c '.transport' <<<"$health_json")"
 
 if probe_mcp_post; then
   actual_http="true"
@@ -250,11 +153,11 @@ else
   esac
 fi
 dashboard_http="$(json_bool "$transport_health_json" '.streamable_http.supports_post')"
-tool_http="$(json_bool "$transport_status_json" '.streamable_http_default // .http.enabled')"
-compare_truth "streamable-http" "$dashboard_http" "$tool_http" "$actual_http" \
+health_http="$(json_bool "$transport_status_json" '.http.enabled')"
+compare_truth "streamable-http" "$dashboard_http" "$health_http" "$actual_http" \
   "path=/mcp"
 
-if probe_sse; then
+if probe_observer_sse; then
   actual_sse="true"
 else
   case "$?" in
@@ -262,26 +165,15 @@ else
     *) actual_sse="false" ;;
   esac
 fi
-dashboard_sse="$(json_bool "$transport_health_json" '.streamable_http.supports_sse_upgrade')"
-tool_sse="$(jq -r 'if (.http.sse_url // "") != "" then "true" else "missing" end' \
+dashboard_sse="$(json_bool "$transport_health_json" '.streamable_http.supports_sse_stream')"
+health_sse="$(jq -r 'if (.http.sse_url // "") != "" then "true" else "missing" end' \
   <<<"$transport_status_json" 2>/dev/null || printf 'missing\n')"
-compare_truth "observer-sse" "$dashboard_sse" "$tool_sse" "$actual_sse" \
+compare_truth "observer-sse" "$dashboard_sse" "$health_sse" "$actual_sse" \
   "path=/mcp?sse_kind=observer"
 
 dashboard_h2="$(json_bool "$transport_health_json" '.http2.multiplex_ready')"
-tool_h2="$(
-  jq -r '
-    if has("http2") then
-      (.http2.multiplex_ready // "missing")
-    elif ((.enabled_protocols // []) | index("h2c") != null) then
-      "true"
-    else
-      "missing"
-    end
-  ' \
-    <<<"$transport_status_json" 2>/dev/null || printf 'missing\n'
-)"
-if [[ "$dashboard_h2" = "true" || "$tool_h2" = "true" ]]; then
+health_h2="$(jq -r '.http_listener.mode | if . == "auto" or . == "h2" then "true" elif . == "h1" then "false" else "missing" end' <<<"$health_json")"
+if [[ "$dashboard_h2" = "true" || "$health_h2" = "true" ]]; then
   if probe_h2c; then
     actual_h2="true"
   else
@@ -294,7 +186,7 @@ if [[ "$dashboard_h2" = "true" || "$tool_h2" = "true" ]]; then
 else
   actual_h2="skip"
 fi
-compare_truth "http2-h2c" "$dashboard_h2" "$tool_h2" "$actual_h2" \
+compare_truth "http2-h2c" "$dashboard_h2" "$health_h2" "$actual_h2" \
   "listener_mode=$(json_bool "$transport_health_json" '.http2.listener_mode')"
 
 summary

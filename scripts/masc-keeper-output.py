@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import stat
 import sys
 import threading
@@ -18,6 +19,9 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from mcp_http_wire import sse_data
 
 
 class RefuseRedirect(urllib.request.HTTPRedirectHandler):
@@ -104,23 +108,11 @@ class Output:
 
 
 def stream_events(response):
-    data = []
-    for raw in response:
-        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-        if not line:
-            if data:
-                try:
-                    event = json.loads("\n".join(data))
-                except json.JSONDecodeError as exc:
-                    raise ValueError("invalid SSE JSON") from exc
-                if not isinstance(event, dict):
-                    raise ValueError("invalid SSE event")
-                yield event
-                data = []
-        elif line.startswith("data:"):
-            data.append(line[5:].removeprefix(" "))
-    if data:
-        raise ValueError("stream ended in the middle of an SSE frame")
+    for data in sse_data(response, require_complete=True):
+        event = json.loads(data)
+        if not isinstance(event, dict):
+            raise ValueError("invalid SSE event")
+        yield event
 
 
 def watch(keeper, server, headers, output, stop, reconnect, failed):

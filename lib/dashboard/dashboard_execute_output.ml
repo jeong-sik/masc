@@ -629,7 +629,7 @@ let stream_event_json = function
       ]
 
 let sse_frame json =
-  Printf.sprintf "event: output\ndata: %s\n\n" (Yojson.Safe.to_string json)
+  Sse_wire.format_event_yojson ~event_type:"output" json
 
 let subscribe ~keeper_name =
   let keeper = normalize_keeper keeper_name in

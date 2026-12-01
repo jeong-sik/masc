@@ -17,60 +17,13 @@ let with_env name value_opt f =
       | None -> Unix.putenv name "");
       f ())
 
-let rec strip_configured = function
-  | `Assoc fields ->
-      `Assoc
-        (fields
-         |> List.filter_map (fun (key, value) ->
-                if String.equal key "configured" then None
-                else Some (key, strip_configured value)))
-  | `List values -> `List (List.map strip_configured values)
-  | other -> other
-
-let make_context ?(include_configured = false) () =
-  TRM.make_http_context ~include_configured ~base_url:"http://127.0.0.1:8935"
-    ~host:"127.0.0.1" ()
-
-let test_transport_status_http_shape_extends_tool_shape () =
-  let tool_json = TRM.transport_status_json (make_context ()) in
-  let http_json =
-    TRM.transport_status_json (make_context ~include_configured:true ())
-  in
-  check bool "http surface exposes streamable configured"
-    true
-    (match
-       Yojson.Safe.Util.(http_json |> member "http" |> member "configured")
-     with
-    | `Bool _ -> true
-    | _ -> false);
-  check bool "http surface exposes streamable protocol capability"
-    true
-    (match
-       Yojson.Safe.Util.(http_json |> member "http" |> member "protocol_capable")
-     with
-    | `Bool _ -> true
-    | _ -> false);
-  check bool "http surface exposes auth policy dimension"
-    true
-    (match
-       Yojson.Safe.Util.(http_json |> member "http" |> member "auth_policy_present")
-     with
-    | `Bool _ -> true
-    | _ -> false);
-  check string "http surface reports canonical observer SSE URL"
+let test_transport_status_reports_observer_and_mcp () =
+  let json = TRM.transport_status_json ~base_url:"http://127.0.0.1:8935" in
+  check string "observer URL"
     "http://127.0.0.1:8935/mcp?sse_kind=observer"
-    Yojson.Safe.Util.(http_json |> member "http" |> member "sse_url" |> to_string);
-  check bool "tool and http transport status match after stripping configured"
-     true (tool_json = strip_configured http_json)
-
-let test_transport_status_reports_streamable_http_protocol () =
-  let json = TRM.transport_status_json (make_context ()) in
-  let enabled_protocols =
-    Yojson.Safe.Util.(json |> member "enabled_protocols" |> to_list)
-    |> List.map Yojson.Safe.Util.to_string
-  in
-  check bool "enabled_protocols includes canonical json-rpc path" true
-    (List.mem "json-rpc" enabled_protocols)
+    Yojson.Safe.Util.(json |> member "http" |> member "sse_url" |> to_string);
+  check (list string) "MCP messages and event streams" ["json-rpc"; "sse"]
+    Yojson.Safe.Util.(json |> member "enabled_protocols" |> to_list |> List.map to_string)
 
 let test_advertised_base_url_uses_typed_trusted_scheme () =
   let headers =
@@ -132,16 +85,8 @@ let test_explicit_base_url_opt_normalizes_only_explicit_value () =
          (Some "https://example.com/root")
          (Env_config_core.masc_http_base_url_opt ()))
 
-(* [Env_config_runtime.Local_runtime.mcp_url] used to answer this question
-   too, by appending "/mcp" to an unfolded MASC_HTTP_BASE_URL. It had no
-   callers left and was removed; this is the one place that still builds the
-   value, and it builds it from a context whose base URL is already folded.
-   Asserting that here keeps the removed shape from coming back unnoticed. *)
 let test_transport_status_derives_the_mcp_url_from_the_folded_base () =
-  let ctx =
-    TRM.make_http_context ~base_url:"http://0.0.0.0:8935/" ~host:"0.0.0.0" ()
-  in
-  let json = TRM.transport_status_json ctx in
+  let json = TRM.transport_status_json ~base_url:"http://0.0.0.0:8935/" in
   let mcp =
     Yojson.Safe.Util.(json |> member "http" |> member "mcp_url" |> to_string)
   in
@@ -165,10 +110,8 @@ let () =
     [
       ( "json",
         [
-           test_case "transport status parity" `Quick
-             test_transport_status_http_shape_extends_tool_shape;
-           test_case "transport status includes json-rpc protocol" `Quick
-             test_transport_status_reports_streamable_http_protocol;
+           test_case "transport status advertises the observer and MCP" `Quick
+             test_transport_status_reports_observer_and_mcp;
            test_case "typed trusted base URL" `Quick
              test_advertised_base_url_uses_typed_trusted_scheme;
          ] );

@@ -2,12 +2,14 @@
 
 `masc`의 transport는 많지만, 다 같은 문제를 풀지 않는다. 이 문서는 실제 운영에서 어떤 경로를 우선 쓰고, 어떤 지표를 보며, 어떤 명령으로 검증하는지에 집중한다.
 
+프로토콜별 요청과 응답 형식은 [서버 전송 명세](spec/09-server-transport.md#요청-종류별-경로)에 있다.
+
 ## Quick View
 
 | 시나리오 | 권장 transport | 이유 | 대시보드에서 볼 것 |
 | --- | --- | --- | --- |
-| 현황판, wallboard, read-mostly viewer | `observer SSE` (`GET /mcp?sse_kind=observer`) | 브라우저 친화적이고 단방향 freshness에 충분함 | `SSE observer`, `queue max`, `broadcast avg` |
-| stateless scripting, queue trigger, worker bootstrap | `Streamable HTTP` (`POST /mcp`) | curl/harness에서 가장 단순하고 canonical | `primary path`, `recent messages`, `active ops` |
+| 단일 사용자 현황판·wallboard | `observer SSE` (`GET /mcp?sse_kind=observer`) | 브라우저 친화적이고 단방향 freshness에 충분함 | `SSE observer`, `queue max`, `broadcast avg` |
+| MCP 스크립트·worker 초기화 | `Streamable HTTP` (`POST /mcp`) | curl/harness에서 가장 단순하고 canonical | `primary path`, `recent messages`, `active ops` |
 | 브라우저 다중 탭 / 다중 stream | `HTTPS :8938` (TLS, ALPN h2) | 브라우저는 TLS 에서만 HTTP/2 를 말한다. 한 연결에 SSE 스트림 여럿, origin 당 6연결 상한 밖 | `https_listener.status`, `https_listener.alpn_h2_total` |
 | 스크립트·harness 의 HTTP/2 | `h2c` (8935, `--http2-prior-knowledge`) | TLS 없이 한 연결 멀티플렉스. 경로 표는 8938 과 같다 | `HTTP listener_mode` |
 
@@ -43,14 +45,17 @@ It bootstraps an isolated server when needed and compares:
 
 - `/health`
 - dashboard read model: `/api/v1/dashboard/transport-health`
-- MCP read model: `masc_transport_status`
 - live reachability probes for Streamable HTTP, observer SSE, and h2c when advertised
 
 Mismatch output names the transport and the disagreeing surfaces, for example:
-`observer-sse truth mismatch: dashboard=true tool=true actual=false path=/mcp?sse_kind=observer`.
+`observer-sse truth mismatch: dashboard=true health=true actual=false path=/mcp?sse_kind=observer`.
 Use that output as the regression proof before and after transport truth fixes.
 
 ## Recipes
+
+인증을 켠 서버의 MCP 요청과 단일 사용자 observer 구독에는 발급받은 bearer를
+`-H "Authorization: Bearer ${MASC_TOKEN}"`으로 전달한다. 토큰 발급 방법은
+[Dashboard 인증 안내](LOCAL-DASHBOARD-AUTH-RUNBOOK.md)에 있다.
 
 ### 1. Streamable HTTP POST
 
@@ -58,22 +63,25 @@ Use that output as the regression proof before and after transport truth fixes.
 curl -sS http://127.0.0.1:8935/mcp \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
   -d '{
     "jsonrpc":"2.0",
     "id":1,
-    "method":"tools/call",
-    "params":{
-      "name":"masc_status",
-      "arguments":{}
-    }
+    "method":"server/discover",
+    "params":{"_meta":{
+      "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+      "io.modelcontextprotocol/clientInfo":{"name":"playbook","version":"1.0"},
+      "io.modelcontextprotocol/clientCapabilities":{}
+    }}
   }'
 ```
 
 ### 2. Observer SSE for dashboard/wallboard
 
 ```bash
-curl -N http://127.0.0.1:8935/mcp?sse_kind=observer\&session_id=playbook-observer \
-  -H 'Accept: application/json, text/event-stream'
+curl -N 'http://127.0.0.1:8935/mcp?sse_kind=observer' \
+  -H 'Accept: text/event-stream'
 ```
 
 ### 3. HTTP/2 h2c path
@@ -81,38 +89,13 @@ curl -N http://127.0.0.1:8935/mcp?sse_kind=observer\&session_id=playbook-observe
 ```bash
 MASC_USE_H2=1 ./start-masc.sh --http --port 8935
 
-curl --http2-prior-knowledge -sS http://127.0.0.1:8935/mcp \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "jsonrpc":"2.0",
-    "id":1,
-    "method":"initialize",
-    "params":{
-      "protocolVersion":"2025-03-26",
-      "capabilities":{},
-      "clientInfo":{"name":"h2c-playbook","version":"1.0"}
-    }
-  }'
+curl --http2-prior-knowledge -fsS http://127.0.0.1:8935/health
 ```
 
 ### 3b. HTTPS path (TLS, ALPN h2)
 
 ```bash
 curl -k --http2 -sv https://127.0.0.1:8938/health 2>&1 | rg 'ALPN|HTTP/2 200'
-
-curl -k --http2 -sS https://127.0.0.1:8938/mcp \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -d '{
-    "jsonrpc":"2.0",
-    "id":1,
-    "method":"initialize",
-    "params":{
-      "protocolVersion":"2025-03-26",
-      "capabilities":{},
-      "clientInfo":{"name":"https-playbook","version":"1.0"}
-    }
-  }'
 ```
 
 같은 경로 표라 응답은 8935 와 같다. 자체 서명 인증서면 `-k`. 포트·인증서·cloudflared 설정은 `docs/guides/https-and-http2.md`.

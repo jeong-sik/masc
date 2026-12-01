@@ -622,7 +622,7 @@ let transport_health_json () =
           ; "observer_stream", `String "/mcp?sse_kind=observer"
           ; "presence_stream", `String "/events/presence"
           ; "supports_post", `Bool true
-          ; "supports_sse_upgrade", `Bool true
+          ; "supports_sse_stream", `Bool true
           ; ( "auth_rejects_total"
             , `Int
                 (int_of_float

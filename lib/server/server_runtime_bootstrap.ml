@@ -2077,14 +2077,6 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
               ~masc_dir:(Workspace.masc_dir workspace_config)
               ~path_diagnostics:activated_owner.path_diagnostics;
             boot_stage "listening_banner.end")
-        ; transport_providers = (fun () ->
-            Transport_bridge.register_provider (module struct
-              let name = "sse"
-              let protocol = Transport.Sse
-              let is_enabled () = true  (* SSE is always enabled *)
-              let session_count () = Sse.client_count ()
-            end);
-            Transport_bridge.seal ())
         ; execution_refresh = (fun () ->
             Server_dashboard_http.start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock)
         ; transport_health_refresh = (fun () ->

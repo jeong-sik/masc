@@ -161,9 +161,8 @@ let agent_note =
     ]
 
 let page_script =
-  {play|">
-'use strict';
-const STREAM_RETRY_MS = Number(document.currentScript.dataset.retryMs);
+  {play|
+const STREAM_RETRY_MS = Number(document.getElementById('play-client').dataset.retryMs);
 const EVENTS_PATH = '/api/v1/play/events';
 const ACTIVITY_SHOWN = 8;
 const LIVE_PATH = '/api/v1/lane-addons/live?source_kind=';
@@ -1128,31 +1127,22 @@ async function observe(revision, abort) {
       end(AUTH_ENDED_MESSAGE, { terminalAuth:true });
       return;
     }
-    if (response.status !== 200 || !response.body) throw new Error('Play stream unavailable');
+    if (!isSseResponse(response)) throw new Error('Play stream unavailable');
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let buffered = '';
+    const parse = createSseParser((event, data) => {
+      if (!current()) return;
+      if (event === 'unavailable') throw new Error('Play observation unavailable');
+      if (event === 'play') {
+        const change = JSON.parse(data);
+        observed(change.change, revision, abort, change.keeper);
+      }
+    });
     try {
       while (current()) {
         const { done, value } = await reader.read();
         if (done) throw new Error('Play stream closed');
-        buffered += decoder.decode(value, { stream:true }).replace(/\r\n/g, '\n');
-        let boundary;
-        while ((boundary = buffered.indexOf('\n\n')) >= 0) {
-          const packet = buffered.slice(0, boundary);
-          buffered = buffered.slice(boundary + 2);
-          let event = ''; const data = [];
-          for (const line of packet.split('\n')) {
-            if (line.startsWith('event:')) event = line.slice(6).trim();
-            else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
-          }
-          if (!current()) return;
-          if (event === 'unavailable') throw new Error('Play observation unavailable');
-          if (event === 'play') {
-            const change = JSON.parse(data.join('\n'));
-            observed(change.change, revision, abort, change.keeper);
-          }
-        }
+        parse(decoder.decode(value, { stream:true }));
       }
     } finally { void reader.cancel().catch(() => {}); }
   } catch (_) { if (current()) observationReadFailed(); }
@@ -1523,7 +1513,7 @@ let page ~nonce =
   let attribute = Csp_nonce.attribute nonce in
   String.concat "" [ page_head; attribute; page_style; agent_note; attribute;
     " data-retry-ms=\""; string_of_int Server_mcp_transport_http_headers.sse_retry_ms;
-    page_script ]
+    "\" id=\"play-client\" type=\"module\">\n"; Browser_sse_source.module_source; page_script ]
 
 let serve_page _request reqd =
   let nonce = Csp_nonce.draw () in

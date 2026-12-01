@@ -10,15 +10,6 @@ let is_dashboard_spa_deep_link path =
   String.starts_with ~prefix:"/dashboard/" path
   && not (String.starts_with ~prefix:"/dashboard/assets/" path)
 
-(** CORS preflight response headers *)
-let cors_preflight_headers origin =
-  [
-    ("access-control-allow-origin", origin);
-    ("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
-    ("access-control-allow-headers", cors_allow_headers_value);
-    ("access-control-expose-headers", "Mcp-Session-Id, Mcp-Protocol-Version");
-  ]
-
 (** JSON-RPC error response helper *)
 let json_rpc_error (code : Mcp_error_code.t) message =
   Mcp_error_code.jsonrpc_error_body code ~message
@@ -64,12 +55,8 @@ let advertised_base_url ~request_authority _request =
     authority
 
 let transport_json ~request_authority request =
-  let host, _port = advertised_host_port ~request_authority in
-  let ctx =
-    Transport_read_model.make_http_context ~include_configured:true
-      ~host ~base_url:(advertised_base_url ~request_authority request) ()
-  in
-  Transport_read_model.transport_status_json ctx
+  Transport_read_model.transport_status_json
+    ~base_url:(advertised_base_url ~request_authority request)
 
 let agent_card_json ~request_authority request =
   let host, port = advertised_host_port ~request_authority in
@@ -107,7 +94,7 @@ let agent_card_json ~request_authority request =
             ("health", `String (base_url ^ Server_health_paths.health));
             ("dashboard", `String (base_url ^ "/dashboard/"));
           ] );
-      ("transport", Transport_bridge.agent_card_transports_json ~host ~port);
+      ("transport", Transport_read_model.agent_card_transports_json ~host ~port);
       ( "capabilities",
         `Assoc
           [
@@ -2557,7 +2544,7 @@ let options_handler request reqd =
   let request_authority = Server_request_authority.current_exn () in
   let cors =
     match public_read_cors_origin_opt ~request_authority request with
-    | Some origin -> cors_preflight_headers origin
+    | Some origin -> Server_auth.cors_headers origin
     | None -> [ "vary", "Origin" ]
   in
   let headers =

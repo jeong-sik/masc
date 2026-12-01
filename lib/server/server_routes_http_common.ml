@@ -41,21 +41,9 @@ let get_cookie_value = Server_mcp_transport_http.get_cookie_value
 let current_server_state_opt () = current_server_state ()
 
 
-(** Requests that enter the MCP transport surface.  [/]'s GET representation
-    is the dashboard, while its POST representation is the legacy MCP endpoint;
-    keep that method distinction explicit instead of using a path prefix. *)
-let is_mcp_transport_request (request : Httpun.Request.t) =
-  match request.meth, Http.Request.path request with
-  | `POST, "/" -> true
-  | ( _
-    , ( "/mcp"
-      | "/mcp/managed"
-      | "/mcp/operator"
-      | "/mcp/play"
-      | "/sse"
-      | "/ag-ui/events"
-      | "/events/presence" ) ) -> true
-  | _ -> false
+let is_mcp_transport_request router request =
+  Http.Router.has_access router request
+    (Route_access.Self_authenticated Route_access.Mcp_transport)
 ;;
 
 (** Validate an HTTP(S) Origin against the authority admitted at request entry.
@@ -154,23 +142,10 @@ let mcp_transport_http_deps () : Server_mcp_transport_http.deps =
              Server_mcp_transport_http_types.auth_failure_of_masc_error);
   }
 
-let mcp_transport_json_headers session_id protocol_version origin =
-  Server_mcp_transport_http.json_headers
-    ~deps:(mcp_transport_http_deps ())
-    session_id protocol_version origin
-
-let mcp_headers = Server_mcp_transport_http.mcp_headers
-
-let json_headers = mcp_transport_json_headers
-
 let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
     request reqd =
   Server_mcp_transport_http.handle_get_mcp ~deps:(mcp_transport_http_deps ())
     ~profile ?sse_kind request reqd
-
-let handle_get_operator_mcp request reqd =
-  Server_mcp_transport_http.handle_get_operator_mcp
-    ~deps:(mcp_transport_http_deps ()) request reqd
 
 let handle_post_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
   Server_mcp_transport_http.handle_post_mcp ~deps:(mcp_transport_http_deps ())

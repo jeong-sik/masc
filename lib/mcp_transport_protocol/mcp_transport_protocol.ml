@@ -561,6 +561,20 @@ module Http_negotiation = struct
          | Some { type_ = "application"; subtype = "json" } -> true
          | Some _ | None -> false)
 
+  type response_media = Json | Event_stream
+
+  let response_media headers =
+    let content_types = List.filter_map (fun (name, value) ->
+      if String.equal (String.lowercase_ascii name) "content-type" then Some value
+      else None) headers in
+    match content_types with
+    | [value] ->
+        (match parse_content_type value with
+         | Some { type_ = "application"; subtype = "json" } -> Some Json
+         | Some { type_ = "text"; subtype = "event-stream" } -> Some Event_stream
+         | Some _ | None -> None)
+    | [] | _ :: _ :: _ -> None
+
   let accepts_streamable_mcp = function
     | None -> false
     | Some h ->
@@ -571,58 +585,46 @@ module Http_negotiation = struct
     else Rejected
 end
 
-let protocol_version_2026_07_28 = "2026-07-28"
-let protocol_version_draft_2026_v1 = "DRAFT-2026-v1"
-
-let supported_protocol_versions =
-  let add acc version =
-    if List.mem version acc then acc else acc @ [ version ]
+let decode_http_response ~id ~headers body =
+  let matching json =
+    is_jsonrpc_response json && has_unique_jsonrpc_fields json
+    && Json_util.assoc_member_opt "id" json = Some id
+    && (match json with
+        | `Assoc fields ->
+            List.length (List.filter (fun (key, _) ->
+              String.equal key "result" || String.equal key "error") fields) = 1
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false)
   in
-  List.fold_left add []
-    (protocol_version_2026_07_28
-     :: protocol_version_draft_2026_v1
-     :: Mcp_protocol.Version.supported_versions)
+  match Http_negotiation.response_media headers with
+  | Some Json ->
+      (match Yojson.Safe.from_string body with
+       | json when matching json -> Ok json
+       | _ -> Error "the JSON-RPC response does not match the request"
+       | exception Yojson.Json_error detail -> Error detail)
+  | Some Event_stream ->
+      let replies = Sse_wire.data_payloads_of_stream body
+        |> List.filter_map (fun payload ->
+          match Yojson.Safe.from_string payload with
+          | json when matching json -> Some json
+          | _ | exception Yojson.Json_error _ -> None) in
+      (match replies with
+       | [reply] -> Ok reply
+       | [] -> Error "the event stream carried no matching response"
+       | _ :: _ :: _ -> Error "the event stream carried multiple responses for the request")
+  | None -> Error "expected a JSON or event-stream MCP response Content-Type"
 
-(* The ordinary default: it answers a request that names no version, or an
-   unsupported one, outside [initialize]. It follows the SDK's latest on
-   purpose. The [initialize] counter-offer must stay legacy even if the SDK's
-   latest becomes a stateless revision, so it uses
-   [legacy_default_protocol_version] below. *)
-let default_protocol_version = Mcp_protocol.Version.latest
+let protocol_version_2026_07_28 = "2026-07-28"
+
+let default_protocol_version = "2025-11-25"
+
+let initialize_versions = [default_protocol_version; "2025-06-18"; "2025-03-26"]
+let supported_protocol_versions = protocol_version_2026_07_28 :: initialize_versions
 
 let is_supported_protocol_version version =
   List.mem version supported_protocol_versions
 
 let is_stateless_protocol_version version =
   String.equal version protocol_version_2026_07_28
-  || String.equal version protocol_version_draft_2026_v1
-
-(* [supported] lists legacy versions oldest first (the SDK's order), so the
-   last legacy entry is the newest one. *)
-let legacy_default_protocol_version_of ~latest ~supported =
-  if not (is_stateless_protocol_version latest) then Ok latest
-  else
-    match
-      List.fold_left
-        (fun newest version ->
-          if is_stateless_protocol_version version then newest
-          else Some version)
-        None supported
-    with
-    | Some version -> Ok version
-    | None -> Error "no legacy protocol version is supported"
-
-(* A supported set without any legacy version can only come from moving the SDK
-   pin to stateless-only revisions. Fail when the module loads, where every
-   test binary sees it, instead of answering [initialize] with a stateless
-   version. *)
-let legacy_default_protocol_version =
-  match
-    legacy_default_protocol_version_of ~latest:Mcp_protocol.Version.latest
-      ~supported:supported_protocol_versions
-  with
-  | Ok version -> version
-  | Error message -> invalid_arg ("Mcp_transport_protocol: " ^ message)
 
 let validate_protocol_version version =
   if is_supported_protocol_version version then
@@ -637,15 +639,8 @@ let normalize_protocol_version version =
   if is_supported_protocol_version version then version
   else default_protocol_version
 
-let negotiate_legacy_protocol_version_with ~legacy_default version =
-  if is_supported_protocol_version version
-     && not (is_stateless_protocol_version version)
-  then version
-  else legacy_default
-
-let negotiate_legacy_protocol_version =
-  negotiate_legacy_protocol_version_with
-    ~legacy_default:legacy_default_protocol_version
+let negotiate_initialize_version requested =
+  if List.mem requested initialize_versions then requested else default_protocol_version
 
 let protocol_version_from_params = function
   | Some (`Assoc fields) -> (
@@ -793,7 +788,7 @@ let protocol_version_from_initialize_request_json = function
       | Some (`String "2.0"), Some (`String "initialize") ->
           let params = List.assoc_opt "params" fields in
           Some
-            (protocol_version_from_params params |> negotiate_legacy_protocol_version)
+            (protocol_version_from_params params |> negotiate_initialize_version)
       | _ -> None)
   | _ -> None
 

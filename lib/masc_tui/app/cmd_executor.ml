@@ -727,11 +727,18 @@ let post_mcp_and_decode ~timeout_sec t ~method_ ~tool_name ~path ~body ~decode =
   let body_str = Yojson.Safe.to_string body in
   let extra_headers = Wire_runtime.mcp_headers ~method_ ?tool_name () in
   match
-    Http_client.post_raw ~io:t.io ~clock:t.clock ~timeout_sec ~extra_headers
+    Http_client.post_response ~io:t.io ~clock:t.clock ~timeout_sec ~extra_headers
       ~content_type:"application/json" ~body:body_str ep ~path
   with
   | Error err -> Error (msg_error_of_http err)
-  | Ok raw -> decode_raw_json t ~decode raw
+  | Ok response ->
+      run_cpu_if_large t ~name:"tui_mcp_decode" ~bytes:(String.length response.body)
+        (fun () ->
+          let id = Yojson.Safe.Util.member "id" body in
+          Result.bind
+            (Mcp_transport_protocol.decode_http_response ~id ~headers:response.headers response.body)
+            decode
+          |> Result.map_error (fun msg -> Msg.Decode_error msg))
 
 let parse_post_ack_body raw =
   let trimmed = String.trim raw in
@@ -2661,35 +2668,19 @@ let execute_post t ~epoch req =
     post_mcp_and_decode ~timeout_sec t ~method_ ~tool_name ~path ~body ~decode
   in
   let post_ack t ~path ~body = post_ack ~timeout_sec t ~path ~body in
-  let post_mcp_ack tool_name =
-    let ep = Atomic.get t.endpoint in
-    let body_str = Yojson.Safe.to_string body in
-    let extra_headers =
-      [
-        ("Accept", "application/json, text/event-stream");
-        ("Mcp-Protocol-Version", Wire_work.mcp_protocol_version);
-        ("Mcp-Method", "tools/call");
-        ("Mcp-Name", tool_name);
-        ("X-Masc-Force-Json", "true");
-      ]
+  let post_mcp_ack tool_name ~label ~modal =
+    let answer =
+      post_mcp_and_decode t ~method_:"tools/call" ~tool_name:(Some tool_name)
+        ~path ~body ~decode:Wire_work.decode_mcp_tool_call_ack
     in
-    match
-      Http_client.post_raw ~io:t.io ~clock:t.clock ~timeout_sec ~extra_headers
-        ~content_type:"application/json" ~body:body_str ep ~path
-    with
-    | Error err -> Error (msg_error_of_http err)
-    | Ok raw ->
-        run_cpu_if_large t ~name:"tui_mcp_ack_decode"
-          ~bytes:(String.length raw) (fun () ->
-            match Wire_work.decode_mcp_tool_call_ack raw with
-            | Ok () -> Ok ()
-            | Error detail ->
-                Error
-                  (Msg.Http_error
-                     { status = 400; body = detail; api_error = None })
-            | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
-            | exception ex ->
-                Error (Msg.Decode_error (Printexc.to_string ex)))
+    let acknowledged result =
+      Msg.Reply_action_ack
+        { label; ack_scope = Msg.Ack_close_modal_and_refresh; for_modal = Some modal; result }
+    in
+    Some (match answer with
+      | Ok Wire_work.Accepted -> acknowledged (Ok ())
+      | Ok (Wire_work.Refused reason) -> Msg.Reply_mcp_action_refused { modal; reason }
+      | Error err -> acknowledged (Error err))
   in
   fork_safe t (fun () ->
       let reply_opt =
@@ -3160,27 +3151,12 @@ let execute_post t ~epoch req =
             in
             Some (Msg.Reply_github_token_save { keeper; result })
         | Cmd.Post_task_create _ ->
-            let result = post_mcp_ack "masc_add_task" in
-            Some
-              (Msg.Reply_action_ack
-                 {
-                   label = Say.make ~ko:"작업 생성 완료" ~en:"Task created";
-                   ack_scope = Msg.Ack_close_modal_and_refresh;
-                   for_modal = Some Nav.Task_create_form;
-                   result;
-                 })
+            post_mcp_ack "masc_add_task"
+              ~label:(Say.make ~ko:"작업 생성 완료" ~en:"Task created") ~modal:Nav.Task_create_form
         | Cmd.Post_task_transition { task_id; _ } ->
-            let result = post_mcp_ack "masc_transition" in
-            Some
-              (Msg.Reply_action_ack
-                 {
-                   label =
-                     Say.make ~ko:"작업 상태 전환 완료"
-                       ~en:"Task transitioned";
-                   ack_scope = Msg.Ack_close_modal_and_refresh;
-                   for_modal = Some (Nav.Task_transition_form { task_id });
-                   result;
-                 })
+            post_mcp_ack "masc_transition"
+              ~label:(Say.make ~ko:"작업 상태 전환 완료" ~en:"Task transitioned")
+              ~modal:(Nav.Task_transition_form { task_id })
         | Cmd.Post_task_link_goal { task_id; _ } ->
             let result = post_ack t ~path ~body in
             Some
@@ -3194,20 +3170,12 @@ let execute_post t ~epoch req =
                    result;
                  })
         | Cmd.Post_goal_upsert { id; _ } ->
-            let result = post_mcp_ack "masc_goal_upsert" in
             let label =
               match id with
               | Some _ -> Say.make ~ko:"목표 수정 완료" ~en:"Goal updated"
               | None -> Say.make ~ko:"목표 생성 완료" ~en:"Goal created"
             in
-            Some
-              (Msg.Reply_action_ack
-                 {
-                   label;
-                   ack_scope = Msg.Ack_close_modal_and_refresh;
-                   for_modal = Some (Nav.Goal_upsert_form id);
-                   result;
-                 })
+            post_mcp_ack "masc_goal_upsert" ~label ~modal:(Nav.Goal_upsert_form id)
         | Cmd.Post_board_pin { pinned; _ } ->
             let result = post_ack t ~path ~body in
             let label =

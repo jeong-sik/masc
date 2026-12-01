@@ -71,7 +71,7 @@ cleanup_transport_server() {
 }
 
 ensure_server() {
-  if curl -fsS --max-time 2 "${MASC_HTTP_BASE_URL}/health" >/dev/null 2>&1; then
+  if curl -fsS --max-time 2 "${MASC_HTTP_BASE_URL}/health/live" >/dev/null 2>&1; then
     local ready_deadline=$(( $(date +%s) + 25 ))
     while [[ "$(date +%s)" -lt "$ready_deadline" ]]; do
       if curl -fsS --max-time 2 "${MASC_HTTP_BASE_URL}/health/ready" >/dev/null 2>&1; then
@@ -88,6 +88,10 @@ ensure_server() {
     exit 2
   fi
 
+  if [[ "$MASC_HTTP_BASE_URL" != "http://127.0.0.1:${MASC_HTTP_PORT}" ]]; then
+    echo "ERROR: cannot autostart a local fixture for the configured MASC_HTTP_BASE_URL" >&2
+    exit 2
+  fi
   local server_exe
   server_exe="$(harness_find_server_exe "$ROOT_DIR" "${SERVER_EXE:-}")"
   TRANSPORT_SERVER_BASE_PATH="$(harness_mktemp_dir "masc-transport-workspace")"
@@ -162,6 +166,25 @@ transport_auth_token() {
   fi
 }
 
+# A healthy observer may stay open until curl's sampling timeout (28).
+probe_observer_sse() {
+  local token metadata code received media rc=0
+  local -a args=(-H "Accept: text/event-stream")
+  token="$(transport_auth_token)"
+  if [[ -n "$token" ]]; then
+    args+=(-H "Authorization: Bearer ${token}")
+  fi
+  metadata="$(curl -sN --max-time 2 "$@" "${args[@]}" -o /dev/null \
+    -w '%{http_code} %{size_download} %{content_type}' "${MASC_HTTP_BASE_URL}/mcp?sse_kind=observer")" || rc=$?
+  [[ "$rc" = 0 || "$rc" = 28 ]] || return 1
+  read -r code received media <<<"$metadata"
+  case "$code" in
+    200) [[ "$received" -gt 0 && "$(printf '%s' "${media%%;*}" | tr '[:upper:]' '[:lower:]')" = text/event-stream ]] ;;
+    401|403) return 2 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Check if a CLI tool is available.
 require_tool() {
   local tool="$1"
@@ -170,78 +193,4 @@ require_tool() {
     return 1
   fi
   return 0
-}
-
-mcp_initialize_session() {
-  local headers body payload session_id token
-  local -a auth_args=()
-  headers="$(harness_mktemp_file "masc-transport-init-header")"
-  body="$(harness_mktemp_file "masc-transport-init-body")"
-  payload='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"transport-harness","version":"1.0"}}}'
-  token="$(transport_auth_token)"
-  if [[ -n "$token" ]]; then
-    auth_args=(-H "Authorization: Bearer ${token}")
-  fi
-  if ! curl -fsS -D "$headers" -o "$body" -X POST "${MASC_HTTP_BASE_URL}/mcp" \
-    "${auth_args[@]}" \
-    -H "Content-Type: application/json" \
-    -H "Accept: application/json, text/event-stream" \
-    -d "$payload" >/dev/null; then
-    echo "ERROR: MCP initialize failed" >&2
-    cat "$body" >&2 || true
-    rm -f "$headers" "$body"
-    return 1
-  fi
-  session_id="$(
-    awk 'tolower($1)=="mcp-session-id:" { gsub("\r", "", $2); print $2; exit }' \
-      "$headers"
-  )"
-  rm -f "$headers" "$body"
-  if [[ -z "$session_id" ]]; then
-    echo "ERROR: MCP initialize did not return Mcp-Session-Id" >&2
-    return 1
-  fi
-  printf '%s\n' "$session_id"
-}
-
-mcp_call_tool() {
-  local session_id="$1"
-  local tool_name="$2"
-  local arguments_json="$3"
-  local request_id="${4:-1}"
-  local payload token
-  local -a auth_args=()
-  payload="$(printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"%s","arguments":%s}}' \
-    "$request_id" "$tool_name" "$arguments_json")"
-  token="$(transport_auth_token)"
-  if [[ -n "$token" ]]; then
-    auth_args=(-H "Authorization: Bearer ${token}")
-  fi
-  curl -fsS -X POST "${MASC_HTTP_BASE_URL}/mcp" \
-    "${auth_args[@]}" \
-    -H "Content-Type: application/json" \
-    -H "Accept: application/json, text/event-stream" \
-    -H "Mcp-Session-Id: ${session_id}" \
-    -d "$payload"
-}
-
-mcp_join_agent() {
-  local session_id="$1"
-  local agent_name="$2"
-  mcp_call_tool \
-    "$session_id" \
-    "masc_bind" \
-    "$(printf '{"agent_name":"%s","capabilities":[]}' "$agent_name")" \
-    2
-}
-
-mcp_broadcast() {
-  local session_id="$1"
-  local agent_name="$2"
-  local content="$3"
-  mcp_call_tool \
-    "$session_id" \
-    "masc_broadcast" \
-    "$(printf '{"agent_name":"%s","content":"%s"}' "$agent_name" "$content")" \
-    3
 }

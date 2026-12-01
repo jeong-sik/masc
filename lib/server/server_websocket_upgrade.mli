@@ -1,4 +1,4 @@
-(** Server_mcp_transport_ws — RFC 6455 upgrade helpers for the routes that
+(** Server_websocket_upgrade — RFC 6455 upgrade helpers for the routes that
     attach a WebSocket on the HTTP/1.1 listener. The IDE LSP route
     ([Server_ide_lsp_proxy]) is the one caller. *)
 

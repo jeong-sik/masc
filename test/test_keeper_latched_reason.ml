@@ -71,11 +71,11 @@ let test_forms_are_pinned () =
 ;;
 
 let test_unknown_operator_actor_fails_closed () =
-  expect_error "unknown actor wire" (R.of_wire "operator_paused:actor=grpc_directive");
+  expect_error "unknown actor wire" (R.of_wire "operator_paused:actor=unknown_actor");
   expect_error
     "unknown actor stable JSON"
     (R.Stable.of_yojson
-       (`Assoc [ "kind", `String "operator_paused"; "actor", `String "grpc_directive" ]))
+       (`Assoc [ "kind", `String "operator_paused"; "actor", `String "unknown_actor" ]))
 ;;
 
 let test_hash_is_deterministic () =

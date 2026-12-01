@@ -363,7 +363,7 @@ describe('streamKeeperMessage', () => {
       },
       { type: 'RUN_FINISHED', runId: 'keeper-operation-run-kmsg-stream-frames', threadId: 'keeper:code-reviewer', timestamp: 1791696157800, outcome: { type: 'success' } },
     ]
-    const body = frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('')
+    const body = frames.map(frame => `data: ${JSON.stringify(frame)}\r\r`).join('')
     vi.stubGlobal('fetch', vi.fn((url: string) => url === '/api/v1/dashboard/dev-token'
       ? Promise.resolve(devTokenResponse())
       : Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))))
@@ -377,6 +377,15 @@ describe('streamKeeperMessage', () => {
     expect(decodeErrors).toEqual([])
     expect(names).toEqual(['KEEPER_FUTURE_EVENT', 'masc.KEEPER_CONTINUATION_CHECKPOINT', 'RUN_FINISHED'])
     expect(outcome.terminal).toBe(true)
+  })
+
+  it('keeps a chat open for recovery if EOF cuts its terminal SSE block', async () => {
+    const body = 'data: {"type":"RUN_FINISHED","runId":"fixture-run","threadId":"keeper:fixture","timestamp":0}\n'
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })))
+    const onEvent = vi.fn()
+    const outcome = await streamKeeperMessage('sangsu', 'ping', { operationId: 'kmsg-cut-frame', onEvent })
+    expect(outcome.terminal).toBe(false)
+    expect(onEvent).not.toHaveBeenCalled()
   })
 
   it('forwards copilot context fields to the stream endpoint', async () => {

@@ -1,3 +1,4 @@
+import { createSseParser } from '../../lib/sse-reader'
 /**
  * Work Workspace (`2 Work`) — Shared Props, Closed-Sum Wire Types, Decoders & Safe Formatters.
  *
@@ -22,7 +23,7 @@ import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
 import { ok, err, type Result } from '../../lib/result'
 import { authSession } from '../../core/auth'
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiGet, apiMutateText, type ApiError } from '../../core/transport'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 
 export interface WorkspaceInspectPayload {
@@ -237,7 +238,7 @@ export async function callMcpToolViaCore(
       },
     },
   }
-  const res = await apiMutate<unknown>('POST', '/mcp', body, {
+  const res = await apiMutateText('POST', '/mcp', body, {
     headers: {
       Accept: 'application/json, text/event-stream',
       'Mcp-Protocol-Version': '2026-07-28',
@@ -248,27 +249,40 @@ export async function callMcpToolViaCore(
   })
   if (!res.ok) return res
 
-  let rpcObj: Record<string, unknown> | null = null
-  if (isRecord(res.value)) {
-    rpcObj = res.value
-  } else if (typeof res.value === 'string') {
-    const dataLine = res.value
-      .split(/\r?\n/)
-      .filter((l) => l.startsWith('data:'))
-      .map((l) => l.slice(5).trim())
-      .filter(Boolean)
-      .pop()
-    if (dataLine) {
-      try {
-        const parsedLine: unknown = JSON.parse(dataLine)
-        if (isRecord(parsedLine)) rpcObj = parsedLine
-      } catch {
-        // fall through
-      }
+  const { status, contentType, text } = res.value
+  const media = contentType?.split(';', 1)[0]?.trim().toLowerCase()
+  if (status !== 200 || (media !== 'application/json' && media !== 'text/event-stream')) {
+    return err({ kind: 'decode', status, code: 'invalid_rpc_media', message: 'MCP 응답의 HTTP 상태나 Content-Type이 유효하지 않습니다.', retryable: false })
+  }
+  const replies: Record<string, unknown>[] = []
+  function collect(payload: string) {
+    const value: unknown = JSON.parse(payload)
+    if (!isRecord(value) || value.jsonrpc !== '2.0' || value.id !== id) return
+    const hasResult = Object.hasOwn(value, 'result')
+    const hasError = Object.hasOwn(value, 'error')
+    if (Object.hasOwn(value, 'method') || hasResult === hasError
+        || !isRecord(hasResult ? value.result : value.error)) {
+      throw new Error('Invalid JSON-RPC response')
     }
+    if (replies.length) throw new Error('Multiple responses for the same JSON-RPC request')
+    replies.push(value)
+  }
+  try {
+    if (media === 'application/json') {
+      collect(text)
+    } else {
+      const parse = createSseParser((_event, data) => { if (data !== '') collect(data) })
+      parse(text)
+    }
+  } catch (cause) {
+    return err({ kind: 'decode', status, code: 'invalid_rpc_response', message: 'MCP 응답 형식을 확인할 수 없습니다.', retryable: false, cause })
+  }
+  const rpcObj = replies[0]
+  if (!rpcObj) {
+    return err({ kind: 'decode', status, code: 'invalid_rpc_response', message: '요청 ID와 일치하는 MCP 응답 한 건이 필요합니다.', retryable: false })
   }
 
-  if (rpcObj && isRecord(rpcObj.error)) {
+  if (isRecord(rpcObj.error)) {
     return err({
       kind: 'validation',
       status: 200,
@@ -278,7 +292,7 @@ export async function callMcpToolViaCore(
     })
   }
 
-  const resultObj = rpcObj && isRecord(rpcObj.result) ? rpcObj.result : null
+  const resultObj = isRecord(rpcObj.result) ? rpcObj.result : null
   const contentArr = resultObj && Array.isArray(resultObj.content) ? resultObj.content : []
   const textParts = contentArr
     .filter((c): c is Record<string, unknown> => isRecord(c) && c.type === 'text' && typeof c.text === 'string')

@@ -27,16 +27,24 @@ const cancelled = `${loginPath}/${id}/cancel`
 const standing = `${loginPath}/${id}`
 
 /** A stream the test writes to, frame by frame. */
-function live(): { readonly response: Response; readonly say: (text: string) => void; readonly end: () => void; readonly drop: () => void } {
+function live(): { readonly response: Response; readonly say: (text: string) => boolean; readonly end: () => void; readonly drop: () => void } {
   const held: { controller: ReadableStreamDefaultController<Uint8Array> | null } = { controller: null }
-  const body = new ReadableStream<Uint8Array>({ start(controller) { held.controller = controller } })
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { held.controller = controller },
+    cancel() { cancelled = true },
+  })
   const controller = (): ReadableStreamDefaultController<Uint8Array> => {
     if (held.controller === null) throw new Error('the stream did not start')
     return held.controller
   }
   return {
     response: new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
-    say: (text) => { controller().enqueue(new TextEncoder().encode(text)) },
+    say: (text) => {
+      if (cancelled) return false
+      controller().enqueue(new TextEncoder().encode(text))
+      return true
+    },
     end: () => { controller().close() },
     drop: () => { controller().error(new TypeError('network error')) },
   }
@@ -439,8 +447,7 @@ describe('cancelling', () => {
   it('leaves once: nothing the stream says after the session ended changes the step', async () => {
     const { model, stream, done, leave, refresh } = await following({ [cancelled]: [noSession()] })
     await model.cancel()
-    stream.say(stopped('cancelled'))
-    stream.end()
+    expect(stream.say(stopped('cancelled'))).toBe(false)
     await done
     expect([model.view.value, leave.mock.calls.length, refresh.mock.calls.length]).toEqual([{ kind: 'leaving' }, 1, 0])
   })
@@ -450,8 +457,7 @@ describe('another person', () => {
   it('leaves a running login behind: closes its stream, and nothing it says later changes the area', async () => {
     const { model, stream, done, refresh, sent } = await following()
     model.reset()
-    stream.say(linked)
-    stream.end()
+    expect(stream.say(linked)).toBe(false)
     await done
     expect([model.view.value, refresh.mock.calls.length, sent[0]?.signal?.aborted]).toEqual([{ kind: 'closed', linked: false }, 0, true])
   })

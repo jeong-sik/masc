@@ -8,6 +8,7 @@
   rate_limit_types
   masc_error
   ids
+  activity_event_kind
   prompt_block_id
   runtime_usage_scope
   turn_input_provenance

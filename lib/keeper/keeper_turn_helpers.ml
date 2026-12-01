@@ -122,9 +122,8 @@ let record_pre_dispatch_terminal_observation
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(runtime_id : string)
-      ~(outcome : Keeper_execution_receipt.outcome_kind)
+      ~(outcome : [ `Cancelled | `Error | `Skipped ])
       ~(terminal_reason : Keeper_terminal_reason.t)
-      ~(activity_kind : string)
       ~(trajectory_outcome : Trajectory.trajectory_outcome)
       ~(keeper_turn_id : int)
       ?error_kind
@@ -132,6 +131,14 @@ let record_pre_dispatch_terminal_observation
       ()
   : unit
   =
+  let turn_kind : Activity_event_kind.keeper_turn =
+    match outcome with
+    | `Cancelled -> Cancelled
+    | `Error -> Blocked
+    | `Skipped -> Skipped
+  in
+  let activity_kind = Activity_event_kind.to_string (Keeper_turn turn_kind) in
+  let outcome = (outcome :> Keeper_execution_receipt.outcome_kind) in
   let runtime_id_string =
     runtime_id
   in

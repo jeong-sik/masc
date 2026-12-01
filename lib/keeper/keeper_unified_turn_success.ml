@@ -57,9 +57,11 @@ let terminal_outcome_of_result result =
     Terminal_checkpoint
 ;;
 
-let terminal_outcome_to_activity_kind = function
-  | Terminal_done | Terminal_checkpoint -> "keeper.turn_completed"
-  | Terminal_input_required -> "keeper.turn_input_required"
+let terminal_outcome_to_activity_kind outcome : Activity_event_kind.t =
+  Keeper_turn
+    (match outcome with
+     | Terminal_done | Terminal_checkpoint -> Completed
+     | Terminal_input_required -> Input_required)
 
 let terminal_outcome_to_label = function
   | Terminal_done -> "done"
@@ -147,7 +149,9 @@ let emit_activity_graph
         ~side_effect:(KTP.effect_label KTP.Activity_graph)
         (Printexc.to_string exn))
     (fun () ->
-       let activity_kind = terminal_outcome_to_activity_kind terminal_outcome in
+       let activity_kind =
+         Activity_event_kind.to_string (terminal_outcome_to_activity_kind terminal_outcome)
+       in
        let delta = usage_resolution.Keeper_usage_resolution.delta in
        let delta_field f =
          match delta with Some usage -> `Int (f usage) | None -> `Null

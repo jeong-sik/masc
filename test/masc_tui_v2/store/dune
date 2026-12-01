@@ -32,6 +32,7 @@
  (name test_keymap_matrix)
  (modules test_keymap_matrix)
  (libraries
+  masc.masc_types
   masc_tui_core
   masc_tui_keymap
   masc_tui_protocol

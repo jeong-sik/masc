@@ -16,7 +16,10 @@ type activity_kind =
   | Activity_tool_call
   | Activity_turn_complete
   | Activity_agent_core
+  | Activity_other
   | Activity_stream_gap
+
+val activity_kind_label : activity_kind -> string
 
 type activity_row = {
   at_unix : float;

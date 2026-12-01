@@ -6267,7 +6267,7 @@ let test_wave3_live_wire_codecs () =
   let act_events, next_seq =
     expect_ok "decode_activity_events_page"
       (Wire_infra.decode_activity_events_page
-         (parse_json {|{ "events": [{ "seq": 10, "ts_ms": 1795254000000, "ts_iso": "2026-11-23T08:00:00Z", "kind": "turn.completed", "actor": { "id": "alpha", "kind": "keeper" }, "subject": { "id": "task-1" }, "tags": ["turn"], "payload": { "ok": true } }], "next_after_seq": 10 }|}))
+         (parse_json {|{ "events": [{ "seq": 10, "ts_ms": 1795254000000, "ts_iso": "2026-11-23T08:00:00Z", "kind": "keeper.turn_completed", "actor": { "id": "alpha", "kind": "keeper" }, "subject": { "id": "task-1" }, "tags": ["turn"], "payload": { "ok": true } }], "next_after_seq": 10 }|}))
   in
   Alcotest.(check int) "1 activity event" 1 (List.length act_events);
   Alcotest.(check int) "next_after_seq" 10 next_seq;
@@ -8662,14 +8662,6 @@ let test_r2_pr7_closed_sum_decoders () =
       Alcotest.fail "expected Skill_composition");
 
   (* 6. Wire_infra closed classifiers *)
-  (match Wire_infra.classify_activity_event_kind "tool.execute" with
-  | Wire_infra.Act_tool_call -> ()
-  | Wire_infra.Act_turn_complete | Wire_infra.Act_agent_core ->
-      Alcotest.fail "expected Act_tool_call");
-  (match Wire_infra.classify_activity_event_kind "keeper.turn_completed" with
-  | Wire_infra.Act_turn_complete -> ()
-  | Wire_infra.Act_tool_call | Wire_infra.Act_agent_core ->
-      Alcotest.fail "expected Act_turn_complete");
   (match Wire_infra.classify_guest_presence "running" with
   | Wire_infra.Presence_running -> ()
   | Wire_infra.Presence_unobserved | Wire_infra.Presence_other _ ->

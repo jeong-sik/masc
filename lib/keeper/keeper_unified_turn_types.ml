@@ -563,7 +563,6 @@ let record_streaming_cancelled_observation
     ~runtime_id
     ~outcome:`Cancelled
     ~terminal_reason
-    ~activity_kind:"keeper.turn_cancelled"
     ~trajectory_outcome:(Trajectory.Gated (Keeper_terminal_reason.to_wire terminal_reason))
     ~keeper_turn_id
     ();

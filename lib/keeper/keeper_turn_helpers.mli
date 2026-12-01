@@ -30,9 +30,8 @@ val record_pre_dispatch_terminal_observation :
   config:Workspace.config ->
   meta:keeper_meta ->
   runtime_id:string ->
-  outcome:Keeper_execution_receipt.outcome_kind ->
+  outcome:[ `Cancelled | `Error | `Skipped ] ->
   terminal_reason:Keeper_terminal_reason.t ->
-  activity_kind:string ->
   trajectory_outcome:Trajectory.trajectory_outcome ->
   keeper_turn_id:int ->
   ?error_kind:Keeper_execution_receipt.error_kind ->

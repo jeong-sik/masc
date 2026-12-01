@@ -390,7 +390,6 @@ let run_keeper_cycle
               ~runtime_id:effective_runtime_runtime_name
               ~outcome:`Error
               ~terminal_reason
-              ~activity_kind:"keeper.turn_blocked"
               ~trajectory_outcome:
                 (Trajectory.Failed (Keeper_terminal_reason.to_wire terminal_reason))
               ~error_kind:

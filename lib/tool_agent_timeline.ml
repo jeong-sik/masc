@@ -64,6 +64,7 @@ type timeline_event = {
 
 let dashboard_surface = "/api/v1/agent-timeline"
 let dashboard_source = "agent_timeline_read_model"
+let turn_completed_tag = Activity_event_kind.to_string (Keeper_turn Completed)
 
 let dashboard_retention_json =
   `Assoc
@@ -86,12 +87,8 @@ let dashboard_retention_json =
           ] );
       ( "activity_event_kinds",
         `List
-          (List.map
-             (fun kind ->
-               `String
-                 (Activity_graph.tool_execution_event_kind_to_string kind))
-             Activity_graph.all_tool_execution_event_kinds
-           @ [ `String "keeper.turn_completed" ]) );
+          (List.map (fun kind -> `String kind)
+             (Activity_event_kind.tool_execution_tags @ [ turn_completed_tag ])) );
     ]
 
 let event_to_json (e : timeline_event) : Yojson.Safe.t =
@@ -277,10 +274,7 @@ let tool_call_events (config : Workspace.config) ~agent_name ~limit :
      busy workspace crowded them out, never remove it. *)
   let all_events =
     Activity_graph.list_events config
-      ~kinds:
-        (List.map
-           Activity_graph.tool_execution_event_kind_to_string
-           Activity_graph.all_tool_execution_event_kinds)
+      ~kinds:Activity_event_kind.tool_execution_tags
       ~after_seq:0
       ~limit
       ~keep:(activity_event_matches_agent ~agent_name)
@@ -332,7 +326,7 @@ let turn_completed_events (config : Workspace.config) ~agent_name ~limit :
     timeline_event list =
   let all_events =
     Activity_graph.list_events config
-      ~kinds:["keeper.turn_completed"] ~after_seq:0 ~limit
+      ~kinds:[turn_completed_tag] ~after_seq:0 ~limit
       ~keep:(activity_event_matches_agent ~agent_name) ()
   in
   all_events

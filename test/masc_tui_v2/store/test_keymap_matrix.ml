@@ -7604,7 +7604,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
         seq = 10;
         ts_ms = 1795254000000;
         ts_iso = "";
-        kind = "turn.old";
+        kind = Activity_event_kind.Other "turn.old";
         actor_id = Some "alpha";
         actor_kind = Some "keeper";
         subject_id = None;
@@ -7615,7 +7615,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
         seq = 12;
         ts_ms = 1795254005000;
         ts_iso = "";
-        kind = "turn.new";
+        kind = Activity_event_kind.Other "turn.new";
         actor_id = Some "alpha";
         actor_kind = Some "keeper";
         subject_id = None;
@@ -7955,7 +7955,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           seq = i + 1;
           ts_ms = 1795254000000 + (i * 1000);
           ts_iso = "";
-          kind = Printf.sprintf "turn.ev_%d" (i + 1);
+          kind = Activity_event_kind.Other (Printf.sprintf "turn.ev_%d" (i + 1));
           actor_id = Some "alpha";
           actor_kind = Some "keeper";
           subject_id = None;
@@ -8008,7 +8008,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           seq = 10;
           ts_ms = 1795254999000;
           ts_iso = "";
-          kind = "turn.after_restart";
+             kind = Activity_event_kind.Other "turn.after_restart";
           actor_id = Some "alpha";
           actor_kind = Some "keeper";
           subject_id = None;
@@ -9604,77 +9604,51 @@ let test_p1_shortcut_and_classifier_regressions () =
          | _ -> false)
        (Cmd.flatten wiki_cmds));
 
-  (* 6. Infra_store activity backfill classifies keeper.tool_exec and keeper.turn_* wire kinds. *)
-  let mk_ev seq kind : Wire_infra.activity_event_item =
-    {
-      seq;
-      ts_ms = 1795254000000 + (seq * 1000);
-      ts_iso = "";
-      kind;
-      actor_id = Some "alpha";
-      actor_kind = Some "keeper";
-      subject_id = None;
-      tags = [];
-      payload = `Null;
-    }
+  let cases =
+    Infra_store.
+      [ "keeper.tool_exec", Activity_tool_call
+      ; "tool.called", Activity_tool_call
+      ; "keeper.turn_completed", Activity_turn_complete
+      ; "keeper.turn_blocked", Activity_turn_complete
+      ; "keeper.turn_input_required", Activity_turn_complete
+      ; "keeper.turn_cancelled", Activity_turn_complete
+      ; "keeper.turn_skipped", Activity_turn_complete
+      ; "tool.execute", Activity_other
+      ; "turn.completed", Activity_other
+      ; "keeper.turn_started", Activity_other
+      ; "TOOL.CALLED", Activity_other
+      ; " tool.called ", Activity_other
+      ; "board.posted", Activity_other
+      ]
   in
-  let inf =
-    Infra_store.empty
-    |> Infra_store.apply_activity_events_backfill
-         [
-           mk_ev 1 "keeper.tool_exec";
-           mk_ev 2 "keeper.turn_completed";
-           mk_ev 3 "keeper.turn_blocked";
-           mk_ev 4 "keeper.turn_input_required";
-           mk_ev 5 "tool.called";
-           mk_ev 6 "agent.heartbeat";
-         ]
+  let wire_rows =
+    List.mapi
+      (fun i (kind, _) ->
+        `Assoc
+          [ "seq", `Int (i + 1)
+          ; "ts_ms", `Int (1795254000000 + (i * 1000))
+          ; "ts_iso", `String "2026-11-23T08:00:00Z"
+          ; "kind", `String kind
+          ])
+      cases
   in
-  let kind_of summary =
-    List.find (fun (r : Infra_store.activity_row) -> String.equal r.summary summary)
-      inf.activity_events
-    |> fun r -> r.kind
+  let events, _ =
+    match Wire_infra.decode_activity_events_page (`Assoc [ "events", `List wire_rows ]) with
+    | Ok decoded -> decoded
+    | Error error -> Alcotest.fail error
   in
-  let check_act label expected actual =
-    let eq a b =
-      match a, b with
-      | Infra_store.Activity_tool_call, Infra_store.Activity_tool_call
-      | Infra_store.Activity_turn_complete, Infra_store.Activity_turn_complete
-      | Infra_store.Activity_agent_core, Infra_store.Activity_agent_core
-      | Infra_store.Activity_stream_gap, Infra_store.Activity_stream_gap ->
-          true
-      | Infra_store.Activity_tool_call,
-        ( Infra_store.Activity_turn_complete
-        | Infra_store.Activity_agent_core
-        | Infra_store.Activity_stream_gap )
-      | Infra_store.Activity_turn_complete,
-        ( Infra_store.Activity_tool_call
-        | Infra_store.Activity_agent_core
-        | Infra_store.Activity_stream_gap )
-      | Infra_store.Activity_agent_core,
-        ( Infra_store.Activity_tool_call
-        | Infra_store.Activity_turn_complete
-        | Infra_store.Activity_stream_gap )
-      | Infra_store.Activity_stream_gap,
-        ( Infra_store.Activity_tool_call
-        | Infra_store.Activity_turn_complete
-        | Infra_store.Activity_agent_core ) ->
-          false
-    in
-    Alcotest.(check bool) label true (eq expected actual)
-  in
-  check_act "keeper.tool_exec -> Activity_tool_call"
-    Infra_store.Activity_tool_call (kind_of "keeper.tool_exec");
-  check_act "tool.called -> Activity_tool_call"
-    Infra_store.Activity_tool_call (kind_of "tool.called");
-  check_act "keeper.turn_completed -> Activity_turn_complete"
-    Infra_store.Activity_turn_complete (kind_of "keeper.turn_completed");
-  check_act "keeper.turn_blocked -> Activity_turn_complete"
-    Infra_store.Activity_turn_complete (kind_of "keeper.turn_blocked");
-  check_act "keeper.turn_input_required -> Activity_turn_complete"
-    Infra_store.Activity_turn_complete (kind_of "keeper.turn_input_required");
-  check_act "agent.heartbeat -> Activity_agent_core"
-    Infra_store.Activity_agent_core (kind_of "agent.heartbeat")
+  let inf = Infra_store.apply_activity_events_backfill events Infra_store.empty in
+  List.iter
+    (fun (name, expected) ->
+      let row =
+        List.find_opt
+          (fun (r : Infra_store.activity_row) -> String.equal r.summary name)
+          inf.activity_events
+      in
+      match row with
+      | Some row -> Alcotest.(check bool) name true (expected = row.kind)
+      | None -> Alcotest.failf "missing activity event %S" name)
+    cases
 
 let test_batch_d_toast_tag_ime_and_keymap_ssot () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in

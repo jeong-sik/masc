@@ -28,7 +28,7 @@ let accepted_rows = function
   | Error error -> fail (Chat.strict_decode_error_to_string error)
 let delivery content : Workspace_broadcast.broadcast_delivery =
   { request_id = "wmsg-0123456789abcdef0123456789abcdef"; seq=1
-  ; rendered=content; from_agent="verifier"; content; mention=None
+  ; rendered=content; from_agent="verifier"; sender_origin=None; content; mention=None
   ; msg_type="broadcast"; mention_delivery=Passive
   ; fanout_state=Fanout_durable_admitted; audience=Fleet_conversation }
 

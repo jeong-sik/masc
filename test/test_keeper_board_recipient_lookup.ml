@@ -286,6 +286,7 @@ let broadcast_receivers config ~keepers name =
     ; seq = 1
     ; rendered = content
     ; from_agent = "carol"
+    ; sender_origin = None
     ; content
     ; mention = Some name
     ; msg_type = "broadcast"

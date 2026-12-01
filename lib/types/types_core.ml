@@ -826,10 +826,25 @@ let message_kind_of_string raw =
     (fun kind -> String.equal (message_kind_to_string kind) raw)
     all_of_message_kind
 
+type broadcast_sender_origin =
+  | Keeper_runtime
+  | External_request
+[@@deriving show]
+
+let broadcast_sender_origin_to_yojson = function
+  | Keeper_runtime -> `String "keeper_runtime"
+  | External_request -> `String "external_request"
+
+let broadcast_sender_origin_of_yojson = function
+  | `String "keeper_runtime" -> Ok Keeper_runtime
+  | `String "external_request" -> Ok External_request
+  | _ -> Error "expected broadcast sender origin"
+
 type message = {
   request_id: string;
   seq: int;
   from_agent: string; [@key "from"]
+  sender_origin: broadcast_sender_origin option; [@default None]
   msg_type: string; [@key "type"] [@default "broadcast"]
   content: string;
   mention: string option; [@default None]

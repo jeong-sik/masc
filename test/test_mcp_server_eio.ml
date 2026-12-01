@@ -2942,6 +2942,39 @@ let test_execute_tool_without_mcp_session_uses_generated_identity () =
 
   cleanup_dir base_path
 
+let test_broadcast_records_external_credential_origin () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
+    let state = Mcp_eio.For_testing.create_state ~base_path () in
+    let config = Mcp_server.workspace_config state in
+    ignore (Masc.Workspace.init config ~agent_name:None);
+    ignore (Auth.enable_auth base_path ~require_token:true ~agent_name:"bootstrap-admin");
+    let agent_name = "test-keeper-agent" in
+    let token =
+      match Auth.create_token base_path ~agent_name ~role:Masc_domain.Worker with
+      | Ok (token, _credential) -> token
+      | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+    in
+    let content = "broadcast from a credential holder" in
+    let result =
+      Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
+        ~bearer:(Masc_test_deps.door_bearer ~base_path (Some token)) state
+        ~name:"masc_broadcast"
+        ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
+    in
+    if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+    match Masc.Workspace.get_messages_matching config ~since_seq:0 ~limit:2
+      ~keep:(fun message -> String.equal message.content content) with
+    | [ message ] ->
+      Alcotest.(check string) "same authenticated name" agent_name message.from_agent;
+      Alcotest.(check bool) "only runtime admission establishes Keeper speech" true
+        (message.sender_origin = Some Masc_domain.External_request)
+    | _ -> Alcotest.fail "expected one committed workspace broadcast")
+
 let test_handle_request_invalid_json () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5051,6 +5084,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
       { request_id = Printf.sprintf "req-%d" i
       ; seq = i
       ; from_agent = "alpha"
+      ; sender_origin = None
       ; msg_type = "broadcast"
       ; content = Printf.sprintf "msg-%d" i
       ; mention = None
@@ -5238,6 +5272,8 @@ let eio_tests = [
     test_execute_tool_argument_token_ignored_without_http_auth;
   "without mcp session uses generated identity", `Quick,
     test_execute_tool_without_mcp_session_uses_generated_identity;
+  "broadcast stores the external credential origin", `Quick,
+    test_broadcast_records_external_credential_origin;
 ]
 
 let () =

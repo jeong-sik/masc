@@ -656,7 +656,12 @@ let execute_tool_eio
                            wait_for_message_eio ~clock registry ~agent_name ~timeout)
                      }
                    in
-                   Mcp_tool_runtime.dispatch mcp_runtime_ctx ~name)
+                   let broadcast_sender_origin =
+                     if caller_identity.verified_internal_keeper_runtime
+                     then Masc_domain.Keeper_runtime
+                     else Masc_domain.External_request
+                   in
+                   Mcp_tool_runtime.dispatch mcp_runtime_ctx ~name ~broadcast_sender_origin)
             in
             (* Primary dispatch: mint token and resolve module tag in a single
                routing snapshot lookup at the I/O boundary (Parse, Don't

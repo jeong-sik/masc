@@ -18,7 +18,7 @@ let arg_get_int ctx key default =
   Safe_ops.json_int ~default key ctx.arguments
 
 (** masc_broadcast — broadcast a message to the workspace *)
-let handle_broadcast ~tool_name ~start_time (ctx : context) : tool_result option =
+let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : tool_result option =
   let config = ctx.config in
   let agent_name = ctx.agent_name in
   let registry = ctx.registry in
@@ -60,9 +60,7 @@ let handle_broadcast ~tool_name ~start_time (ctx : context) : tool_result option
   else
     let trace_context = Otel_trace_context.from_ambient () in
     let delivery =
-      (* A Keeper calling masc_broadcast is speaking to the workspace, so
-         this reaches every Keeper's conversation window. *)
-      Workspace.broadcast ?trace_context
+      Workspace.broadcast ?trace_context ~sender_origin
         ?task_cache_signal
         ~audience:Workspace_broadcast.Fleet_conversation config
         ~from_agent:agent_name ~content

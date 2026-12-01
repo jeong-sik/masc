@@ -6,6 +6,9 @@
 
 open Masc_tui_core
 
+val max_error_json_parse_bytes : int
+(** Shared decoding bound for TUI HTTP error envelopes. *)
+
 type envelope_meta = {
   schema_version : int;
   instance_id : string;

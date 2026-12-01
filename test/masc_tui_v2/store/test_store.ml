@@ -13302,11 +13302,11 @@ let test_cut_reply_failure_after_the_first_page () =
     | Observed.Unreported ->
         None
   in
-  let operation_error code =
-    let body = Keeper_chat_operation_read.public_error_json ~code
+  let operation_error ?(padding = "") code =
+    let json = Keeper_chat_operation_read.public_error_json ~code
         ~message:"read refused" ~incident_id:"test-journal-refusal" ()
       |> Yojson.Safe.to_string in
-    Error (Msg.Http_error { status = 400; body; api_error = None })
+    Error (Msg.Http_error { status = 400; body = padding ^ json; api_error = None })
   in
   List.iter (fun refusal ->
     let code = Keeper_chat_operation_read.cursor_refusal_to_wire refusal in
@@ -13328,6 +13328,11 @@ let test_cut_reply_failure_after_the_first_page () =
       (operation_error "invalid_input") after_first in
   Alcotest.(check (option bool)) "another HTTP 400 stays non-retryable"
     (Some false) (slot_failure unrelated);
+  let large_refusal, _ = journal_reply ~operation_id:"op-long" ~from:page2
+      (operation_error ~padding:(String.make Wire_common.max_error_json_parse_bytes ' ')
+         "cursor_mismatch") after_first in
+  Alcotest.(check (option bool)) "oversized error payloads keep the usual bound"
+    (Some false) (slot_failure large_refusal);
   let first_page_refusal, _ = journal_reply ~operation_id:"op-long"
       ~from:Wire_chat_journal.From_start (operation_error "cursor_mismatch") m0 in
   Alcotest.(check (option bool)) "an already initial request is not retried as a cursor"

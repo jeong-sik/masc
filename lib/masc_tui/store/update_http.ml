@@ -2491,7 +2491,8 @@ let apply_http_reply ~now (m : Model.t) reply =
             let continuation_refused =
               match from, err with
               | Wire_chat_journal.After _, Msg.Http_error { status = 400; body; _ } ->
-                Option.is_some (Keeper_chat_operation_read.cursor_refusal_of_body body)
+                String.length body <= Wire_common.max_error_json_parse_bytes
+                && Option.is_some (Keeper_chat_operation_read.cursor_refusal_of_body body)
               | Wire_chat_journal.From_start, _
               | Wire_chat_journal.After _, (Msg.Http_error _ | Msg.Transport _
                   | Msg.Workspace_mismatch _ | Msg.Decode_error _) -> false

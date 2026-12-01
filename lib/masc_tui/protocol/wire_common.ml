@@ -3,6 +3,8 @@ open Json_decode_fields
 
 let ( let* ) = Result.bind
 
+let max_error_json_parse_bytes = 65_536
+
 type envelope_meta = {
   schema_version : int;
   instance_id : string;

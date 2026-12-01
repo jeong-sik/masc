@@ -25,7 +25,7 @@ status: reference
   - goal navigator runtime status
 - `GET /api/v1/dashboard/telemetry/summary`, `GET /api/v1/dashboard/telemetry?source=tool_call_io`
   - Tool Monitor evidence-log lens and source freshness metadata
-- `GET /api/v1/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`, `GET /api/v1/keepers/tool-approvals`
+- `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`, `GET /api/v1/keepers/tool-approvals`
   - Keeper fleet inventory, live chat stream, pending asks, and held tool approvals
 - `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`
   - runtime cost/latency view
@@ -49,7 +49,7 @@ status: reference
   - Each Board write accepts optional `"expected_workspace": {"base_path": "...", "masc_root": "..."}` using the canonical paths observed in `/health`. Invalid or mismatched identities return 400 before a write, including comment votes. The route consumes this precondition before dispatching the Board tool; omitting it preserves the authenticated write behavior.
 - `GET /api/v1/board/hearths`, `GET /api/v1/board/sub-boards`
   - workspace board filters and named board spaces
-- `GET /api/v1/wiki`, `GET /api/v1/published-artifacts`, `GET /api/v1/attachments`
+- `GET /api/v1/wiki`, `GET /api/v1/published-artifacts`, `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>`
   - workspace wiki pages, published artifacts, and typed workspace attachments
 - `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/dashboard/keeper-memory-health`
   - world memory graph/claims, temporal memory diffs, and per-Keeper memory health

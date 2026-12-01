@@ -19013,12 +19013,20 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
          && Option.is_some (active rereading keeper)
      | Observed.Value _ | Observed.Absent | Observed.Unreported
      | Observed.Loading _ | Observed.Failed _ -> false);
+  let repeated, repeat_cmds = refresh rereading in
+  Alcotest.(check bool) "repeated notices retain display while scheduling a follow-up" true
+    (has_fleet_read repeat_cmds && repeated.fleet.turns_background_refresh);
+  let first_answer = reply repeated [ a; other ] in
+  Alcotest.(check bool) "an overlapping older answer keeps the follow-up pending" true
+    (first_answer.fleet.turns_background_refresh
+     && Option.is_none (Chat_transcript.fresh_turn_state ~model:first_answer ~keeper));
   let ending, _ =
-    frame rereading
+    frame repeated
       (`Assoc [ "type", `String "keeper_turn_changed"; "name", `String keeper ])
   in
   Alcotest.(check bool) "a lifecycle change supersedes the pending observation" true
-    (match ending.fleet.turns with
+    ((not ending.fleet.turns_background_refresh)
+     && match ending.fleet.turns with
      | Observed.Value { reading = Observed.Reading { invalidated = true; _ }; _ } -> true
      | Observed.Value _ | Observed.Absent | Observed.Unreported
      | Observed.Loading _ | Observed.Failed _ -> false);

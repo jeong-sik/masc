@@ -530,16 +530,21 @@ let apply_observation_changed ~now (m : Model.t)
       let req = Cmd.Get_keeper_turns in
       let send_read = wants_turns && Rbac_policy.can_fetch_get m.auth_session req in
       let turns = Observed.invalidate m.fleet.turns in
+      let turns_background_refresh =
+        send_read
+        && (m.fleet.turns_background_refresh
+            || match m.fleet.turns with
+               | Observed.Value { freshness = Observed.Fresh; _ } -> true
+               | Observed.Value _ | Observed.Loading _ | Observed.Absent
+               | Observed.Failed _ | Observed.Unreported -> false)
+      in
       let turns =
-        match m.fleet.turns with
-        | Observed.Value { freshness = Observed.Fresh; reading = Observed.Idle; _ }
-          when send_read ->
-            Observed.reserve (Cmd.read_of_get ~epoch:e ~now req) turns
-        | Observed.Value _ | Observed.Loading _ | Observed.Absent
-        | Observed.Failed _ | Observed.Unreported -> turns
+        if turns_background_refresh then
+          Observed.reserve (Cmd.read_of_get ~epoch:e ~now req) turns
+        else turns
       in
       let cmds = if send_read then [ get_cmd e req ] else [] in
-      ({ m with fleet = { m.fleet with turns } }, cmds)
+      ({ m with fleet = { m.fleet with turns; turns_background_refresh } }, cmds)
   | `Keeper_sandbox -> (
       match payload.scope with
       | `Keeper keeper | `Operation { keeper_name = keeper; _ } ->
@@ -771,7 +776,8 @@ let keeper_turns_changed ?keeper ?(preview_only = false) (m : Model.t) =
     | Some _ | None -> Observed.invalidate m.fleet.turns
   in
   let cmds = if wants_turns then [ get_cmd m.epoch Cmd.Get_keeper_turns ] else [] in
-  ({ m with fleet = { m.fleet with turns } }, cmds)
+  let turns_background_refresh = m.fleet.turns_background_refresh && not wants_turns in
+  ({ m with fleet = { m.fleet with turns; turns_background_refresh } }, cmds)
 
 (* A run registry changed. Which slot each registry feeds follows the server's
    endpoints: the run list, the lane table and a run's detail are built from

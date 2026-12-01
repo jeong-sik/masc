@@ -75,44 +75,39 @@ let test_log_timestamp () =
   check bool "contains colon" true (String.contains ts ':')
 
 let test_log_routine_tagged_entry () =
-  let routine_disabled =
-    match Sys.getenv_opt "MASC_LOG_ROUTINE_LEVEL" with
-    | Some s ->
-        List.mem
-          (String.lowercase_ascii (String.trim s))
-          [ "off"; "none"; "silent" ]
-    | None -> false
+  let expected =
+    match Sys.getenv_opt Log.routine_level_env_key with
+    | None -> Some Log.Debug
+    | Some value ->
+      (match String.lowercase_ascii (String.trim value) with
+       | "off" | "none" | "silent" -> None
+       | _ -> Some (Option.value (Log.level_of_string_opt value) ~default:Log.Debug))
   in
-  if routine_disabled then
-    check bool "routine disabled by env" true true
-  else begin
-    (* Routine entries take MASC_LOG_ROUTINE_LEVEL when set; expect what the
-       implementation resolves, not a hardcoded DEBUG. *)
-    let expected_routine_level =
-      match Sys.getenv_opt "MASC_LOG_ROUTINE_LEVEL" with
-      | None -> Log.Debug
-      | Some s -> Option.value (Log.level_of_string_opt s) ~default:Log.Debug
-    in
+  let module_level =
+    Option.bind (Sys.getenv_opt "MASC_LOG_KEEPER_LEVEL") Log.level_of_string_opt
+    |> Option.value ~default:Log.Debug
+  in
+  let expected = Option.bind expected (fun level ->
+    if Log.level_to_int level >= Log.level_to_int module_level then Some level else None)
+  in
+  let since_seq = (Log.Ring.bounds ()).total - 1 in
+  Fun.protect ~finally:(fun () -> Log.set_level Log.Info) (fun () ->
     Log.set_level Log.Debug;
-    Log.Keeper.routine ~details:(`Assoc [ ("sample", `String "yes") ])
-      "routine-test-%d" 42;
-    Log.set_level Log.Info;
-    match Log.Ring.recent ~limit:1 () with
-    | [] -> fail "expected routine entry"
-    | entry :: _ ->
-        check string "module" "Keeper" entry.Log.Ring.module_name;
-        check string "level"
-          (Log.level_to_string expected_routine_level)
-          (Log.level_to_string entry.Log.Ring.level);
-        check string "message" "routine-test-42" entry.Log.Ring.message;
-        let has_routine_class =
-          match entry.Log.Ring.details with
-          | `Assoc fields ->
-              List.assoc_opt "event_class" fields = Some (`String "routine")
-          | _ -> false
-        in
-        check bool "routine details tag" true has_routine_class
-  end
+    Log.Keeper.routine ~details:(`Assoc [ "sample", `String "yes" ]) "routine-test-%d" 42);
+  let entries =
+    Log.Ring.recent ~module_filter:"Keeper" ~since_seq ()
+    |> List.filter (fun (e : Log.Ring.entry) -> String.equal e.message "routine-test-42")
+  in
+  match expected, entries with
+  | None, [] -> ()
+  | Some level, [entry] ->
+    check string "module" "Keeper" entry.module_name;
+    check string "level" (Log.level_to_string level) (Log.level_to_string entry.level);
+    check (option string) "routine details tag" (Some "routine")
+      (Yojson.Safe.Util.(member "event_class" entry.details |> to_string_option))
+  | expected, entries ->
+    failf "expected %d routine records, found %d"
+      (if Option.is_some expected then 1 else 0) (List.length entries)
 
 (* ============================================================
    Config Tests

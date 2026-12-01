@@ -47,8 +47,7 @@ let test_double_close_is_idempotent () =
   Eio.Switch.run @@ fun sw ->
   let conn = D.For_testing.make_test_conn ~sw in
   D.close conn;
-  D.close conn;
-  check pass "double close does not raise" () ()
+  D.close conn
 ;;
 
 let () =

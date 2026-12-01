@@ -1165,11 +1165,16 @@ let mark_browser_tabs_loading ~read ~client_id t =
   }
 
 let mark_browser_tabs_failed ~at ~client_id ~reason ~retryable t =
+  let held =
+    match String_map.find_opt client_id t.browser_tabs with
+    | Some tabs -> Observed.without_value tabs
+    | None -> Observed.unreported
+  in
   {
     t with
     browser_tabs =
       String_map.add client_id
-        (Observed.failed ~reason ~retryable ~at)
+        (Observed.settle (Observed.answer_failed { reason; retryable; at }) held)
         t.browser_tabs;
   }
 

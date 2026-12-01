@@ -1599,7 +1599,10 @@ let fail_harness_read ~at ~reason ~retryable t =
   {
     t with
     harness_health = Observed.invalidate t.harness_health;
-    harness_read = Observed.failed ~at ~reason ~retryable;
+    harness_read =
+      Observed.settle
+        (Observed.answer_failed { reason; retryable; at })
+        (Observed.without_value t.harness_read);
   }
 
 let detach_harness t =

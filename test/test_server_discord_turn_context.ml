@@ -789,13 +789,23 @@ let test_a_failed_write_is_retried_without_hiding_other_conversations () =
     incr attempts;
     if !unavailable then Error "disk full" else mark "retry" ());
   add "one" "10" (mark "duplicate");
+  let reaction user_id emoji name =
+    Server_discord_passive_writes.add ~base_path ~keeper_name
+      ~conversation_id:"one" ~message_id:"10" ~item:(Reaction { user_id; emoji })
+      (mark name)
+  in
+  reaction "1" "👍" "reaction";
+  reaction "1" "👍" "duplicate reaction";
+  reaction "1" "🔥" "second emoji";
+  reaction "2" "👍" "second account";
   add "one" "11" (mark "next");
   add "two" "10" (mark "other conversation");
   add "one" "30" (mark "newer message");
   (match drain (Before { conversation_id = "one"; trigger_message_id = "20" }) with
    | Error detail -> check string "the eligible failure is visible" "disk full" detail
    | Ok () -> fail "the eligible failure disappeared");
-  check (list string) "only eligible writes ran" [ "next" ] (List.rev !ran);
+  let eligible = [ "reaction"; "second emoji"; "second account"; "next" ] in
+  check (list string) "eligible messages and distinct reactions ran" eligible (List.rev !ran);
   add "one" "31" (mark "new ingress");
   (match drain (One { conversation_id = "one"; message_id = "31"; item = Message }) with
    | Error detail -> fail detail
@@ -809,7 +819,7 @@ let test_a_failed_write_is_retried_without_hiding_other_conversations () =
    | Error detail -> fail detail
    | Ok () -> ());
   check (list string) "the failed write is retried once and other writes keep their scope"
-    [ "next"; "new ingress"; "other conversation"; "retry"; "newer message" ] (List.rev !ran)
+    (eligible @ [ "new ingress"; "other conversation"; "retry"; "newer message" ]) (List.rev !ran)
 ;;
 
 let test_unfinished_write_marks_new_context_unread () =

@@ -54,8 +54,15 @@ type embed_shown =
       (** MIDI attachment marker (never treated as plain audio). *)
   | Embed_youtube of { video_id : string; start_s : int option; label : string option }
       (** Clickable YouTube watch link with optional start timestamp. *)
-  | Embed_document of { label : string; attachment : string; format_badge : string }
-      (** Typed document attachment card (PDF, DOCX, XLSX, PPTX, HWP/HWPX). *)
+  | Embed_document of {
+      label : string;
+      attachment : string;
+      format_badge : string;
+      preview : embed_image option;
+    }
+      (** Typed document attachment card (PDF, HWP, HWPX, DOC, DOCX, XLS, XLSX,
+          PPT, PPTX) with optional retained page PNG preview rendered by
+          [Document_graphics]. *)
   | Embed_note of string  (** Shown muted; it goes nowhere. *)
 
 type embed = {
@@ -122,6 +129,14 @@ val headings : string -> heading list
 val link_first_lines : rendered_line list -> (string * int) list
 (** Each distinct link target in [lines], with the index of the first line it
     is on, in reading order. *)
+
+val standalone_image_targets : string -> string list
+(** Image destinations of CommonMark paragraphs whose sole inline is a
+    standalone image, evaluated with the exact {!Cmarkit} parser options,
+    recursion guard, callout split, and block traversal used by
+    {!render_lines} to promote standalone {!Embed_image}/{!Embed_video}/
+    {!Embed_document} previews. Multi-inline paragraphs, fenced code blocks,
+    callout-header paragraphs, and outer-pipe-free tables are excluded. *)
 
 val draw :
   Cell_grid.t ->

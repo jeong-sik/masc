@@ -320,6 +320,7 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
         | Error (Http_client.Retry_after delay) ->
             Retry_at (Clock.Mono.after_s (Clock.Mono.now ()) delay)
         | Error Http_client.Unavailable -> Unavailable "The image could not be fetched"
+        | Error (Http_client.Unavailable_reason reason) -> Unavailable reason
         | Ok _ when Atomic.get cancelled -> Unavailable "The image request was cancelled"
         | Ok body ->
             Eio_unix.run_in_systhread (fun () ->
@@ -397,24 +398,30 @@ let with_pixel_budget ~cached visible =
   (pixels_left, List.rev accepted)
 
 let fetch_path_for_mode ~mode ~path ~mime_type =
-  let is_png =
-    match mime_type with
-    | Some m -> String.equal (String.lowercase_ascii (String.trim m)) "image/png"
-    | None -> false
-  in
-  match mode with
-  | Mode_kitty ->
-      if Wire_attachment.is_attachment_path path && not is_png then
-        Wire_attachment.attachment_render_path ~format:"png" path
-      else path
-  | Mode_iterm2 ->
-      (* iTerm2 OSC 1337 renders PNG, JPEG, GIF, WebP natively. *)
-      path
-  | Mode_halfblock ->
-      if Wire_attachment.is_attachment_path path then
-        Wire_attachment.attachment_render_path ~format:"png"
-          ~max_px:halfblock_max_px path
-      else path
+  if Wire_attachment.is_document_page_path path then
+    match mode with
+    | Mode_kitty | Mode_iterm2 -> path
+    | Mode_halfblock ->
+        Wire_attachment.attachment_render_path ~max_px:halfblock_max_px path
+  else
+    let is_png =
+      match mime_type with
+      | Some m -> String.equal (String.lowercase_ascii (String.trim m)) "image/png"
+      | None -> false
+    in
+    match mode with
+    | Mode_kitty ->
+        if Wire_attachment.is_attachment_path path && not is_png then
+          Wire_attachment.attachment_render_path ~format:"png" path
+        else path
+    | Mode_iterm2 ->
+        (* iTerm2 OSC 1337 renders PNG, JPEG, GIF, WebP natively. *)
+        path
+    | Mode_halfblock ->
+        if Wire_attachment.is_attachment_path path then
+          Wire_attachment.attachment_render_path ~format:"png"
+            ~max_px:halfblock_max_px path
+        else path
 
 let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
     ?(term_program = None) ?(in_tmux = false) ~(probe : Probe.observation)

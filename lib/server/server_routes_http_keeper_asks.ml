@@ -39,8 +39,13 @@ let ask_answer_failure_json ~ask_id failure =
              ; "state", `String "recording_unconfirmed"
              ; "ask_id", `String ask_id
              ; "recorded", `Bool true ]
+  | Keeper_ask_store.Already_withdrawn { withdrawn_at; _ } ->
+      `Assoc [ "error", `String detail
+             ; "state", `String "withdrawn"
+             ; "ask_id", `String ask_id
+             ; "recorded", `Bool false
+             ; "withdrawn_at", `Float withdrawn_at ]
   | Keeper_ask_store.Ask_not_found _
-  | Keeper_ask_store.Already_withdrawn _
   | Keeper_ask_store.Rejected _
   | Keeper_ask_store.Store_failed _
   | Keeper_ask_store.Admission_failed _ ->

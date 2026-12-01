@@ -876,6 +876,78 @@ describe('workspaces/work', () => {
     }
   })
 
+  it.each([
+    {
+      status: 200, receipt: { ask_id: 'ask-receipt', recorded: true },
+      message: '답변을 기록했습니다.', terminal: true,
+    },
+    {
+      status: 409, receipt: { ask_id: 'ask-receipt', state: 'answered', recorded: true },
+      message: '이미 답변이 기록된 질문입니다.', terminal: true,
+    },
+    {
+      status: 409, receipt: { ask_id: 'ask-receipt', state: 'withdrawn', recorded: false },
+      message: '철회된 질문입니다.', terminal: true,
+    },
+    {
+      status: 409, receipt: { error: 'untyped conflict' },
+      message: '질문 상태를 다시 확인합니다.', terminal: false,
+    },
+    {
+      status: 200, receipt: { ask_id: 'other-ask', recorded: true },
+      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+    },
+  ])('Inbox follows the Ask receipt instead of inferring delivery from HTTP $status ($message)', async ({ status, receipt, message, terminal }) => {
+    let submitted = false
+    let askReads = 0
+    const ask = {
+      ask_id: 'ask-receipt', keeper: 'sangsu', revision: 'ask-rev-1',
+      asked_at: '2026-11-24T05:30:00Z', resolution: { state: 'open' },
+      questions: [{
+        question_id: 'reason', header: 'Provide a reason', prompt: 'Why?',
+        mode: 'single', choices: [], free_text: { allowed: true, hint: null },
+      }],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/keepers/ask-answer' && init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toMatchObject({ ask_id: 'ask-receipt' })
+        submitted = true
+        return jsonResponse(receipt, status)
+      }
+      if (url.startsWith('/api/v1/keepers/asks')) {
+        askReads += 1
+        return jsonResponse({ asks: submitted && terminal ? [] : [ask] })
+      }
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (url.startsWith('/api/v1/dashboard/gate')) return jsonResponse({ approval_queue: [], recent_resolved: [] })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi()
+
+    const row = [...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]
+      .find((button) => button.textContent?.includes('Provide a reason'))!
+    row.click()
+    await flushUi()
+    const input = container.querySelector<HTMLInputElement>('#ask-text-reason')!
+    input.value = 'Keep this answer'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+    const submit = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('답변 제출 (Submit Answer)'))!
+    const beforeSubmit = askReads
+    submit.click()
+    await flushUi()
+
+    expect(submitted).toBe(true)
+    expect(askReads).toBeGreaterThan(beforeSubmit)
+    expect(container.textContent).toContain(message)
+    const retained = container.querySelector<HTMLInputElement>('#ask-text-reason')
+    if (terminal) expect(retained).toBeNull()
+    else expect(retained?.value).toBe('Keep this answer')
+  })
+
   it('Inbox shows ready sources during a slow Gate read and preserves audit availability independently', async () => {
     let finishGate!: (response: Response) => void
     let gateRead = new Promise<Response>((resolve) => {

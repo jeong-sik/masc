@@ -27,7 +27,9 @@ val ask_answer_refusal_response :
     shutdown holds the Keeper's intake, and [`Internal_server_error] when its
     queue is unavailable; neither recorded the answer. Store refusals keep
     their status: [`Not_found], [`Bad_request], [`Conflict], or
-    [`Internal_server_error] for a storage or confirmation failure. *)
+    [`Internal_server_error] for a storage or confirmation failure. Conflicts
+    identify the Ask and its canonical [state], either [answered] or
+    [withdrawn]. A withdrawn Ask carries [recorded = false]. *)
 
 type ask_followup_frame =
   | Followup_started of Keeper_ask_answer_wake.followup_identity

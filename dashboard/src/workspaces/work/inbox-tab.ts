@@ -35,7 +35,7 @@ import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
 import { refreshPendingHitl } from '../../shell/shell-state'
-import { isAskAnswerRefusedForShutdown } from '../../api/keeper-asks'
+import { decodeAskAnswerRefusal, isRecordedAskAnswer } from '../../api/keeper-asks'
 import {
   decodeGateQueueStrict,
   decodeKeeperAsksWire,
@@ -787,28 +787,42 @@ export function InboxTab(props: WorkspaceViewProps) {
     })
     if (!isEpochCurrent(epoch)) return
     setBusy(false)
-    if (!res.ok) {
-      if (isAskAnswerRefusedForShutdown(res.error.status, res.error.body)) {
-        // Nothing was recorded and the question is still open: keep the draft.
-        setFeedback({
-          kind: 'err',
-          message: `${ask.keeper} 가 종료 중이라 답변을 기록하지 않았습니다. Keeper 가 다시 켜진 뒤 보내 주세요.`,
-        })
-        return
-      }
-      if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
+    const unconfirmedMessage = '답변 기록 여부를 확인할 수 없습니다. 질문 상태를 다시 확인합니다.'
+    if (res.ok) {
+      if (isRecordedAskAnswer(res.value, ask.askId)) {
         clearAskDraft(ask.askId)
-        setFeedback({ kind: 'err', message: '다른 사람이 먼저 답변했습니다. 목록을 새로 읽었습니다.' })
-        resourceCache.invalidateTopic('ask')
-        await loadInbox('manual', ['keeper_ask'])
-        void refreshPendingHitl()
-        return
+        setFeedback({ kind: 'ok', message: `${ask.keeper} 질문(${ask.askId})에 답변을 기록했습니다.` })
+      } else {
+        setFeedback({ kind: 'err', message: unconfirmedMessage })
       }
-      setFeedback({ kind: 'err', message: `Ask 답변 제출 실패: ${res.error.message}` })
-      return
+    } else {
+      switch (decodeAskAnswerRefusal(res.error.status, res.error.body, ask.askId)) {
+        case 'keeper_shutting_down':
+          setFeedback({
+            kind: 'err',
+            message: `${ask.keeper}가 종료 중이라 답변을 기록하지 않았습니다. Keeper가 다시 켜진 뒤 보내 주세요.`,
+          })
+          return
+        case 'answered':
+          clearAskDraft(ask.askId)
+          setFeedback({ kind: 'err', message: '이미 답변이 기록된 질문입니다.' })
+          break
+        case 'withdrawn':
+          clearAskDraft(ask.askId)
+          setFeedback({ kind: 'err', message: '철회된 질문입니다.' })
+          break
+        case 'recording_unconfirmed':
+          setFeedback({ kind: 'err', message: unconfirmedMessage })
+          break
+        case null:
+          if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
+            setFeedback({ kind: 'err', message: '질문 상태를 다시 확인합니다.' })
+            break
+          }
+          setFeedback({ kind: 'err', message: `Ask 답변 제출 실패: ${res.error.message}` })
+          return
+      }
     }
-    clearAskDraft(ask.askId)
-    setFeedback({ kind: 'ok', message: `${ask.keeper} 질문(${ask.askId})에 답변을 전달했습니다.` })
     resourceCache.invalidateTopic('ask')
     await loadInbox('manual', ['keeper_ask'])
     void refreshPendingHitl()

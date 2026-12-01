@@ -3004,9 +3004,33 @@ type connector_connection =
   | Connector_offline
   | Connector_stale
 
+type binding_target =
+  | Channel_target of string
+  | Server_target of string
+
+let binding_target_id = function
+  | Channel_target id | Server_target id -> id
+
+let equal_binding_target a b =
+  match (a, b) with
+  | Channel_target x, Channel_target y | Server_target x, Server_target y ->
+      String.equal x y
+  | Channel_target _, Server_target _ | Server_target _, Channel_target _ ->
+      false
+
+type unmentioned_stance =
+  | Unmentioned_wake
+  | Unmentioned_ignore
+
+type binding_stance = {
+  trigger : string option;
+  unmentioned : unmentioned_stance;
+}
+
 type connector_binding = {
-  channel_id : string;
+  target : binding_target;
   keeper_name : string;
+  stance : binding_stance option;
 }
 
 type connector_bindings =
@@ -3132,18 +3156,58 @@ let decode_connector_gateway json =
 let decode_connector_binding json =
   let* channel_id = required_nonblank_string json "channel_id" in
   let* keeper_name = required_nonblank_string json "keeper_name" in
-  Ok { channel_id; keeper_name }
+  Ok { target = Channel_target channel_id; keeper_name; stance = None }
+
+let target_of_wire_kind = function
+  | "channel" -> Some (fun id -> Channel_target id)
+  | "server" -> Some (fun id -> Server_target id)
+  | _ -> None
+
+let unmentioned_of_wire = function
+  | "wake" -> Some Unmentioned_wake
+  | "ignore" -> Some Unmentioned_ignore
+  | _ -> None
+
+(* A Discord row of [configured_targets]: channel and server rows with the
+   stance each one carries. [trigger] is null when the row inherits the
+   connector's policy. *)
+let decode_connector_target json =
+  let* make_target =
+    decode_enum ~field:"target_kind" target_of_wire_kind json
+  in
+  let* target_id = required_nonblank_string json "target_id" in
+  let* keeper_name = required_nonblank_string json "keeper_name" in
+  let* trigger = optional_nonblank_string json "trigger" in
+  let* unmentioned =
+    decode_enum ~field:"unmentioned" unmentioned_of_wire json
+  in
+  Ok
+    {
+      target = make_target target_id;
+      keeper_name;
+      stance = Some { trigger; unmentioned };
+    }
 
 (* The server sends an empty [configured_bindings] when it cannot read the
-   binding store, so [binding_store_read_ok] decides what the list means. *)
+   binding store, so [binding_store_read_ok] decides what the list means.
+   Only a connector with server-level rows sends [configured_targets]; for it
+   that list is the whole set, because [configured_bindings] holds its channel
+   rows alone. *)
 let decode_connector_bindings json =
   let* read_ok = required_bool_field json "binding_store_read_ok" in
   if read_ok then
-    let* items = required_list_field json "configured_bindings" in
-    let* bindings =
-      decode_list "configured_bindings" decode_connector_binding items
-    in
-    Ok (Bindings_read bindings)
+    if has_field json "configured_targets" then
+      let* items = required_list_field json "configured_targets" in
+      let* bindings =
+        decode_list "configured_targets" decode_connector_target items
+      in
+      Ok (Bindings_read bindings)
+    else
+      let* items = required_list_field json "configured_bindings" in
+      let* bindings =
+        decode_list "configured_bindings" decode_connector_binding items
+      in
+      Ok (Bindings_read bindings)
   else
     let* reason = required_nonblank_string json "binding_store_error" in
     Ok (Bindings_unreadable reason)
@@ -3190,6 +3254,18 @@ let decode_connectors json =
 let encode_connector_bind ~channel_id ~keeper_name =
   `Assoc
     [ ("channel_id", `String channel_id); ("keeper_name", `String keeper_name) ]
+
+(* [handle_gate_connector_unbind] takes [channel_id], or [target_kind] with
+   [target_id] on Discord. [keeper_name] makes the server refuse a row that has
+   since gone to another Keeper. *)
+let encode_connector_unbind ~target ~keeper_name =
+  let target_fields =
+    match target with
+    | Channel_target channel_id -> [ ("channel_id", `String channel_id) ]
+    | Server_target server_id ->
+        [ ("target_kind", `String "server"); ("target_id", `String server_id) ]
+  in
+  `Assoc (target_fields @ [ ("keeper_name", `String keeper_name) ])
 
 type browser_space_ref = {
   space_id : int;

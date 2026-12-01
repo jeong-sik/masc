@@ -776,9 +776,34 @@ type connector_connection =
   | Connector_offline
   | Connector_stale
 
+(** What a binding row covers: one channel, or every channel of a Discord
+    server. *)
+type binding_target =
+  | Channel_target of string
+  | Server_target of string
+
+val binding_target_id : binding_target -> string
+(** The channel or server id, whichever the row covers. *)
+
+val equal_binding_target : binding_target -> binding_target -> bool
+(** A channel and a server with the same id are different targets. *)
+
+(** Whether a message that does not start a turn still wakes the Keeper. *)
+type unmentioned_stance =
+  | Unmentioned_wake
+  | Unmentioned_ignore
+
+type binding_stance = {
+  trigger : string option;
+      (** [None] when the row inherits the connector's trigger policy. *)
+  unmentioned : unmentioned_stance;
+}
+
 type connector_binding = {
-  channel_id : string;
+  target : binding_target;
   keeper_name : string;
+  stance : binding_stance option;
+      (** Only a connector that keeps stances (Discord) reports one. *)
 }
 
 type connector_bindings =
@@ -837,12 +862,19 @@ type connector_row = {
 
 val decode_connectors : Yojson.Safe.t -> (connector_row list, string) result
 (** A binding row without a non-blank [channel_id] and [keeper_name] fails the
-    whole decode, so the listed bindings and their count never disagree. *)
+    whole decode, so the listed bindings and their count never disagree.
+    A connector that sends [configured_targets] (Discord) is read from it,
+    server rows and stances included; any other from [configured_bindings]. *)
 
 val encode_connector_bind :
   channel_id:string -> keeper_name:string -> Yojson.Safe.t
 (** Body for {!connector_bind_path}: the channel to bind and the Keeper that
     answers it. *)
+
+val encode_connector_unbind :
+  target:binding_target -> keeper_name:string -> Yojson.Safe.t
+(** Body for {!connector_unbind_path}: the row to remove and the Keeper that
+    must still own it. *)
 
 type browser_space_ref = {
   space_id : int;

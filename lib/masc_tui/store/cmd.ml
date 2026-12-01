@@ -366,7 +366,7 @@ type post_request =
     }
   | Post_connector_unbind of {
       connector : string;
-      channel_id : string;
+      target : Wire_runtime.binding_target;
       keeper_name : string;
     }
   | Post_repo_add of { url : string; branch : string option }
@@ -1282,14 +1282,8 @@ let post_request_body = function
   | Post_schedule_create req -> Wire_work.encode_schedule_create req
   | Post_connector_bind { connector = _; channel_id; keeper_name } ->
       Wire_runtime.encode_connector_bind ~channel_id ~keeper_name
-  | Post_connector_unbind { connector = _; channel_id; keeper_name } ->
-      (* [keeper_name] makes the server refuse a channel that has since gone
-         to another Keeper. *)
-      `Assoc
-        [
-          ("channel_id", `String channel_id);
-          ("keeper_name", `String keeper_name);
-        ]
+  | Post_connector_unbind { connector = _; target; keeper_name } ->
+      Wire_runtime.encode_connector_unbind ~target ~keeper_name
   | Post_repo_add { url; branch } ->
       let base = [ ("url", `String url) ] in
       let fields =

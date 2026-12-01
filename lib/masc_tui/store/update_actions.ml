@@ -8371,41 +8371,42 @@ and execute_action ~now (m : Model.t) action =
                 with
                 | Wire_runtime.Bindings_read _, Some b ->
                     let connector = conn.connector_id in
-                    let channel_id = b.channel_id in
+                    let target = b.target in
+                    let target_id = Wire_runtime.binding_target_id target in
                     let keeper_name = b.keeper_name in
                     (* The ask names the Keeper, so an ask repeated because the
-                       channel went to another Keeper reads differently. *)
+                       row went to another Keeper reads differently. *)
                     unbind_on_second_press ~now
                       ~target:
-                        (Model.Unbind_connector_channel
-                           { connector; channel_id; keeper_name })
+                        (Model.Unbind_connector_target
+                           { connector; target; keeper_name })
                       ~ask:
                         (Say.make
                            ~ko:
                              (Printf.sprintf
                                 "한 번 더 [U]를 누르면 커넥터 바인딩을 해제합니다: %s (%s) -> %s"
-                                connector channel_id keeper_name)
+                                connector target_id keeper_name)
                            ~en:
                              (Printf.sprintf
                                 "Press [U] again to unbind connector: %s (%s) -> %s"
-                                connector channel_id keeper_name))
+                                connector target_id keeper_name))
                       ~sent:
                         (Say.make
                            ~ko:
                              (Printf.sprintf "커넥터 바인딩 해제 요청: %s (%s)"
-                                connector channel_id)
+                                connector target_id)
                            ~en:
                              (Printf.sprintf "Unbinding connector: %s (%s)"
-                                connector channel_id))
+                                connector target_id))
                       ~req:
                         (Cmd.Post_connector_unbind
-                           { connector; channel_id; keeper_name })
+                           { connector; target; keeper_name })
                       m
                 | Wire_runtime.Bindings_read _, None ->
                     ( Model.with_toast ~now ~level:Model.Toast_warning
                         (Say.make
                            ~ko:("해제할 바인딩이 없습니다: " ^ conn.connector_id)
-                           ~en:("No bound channels to unbind: " ^ conn.connector_id))
+                           ~en:("No bindings to unbind: " ^ conn.connector_id))
                         m
                     , [] )
                 | Wire_runtime.Bindings_unreadable reason, (Some _ | None) ->

@@ -800,8 +800,16 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         configured_bindings =
           Wire_runtime.Bindings_read
             [
-              { channel_id = "C01ENG"; keeper_name = "alpha" };
-              { channel_id = "C02OPS"; keeper_name = "gamma" };
+              {
+                target = Wire_runtime.Channel_target "C01ENG";
+                keeper_name = "alpha";
+                stance = None;
+              };
+              {
+                target = Wire_runtime.Channel_target "C02OPS";
+                keeper_name = "gamma";
+                stance = None;
+              };
             ];
         gateway = None;
       };
@@ -812,7 +820,28 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         error = None;
         configured_bindings =
           Wire_runtime.Bindings_read
-            [ { channel_id = "998877"; keeper_name = "beta" } ];
+            [
+              {
+                target = Wire_runtime.Channel_target "998877";
+                keeper_name = "beta";
+                stance =
+                  Some
+                    {
+                      Wire_runtime.trigger = None;
+                      unmentioned = Wire_runtime.Unmentioned_wake;
+                    };
+              };
+              {
+                target = Wire_runtime.Server_target "5544";
+                keeper_name = "alpha";
+                stance =
+                  Some
+                    {
+                      Wire_runtime.trigger = Some "all";
+                      unmentioned = Wire_runtime.Unmentioned_ignore;
+                    };
+              };
+            ];
         gateway = None;
       };
       {
@@ -6540,7 +6569,11 @@ let test_wave2_100pct_menu_reachability_matrix () =
              {
                req =
                  Cmd.Post_connector_unbind
-                   { connector = "slack-eng"; channel_id = "C01ENG"; _ };
+                   {
+                     connector = "slack-eng";
+                     target = Wire_runtime.Channel_target "C01ENG";
+                     _;
+                   };
                _;
              } ->
              true
@@ -6569,7 +6602,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                 Cmd.Post_connector_unbind
                   {
                     connector = "slack-eng";
-                    channel_id = "C01ENG";
+                    target = Wire_runtime.Channel_target "C01ENG";
                     keeper_name = sent;
                   };
               _;
@@ -6587,7 +6620,13 @@ let test_wave2_100pct_menu_reachability_matrix () =
               row with
               Wire_runtime.configured_bindings =
                 Wire_runtime.Bindings_read
-                  [ { Wire_runtime.channel_id = "C01ENG"; keeper_name } ];
+                  [
+                    {
+                      Wire_runtime.target = Wire_runtime.Channel_target "C01ENG";
+                      keeper_name;
+                      stance = None;
+                    };
+                  ];
             }
           else row)
         (Runtime_store.filtered_connectors m.Model.runtime)
@@ -6644,7 +6683,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                  Cmd.Post_connector_unbind
                    {
                      connector = "slack-eng";
-                     channel_id = "C02OPS";
+                     target = Wire_runtime.Channel_target "C02OPS";
                      keeper_name = "gamma";
                    };
                _;
@@ -6660,6 +6699,30 @@ let test_wave2_100pct_menu_reachability_matrix () =
     m_other_connector.Model.runtime.connector_selected_index;
   Alcotest.(check int) "its binding list starts at the first row" 0
     m_other_connector.Model.runtime.connector_binding_selected_index;
+  (* A server row is cut by its server id; the channel unbind body would name
+     a channel that does not exist. *)
+  let m_server_row =
+    key_step (key_step m_other_connector Keymap.Input.Tab) Keymap.Input.Down
+  in
+  let m_server_asked, _ = step m_server_row (char_key ~shift:true "U") in
+  let _, server_cmds = step m_server_asked (char_key ~shift:true "U") in
+  Alcotest.(check bool) "U on a server row unbinds that server" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_connector_unbind
+                   {
+                     connector = "discord-ops";
+                     target = Wire_runtime.Server_target "5544";
+                     keeper_name = "alpha";
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       server_cmds);
   let m_unreadable = key_step m_other_connector Keymap.Input.Down in
   let m_unreadable_asked, unreadable_cmds =
     step m_unreadable (char_key ~shift:true "U")

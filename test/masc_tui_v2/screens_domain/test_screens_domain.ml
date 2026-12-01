@@ -1080,7 +1080,13 @@ let make_rich_model ~lang ~cols ~rows =
              error = None;
              configured_bindings =
                Wire_runtime.Bindings_read
-                 [ { channel_id = "C0OPS"; keeper_name = "alpha" } ];
+                 [
+                   {
+                     target = Wire_runtime.Channel_target "C0OPS";
+                     keeper_name = "alpha";
+                     stance = None;
+                   };
+                 ];
              gateway = None;
            };
          ]

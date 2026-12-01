@@ -5704,8 +5704,11 @@ let test_wave2_live_wire_codecs () =
   in
   (match (List.hd conns).configured_bindings with
    | Wire_runtime.Bindings_read [ binding ] ->
-       Alcotest.(check string) "configured binding channel_id" "C01ALPHA"
-         binding.channel_id
+       Alcotest.(check bool) "configured binding is the channel C01ALPHA" true
+         (Wire_runtime.equal_binding_target binding.target
+            (Wire_runtime.Channel_target "C01ALPHA"));
+       Alcotest.(check bool) "a connector without stances reports none" true
+         (Option.is_none binding.stance)
    | Wire_runtime.Bindings_read _ | Wire_runtime.Bindings_unreadable _ ->
        Alcotest.fail "expected one configured binding");
 
@@ -5850,7 +5853,97 @@ let test_wave2_live_wire_codecs () =
     (Wire_runtime.connector_bind_path ~connector:"slack");
   Alcotest.(check string) "connector unbind path uses ?name=<connector>"
     "/api/v1/gate/connector/unbind?name=slack"
-    (Wire_runtime.connector_unbind_path ~connector:"slack")
+    (Wire_runtime.connector_unbind_path ~connector:"slack");
+
+  (* An unbind names the row by channel_id, or by target_kind and target_id for
+     a server, and always the Keeper that must still own it. *)
+  Alcotest.(check string) "a channel unbind sends channel_id"
+    {|{"channel_id":"C1","keeper_name":"alpha"}|}
+    (Yojson.Safe.to_string
+       (Wire_runtime.encode_connector_unbind
+          ~target:(Wire_runtime.Channel_target "C1") ~keeper_name:"alpha"));
+  Alcotest.(check string) "a server unbind sends target_kind and target_id"
+    {|{"target_kind":"server","target_id":"S1","keeper_name":"alpha"}|}
+    (Yojson.Safe.to_string
+       (Wire_runtime.encode_connector_unbind
+          ~target:(Wire_runtime.Server_target "S1") ~keeper_name:"alpha"))
+
+(* A Discord row sends [configured_targets] beside the channel-only
+   [configured_bindings]; the TUI reads the whole set from the first. *)
+let test_connector_server_rows_decode () =
+  let discord ~read_ok ~targets =
+    parse_json
+      (Printf.sprintf
+         {|{"connectors":[{"connector_id":"discord","display_name":"Discord",
+             "status":"connected","available":true,"connected":true,
+             "binding_store_read_ok":%b,"binding_store_error":"store broken",
+             "configured_bindings":[{"channel_id":"C1","keeper_name":"alpha"}],
+             "configured_targets":%s}]}|}
+         read_ok targets)
+  in
+  let decode_bindings json =
+    match Wire_runtime.decode_connectors json with
+    | Ok [ row ] -> Ok row.configured_bindings
+    | Ok _ -> Error "expected one connector"
+    | Error message -> Error message
+  in
+  (match
+     decode_bindings
+       (discord ~read_ok:true
+          ~targets:
+            {|[{"target_kind":"channel","target_id":"C1","keeper_name":"alpha",
+                "trigger":null,"unmentioned":"wake"},
+               {"target_kind":"server","target_id":"S1","keeper_name":"beta",
+                "trigger":"all","unmentioned":"ignore"}]|})
+   with
+   | Ok
+       (Wire_runtime.Bindings_read
+          [
+            {
+              target = Wire_runtime.Channel_target "C1";
+              keeper_name = "alpha";
+              stance =
+                Some { trigger = None; unmentioned = Wire_runtime.Unmentioned_wake };
+            };
+            {
+              target = Wire_runtime.Server_target "S1";
+              keeper_name = "beta";
+              stance =
+                Some
+                  {
+                    trigger = Some "all";
+                    unmentioned = Wire_runtime.Unmentioned_ignore;
+                  };
+            };
+          ]) ->
+       ()
+   | Ok _ -> Alcotest.fail "configured_targets must give channel and server rows"
+   | Error message -> Alcotest.fail message);
+  (match
+     decode_bindings
+       (discord ~read_ok:true
+          ~targets:
+            {|[{"target_kind":"guild","target_id":"S1","keeper_name":"beta",
+                "trigger":null,"unmentioned":"wake"}]|})
+   with
+   | Ok _ -> Alcotest.fail "an unknown target_kind must not decode"
+   | Error _ -> ());
+  (match
+     decode_bindings
+       (discord ~read_ok:true
+          ~targets:
+            {|[{"target_kind":"server","target_id":"S1","keeper_name":"beta",
+                "trigger":null,"unmentioned":"shout"}]|})
+   with
+   | Ok _ -> Alcotest.fail "an unknown unmentioned stance must not decode"
+   | Error _ -> ());
+  (match decode_bindings (discord ~read_ok:false ~targets:"[]") with
+   | Ok (Wire_runtime.Bindings_unreadable reason) ->
+       Alcotest.(check string) "an unreadable store keeps its reason"
+         "store broken" reason
+   | Ok (Wire_runtime.Bindings_read _) ->
+       Alcotest.fail "an unreadable store must not read as no bindings"
+   | Error message -> Alcotest.fail message)
 
 let test_wave3_live_wire_codecs () =
   (* Surface 1: Fusion runs snapshot, run detail, config presets, board evidence *)
@@ -8713,6 +8806,8 @@ let () =
             test_feature_wave1_wire_decoders;
           Alcotest.test_case "Feature Wave 2: Keeper Context (8 routes), Live Tools P0, Skills, Hearths & Artifact Checks" `Quick
             test_wave2_live_wire_codecs;
+          Alcotest.test_case "Connector binding rows: Discord server targets, stances & unbind body" `Quick
+            test_connector_server_rows_decode;
           Alcotest.test_case "Feature Wave 3: Fusion, Harness, Verification Evidence, Code/Git, Memory, Keeper Logs & Identity, Addons Catalog, Connector Names" `Quick
             test_wave3_live_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 1: Turn Flow, Memory OS snapshot, Checkpoints, Operator Note & AG-UI Retry/Progress" `Quick

@@ -4344,4 +4344,74 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(debugLocked.container.textContent).not.toContain('Cache Read')
     debugLocked.unmount()
   })
+
+  it('cancels pending delta rAF before cut-stream recovery so late frames cannot clobber Cut_recovered', async () => {
+    const rafQueue = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.stubGlobal('requestAnimationFrame', vi.fn((cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafQueue.set(id, cb)
+      return id
+    }))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn((id: number) => {
+      rafQueue.delete(id)
+    }))
+
+    const encoder = new TextEncoder()
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) return json(queuedOperations())
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        // Emit accepted + a text delta (which schedules a deferred rAF), then EOF without RUN_FINISHED.
+        const sse = [
+          `data: ${JSON.stringify({ type: 'CUSTOM', name: 'masc.KEEPER_CHAT_OPERATION_ACCEPTED', value: { state: 'Running' } })}\n\n`,
+          `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial tail', response: { content_generation: 0, stream_scope: 0 } })}\n\n`,
+        ].join('')
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(sse))
+            controller.close()
+          },
+        })
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.includes('/chat/events')) {
+        return json({
+          schema: 'masc.keeper_chat_events.v2',
+          has_more: false,
+          events: [
+            { event: { type: 'RUN_STARTED' } },
+            { event: { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial tail recovered', response: { content_generation: 0, stream_scope: 0 } } },
+            { event: { type: 'RUN_FINISHED' } },
+          ],
+        })
+      }
+      return json({ rows: [] })
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const input = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'Trigger cut with pending rAF' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(chat.container.textContent).toContain('Partial tail recovered')
+      expect(chat.container.textContent).toContain('Cut_recovered')
+    })
+
+    // Fire any leftover rAF callbacks (there should be none for the cut stream).
+    for (const cb of [...rafQueue.values()]) {
+      cb(performance.now())
+    }
+    rafQueue.clear()
+
+    expect(chat.container.textContent).toContain('Cut_recovered')
+    expect(chat.container.textContent).not.toContain('Streaming')
+    expect(chat.container.textContent).not.toContain('Partial tail recoveredPartial tail')
+    chat.unmount()
+  })
 })

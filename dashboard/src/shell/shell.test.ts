@@ -1599,4 +1599,74 @@ describe('Proposal A+ Shell components', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('carries over unsettled in-flight HITL sources when a scoped refresh aborts an earlier refresh', async () => {
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenAdmin: true,
+      canTokenRead: true,
+      authMethods: AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    let firstApprovalsPending = true
+    const fetchedUrls: string[] = []
+    let releaseFirstApprovals: () => void = () => {}
+    const firstApprovalsGate = new Promise<void>((resolve) => {
+      releaseFirstApprovals = resolve
+    })
+    const okJson = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      fetchedUrls.push(url)
+      if (url.includes('/api/v1/keepers/tool-approvals')) {
+        if (firstApprovalsPending) {
+          firstApprovalsPending = false
+          return await new Promise<Response>((resolve, reject) => {
+            const onAbort = () => reject(new DOMException('aborted', 'AbortError'))
+            if (init?.signal?.aborted) {
+              onAbort()
+              return
+            }
+            init?.signal?.addEventListener('abort', onAbort, { once: true })
+            void firstApprovalsGate.then(() => {
+              resolve(okJson({ ok: true, pending: [] }))
+            })
+          })
+        }
+        return okJson({
+          ok: true,
+          pending: [{ approval_id: 'apr-carried', keeper: 'k1', tool_call_id: 'tc-1', tool: 'bash' }],
+        })
+      }
+      if (url.includes('/api/v1/keepers/asks')) return okJson({ ok: true, asks: [] })
+      if (url.includes('/api/v1/dashboard/gate')) return okJson({ ok: true, pending: [] })
+      if (url.includes('/api/v1/dashboard/planning')) {
+        return okJson({
+          ok: true,
+          goals: [{ id: 'goal-1', title: 'Confirm goal', phase: 'awaiting_confirmation' }],
+        })
+      }
+      if (url.includes('/api/v1/verification/requests')) return okJson({ requests: [] })
+      return okJson({ ok: true })
+    })
+
+    const firstRefresh = refreshPendingHitl(mockFetch as unknown as typeof fetch)
+    await new Promise((r) => setTimeout(r, 10))
+
+    // Scoped refresh aborts the still-in-flight approvals request and must carry it over.
+    const scopedRefresh = refreshPendingHitl(mockFetch as unknown as typeof fetch, { sources: ['planning'] })
+    releaseFirstApprovals()
+    await Promise.all([firstRefresh, scopedRefresh])
+
+    expect(hitlSourceStatus.value.planning.kind).toBe('ok')
+    expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
+    expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-carried'])
+    expect(pendingGoalConfirmations.value.map((g) => g.goalId)).toEqual(['goal-1'])
+    expect(fetchedUrls.filter((u) => u.includes('/api/v1/keepers/tool-approvals')).length).toBe(2)
+  })
 })

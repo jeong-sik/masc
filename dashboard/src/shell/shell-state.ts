@@ -744,8 +744,11 @@ export const hasFastApprovalStripContent = computed<boolean>(
     || (canAccessMemberWorkspace(authSession.value) && inboxUncheckedSources.value.length > 0),
 )
 
+const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
 let hitlRefreshSeq = 0
 let hitlAbortCtrl: AbortController | null = null
+let inflightHitlEpoch: number | null = null
+const inflightHitlSources = new Set<HitlSourceKey>()
 const hitlIncidentLastSig = new Map<string, string>()
 let hitlParsersPromise: Promise<typeof import('./hitl-parsers')> | null = null
 
@@ -778,11 +781,18 @@ export async function refreshPendingHitl(
   fetchImpl?: typeof fetch,
   opts?: { readonly timeoutMs?: number; readonly sources?: readonly HitlSourceKey[] },
 ): Promise<void> {
+  const startEpoch = currentSessionEpoch()
+  const carriedSources =
+    hitlAbortCtrl !== null && inflightHitlEpoch === startEpoch
+      ? Array.from(inflightHitlSources)
+      : []
   hitlAbortCtrl?.abort()
   const seq = ++hitlRefreshSeq
   const session = authSession.peek()
   if (!canAccessMemberWorkspace(session)) {
     hitlAbortCtrl = null
+    inflightHitlEpoch = null
+    inflightHitlSources.clear()
     batch(() => {
       hitlLoading.value = false
       pendingApprovals.value = []
@@ -795,11 +805,20 @@ export async function refreshPendingHitl(
     return
   }
   const sessionKind = session.kind
-  const requestedSources = opts?.sources && opts.sources.length > 0 ? new Set(opts.sources) : null
-  const wantsSource = (key: HitlSourceKey): boolean => requestedSources === null || requestedSources.has(key)
+  const requestedSources =
+    opts?.sources && opts.sources.length > 0
+      ? new Set<HitlSourceKey>([...carriedSources, ...opts.sources])
+      : new Set<HitlSourceKey>(ALL_HITL_SOURCES)
+  inflightHitlSources.clear()
+  if (sessionKind === 'multi_account_signed_in') {
+    inflightHitlSources.add('planning')
+  } else {
+    for (const key of requestedSources) inflightHitlSources.add(key)
+  }
+  inflightHitlEpoch = startEpoch
+  const wantsSource = (key: HitlSourceKey): boolean => requestedSources.has(key)
   const ctrl = new AbortController()
   hitlAbortCtrl = ctrl
-  const startEpoch = currentSessionEpoch()
   const workspaceId = activeWorkspaceId.peek()
   const reqOpts = { fetchImpl, signal: ctrl.signal, timeoutMs: opts?.timeoutMs ?? HITL_POLL_TIMEOUT_MS }
   const isCurrent = (): boolean => seq === hitlRefreshSeq && isEpochCurrent(startEpoch)
@@ -932,6 +951,8 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('approvals')
     })
 
     const asksJob = !wantsSource('asks') ? Promise.resolve() : apiGet<unknown>('/api/v1/keepers/asks?include_resolved=false', reqOpts).then(async (asksRes) => {
@@ -974,6 +995,8 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('asks')
     })
 
     const gateJob = !wantsSource('gate') ? Promise.resolve() : apiGet<unknown>('/api/v1/dashboard/gate', reqOpts).then(async (gateRes) => {
@@ -1022,6 +1045,8 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('gate')
     })
 
     const planningJob = !wantsSource('planning') ? Promise.resolve() : apiGet<unknown>('/api/v1/dashboard/planning', reqOpts).then(async (planRes) => {
@@ -1061,6 +1086,8 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('planning')
     })
 
     const verificationJob = !wantsSource('verification') ? Promise.resolve() : apiGet<unknown>('/api/v1/verification/requests?view=awaiting', reqOpts).then(async (verifRes) => {
@@ -1122,12 +1149,19 @@ export async function refreshPendingHitl(
           )
         }
       })
+    }).finally(() => {
+      if (isCurrent()) inflightHitlSources.delete('verification')
     })
 
     await Promise.all([approvalsJob, asksJob, gateJob, planningJob, verificationJob])
   } finally {
     if (seq === hitlRefreshSeq && isEpochCurrent(startEpoch)) {
       hitlLoading.value = false
+      if (hitlAbortCtrl === ctrl) {
+        hitlAbortCtrl = null
+        inflightHitlEpoch = null
+        inflightHitlSources.clear()
+      }
     }
   }
 }
@@ -1357,6 +1391,9 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       hitlDebounceTimer = null
     }
     hitlAbortCtrl?.abort()
+    hitlAbortCtrl = null
+    inflightHitlEpoch = null
+    inflightHitlSources.clear()
     hitlIncidentLastSig.clear()
     batch(() => {
       const overlay = activeOverlay.peek()
@@ -1409,6 +1446,10 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
 }
 
 export function resetShellStateForTests(): void {
+  hitlAbortCtrl?.abort()
+  hitlAbortCtrl = null
+  inflightHitlEpoch = null
+  inflightHitlSources.clear()
   hitlIncidentLastSig.clear()
   for (const id of [...shellToastTimers.keys()]) {
     clearShellToastTimer(id)

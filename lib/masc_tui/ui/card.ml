@@ -77,6 +77,29 @@ type cache_key = {
   k_unicode : bool;
 }
 
+module Cache_key_tbl = Hashtbl.Make (struct
+  type t = cache_key
+
+  let equal a b =
+    Int.equal a.k_width b.k_width
+    && Bool.equal a.k_unicode b.k_unicode
+    && String.equal a.k_title b.k_title
+    && String.equal a.k_subtitle b.k_subtitle
+    && String.equal a.k_badge_prefix b.k_badge_prefix
+    && String.equal a.k_badge_text b.k_badge_text
+    && String.equal a.k_hotkey b.k_hotkey
+    && String.equal a.k_footer b.k_footer
+
+  let hash k =
+    let h = (k.k_width * 31) + (if k.k_unicode then 1 else 0) in
+    let h = (h * 31) + Hashtbl.hash k.k_title in
+    let h = (h * 31) + Hashtbl.hash k.k_subtitle in
+    let h = (h * 31) + Hashtbl.hash k.k_badge_prefix in
+    let h = (h * 31) + Hashtbl.hash k.k_badge_text in
+    let h = (h * 31) + Hashtbl.hash k.k_hotkey in
+    (h * 31) + Hashtbl.hash k.k_footer
+end)
+
 module Cache = struct
   type entry = {
     geom : prepared_geometry;
@@ -97,7 +120,7 @@ module Cache = struct
     mutable hits : int;
     mutable misses : int;
     mutable evictions : int;
-    table : (cache_key, entry) Hashtbl.t;
+    table : entry Cache_key_tbl.t;
   }
 
   let default_capacity = 64
@@ -110,7 +133,7 @@ module Cache = struct
       hits = 0;
       misses = 0;
       evictions = 0;
-      table = Hashtbl.create cap;
+      table = Cache_key_tbl.create cap;
     }
 
   let clear t =
@@ -118,12 +141,12 @@ module Cache = struct
     t.hits <- 0;
     t.misses <- 0;
     t.evictions <- 0;
-    Hashtbl.clear t.table
+    Cache_key_tbl.clear t.table
 
   let stats t =
     {
       capacity = t.capacity;
-      entries = Hashtbl.length t.table;
+      entries = Cache_key_tbl.length t.table;
       hits = t.hits;
       misses = t.misses;
       evictions = t.evictions;
@@ -131,7 +154,7 @@ module Cache = struct
 
   let find_or_build t ~key ~build =
     t.tick <- t.tick + 1;
-    match Hashtbl.find_opt t.table key with
+    match Cache_key_tbl.find_opt t.table key with
     | Some e ->
         e.last_used <- t.tick;
         t.hits <- t.hits + 1;
@@ -139,11 +162,11 @@ module Cache = struct
     | None ->
         t.misses <- t.misses + 1;
         let geom = build () in
-        if Hashtbl.length t.table >= t.capacity then begin
+        if Cache_key_tbl.length t.table >= t.capacity then begin
           (* Evict strict least-recently-used entry. *)
           let victim_key = ref None in
           let min_tick = ref max_int in
-          Hashtbl.iter
+          Cache_key_tbl.iter
             (fun k e ->
               if e.last_used < !min_tick then begin
                 min_tick := e.last_used;
@@ -152,11 +175,11 @@ module Cache = struct
             t.table;
           (match !victim_key with
           | Some k ->
-              Hashtbl.remove t.table k;
+              Cache_key_tbl.remove t.table k;
               t.evictions <- t.evictions + 1
           | None -> ())
         end;
-        Hashtbl.replace t.table key { geom; last_used = t.tick };
+        Cache_key_tbl.replace t.table key { geom; last_used = t.tick };
         geom
 end
 

@@ -381,8 +381,8 @@ let plan_memory_graphic_clear_with ~active ~in_tmux ~desired =
       let bytes = teardown_memory_graphic_bytes ~in_tmux (Some prev) in
       (bytes, true, None)
 
-let plan_memory_graphic_place_with ~active ~probe ~in_tmux ~desired
-    ~full_repaint =
+let plan_memory_graphic_place_with ~active ~(probe : Probe.observation) ~in_tmux
+    ~desired ~full_repaint =
   match active, desired with
   | _, None -> ("", None)
   | Some prev, Some (next, _, _)

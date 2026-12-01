@@ -241,35 +241,39 @@ let handle_provider_input_get state req reqd ~name ~surface ~read =
     ~error_to_string:Keeper_provider_input_snapshot.read_error_to_string
 ;;
 
+let prompt_capture_error_status = function
+  | Keeper_prompt_capture.Unknown_keeper _ -> `Bad_request
+  | Keeper_prompt_capture.Not_captured
+  | Keeper_prompt_capture.Turn_not_captured _ -> `Not_found
+  | Keeper_prompt_capture.Store_read_failed _
+  | Keeper_prompt_capture.Malformed _
+  | Keeper_prompt_capture.Invalid_artifact_reference _
+  | Keeper_prompt_capture.Artifact_read_failed _
+  | Keeper_prompt_capture.Artifact_missing _
+  | Keeper_prompt_capture.Artifact_length_mismatch _ -> `Service_unavailable
+;;
+
 let handle_last_prompt_get state req reqd name =
-  (* What this keeper was actually told, as text. The turn record keeps each
-     block's bytes and digest — how much, never what. The blocks are stable
-     turn to turn, so the last assembly is also the preview of the next. *)
-  (match
-     Keeper_prompt_capture.read ~config:(Mcp_server.workspace_config state) ~keeper:name
-   with
-   | Ok capture ->
-     Http.Response.json_value ~compress:true ~request:req
-       (match Keeper_prompt_capture.to_json capture with
+  let config = Mcp_server.workspace_config state in
+  match
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_prompt_capture.read ~config ~keeper:name
+      |> Result.map (fun capture ->
+        match Keeper_prompt_capture.to_json capture with
         | `Assoc fields ->
           `Assoc
             (("keeper", `String name)
              :: ("dashboard_surface", `String "/api/v1/keepers/:name/last-prompt")
              :: fields)
-        | json -> json)
-       reqd
-   | Error (Keeper_prompt_capture.Not_captured as error) ->
-     Http.Response.json_value ~status:`Not_found
-       (`Assoc
-          [ "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
-       reqd
-   | Error
-       ((Keeper_prompt_capture.Unknown_keeper _
-        | Keeper_prompt_capture.Malformed _) as error) ->
-     Http.Response.json_value ~status:`Bad_request
-       (`Assoc
-          [ "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
-       reqd)
+        | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as json
+          -> json))
+  with
+  | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+  | Error error ->
+    Http.Response.json_value
+      ~status:(prompt_capture_error_status error)
+      (`Assoc [ "error", `String (Keeper_prompt_capture.read_error_to_string error) ])
+      reqd
 ;;
 
 let handle_provider_input_part_get state req reqd name =

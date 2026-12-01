@@ -3,9 +3,10 @@
 
 val handle_last_prompt_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Answer [GET /api/v1/keepers/<name>/last-prompt] with the keeper's last
-    assembled prompt as text. A keeper with no capture answers 404, and an
-    unknown keeper or a malformed capture 400. *)
+(** Answer [GET /api/v1/keepers/<name>/last-prompt] with the keeper's latest
+    assembled prompt capture from the dated history store. A keeper with no
+    capture answers 404, an invalid keeper name 400, and a corrupt store or
+    missing blob 503. *)
 
 val handle_provider_input_part_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit

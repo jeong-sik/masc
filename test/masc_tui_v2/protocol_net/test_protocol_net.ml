@@ -6342,7 +6342,17 @@ let test_wave3_live_wire_codecs () =
                     "planned_index": 0,
                     "tool_name": "masc_board_post",
                     "status": "succeeded",
-                    "output": { "text": "ok", "bytes": 2, "truncated": false }
+                    "output": {
+                      "text": "{\"status\":\"failed\", /* **DO NOT PROCEED** */ \"ok\":false}\n// next line",
+                      "bytes": 101,
+                      "truncated": true
+                    }
+                  },
+                  {
+                    "phase": "panel",
+                    "actor": "alpha-leader",
+                    "event": "called",
+                    "tool_name": "masc_board_post"
                   }
                 ]
               }
@@ -6367,17 +6377,15 @@ let test_wave3_live_wire_codecs () =
           Alcotest.(check int) "2 live object observed_actors" 2
             (List.length tt.observed_actors);
           Alcotest.(check int) "1 live object gap" 1 (List.length tt.gaps);
-          Alcotest.(check bool) "live succeeded event tagged [ok]" true
-            (List.exists
-               (fun s ->
-                 let n = String.length "[ok]" and h = String.length s in
-                 let rec f i =
-                   if i + n > h then false
-                   else if String.sub s i n = "[ok]" then true
-                   else f (i + 1)
-                 in
-                 f 0)
-               tt.events_preview))
+          (match tt.events_preview with
+          | [ { summary; output = Some output }; { output = None; _ } ] ->
+              Alcotest.(check string) "live succeeded event" "alpha-leader -> masc_board_post [ok]"
+                summary;
+              Alcotest.(check string) "tool output and comments survive the wire"
+                "{\"status\":\"failed\", /* **DO NOT PROCEED** */ \"ok\":false}\n// next line"
+                output.text;
+              Alcotest.(check bool) "preview truncation is preserved" true output.truncated
+          | _ -> Alcotest.fail "expected a completed preview and a call without output"))
   | Wire_runtime.Evidence_pending | Wire_runtime.Evidence_absent ->
       Alcotest.fail "expected Evidence_recorded");
   let fcfg =

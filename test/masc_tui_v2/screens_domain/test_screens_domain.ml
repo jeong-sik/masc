@@ -1661,6 +1661,38 @@ let test_knowledge_all_tabs_and_dives () =
         langs)
     sizes
 
+let test_fusion_tool_output_preview () =
+  let model = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
+  let run = Option.get (Runtime_store.selected_fusion_run model.runtime) in
+  let post =
+    Yojson.Safe.from_string
+      {|{"post_id":"fusion-post","meta":{"tool_trace":{"events":[
+        {"event":"completed","output":{
+          "text":"/* **look** */\nBearer secret_tok_999",
+          "truncated":false}}
+      ]}}}|}
+    |> Wire_runtime.decode_fusion_board_evidence
+    |> Result.get_ok
+  in
+  let detail : Wire_runtime.fusion_run_detail =
+    { run; evidence = Wire_runtime.Evidence_recorded post }
+  in
+  let runtime =
+    Runtime_store.apply_fusion_detail ~observed_at:now_mono ~run_id:run.run_id
+      detail model.runtime
+  in
+  let output =
+    Update_nav.fusion_detail_lines ~width:32 { model with runtime } ~run_id:run.run_id
+    |> List.map (fun (line : Update_nav.styled_line) -> line.text)
+    |> String.concat "\n"
+  in
+  Alcotest.(check bool) "literal comment" true
+    (contains_sub ~needle:"/* **look** */" ~haystack:output);
+  Alcotest.(check bool) "tool output uses the secret scrubber" true
+    (contains_sub ~needle:"Bearer [redacted]" ~haystack:output);
+  Alcotest.(check bool) "synthetic secret is absent" false
+    (contains_sub ~needle:"secret_tok_999" ~haystack:output)
+
 let test_runtime_all_tabs_and_invariants () =
   let sizes = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
@@ -5057,6 +5089,8 @@ let () =
           Alcotest.test_case
             "7 sub-tabs, Observed cost states, full-width charts & SSOT isolation"
             `Quick test_runtime_all_tabs_and_invariants;
+          Alcotest.test_case "Fusion detail keeps literal tool output and scrubs secrets"
+            `Quick test_fusion_tool_output_preview;
           Alcotest.test_case
             "Quotas grouped paused runtimes parity (causes, soonest-first, ratios & local clock)"
             `Quick test_runtime_quotas_grouped_paused_runtimes_parity;

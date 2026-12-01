@@ -320,6 +320,77 @@ let test_event_queue_pending_is_visible () =
      | rows -> failf "expected one queue row, got %d" (List.length rows))
 ;;
 
+let test_pending_connector_rows_follow_reprioritization () =
+  let module Queue = Keeper_event_queue in
+  let module State = Keeper_event_queue_state in
+  let module Inventory = Server_keeper_waiting_inventory in
+  let channel =
+    match
+      Keeper_continuation_channel.discord
+        ~guild_id:(Some "waiting-inventory-guild")
+        ~channel_id:"waiting-inventory-channel"
+        ~parent_channel_id:None
+        ~thread_id:None
+        ~reply_to_message_id:"waiting-inventory-message"
+        ~user_id:"waiting-inventory-user"
+        ()
+    with
+    | Ok channel -> channel
+    | Error detail -> fail detail
+  in
+  let connector event_id arrived_at =
+    { (stimulus ~post_id:event_id ~arrived_at (Queue.Connector_attention { event_id; channel }))
+      with urgency = Queue.Low
+    }
+  in
+  let promoted = connector "promoted" 100.0 in
+  let older_low = connector "low-older" 101.0 in
+  let newer_low = connector "low-newer" 102.0 in
+  let state = State.with_pending (queue_of_list [ promoted; older_low; newer_low ]) State.empty in
+  let selected =
+    match
+      List.find_opt
+        (fun (selection : State.pending_selection) -> selection.source = promoted)
+        (State.pending_selections state)
+    with
+    | Some selection -> selection
+    | None -> fail "missing queued connector stimulus"
+  in
+  let state =
+    match State.reprioritize_pending ~selection:selected ~urgency:Queue.Immediate state with
+    | Ok (state, _) -> state
+    | Error detail -> fail detail
+  in
+  let rows =
+    Inventory.For_testing.rows_for_queue_snapshot
+      ~keeper_name:"waiting-inventory-connectors"
+      ~source:Event_queue_pending
+      ~next_action:"keeper_drain_event_queue"
+      (State.pending_selections state)
+  in
+  let check_row (row : Inventory.waiting_row) ~urgency ~anchor =
+    check string "effective urgency"
+      (Queue.urgency_to_string urgency)
+      (json_string_member "urgency" row.detail);
+    let source_ref = json_string_member "source_ref" row.detail in
+    let source_incarnation = Int64.of_string (json_string_member "source_incarnation" row.detail) in
+    match State.resolve_pending_selection ~source_ref ~source_incarnation state with
+    | Ok selection -> check string "operator address resolves within the group" anchor selection.source.post_id
+    | Error detail -> fail detail
+  in
+  match rows with
+  | [ immediate; low ] ->
+    check_row immediate ~urgency:Queue.Immediate ~anchor:"promoted";
+    check_row low ~urgency:Queue.Low ~anchor:"low-older";
+    check (option (float 0.)) "oldest remaining Low arrival" (Some 101.0) low.since;
+    check bool "singleton keeps the original shape" true
+      (U.member "group_count" immediate.detail = `Null);
+    check int "only Low group members contribute to count" 2 (json_int_member "group_count" low.detail);
+    check (list string) "only Low group member IDs" [ "low-newer"; "low-older" ]
+      (json_string_list_member "group_event_ids" low.detail)
+  | rows -> failf "expected Immediate and Low rows, got %d rows" (List.length rows)
+;;
+
 let test_event_queue_pending_rows_carry_operator_visible_fields () =
   with_workspace
   @@ fun config ->
@@ -1711,6 +1782,8 @@ let () =
             test_event_queue_pending_is_visible
         ; test_case "a settled composition row names what finished" `Quick
             test_settled_composition_row_names_what_finished
+        ; test_case "pending connector groups follow exact reprioritization" `Quick
+            test_pending_connector_rows_follow_reprioritization
         ; test_case "event queue rows carry operator-visible payload fields" `Quick
             test_event_queue_pending_rows_carry_operator_visible_fields
         ; test_case "keeper-scoped projection excludes other keepers" `Quick

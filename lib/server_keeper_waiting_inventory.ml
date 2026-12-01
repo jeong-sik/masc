@@ -291,11 +291,10 @@ let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
    drains a same-conversation backlog in one turn, so per-event rows carry no
    operator decision the aggregate loses: this projection collapses every
    pending Connector_attention stimulus into one row per urgency with a count
-   and the oldest arrival. The oldest member keeps its [source_ref] /
-   [source_incarnation] so the operator boundary still resolves the row, and
-   every member event id rides in [detail]. A single pending Connector event
-   renders exactly the ungrouped row. Every non-Connector stimulus keeps its
-   own row.
+   and the oldest arrival in that urgency. The first member in queue order
+   supplies its [source_ref] / [source_incarnation] to the operator boundary,
+   and [detail] lists a bounded set of its group's member event IDs.
+   A singleton urgency group renders exactly the ungrouped row.
 
    Pending Schedule_due stimuli of one schedule repeat the same way: a
    recurring schedule advances as soon as its wake is durably enqueued
@@ -308,43 +307,29 @@ let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
    exact address in [detail]. A single pending occurrence renders exactly
    the ungrouped row. *)
 let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
-  let connector_selections =
-    List.filter_map
-      (fun (selection : Keeper_event_queue_state.pending_selection) ->
-         match selection.source.payload with
-         | Keeper_event_queue.Connector_attention _ -> Some selection
-         | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-         | Keeper_event_queue.Board_attention _ | Keeper_event_queue.Fusion_completed _
-         | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Hitl_resolved _
-         | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
-         | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-         | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-         | Keeper_event_queue.Task_outcome _ -> None)
-      selections
-  in
-  let connector_count = List.length connector_selections in
-  let oldest_arrived_at =
+  let module By_urgency = Map.Make (struct
+    type t = Keeper_event_queue.urgency
+    let compare = Stdlib.compare
+  end) in
+  let connector_members =
     List.fold_left
-      (fun oldest (selection : Keeper_event_queue_state.pending_selection) ->
-         Float.min oldest selection.source.arrived_at)
-      Float.max_float connector_selections
+      (fun groups (selection : Keeper_event_queue_state.pending_selection) ->
+         let stimulus = selection.source in
+         match stimulus.payload with
+         | Keeper_event_queue.Connector_attention { event_id; _ } ->
+           let urgency = Keeper_stimulus_wake_policy.effective_urgency stimulus in
+           By_urgency.update urgency
+             (fun members ->
+                Some ((event_id, stimulus.arrived_at) :: Option.value members ~default:[]))
+             groups
+         | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
+         | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
+         | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
+         | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
+         | Owned_job_completed _ | Task_outcome _ -> groups)
+      By_urgency.empty selections
   in
-  let connector_event_ids =
-    List.filter_map
-      (fun (selection : Keeper_event_queue_state.pending_selection) ->
-         match selection.source.payload with
-         | Keeper_event_queue.Connector_attention { event_id; _ } -> Some event_id
-         | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-         | Keeper_event_queue.Board_attention _ | Keeper_event_queue.Fusion_completed _
-         | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Hitl_resolved _
-         | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
-         | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-         | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-         | Keeper_event_queue.Task_outcome _ -> None)
-      connector_selections
-    |> List.sort String.compare
-  in
-  let connectors_emitted = ref false in
+  let remaining_connector_groups = ref connector_members in
   (* One entry per schedule_id with two or more pending occurrences. Members
      keep queue order; the aggregate row takes the position of the first. *)
   let schedule_members =
@@ -491,53 +476,52 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
               :: acc)
            rest
        | None ->
-      (match stimulus.payload with
-       | Keeper_event_queue.Connector_attention _
-         when connector_count > 1 && not !connectors_emitted ->
-         connectors_emitted := true;
-         let bounded, bounded_truncated =
-           let rec take count acc = function
-             | [] -> (List.rev acc, false)
-             | _ :: _ when count <= 0 -> (List.rev acc, true)
-             | id :: rest -> take (count - 1) (id :: acc) rest
-           in
-           take 10 [] connector_event_ids
+         let single_row () =
+           go
+             (queue_index + 1)
+             (row
+                ~what:(queue_payload_what stimulus.payload ^ urgency_suffix)
+                ~since:(Some stimulus.arrived_at)
+                ~detail:(`Assoc (base_detail (Keeper_event_queue_state.source_snapshot_ref stimulus)))
+                :: acc)
+             rest
          in
-         go
-           (queue_index + 1)
-           (row
-              ~what:
-                (Printf.sprintf
-                   "외부 메시지 도착 ×%d" connector_count
-                   ^ urgency_suffix)
-              ~since:(Some oldest_arrived_at)
-              ~detail:
-                (`Assoc
-                   (base_detail (Keeper_event_queue_state.source_snapshot_ref stimulus)
-                    @ [ ("group_count", `Int connector_count)
-                      ; ( "group_event_ids"
-                        , `List (List.map (fun id -> `String id) bounded) )
-                      ; ("group_event_ids_truncated", `Bool bounded_truncated)
-                      ]))
-              :: acc)
-           rest
-       | Keeper_event_queue.Connector_attention _ when connector_count > 1 ->
-         (* Already represented by the aggregate row above. *)
-         go (queue_index + 1) acc rest
-       | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-       | Keeper_event_queue.Board_attention _ | Keeper_event_queue.Fusion_completed _
-       | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Hitl_resolved _
-       | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
-       | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-       | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-       | Keeper_event_queue.Task_outcome _ | Connector_attention _ -> go
-           (queue_index + 1)
-           (row
-              ~what:(queue_payload_what stimulus.payload ^ urgency_suffix)
-              ~since:(Some stimulus.arrived_at)
-              ~detail:(`Assoc (base_detail (Keeper_event_queue_state.source_snapshot_ref stimulus)))
-              :: acc)
-           rest))
+         (match stimulus.payload with
+          | Keeper_event_queue.Connector_attention _ ->
+            (match By_urgency.find_opt urgency !remaining_connector_groups with
+             | None -> go (queue_index + 1) acc rest
+             | Some ([] | [ _ ]) -> single_row ()
+             | Some members ->
+               remaining_connector_groups := By_urgency.remove urgency !remaining_connector_groups;
+               let count = List.length members in
+               let oldest_arrived_at =
+                 List.fold_left
+                   (fun oldest (_, arrived_at) -> Float.min oldest arrived_at)
+                   stimulus.arrived_at members
+               in
+               let event_id_limit = 10 in
+               let event_ids =
+                 List.map fst members |> List.sort String.compare |> List.take event_id_limit
+               in
+               go
+                 (queue_index + 1)
+                 (row
+                    ~what:(Printf.sprintf "외부 메시지 도착 ×%d%s" count urgency_suffix)
+                    ~since:(Some oldest_arrived_at)
+                    ~detail:
+                      (`Assoc
+                         (base_detail (Keeper_event_queue_state.source_snapshot_ref stimulus)
+                          @ [ "group_count", `Int count
+                            ; "group_event_ids", `List (List.map (fun id -> `String id) event_ids)
+                            ; "group_event_ids_truncated", `Bool (count > event_id_limit)
+                            ]))
+                    :: acc)
+                 rest)
+          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
+          | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
+          | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
+          | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
+          | Owned_job_completed _ | Task_outcome _ -> single_row ()))
   in
   go 0 [] selections
 ;;

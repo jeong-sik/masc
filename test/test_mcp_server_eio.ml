@@ -4649,62 +4649,80 @@ let test_http_reap_clears_resource_subscriptions () =
     Eio.Switch.run @@ fun sw ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let base = Masc_test_deps.setup_test_workspace () in
-    let sid = "http-reap-clears-resource-sub" in
+    let refreshed = "http-reap-a-refreshed" in
+    let expired = "http-reap-b-expired" in
+    let sessions = [ refreshed; expired ] in
+    let uri = "masc://status" in
     Fun.protect
       ~finally:(fun () ->
-        Http_session.forget_mcp_session sid;
-        Masc.Mcp_server_eio_protocol.clear_resource_subscriptions_for_session sid;
+        List.iter Http_session.forget_mcp_session sessions;
         Masc_test_deps.cleanup_test_workspace base)
       (fun () ->
         let snapshot_path = Http_session.sessions_file_path ~base_path:base () in
         Fs_compat.mkdir_p (Filename.dirname snapshot_path);
         let snapshot =
-          Yojson.Safe.to_string
-            (`Assoc
-              [ "sessions",
-                `Assoc
-                  [ sid,
-                    `Assoc
-                      [ "protocol_version", `String Http_session.mcp_protocol_version_default
-                      ; "profile", `String "operator_remote"
-                      ; "last_active_sse", `Float 1.0
-                      ]
-                  ]
-              ])
+          let session sid =
+            sid,
+            `Assoc
+              [ "protocol_version", `String Http_session.mcp_protocol_version_default
+              ; "profile", `String "operator_remote"
+              ; "last_active_sse", `Float 1.0
+              ]
+          in
+          Yojson.Safe.to_string (`Assoc [ "sessions", `Assoc (List.map session sessions) ])
         in
         Out_channel.with_open_bin snapshot_path (fun oc -> output_string oc snapshot);
         Http_session.load_sessions_from_file ~base_path:base ();
-        Alcotest.(check bool) "expired session restored before reap" true
-          (Http_session.is_known_session sid);
         let state = Masc.Mcp_server_eio.For_testing.create_state ~base_path:base () in
-        let reply =
-          Masc.Mcp_server_eio.handle_request
-            ~sender:Masc.Mcp_server_eio.Unadmitted
-            ~clock:(Eio.Stdenv.clock env)
-            ~sw
-            ~mcp_session_id:sid
-            state
-            (resource_subscription_json ~meth:"resources/subscribe" ~id:2 ~uri:"masc://status")
+        let subscribed sid =
+          Masc.Mcp_server_eio_protocol.For_testing.resource_is_subscribed
+            ~session_id:sid ~uri
         in
-        Alcotest.(check bool) "http subscribe succeeded" true (jsonrpc_has_result reply);
-        Alcotest.(check bool)
-          "subscription recorded before reap"
-          true
-          (Masc.Mcp_server_eio_protocol.For_testing.resource_is_subscribed
-             ~session_id:sid ~uri:"masc://status");
+        List.iter
+          (fun sid ->
+            Alcotest.(check bool) "expired session restored before reap" true
+              (Http_session.is_known_session sid);
+            let reply =
+              Masc.Mcp_server_eio.handle_request
+                ~sender:Masc.Mcp_server_eio.Unadmitted
+                ~clock:(Eio.Stdenv.clock env)
+                ~sw
+                ~mcp_session_id:sid
+                state
+                (resource_subscription_json ~meth:"resources/subscribe" ~id:2 ~uri)
+            in
+            Alcotest.(check bool) "http subscribe succeeded" true (jsonrpc_has_result reply);
+            Alcotest.(check bool) "subscription recorded before reap" true (subscribed sid))
+          sessions;
         let reaped =
           Http_session.reap_stale_sessions
             ~base_path:base
-            ~is_active_session:(fun _ -> false)
+            ~is_active_session:(fun sid ->
+              (* The ordered scan has already classified [refreshed] when
+                 it probes [expired]. Record the same activity as a POST. *)
+              if String.equal sid expired then
+                Http_session.remember_mcp_profile
+                  refreshed Server_mcp_transport_http_types.Operator_remote;
+              false)
         in
-        Alcotest.(check bool) "reap removed at least the expired session" true (reaped >= 1);
-        Alcotest.(check bool) "reaped session no longer known" false
-          (Http_session.is_known_session sid);
-        Alcotest.(check bool)
-          "reaping stale HTTP session clears resource subscriptions"
-          false
-          (Masc.Mcp_server_eio_protocol.For_testing.resource_is_subscribed
-             ~session_id:sid ~uri:"masc://status")))
+        Alcotest.(check bool) "untouched expired session counted as reaped" true (reaped >= 1);
+        Alcotest.(check bool) "expired session no longer known" false
+          (Http_session.is_known_session expired);
+        Alcotest.(check bool) "expired session's subscription cleared" false (subscribed expired);
+        let profile_count = Http_session.For_testing.profile_count () in
+        let late_subscribe =
+          Http_session.admit_mcp_profile expired Server_mcp_transport_http_types.Operator_remote
+            (fun ~session_is_known ->
+              if session_is_known then Ok () else Error "retired session")
+        in
+        Alcotest.(check (result unit string)) "retired session cannot admit a late request"
+          (Error "retired session") late_subscribe;
+        Alcotest.(check int) "rejected request did not recreate a profile"
+          profile_count (Http_session.For_testing.profile_count ());
+        Alcotest.(check bool) "refreshed session still known" true
+          (Http_session.is_known_session refreshed);
+        Alcotest.(check bool) "refreshed session's subscription retained" true
+          (subscribed refreshed)))
 ;;
 
 let test_trimmed_uri_unsubscribe_clears_subscription () =

@@ -20,6 +20,11 @@ let empty_registry : registry =
 
 let session_registry : registry Atomic.t = Atomic.make empty_registry
 
+(* A stateful request records its profile before dispatch. Keep that admission
+   ordered with termination through client/subscription teardown, including
+   when a new initialize uses a previously supplied session ID. *)
+let lifecycle_mutex = Eio.Mutex.create ()
+
 (** Grace period: seconds to keep a session after SSE disconnect before reaping.
     Prevents immediate reap on brief SSE interruptions or server restart.
     Configurable via [MASC_SESSION_SSE_GRACE_PERIOD_SEC] env var (default 3600 = 1 hour). *)
@@ -53,8 +58,7 @@ let transport_context_labels = function
           Otel_genai.Mcp_attr_key.network_transport
           transport.Otel_dispatch_hook.network_transport
 
-let record_mcp_server_session_duration ?error_type session_id =
-  let state = Atomic.get session_registry in
+let record_mcp_server_session_duration state session_id =
   match SMap.find_opt session_id state.started with
   | None -> ()
   | Some started_at ->
@@ -66,12 +70,19 @@ let record_mcp_server_session_duration ?error_type session_id =
         (SMap.find_opt session_id state.versions)
       @ transport_context_labels
           (SMap.find_opt session_id state.transports)
-      @ option_label Otel_genai.Mcp_attr_key.error_type error_type
     in
     Otel_metric_store.observe_histogram
       Otel_genai.Mcp_metric_name.server_session_duration
       ~labels
       duration_s
+
+let refresh_session_timestamp ~now session_id (state : registry) =
+  let timestamp =
+    match SMap.find_opt session_id state.timestamps with
+    | Some last_active when last_active > now -> last_active
+    | Some _ | None -> now
+  in
+  SMap.add session_id timestamp state.timestamps
 
 (* The private callers provide either a valid protocol registration or a
    state whose protocol membership was checked in the same CAS callback. *)
@@ -79,17 +90,18 @@ let with_session_activity ?otel_transport_context ~now session_id (state : regis
   { state with
     started=(if SMap.mem session_id state.started then state.started
       else SMap.add session_id now state.started);
-    timestamps=SMap.add session_id now state.timestamps;
+    timestamps=refresh_session_timestamp ~now session_id state;
     transports=(match otel_transport_context with
       | None -> state.transports
       | Some transport -> SMap.add session_id transport state.transports) }
 
 let remember_protocol_version ?otel_transport_context session_id version =
   if is_valid_protocol_version version then begin
-    let now = Unix.gettimeofday () in
-    Atomic_util.update session_registry (fun state ->
-      with_session_activity ?otel_transport_context ~now session_id
-        {state with versions=SMap.add session_id version state.versions})
+    Eio_guard.with_mutex lifecycle_mutex (fun () ->
+      let now = Unix.gettimeofday () in
+      Atomic_util.update session_registry (fun state ->
+        with_session_activity ?otel_transport_context ~now session_id
+          {state with versions=SMap.add session_id version state.versions}))
   end
 
 let jsonrpc_response_succeeded = function
@@ -138,7 +150,7 @@ let ensure_sse_backing_session_for_known_transport_session
     in
     ()
 
-let remember_mcp_profile ?otel_transport_context session_id profile =
+let record_mcp_profile ?otel_transport_context session_id profile =
   let now = Unix.gettimeofday () in
   Atomic_util.update session_registry (fun state ->
     let state =
@@ -151,17 +163,45 @@ let remember_mcp_profile ?otel_transport_context session_id profile =
       with_session_activity ?otel_transport_context ~now session_id state
     else state)
 
+let admit_mcp_profile ?otel_transport_context session_id profile decide =
+  Eio_guard.with_mutex lifecycle_mutex (fun () ->
+    let* accepted = decide ~session_is_known:(is_known_session session_id) in
+    record_mcp_profile ?otel_transport_context session_id profile;
+    Ok accepted)
+
+let remember_mcp_profile ?otel_transport_context session_id profile =
+  Eio_guard.with_mutex lifecycle_mutex (fun () ->
+    record_mcp_profile ?otel_transport_context session_id profile)
+
+let without_session state session_id =
+  { versions=SMap.remove session_id state.versions
+  ; profiles=SMap.remove session_id state.profiles
+  ; profile_seen_at=SMap.remove session_id state.profile_seen_at
+  ; timestamps=SMap.remove session_id state.timestamps
+  ; started=SMap.remove session_id state.started
+  ; transports=SMap.remove session_id state.transports }
+
+let remove_mcp_sessions select =
+  let rec remove () =
+    let before = Atomic.get session_registry in
+    match select before with
+    | [] -> 0
+    | session_ids ->
+        let after = List.fold_left without_session before session_ids in
+        if Atomic.compare_and_set session_registry before after then begin
+          List.iter
+            (fun session_id ->
+              record_mcp_server_session_duration before session_id;
+              Client_registry_eio.unregister_mcp_session session_id;
+              Mcp_server_eio_protocol.clear_resource_subscriptions_for_session session_id)
+            session_ids;
+          List.length session_ids
+        end else remove ()
+  in
+  Eio_guard.with_mutex lifecycle_mutex remove
+
 let forget_mcp_session session_id =
-  record_mcp_server_session_duration session_id;
-  Client_registry_eio.unregister_mcp_session session_id;
-  Mcp_server_eio_protocol.clear_resource_subscriptions_for_session session_id;
-  Atomic_util.update session_registry (fun state ->
-    { versions=SMap.remove session_id state.versions
-    ; profiles=SMap.remove session_id state.profiles
-    ; profile_seen_at=SMap.remove session_id state.profile_seen_at
-    ; timestamps=SMap.remove session_id state.timestamps
-    ; started=SMap.remove session_id state.started
-    ; transports=SMap.remove session_id state.transports })
+  ignore (remove_mcp_sessions (fun _ -> [ session_id ]))
 
 (* ===== File persistence ===== *)
 
@@ -577,6 +617,11 @@ let load_sessions_from_file ~base_path () =
     reconnect without triggering "Unknown Mcp-Session-Id" errors.
 
     Call periodically from the cleanup loop. Returns number of reaped entries. *)
+let grace_expired ~now session_id state =
+  match SMap.find_opt session_id state.timestamps with
+  | Some last_active when now -. last_active < grace_period_seconds -> false
+  | Some _ | None -> true
+
 let reap_stale_sessions ~base_path ~is_active_session =
   let now = Unix.gettimeofday () in
   let stale, kept_by_grace =
@@ -585,28 +630,24 @@ let reap_stale_sessions ~base_path ~is_active_session =
         (* Active right now — refresh timestamp, keep session *)
         Atomic_util.update session_registry (fun state ->
           if SMap.mem sid state.versions then
-            {state with timestamps=SMap.add sid now state.timestamps}
+            {state with timestamps=refresh_session_timestamp ~now sid state}
           else state);
         (stale_acc, grace_acc)
       end else begin
-        (* Not active — check grace period *)
-        match SMap.find_opt sid ((Atomic.get session_registry).timestamps) with
-        | Some last_active when now -. last_active < grace_period_seconds ->
-            (* Within grace period — keep *)
-            (stale_acc, grace_acc + 1)
-        | _ ->
-            (* Grace expired or never tracked — reap *)
-            (sid :: stale_acc, grace_acc)
+        let state = Atomic.get session_registry in
+        if grace_expired ~now sid state then (sid :: stale_acc, grace_acc)
+        else (stale_acc, grace_acc + 1)
       end
     ) ((Atomic.get session_registry).versions) ([], 0)
   in
-  if stale <> [] then begin
-    (* Reaping is a transport-driven session termination, so it must pass
-       through the same lifecycle boundary as an explicit MCP DELETE.
-       Removing only the HTTP maps leaks the corresponding client-registry
-       session and resolved identity forever. *)
-    List.iter forget_mcp_session stale
-  end;
+  (* Activity after candidate selection must win before any lifecycle effect.
+     The exact row test is repeated if the registry CAS has to retry. *)
+  let reaped =
+    remove_mcp_sessions (fun state ->
+      List.filter
+        (fun sid -> SMap.mem sid state.versions && grace_expired ~now sid state)
+        stale)
+  in
   (* Prune orphaned uninitialized profile entries that never reached initialize,
      have no active transport connection, and have aged past [grace_period_seconds].
      Evaluate [is_active_session] once outside the CAS loop so retries remain pure
@@ -645,7 +686,7 @@ let reap_stale_sessions ~base_path ~is_active_session =
   (* Persist session state after each reap cycle so file stays current. *)
   (match save_sessions_to_file ~base_path () with
    | Saved | Skipped _ | Save_failed _ -> ());
-  List.length stale
+  reaped
 
 let profile_label = function
   | Server_mcp_transport_http_types.Full -> "/mcp"

@@ -70,6 +70,13 @@ val remember_mcp_profile :
     ids do not start session-duration state. Profile and any known-session
     activity refresh commit together; the clock is sampled before the pure CAS. *)
 
+val admit_mcp_profile :
+  ?otel_transport_context:Otel_dispatch_hook.transport_context ->
+  string -> Server_mcp_transport_http_types.tool_profile ->
+  (session_is_known:bool -> ('a, 'e) result) -> ('a, 'e) result
+(** Evaluate the pure session admission gate and record activity on success
+    under the same lifecycle lock that orders session removal. *)
+
 module For_testing : sig
   val profile_count : unit -> int
   (** Count profile entries, including entries without an initialized session. *)
@@ -180,9 +187,12 @@ val reap_stale_sessions :
   is_active_session:(string -> bool) -> int
 (** [reap_stale_sessions ~base_path ~is_active_session] removes session
     entries whose [session_id] returns [false] from [is_active_session] and
-    whose existing grace period has expired. Returns the number of reaped entries.
-    Active refresh checks current protocol presence in the registry CAS; a
-    session forgotten after the captured cohort does not regain orphan activity.
+    whose grace period has expired at the registry CAS. Returns the number
+    of entries actually removed. Activity recorded before that CAS keeps the
+    session and its client and resource subscriptions. Stateful admission
+    for the same ID waits until termination clears those registrations.
+    Active refresh checks protocol presence so a forgotten session does not
+    regain activity.
 
     Called periodically by the cleanup loop with
     {!Server_mcp_transport_http_conn.is_active_sse_session} as

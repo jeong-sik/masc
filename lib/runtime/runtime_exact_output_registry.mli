@@ -221,6 +221,10 @@ val prepare_retention : unit -> prepared_replacement option
 
 val replacement_outcome : prepared_replacement -> replacement_outcome
 
+val replacement_candidate : prepared_replacement -> t option
+(** The immutable registry this plan would publish. Absent when the plan
+    unpublishes the registry. Reading it does not reserve or publish it. *)
+
 val transact_replacement
   :  prepared_replacement
   -> apply_write:(unit -> ('not_committed, 'committed) replacement_effect)

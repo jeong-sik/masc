@@ -419,6 +419,34 @@ let test_saved_body_deadline_reaches_published_target () =
    a binding the file no longer has; withdrawing it would turn the save into
    an outage of every exact lane. Here the text removes the binding every
    mandatory lane names while the lane still names it. *)
+let test_preview_reports_omissions_without_publishing () =
+  with_runtime_fixture @@ fun ~path ~boot ~save ->
+  let original = runtime_toml ~connect:None ~body:(Some 91.5) () in
+  boot original;
+  let published = Registry.current () |> require_ok "published registry" in
+  let draft = original ^ {|
+[runtime.exact_output_lanes.librarian_memory]
+slots = ["openai-responses.probe", "openai-responses.missing"]
+|} in
+  let warnings =
+    match Runtime.preview_config_text ~runtime_config_path:path draft with
+    | Ok warnings -> warnings
+    | Error detail -> failf "the draft is still saveable: %s" detail
+  in
+  (match warnings with
+   | [ warning ] ->
+     check bool "names the lane" true (contains ~needle:"librarian_memory" warning);
+     check bool "names the omitted binding" true (contains ~needle:"openai-responses.missing" warning)
+   | warnings -> failf "expected one omission, got %d" (List.length warnings));
+  check string "preview leaves the current file" original (Fs_compat.load_file path);
+  let after_preview = Registry.current () |> require_ok "registry after preview" in
+  check bool "preview leaves current registry" true (published == after_preview);
+  ignore (save draft |> require_ok "save candidate");
+  let committed = Registry.current () |> require_ok "registry after save" in
+  match Registry.rejected_slots committed with
+  | [ { lane_id = "librarian_memory"; slot_id = "openai-responses.missing"; _ } ] -> ()
+  | _ -> fail "committed registry should omit the exact binding preview named"
+
 let test_save_that_breaks_the_registry_is_refused () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   let booted =
@@ -717,6 +745,8 @@ let () =
       "config commit", [
         test_case "a saved body deadline reaches the published target" `Quick
           test_saved_body_deadline_reaches_published_target;
+        test_case "a saveable preview names the omitted slot without publishing" `Quick
+          test_preview_reports_omissions_without_publishing;
         test_case "a save that breaks the registry is refused before the write" `Quick
           test_save_that_breaks_the_registry_is_refused;
         test_case "a save over a file that already breaks the registry keeps it" `Quick

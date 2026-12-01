@@ -595,13 +595,13 @@ let add_routes router =
                      cannot advertise a save guaranteed to fail. Mirror the save
                      order: the runtime check only runs once the schema is
                      valid. *)
-                  let runtime_error =
+                  let runtime_error, exact_output_warnings =
                     if schema_ok
                     then (
-                      match Runtime.validate_config_text source_text with
-                      | Ok () -> None
-                      | Error msg -> Some msg)
-                    else None
+                      match Runtime.preview_config_text source_text with
+                      | Ok warnings -> None, warnings
+                      | Error msg -> Some msg, [])
+                    else None, []
                   in
                   let can_save = schema_ok && Option.is_none runtime_error in
                   Http.Response.json_value
@@ -615,6 +615,8 @@ let add_routes router =
                         , match runtime_error with
                           | None -> `Null
                           | Some msg -> `String msg )
+                      ; ( "exact_output_warnings"
+                        , `List (List.map (fun warning -> `String warning) exact_output_warnings) )
                       ; "keeper_setting_schema", Keeper_runtime_config.setting_schema_to_yojson ()
                       ])
                     reqd)))

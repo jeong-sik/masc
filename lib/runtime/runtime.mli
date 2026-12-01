@@ -1026,6 +1026,12 @@ val validate_config_text :
     enforces. Returns [Ok ()] when the text would be accepted for save;
     [Error msg] with the reason otherwise. *)
 
+val preview_config_text :
+  ?runtime_config_path:string -> string -> (string list, string) result
+(** Run the same save precondition as {!validate_config_text}. On success,
+    report exact-output slot omissions or an unapplied registry plan as
+    operator-facing warnings. The preview never writes or publishes. *)
+
 val set_runtime_id_for_keeper :
   ?runtime_config_path:string ->
   keeper_name:string ->

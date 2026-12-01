@@ -3041,12 +3041,14 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
           [
             {
               H.label =
-                if pv.ok && pv.can_save then "Preview OK"
-                else "Preview ERR";
+                if not (pv.ok && pv.can_save) then "Preview ERR"
+                else if pv.exact_output_warnings = [] then "Preview OK"
+                else Printf.sprintf "Preview WARN %d" (List.length pv.exact_output_warnings);
               active = true;
               tone =
                 Some
-                  (if pv.ok && pv.can_save then Theme.Status_ok
+                  (if pv.ok && pv.can_save && pv.exact_output_warnings = []
+                   then Theme.Status_ok
                    else Theme.Status_attention);
               glyph = None;
             };

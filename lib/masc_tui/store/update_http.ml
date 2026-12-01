@@ -10895,10 +10895,19 @@ let apply_http_reply ~now (m : Model.t) reply =
         Runtime_store.apply_runtime_raw_preview ~observed_at:now res m.runtime
       in
       let level, toast =
-        if res.can_save then
-          ( Model.Toast_success
-          , Say.make ~ko:"runtime.toml 검증 통과 (저장 가능)"
-              ~en:"runtime.toml preview valid (can_save=true)" )
+        if res.can_save then (
+          match res.exact_output_warnings with
+          | [] ->
+              ( Model.Toast_success
+              , Say.make ~ko:"runtime.toml 검증 통과 (저장 가능)"
+                  ~en:"runtime.toml preview valid (can_save=true)" )
+          | warnings ->
+              let detail =
+                List.map Chat_transcript.scrub_secrets_in_text warnings |> String.concat " · "
+              in
+              ( Model.Toast_warning
+              , Say.make ~ko:("저장 가능 · Exact 레인 경고 · " ^ detail)
+                  ~en:("Can save · Exact lane warnings · " ^ detail) ))
         else
           let detail =
             match res.runtime_validation with

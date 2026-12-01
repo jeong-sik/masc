@@ -6797,6 +6797,7 @@ type runtime_raw_preview_result = {
   ok : bool;
   can_save : bool;
   runtime_validation : string option;
+  exact_output_warnings : string list;
   validation_json : Yojson.Safe.t option;
 }
 
@@ -6819,7 +6820,8 @@ let decode_runtime_raw_preview json =
   let validation_json =
     if has_field body "validation" then Some (member "validation" body) else None
   in
-  Ok { ok; can_save; runtime_validation; validation_json }
+  let* exact_output_warnings = optional_string_list body "exact_output_warnings" in
+  Ok { ok; can_save; runtime_validation; exact_output_warnings; validation_json }
 
 type lane_inventory_row = {
   id : string;

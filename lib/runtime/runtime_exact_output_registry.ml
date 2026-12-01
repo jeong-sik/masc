@@ -535,6 +535,8 @@ let replacement_outcome (prepared : prepared_replacement) =
   | None -> Registry_unpublished
 ;;
 
+let replacement_candidate (prepared : prepared_replacement) = prepared.candidate
+
 let same_registry_identity left right =
   match left, right with
   | None, None -> true

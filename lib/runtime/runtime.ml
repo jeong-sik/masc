@@ -3295,18 +3295,42 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   | `Committed receipt -> Ok (Config_text_committed (attach_lock_warnings locked.warnings receipt))
 ;;
 
-let validate_config_text ?runtime_config_path content =
+let prepare_config_text ?runtime_config_path content =
   let* path = runtime_config_path_result ?runtime_config_path () in
-  let* (loaded : materialized_config), exact_output_lanes, _degradation =
+  let* (loaded : materialized_config), exact_output_lanes, degradation =
     validate_save_text ~config_path:path content
   in
-  (* The commit's registry decision, without the write, so a preview cannot
-     promise a save the commit then refuses. *)
-  let* (_ : exact_output_commit_plan) =
+  let* plan =
     plan_exact_output_commit
       ~config_path:path ~runtimes:loaded.runtimes ~lanes:exact_output_lanes
   in
-  Ok ()
+  Ok (loaded.runtimes, exact_output_lanes, degradation, plan)
+;;
+
+let validate_config_text ?runtime_config_path content =
+  prepare_config_text ?runtime_config_path content |> Result.map (fun _ -> ())
+;;
+
+let preview_config_text ?runtime_config_path content =
+  let* runtimes, lanes, degradation, plan = prepare_config_text ?runtime_config_path content in
+  let warnings =
+    match plan with
+    | Commit_with_registry (prepared, Exact_output_registry_replaced _) ->
+      (match Runtime_exact_output_registry.replacement_candidate prepared with
+       | None -> []
+       | Some registry ->
+         rejected_exact_slot_refusals ~runtimes ~gaps:degradation.gaps
+           (Runtime_exact_output_registry.resolver_snapshot registry)
+           (Runtime_exact_output_registry.rejected_slots registry))
+    | Commit_with_registry (_, (Exact_output_registry_kept _ as application)) ->
+      [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
+    | Commit_without_registry
+    | Commit_with_registry (_, Exact_output_registry_unpublished) ->
+      match lanes with
+      | [] -> []
+      | _ :: _ -> [ "Exact-output registry is unavailable. Saving will not apply these lanes." ]
+  in
+  Ok warnings
 ;;
 
 let api_concurrency_tables source (peers : t list) =

@@ -7,7 +7,7 @@ import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DiscordReplyPanel } from './discord-reply-panel'
 import { decodeHistoryRow } from './keepers-api'
-import type { DiscordReplyTarget } from './discord-reply'
+import { discordReplyBody, discordVoiceSource, type DiscordReplyTarget } from './discord-reply'
 
 const target: DiscordReplyTarget = {
   keeperName: 'keeper',
@@ -53,6 +53,44 @@ async function submitText(text: string, label = 'Discord로 보내기') {
   })
   await act(async () => { button(label).click() })
 }
+
+const attachmentId = (n: number) => `att_${n.toString(16).padStart(64, '0')}`
+
+function uploaded(id: string, mimeType: string, kind: string): Response {
+  return json({ ok: true, data: {
+    id, attachment_id: id, url: `/api/v1/attachments/${id}`, mime_type: mimeType, kind, bytes: 4,
+  } }, 201)
+}
+
+async function pick(...names: string[]) {
+  const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!
+  const picked = names.map(name => new File([name], name, {
+    type: name.endsWith('.mid') ? 'audio/midi' : 'application/pdf',
+  }))
+  await act(async () => {
+    Object.defineProperty(picker, 'files', { value: picked, configurable: true })
+    picker.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+const sendButton = () => button('Discord로 보내기')
+
+// Answers uploads with a new id each time and hands every reply request to [reply].
+function server(reply: (path: string, body: Record<string, unknown>) => Response) {
+  let uploads = 0
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith('/api/v1/attachments')) return uploaded(attachmentId(++uploads), 'application/pdf', 'document')
+    return reply(path, JSON.parse(init.body as string))
+  })
+  vi.stubGlobal('fetch', fetch)
+  const replies = () => fetch.mock.calls
+    .filter(([path]) => path === '/api/v1/keepers/discord/reply')
+    .map(([, init]) => JSON.parse(init.body as string) as Record<string, unknown>)
+  return { replies }
+}
+
+const delivered = (_path: string, body: Record<string, unknown>) =>
+  json(receipt(body.operation_id as string, { state: 'delivered', message_id: '500' }), 200)
 
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
@@ -136,6 +174,146 @@ describe('Dashboard Discord reply', () => {
     expect(JSON.parse(statusInit.body as string)).toEqual({
       expected_workspace: workspace,
       operation_id: body.operation_id,
+    })
+  })
+
+  it('builds only the bodies the server takes', () => {
+    expect(discordReplyBody('  ', [], false)).toBeNull()
+    expect(discordReplyBody(' 답장\n', [], false)).toEqual({ kind: 'text', content: ' 답장\n' })
+    expect(discordReplyBody('  ', ['att_1'], false)).toEqual({ kind: 'files', content: '', attachmentIds: ['att_1'] })
+    expect(discordReplyBody('설명', ['att_1', 'att_2'], false))
+      .toEqual({ kind: 'files', content: '설명', attachmentIds: ['att_1', 'att_2'] })
+    expect(discordReplyBody('', ['att_1'], true)).toEqual({ kind: 'voice', attachmentId: 'att_1' })
+    expect(discordReplyBody('설명', ['att_1'], true)).toBeNull()
+    expect(discordReplyBody('', ['att_1', 'att_2'], true)).toBeNull()
+    expect(discordReplyBody('', [], true)).toBeNull()
+    expect(discordReplyBody('', ['att_1', 'att_1'], false)).toBeNull()
+  })
+
+  it('offers a voice message only for sound the server can send as one', () => {
+    for (const mimeType of ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/mp4', 'audio/webm']) {
+      expect(discordVoiceSource(mimeType)).toBe(true)
+    }
+    expect(discordVoiceSource('audio/midi')).toBe(false)
+    expect(discordVoiceSource('application/pdf')).toBe(false)
+  })
+
+  it('holds the reply while a file is uploading or has failed', async () => {
+    let finish: (response: Response) => void = () => {}
+    const fetch = vi.fn((_path: string, _init: RequestInit) => new Promise<Response>(resolve => { finish = resolve }))
+    vi.stubGlobal('fetch', fetch)
+    await mount()
+    const input = container.querySelector('textarea')!
+    await act(async () => {
+      input.value = '파일을 보냅니다.'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(sendButton().disabled).toBe(false)
+    await pick('report.pdf')
+    expect(sendButton().disabled).toBe(true)
+    await act(async () => { finish(json({ error: 'upload refused' }, 500)) })
+    await vi.waitFor(() => expect(container.textContent).toContain('upload refused'))
+    expect(sendButton().disabled).toBe(true)
+    expect(fetch.mock.calls.every(([path]) => path.endsWith('/api/v1/attachments'))).toBe(true)
+  })
+
+  it('takes ten files and clears them once they are delivered', async () => {
+    const { replies } = server(delivered)
+    await mount()
+    await pick(...Array.from({ length: 11 }, (_, index) => `file-${index}.pdf`))
+    await vi.waitFor(() => expect(sendButton().disabled).toBe(false))
+    await act(async () => { sendButton().click() })
+    await vi.waitFor(() => expect(container.querySelector('a[href$="/500"]')).not.toBeNull())
+    expect(replies()[0]?.attachment_ids).toHaveLength(10)
+    await act(async () => { button('새 답장').click() })
+    await submitText('글만 보냅니다.')
+    await vi.waitFor(() => expect(replies()).toHaveLength(2))
+    expect(replies()[1]).not.toHaveProperty('attachment_ids')
+  })
+
+  it('keeps the files in the identity of an operation', async () => {
+    let offline = true
+    const { replies } = server((path, body) => {
+      if (path.endsWith('/status')) return json({ error: 'receipt missing' }, 404)
+      if (offline) throw new Error('offline before admission')
+      return delivered(path, body)
+    })
+    await mount()
+    await pick('first.pdf')
+    await vi.waitFor(() => expect(sendButton().disabled).toBe(false))
+    await act(async () => { sendButton().click() })
+    await vi.waitFor(() => expect(container.textContent).toContain('offline before admission'))
+    offline = false
+    act(() => render(null, container))
+    await mount()
+    await vi.waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
+    await pick('second.pdf')
+    await vi.waitFor(() => expect(button('같은 작업으로 다시 보내기').disabled).toBe(false))
+    await act(async () => { button('같은 작업으로 다시 보내기').click() })
+    await vi.waitFor(() => expect(container.textContent).toContain('처음 입력한 답장과 내용이 다릅니다.'))
+    expect(replies()).toHaveLength(1)
+  })
+
+  it('lets a refused retry be dropped only after the server says it has no record', async () => {
+    let sends = 0
+    const { replies } = server((path, body) => {
+      if (path.endsWith('/status')) return json({ error: 'receipt missing' }, 404)
+      sends += 1
+      if (sends === 1) throw new Error('connection lost')
+      if (sends === 2) return json({ error: 'attachment is not audio' }, 400)
+      return delivered(path, body)
+    })
+    await mount()
+    await pick('first.pdf')
+    await vi.waitFor(() => expect(sendButton().disabled).toBe(false))
+    await act(async () => { sendButton().click() })
+    await vi.waitFor(() => expect(container.textContent).toContain('connection lost'))
+    await act(async () => { button('같은 요청 다시 보내기').click() })
+    await vi.waitFor(() => expect(container.textContent).toContain('attachment is not audio'))
+    expect(container.textContent).not.toContain('버리고 새 답장')
+    await act(async () => { button('결과 확인').click() })
+    await vi.waitFor(() => expect(container.textContent).toContain('버리고 새 답장'))
+    await act(async () => { button('버리고 새 답장').click() })
+    expect(container.querySelector('textarea')).not.toBeNull()
+    await vi.waitFor(() => expect(sendButton().disabled).toBe(false))
+    await act(async () => { sendButton().click() })
+    await vi.waitFor(() => expect(container.querySelector('a[href$="/500"]')).not.toBeNull())
+    expect(replies()).toHaveLength(3)
+    expect(replies()[2]?.operation_id).not.toBe(replies()[0]?.operation_id)
+  })
+
+  it('uploads a recording and sends it as a voice message without text', async () => {
+    const id = `att_${'a'.repeat(64)}`
+    const send = vi.fn(async (path: string, init: RequestInit) => {
+      if (path.endsWith('/api/v1/attachments')) {
+        return json({ ok: true, data: {
+          id, attachment_id: id, url: `/api/v1/attachments/${id}`, mime_type: 'audio/ogg', kind: 'audio', bytes: 4,
+        } }, 201)
+      }
+      const { operation_id } = JSON.parse(init.body as string)
+      return json(receipt(operation_id, { state: 'delivered', message_id: '402' }), 200)
+    })
+    vi.stubGlobal('fetch', send)
+    await mount()
+    const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(picker, 'files', { value: [new File(['OggS'], 'note.ogg', { type: 'audio/ogg' })], configurable: true })
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await vi.waitFor(() => expect(container.querySelector('input[type="checkbox"]')).not.toBeNull())
+    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click() })
+    await act(async () => { button('Discord로 보내기').click() })
+    await vi.waitFor(() => expect(container.querySelector('a[href$="/402"]')).not.toBeNull())
+    const replies = send.mock.calls.filter(([path]) => path === '/api/v1/keepers/discord/reply')
+    expect(replies).toHaveLength(1)
+    expect(JSON.parse(replies[0]![1].body as string)).toEqual({
+      expected_workspace: workspace,
+      operation_id: expect.any(String),
+      keeper_name: target.keeperName,
+      chat_id: target.chatId,
+      content: '',
+      attachment_ids: [id],
+      as_voice_message: true,
     })
   })
 

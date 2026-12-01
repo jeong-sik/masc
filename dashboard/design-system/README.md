@@ -219,10 +219,10 @@ aliases. Migrating a component from raw to semantic is a one-line swap.
 
 ### Theming
 
-The system is **dark-by-design**. The default (no `data-theme` attribute)
-is dark. `ThemeSwitch` (`dashboard/src/components/theme-switch.ts`) cycles
-default dark, StyleSeed, and Paper by setting `data-theme` on the document
-root. See [SPEC §4](SPEC.md#4-theme-matrix).
+The dashboard starts in dark mode by default. [User preferences](../src/lib/user-prefs.ts)
+store the preset and contrast, then set the theme attributes on the document
+root. The Appearance panel, command palette, and shell shortcuts update those
+preferences. See [SPEC §4](SPEC.md#4-theme-matrix).
 
 ---
 

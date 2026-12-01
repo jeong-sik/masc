@@ -338,13 +338,16 @@ try {
   await rawRow.waitFor({ timeout: 5_000 }).catch(() => {})
   check((await rawRow.count()) > 0, 'the raw values table of the call chart is empty')
 
-  // The paper (light) theme and a phone width draw the same panel.
-  await page.goto(`${appUrl}?theme=paper#/lab/tools`)
+  // The light theme draws the same panel at desktop and phone widths.
+  await page.goto(`${appUrl}?theme=light#/lab/tools`)
   await callChart.waitFor({ timeout: 20_000 })
+  const lightTheme = page.locator('html[data-theme="light"]')
   await panel.scrollIntoViewIfNeeded()
+  await lightTheme.waitFor({ state: 'attached', timeout: 5_000 })
   await shot('tool-series-24h-paper')
   await page.setViewportSize({ width: 390, height: 900 })
   await panel.scrollIntoViewIfNeeded()
+  await lightTheme.waitFor({ state: 'attached', timeout: 5_000 })
   await shot('tool-series-24h-phone')
   const overflow = await panel.evaluate(element => element.scrollWidth - element.clientWidth)
   check(overflow <= 1, `the panel is ${overflow}px wider than its box at 390px`)

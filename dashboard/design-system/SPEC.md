@@ -12,7 +12,7 @@
 
 | Surface | 경로 | 스타일 시스템 | Active 테마 |
 |---------|------|----------------|------|
-| `dashboard/` | `/dashboard/*` | Preact + Tailwind utility (`src/styles/tokens.generated.css`) + `src/styles/tokens.css` + `src/styles/keeper-v2/*.css` | dark (기본) / styleseed / paper |
+| `dashboard/` | `/dashboard/*` | Preact, 생성 토큰, 사용자 설정 스타일 | dark (기본) · midnight · ash · light · paper-sepia · system |
 
 디자인 시스템 토큰 정의는 `dashboard/design-system/tokens/source.ts` SSOT 에서 codegen 으로 3 개 artifact 가 emit 된다 (§6.1). 대시보드는 생성된 토큰과 사용자 설정 스타일을 `src/main.ts`에서 읽는다. [CSS 구조](../CSS-ARCHITECTURE.md)를 참고한다.
 
@@ -193,34 +193,28 @@ inline exception이 아니며 이 role을 적용한다.
 
 ## 4. Theme matrix
 
-### 4.1 Canonical themes (dashboard 표준)
+### 4.1 기본 테마
 
-| Theme | data-theme | 사용처 | Status |
-|-------|------------|--------|--------|
-| **dark** | (default, no attribute) | dashboard 기본 | canonical |
+`dark`는 기본값으로 문서 루트의 `data-theme` 속성을 지운다. `light`는
+`data-theme="light"`를 설정한다. 두 기본 팔레트와 고대비 토큰은
+[토큰 소스](tokens/source.ts)에서 생성한다.
 
-### 4.2 Named variants
+### 4.2 테마 프리셋
 
-active named variant 테마는 **dark-fantasy + paper** 두 종이며 source.ts SSOT 의 theme array 가 정본이다. 새 variant 추가는 source.ts theme array 에 재정의 + SPEC PR 이 모두 선행되어야 한다.
+| 프리셋 | 기본 테마 |
+|--------|-----------|
+| `dark`, `midnight`, `ash` | dark |
+| `light`, `paper-sepia` | light |
+| `system` | OS의 `prefers-color-scheme` 설정에 따라 dark 또는 light |
 
-| Theme | data-theme | 의도 | Status |
-|-------|------------|------|--------|
-| **dark-fantasy** | `:root, [data-theme="dark-fantasy"]` | visceral horror palette ("rotted wood / bruised meat / dried clot") | active (canonical) |
-| **paper** | `[data-theme="paper"]` | clean light | active (canonical, light family) |
+OS 테마가 바뀌어도 저장된 `system` 값은 유지된다. 문서의
+`data-theme-preset`에는 현재 적용된 프리셋이 들어간다.
 
-**규칙**: 새 theme 은 source.ts theme array 추가 + SPEC PR 이 동시에 진행되어야 한다. 모든 raw token category(surface/text/border/accent/status)를 override 해야 등재 자격. partial override 는 `:root` 기본값에 fallback 되어 hybrid 가 발생하므로 금지.
+### 4.3 프리셋 스타일
 
-### 4.3 테마별 토큰 override 의무 카테고리
-
-| 카테고리 | dark | dark-fantasy | paper |
-|----------|------|--------------|-------|
-| Surface stack (`--bg-*`) | 필수 | 필수 | 필수 |
-| Text (`--fg-*`/`--text-*`) | 필수 | 필수 | 필수 |
-| Border (`--line-*`/`--border-*`) | 필수 | 필수 | 필수 |
-| Accent (`--brass-*`/`--accent-brass`) | 필수 | 필수 | 필수 |
-| Status | 권장 | 권장 | 권장 |
-| Attribution (`--k-*`/`--p-*`) | 선택 | 선택 | 선택 |
-| Trace (`--t-*`) | 선택 | 권장 | 권장 |
+[`user-prefs.css`](../src/styles/user-prefs.css)는 `data-theme-preset`을 읽어
+`midnight`, `ash`, `paper-sepia`의 색상을 기본 팔레트 위에 적용한다.
+고대비를 직접 선택하면 기본 테마의 고대비 색상을 사용한다.
 
 ### 4.4 Theme switching mechanism
 

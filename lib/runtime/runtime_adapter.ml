@@ -544,8 +544,11 @@ let stated_capabilities_over
     adapter does not read for that model (#37435), TOML spellings. Catalog
     facts live only on the catalog row, so these names are ignored in the
     catalogued-model branch; the wire preset branches inside
-    [declared_capabilities_override_of_model_spec] read them. [anthropic-
-    thinking-control] is refused there instead and is not named here. *)
+    [declared_capabilities_override_of_model_spec] read them. The sampling
+    allowances ([supports-top-k], [supports-min-p]) are excluded: the TOML
+    loader requires them when [top-k] / [min-p] is set, so they are not
+    ignored lines. [anthropic-thinking-control] is refused there instead and
+    is not named here. *)
 let dropped_capability_key_names (caps : Runtime_schema.model_capabilities) : string list =
   let declared name = function Some _ -> Some name | None -> None in
   [
@@ -558,24 +561,27 @@ let dropped_capability_key_names (caps : Runtime_schema.model_capabilities) : st
     declared "supports-system-prompt" caps.supports_system_prompt;
     declared "supports-assistant-prefill" caps.supports_assistant_prefill;
     declared "supports-prompt-caching" caps.supports_prompt_caching;
-    declared "supports-top-k" caps.supports_top_k;
-    declared "supports-min-p" caps.supports_min_p;
     declared "supports-seed" caps.supports_seed;
     declared "emits-usage-tokens" caps.emits_usage_tokens;
   ]
   |> List.filter_map Fun.id
 ;;
 
-(* One boot warning per process per (model, dropped key set). *)
+(* One boot warning per process per (model, dropped key set). The adapter is
+   called from provider construction paths that can run on multiple domains,
+   so the set is guarded. *)
 let dropped_capability_warn_state : (string * string, unit) Hashtbl.t = Hashtbl.create 16
+let dropped_capability_warn_mutex : Mutex.t = Mutex.create ()
 
 let warn_for_dropped_model_capabilities ~(model_name : string) (caps : Runtime_schema.model_capabilities) =
   let dropped = dropped_capability_key_names caps in
   if dropped <> [] then
     let key = (model_name, String.concat "," dropped) in
-    if not (Hashtbl.mem dropped_capability_warn_state key)
-    then begin
-      Hashtbl.replace dropped_capability_warn_state key ();
+    Mutex.lock dropped_capability_warn_mutex;
+    let first_time = not (Hashtbl.mem dropped_capability_warn_state key) in
+    if first_time then Hashtbl.replace dropped_capability_warn_state key ();
+    Mutex.unlock dropped_capability_warn_mutex;
+    if first_time then
       Log.Misc.warn
         "[models.%s.capabilities] declares %s, but the AGENT_CORE embedded catalog \
          row decides model facts; these lines are ignored for the catalogued \
@@ -583,7 +589,6 @@ let warn_for_dropped_model_capabilities ~(model_name : string) (caps : Runtime_s
          AGENT_CORE_MODEL_CATALOG."
         model_name
         (String.concat ", " dropped)
-    end
 ;;
 
 (** A runtime [api-name] is an opaque deployment string, not automatically an

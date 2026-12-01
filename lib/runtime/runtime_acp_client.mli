@@ -878,6 +878,7 @@ val start
   -> config:config
   -> ?mcp_server:mcp_http_server
   -> ?native_posture:Runtime_native_tools.posture
+  -> ?grok_host_use:Runtime_grok_home.host_use
   -> unit
   -> (t, error) result
 (** Spawn the persistent ACP CLI child under [sw], register cleanup on [sw],
@@ -899,7 +900,14 @@ val start
     A Kimi host at [Native_none] first gets
     {!Runtime_kimi_agent_profile.masc_only} written into [config.cwd], which
     must be an empty folder; a failed write returns [Invalid_config]. No
-    host is spawned after any of these errors. *)
+    host is spawned after any of these errors.
+
+    A Grok Build host gets its own [HOME] holding the files of
+    {!Runtime_grok_home.prepare}, whose agent profile lists the tools the host
+    offers for [grok_host_use]. A start that gives none is a Keeper's
+    ([Keeper_turn native_posture]); a run whose prompts are answered with
+    another policy names its use, as Fusion does. Other drivers ignore
+    [grok_host_use]. *)
 
 val driver : t -> driver
 val mcp_server_isolation : t -> mcp_server_isolation

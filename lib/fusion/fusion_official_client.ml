@@ -886,6 +886,12 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
            ~fs:(Eio.Stdenv.fs env)
            ~config:acp_config
            ~native_posture:Runtime_native_tools.Native_none
+           ~grok_host_use:
+             (* The tool list must match the policy the prompt below
+                answers with, or the host offers only tools it refuses. *)
+             (match host_tools with
+              | No_host_tool -> Runtime_grok_home.Answer_only
+              | Host_image_generation -> Runtime_grok_home.Image_generation)
            ()
        with
        | Error err -> acp_failed err

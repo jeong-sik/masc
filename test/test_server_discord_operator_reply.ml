@@ -34,8 +34,12 @@ let resolve_origin ~keeper_name ~chat_id =
 let bound ~keeper_name ~channel_id =
   String.equal keeper_name keeper && String.equal channel_id "110"
 
-let submit ~sw ~root ?(binding_allows = bound) ~send content =
-  Reply.submit ~sw ~root ~actor:"operator" ~resolve_origin ~binding_allows ~send (payload content)
+let submit_json ~sw ~root ?(binding_allows = bound) ~send json =
+  Reply.submit ~sw ~root ~attachments_base_path:root ~actor:"operator" ~resolve_origin
+    ~binding_allows ~send json
+
+let submit ~sw ~root ?binding_allows ~send content =
+  submit_json ~sw ~root ?binding_allows ~send (payload content)
 
 let state expected (code, json) =
   check int "HTTP status" expected (Httpun.Status.to_code code);
@@ -49,8 +53,9 @@ let test_duplicate_during_send () =
     let started, mark_started = Eio.Promise.create () in
     let release, release_send = Eio.Promise.create () in
     let calls = ref 0 in
-    let send ~channel_id ~message_id ~content =
+    let send ~channel_id ~message_id ~content ~attachments =
       incr calls;
+      check bool "a text reply uploads nothing" true (Option.is_none attachments);
       check string "actual thread" "110" channel_id;
       check string "native reply target" "220" message_id;
       check string "exact UTF-8 content and whitespace" " 한글\n" content;
@@ -76,7 +81,7 @@ let test_duplicate_during_send () =
 let test_unknown_does_not_resend () =
   with_root (fun root ->
     let calls = ref 0 in
-    let send ~channel_id:_ ~message_id:_ ~content:_ =
+    let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
       incr calls;
       Error (Discord_rest_client.Network "response lost")
     in
@@ -90,7 +95,9 @@ let test_rebinding_before_dispatch () =
   with_root (fun root ->
     let calls = ref 0 in
     let binding_allows ~keeper_name:_ ~channel_id:_ = incr calls; !calls = 1 in
-    let send ~channel_id:_ ~message_id:_ ~content:_ = fail "reply to rebound channel" in
+    let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
+      fail "reply to rebound channel"
+    in
     Eio.Switch.run (fun sw ->
       check_status 202 (submit ~sw ~root ~binding_allows ~send "one message"));
     let receipt = Reply.status ~root ~actor:"operator" status_json in
@@ -100,7 +107,9 @@ let test_rebinding_before_dispatch () =
 
 let test_invalid_payload () =
   with_root (fun root ->
-    let send ~channel_id:_ ~message_id:_ ~content:_ = fail "invalid input reached transport" in
+    let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
+      fail "invalid input reached transport"
+    in
     Eio.Switch.run (fun sw ->
       check_status 400 (submit ~sw ~root ~send (String.make 2001 'x'));
       check_status 400 (submit ~sw ~root ~send " ");
@@ -110,9 +119,97 @@ let test_invalid_payload () =
         | `Assoc fields -> `Assoc (text_field "channel_id" "999" :: fields)
         | _ -> fail "invalid test fixture"
       in
-      check_status 400
-        (Reply.submit ~sw ~root ~actor:"operator" ~resolve_origin ~binding_allows:bound ~send forged));
+      check_status 400 (submit_json ~sw ~root ~send forged));
     check_status 404 (Reply.status ~root ~actor:"operator" status_json))
+
+(* A 2x1 PNG header: the store sniffs it by its magic bytes. *)
+let tiny_png =
+  String.concat ""
+    [ "\x89PNG\r\n\x1a\n"; "\x00\x00\x00\x0d"; "IHDR"; "\x00\x00\x00\x02"
+    ; "\x00\x00\x00\x01"; "\x08\x06\x00\x00\x00"; "\x72\xb6\x0d\x24"
+    ]
+
+(* One durable upload, as [POST /api/v1/attachments] stores it. *)
+let upload_png ~base_path =
+  match
+    Attachment_store.put ~declared_mime:"image/png" ~filename:"cat.png"
+      ~origin:Attachment_store.User_upload ~created_by:"operator"
+      ~retention:Attachment_store.Durable
+      (Attachment_store.create ~base_path) ~bytes:tiny_png
+  with
+  | Ok (meta : Attachment_store.meta) -> meta.id
+  | Error error -> fail (Attachment_store.put_error_to_string error)
+
+let reply_with fields =
+  `Assoc
+    ([ text_field "operation_id" operation_id; text_field "keeper_name" keeper
+     ; text_field "chat_id" "original-row" ]
+     @ fields)
+
+let attachment_ids ids = "attachment_ids", `List (List.map (fun id -> `String id) ids)
+let as_voice = "as_voice_message", `Bool true
+
+let error_text (_, json) = Yojson.Safe.Util.(json |> member "error" |> to_string)
+
+let test_files_reply () =
+  with_root (fun root ->
+    let id = upload_png ~base_path:root in
+    let sent = ref [] in
+    let send ~channel_id:_ ~message_id:_ ~content ~attachments =
+      let names =
+        match (attachments : Channel_gate_discord_state.post_attachments option) with
+        | Some (Uploads (first, rest)) ->
+          List.map Discord_rest_client.upload_filename (first :: rest)
+        | Some (Voice _) -> fail "files were sent as a voice message"
+        | None -> fail "the files did not reach the send"
+      in
+      sent := (content, names) :: !sent;
+      Ok "330"
+    in
+    let body = reply_with [ text_field "content" ""; attachment_ids [ id ] ] in
+    Eio.Switch.run (fun sw -> check_status 202 (submit_json ~sw ~root ~send body));
+    Eio.Switch.run (fun sw ->
+      check string "the same reply is replayed" "delivered"
+        (submit_json ~sw ~root ~send body |> state 200);
+      check_status 409
+        (submit_json ~sw ~root ~send
+           (reply_with [ text_field "content" "caption"; attachment_ids [ id ] ]));
+      check_status 409
+        (submit_json ~sw ~root ~send (reply_with [ text_field "content" "text only" ])));
+    check (list (pair string (list string))) "one send, with the file"
+      [ "", [ "cat.png" ] ] !sent)
+
+let test_refused_files_record_nothing () =
+  with_root (fun root ->
+    let id = upload_png ~base_path:root in
+    let absent = "att_" ^ String.make 64 '0' in
+    let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
+      fail "a refused reply reached the send"
+    in
+    Eio.Switch.run (fun sw ->
+      let refused label fields =
+        let response = submit_json ~sw ~root ~send (reply_with fields) in
+        check_status 400 response;
+        check bool (label ^ " says why") true (error_text response <> "")
+      in
+      refused "an absent file" [ text_field "content" ""; attachment_ids [ absent ] ];
+      refused "an image as a voice message"
+        [ text_field "content" ""; attachment_ids [ id ]; as_voice ];
+      refused "blank text beside a file" [ text_field "content" " "; attachment_ids [ id ] ];
+      refused "no text and no file" [ text_field "content" "" ];
+      let voice_with_text =
+        submit_json ~sw ~root ~send
+          (reply_with [ text_field "content" "listen"; attachment_ids [ id ]; as_voice ])
+      in
+      check_status 400 voice_with_text;
+      check string "a voice message takes no text"
+        "A Discord voice message carries no text" (error_text voice_with_text));
+    check_status 404 (Reply.status ~root ~actor:"operator" status_json);
+    let delivered ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ = Ok "330" in
+    Eio.Switch.run (fun sw ->
+      check_status 202
+        (submit_json ~sw ~root ~send:delivered
+           (reply_with [ text_field "content" "text instead" ]))))
 
 let test_stored_origin () =
   with_root (fun base_dir ->
@@ -148,7 +245,9 @@ let test_cancelled_switch_returns_503_without_stranding_sending () =
          raise Exit)
      with Exit -> ());
     let sw = Option.get !failed_sw in
-    let send ~channel_id:_ ~message_id:_ ~content:_ = fail "must not dispatch on stopped switch" in
+    let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
+      fail "must not dispatch on stopped switch"
+    in
     check_status 503 (submit ~sw ~root ~send "stopped server");
     check_status 404 (Reply.status ~root ~actor:"operator" status_json))
 
@@ -159,6 +258,8 @@ let () =
       ; test_case "ambiguous response stays unknown" `Quick test_unknown_does_not_resend
       ; test_case "binding changes before dispatch" `Quick test_rebinding_before_dispatch
       ; test_case "invalid text and forged route" `Quick test_invalid_payload
+      ; test_case "a file reply is one send" `Quick test_files_reply
+      ; test_case "a refused file records nothing" `Quick test_refused_files_record_nothing
       ; test_case "persisted external row establishes route" `Quick test_stored_origin
       ; test_case "stopped switch rejects with 503" `Quick
           test_cancelled_switch_returns_503_without_stranding_sending ] ]

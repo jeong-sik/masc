@@ -5,6 +5,7 @@ type request = {
   keeper_name : string;
   chat_id : string;
   content : string;
+  files : Keeper_surface_post.discord_files;
 }
 
 type origin = {
@@ -45,19 +46,61 @@ let body_fields ~expected = function
   | `Assoc fields when List.sort String.compare (List.map fst fields) = expected -> Ok fields
   | _ -> Error "invalid Discord reply request fields"
 
+(* A reply is text, files with or without text, or one voice message.
+   Discord allows no text on a voice message. *)
+let content_field ~files fields =
+  match List.assoc_opt "content" fields with
+  | Some (`String value) ->
+    let blank = String.trim value = "" in
+    (match (files : Keeper_surface_post.discord_files) with
+     | Text_only when blank -> Error "missing or invalid content"
+     | Files _ when blank && value <> "" ->
+       Error "Discord reply content must be text or empty"
+     | Voice_message _ when value <> "" -> Error "A Discord voice message carries no text"
+     | Text_only | Files _ | Voice_message _ -> Ok value)
+  | Some _ | None -> Error "missing or invalid content"
+
+(* The file fields are optional and read as the Keeper's post tool reads them.
+   Every other field is required, and nothing else is accepted. *)
 let request_of_json json =
+  let* file_fields, json =
+    match json with
+    | `Assoc fields ->
+      let file_fields, rest =
+        List.partition
+          (fun (name, _) -> List.mem name Keeper_surface_post.discord_file_keys)
+          fields
+      in
+      Ok (file_fields, `Assoc rest)
+    | _ -> Error "invalid Discord reply request fields"
+  in
   let* fields = body_fields ~expected:["chat_id"; "content"; "keeper_name"; "operation_id"] json in
+  let* files = Keeper_surface_post.discord_files_of_fields file_fields in
   let* raw_id = string_field "operation_id" fields in
   let* operation_id = Keeper_operation_id.of_string raw_id in
   let* keeper_name = string_field "keeper_name" fields in
   let* chat_id = string_field "chat_id" fields in
-  let* content = string_field "content" fields in
+  let* content = content_field ~files fields in
   if not (Keeper_config.validate_name keeper_name) then Error "invalid Keeper name"
   else if not (String.is_valid_utf_8 content) then Error "Discord reply content must be UTF-8"
   else
     let _, tail = Discord_rest_client.split_at_codepoint ~limit:Discord_rest_client.message_content_limit content in
     if tail <> "" then Error "Discord reply exceeds its message length limit"
-    else Ok { operation_id; keeper_name; chat_id; content }
+    else Ok { operation_id; keeper_name; chat_id; content; files }
+
+(* What the receipt compares to tell a retry from a different reply. A text
+   reply's digest is the hash of its text. A reply with files has a prefixed
+   digest, so it never equals a text reply's; an attachment id names its bytes. *)
+let request_digest (request : request) =
+  match request.files with
+  | Keeper_surface_post.Text_only -> sha256 request.content
+  | Keeper_surface_post.Files _ | Keeper_surface_post.Voice_message _ ->
+    let body =
+      `Assoc
+        (("content", `String request.content)
+         :: Keeper_surface_post.discord_files_to_fields request.files)
+    in
+    "files:" ^ sha256 (Yojson.Safe.to_string body)
 
 let external_speaker = function
   | Some { Keeper_chat_store.speaker_authority = External; _ } -> true
@@ -193,7 +236,7 @@ let update ~root ~path decide =
 
 let same_request ~actor (request : request) admission =
   String.equal actor admission.actor && request.keeper_name = admission.keeper_name
-  && request.chat_id = admission.chat_id && sha256 request.content = admission.digest
+  && request.chat_id = admission.chat_id && request_digest request = admission.digest
 
 (* The server holds its workspace's writer lease for its lifetime. A
    worker missing from this process after restart is therefore unresolved. *)
@@ -251,13 +294,31 @@ let settle ~root ~path worker outcome =
       Some (terminal_line outcome), Ok ()
     | Ok (Some _ | None) | Error _ -> None, invalid_receipt)
 
-let send_once ~clock ~content origin =
+(* One reply is one Discord message. A file upload takes no request timeout,
+   as in the Keeper's post. *)
+let send_once ~clock ~content ~attachments origin =
   match Env_config_discord.bot_token_opt () with
     | None -> Refused Discord_unconfigured
     | Some token ->
-      Discord_rest_client.send_message ~clock ~token ~channel_id:origin.channel_id
-        ~reply_to_message_id:origin.message_id ~content ~nonce:(Discord_rest_client.fresh_nonce ()) ()
+      let channel_id = origin.channel_id and reply_to_message_id = origin.message_id in
+      (match (attachments : Channel_gate_discord_state.post_attachments option) with
+       | None ->
+         Discord_rest_client.send_message ~clock ~token ~channel_id
+           ~reply_to_message_id ~content ~nonce:(Discord_rest_client.fresh_nonce ()) ()
+       | Some (Uploads (first, rest)) ->
+         Discord_rest_client.send_files ~token ~channel_id ~reply_to_message_id
+           ?content:(if content = "" then None else Some content)
+           ~nonce:(Discord_rest_client.fresh_nonce ()) ~files:(first, rest) ()
+       | Some (Voice clip) ->
+         Discord_rest_client.send_voice_message ~token ~channel_id
+           ~reply_to_message_id ~clip ())
       |> outcome_of_send
+
+(* The same files the Keeper may post: each readable by the Keeper whose
+   conversation is answered, and read before the reply is admitted. *)
+let prepare_files ~base_path ~keeper files =
+  let* () = Keeper_discord_post_files.held ~base_path ~keeper files in
+  Keeper_discord_post_files.prepare ~base_path files
 
 let dispatch ~sw ~root ~path admission send =
   let worker = admission.worker in
@@ -293,7 +354,7 @@ let error status detail = status, `Assoc [field "error" detail]
 let storage_error = error `Service_unavailable unavailable
 let conflict = error `Conflict "The operation ID belongs to a different Discord reply"
 
-let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~send json =
+let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~prepare ~send json =
   match request_of_json json with
   | Error detail -> error `Bad_request detail
   | Ok request ->
@@ -313,9 +374,15 @@ let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~send json =
          when not (is_current ~keeper_name:request.keeper_name ~guild_id origin) ->
          error `Conflict "The original Discord conversation is no longer bound to this Keeper"
        | Ok (origin, guild_id) ->
+         (* A file that cannot be sent is refused here, so nothing is recorded
+            and the operation ID can be sent again. A known operation never
+            reaches this: its files are not read twice. *)
+         match prepare ~keeper:request.keeper_name request.files with
+         | Error detail -> error `Bad_request detail
+         | Ok attachments ->
          let admission =
            { actor; keeper_name = request.keeper_name; chat_id = request.chat_id
-           ; digest = sha256 request.content; worker = Random_id.uuid_v7 (); origin }
+           ; digest = request_digest request; worker = Random_id.uuid_v7 (); origin }
          in
          let receipt = { admission; outcome = None } in
          match Keeper_fs_durable_directory.ensure
@@ -345,7 +412,7 @@ let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~send json =
              | Ok None ->
                if dispatch ~sw ~root ~path admission (fun () ->
                     if is_current ~keeper_name:request.keeper_name ~guild_id origin
-                    then send ~content:request.content origin
+                    then send ~content:request.content ~attachments origin
                     else Refused Binding_changed)
                then `Accepted, public_receipt request.operation_id receipt
                else (
@@ -384,7 +451,8 @@ let handle ~state request reqd make_response =
   if not allow_origin then respond (error `Forbidden "Discord reply requires a private operator origin")
   else
     Http.Request.read_body_async_with_limit reqd
-      (* One Discord text message plus its JSON encoding and the workspace address. *)
+      (* One Discord text message, up to ten attachment ids, the JSON encoding and
+         the workspace address. File bytes are uploaded separately. *)
       ~max_bytes:(32 * 1024)
       ~on_error:(function
         | Http.Request.Too_large _ -> respond (error `Payload_too_large "Discord reply request is too large")
@@ -409,6 +477,7 @@ let handle_send ~sw ~clock ~state ~actor request reqd =
   handle ~state request reqd (fun config json ->
     send_response ~sw ~root:(Workspace.masc_dir config) ~actor
       ~resolve_origin:(observe_origin ~config) ~is_current:(binding_allows ~config)
+      ~prepare:(prepare_files ~base_path:config.base_path)
       ~send:(send_once ~clock) json)
 
 let handle_status ~state ~actor request reqd =
@@ -422,7 +491,7 @@ module For_testing = struct
          origin.channel_id, origin.message_id, origin.parent_channel_id)
       (origin_from_chat ~chat_id row)
 
-  let submit ~sw ~root ~actor ~resolve_origin ~binding_allows ~send =
+  let submit ~sw ~root ~attachments_base_path ~actor ~resolve_origin ~binding_allows ~send =
     let resolve_origin (request : request) =
       resolve_origin ~keeper_name:request.keeper_name ~chat_id:request.chat_id
       |> Result.map (fun (channel_id, message_id, parent_channel_id) ->
@@ -431,10 +500,12 @@ module For_testing = struct
     let is_current ~keeper_name ~guild_id:_ origin =
       binding_allows ~keeper_name ~channel_id:origin.channel_id
     in
-    let send ~content origin =
-      send ~channel_id:origin.channel_id ~message_id:origin.message_id ~content |> outcome_of_send
+    let send ~content ~attachments origin =
+      send ~channel_id:origin.channel_id ~message_id:origin.message_id ~content ~attachments
+      |> outcome_of_send
     in
-    send_response ~sw ~root ~actor ~resolve_origin ~is_current ~send
+    send_response ~sw ~root ~actor ~resolve_origin ~is_current
+      ~prepare:(prepare_files ~base_path:attachments_base_path) ~send
 
   let status = status_response
 end

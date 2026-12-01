@@ -77,6 +77,10 @@ type discord_files =
       (** One audio attachment sent as a Discord voice message after the
           text, which Discord does not allow on the voice message itself. *)
 
+val discord_file_keys : string list
+(** The field names {!discord_files_of_fields} reads: [attachment_ids] and
+    [as_voice_message]. *)
+
 val discord_files_of_fields :
   (string * Yojson.Safe.t) list -> (discord_files, string) result
 (** Read [attachment_ids] and [as_voice_message] from an object's fields:

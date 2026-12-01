@@ -26,22 +26,29 @@ type keeper =
   ; runtime : Runtime_id.t option
   }
 
+type engine_owner =
+  | Operator
+  | Person of User_id.t * Keeper_id.t
+
 type t =
   { keepers : keeper Keeper_map.t
-  ; by_engine_name : (User_id.t * Keeper_id.t) Engine_name_map.t
+  ; by_engine_name : engine_owner Engine_name_map.t
   }
 
 let empty = { keepers = Keeper_map.empty; by_engine_name = Engine_name_map.empty }
 let find t ~owner keeper_id = Keeper_map.find_opt (owner, keeper_id) t.keepers
 
-let find_by_engine_name t raw_name =
+let engine_owner t raw_name =
   match Engine_name.of_string raw_name with
   | Error _ -> None
-  | Ok name ->
-    Option.bind (Engine_name_map.find_opt name t.by_engine_name) (fun (owner, keeper_id) ->
-      Option.map
-        (fun keeper -> owner, keeper_id, keeper)
-        (Keeper_map.find_opt (owner, keeper_id) t.keepers))
+  | Ok name -> Engine_name_map.find_opt name t.by_engine_name
+;;
+
+let find_by_engine_name t raw_name =
+  match engine_owner t raw_name with
+  | Some (Person (owner, keeper_id)) ->
+    Option.map (fun keeper -> owner, keeper_id, keeper) (find t ~owner keeper_id)
+  | Some Operator | None -> None
 ;;
 
 let owned_by t user_id =
@@ -133,7 +140,7 @@ let make t ~author ~is_active ~keeper_id ~user_id ~engine_name ~policy_id ~turn_
             (user_id, keeper_id)
             { owner = user_id; engine_name; policy_id; turn_scope; runtime = None }
             t.keepers
-      ; by_engine_name = Engine_name_map.add engine_name (user_id, keeper_id) t.by_engine_name
+      ; by_engine_name = Engine_name_map.add engine_name (Person (user_id, keeper_id)) t.by_engine_name
       }
 ;;
 
@@ -167,6 +174,12 @@ let assign t ~author ~is_active ~runtime_owner ~keeper_id ~runtime_id =
    may write. *)
 let apply t ~(author : Author.t) ~is_active ~runtime_owner (event : E.t) =
   match author, event with
+  | Author.Local_operator, E.Operator_registered engine_name ->
+    if Engine_name_map.mem engine_name t.by_engine_name
+    then Error (Engine_name_already_used engine_name)
+    else Ok { t with by_engine_name = Engine_name_map.add engine_name Operator t.by_engine_name }
+  | ( (Author.Authenticated _ | Author.System_cron | Author.System_maintenance)
+    , E.Operator_registered _ ) -> Error (Not_a_keeper_author author)
   | ( Author.Authenticated (Principal.Human id)
     , E.Made { keeper_id; user_id; engine_name; policy_id; turn_scope } ) ->
     make t ~author:id ~is_active ~keeper_id ~user_id ~engine_name ~policy_id ~turn_scope

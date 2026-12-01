@@ -71,6 +71,7 @@ let other_kinds =
       && kind <> K.Provider_account
       && kind <> K.Runtime
       && kind <> K.Keeper
+      && kind <> K.Operator_keeper
       && kind <> K.Purge
       && kind <> K.Internal_service_credential)
     K.all
@@ -1860,7 +1861,7 @@ let stranger = id_of_string Authz_types.User_id.of_string "user-9"
 let keeper_record ~author event =
   match Ke.to_body event with
   | Error _ -> Alcotest.fail "fixture Keeper body refused"
-  | Ok body -> record_by ~author K.Keeper body
+  | Ok body -> record_by ~author (Ke.record_kind event) body
 ;;
 
 let first_policy = id_of_string Authz_types.Policy_id.of_string "policy-1"
@@ -2211,6 +2212,62 @@ let test_keepers () =
       (Some (Authz_types.Runtime_id.to_string first_runtime))
       (Option.map Authz_types.Runtime_id.to_string keeper.Ks.runtime)
   | None -> Alcotest.fail "find_by_engine_name missed assigned keeper"
+;;
+
+let test_operator_keeper_ownership () =
+  let register = Ke.Operator_registered first_engine_name in
+  let register_record = keeper_record ~author:Authz_records.Author.Local_operator register in
+  let state = two_admins () in
+  let person_record =
+    keeper_record ~author:(human user) (keeper_made ~engine_name:first_engine_name ~by:user ())
+  in
+  let refuse_collision state record =
+    refused_as
+      "installation-wide engine name already registered"
+      state
+      record
+      (S.Keeper (Ks.Engine_name_already_used first_engine_name))
+  in
+  let registered = applied_change "operator registers a Keeper" state register_record None in
+  Alcotest.(check bool)
+    "operator engine name round-trips through the record"
+    true
+    (Ks.engine_owner registered.S.keepers "kp-engine-1" = Some Ks.Operator);
+  Alcotest.(check bool)
+    "operator Keeper has no person record"
+    true
+    (Option.is_none (Ks.find_by_engine_name registered.S.keepers "kp-engine-1"));
+  refuse_collision registered person_record;
+  refuse_collision registered register_record;
+  let coexist =
+    applied_change
+      "person registers a different engine name"
+      registered
+      (keeper_record ~author:(human user) (keeper_made ~engine_name:second_engine_name ~by:user ()))
+      None
+  in
+  Alcotest.(check bool)
+    "the same state retains both distinct owners"
+    true
+    (Ks.engine_owner coexist.S.keepers "kp-engine-1" = Some Ks.Operator
+     && Ks.engine_owner coexist.S.keepers (Authz_types.Engine_name.to_string second_engine_name)
+        = Some (Ks.Person (user, first_keeper)));
+  let personal = applied_change "person makes a Keeper" state person_record None in
+  refuse_collision personal register_record;
+  let wrong_kind = record_by ~author:(human user) K.Keeper register_record.R.body in
+  refused_as
+    "person Keeper record cannot contain operator registration"
+    state
+    wrong_kind
+    (S.Keeper_unreadable Ke.Wrong_record_kind);
+  let wrong_kind =
+    record_by ~author:Authz_records.Author.Local_operator K.Operator_keeper person_record.R.body
+  in
+  refused_as
+    "operator Keeper record cannot make a person Keeper"
+    state
+    wrong_kind
+    (S.Keeper_unreadable Ke.Wrong_record_kind)
 ;;
 
 module Pg = Authz_purge_event
@@ -2751,7 +2808,10 @@ let () =
         ; Alcotest.test_case "a key account is a record of its own" `Quick test_key_accounts
         ] )
     ; "runtimes", [ Alcotest.test_case "made by their owner on their account" `Quick test_runtimes ]
-    ; "keepers", [ Alcotest.test_case "made by their owner, given their Runtimes" `Quick test_keepers ]
+    ; ( "keepers"
+      , [ Alcotest.test_case "made by their owner, given their Runtimes" `Quick test_keepers
+        ; Alcotest.test_case "operator names share the ownership index" `Quick test_operator_keeper_ownership
+        ] )
     ; ( "purges"
       , [ Alcotest.test_case "started by the owner, ended by the maintenance" `Quick test_purges_and_their_intent
         ; Alcotest.test_case "of an account, by the owner the log links it to" `Quick test_account_purges

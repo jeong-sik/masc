@@ -244,6 +244,11 @@ let failures_are_named () =
       , with_discovery
           {|{"issuer":"accounts.google.com","authorization_endpoint":"https://a.example/auth?x=1","token_endpoint":"https://a.example/token","jwks_uri":"https://a.example/certs"}|}
       )
+    ; ( "a numeric token endpoint host outside the parser's range"
+      , "discovery malformed token_endpoint"
+      , with_discovery
+          {|{"issuer":"accounts.google.com","authorization_endpoint":"https://a.example/auth","token_endpoint":"https://99999999999999999999/token","jwks_uri":"https://a.example/certs"}|}
+      )
     ; ( "no jwks_uri"
       , "discovery malformed jwks_uri"
       , with_discovery
@@ -368,6 +373,7 @@ let a_client_that_cannot_work_is_not_made () =
     [ "http://masc.example/auth/oidc/callback"
     ; "http://127.0.0.1:8940/auth/github/callback"
     ; "https:///auth/oidc/callback"
+    ; "https://99999999999999999999/auth/oidc/callback"
     ; "/auth/oidc/callback"
     ; "https://masc.example/auth/oidc/callback#here"
     ; "https://masc.example/auth/oidc/callback?next=1"

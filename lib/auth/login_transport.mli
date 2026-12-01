@@ -19,7 +19,8 @@ type post = url:string -> headers:(string * string) list -> body:string -> (resp
 val max_answer_bytes : int
 
 (** An [https] URL with a host and no query or fragment. Provider endpoints and
-    the redirect URI of a client follow this rule. *)
+    the redirect URI of a client follow this rule. A malformed URI that the
+    parser cannot represent is rejected. *)
 val is_https_url : string -> bool
 
 (** [key=value] pairs joined by [&], with every byte that is not unreserved

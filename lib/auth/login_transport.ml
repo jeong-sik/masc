@@ -18,15 +18,17 @@ let has_control_or_space s =
 let is_https_url url =
   if String.equal url "" || has_control_or_space url then false
   else
-    let uri = Uri.of_string url in
-    let valid_port =
-      match Uri.port uri with
-      | None -> true
-      | Some p -> p >= 1 && p <= 65535
-    in
-    match Uri.scheme uri, Uri.host uri, Uri.userinfo uri, Uri.query uri, Uri.fragment uri with
-    | Some "https", Some host, None, [], None when String.length host > 0 && valid_port -> true
-    | _ -> false
+    match Uri.of_string url with
+    | exception Failure _ -> false
+    | uri ->
+      let valid_port =
+        match Uri.port uri with
+        | None -> true
+        | Some p -> p >= 1 && p <= 65535
+      in
+      (match Uri.scheme uri, Uri.host uri, Uri.userinfo uri, Uri.query uri, Uri.fragment uri with
+       | Some "https", Some host, None, [], None when String.length host > 0 && valid_port -> true
+       | _ -> false)
 ;;
 
 let is_unreserved = function

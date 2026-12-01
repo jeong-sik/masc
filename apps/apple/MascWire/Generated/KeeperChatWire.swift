@@ -357,16 +357,36 @@ public struct ToolCallStart: Decodable, Equatable, Sendable {
 public struct ToolCallArgs: Decodable, Equatable, Sendable {
     public let timestamp: Int
     public let toolCallId: String
-    public let delta: String?
-    public let snapshot: String?
+    public let delta: String
     public let metadata: ToolMetadata
 
     private enum CodingKeys: String, CodingKey {
         case timestamp = "timestamp"
         case toolCallId = "toolCallId"
         case delta = "delta"
-        case snapshot = "snapshot"
         case metadata = "metadata"
+    }
+}
+
+public struct ToolCallArgsReplaced: Decodable, Equatable, Sendable {
+    public let threadId: String
+    public let runId: String?
+    public let toolStreamScope: Int
+    public let providerMessageId: String?
+    public let providerToolCallId: String?
+    public let toolCallBlockIndex: Int
+    public let toolCallId: String
+    public let snapshot: String
+
+    private enum CodingKeys: String, CodingKey {
+        case threadId = "threadId"
+        case runId = "runId"
+        case toolStreamScope = "toolStreamScope"
+        case providerMessageId = "providerMessageId"
+        case providerToolCallId = "providerToolCallId"
+        case toolCallBlockIndex = "toolCallBlockIndex"
+        case toolCallId = "toolCallId"
+        case snapshot = "snapshot"
     }
 }
 
@@ -408,6 +428,7 @@ public enum CustomName: Decodable, Equatable, Sendable {
     case keeperToolApprovalRequested
     case keeperToolApprovalSettled
     case keeperToolCallAdmitted
+    case keeperToolCallArgsReplaced
     case keeperToolResultReady
     case keeperToolTranscriptCommitted
     case keeperNativeToolStart
@@ -446,6 +467,7 @@ public enum CustomName: Decodable, Equatable, Sendable {
         case "masc.KEEPER_TOOL_APPROVAL_REQUESTED": self = .keeperToolApprovalRequested
         case "masc.KEEPER_TOOL_APPROVAL_SETTLED": self = .keeperToolApprovalSettled
         case "masc.KEEPER_TOOL_CALL_ADMITTED": self = .keeperToolCallAdmitted
+        case "masc.KEEPER_TOOL_CALL_ARGS_REPLACED": self = .keeperToolCallArgsReplaced
         case "masc.KEEPER_TOOL_RESULT_READY": self = .keeperToolResultReady
         case "masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED": self = .keeperToolTranscriptCommitted
         case "masc.KEEPER_NATIVE_TOOL_START": self = .keeperNativeToolStart

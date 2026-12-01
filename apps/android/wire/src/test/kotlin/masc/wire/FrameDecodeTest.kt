@@ -148,9 +148,11 @@ class FrameDecodeTest {
         val bareStart = assertIs<Frame.ToolCallStart>(cases.frame("tool_call_start without provider ids")).value
         assertNull(bareStart.metadata.masc.providerToolCallId)
 
-        val snapshot = assertIs<Frame.ToolCallArgs>(cases.frame("tool_call_args snapshot")).value
-        assertNotNull(snapshot.snapshot)
-        assertNull(snapshot.delta)
+        // AG-UI 1.0 arguments only append; a rewrite comes as a masc CUSTOM.
+        val args = assertIs<Frame.ToolCallArgs>(cases.frame("tool_call_args delta")).value
+        assertTrue(args.delta.isNotEmpty())
+        val replaced = assertIs<Frame.Custom>(cases.frame("custom KEEPER_TOOL_CALL_ARGS_REPLACED")).value
+        assertEquals(CustomName.KeeperToolCallArgsReplaced, replaced.name)
 
         val connected = assertIs<Frame.Custom>(cases.frame("custom with run_id and null value")).value
         assertEquals(CustomName.KeeperConnected, connected.name)

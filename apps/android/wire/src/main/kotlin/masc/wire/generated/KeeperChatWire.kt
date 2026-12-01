@@ -234,9 +234,20 @@ data class ToolCallStart(
 data class ToolCallArgs(
     @SerialName("timestamp") val timestamp: Long,
     @SerialName("toolCallId") val toolCallId: String,
-    @SerialName("delta") val delta: String? = null,
-    @SerialName("snapshot") val snapshot: String? = null,
+    @SerialName("delta") val delta: String,
     @SerialName("metadata") val metadata: ToolMetadata,
+)
+
+@Serializable
+data class ToolCallArgsReplaced(
+    @SerialName("threadId") val threadId: String,
+    @SerialName("runId") val runId: String? = null,
+    @SerialName("toolStreamScope") val toolStreamScope: Long,
+    @SerialName("providerMessageId") val providerMessageId: String? = null,
+    @SerialName("providerToolCallId") val providerToolCallId: String? = null,
+    @SerialName("toolCallBlockIndex") val toolCallBlockIndex: Long,
+    @SerialName("toolCallId") val toolCallId: String,
+    @SerialName("snapshot") val snapshot: String,
 )
 
 @Serializable
@@ -350,6 +361,10 @@ sealed interface CustomName {
         override val wireName: String = "masc.KEEPER_TOOL_CALL_ADMITTED"
     }
 
+    data object KeeperToolCallArgsReplaced : CustomName {
+        override val wireName: String = "masc.KEEPER_TOOL_CALL_ARGS_REPLACED"
+    }
+
     data object KeeperToolResultReady : CustomName {
         override val wireName: String = "masc.KEEPER_TOOL_RESULT_READY"
     }
@@ -410,6 +425,7 @@ object CustomNameSerializer : KSerializer<CustomName> {
             "masc.KEEPER_TOOL_APPROVAL_REQUESTED" -> CustomName.KeeperToolApprovalRequested
             "masc.KEEPER_TOOL_APPROVAL_SETTLED" -> CustomName.KeeperToolApprovalSettled
             "masc.KEEPER_TOOL_CALL_ADMITTED" -> CustomName.KeeperToolCallAdmitted
+            "masc.KEEPER_TOOL_CALL_ARGS_REPLACED" -> CustomName.KeeperToolCallArgsReplaced
             "masc.KEEPER_TOOL_RESULT_READY" -> CustomName.KeeperToolResultReady
             "masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED" -> CustomName.KeeperToolTranscriptCommitted
             "masc.KEEPER_NATIVE_TOOL_START" -> CustomName.KeeperNativeToolStart

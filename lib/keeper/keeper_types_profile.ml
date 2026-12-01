@@ -102,6 +102,8 @@ let ensure_dir = Keeper_fs.ensure_dir
 (* ── TOML parsing, normalizers, merge, discover ──────────────────── *)
 include Keeper_types_profile_toml
 
+let normalize_keeper_group = Keeper_types_profile_defaults.normalize_keeper_group
+
 (* ── JSON workspace-seq helpers ───────────────────────────────────────── *)
 
 let operator_todo_placeholder_marker = "OPERATOR_TODO"

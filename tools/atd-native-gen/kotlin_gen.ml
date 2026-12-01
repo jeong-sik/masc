@@ -142,7 +142,8 @@ let tagged buffer ~package ~name ~cases ~openness =
      p "    data class Unrecognized(val name: String, val raw: JsonElement) : %s\n" kotlin_name
    | Closed -> ());
   p "}\n\n";
-  p "/** Reads a %s from JSON: \"type\" first, then the record of that kind. */\n" kotlin_name;
+  p "/** Reads a %s from JSON: %s first, then the record of that kind. */\n"
+    kotlin_name (Naming.quoted type_field_wire_name);
   p "object %sDeserializer : DeserializationStrategy<%s> {\n" kotlin_name kotlin_name;
   p "    override val descriptor: SerialDescriptor = buildClassSerialDescriptor(\"%s.%s\")\n\n"
     package kotlin_name;
@@ -150,9 +151,10 @@ let tagged buffer ~package ~name ~cases ~openness =
   p "        val input = decoder as? JsonDecoder\n";
   p "            ?: throw SerializationException(\"%s decodes from JSON only\")\n" kotlin_name;
   p "        val element = input.decodeJsonElement()\n";
-  p "        val tag = ((element as? JsonObject)?.get(\"type\") as? JsonPrimitive)\n";
+  p "        val tag = ((element as? JsonObject)?.get(%s) as? JsonPrimitive)\n"
+    (Naming.quoted type_field_wire_name);
   p "            ?.takeIf { it.isString }?.content\n";
-  p "            ?: throw SerializationException(\"%s needs a string \\\"type\\\"\")\n" kotlin_name;
+  p "            ?: throw SerializationException(\"%s needs a string \\\"%s\\\"\")\n" kotlin_name type_field_wire_name;
   p "        return when (tag) {\n";
   List.iter
     (fun case ->
@@ -177,7 +179,8 @@ let emit ~source ~package defs =
   if List.exists (function Tagged _ -> true | Record _ | Enum _ -> false) defs
   then (
     p "\n/** The Json the wire types decode with. Unknown keys are ignored: every\n";
-    p "    payload carries \"type\", and a newer server may add fields. */\n";
+    p "    payload carries %s, and a newer server may add fields. */\n"
+      (Naming.quoted type_field_wire_name);
     p "val WireJson: Json = Json { ignoreUnknownKeys = true }\n");
   List.iter
     (fun def ->

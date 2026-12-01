@@ -80,6 +80,23 @@ type t = [ A of r ] <json adapter.ocaml="My.Adapter">|}, "adapter My.Adapter"
   ; "a parametric type", "type 'a t = { x : 'a }", "parametric"
   ; "a field that becomes a Swift keyword", "type t = { default : int }", "a Swift keyword"
   ; "a case that becomes a Swift keyword", "type t = [ Default | B ]", "a Swift keyword"
+  ; "inherited fields with one wire key",
+    {|type base = { x <json name="same"> : int }
+type child = { inherit base; y <json name="same"> : int }|},
+    "wire field of child"
+  ; "enum cases with one wire value",
+    {|type t = [ A <json name="same"> | B <json name="same"> ] <native open>|},
+    "wire case of t"
+  ; "tagged cases with one discriminator",
+    {|type left = { x : int }
+type right = { y : int }
+type t = [ A <json name="same"> of left | B <json name="same"> of right ] |} ^ type_field,
+    "wire tag of t"
+  ; "inherited payload field using the discriminator",
+    {|type base = { kind <json name="type"> : string }
+type payload = { inherit base; value : int }
+type t = [ Event of payload ] |} ^ type_field,
+    "uses the reserved wire tag"
   ; "two fields that become one name", "type t = { run_id : int; run__id : int }", "both become runId"
   ; "two types that become one name", "type a_b = { x : int }\ntype a__b = { x : int }", "both become AB"
   ; "a type the generated Swift names", "type double = { x : int }", "already names"

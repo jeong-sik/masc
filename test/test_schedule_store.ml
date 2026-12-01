@@ -2585,7 +2585,12 @@ let test_corrupt_note_log_keeps_terminal_schedules_and_marks_due_work () =
    | None -> fail "due work disappeared");
   check bool "terminal schedule stays until its notes can be read" true
     (Option.is_some (find_schedule state ~schedule_id:terminal));
-  check string "the original note log is preserved" corrupt (Fs_compat.load_file notes_path)
+  check string "the original note log is preserved" corrupt (Fs_compat.load_file notes_path);
+  Unix.unlink notes_path;
+  Unix.symlink (notes_path ^ ".missing") notes_path;
+  let state, _ = store_ok "refresh with a refused note log binding" (refresh_due config ~now) in
+  check bool "an unreadable binding cannot supply an empty history" true
+    (Option.is_some (find_schedule state ~schedule_id:terminal))
 ;;
 
 let test_retention_ignores_a_completed_wake_from_an_old_instance () =
@@ -2879,11 +2884,11 @@ let test_note_append_failure_leaves_both_ledgers_alone () =
   let primary_before = Fs_compat.load_file primary in
   let mirror_before = Fs_compat.load_file mirror in
   let notes_before = Fs_compat.load_file notes in
-  Unix.link notes (notes ^ ".alias");
-  (* A shared inode permits observation. The append guard refuses mutation
-     once the note log is open, after schedule authority has been checked. *)
+  (* Warm the index before changing the binding. The old write path could
+     change the ledgers before it detected that the note log cannot be written. *)
   check int "existing notes are readable" 1
     (List.length (read_notes_for_schedule config ~schedule_id:request.schedule_id));
+  Unix.link notes (notes ^ ".alias");
   (match append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
            ~author_kind:Human_operator ~body:"not committed" ~now:102.0 with
    | Error (Persistence_failed _) -> ()

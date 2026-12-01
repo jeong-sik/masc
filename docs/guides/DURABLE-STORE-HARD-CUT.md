@@ -110,7 +110,9 @@ refusal, use the same procedure to recover:
 Older split ledgers may still have a `note_last_written_at` key. The current
 reader ignores that derived value and the next schedule ledger write drops it.
 Retention uses the current instance's finished wakes and committed JSONL
-notes. Note append writes the JSONL log alone.
+notes. A local log must be a uniquely linked regular file. An unreadable
+log suspends automatic deletion while due work still advances. Note append
+writes the JSONL log alone.
 
 ### Keeper chat operation journals
 

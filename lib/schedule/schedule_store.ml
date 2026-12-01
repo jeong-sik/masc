@@ -351,6 +351,7 @@ module Schedule_instance_key = struct
 end
 
 module Schedule_instance_map = Map.Make (Schedule_instance_key)
+module Schedule_instance_set = Set.Make (Schedule_instance_key)
 
 let state_of_yojson = function
   | `Assoc fields ->
@@ -568,9 +569,8 @@ type notes_index =
   ; seen_ids : Note_id_set.t
   ; max_numeric_id : int
   ; rows_end : int
-  ; file_identity : (int * int) option
-        (** [(st_dev, st_ino)] of [schedule_notes.jsonl] when decoded from a
-            local file, used to verify the same inode before [keep_written]. *)
+  ; file_snapshot : Unix.stats option
+        (** Validated local binding and file version for reusing this index. *)
   }
 
 let empty_notes_index =
@@ -579,14 +579,8 @@ let empty_notes_index =
   ; seen_ids = Note_id_set.empty
   ; max_numeric_id = 0
   ; rows_end = 0
-  ; file_identity = None
+  ; file_snapshot = None
   }
-;;
-
-let stat_identity_and_size path =
-  match Unix.stat path with
-  | st -> Some ((st.Unix.st_dev, st.Unix.st_ino), st.Unix.st_size)
-  | exception Unix.Unix_error _ -> None
 ;;
 
 let numeric_note_id_opt id =
@@ -627,47 +621,70 @@ let insert_note_into_index (idx : notes_index) (note : Schedule_domain.schedule_
     ; seen_ids
     ; max_numeric_id
     ; rows_end = idx.rows_end
-    ; file_identity = idx.file_identity
+    ; file_snapshot = idx.file_snapshot
     })
 ;;
 
-let decode_notes_jsonl_bytes ~path ~rows_end ~file_identity content : (notes_index, string) result =
-  let lines = String.split_on_char '\n' content in
-  let rec loop line_no idx = function
-    | [] -> Ok { idx with rows_end; file_identity }
-    | raw :: rest ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed ""
-      then loop (line_no + 1) idx rest
-      else (
-        match Yojson.Safe.from_string trimmed with
-        | exception Yojson.Json_error msg ->
-          Error (Printf.sprintf "%s line %d: invalid JSON (%s)" path line_no msg)
-        | json ->
-          (match Schedule_domain.schedule_note_of_yojson json with
-           | Error msg -> Error (Printf.sprintf "%s line %d: %s" path line_no msg)
-           | Ok note -> loop (line_no + 1) (insert_note_into_index idx note) rest))
+let decode_note_row ~path (line_no, index) raw =
+  let decoded =
+    let* idx = index in
+    let trimmed = String.trim raw in
+    if String.equal trimmed ""
+    then Ok idx
+    else
+      match Yojson.Safe.from_string trimmed with
+      | exception Yojson.Json_error msg ->
+        Error (Printf.sprintf "%s line %d: invalid JSON (%s)" path line_no msg)
+      | json ->
+        (match Schedule_domain.schedule_note_of_yojson json with
+         | Error msg -> Error (Printf.sprintf "%s line %d: %s" path line_no msg)
+         | Ok note -> Ok (insert_note_into_index idx note))
   in
-  loop 1 empty_notes_index lines
+  line_no + 1, decoded
+;;
+
+let decode_notes_jsonl_bytes ~path content =
+  let _, decoded =
+    List.fold_left (decode_note_row ~path) (1, Ok empty_notes_index)
+      (String.split_on_char '\n' content)
+  in
+  Result.map (fun idx -> { idx with rows_end = String.length content }) decoded
 ;;
 
 let decoded_notes : notes_index File_version_cache.t = File_version_cache.create ()
 
-let read_notes_from_local_file path : (notes_index, string) result =
-  let before_id = Option.map fst (stat_identity_and_size path) in
-  let handle_rows = function
-    | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok empty_notes_index
-    | Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset = _ } ->
-      let after_id = Option.map fst (stat_identity_and_size path) in
-      let file_identity =
-        match before_id, after_id with
-        | Some b, Some a when b = a -> Some a
-        | (Some _ | None), (Some _ | None) -> None
-      in
-      Domain_pool_ref.submit_cpu_or_inline ~name:"Schedule_store.decode_notes_jsonl" (fun () ->
-        decode_notes_jsonl_bytes ~path ~rows_end ~file_identity rows)
+let local_notes_snapshot path =
+  match Unix.lstat path with
+  | stats when stats.Unix.st_kind = Unix.S_REG && stats.st_nlink = 1 -> Ok (Some stats)
+  | _ -> Error ("schedule note log must be a uniquely linked regular file: " ^ path)
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+  | exception (Unix.Unix_error _ as error) -> Error (Printexc.to_string error)
+;;
+
+let same_local_notes_snapshot before after =
+  Option.equal
+    (fun left right ->
+       left.Unix.st_dev = right.Unix.st_dev && left.st_ino = right.st_ino
+       && left.st_size = right.st_size && left.st_mtime = right.st_mtime
+       && left.st_ctime = right.st_ctime)
+    before after
+;;
+
+let read_notes_from_local_file path ~snapshot =
+  let handle_rows rows =
+    match rows, snapshot with
+    | Fs_compat.Private_jsonl_fold.Missing, None -> Ok empty_notes_index
+    | Fs_compat.Private_jsonl_fold.Present { value = _, decoded; rows_end; end_offset }, Some stats
+      when end_offset = stats.Unix.st_size ->
+      Result.map (fun idx -> { idx with rows_end; file_snapshot = snapshot }) decoded
+    | (Fs_compat.Private_jsonl_fold.Missing | Present _), (Some _ | None) ->
+      Error ("schedule note log changed during reading: " ^ path)
   in
-  match Fs_compat.read_private_jsonl_rows_locked_result path with
+  let error_to_string = Fs_compat.Private_jsonl_unique_fold.error_to_string in
+  match
+    Fs_compat.fold_private_jsonl_unique_regular_locked_result path
+      ~init:(1, Ok empty_notes_index) ~f:(decode_note_row ~path)
+  with
   | Fs_compat.Private_file_succeeded rows -> handle_rows rows
   | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = rows; cleanup_failure } ->
     Log.Misc.warn
@@ -675,21 +692,43 @@ let read_notes_from_local_file path : (notes_index, string) result =
       path
       (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure);
     handle_rows rows
-  | Fs_compat.Private_file_failed error ->
-    Error (Fs_compat.Private_jsonl_rows.error_to_string error)
+  | Fs_compat.Private_file_failed error -> Error (error_to_string error)
   | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
     Error
-      (Fs_compat.Private_jsonl_rows.error_to_string error
-       ^ "; "
+      (error_to_string error ^ "; "
        ^ Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
+;;
+
+let load_local_notes_index path =
+  (* Retention can delete schedule rows based on this read. Recheck the leaf
+     binding even on cache hits, where the shared file cache follows stat. *)
+  let* before = local_notes_snapshot path in
+  let decode () =
+    let* notes = read_notes_from_local_file path ~snapshot:before in
+    let* after = local_notes_snapshot path in
+    if same_local_notes_snapshot before after
+    then Ok notes
+    else Error ("schedule note log changed during reading: " ^ path)
+  in
+  let* notes = File_version_cache.load decoded_notes path ~decode in
+  let* notes =
+    if same_local_notes_snapshot before notes.file_snapshot
+    then Ok notes
+    else (
+      File_version_cache.forget decoded_notes path;
+      File_version_cache.load decoded_notes path ~decode)
+  in
+  let* after = local_notes_snapshot path in
+  if same_local_notes_snapshot before after
+  then Ok notes
+  else Error ("schedule note log changed during reading: " ^ path)
 ;;
 
 let load_notes_index config : (notes_index, string) result =
   let path = schedule_notes_path config in
   match config.Workspace_utils.backend with
   | Workspace_utils.FileSystem _ ->
-    File_version_cache.load decoded_notes path ~decode:(fun () ->
-      read_notes_from_local_file path)
+    load_local_notes_index path
   | Workspace_utils.Memory _ ->
     (match Workspace_utils.key_of_path config path with
      | Some key ->
@@ -699,12 +738,8 @@ let load_notes_index config : (notes_index, string) result =
             (Printf.sprintf "backend_get failed for %s: %s" key (Backend_types.show_error err))
         | Ok None -> Ok empty_notes_index
         | Ok (Some content) ->
-          decode_notes_jsonl_bytes
-            ~path
-            ~rows_end:(String.length content)
-            ~file_identity:None
-            content)
-     | None -> read_notes_from_local_file path)
+          decode_notes_jsonl_bytes ~path content)
+     | None -> load_local_notes_index path)
 ;;
 
 let encode_note_line (note : Schedule_domain.schedule_note)
@@ -761,7 +796,7 @@ let append_encoded_note_under_fence config ~(current_index : notes_index) ~note 
              path
              detail);
        File_version_cache.forget decoded_notes path;
-       Ok { updated_idx with rows_end = String.length next_content; file_identity = None }
+       Ok { updated_idx with rows_end = String.length next_content; file_snapshot = None }
      | None ->
        Error (Persistence_failed ("schedule notes path outside workspace: " ^ path)))
   | Workspace_utils.FileSystem _ ->
@@ -786,28 +821,29 @@ let append_encoded_note_under_fence config ~(current_index : notes_index) ~note 
               ^ Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure))
     in
     let expected_end = current_index.rows_end + String.length suffix in
-    match stat_identity_and_size path with
-    | Some (cur_id, cur_size)
+    match local_notes_snapshot path with
+    | Ok (Some current as snapshot)
       when end_offset = expected_end
-           && cur_size = end_offset
-           && (match current_index.file_identity with
+           && current.Unix.st_size = end_offset
+           && (match current_index.file_snapshot with
                | None -> current_index.rows_end = 0
-               | Some prev_id -> prev_id = cur_id) ->
-      let next_idx = { updated_idx with rows_end = end_offset; file_identity = Some cur_id } in
+               | Some previous ->
+                 previous.Unix.st_dev = current.st_dev && previous.st_ino = current.st_ino) ->
+      let next_idx = { updated_idx with rows_end = end_offset; file_snapshot = snapshot } in
       File_version_cache.keep_written decoded_notes path next_idx;
       Ok next_idx
-    | Some _ | None ->
+    | Ok (Some _ | None) | Error _ ->
       File_version_cache.forget decoded_notes path;
       (* The note append already committed durably; never report a reload error
          as [Persistence_failed] that could invite a duplicate retry. *)
-      (match read_notes_from_local_file path with
+      (match load_local_notes_index path with
        | Ok refreshed -> Ok refreshed
        | Error msg ->
          Log.Misc.warn
            "schedule_store: notes committed; post-append reload failed for %s: %s"
            path
            msg;
-         Ok { updated_idx with rows_end = end_offset; file_identity = None })
+         Ok { updated_idx with rows_end = end_offset; file_snapshot = None })
 ;;
 
 let read_notes_for_schedule_result config ~schedule_id =
@@ -1167,11 +1203,11 @@ let build_prepared_state (state : state) : prepared_state =
          in
          let finished =
            match wake.status, wake.finished_at with
-           | (Wake_succeeded | Wake_failed), Some at ->
+           | (Wake_succeeded | Wake_failed), Some at when Float.is_finite at ->
              Schedule_instance_map.update key
                (function None -> Some at | Some previous -> Some (Float.max previous at))
                finished
-           | (Wake_succeeded | Wake_failed), None | Wake_running, _ -> finished
+           | (Wake_succeeded | Wake_failed), (Some _ | None) | Wake_running, _ -> finished
          in
          Schedule_instance_map.add key (wake :: existing) wakes, finished)
       (Schedule_instance_map.empty, Schedule_instance_map.empty)
@@ -1617,29 +1653,27 @@ let forget_finished_schedules ~now ~retention_days ~finished_by_instance ~notes 
       in
       past_retention ~now ~retention_days last_written
   in
-  let kept_rev, forgotten_ids, forgotten_count =
+  let kept_rev, forgotten_instances, forgotten_count =
     List.fold_left
-      (fun (kept_rev, forgotten_ids, forgotten_count) (request : schedule_request) ->
-         if forgotten_count >= schedules_forgotten_per_pass
-            || not (forgettable request)
-         then request :: kept_rev, forgotten_ids, forgotten_count
-         else if Schedule_id_set.mem request.schedule_id forgotten_ids
-         then kept_rev, forgotten_ids, forgotten_count
+      (fun (kept_rev, forgotten_instances, forgotten_count) (request : schedule_request) ->
+         let key = request.schedule_id, request.schedule_instance_id in
+         if Schedule_instance_set.mem key forgotten_instances
+         then kept_rev, forgotten_instances, forgotten_count
+         else if forgotten_count >= schedules_forgotten_per_pass || not (forgettable request)
+         then request :: kept_rev, forgotten_instances, forgotten_count
          else
            ( kept_rev
-           , Schedule_id_set.add request.schedule_id forgotten_ids
+           , Schedule_instance_set.add key forgotten_instances
            , forgotten_count + 1 ))
-      ([], Schedule_id_set.empty, 0)
+      ([], Schedule_instance_set.empty, 0)
       schedules
   in
-  let kept = List.rev kept_rev in
-  let holds_a_kept_schedule schedule_id =
-    not (Schedule_id_set.mem schedule_id forgotten_ids)
-  in
-  ( kept
+  ( List.rev kept_rev
   , List.filter
       (fun (wake : Schedule_domain.wake_record) ->
-         holds_a_kept_schedule wake.Schedule_domain.schedule_id)
+         not
+           (Schedule_instance_set.mem
+              (wake.schedule_id, wake.schedule_instance_id) forgotten_instances))
       wakes
   , forgotten_count )
 ;;

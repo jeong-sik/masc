@@ -7506,6 +7506,74 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     true
     (String.equal ch_val "C01ENG" || String.equal ch_val "C02OPS");
 
+  (* The arrows replace only an id the channel list supplied. A Discord server
+     id, or an id the list does not know, was typed by hand: the arrows leave
+     it, whether pressed on the id field or on the connector field. *)
+  let with_modal_fields values (m : Model.t) =
+    match m.inline_modal with
+    | None -> Alcotest.fail "expected an open modal"
+    | Some md ->
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              match List.assoc_opt f.key values with
+              | Some value -> { f with value }
+              | None -> f)
+            md.fields
+        in
+        { m with inline_modal = Some { md with fields } }
+  in
+  let modal_value key (m : Model.t) =
+    match m.inline_modal with
+    | Some md -> Model.modal_field_value ~key md
+    | None -> "<closed>"
+  in
+  let after arrow m = fst (step m (mk_key arrow)) in
+  List.iter
+    (fun (label, values, expected) ->
+      let typed = with_modal_fields values m_bind_ch in
+      List.iter
+        (fun arrow ->
+          Alcotest.(check string) label expected
+            (modal_value "channel" (after arrow typed)))
+        [ Keymap.Input.Left; Keymap.Input.Right ])
+    [
+      ( "a server id is left alone"
+      , [ ("channel", "5544"); ("kind", "server") ]
+      , "5544" );
+      ( "a listed id given as a server id is left alone"
+      , [ ("channel", "C01ENG"); ("kind", "Server") ]
+      , "C01ENG" );
+      ("an unlisted channel id is left alone", [ ("channel", "999") ], "999");
+    ];
+  Alcotest.(check string) "a listed channel id still cycles" "C02OPS"
+    (modal_value "channel"
+       (after Keymap.Input.Right
+          (with_modal_fields [ ("channel", "C01ENG") ] m_bind_ch)));
+  let m_two_lists =
+    {
+      m_bind with
+      runtime =
+        Runtime_store.apply_connector_names ~connector_id:"discord-ops"
+          [ { id = "D01OPS"; name = "ops" } ]
+          m_bind.runtime;
+    }
+  in
+  let switched values =
+    after Keymap.Input.Right
+      (with_modal_fields (("connector", "slack-eng") :: values) m_two_lists)
+  in
+  Alcotest.(check string) "the arrow moved to the next connector" "discord-ops"
+    (modal_value "connector" (switched [ ("channel", "C01ENG") ]));
+  Alcotest.(check string) "switching replaces an id the old list supplied"
+    "D01OPS"
+    (modal_value "channel" (switched [ ("channel", "C01ENG") ]));
+  Alcotest.(check string) "switching keeps a server id" "5544"
+    (modal_value "channel"
+       (switched [ ("channel", "5544"); ("kind", "server") ]));
+  Alcotest.(check string) "switching keeps an unlisted id" "999"
+    (modal_value "channel" (switched [ ("channel", "999") ]));
+
   (* 6. Wave 3 adversarial review regressions (#416 & #417) *)
   (* 6a. Disjoint historical_evidence is selectable in filtered_fusion_runs *)
   let rt_hist =

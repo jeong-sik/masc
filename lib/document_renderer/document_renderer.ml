@@ -902,8 +902,6 @@ let read_bounded_stream ~max_bytes flow =
   loop ()
 ;;
 
-let stderr_refusal_line_max_bytes = 1024
-
 let parse_refusal_line raw =
   let line = String.trim raw in
   let prefix = "MASC_DOC_REFUSAL:" in
@@ -969,7 +967,7 @@ let feed_stderr_chunk cap data =
       let seg_len = nl - i in
       if Option.is_none cap.refusal && not cap.line_overflow && seg_len > 0
       then (
-        let avail = stderr_refusal_line_max_bytes - Buffer.length cap.line_buf in
+        let avail = stderr_evidence_max_bytes - Buffer.length cap.line_buf in
         if seg_len <= avail
         then Buffer.add_substring cap.line_buf data i seg_len
         else cap.line_overflow <- true);
@@ -1175,10 +1173,10 @@ let default_docker_runner ?(docker = "docker") () =
                in
                match Eio.Process.await child with
                | `Exited 0 -> Reply_tar { stdout; stderr }
-               | `Exited _ ->
+               | `Exited code ->
                  (match structured_refusal with
-                  | Some refusal -> Reply_refused refusal
-                  | None ->
+                  | Some refusal when code = 2 -> Reply_refused refusal
+                  | Some _ | None ->
                     Reply_unavailable
                       (Output_invalid
                          (Printf.sprintf "worker exited non-zero: %s" (String.trim stderr))))

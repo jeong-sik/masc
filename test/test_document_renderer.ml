@@ -464,16 +464,17 @@ let test_hwp_prerendered_and_on_demand_pdf () =
     Alcotest.(check int) "HWP PDF generated once" 1 !pdf_calls)
 ;;
 
+let find_input path =
+  match
+    List.find_opt
+      (fun (f : Document_renderer_image.file) -> String.equal f.path path)
+      Document_renderer_image.image_inputs
+  with
+  | Some f -> f.contents
+  | None -> Alcotest.fail ("missing image input: " ^ path)
+;;
+
 let test_image_dockerfile_pins_rhwp_and_natural_sort () =
-  let find_input path =
-    match
-      List.find_opt
-        (fun (f : Document_renderer_image.file) -> String.equal f.path path)
-        Document_renderer_image.image_inputs
-    with
-    | Some f -> f.contents
-    | None -> Alcotest.fail ("missing image input: " ^ path)
-  in
   let df = find_input "Dockerfile" in
   let worker_py = find_input "worker.py" in
   let has sub haystack =
@@ -511,6 +512,37 @@ let test_image_dockerfile_pins_rhwp_and_natural_sort () =
     "worker keeps signal/exec exits as unavailable"
     true
     (has "SIGNAL_OR_EXEC_EXIT_MIN = 126" worker_py)
+;;
+
+let test_worker_refusal_after_noisy_tool_output () =
+  with_temp_base (fun dir ->
+    let worker = Filename.concat dir "worker.py" in
+    Out_channel.with_open_bin worker (fun out -> output_string out (find_input "worker.py"));
+    let exercise =
+      {|import runpy, sys
+run = runpy.run_path(sys.argv[1])["run_cmd"]
+tool = "import sys; print('w' * 8000, file=sys.stderr); print('가' * 500, file=sys.stderr); sys.exit(int(sys.argv[1]))"
+for status in ("0", "1"):
+    run([sys.executable, "-c", tool, status])
+|}
+    in
+    let error_path = Filename.concat dir "worker.stderr" in
+    let fd = Unix.openfile error_path [ Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY ] 0o600 in
+    let pid =
+      Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+        Unix.create_process "python3" [| "python3"; "-I"; "-c"; exercise; worker |]
+          Unix.stdin Unix.stdout fd)
+    in
+    let _, status = Unix.waitpid [] pid in
+    Alcotest.(check bool) "worker reports a document refusal" true (status = Unix.WEXITED 2);
+    let stderr = In_channel.with_open_bin error_path In_channel.input_all in
+    let _, refusal = Document_renderer.capture_stderr_chunks [ stderr ] in
+    match refusal with
+    | Some (Document_renderer.Corrupt { evidence }) ->
+      Alcotest.(check bool) "multibyte diagnostic reaches the host" true
+        (String.ends_with ~suffix:"가" evidence)
+    | Some (Document_renderer.Empty_document | Document_renderer.Output_too_large _) | None ->
+      Alcotest.fail "worker refusal missing at host")
 ;;
 
 let test_corrupt_refusal_persists_and_short_circuits_queue () =
@@ -662,6 +694,7 @@ let () =
         ] )
     ; ( "invariants"
       , [ Alcotest.test_case "closed rendition invariants and ETag" `Quick test_rendition_invariants_and_etag
+        ; Alcotest.test_case "worker refusal survives noisy tool output" `Quick test_worker_refusal_after_noisy_tool_output
         ; Alcotest.test_case
             "corrupt refusal persists per renderer key and short-circuits serial queue"
             `Quick

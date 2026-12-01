@@ -434,13 +434,19 @@ export function InboxTab(props: WorkspaceViewProps) {
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; message: string } | null>(null)
   const goalConfAbortRef = useRef<AbortController | null>(null)
   const entryKeysRef = useRef<ReadonlySet<string>>(new Set())
+  const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
 
   const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
     if (!isEpochCurrent(epoch)) return
     const revisionsAtStart = liveRevisionRef.current
     await Promise.all(sources.map(async (source) => {
+      const rejected = rejectedSourceEpoch.current
+      if (reason === 'sse' && rejected.get(source) === epoch) return
       const result = await refreshInboxSource(source, reason)
-      if (reason === 'sse' || source === 'goal_confirmation' || !isEpochCurrent(epoch) || !isCurrent(result)) return
+      if (!isEpochCurrent(epoch)) return
+      if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
+      if (result.kind === 'value') rejected.delete(source)
+      if (reason === 'sse' || source === 'goal_confirmation' || !isCurrent(result)) return
       if (source === 'channel_gate' && result.kind === 'value'
         && isRecord(result.data) && result.data.queueError !== null) return
 

@@ -406,8 +406,6 @@ let service_credential_list ~base_path =
     0
 ;;
 
-(* The Off depends on the log and the external store alone, so neither the
-   public address nor the anonymous-mutation setting is read. *)
 let preflight_operator_keepers ~base_path =
   match
     with_lease ~held:T.base_path_contention_message ~base_path (fun base_path ->
@@ -422,6 +420,57 @@ let preflight_operator_keepers ~base_path =
     0
 ;;
 
+let register_operator_keepers ~base_path ~names =
+  let parse_name name =
+    Result.map_error
+      (fun error -> Printf.sprintf "%S: %s" name (Authz_id.error_to_string error))
+      (Authz_types.Engine_name.of_string name)
+  in
+  let rec parse names = function
+    | [] -> Ok (List.rev names)
+    | name :: rest ->
+      let* engine_name = parse_name name in
+      parse (engine_name :: names) rest
+  in
+  let register base_path =
+    let* names = parse [] names in
+    let* anonymous_mutations = anonymous_mutations () in
+    Eio_main.run (fun _env ->
+      let* store_path =
+        Result.map_error
+          A.invite_error_to_string
+          (A.active_store ~base_path ~config_dir:(Env_config_core.masc_config_dir_opt ())
+             ~anonymous_mutations)
+      in
+      let* zone =
+        Result.map_error
+          Authz_zone.open_error_to_string
+          (Authz_zone.open_at_start
+             ~now_ms
+             ~log_path:(Authz_log.path_of_base_path ~base_path)
+             ~store_path)
+      in
+      Result.map_error
+        Server_accounts.operator_registration_error_to_string
+        (Server_accounts.register_operator_keepers ~base_path ~zone names))
+  in
+  match with_lease ~held:T.base_path_contention_message ~base_path register with
+  | Error reason -> refused "register-operator-keepers" reason
+  | Ok registrations ->
+    List.iter
+      (fun registration ->
+         let status, name =
+           match registration with
+           | Server_accounts.Registered name -> "registered", name
+           | Server_accounts.Already_registered name -> "already registered", name
+         in
+         Printf.printf "%s: %s\n" (Authz_types.Engine_name.to_string name) status)
+      registrations;
+    0
+;;
+
+(* The Off depends on the log and the external store alone, so neither the
+   public address nor the anonymous-mutation setting is read. *)
 let off ~base_path =
   let turn_off base_path =
     Eio_main.run (fun _env ->

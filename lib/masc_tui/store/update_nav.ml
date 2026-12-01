@@ -140,7 +140,7 @@ type composer_popup_menu = {
   query : string;
   items : popup_candidate list;
   context : Drafts.popup_context;
-  selected : int;
+  selected : int option;
   navigated : bool;
 }
 
@@ -425,12 +425,16 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
 
 let resolve_composer_popup (m : Model.t) : composer_popup =
   let menu constructor ~query ~context items =
-    if items = [] then Composer_popup_none
-    else
-      let selected, navigated =
-        Drafts.popup_selection ~context ~count:(List.length items) m.drafts
-      in
-      constructor { query; items; context; selected; navigated }
+    match Drafts.popup_choice ~context m.drafts with
+    | None when items = [] -> Composer_popup_none
+    | None ->
+        constructor { query; items; context; selected = Some 0; navigated = false }
+    | Some trigger -> (
+        match List.find_index (fun item -> String.equal item.trigger trigger) items with
+        | Some selected ->
+            constructor { query; items; context; selected = Some selected; navigated = true }
+        | None ->
+            constructor { query; items; context; selected = None; navigated = false })
   in
   let slash menu = Composer_popup_slash menu in
   let mention menu = Composer_popup_mention menu in

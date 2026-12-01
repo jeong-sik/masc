@@ -47,7 +47,7 @@ type composer_popup_menu = {
   query : string;
   items : popup_candidate list;
   context : Drafts.popup_context;
-  selected : int;
+  selected : int option;
   navigated : bool;
 }
 

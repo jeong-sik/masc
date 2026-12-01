@@ -25380,10 +25380,11 @@ let test_slash_popup_keeps_draft_arguments () =
   in
   let second_name =
     match Update_nav.resolve_composer_popup moved with
-    | Update_nav.Composer_popup_slash { items; selected; _ } -> (
+    | Update_nav.Composer_popup_slash { items; selected = Some selected; _ } -> (
         match List.nth_opt items selected with
         | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> spec.name
         | Some _ | None -> Alcotest.fail "Down highlights a command")
+    | Update_nav.Composer_popup_slash { selected = None; _ }
     | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
         Alcotest.fail "the command popup stays open after Down"
   in
@@ -25446,6 +25447,32 @@ let test_slash_popup_navigation_stays_with_its_query () =
   let _, down_cmds = press down Keymap.Input.Enter in
   Alcotest.(check bool) "Changing the argument query restores the exact typed Keeper" true
     (lifecycle down_cmds = [ ("alpha", Wire_fleet.Keeper_shutdown) ]);
+  let chosen = next (draft "/down alpha" 11) Keymap.Input.Down in
+  let refresh_roster (model : Model.t) keepers =
+    fst
+      (Update.step ~now:t0 model
+         (Msg.Http_reply
+            { epoch = model.epoch;
+              reply = Msg.Reply_keepers_roster (Ok (roster_of keepers)) }))
+  in
+  let shifted = refresh_roster chosen [ sample_keeper "alpha-dev"; sample_keeper "beta" ] in
+  let _, shifted_cmds = press shifted Keymap.Input.Enter in
+  Alcotest.(check bool) "Roster refresh preserves the same choice at a different index" true
+    (lifecycle shifted_cmds = [ ("alpha-dev", Wire_fleet.Keeper_shutdown) ]);
+  let missing = refresh_roster chosen [ sample_keeper "alpha"; sample_keeper "beta" ] in
+  let tabbed, tab_cmds = press missing Keymap.Input.Tab in
+  Alcotest.(check string) "Tab preserves the draft when its choice disappears" "/down alpha"
+    (Drafts.current_draft tabbed.drafts).text;
+  Alcotest.(check int) "Tab emits no lifecycle request for a vanished choice" 0
+    (List.length (lifecycle tab_cmds));
+  let submitted, missing_cmds = press tabbed Keymap.Input.Enter in
+  Alcotest.(check int) "Enter emits no lifecycle request for a vanished choice" 0
+    (List.length (lifecycle missing_cmds));
+  let _, reselected_cmds =
+    press (next submitted Keymap.Input.Down) Keymap.Input.Enter
+  in
+  Alcotest.(check bool) "Fresh selection lets Enter submit the visible candidate" true
+    (lifecycle reselected_cmds = [ ("alpha", Wire_fleet.Keeper_shutdown) ]);
   List.iter
     (fun (input, cursor) ->
       let edited = next (draft "/music" 3) input in

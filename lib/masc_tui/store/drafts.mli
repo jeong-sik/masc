@@ -98,8 +98,7 @@ type t = {
   voice_target_keeper : string option;
   voice_caps : voice_capabilities option;
   btw : btw_status;
-  popup_selected : int;
-  popup_context : popup_context option;
+  popup_choice : (popup_context * string) option;
   popup_dismissed : bool;
   board_attachments : Wire_attachment.t list;
   board_uploading_count : int;
@@ -173,10 +172,9 @@ val clear_board_attachments : t -> t
 val inc_board_uploading : t -> t
 val dec_board_uploading : t -> t
 
-val popup_selection : context:popup_context -> count:int -> t -> int * bool
-(** The current highlight and whether it was explicitly navigated in this context. *)
-val move_popup : context:popup_context -> delta:int -> count:int -> wrap:bool -> t -> t
-val set_popup_selected : context:popup_context -> int -> t -> t
+val popup_choice : context:popup_context -> t -> string option
+(** The trigger explicitly chosen in this context, if any. *)
+val choose_popup : context:popup_context -> trigger:string -> t -> t
 val dismiss_popup : t -> t
 
 val enqueue_submission :

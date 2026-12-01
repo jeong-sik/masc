@@ -2129,23 +2129,28 @@ let test_dynamic_rendered_hint_contracts () =
 
 let test_journeys_slash_palette_filter () =
   let base = populated_model () in
+  let selected m =
+    match Update_nav.resolve_composer_popup m with
+    | Update_nav.Composer_popup_slash { selected = Some selected; _ } -> selected
+    | _ -> Alcotest.fail "expected a slash popup"
+  in
   (* J1: Composer '/' popup wrap, PgDn, Home/End, Enter executes cleanly *)
   record_case ();
   let m1 = { base with drafts = Drafts.set_focus true base.drafts } in
   let m1, _ = step m1 (char_key "/") in
   let m1_dn, _ = step m1 (mk_key Keymap.Input.Down) in
-  Alcotest.(check int) "J1 popup Down -> 1" 1 m1_dn.drafts.popup_selected;
+  Alcotest.(check int) "J1 popup Down -> 1" 1 (selected m1_dn);
   let last_slash_idx = List.length Slash.all - 1 in
   let m1_up, _ = step m1 (mk_key Keymap.Input.Up) in
   Alcotest.(check int) "J1 popup Up wraps to the last registered command"
-    last_slash_idx m1_up.drafts.popup_selected;
+    last_slash_idx (selected m1_up);
   let m1_pg, _ = step m1 (mk_key Keymap.Input.Page_down) in
-  Alcotest.(check int) "J1 popup PgDn -> 8" 8 m1_pg.drafts.popup_selected;
+  Alcotest.(check int) "J1 popup PgDn -> 8" 8 (selected m1_pg);
   let m1_end, _ = step m1 (mk_key Keymap.Input.End) in
   Alcotest.(check int) "J1 popup End selects the last registered command"
-    last_slash_idx m1_end.drafts.popup_selected;
+    last_slash_idx (selected m1_end);
   let m1_home, _ = step m1_end (mk_key Keymap.Input.Home) in
-  Alcotest.(check int) "J1 popup Home -> 0" 0 m1_home.drafts.popup_selected;
+  Alcotest.(check int) "J1 popup Home -> 0" 0 (selected m1_home);
   let m1_exec, _ = step m1_home (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool)
     "J1 Enter on highlighted '/' command executes without error toast" true

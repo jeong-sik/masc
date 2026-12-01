@@ -3426,6 +3426,20 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                   | Update_nav.Composer_popup_slash { items; context; selected; _ }
                   | Update_nav.Composer_popup_mention { items; context; selected; _ } -> (
                       let len = List.length items in
+                      let select index =
+                        Option.map
+                          (fun (item : Update_nav.popup_candidate) ->
+                            ({ m with drafts = Drafts.choose_popup ~context ~trigger:item.trigger m.drafts }, []))
+                          (List.nth_opt items index)
+                      in
+                      let move delta ~wrap =
+                        if len = 0 then None
+                        else
+                          match selected with
+                          | None -> select (if delta < 0 then len - 1 else 0)
+                          | Some index when wrap -> select ((index + delta + len) mod len)
+                          | Some index -> select (Store_scroll.clamp_index len (index + delta))
+                      in
                       let popup_home_end =
                         match context with
                         | Drafts.Slash_command _ ->
@@ -3434,74 +3448,23 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             draft.cursor = String.length draft.text
                         | Drafts.Slash_argument _ | Drafts.Mention _ -> true
                       in
-                      if len <= 0 || norm.mods.ctrl || norm.mods.alt then None
+                      if norm.mods.ctrl || norm.mods.alt then None
                       else
                         match norm.key with
-                        | Keymap.Input.Up ->
-                            Some
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.move_popup ~context ~delta:(-1) ~count:len
-                                      ~wrap:true m.drafts;
-                                }
-                              , [] )
-                        | Keymap.Input.Down ->
-                            Some
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.move_popup ~context ~delta:1 ~count:len
-                                      ~wrap:true m.drafts;
-                                }
-                              , [] )
-                        | Keymap.Input.Page_up ->
-                            Some
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.move_popup ~context ~delta:(-8) ~count:len
-                                      ~wrap:false m.drafts;
-                                }
-                              , [] )
-                        | Keymap.Input.Page_down ->
-                            Some
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.move_popup ~context ~delta:8 ~count:len
-                                      ~wrap:false m.drafts;
-                                }
-                              , [] )
-                        | Keymap.Input.Home when popup_home_end ->
-                            Some
-                              ( {
-                                  m with
-                                  drafts = Drafts.set_popup_selected ~context 0 m.drafts;
-                                }
-                              , [] )
-                        | Keymap.Input.End when popup_home_end ->
-                            Some
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.set_popup_selected ~context (len - 1) m.drafts;
-                                }
-                              , [] )
-                        | Keymap.Input.Tab when norm.mods.shift ->
-                            Some
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.move_popup ~context ~delta:(-1) ~count:len
-                                      ~wrap:true m.drafts;
-                                }
-                              , [] )
+                        | Keymap.Input.Up -> move (-1) ~wrap:true
+                        | Keymap.Input.Down -> move 1 ~wrap:true
+                        | Keymap.Input.Page_up -> move (-8) ~wrap:false
+                        | Keymap.Input.Page_down -> move 8 ~wrap:false
+                        | Keymap.Input.Home when popup_home_end && len > 0 -> select 0
+                        | Keymap.Input.End when popup_home_end && len > 0 -> select (len - 1)
+                        | Keymap.Input.Tab when norm.mods.shift -> move (-1) ~wrap:true
                         | Keymap.Input.Tab -> (
-                            match List.nth_opt items selected with
-                            | Some cand ->
-                                Some (Update_nav.apply_popup_completion cand m, [])
-                            | None -> Some (m, []))
+                            match selected with
+                            | None -> Some (Update_actions.missing_composer_choice ~now m, [])
+                            | Some index ->
+                                Option.map
+                                  (fun cand -> (Update_nav.apply_popup_completion cand m, []))
+                                  (List.nth_opt items index))
                         | Keymap.Input.Char _
                         | Keymap.Input.Enter
                         | Keymap.Input.Backspace

@@ -90,8 +90,7 @@ type t = {
   voice_target_keeper : string option;
   voice_caps : voice_capabilities option;
   btw : btw_status;
-  popup_selected : int;
-  popup_context : popup_context option;
+  popup_choice : (popup_context * string) option;
   popup_dismissed : bool;
   board_attachments : Wire_attachment.t list;
   board_uploading_count : int;
@@ -121,8 +120,7 @@ let empty =
     voice_target_keeper = None;
     voice_caps = None;
     btw = Btw_idle;
-    popup_selected = 0;
-    popup_context = None;
+    popup_choice = None;
     popup_dismissed = false;
     board_attachments = [];
     board_uploading_count = 0;
@@ -198,8 +196,7 @@ let with_keeper_draft ?(reset_popup = true) ~keeper f t =
     {
       t with
       by_keeper;
-      popup_selected = 0;
-      popup_context = None;
+      popup_choice = None;
       popup_dismissed = false;
     }
   else { t with by_keeper }
@@ -241,8 +238,7 @@ let set_active_keeper name t =
       active_keeper = Some trimmed;
       voice_target_keeper;
       by_keeper;
-      popup_selected = 0;
-      popup_context = None;
+      popup_choice = None;
       popup_dismissed = false;
     }
 
@@ -252,8 +248,7 @@ let set_focus focused t =
     {
       t with
       focused;
-      popup_selected = 0;
-      popup_context = None;
+      popup_choice = None;
       popup_dismissed = false;
     }
 let is_focused t = t.focused
@@ -615,32 +610,15 @@ let inc_board_uploading t =
 let dec_board_uploading t =
   { t with board_uploading_count = Int.max 0 (t.board_uploading_count - 1) }
 
-let popup_selection ~context ~count t =
-  if Option.equal ( = ) (Some context) t.popup_context then
-    (Store_scroll.clamp_index count t.popup_selected, true)
-  else (0, false)
+let popup_choice ~context t =
+  match t.popup_choice with
+  | Some (previous, trigger) when previous = context -> Some trigger
+  | Some _ | None -> None
 
-let set_popup_selected ~context idx t =
-  {
-    t with
-    popup_selected = max 0 idx;
-    popup_context = Some context;
-    popup_dismissed = false;
-  }
+let choose_popup ~context ~trigger t =
+  { t with popup_choice = Some (context, trigger); popup_dismissed = false }
 
-let move_popup ~context ~delta ~count ~wrap t =
-  if count <= 0 then { t with popup_selected = 0; popup_context = None }
-  else
-    let cur, _ = popup_selection ~context ~count t in
-    let next =
-      if wrap then
-        let r = (cur + delta) mod count in
-        if r < 0 then r + count else r
-      else Store_scroll.clamp_index count (cur + delta)
-    in
-    set_popup_selected ~context next t
-
-let dismiss_popup t = { t with popup_dismissed = true; popup_context = None }
+let dismiss_popup t = { t with popup_dismissed = true; popup_choice = None }
 
 let process_session_nonce =
   let pid = Unix.getpid () in
@@ -702,8 +680,7 @@ let enqueue_submission ~now ~keeper ~mode t =
           by_keeper;
           pending_txs;
           next_request_seq = next_seq;
-          popup_selected = 0;
-          popup_context = None;
+          popup_choice = None;
           popup_dismissed = false;
         }
       , msg )

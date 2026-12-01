@@ -171,14 +171,10 @@ let latest_ring_seq () =
   | [] -> -1
 ;;
 
-(* The lines of the log ring written after [since_seq], of every module. The
-   cases of this file write far fewer than the limit. *)
-let ring_lines_limit = 1_000
-
-let lines_since since_seq =
-  List.map
-    (fun (entry : Log.Ring.entry) -> entry.Log.Ring.message)
-    (Log.Ring.recent ~limit:ring_lines_limit ~since_seq ())
+(* Read every retained entry after [since_seq], including debug entries of
+   every module. *)
+let entries_since since_seq =
+  Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq ()
 ;;
 
 (* Every key of this file begins with these characters. They are no shape
@@ -236,15 +232,18 @@ let with_env_zone work () =
            registration that failed among them. *)
         let before = latest_ring_seq () in
         work ~env ~zone ~root ~base_path;
+        let check_field ~field text =
+          if String_util.contains_substring text key_prefix
+          then Alcotest.failf "a log %s of the case holds a key: %d bytes" field (String.length text);
+          (* A masked field contained something the log took for a secret. *)
+          if String_util.contains_substring text masked
+          then Alcotest.failf "a log %s of the case holds what the log masked: %d bytes" field (String.length text)
+        in
         List.iter
-          (fun line ->
-            if String_util.contains_substring line key_prefix
-            then Alcotest.failf "a log line of the case holds a key: %d bytes" (String.length line);
-            (* A line the log masked wrote something it took for a secret:
-               a key under a name the log masks by, among them. *)
-            if String_util.contains_substring line masked
-            then Alcotest.failf "a log line of the case holds what the log masked: %d bytes" (String.length line))
-          (lines_since before)))
+          (fun (entry : Log.Ring.entry) ->
+            check_field ~field:"message" entry.message;
+            check_field ~field:"details" (Yojson.Safe.to_string entry.details))
+          (entries_since before)))
 ;;
 
 let with_zone work =
@@ -574,7 +573,7 @@ let test_files_not_made =
       Alcotest.(check bool)
         (label ^ ": the server logged the failure")
         true
-        (lines_since logged_before <> []);
+        (entries_since logged_before <> []);
       says_nothing_of label ~key:the_key answer;
       (match
          List.filter
@@ -1509,6 +1508,7 @@ streaming = true
 ;;
 
 let () =
+  Log.set_level Log.Debug;
   Alcotest.run
     "server_key_account_registration"
     [ ( "register"

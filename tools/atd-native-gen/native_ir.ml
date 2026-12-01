@@ -50,6 +50,8 @@ type def =
           (Atdgen_runtime.Json_adapter.Type_field) *)
 
 let type_field_adapter = "Atdgen_runtime.Json_adapter.Type_field"
+let type_field_wire_name = Atdgen_runtime.Json_adapter.Type_field.Default_param.type_field_name
+
 let ( let* ) = Result.bind
 
 let fail ((start, _) : Atd.Loc.t) fmt =
@@ -226,7 +228,7 @@ let def ~json_aliases (def : A.type_def) =
 let records defs =
   List.filter_map
     (function
-      | Record { name; _ } -> Some name
+      | Record { name; fields } -> Some (name, fields)
       | Enum _ | Tagged _ -> None)
     defs
 
@@ -270,12 +272,18 @@ let check_payloads defs =
          | Tagged { name; cases; _ } ->
            List.map
              (fun case ->
-               if List.mem case.payload records
-               then Ok ()
-               else
+               match List.assoc_opt case.payload records with
+               | None ->
                  Error
                    (Printf.sprintf "%s.%s carries %s, which is not a record" name case.tag_name
-                      case.payload))
+                      case.payload)
+               | Some fields ->
+                 (match List.find_opt (fun field -> String.equal field.json_name type_field_wire_name) fields with
+                  | None -> Ok ()
+                  | Some field ->
+                    Error
+                      (Printf.sprintf "%s.%s carries %s.%s, which uses the reserved wire tag %S"
+                         name case.tag_name case.payload field.name type_field_wire_name)))
              cases
          | Record _ | Enum _ -> [])
        defs)
@@ -389,13 +397,25 @@ let check_names defs =
          (function
            | Record { name; fields } ->
              let what = "field of " ^ name in
+             let* () =
+               distinct ~what:("wire " ^ what)
+                 (List.map (fun (field : field) -> field.name, field.json_name) fields)
+             in
              let pairs = List.map (fun (field : field) -> field.name, Naming.lower_camel field.name) fields in
              let* () = distinct ~what pairs in
              let* _ = all (List.map (not_keyword ~what ~kotlin:true) pairs) in
              Ok ()
            | Enum { name; cases; openness } ->
+             let* () =
+               distinct ~what:("wire case of " ^ name)
+                 (List.map (fun case -> case.case_name, case.case_json) cases)
+             in
              case_names ~owner:name ~openness (List.map (fun case -> case.case_name) cases)
            | Tagged { name; cases; openness } ->
+             let* () =
+               distinct ~what:("wire tag of " ^ name)
+                 (List.map (fun case -> case.tag_name, case.tag_json) cases)
+             in
              case_names ~owner:name ~openness (List.map (fun case -> case.tag_name) cases))
          defs)
   in

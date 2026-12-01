@@ -118,7 +118,7 @@ let tagged buffer ~name ~cases ~openness =
      p "    case unrecognized(name: String, raw: JSONValue)\n"
    | Closed -> ());
   p "\n    private enum TagKey: String, CodingKey {\n";
-  p "        case tag = \"type\"\n";
+  p "        case tag = %s\n" (Naming.quoted type_field_wire_name);
   p "    }\n\n";
   p "    public init(from decoder: any Decoder) throws {\n";
   p "        let container = try decoder.container(keyedBy: TagKey.self)\n";

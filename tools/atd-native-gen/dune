@@ -5,7 +5,7 @@
 (library
  (name atd_native)
  (modules native_ir naming swift_gen kotlin_gen)
- (libraries atd))
+ (libraries atd atdgen-runtime))
 
 (executable
  (name atd_native_gen)

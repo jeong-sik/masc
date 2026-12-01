@@ -22,8 +22,10 @@ let test_observed_outcomes () =
     let kind = "test_observed_outcomes" in
     let before = failure_count kind in
     let observe f = Telemetry_observe.observe_or_fail ~kind f in
-    Alcotest.(check (result int string)) "success returns the value"
-      (Ok 42) (observe (fun () -> 42));
+    let calls = ref 0 in
+    let observed = observe (fun () -> incr calls; 42) in
+    Alcotest.(check (result int string)) "success returns the value" (Ok 42) observed;
+    Alcotest.(check int) "success runs the callback once" 1 !calls;
     Alcotest.(check (float 0.)) "success preserves the counter" before (failure_count kind);
 
     let failure = Failure "synthetic observation failure" in

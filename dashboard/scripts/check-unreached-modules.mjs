@@ -29,7 +29,6 @@ const TEST_SUPPORT_SUFFIX = '.test-fixture.ts'
 // reachable or is deleted, so the entry leaves with its reason; the PR that
 // wires a module in removes its line here.
 const PENDING = new Map([
-  ['src/schemas/sse_event_generated.ts', 'https://github.com/jeong-sik/masc/issues/55201 decides it'],
   ['src/api/published-artifact-checks.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
   ['src/components/common/happy-dom-helpers.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],
   ['src/keeper-stream.ts', 'kept as a dependency of the retained living-module tests in https://github.com/jeong-sik/masc/pull/55162'],

@@ -22,7 +22,7 @@ related: []
   - 대화 스트림은 AG-UI 모양의 SSE 다. frame 은 `type` 필드를 가진 평평한 JSON 객체다(`lib/ag_ui/ag_ui.ml:141`).
   - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 `since_seq` 의 이벤트부터(포함) 다시 보내고, 클라이언트가 frame 위치로 거른다(RFC-agui-1-0-conformance D2). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4239-4356`).
   - `MASC_HTTP_BASE_URL` 이 loopback 이 아니면 strict auth 가 켜진다(`docs/spec/09-server-transport.md:410-412`).
-  - ATD 선례: `lib/sse_event/sse_event.atd` 는 dune 의 atdgen 으로 OCaml 을 만든다. TypeScript 는 `dashboard/scripts/gen-sse-types.sh` 가 만들고, `--check` 가 어긋남을 본다.
+  - ATD 선례: `lib/sse_event/sse_event.atd` 는 dune 의 atdgen 으로 OCaml 을 만든다. Dashboard 는 `dashboard/src/schemas/sse.ts` 에서 SSE 응답을 해석한다.
   - 성능 목표 `docs/PERFORMANCE-SLO.md`: SSE 연결 1초 미만, 이벤트 전달 P95 500ms 미만.
 - 코드 좌표는 `origin/main` `43b3fb7eb7fa` 에서 읽었다. ATD 는 이 Mac 의 opam switch `5.5.2` 에 있는 4.2.0 이다.
 

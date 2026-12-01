@@ -90,7 +90,6 @@ depends: [
   "matrix" {>= "0.2.0" & < "0.3.0"}
   "atdgen" {build & >= "4.2.0"}
   "atdgen-runtime" {>= "4.2.0"}
-  "atdts" {build & >= "4.2.0"}
   "atd" {build & >= "4.2.0"}
   "opentelemetry" {= "0.13"}
   "ambient-context-eio" {>= "0.2"}

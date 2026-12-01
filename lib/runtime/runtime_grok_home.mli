@@ -15,9 +15,9 @@
 
     Answering a permission request with a refusal ends the whole turn
     ([stopReason: "cancelled"]), so a [none] Keeper whose model tried
-    [read_file] lost the turn and the MCP call it had planned after it. Below
-    [full] the agent profile therefore lists the tools the host offers the
-    model ({!allowed_tools}). Measured on grok 1.0.92 (2026-12-01) with the
+    [read_file] lost the turn and the MCP call it had planned after it. The
+    agent profile therefore lists the tools the host offers the model for
+    what it is started for ({!allowed_tools}). Measured on grok 1.0.92 (2026-12-01) with the
     same prompt: without the list the read was refused and the turn ended
     [cancelled]; with the [none] list the model said it had no file or shell
     tool, called the MCP tool through [use_tool] and ended [end_turn]. With
@@ -67,6 +67,7 @@ type host_tool =
   | Todo_write  (** The session's plan list. *)
   | Read_file  (** Reads a file; the host's permission kind is [read]. *)
   | Grep  (** Searches file contents; the host's permission kind is [search]. *)
+  | Image_gen  (** Draws a picture and saves it in the host's session folder. *)
 
 val host_tool_name : host_tool -> string
 (** The host's own name for the tool, as its tool calls carry it in
@@ -75,24 +76,32 @@ val host_tool_name : host_tool -> string
 val host_tool_of_name : string -> host_tool option
 (** The inverse of {!host_tool_name}; any other name is [None]. *)
 
-val allowed_tools : Runtime_native_tools.posture option -> host_tool list option
-(** The profile's [tools] list. [none], or no posture given:
-    {!Search_tool}, {!Use_tool} and {!Todo_write}. [read]: those and
-    {!Read_file} and {!Grep}. [full]: [None], every tool the host has. *)
+(** What the host is started for; the permission policy its prompts are
+    answered with follows from the same use. *)
+type host_use =
+  | Keeper_turn of Runtime_native_tools.posture option
+      (** A Keeper's turns at its native posture (none given: as [none]). *)
+  | Image_generation
+      (** A Fusion run answered with [Allow_host_image_generation]. *)
+  | Answer_only  (** A Fusion run that refuses every tool call. *)
 
-val config : Runtime_native_tools.posture option -> string
-(** The host's [config.toml]: [disable_web_search] is [false] only at
-    [full]. *)
+val allowed_tools : host_use -> host_tool list option
+(** The profile's [tools] list. A Keeper at [none], or with no posture:
+    {!Search_tool}, {!Use_tool} and {!Todo_write}. At [read]: those and
+    {!Read_file} and {!Grep}. At [full]: [None], every tool the host has.
+    {!Image_generation}: {!Image_gen} alone (grok 1.0.92 logged
+    "tools allowlist applied" for it). {!Answer_only}: [None]. *)
 
-val agent_profile : Runtime_native_tools.posture option -> string
+val config : host_use -> string
+(** The host's [config.toml]: [disable_web_search] is [false] only for a
+    Keeper at [full]. *)
+
+val agent_profile : host_use -> string
 (** An agent profile with [discoverSkills: false], the {!allowed_tools} list
     when there is one, and no body, so the host keeps its default system
     prompt. *)
 
-val prepare
-  :  home:string
-  -> native_posture:Runtime_native_tools.posture option
-  -> (string, string) result
+val prepare : home:string -> use:host_use -> (string, string) result
 (** Make the folder {!grok_home_directory} holding {!config}, write {!settings} at
     {!settings_relative_path} and {!agent_profile} at
     {!agent_profile_file} under [home], and return the profile's path for

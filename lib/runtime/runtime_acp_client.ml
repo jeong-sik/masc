@@ -2028,7 +2028,7 @@ let host_session_tool_of_wire ~driver (wire : tool_call_wire) =
     (match Option.bind wire.meta_tool_name Runtime_grok_home.host_tool_of_name with
      | Some Runtime_grok_home.Todo_write -> Some Plan_list
      | Some Runtime_grok_home.Search_tool -> Some Mcp_tool_search
-     | Some Runtime_grok_home.(Use_tool | Read_file | Grep) | None -> None)
+     | Some Runtime_grok_home.(Use_tool | Read_file | Grep | Image_gen) | None -> None)
   | ( Grok_build
     , Some
         ( Tool_read
@@ -4385,7 +4385,7 @@ let foreground_process_mgr ~clock ?(grace_seconds = default_reap_grace_seconds) 
   Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds
 ;;
 
-let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture () =
+let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use () =
   let profile = profile_of_driver config.driver in
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must be non-empty")
@@ -4446,7 +4446,12 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
       | Grok_build ->
         let* isolated_home = create_isolated_workspace ~sw ~prefix:"grok-home" () in
         (match
-           ( Runtime_grok_home.prepare ~home:isolated_home ~native_posture
+           ( Runtime_grok_home.prepare
+               ~home:isolated_home
+               ~use:
+                 (match grok_host_use with
+                  | Some use -> use
+                  | None -> Runtime_grok_home.Keeper_turn native_posture)
            , grok_home_environment ~env:server_env ~isolated_home )
          with
          | Ok profile_path, Ok entries ->

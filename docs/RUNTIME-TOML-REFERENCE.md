@@ -373,11 +373,13 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
 - So that a refusal does not cost the turn, the profile's `tools` list keeps
   out what MASC would refuse:
 
-  | Keeper `keeper.tools.native` | `tools` in `masc-agent.md` |
+  | Host started for | `tools` in `masc-agent.md` |
   | --- | --- |
-  | `none`, or no posture | `search_tool`, `use_tool`, `todo_write` |
-  | `read` | the above, `read_file`, `grep` |
-  | `full` | no list: every tool the host has |
+  | a Keeper at `none`, or with no posture | `search_tool`, `use_tool`, `todo_write` |
+  | a Keeper at `read` | the above, `read_file`, `grep` |
+  | a Keeper at `full` | no list: every tool the host has |
+  | a `keeper_generate_image` run | `image_gen` |
+  | another Fusion run, which refuses every call | no list |
 
   `list_dir` stays out at `read` because the host asks for it with kind
   `other`, which only `full` admits. Measured on grok 1.0.92 (2026-12-01)
@@ -388,7 +390,10 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   makes it ignore the whole list and keep every tool (its debug log:
   "tools allowlist had unmappable entries"). The host's docs call the
   search tool `grep_search`, which 1.0.92 does not map; its name is `grep`.
-  The `ask` rule still applies to every call either way.
+  `image_gen` alone logged "tools allowlist applied". `tools: []` logged no
+  allowlist, so a run that refuses every call keeps the host's tools, as
+  before. The `ask` rule still applies to every call either way, and an MCP
+  call to a server other than the Keeper's still ends the turn.
 - The host's web search runs on xAI's side (`"backend": true`) and asks
   nothing. MASC therefore writes `disable_web_search = true` into the
   host's `config.toml` at every posture but `full`, and when no posture is
@@ -407,8 +412,8 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   returns only its path. `$GROK_HOME` is the host's own (above), so the
   picture is removed with the host. A `keeper_generate_image` run on this
   host allows `image_gen` and refuses every other tool call the host asks
-  about; the `ask` rule above makes it ask about every call, and web
-  search is removed at that run's `none` posture. Only a Grok Build host
+  about; the `ask` rule above makes it ask about every call, its profile
+  offers `image_gen` alone (the table below), and web search is removed. Only a Grok Build host
   gets this: Grok names every tool in `_meta`, while another ACP host's
   title could be shaped by the model, so on those hosts the run still
   refuses every call. In any Grok Build turn where `image_gen` ran, which outside

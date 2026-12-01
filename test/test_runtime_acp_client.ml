@@ -5243,14 +5243,15 @@ let test_grok_refuses_a_credential_file () =
            |> Result.map Runtime_acp_client.close))))
 ;;
 
+let keeper_turn posture = Runtime_grok_home.Keeper_turn (Some posture)
+
 (* The two files MASC writes into the host's empty HOME. *)
 let test_grok_home_files () =
   let tmp = Filename.temp_dir "acp-grok-home-" "" in
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     let profile_path =
       match
-        Runtime_grok_home.prepare ~home:tmp
-          ~native_posture:(Some Runtime_native_tools.Native_none)
+        Runtime_grok_home.prepare ~home:tmp ~use:(keeper_turn Runtime_native_tools.Native_none)
       with
       | Ok path -> path
       | Error detail -> failf "prepare failed: %s" detail
@@ -5270,28 +5271,31 @@ let test_grok_home_files () =
       (In_channel.with_open_text (Filename.concat tmp Runtime_grok_home.config_relative_path)
          In_channel.input_all);
     check string "web search is kept at full" "disable_web_search = false\n"
-      (Runtime_grok_home.config (Some Runtime_native_tools.Native_full));
+      (Runtime_grok_home.config (keeper_turn Runtime_native_tools.Native_full));
     check string "web search is removed at read" "disable_web_search = true\n"
-      (Runtime_grok_home.config (Some Runtime_native_tools.Native_read));
+      (Runtime_grok_home.config (keeper_turn Runtime_native_tools.Native_read));
     check string "web search is removed when no posture is given" "disable_web_search = true\n"
-      (Runtime_grok_home.config None);
+      (Runtime_grok_home.config (Runtime_grok_home.Keeper_turn None));
+    check string "web search is removed for an image run" "disable_web_search = true\n"
+      (Runtime_grok_home.config Runtime_grok_home.Image_generation);
+    check string "web search is removed for an answer-only run" "disable_web_search = true\n"
+      (Runtime_grok_home.config Runtime_grok_home.Answer_only);
     check int "the host's Grok home is 0700" 0o700 ((Unix.stat grok_home).Unix.st_perm land 0o777);
     let profile = In_channel.with_open_text profile_path In_channel.input_all in
     check bool "skill discovery is off" true
       (List.mem "discoverSkills: false" (String.split_on_char '\n' profile));
     check string "the written profile is the none profile"
-      (Runtime_grok_home.agent_profile (Some Runtime_native_tools.Native_none)) profile;
+      (Runtime_grok_home.agent_profile (keeper_turn Runtime_native_tools.Native_none)) profile;
     List.iter
       (fun path ->
          check int (Filename.basename path ^ " is 0600") 0o600 ((Unix.stat path).Unix.st_perm land 0o777))
       [ settings_path; profile_path; Filename.concat tmp Runtime_grok_home.config_relative_path ];
     check bool "a HOME with anything in it is refused" true
       (Result.is_error
-         (Runtime_grok_home.prepare ~home:tmp
-            ~native_posture:(Some Runtime_native_tools.Native_none))))
+         (Runtime_grok_home.prepare ~home:tmp ~use:(keeper_turn Runtime_native_tools.Native_none))))
 ;;
 
-(* The profile's [tools] list by posture. A refused permission request ends a
+(* The profile's [tools] list by use. A refused permission request ends a
    Grok turn, so the list keeps out what MASC would refuse; a name the host
    does not map makes it keep every tool (grok 1.0.92, 2026-12-01). *)
 let test_grok_profile_tools_by_posture () =
@@ -5308,19 +5312,25 @@ let test_grok_profile_tools_by_posture () =
   in
   let none = [ "tools:"; "  - search_tool"; "  - use_tool"; "  - todo_write" ] in
   check string "none keeps MASC's tools and the plan list" (profile none)
-    (Runtime_grok_home.agent_profile (Some Runtime_native_tools.Native_none));
-  check string "no posture is none" (profile none) (Runtime_grok_home.agent_profile None);
+    (Runtime_grok_home.agent_profile (keeper_turn Runtime_native_tools.Native_none));
+  check string "no posture is none" (profile none)
+    (Runtime_grok_home.agent_profile (Runtime_grok_home.Keeper_turn None));
   check string "read adds read_file and grep"
     (profile (none @ [ "  - read_file"; "  - grep" ]))
-    (Runtime_grok_home.agent_profile (Some Runtime_native_tools.Native_read));
+    (Runtime_grok_home.agent_profile (keeper_turn Runtime_native_tools.Native_read));
   check string "full lists no tools" (profile [])
-    (Runtime_grok_home.agent_profile (Some Runtime_native_tools.Native_full));
+    (Runtime_grok_home.agent_profile (keeper_turn Runtime_native_tools.Native_full));
+  check string "an image run offers image_gen alone, the one tool its policy admits"
+    (profile [ "tools:"; "  - image_gen" ])
+    (Runtime_grok_home.agent_profile Runtime_grok_home.Image_generation);
+  check string "an answer-only run lists no tools" (profile [])
+    (Runtime_grok_home.agent_profile Runtime_grok_home.Answer_only);
   List.iter
     (fun tool ->
        let name = Runtime_grok_home.host_tool_name tool in
        check bool (name ^ " reads back as itself") true
          (Runtime_grok_home.host_tool_of_name name = Some tool))
-    Runtime_grok_home.[ Search_tool; Use_tool; Todo_write; Read_file; Grep ];
+    Runtime_grok_home.[ Search_tool; Use_tool; Todo_write; Read_file; Grep; Image_gen ];
   check bool "the docs' grep_search is not the host's name" true
     (Option.is_none (Runtime_grok_home.host_tool_of_name "grep_search"));
   check bool "list_dir is not kept below full" true
@@ -5839,6 +5849,7 @@ let test_grok_build_image_gen_file_becomes_media () =
   let tmp = Filename.temp_dir "acp-grok-imagine-" "" in
   let mock_script = Filename.concat tmp "mock_grok.py" in
   let perm_log_file = Filename.concat tmp "perm_outcomes.json" in
+  let profile_copy = Filename.concat tmp "profile_seen.md" in
   let script_body =
     Printf.sprintf
       {|#!/usr/bin/env python3
@@ -5879,6 +5890,8 @@ def saved(call_id, path):
                           "session_folder": "images"}})
 
 grok_home = os.environ["GROK_HOME"]
+with open(sys.argv[sys.argv.index("--agent-profile") + 1]) as src, open(%S, "w") as dst:
+    dst.write(src.read())
 cwd = None
 outcomes = {}
 pending_prompt_id = None
@@ -5939,6 +5952,7 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "id": pending_prompt_id, "result": {"stopReason": "end_turn"}})
                 pending_prompt_id = None
 |}
+      profile_copy
       perm_log_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
@@ -5958,7 +5972,10 @@ for line in sys.stdin:
         in
         Eio.Switch.run (fun sw ->
           let client =
-            match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
+            match
+              Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg
+                ~grok_host_use:Runtime_grok_home.Image_generation ()
+            with
             | Ok c -> c
             | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
           in
@@ -5997,7 +6014,10 @@ for line in sys.stdin:
               Runtime_grok_home.grok_home_directory (Filename.basename host_grok_home);
             host_grok_home)))
     in
-    check bool "the host's Grok home goes with the host" false (Sys.file_exists host_grok_home))
+    check bool "the host's Grok home goes with the host" false (Sys.file_exists host_grok_home);
+    check string "an image run's profile offers the host's image tool alone"
+      (Runtime_grok_home.agent_profile Runtime_grok_home.Image_generation)
+      (In_channel.with_open_text profile_copy In_channel.input_all))
 ;;
 
 let test_layer3_policy_mode_redaction_and_oauth_security () =

@@ -21,6 +21,7 @@ import {
 import { resourceCache } from '../core/resource-cache'
 import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
 import { apiMutate } from '../core/transport'
+import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
 import { WORKSPACE_NAV, currentRoute, navigate, resetRouterForTests } from '../routes/router'
 import { App, ShellToastHost } from '../app'
 import { CommandPalette, buildPaletteCommands } from './command-palette'
@@ -89,6 +90,7 @@ function hitlJson(payload: object, status = 200): Response {
 
 describe('Proposal A+ Shell components', () => {
   let container: HTMLDivElement
+  let disposePrefs: () => void
 
   beforeEach(() => {
     container = document.createElement('div')
@@ -98,10 +100,13 @@ describe('Proposal A+ Shell components', () => {
     resetTimeWindowForTests('24h')
     resetRouterForTests('/pulse')
     resetShellStateForTests()
+    resetUserPrefs()
+    disposePrefs = initUserPrefs()
     resourceCache.clearAll()
   })
 
   afterEach(() => {
+    disposePrefs()
     render(null, container)
     container.remove()
     vi.restoreAllMocks()

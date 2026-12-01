@@ -31,7 +31,7 @@ type provider_progress_sample =
     - [Tool_results_saved]: a stage written after tools ran
       ([After_tool_results_appended], [After_context_injection]) was saved. A
       chat operation resumed from its latest checkpoint does not run those
-      tools again (RFC last-path-resumes-after-progress §3.2).
+      tools again.
     - [Assistant_checkpoint_saved]: a classified assistant save has occurred;
       any earlier tool/context progress is preserved separately. *)
 type checkpoint_progress =

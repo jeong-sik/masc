@@ -1477,7 +1477,7 @@
  (modules test_fusion_delivery_obligation)
  (libraries alcotest masc_test_deps masc.fusion_core))
 
-; RFC fusion-seat-routes §2.4 — masc_fusion per-run roster. A wrong argument
+; Per-run masc_fusion roster. A wrong argument
 ; shape, an unresolvable route or a roster the preset check rejects creates no
 ; run; an accepted roster reaches the computation, the delivery obligation and
 ; the run registry unchanged.
@@ -1550,7 +1550,7 @@
 ; Panel routing for official-client runtimes. Needs the full masc library
 ; (not just fusion_core) because the predicate reads Runtime/Runtime_execution.
 
-; Typed fusion settings write (RFC fusion-seat-routes §2.5): one operation
+; Typed fusion settings write: one operation
 ; reaches runtime.toml through the config lock, or is refused untouched.
 
 (test
@@ -1609,7 +1609,7 @@
  (modules test_fusion_judge_role_kind)
  (libraries alcotest masc masc.fusion_core yojson))
 
-; RFC cli-runtimes-as-lane-slots — the per-slot cli one-shot executor:
+; The per-slot CLI one-shot executor:
 ; schema sentence parity with Agent Core, strict JSON parse, ordered walk.
 
 (test
@@ -3635,8 +3635,6 @@
  (modules test_keeper_global_shared_refs_atomic)
  (libraries alcotest masc))
 
-; RFC-keeper-vision-delegation-tool §2.6 — analyze_image pure core
-
 (test
  (name test_structured_provider_outcomes)
  (modules test_structured_provider_outcomes)
@@ -4258,8 +4256,7 @@
  (modules test_toml_line_editor_edge)
  (libraries alcotest masc.toml_line_editor))
 
-; RFC microvm-guest-agent-over-socket: the masc-exec-shim --serve relay and
-; serve, against small programs and the real shim binary.
+; The masc-exec-shim --serve relay against small programs and the real shim binary.
 (test
  (name test_shim_agent)
  (modules test_shim_agent)
@@ -4268,7 +4265,7 @@
  (deps ../bin/masc_exec_shim.exe)
  (action (run %{test} %{dep:../bin/masc_exec_shim.exe})))
 
-; RFC microvm-guest-agent-over-socket: the host end of a guest agent
+; The host end of a guest agent
 ; connection, against the real agent relay and shim and against listeners
 ; that act out a VM runtime before the agent listens.
 ; EIO_BACKEND=posix: the masc server that reaches a guest agent runs on macOS,

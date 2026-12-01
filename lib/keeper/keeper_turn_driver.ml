@@ -1677,7 +1677,7 @@ let attempt_runtime_candidates
          ; last_composed_request
          }
        in
-       (* RFC last-path-resumes-after-progress §3.1: a chat operation that
+       (* A chat operation that
           saved tool results before a failure that passes with time, and has
           no untried candidate left to hand its input to, continues on the
           candidate it failed on from its latest checkpoint. Each such resume

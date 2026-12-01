@@ -1486,23 +1486,15 @@ let run_fifo_case name =
           (try ignore (Masc_test_deps.waitpid_nointr pid) with Unix.Unix_error (Unix.ECHILD, _, _) -> ())
         end)
       (fun () ->
-        let deadline = Unix.gettimeofday () +. 30.0 in
-        let rec wait () =
-          match Unix.waitpid [Unix.WNOHANG] pid with
-          | 0, _ ->
-              if Unix.gettimeofday () >= deadline then fail ("Goal FIFO case blocked: " ^ name);
-              ignore (Unix.select [] [] [] 0.05);
-              wait ()
-          | _, status ->
-              reaped := true;
-              (match status with
-               | Unix.WEXITED 0 -> ()
-               | Unix.WEXITED code -> fail (Printf.sprintf "Goal FIFO case %s exited %d" name code)
-               | Unix.WSIGNALED signal -> fail (Printf.sprintf "Goal FIFO case %s signaled %d" name signal)
-               | Unix.WSTOPPED signal -> fail (Printf.sprintf "Goal FIFO case %s stopped %d" name signal))
-          | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait ()
-        in
-        wait ()))
+        match Masc_test_deps.Fresh_process.reap_within pid ~seconds:30.0 with
+        | None -> fail ("Goal FIFO case blocked: " ^ name)
+        | Some status ->
+            reaped := true;
+            (match status with
+             | Unix.WEXITED 0 -> ()
+             | Unix.WEXITED code -> fail (Printf.sprintf "Goal FIFO case %s exited %d" name code)
+             | Unix.WSIGNALED signal -> fail (Printf.sprintf "Goal FIFO case %s signaled %d" name signal)
+             | Unix.WSTOPPED signal -> fail (Printf.sprintf "Goal FIFO case %s stopped %d" name signal))))
 
 let test_fifo_primary_is_unavailable_without_consuming_data () = run_fifo_case "primary"
 let test_fifo_mirror_link_survives_commit_and_is_unavailable () = run_fifo_case "mirror-link"

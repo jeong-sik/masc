@@ -529,14 +529,19 @@ let rewrite_masc_links_for_markdown text =
     loop 0;
     Buffer.contents buf
 
-let split_overlong_word ~max_w word =
+let split_overlong_word ~fit_wide ~max_w word =
   let clusters = Grapheme.split_clusters word in
   let buf = Buffer.create (String.length word) in
   let cur_w = ref 0 in
   let chunks = ref [] in
   List.iter
     (fun (g_text, cell_w) ->
-      let gw = Int.max 1 cell_w in
+      let g_text, gw =
+        if fit_wide && cell_w > max_w then
+          let fitted = Grapheme.truncate_to_width ~max_width:max_w g_text in
+          fitted, Grapheme.display_width fitted
+        else g_text, Int.max 1 cell_w
+      in
       if !cur_w > 0 && !cur_w + gw > max_w then begin
         chunks := Buffer.contents buf :: !chunks;
         Buffer.clear buf;
@@ -549,6 +554,19 @@ let split_overlong_word ~max_w word =
   match List.rev !chunks with
   | [] -> [ "" ]
   | xs -> xs
+
+(* A line break can replace one space between words. Keep longer runs as
+   literal data so wrapping cannot collapse table alignment or code. *)
+let literal_words line =
+  let length = String.length line in
+  let rec scan start i acc =
+    if i >= length then List.rev (String.sub line start (length - start) :: acc)
+    else if line.[i] = ' ' && i > 0 && i + 1 < length
+            && line.[i - 1] <> ' ' && line.[i + 1] <> ' '
+    then scan (i + 1) (i + 1) (String.sub line start (i - start) :: acc)
+    else scan start (i + 1) acc
+  in
+  scan 0 0 []
 
 let wrap_plain_lines_with ~preserve_indent ~width text =
   let max_w = Int.max 1 width in
@@ -567,14 +585,25 @@ let wrap_plain_lines_with ~preserve_indent ~width text =
             count 0
           else 0
         in
-        let indent_width = Int.min prefix_len (max_w - 1) in
-        let indent = String.make indent_width ' ' in
-        let max_w = max_w - indent_width in
+        let prefix_len = if prefix_len = String.length clean then 0 else prefix_len in
         let body =
           if prefix_len = 0 then clean
           else String.sub clean prefix_len (String.length clean - prefix_len)
         in
-        let words = String.split_on_char ' ' body in
+        let indent_width =
+          if prefix_len = 0 || prefix_len < max_w - 1 then prefix_len
+          else
+            let widest = ref 1 in
+            Grapheme.iter_sanitized_clusters body
+              (fun ~start_offset:_ ~end_offset:_ ~cell_width ->
+                widest := Int.max !widest cell_width);
+            Int.min prefix_len (Int.max 0 (max_w - !widest))
+        in
+        let indent = String.make indent_width ' ' in
+        let max_w = max_w - indent_width in
+        let words =
+          if preserve_indent then literal_words body else String.split_on_char ' ' body
+        in
         let rec push_chunks acc = function
           | [] -> ("", acc)
           | [ last ] -> (last, acc)
@@ -590,7 +619,7 @@ let wrap_plain_lines_with ~preserve_indent ~width text =
                 if Grapheme.display_width w <= max_w then pack w acc ws
                 else
                   let next_cur, next_acc =
-                    push_chunks acc (split_overlong_word ~max_w w)
+                    push_chunks acc (split_overlong_word ~fit_wide:preserve_indent ~max_w w)
                   in
                   pack next_cur next_acc ws
         in
@@ -602,7 +631,7 @@ let wrap_plain_lines = wrap_plain_lines_with ~preserve_indent:false
 
 let wrap_prefixed_lines ~width ~prefix text =
   let width = Int.max 1 width in
-  let clean = Text_util.sanitize_literal_line in
+  let clean line = Grapheme.sanitize_controls (Text_util.sanitize_literal_line line) in
   let prefix = clean prefix in
   let prefix_width = Grapheme.display_width prefix in
   let first_prefix, first_body_prefix, continuation, first_width =

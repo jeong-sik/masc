@@ -14,10 +14,10 @@ val scrub_json_secrets : Yojson.Safe.t -> Yojson.Safe.t
 val rewrite_masc_links_for_markdown : string -> string
 
 val wrap_plain_lines : width:int -> string -> string list
+(** Word-boundary wrapping for literal diagnostics and payloads. *)
 
 val wrap_prefixed_lines : width:int -> prefix:string -> string -> string list
 (** Sanitize controls and wrap a prefixed payload while retaining its indentation. *)
-(** Word-boundary wrapping for literal diagnostics and payloads. *)
 
 val tool_output_display_lines :
   theme:Theme.t -> tools_mode:Slash.tools_mode -> width:int -> string ->

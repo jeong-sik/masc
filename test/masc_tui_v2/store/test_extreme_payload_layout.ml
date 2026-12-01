@@ -67,7 +67,17 @@ let test_prefixed_payload_preserves_structure () =
     (wrap 80 "  " "jobs:\n  build:\n    steps:\n      - run: make");
   Alcotest.(check (list string)) "retain nesting through overflow"
     [ "    step: one"; "    two three" ]
-    (wrap 14 "  " "  step: one two three")
+    (wrap 14 "  " "  step: one two three");
+  Alcotest.(check (list string)) "deep indentation leaves room for wide clusters"
+    [ "    한"; "    글" ] (wrap 6 "" "     한글");
+  Alcotest.(check (list string)) "wrap a whitespace-only literal row"
+    [ "   "; "   "; "  " ] (wrap 3 "" "        ");
+  Alcotest.(check string) "keep aligned columns across multiple breaks"
+    "a           b" (String.concat "" (wrap 4 "" "a           b"));
+  Alcotest.(check (list string)) "strip bidi controls; keep grapheme clusters"
+    [ "  👩‍🔬" ] (wrap 4 "" "  \u{202E}👩‍🔬");
+  Alcotest.(check (list string)) "indivisible two-cell glyph in a one-cell pane"
+    [ "…" ] (wrap 1 "" "👩‍🔬")
 
 let test_json_tree_deep_expand_and_control_sanitization () =
   let rec make_deep depth =

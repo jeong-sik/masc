@@ -11103,6 +11103,12 @@ let runtime_tools_quality_pane0_max_scroll (m : Model.t) =
         in
         max 0 (total_lines - lc.h)
 
+let runtime_preview_warning_lines ~width runtime =
+  Runtime_store.raw_preview_warnings runtime
+  |> List.concat_map (fun warning ->
+       Chat_transcript.scrub_secrets_in_text warning
+       |> Chat_transcript.wrap_plain_lines ~width:(max 1 width))
+
 let runtime_detail_max_scroll (m : Model.t) =
   let bp = ui_bp m in
   let br = ui_body_rect m in
@@ -11158,41 +11164,45 @@ let runtime_detail_max_scroll (m : Model.t) =
         let truncated = total > vis && vis >= 2 in
         let visible_limit = if truncated then vis - 1 else vis in
         max 0 (total - visible_limit)
-  | Nav.Runtime_failover_lanes -> (
-      match Runtime_store.selected_lane m.runtime with
-      | None -> 0
-      | Some lane ->
-          let right_rect =
-            detail_rect_for ~left_ratio:0.56 ~top_ratio:0.54 body_rect
-          in
-          let insp_rect =
-            match
-              Masc_tui_ui.Layout.split_v_bp bp right_rect
-                [ Masc_tui_ui.Layout.Ratio 0.52; Masc_tui_ui.Layout.Flex 1 ]
-            with
-            | [ a; _ ] -> a
-            | _ -> right_rect
-          in
-          let insp_inner = ui_card_inner insp_rect in
-          if Rect.is_empty insp_inner then 0
-          else if m.infra.show_raw_json then
-            let content = ui_pad_content ~bp insp_inner in
-            if Rect.is_empty content then 0
-            else max 0 (4 + List.length lane.runtime_ids - max 1 content.h)
-          else
-            let band_h = if insp_inner.h >= 6 then 2 else 1 in
-            let body_area =
-              Rect.make ~x:insp_inner.x ~y:(insp_inner.y + band_h)
-                ~w:insp_inner.w
-                ~h:(max 0 (insp_inner.h - band_h))
-              |> ui_pad_content ~bp
-            in
-            if Rect.is_empty body_area then 0
-            else
-              (* gauge (1) + optional spacer (0|1) + divider (1) before slot probes *)
-              let spacer = if body_area.h >= 6 then 1 else 0 in
-              let avail_slot_rows = max 1 (body_area.h - 2 - spacer) in
-              max 0 (List.length lane.runtime_ids - avail_slot_rows))
+  | Nav.Runtime_failover_lanes ->
+      let right_rect =
+        detail_rect_for ~left_ratio:0.56 ~top_ratio:0.54 body_rect
+      in
+      let insp_rect =
+        match
+          Masc_tui_ui.Layout.split_v_bp bp right_rect
+            [ Masc_tui_ui.Layout.Ratio 0.52; Masc_tui_ui.Layout.Flex 1 ]
+        with
+        | [ a; _ ] -> a
+        | _ -> right_rect
+      in
+      let insp_inner = ui_card_inner insp_rect in
+      let content = ui_pad_content ~bp insp_inner in
+      if Rect.is_empty insp_inner then 0
+      else if Runtime_store.raw_preview_warnings m.runtime <> [] then
+        if Rect.is_empty content then 0
+        else
+          let lines = runtime_preview_warning_lines ~width:content.w m.runtime in
+          max 0 (List.length lines - content.h)
+      else
+        (match Runtime_store.selected_lane m.runtime with
+         | None -> 0
+         | Some lane when m.infra.show_raw_json ->
+             if Rect.is_empty content then 0
+             else max 0 (4 + List.length lane.runtime_ids - max 1 content.h)
+         | Some lane ->
+             let band_h = if insp_inner.h >= 6 then 2 else 1 in
+             let body_area =
+               Rect.make ~x:insp_inner.x ~y:(insp_inner.y + band_h)
+                 ~w:insp_inner.w ~h:(max 0 (insp_inner.h - band_h))
+               |> ui_pad_content ~bp
+             in
+             if Rect.is_empty body_area then 0
+             else
+               (* gauge (1) + optional spacer (0|1) + divider (1) before slot probes *)
+               let spacer = if body_area.h >= 6 then 1 else 0 in
+               let avail_slot_rows = max 1 (body_area.h - 2 - spacer) in
+               max 0 (List.length lane.runtime_ids - avail_slot_rows))
   | Nav.Runtime_tools_usage -> (
       match m.runtime.tools_subview with
       | Runtime_store.Tools_keeper_skills -> (

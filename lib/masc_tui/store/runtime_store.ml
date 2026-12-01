@@ -3223,11 +3223,21 @@ let apply_board_attention_quarantines ~observed_at ~keeper snap t =
         t.board_attention_quarantines;
   }
 
+let raw_preview_warnings t =
+  match Observed.to_option t.runtime_raw_preview with
+  | Some res -> res.exact_output_warnings
+  | None -> []
+
+let dismiss_runtime_raw_preview t =
+  { t with runtime_raw_preview = Observed.absent; detail_scroll_offset = 0 }
+
 let apply_runtime_raw_preview ~observed_at res t =
   {
     t with
     runtime_raw_preview =
       Observed.settle (Observed.answer ~observed_at res) t.runtime_raw_preview;
+    detail_scroll_offset =
+      (if res.exact_output_warnings = [] then t.detail_scroll_offset else 0);
   }
 
 let apply_addon_declaration_doc ~observed_at ~source_path doc t =

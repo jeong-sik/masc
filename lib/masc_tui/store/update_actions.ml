@@ -5600,6 +5600,12 @@ and execute_action ~now (m : Model.t) action =
                           }
                         , [] )
                       else if
+                        Nav.equal_workspace m.nav.workspace Nav.Runtime
+                        && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_failover_lanes
+                        && Runtime_store.raw_preview_warnings m.runtime <> []
+                      then
+                        ({ m with runtime = Runtime_store.dismiss_runtime_raw_preview m.runtime }, [])
+                      else if
                         m.infra.show_raw_json
                         && Model.detail_visible m
                         && ((Nav.equal_workspace m.nav.workspace Nav.Work

@@ -414,11 +414,6 @@ let test_saved_body_deadline_reaches_published_target () =
   save_replacing "second save of the same text";
   check string "the same text keeps the catalog generation" first (fingerprint ())
 
-(* A save whose text the registry cannot be rebuilt from is refused before the
-   write. Keeping the published registry after the write would run requests on
-   a binding the file no longer has; withdrawing it would turn the save into
-   an outage of every exact lane. Here the text removes the binding every
-   mandatory lane names while the lane still names it. *)
 let test_preview_reports_omissions_without_publishing () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   let original = runtime_toml ~connect:None ~body:(Some 91.5) () in
@@ -447,6 +442,11 @@ slots = ["openai-responses.probe", "openai-responses.missing"]
   | [ { lane_id = "librarian_memory"; slot_id = "openai-responses.missing"; _ } ] -> ()
   | _ -> fail "committed registry should omit the exact binding preview named"
 
+(* A save whose text the registry cannot be rebuilt from is refused before the
+   write. Keeping the published registry after the write would run requests on
+   a binding the file no longer has; withdrawing it would turn the save into
+   an outage of every exact lane. Here the text removes the binding every
+   mandatory lane names while the lane still names it. *)
 let test_save_that_breaks_the_registry_is_refused () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   let booted =

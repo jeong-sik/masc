@@ -658,6 +658,9 @@ val apply_board_attention_quarantines :
   Wire_runtime.board_attention_quarantines_snapshot ->
   t ->
   t
+val raw_preview_warnings : t -> string list
+val dismiss_runtime_raw_preview : t -> t
+
 val apply_runtime_raw_preview :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_raw_preview_result -> t -> t
 val apply_addon_declaration_doc :

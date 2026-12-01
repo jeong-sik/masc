@@ -10901,13 +10901,10 @@ let apply_http_reply ~now (m : Model.t) reply =
               ( Model.Toast_success
               , Say.make ~ko:"runtime.toml 검증 통과 (저장 가능)"
                   ~en:"runtime.toml preview valid (can_save=true)" )
-          | warnings ->
-              let detail =
-                List.map Chat_transcript.scrub_secrets_in_text warnings |> String.concat " · "
-              in
+          | _ :: _ ->
               ( Model.Toast_warning
-              , Say.make ~ko:("저장 가능 · Exact 레인 경고 · " ^ detail)
-                  ~en:("Can save · Exact lane warnings · " ^ detail) ))
+              , Say.make ~ko:"저장 가능 · 레인 상세에 경고가 있습니다"
+                  ~en:"Can save · see warnings in Runtime > Lanes" ))
         else
           let detail =
             match res.runtime_validation with

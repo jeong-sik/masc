@@ -395,6 +395,28 @@ let test_replaced_file_same_or_larger_size_rescans () =
     (Dated_jsonl.count_entries_uncached t) (Dated_jsonl.count_entries t)
 ;;
 
+let test_count_cache_tracks_the_file_read () =
+  let location = temp_store "dated_jsonl_count_replace" in
+  let store = Dated_jsonl.open_store location in
+  let dir = Dated_jsonl.Store.dir location in
+  let path = today_day_path dir in
+  let replace = replace_via_rename path in
+  let check_replacement ~before ~after contents =
+    let old_size = (Unix.stat path).Unix.st_size in
+    check int "observed file's count" before
+      (Dated_jsonl.For_testing.count_entries_after_read store ~after_read:(fun () ->
+         replace contents;
+         check int "same-size replacement" old_size (Unix.stat path).Unix.st_size));
+    check int "current file's count" after (Dated_jsonl.count_entries store);
+    check int "warm cache still describes the current file" after
+      (Dated_jsonl.count_entries store)
+  in
+  replace "123\n\n";
+  check_replacement ~before:1 ~after:2 "1\n22\n";
+  write_raw path "3\n";
+  check_replacement ~before:3 ~after:1 "123456\n"
+;;
+
 let test_restored_cache_rescans_replaced_file_identity () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_restored_identity" in
@@ -418,21 +440,29 @@ let test_restored_cache_rescans_replaced_file_identity () =
   check int "restored cache rejects replaced larger file" 2 (Dated_jsonl.count_entries t)
 ;;
 
-let test_legacy_cache_rows_without_identity_are_ignored () =
+let test_unversioned_cache_rows_are_ignored () =
   Dated_jsonl.reset_count_cache_for_testing ();
   let location = temp_store "count_cache_legacy" in
   let base = Dated_jsonl.Store.dir location in
   let path = today_day_path base in
   replace_via_rename path "{\"s\":1}\n";
   let cache_file = Filename.concat (tmpdir "count_cache_file8") "counts.json" in
+  let st = Unix.stat path in
   let legacy_json =
-    Printf.sprintf {|[{"path":%S,"boundary":8,"count":99}]|} path
+    `List
+      [ `Assoc
+          [ "path", `String path
+          ; "dev", `Int st.Unix.st_dev
+          ; "ino", `Int st.Unix.st_ino
+          ; "boundary", `Int st.Unix.st_size
+          ; "count", `Int 99
+          ]
+      ]
   in
-  let oc = open_out cache_file in
-  output_string oc legacy_json;
-  close_out oc;
+  Out_channel.with_open_bin cache_file (fun channel ->
+    output_string channel (Yojson.Safe.to_string legacy_json));
   (match Dated_jsonl.load_count_cache ~path:cache_file with
-   | Ok loaded -> check int "legacy rows without dev/ino are ignored" 0 loaded
+   | Ok loaded -> check int "unversioned cache ignored" 0 loaded
    | Error detail -> failf "load failed: %s" detail);
   let t = Dated_jsonl.open_store location in
   check int "count matches actual file" 1 (Dated_jsonl.count_entries t)
@@ -484,8 +514,10 @@ let () =
             test_replaced_file_same_or_larger_size_rescans
         ; test_case "restored cache rescans replaced file identity" `Quick
             test_restored_cache_rescans_replaced_file_identity
-        ; test_case "legacy cache rows without identity are ignored" `Quick
-            test_legacy_cache_rows_without_identity_are_ignored
+        ; test_case "count cache tracks the file read" `Quick
+            test_count_cache_tracks_the_file_read
+        ; test_case "unversioned cache rows are ignored" `Quick
+            test_unversioned_cache_rows_are_ignored
         ; test_case "prepare_for_directory_removal evicts older day files" `Quick
             test_prepare_for_directory_removal_evicts_older_day_files
         ; test_case

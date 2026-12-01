@@ -655,8 +655,8 @@ val save_count_cache : path:string -> (unit, string) result
 
 val load_count_cache : path:string -> (int, string) result
 (** Loads a cache written by {!save_count_cache}, returning how many rows were
-    read. Legacy rows without [dev]/[ino] are ignored so stale pre-upgrade
-    entries cannot match replaced files. Rows merge into the in-memory table
+    read. Cache files from before descriptor-verified counts are ignored.
+    Rows merge into the in-memory table
     and never overwrite an entry this process has measured for another file
     identity or advanced further. A missing file is [Ok 0]: counting from
     scratch is correct, just slower. *)
@@ -719,6 +719,10 @@ module Reader : sig
 end
 
 module For_testing : sig
+  val count_entries_after_read : t -> after_read:(unit -> unit) -> int
+  (** Count through the normal cache path with a callback after each successful
+      file scan and before its cache publication. *)
+
   val cross_context_mutex : t -> Cross_context_mutex.t
   (** The mutex a write through the handle would take now. *)
 

@@ -1429,6 +1429,30 @@ val fold_appended_lines
   -> f:('acc -> string -> 'acc)
   -> 'acc * int
 
+(** Whether the two observations can describe the same append-only file. *)
+val jsonl_append_only_successor : Unix.stats -> Unix.stats -> bool
+
+type 'a appended_read =
+  | Append_missing
+  | Append_changed
+  | Append_read of
+      { stats : Unix.stats
+      ; from : int
+      ; boundary : int
+      ; value : 'a
+      }
+
+(** Like [fold_appended_lines], with the opened file's stats and effective
+    start offset. [Append_changed] means a later chunk observed a
+    replacement, shrink, same-size mutation, or early EOF.
+    Callbacks can already have run before a change is observed. *)
+val fold_appended_lines_observed
+  :  path:string
+  -> from:int
+  -> init:'acc
+  -> f:('acc -> string -> 'acc)
+  -> 'acc appended_read
+
 module Private_jsonl_slice : sig
   type t =
     { bytes : string

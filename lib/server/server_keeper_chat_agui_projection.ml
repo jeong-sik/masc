@@ -8,6 +8,13 @@ type open_turn =
   ; turn : int
   }
 
+(* A tool call a 1.0 client holds open, with the arguments text its
+   TOOL_CALL_ARGS deltas built so far. *)
+type open_tool_call =
+  { call : Ag_ui.tool_call
+  ; arguments : string
+  }
+
 (* The items a 1.0 client holds open: the text message of the response
    writing now, the thinking block streaming now, and the tool calls started
    and not ended, oldest first. A turn's end and a provider retry close them
@@ -18,7 +25,7 @@ type t =
   ; open_turn : open_turn option
   ; open_message : Ag_ui.text_message option
   ; open_reasoning : Ag_ui.reasoning option
-  ; open_tool_calls : Ag_ui.tool_call list
+  ; open_tool_calls : open_tool_call list
   }
 
 let initial =
@@ -105,12 +112,48 @@ let close_open_items ~timestamp state =
   let state, reasoning = close_reasoning ~timestamp state in
   let state, message = close_message ~timestamp state in
   let tool_calls =
-    List.map (Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id) state.open_tool_calls
+    List.map (fun { call; arguments = _ } ->
+      Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id call)
+      state.open_tool_calls
   in
   { state with open_tool_calls = [] }, reasoning @ message @ tool_calls
 
 let same_tool_call (a : Ag_ui.tool_call) (b : Ag_ui.tool_call) =
   String.equal (Ag_ui.tool_call_id a) (Ag_ui.tool_call_id b)
+
+let is_open_call call { call = open_call; arguments = _ } = same_tool_call call open_call
+
+(* The arguments text this call's frames built so far: empty for a call not
+   open, whose frames a client cannot hold. *)
+let arguments_sent state call =
+  match List.find_opt (is_open_call call) state.open_tool_calls with
+  | Some { arguments; _ } -> arguments
+  | None -> ""
+
+let with_arguments state call arguments =
+  { state with
+    open_tool_calls =
+      List.map (fun open_call ->
+        if is_open_call call open_call then { open_call with arguments } else open_call)
+        state.open_tool_calls }
+
+(* How a provider snapshot of the whole arguments text reaches a 1.0 client,
+   which only appends (RFC-agui-1-0-conformance Q5). The same text again
+   adds nothing. A text that extends what was sent goes as the added part.
+   One that rewrites it has no 1.0 frame: masc.KEEPER_TOOL_CALL_ARGS_REPLACED
+   carries it, and a 1.0 client keeps the text it built. *)
+type snapshot_frame =
+  | Snapshot_adds_nothing
+  | Snapshot_extends of string
+  | Snapshot_rewrites
+
+let snapshot_frame ~sent snapshot =
+  if String.equal sent snapshot then Snapshot_adds_nothing
+  else if String.starts_with ~prefix:sent snapshot
+  then
+    Snapshot_extends
+      (String.sub snapshot (String.length sent) (String.length snapshot - String.length sent))
+  else Snapshot_rewrites
 
 let json_opt key value =
   match value with
@@ -435,9 +478,9 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
        | None -> state, []
        | Some tool_call ->
          let open_tool_calls =
-           if List.exists (same_tool_call tool_call) state.open_tool_calls
+           if List.exists (is_open_call tool_call) state.open_tool_calls
            then state.open_tool_calls
-           else state.open_tool_calls @ [ tool_call ]
+           else state.open_tool_calls @ [ { call = tool_call; arguments = "" } ]
          in
          ( { state with open_tool_calls }
          , [ Ag_ui.tool_call_start ~timestamp ~thread_id:state.thread_id ~tool_call_name
@@ -454,25 +497,29 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
       (match tool_call state occurrence tool_call_id with
        | None -> state, []
        | Some tool_call ->
-         ( state
-         , [ Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
-                tool_call
-                (Ag_ui.Arguments_delta delta) ] ))
+         ( with_arguments state tool_call (arguments_sent state tool_call ^ delta)
+         , [ Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id tool_call ~delta ] ))
   | Tool_call_args_snapshot { occurrence; tool_call_id; snapshot } ->
       (match tool_call state occurrence tool_call_id with
        | None -> state, []
        | Some tool_call ->
-         ( state
-         , [ Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id
-                tool_call
-                (Ag_ui.Arguments_snapshot snapshot) ] ))
+         let state' = with_arguments state tool_call snapshot in
+         (match snapshot_frame ~sent:(arguments_sent state tool_call) snapshot with
+          | Snapshot_adds_nothing -> state', []
+          | Snapshot_extends delta ->
+            ( state'
+            , [ Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id tool_call ~delta ] )
+          | Snapshot_rewrites ->
+            ( state'
+            , [ Ag_ui.tool_call_args_replaced ~timestamp ~thread_id:state.thread_id tool_call
+                  ~snapshot ] )))
   | Tool_call_end { occurrence; tool_call_id } ->
       (match tool_call state occurrence tool_call_id with
        | None -> state, []
        | Some tool_call ->
          ( { state with
              open_tool_calls =
-               List.filter (fun open_call -> not (same_tool_call tool_call open_call))
+               List.filter (fun open_call -> not (is_open_call tool_call open_call))
                  state.open_tool_calls }
          , [ Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id
                 tool_call ] ))

@@ -109,11 +109,6 @@ val reasoning_id : reasoning -> string
     apart from the text message of the same response, and the block index
     from the response's other thinking blocks. *)
 
-type tool_call_arguments =
-  | Arguments_delta of string
-  | Arguments_snapshot of string
-      (** The whole arguments text so far, sent as a JSON string. *)
-
 type run_outcome = Keeper_chat_wire.Keeper_chat_wire_t.run_outcome_kind =
   | Run_succeeded
   | Run_cancelled
@@ -187,7 +182,9 @@ val tool_call_start :
   ?timestamp:float -> thread_id:string -> tool_call_name:string -> tool_call -> event
 
 val tool_call_args :
-  ?timestamp:float -> thread_id:string -> tool_call -> tool_call_arguments -> event
+  ?timestamp:float -> thread_id:string -> tool_call -> delta:string -> event
+(** [delta] is appended to the call's arguments text (AG-UI 1.0 has no
+    snapshot). *)
 
 val tool_call_end : ?timestamp:float -> thread_id:string -> tool_call -> event
 
@@ -199,6 +196,12 @@ val custom :
   Yojson.Safe.t ->
   event
 (** A [CUSTOM] frame. [name] says what the value holds. *)
+
+val tool_call_args_replaced :
+  ?timestamp:float -> thread_id:string -> tool_call -> snapshot:string -> event
+(** [masc.KEEPER_TOOL_CALL_ARGS_REPLACED]: a provider snapshot that rewrites
+    the arguments text the call's [TOOL_CALL_ARGS] built. AG-UI 1.0 only
+    appends, so a 1.0 client keeps its text (RFC-agui-1-0-conformance Q5). *)
 
 (** {1 Serialization} *)
 

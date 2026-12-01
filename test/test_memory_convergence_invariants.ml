@@ -206,6 +206,10 @@ let test_add_retract_add_survives_compaction () =
   let after = Masc.Keeper_memory_id_history.of_history ~memory_id:id folded in
   check int "after folding: still two inserts" 2 after.inserted;
   check int "after folding: still one retraction" 1 after.retracted;
+  let summaries = Masc.Keeper_memory_os_events.summaries_for ~memory_ids:[id] ~revisions:[]
+      ~retracted_count:(fun id -> (Memory_id_clset.find (Archive.memory_id_counts folded) id).retracted) [] in
+  check (list int) "facts summary agrees with the receipt after folding" [after.retracted]
+    (List.map (fun (s : Masc.Keeper_memory_os_events.summary) -> s.retracted_count) summaries);
   check bool "after folding: the counts are exact, not a lower bound" false after.folded;
   check bool "after folding: the last retraction time survives" true (after.last_retracted_at = Some 2.0);
   (match folded.id_counts with

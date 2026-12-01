@@ -159,24 +159,22 @@ let undecodable_log_line_to_string = function
 
 let read_commit_lineage_from_log ~keepers_dir ~keeper_id =
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let collect (revs, rets) (fact, removal) =
-    let id = Keeper_memory_os_types.memory_id fact in
-    if not (Keeper_memory_os_types.is_ordinary fact)
-    then revs, rets
-    else match removal with
-    | Librarian_effects.Revised_into into_id | Superseded_by into_id ->
-      { Keeper_memory_os_types.superseded = id; superseded_by = into_id } :: revs, rets
-    | Retracted _ -> revs, id :: rets
-    | Dropped _ | Merged_into _ | Support_lost _ | Molted _ -> revs, rets
+  let collect revisions (fact, removal) =
+    match (removal : Librarian_effects.removal) with
+    | Revised_into into_id | Superseded_by into_id when Keeper_memory_os_types.is_ordinary fact ->
+      { Keeper_memory_os_types.superseded = Keeper_memory_os_types.memory_id fact
+      ; superseded_by = into_id } :: revisions
+    | Revised_into _ | Superseded_by _ | Retracted _ | Dropped _ | Merged_into _
+    | Support_lost _ | Molted _ -> revisions
   in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     Librarian_archive.history log_path
     |> Result.map (fun history ->
       let old = List.fold_left (fun acc (entry : Librarian_archive.left) ->
-        collect acc (entry.fact, entry.removal)) ([], []) history.Librarian_archive.unsequenced in
-      let revs, rets = List.fold_left (fun acc (c : Librarian_memory_change.t) ->
+        collect acc (entry.fact, entry.removal)) [] history.Librarian_archive.unsequenced in
+      let revisions = List.fold_left (fun acc (c : Librarian_memory_change.t) ->
         List.fold_left collect acc c.removed) old history.changes in
-      List.rev revs, List.rev rets, history.unreadable)
+      List.rev revisions, Librarian_archive.memory_id_counts history, history.unreadable)
     |> Result.map_error Private_jsonl_scan.error_to_string)
 ;;
 
@@ -358,13 +356,18 @@ let handle_facts_get state req reqd name =
       | Error error ->
         [], Some (Keeper_memory_os_events.file_read_error_to_string error)
     in
-    let revisions, retractions, lineage_read_error =
+    let revisions, counts, lineage_read_error =
       match read_commit_lineage_from_log ~keepers_dir ~keeper_id:name with
-      | Ok (revisions, retractions, unreadable) ->
-        revisions, retractions, (if unreadable = 0 then None else
-          Some (Printf.sprintf "%d unreadable or conflicting memory history records" unreadable))
+      | Ok (revisions, counts, unreadable) ->
+        let detail =
+          if unreadable > 0 then
+            Some (Printf.sprintf "%d unreadable or conflicting memory history records; retraction counts are lower bounds" unreadable)
+          else if counts.lower_bound then Some "older history was folded without complete retraction counts"
+          else None
+        in
+        revisions, counts, detail
       | Error detail ->
-        [], [], Some ("memory commit log lineage read failed: " ^ detail)
+        [], Memory_id_clset.empty, Some ("memory commit log lineage read failed: " ^ detail)
     in
     let events_read_error =
       match sidecar_read_error, lineage_read_error with
@@ -438,7 +441,7 @@ let handle_facts_get state req reqd name =
             let summaries = Keeper_memory_os_events.summaries_for
                 ~memory_ids:(List.map fst facts)
                 ~revisions
-                ~retractions
+                ~retracted_count:(fun id -> (Memory_id_clset.find counts id).retracted)
                 events in
             List.map2 fact_json facts summaries
         in

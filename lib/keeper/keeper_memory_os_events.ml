@@ -254,7 +254,7 @@ type summary_accumulator =
 
 let empty_accumulator = { retrievals = 0; days = Day_set.empty; latest = None }
 
-let summaries_for ~memory_ids ~(revisions : W.revision list) ~retractions
+let summaries_for ~memory_ids ~(revisions : W.revision list) ~retracted_count
     (events : event list) : summary list =
   match memory_ids with
   | [] -> []
@@ -278,9 +278,6 @@ let summaries_for ~memory_ids ~(revisions : W.revision list) ~retractions
                    | Some seen -> Float.max seen event.recorded_at)
                } summaries)
       requested events
-  in
-  let retracted_count memory_id =
-    List.length (List.filter (String.equal memory_id) retractions)
   in
   let revised_from memory_id =
     List.filter_map

@@ -415,23 +415,26 @@ let emit_synthetic_events (response : api_response) on_event =
   (* [index] counts all wire blocks. [tool_ordinal] counts only tool calls,
      including unreadable calls that occupy a wire block of their own. *)
   let rec emit ~index ~tool_ordinal pending blocks rev_indices =
-    match blocks, pending with
-    | [], trailing ->
-      List.iteri (fun offset call -> emit_unreadable (index + offset) call) trailing;
+    match blocks with
+    | [] ->
+      List.iteri (fun offset call -> emit_unreadable (index + offset) call) pending;
       rev_indices
-    | ToolUse _ :: _, call :: rest when call.tool_use_ordinal <= tool_ordinal ->
-      emit_unreadable index call;
-      emit ~index:(index + 1) ~tool_ordinal:(tool_ordinal + 1) rest blocks rev_indices
-    | block :: rest, _ ->
-      emit_content index block;
-      let next_ordinal =
+    | block :: rest ->
+      let is_tool =
         match block with
-        | ToolUse _ -> tool_ordinal + 1
+        | ToolUse _ -> true
         | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolReference _
-        | ToolResult _ | Image _ | Document _ | Audio _ -> tool_ordinal
+        | ToolResult _ | Image _ | Document _ | Audio _ -> false
       in
-      let rev_indices = match replay with None -> [] | Some _ -> index :: rev_indices in
-      emit ~index:(index + 1) ~tool_ordinal:next_ordinal pending rest rev_indices
+      (match pending with
+       | call :: remaining when is_tool && call.tool_use_ordinal <= tool_ordinal ->
+         emit_unreadable index call;
+         emit ~index:(index + 1) ~tool_ordinal:(tool_ordinal + 1) remaining blocks rev_indices
+       | [] | _ :: _ ->
+         emit_content index block;
+         let rev_indices = match replay with None -> [] | Some _ -> index :: rev_indices in
+         let tool_ordinal = if is_tool then tool_ordinal + 1 else tool_ordinal in
+         emit ~index:(index + 1) ~tool_ordinal pending rest rev_indices)
   in
   let rev_indices = emit ~index:0 ~tool_ordinal:0 unreadable response.content [] in
   (* Inline replay names positions in the canonical content. Unreadable calls

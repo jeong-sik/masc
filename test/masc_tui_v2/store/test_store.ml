@@ -26454,6 +26454,7 @@ let holds needle haystack =
 let kind_name = function
   | Fleet_store.Open_tool_running -> "tool running"
   | Fleet_store.Open_tool_called -> "tool called"
+  | Fleet_store.Open_prefill -> "prefill"
   | Fleet_store.Open_reasoning -> "reasoning"
   | Fleet_store.Open_answer -> "answer"
   | Fleet_store.Open_nothing_yet -> "nothing yet"
@@ -26472,6 +26473,14 @@ let test_open_work_of_preview_names_what_is_open () =
     "a call the model is still making, behind the answer that carries it"
     (Some ("도구 실행 전 · Read", "Calling Read"))
     (phrase [ open_response Wire_fleet.Channel_text 5.0; open_tool "Read" Wire_fleet.Tool_requested 8.0 ]);
+  let prefill = Wire_fleet.Channel_prefill { processed_tokens = 16; total_tokens = 26 } in
+  let prefill_work =
+    Fleet_store.open_work_of_preview
+      (preview_reporting (Some [ open_response prefill 5.0 ]) None)
+  in
+  Alcotest.(check (option string)) "prefill is open work before output"
+    (Some "prefill")
+    (Option.map (fun (work : Fleet_store.open_work) -> kind_name work.kind) prefill_work);
   Alcotest.(check (option (pair string string))) "reasoning"
     (Some ("추론 중", "Thinking"))
     (phrase [ open_response Wire_fleet.Channel_thinking 5.0 ]);

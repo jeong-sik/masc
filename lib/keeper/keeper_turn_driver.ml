@@ -2505,7 +2505,7 @@ let run_named
                   | Agent_core.Types.MessageDelta _
                   | Agent_core.Types.MessageStop
                   | Agent_core.Types.InlineContentReplay _
-                  | Agent_core.Types.ResponsesOutputItems _
+                  | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.PromptProgress _
                   | Agent_core.Types.Ping
                   | Agent_core.Types.Connected
                   | Agent_core.Types.SSEError _

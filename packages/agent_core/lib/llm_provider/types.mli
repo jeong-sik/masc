@@ -1114,6 +1114,16 @@ type provider_report =
   | Provider_stated
   | Unstated_errored_choice
 
+type prompt_progress =
+  | Processing_prompt of
+      { response_id : string
+      ; processed_tokens : int
+      ; total_tokens : int
+      }
+  | Prompt_progress_superseded
+    (** The pipeline selected a narrower candidate after the current request
+        was refused. Its progress can no longer describe the active request. *)
+
 type sse_event =
   | MessageStart of
       { id : string
@@ -1135,6 +1145,9 @@ type sse_event =
       { stop_reason : stop_reason option
       ; usage : delta_usage option
       }
+  | PromptProgress of prompt_progress
+  (** An observation of prompt processing or its scope ending. Neither
+      establishes that the first output token has arrived. *)
   | InlineContentReplay of { raw_content : string; block_indices : int list }
     (** Terminal raw Chat content and native stream block identities. *)
   | ResponsesOutputItems of (Response_replay.kind * int list) list

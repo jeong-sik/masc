@@ -5,7 +5,11 @@
 
 type activity = Preparing | Awaiting_response | Receiving_response | Tool_observed | Failed
 
-type response_channel = No_content | Thinking | Text
+type response_channel =
+  | No_content
+  | Prefill of { response_id : string; processed_tokens : int; total_tokens : int }
+  | Thinking
+  | Text
 
 type tool_stage = Tool_requested | Tool_executing
 
@@ -83,7 +87,7 @@ type t =
    no writer sets [activity] on its own and two sources cannot disagree. *)
 let activity_of_head = function
   | Tool_open _ -> Tool_observed
-  | Response_open { channel = No_content; _ } -> Awaiting_response
+  | Response_open { channel = No_content | Prefill _; _ } -> Awaiting_response
   | Response_open { channel = Thinking; _ } | Response_open { channel = Text; _ } ->
       Receiving_response
 
@@ -300,11 +304,31 @@ let block_stopped ~tool_use_id ~tool_name before =
 let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
   let work = preview.open_activities in
   match event with
+  | Agent_core.Types.Connected
+  | Agent_core.Types.PromptProgress Prompt_progress_superseded ->
+      (match work with
+       | Response_open { channel = Prefill _; _ } :: rest ->
+           Response_open (open_response ~channel:No_content ~now) :: rest
+       | Response_open { channel = No_content | Thinking | Text; _ } :: _
+       | Tool_open _ :: _ | [] -> work)
   | Agent_core.Types.MessageStart _ ->
       (match work with
        | Response_open _ :: _ -> work
        | Tool_open _ :: _ | [] ->
            Response_open (open_response ~channel:No_content ~now) :: work)
+  | Agent_core.Types.PromptProgress (Processing_prompt { response_id; processed_tokens; total_tokens }) ->
+      let channel = Prefill { response_id; processed_tokens; total_tokens } in
+      (match work with
+       | Response_open { channel = Thinking | Text; _ } :: _ -> work
+       | Response_open ({ channel = Prefill previous; _ } as response) :: rest
+         when String.equal previous.response_id response_id ->
+           if previous.total_tokens = total_tokens
+              && previous.processed_tokens < processed_tokens
+           then Response_open { response with channel } :: rest
+           else work
+       | Response_open { channel = No_content | Prefill _; _ } :: _ ->
+           note_channel ~now channel work
+       | Tool_open _ :: _ | [] -> work)
   | Agent_core.Types.ContentBlockDelta { delta = TextDelta _; _ } ->
       note_channel ~now Text work
   | ContentBlockDelta { delta = TextSnapshot text; _ }
@@ -335,7 +359,7 @@ let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
   | Agent_core.Types.SSEUnsupportedPart _ | Agent_core.Types.SSEUnsupportedResponse _
   | Agent_core.Types.Timeout _ | Agent_core.Types.StreamIncomplete _
   | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _
-  | Agent_core.Types.Ping | Agent_core.Types.Connected -> work
+  | Agent_core.Types.Ping -> work
 
 (* Enough to recognize the work ("ah, it is writing the PR body"), small
    enough that the turns poll stays a light projection. The tail is cut with
@@ -725,7 +749,7 @@ let released_text entry events =
       | ContentBlockDelta {delta=TextSnapshot text; _} ->
           true, Some (String.trim text)
       | Agent_core.Types.ContentBlockDelta { delta = ((Agent_core.Types.ThinkingDelta _ | Agent_core.Types.ThinkingSnapshot _) | (Agent_core.Types.ThinkingSignatureDelta _ | (Agent_core.Types.RedactedThinkingSnapshot _ | (Agent_core.Types.ReasoningDetailsDelta _ | (Agent_core.Types.InputJsonDelta _ | (Agent_core.Types.InputJsonSnapshot _ | Agent_core.Types.MediaDelta _))))));_}
-      | Agent_core.Types.MessageStop | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.Ping | Agent_core.Types.Connected
+      | Agent_core.Types.MessageStop | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.PromptProgress _ | Agent_core.Types.Ping | Agent_core.Types.Connected
       | Agent_core.Types.MessageStart _ | Agent_core.Types.ContentBlockStart _
       | Agent_core.Types.ContentBlockStop _ | Agent_core.Types.MessageDelta _
       | Agent_core.Types.SSEError _ | Agent_core.Types.NDJSONError _
@@ -821,7 +845,7 @@ let note_stream ~writer ~now event =
           , stopped
           , response_after_return ~now ~loop:entry.loop preview.open_activities ended )
       | Agent_core.Types.ContentBlockStart _
-      | Agent_core.Types.MessageStop | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.Ping
+      | Agent_core.Types.MessageStop | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.PromptProgress _ | Agent_core.Types.Ping
       | Agent_core.Types.Connected | Agent_core.Types.MessageStart _
       | Agent_core.Types.ContentBlockDelta _ | Agent_core.Types.MessageDelta _
       | Agent_core.Types.SSEError _ | Agent_core.Types.NDJSONError _
@@ -844,7 +868,7 @@ let note_stream ~writer ~now event =
       | Agent_core.Types.MessageDelta _
       | Agent_core.Types.MessageStop
       | Agent_core.Types.InlineContentReplay _
-      | Agent_core.Types.ResponsesOutputItems _
+      | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.PromptProgress _
       | Agent_core.Types.Ping
       | Agent_core.Types.Connected
       | Agent_core.Types.SSEError _
@@ -982,6 +1006,8 @@ let preparation_timeline_of_json json =
    not a claim that the tool runs. *)
 let open_activity_text = function
   | Response_open { channel = No_content; _ } -> "waiting for provider response"
+  | Response_open { channel = Prefill { processed_tokens; total_tokens; _ }; _ } ->
+      Printf.sprintf "prompt prefill %d/%d tokens" processed_tokens total_tokens
   | Response_open { channel = Thinking; _ } -> "receiving reasoning"
   | Response_open { channel = Text; _ } -> "receiving response"
   | Tool_open { tool_name; stage = Tool_requested; _ } -> "tool called: " ^ tool_name
@@ -1019,16 +1045,22 @@ let activity_to_json = function
 
 let open_activity_to_json = function
   | Response_open { channel; started_at; since } ->
-    let channel =
+    let channel, progress =
       match channel with
-      | No_content -> "none" | Thinking -> "thinking" | Text -> "text"
+      | No_content -> "none", []
+      | Prefill { processed_tokens; total_tokens; _ } ->
+          "none",
+          [ "prefill", `Assoc
+              [ "processed_tokens", `Int processed_tokens; "total_tokens", `Int total_tokens ] ]
+      | Thinking -> "thinking", []
+      | Text -> "text", []
     in
     `Assoc
-      [ "kind", `String "response"
-      ; "channel", `String channel
-      ; "started_at_unix", `Float started_at
-      ; "since_unix", `Float since
-      ]
+      ([ "kind", `String "response"
+       ; "channel", `String channel
+       ; "started_at_unix", `Float started_at
+       ; "since_unix", `Float since
+       ] @ progress)
   | Tool_open { tool_use_id; tool_name; stage; started_at; since; cohort; reach } ->
     let stage = match stage with Tool_requested -> "requested" | Tool_executing -> "executing" in
     let cohort_to_json { Agent_core.Tool_contract.batch_index; batch_size; execution_mode; _ } =

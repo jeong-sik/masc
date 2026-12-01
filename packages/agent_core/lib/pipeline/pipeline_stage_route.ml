@@ -312,7 +312,7 @@ type stream_event_class =
   | Deferred_pre_generation_event
 
 (* Narrowing on a live HTTP overflow is only safe before any generated content
-   or tool output is emitted. Side-effect-free keepalives ([Connected], [Ping])
+   or tool output is emitted. Side-effect-free keepalives ([Connected], [Ping], [PromptProgress])
    forward immediately; pre-generation envelope/error frames ([MessageStart],
    [MessageDelta], [MessageStop], [SSEError], [NDJSONError], etc.) are buffered
    until either generation begins (flushing in exact order), the attempt answers
@@ -325,7 +325,8 @@ let classify_stream_event = function
   | Llm_provider.Types.InlineContentReplay _
   | Llm_provider.Types.ResponsesOutputItems _ -> Generation_event
   | Llm_provider.Types.Connected
-  | Llm_provider.Types.Ping -> Keepalive_event
+  | Llm_provider.Types.Ping
+  | Llm_provider.Types.PromptProgress _ -> Keepalive_event
   | Llm_provider.Types.MessageStart _
   | Llm_provider.Types.MessageDelta _
   | Llm_provider.Types.MessageStop
@@ -715,6 +716,11 @@ let dispatch_stream
       ~next_stage:"stream"
   in
   let send position (request : Agent_turn.turn_request) =
+    (match position with
+     | First -> ()
+     | Narrower _ ->
+       Llm_provider.Complete_stream.emit_stream_event on_event
+         (Llm_provider.Types.PromptProgress Prompt_progress_superseded));
     Agent_types.set_request_tools agent request.tools;
     let tools = Option.value request.Agent_turn.tools_json ~default:[] in
     (* A narrower request that fails before it is sent is no request. The

@@ -294,7 +294,7 @@ let[@warning "-32"] test_tool_use_start_with_name = function
   | ContentBlockStop _
   | MessageDelta _
   | MessageStop
-  | InlineContentReplay _ | ResponsesOutputItems _ | Ping
+  | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
@@ -316,7 +316,7 @@ let[@warning "-32"] test_tool_use_start = function
   | ContentBlockStop _
   | MessageDelta _
   | MessageStop
-  | InlineContentReplay _ | ResponsesOutputItems _ | Ping
+  | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
@@ -349,7 +349,7 @@ let[@warning "-32"] test_input_json_delta = function
   | ContentBlockStop _
   | MessageDelta _
   | MessageStop
-  | InlineContentReplay _ | ResponsesOutputItems _ | Ping
+  | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
@@ -406,7 +406,7 @@ let%test
 let[@warning "-32"] test_thinking_text = function
   | ContentBlockDelta { delta = ThinkingDelta s | ThinkingSnapshot s; _ } -> Some s
   | ContentBlockDelta { delta = (TextDelta _ | (TextSnapshot _ | (ThinkingSignatureDelta _ | (RedactedThinkingSnapshot _ | (ReasoningDetailsDelta _ | (InputJsonDelta _ | (InputJsonSnapshot _ | MediaDelta _)))))));_}
-  | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | Ping | Connected | MessageStart _ | ContentBlockStart _ | ContentBlockStop _
+  | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | Connected | MessageStart _ | ContentBlockStart _ | ContentBlockStop _
   | MessageDelta _ | SSEError _ | NDJSONError _ | SSEParseFailed _ | NDJSONParseFailed _
   | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _ | Timeout _
   | StreamIncomplete _ -> None
@@ -415,7 +415,7 @@ let[@warning "-32"] test_thinking_text = function
 let[@warning "-32"] test_reply_text = function
   | ContentBlockDelta { delta = TextDelta s; _ } -> Some s
   | ContentBlockDelta { delta = (TextSnapshot _ | ((ThinkingDelta _ | ThinkingSnapshot _) | (ThinkingSignatureDelta _ | (RedactedThinkingSnapshot _ | (ReasoningDetailsDelta _ | (InputJsonDelta _ | (InputJsonSnapshot _ | MediaDelta _)))))));_}
-  | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | Ping | Connected | MessageStart _ | ContentBlockStart _ | ContentBlockStop _
+  | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | Connected | MessageStart _ | ContentBlockStart _ | ContentBlockStop _
   | MessageDelta _ | SSEError _ | NDJSONError _ | SSEParseFailed _ | NDJSONParseFailed _
   | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _ | Timeout _
   | StreamIncomplete _ -> None
@@ -613,7 +613,7 @@ let%test
         | ContentBlockStop _
         | MessageDelta _
         | MessageStop
-        | InlineContentReplay _ | ResponsesOutputItems _ | Ping
+        | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
         | SSEError _
         | NDJSONError _
         | SSEParseFailed _
@@ -647,7 +647,7 @@ let%test
         | ContentBlockStop _
         | MessageDelta _
         | MessageStop
-        | InlineContentReplay _ | ResponsesOutputItems _ | Ping
+        | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
         | SSEError _
         | NDJSONError _
         | SSEParseFailed _
@@ -736,7 +736,7 @@ let%test "openai_chunk_to_events: id-less continuation on ambiguous index fails 
           ; _
           }
       | MessageStop
-      | InlineContentReplay _ | ResponsesOutputItems _ | Ping
+      | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
       | SSEError _
       | NDJSONError _
       | NDJSONParseFailed _
@@ -757,7 +757,7 @@ let[@warning "-32"] test_block_starts (events : sse_event list) =
   List.filter_map (function
     | ContentBlockStart {index;content_type;_} -> Some (index,content_type)
     | MessageStart _ | ContentBlockDelta _ | ContentBlockStop _ | MessageDelta _
-    | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | Ping | SSEError _ | NDJSONError _ | SSEParseFailed _
+    | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | SSEError _ | NDJSONError _ | SSEParseFailed _
     | NDJSONParseFailed _ | SSEUnknownEventType _ | SSEUnsupportedPart _
     | SSEUnsupportedResponse _ | Connected | Timeout _ | StreamIncomplete _ -> None) events
 ;;
@@ -766,7 +766,7 @@ let[@warning "-32"] test_block_deltas (events : sse_event list) =
   List.filter_map (function
     | ContentBlockDelta {index;delta} -> Some (index,delta)
     | MessageStart _ | ContentBlockStart _ | ContentBlockStop _ | MessageDelta _
-    | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | Ping | SSEError _ | NDJSONError _ | SSEParseFailed _
+    | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | SSEError _ | NDJSONError _ | SSEParseFailed _
     | NDJSONParseFailed _ | SSEUnknownEventType _ | SSEUnsupportedPart _
     | SSEUnsupportedResponse _ | Connected | Timeout _ | StreamIncomplete _ -> None) events
 ;;
@@ -774,7 +774,7 @@ let[@warning "-32"] test_block_deltas (events : sse_event list) =
 let[@warning "-32"] test_is_parse_failed : sse_event -> bool = function
   | SSEParseFailed _ -> true
   | MessageStart _ | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
-  | MessageDelta _ | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | Ping | SSEError _ | NDJSONError _
+  | MessageDelta _ | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | SSEError _ | NDJSONError _
   | NDJSONParseFailed _ | SSEUnknownEventType _ | SSEUnsupportedPart _
   | SSEUnsupportedResponse _ | Connected | Timeout _ | StreamIncomplete _ -> false
 ;;

@@ -37,6 +37,15 @@ describe('turn open work', () => {
     ])
   })
 
+  it('reads provider prefill counts on an open response before generated content', () => {
+    const progress = {
+      ...thinking, channel: 'none', prefill: { processed_tokens: 16, total_tokens: 26 },
+    }
+    expect(decodeOpenActivities([progress])).toEqual([progress])
+    expect(decodeOpenActivities([{ ...progress, channel: 'thinking' }])).toBeNull()
+    expect(decodeOpenActivities([{ ...progress, prefill: { processed_tokens: 27, total_tokens: 26 } }])).toBeNull()
+  })
+
   it('reads the list whole or not at all', () => {
     expect(decodeOpenActivities(undefined)).toBeNull()
     expect(decodeOpenActivities([thinking, tool('a', 'X', null, 'moon')])).toBeNull()

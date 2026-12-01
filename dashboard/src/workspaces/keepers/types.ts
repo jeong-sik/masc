@@ -61,6 +61,7 @@ export type TurnOpenActivity =
       readonly channel: TurnResponseChannel
       readonly started_at_unix: number
       readonly since_unix: number
+      readonly prefill?: { readonly processed_tokens: number; readonly total_tokens: number }
     }
   | {
       readonly kind: 'tool'

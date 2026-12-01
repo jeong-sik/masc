@@ -1450,6 +1450,34 @@ let test_responses_non_object_frame_is_parse_failure () =
     [ "null"; "[]"; "42" ]
 ;;
 
+let test_responses_prompt_progress () =
+  let state = S.create_openai_stream_state ~provider:"openai_compat" ~model:"local-model" () in
+  let decode name frame = S.responses_sse_to_events state (Some name) frame |> fst in
+  ignore (decode "response.created"
+    {|{"response":{"id":"resp-local","model":"local-model","status":"in_progress"}}|});
+  let progress response_id processed_tokens total_tokens =
+    Printf.sprintf
+      {|{"response_id":%S,"processed_tokens":%d,"total_tokens":%d}|}
+      response_id processed_tokens total_tokens
+    |> decode "response.prompt_progress"
+  in
+  let expected =
+    PromptProgress (Processing_prompt { response_id = "resp-local"; processed_tokens = 16; total_tokens = 26 })
+  in
+  Alcotest.(check bool) "provider counts with matching response" true
+    (progress "resp-local" 16 26 = [ expected ]);
+  Alcotest.(check bool) "progress is not generated content" false
+    (S.sse_event_is_first_token_signal expected);
+  List.iter (fun updates -> Alcotest.(check int) "invalid progress ignored" 0 (List.length updates))
+    [ progress "another-response" 16 26
+    ; progress "resp-local" (-1) 26
+    ; progress "resp-local" 27 26
+    ; progress "resp-local" 0 0
+    ];
+  Alcotest.(check int) "provider generation telemetry is not a protocol error" 0
+    (List.length (decode "response.generation_progress" {|{"response_id":"resp-local","output_tokens":1}|}))
+;;
+
 let test_responses_stream_cache_write_and_reasoning_tokens () =
   let state =
     S.create_openai_stream_state ~provider:"openai_compat" ~model:"gpt-5.6-sol" ()
@@ -2712,6 +2740,8 @@ let () =
             "non-object frame is a typed parse failure"
             `Quick
             test_responses_non_object_frame_is_parse_failure
+        ; test_case "Responses prompt progress is scoped provider metadata" `Quick
+            test_responses_prompt_progress
         ; test_case
             "responses sse cache_write and reasoning_tokens"
             `Quick

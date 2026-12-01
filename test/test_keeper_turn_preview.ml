@@ -867,9 +867,20 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
     (Agent_core.Types.MessageStart { id = "msg_1"; model = "m"; usage = None });
   Alcotest.(check bool) "the message start does not open a second response" true
     ((current ()).open_activities = response Preview.No_content 2.);
+  let prefill processed_tokens =
+    Agent_core.Types.PromptProgress
+      (Processing_prompt { response_id = "msg_1"; processed_tokens; total_tokens = 26 })
+  in
+  Preview.note_stream ~writer ~now:2.6 (prefill 0);
+  Preview.note_stream ~writer ~now:2.7 (prefill 16);
+  Preview.note_stream ~writer ~now:2.8 (prefill 0);
+  Alcotest.(check bool) "prefill advances without resetting the phase clock" true
+    ((current ()).open_activities =
+     response (Preview.Prefill { response_id = "msg_1"; processed_tokens = 16; total_tokens = 26 }) 2.6);
   Preview.note_stream ~writer ~now:3. (thinking_delta "weighing");
   Alcotest.(check string) "reasoning is its own channel" "receiving reasoning"
     (Preview.status_text (current ()));
+  Preview.note_stream ~writer ~now:3.5 (prefill 26);
   Preview.note_stream ~writer ~now:4. (thinking_delta " options");
   Alcotest.(check bool) "more of the same channel moves nothing" true
     ((current ()).open_activities = response Preview.Thinking 3.);
@@ -879,10 +890,22 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
   Alcotest.(check bool) "of the response that opened at the request" true
     ((current ()).open_activities = response Preview.Text 5.);
   Preview.note_stream ~writer ~now:6. Agent_core.Types.MessageStop;
+  Preview.note_stream ~writer ~now:6.5 (prefill 26);
   Alcotest.(check bool) "the message stop ends the response" true
     ((current ()).open_activities = []);
   Alcotest.(check bool) "so the turn no longer says it is receiving" true
-    ((current ()).activity = Preview.Awaiting_response)
+    ((current ()).activity = Preview.Awaiting_response);
+  Preview.note_request ~writer ~now:7.;
+  Preview.note_stream ~writer ~now:7.1 (prefill 16);
+  Preview.note_stream ~writer ~now:7.2 Agent_core.Types.Connected;
+  Alcotest.(check bool) "another physical response clears prior prefill" true
+    ((current ()).open_activities =
+     [ Preview.Response_open { channel = Preview.No_content; started_at = 7.2; since = 7.2 } ]);
+  Preview.note_stream ~writer ~now:8. (prefill 16);
+  Preview.note_stream ~writer ~now:9. (PromptProgress Prompt_progress_superseded);
+  Alcotest.(check bool) "a narrower candidate clears prior prefill before it connects" true
+    ((current ()).open_activities =
+     [ Preview.Response_open { channel = Preview.No_content; started_at = 9.; since = 9. } ])
 ;;
 
 let test_parallel_tools_stay_open_one_by_one () =

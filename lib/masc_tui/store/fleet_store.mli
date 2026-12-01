@@ -201,6 +201,7 @@ val group_key_of_keeper : t -> Wire_fleet.keeper_summary -> string
 type open_work_kind =
   | Open_tool_running
   | Open_tool_called
+  | Open_prefill
   | Open_reasoning
   | Open_answer
   | Open_nothing_yet

@@ -72,7 +72,11 @@ type turn_preview_activity =
   | Preview_tool_observed
   | Preview_failed
 
-type turn_response_channel = Channel_none | Channel_thinking | Channel_text
+type turn_response_channel =
+  | Channel_none
+  | Channel_prefill of { processed_tokens : int; total_tokens : int }
+  | Channel_thinking
+  | Channel_text
 
 type turn_tool_stage = Tool_requested | Tool_executing
 

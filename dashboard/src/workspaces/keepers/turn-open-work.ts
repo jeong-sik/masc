@@ -80,7 +80,14 @@ function decodeOpenActivity(raw: unknown): TurnOpenActivity | null {
   if (startedAt === null || since === null) return null
   if (raw.kind === 'response') {
     const channel = decodeChannel(raw.channel)
-    return channel === null ? null : { kind: 'response', channel, started_at_unix: startedAt, since_unix: since }
+    if (channel === null) return null
+    const response = { kind: 'response' as const, channel, started_at_unix: startedAt, since_unix: since }
+    if (raw.prefill === undefined) return response
+    if (channel !== 'none' || !isRecord(raw.prefill)) return null
+    const processed = nonNegativeInt(raw.prefill.processed_tokens)
+    const total = nonNegativeInt(raw.prefill.total_tokens)
+    if (processed === null || total === null || total === 0 || processed > total) return null
+    return { ...response, prefill: { processed_tokens: processed, total_tokens: total } }
   }
   if (raw.kind === 'tool') {
     const name = typeof raw.name === 'string' ? raw.name.trim() : ''
@@ -180,7 +187,11 @@ export function openActivityPhrase(activity: TurnOpenActivity): string {
       case 'text':
         return '답변 쓰는 중'
       case 'none':
-        return '모델 응답 기다리는 중'
+        if (activity.prefill === undefined) return '모델 응답 기다리는 중'
+        if (activity.prefill.processed_tokens === activity.prefill.total_tokens) {
+          return '프롬프트 처리 완료 · 첫 출력 대기'
+        }
+        return `프롬프트 처리 중 · ${activity.prefill.processed_tokens}/${activity.prefill.total_tokens} 토큰`
     }
   }
   return `${activity.name} · ${openToolStageLabel(activity.stage)}`

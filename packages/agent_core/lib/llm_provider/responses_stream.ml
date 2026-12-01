@@ -546,9 +546,11 @@ let responses_sse_to_events (state : openai_stream_state) event_type data_str
       (match evt_type with
        | "response.created" ->
          let response = json |> member "response" in
+         let id = Cli_common_json.member_str "id" response in
+         state.responses_response_id <- if Api_common.string_is_blank id then None else Some id;
          emit
            (MessageStart
-              { id = Cli_common_json.member_str "id" response
+              { id
               ; model = Cli_common_json.member_str "model" response
               ; usage = responses_usage_of_response response
               })
@@ -722,6 +724,17 @@ let responses_sse_to_events (state : openai_stream_state) event_type data_str
                   (SSEParseFailed
                      { raw = data_str; reason = "responses_image_generation:" ^ reason }))
            | None -> ())
+       | "response.prompt_progress" ->
+         (match responses_member_string_opt "response_id" json,
+                Json_util.assoc_member_opt "processed_tokens" json,
+                Json_util.assoc_member_opt "total_tokens" json with
+          | Some response_id, Some (`Int processed_tokens), Some (`Int total_tokens)
+            when Option.equal String.equal state.responses_response_id (Some response_id)
+                 && processed_tokens >= 0 && processed_tokens <= total_tokens
+                 && total_tokens > 0 ->
+            emit (PromptProgress (Processing_prompt { response_id; processed_tokens; total_tokens }))
+          | _ -> ())
+       | "response.generation_progress"
        | "response.in_progress"
        | "response.image_generation_call.in_progress"
        | "response.image_generation_call.generating"

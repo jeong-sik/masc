@@ -21,6 +21,7 @@
 - The Discord bind request accepts `unmentioned: "passive"`. The Dashboard connector schema and bind form and the TUI connector list and bind form read and send it (#55980).
 - Shared Board posts and comments carry an `attachments` list beside `attachment_ids`: the id, url, media type, kind, size, dimensions and file name of each durable attachment of the record that the store holds. The dashboard draws attachments from this list, so an account server's Board could not show them before (#55986). An id the store does not hold or cannot read has no entry and is logged. On an account server the files themselves load from #55988 on.
 - With `shared_source` set, a member's attachment reads on the account server (`GET /api/v1/attachments/<id>`, and `GET /api/v1/media/<sha256>`, a route added only then) read the attachments that the records the source installation chose point at (#55988). Only the digest and one parsed `Range` are sent. The bytes keep the installation's content type and disposition under the account server's own security headers. `/meta`, `poster` and `format` answer 404 `not_shared` without asking, and `max_px` and `download` change nothing.
+- The TUI Tools catalog shows registered catalog permission and visibility from `/api/v1/dashboard/tools`; unclassified tools show no catalog access value, hidden tools carry a `hidden` badge, and a value the TUI cannot read marks only that row with `ERR` (#55941).
 
 ### Changed
 
@@ -34,6 +35,7 @@
 - On a passive row these do not wake the Keeper: a reply to the bot account's message with the ping off and no typed @mention, where a mention is needed to start a turn; and a mention or reply by a bot or a webhook under `all`, `mention_only` or `mention_or_thread`. Bind with `wake` to keep waking it (#55980).
 - Pending passive rows are now written before their channel's name is looked up. In a channel whose name is not on file, rows written before the lookup returns record the channel by its id, and rows written after it carry the name (#55980).
 - A server stop that cancels the ingress lane now ends its drain of pending passive rows after the write in progress instead of finishing the backlog. Rows still pending are lost with the process (#55980).
+- `/api/v1/dashboard/tools` inventory rows omit `visibility`, `requiredPermission`, `reason` and `direct_call_allowed` for names the tool catalog does not register, such as the Keeper `Write` projection, instead of sending values derived from the catalog's fail-closed fallback (#55941).
 
 ### Fixed
 

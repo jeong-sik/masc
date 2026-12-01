@@ -153,6 +153,10 @@ print_alcotest_outputs() {
 # One budget for the whole suite. The job timeout above this is the last
 # boundary; this one exists so a hang prints its diagnostics first.
 deadline="${MASC_TEST_SUITE_DEADLINE:-5400}"
+# Run-wide budget for a sharded run: each shard may take up to the per-suite
+# deadline, but the shards together must not exceed this. The default equals
+# the per-suite deadline, so an unsharded run is unchanged.
+suite_total_deadline="${MASC_TEST_SUITE_TOTAL_DEADLINE:-$deadline}"
 tmp="${RUNNER_TEMP:-/tmp}"
 log="$tmp/test-suite.log"
 # Dune's own timing of every process (compile, link, test run). The log says
@@ -260,6 +264,24 @@ run_suite_under_deadline() {
     df -h / | sed 's/^/[test-suite] disk before the suite: /'
     timeout 90 du -xsh "$repo_root/_build" 2>&1 | sed 's/^/[test-suite] _build before the suite: /' || true
   )"
+  # A sharded run calls this once per shard and each call would restart the
+  # clock; cap this call at what is left of the run-wide budget so the run's
+  # total stays bounded and the deadline diagnostics below describe the run,
+  # not one slice.
+  if [ -n "${run_started:-}" ]; then
+    local now0 total_left
+    now0=$(date +%s)
+    total_left=$(( suite_total_deadline - (now0 - run_started) ))
+    if [ "$total_left" -le 0 ]; then
+      echo "[test-suite] FAIL - the run-wide test budget ${suite_total_deadline}s is spent before ${shard_tag} started"
+      rc=124
+      return
+    fi
+    if [ "$total_left" -lt "$deadline" ]; then
+      echo "[test-suite] ${shard_tag}: deadline capped at the run-wide remainder ${total_left}s"
+      deadline="$total_left"
+    fi
+  fi
   # The deadline below and the "finished in" line after the call measure the
   # suite, not this baseline: take the start time after the baseline read.
   started=$(date +%s)
@@ -341,33 +363,55 @@ run_suite_under_deadline() {
 # Every target the bare `@runtest` would run, one per line, so a sharded run
 # covers the same set. `dune build @runtest` is recursive, so the list has two
 # shapes:
-#   - `test/`, where the peak lives: one `@test/runtest-<name>` per suite. Both
-#     `(rule (alias runtest-<name>))` and `(test (name <name>))` spellings are
-#     collected, because dune gives a test stanza that per-test alias too and
-#     the bare `@runtest` reaches it without any `runtest-*` text in the file.
+#   - `test/`, where the peak lives: one `@test/runtest-<name>` per suite. The
+#     `(rule (alias runtest-<name>))`, `(test (name <name>))`, and
+#     `(tests (names ...))` spellings are all collected, because dune gives a
+#     test stanza that per-test alias too and the bare `@runtest` reaches it
+#     without any `runtest-*` text in the file.
 #   - every other directory that declares a runtest alias or a test stanza:
 #     its own recursive `@<dir>/runtest`, which is small today.
-# The `(test (name X))` stanza names in the given dune files. Paren depth ends
-# the stanza, so a following stanza's `(name ...)` is not collected. A name that
+# The test stanza names in the given dune files, singular or plural. Paren depth
+# ends the stanza, so a following stanza's `(name ...)` is not collected. A name that
 # no stanza defines would make dune refuse the alias target ("Alias ... is
 # empty"), so this has to stay exact rather than approximate.
 extract_test_names() {
+  # Both stanza spellings are collected: `(test (name X))` and the plural
+  # `(tests (names X Y ...))`, whose name list may span lines. A sharded run
+  # must cover every suite the bare `@runtest` runs, and dune gives each
+  # member of a `tests` stanza the same `runtest-<name>` alias it gives a
+  # single `test` stanza.
   awk '
     { line = $0 }
-    line ~ /^[[:space:]]*\(test([[:space:]]|$)/ { intest = 1; depth = 0 }
+    line ~ /^[[:space:]]*\(tests([[:space:]]|\(|$)/ { intest = 1; mode = "tests"; depth = 0; inames = 0 }
+    line ~ /^[[:space:]]*\(test([[:space:]]|$)/ { intest = 1; mode = "test"; depth = 0; inames = 0 }
     intest {
       l = line
       sub(/;.*/, "", l)
+      pre = depth
       depth += gsub(/\(/, "(", l) - gsub(/\)/, ")", l)
-      if (match(line, /\(name[[:space:]]+[A-Za-z0-9_]+\)/)) {
+      if (mode == "tests" && !inames && l ~ /\(names([[:space:]]|\)|$)/) {
+        inames = 1
+        names_close = pre + 1
+      }
+      if (inames) {
+        sub(/.*\(names/, "", l)
+        sub(/\).*/, "", l)
+        n = split(l, toks, /[[:space:]]+/)
+        for (i = 1; i <= n; i++) {
+          t = toks[i]
+          gsub(/^[^A-Za-z0-9_-]+/, "", t)
+          gsub(/[^A-Za-z0-9_-]+$/, "", t)
+          if (t != "") print t
+        }
+        if (depth < names_close) inames = 0
+      }
+      if (mode == "test" && match(line, /\(name[[:space:]]+[A-Za-z0-9_]+\)/)) {
         s = substr(line, RSTART, RLENGTH)
         sub(/\(name[[:space:]]+/, "", s)
         sub(/\)$/, "", s)
         print s
-        if (depth <= 0) intest = 0
-      } else if (depth <= 0) {
-        intest = 0
       }
+      if (depth <= 0) { intest = 0; inames = 0 }
     }
   ' "$@"
 }
@@ -398,7 +442,7 @@ shard_target_list() {
     fi
     printf '@%s/runtest\n' "$dir"
   done < <(
-    grep -rlE 'alias runtest-|^\(test([[:space:]]|$)|alias runtest\)' \
+    grep -rlE 'alias runtest-|^\((test|tests|inline_tests)([[:space:]]|\()|alias runtest\)' \
       --include=dune "$repo_root" 2>/dev/null \
       | grep -v '/_build/' | grep -v '/vendor/'
   )
@@ -599,6 +643,10 @@ if [ "$rc" != 0 ]; then
   full_log_evidence "$log"
   tail -120 "$log"
 else
-  echo "[test-suite] OK - dune completed the full @runtest alias"
+  if [ "$shard_count" -gt 1 ]; then
+    echo "[test-suite] OK - dune completed all ${alias_total} shard target(s) across ${shard_count} shard(s)"
+  else
+    echo "[test-suite] OK - dune completed the full @runtest alias"
+  fi
 fi
 exit "$rc"

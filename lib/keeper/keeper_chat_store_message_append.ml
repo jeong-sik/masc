@@ -313,6 +313,37 @@ let accepted_user_row_id ~base_dir ~keeper_name ~delivery_key =
   | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
 ;;
 
+let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
+  let provenance =
+    { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user }
+  in
+  let decide contents =
+    let open Result.Syntax in
+    let result =
+      let* rows = scan_transcript_rows ~first_line:1 contents in
+      let index = empty_provenance_index () in
+      List.iter (add_scanned_provenance index) rows.scanned;
+      find_indexed_provenance index ~provenance
+    in
+    match result with
+    | Ok (Some _) -> Fs_compat.Confirm_existing result
+    | Ok None | Error _ -> Fs_compat.Refuse_update result
+  in
+  try
+    ensure_dir_once ~base_dir;
+    let path = chat_path ~base_dir ~keeper_name in
+    match Fs_compat.reconcile_private_file_durable_locked_result path decide with
+    | Private_file_succeeded result
+    | Private_file_succeeded_with_cleanup_failure { value = result; _ } -> result
+    | Private_file_failed error
+    | Private_file_failed_with_cleanup_failure { error; _ } ->
+      Error (Fs_compat.durable_append_error_to_string error)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | Sys_error detail -> Error detail
+  | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+;;
+
 let append_user_message_once
       ~base_dir
       ~keeper_name

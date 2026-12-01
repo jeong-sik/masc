@@ -1,5 +1,5 @@
-; Focused I/O-layer policy tests for Discord_gateway_client.
+; Focused socket, dispatch and policy tests for Discord_gateway_client.
 (test
  (name test_discord_gateway_client)
  (modules test_discord_gateway_client)
- (libraries alcotest eio eio_main masc.gate))
+ (libraries alcotest eio eio_main masc.gate yojson))

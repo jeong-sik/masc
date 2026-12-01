@@ -121,8 +121,8 @@ val passive :
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
   Keeper_chat_operation_payload.decoded_source ->
   passive
-(** For a Discord message it first writes the passive rows the gateway still
-    holds for that conversation before the trigger. The transcript is then read
+(** For a Discord message it first replays the durable passive receipts
+    for that conversation before the trigger. The transcript is then read
     as other conversation readers read it: a row that does not decode is left
     out. An unfinished eligible write or an unreadable file yields
     [Passive_unread] for a new delivery. A delivery whose user row is already

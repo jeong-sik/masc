@@ -5,6 +5,7 @@
   alcotest
   eio
   eio_main
+  fs_compat
   masc
   masc.gate
   masc.keeper_chat_delivery_identity
@@ -12,5 +13,6 @@
   masc.keeper_runtime
   masc.masc_core
   masc.server
+  sqlite3
   unix
   yojson))

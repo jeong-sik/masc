@@ -356,6 +356,206 @@ let test_step_rereads_the_policy_each_time () =
     seen
 ;;
 
+type socket =
+  { incoming : Discord_wss_connection.inbound Eio.Stream.t
+  ; outgoing : State.frame Eio.Stream.t
+  ; closed : unit Eio.Promise.t
+  ; close : unit -> unit
+  ; spawn : (unit -> unit) -> unit
+  }
+
+let fake_gateway () =
+  let connections = Eio.Stream.create 1 in
+  let transport : socket Client.For_testing.transport =
+    { connect = (fun ~sw ~url:_ ->
+        let closed, close = Eio.Promise.create () in
+        let socket =
+          { incoming = Eio.Stream.create 16
+          ; outgoing = Eio.Stream.create 16
+          ; closed
+          ; close = (fun () -> Eio.Promise.resolve close ())
+          ; spawn = Eio.Fiber.fork ~sw
+          }
+        in
+        Eio.Stream.add connections socket;
+        socket)
+    ; read = (fun socket ->
+        Eio.Fiber.first
+          (fun () -> Eio.Stream.take socket.incoming)
+          (fun () -> Eio.Promise.await socket.closed; raise End_of_file))
+    ; send_text = (fun socket json ->
+        match State.parse_frame (Yojson.Safe.from_string json) with
+        | Ok frame -> Eio.Stream.add socket.outgoing frame
+        | Error message -> fail ("invalid outbound frame: " ^ message))
+    ; close = (fun socket -> socket.close ())
+    ; spawn = (fun socket f -> socket.spawn f)
+    }
+  in
+  transport, (fun () -> Eio.Stream.take connections)
+;;
+
+let send socket frame =
+  let json = State.encode_frame frame |> Yojson.Safe.to_string in
+  Eio.Stream.add socket.incoming (Discord_wss_connection.Message json)
+;;
+
+let dispatch socket seq name payload =
+  send socket { op = State.Op_dispatch; s = Some seq; t = Some name; d = payload }
+;;
+
+let send_ready socket =
+  dispatch socket 1 "READY"
+    (`Assoc
+       [ "session_id", `String "session";
+         "resume_gateway_url", `String "wss://gateway.example/";
+         "user", `Assoc [ "id", `String "42" ];
+         "guilds", `List [] ])
+;;
+
+let send_message socket ~triggered seq =
+  let mentions = if triggered then [ `Assoc [ "id", `String "42" ] ] else [] in
+  let content = if triggered then "<@42> message" else "message" in
+  dispatch socket seq "MESSAGE_CREATE"
+    (`Assoc
+       [ "id", `String (string_of_int seq)
+       ; "channel_id", `String "10"
+       ; "author", `Assoc [ "id", `String "20" ]
+       ; "content", `String content
+       ; "mentions", `List mentions ])
+;;
+
+let hello ?(heartbeat_interval_ms = 60_000) socket expected =
+  send socket
+    { dummy_frame with d = `Assoc [ "heartbeat_interval", `Int heartbeat_interval_ms ] };
+  let frame = Eio.Stream.take socket.outgoing in
+  check int "gateway opcode"
+    (State.opcode_to_int expected) (State.opcode_to_int frame.op);
+  frame
+;;
+
+let expect_resume socket seq =
+  let frame = hello socket State.Op_resume in
+  let open Yojson.Safe.Util in
+  check string "resumed session" "session" (frame.d |> member "session_id" |> to_string);
+  check int "last admitted sequence" seq (frame.d |> member "seq" |> to_int)
+;;
+
+let test_heartbeat_and_resume_while_dispatch_is_blocked () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let transport, connect = fake_gateway () in
+      let ready, signal_ready = Eio.Promise.create () in
+      let first_started, signal_first = Eio.Promise.create () in
+      let release_first, unblock_first = Eio.Promise.create () in
+      let replay_started, signal_replay = Eio.Promise.create () in
+      let release_replay, unblock_replay = Eio.Promise.create () in
+      let final_delivered, signal_final = Eio.Promise.create () in
+      let calls = ref [] in
+      let deliver route message_id =
+        calls := (route ^ message_id) :: !calls;
+        match message_id with
+        | "2" -> Eio.Promise.resolve signal_first (); Eio.Promise.await release_first
+        | "4" -> Eio.Promise.resolve signal_replay (); Eio.Promise.await release_replay
+        | "6" -> Eio.Promise.resolve signal_final ()
+        | _ -> ()
+      in
+      let on_event = function
+        | Client.Ready _ -> Eio.Promise.resolve signal_ready ()
+        | Message_create { message_id; _ } -> deliver "triggered " message_id
+        | Reaction_add _ | Thread_tracked _ | Threads_bulk_tracked _
+        | Thread_removed _ | Ignored _ -> fail "unexpected triggered dispatch"
+      in
+      let on_ambient = function
+        | Client.Message_create { message_id; _ } -> deliver "ambient " message_id
+        | Ready _ | Reaction_add _ | Thread_tracked _ | Threads_bulk_tracked _
+        | Thread_removed _ | Ignored _ -> fail "unexpected ambient dispatch"
+      in
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
+        Eio.Fiber.first
+          (fun () ->
+            Client.For_testing.run_with_transport ~transport ~dispatch_capacity:1
+              ~sw ~env ~token:"test-token" ~intents:[]
+              ~trigger_policy:(fun () -> State.Mention_only)
+              ~on_event ~on_ambient ~on_phase_change:ignore ())
+          (fun () ->
+            let socket = connect () in
+            ignore (hello ~heartbeat_interval_ms:1_000 socket State.Op_identify : State.frame);
+            send_ready socket;
+            Eio.Promise.await ready;
+            send_message socket ~triggered:false 2;
+            Eio.Promise.await first_started;
+            send_message socket ~triggered:true 3;
+            send socket { op = State.Op_heartbeat; s = None; t = None; d = `Null };
+            let heartbeat = Eio.Stream.take socket.outgoing in
+            check int "heartbeat while callback is blocked" 1
+              (State.opcode_to_int heartbeat.op);
+            check int "heartbeat includes latest accepted frame" 3
+              (Yojson.Safe.Util.to_int heartbeat.d);
+            let ack () =
+              send socket { op = State.Op_heartbeat_ack; s = None; t = None; d = `Null }
+            in
+            ack ();
+            let periodic = Eio.Stream.take socket.outgoing in
+            check int "scheduled heartbeat while callback is blocked"
+              (State.opcode_to_int State.Op_heartbeat) (State.opcode_to_int periodic.op);
+            check int "scheduled heartbeat includes latest accepted frame" 3
+              (Yojson.Safe.Util.to_int periodic.d);
+            ack ();
+            check (list string) "later callback waits" [ "ambient 2" ] !calls;
+            send_message socket ~triggered:false 4;
+            send_message socket ~triggered:true 5;
+            Eio.Promise.await socket.closed;
+            Eio.Promise.resolve unblock_first ();
+            let failed_replacement = connect () in
+            Eio.Stream.add failed_replacement.incoming
+              (Discord_wss_connection.Closed { code = 4000; reason = "before HELLO" });
+            let replay = connect () in
+            expect_resume replay 3;
+            send_message replay ~triggered:false 4;
+            Eio.Promise.await replay_started;
+            send_message replay ~triggered:true 5;
+            send_message replay ~triggered:false 6;
+            Eio.Promise.await replay.closed;
+            Eio.Promise.resolve unblock_replay ();
+            let continued = connect () in
+            expect_resume continued 5;
+            send_message continued ~triggered:false 6;
+            dispatch continued 7 "RESUMED" (`Assoc []);
+            Eio.Promise.await final_delivered;
+            check (list string) "ordered callbacks across both resumptions"
+              [ "ambient 2"; "triggered 3"; "ambient 4"; "triggered 5"; "ambient 6" ]
+              (List.rev !calls)))))
+;;
+
+exception Callback_failed
+
+let test_dispatch_failure_is_gateway_local () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let transport, connect = fake_gateway () in
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
+        Eio.Fiber.first
+          (fun () ->
+            match
+              Client.For_testing.run_with_transport ~transport ~dispatch_capacity:1
+                ~sw ~env ~token:"test-token" ~intents:[]
+                ~trigger_policy:(fun () -> State.All)
+                ~on_event:(fun _ -> raise Callback_failed)
+                ~on_ambient:ignore ~on_phase_change:ignore ()
+            with
+            | () -> fail "the gateway returned without the callback exception"
+            | exception Callback_failed -> ())
+          (fun () ->
+            let socket = connect () in
+            ignore (hello socket State.Op_identify : State.frame);
+            send_ready socket;
+            Eio.Fiber.await_cancel ()));
+      Eio.Switch.check sw;
+      check bool "ended gateway no longer reports a live connection" true
+        (State.same_phase (Client.connection_state ()) State.Disconnected);
+      Client.set_presence State.Online))
+;;
+
 let () =
   run "discord_gateway_client"
     [
@@ -374,6 +574,14 @@ let () =
             test_reader_stops_after_close_input
         ; test_case "continues after non-close inputs" `Quick
             test_reader_continues_after_non_close_inputs
+        ] )
+    ; ( "dispatch"
+      , [ test_case
+            "heartbeat and resume advance independently of ordered callbacks"
+            `Quick
+            test_heartbeat_and_resume_while_dispatch_is_blocked
+        ; test_case "callback failure ends only the gateway" `Quick
+            test_dispatch_failure_is_gateway_local
         ] )
     ; ( "ingress_lanes"
       , [ test_case

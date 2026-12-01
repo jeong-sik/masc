@@ -1,10 +1,8 @@
 (** Discord_gateway_client — I/O layer that drives
     {!Discord_gateway_state}.
 
-    Thin wrapper: open WSS, parse frames, hand them to
-    {!Discord_gateway_state.step}, run the returned effects, repeat.
-    All correctness lives in the pure state machine; this module
-    only translates between bytes and typed inputs/effects. *)
+    Opens WSS, drives {!Discord_gateway_state.step}, and delivers the
+    resulting dispatches in order on a separate fiber. *)
 
 (** Re-export the public-facing types so callers don't reach into
     the state machine module directly. *)
@@ -105,32 +103,32 @@ val run :
     events that pass [trigger_policy] to [on_event]. Blocks until
     [sw] is closed.
 
-    [on_ambient] receives [Message_create] events that fail
-    [trigger_policy], and every [Reaction_add], except the bot's own:
-    record-only delivery — the handler persists the line to the bound
-    keeper's lane history and must not start a turn.
+    [on_ambient] receives [Message_create] events that fail [trigger_policy]
+    and all [Reaction_add] events, excluding the bot's own. The consumer
+    applies the channel binding. Reactions are record-only.
 
-    [on_phase_change] runs after the published connection state moves to
-    another phase ({!Discord_gateway_state.same_phase}), inside the step that
-    moved it. A new sequence number alone does not run it. It must not yield
-    and must not raise.
+    A single dispatch fiber invokes [on_event] and [on_ambient] in Gateway
+    order, independently of the socket drive and heartbeat. If its bounded
+    queue fills, the socket is closed before the next dispatch is applied.
+    A reconnect waits for admitted dispatches to finish, then uses the last
+    sequence accepted by the drive when the session supports resuming.
+
+    [on_phase_change] runs when the published connection state moves to
+    another phase ({!Discord_gateway_state.same_phase}), including release.
+    A sequence update within the same phase leaves it idle. The callback
+    must return synchronously and without raising.
 
     Internally:
     1. Create {!Discord_gateway_state.t} with [trigger_policy]. [trigger_policy] is read
        again before every step, so an operator changing it takes effect on the
        next inbound message rather than at the next reconnect.
     2. Open WSS, fork heartbeat fiber, read loop.
-    3. For each frame: parse → [Frame_received] → [step] → run
-       returned effects (one of which is [Emit_event _] when the
-       state machine decides the event passes [trigger_policy]).
+    3. Parse frames, step the state machine, and reserve dispatch capacity
+       before publishing the next state and running the socket effects.
     4. On [Close_wss] effect: tear down, reschedule per backoff.
 
-    @raise Failure until Phase 1.2 ships the implementation.
-
-    Contract: [run] forks a never-ending heartbeat fiber on [sw] in
-    addition to the read loop. [sw] must be ended by cancellation (e.g.
-    server shutdown), never by drain — a caller that returns normally
-    from [Switch.run] with [run] forked will hang. *)
+    Run on a fiber owned by [sw]. Cancelling that fiber tears down the
+    sockets, dispatcher and heartbeat owned by this call. *)
 
 (** {1 Connection state} *)
 
@@ -149,6 +147,29 @@ val set_presence : Discord_gateway_state.presence_status -> unit
     Thread-safe: may be called from any fiber. *)
 
 module For_testing : sig
+  type 'conn transport =
+    { connect : sw:Eio.Switch.t -> url:string -> 'conn
+    ; read : 'conn -> Discord_wss_connection.inbound
+    ; send_text : 'conn -> string -> unit
+    ; close : 'conn -> unit
+    ; spawn : 'conn -> (unit -> unit) -> unit
+    }
+
+  val run_with_transport :
+    transport:'conn transport ->
+    dispatch_capacity:int ->
+    sw:Eio.Switch.t ->
+    env:Eio_unix.Stdenv.base ->
+    token:string ->
+    intents:intent list ->
+    trigger_policy:(unit -> trigger_policy) ->
+    on_event:(gateway_event -> unit) ->
+    on_ambient:(gateway_event -> unit) ->
+    on_phase_change:(unit -> unit) ->
+    unit ->
+    unit
+  (** The production drive with a replaceable socket and dispatch capacity. *)
+
   val reader_should_continue_after_input :
     Discord_gateway_state.input -> bool
 

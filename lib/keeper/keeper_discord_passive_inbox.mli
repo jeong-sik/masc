@@ -1,0 +1,82 @@
+(** Durable local receipt for an admitted passive Discord item, until
+    its exact transcript slot has been committed or confirmed. *)
+
+type item = Message | Reaction of { user_id : string; emoji : string }
+
+type scope =
+  | All
+  | One of { conversation_id : string; message_id : string; item : item }
+  | Before of { conversation_id : string; trigger_message_id : string }
+
+type receipt = Retained | Already_pending
+type replay_outcome = Replayed | Owner_changed
+
+val event_id : conversation_id:string -> message_id:string -> item -> string
+(** Identity shared by the transcript and ingress replay for this item. *)
+
+val until_purged : base_path:string -> keeper_name:string -> (unit -> bool)
+(** Capture the current local transcript lifetime. A successful purge invalidates
+    outstanding admission callbacks even when the Keeper name is reused. *)
+
+val retain :
+  base_path:string ->
+  keeper_name:string ->
+  current_owner:(unit -> bool) ->
+  record_attention:(content:string -> unit) ->
+  conversation_id:string ->
+  message_id:string ->
+  surface:Surface_ref.t ->
+  author_id:string ->
+  display_name:string option ->
+  content:string ->
+  (receipt, string) result
+(** Commit the redacted message and its original conversation coordinates.
+    Re-admission keeps the existing pending value for the same message.
+    [current_owner] is checked under the Keeper lifecycle key lock. *)
+
+val retain_reaction :
+  base_path:string ->
+  keeper_name:string ->
+  current_owner:(unit -> bool) ->
+  conversation_id:string ->
+  message_id:string ->
+  surface:Surface_ref.t ->
+  user_id:string ->
+  display_name:string option ->
+  emoji:string ->
+  content:string ->
+  (receipt, string) result
+(** Retain a non-waking reaction. Its identity includes the account and emoji
+    and preserves the address of the existing transcript slot on redelivery. *)
+
+val replay :
+  base_path:string -> keeper_name:string -> scope:scope -> (unit, string) result
+(** Retry the selected unstored items in one SQLite transaction, then
+    attempt each durable receipt in admission order. Transcript writes run
+    outside a database transaction. Successfully confirmed transcript rows
+    settle together when SQLite is available. On an admission failure, the
+    pass may still project durable items and leaves their receipts for
+    settlement on a later pass. *)
+
+val replay_if_owned :
+  base_path:string ->
+  keeper_name:string ->
+  scope:scope ->
+  current_owner:(unit -> bool) ->
+  (replay_outcome, string) result
+(** Replay only while the owner still matches. The check runs under the same
+    lock as transcript purge. [Owner_changed] means the replay was skipped. *)
+
+val pending_keepers : base_path:string -> (string list, string) result
+(** Keepers with durable receipts or redacted admissions awaiting a storage retry. An unreadable store returns an error. *)
+
+val purge :
+  base_path:string -> keeper_name:string -> remove_transcript:(unit -> ('a, string) result) ->
+  ('a, string) result
+(** Delete pending receipts under the replay lock before removing the matching
+    transcript. Called by the quiesced Keeper cleanup. *)
+
+module For_testing : sig
+  val path : base_path:string -> string
+  (** The owned SQLite file, for fixture fault injection. *)
+end

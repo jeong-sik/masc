@@ -433,6 +433,13 @@ let wake_rows =
 
 let with_bound_luna ?thread_id ?rows f =
   with_temp_dir @@ fun base_dir ->
+  let keeper_dir = Common.keepers_runtime_dir_of_base ~base_path:base_dir in
+  Fs_compat.mkdir_p keeper_dir;
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String "luna"; "paused", `Bool true ]) |> Result.get_ok in
+  write_file
+    (Filename.concat keeper_dir (Keeper_runtime_root_entry.keeper_basename ~keeper_name:"luna" Metadata))
+    (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
   with_env Env_config_core.base_path_env_key base_dir @@ fun () ->
   with_env "MASC_DISCORD_BINDING_STORE_PATH"
     (Filename.concat base_dir "bindings.json")
@@ -1059,6 +1066,8 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
   with_bound_luna
     ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
     (fun ~base_dir ingress ->
+      check bool "the paused Keeper has no registry fiber" false
+        (Keeper_registry.is_registered ~base_path:base_dir "luna");
       let passive_ids () =
         Keeper_chat_store.load ~base_dir ~keeper_name:"luna"
         |> List.filter_map (fun (stored : Keeper_chat_store.chat_message) ->
@@ -1101,6 +1110,9 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
         ~dispatch_for_delivery
         (plain_message ~content:"step 3 broke" ~channel_id:"C123"
            ~message_id:"9300" ());
+      (match Keeper_discord_passive_inbox.pending_keepers ~base_path:base_dir with
+       | Ok owners -> check (list string) "the gateway committed the receipt" [ "luna" ] owners
+       | Error detail -> fail detail);
       check (list string) "the gateway wrote nothing on its own loop" []
         (passive_ids ());
       G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
@@ -1116,6 +1128,46 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
   | Some lines ->
     check bool "the turn quotes what was said before the trigger" true
       (List.exists (String.ends_with ~suffix:": step 3 broke") lines)
+
+let test_maintenance_recovers_an_offline_keeper_receipt () =
+  let channel = Channel_gate_discord_binding.Channel "C123" in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna
+    ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
+    (fun ~base_dir ingress ->
+      let transcript = Keeper_chat_store.chat_path ~base_dir ~keeper_name:"luna" in
+      Fs_compat.mkdir_p transcript;
+      G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
+        ~dispatch_for_delivery:no_turn
+        (plain_message ~content:"resume this receipt" ~channel_id:"C123"
+           ~message_id:"9300" ());
+      G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
+        ~dispatch_for_delivery:no_turn
+        (reaction_event ~channel_id:"C123" ~message_id:"9300" ());
+      fun () ->
+        check bool "the paused Keeper still has no registered fiber" false
+          (Keeper_registry.is_registered ~base_path:base_dir "luna");
+        let pending () =
+          match Keeper_discord_passive_inbox.pending_keepers ~base_path:base_dir with
+          | Ok owners -> owners
+          | Error detail -> fail detail
+        in
+        check (list string) "failed transcript append kept the durable receipt"
+          ["luna"] (pending ());
+        Unix.rmdir transcript;
+        G.replay_pending_passive ~base_dir;
+        G.replay_pending_passive ~base_dir;
+        let rows = Keeper_chat_store.load ~base_dir ~keeper_name:"luna" in
+        check (list (option string)) "maintenance projects the message and reaction once"
+          [ Some "9300"; None ]
+          (List.map (fun (row : Keeper_chat_store.chat_message) -> row.external_message_id) rows);
+        check bool "the recovered second row is the typed reaction" true
+          (match rows with
+           | [ _; row ] ->
+             row.disposition = Keeper_chat_store.Reaction_row
+               { emoji = "👍"; reacted_message_id = "9300" }
+           | [] | [ _ ] | _ :: _ :: _ :: _ -> false);
+        check (list string) "the projected receipts are settled" [] (pending ()))
 
 let test_a_trigger_retries_a_failed_passive_append () =
   let channel = Channel_gate_discord_binding.Channel "C123" in
@@ -1487,6 +1539,8 @@ let () =
             test_passive_row_records_and_queues_nothing
         ; test_case "a turn quotes a passive row while the lane is held" `Quick
             test_a_turn_quotes_a_passive_row_while_the_lane_is_held
+        ; test_case "maintenance recovers a passive receipt for a paused Keeper" `Quick
+            test_maintenance_recovers_an_offline_keeper_receipt
         ; test_case "a trigger retries a failed passive append" `Quick
             test_a_trigger_retries_a_failed_passive_append
         ; test_case "a reaction is recorded and wakes nobody" `Quick

@@ -37,13 +37,13 @@ let bind ~error db stmt values =
   loop 1 values
 (* A read opens through Sqlite_file.open_reader with the
    journal the store's writer sets (#36195). *)
-let with_database ~label ~before_open ~error ~on_cleanup ~close ~journal ~create ~path f =
+let with_database ?(open_writer = fun path -> Sqlite3.db_open path) ~label ~before_open ~error ~on_cleanup ~close ~journal ~create ~path f =
   Eio_guard.run_in_systhread ~label (fun () ->
     match before_open () with
     | Error error -> Error error
     | Ok () ->
     let opened =
-      if create then Ok (Sqlite3.db_open path)
+      if create then Ok (open_writer path)
       else Sqlite_file.open_reader (Sqlite_file.Owned journal) path
         |> Result.map_error (fun detail -> error ~operation:"open reader" ~detail) in
     match opened with

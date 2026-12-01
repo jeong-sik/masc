@@ -975,16 +975,19 @@ let resume_frame ~config ~session_id ~last_seq =
   in
   { op = Op_resume; s = None; t = None; d = payload }
 
-(* Discord close codes that prohibit reconnect. Source: Discord
-   Developer Docs — Gateway Close Event Codes. *)
-let is_fatal_close_code = function
+type close_action = Stop_reconnecting | Start_new_session | Reconnect_session
+
+(* Discord Developer Docs — Gateway Close Event Codes. *)
+let close_action = function
   | 4004 (* authentication failed *)
   | 4010 (* invalid shard *)
   | 4011 (* sharding required *)
   | 4012 (* invalid API version *)
   | 4013 (* invalid intents *)
-  | 4014 (* disallowed intents *) -> true
-  | _ -> false
+  | 4014 (* disallowed intents *) -> Stop_reconnecting
+  | 4007 (* invalid sequence *)
+  | 4009 (* session timed out *) -> Start_new_session
+  | _ -> Reconnect_session
 
 (* Exponential backoff capped at 60s. attempts=0 -> 1s, 1 -> 2s, ... 6+
    capped. Intentionally deterministic (no jitter) so the state
@@ -1247,8 +1250,8 @@ let make_reconnect_pending t ~now_mono ~delay_ms ~resumable ~resume_context =
   ; resume_context
   }
 
-(* Captures session context (if any) when leaving Connected. Pre-
-   connection states have no session yet, so we fall back to [None]. *)
+(* Carry the previous session after a replacement fails and retain any
+   sequence progress already received during its replay. *)
 let capture_resume_context t =
   match t.state with
   | Connected { session_id; last_seq } ->
@@ -1258,9 +1261,16 @@ let capture_resume_context t =
         | None -> t.last_seq
       in
       Some (session_id, seq)
-  | Resuming -> t.resume_context  (* preserve in-flight resume context *)
-  | Disconnected | Awaiting_hello | Identifying
-  | Reconnect_pending _ | Failed _ -> None
+  | Resuming ->
+      Option.map
+        (fun (session_id, previous_seq) ->
+          let latest_seq =
+            match t.last_seq with None -> previous_seq | Some _ as seq -> seq
+          in
+          session_id, latest_seq)
+        t.resume_context
+  | Awaiting_hello -> t.resume_context
+  | Disconnected | Identifying | Reconnect_pending _ | Failed _ -> None
 
 let handle_wss_closed t ~now_mono ~code ~reason =
   match t.state with
@@ -1270,14 +1280,16 @@ let handle_wss_closed t ~now_mono ~code ~reason =
            "Wss_closed (%d %s) in non-connection state; ignoring"
            code reason)
   | Awaiting_hello | Identifying | Resuming | Connected _ ->
-      if is_fatal_close_code code then
+      match close_action code with
+      | Stop_reconnecting ->
         ( { t with
             state =
               Failed
                 (Printf.sprintf "Discord fatal close %d: %s" code reason)
           ; resume_context = None
           }
-        , [ Log
+        , [ Close_wss { code; reason }
+          ; Log
               { level = `Error
               ; message =
                   Printf.sprintf
@@ -1285,8 +1297,12 @@ let handle_wss_closed t ~now_mono ~code ~reason =
                     code reason
               }
           ] )
-      else
-        let resume_context = capture_resume_context t in
+      | (Start_new_session | Reconnect_session) as action ->
+        let resume_context =
+          match action with
+          | Reconnect_session -> capture_resume_context t
+          | Start_new_session | Stop_reconnecting -> None
+        in
         let resumable = Option.is_some resume_context in
         let delay_ms = backoff_ms ~attempts:t.reconnect_attempts in
         let t' =

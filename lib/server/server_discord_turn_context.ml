@@ -506,9 +506,9 @@ let passive
   | Surface_ref.Discord _ ->
     (match source.conversation_id, source.external_message_id with
      | Some conversation_id, Some trigger_message_id ->
-       (* The gateway may still hold rows of messages older than the trigger. *)
+       (* Earlier admitted messages can still be waiting for their transcript rows. *)
        let pending =
-         Server_discord_passive_writes.write_pending ~base_path ~keeper_name
+         Keeper_discord_passive_inbox.replay ~base_path ~keeper_name
            ~scope:(Before { conversation_id; trigger_message_id })
        in
        (match

@@ -73,6 +73,7 @@ type connector_bindings =
     caller named and can correct. *)
 val respond :
   ?bindings:connector_bindings ->
+  ?passive_replay_error:string ->
   surface:string ->
   cursor:Keeper_chat_history_page.cursor option ->
   Keeper_chat_store.history_page ->

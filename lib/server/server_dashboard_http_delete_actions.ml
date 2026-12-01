@@ -749,7 +749,9 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                    ~base_path:config.Workspace.base_path)
                  (fun () -> remove_path_strict path)
              | Keeper_chat_store_artifact ->
-               Keeper_chat_store.purge_transcript path ~remove:remove_path_strict
+               Keeper_discord_passive_inbox.purge ~base_path:config.Workspace.base_path
+                 ~keeper_name ~remove_transcript:(fun () ->
+                   Keeper_chat_store.purge_transcript path ~remove:remove_path_strict)
              | Keeper_metrics_store_artifact | Keeper_root_logs_artifact
              | Keeper_runtime_directory_artifact | Keeper_memory_current_artifact
              | Keeper_memory_source_current_artifact | Keeper_working_context_recall_artifact

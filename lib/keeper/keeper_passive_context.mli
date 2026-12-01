@@ -37,6 +37,8 @@ type error =
 
 val error_to_string : error -> string
 
+val is_message_id : string -> bool
+
 val message_precedes_trigger : trigger_message_id:string -> string -> bool
 (** Whether both IDs are well-formed Discord snowflakes and the message is
     older than the trigger. *)
@@ -59,13 +61,12 @@ val select :
 
     The trigger's own id is the upper bound. Discord message ids order by
     creation time and the id is already part of the accepted operation. The
-    Discord server layer lists a passive write before it takes the next gateway
-    event and a triggered turn runs the listed writes before it reads, so while
-    that process keeps running the rows of messages handled before a trigger
-    are in the transcript the turn selects from. The list is in memory: a
-    trigger that runs after a restart is quoted without a row that had not been
-    written, and nothing says so. A
-    passive row appended after the selected rows stays uncovered until a
+    Discord server attempts to commit the passive receipt before processing the
+    next gateway event. A trigger replays earlier receipts before selecting
+    rows and reports unread context if replay fails. A committed receipt can
+    still be replayed after restart. If SQLite refused admission, the copied
+    payload waits in process memory and can be lost before it is committed.
+    A passive row appended after the selected rows stays uncovered until a
     subsequent eligible trigger. A row newer than a previous trigger stays
     uncovered even when it occurs earlier in the file. A row without a Discord
     message ID cannot be ordered and is never quoted. *)

@@ -203,7 +203,8 @@ let test_location_names_thread_and_server () =
 module Store = Masc.Keeper_chat_store
 
 let keeper_name = "sangsu"
-let conversation_id = "discord:100:300000000000000001"
+let conversation_id =
+  Masc.Keeper_discord_conversation.id ~guild_id:(Some "100") ~channel_id
 
 let rec remove_tree path =
   if Sys.file_exists path
@@ -631,199 +632,227 @@ let test_a_display_name_cannot_break_the_line () =
     | other -> failf "unexpected quote rendering: %d lines" (List.length other))
 ;;
 
-(* One fiber stands for the ingress lane and one for a triggered turn. *)
-let test_write_id = ref 0
+module Inbox = Masc.Keeper_discord_passive_inbox
 
-let add_passive_write ~base_path write =
-  incr test_write_id;
-  Server_discord_passive_writes.add ~base_path ~keeper_name
-    ~conversation_id:"test" ~message_id:(string_of_int !test_write_id)
-    (fun () -> write (); Ok ())
+let ok = function Ok value -> value | Error detail -> fail detail
+
+let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = fun ~content:_ -> ()) ~base_path ~message_id content =
+  let source = discord_source ~trigger_message_id:message_id in
+  let conversation_id =
+    match source.conversation_id with
+    | Some id -> id
+    | None -> fail "Discord source has no conversation"
+  in
+  Inbox.retain ~base_path ~keeper_name ~current_owner ~record_attention
+    ~conversation_id ~message_id
+    ~surface:source.surface ~author_id:"500000000000000005"
+    ~display_name:(Some "speaker") ~content
 ;;
 
-let drain_passive_writes ~base_path =
-  match Server_discord_passive_writes.write_pending ~base_path ~keeper_name ~scope:All with
-  | Ok () -> ()
-  | Error detail -> fail detail
+let retain_passive ~base_path ~message_id content =
+  ok (try_retain_passive ~base_path ~message_id content)
 ;;
 
-let test_a_turn_waits_for_a_write_already_running () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let base_path = "/passive-writes/running" in
-  let ran = ref [] in
-  let release, resolve_release = Eio.Promise.create () in
-  let add name wait =
-    add_passive_write ~base_path (fun () ->
-      wait ();
-      ran := name :: !ran)
-  in
-  let write_pending () =
-    drain_passive_writes ~base_path
-  in
-  add "first" (fun () -> Eio.Promise.await release);
-  add "second" Fun.id;
-  let lane = Eio.Fiber.fork_promise ~sw write_pending in
-  Eio.Fiber.yield ();
-  let turn =
-    Eio.Fiber.fork_promise ~sw (fun () ->
-      write_pending ();
-      List.rev !ran)
-  in
-  Eio.Fiber.yield ();
-  (* Read before the release and checked after it: a failing check must not
-     leave a write waiting for a release that never comes. *)
-  let turn_went_on = Eio.Promise.is_resolved turn in
-  Eio.Promise.resolve resolve_release ();
-  check bool "the turn waits for the running write" false turn_went_on;
-  check (list string) "both ran, in order, before the turn went on"
-    [ "first"; "second" ]
-    (Eio.Promise.await_exn turn);
-  Eio.Promise.await_exn lane
+let reactor = "900000000000000007"
+
+let try_retain_reaction ~base_path ~message_id ~user_id ~emoji content =
+  let source = discord_source ~trigger_message_id:message_id in
+  Inbox.retain_reaction ~base_path ~keeper_name ~current_owner:(fun () -> true)
+    ~conversation_id ~message_id ~surface:source.surface ~user_id ~emoji
+    ~display_name:(Some "reactor") ~content
 ;;
 
-let test_a_write_added_during_a_call_is_left_for_the_next () =
-  Eio_main.run @@ fun _env ->
-  let base_path = "/passive-writes/later" in
-  let ran = ref [] in
-  let add write =
-    add_passive_write ~base_path write
-  in
-  let write_pending () =
-    drain_passive_writes ~base_path
-  in
-  add (fun () ->
-    add (fun () -> ran := "added during" :: !ran);
-    ran := "added before" :: !ran);
-  write_pending ();
-  check (list string) "the call ends with what it found" [ "added before" ]
-    (List.rev !ran);
-  write_pending ();
-  check (list string) "the next call runs the rest" [ "added before"; "added during" ]
-    (List.rev !ran)
+let test_message_and_reaction_receipts_keep_distinct_scopes () =
+  with_transcript "discord-passive-item-scopes" (fun base_path ->
+    let message_id = "101" in
+    check bool "an invalid reaction cannot leave a pending receipt" true
+      (Result.is_error
+         (try_retain_reaction ~base_path ~message_id ~user_id:reactor ~emoji:" " "invalid"));
+    check (list string) "validation precedes durable admission" [] (ok (Inbox.pending_keepers ~base_path));
+    let retain ?(user_id = reactor) ?(target = message_id) emoji content =
+      try_retain_reaction ~base_path ~message_id:target ~user_id ~emoji content |> ok
+    in
+    ignore (retain_passive ~base_path ~message_id "message" : Inbox.receipt);
+    ignore (retain "👍" "first reaction" : Inbox.receipt);
+    check bool "the exact reaction is already pending" true
+      (retain "👍" "duplicate" = Inbox.Already_pending);
+    ignore (retain "🔥" "second emoji" : Inbox.receipt);
+    ignore (retain ~user_id:"900000000000000008" "👍" "second account" : Inbox.receipt);
+    ignore (retain ~target:"200" "👍" "reaction on the trigger" : Inbox.receipt);
+    let contents () =
+      Store.load ~base_dir:base_path ~keeper_name
+      |> List.map (fun (row : Store.chat_message) -> row.content)
+    in
+    let replay scope = ok (Inbox.replay ~base_path ~keeper_name ~scope) in
+    let one = Inbox.Reaction { user_id = reactor; emoji = "🔥" } in
+    replay (One { conversation_id; message_id; item = one });
+    check (list string) "one-item replay selects the exact reaction" [ "second emoji" ] (contents ());
+    replay (Before { conversation_id; trigger_message_id = "200" });
+    let earlier = [ "second emoji"; "message"; "first reaction"; "second account" ] in
+    check (list string) "trigger sees only receipts on earlier messages" earlier (contents ());
+    replay All;
+    check (list string) "maintenance recovers the remaining item once"
+      (earlier @ [ "reaction on the trigger" ]) (contents ());
+    check (list string) "all receipts settled" [] (ok (Inbox.pending_keepers ~base_path)))
 ;;
 
-let let_other_fibers_run () =
-  for _ = 1 to 10 do
-    Eio.Fiber.yield ()
-  done
+let admit_in_child ~base_path mode =
+  let exe =
+    if Filename.is_relative Sys.executable_name then
+      Filename.concat (Sys.getcwd ()) Sys.executable_name
+    else Sys.executable_name
+  in
+  let pid =
+    Unix.create_process exe [| exe; "--passive-inbox-fixture"; base_path; mode |]
+      Unix.stdin Unix.stdout Unix.stderr
+  in
+  match Unix.waitpid [] pid with
+  | _, Unix.WEXITED 0 -> ()
+  | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) ->
+    fail "passive inbox fixture process failed"
 ;;
 
-(* [write_pending] until [cancel] resolves, as a turn the operator interrupts. *)
-let interrupted ~sw ~base_path ~cancel =
-  Eio.Fiber.fork_promise ~sw (fun () ->
-    Eio.Fiber.first
-      (fun () ->
-        drain_passive_writes ~base_path)
-      (fun () -> Eio.Promise.await cancel))
+let test_passive_receipt_survives_process_exit () =
+  with_transcript "discord-passive-reopen" (fun base_path ->
+    admit_in_child ~base_path "retained";
+    check (list string) "a fresh process sees the admitted owner" [ keeper_name ]
+      (ok (Inbox.pending_keepers ~base_path));
+    check int "no transcript row was written by the producer" 0
+      (List.length (Store.load ~base_dir:base_path ~keeper_name));
+    let quote = quote_for ~base_path ~op:"after-restart" ~trigger_message_id:"200" () in
+    check int "the first turn replays and quotes the message and reaction"
+      2 (List.length (quoted_ids quote));
+    check (list string) "the confirmed transcript has settled the durable receipt" []
+      (ok (Inbox.pending_keepers ~base_path)))
 ;;
 
-let test_a_cancelled_turn_stops_between_writes () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let base_path = "/passive-writes/cancelled" in
-  let ran = ref [] in
-  let release, resolve_release = Eio.Promise.create () in
-  let cancel, resolve_cancel = Eio.Promise.create () in
-  let add name wait =
-    add_passive_write ~base_path (fun () ->
-      wait ();
-      ran := name :: !ran)
-  in
-  add "first" (fun () -> Eio.Promise.await release);
-  add "second" Fun.id;
-  let turn = interrupted ~sw ~base_path ~cancel in
-  Eio.Promise.resolve resolve_cancel ();
-  let_other_fibers_run ();
-  let left_inside_a_write = Eio.Promise.is_resolved turn in
-  Eio.Promise.resolve resolve_release ();
-  Eio.Promise.await_exn turn;
-  check bool "the running write is not cut short" false left_inside_a_write;
-  check (list string) "the cancelled turn stops after it" [ "first" ] (List.rev !ran);
-  drain_passive_writes ~base_path;
-  check (list string) "what it did not take is still listed" [ "first"; "second" ]
-    (List.rev !ran)
+let passive_delivery_key message_id =
+  Masc.Keeper_external_attention.discord_message_dedupe_key ~conversation_id ~message_id
+  |> Masc.Keeper_external_attention.event_id_of_dedupe_key
+  |> request_id
+  |> fun id -> Keeper_chat_delivery_identity.Connector_message id
 ;;
 
-let test_a_cancelled_turn_does_not_wait_for_another_fiber () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let base_path = "/passive-writes/waiting" in
-  let release, resolve_release = Eio.Promise.create () in
-  let cancel, resolve_cancel = Eio.Promise.create () in
-  add_passive_write ~base_path (fun () ->
-    Eio.Promise.await release);
-  let lane =
-    Eio.Fiber.fork_promise ~sw (fun () ->
-      drain_passive_writes ~base_path)
-  in
-  let turn = interrupted ~sw ~base_path ~cancel in
-  Eio.Promise.resolve resolve_cancel ();
-  let_other_fibers_run ();
-  let left_while_waiting = Eio.Promise.is_resolved turn in
-  Eio.Promise.resolve resolve_release ();
-  Eio.Promise.await_exn turn;
-  Eio.Promise.await_exn lane;
-  check bool "the waiting turn leaves while the write still runs" true
-    left_while_waiting
+let test_passive_replay_confirms_existing_row () =
+  with_transcript "discord-passive-confirm" (fun base_path ->
+    admit_in_child ~base_path "appended";
+    check (list string) "the producer exited before receipt settlement" [ keeper_name ]
+      (ok (Inbox.pending_keepers ~base_path));
+    let rows () = Store.load ~base_dir:base_path ~keeper_name in
+    let before = List.map (fun (row : Store.chat_message) -> row.id) (rows ()) in
+    check int "the producer committed both transcript rows" 2 (List.length before);
+    ok (Inbox.replay ~base_path ~keeper_name ~scope:All);
+    check (list string) "the replay confirms both previously committed delivery slots" before
+      (List.map (fun (row : Store.chat_message) -> row.id) (rows ()));
+    check (list string) "the replay confirmed and settled the receipt" []
+      (ok (Inbox.pending_keepers ~base_path)))
 ;;
 
-let test_a_failed_write_is_retried_without_hiding_other_conversations () =
-  Eio_main.run @@ fun _env ->
-  let base_path = "/passive-writes/failing" in
-  let ran = ref [] in
-  let unavailable = ref true in
-  let attempts = ref 0 in
-  let add conversation_id message_id run =
-    Server_discord_passive_writes.add ~base_path ~keeper_name
-      ~conversation_id ~message_id run
-  in
-  let mark name () =
-    ran := name :: !ran;
-    Ok ()
-  in
-  let drain scope =
-    Server_discord_passive_writes.write_pending ~base_path ~keeper_name ~scope
-  in
-  add "one" "10" (fun () ->
-    incr attempts;
-    if !unavailable then Error "disk full" else mark "retry" ());
-  add "one" "10" (mark "duplicate");
-  let reaction user_id emoji name =
-    Server_discord_passive_writes.add ~base_path ~keeper_name
-      ~conversation_id:"one" ~message_id:"10" ~item:(Reaction { user_id; emoji })
-      (mark name)
-  in
-  reaction "1" "👍" "reaction";
-  reaction "1" "👍" "duplicate reaction";
-  reaction "1" "🔥" "second emoji";
-  reaction "2" "👍" "second account";
-  add "one" "11" (mark "next");
-  add "two" "10" (mark "other conversation");
-  add "one" "30" (mark "newer message");
-  (match drain (Before { conversation_id = "one"; trigger_message_id = "20" }) with
-   | Error detail -> check string "the eligible failure is visible" "disk full" detail
-   | Ok () -> fail "the eligible failure disappeared");
-  let eligible = [ "reaction"; "second emoji"; "second account"; "next" ] in
-  check (list string) "eligible messages and distinct reactions ran" eligible (List.rev !ran);
-  add "one" "31" (mark "new ingress");
-  (match drain (One { conversation_id = "one"; message_id = "31"; item = Message }) with
-   | Error detail -> fail detail
-   | Ok () -> ());
-  check int "a new ingress callback attempts only its own message" 1 !attempts;
-  (match drain (Before { conversation_id = "two"; trigger_message_id = "20" }) with
-   | Error detail -> fail detail
-   | Ok () -> ());
-  unavailable := false;
-  (match drain All with
-   | Error detail -> fail detail
-   | Ok () -> ());
-  check (list string) "the failed write is retried once and other writes keep their scope"
-    (eligible @ [ "new ingress"; "other conversation"; "retry"; "newer message" ]) (List.rev !ran)
+let test_purge_removes_retained_receipts () =
+  with_transcript "discord-passive-purge" (fun base_path ->
+    admit_in_child ~base_path "retained";
+    ok (Inbox.purge ~base_path ~keeper_name ~remove_transcript:(fun () -> Ok ()));
+    ok (Inbox.replay ~base_path ~keeper_name ~scope:All);
+    check int "replay cannot recreate purged history" 0
+      (List.length (Store.load ~base_dir:base_path ~keeper_name)))
+;;
+
+let test_admission_retries_after_storage_recovers () =
+  with_transcript "discord-passive-admission-retry" (fun base_path ->
+    let inbox = Inbox.For_testing.path ~base_path in
+    Fs_compat.mkdir_p inbox;
+    let attention = ref [] in
+    let admit text = try_retain_passive ~base_path ~message_id:"102"
+        ~record_attention:(fun ~content -> attention := content :: !attention) text in
+    check bool "the unavailable database cannot confirm admission" true
+      (Result.is_error (admit "original payload"));
+    check bool "a duplicate cannot confirm it either" true
+      (Result.is_error (admit "different duplicate"));
+    check (list string) "attention recorded once while SQLite is unavailable" ["original payload"] !attention;
+    Unix.rmdir inbox;
+    check (list string) "maintenance discovers the unstored message" [keeper_name]
+      (ok (Inbox.pending_keepers ~base_path));
+    ok (Inbox.replay ~base_path ~keeper_name ~scope:(Before { conversation_id; trigger_message_id = "101" }));
+    check int "a later message waits for its own interval" 0 (List.length (Store.load ~base_dir:base_path ~keeper_name));
+    ok (Inbox.replay ~base_path ~keeper_name ~scope:All);
+    ok (Inbox.replay ~base_path ~keeper_name ~scope:All);
+    check (list string) "the original text is projected once" ["original payload"]
+      (List.map (fun (m : Store.chat_message) -> m.content) (Store.load ~base_dir:base_path ~keeper_name));
+    check (list string) "the retry is settled" [] (ok (Inbox.pending_keepers ~base_path)))
+;;
+
+let test_failed_batches_resume_without_losing_or_duplicating_payloads () =
+  with_transcript "discord-passive-write-batches" (fun base_path ->
+    let path = Inbox.For_testing.path ~base_path in
+    let replay () = Inbox.replay ~base_path ~keeper_name ~scope:All in
+    let contents () =
+      Store.load ~base_dir:base_path ~keeper_name
+      |> List.map (fun (row : Store.chat_message) -> row.content)
+    in
+    let sql ?cb statement =
+      let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+      Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+        let result = Sqlite3.exec db ?cb statement in
+        if not (Sqlite3.Rc.is_success result) then fail (Sqlite3.errmsg db))
+    in
+    let pending_ids () =
+      let rows = ref [] in
+      sql "SELECT message FROM pending ORDER BY sequence;"
+        ~cb:(fun row _ ->
+          match row with
+          | [| Some message |] -> rows := message :: !rows
+          | _ -> fail "expected one pending message ID");
+      List.rev !rows
+    in
+    ignore (retain_passive ~base_path ~message_id:"101" "durable" : Inbox.receipt);
+    let saved = path ^ ".saved" in
+    Unix.rename path saved;
+    Unix.mkdir path 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename saved path) (fun () ->
+      check bool "inaccessible database leaves the original message waiting" true
+        (Result.is_error (try_retain_passive ~base_path ~message_id:"102" "first waiting"));
+      check bool "inaccessible database leaves the original reaction waiting" true
+        (Result.is_error
+           (try_retain_reaction ~base_path ~message_id:"103" ~user_id:reactor ~emoji:"👍"
+              "second waiting")));
+    sql {|CREATE TRIGGER refuse_second_insert BEFORE INSERT ON pending
+          WHEN NEW.message = '103'
+          BEGIN SELECT RAISE(ABORT, 'fixture admission failure'); END;|};
+    check bool "admission failure is reported" true (Result.is_error (replay ()));
+    check (list string) "failed batch did not commit an admission prefix" ["101"] (pending_ids ());
+    check (list string) "readable durable receipt still reaches the transcript" ["durable"] (contents ());
+    sql "DROP TRIGGER refuse_second_insert;";
+    sql {|CREATE TRIGGER refuse_last_delete BEFORE DELETE ON pending
+          WHEN OLD.message = '103'
+          BEGIN SELECT RAISE(ABORT, 'fixture settlement failure'); END;|};
+    check bool "settlement failure is reported" true (Result.is_error (replay ()));
+    check (list string) "failed settlement leaves all receipts replayable"
+      ["101"; "102"; "103"] (pending_ids ());
+    let expected = ["durable"; "first waiting"; "second waiting"] in
+    check (list string) "all original payloads reach the transcript" expected (contents ());
+    sql "DROP TRIGGER refuse_last_delete;";
+    ok (replay ());
+    check (list string) "confirmation settles the batch" [] (pending_ids ());
+    check (list string) "replay does not duplicate confirmed rows" expected (contents ()))
+;;
+
+let test_purge_invalidates_an_unstored_admission () =
+  with_transcript "discord-passive-admission-purge" (fun base_path ->
+    let inbox = Inbox.For_testing.path ~base_path in
+    Fs_compat.mkdir_p inbox;
+    let current_owner = Inbox.until_purged ~base_path ~keeper_name in
+    let old () = try_retain_passive ~current_owner ~base_path ~message_id:"102" "old" in
+    check bool "old payload awaits SQLite" true (Result.is_error (old ()));
+    Unix.rmdir inbox;
+    ok (Inbox.purge ~base_path ~keeper_name ~remove_transcript:(fun () -> Ok ()));
+    check bool "a late callback for the old owner stays refused" true (Result.is_error (old ()));
+    ignore (retain_passive ~base_path ~message_id:"102" "new" : Inbox.receipt);
+    ok (Inbox.replay ~base_path ~keeper_name ~scope:All);
+    check (list string) "only the new owner's payload is projected" ["new"]
+      (List.map (fun (m : Store.chat_message) -> m.content) (Store.load ~base_dir:base_path ~keeper_name)))
 ;;
 
 let test_unfinished_write_marks_new_context_unread () =
-  Eio_main.run @@ fun _env ->
   with_transcript "discord-passive-pending" (fun base_path ->
     let first = overheard ~base_path ~message_id:"101" "committed" in
     let recorded = quote_for ~base_path ~op:"recorded" ~trigger_message_id:"200" () in
@@ -831,14 +860,8 @@ let test_unfinished_write_marks_new_context_unread () =
       (append ~base_path ~delivery_key:(operation "recorded")
          ~external_message_id:"200" ?passive_quote:(Context.passive_quote recorded)
          "recorded trigger");
-    let source = discord_source ~trigger_message_id:"200" in
-    let conversation_id =
-      match source.conversation_id with
-      | Some id -> id
-      | None -> fail "Discord source has no conversation"
-    in
-    Server_discord_passive_writes.add ~base_path ~keeper_name ~conversation_id
-      ~message_id:"102" (fun () -> Error "append refused");
+    ignore (retain_passive ~base_path ~message_id:"102" "pending" : Inbox.receipt);
+    append_unreadable_line ~base_path;
     check_unread (quote_for ~base_path ~op:"fresh" ~trigger_message_id:"300" ());
     check (list string) "an already recorded delivery keeps its stored quote" [ first ]
       (quoted_ids (quote_for ~base_path ~op:"recorded" ~trigger_message_id:"200" ())))
@@ -912,7 +935,42 @@ let test_the_operation_prompt_carries_the_quote () =
         (Option.map (fun (quote : Store.passive_quote) -> quote.through_row_id) quote))
 ;;
 
+(* The reaction already present in the transcript uses the delivery identity
+   emitted by the gateway before receipts owned this projection. *)
+let append_original_reaction ~base_path ~message_id ~emoji content =
+  let source = discord_source ~trigger_message_id:message_id in
+  let delivery_key =
+    String.concat "\n" [ "discord-reaction"; conversation_id; message_id; reactor; emoji ]
+    |> Masc.Keeper_external_attention.event_id_of_dedupe_key
+    |> request_id
+    |> fun id -> Keeper_chat_delivery_identity.Connector_message id
+  in
+  ignore (ok
+      (Store.append_user_message_once ~base_dir:base_path ~keeper_name ~delivery_key ~content
+         ~surface:source.surface ~conversation_id
+         ~speaker:{ Store.speaker_id = Some reactor; speaker_name = Some "reactor"
+                  ; speaker_authority = Store.External }
+         ~mention_policy:Store.Passive_context ~disposition:(Store.Reaction_row
+           { emoji; reacted_message_id = message_id }) ())
+    : Store.append_once_result)
+;;
+
 let () =
+  (match Sys.argv with
+   | [| _; "--passive-inbox-fixture"; base_path; mode |] ->
+     ignore (retain_passive ~base_path ~message_id:"101" "persisted" : Inbox.receipt);
+     ignore (ok (try_retain_reaction ~base_path ~message_id:"101" ~user_id:reactor
+                    ~emoji:"👍" "persisted reaction") : Inbox.receipt);
+     (match mode with
+      | "retained" -> ()
+      | "appended" ->
+        ignore
+          (append ~base_path ~delivery_key:(passive_delivery_key "101")
+             ~external_message_id:"101" ~disposition:Store.Passive_row "persisted");
+        append_original_reaction ~base_path ~message_id:"101" ~emoji:"👍" "persisted reaction"
+      | _ -> fail "unknown passive inbox fixture mode");
+     exit 0
+   | _ -> ());
   run
     "discord turn context"
     [ ( "reply"
@@ -946,16 +1004,18 @@ let () =
             test_a_display_name_cannot_break_the_line
         ; test_case "only success counts as read" `Quick
             test_only_a_succeeded_operation_counts_as_read
-        ; test_case "a turn waits for a running write" `Quick
-            test_a_turn_waits_for_a_write_already_running
-        ; test_case "a write added during a call" `Quick
-            test_a_write_added_during_a_call_is_left_for_the_next
-        ; test_case "a cancelled turn stops between writes" `Quick
-            test_a_cancelled_turn_stops_between_writes
-        ; test_case "a cancelled turn does not wait for another fiber" `Quick
-            test_a_cancelled_turn_does_not_wait_for_another_fiber
-        ; test_case "retry a failed write in its conversation" `Quick
-            test_a_failed_write_is_retried_without_hiding_other_conversations
+        ; test_case "message and reaction receipts keep distinct replay scopes" `Quick
+            test_message_and_reaction_receipts_keep_distinct_scopes
+        ; test_case "failed batches resume without losing or duplicating payloads" `Quick
+            test_failed_batches_resume_without_losing_or_duplicating_payloads
+        ; test_case "purge invalidates an unstored admission" `Quick test_purge_invalidates_an_unstored_admission
+        ; test_case "admission retries after storage recovers" `Quick test_admission_retries_after_storage_recovers
+        ; test_case "passive receipt survives process exit" `Quick
+            test_passive_receipt_survives_process_exit
+        ; test_case "replay confirms a transcript committed by another process" `Quick
+            test_passive_replay_confirms_existing_row
+        ; test_case "purge prevents replay from recreating history" `Quick
+            test_purge_removes_retained_receipts
         ; test_case "a new turn notices an unfinished write" `Quick
             test_unfinished_write_marks_new_context_unread
         ; test_case "the operation prompt carries the quote" `Quick

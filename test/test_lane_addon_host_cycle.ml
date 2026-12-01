@@ -1770,6 +1770,49 @@ let test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle () =
                                                ; "response", `Assoc [ "kind", `String "chose"; "choice_ids", `List [ `String "facts" ] ] ] ]);
     check bool "the Keeper question log is untouched" false (Sys.file_exists (Filename.concat root ".masc/keeper_ask")))
 
+let test_an_answer_clears_an_open_ask_during_another_request () =
+  let grading, start_grading = Eio.Promise.create () in
+  let grade_ready, finish_grading = Eio.Promise.create () in
+  let delivering, start_delivering = Eio.Promise.create () in
+  let delivery_ready, finish_delivering = Eio.Promise.create () in
+  let grade_delivered = ref false in
+  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    incr state.resolutions;
+    Ok (fun ~validate ->
+      Eio.Promise.resolve start_grading ();
+      Eio.Promise.await grade_ready;
+      answered ~validate) in
+  let during_delivery entering =
+    if entering && !grade_delivered then (
+      Eio.Promise.resolve start_delivering ();
+      Eio.Promise.await delivery_ready) in
+  let waiting_asks config =
+    member "waiting" (host_requests config)
+    |> Yojson.Safe.Util.to_list |> List.map (text "request_id") in
+  with_installation ~manifest:asking_manifest ~make_runner ~during_delivery
+    ~listing:[ask "q1"; ask "q2"] (fun clock config worker _ _root ->
+      Fun.protect ~finally:(fun () ->
+        ignore (Eio.Promise.try_resolve finish_grading ());
+        ignore (Eio.Promise.try_resolve finish_delivering ())) (fun () ->
+        await clock (fun () -> cycles config >= 1);
+        check (list string) "both questions await an operator" ["q1"; "q2"] (waiting_asks config);
+        worker.on_deliver := (fun arguments ->
+          if text "request_id" arguments = "grade" then grade_delivered := true);
+        worker.listing := [ask "q1"; ask "q2"; exact "grade"];
+        publish_lane_change ();
+        Eio.Promise.await grading;
+        check bool "the operator answer is recorded" true (Result.is_ok (answer config "q1"));
+        check (list string) "the answered question is absent while grading continues"
+          ["q2"] (waiting_asks config);
+        Eio.Promise.resolve finish_grading ();
+        Eio.Promise.await delivering;
+        check (list string) "the older cycle cannot restore the answered question"
+          ["q2"] (waiting_asks config);
+        Eio.Promise.resolve finish_delivering ();
+        await clock (fun () -> delivered "q1" worker);
+        check string "the package still receives the answer" "answered"
+          (text "status" (result_of "q1" worker))))
+
 let test_an_answer_given_while_the_worker_is_down_reaches_the_next_worker () =
   with_installation ~manifest:asking_manifest ~listing:[ ask "q2" ] (fun clock config worker _ root ->
     await clock (fun () -> cycles config >= 1);
@@ -2027,6 +2070,8 @@ let () =
     ; ( "asks"
       , [ test_case "a question waits for the operator and the answer starts a cycle" `Quick
             test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle
+        ; test_case "an answer clears an open ask while a different host request runs" `Quick
+            test_an_answer_clears_an_open_ask_during_another_request
         ; test_case "an answer given while the worker is down reaches the next worker" `Quick
             test_an_answer_given_while_the_worker_is_down_reaches_the_next_worker
         ; test_case "an oversized answer uses source-free continuations" `Quick

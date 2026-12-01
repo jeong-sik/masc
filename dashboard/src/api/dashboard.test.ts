@@ -5390,6 +5390,23 @@ describe('fetchKeeperDecisions', () => {
     expect((await fetchKeeperDecisions(1)).events[0]?.context?.goal_id).toBe('\u00a0goal-a\u00a0')
   })
 
+  it('keeps readable decisions and identifies unreadable Keeper logs', async () => {
+    const readable = { ts_unix: 1, keeper_name: 'healthy', event_type: 'turn' }
+    const unreadable = { keeper_name: 'unreadable', read_error_class: 'io_error' }
+    const response = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(response({ events: [readable], read_errors: [unreadable] }))
+      .mockResolvedValueOnce(response({ events: [readable] })))
+
+    const partial = await fetchKeeperDecisions()
+    expect(partial.events.map((event) => event.keeper_name)).toEqual(['healthy'])
+    expect(partial.read_errors).toEqual([unreadable])
+    expect((await fetchKeeperDecisions()).read_errors).toEqual([])
+  })
+
   it('decodes current decision rows without a model identity field', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({

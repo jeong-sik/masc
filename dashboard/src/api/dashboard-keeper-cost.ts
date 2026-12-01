@@ -223,6 +223,7 @@ export interface KeeperDecisionContext {
 
 export interface KeeperDecisionsResponse extends DashboardFeedMetadata {
   events: KeeperDecision[]
+  read_errors: Array<{ keeper_name: string; read_error_class: string }>
   limit: number
   generated_at: number | null
 }
@@ -284,6 +285,13 @@ function decodeKeeperDecisionsResponse(raw: unknown): KeeperDecisionsResponse | 
     events: asRecordArray(raw.events)
       .map(decodeKeeperDecision)
       .filter((d): d is KeeperDecision => d !== null),
+    read_errors: asRecordArray(raw.read_errors).flatMap((error) => {
+      const keeperName = asString(error.keeper_name)
+      const errorClass = asString(error.read_error_class)
+      return keeperName && errorClass
+        ? [{ keeper_name: keeperName, read_error_class: errorClass }]
+        : []
+    }),
     limit: asInt(raw.limit) ?? 0,
     generated_at: asNumber(raw.generated_at) ?? null,
   }

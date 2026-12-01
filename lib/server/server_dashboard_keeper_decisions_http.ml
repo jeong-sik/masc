@@ -25,8 +25,9 @@ let read_current ~config ~limit =
             let observation = Dashboard_http_keeper_feeds.keeper_decisions_observation
                 ~config ~keepers ~limit () in
             match observation.read_errors with
-            | [] -> Ok observation.json
-            | error :: _ -> Error (Decision_log_unavailable {keeper = error.keeper; cause = error.cause}))
+            | error :: _ when List.length observation.read_errors = List.length keepers ->
+                Error (Decision_log_unavailable {keeper = error.keeper; cause = error.cause})
+            | [] | _ :: _ -> Ok observation.json)
 
 let read_error_to_string = function
   | Roster_unavailable detail -> "Keeper Decisions roster: " ^ detail

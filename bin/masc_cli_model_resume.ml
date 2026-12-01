@@ -63,7 +63,8 @@ let resume ~expected_imp_directory ~clock ~base_path ~port ~agent =
   | Ok (Upgrade.Single_user_server_here server) ->
     (* The bearer goes to the port the kernel confirmed, carried by [server]. *)
     let origin = Masc_network_defaults.masc_http_loopback_origin ~port:(Upgrade.listener_port server) in
-    (match Masc_http_client.get_sync ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec
+    let timeout_sec = Masc_http_client.default_request_timeout_sec in
+    (match Masc_http_client.get_sync ~clock ~timeout_sec
              ~url:(origin ^ Server_health_paths.readiness) ~headers:[] () with
      | Ok (200, (_ : string)) ->
        (match Auth_login.read_persisted_http_token ~base_path ~agent_name:agent with
@@ -80,9 +81,10 @@ let resume ~expected_imp_directory ~clock ~base_path ~port ~agent =
                | Some directory -> Yojson.Safe.to_string
                    (`Assoc ["expected_imp_directory", `String directory])
              in
-             match Masc_http_client.post_sync ~clock ~url:(origin ^ "/api/v1/runtime/setup/resume")
+             match Masc_http_client.post_sync ~clock ~timeout_sec ~url:(origin ^ "/api/v1/runtime/setup/resume")
                      ~headers ~body () with
-             | Error _ -> Refused "The workspace server did not answer. Retry when it is running."
+             | Error _ ->
+               Refused "The workspace server did not confirm model activation. Check its status before retrying."
              | Ok (status, body) -> response ~expected_imp_directory ~status body))
      | Ok ((_ : int), (_ : string)) ->
        Refused "The workspace server is not ready. Retry when workspace preparation finishes."

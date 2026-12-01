@@ -730,8 +730,9 @@ let direct_call_allowed_of_metadata (meta : metadata) =
   | Default -> true
   | Hidden -> meta.allow_direct_call_when_hidden
 
-(* Auth refuses every name the catalog does not register, so an inventory row
-   for such a name has no permission, visibility or direct-call answer. *)
+(* The fallback in [metadata] is a fail-closed policy, not a fact about the
+   tool. An inventory row for a name the catalog does not register reports no
+   permission, visibility, reason or direct-call answer. *)
 let inventory_metadata_to_fields name =
   match registered_metadata name with
   | Some meta ->

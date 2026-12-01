@@ -140,89 +140,120 @@ refuse_unchecked() {
   failed=1
 }
 
-# One GraphQL query asks about every pushed branch, so a stack push costs one call.
-# Each branch gets its own alias (b0, b1, ...) and its name travels as a variable.
+# Ask about all pushed branches together. Only branches whose unread pages can
+# change the decision need another query.
 check_pull_request_state() {
   local owner="$1" name="$2"
-  # shellcheck disable=SC2016 # GraphQL variables, not shell expansions.
-  local query='query($owner: String!, $name: String!'
-  local fields=''
-  local gh_args=(-f "owner=${owner}" -f "name=${name}")
-  local i=0 b
-  for b in "${branches[@]}"; do
-    query+=", \$h${i}: String!"
-    fields+=" b${i}: pullRequests(headRefName: \$h${i}, first: 100) { totalCount nodes { number state isCrossRepository } }"
-    gh_args+=(-f "h${i}=${b}")
-    i=$((i + 1))
+  local pending=() cursor=() open=() ended=()
+  local i key idx kind f1 f2 f3 answer query fields
+  local gh_args=() asked=() page=() next_cursor=() next=()
+  for ((i = 0; i < ${#branches[@]}; i++)); do
+    pending+=("$i")
   done
-  query+=") { repository(owner: \$owner, name: \$name) {${fields} } }"
 
-  # Lines: "count<TAB>bN<TAB>totalCount<TAB>nodes" once per branch, then
-  # "pr<TAB>bN<TAB>number<TAB>state<TAB>isCrossRepository" per pull request.
+  # Lines: "page<TAB>bN<TAB>hasNextPage<TAB>endCursor" once per branch,
+  # then "pr<TAB>bN<TAB>number<TAB>state<TAB>isCrossRepository" per pull request.
   # shellcheck disable=SC2016 # jq variables, not shell expansions.
-  local jq_lines='.data.repository | to_entries[] | .key as $k
-    | "count\t\($k)\t\(.value.totalCount)\t\(.value.nodes | length)",
-      (.value.nodes[] | "pr\t\($k)\t\(.number)\t\(.state)\t\(.isCrossRepository)")'
+  local jq_lines='.data.repository | to_entries[] | .key as $k | .value
+    | if (.nodes | type) != "array" then error("expected pull request nodes")
+      else "page\t\($k)\t\(.pageInfo.hasNextPage)\t\(.pageInfo.endCursor // "")",
+        (.nodes[] | "pr\t\($k)\t\(.number)\t\(.state)\t\(.isCrossRepository)")
+      end'
 
-  local answer
-  if ! answer="$(gh api graphql --hostname github.com -f query="$query" "${gh_args[@]}" --jq "$jq_lines")"; then
-    refuse_unchecked "gh api graphql failed for ${owner}/${name}; its error is printed above."
-    return
-  fi
+  while :; do
+    # shellcheck disable=SC2016 # GraphQL variables, not shell expansions.
+    query='query($owner: String!, $name: String!'
+    fields=''
+    gh_args=(-f "owner=${owner}" -f "name=${name}")
+    asked=()
+    for i in "${pending[@]}"; do
+      asked[i]=1
+      query+=", \$h${i}: String!, \$c${i}: String"
+      fields+=" b${i}: pullRequests(headRefName: \$h${i}, first: 100, after: \$c${i}) { pageInfo { hasNextPage endCursor } nodes { number state isCrossRepository } }"
+      gh_args+=(-f "h${i}=${branches[i]}")
+      if [[ -n "${cursor[i]:-}" ]]; then
+        gh_args+=(-f "c${i}=${cursor[i]}")
+      fi
+    done
+    query+=") { repository(owner: \$owner, name: \$name) {${fields}} }"
 
-  local answered=() open=() ended=()
-  local kind key f1 f2 f3 idx
-  while IFS=$'\t' read -r kind key f1 f2 f3; do
-    idx="${key#b}"
-    if [[ "$key" != b* ]] || ! [[ "$idx" =~ ^(0|[1-9][0-9]*)$ ]] || [[ "$idx" -ge ${#branches[@]} ]]; then
-      refuse_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
+    if ! answer="$(gh api graphql --hostname github.com -f query="$query" "${gh_args[@]}" --jq "$jq_lines")"; then
+      refuse_unchecked "gh api graphql failed for ${owner}/${name}; its error is printed above."
       return
     fi
-    case "$kind" in
-      count)
-        # f1 = totalCount, f2 = how many of them the answer lists.
-        if [[ "$f1" != "$f2" ]]; then
-          refuse_unchecked "'${branches[idx]}' has ${f1} pull requests; this hook reads only the first ${f2}."
-          return
-        fi
-        answered[idx]=1
-        ;;
-      pr)
-        # f1 = number, f2 = state, f3 = isCrossRepository.
-        case "$f3" in
-          true)
-            # A pull request from a fork whose branch has the same name.
-            ;;
-          false)
-            case "$f2" in
-              OPEN) open[idx]="${open[idx]:-} #${f1}" ;;
-              MERGED|CLOSED) ended[idx]="${ended[idx]:-} #${f1} ${f2}" ;;
-              *)
-                refuse_unchecked "unknown pull request state '${f2}' for #${f1}"
-                return
-                ;;
-            esac
-            ;;
-          *)
-            refuse_unchecked "unknown isCrossRepository value '${f3}' for #${f1}"
-            return
-            ;;
-        esac
-        ;;
-      *)
+
+    page=()
+    next_cursor=()
+    while IFS=$'\t' read -r kind key f1 f2 f3; do
+      idx="${key#b}"
+      if [[ "$key" != b* ]] || ! [[ "$idx" =~ ^(0|[1-9][0-9]*)$ ]] || [[ -z "${asked[idx]:-}" ]]; then
         refuse_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
         return
-        ;;
-    esac
-  done <<< "$answer"
+      fi
+      case "$kind" in
+        page)
+          if [[ -n "${page[idx]:-}" ]] || [[ "$f1" != true && "$f1" != false ]]; then
+            refuse_unchecked "unexpected pagination metadata for '${branches[idx]}'"
+            return
+          fi
+          page[idx]="$f1"
+          next_cursor[idx]="$f2"
+          ;;
+        pr)
+          # Branch names in forks may match this connection. Count only a
+          # pull request whose head and base are in the pushed repository.
+          if ! [[ "$f1" =~ ^[1-9][0-9]*$ ]]; then
+            refuse_unchecked "invalid pull request number for '${branches[idx]}'"
+            return
+          fi
+          case "$f3" in
+            true) ;;
+            false)
+              case "$f2" in
+                OPEN) open[idx]=1 ;;
+                MERGED|CLOSED) ended[idx]="${ended[idx]:-} #${f1} ${f2}" ;;
+                *)
+                  refuse_unchecked "unknown pull request state '${f2}' for #${f1}"
+                  return
+                  ;;
+              esac
+              ;;
+            *)
+              refuse_unchecked "unknown isCrossRepository value '${f3}' for #${f1}"
+              return
+              ;;
+          esac
+          ;;
+        *)
+          refuse_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
+          return
+          ;;
+      esac
+    done <<< "$answer"
+
+    next=()
+    for i in "${pending[@]}"; do
+      if [[ -z "${page[i]:-}" ]]; then
+        refuse_unchecked "the gh answer has no page for '${branches[i]}'"
+        return
+      fi
+      if [[ -n "${open[i]:-}" || "${page[i]}" == false ]]; then
+        continue
+      fi
+      if [[ -z "${next_cursor[i]}" || "${next_cursor[i]}" == "${cursor[i]:-}" ]]; then
+        refuse_unchecked "the gh answer has no advancing cursor for '${branches[i]}'"
+        return
+      fi
+      cursor[i]="${next_cursor[i]}"
+      next+=("$i")
+    done
+    if [[ ${#next[@]} -eq 0 ]]; then
+      break
+    fi
+    pending=("${next[@]}")
+  done
 
   local refused=0
-  for ((i = 0; i < ${#branches[@]}; i++)); do
-    if [[ -z "${answered[i]:-}" ]]; then
-      refuse_unchecked "the gh answer has nothing for '${branches[i]}'"
-      return
-    fi
-  done
   for ((i = 0; i < ${#branches[@]}; i++)); do
     if [[ -z "${open[i]:-}" ]] && [[ -n "${ended[i]:-}" ]]; then
       echo "ERROR: '${branches[i]}' is the branch of pull request(s) that already ended:${ended[i]}" >&2

@@ -167,9 +167,11 @@ commits onto an ordinary feature or stack branch (`release/*` is exempt locally;
 the required `changes` PR check enforces the same rule on GitHub and exempts
 only same-repository `release/v*` branches). pre-push also refuses a push to a
 branch that has a merged or closed same-repository pull request and no open one;
-it asks GitHub through an authenticated `gh` and refuses when it gets no answer. Neither
-hook runs a build, so commit normally from a worktree branch and keep both hooks
-active.
+it asks GitHub through an authenticated `gh`. An open same-repository pull
+request settles the branch immediately. Otherwise the hook reads through the
+last page before deciding and refuses when it cannot finish the lookup.
+Neither hook runs a build, so commit normally from a worktree branch and keep
+both hooks active.
 Independent source review is still required.
 
 Keeper lanes may build/test locally if their toolchain exists. Those results do

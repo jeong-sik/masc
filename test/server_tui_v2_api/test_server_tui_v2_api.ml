@@ -1967,10 +1967,10 @@ let test_board_signal_and_succession_chains () =
       ~meta_json:(`Assoc [ "verification_id", `String "v-1" ])
       ()
   in
-  Alcotest.(check bool) "human post is signal" true (Board_http.is_signal_post p_human);
-  Alcotest.(check bool) "system post filtered" false (Board_http.is_signal_post p_sys);
-  Alcotest.(check bool) "Verify: title filtered" false (Board_http.is_signal_post p_verify);
-  Alcotest.(check bool) "verification meta filtered" false (Board_http.is_signal_post p_meta_verify);
+  Alcotest.(check bool) "human post is signal" true (Board.is_signal_post p_human);
+  Alcotest.(check bool) "system post filtered" false (Board.is_signal_post p_sys);
+  Alcotest.(check bool) "Verify: title filtered" false (Board.is_signal_post p_verify);
+  Alcotest.(check bool) "verification meta filtered" false (Board.is_signal_post p_meta_verify);
   (* 3-post chain + standalone + 2-node cycle *)
   let c1 = make_board_post ~id:"p-101" ~title:"Part 1" ~post_kind:Board.Human_post ~successor_id:"p-102" () in
   let c2 = make_board_post ~id:"p-102" ~title:"Part 2" ~post_kind:Board.Human_post ~successor_id:"p-103" () in

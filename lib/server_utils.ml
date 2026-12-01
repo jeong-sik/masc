@@ -317,6 +317,7 @@ let board_post_dashboard_json ?base_path ?current_vote
       @ [
           ("title", `String p.title);
           ("body", `String p.body);
+          ("is_signal", `Bool (Board.is_signal_post p));
           ("votes", `Int score);
           ("comment_count", `Int p.reply_count);
           ("created_at_iso", `String (Masc_domain.iso8601_of_unix_seconds p.created_at));

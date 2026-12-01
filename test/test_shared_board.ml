@@ -251,6 +251,7 @@ let post_columns =
     ; "author"
     ; "hearth"
     ; "post_kind"
+    ; "is_signal"
     ; "created_at"
     ; "updated_at"
     ; "votes_up"
@@ -374,6 +375,47 @@ let test_the_list_leaves_out_the_post_kinds_asked_for () =
   in
   check int "a full page of the posts that stay" 3 (to_int (member "count" page));
   check bool "and no further page" false (Yojson.Safe.Util.to_bool (member "has_more" page))
+;;
+
+let test_signal_filter_runs_before_shared_pagination () =
+  let create ?meta_json ~hearth title =
+    create_post
+      ?meta_json
+      ~hearth
+      ~visibility:Board.Public
+      ~title
+      "body"
+  in
+  let signal = create ~hearth:"open" "Old shared signal" in
+  let noise =
+    create ~meta_json:(`Assoc [ "kind", `String "verification" ]) ~hearth:"open"
+      "Routine report"
+  in
+  let newer_noise = create ~hearth:"open" "Verify: routine check" in
+  ignore (create ~hearth:"closed" "Unshared signal");
+  ignore (create ~hearth:"closed" "Verify: unshared noise");
+  ignore
+    (create_post ~post_kind:Board.System_post ~hearth:"open" ~visibility:Board.Public
+       ~title:"Shared system report" "body");
+  let query params = json_of (posts_answer ~query:params chosen) in
+  let unfiltered = query "?sort_by=recent&limit=2&exclude_system=true" in
+  check (list string) "unfiltered first page has no signal"
+    (sorted_ids [ noise; newer_noise ]) (listed_ids unfiltered);
+  check (list bool) "unfiltered rows carry the Board classification" [ false; false ]
+    (List.map
+       (fun post -> Yojson.Safe.Util.to_bool (member "is_signal" post))
+       (list_of "posts" unfiltered));
+  let filtered = query "?sort_by=recent&limit=1&signal_only=true&exclude_system=true" in
+  check (list string) "older signal is on the first filtered page"
+    [ id_of signal ] (listed_ids filtered);
+  check bool "the signal bit comes from the origin" true
+    (Yojson.Safe.Util.to_bool (member "is_signal" (List.hd (list_of "posts" filtered))));
+  check int "only shared system and noise rows are counted" 3
+    (to_int (member "filtered_out_count" filtered));
+  check bool "noise cannot create a second page" false
+    (Yojson.Safe.Util.to_bool (member "has_more" filtered));
+  let next = query "?sort_by=recent&limit=1&offset=1&signal_only=true" in
+  check (list string) "offset advances over signals" [] (listed_ids next)
 ;;
 
 (* A page far past the chosen posts is empty and says so. A cut offset would
@@ -622,6 +664,8 @@ let () =
             (with_board test_the_list_pages_and_narrows)
         ; test_case "the list leaves out the post kinds asked for" `Quick
             (with_board test_the_list_leaves_out_the_post_kinds_asked_for)
+        ; test_case "signal filtering precedes paging" `Quick
+            (with_board test_signal_filter_runs_before_shared_pagination)
         ; test_case "a large offset is not cut" `Quick
             (with_board test_a_large_offset_is_not_cut)
         ; test_case "a search reaches the chosen posts only" `Quick

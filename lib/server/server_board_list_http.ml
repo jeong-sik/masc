@@ -37,39 +37,6 @@ let filter_param request name =
   |> Fun.flip Option.bind (fun s -> if s = "" then None else Some s)
 ;;
 
-let is_verification_meta (meta : Yojson.Safe.t option) : bool =
-  match meta with
-  | Some (`Assoc fields) ->
-    (match List.assoc_opt "kind" fields with
-     | Some (`String k) ->
-       let lk = String.lowercase_ascii (String.trim k) in
-       lk = "verification" || lk = "verify" || lk = "system"
-     | Some _ | None ->
-       (match List.assoc_opt "source" fields with
-        | Some (`String s) ->
-          let ls = String.lowercase_ascii (String.trim s) in
-          ls = "verification" || ls = "verify" || ls = "system"
-        | Some _ | None ->
-          Option.is_some (List.assoc_opt "verification_id" fields)))
-  | Some _ | None -> false
-;;
-
-let is_verify_noise_title (title : string) : bool =
-  let lower = String.lowercase_ascii (String.trim title) in
-  String.starts_with ~prefix:"verify:" lower
-  || String.starts_with ~prefix:"[verify]" lower
-  || String.starts_with ~prefix:"[system]" lower
-;;
-
-let is_signal_post (p : Board.post) : bool =
-  match p.post_kind with
-  | Board.System_post -> false
-  | Board.Human_post | Board.Automation_post ->
-    if is_verification_meta p.meta_json then false
-    else if is_verify_noise_title p.title then false
-    else true
-;;
-
 type signal_page =
   { paged : Board.post list
   ; filtered_out_count : int
@@ -89,14 +56,10 @@ let scan_signal_page
   let limit = max 1 limit in
   let needed = offset + limit + 1 in
   let effective_cap = max (max 1 scan_cap) needed in
-  let keep_post (p : Board.post) =
-    is_signal_post p
-    && (not exclude_automation || Board.classify_post_kind p <> Board.Automation_post)
-  in
   let rec loop scan_limit =
     let raw = fetch scan_limit in
     let raw_len = List.length raw in
-    let kept = List.filter keep_post raw in
+    let kept = List.filter (Board.is_signal_post ~exclude_automation) raw in
     let kept_len = List.length kept in
     let exhausted = raw_len < scan_limit in
     if kept_len >= needed || exhausted || scan_limit >= effective_cap

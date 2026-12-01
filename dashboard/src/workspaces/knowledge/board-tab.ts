@@ -239,8 +239,10 @@ const EMPTY_BOARD_BUNDLE: BoardBundle = {
   filterError: null,
 }
 
+type BoardFeedScope = 'local' | 'account' | 'shared'
+
 function boardCacheKeyFor(
-  multiAccount: boolean,
+  scope: BoardFeedScope,
   sortBy: 'recent' | 'hot' | 'trending' | 'discussed',
   signalOnly: boolean,
   selectedHearth: string,
@@ -251,18 +253,21 @@ function boardCacheKeyFor(
     params.set('exclude_system', 'true')
   }
   if (selectedHearth) params.set('hearth', selectedHearth)
-  return { params, cacheKey: `kn:board:${multiAccount ? 'ma' : 'local'}:${params.toString()}` }
+  return { params, cacheKey: `kn:board:${scope}:${params.toString()}` }
 }
 
 export function BoardTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const isSingleUser = session.kind === 'single_user_local'
   const isMultiAccount = !isSingleUser
+  const feedScope: BoardFeedScope = isReadingSharedSource(session)
+    ? 'shared'
+    : session.kind === 'multi_account_signed_in' ? 'account' : 'local'
   const canAdminBoard = isSingleUser && !isAdminLockedForSession('admin', session)
   const canReactBoard = canUseSingleUserTokenRead(session)
   // Hydrate synchronously from ResourceCache when revisiting Board so frame 1 paints without flicker.
   const initialCached = useMemo(() => {
-    const { cacheKey } = boardCacheKeyFor(isMultiAccount, 'recent', true, '')
+    const { cacheKey } = boardCacheKeyFor(feedScope, 'recent', true, '')
     const peeked = resourceCache.peek<BoardBundle>(cacheKey)
     return peeked?.kind === 'value' ? peeked.data : null
   }, [])
@@ -336,15 +341,14 @@ export function BoardTab(props: WorkspaceViewProps) {
     const seq = ++boardSeqRef.current
     if (reason !== 'sse') setLoading(true)
     setLoadError(null)
-    const multiAccountNow = authSession.peek().kind === 'multi_account_signed_in'
-    const { params, cacheKey } = boardCacheKeyFor(multiAccountNow, sortBy, signalOnly, selectedHearth)
+    const { params, cacheKey } = boardCacheKeyFor(feedScope, sortBy, signalOnly, selectedHearth)
 
     const obs = await resourceCache.fetch<BoardBundle>(
       cacheKey,
       async (signal) => {
         // Members of the account server read a feed projected for them; the
         // other board reads are the same routes in both modes.
-        const feedPath = multiAccountNow ? '/api/v1/dashboard/board' : '/api/v1/board'
+        const feedPath = feedScope === 'local' ? '/api/v1/board' : '/api/v1/dashboard/board'
         const [postsRes, hearthsRes, subBoardsRes] = await Promise.all([
           apiGet<unknown>(`${feedPath}?${params.toString()}`, { signal }),
           apiGet<unknown>('/api/v1/board/hearths', { signal }),
@@ -353,16 +357,20 @@ export function BoardTab(props: WorkspaceViewProps) {
         if (!postsRes.ok) return postsRes
 
         const rawFeed = isRecord(postsRes.value) ? postsRes.value : null
+        const unconfirmedSignalPage = signalOnly && feedScope === 'shared' && rawFeed?.signal_only !== true
         const posts: BoardPostItem[] = []
         if (rawFeed && Array.isArray(rawFeed.posts)) {
           for (const raw of rawFeed.posts) {
             const p = decodeBoardPost(raw)
-            if (p) posts.push(p)
+            if (p && (!unconfirmedSignalPage || p.isSignal === true)) posts.push(p)
           }
         }
 
         const hearths: BoardHearthItem[] = []
         const filterFailures: string[] = []
+        if (unconfirmedSignalPage) {
+          filterFailures.push('공유 원본에서 신호 필터 적용을 확인할 수 없습니다. 신호로 분류된 글만 표시합니다.')
+        }
         if (hearthsRes.ok && isRecord(hearthsRes.value) && Array.isArray(hearthsRes.value.hearths)) {
           for (const h of hearthsRes.value.hearths) {
             if (!isRecord(h)) continue
@@ -421,7 +429,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     } else if (obs.kind === 'failed') {
       setLoadError(obs.error.message)
     }
-  }, [sortBy, signalOnly, selectedHearth, props.entityId, isMultiAccount])
+  }, [sortBy, signalOnly, selectedHearth, props.entityId, feedScope])
 
   useEffect(() => {
     if (props.entityId) setSelectedPostId(props.entityId)
@@ -785,7 +793,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       return foldSuccessionChains(bundle.posts)
     }
     const visible = bundle.posts.filter((p) => {
-      if (signalOnly && !p.isSignal) return false
+      if (signalOnly && p.isSignal === false) return false
       if (selectedHearth && p.hearth !== selectedHearth) return false
       if (q && !p.title.toLowerCase().includes(q) && !p.body.toLowerCase().includes(q) && !p.author.toLowerCase().includes(q)) {
         return false

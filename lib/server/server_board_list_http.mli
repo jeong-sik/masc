@@ -42,11 +42,6 @@ val cached_succession_chains :
     [scan_cap + 1] posts (default {!chain_scan_cap}) to distinguish
     [Chain_scope_full] from [Chain_scope_bounded]. *)
 
-val is_signal_post : Board.post -> bool
-(** [true] when [post] is substantive signal (not [Board.System_post] and not
-    verification noise such as [Verify:] / verification-metadata posts). Used by
-    [?signal_only=true]. *)
-
 type signal_page =
   { paged : Board.post list
   ; filtered_out_count : int

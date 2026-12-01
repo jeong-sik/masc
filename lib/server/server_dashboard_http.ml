@@ -29,6 +29,7 @@ let board_memory_cache_key
       ~sort_by
       ~exclude_system
       ~exclude_automation
+      ~signal_only
       ~limit
       ~offset
       ~voter
@@ -38,13 +39,14 @@ let board_memory_cache_key
     | None -> "-"
   in
   Printf.sprintf
-    "board:memory:%s;%s;%s;%s;%b;%b;%d;%d;%s;%s;%s"
+    "board:memory:%s;%s;%s;%s;%b;%b;%b;%d;%d;%s;%s;%s"
     (Masc_board_handlers.Board_access.cache_key reader)
     (key_part hearth)
     (key_part author_filter)
     (board_sort_label sort_by)
     exclude_system
     exclude_automation
+    signal_only
     limit
     offset
     (key_part base_path)
@@ -61,6 +63,7 @@ let dashboard_board_payload
       ?(sort_by = Board_dispatch.Hot)
       ?(exclude_system = false)
       ?(exclude_automation = false)
+      ?(signal_only = false)
       ?(limit = 100)
       ?(offset = 0)
       ?voter
@@ -80,6 +83,7 @@ let dashboard_board_payload
       ~sort_by
       ~exclude_system
       ~exclude_automation
+      ~signal_only
       ~limit
       ~offset
       ~voter
@@ -95,14 +99,7 @@ let dashboard_board_payload
     ~preparation:Dashboard_cache.Http_encodings
     cache_key ~ttl:dashboard_projection_cache_ttl_s
     (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      let base_fetch =
-        board_fetch_limit ~exclude_system ~exclude_automation ~limit ~offset
-      in
-      (* Fetch one extra beyond the requested page so we can answer has_more
-         without a second query. total is only emitted when the result fits
-         entirely inside the fetched window — otherwise null (unknown). *)
-      let probe_fetch = base_fetch + 1 in
-      let posts =
+      let fetch ~exclude_system ~exclude_automation fetch_limit =
         Board_dispatch.list_posts
           ~reader
           ?hearth
@@ -111,16 +108,36 @@ let dashboard_board_payload
           ~exclude_automation
           ?author_filter
           ?text_query
-          ~limit:probe_fetch
+          ~limit:fetch_limit
           ()
+      in
+      let paged, has_more, total_json, filtered_out_count, signal_scan_truncated =
+        if signal_only
+        then (
+          let page =
+            Server_board_list_http.scan_signal_page
+              ~exclude_automation
+              ~offset
+              ~limit
+              (fetch ~exclude_system:false ~exclude_automation:false)
+          in
+          page.paged, page.has_more, `Null, page.filtered_out_count, page.signal_scan_truncated)
+        else (
+          let base_fetch =
+            board_fetch_limit ~exclude_system ~exclude_automation ~limit ~offset
+          in
+          (* One extra post establishes whether another page exists. *)
+          let posts = fetch ~exclude_system ~exclude_automation (base_fetch + 1) in
+          let fetched_len = List.length posts in
+          let has_more = fetched_len > offset + limit in
+          ( posts |> drop offset |> take limit
+          , has_more
+          , (if has_more then `Null else `Int fetched_len)
+          , 0
+          , false ))
       in
       let karma_map = Board_dispatch.get_all_karma ~reader () in
       let get_karma author = Option.value ~default:0 (List.assoc_opt author karma_map) in
-      let fetched_len = List.length posts in
-      let window_end = offset + limit in
-      let has_more = fetched_len > window_end in
-      let total_json : Yojson.Safe.t = if has_more then `Null else `Int fetched_len in
-      let paged = posts |> drop offset |> take limit in
       let posts_json =
         List.map
           (fun (post : Board.post) ->
@@ -149,6 +166,9 @@ let dashboard_board_payload
         ; "has_more", `Bool has_more
         ; "total", total_json
         ; "sort_by", `String (board_sort_label sort_by)
+        ; "signal_only", `Bool signal_only
+        ; "filtered_out_count", `Int filtered_out_count
+        ; "signal_scan_truncated", `Bool signal_scan_truncated
         ]))
 ;;
 
@@ -167,6 +187,7 @@ let dashboard_memory_http_payload ?config ~reader ~actor request : Dashboard_cac
   let sort_by = board_sort_order_of_request request in
   let exclude_system = bool_query_param request "exclude_system" ~default:false in
   let exclude_automation = bool_query_param request "exclude_automation" ~default:false in
+  let signal_only = bool_query_param request "signal_only" ~default:false in
   let limit = int_query_param request "limit" ~default:100 |> clamp ~min_v:1 ~max_v:500 in
   let offset =
     int_query_param request "offset" ~default:0 |> clamp ~min_v:0 ~max_v:5000
@@ -184,6 +205,7 @@ let dashboard_memory_http_payload ?config ~reader ~actor request : Dashboard_cac
     ~sort_by
     ~exclude_system
     ~exclude_automation
+    ~signal_only
     ~limit
     ~offset
     ?voter

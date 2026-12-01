@@ -115,17 +115,6 @@ type board_feed = {
   signal_only : bool;
 }
 
-val is_signal_board_post :
-  post_kind:post_kind option ->
-  hearth:string option ->
-  title:string ->
-  body:string ->
-  bool
-(** Client-side signal classifier used as defense-in-depth when a server omits
-    [is_signal]: filters out [System_post], [hearth = Some "verification"], and
-    automated verification/approval noise ([Verify:], [[verify]],
-    [Approved task], [Rejected task]). *)
-
 val decode_board_feed :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (board_feed, string) result
 

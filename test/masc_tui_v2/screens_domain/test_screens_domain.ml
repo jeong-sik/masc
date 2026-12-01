@@ -3917,10 +3917,10 @@ let test_wave2_tools_artifacts_board_renders () =
                "tools": [
                  { "name": "masc_board_post", "public_names": ["board_post"],
                    "description": "Post to board", "surfaces": ["keeper", "mcp"],
-                   "direct_call_allowed": true, "visibility": "public" },
+                   "direct_call_allowed": true, "visibility": "default" },
                  { "name": "keeper_memory_search", "public_names": [],
                    "description": "Search memory", "surfaces": ["keeper"],
-                   "direct_call_allowed": true, "visibility": "public" }
+                   "direct_call_allowed": true, "visibility": "default" }
                ]
              },
              "tool_usage": {

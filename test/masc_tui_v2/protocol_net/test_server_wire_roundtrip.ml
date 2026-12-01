@@ -226,6 +226,101 @@ let test_tools_catalog_roundtrip () =
             | Observed.Failed _ ->
                 false))
 
+(* Read the actual inventory so projected Keeper aliases cannot accidentally
+   acquire the catalog's fallback access values. *)
+let test_tools_access_fields_roundtrip () =
+  let tui_visibility : Tool_catalog.visibility -> Wire_runtime.tool_visibility =
+    function
+    | Tool_catalog.Default -> Wire_runtime.Visibility_default
+    | Tool_catalog.Hidden -> Wire_runtime.Visibility_hidden
+  in
+  let decode rows =
+    match
+      Wire_runtime.decode_tools_dashboard ~observed_at
+        (`Assoc [ ("tool_inventory", `Assoc [ ("tools", `List rows) ]) ])
+    with
+    | Ok (snap : Wire_runtime.tools_dashboard_snapshot) -> snap.entries
+    | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
+  in
+  let served_rows =
+    Masc.Tool_misc_introspection.tool_inventory_json () ~include_hidden:true
+    |> Yojson.Safe.Util.member "tools"
+    |> Yojson.Safe.Util.to_list
+  in
+  let served_entries = decode served_rows in
+  Alcotest.(check int) "every served row decodes" (List.length served_rows)
+    (List.length served_entries);
+  let served_as visibility =
+    List.exists
+      (fun (e : Wire_runtime.tool_catalog_entry) ->
+        e.visibility = Wire_runtime.Field_reported visibility)
+      served_entries
+  in
+  Alcotest.(check bool) "the route serves a default row" true
+    (served_as Wire_runtime.Visibility_default);
+  Alcotest.(check bool) "the route serves a hidden row" true
+    (served_as Wire_runtime.Visibility_hidden);
+  let write =
+    List.find_opt
+      (fun (e : Wire_runtime.tool_catalog_entry) -> String.equal e.name "Write")
+      served_entries
+  in
+  (match write with
+  | None -> Alcotest.fail "inventory is missing the Keeper Write tool"
+  | Some entry ->
+      Alcotest.(check bool)
+        "Write has no catalog permission, visibility or direct-call answer"
+        true
+        (entry.required_permission = Wire_runtime.Field_not_reported
+        && entry.visibility = Wire_runtime.Field_not_reported
+        && Option.is_none entry.direct_call_allowed));
+  List.iter
+    (fun (e : Wire_runtime.tool_catalog_entry) ->
+      let permission, visibility, direct_call =
+        match Tool_catalog.registered_metadata e.name with
+        | None ->
+            ( Wire_runtime.Field_not_reported
+            , Wire_runtime.Field_not_reported
+            , None )
+        | Some meta ->
+            ( Wire_runtime.Field_reported meta.required_permission
+            , Wire_runtime.Field_reported (tui_visibility meta.visibility)
+            , Some (Tool_catalog.allow_direct_call e.name) )
+      in
+      Alcotest.(check bool) (e.name ^ " visibility") true
+        (e.visibility = visibility);
+      Alcotest.(check bool) (e.name ^ " required permission") true
+        (e.required_permission = permission);
+      Alcotest.(check (option bool)) (e.name ^ " direct call") direct_call
+        e.direct_call_allowed)
+    served_entries;
+  (* MCP tools/list, help and transport keep the fail-closed fallback for a
+     name the catalog does not register. *)
+  Alcotest.(check bool) "MCP metadata keeps CanAdmin for an unregistered name"
+    true
+    (List.assoc_opt "requiredPermission"
+       (Tool_catalog.metadata_to_fields "not_a_catalog_tool")
+    = Some
+        (`String (Masc_domain.permission_to_string Masc_domain.CanAdmin)));
+  List.iter
+    (fun permission ->
+      let spelled = Masc_domain.permission_to_string permission in
+      let row =
+        `Assoc
+          [
+            ("name", `String "permission_probe");
+            ("requiredPermission", `String spelled);
+          ]
+      in
+      match decode [ row ] with
+      | [ e ] ->
+          Alcotest.(check bool) (spelled ^ " reads back") true
+            (e.required_permission = Wire_runtime.Field_reported permission)
+      | ([] | _ :: _ :: _) as other ->
+          Alcotest.failf "%s: expected one row, got %d" spelled
+            (List.length other))
+    Masc_domain.all_of_permission
+
 (* The server answers its warming body until the first tools compute
    finishes; that is not an empty catalog. *)
 let test_tools_warming_roundtrip () =
@@ -2219,6 +2314,9 @@ let () =
             test_tools_catalog_roundtrip;
           Alcotest.test_case "warming tools body -> is_warming" `Quick
             test_tools_warming_roundtrip;
+          Alcotest.test_case
+            "Tool inventory -> declared visibility and permission only"
+            `Quick test_tools_access_fields_roundtrip;
           Alcotest.test_case "lane run page -> decode_exact_lane_runs" `Quick
             test_lane_run_statuses_roundtrip;
         ] );

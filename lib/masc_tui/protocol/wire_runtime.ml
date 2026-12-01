@@ -2339,6 +2339,45 @@ let decode_tool_series_summary json =
       series;
     }
 
+type 'a tool_field =
+  | Field_reported of 'a
+  | Field_not_reported
+  | Field_unreadable of string
+
+type tool_visibility = Visibility_default | Visibility_hidden
+
+let tool_visibility_to_wire = function
+  | Visibility_default -> "default"
+  | Visibility_hidden -> "hidden"
+
+let tool_visibilities = [ Visibility_default; Visibility_hidden ]
+
+let tool_visibility_of_wire raw =
+  List.find_opt
+    (fun visibility -> String.equal (tool_visibility_to_wire visibility) raw)
+    tool_visibilities
+
+(* A missing or null field is [Field_not_reported]; a string [of_wire] does
+   not know, or a value of another JSON kind, is [Field_unreadable] on this
+   row alone, so one odd row does not hide the rest of the catalog. *)
+let decode_tool_field ~key ~of_wire item =
+  match optional_string_field item key with
+  | Ok None -> Field_not_reported
+  | Ok (Some raw) -> (
+      match of_wire raw with
+      | Some value -> Field_reported value
+      | None ->
+          Field_unreadable
+            (Printf.sprintf "field '%s' has an unknown value %S" key raw))
+  | Error message -> Field_unreadable message
+
+let decode_tool_visibility item =
+  decode_tool_field ~key:"visibility" ~of_wire:tool_visibility_of_wire item
+
+let decode_tool_required_permission item =
+  decode_tool_field ~key:"requiredPermission"
+    ~of_wire:Masc_domain.permission_of_string item
+
 type tool_catalog_entry = {
   name : string;
   description : string option;
@@ -2352,6 +2391,8 @@ type tool_catalog_entry = {
   domain : string;
   family : string;
   doc_refs : string list;
+  visibility : tool_visibility tool_field;
+  required_permission : Masc_domain.permission tool_field;
 }
 
 type effective_keeper_tool_entry = {
@@ -2764,6 +2805,8 @@ let decode_tools_dashboard ~observed_at json =
             domain;
             family;
             doc_refs;
+            visibility = decode_tool_visibility item;
+            required_permission = decode_tool_required_permission item;
           }
       in
       let* entries = decode_list "tool_inventory.tools" decode_inv_item raw_tools in
@@ -2810,6 +2853,8 @@ let decode_tools_dashboard ~observed_at json =
             domain;
             family;
             doc_refs = [];
+            visibility = decode_tool_visibility item;
+            required_permission = decode_tool_required_permission item;
           }
       in
       let* entries = decode_list "tools" decode_flat items in

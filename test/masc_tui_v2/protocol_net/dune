@@ -61,6 +61,8 @@
   masc.masc_goal
   masc.masc_schedule
   masc.masc_tool_blob_store
+  ;; The tools access case reads Tool_catalog's own metadata fields.
+  masc.masc_tool_dispatch
   masc.masc_tool_surface
   masc.masc_types
   masc.repo_manager

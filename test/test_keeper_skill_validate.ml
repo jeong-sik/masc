@@ -150,7 +150,6 @@ let with_fixture ?(tool_deny = []) ?(damage_exports = false) f =
             ; keeper_name = meta.name }
         ; ctx_work = Keeper_context_runtime.create ~eio:true ~system_prompt:"fixture"
         ; source_context = None
-        ; owned_job_replay = None
         ; execution_scope = None
         ; turn_sandbox_factory = None; sw = None; clock = None; proc_mgr = None
         ; net = None; mcp_session_id = None; continuation_channel = None

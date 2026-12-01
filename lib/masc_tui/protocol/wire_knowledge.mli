@@ -616,6 +616,23 @@ type memory_recovery_act =
   | Act_skip_item of { turn_log : string; line : int }
   | Act_skip_line of { offset : int }
 
+type world_edge_kind =
+  | World_edge_supersedes
+  | World_edge_refines
+  | World_edge_contradicts
+  | World_edge_synthesizes_from
+
+val equal_world_edge_kind : world_edge_kind -> world_edge_kind -> bool
+val world_edge_kind_of_string : string -> world_edge_kind option
+val world_edge_kind_to_string : world_edge_kind -> string
+
+type world_memory_edge = {
+  from_fact_id : string;
+  to_fact_id : string;
+  kind : world_edge_kind;
+  reason : string;
+}
+
 type world_claim = {
   claim_id : string;
   claim : string;
@@ -623,6 +640,8 @@ type world_claim = {
   supporting_keepers : string list;
   support_count : int;
   has_source_bound : bool;
+  category : string option;
+  scope : string option;
 }
 
 type competing_claim = {
@@ -680,6 +699,7 @@ type world_memory = {
   conflicts_count : int;
   excluded_count : int;
   claims : world_claim list;
+  edges : world_memory_edge list;
   active_conflicts : memory_conflict list;
   briefing : world_briefing;
   librarian_writers : librarian_writers_section;
@@ -1035,6 +1055,7 @@ type keeper_ordinary_fact = {
   basis : memory_fact_basis;
   first_seen_unix : float;
   last_seen_unix : float;
+  merged_from : string list;
   events : memory_fact_events;
 }
 

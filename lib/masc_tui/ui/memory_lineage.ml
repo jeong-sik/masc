@@ -1040,6 +1040,9 @@ type world_claim_stage =
   | World_canonical
   | World_consolidated
   | World_working
+  | World_crystallized
+  | World_observed
+  | World_stage_unknown of string
 
 type world_claim_node = {
   claim_id : string;
@@ -1095,25 +1098,47 @@ let world_edge_kind_label ~ko = function
   | World_contradicts -> if ko then "충돌" else "contradicts"
   | World_synthesizes_from -> if ko then "종합" else "synthesizes"
 
-let world_claim_stage_rank = function
-  | World_canonical -> 0
-  | World_consolidated -> 1
-  | World_working -> 2
-
 let equal_world_claim_stage a b =
-  Int.equal (world_claim_stage_rank a) (world_claim_stage_rank b)
+  match a, b with
+  | World_canonical, World_canonical
+  | World_consolidated, World_consolidated
+  | World_working, World_working
+  | World_crystallized, World_crystallized
+  | World_observed, World_observed ->
+      true
+  | World_stage_unknown x, World_stage_unknown y -> String.equal x y
+  | ( ( World_canonical
+      | World_consolidated
+      | World_working
+      | World_crystallized
+      | World_observed
+      | World_stage_unknown _ )
+    , ( World_canonical
+      | World_consolidated
+      | World_working
+      | World_crystallized
+      | World_observed
+      | World_stage_unknown _ ) ) ->
+      false
 
 let world_claim_stage_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
   | "canonical" -> Some World_canonical
   | "consolidated" -> Some World_consolidated
   | "working" -> Some World_working
+  | "crystallized" -> Some World_crystallized
+  | "observed" -> Some World_observed
   | _ -> None
 
 let world_claim_stage_to_string = function
   | World_canonical -> "canonical"
   | World_consolidated -> "consolidated"
   | World_working -> "working"
+  | World_crystallized -> "crystallized"
+  | World_observed -> "observed"
+  | World_stage_unknown s ->
+      let clean = String.trim (sanitize_single_line s) in
+      if String.equal clean "" then "unknown" else clean
 
 let normalize_category raw =
   let clean = String.trim (sanitize_single_line raw) in
@@ -1946,8 +1971,9 @@ let world_graph_json ~ko ?palette (wg : world_graph) =
           Hashtbl.replace id_map c.claim_id nid;
           let status =
             match c.stage with
-            | World_canonical -> "retained"
-            | World_working -> "unconfirmed"
+            | World_canonical | World_crystallized -> "retained"
+            | World_working | World_observed | World_stage_unknown _ ->
+                "unconfirmed"
             | World_consolidated -> "consumed"
           in
           let keepers_str =
@@ -2448,8 +2474,8 @@ let world_graph_mermaid ~ko (wg : world_graph) =
         Hashtbl.replace id_map c.claim_id nid;
         let cls =
           match c.stage with
-          | World_canonical -> "canonical"
-          | World_working -> "working"
+          | World_canonical | World_crystallized -> "canonical"
+          | World_working | World_observed | World_stage_unknown _ -> "working"
           | World_consolidated -> "consolidated"
         in
         let keepers =

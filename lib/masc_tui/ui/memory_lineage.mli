@@ -248,6 +248,9 @@ type world_claim_stage =
   | World_canonical
   | World_consolidated
   | World_working
+  | World_crystallized
+  | World_observed
+  | World_stage_unknown of string
 
 type world_claim_node = {
   claim_id : string;

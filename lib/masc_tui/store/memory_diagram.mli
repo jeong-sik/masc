@@ -43,6 +43,67 @@ val snapshot_of_ordinary_fact :
   Memory_lineage.snapshot
 (** Observe the selected ordinary fact and the available activity count. *)
 
+val category_graph_of_facts :
+  keeper:string ->
+  facts:Wire_knowledge.keeper_memory_facts ->
+  ?internals:Wire_knowledge.memory_os_internals ->
+  ?focus_id:string ->
+  unit ->
+  Memory_lineage.category_graph option
+(** Build a multi-node {!Memory_lineage.category_graph} across all ordinary
+    facts of [keeper], preserving [pending_molt_categories], [basis],
+    [revised_from], [merged_from], and [support_invalidations]. Returns [None]
+    when [facts.keeper <> keeper] or no ordinary facts are present. *)
+
+val merge_pipeline_of_activity :
+  keeper:string ->
+  activity:Wire_knowledge.keeper_memory_activity ->
+  ?facts:Wire_knowledge.keeper_memory_facts ->
+  ?selected_event_id:string ->
+  unit ->
+  Memory_lineage.merge_graph option
+(** Build a multi-event {!Memory_lineage.merge_graph} across all events of
+    [activity], enriching claim text and category tags from [facts] when
+    [facts.keeper = keeper]. Returns [None] when [activity.keeper <> keeper] or
+    [activity.events] is empty. *)
+
+val merge_metrics_of_keeper :
+  keeper:string ->
+  kind:Memory_lineage.merge_chart_kind ->
+  facts:Wire_knowledge.keeper_memory_facts option ->
+  activity:Wire_knowledge.keeper_memory_activity option ->
+  Memory_lineage.merge_metrics_chart option
+(** Aggregate category counts and per-revision consolidation velocity for Pele
+    [Chart] rendering. Returns [None] when neither ordinary facts nor activity
+    events exist for [keeper]. *)
+
+val world_graph_of_world_memory :
+  Wire_knowledge.world_memory -> Memory_lineage.world_graph option
+(** Convert a workspace {!Wire_knowledge.world_memory} snapshot into a
+    multi-node {!Memory_lineage.world_graph} with typed MVCC edges. Returns
+    [None] when [world_memory.claims] is empty. *)
+
+val category_buckets_of_facts :
+  keeper:string ->
+  facts:Wire_knowledge.keeper_memory_facts ->
+  ?internals:Wire_knowledge.memory_os_internals ->
+  unit ->
+  Memory_charts.category_bucket list
+(** Aggregate observed/derived counts and pending-molt flags per category for
+    {!Memory_charts.draw_category_distribution}. *)
+
+val merge_counts_of_activity :
+  Wire_knowledge.keeper_memory_activity -> Memory_charts.merge_activity_counts
+(** Fold all 8 activity event kinds into {!Memory_charts.merge_activity_counts}
+    for {!Memory_charts.draw_merge_breakdown}. *)
+
+val merge_velocity_of_activity :
+  window:Knowledge_store.memory_diff_window ->
+  Wire_knowledge.keeper_memory_activity ->
+  Memory_flow.merge_velocity_input
+(** Group observed Librarian merge/revision vs retraction/invalidation events
+    by revision for {!Memory_flow.draw_merge_velocity}. *)
+
 val find_latest_event_for_fact :
   memory_id:string ->
   Wire_knowledge.keeper_memory_activity ->
@@ -118,14 +179,18 @@ val active_diagram : Model.t -> Knowledge_store.memory_diagram_state option
     matches the visibly rendered {!active_memory_keeper} (never hijacking keys
     when the Memory Explorer surface is hidden). *)
 
-val active_memory_content_rect : Model.t -> (string * Rect.t) option
+val active_memory_scope_rect : Model.t -> (string option * Rect.t) option
 (** Exact terminal-grid screen [Rect.t] passed to
-    [Memory_explorer.render_memory_diagram] for the active Keeper memory surface
-    (matching [Chrome.compute_layout], [Screen_knowledge.render_memory],
-    [Screen_keepers.render], and [Keeper_dive.render_memory_tab], including all
-    keeper-scoped memory subviews and full-body diagram expansion on compact
-    widths). Returns [None] on too-small/Micro viewports, open overlays, or
-    non-memory surfaces. *)
+    [Memory_explorer.render_memory_diagram] for the active Memory surface,
+    returning [Some (Some keeper, rect)] for Keeper-scoped Memory surfaces and
+    [Some (None, rect)] for World Memory ([3 Knowledge > Memory] when
+    [memory_diff_keeper = None]). Returns [None] on too-small/Micro viewports,
+    open overlays, or non-memory surfaces. *)
+
+val active_memory_content_rect : Model.t -> (string * Rect.t) option
+(** Keeper-scoped projection of {!active_memory_scope_rect}. Returns [None] on
+    World Memory scope, too-small/Micro viewports, open overlays, or non-memory
+    surfaces. *)
 
 val can_render_png_in_rect :
   content_rect:Rect.t -> Knowledge_store.memory_diagram_state -> bool

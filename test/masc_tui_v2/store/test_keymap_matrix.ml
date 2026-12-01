@@ -572,8 +572,11 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             supporting_keepers = [ "alpha" ];
             support_count = 1;
             has_source_bound = true;
+            category = None;
+            scope = None;
           };
         ];
+      edges = [];
       active_conflicts = conflicts;
       briefing =
         {
@@ -4629,6 +4632,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         conflicts_count = 0;
         excluded_count = 0;
         claims = [];
+        edges = [];
         active_conflicts = [];
         briefing =
           {
@@ -7411,6 +7415,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
                         basis = Wire_knowledge.Basis_observed;
                         first_seen_unix = 1795250000.0;
                         last_seen_unix = 1795250000.0;
+                        merged_from = [];
                         events =
                           {
                             retrieval = Wire_knowledge.Never_retrieved;

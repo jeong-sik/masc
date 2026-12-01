@@ -84,6 +84,7 @@ let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
       basis = Wire_knowledge.Basis_observed;
       first_seen_unix = 1_700_000_100.0;
       last_seen_unix = 1_700_000_300.0;
+      merged_from = [];
       events =
         {
           retrieval = Wire_knowledge.Never_retrieved;

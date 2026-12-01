@@ -514,6 +514,7 @@ let populated_model ~cols ~rows ~lang =
       conflicts_count = 2;
       excluded_count = 0;
       claims = [];
+      edges = [];
       active_conflicts = [];
       briefing =
         {

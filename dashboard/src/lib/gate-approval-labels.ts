@@ -54,12 +54,12 @@ export function gateDecisionLabel(decision: 'approve' | 'reject'): string {
   }
 }
 
-export function decisionSourceLabel(source: GateDecisionSource | null | undefined): string {
+export function decisionSourceBadge(source: GateDecisionSource | null) {
   switch (source) {
-    case 'always_allowed': return 'Always Allowed'
-    case 'auto_judge': return 'Auto Judge'
-    case 'human_operator': return 'Human'
-    default: return '판단 주체 미확인'
+    case 'always_allowed': return { label: 'Always Allowed', tone: 'wk-badge--idle' }
+    case 'auto_judge': return { label: 'Auto Judge', tone: 'wk-badge--info' }
+    case 'human_operator': return { label: 'Human', tone: 'wk-badge--brass' }
+    case null: return null
   }
 }
 

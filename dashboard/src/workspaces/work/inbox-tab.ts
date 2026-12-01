@@ -44,7 +44,7 @@ import {
 } from '../../api/hitl-decoders'
 import { decodeApprovalQueuePhase, normalizeKeeperSummaryAttemptDisposition } from '../../api/board'
 import { decodeGateJudgeLane, normalizeGateDecisionSource } from '../../api/dashboard-gate'
-import { approvalPhaseView, decisionSourceLabel, gateDecisionLabel, judgeLaneText } from '../../lib/gate-approval-labels'
+import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeLaneText } from '../../lib/gate-approval-labels'
 import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead } from './inbox-queue'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import type { ApprovalQueuePhase, GateJudgeLane } from '../../types/gate'
@@ -865,7 +865,16 @@ export function InboxTab(props: WorkspaceViewProps) {
         </span>
       `,
     },
-    { id: 'source', header: '출처', accessor: (r) => decisionSourceLabel(r.decisionSource) },
+    {
+      id: 'source',
+      header: '출처',
+      cell: (r) => {
+        const badge = decisionSourceBadge(r.decisionSource)
+        return badge
+          ? html`<span class=${`wk-badge ${badge.tone}`}>${badge.label}</span>`
+          : '판단 주체 미확인'
+      },
+    },
     { id: 'actor', header: '처리자', accessor: (r) => r.actor },
     { id: 'reason', header: '사유', accessor: (r) => r.reason },
   ], [])

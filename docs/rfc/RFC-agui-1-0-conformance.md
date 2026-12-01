@@ -150,7 +150,10 @@ related: []
 - 사본 규칙: 사람만 바꾼다. 바꾸는 PR 은 따르는 upstream 판을 본문에 적는다. 리뷰어는 `curl -sL https://ag-ui.com/spec/1.0/schema.json | shasum -a 256` 로 값을 다시 잰다. masc 가 따를 1.x 새 판이 나오면 다시 받는다.
 - 사본 확인: 시험이 사본의 sha256 을 `SOURCE` 값과 비교한다. 이 비교는 실수로 고친 사본을 잡는다. 사본과 값을 같이 고친 변경은 잡지 못하고, 위 리뷰 규칙이 막는다.
 - fixture: frame 생성자마다, CUSTOM 이름마다 하나 이상 둔다. fixture 표는 생성자를 받아 fixture 를 돌려주는 빠짐없는 `match` 로 만든다. 생성자를 더하고 fixture 를 더하지 않으면 컴파일이 실패한다.
-  - CUSTOM 이름: `test/keeper_chat_wire/custom_name_cases.ml` 의 `source` 가 이름마다 journal 이벤트를 돌려준다. fixture 는 그 이벤트를 서버 projection(`Server_keeper_chat_agui_projection.project`)에 넣어 나온 frame 이다. 값을 손으로 옮겨 적지 않으므로 서버와 어긋나지 않는다. `masc.MASC_EVENT` 는 journal 이 아니라 `/ag-ui/events` 가 `Ag_ui.of_custom` 으로 만든다.
+  - CUSTOM 이름: `test/keeper_chat_wire/custom_name_sources.ml` 의 `source` 가 이름마다 journal 이벤트를 돌려준다. fixture 는 그 이벤트를 서버 projection(`Server_keeper_chat_agui_projection.project`)에 넣어 나온 frame 이다(`custom_name_cases.ml`). 값을 손으로 옮겨 적지 않으므로 서버와 어긋나지 않는다. `masc.MASC_EVENT` 는 journal 이 아니라 `/ag-ui/events` 가 `Ag_ui.of_custom` 으로 만든다.
+    - projection 은 live·재생 길처럼 임시 base path 의 첨부 store 에서 meta 를 읽는다. `masc.KEEPER_ATTACHMENT` 는 고정 PNG 를 store 에 넣고(`Attachment_store.put ~now`) 그 id 를 쓴다. frame 에 store meta(`sha256`)가 없으면 생성기가 멈춘다. store 에 meta 가 없을 때 projection 이 만드는 모양은 fixture 에 두지 않는다.
+    - 턴 밖의 첨부(run 없음, `runId` 없음)도 projection 의 frame 으로 둔다(`projected masc.KEEPER_ATTACHMENT before RUN_STARTED (no run_id)`).
+    - 손으로 쓴 case 는 option 조합(`runId` 없음, null 값 등)만 남긴다. projection 이 같은 frame 을 만드는 손 case 는 두지 않는다.
   - 목록: fixture 생성기가 이름과 frame 종류를 ATD 에서 읽는다(atd-native-gen 과 같은 `Native_ir`). 어느 frame 종류도 쓰지 않는 case 목록이면 생성기가 실패하고, `check` 의 fixture 규칙이 깨진다.
 - 시험은 둘이다.
   - frame 시험: frame 마다 자기 `type` 정의와 `Event` 로 검사한다.
@@ -494,6 +497,7 @@ related: []
      - 셋째 PR: 순서 검사기와 기록한 응답 6개.
      - 넷째 PR: TUI 가 응답 머리가 아니라 run 끝에서 stream 을 닫는다.
      - 다섯째 PR: run 끝을 보내는 모든 길이 journal 에 열린 채 남은 item 을 먼저 닫는다(#55930·#55963 리뷰 P2). 기록한 응답에 「끊긴 턴 뒤 큐 취소」를 더한다.
+     - 여섯째 PR: 첨부 fixture 를 store meta 길로 만들고, projection 과 같은 손 case 를 지운다(#55964 리뷰 P2·P3-2).
      - TUI `fleet_store` 는 run 끝(`Chunk_turn_done`·`Chunk_run_cancelled`·`Chunk_error`)에서 stream 을 닫는다. 응답 머리의 끝 상태(`Succeeded`·`Failed`·`Cancelled`)로는 닫지 않으므로, 끝난 operation 에 붙어도 재생 frame 과 실패 메시지를 받는다. 이 RFC 전에는 머리로 닫았다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**

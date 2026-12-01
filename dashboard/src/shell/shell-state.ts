@@ -713,6 +713,9 @@ let inflightHitlEpoch: number | null = null
 const inflightHitlSources = new Set<HitlSourceKey>()
 const hitlIncidentLastSig = new Map<string, string>()
 let hitlParsersPromise: Promise<typeof import('./hitl-parsers')> | null = null
+// Event-driven reads skip a rejected source until an explicit retry succeeds
+// or the session changes. Other sources retain their own credentials outcome.
+const rejectedHitlSources = new Map<HitlSourceKey, number>()
 
 type HitlParsersLoadResult =
   | { readonly ok: true; readonly parsers: typeof import('./hitl-parsers') }
@@ -744,13 +747,19 @@ export async function refreshPendingHitl(
   opts?: { readonly timeoutMs?: number; readonly sources?: readonly HitlSourceKey[] },
 ): Promise<void> {
   const startEpoch = currentSessionEpoch()
+  const session = authSession.peek()
+  const scoped = opts?.sources?.length ? opts.sources : undefined
+  // Multi-account refreshes use planning as their only bridged source.
+  const effectiveScope = scoped && session.kind === 'multi_account_signed_in'
+    ? (['planning'] as const) : scoped
+  const admitted = effectiveScope?.filter(key => rejectedHitlSources.get(key) !== startEpoch)
+  if (admitted?.length === 0 && canAccessMemberWorkspace(session)) return
   const carriedSources =
     hitlAbortCtrl !== null && inflightHitlEpoch === startEpoch
       ? Array.from(inflightHitlSources)
       : []
   hitlAbortCtrl?.abort()
   const seq = ++hitlRefreshSeq
-  const session = authSession.peek()
   if (!canAccessMemberWorkspace(session)) {
     hitlAbortCtrl = null
     inflightHitlEpoch = null
@@ -768,8 +777,8 @@ export async function refreshPendingHitl(
   }
   const sessionKind = session.kind
   const requestedSources =
-    opts?.sources && opts.sources.length > 0
-      ? new Set<HitlSourceKey>([...carriedSources, ...opts.sources])
+    admitted
+      ? new Set<HitlSourceKey>([...carriedSources, ...admitted])
       : new Set<HitlSourceKey>(ALL_HITL_SOURCES)
   inflightHitlSources.clear()
   if (sessionKind === 'multi_account_signed_in') {
@@ -827,6 +836,7 @@ export async function refreshPendingHitl(
       if (!isCurrent()) return
       batch(() => {
         if (planRes.ok) {
+          rejectedHitlSources.delete('planning')
           if (!parsersRes.ok) {
             setHitlSourceState('planning', { kind: 'failed', message: parsersRes.message })
             recordHitlIncidentOnce('planning', 'Goal confirmation decoder unavailable', parsersRes.message)
@@ -848,6 +858,7 @@ export async function refreshPendingHitl(
           planRes.error.kind !== 'epoch_stale'
           && planRes.error.kind !== 'aborted'
         ) {
+          if (planRes.error.kind === 'unauthorized') rejectedHitlSources.set('planning', startEpoch)
           setHitlSourceState('planning', { kind: 'failed', message: planRes.error.message })
           recordHitlIncidentOnce(
             'planning',
@@ -878,6 +889,7 @@ export async function refreshPendingHitl(
       if (!isCurrent()) return
       batch(() => {
         if (approvalsRes.ok && parsersRes) {
+          rejectedHitlSources.delete('approvals')
           if (!parsersRes.ok) {
             setHitlSourceState('approvals', { kind: 'failed', message: parsersRes.message })
             recordHitlIncidentOnce('approvals', 'Tool approval decoder unavailable', parsersRes.message)
@@ -905,6 +917,7 @@ export async function refreshPendingHitl(
           && approvalsRes.error.kind !== 'epoch_stale'
           && approvalsRes.error.kind !== 'aborted'
         ) {
+          if (approvalsRes.error.kind === 'unauthorized') rejectedHitlSources.set('approvals', startEpoch)
           setHitlSourceState('approvals', { kind: 'failed', message: approvalsRes.error.message })
           recordHitlIncidentOnce(
             'approvals',
@@ -923,6 +936,7 @@ export async function refreshPendingHitl(
       if (!isCurrent()) return
       batch(() => {
         if (asksRes.ok && parsersRes) {
+          rejectedHitlSources.delete('asks')
           if (!parsersRes.ok) {
             setHitlSourceState('asks', { kind: 'failed', message: parsersRes.message })
             recordHitlIncidentOnce('asks', 'Keeper asks decoder unavailable', parsersRes.message)
@@ -949,6 +963,7 @@ export async function refreshPendingHitl(
           && asksRes.error.kind !== 'epoch_stale'
           && asksRes.error.kind !== 'aborted'
         ) {
+          if (asksRes.error.kind === 'unauthorized') rejectedHitlSources.set('asks', startEpoch)
           setHitlSourceState('asks', { kind: 'failed', message: asksRes.error.message })
           recordHitlIncidentOnce(
             'asks',
@@ -967,6 +982,7 @@ export async function refreshPendingHitl(
       if (!isCurrent()) return
       batch(() => {
         if (gateRes.ok && parsersRes) {
+          rejectedHitlSources.delete('gate')
           if (!parsersRes.ok) {
             setHitlSourceState('gate', { kind: 'failed', message: parsersRes.message })
             recordHitlIncidentOnce('gate', 'Channel gate decoder unavailable', parsersRes.message)
@@ -999,6 +1015,7 @@ export async function refreshPendingHitl(
           && gateRes.error.kind !== 'epoch_stale'
           && gateRes.error.kind !== 'aborted'
         ) {
+          if (gateRes.error.kind === 'unauthorized') rejectedHitlSources.set('gate', startEpoch)
           setHitlSourceState('gate', { kind: 'failed', message: gateRes.error.message })
           recordHitlIncidentOnce(
             'gate',
@@ -1017,6 +1034,7 @@ export async function refreshPendingHitl(
       if (!isCurrent()) return
       batch(() => {
         if (planRes.ok && parsersRes) {
+          rejectedHitlSources.delete('planning')
           if (!parsersRes.ok) {
             setHitlSourceState('planning', { kind: 'failed', message: parsersRes.message })
             recordHitlIncidentOnce('planning', 'Goal confirmation decoder unavailable', parsersRes.message)
@@ -1040,6 +1058,7 @@ export async function refreshPendingHitl(
           && planRes.error.kind !== 'epoch_stale'
           && planRes.error.kind !== 'aborted'
         ) {
+          if (planRes.error.kind === 'unauthorized') rejectedHitlSources.set('planning', startEpoch)
           setHitlSourceState('planning', { kind: 'failed', message: planRes.error.message })
           recordHitlIncidentOnce(
             'planning',
@@ -1058,6 +1077,7 @@ export async function refreshPendingHitl(
       if (!isCurrent()) return
       batch(() => {
         if (verifRes.ok && parsersRes) {
+          rejectedHitlSources.delete('verification')
           if (!parsersRes.ok) {
             setHitlSourceState('verification', { kind: 'failed', message: parsersRes.message })
             recordHitlIncidentOnce('verification', 'Verification decoder unavailable', parsersRes.message)
@@ -1103,6 +1123,7 @@ export async function refreshPendingHitl(
           && verifRes.error.kind !== 'epoch_stale'
           && verifRes.error.kind !== 'aborted'
         ) {
+          if (verifRes.error.kind === 'unauthorized') rejectedHitlSources.set('verification', startEpoch)
           setHitlSourceState('verification', { kind: 'failed', message: verifRes.error.message })
           recordHitlIncidentOnce(
             'verification',
@@ -1348,6 +1369,9 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
   const unsubEpoch = sessionEpoch.subscribe((epoch) => {
     if (epoch === lastEpoch) return
     lastEpoch = epoch
+    // An epoch change means sign-out/rotation/observer state changed; the
+    // credential may now be valid, so release the suppression mark.
+    rejectedHitlSources.clear()
     if (hitlDebounceTimer) {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null
@@ -1413,6 +1437,7 @@ export function resetShellStateForTests(): void {
   inflightHitlEpoch = null
   inflightHitlSources.clear()
   hitlIncidentLastSig.clear()
+  rejectedHitlSources.clear()
   for (const id of [...shellToastTimers.keys()]) {
     clearShellToastTimer(id)
   }

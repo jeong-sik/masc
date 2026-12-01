@@ -381,6 +381,7 @@ let append_signal config signal =
     Dated_jsonl.append (signal_store config) (wake_signal_to_yojson signal);
     Ok ()
   with
+  | Fs_compat.Append_io_error { detail; _ } -> Error detail
   | Sys_error msg -> Error msg
   | Unix.Unix_error (err, fn, arg) ->
     Error

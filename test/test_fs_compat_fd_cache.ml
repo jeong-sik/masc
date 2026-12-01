@@ -1530,7 +1530,7 @@ let descriptor_limit_probe dir =
   let outcome =
     match Fs_compat.append_jsonl (numbered_path dir (cache_bound + 1)) (`Int 0) with
     | () -> Ok ()
-    | exception Sys_error message -> Error message
+    | exception Fs_compat.Append_io_error { detail; _ } -> Error detail
   in
   Atomic.set release true;
   Thread.join holder;

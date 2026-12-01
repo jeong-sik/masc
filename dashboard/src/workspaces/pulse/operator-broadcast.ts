@@ -1,13 +1,20 @@
 import { html } from 'htm/preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
+import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
 import { DialogOverlay } from '../../components/common/dialog'
 import { authSession, currentSessionEpoch, sessionEpoch, type AuthSession } from '../../core/auth'
 
 type BrowserSession = Extract<AuthSession, { kind: 'multi_account_signed_in' }>
 type Preview = { token: string; message: string }
 type Intent = 'preview' | 'confirm' | 'deny'
-type BroadcastReceipt = { kind: 'recorded' | 'unknown'; text: string }
+type BroadcastReceipt = { kind: 'recorded' | 'rejected' | 'unknown'; text: string }
+
+const mentionRejectionCopy: Record<BroadcastMentionRejectionReason, string> = {
+  target_not_configured: '해당 이름의 Keeper가 설정되어 있지 않습니다.',
+  invalid_target: '멘션한 Keeper 이름이 올바르지 않습니다.',
+  invalid_request: '멘션 요청 형식이 올바르지 않습니다.',
+}
 
 function canBroadcast(session: AuthSession): session is BrowserSession {
   return session.kind === 'multi_account_signed_in' && session.role === 'admin' && !session.readsSharedSource
@@ -67,10 +74,18 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         if (!current()) return
         if (!receipt.ok || receipt.value.decision !== intent) throw new Error('broadcast confirmation missing')
         const response = receipt.value
-        if (intent === 'deny') {
-          if (response.status !== 'ok') throw new Error('broadcast cancellation missing')
+        if (response.decision === 'deny') {
           setPreview(null)
           setOpen(false)
+          return
+        }
+        if (response.status === 'error') {
+          const { mention, mention_delivery } = response.result.result
+          const target = mention === null ? '멘션' : `@${mention} 멘션`
+          setResult({
+            kind: 'rejected',
+            text: `방송이 저장됐습니다. ${target} 전달이 거절됐습니다. ${mentionRejectionCopy[mention_delivery.reason]}`,
+          })
         } else {
           setResult({
             kind: 'recorded',
@@ -78,8 +93,8 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
               ? '방송이 저장됐습니다. 멘션 전달은 대기 중입니다.'
               : '방송이 저장됐습니다. 수신 Keeper의 대화에서 확인할 수 있습니다.',
           })
-          setDraft('')
         }
+        setDraft('')
       }
     } catch {
       if (!current()) return
@@ -144,7 +159,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
           ></textarea>
         `}
         ${error && html`<p class="ap-error" role="alert">${error}</p>`}
-        ${result && html`<p role=${result.kind === 'unknown' ? 'alert' : 'status'}>${result.text}</p>`}
+        ${result && html`<p role=${result.kind === 'recorded' ? 'status' : 'alert'}>${result.text}</p>`}
         <div class="mt-4 flex justify-end gap-2" aria-busy=${busy}>
           <button type="button" class="btn-ghost" disabled=${busy} onClick=${close}>
             ${result ? '닫기' : '취소'}

@@ -133,6 +133,43 @@ describe('Operator broadcast in Fleet Pulse', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('reports a committed broadcast whose mention was rejected without offering a resend', async () => {
+    const message = 'Check @misspelled-keeper'
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse(message))
+      .mockResolvedValueOnce(Response.json({
+        status: 'error',
+        decision: 'confirm',
+        tool_name: 'masc_broadcast',
+        result: {
+          tool_name: 'masc_broadcast',
+          result: {
+            ok: false,
+            request_id: 'wmsg-test',
+            seq: 42,
+            mention: 'misspelled-keeper',
+            mention_delivery: { kind: 'rejected', reason: 'target_not_configured' },
+          },
+        },
+      }))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast(message)
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '방송 보내기' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('방송이 저장됐습니다')
+    expect(alert).toHaveTextContent('@misspelled-keeper 멘션 전달이 거절됐습니다')
+    expect(alert).toHaveTextContent('해당 이름의 Keeper가 설정되어 있지 않습니다')
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+    expect(screen.getByRole('textbox', { name: '메시지' })).toHaveValue('')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the preview visible after a lost confirmation receipt without resending', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(previewResponse('check delivery'))

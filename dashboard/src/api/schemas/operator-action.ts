@@ -13,12 +13,14 @@ import {
   boolean,
   literal,
   nonEmpty,
+  nullable,
   object,
   optional,
   picklist,
   pipe,
   string,
   unknown,
+  variant,
   type BaseIssue,
   type InferOutput,
 } from 'valibot'
@@ -70,10 +72,32 @@ export function parseOperatorBroadcastPreview(data: unknown) {
   )
 }
 
-const OperatorBroadcastConfirmationSchema = object({
-  status: picklist(['ok', 'deferred']),
-  decision: picklist(['confirm', 'deny']),
-})
+const BroadcastMentionRejectionReasonSchema = picklist([
+  'target_not_configured',
+  'invalid_target',
+  'invalid_request',
+])
+
+export type BroadcastMentionRejectionReason = InferOutput<typeof BroadcastMentionRejectionReasonSchema>
+
+const OperatorBroadcastConfirmationSchema = variant('status', [
+  object({ status: literal('ok'), decision: picklist(['confirm', 'deny']) }),
+  object({ status: literal('deferred'), decision: literal('confirm') }),
+  object({
+    status: literal('error'),
+    decision: literal('confirm'),
+    result: object({
+      tool_name: literal('masc_broadcast'),
+      result: object({
+        mention: nullable(string()),
+        mention_delivery: object({
+          kind: literal('rejected'),
+          reason: BroadcastMentionRejectionReasonSchema,
+        }),
+      }),
+    }),
+  }),
+])
 
 export function parseOperatorBroadcastConfirmation(data: unknown) {
   return parseOrThrow(

@@ -448,12 +448,19 @@ let test_runtime_assignment_writer_updates_runtime_toml () =
      with
      | Ok _receipt -> ()
      | Error msg -> Alcotest.failf "set_runtime_id_for_keeper failed: %s" msg);
-    Alcotest.(check bool)
-      "runtime.toml assignment rewritten"
-      true
-      (string_contains
-         (Fs_compat.load_file path)
-         "\"routingtest\" = \"runpod_mtp.qwen\"");
+    let config =
+      match Runtime_toml.parse_file path with
+      | Ok config -> config
+      | Error _ -> Alcotest.fail "assignment write produced invalid runtime.toml"
+    in
+    Alcotest.(check (option string))
+      "runtime.toml stores the new assignment"
+      (Some "runpod_mtp.qwen")
+      (List.assoc_opt "routingtest" config.keeper_assignments);
+    Alcotest.(check (option string))
+      "runtime.toml preserves the other keeper's assignment"
+      (Some "openai.gpt")
+      (List.assoc_opt "budgettest" config.keeper_assignments);
     Alcotest.(check (option string))
       "in-process assignment cache refreshed"
       (Some "runpod_mtp.qwen")

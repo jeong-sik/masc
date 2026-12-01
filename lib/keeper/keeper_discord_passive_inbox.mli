@@ -9,6 +9,7 @@ type scope =
   | Before of { conversation_id : string; trigger_message_id : string }
 
 type receipt = Retained | Already_pending
+type replay_outcome = Replayed | Owner_changed
 
 val event_id : conversation_id:string -> message_id:string -> item -> string
 (** Identity shared by the transcript and ingress replay for this item. *)
@@ -62,9 +63,9 @@ val replay_if_owned :
   keeper_name:string ->
   scope:scope ->
   current_owner:(unit -> bool) ->
-  (unit, string) result
+  (replay_outcome, string) result
 (** Replay only while the owner still matches. The check runs under the same
-    lock as transcript purge. A changed owner is skipped. *)
+    lock as transcript purge. [Owner_changed] means the replay was skipped. *)
 
 val pending_keepers : base_path:string -> (string list, string) result
 (** Keepers with durable receipts or redacted admissions awaiting a storage retry. An unreadable store returns an error. *)

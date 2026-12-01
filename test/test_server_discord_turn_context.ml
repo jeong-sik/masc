@@ -665,6 +665,10 @@ let try_retain_reaction ~base_path ~message_id ~user_id ~emoji content =
 let test_message_and_reaction_receipts_keep_distinct_scopes () =
   with_transcript "discord-passive-item-scopes" (fun base_path ->
     let message_id = "101" in
+    check bool "an invalid reaction cannot leave a pending receipt" true
+      (Result.is_error
+         (try_retain_reaction ~base_path ~message_id ~user_id:reactor ~emoji:" " "invalid"));
+    check (list string) "validation precedes durable admission" [] (ok (Inbox.pending_keepers ~base_path));
     let retain ?(user_id = reactor) ?(target = message_id) emoji content =
       try_retain_reaction ~base_path ~message_id:target ~user_id ~emoji content |> ok
     in

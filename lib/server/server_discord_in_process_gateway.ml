@@ -1114,7 +1114,8 @@ let retain_reaction ~(resolution : State.keeper_binding_resolution) ~base_dir
 let replay_passive ~base_dir ~keeper_name ~current_owner ~scope observed =
   match Keeper_discord_passive_inbox.replay_if_owned ~base_path:base_dir
           ~keeper_name ~scope ~current_owner with
-  | Ok () -> Discord_observability.record_ambient observed
+  | Ok Keeper_discord_passive_inbox.Replayed -> Discord_observability.record_ambient observed
+  | Ok Owner_changed -> ()
   | Error detail ->
     Log.Server.error "discord passive replay failed (keeper=%s): %s" keeper_name detail;
     Discord_observability.record_ambient Discord_observability.Ambient_record_failed
@@ -1332,7 +1333,7 @@ let replay_pending_passive ~base_dir =
            Keeper_discord_passive_inbox.replay_if_owned ~base_path:base_dir
              ~keeper_name ~scope:All ~current_owner
          with
-         | Ok () -> ()
+         | Ok (Keeper_discord_passive_inbox.Replayed | Owner_changed) -> ()
          | Error detail ->
            Log.Server.warn "discord passive replay failed (keeper=%s): %s"
              keeper_name detail)

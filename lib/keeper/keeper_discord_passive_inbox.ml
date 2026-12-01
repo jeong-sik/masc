@@ -9,6 +9,7 @@ type scope =
   | Before of { conversation_id : string; trigger_message_id : string }
 
 type receipt = Retained | Already_pending
+type replay_outcome = Replayed | Owner_changed
 
 type payload =
   { surface : Surface_ref.t
@@ -214,7 +215,7 @@ let payload_of_string raw =
     let* reaction_emoji =
       match List.assoc_opt "reaction_emoji" fields with
       | Some `Null -> Ok None
-      | Some (`String emoji) when emoji <> "" -> Ok (Some emoji)
+      | Some (`String emoji) -> Ok (Some emoji)
       | None | Some _ -> Error "invalid passive receipt reaction emoji"
     in
     Ok { surface; author_id; display_name; content; reaction_emoji }
@@ -231,12 +232,12 @@ let check_coordinates ~conversation_id ~message_id surface =
     Error "passive receipt coordinates do not match its Discord surface"
 ;;
 
-let check_item = function
+let check_item ~message_id = function
   | Message -> Ok ()
   | Reaction { user_id; emoji } ->
-    if Keeper_passive_context.is_message_id user_id && emoji <> ""
-    then Ok ()
-    else Error "invalid passive reaction identity"
+    if Keeper_passive_context.is_message_id user_id
+    then Keeper_chat_store_row_codec.check_reaction { emoji; reacted_message_id = message_id }
+    else Error "a passive reaction needs a Discord user id"
 ;;
 
 let check_keeper keeper_name =
@@ -336,7 +337,7 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~record_attention
   let* () = check_keeper keeper_name in
   let* () = check_coordinates ~conversation_id ~message_id payload.surface in
   let item = item_of_payload payload in
-  let* () = check_item item in
+  let* () = check_item ~message_id item in
   let identity = event_id ~conversation_id ~message_id item in
   Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name (fun () ->
     match Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name () with
@@ -424,7 +425,7 @@ let pending_of_row stmt =
     let* payload = payload_of_string encoded in
     let* () = check_coordinates ~conversation_id ~message_id payload.surface in
     let item = item_of_payload payload in
-    let* () = check_item item in
+    let* () = check_item ~message_id item in
     if String.equal stored_identity (event_id ~conversation_id ~message_id item)
     then Ok { sequence; conversation_id; message_id; identity = stored_identity; payload; encoded }
     else Error "passive receipt identity does not match its payload"
@@ -544,7 +545,7 @@ let finish_step f =
 let replay_if_owned ~base_path ~keeper_name ~scope ~current_owner =
   let* () = check_keeper keeper_name in
   Cross_context_mutex.with_lock (replay_owner ~base_path ~keeper_name).mutex (fun () ->
-    if not (current_owner ()) then Ok ()
+    if not (current_owner ()) then Ok Owner_changed
     else (
       let retried = finish_step (fun () -> retry_unstored ~base_path ~keeper_name ~scope) in
       let* pending = read_pending ~base_path ~keeper_name ~scope in
@@ -564,11 +565,13 @@ let replay_if_owned ~base_path ~keeper_name ~scope ~current_owner =
       let* () = retried in
       let settled = finish_step (fun () -> settle ~base_path ~keeper_name (List.rev confirmed)) in
       let* () = projection in
-      settled))
+      let* () = settled in
+      Ok Replayed))
 ;;
 
 let replay ~base_path ~keeper_name ~scope =
   replay_if_owned ~base_path ~keeper_name ~scope ~current_owner:(fun () -> true)
+  |> Result.map (function Replayed | Owner_changed -> ())
 ;;
 
 let pending_keepers ~base_path =

@@ -1,12 +1,12 @@
 (** The routes of an account server that show the records of another
     installation (RFC accounts-read-a-running-installation 3.5).
 
-    When [config.json] has a [shared_source], a member who reads the Board or
-    the wiki reads the hearths and wiki pages that the operator of that
-    installation chose, through {!Shared_source}, and never those of this
-    server's own base path. The wiki log, lint and writes are not shown. A
-    route that would read a published artifact or an attachment of that base
-    path has no relay yet. Both answer {!closed}.
+    When [config.json] has a [shared_source], a member who reads the Board,
+    the wiki or published artifacts reads the hearths, wiki pages and artifacts
+    that the operator of that installation chose, through {!Shared_source}, and
+    never those of this server's own base path. The wiki log, lint and writes
+    are not shown. A route that would read an attachment of that base path has
+    no relay yet. Both answer {!closed}.
 
     A handler asks nothing of the installation before [with_member] has run
     it, and sends nothing of the request except what {!Shared_source} lists. It
@@ -81,8 +81,24 @@ val wiki_page
   -> with_member:with_member
   -> Http_server_eio.request_handler
 
+(** [GET /api/v1/published-artifacts] asks [/api/v1/shared/artifacts]. *)
+val artifacts
+  :  Shared_source.t
+  -> clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> with_member:with_member
+  -> Http_server_eio.request_handler
+
+(** The artifact whose id follows [prefix] in the path, with its [revision]
+    query. A [revision] that is not a positive integer answers as the account
+    server's own artifact read does, and the installation is not asked. *)
+val artifact
+  :  prefix:string
+  -> Shared_source.t
+  -> clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> with_member:with_member
+  -> Http_server_eio.request_handler
+
 (** 404 [{"error":"not_shared"}] for a member. The route reads the wiki log or
-    lint, writes a wiki page, or would read a published artifact or an
-    attachment of this server's own base path, none of which an account server
-    with a [shared_source] shows. *)
+    lint, writes a wiki page, or would read an attachment of this server's own
+    base path, none of which an account server with a [shared_source] shows. *)
 val closed : with_member:with_member -> Http_server_eio.request_handler

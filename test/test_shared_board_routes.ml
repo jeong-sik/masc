@@ -826,6 +826,13 @@ let test_the_account_server_reads_this_installation () =
     | Some request -> request
     | None -> fail "the chosen page name was refused"
   in
+  let the_artifact =
+    match
+      Shared_source.artifact ~revision:None ~id:installation.chosen_artifact_id
+    with
+    | Some request -> request
+    | None -> fail "the chosen artifact id was refused"
+  in
   let a_wiki_search =
     match
       Shared_source.wiki_search ~query:(fun name ->
@@ -850,6 +857,8 @@ let test_the_account_server_reads_this_installation () =
     ; Shared_source.wiki_pages ~query:no_query
     ; the_wiki_page
     ; a_wiki_search
+    ; Shared_source.artifacts
+    ; the_artifact
     ];
   check
     int
@@ -927,6 +936,16 @@ let test_the_account_server_reads_this_installation () =
     [ "the chosen page is listed", Shared_source.wiki_pages ~query:no_query
     ; "the chosen page", the_wiki_page
     ; "a search finds the chosen page", a_wiki_search
+    ];
+  List.iter
+    (fun (label, request) ->
+       check
+         bool
+         label
+         true
+         (contains (answer label request) installation.chosen_artifact_id))
+    [ "the chosen artifact is listed", Shared_source.artifacts
+    ; "the chosen artifact", the_artifact
     ];
   let before_the_rotation = copy_of_the_token "shared-reader.before-rotation" in
   (match Auth_login.mint_shared_reader ~base_path:installation.base_path with

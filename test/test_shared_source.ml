@@ -278,6 +278,37 @@ let test_ids_that_are_not_ids () =
     ]
 ;;
 
+let an_artifact_id = "artifact-" ^ String.make 32 'a'
+
+let test_the_artifact_questions () =
+  let target request = S.target_of_request request in
+  Alcotest.(check string) "the list" "/api/v1/shared/artifacts" (target S.artifacts);
+  Alcotest.(check string)
+    "a document"
+    ("/api/v1/shared/artifacts/" ^ an_artifact_id)
+    (target (asked "a document" (S.artifact ~revision:None ~id:an_artifact_id)));
+  Alcotest.(check string)
+    "a document of a revision"
+    ("/api/v1/shared/artifacts/" ^ an_artifact_id ^ "?revision=2")
+    (target
+       (asked "a revision" (S.artifact ~revision:(Some 2) ~id:an_artifact_id)));
+  List.iter
+    (fun id ->
+       Alcotest.(check bool)
+         (Printf.sprintf "artifact %S" id)
+         true
+         (Option.is_none (S.artifact ~revision:None ~id)))
+    [ ""
+    ; ".."
+    ; "artifact-1"
+    ; "artifact-" ^ String.make 32 'A'
+    ; "artifact-" ^ String.make 31 'a'
+    ; "artifact-" ^ String.make 33 'a'
+    ; an_artifact_id ^ "/x"
+    ; an_artifact_id ^ "?revision=1"
+    ]
+;;
+
 (* The search words are [q], or [query] without a [q]; with no words nothing is
    asked. *)
 let test_the_search_words () =
@@ -435,6 +466,12 @@ let test_what_an_answer_means () =
           , "{}"
           , S.wiki_pages ~query
           , "unavailable" )
+        ; ( "an artifact that is not there"
+          , 404
+          , "{}"
+          , asked "an artifact" (S.artifact ~revision:None ~id:an_artifact_id)
+          , "no such record" )
+        ; "an artifact list with no route", 404, "{}", S.artifacts, "unavailable"
         ; ( "a broken installation"
           , 500
           , {|{"error":"installation-detail"}|}
@@ -443,6 +480,31 @@ let test_what_an_answer_means () =
         ; "a 302 without a Location", 302, "{}", S.board_hearths, "unavailable"
         ; "an answer that is not JSON", 200, "installation-detail", post, "unavailable"
         ]))
+;;
+
+(* The installation publishes a body of up to
+   [Tool_blob_store.max_served_bytes], and the JSON writer makes two bytes of a
+   newline, so a document of 17 MiB of newlines is an answer of more than
+   32 MiB. A list keeps the limit of 32 MiB. *)
+let test_a_document_longer_than_other_answers_is_read () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      let content = String.make (17 * 1024 * 1024) '\n' in
+      let body = Yojson.Safe.to_string (`Assoc [ "content", `String content ]) in
+      Stub.answers origin (fun (_ : string) -> 200, body);
+      let read request =
+        match S.fetch source ~clock request with
+        | Ok json ->
+          let read_content = Yojson.Safe.Util.(to_string (member "content" json)) in
+          if String.equal read_content content then "the whole body" else "another body"
+        | Error _ as error -> outcome error
+      in
+      Alcotest.(check string)
+        "a document"
+        "the whole body"
+        (read (asked "an artifact" (S.artifact ~revision:None ~id:an_artifact_id)));
+      Alcotest.(check string) "a list" "unavailable" (read S.artifacts)))
 ;;
 
 (* The bearer goes to the configured origin only: a redirect to another
@@ -504,12 +566,15 @@ let () =
       , [ Alcotest.test_case "only listed names" `Quick test_only_listed_names_are_asked
         ; Alcotest.test_case "ids that are not ids" `Quick test_ids_that_are_not_ids
         ; Alcotest.test_case "the search words" `Quick test_the_search_words
+        ; Alcotest.test_case "the artifact questions" `Quick test_the_artifact_questions
         ] )
     ; ( "answers"
       , [ Alcotest.test_case "what is sent" `Quick test_what_the_installation_is_sent
         ; Alcotest.test_case "token read each time" `Quick test_the_token_is_read_for_each_request
         ; Alcotest.test_case "no token" `Quick test_nothing_is_sent_without_a_token
         ; Alcotest.test_case "statuses" `Quick test_what_an_answer_means
+        ; Alcotest.test_case "a long document" `Quick
+            test_a_document_longer_than_other_answers_is_read
         ; Alcotest.test_case "redirect" `Quick test_a_redirect_is_not_followed
         ; Alcotest.test_case "down" `Quick test_an_installation_that_is_down
         ] )

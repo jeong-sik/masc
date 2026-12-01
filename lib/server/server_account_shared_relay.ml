@@ -1,6 +1,7 @@
 (* See the interface. *)
 
 module Http = Http_server_eio
+module Published = Server_routes_http_routes_published_artifacts
 
 type with_member = Httpun.Request.t -> Http_reqd.t -> (unit -> unit) -> unit
 
@@ -35,13 +36,27 @@ let answer ~request reqd = function
     respond_error ~status:`Bad_gateway ~request reqd unavailable_code
 ;;
 
-(* [question] makes the request for the installation, or [None] when the path
-   names no record that can exist. *)
+(* What a member's request asks of the installation. *)
+type question =
+  | Ask of Shared_source.request
+  | No_record  (** The path names no record that can exist. *)
+  | Refused of Httpun.Status.t * Yojson.Safe.t
+      (** The account server's own route refuses the request; the member is
+          answered as it answers, and the installation is not asked. *)
+
+(* A path that names no record yields no request. *)
+let record = function
+  | Some request -> Ask request
+  | None -> No_record
+;;
+
 let relay source ~clock ~with_member question request reqd =
   with_member request reqd (fun () ->
     match question request with
-    | None -> respond_error ~status:`Not_found ~request reqd not_found_code
-    | Some asked -> answer ~request reqd (Shared_source.fetch source ~clock asked))
+    | Ask asked -> answer ~request reqd (Shared_source.fetch source ~clock asked)
+    | No_record -> respond_error ~status:`Not_found ~request reqd not_found_code
+    | Refused (status, body) ->
+      Http.Response.json_value ~status ~request ~extra_headers:no_store body reqd)
 ;;
 
 let id_after ~prefix request =
@@ -50,50 +65,68 @@ let id_after ~prefix request =
 
 let board_posts source ~clock ~with_member =
   relay source ~clock ~with_member (fun request ->
-    Some (Shared_source.board_posts ~query:(Server_utils.query_param request)))
+    Ask (Shared_source.board_posts ~query:(Server_utils.query_param request)))
 ;;
 
 let board_post ~prefix source ~clock ~with_member =
   relay source ~clock ~with_member (fun request ->
-    Option.bind (id_after ~prefix request) (fun post_id ->
-      Shared_source.board_post ~query:(Server_utils.query_param request) ~post_id))
+    record
+      (Option.bind (id_after ~prefix request) (fun post_id ->
+         Shared_source.board_post ~query:(Server_utils.query_param request) ~post_id)))
 ;;
 
 let wiki_pages source ~clock ~with_member =
   relay source ~clock ~with_member (fun request ->
-    Some (Shared_source.wiki_pages ~query:(Server_utils.query_param request)))
+    Ask (Shared_source.wiki_pages ~query:(Server_utils.query_param request)))
 ;;
 
-(* A search with no words answers as the account server's own wiki search
-   does, and the installation is not asked. *)
-let wiki_search source ~clock ~with_member request reqd =
-  with_member request reqd (fun () ->
+let wiki_search source ~clock ~with_member =
+  relay source ~clock ~with_member (fun request ->
     match Shared_source.wiki_search ~query:(Server_utils.query_param request) with
-    | Some asked -> answer ~request reqd (Shared_source.fetch source ~clock asked)
+    | Some asked -> Ask asked
     | None ->
       let status, body = Server_dashboard_http_wiki.search_without_words in
-      Http.Response.json_value ~status ~request ~extra_headers:no_store body reqd)
+      Refused (status, body))
 ;;
 
 let wiki_page ~prefix source ~clock ~with_member =
   relay source ~clock ~with_member (fun request ->
-    Option.bind (id_after ~prefix request) (fun slug -> Shared_source.wiki_page ~slug))
+    record
+      (Option.bind (id_after ~prefix request) (fun slug -> Shared_source.wiki_page ~slug)))
+;;
+
+let artifacts source ~clock ~with_member =
+  relay source ~clock ~with_member (fun (_ : Httpun.Request.t) ->
+    Ask Shared_source.artifacts)
+;;
+
+let artifact ~prefix source ~clock ~with_member =
+  relay source ~clock ~with_member (fun request ->
+    match Published.parse_revision (Server_utils.query_param request "revision") with
+    | Error error ->
+      let body, status = Published.error_response error in
+      Refused (status, body)
+    | Ok revision ->
+      record
+        (Option.bind (id_after ~prefix request) (fun id ->
+           Shared_source.artifact ~revision ~id)))
 ;;
 
 let board_hearths source ~clock ~with_member =
   relay source ~clock ~with_member (fun (_ : Httpun.Request.t) ->
-    Some Shared_source.board_hearths)
+    Ask Shared_source.board_hearths)
 ;;
 
 let board_sub_boards source ~clock ~with_member =
   relay source ~clock ~with_member (fun (_ : Httpun.Request.t) ->
-    Some Shared_source.board_sub_boards)
+    Ask Shared_source.board_sub_boards)
 ;;
 
 let board_sub_board ~prefix source ~clock ~with_member =
   relay source ~clock ~with_member (fun request ->
-    Option.bind (id_after ~prefix request) (fun sub_board_id ->
-      Shared_source.board_sub_board ~sub_board_id))
+    record
+      (Option.bind (id_after ~prefix request) (fun sub_board_id ->
+         Shared_source.board_sub_board ~sub_board_id)))
 ;;
 
 let closed ~with_member request reqd =

@@ -794,7 +794,7 @@ let append_jsonl (path : string) (json : Yojson.Safe.t) : unit =
     let buf = Buffer.create 256 in
     Yojson.Safe.to_buffer buf json;
     Buffer.add_char buf '\n';
-    append_lines_unix path (Buffer.contents buf)
+    append_lines_unix_typed path (Buffer.contents buf)
   in
   (* Keep the path lock and cached-descriptor lease wholly inside the job.
      The joined result is also the caller's commit-acknowledgement boundary:
@@ -809,7 +809,7 @@ let append_jsonl_rows (path : string) (rows : string) : unit =
   test_exec_home_guard ~op:"append_jsonl_rows" path;
   let write () =
     mkdir_p_unix (Stdlib.Filename.dirname path);
-    append_lines_unix path rows
+    append_lines_unix_typed path rows
   in
   (* The same boundary as [append_jsonl]: the joined result is the caller's
      commit acknowledgement, with no cancellation check after the write. *)
@@ -830,7 +830,7 @@ let append_jsonl_batch (path : string) (jsons : Yojson.Safe.t list) : unit =
         Yojson.Safe.to_buffer buf json;
         Buffer.add_char buf '\n'
       ) jsons;
-      append_lines_unix path (Buffer.contents buf)
+      append_lines_unix_typed path (Buffer.contents buf)
     in
     match execution_context () with
     | Non_eio -> write ()

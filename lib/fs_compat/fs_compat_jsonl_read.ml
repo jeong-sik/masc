@@ -432,8 +432,10 @@ let invalidate_cached_writer path =
 let reset_fd_cache_for_testing () = Fd_cache.reset_for_testing ()
 
 let with_cached_writer_for_testing path f =
-  Fd_cache.with_writer (canonical_append_mutex_path path) (fun target ->
-    f (Fd_append_whole.descriptor target))
+  let canonical = canonical_append_mutex_path path in
+  match Fd_cache.with_writer canonical (fun target -> f (Fd_append_whole.descriptor target)) with
+  | Ok value -> value
+  | Error error -> raise (Sys_error (canonical ^ ": " ^ Unix.error_message error))
 
 let rec read_fd_with_eintr fd buf ofs len =
   match Unix.read fd buf ofs len with

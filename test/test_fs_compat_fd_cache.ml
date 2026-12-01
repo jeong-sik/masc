@@ -302,9 +302,11 @@ let test_cached_inode_identity_reuses_and_reopens () =
   let path = Filename.concat dir "target.jsonl" in
   let replacement = Filename.concat dir "replacement.jsonl" in
   let fd_identity () =
-    Fs_compat_internal.Fd_cache.with_writer path (fun target ->
+    match Fs_compat_internal.Fd_cache.with_writer path (fun target ->
       let st = Unix.fstat (Fs_compat_internal.Fd_append_whole.descriptor target) in
-      st.Unix.st_dev, st.Unix.st_ino)
+      st.Unix.st_dev, st.Unix.st_ino) with
+    | Ok identity -> identity
+    | Error errno -> fail (Unix.error_message errno)
   in
   let id1 = fd_identity () in
   let id2 = fd_identity () in
@@ -356,11 +358,17 @@ let io_failing_after budget =
 let failing_append ~io path content =
   match Fs_compat.append_lines_unix_with_io_for_testing ~io path content with
   | () -> fail "the append was expected to fail"
-  | exception Sys_error message -> message
+  | exception Fs_compat.Append_io_error error -> error
+;;
+
+let check_append_errno expected (error : Fs_compat.append_io_error) =
+  if error.errno <> Some expected then
+    failf "expected %s, got %s" (Unix.error_message expected) error.detail
 ;;
 
 let fail_append ~budget path content =
-  ignore (failing_append ~io:(io_failing_after budget) path content : string)
+  let error = failing_append ~io:(io_failing_after budget) path content in
+  check_append_errno Unix.ENOSPC error
 ;;
 
 (* One [Whole.run] on a descriptor of its own, for the typed result. *)
@@ -489,16 +497,17 @@ let test_failed_rollback_is_reported () =
   (* The same failure through the cached path: its message is the path and
      this result's text. *)
   let cached = failed_append_file "rollback-fails-cached.jsonl" in
-  let message =
+  let error =
     failing_append ~io:(io_whose_truncate_fails ~budget:4 (ref 0)) cached row_a
   in
+  check_append_errno Unix.ENOSPC error;
   check
     string
     "the error names the path and says the bytes were left"
     (Fs_compat.canonical_append_mutex_path_for_testing cached
      ^ ": "
      ^ Whole.failure_to_string failure)
-    message;
+    error.detail;
   check string "the partial bytes are still there" left (read_all cached)
 ;;
 
@@ -818,10 +827,11 @@ let test_open_failure_names_the_path () =
       row_a
   with
   | () -> fail "the append was expected to fail"
-  | exception Sys_error message ->
+  | exception Fs_compat.Append_io_error error ->
+    check_append_errno Unix.ENOTDIR error;
     let prefix = Fs_compat.canonical_append_mutex_path_for_testing path ^ ": " in
-    if not (String.starts_with ~prefix message)
-    then failf "the error does not start with the path: %s" message
+    if not (String.starts_with ~prefix error.detail)
+    then failf "the error does not start with the path: %s" error.detail
 ;;
 
 (* The descriptor is close-on-exec, so a child process does not hold the
@@ -1681,7 +1691,7 @@ let test_line_append_after_failed_rollback () =
        ~io:(io_whose_truncate_fails ~budget:4 (ref 0))
        path
        row_a
-     : string);
+     : Fs_compat.append_io_error);
   Fs_compat.append_jsonl path (`Int 2);
   check
     string
@@ -1731,7 +1741,8 @@ let test_unreadable_end_writes_nothing () =
       end_offset = (fun _ -> raise (Unix.Unix_error (Unix.EIO, "lseek", "")))
     }
   in
-  ignore (failing_append ~io:unreadable path row_a : string);
+  let error = failing_append ~io:unreadable path row_a in
+  check_append_errno Unix.EIO error;
   check string "nothing was written" row_0 (read_all path)
 ;;
 

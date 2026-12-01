@@ -2473,7 +2473,20 @@ val append_fd_durable_for_testing :
   string ->
   (unit, durable_append_error) result
 
+(** A JSONL append could not examine, open, read or write the file.
+    [errno] is absent when the writer returned without making progress.
+    [detail] retains the path and any partial-write rollback outcome. *)
+type append_io_error =
+  { errno : Unix.error option
+  ; detail : string
+  }
+
+exception Append_io_error of append_io_error
+
 (** Append JSON value as line to JSONL file.
+
+    Raises [Append_io_error] for writer I/O failures and [Unix.Unix_error]
+    if the parent directory cannot be made.
 
     The directory of [path] is made when it is not there. Nothing about it
     is remembered between calls, so a directory removed after an earlier
@@ -2538,7 +2551,8 @@ val with_cached_writer_for_testing : string -> (Unix.file_descr -> 'a) -> 'a
 
 (** The line append with its descriptor operations supplied by the caller.
     Test-only. Uses the same cached descriptor and per-path mutex so a test
-    can inject a partial failure at the actual write boundary. *)
+    can inject a partial failure at the actual write boundary. Raises
+    [Append_io_error] for writer I/O failures, like {!append_jsonl}. *)
 val append_lines_unix_with_io_for_testing
   :  io:Fs_compat_internal.Fd_append_whole.io
   -> string

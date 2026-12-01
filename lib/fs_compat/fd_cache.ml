@@ -59,17 +59,10 @@ let rec evict_down_to_locked places =
   if held_locked () > places && evict_lru_locked () then evict_down_to_locked places
 ;;
 
-(* [Sys_error] with the path first is what [Stdlib.open_out_gen] raised for
-   an open failure before the cache held descriptors; the append callers
-   document and catch [Sys_error]. Every path error leaves the cache in
-   that shape. *)
-let sys_error path error = Sys_error (path ^ ": " ^ Unix.error_message error)
-
 let writer_matches_path path w =
   match Unix.stat path with
   | current -> w.dev = current.Unix.st_dev && w.ino = current.Unix.st_ino
   | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> false
-  | exception Unix.Unix_error (error, _, _) -> raise (sys_error path error)
 ;;
 
 (* Caller must already hold [mu]. The cached writer whose descriptor still
@@ -95,16 +88,9 @@ let lease_locked w =
 (* The open runs outside [mu]. Opening a FIFO waits for its reader, and
    that wait holds up the appends of this path only. *)
 let open_writer path =
-  let target =
-    try Fd_append_whole.open_target path with
-    | Unix.Unix_error (error, _, _) -> raise (sys_error path error)
-  in
+  let target = Fd_append_whole.open_target path in
   let opened =
     try Unix.fstat (Fd_append_whole.descriptor target) with
-    | Unix.Unix_error (error, _, _) ->
-      (try Unix.close (Fd_append_whole.descriptor target) with
-       | Unix.Unix_error _ -> ());
-      raise (sys_error path error)
     | exn ->
       let bt = Printexc.get_raw_backtrace () in
       (try Unix.close (Fd_append_whole.descriptor target) with
@@ -163,20 +149,23 @@ let lease path =
 ;;
 
 let with_writer path f =
-  let w = lease path in
-  Fun.protect
-    ~finally:(fun () ->
-      Stdlib.Mutex.protect mu (fun () ->
-        w.active <- max 0 (w.active - 1);
-        (* NDT-OK: update LRU recency after use; it only influences future
-           inactive fd eviction, never persisted annotation semantics. *)
-        w.last_used <- Unix.gettimeofday ();
-        if w.active = 0 && w.close_on_release then close_silently w;
-        (* More than [max_entries] places are held only while that many
-           are lent or held by opens in flight at once. The cache comes
-           back to its bound as writers are returned and opens end. *)
-        evict_down_to_locked max_entries))
-    (fun () -> f w.target)
+  match lease path with
+  | exception Unix.Unix_error (errno, _, _) -> Error errno
+  | w ->
+    Ok
+      (Fun.protect
+        ~finally:(fun () ->
+          Stdlib.Mutex.protect mu (fun () ->
+            w.active <- max 0 (w.active - 1);
+            (* NDT-OK: update LRU recency after use; it only influences future
+               inactive fd eviction, never persisted annotation semantics. *)
+            w.last_used <- Unix.gettimeofday ();
+            if w.active = 0 && w.close_on_release then close_silently w;
+            (* More than [max_entries] places are held only while that many
+               are lent or held by opens in flight at once. The cache comes
+               back to its bound as writers are returned and opens end. *)
+            evict_down_to_locked max_entries))
+        (fun () -> f w.target))
 ;;
 
 let invalidate path =

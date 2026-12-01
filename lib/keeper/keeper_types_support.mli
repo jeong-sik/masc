@@ -131,7 +131,7 @@ val maybe_rotate_file : string -> unit
     there, by the write ({!Fs_compat.append_jsonl_rows}); a caller does not
     make it first.
 
-    @raise Sys_error when the write fails.
+    @raise Fs_compat.Append_io_error when the JSONL write fails.
     @raise Unix.Unix_error when the directory cannot be made. *)
 val append_jsonl_line : string -> Yojson.Safe.t -> unit
 

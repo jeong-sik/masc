@@ -94,6 +94,7 @@ let rec errno_of_err (err : Eio.Exn.err) =
    carries an errno decides, and a cancellation among them contributes none. *)
 let rec errno_of_exn = function
   | Unix.Unix_error (code, _, _) -> Some (errno_of_unix_error code)
+  | Fs_compat.Append_io_error { errno; _ } -> Option.map errno_of_unix_error errno
   | Eio.Exn.Io (err, _) -> errno_of_err err
   | Eio.Exn.Multiple failures -> List.find_map (fun (exn, _) -> errno_of_exn exn) failures
   | _ -> None

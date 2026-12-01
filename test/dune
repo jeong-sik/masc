@@ -5073,8 +5073,7 @@
  (modules test_dashboard_compute_window)
  (libraries alcotest eio eio.mock masc.dashboard))
 
-; Mock clock as the execution dashboard render's clock: a render that finished
-; as its window closed is the render, not the timeout page.
+; Checks Execution observation identity, source deadlines, and current reads.
 (test
  (name test_dashboard_execution_render_window)
  (modules test_dashboard_execution_render_window)

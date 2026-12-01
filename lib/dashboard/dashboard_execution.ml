@@ -686,14 +686,8 @@ let message_json (message : Masc_domain.message) =
     ]
 ;;
 
-(** Maximum wall-clock time for a single dashboard render.
-    Keep a real guard for PG stalls, but allow slow cold-start projections
-    to finish at least once so cached surfaces can hydrate. The default
-    (60s) is preserved by [Env_config_runtime.Dashboard.render_timeout_sec];
-    operators can override via [MASC_DASHBOARD_RENDER_TIMEOUT_SEC]. *)
-let render_timeout_s = Env_config_runtime.Dashboard.render_timeout_sec
-
-let render_observation ~read_policy ~effective_actor ~light ~config ~sw ~clock ~proc_mgr () =
+let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
+  let effective_actor = Dashboard_projection_cache.normalize_actor_name actor in
   let ctx : _ Tool_operator.context =
     { config
     ; agent_name = effective_actor
@@ -711,7 +705,7 @@ let render_observation ~read_policy ~effective_actor ~light ~config ~sw ~clock ~
   Eio.Fiber.yield ();
   let t_start = Time_compat.now () in
   (* Phase markers are mutable so that the Fun.protect [finally] below can
-         emit a partial render timing even when [json_render] raises (e.g.
+         emit a partial render timing even when the observation raises (e.g.
          render timeout, PG stall propagated as exception).  Without this, the
          pathologically slow renders the metric is meant to surface stay
          invisible because the previous record_render_phase_timings call site
@@ -765,23 +759,12 @@ let render_observation ~read_policy ~effective_actor ~light ~config ~sw ~clock ~
           timings.assemble_ms)
   in
   Eio_guard.protect ~finally:emit_render_timings (fun () ->
-    let read_snapshot actor_name =
-      Dashboard_projection_cache.operator_snapshot_json
-        ~read_policy ~actor:actor_name ~view:"summary"
-        ~include_messages:false ~include_keepers:true
+    let snapshot_observation = Dashboard_projection_cache.operator_snapshot_observation
+        ~actor:effective_actor ~view:"summary" ~include_messages:false ~include_keepers:true
         ~include_summary_fields:false ~lightweight_summary:true ctx
     in
-    let snapshot_json, snapshot_observation = match read_policy with
-      | Dashboard_projection_read.Reuse ->
-          (Dashboard_projection_cache.get_or_compute_snapshot_json
-            ~config ~actor:(Some effective_actor)
-            (fun actor -> Pool_work.cpu ~name:__FUNCTION__ (fun () -> read_snapshot actor))), None
-      | Current ->
-          let observation = Dashboard_projection_cache.operator_snapshot_observation
-              ~actor:effective_actor ~view:"summary" ~include_messages:false ~include_keepers:true
-              ~include_summary_fields:false ~lightweight_summary:true ctx in
-          Dashboard_projection_cache.with_current_keeper_observations ~config observation.json,
-          Some observation
+    let snapshot_json =
+      Dashboard_projection_cache.with_current_keeper_observations ~config snapshot_observation.json
     in
     t_after_snapshot := Some (Time_compat.now ());
     Eio.Fiber.yield ();
@@ -922,8 +905,7 @@ let render_observation ~read_policy ~effective_actor ~light ~config ~sw ~clock ~
         Option.bind (task_terminal_timestamp task) Masc_domain.parse_iso8601_opt
         |> Option.map (fun at -> Float.next_after (at +. Masc_time_constants.day) infinity))
           recent_done in
-      let policy_deadline = match policy_deadline,
-          Option.bind snapshot_observation (fun observation -> observation.next_deadline_unix) with
+      let policy_deadline = match policy_deadline, snapshot_observation.next_deadline_unix with
         | None, deadline | deadline, None -> deadline
         | Some left, Some right -> Some (Float.min left right) in
       List.fold_left (fun earliest at ->
@@ -958,55 +940,12 @@ let render_observation ~read_policy ~effective_actor ~light ~config ~sw ~clock ~
         (base_fields
          @ task_fields
          @ [ "messages", `List (List.map message_json messages) ]) in
-    {json; next_deadline_unix;
-     completeness = (match snapshot_observation with
-       | Some observation -> observation.completeness
-       | None -> Dashboard_projection_read.keeper_completeness ~listing:keepers_listing ~unread:keepers_unread)})
-;;
-
-let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
-  let effective_actor = Dashboard_projection_cache.normalize_actor_name actor in
-  render_observation ~read_policy:Dashboard_projection_read.Current
-    ~effective_actor ~light ~config ~sw ~clock ~proc_mgr ()
-;;
-
-(* A render that finished as the window closed is the render;
-   [Eio.Time.with_timeout] would have replaced it with the error page. *)
-let render_under_timeout ~clock ~timeout_s render =
-  Watched_work.run
-    ~watcher:(fun () ->
-      Eio.Time.sleep clock timeout_s;
-      Error `Timeout)
-    (fun () -> Ok (render ()))
-;;
-
-let json ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
-  let effective_actor = Dashboard_projection_cache.normalize_actor_name actor in
-  (* Guard: abort render if it exceeds render_timeout_s.
-     PG connection failures during render can block fibers for hours
-     (observed: 11,018s render on 2026-03-21). *)
-  match
-    render_under_timeout ~clock ~timeout_s:render_timeout_s (fun () ->
-      (render_observation ~read_policy:Dashboard_projection_read.Reuse
-         ~effective_actor ~light ~config ~sw ~clock ~proc_mgr ()).json)
-  with
-  | Ok result -> result
-  | Error `Timeout ->
-    Log.Dashboard.error
-      "[dashboard_execution] render timed out after %.0fs"
-      render_timeout_s;
-    `Assoc
-      [ "generated_at", `String (Masc_domain.now_iso ())
-      ; ( "error"
-        , `String (Printf.sprintf "render timed out after %.0fs" render_timeout_s) )
-      ; "status", workspace_status_json config
-      ]
+    { json; next_deadline_unix; completeness = snapshot_observation.completeness })
 ;;
 
 module For_test = struct
   let workspace_status_json = workspace_status_json
   let terminal_reason_requires_attention = terminal_reason_requires_attention
   let agents_json = agents_json
-  let render_under_timeout = render_under_timeout
   let enrich_keeper_with_diagnostic = enrich_keeper_with_diagnostic
 end

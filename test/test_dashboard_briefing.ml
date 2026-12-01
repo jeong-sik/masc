@@ -833,6 +833,7 @@ let test_current_partial_rows_recover_after_actual_metadata_repair () =
       let expires = now +. 60.0 in
       let confirmation : Operator_pending_confirm.pending_confirm = {
         confirm_token = "same-read-confirmation"; trace_id = "same-read-trace";
+        actor_source = Workspace_hooks.Other_actor;
         actor = "another-operator"; action_type = "keeper_message"; target_type = "keeper";
         target_id = Some "readable-declaration"; payload = `Assoc [];
         delegated_tool = "masc_keeper_delegate"; created_at = Masc_domain.iso8601_of_unix_seconds now;

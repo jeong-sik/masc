@@ -1058,6 +1058,7 @@ let pending_confirm_fixture ()
       : Operator_pending_confirm.pending_confirm
   =
   { confirm_token = "confirm-broadcast-1"
+  ; actor_source = Workspace_hooks.Other_actor
   ; trace_id = "trace-broadcast-1"
   ; actor = "operator"
   ; action_type = "broadcast"

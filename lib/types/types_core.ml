@@ -829,15 +829,18 @@ let message_kind_of_string raw =
 type broadcast_sender_origin =
   | Keeper_runtime
   | External_request
+  | Authenticated_operator
 [@@deriving show]
 
 let broadcast_sender_origin_to_yojson = function
   | Keeper_runtime -> `String "keeper_runtime"
   | External_request -> `String "external_request"
+  | Authenticated_operator -> `String "authenticated_operator"
 
 let broadcast_sender_origin_of_yojson = function
   | `String "keeper_runtime" -> Ok Keeper_runtime
   | `String "external_request" -> Ok External_request
+  | `String "authenticated_operator" -> Ok Authenticated_operator
   | _ -> Error "expected broadcast sender origin"
 
 type message = {

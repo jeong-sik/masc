@@ -344,6 +344,7 @@ val message_kind_of_string : string -> message_kind option
 type broadcast_sender_origin =
   | Keeper_runtime
   | External_request
+  | Authenticated_operator
 
 type message =
   { request_id : string

@@ -59,7 +59,7 @@ let keeper_recovery_outcome after_diagnostic =
    reported [tool_name] from [delegated_tool_name]. The tools a handler
    dispatches are its own business and are named where they are called. *)
 
-let execute_broadcast (ctx : 'a context) (request : action_request) =
+let execute_broadcast (ctx : 'a context) ~sender_origin (request : action_request) =
   let* message =
     require_payload_field request.payload "message"
       "payload.message is required"
@@ -69,7 +69,7 @@ let execute_broadcast (ctx : 'a context) (request : action_request) =
       (* The operator addressing the workspace is speech. *)
       Workspace.broadcast
         ~audience:Workspace_broadcast.Fleet_conversation
-        ctx.config ~from_agent:request.actor ~content:message
+        ~sender_origin ctx.config ~from_agent:request.actor ~content:message
     with
     | Ok result -> Ok result
     | Error error -> Error (Workspace.broadcast_error_to_string error)
@@ -170,12 +170,12 @@ let execute_keeper_message (ctx : 'a context) (request : action_request) =
   in
   dispatch_keeper_json ctx ~tool_name:Keeper_tool_name.(to_string Keeper_delegate) ~args
 
-let execute_action (ctx : 'a context) (request : action_request) :
+let execute_action (ctx : 'a context) ~sender_origin (request : action_request) :
     (Yojson.Safe.t * action_result_status, string) result =
   let completed result = Ok (result, ActionOk) in
   let* result, result_status =
     match request.action with
-    | Operator_action_catalog.Broadcast -> execute_broadcast ctx request
+    | Operator_action_catalog.Broadcast -> execute_broadcast ctx ~sender_origin request
     | Operator_action_catalog.Task_inject ->
       Result.bind (execute_task_inject ctx request) completed
     | Operator_action_catalog.Keeper_message ->
@@ -197,9 +197,10 @@ let invalidate_operator_snapshot_views config =
   Dashboard_projection_cache.invalidate_snapshot_json ~config
 
 (* Every action is staged for confirmation and runs from [confirm_json]. *)
-let action_json ?actor_hint (ctx : _ context) args :
+let action_json ?actor (ctx : _ context) args :
     (Yojson.Safe.t, string) result =
-  let* request = action_request_of_args ?actor_hint ctx args in
+  let actor, actor_source = resolved_actor ?actor ctx in
+  let* request = action_request_of_args ~actor args in
   let action_type = Operator_action_catalog.to_string request.action in
   let target_type = Operator_action_catalog.target_type_string request.action in
   let delegated_tool = delegated_tool_name request.action in
@@ -212,6 +213,7 @@ let action_json ?actor_hint (ctx : _ context) args :
       confirm_token = token;
       trace_id;
       actor = request.actor;
+      actor_source;
       action_type;
       target_type;
       target_id = request.target_id;
@@ -257,9 +259,9 @@ type confirm_decision =
   | Confirm
   | Deny
 
-let confirm_json ?actor_hint (ctx : _ context) args :
+let confirm_json ?actor (ctx : _ context) args :
     (Yojson.Safe.t, string) result =
-  let actor = resolved_actor ?actor_hint ctx in
+  let actor, actor_source = resolved_actor ?actor ctx in
   let* decision =
     match get_string_opt args "decision" with
     | None -> Ok Confirm
@@ -363,7 +365,15 @@ let confirm_json ?actor_hint (ctx : _ context) args :
             let* request = action_request_of_pending_confirm entry in
             let* () = remove_pending_confirm ctx.config confirm_token in
             let () = invalidate_operator_snapshot_views ctx.config in
-            let* executed, result_status = execute_action ctx request in
+            let sender_origin =
+              match entry.actor_source, actor_source with
+              | Workspace_hooks.Browser_admin, Workspace_hooks.Browser_admin ->
+                Masc_domain.Authenticated_operator
+              | Workspace_hooks.Other_actor, _
+              | Workspace_hooks.Browser_admin, Workspace_hooks.Other_actor ->
+                Masc_domain.External_request
+            in
+            let* executed, result_status = execute_action ctx ~sender_origin request in
             let () = invalidate_operator_snapshot_views ctx.config in
             let latency_ms = int_of_float ((Unix.gettimeofday () -. started_at) *. 1000.0) in
             append_action_log ctx.config

@@ -222,7 +222,8 @@ let render_recent_direct_conversation_context
 ;;
 
 (* The scope lane: an unmentioned line addressed to this Keeper that it owes
-   an answer. The operator's lines are. A direct Keeper-to-Keeper message
+   an answer. Direct operator lines are. An operator broadcast is standing
+   fleet context until it mentions this Keeper. A direct Keeper-to-Keeper message
    ([Surface_ref.Agent], written for masc_keeper_msg / delegate) is too: it
    was sent to this Keeper, and the watermarked lane is what re-raises it if
    its turn never answered. Another Keeper's broadcast is standing context
@@ -231,7 +232,8 @@ let is_scope_line (m : Keeper_chat_store.chat_message) : bool =
   match m.speaker with
   | Some (s : Keeper_chat_store.speaker) ->
     (match s.speaker_authority with
-     | Keeper_chat_store.Owner -> true
+     | Keeper_chat_store.Owner ->
+       not (Option.equal Surface_ref.equal m.surface (Some Surface_ref.Broadcast))
      | Keeper_chat_store.External -> false
      | Keeper_chat_store.Keeper ->
        (match m.surface with

@@ -32,6 +32,7 @@ type pending_confirm = Workspace_hooks.operator_pending_confirm_request = {
   confirm_token : string;
   trace_id : string;
   actor : string;
+  actor_source : Workspace_hooks.operator_actor_source;
   action_type : string;
   target_type : string;
   target_id : string option;
@@ -177,9 +178,14 @@ let pending_confirm_to_yojson (entry : pending_confirm) =
      :: pending_confirm_common_fields entry)
 
 let pending_confirm_store_to_yojson (entry : pending_confirm) =
+  let source =
+    match entry.actor_source with
+    | Workspace_hooks.Other_actor -> []
+    | Workspace_hooks.Browser_admin -> [ "actor_source", `String "browser_admin" ]
+  in
   `Assoc
     (("confirm_token", `String entry.confirm_token)
-     :: pending_confirm_common_fields entry)
+     :: (source @ pending_confirm_common_fields entry))
 
 let parse_timestamp ~surface ~field value =
   match Masc_domain.parse_iso8601_opt value with
@@ -197,6 +203,7 @@ let pending_confirm_of_yojson = function
           [ "confirm_token"
           ; "trace_id"
           ; "actor"
+          ; "actor_source"
           ; "action_type"
           ; "target_type"
           ; "target_id"
@@ -221,6 +228,12 @@ let pending_confirm_of_yojson = function
     let* confirm_token = required_string "confirm_token" in
     let* trace_id = required_string "trace_id" in
     let* actor = required_string "actor" in
+    let* actor_source =
+      match List.assoc_opt "actor_source" fields with
+      | None -> Ok Workspace_hooks.Other_actor
+      | Some (`String "browser_admin") -> Ok Workspace_hooks.Browser_admin
+      | Some _ -> Error "pending_confirm.actor_source must be browser_admin"
+    in
     let* action_type = required_string "action_type" in
     let* target_type = required_string "target_type" in
     let* target_id = required_nullable_string "target_id" in
@@ -258,6 +271,7 @@ let pending_confirm_of_yojson = function
       { confirm_token
       ; trace_id
       ; actor
+      ; actor_source
       ; action_type
       ; target_type
       ; target_id

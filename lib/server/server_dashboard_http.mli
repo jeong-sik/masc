@@ -193,16 +193,15 @@ val operator_action_http_json :
   args:Yojson.Safe.t ->
   (Yojson.Safe.t, string) result
 
-val operator_action_for_actor_http_json :
+val operator_action_for_caller_http_json :
   state:Mcp_server.server_state ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  actor:string ->
+  caller:Auth_gate.authenticated ->
   args:Yojson.Safe.t ->
   (Yojson.Safe.t, string) result
-(** Actor-bound variant for routes whose caller identity was already
-    authenticated by {!Auth_gate.decide} (multi-account browser sessions),
-    avoiding single-user [Server_auth] header/token probing. *)
+(** Uses the already admitted caller, including whether a human Admin
+    signed in through a browser session. *)
 
 val operator_confirm_http_json :
   state:Mcp_server.server_state ->
@@ -213,15 +212,14 @@ val operator_confirm_http_json :
   args:Yojson.Safe.t ->
   (Yojson.Safe.t, string) result
 
-val operator_confirm_for_actor_http_json :
+val operator_confirm_for_caller_http_json :
   state:Mcp_server.server_state ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  actor:string ->
+  caller:Auth_gate.authenticated ->
   args:Yojson.Safe.t ->
   (Yojson.Safe.t, string) result
-(** Actor-bound counterpart of {!operator_confirm_http_json} for
-    {!Auth_gate}-authenticated callers. *)
+(** Confirms with the caller admitted by {!Auth_gate}. *)
 
 val operator_error_json : string -> Yojson.Safe.t
 

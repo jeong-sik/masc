@@ -81,17 +81,20 @@ val generate_confirm_token :
       after 10 attempts (...)"] including the current pending-confirm
       count (operator-actionable diagnostic). *)
 
-val resolved_actor : ?actor_hint:string -> 'a context -> string
-(** [resolved_actor ?actor_hint ctx] is the authenticated actor:
-    [actor_hint] (trimmed) when non-empty, else {!normalized_actor}'s
-    fallback to [ctx.agent_name]. The request body is never read. *)
+type actor =
+  | Actor_name of string
+  | Browser_operator of string
+
+val resolved_actor : ?actor:actor -> 'a context -> string * Workspace_hooks.operator_actor_source
+(** Resolves the actor name and the origin the caller proved. A context
+    without a supplied actor uses its existing actor name and has no
+    browser provenance. The request body is never read. *)
 
 val action_request_of_args :
-  ?actor_hint:string ->
-  'a context ->
+  actor:string ->
   Yojson.Safe.t ->
   (action_request, string) result
-(** [action_request_of_args ?actor_hint ctx args] parses an
+(** [action_request_of_args ~actor args] parses an
     [action_request] from raw JSON.  [action_type] is trimmed, lowercased
     and looked up in {!Operator_action_catalog}: an empty value is
     [Error "action_type is required"], any other unknown value

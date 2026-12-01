@@ -9,10 +9,15 @@
 
 type activity_entity = { kind: string; id: string }
 
+type operator_actor_source =
+  | Other_actor
+  | Browser_admin
+
 type operator_pending_confirm_request = {
   confirm_token : string;
   trace_id : string;
   actor : string;
+  actor_source : operator_actor_source;
   action_type : string;
   target_type : string;
   target_id : string option;

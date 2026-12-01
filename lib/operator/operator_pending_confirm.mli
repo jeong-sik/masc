@@ -9,6 +9,7 @@ type pending_confirm = Workspace_hooks.operator_pending_confirm_request = {
   confirm_token : string;
   trace_id : string;
   actor : string;
+  actor_source : Workspace_hooks.operator_actor_source;
   action_type : string;
   target_type : string;
   target_id : string option;

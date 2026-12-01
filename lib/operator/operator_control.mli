@@ -24,8 +24,12 @@ val snapshot_json :
   'a context ->
   Yojson.Safe.t
 
+type actor =
+  | Actor_name of string
+  | Browser_operator of string
+
 val action_json :
-  ?actor_hint:string ->
+  ?actor:actor ->
   float Eio.Time.clock_ty context ->
   Yojson.Safe.t ->
   (Yojson.Safe.t, string) result
@@ -37,7 +41,7 @@ val judgment_latest_json :
   'a context -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 
 val confirm_json :
-  ?actor_hint:string ->
+  ?actor:actor ->
   float Eio.Time.clock_ty context ->
   Yojson.Safe.t ->
   (Yojson.Safe.t, string) result

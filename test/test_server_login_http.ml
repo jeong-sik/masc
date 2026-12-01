@@ -3322,6 +3322,106 @@ let dashboard_bridge_live_engine_regressions () =
           .status))
 ;;
 
+let browser_operator_broadcast_provenance () =
+  with_installation (fun t ->
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_fs with
+        | Some fs -> Fs_compat.set_fs fs
+        | None -> Fs_compat.clear_fs ())
+    @@ fun () ->
+    Fs_compat.set_fs (Eio.Stdenv.fs t.env);
+    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    @@ fun () ->
+    Eio.Switch.run (fun sw ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
+      let config = Masc.Mcp_server.workspace_config state in
+      ignore (Masc.Workspace.init config ~agent_name:None);
+      let router =
+        Server_account_dashboard_bridge.add_routes
+          ~shared_source:None
+          ~sw
+          ~clock:(Eio.Stdenv.clock t.env)
+          ~login:t.routes
+          ~engine_state:(fun () -> Some state)
+          t.router
+      in
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "Admin signs in"
+        200
+        (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:503).status;
+      let actor = User_id.to_string (user_of t admin) in
+      let csrf = csrf_of t admin in
+      let post path json =
+        let reply =
+          send admin router ~meth:"POST" ~path
+            ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+            ~body:(Yojson.Safe.to_string json)
+        in
+        Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status;
+        reply
+      in
+      let stage content =
+        let reply =
+          post "/api/v1/operator/action"
+            (`Assoc
+               [ "action_type", `String "broadcast"
+               ; "actor", `String "a different name in the request body"
+               ; "payload", `Assoc [ "message", `String content ]
+               ])
+        in
+        match member "confirm_token" reply with
+        | Some (`String token) -> token
+        | _ -> Alcotest.failf "no confirm token in %S" reply.body
+      in
+      let confirm_args token =
+        `Assoc [ "confirm_token", `String token; "actor", `String "a different name in the request body" ]
+      in
+      let assert_origin content expected_origin (result : Yojson.Safe.t) =
+        let open Yojson.Safe.Util in
+        let request_id = result |> member "result" |> member "result" |> member "request_id" |> to_string in
+        match Workspace_broadcast.find_broadcast ~request_id config ~from_agent:actor ~content with
+        | Ok (Some delivery) ->
+          Alcotest.(check bool) "admitted actor origin survives durable readback" true
+            (delivery.sender_origin = Some expected_origin)
+        | Ok None -> Alcotest.fail "no committed broadcast for the authenticated operator"
+        | Error error -> Alcotest.fail (Masc.Workspace.broadcast_error_to_string error)
+      in
+      let confirm_in_browser token =
+        post "/api/v1/operator/confirm" (confirm_args token)
+        |> fun reply -> Yojson.Safe.from_string reply.body
+      in
+      let current = "confirmed from a signed-in administration session" in
+      assert_origin current Masc_domain.Authenticated_operator
+        (confirm_in_browser (stage current));
+      let legacy = "old staging row with no authenticated person evidence" in
+      let token = stage legacy in
+      let pending =
+        Operator_pending_confirm.raw_pending_confirms config
+        |> List.find (fun (entry : Operator_pending_confirm.pending_confirm) ->
+          String.equal entry.confirm_token token)
+      in
+      Operator_pending_confirm.upsert_pending_confirm config
+        { pending with actor_source = Workspace_hooks.Other_actor }
+      |> get_ok;
+      assert_origin legacy Masc_domain.External_request (confirm_in_browser token);
+      let via_legacy = "confirmed from the single-user route adapter" in
+      let token = stage via_legacy in
+      let request =
+        Httpun.Request.create
+          ~headers:(Httpun.Headers.of_list [ "X-Masc-Agent", actor ])
+          `POST "/api/v1/operator/confirm"
+      in
+      let legacy_result =
+        Server_dashboard_http.operator_confirm_http_json ~state ~sw
+          ~clock:(Eio.Stdenv.clock t.env) ~authorized_actor:actor request
+          ~args:(confirm_args token)
+      in
+      assert_origin via_legacy Masc_domain.External_request (get_ok legacy_result)))
+;;
+
 (* A GIF header the attachment store accepts; the marker keeps records apart. *)
 let gif_marked marker = "GIF89a\001\000\001\000\000\000\000;" ^ marker
 
@@ -4146,6 +4246,8 @@ let () =
             "dashboard bridge live engine regressions"
             `Quick
             dashboard_bridge_live_engine_regressions
+        ; Alcotest.test_case "browser operator broadcasts keep authenticated provenance"
+            `Quick browser_operator_broadcast_provenance
         ; Alcotest.test_case "account observer closes on same-path replacement" `Quick
             account_observer_retires_with_workspace
         ; Alcotest.test_case

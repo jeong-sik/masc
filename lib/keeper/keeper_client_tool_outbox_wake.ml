@@ -1,7 +1,12 @@
 open Result.Syntax
 
-let route_can_consume (meta : Keeper_meta_contract.keeper_meta) =
-  let route = Keeper_meta_contract.runtime_id_of_meta meta in
+type receipt_route =
+  | Route_ready
+  | Route_unpublished
+  | Route_catalog_unavailable of Runtime.missing_catalog_model
+  | Route_cannot_consume
+
+let receipt_route (meta : Keeper_meta_contract.keeper_meta) =
   let candidate_can_consume id =
     match Runtime.get_runtime_by_id id with
     | None -> false
@@ -11,14 +16,26 @@ let route_can_consume (meta : Keeper_meta_contract.keeper_meta) =
       | Runtime_execution.Antigravity_cli _ | Runtime_execution.Acp _ -> true
       | Runtime_execution.Agent_core _ -> true
   in
-  match Runtime.resolve_assignment route with
-  | `Missing | `Unavailable _ -> false
-  | `Lane lane ->
-    (* Dispatch may reorder candidates after quota/auth failure. Every reachable
-       owner must consume the receipt, rather than just the declared entry. *)
-    match Runtime_lane.ordered_candidates lane with
-    | [] -> false
-    | _ :: _ as candidates -> List.for_all candidate_can_consume candidates
+  match Keeper_meta_contract.runtime_route_of_keeper_name meta.name with
+  | None ->
+    (match Runtime_startup_state.get () with
+     | Not_initialized | Setup_required _ -> Route_unpublished
+     | Available -> Route_cannot_consume)
+  | Some route ->
+    match Runtime.resolve_assignment route with
+    | `Missing -> Route_cannot_consume
+    | `Unavailable missing -> Route_catalog_unavailable missing
+    | `Lane lane ->
+      (* Dispatch may reorder candidates after quota/auth failure. Every
+         reachable owner must be able to consume the receipt. *)
+      match Runtime_lane.ordered_candidates lane with
+      | _ :: _ as candidates when List.for_all candidate_can_consume candidates -> Route_ready
+      | [] | _ :: _ -> Route_cannot_consume
+
+let route_can_consume meta =
+  match receipt_route meta with
+  | Route_ready -> true
+  | Route_unpublished | Route_catalog_unavailable _ | Route_cannot_consume -> false
 
 let wake_hint ~base_path ~keeper_name =
   try

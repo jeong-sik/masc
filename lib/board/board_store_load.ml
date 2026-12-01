@@ -290,7 +290,19 @@ let reloaded result =
    left it refused with what it saw. Behind a read that met a cause the
    entries do not hold (another writer's lock, no descriptor left) the source
    is still due, and each waiting call tries once. *)
-let reobserve store =
+let reobserve_deletion store =
+  let asked = Board_deletion_source.refusal store in
+  let due = match asked with
+    | Board_source_file.Not_refused -> false
+    | Board_source_file.Read_again -> true
+    | Board_source_file.Read_again_once_changed seen ->
+      Board_source_file.changed_since seen ~path:(Board_deletion_source.path store)
+  in
+  if due then
+    with_persist_lock store (fun () -> Board_deletion_source.reobserve store ~asked)
+  else Ok ()
+
+let reobserve_sources store =
   let read_again file ~refusal ~load () =
     let path = Board_paths.store_file_path store file in
     let asked = refusal store in
@@ -330,3 +342,13 @@ let reobserve store =
       , read_again Board_paths.Sub_boards ~refusal:Board_sub_boards_source.refusal
           ~load:Board_sub_boards.reload_sub_boards_under_persistence )
     ]
+
+let reobserve store =
+  match reobserve_deletion store with
+  | Error error -> [Board_paths.Deletion, error]
+  | Ok () ->
+    match store.deletion_state with
+    | Deletion_refused { read_entries = Some _; _ } -> []
+    | Deletion_unobserved | Deletion_readable _ | Deletion_pending _ | Deletion_unsettled _
+    | Deletion_refused { read_entries = None; _ } | Deletion_projection_failed _ ->
+      reobserve_sources store

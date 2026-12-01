@@ -572,6 +572,78 @@ let test_comments_guard_spans_marker_io base_path =
     (In_channel.with_open_bin receipt_path In_channel.input_all);
   check_removed (fresh base_path) parent reply
 
+let hold_marker_lock path =
+  let fd = Unix.openfile path [Unix.O_RDWR] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+    Unix.lockf fd Unix.F_TLOCK 0;
+    print_char 'R';
+    flush stdout;
+    match input_char stdin with
+    | _ -> ()
+    | exception End_of_file -> ())
+
+let with_contended_marker path f =
+  let input, release = Unix.pipe ~cloexec:true () in
+  let ready, output = Unix.pipe ~cloexec:true () in
+  let lock = Fs_compat.private_jsonl_lock_path path in
+  let pid = Unix.create_process Sys.executable_name
+    [| Sys.executable_name; "--hold-marker-lock"; lock |] input output Unix.stderr in
+  Unix.close input;
+  Unix.close output;
+  let found = Unix.in_channel_of_descr ready in
+  Fun.protect
+    ~finally:(fun () ->
+      close_in_noerr found;
+      Unix.close release;
+      let _, status = Unix.waitpid [] pid in
+      match status with
+      | Unix.WEXITED 0 -> ()
+      | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+        Alcotest.fail "marker lock helper failed")
+    (fun () ->
+      Alcotest.(check char) "other process holds the real marker lock" 'R' (input_char found);
+      f ())
+
+let test_marker_read_recovers_after_contention base_path =
+  let initial = fresh base_path in
+  let parent, reply = seed initial in
+  let store = Board.create_store ~base_path () in
+  with_contended_marker (marker store) (fun () ->
+    Alcotest.(check bool) "locked marker refuses initialization" true
+      (Result.is_error (Board.initialize_store store));
+    match Board.reobserve store with
+    | [Paths.Deletion, Board.Io_error _] -> ()
+    | _ -> Alcotest.fail "only the still-contended deletion marker should be read");
+  Alcotest.(check bool) "first call after lock release recovers the existing store" true
+    (Board.reobserve store = []);
+  match require (Board.delete_post store ~authorization:Board.Operator_deletion
+      ~post_id:(Board.Post_id.to_string parent.id)) with
+  | Board.Durable_deletion -> check_removed (fresh base_path) parent reply
+  | Board.Deletion_decision_pending detail | Board.Deletion_persistence_pending detail ->
+    Alcotest.fail detail
+
+let test_missing_marker_cannot_authorize_reload base_path =
+  let initial = fresh base_path in
+  let parent, _ = seed initial in
+  let path = marker initial in
+  let put bytes = Out_channel.with_open_bin path (fun channel -> output_string channel bytes) in
+  put "malformed\n";
+  let store = Board.create_store ~base_path () in
+  Alcotest.(check bool) "malformed marker refuses initialization" true
+    (Result.is_error (Board.initialize_store store));
+  Unix.unlink path;
+  (match Board.reobserve store with
+   | [Paths.Deletion, Board.Io_error _] -> ()
+   | _ -> Alcotest.fail "an observed marker disappearing must refuse recovery");
+  ignore (Board.reobserve store);
+  Alcotest.(check bool) "ordinary reload remains barred while the marker stays absent" true
+    (Result.is_error (Board.reload_votes store));
+  ignore (read_post store (Board.Post_id.to_string parent.id));
+  put "";
+  Alcotest.(check bool) "an actual empty marker allows the same store to reload" true
+    (Board.reobserve store = []);
+  ignore (require (Board.reload_votes store))
+
 let run_cases () = Alcotest.run "board_deletion_recovery"
   ["real files, interruption and restart", [
     Alcotest.test_case "unknown record does not apply and fresh startup recovers" `Quick (with_fixture test_unknown_record);
@@ -580,6 +652,10 @@ let run_cases () = Alcotest.run "board_deletion_recovery"
     Alcotest.test_case "unknown retirement is not replayed" `Quick (with_fixture test_unknown_retirement);
     Alcotest.test_case "last source cleanup stops before marker retirement" `Quick (with_fixture test_last_source_cleanup);
     Alcotest.test_case "retirement flush also saves later reply" `Quick (with_fixture test_retirement_then_new_dirty_work);
+    Alcotest.test_case "a contended marker recovers on the next ordinary Board call" `Quick
+      (with_fixture test_marker_read_recovers_after_contention);
+    Alcotest.test_case "a previously seen missing marker never authorizes source reload" `Quick
+      (with_fixture test_missing_marker_cannot_authorize_reload);
     Alcotest.test_case "invalid decision preserves source bytes" `Quick (with_fixture test_invalid_marker);
     Alcotest.test_case "captured comment belonging to another thread is preserved" `Quick (with_fixture test_changed_comment_parent);
     Alcotest.test_case "stale author cannot record a deletion after foreign ownership transfer" `Quick
@@ -602,4 +678,5 @@ let run_cases () = Alcotest.run "board_deletion_recovery"
 
 let () = match Array.to_list Sys.argv with
   | [_; "--contend-comments"; path; row] -> exit (competing_comments_append path row)
+  | [_; "--hold-marker-lock"; path] -> hold_marker_lock path
   | _ -> run_cases ()

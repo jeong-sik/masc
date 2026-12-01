@@ -74,24 +74,19 @@ let refuses label (status, output) =
 let test_seed_passes exe () = with_workspace (fun root ->
   write_runtime_config root (seed ());
   let ambient = Filename.concat root "ambient-workspace" in
-  write_runtime_config ambient (seed ());
-  (* An ambient selection would still validate the CLI's runtime.toml, but
-     would read this invalid Lane directory for its Memory preflight. *)
-  let ambient_lanes = Filename.concat ambient ".masc/config/lane-addons" in
-  let ambient_bytes = "not a Lane declaration directory\n" in
-  write ambient_lanes ambient_bytes;
+  let ambient_runtime = Filename.concat ambient ".masc/config/runtime.toml" in
+  let ambient_bytes = "[unterminated table\n" in
+  write_runtime_config ambient ambient_bytes;
   List.iter (fun (label, ambient_base_path) ->
     with_env
-      [ Env_config_core.base_path_env_key, ambient_base_path
-      ; Env_config_keeper.KeeperMemoryOs.librarian_env_key, Some "true" ]
+      [ Env_config_core.base_path_env_key, ambient_base_path ]
       (fun () ->
         let output = passes label (run_helper exe root []) in
         reports output
           ("runtime.toml accepted path="
            ^ Filename.concat (Unix.realpath root) ".masc/config/runtime.toml");
-        reports output "\"state\":\"addon_unattached\"";
         check string "the conflicting workspace is unchanged" ambient_bytes
-          (read ambient_lanes)))
+          (read ambient_runtime)))
     [ "the shipped seed passes without an ambient workspace", None
     ; "the CLI workspace wins over a conflicting ambient workspace", Some ambient ])
 

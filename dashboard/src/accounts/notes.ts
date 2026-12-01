@@ -77,6 +77,7 @@ function withheldWords(reason: WithheldReason, models: readonly string[]): strin
   switch (reason) {
     case 'tools_not_declared': return `서버 설정에서 도구 호출을 켜지 않은 모델이에요: ${names}.`
     case 'model_undeclared': return `서버 설정에 정보가 없는 모델이에요: ${names}.`
+    case 'runtime_declaration_invalid': return `서버의 실행 설정을 고쳐야 부를 수 있는 모델이에요: ${names}.`
     case 'unrecognised': return `이 화면이 모르는 까닭으로 빠진 모델이에요: ${names}.`
   }
 }

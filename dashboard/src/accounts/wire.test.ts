@@ -130,6 +130,7 @@ describe('readIntegrations', () => {
   it.each([
     ['model_undeclared', 'model_undeclared'],
     ['tools_not_declared', 'tools_not_declared'],
+    ['runtime_declaration_invalid', 'runtime_declaration_invalid'],
     ['a code named later', 'unrecognised'],
   ] as const)('reads a model left out for %s as %s', (code, reason) => {
     expect(readIntegrations(one({ models: [], withheld: [{ model: 'claude-notools', reason: code }] }))?.[0]).toMatchObject({

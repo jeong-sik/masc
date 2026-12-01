@@ -4193,38 +4193,59 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     chat.unmount()
   })
 
-  it('marks main turn Failed after the operation record and queue confirm it is absent', async () => {
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+  it('reopens an ACK-less original by exact request ID before any history row exists', async () => {
+    let submittedOpId: string | undefined
+    let postCount = 0
+    let available = false
+    const requestedIds: string[] = []
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const json = (data: unknown) =>
-        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+        status, headers: { 'Content-Type': 'application/json' },
+      })
       if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
-      if (url.includes('/chat/operations/')) {
-        return new Response('{"code":"unknown_operation"}', {
-          status: 404, headers: { 'Content-Type': 'application/json' },
-        })
+      const exact = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exact) {
+        requestedIds.push(decodeURIComponent(exact[1]!))
+        return available
+          ? json({ schema: 'masc.keeper_chat_operation.v1', operation_id: submittedOpId, state: 'Queued' })
+          : json({ code: 'unknown_operation' }, 404)
       }
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
-        throw new TypeError('offline transport error')
+        postCount += 1
+        submittedOpId = JSON.parse(String(init?.body)).request_id as string
+        return new Response('', { headers: { 'Content-Type': 'text/event-stream' } })
       }
-      if (url.includes('/chat/events')) {
-        return json({ schema: 'masc.keeper_chat_events.v2', has_more: false, events: [] })
-      }
+      if (url.includes('/chat/events')) return json({ code: 'journal_offline' }, 503)
       return json({ rows: [] })
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
-    fireEvent.input(input, { target: { value: 'Never arrived' } })
+    const keeper = makeRosterKeeper()
+    const mount = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const first = mount()
+    const input = first.getByLabelText('Keeper 채팅 입력')
+    fireEvent.input(input, { target: { value: 'Original request after ACK loss' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-
     await waitFor(() => {
-      expect(chat.container.textContent).toContain('Failed')
-      expect(chat.container.textContent).toContain('offline transport error')
+      expect(submittedOpId).toBeTruthy()
+      expect(requestedIds).toEqual([submittedOpId])
+      expect(first.container.textContent).toContain('수락 여부 확인 중')
     })
-    chat.unmount()
+    expect(first.container.textContent).not.toContain('Failed')
+    first.unmount()
+
+    available = true
+    const reopened = mount()
+    await waitFor(() => {
+      expect(requestedIds).toEqual([submittedOpId, submittedOpId])
+      expect(reopened.container.textContent).toContain('Original request after ACK loss')
+      expect(reopened.container.textContent).toContain('Queued')
+    })
+    expect(postCount).toBe(1)
+    expect(mockFetch.mock.calls.some(([url]) => String(url).includes('/chat/events'))).toBe(false)
+    reopened.unmount()
   })
 
   it('reconciles truncated follow-up enqueue via /chat/operations and distinguishes confirmed HTTP rejection', async () => {

@@ -1586,6 +1586,7 @@ function decodeRecoveredChatOperation(raw: unknown, operationId: string): Recove
 export async function recoverCutReplyFromJournal(
   keeper: string,
   operationId: string,
+  options?: { readonly signal: AbortSignal; readonly skipOpenJournal: boolean },
 ): Promise<Result<ReturnType<typeof reconstructJournalReply> & RecoveredChatOperation, ApiError>> {
   const curSession = authSession.peek()
   if (!canUseSingleUserTokenAdmin(curSession)) {
@@ -1604,9 +1605,12 @@ export async function recoverCutReplyFromJournal(
   const keeperPath = `/api/v1/keepers/${encodeURIComponent(keeper)}/chat`
   const operation = await apiGet(
     `${keeperPath}/operations/${encodeURIComponent(operationId)}`,
-    { decode: (raw) => decodeRecoveredChatOperation(raw, operationId) },
+    { signal: options?.signal, decode: (raw) => decodeRecoveredChatOperation(raw, operationId) },
   )
   if (!operation.ok) return operation
+  if (options?.skipOpenJournal && (operation.value.state === 'Queued' || operation.value.state === 'Running')) {
+    return ok({ ...reconstructJournalReply([]), ...operation.value })
+  }
   const allEvents: ChatJournalEvent[] = []
   let cursor: ChatJournalCursor | null = null
 
@@ -1621,7 +1625,7 @@ export async function recoverCutReplyFromJournal(
     }
     const res = await apiGet<ChatJournalPage>(
       `${keeperPath}/events?${params.toString()}`,
-      { decode: (raw) => decodeChatJournalPage(raw, operationId) },
+      { signal: options?.signal, decode: (raw) => decodeChatJournalPage(raw, operationId) },
     )
     if (!res.ok) {
       if (res.error.kind === 'epoch_stale' || res.error.kind === 'aborted') return res
@@ -2319,6 +2323,7 @@ export async function streamKeeperChat(params: {
   readonly attachments?: readonly AttachmentRef[]
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
+  readonly onRequestStarted?: () => void
   readonly callbacks: StreamKeeperChatCallbacks
 }): Promise<{ readonly terminal: boolean; readonly error: string | null }> {
   const fetchImpl = params.fetchImpl ?? globalThis.fetch
@@ -2347,11 +2352,13 @@ export async function streamKeeperChat(params: {
 
     const promise = (async () => {
       try {
+        const body = JSON.stringify(buildChatStreamRequestBody(params))
+        params.onRequestStarted?.()
         const res = await fetchImpl(resolveWorkspaceUrl('/api/v1/keepers/chat/stream'), {
           method: 'POST',
           credentials: 'same-origin',
           headers,
-          body: JSON.stringify(buildChatStreamRequestBody(params)),
+          body,
           signal: controller.signal,
         })
 

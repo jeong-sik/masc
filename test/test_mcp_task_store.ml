@@ -469,9 +469,69 @@ let test_shutdown_before_worker_starts_is_recorded () =
     check string_ "shutdown is terminal" "cancelled" (read_disk_status ~base_path task_id)
   | None -> Alcotest.fail "expected a persisted task"
 
-let () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
+let completion_fixture ~base_path ~task_id =
+  let lock_observed = Atomic.make false in
+  Atomic.set File_lock_eio.on_lock_attempt_fn
+    (fun ~caller:_ ~retries:_ ~elapsed_s:_ ~outcome:_ -> Atomic.set lock_observed true);
+  print_endline "transition ready";
+  S.transition ~base_path ~task_id ~now:t2 (S.Completed (`Assoc []))
+  |> error_name
+  |> print_endline;
+  print_endline (string_of_bool (Atomic.get lock_observed))
+
+let test_cancel_and_completion_share_a_process_lock env () =
+  with_base @@ fun base_path ->
+  let record = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  let task_id = record.task_id in
+  let path = record_file ~base_path task_id in
+  let lock_path = Filename.concat (Filename.dirname path) ".records.lock" in
+  let manager = Eio.Stdenv.process_mgr env in
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  Eio.Time.with_timeout_exn clock 10. @@ fun () ->
+  let input, output = Eio.Process.pipe ~sw manager in
+  let lines = Eio.Buf_read.of_flow ~max_size:256 input in
+  let fixture =
+    File_lock_eio.with_durable_lock_observed ~lock_path (fun () ->
+      let exe = Unix.realpath Sys.executable_name in
+      let worker =
+        Eio.Process.spawn ~sw manager ~stdout:output
+          [exe; "--completion-fixture"; base_path; task_id]
+      in
+      Eio.Flow.close output;
+      check string_ "separate executor is about to settle" "transition ready"
+        (Eio.Buf_read.line lines);
+      let early =
+        Eio.Time.with_timeout clock 0.25 (fun () -> Ok (Eio.Buf_read.line lines))
+      in
+      check bool_ "executor waits while another process holds the lock" true
+        (Result.is_error early);
+      (* Model the cancellation writer already inside the transaction. *)
+      (match Yojson.Safe.from_file path with
+       | `Assoc fields ->
+         let fields =
+           ("status", `Assoc [ "kind", `String "cancelled" ])
+           :: List.remove_assoc "status" fields
+         in
+         (match Fs_compat.save_file_atomic_strict path (Yojson.Safe.to_string (`Assoc fields)) with
+          | Ok () -> ()
+          | Error reason -> Alcotest.fail reason)
+       | _ -> Alcotest.fail "fixture record is not an object");
+      worker)
+  in
+  let worker =
+    match fixture with
+    | File_lock_eio.Body_completed { value; release_error = None } -> value
+    | Body_completed { release_error = Some error; _ } | Lock_not_acquired error ->
+      Alcotest.fail (File_lock_eio.durable_lock_error_to_string error)
+  in
+  check string_ "executor refuses to overwrite committed cancellation" "already_terminal"
+    (Eio.Buf_read.line lines);
+  check string_ "executor reached the process lock" "true" (Eio.Buf_read.line lines);
+  Eio.Process.await_exn worker;
+  check string_ "persisted winner" "cancelled" (read_disk_status ~base_path task_id)
+
+let run_suite env =
   Alcotest.run "Mcp_task_store"
     [ ( "durability"
       , [ Alcotest.test_case "create is on disk before it returns" `Quick
@@ -488,6 +548,8 @@ let () =
             test_a_terminal_status_never_moves
         ; Alcotest.test_case "cancel wins over a late executor result" `Quick
             test_cancel_wins_over_a_late_executor_result
+        ; Alcotest.test_case "cancel and completion serialize across processes" `Quick
+            (test_cancel_and_completion_share_a_process_lock env)
         ] )
     ; ( "access"
       , [ Alcotest.test_case "another caller sees not found" `Quick
@@ -523,3 +585,11 @@ let () =
             test_a_cancel_during_the_call_stands
         ] )
     ]
+
+let () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  match Array.to_list Sys.argv with
+  | [_; "--completion-fixture"; base_path; task_id] ->
+    completion_fixture ~base_path ~task_id
+  | _ -> run_suite env

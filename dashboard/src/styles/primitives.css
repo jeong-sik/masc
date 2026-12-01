@@ -881,7 +881,8 @@
   padding: var(--sp-1);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
-  background: var(--bg-2);
+  --scroll-bg: var(--bg-2);
+  background-color: var(--bg-2);
   box-shadow: var(--shadow-2);
   display: flex;
   flex-direction: column;
@@ -1357,25 +1358,29 @@
 }
 
 /* ── Pattern Atlas: scroll-shadows (zero-layout-cost edge overflow cue) ── */
-.ap-scroll-shadow {
+:where(.ap-scroll-shadow, .ap-scroll-shadow-x) {
   --scroll-bg: var(--bg-1);
-  background:
-    linear-gradient(var(--scroll-bg) 30%, transparent) center top,
-    linear-gradient(transparent, var(--scroll-bg) 70%) center bottom,
-    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow), transparent) center top,
-    radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow), transparent) center bottom;
+}
+
+.ap-scroll-shadow {
+  background-image:
+    linear-gradient(var(--scroll-bg) 30%, transparent),
+    linear-gradient(transparent, var(--scroll-bg) 70%),
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow), transparent),
+    radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow), transparent);
+  background-position: center top, center bottom, center top, center bottom;
   background-repeat: no-repeat;
   background-size: 100% 24px, 100% 24px, 100% 10px, 100% 10px;
   background-attachment: local, local, scroll, scroll;
 }
 
 .ap-scroll-shadow-x {
-  --scroll-bg: var(--bg-1);
-  background:
-    linear-gradient(90deg, var(--scroll-bg) 30%, transparent) left center,
-    linear-gradient(270deg, var(--scroll-bg) 30%, transparent) right center,
-    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left center,
-    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right center;
+  background-image:
+    linear-gradient(90deg, var(--scroll-bg) 30%, transparent),
+    linear-gradient(270deg, var(--scroll-bg) 30%, transparent),
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent),
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent);
+  background-position: left center, right center, left center, right center;
   background-repeat: no-repeat;
   background-size: 20px 100%, 20px 100%, 10px 100%, 10px 100%;
   background-attachment: local, local, scroll, scroll;
@@ -1599,7 +1604,7 @@
   padding: var(--sp-1);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
-  background: var(--bg-2);
+  background-color: var(--bg-2);
   box-shadow: var(--shadow-2);
   display: flex;
   flex-direction: column;

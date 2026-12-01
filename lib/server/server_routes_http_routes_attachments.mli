@@ -27,6 +27,27 @@
     - [GET /api/v1/attachments/<id>/meta] ([CanReadState], same ephemeral scope):
       returns [200 OK] [{ "ok": true, "data": <meta_wire_json> }]. *)
 
+(** Who a response with stored attachment bytes goes to. It decides the cache
+    and CORS headers, errors included. *)
+type delivery =
+  | Dashboard
+  (** A browser of this installation, or a member through the account
+      server: an immutable private cache and the admitted CORS headers. *)
+  | Shared_read
+  (** The shared route: [private, no-store] and no CORS header. *)
+
+val serve_stored :
+  delivery:delivery ->
+  store:Attachment_store.t ->
+  meta:Attachment_store.meta ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+(** The stored bytes of [meta] for a caller the route has already admitted for
+    this attachment, with its media type, [ETag], conditional [304] and byte
+    [Range] as the single-user route answers them. Query parameters are not
+    read: no thumbnail, poster or format change is made. *)
+
 val upload_permission : Masc_domain.permission
 val read_permission : Masc_domain.permission
 

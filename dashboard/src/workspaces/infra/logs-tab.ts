@@ -31,7 +31,7 @@ import { isRecord } from '../../lib/type-guards'
 import { formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
-import { PopoverMenu, VirtualList } from '../../components/primitives'
+import { PopoverMenu, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type {
   TimelineEntry,
   TimelineLevel,
@@ -390,9 +390,11 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
           </div>
           <div class="wka-card">
             <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)' }}>Structured K/V Details</h4>
-            <pre class="mono" style=${{ margin: 0, fontSize: 'var(--fs-11)', overflowX: 'auto', whiteSpace: 'pre-wrap' }}>
-              ${JSON.stringify(entry.details, null, 2)}
-            </pre>
+            <${StructuredPayloadView}
+              value=${entry.details}
+              defaultCollapsed=${false}
+              testId="logs-kv-details-payload"
+            />
           </div>
         </div>
       `,

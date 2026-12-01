@@ -1576,6 +1576,7 @@ export function BoardTab(props: WorkspaceViewProps) {
 
   return html`
     <${MasterDetail}
+      splitId="knowledge-board"
       master=${masterPane}
       detail=${detailPane}
       hasSelection=${selectedPostId !== null}

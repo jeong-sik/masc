@@ -230,6 +230,37 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
       window.history.replaceState(null, '', prevUrl)
     }
   })
+
+  it('migrates legacy masc-theme / masc-contrast keys when v1 prefs are absent and preserves precedence', () => {
+    localStorage.clear()
+    localStorage.setItem('masc-theme', 'light')
+    localStorage.setItem('masc-contrast', 'high')
+
+    const disposeLegacy = initUserPrefs()
+    try {
+      expect(userPrefs.value.theme).toBe('light')
+      expect(userPrefs.value.contrast).toBe('high')
+      expect(document.documentElement.dataset.theme).toBe('light')
+      expect(document.documentElement.dataset.contrast).toBe('high')
+    } finally {
+      disposeLegacy()
+    }
+
+    // Once v1 storage exists, v1 prefs take precedence over stale legacy keys
+    updateUserPrefs({ theme: 'dark', contrast: 'normal' })
+    localStorage.setItem('masc-theme', 'light')
+    localStorage.setItem('masc-contrast', 'high')
+
+    const disposeV1 = initUserPrefs()
+    try {
+      expect(userPrefs.value.theme).toBe('dark')
+      expect(userPrefs.value.contrast).toBe('normal')
+      expect(document.documentElement.dataset.theme).toBeUndefined()
+      expect(document.documentElement.dataset.contrast).toBe('normal')
+    } finally {
+      disposeV1()
+    }
+  })
 })
 
 describe('microphone enumeration and level probe', () => {

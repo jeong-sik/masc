@@ -1019,6 +1019,93 @@ describe('workspaces/work', () => {
     expect(shownTimes()).toEqual(['2시간 전', '12분 전', '3분 전'])
   })
 
+  it('opens both approval inputs in full and resets secret visibility for each request', async () => {
+    const command = `${'a'.repeat(5000)} -H 'X-API-KEY: fixture-header' -H "Authorization \t: Basic fixture-auth" -H 'Cookie: fixture-cookie; other=fixture-other' --tail`
+    const encoded = JSON.stringify(command).replace('X-API-KEY', 'X-AP\\u0049-KEY')
+    const source = `{ "command": ${encoded}, "id": 9007199254740993, "id": 9007199254740995, "credentials": {"key":"sample-secret"} }`
+    const masked = source
+      .replace('fixture-header', '[REDACTED]')
+      .replace('Basic fixture-auth', '[REDACTED]')
+      .replace('fixture-cookie; other=fixture-other', '[REDACTED]')
+      .replace('sample-secret', '[REDACTED]')
+    const ambiguous = "preview 'X-Auth-Token: fixture-uncertain value"
+    const nested = 'preview "Authorization: fixture-${nested}" --tail'
+    const raw = (body: string) => new Response(body, { headers: { 'Content-Type': 'application/json' } })
+    globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
+      const url = String(request)
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+        return raw(`{"pending":[
+          {"approval_id":"one","tool_call_id":"t1","keeper":"k","tool":"shell-one","args":${JSON.stringify(source)}},
+          {"approval_id":"two","tool_call_id":"t2","keeper":"k","tool":"shell-two","args":${source}},
+          {"approval_id":"three","tool_call_id":"t3","keeper":"k","tool":"shell-ambiguous","args":${JSON.stringify(ambiguous)}},
+          {"approval_id":"four","tool_call_id":"t4","keeper":"k","tool":"shell-nested","args":${JSON.stringify(nested)}}
+        ]}`)
+      }
+      if (url.startsWith('/api/v1/dashboard/gate')) {
+        return raw(`{"approval_queue_state":{"state":"ready"},"approval_queue":[{"id":"gate","keeper_name":"k","tool_name":"gate-tool","sequence":1,"input":${source},"input_preview":"truncated…"}],"recent_resolved_state":{"state":"ready"},"recent_resolved":[]}`)
+      }
+      return jsonResponse(url.includes('/asks') ? { asks: [] } : { goals: [] })
+    }) as typeof fetch
+    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi()
+    const select = async (tool: string) => {
+      const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+        .find((button) => button.textContent?.includes(tool))!
+      row.click()
+      await flushUi()
+    }
+    await select('shell-one')
+    const preview = (id: string) => container.querySelector(`[data-testid="${id}"] pre`)?.textContent
+    expect(preview('inbox-tool-args')).toBe(masked)
+    container.querySelector<HTMLButtonElement>('[data-testid="inbox-tool-args"] button')!.click()
+    await flushUi()
+    expect(preview('inbox-tool-args')).toBe(source)
+    await select('shell-two')
+    expect(preview('inbox-tool-args')).toBe(masked)
+    await select('gate-tool')
+    expect(preview('inbox-gate-input')).toBe(masked)
+    await select('shell-ambiguous')
+    expect(preview('inbox-tool-args')).toBe("preview 'X-Auth-Token: [REDACTED]")
+    await select('shell-nested')
+    expect(preview('inbox-tool-args')).toBe('preview "Authorization: [REDACTED]')
+  })
+
+  it('keeps only the recoverable prefix of a server-truncated tool approval', async () => {
+    // Tool approval redacts the compact serialized JSON through end of line.
+    const truncated = `{"password":"fixture-password","command":"curl -H 'X-API-Key: [REDACTED]`
+    const malformed = '{"command": invalid, "password": "fixture-unparsed'
+    const headerThenTruncated = `{"command":"curl -H 'X-API-Key: [REDACTED]' fixture-unparsed`
+    const cases = [
+      { tool: 'shell-truncated', args: truncated, expected: truncated.replace('fixture-password', '[REDACTED]') },
+      { tool: 'shell-invalid-json', args: malformed, expected: '[REDACTED]' },
+      { tool: 'shell-invalid-tail', args: headerThenTruncated, expected: '[REDACTED]' },
+    ]
+    globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
+      const url = String(request)
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+        return jsonResponse({
+          pending: cases.map(({ tool, args }, i) => ({
+            approval_id: String(i),
+            tool_call_id: String(i),
+            keeper: 'k',
+            tool,
+            args,
+          })),
+        })
+      }
+      return jsonResponse(url.includes('/asks') ? { asks: [] } : { goals: [] })
+    }) as typeof fetch
+    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi()
+    for (const { tool, expected } of cases) {
+      const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+        .find((button) => button.textContent?.includes(tool))!
+      row.click()
+      await flushUi()
+      expect(container.querySelector('[data-testid="inbox-tool-args"] pre')?.textContent).toBe(expected)
+    }
+  })
+
   it('Unified Inbox wraps decisions in TargetLockedAction, drops earlier-epoch evidence, and allows clearing Keeper Ask drafts', async () => {
     const postCalls: { url: string; body: unknown }[] = []
     let waitForNewEpoch = false

@@ -19,6 +19,7 @@ import {
   type DiskPressureLevel,
   type HostDiskObservation,
 } from '../../shell/shell-state'
+import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { formatUnixTs, type WorkspaceInspectPayload } from './types'
 import './infra.css'
 
@@ -241,7 +242,14 @@ export function HostStorageCard(props: HostStorageCardProps) {
                 title: 'Host Storage',
                 kind: 'host_storage',
                 data: hostStorage,
-                render: () => html`<pre class="mono" style=${{ margin: 0, fontSize: 'var(--fs-11)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>${JSON.stringify(hostStorage, null, 2)}</pre>`,
+                render: () => html`
+                  <${StructuredPayloadView}
+                    value=${hostStorage}
+                    defaultCollapsed=${false}
+                    emptyText="없음"
+                    testId="host-storage-inspect"
+                  />
+                `,
               })}
             >
               [⤢] 원본
@@ -423,7 +431,13 @@ export function HostStorageCard(props: HostStorageCardProps) {
         </button>
         ${rawOpen && html`
           <div class="ap-disclosure-body" data-testid="sandbox-host-storage-body">
-            <pre class="mono hst-raw-pre">${hostStorage ? JSON.stringify(hostStorage, null, 2) : '없음'}</pre>
+            <${StructuredPayloadView}
+              value=${hostStorage}
+              defaultCollapsed=${false}
+              defaultMode="raw"
+              emptyText="없음"
+              testId="host-storage-raw-payload"
+            />
           </div>
         `}
       </div>

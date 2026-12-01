@@ -28,6 +28,7 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { tCommon } from '../../lib/copy'
 import { EmptyState } from '../common/feedback-state'
+import { SplitHandle, useSplitSize } from './split-handle'
 
 export interface MasterDetailProps {
   readonly master: ComponentChildren
@@ -49,6 +50,14 @@ export interface MasterDetailProps {
   readonly masterLabel?: string
   readonly detailLabel?: string
   readonly className?: string
+  /** Stable persistence ID for the split handle (`masc:split:md-<id>:v1`). */
+  readonly splitId?: string
+  /** Initial master pane width in px when resizable (default 420). */
+  readonly defaultMasterWidth?: number
+  readonly minMasterWidth?: number
+  readonly maxMasterWidth?: number
+  /** Enable draggable & keyboard-accessible split handle between panes (default true). */
+  readonly resizable?: boolean
 }
 
 type Pane = 'master' | 'detail'
@@ -86,9 +95,26 @@ export function MasterDetail(props: MasterDetailProps) {
   const showDetail = props.hasSelection ?? true
   const masterLabel = props.masterLabel ?? tCommon('listPane')
   const detailLabel = props.detailLabel ?? tCommon('detailPane')
+  const resizable = props.resizable !== false
+  const defaultMasterWidth = props.defaultMasterWidth ?? 420
+  const minMasterWidth = props.minMasterWidth ?? 240
+  const maxMasterWidth = props.maxMasterWidth ?? 760
+  const rawSplitKey = (props.splitId ?? `${masterLabel}-${detailLabel}`)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣_-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'default'
+  const resolvedSplitId = `md-${rawSplitKey}`
   const containerRef = useRef<HTMLDivElement>(null)
+  const splitRef = useRef<HTMLDivElement>(null)
   const masterRef = useRef<HTMLElement>(null)
   const detailRef = useRef<HTMLElement>(null)
+  const { size: masterWidth, setSize: setMasterWidth } = useSplitSize({
+    id: resolvedSplitId,
+    defaultSize: defaultMasterWidth,
+    min: minMasterWidth,
+    max: maxMasterWidth,
+  })
 
   const followsSelection = props.selectionKey !== undefined
   const nothingSelected = props.selectionKey === null
@@ -268,7 +294,13 @@ export function MasterDetail(props: MasterDetailProps) {
 
   return html`
     <div class="md-container" ref=${containerRef}>
-      <div class=${`md-split ${props.className ?? ''}`.trim()} data-pane=${shownPane}>
+      <div
+        ref=${splitRef}
+        class=${`md-split ${props.className ?? ''}`.trim()}
+        data-pane=${shownPane}
+        data-resizable=${resizable ? 'true' : undefined}
+        style=${resizable ? { '--md-master-w': `${masterWidth}px` } : undefined}
+      >
         <div class="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
           <button
             type="button"
@@ -294,6 +326,22 @@ export function MasterDetail(props: MasterDetailProps) {
         >
           ${props.master}
         </section>
+        ${resizable && html`
+          <${SplitHandle}
+            id=${resolvedSplitId}
+            orientation="vertical"
+            value=${masterWidth}
+            defaultSize=${defaultMasterWidth}
+            min=${minMasterWidth}
+            max=${maxMasterWidth}
+            cssVar="--md-master-w"
+            targetRef=${splitRef}
+            onChange=${setMasterWidth}
+            label=${`${masterLabel} / ${detailLabel} 분할 크기 조절`}
+            className="md-split-handle"
+            testId="master-detail-split-handle"
+          />
+        `}
         <section
           ref=${detailRef}
           class="md-detail ap-scroll-shadow"

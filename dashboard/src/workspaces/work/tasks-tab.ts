@@ -38,6 +38,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -1470,7 +1471,10 @@ export function TasksTab(props: WorkspaceViewProps) {
                                     ${ev.source} · offset ${ev.offset}
                                   </span>
                                 </div>
-                                <pre class="wk-code-preview">${typeof ev.event === 'string' ? ev.event : JSON.stringify(ev.event, null, 2)}</pre>
+                                <${StructuredPayloadView}
+                                  value=${ev.event}
+                                  testId="task-history-payload"
+                                />
                               </li>
                             `)}
                           </ol>
@@ -1496,6 +1500,7 @@ export function TasksTab(props: WorkspaceViewProps) {
 
   return html`
     <${MasterDetail}
+      splitId="work-tasks"
       master=${masterPane}
       detail=${detailPane}
       hasSelection=${chip === 'schedules' ? selectedSchedule !== null : selectedTask !== null || linkedTaskAbsent}

@@ -1324,6 +1324,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
   return html`
     <${MasterDetail}
+      splitId="work-goals"
       master=${masterPane}
       detail=${detailPane}
       hasSelection=${selectedGoal !== null || linkedGoalAbsent}

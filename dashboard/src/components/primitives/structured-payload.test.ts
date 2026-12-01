@@ -305,4 +305,45 @@ describe('StructuredPayloadView', () => {
     expect(view.container.querySelectorAll('.spv-branch[data-json-path^="$.rows["]')).toHaveLength(20)
     expect(view.getByTestId('spv-array-more').textContent).toContain('남은 40개')
   })
+
+  it('paginates 38-key objects in Tree mode and displays byte and line badges', () => {
+    const wideObj: Record<string, string> = {}
+    for (let i = 1; i <= 38; i += 1) {
+      wideObj[`param_${String(i).padStart(2, '0')}`] = `value_${i}`
+    }
+
+    const view = render(
+      html`
+        <${StructuredPayloadView}
+          value=${wideObj}
+          label="38-Param Input"
+          defaultCollapsed=${false}
+          defaultMode="tree"
+        />
+      `,
+    )
+
+    // Byte & line count badge present
+    const badge = view.getByTestId('spv-meta-badge')
+    expect(badge.textContent).toContain('줄')
+    expect(badge.textContent).toMatch(/B|KB/)
+
+    // First page shows 30 keys with "키 더 보기" for remaining 8 keys
+    expect(view.container.textContent).toContain('"param_01"')
+    expect(view.container.textContent).toContain('"param_30"')
+    expect(view.container.textContent).not.toContain('"param_38"')
+
+    const search = view.getByTestId('spv-search-input')
+    fireEvent.input(search, { target: { value: 'param_38' } })
+    expect(view.container.textContent).toContain('"param_38"')
+    expect(view.queryByTestId('spv-object-more')).toBeNull()
+    fireEvent.input(search, { target: { value: '' } })
+
+    const objMoreBtn = view.getByTestId('spv-object-more')
+    expect(objMoreBtn.textContent).toContain('남은 8개')
+    fireEvent.click(objMoreBtn)
+
+    expect(view.container.textContent).toContain('"param_38"')
+    expect(view.queryByTestId('spv-object-more')).toBeNull()
+  })
 })

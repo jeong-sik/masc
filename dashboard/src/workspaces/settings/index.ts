@@ -41,6 +41,8 @@ import {
   SlashCommandMenu,
   type SlashCommandItem,
 } from '../../components/primitives/slash-command-menu'
+import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
+import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import {
   fetchConfigSchemaApi,
   postConfigPatchApi,
@@ -374,7 +376,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               JSON 다운로드
             </button>
           </div>
-          <pre class="mono set-export-pre">${jsonText}</pre>
+          <${StructuredPayloadView}
+            value=${payload}
+            label="월드 설정 JSON"
+            defaultCollapsed=${false}
+            testId="settings-world-export-payload"
+          />
         </div>
       `,
     })
@@ -694,8 +701,22 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
   }
 
+  const shellRef = useRef<HTMLDivElement>(null)
+  const { size: navWidth, setSize: setNavWidth } = useSplitSize({
+    id: 'settings-nav',
+    defaultSize: 220,
+    min: 180,
+    max: 360,
+  })
+
   return html`
-    <div class="set-shell" data-testid="settings-workspace">
+    <div
+      ref=${shellRef}
+      class="set-shell"
+      data-testid="settings-workspace"
+      data-resizable="true"
+      style=${{ '--set-nav-w': `${navWidth}px` }}
+    >
       <header class="ov-head set-full">
         <div>
           <span class="ov-eyebrow">SYSTEM · SCHEMA-DRIVEN SETTINGS</span>
@@ -885,6 +906,21 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           </button>
         `}
       </nav>
+
+      <${SplitHandle}
+        id="settings-nav"
+        orientation="vertical"
+        value=${navWidth}
+        defaultSize=${220}
+        min=${180}
+        max=${360}
+        cssVar="--set-nav-w"
+        targetRef=${shellRef}
+        onChange=${setNavWidth}
+        label="설정 카테고리 사이드바 너비 조절"
+        className="set-split-handle"
+        testId="settings-split-handle"
+      />
 
       <section class="set-card-b set-inspector" aria-label="속성 인스펙터">
         ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}

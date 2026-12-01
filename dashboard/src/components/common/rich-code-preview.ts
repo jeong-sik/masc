@@ -19,6 +19,7 @@
  * `enhanceRichCode(root)` for HTML-rendered Markdown (`MarkdownContent`).
  */
 
+import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
@@ -392,6 +393,10 @@ function classifyDiffLineRow(line: string, isDiff: boolean): 'add' | 'del' | 'hu
   return null
 }
 
+const CODE_FOLD_LINES = 12
+const CODE_FOLD_BYTES = 1024
+const codeEncoder = new TextEncoder()
+
 function HighlightedCodeBlock({
   source,
   rawLang,
@@ -401,6 +406,9 @@ function HighlightedCodeBlock({
 }) {
   const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
   const plainLines = useMemo(() => normalized.split('\n'), [normalized])
+  const bytes = useMemo(() => codeEncoder.encode(source).length, [source])
+  const foldable = plainLines.length > CODE_FOLD_LINES || bytes > CODE_FOLD_BYTES
+  const [expanded, setExpanded] = useState(false)
   const [tokenRows, setTokenRows] = useState<readonly (readonly CodeToken[])[] | null>(null)
   const [tokenClasses, setTokenClasses] = useState<((kind: CodeToken['kind']) => string | null) | null>(null)
   const [wrapped, setWrapped] = useState(false)
@@ -431,13 +439,20 @@ function HighlightedCodeBlock({
       data-kind="code"
       data-lang=${rawLang || 'plain'}
       data-testid="rich-code-block"
+      data-collapsed=${foldable ? String(!expanded) : undefined}
     >
       <div class="rich-code-toolbar">
         <div class="rich-code-toolbar-left">
           <span class="rich-code-badge mono">${badge}</span>
-          <span class="rich-code-line-count mono">${plainLines.length}줄</span>
+          <span class="rich-code-line-count mono">${foldable ? formatByteSize(bytes) + ' · ' : ''}${plainLines.length}줄</span>
         </div>
         <div class="rich-code-toolbar-right">
+          ${foldable && html`
+            <button type="button" class="rich-code-btn" aria-expanded=${expanded ? 'true' : 'false'}
+              data-testid="md-code-toggle" onClick=${() => setExpanded(value => !value)}>
+              ${expanded ? '접기' : '펼치기'}
+            </button>
+          `}
           <button
             type="button"
             class=${`rich-code-btn${wrapped ? ' is-active' : ''}`}

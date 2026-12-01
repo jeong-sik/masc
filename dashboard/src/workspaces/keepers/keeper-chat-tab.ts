@@ -25,6 +25,10 @@ import {
   type ComposerAttachmentItem,
 } from '../../components/attachments'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
+import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
+import { shouldDefaultCollapse, StructuredPayloadView } from '../../components/primitives/structured-payload'
+
+const TOOL_UTF8_ENCODER = new TextEncoder()
 import { lazy, Suspense } from 'preact/compat'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { contextSeverityTone } from '../../api/keeper-diagnostics'
@@ -488,6 +492,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
   const [companionOpen, setCompanionOpen] = useState(false)
+  const chatShellRef = useRef<HTMLDivElement>(null)
+  const { size: companionWidth, setSize: setCompanionWidth } = useSplitSize({
+    id: 'keeper-debug-companion',
+    defaultSize: 380,
+    min: 280,
+    max: 680,
+  })
   const [blockPrefs, setBlockPrefs] = useState<ChatBlockPrefs>(() => loadChatBlockPrefs())
 
   const updateBlockPrefs = useCallback((updater: (cur: ChatBlockPrefs) => ChatBlockPrefs) => {
@@ -522,6 +533,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const [expandedCardKeys, setExpandedCardKeys] = useState<Record<string, boolean>>({})
   const [expandedThinkingKeys, setExpandedThinkingKeys] = useState<Record<string, boolean>>({})
   const [expandedPreKeys, setExpandedPreKeys] = useState<Record<string, boolean>>({})
+  const [foldedPreKeys, setFoldedPreKeys] = useState<Record<string, boolean>>({})
+  const [treePreKeys, setTreePreKeys] = useState<Record<string, boolean>>({})
   const [copiedPreKey, setCopiedPreKey] = useState<string | null>(null)
   const [waitingInventory, setWaitingInventory] = useState<KeeperWaitingInventoryData | null>(null)
   const [turnPreviews, setTurnPreviews] = useState<readonly ReceivedTurnPreview[]>([])
@@ -636,6 +649,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     setExpandedCardKeys({})
     setExpandedThinkingKeys({})
     setExpandedPreKeys({})
+    setFoldedPreKeys({})
+    setTreePreKeys({})
     setCopiedPreKey(null)
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current)
@@ -2800,6 +2815,17 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const progressText = formatToolResultProgress(cachedRes)
     const isExpandedPre = expandedPreKeys[preKey] === true
     const isLong = isLongToolOutput(text)
+    const isPaginatedCachedResult = cachedRes?.status === 'loaded'
+    const defaultFolded = !isPaginatedCachedResult && shouldDefaultCollapse(text)
+    const isFolded = foldedPreKeys[preKey] ?? defaultFolded
+    const trimmedText = text.trim()
+    const canTreeView =
+      (trimmedText.startsWith('{') && trimmedText.endsWith('}'))
+      || (trimmedText.startsWith('[') && trimmedText.endsWith(']'))
+    const isTreeView = canTreeView && treePreKeys[preKey] === true
+    const lineCount = text === '' ? 0 : text.split('\n').length
+    const byteCount = TOOL_UTF8_ENCODER.encode(text).length
+    const sizeBadge = `${formatByteSize(byteCount)} · ${lineCount.toLocaleString()}줄`
     const markdown = opts && (cachedRes?.status !== 'loaded' || (cachedRes.eof && !cachedRes.isBinary))
       ? toolResultMarkdownPreview(text) : null
     const raw = html`<pre class=${isExpandedPre ? 'kp-block-pre kp-block-pre--expanded' : 'kp-block-pre'}>${text}</pre>`
@@ -2811,10 +2837,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       && !cachedRes.isBinary,
     )
     return html`
-      <div class="kp-block-subbar">
+      <div class="kp-block-subbar" data-testid="tool-section-bar" data-folded=${isFolded ? 'true' : 'false'}>
         <div class="kp-pill-row">
           <span class="kp-block-sublabel">
             ${label}${cachedRes?.status === 'loaded' && cachedRes.eof === false ? ' · 일부 표시' : ''}
+          </span>
+          <span class="kp-pill mono tnum" data-testid="tool-section-meta">
+            ${sizeBadge}
           </span>
           ${progressText && html`
             <span class="kp-pill" data-tone=${cachedRes?.eof === false ? 'warn' : 'default'}>
@@ -2826,6 +2855,17 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           `}
         </div>
         <div class="kp-block-subactions">
+          ${canTreeView && markdown === null && !isFolded && html`
+            <button
+              type="button"
+              class="btn-ghost kp-toggle-btn"
+              data-testid="tool-section-tree-toggle"
+              aria-pressed=${isTreeView ? 'true' : 'false'}
+              onClick=${() => setTreePreKeys((prev) => ({ ...prev, [preKey]: !isTreeView }))}
+            >
+              ${isTreeView ? '원문' : '트리'}
+            </button>
+          `}
           <button
             type="button"
             class="btn-ghost kp-toggle-btn"
@@ -2833,7 +2873,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           >
             ${copiedPreKey === preKey ? '복사됨' : '복사'}
           </button>
-          ${isLong && html`
+          ${!isFolded && !isTreeView && isLong && html`
             <button
               type="button"
               class="btn-ghost kp-toggle-btn"
@@ -2842,15 +2882,48 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               ${isExpandedPre ? '축소' : '전체 높이'}
             </button>
           `}
+          <button
+            type="button"
+            class="btn-ghost kp-toggle-btn"
+            data-testid="tool-section-fold-toggle"
+            aria-expanded=${!isFolded ? 'true' : 'false'}
+            onClick=${() => setFoldedPreKeys((prev) => ({ ...prev, [preKey]: !isFolded }))}
+          >
+            ${isFolded ? '펼치기' : '접기'}
+          </button>
         </div>
       </div>
-      ${markdown === null ? raw : html`
-        <${MarkdownContent} text=${markdown} />
-        <details open=${isExpandedPre || undefined}>
-          <summary>저장 참조</summary>
-          ${raw}
-        </details>
-      `}
+      ${isFolded
+        ? html`
+            <button
+              type="button"
+              class="spv-collapsed-preview mono"
+              data-testid="tool-section-preview"
+              onClick=${() => setFoldedPreKeys((prev) => ({ ...prev, [preKey]: false }))}
+              title="클릭하여 전체 내용 펼치기"
+            >
+              <span class="spv-preview-text">${summarizeCompact(text, 120)}</span>
+              <span class="spv-preview-hint">펼치기 ▾</span>
+            </button>
+          `
+        : markdown !== null
+          ? html`
+              <${MarkdownContent} text=${markdown} />
+              <details open=${isExpandedPre || undefined}>
+                <summary>저장 참조</summary>
+                ${raw}
+              </details>
+            `
+          : isTreeView
+            ? html`
+                <${StructuredPayloadView}
+                  value=${text}
+                  defaultCollapsed=${false}
+                  defaultMode="tree"
+                  testId="tool-section-tree"
+                />
+              `
+            : raw}
       ${showPager && html`
         <div class="kp-tool-result-pager" data-testid="tool-result-pager">
           <span class="kp-pill" data-tone="warn">
@@ -3248,7 +3321,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   }, [tailSig, loadingHistory, isSwitchingKeeper, visibleEntries.length, scrollToBottom])
 
   return html`
-    <div class="kp-chat-shell" data-companion-open=${companionOpen ? 'true' : 'false'}>
+    <div
+      ref=${chatShellRef}
+      class="kp-chat-shell"
+      data-companion-open=${companionOpen ? 'true' : 'false'}
+      data-companion-resizable="true"
+      style=${companionOpen ? { '--kp-companion-w': `${companionWidth}px` } : undefined}
+    >
       <div class="kp-chat-main">
         <div class="kp-chat-toolbar">
           <div class="kp-pill-row">
@@ -3528,7 +3607,11 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                                   <span class="kp-block-preview">${blocks.autonomousSummary}</span>
                                 </summary>
                                 ${blocks.autonomousDetails && html`
-                                  <pre class="kp-block-pre">${blocks.autonomousDetails}</pre>
+                                  <${StructuredPayloadView}
+                                    value=${blocks.autonomousDetails}
+                                    label="자율 턴 상세"
+                                    testId="chat-autonomous-details"
+                                  />
                                 `}
                               </details>
                             `}
@@ -3864,6 +3947,21 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       </div>
 
       ${companionOpen && html`
+        <${SplitHandle}
+          id="keeper-debug-companion"
+          orientation="vertical"
+          reverse=${true}
+          value=${companionWidth}
+          defaultSize=${380}
+          min=${280}
+          max=${680}
+          cssVar="--kp-companion-w"
+          targetRef=${chatShellRef}
+          onChange=${setCompanionWidth}
+          label="Debug 패널 너비 조절"
+          className="kp-companion-split-handle"
+          testId="keeper-companion-split-handle"
+        />
         <${ErrorBoundary} label="Keeper Debug" fallback=${() => html`
           <aside class="kp-companion" aria-label="Debug Companion (⌘.)">
             <div class="kp-companion-head">

@@ -992,3 +992,57 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
     }
   })
 })
+
+describe('MarkdownContent collapsible long code blocks', () => {
+  it('folds fenced code blocks > 12 lines with byte/line badge and expand/collapse toggle while leaving short blocks untouched', async () => {
+    const longLines = Array.from({ length: 34 }, (_, idx) => `const line_${idx + 1} = "extreme-payload-check-${idx + 1}";`).join('\n')
+    const shortLines = 'const shortVal = 42\nconsole.log(shortVal)'
+    const md = `\`\`\`ts\n${longLines}\n\`\`\`\n\n\`\`\`js\n${shortLines}\n\`\`\``
+
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, { document: true, text: md }), container)
+      })
+
+      const folds = container.querySelectorAll<HTMLElement>('.rich-code-block[data-collapsed]')
+      expect(folds).toHaveLength(1)
+      const fold = folds[0]!
+      expect(fold.getAttribute('data-collapsed')).toBe('true')
+      expect(fold.dataset.lang).toBe('ts')
+      const meta = fold.querySelector('.rich-code-line-count')
+      expect(meta?.textContent).toContain('34줄')
+      expect(meta?.textContent).toMatch(/KB|B/)
+
+      const toggleBtn = fold.querySelector<HTMLButtonElement>('[data-testid="md-code-toggle"]')!
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+      expect(toggleBtn.textContent).toBe('펼치기')
+
+      // Expand
+      fireEvent.click(toggleBtn)
+      expect(fold.getAttribute('data-collapsed')).toBe('false')
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
+      expect(toggleBtn.textContent).toBe('접기')
+
+      // Collapse again
+      fireEvent.click(toggleBtn)
+      expect(fold.getAttribute('data-collapsed')).toBe('true')
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+
+      // Short code block remains unwrapped
+      const codeCards = container.querySelectorAll('.rich-code-block')
+      expect(codeCards).toHaveLength(2)
+      expect(codeCards[1]!.hasAttribute('data-collapsed')).toBe(false)
+
+      // Streaming mode leaves long code blocks unfolded until complete
+      act(() => {
+        render(h(MarkdownContent, { document: false, streaming: true, text: md }), container)
+      })
+      expect(container.querySelector('.rich-code-block[data-collapsed]')).toBeNull()
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+})

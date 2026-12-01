@@ -24,7 +24,7 @@ import {
   resourceCache,
   sessionEpoch,
 } from '../../core'
-import { DataTable, RefreshButton, type DataTableColumn } from '../../components/primitives'
+import { DataTable, RefreshButton, StructuredPayloadView, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import {
   expectOptionalArrayField,
@@ -874,7 +874,14 @@ export function SandboxesTab(props: WorkspaceViewProps) {
                     title: 'Volume GC Report',
                     kind: 'volume_gc',
                     data: data.volume_gc_report,
-                    render: () => html`<pre class="mono" style=${{ margin: 0, fontSize: 'var(--fs-11)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>${JSON.stringify(data.volume_gc_report, null, 2)}</pre>`,
+                    render: () => html`
+                      <${StructuredPayloadView}
+                        value=${data.volume_gc_report}
+                        defaultCollapsed=${false}
+                        emptyText="없음"
+                        testId="sandbox-volume-gc-inspect"
+                      />
+                    `,
                   })}
                 >
                   [⤢] 원본
@@ -882,9 +889,13 @@ export function SandboxesTab(props: WorkspaceViewProps) {
               </div>
               ${volumeGcOpen && html`
                 <div class="ap-disclosure-body" data-testid="sandbox-volume-gc-body">
-                  <pre class="mono" style=${{ margin: 0, fontSize: 'var(--fs-11)', overflowX: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--fg-2)' }}>
-                    ${data.volume_gc_report ? JSON.stringify(data.volume_gc_report, null, 2) : '없음'}
-                  </pre>
+                  <${StructuredPayloadView}
+                    value=${data.volume_gc_report}
+                    defaultCollapsed=${false}
+                    defaultMode="raw"
+                    emptyText="없음"
+                    testId="sandbox-volume-gc-payload"
+                  />
                 </div>
               `}
             </div>

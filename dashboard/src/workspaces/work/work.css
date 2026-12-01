@@ -256,7 +256,7 @@
   gap: var(--sp-2);
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 360px;
+  max-width: min(360px, 100%);
   margin-left: auto;
 }
 

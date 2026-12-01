@@ -1,11 +1,12 @@
 /**
- * What a keeper was told on its last assembled turn, as the server keeps it
- * (`Keeper_prompt_capture.to_json`, `GET /api/v1/keepers/:name/last-prompt`).
+ * Per-turn assembled prompt captures, lightweight multi-turn capture index,
+ * and structural/line-level prompt diffs as the server keeps them
+ * (`Keeper_prompt_capture`: `/prompt-captures`, `/prompt-capture`, `/prompt-diff`,
+ * and Wave-1 `/last-prompt`).
  *
- * The blocks come in assembly order. Each block id is one injection site of
- * the per-turn context (`Prompt_block_id`); the list is closed on the server,
- * so an id this screen does not know fails the decode instead of showing as
- * a generic block.
+ * Every block id, destination, diff line kind, block diff status, and carrier
+ * diff status is a closed sum type matching the server. Unknown values fail
+ * decoding loudly instead of falling back to generic strings or defaults.
  */
 
 import { Schema } from '../../lib/wire-schema'
@@ -29,7 +30,17 @@ export const PROMPT_BLOCK_IDS = [
   'arrived_stimuli',
 ] as const
 
+export const PROMPT_CAPTURE_SCHEMA = 'masc.prompt-capture.v1' as const
+export const PROMPT_CAPTURE_INDEX_SCHEMA = 'masc.prompt-capture-index.v1' as const
+export const PROMPT_DIFF_SCHEMA = 'masc.prompt-diff.v1' as const
+
+export const BLOCK_DESTINATIONS = ['system_prompt', 'extra_context'] as const
+
 const PromptBlockIdSchema = Schema.Literal(...PROMPT_BLOCK_IDS)
+const BlockDestinationSchema = Schema.Literal(...BLOCK_DESTINATIONS)
+
+export type PromptBlockId = (typeof PROMPT_BLOCK_IDS)[number]
+export type BlockDestination = (typeof BLOCK_DESTINATIONS)[number]
 
 // `Keeper_context_assembly.system_prompt_receipt_to_json`: where each byte of
 // the system prompt came from. A `block` span is a System observation the
@@ -51,42 +62,219 @@ const SystemPromptPartitionSchema = Schema.Struct({
   }),
 })
 
+const PromptBlockSchema = Schema.Struct({
+  id: PromptBlockIdSchema,
+  bytes: Schema.Int,
+  text: Schema.String,
+  sha256: Schema.optional(Schema.String),
+  destination: Schema.optional(BlockDestinationSchema),
+})
+
 const PromptCaptureSchema = Schema.Struct({
+  schema: Schema.optional(Schema.Literal(PROMPT_CAPTURE_SCHEMA)),
   keeper: Schema.String,
+  turn_ref: Schema.optional(Schema.String),
   captured_at: Schema.Number,
   trace_id: Schema.String,
   absolute_turn: Schema.Int,
-  blocks: Schema.Array(Schema.Struct({
-    id: PromptBlockIdSchema,
-    bytes: Schema.Int,
-    text: Schema.String,
-  })),
+  blocks: Schema.Array(PromptBlockSchema),
   assembled: Schema.NullOr(Schema.String),
   assembled_bytes: Schema.Int,
   system_prompt: Schema.NullOr(Schema.String),
   system_prompt_partition: Schema.NullOr(SystemPromptPartitionSchema),
 })
 
-export type PromptBlockId = (typeof PROMPT_BLOCK_IDS)[number]
+const PromptCaptureIndexBlockSchema = Schema.Struct({
+  id: PromptBlockIdSchema,
+  bytes: Schema.Int,
+  sha256: Schema.String,
+  destination: BlockDestinationSchema,
+})
+
+const PromptCaptureIndexEntrySchema = Schema.Struct({
+  turn_ref: Schema.String,
+  trace_id: Schema.String,
+  absolute_turn: Schema.Int,
+  captured_at: Schema.Number,
+  block_count: Schema.Int,
+  total_block_bytes: Schema.Int,
+  assembled_bytes: Schema.Int,
+  has_assembled: Schema.Boolean,
+  system_prompt_bytes: Schema.Int,
+  has_system_prompt: Schema.Boolean,
+  blocks: Schema.Array(PromptCaptureIndexBlockSchema),
+})
+
+const PromptCaptureIndexPageSchema = Schema.Struct({
+  schema: Schema.Literal(PROMPT_CAPTURE_INDEX_SCHEMA),
+  keeper: Schema.String,
+  count: Schema.Int,
+  skipped_rows: Schema.Int,
+  entries: Schema.Array(PromptCaptureIndexEntrySchema),
+})
+
+const DiffLineSchema = Schema.Union(
+  Schema.Struct({
+    kind: Schema.Literal('context'),
+    old_line: Schema.Int,
+    new_line: Schema.Int,
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('removed'),
+    old_line: Schema.Int,
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('added'),
+    new_line: Schema.Int,
+    text: Schema.String,
+  }),
+)
+
+const DiffHunkSchema = Schema.Struct({
+  old_start: Schema.Int,
+  old_count: Schema.Int,
+  new_start: Schema.Int,
+  new_count: Schema.Int,
+  lines: Schema.Array(DiffLineSchema),
+})
+
+const BlockDiffSchema = Schema.Union(
+  Schema.Struct({
+    status: Schema.Literal('added'),
+    id: PromptBlockIdSchema,
+    to_bytes: Schema.Int,
+    to_sha256: Schema.String,
+    to_destination: BlockDestinationSchema,
+    added_lines: Schema.Int,
+    hunks: Schema.Array(DiffHunkSchema),
+  }),
+  Schema.Struct({
+    status: Schema.Literal('removed'),
+    id: PromptBlockIdSchema,
+    from_bytes: Schema.Int,
+    from_sha256: Schema.String,
+    from_destination: BlockDestinationSchema,
+    removed_lines: Schema.Int,
+    hunks: Schema.Array(DiffHunkSchema),
+  }),
+  Schema.Struct({
+    status: Schema.Literal('changed'),
+    id: PromptBlockIdSchema,
+    from_bytes: Schema.Int,
+    to_bytes: Schema.Int,
+    delta_bytes: Schema.Int,
+    from_sha256: Schema.String,
+    to_sha256: Schema.String,
+    from_destination: BlockDestinationSchema,
+    to_destination: BlockDestinationSchema,
+    added_lines: Schema.Int,
+    removed_lines: Schema.Int,
+    hunks: Schema.Array(DiffHunkSchema),
+  }),
+  Schema.Struct({
+    status: Schema.Literal('unchanged'),
+    id: PromptBlockIdSchema,
+    bytes: Schema.Int,
+    sha256: Schema.String,
+    destination: BlockDestinationSchema,
+  }),
+)
+
+const CarrierDiffSchema = Schema.Union(
+  Schema.Struct({ status: Schema.Literal('both_absent') }),
+  Schema.Struct({
+    status: Schema.Literal('same'),
+    bytes: Schema.Int,
+    sha256: Schema.String,
+  }),
+  Schema.Struct({
+    status: Schema.Literal('added'),
+    to_bytes: Schema.Int,
+    to_sha256: Schema.String,
+    added_lines: Schema.Int,
+    hunks: Schema.Array(DiffHunkSchema),
+  }),
+  Schema.Struct({
+    status: Schema.Literal('removed'),
+    from_bytes: Schema.Int,
+    from_sha256: Schema.String,
+    removed_lines: Schema.Int,
+    hunks: Schema.Array(DiffHunkSchema),
+  }),
+  Schema.Struct({
+    status: Schema.Literal('changed'),
+    from_bytes: Schema.Int,
+    to_bytes: Schema.Int,
+    delta_bytes: Schema.Int,
+    from_sha256: Schema.String,
+    to_sha256: Schema.String,
+    added_lines: Schema.Int,
+    removed_lines: Schema.Int,
+    hunks: Schema.Array(DiffHunkSchema),
+  }),
+)
+
+const PromptDiffSchema = Schema.Struct({
+  schema: Schema.Literal(PROMPT_DIFF_SCHEMA),
+  keeper: Schema.String,
+  from_turn_ref: Schema.String,
+  to_turn_ref: Schema.String,
+  from_captured_at: Schema.Number,
+  to_captured_at: Schema.Number,
+  summary: Schema.Struct({
+    from_total_bytes: Schema.Int,
+    to_total_bytes: Schema.Int,
+    delta_bytes: Schema.Int,
+    blocks_added: Schema.Int,
+    blocks_removed: Schema.Int,
+    blocks_changed: Schema.Int,
+    blocks_unchanged: Schema.Int,
+  }),
+  blocks: Schema.Array(BlockDiffSchema),
+  system_prompt: CarrierDiffSchema,
+  assembled: CarrierDiffSchema,
+})
+
 export type PromptCapture = Schema.Schema.Type<typeof PromptCaptureSchema>
 export type PromptBlock = PromptCapture['blocks'][number]
+export type PromptCaptureIndexBlock = Schema.Schema.Type<typeof PromptCaptureIndexBlockSchema>
+export type PromptCaptureIndexEntry = Schema.Schema.Type<typeof PromptCaptureIndexEntrySchema>
+export type PromptCaptureIndexPage = Schema.Schema.Type<typeof PromptCaptureIndexPageSchema>
+export type DiffLine = Schema.Schema.Type<typeof DiffLineSchema>
+export type DiffHunk = Schema.Schema.Type<typeof DiffHunkSchema>
+export type BlockDiff = Schema.Schema.Type<typeof BlockDiffSchema>
+export type CarrierDiff = Schema.Schema.Type<typeof CarrierDiffSchema>
+export type PromptDiff = Schema.Schema.Type<typeof PromptDiffSchema>
 
 const decodeCaptureShape = Schema.decodeUnknownSync(PromptCaptureSchema)
+const decodeIndexShape = Schema.decodeUnknownSync(PromptCaptureIndexPageSchema)
+const decodeDiffShape = Schema.decodeUnknownSync(PromptDiffSchema)
 
 /**
  * The server writes a system prompt and its partition together, and refuses
- * a stored capture that has one without the other (`capture_of_json`).
+ * a stored capture that has one without the other (`row_of_json`).
  */
 export function decodePromptCapture(input: unknown): PromptCapture {
   const capture = decodeCaptureShape(input)
   if ((capture.system_prompt === null) !== (capture.system_prompt_partition === null)) {
-    throw new Error('last-prompt: system_prompt and system_prompt_partition must be present together')
+    throw new Error('prompt-capture: system_prompt and system_prompt_partition must be present together')
   }
   return capture
 }
 
-/** Where a captured block went: into the system prompt, or the extra context. */
-export type BlockDestination = 'system_prompt' | 'extra_context'
+export function decodePromptCaptureIndex(input: unknown): PromptCaptureIndexPage {
+  return decodeIndexShape(input)
+}
+
+export function decodePromptDiff(input: unknown): PromptDiff {
+  return decodeDiffShape(input)
+}
+
+export function turnRefOfCapture(capture: PromptCapture): string {
+  return capture.turn_ref ?? `${capture.trace_id}#${capture.absolute_turn}`
+}
 
 /**
  * The blocks the system prompt carries, read from its partition rather than
@@ -102,4 +290,62 @@ export function systemPromptBlocks(capture: PromptCapture): ReadonlySet<PromptBl
     else if (span.source.reason === 'existing_prefix') ids.add('keeper_instructions')
   }
   return ids
+}
+
+export type BlockChangeBadge = 'added' | 'removed' | 'changed' | 'unchanged'
+
+export interface IndexDiffSummary {
+  readonly added: number
+  readonly removed: number
+  readonly changed: number
+  readonly unchanged: number
+  readonly deltaBytes: number
+  readonly byBlock: ReadonlyMap<PromptBlockId, { readonly status: BlockChangeBadge; readonly deltaBytes: number }>
+}
+
+/**
+ * Compare two capture index entries by block SHA-256 and destination without
+ * opening any blob text. Drives instant timeline badges and block-tab markers.
+ */
+export function compareIndexEntries(
+  base: PromptCaptureIndexEntry,
+  target: PromptCaptureIndexEntry,
+): IndexDiffSummary {
+  const baseById = new Map<PromptBlockId, PromptCaptureIndexBlock>()
+  for (const b of base.blocks) baseById.set(b.id, b)
+  const targetIds = new Set<PromptBlockId>()
+  const byBlock = new Map<PromptBlockId, { readonly status: BlockChangeBadge; readonly deltaBytes: number }>()
+  let added = 0
+  let removed = 0
+  let changed = 0
+  let unchanged = 0
+
+  for (const b of target.blocks) {
+    targetIds.add(b.id)
+    const prev = baseById.get(b.id)
+    if (prev === undefined) {
+      added += 1
+      byBlock.set(b.id, { status: 'added', deltaBytes: b.bytes })
+    } else if (prev.sha256 === b.sha256 && prev.bytes === b.bytes && prev.destination === b.destination) {
+      unchanged += 1
+      byBlock.set(b.id, { status: 'unchanged', deltaBytes: 0 })
+    } else {
+      changed += 1
+      byBlock.set(b.id, { status: 'changed', deltaBytes: b.bytes - prev.bytes })
+    }
+  }
+  for (const b of base.blocks) {
+    if (!targetIds.has(b.id)) {
+      removed += 1
+      byBlock.set(b.id, { status: 'removed', deltaBytes: -b.bytes })
+    }
+  }
+  return {
+    added,
+    removed,
+    changed,
+    unchanged,
+    deltaBytes: target.total_block_bytes - base.total_block_bytes,
+    byBlock,
+  }
 }

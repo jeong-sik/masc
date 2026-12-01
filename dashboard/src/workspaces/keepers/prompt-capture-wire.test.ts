@@ -1,23 +1,37 @@
 import { describe, expect, it } from 'vitest'
-import { decodePromptCapture, PROMPT_BLOCK_IDS, systemPromptBlocks } from './prompt-capture-wire'
+import {
+  compareIndexEntries,
+  decodePromptCapture,
+  decodePromptCaptureIndex,
+  decodePromptDiff,
+  PROMPT_BLOCK_IDS,
+  PROMPT_CAPTURE_INDEX_SCHEMA,
+  PROMPT_CAPTURE_SCHEMA,
+  PROMPT_DIFF_SCHEMA,
+  systemPromptBlocks,
+  turnRefOfCapture,
+} from './prompt-capture-wire'
 
-// The shape of a real capture (`Keeper_prompt_capture.to_json` behind
-// `handle_last_prompt_get`), with the text replaced: the base instructions and
-// one System observation make the system prompt, joined by a two-byte
-// separator; the other blocks are the extra context, `assembled`.
 const span = (source: unknown, bytes: number) => ({
-  source, offset: 0, bytes, sha256: 'a'.repeat(64), subpartition: { status: 'not_applicable' },
+  source,
+  offset: 0,
+  bytes,
+  sha256: 'a'.repeat(64),
+  subpartition: { status: 'not_applicable' },
 })
+
 const capture = (overrides: Record<string, unknown> = {}) => ({
+  schema: PROMPT_CAPTURE_SCHEMA,
   keeper: 'muse',
-  dashboard_surface: '/api/v1/keepers/:name/last-prompt',
+  turn_ref: 'trace-one#7',
+  dashboard_surface: '/api/v1/keepers/:name/prompt-capture',
   captured_at: 1795000000.25,
   trace_id: 'trace-one',
   absolute_turn: 7,
   blocks: [
-    { id: 'keeper_instructions', bytes: 12, text: 'write well.\n' },
-    { id: 'active_goals', bytes: 6, text: 'goal.\n' },
-    { id: 'dynamic_context', bytes: 5, text: 'now.\n' },
+    { id: 'keeper_instructions', bytes: 12, sha256: 'a'.repeat(64), destination: 'system_prompt', text: 'write well.\n' },
+    { id: 'active_goals', bytes: 6, sha256: 'b'.repeat(64), destination: 'system_prompt', text: 'goal.\n' },
+    { id: 'dynamic_context', bytes: 5, sha256: 'c'.repeat(64), destination: 'extra_context', text: 'now.\n' },
   ],
   assembled: 'now.\n',
   assembled_bytes: 5,
@@ -40,11 +54,123 @@ const capture = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-describe('last-prompt capture at the wire boundary', () => {
-  it('reads the blocks in assembly order', () => {
+const indexPayload = (overrides: Record<string, unknown> = {}) => ({
+  schema: PROMPT_CAPTURE_INDEX_SCHEMA,
+  keeper: 'muse',
+  count: 2,
+  skipped_rows: 0,
+  entries: [
+    {
+      turn_ref: 'trace-one#8',
+      trace_id: 'trace-one',
+      absolute_turn: 8,
+      captured_at: 1795000100.5,
+      block_count: 3,
+      total_block_bytes: 29,
+      assembled_bytes: 11,
+      has_assembled: true,
+      system_prompt_bytes: 20,
+      has_system_prompt: true,
+      blocks: [
+        { id: 'keeper_instructions', bytes: 12, sha256: 'a'.repeat(64), destination: 'system_prompt' },
+        { id: 'memory_os_recall', bytes: 11, sha256: 'd'.repeat(64), destination: 'extra_context' },
+        { id: 'dynamic_context', bytes: 6, sha256: 'e'.repeat(64), destination: 'extra_context' },
+      ],
+    },
+    {
+      turn_ref: 'trace-one#7',
+      trace_id: 'trace-one',
+      absolute_turn: 7,
+      captured_at: 1795000000.25,
+      block_count: 3,
+      total_block_bytes: 23,
+      assembled_bytes: 5,
+      has_assembled: true,
+      system_prompt_bytes: 20,
+      has_system_prompt: true,
+      blocks: [
+        { id: 'keeper_instructions', bytes: 12, sha256: 'a'.repeat(64), destination: 'system_prompt' },
+        { id: 'active_goals', bytes: 6, sha256: 'b'.repeat(64), destination: 'system_prompt' },
+        { id: 'dynamic_context', bytes: 5, sha256: 'c'.repeat(64), destination: 'extra_context' },
+      ],
+    },
+  ],
+  ...overrides,
+})
+
+const diffPayload = (overrides: Record<string, unknown> = {}) => ({
+  schema: PROMPT_DIFF_SCHEMA,
+  keeper: 'muse',
+  from_turn_ref: 'trace-one#7',
+  to_turn_ref: 'trace-one#8',
+  from_captured_at: 1795000000.25,
+  to_captured_at: 1795000100.5,
+  summary: {
+    from_total_bytes: 23,
+    to_total_bytes: 29,
+    delta_bytes: 6,
+    blocks_added: 1,
+    blocks_removed: 1,
+    blocks_changed: 1,
+    blocks_unchanged: 1,
+  },
+  blocks: [
+    { status: 'unchanged', id: 'keeper_instructions', bytes: 12, sha256: 'a'.repeat(64), destination: 'system_prompt' },
+    {
+      status: 'added',
+      id: 'memory_os_recall',
+      to_bytes: 11,
+      to_sha256: 'd'.repeat(64),
+      to_destination: 'extra_context',
+      added_lines: 1,
+      hunks: [{ old_start: 0, old_count: 0, new_start: 1, new_count: 1, lines: [{ kind: 'added', new_line: 1, text: 'recalled' }] }],
+    },
+    {
+      status: 'changed',
+      id: 'dynamic_context',
+      from_bytes: 5,
+      to_bytes: 6,
+      delta_bytes: 1,
+      from_sha256: 'c'.repeat(64),
+      to_sha256: 'e'.repeat(64),
+      from_destination: 'extra_context',
+      to_destination: 'extra_context',
+      added_lines: 1,
+      removed_lines: 1,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 1,
+          new_start: 1,
+          new_count: 1,
+          lines: [
+            { kind: 'removed', old_line: 1, text: 'now.' },
+            { kind: 'added', new_line: 1, text: 'later.' },
+          ],
+        },
+      ],
+    },
+    {
+      status: 'removed',
+      id: 'active_goals',
+      from_bytes: 6,
+      from_sha256: 'b'.repeat(64),
+      from_destination: 'system_prompt',
+      removed_lines: 1,
+      hunks: [{ old_start: 1, old_count: 1, new_start: 0, new_count: 0, lines: [{ kind: 'removed', old_line: 1, text: 'goal.' }] }],
+    },
+  ],
+  system_prompt: { status: 'same', bytes: 20, sha256: 'b'.repeat(64) },
+  assembled: { status: 'both_absent' },
+  ...overrides,
+})
+
+describe('prompt capture wire decoders', () => {
+  it('reads the blocks in assembly order and derives turn_ref', () => {
     const decoded = decodePromptCapture(capture())
-    expect(decoded.blocks.map(b => b.id)).toEqual(['keeper_instructions', 'active_goals', 'dynamic_context'])
+    expect(decoded.blocks.map((b) => b.id)).toEqual(['keeper_instructions', 'active_goals', 'dynamic_context'])
     expect(decoded.absolute_turn).toBe(7)
+    expect(turnRefOfCapture(decoded)).toBe('trace-one#7')
     expect(decoded.system_prompt).toBe('write well.\n\n\ngoal.\n')
   })
 
@@ -59,18 +185,52 @@ describe('last-prompt capture at the wire boundary', () => {
   })
 
   it('reads every block id the server names', () => {
-    const blocks = PROMPT_BLOCK_IDS.map(id => ({ id, bytes: 0, text: '' }))
+    const blocks = PROMPT_BLOCK_IDS.map((id) => ({ id, bytes: 0, text: '' }))
     expect(decodePromptCapture(capture({ blocks })).blocks).toHaveLength(15)
   })
 
-  it('refuses a block id it does not know and missing fields instead of filling them', () => {
+  it('refuses unknown block ids, unknown destinations, unknown schemas, and missing fields', () => {
     expect(() => decodePromptCapture(capture({ blocks: [{ id: 'block', bytes: 1, text: 'x' }] }))).toThrow()
+    expect(() => decodePromptCapture(capture({ schema: 'masc.prompt-capture.v99' }))).toThrow()
     expect(() => decodePromptCapture(capture({ trace_id: undefined }))).toThrow()
     expect(() => decodePromptCapture(capture({ blocks: [{ id: 'dynamic_context', text: 'x' }] }))).toThrow()
-    expect(() => decodePromptCapture({ error: 'this keeper has not assembled a turn since prompt capture existed' })).toThrow()
+    expect(() => decodePromptCapture({ error: 'not captured' })).toThrow()
   })
 
-  it('reads a capture with no assembled text', () => {
-    expect(decodePromptCapture(capture({ assembled: null, assembled_bytes: 0, system_prompt: null, system_prompt_partition: null })).assembled).toBeNull()
+  it('decodes prompt-capture-index.v1 strictly and compares entries by sha256', () => {
+    const page = decodePromptCaptureIndex(indexPayload())
+    expect(page.entries).toHaveLength(2)
+    const delta = compareIndexEntries(page.entries[1]!, page.entries[0]!)
+    expect(delta.added).toBe(1)
+    expect(delta.removed).toBe(1)
+    expect(delta.changed).toBe(1)
+    expect(delta.unchanged).toBe(1)
+    expect(delta.deltaBytes).toBe(6)
+    expect(delta.byBlock.get('keeper_instructions')?.status).toBe('unchanged')
+    expect(delta.byBlock.get('memory_os_recall')?.status).toBe('added')
+    expect(delta.byBlock.get('active_goals')?.status).toBe('removed')
+    expect(delta.byBlock.get('dynamic_context')?.status).toBe('changed')
+
+    expect(() => decodePromptCaptureIndex(indexPayload({ schema: 'wrong' }))).toThrow()
+    expect(() =>
+      decodePromptCaptureIndex(
+        indexPayload({
+          entries: [{ ...indexPayload().entries[0], blocks: [{ id: 'unknown_id', bytes: 1, sha256: 'a', destination: 'extra_context' }] }],
+        }),
+      ),
+    ).toThrow()
+  })
+
+  it('decodes prompt-diff.v1 strictly and refuses unknown status/line kinds', () => {
+    const diff = decodePromptDiff(diffPayload())
+    expect(diff.summary.delta_bytes).toBe(6)
+    expect(diff.blocks.map((b) => b.status)).toEqual(['unchanged', 'added', 'changed', 'removed'])
+    expect(() => decodePromptDiff(diffPayload({ schema: 'wrong' }))).toThrow()
+    expect(() =>
+      decodePromptDiff(diffPayload({ blocks: [{ status: 'renamed', id: 'dynamic_context' }] })),
+    ).toThrow()
+    expect(() =>
+      decodePromptDiff(diffPayload({ system_prompt: { status: 'mystery' } })),
+    ).toThrow()
   })
 })

@@ -5394,8 +5394,8 @@ let test_queue_cancel_waits_for_the_publishing_child () =
     Eio.Promise.resolve resolve_caller_left cancelled);
   let context = Eio.Promise.await cancel_context in
   let still_queued = Owner.exact_operation owner id |> owner_ok |> Option.get in
-  check string "no terminal record while the child still publishes" "Queued"
-    (Chat_operation.state_to_string still_queued.state);
+  check bool "no terminal record while the child still publishes" true
+    (Chat_operation.state_name still_queued.state = Chat_operation.State_name.Queued);
   Eio.Cancel.cancel context (Failure "cancel while waiting for the publishing child");
   let left = Eio.Time.with_timeout clock turn_unwind_budget_s (fun () ->
     Ok (Eio.Promise.await caller_left))
@@ -5408,13 +5408,13 @@ let test_queue_cancel_waits_for_the_publishing_child () =
   (match Eio.Time.with_timeout clock turn_unwind_budget_s (fun () ->
      Ok (Eio.Promise.await projected)) with
    | Ok [ (operation : Chat_operation.t) ] ->
-     check string "the committed cancellation was projected" "Cancelled"
-       (Chat_operation.state_to_string operation.state)
+     check bool "the committed cancellation was projected" true
+       (Chat_operation.state_name operation.state = Chat_operation.State_name.Cancelled)
    | Ok operations -> failf "expected one projected operation, got %d" (List.length operations)
    | Error `Timeout -> fail "the Owner did not finish the command after the caller left");
   let cancelled = Owner.exact_operation owner id |> owner_ok |> Option.get in
-  check string "the cancellation stayed committed" "Cancelled"
-    (Chat_operation.state_to_string cancelled.state)
+  check bool "the cancellation stayed committed" true
+    (Chat_operation.state_name cancelled.state = Chat_operation.State_name.Cancelled)
 ;;
 
 let test_owner_shutdown_linearizes_and_awaits_child () =

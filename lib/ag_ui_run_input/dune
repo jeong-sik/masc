@@ -1,0 +1,32 @@
+(include_subdirs no)
+
+; The AG-UI 1.0 RunAgentInput the RunAgentInput path reads
+; (RFC-agui-1-0-conformance D3). OCaml only: no native client sends it, so
+; the native generator never reads this ATD.
+
+(library
+ (name masc_ag_ui_run_input)
+ (public_name masc.ag_ui_run_input)
+ (wrapped false)
+ (modules ag_ui_run_input ag_ui_run_input_wire_t ag_ui_run_input_wire_j)
+ ; Warning 4 (fragile pattern match) on: a new constructor must reach every match.
+ (flags
+  (:standard -w +4 -w +33))
+ (libraries
+  yojson
+  atdgen-runtime
+  masc.ag_ui
+  masc.agent_core.digest
+  masc.keeper_operation_identity))
+
+(rule
+ (targets ag_ui_run_input_wire_t.ml ag_ui_run_input_wire_t.mli)
+ (deps ag_ui_run_input_wire.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets ag_ui_run_input_wire_j.ml ag_ui_run_input_wire_j.mli)
+ (deps ag_ui_run_input_wire.atd)
+ (action
+  (run atdgen -j %{deps})))

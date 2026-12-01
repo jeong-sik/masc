@@ -69,7 +69,7 @@ let create ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
   let run_id = Ids.Turn_ref.to_string turn_ref in
   let content_generation = match events with
     | Some events -> Events.publish_with_sequence events
-        (Events.Run_started {run_id; thread_id="keeper:" ^ keeper_name})
+        (Events.Run_started {run_id; thread_id = Ag_ui.keeper_thread_id keeper_name})
     | None -> 0 (* No journal or publication exists in this branch. *) in
   let t =
     { base_path; keeper_name; turn_ref; events; accum = Accum.create ();

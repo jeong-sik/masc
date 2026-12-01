@@ -277,7 +277,7 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
        let source =
          let encoded = Keeper_chat_operation_payload.source_to_json
            ~submitted_by
-           ~thread_id:("keeper:" ^ keeper_name)
+           ~thread_id:(Ag_ui.keeper_thread_id keeper_name)
            ~continuation_channel:delivery.continuation_channel
            ~surface:delivery.surface
            ~channel

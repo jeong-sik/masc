@@ -778,7 +778,7 @@ let submit_agent_operation
     Keeper_owner.Chat_operation.Operation_id.of_string operation_id_raw
     |> Result.map_error (operation_payload_error ~class_:Tool_result.Policy_rejection "invalid_input")
   in
-  let thread_id = "keeper:" ^ keeper_name in
+  let thread_id = Ag_ui.keeper_thread_id keeper_name in
   let* continuation_channel =
     match continuation_channel with
     | Some continuation_channel -> Ok continuation_channel

@@ -1,0 +1,17 @@
+; The RunAgentInput path's input table (RFC-agui-1-0-conformance D3
+; 「입력 해석」), one test per row, and the recorded CopilotKit request
+; against the AG-UI 1.0 schema copy.
+
+(test
+ (name test_ag_ui_run_input)
+ (modules test_ag_ui_run_input)
+ (deps
+  %{workspace_root}/apps/fixtures/agui-1.0/schema.json
+  %{workspace_root}/apps/fixtures/agui-1.0/run_agent_input/copilotkit-1.90.2.json)
+ (libraries
+  masc.ag_ui
+  masc.ag_ui_run_input
+  masc.keeper_operation_identity
+  agui_json_schema
+  alcotest
+  yojson))

@@ -1,0 +1,36 @@
+(* AG-UI 1.0 RunAgentInput, as the RunAgentInput path reads it
+   (RFC-agui-1-0-conformance D3 「입력 해석」).
+
+   Only the fields the path reads after the version check are declared.
+   protocolVersion and resume are read from the parsed JSON first, so that a
+   body of another major version is refused as one before its shape is
+   judged. tools, context, state, forwardedProps and parentRunId are not
+   declared, so atdgen skips them: the path ignores them by design. *)
+
+type json <ocaml module="Yojson.Safe" t="t"> = abstract
+
+(* The seven 1.0 message roles. An unknown role is not a RunAgentInput. *)
+type role = [
+  | Developer <json name="developer">
+  | System <json name="system">
+  | Assistant <json name="assistant">
+  | User <json name="user">
+  | Tool <json name="tool">
+  | Activity <json name="activity">
+  | Reasoning <json name="reasoning">
+] <ocaml repr="classic">
+
+(* The path reads every message's role and only the last user message's id
+   and content, so content stays JSON here and is read once it is known to
+   belong to that message. *)
+type message = {
+  id : string;
+  role : role;
+  ?content : json option;
+}
+
+type run_agent_input = {
+  thread_id <json name="threadId"> : string;
+  run_id <json name="runId"> : string;
+  messages : message list;
+}

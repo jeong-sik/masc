@@ -222,6 +222,7 @@ function modelUnreadWords(unread: ModelUnread | 'unrecognised'): string | null {
     case 'template_not_declared': return null
     case 'configuration_unavailable': return '서버 설정을 읽지 못해서 모델을 알 수 없어요.'
     case 'runtime_not_bound': return '서버 설정이 바뀌어서 이 구독으로 이 모델을 부를 수 없어요.'
+    case 'not_materialized': return '서버 설정에서 이 런타임의 모델을 찾을 수 없어요.'
     case 'unrecognised': return '서버가 이 모델을 알려 주지 않았어요.'
   }
 }

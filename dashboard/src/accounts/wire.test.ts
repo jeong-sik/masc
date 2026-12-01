@@ -218,6 +218,7 @@ describe('readOwned', () => {
     ['configuration_unavailable', 'configuration_unavailable'],
     ['template_not_declared', 'template_not_declared'],
     ['runtime_not_bound', 'runtime_not_bound'],
+    ['not_materialized', 'not_materialized'],
     ['a code named later', 'unrecognised'],
   ] as const)('reads why the model of a Runtime is not known: %s as %s', (code, unread) => {
     expect(readOwned(answer({}, { model: null, unread: code }))?.runtimes[0]?.model).toEqual({ read: false, unread })

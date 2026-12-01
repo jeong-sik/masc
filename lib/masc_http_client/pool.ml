@@ -847,6 +847,20 @@ let ensure_host_header ~uri headers =
       Some (("host", Printf.sprintf "%s:%d" authority_host port) :: headers)
     | (Some _ | None), (Some _ | None) -> if headers = [] then None else Some headers)
 
+(* Calls [f] with each chunk of a response body.
+
+   WORKAROUND: piaf 0.2.0 gives a response of length 0 (a [Content-Length: 0]
+   answer, and a status that has no body, such as 204) an [`Empty] body, and
+   [Piaf.Body.iter_string] on it does not return: it walks a list stream
+   that [Piaf_stream.of_list] leaves open, and then waits for that stream to
+   close. A body of length 0 has no chunk, so nothing is walked.
+   근본 해결: a piaf whose [of_list] closes its stream. *)
+let iter_body_chunks ~f body =
+  match Piaf.Body.length body with
+  | `Fixed 0L -> Ok ()
+  | `Fixed _ | `Chunked | `Unknown | `Close_delimited | `Error _ ->
+    Piaf.Body.iter_string ~f body
+
 (* Enforce an explicit caller limit before retaining a body chunk. A refused
    body remains unread; the request owner closes that connection on Error. *)
 let read_response_body ?max_body_bytes ~status body : (string, request_error) result =
@@ -862,7 +876,7 @@ let read_response_body ?max_body_bytes ~status body : (string, request_error) re
       let buffer = Buffer.create 0 in
       let exception Over_limit in
       try
-        match Piaf.Body.iter_string body ~f:(fun chunk ->
+        match iter_body_chunks body ~f:(fun chunk ->
           if String.length chunk > limit - Buffer.length buffer then
             raise Over_limit;
           Buffer.add_string buffer chunk) with
@@ -1042,7 +1056,7 @@ let read_body_with_idle
   in
   Watched_work.run
     (fun () ->
-       match Piaf.Body.iter_string ~f:observe body with
+       match iter_body_chunks ~f:observe body with
        | Ok () -> Ok (kept (), !progress)
        | Error err ->
          Error (Exchange_failed (piaf_error_message (err :> Piaf.Error.t)), !progress))

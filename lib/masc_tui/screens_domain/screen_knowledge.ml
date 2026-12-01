@@ -2294,8 +2294,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               match detail_opt with
               | Some d when d.revisions <> [] ->
                   ( Update_nav.Line_section
-                  , "── "
-                    ^ Say.resolve lang
+                  , Say.resolve lang
                         (Say.make ~ko:"리비전 이력 (< / >)"
                            ~en:"Revision History (< / >)") )
                   :: List.map
@@ -2314,8 +2313,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                     match Observed.to_option k.artifacts with
                     | Some items when List.length items > 1 ->
                         ( Update_nav.Line_section
-                        , "── "
-                          ^ Say.resolve lang
+                        , Say.resolve lang
                               (Say.make ~ko:"발행 아티팩트 목록"
                                  ~en:"Published Artifacts") )
                         :: List.map
@@ -2343,11 +2341,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                     if !dy < Rect.bottom doc_r then begin
                       (match tone with
                        | Update_nav.Line_section ->
-                           let lbl =
-                             Option.value (Card.legacy_rule_label ln)
-                               ~default:(String.trim ln)
-                           in
-                           Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid
+                           Card.draw_hairline ~pad_x:0 ~bg ~label:ln grid
                              ~rect:doc_r ~y:!dy ~theme
                        | Update_nav.Line_accent ->
                            ignore
@@ -3325,10 +3319,7 @@ let draw_memory_subview_card ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           in
           (match ln.tone with
           | Update_nav.Line_section ->
-              let lbl =
-                Option.value (Card.legacy_rule_label ln.text) ~default:ln.text
-              in
-              Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:content
+              Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                 ~y:!y ~theme
           | Update_nav.Line_accent ->
               put (H.accent_style ~theme ~attrs:Attr.bold ())

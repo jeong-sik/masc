@@ -214,11 +214,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
                     in
                     match ln.tone with
                     | Update_nav.Line_section ->
-                        let lbl =
-                          Option.value (Card.legacy_rule_label ln.text)
-                            ~default:ln.text
-                        in
-                        Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect
+                        Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect
                           ~y:py ~theme
                     | Update_nav.Line_warn ->
                         put

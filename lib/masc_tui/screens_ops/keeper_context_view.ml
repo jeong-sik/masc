@@ -4,6 +4,8 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
+type context_row = Text of Style.t * string | Section of string
+
 let short_sha = Text_util.short_hash ~len:10
 
 let format_bytes n =
@@ -633,10 +635,9 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
   if Rect.is_empty content then ()
   else
     let rows_acc = ref [] in
-    let push style txt = rows_acc := (style, txt) :: !rows_acc in
+    let push style txt = rows_acc := Text (style, txt) :: !rows_acc in
     let sec_hdr ~ko ~en =
-      push (Typography.accent ~bg ~bold:true theme)
-        ("── " ^ Ops_common.say model ~ko ~en ^ " ──")
+      rows_acc := Section (Ops_common.say model ~ko ~en) :: !rows_acc
     in
     (* 1. Selected Turn Intake, Source Outcomes & Runtime Attempts *)
     (match Keeper_context_store.selected_turn_entry st with
@@ -1068,13 +1069,13 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let skip = Int.min max_skip (Int.max 0 st.scroll_offset) in
     let y = ref content.y and bot = Rect.bottom content in
     List.iter
-      (fun (style, txt) ->
+      (fun row ->
         if !y < bot then begin
-          (match Card.legacy_rule_label txt with
-          | Some lbl ->
+          (match row with
+          | Section lbl ->
               Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:content
                 ~y:!y ~theme
-          | None ->
+          | Text (style, txt) ->
               ignore
                 (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                    ~max_w:content.w ~style txt));
@@ -1484,7 +1485,8 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
     | Some entry ->
         let r = entry.record in
         let rows_acc = ref [] in
-        let push style txt = rows_acc := (style, txt) :: !rows_acc in
+        let push style txt = rows_acc := Text (style, txt) :: !rows_acc in
+        let section title = rows_acc := Section title :: !rows_acc in
         let finish_s = Option.value ~default:"—" r.finish_reason in
         push
           (Typography.anchor ~bg theme)
@@ -1496,9 +1498,8 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         (match Keeper_context_store.transcript_for_selected_turn st with
         | Some tr when tr.found ->
             if tr.user <> [] then begin
-              push (Typography.accent ~bg ~bold:true theme)
-                (Ops_common.say model ~ko:"── 사용자 입력 (User) ──"
-                   ~en:"── User Input ──");
+              section
+                (Ops_common.say model ~ko:"사용자 입력 (User)" ~en:"User Input");
               List.iter
                 (fun (l : Wire_keeper_context.transcript_line) ->
                   let safe = Ops_common.scrub_secrets_in_text l.content in
@@ -1510,9 +1511,8 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 tr.user
             end;
             if tr.assistant <> [] then begin
-              push (Typography.status ~bg ~bold:true theme Theme.Status_ok)
-                (Ops_common.say model ~ko:"── 키퍼 응답 (Assistant) ──"
-                   ~en:"── Assistant Reply ──");
+              section
+                (Ops_common.say model ~ko:"키퍼 응답 (Assistant)" ~en:"Assistant Reply");
               List.iter
                 (fun (l : Wire_keeper_context.transcript_line) ->
                   let safe = Ops_common.scrub_secrets_in_text l.content in
@@ -1540,8 +1540,8 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             | Observed.Value _ | Observed.Absent | Observed.Unreported -> ()));
         (* Joined Tool Call Evidence by execution_ids *)
         if r.execution_ids <> [] then begin
-          push (Typography.accent ~bg ~bold:true theme)
-            (Printf.sprintf "── %s (%d) ──"
+          section
+            (Printf.sprintf "%s (%d)"
                (Ops_common.say model ~ko:"도구 호출 증거 (Execution IDs)"
                   ~en:"Tool Execution Evidence")
                (List.length r.execution_ids));
@@ -1640,13 +1640,13 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         let skip = Int.min max_skip (Int.max 0 st.scroll_offset) in
         let y = ref content.y and bot = Rect.bottom content in
         List.iter
-          (fun (style, txt) ->
+          (fun row ->
             if !y < bot then begin
-              (match Card.legacy_rule_label txt with
-              | Some lbl ->
+              (match row with
+              | Section lbl ->
                   Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:content
                     ~y:!y ~theme
-              | None ->
+              | Text (style, txt) ->
                   ignore
                     (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                        ~max_w:content.w ~style txt));

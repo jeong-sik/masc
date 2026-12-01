@@ -2073,11 +2073,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
               in
               (match ln.tone with
               | Update_nav.Line_section ->
-                  let lbl =
-                    Option.value (Card.legacy_rule_label ln.text)
-                      ~default:ln.text
-                  in
-                  Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:content
+                  Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                     ~y:!y ~theme
               | Update_nav.Line_selected ->
                   let row_rect =
@@ -3848,11 +3844,7 @@ let render_logs_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           if !y < bot then begin
             (match ln.tone with
             | Update_nav.Line_section ->
-                let lbl =
-                  Option.value (Card.legacy_rule_label ln.text)
-                    ~default:(String.trim ln.text)
-                in
-                Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:content
+                Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                   ~y:!y ~theme
             | Update_nav.Line_accent ->
                 ignore
@@ -3928,11 +3920,7 @@ let render_identity_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                      ~style:(Typography.anchor ~bg:row_bg theme)
                      ln.text)
             | Update_nav.Line_section ->
-                let lbl =
-                  Option.value (Card.legacy_rule_label ln.text)
-                    ~default:(String.trim ln.text)
-                in
-                Card.draw_hairline ~pad_x:0 ~bg ~label:lbl grid ~rect:content
+                Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                   ~y:!y ~theme
             | Update_nav.Line_accent ->
                 ignore

@@ -362,6 +362,7 @@ type line_tone =
 type styled_line = {
   tone : line_tone;
   text : string;
+  (** [Line_section] carries the title. The renderer supplies the rule. *)
 }
 
 val fusion_detail_lines :

@@ -1569,6 +1569,38 @@ let start_post_ready_owner_lanes
       start_authority ())
   else start_authority ();
 
+  let startup_sweep_document_renderer (state : Mcp_server.server_state) =
+    let base_path = (Mcp_server.workspace_config state).base_path in
+    let runner = Document_renderer.default_docker_runner () in
+    (match Document_renderer.sweep_orphan_containers ~runner ~base_path () with
+     | Ok 0 -> ()
+     | Ok removed ->
+       Log.Server.info
+         "startup document renderer sweep: removed %d orphan container(s)"
+         removed
+     | Error detail ->
+       Log.Server.debug
+         "startup document renderer orphan sweep skipped: %s"
+         detail);
+    match runner.Document_renderer.resolve_renderer () with
+    | Error _ -> ()
+    | Ok renderer ->
+      let current_renderer_key = Document_renderer.renderer_key renderer in
+      let store = Attachment_store.create ~base_path in
+      (match
+         Systhread_host.run ~label:"document-rendition-prune" (fun () ->
+           Attachment_store.prune_stale_renditions store ~current_renderer_key)
+       with
+       | Ok 0 -> ()
+       | Ok pruned ->
+         Log.Server.info
+           "startup document renderer prune: removed %d stale rendition dir(s)"
+           pruned
+       | Error detail ->
+         Log.Server.warn
+           "startup document renderer stale prune skipped: %s"
+           detail)
+  in
   start_maintenance ~sw ~task:Jsonl_retention
     ~run:(fun () -> startup_prune_jsonl state);
   start_maintenance ~sw ~task:Microvm_guest_sweep
@@ -1576,7 +1608,9 @@ let start_post_ready_owner_lanes
   start_maintenance ~sw ~task:Superseded_lane_census
     ~run:(fun () -> startup_count_superseded_lanes state);
   start_maintenance ~sw ~task:Orphan_hygiene_sweep
-    ~run:(fun () -> Server_runtime_startup_maintenance.startup_sweep_orphan_hygiene state);
+    ~run:(fun () ->
+      Server_runtime_startup_maintenance.startup_sweep_orphan_hygiene state;
+      startup_sweep_document_renderer state);
   Server_runtime_startup_maintenance.report_unknown_typesafeai_exclusions
     ~base_path:(Mcp_server.workspace_config state).base_path;
   Server_runtime_startup_maintenance.report_unarmed_typesafeai_destinations ();

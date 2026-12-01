@@ -114,6 +114,16 @@ let ascii_fallback_filename ~fallback_name fname =
   if has_ascii_alnum stem then candidate else fallback_name
 ;;
 
+let format_content_disposition ~download ~fallback_name fname =
+  let disp = if download then "attachment" else "inline" in
+  if has_non_ascii fname
+  then (
+    let ascii_name = ascii_fallback_filename ~fallback_name fname in
+    let encoded = rfc5987_pct_encode fname in
+    Printf.sprintf "%s; filename=\"%s\"; filename*=UTF-8''%s" disp ascii_name encoded)
+  else Printf.sprintf "%s; filename=\"%s\"" disp fname
+;;
+
 let content_disposition_of ~download ~(meta : Attachment_store.meta) =
   let ext =
     match Attachment_store.mime_of_string meta.mime_type with
@@ -126,13 +136,28 @@ let content_disposition_of ~download ~(meta : Attachment_store.meta) =
     | Some f -> f
     | None -> fallback_name
   in
-  let disp = if download then "attachment" else "inline" in
-  if has_non_ascii fname
-  then (
-    let ascii_name = ascii_fallback_filename ~fallback_name fname in
-    let encoded = rfc5987_pct_encode fname in
-    Printf.sprintf "%s; filename=\"%s\"; filename*=UTF-8''%s" disp ascii_name encoded)
-  else Printf.sprintf "%s; filename=\"%s\"" disp fname
+  format_content_disposition ~download ~fallback_name fname
+;;
+
+let pdf_content_disposition_of
+      ~download
+      ~(format : Document_format.t)
+      ~(meta : Attachment_store.meta)
+  =
+  let fallback_orig =
+    meta.id ^ Attachment_store.extension_of_mime (Attachment_store.Document format)
+  in
+  let orig_fname =
+    match Option.bind meta.filename Attachment_store.sanitize_filename with
+    | Some f -> f
+    | None -> fallback_orig
+  in
+  let pdf_fname =
+    if String.ends_with ~suffix:".pdf" (String.lowercase_ascii orig_fname)
+    then orig_fname
+    else orig_fname ^ ".pdf"
+  in
+  format_content_disposition ~download ~fallback_name:(meta.id ^ ".pdf") pdf_fname
 ;;
 
 (* --- Multipart/form-data parser (RFC 7578) --- *)
@@ -818,7 +843,655 @@ let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
        true)
 ;;
 
-let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
+(* --- Document rendition HTTP routes (RFC §3.4) --------------------------- *)
+
+let rendition_cache_control = "private, no-cache"
+
+let rendition_security_headers ~extra_headers request =
+  [ "x-content-type-options", "nosniff"
+  ; "content-security-policy", "default-src 'none'; sandbox"
+  ]
+  @ admitted_cors_headers request
+  @ extra_headers
+;;
+
+let respond_rendition_not_modified ~etag ~extra_headers request reqd =
+  let headers =
+    ("etag", "\"" ^ etag ^ "\"")
+    :: ("cache-control", rendition_cache_control)
+    :: rendition_security_headers ~extra_headers request
+  in
+  Http.Response.not_modified ~headers reqd
+;;
+
+let respond_rendition_json ~status ~cache_control ?etag ~extra_headers request reqd body =
+  let etag_headers =
+    match etag with
+    | Some tag -> [ "etag", "\"" ^ tag ^ "\"" ]
+    | None -> []
+  in
+  let headers =
+    etag_headers
+    @ [ "cache-control", cache_control ]
+    @ rendition_security_headers ~extra_headers request
+  in
+  Http.Response.bytes
+    ~status
+    ~content_type:Http.Response.json_content_type
+    ~headers
+    (Yojson.Safe.to_string body)
+    reqd
+;;
+
+let respond_rendition_err
+      ~status
+      ?(cache_control = "no-store")
+      ~code
+      ~message
+      ?(extra = [])
+      ~extra_headers
+      request
+      reqd
+  =
+  respond_rendition_json
+    ~status
+    ~cache_control
+    ~extra_headers
+    request
+    reqd
+    (error_body ~code ~message ~extra)
+;;
+
+let document_format_of_meta (meta : Attachment_store.meta) : Document_format.t option =
+  if Attachment_store.is_opaque_binary meta
+  then None
+  else (
+    match Attachment_store.mime_of_string meta.mime_type with
+    | Some (Attachment_store.Document fmt) -> Some fmt
+    | Some
+        ( Attachment_store.Image_png
+        | Attachment_store.Image_jpeg
+        | Attachment_store.Image_webp
+        | Attachment_store.Image_gif
+        | Attachment_store.Audio_mpeg
+        | Attachment_store.Audio_wav
+        | Attachment_store.Audio_ogg
+        | Attachment_store.Audio_midi
+        | Attachment_store.Audio_mp4
+        | Attachment_store.Audio_webm
+        | Attachment_store.Video_mp4
+        | Attachment_store.Video_webm
+        | Attachment_store.Video_quicktime )
+    | None -> None)
+;;
+
+let refusal_message = function
+  | Document_renderer.Corrupt { evidence } ->
+    if String.equal (String.trim evidence) ""
+    then "document appears corrupt and could not be rendered"
+    else "document appears corrupt: " ^ evidence
+  | Document_renderer.Empty_document -> "document contains no renderable pages"
+  | Document_renderer.Output_too_large { bytes } ->
+    Printf.sprintf "rendered document output (%d bytes) exceeds maximum limit" bytes
+;;
+
+let unavailable_message = function
+  | Document_renderer.Engine_unreachable (Lane_addon_lifecycle.Unreachable detail) ->
+    "container engine unreachable: " ^ detail
+  | Document_renderer.Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable detail) ->
+    "container engine identity unreadable: " ^ detail
+  | Document_renderer.Image_missing ->
+    "document renderer image is not installed; run `masc document-renderer-setup`"
+  | Document_renderer.Spawn_failed detail -> "document renderer spawn failed: " ^ detail
+  | Document_renderer.Timed_out -> "document rendering timed out"
+  | Document_renderer.Output_invalid detail ->
+    "document renderer returned invalid output: " ^ detail
+  | Document_renderer.Cancelled -> "document rendering was cancelled"
+;;
+
+let respond_rendition_get_error ~extra_headers request reqd err =
+  match err with
+  | Attachment_store.Invalid_id _ ->
+    respond_rendition_err
+      ~status:`Bad_request
+      ~code:"invalid_id"
+      ~message:(Attachment_store.get_error_to_string err)
+      ~extra_headers
+      request
+      reqd
+  | Attachment_store.Integrity_mismatch _
+  | Attachment_store.Corrupt_metadata _
+  | Attachment_store.Read_failed _ ->
+    Log.Misc.error "attachment read failed: %s" (Attachment_store.get_error_to_string err);
+    respond_rendition_err
+      ~status:`Service_unavailable
+      ~code:"attachment_unreadable"
+      ~message:"attachment unreadable"
+      ~extra_headers
+      request
+      reqd
+;;
+
+let with_loaded_document
+      ~may_read
+      ~extra_headers
+      ~base_path
+      ~raw_id
+      request
+      reqd
+      k
+  =
+  match Attachment_store.parse_id raw_id with
+  | Error msg ->
+    respond_rendition_err
+      ~status:`Bad_request
+      ~code:"invalid_id"
+      ~message:msg
+      ~extra_headers
+      request
+      reqd
+  | Ok sha256 ->
+    let store = Attachment_store.create ~base_path in
+    let meta_res =
+      Eio_unix.run_in_systhread (fun () ->
+        Attachment_store.get_meta_by_sha256 store ~sha256)
+    in
+    (match meta_res with
+     | Error err -> respond_rendition_get_error ~extra_headers request reqd err
+     | Ok None ->
+       respond_rendition_err
+         ~status:`Not_found
+         ~code:"not_found"
+         ~message:"attachment not found"
+         ~extra_headers
+         request
+         reqd
+     | Ok (Some meta) ->
+       if not (may_read store meta)
+       then
+         respond_rendition_err
+           ~status:`Forbidden
+           ~code:"forbidden_ephemeral_scope"
+           ~message:"ephemeral attachment belongs to another keeper"
+           ~extra_headers
+           request
+           reqd
+       else (
+         match document_format_of_meta meta with
+         | None ->
+           respond_rendition_err
+             ~status:`Unsupported_media_type
+             ~code:"not_a_document"
+             ~message:"attachment is not a supported document format"
+             ~extra_headers
+             request
+             reqd
+         | Some format ->
+           let raw_res =
+             Eio_unix.run_in_systhread (fun () ->
+               Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256)
+           in
+           (match raw_res with
+            | Error err -> respond_rendition_get_error ~extra_headers request reqd err
+            | Ok None ->
+              respond_rendition_err
+                ~status:`Not_found
+                ~code:"not_found"
+                ~message:"attachment blob not found"
+                ~extra_headers
+                request
+                reqd
+            | Ok (Some source_bytes) ->
+              k ~store ~meta ~format ~source_bytes)))
+;;
+
+let resolve_once (runner : Document_renderer.runner) =
+  let cached = ref None in
+  let resolve () =
+    match !cached with
+    | Some res -> res
+    | None ->
+      let res = runner.resolve_renderer () in
+      cached := Some res;
+      res
+  in
+  resolve, { runner with Document_renderer.resolve_renderer = resolve }
+;;
+
+let serve_document_rendition
+      ?runner
+      ~may_read
+      ~extra_headers
+      ~base_path
+      ~raw_id
+      request
+      reqd
+  =
+  with_loaded_document
+    ~may_read
+    ~extra_headers
+    ~base_path
+    ~raw_id
+    request
+    reqd
+    (fun ~store:_ ~meta ~format ~source_bytes ->
+       let effective_runner =
+         match runner with
+         | Some r -> r
+         | None -> Document_renderer.default_docker_runner ()
+       in
+       let resolve_cached, wrapped_runner = resolve_once effective_runner in
+       let outcome =
+         Document_renderer.ensure_rendition
+           ~runner:wrapped_runner
+           ~base_path
+           ~source_sha256:meta.sha256
+           ~format
+           ~source_bytes
+           ()
+       in
+       let body =
+         `Assoc [ "ok", `Bool true; "data", Document_renderer.outcome_to_json outcome ]
+       in
+       match outcome with
+       | Document_renderer.Rendered r ->
+         let body_str = Yojson.Safe.to_string body in
+         let content_digest = Auth.sha256_hash body_str in
+         let etag =
+           Document_renderer.rendition_etag ~renderer:r.renderer ~content_digest
+         in
+         if Http.Response.request_holds_tag ~etag request
+         then respond_rendition_not_modified ~etag ~extra_headers request reqd
+         else
+           Http.Response.bytes
+             ~status:`OK
+             ~content_type:Http.Response.json_content_type
+             ~headers:
+               (("etag", "\"" ^ etag ^ "\"")
+                :: ("cache-control", rendition_cache_control)
+                :: rendition_security_headers ~extra_headers request)
+             body_str
+             reqd
+       | Document_renderer.Refused _ ->
+         let body_str = Yojson.Safe.to_string body in
+         let etag_opt =
+           match resolve_cached () with
+           | Ok renderer ->
+             let content_digest = Auth.sha256_hash body_str in
+             Some (Document_renderer.rendition_etag ~renderer ~content_digest)
+           | Error _ -> None
+         in
+         (match etag_opt with
+          | Some etag when Http.Response.request_holds_tag ~etag request ->
+            respond_rendition_not_modified ~etag ~extra_headers request reqd
+          | Some etag ->
+            Http.Response.bytes
+              ~status:`OK
+              ~content_type:Http.Response.json_content_type
+              ~headers:
+                (("etag", "\"" ^ etag ^ "\"")
+                 :: ("cache-control", rendition_cache_control)
+                 :: rendition_security_headers ~extra_headers request)
+              body_str
+              reqd
+          | None ->
+            Http.Response.bytes
+              ~status:`OK
+              ~content_type:Http.Response.json_content_type
+              ~headers:
+                (("cache-control", rendition_cache_control)
+                 :: rendition_security_headers ~extra_headers request)
+              body_str
+              reqd)
+       | Document_renderer.Unavailable _ ->
+         respond_rendition_json
+           ~status:`OK
+           ~cache_control:"no-store"
+           ~extra_headers
+           request
+           reqd
+           body)
+;;
+
+let parse_page_index raw =
+  match int_of_string_opt raw with
+  | Some n when n >= 1 && String.equal (string_of_int n) raw -> Ok n
+  | Some _ | None ->
+    Error (Printf.sprintf "invalid page number %S (expected positive integer)" raw)
+;;
+
+let parse_max_px_query (request : Httpun.Request.t) =
+  let uri = Uri.of_string request.target in
+  match Uri.get_query_param uri "max_px" with
+  | None | Some "" -> Ok None
+  | Some raw ->
+    (match int_of_string_opt (String.trim raw) with
+     | Some n when n > 0 -> Ok (Some (Attachment_store.quantize_thumb_px n))
+     | Some _ | None ->
+       Error (Printf.sprintf "invalid max_px %S (expected positive integer)" raw))
+;;
+
+let parse_download_flag (request : Httpun.Request.t) =
+  let uri = Uri.of_string request.target in
+  match Uri.get_query_param uri "download" with
+  | Some ("1" | "true" | "TRUE") -> true
+  | Some _ | None -> false
+;;
+
+let serve_document_page
+      ?runner
+      ~may_read
+      ~extra_headers
+      ~base_path
+      ~raw_id
+      ~raw_page
+      request
+      reqd
+  =
+  match parse_page_index raw_page with
+  | Error msg ->
+    respond_rendition_err
+      ~status:`Bad_request
+      ~code:"invalid_page_number"
+      ~message:msg
+      ~extra_headers
+      request
+      reqd
+  | Ok page ->
+    (match parse_max_px_query request with
+     | Error msg ->
+       respond_rendition_err
+         ~status:`Bad_request
+         ~code:"invalid_query"
+         ~message:msg
+         ~extra_headers
+         request
+         reqd
+     | Ok max_px ->
+       with_loaded_document
+         ~may_read
+         ~extra_headers
+         ~base_path
+         ~raw_id
+         request
+         reqd
+         (fun ~store ~meta ~format ~source_bytes ->
+            match
+              Document_renderer.get_page_png
+                ?runner
+                ~base_path
+                ~source_sha256:meta.sha256
+                ~format
+                ~source_bytes
+                ~page
+                ()
+            with
+            | Error (Document_renderer.Page_out_of_range { page; page_count }) ->
+              respond_rendition_err
+                ~status:`Not_found
+                ~cache_control:rendition_cache_control
+                ~code:"page_out_of_range"
+                ~message:
+                  (Printf.sprintf
+                     "page %d is out of range (document has %d pages)"
+                     page
+                     page_count)
+                ~extra:[ "page", `Int page; "page_count", `Int page_count ]
+                ~extra_headers
+                request
+                reqd
+            | Error (Document_renderer.Page_refused refusal) ->
+              respond_rendition_err
+                ~status:(`Code 422)
+                ~cache_control:rendition_cache_control
+                ~code:"document_refused"
+                ~message:(refusal_message refusal)
+                ~extra:[ "refusal", Document_renderer.refusal_to_json refusal ]
+                ~extra_headers
+                request
+                reqd
+            | Error (Document_renderer.Page_unavailable unavailable) ->
+              respond_rendition_err
+                ~status:`Service_unavailable
+                ~cache_control:"no-store"
+                ~code:"document_renderer_unavailable"
+                ~message:(unavailable_message unavailable)
+                ~extra:[ "unavailable", Document_renderer.unavailable_to_json unavailable ]
+                ~extra_headers
+                request
+                reqd
+            | Ok (png_bytes, png_sha256, renderer) ->
+              let derived =
+                match max_px with
+                | None -> Ok ("image/png", png_bytes, png_sha256)
+                | Some px ->
+                  (match
+                     Document_renderer.page_scaled_cache_path
+                       ~base_path
+                       ~source_sha256:meta.sha256
+                       ~renderer
+                       ~page
+                       ~max_px:px
+                   with
+                   | Error msg -> Error (Attachment_store.Transform_failed msg)
+                   | Ok cache_path ->
+                     (match
+                        Attachment_store.resize_png_to_cache_path
+                          ~blocking:systhread_blocking
+                          ~max_px:px
+                          store
+                          ~cache_path
+                          ~png_bytes
+                      with
+                      | Ok out_bytes ->
+                        let digest =
+                          if String.equal out_bytes png_bytes
+                          then png_sha256
+                          else Auth.sha256_hash out_bytes
+                        in
+                        Ok ("image/png", out_bytes, digest)
+                      | Error err -> Error err))
+              in
+              (match derived with
+               | Error (Attachment_store.Not_an_image _ as err) ->
+                 respond_rendition_err
+                   ~status:(`Code 422)
+                   ~code:"not_an_image"
+                   ~message:(Attachment_store.derivative_error_to_string err)
+                   ~extra_headers
+                   request
+                   reqd
+               | Error (Attachment_store.Invalid_max_px _ as err) ->
+                 respond_rendition_err
+                   ~status:`Bad_request
+                   ~code:"invalid_max_px"
+                   ~message:(Attachment_store.derivative_error_to_string err)
+                   ~extra_headers
+                   request
+                   reqd
+               | Error (Attachment_store.Transform_failed _ as err) ->
+                 Log.Misc.error
+                   "document page downscale failed id=%s page=%d: %s"
+                   meta.id
+                   page
+                   (Attachment_store.derivative_error_to_string err);
+                 respond_rendition_err
+                   ~status:`Internal_server_error
+                   ~code:"transform_failed"
+                   ~message:"page image transform failed"
+                   ~extra_headers
+                   request
+                   reqd
+               | Ok (out_mime, out_bytes, content_digest) ->
+                 let etag =
+                   Document_renderer.rendition_etag ~renderer ~content_digest
+                 in
+                 if Http.Response.request_holds_tag ~etag request
+                 then respond_rendition_not_modified ~etag ~extra_headers request reqd
+                 else (
+                   let disposition =
+                     Printf.sprintf "inline; filename=\"page-%d.png\"" page
+                   in
+                   let headers =
+                     ("etag", "\"" ^ etag ^ "\"")
+                     :: ("cache-control", rendition_cache_control)
+                     :: ("content-disposition", disposition)
+                     :: rendition_security_headers ~extra_headers request
+                   in
+                   Http.Response.bytes
+                     ~status:`OK
+                     ~content_type:out_mime
+                     ~headers
+                     out_bytes
+                     reqd))))
+;;
+
+let serve_document_pdf
+      ?runner
+      ~may_read
+      ~extra_headers
+      ~base_path
+      ~raw_id
+      request
+      reqd
+  =
+  let download = parse_download_flag request in
+  with_loaded_document
+    ~may_read
+    ~extra_headers
+    ~base_path
+    ~raw_id
+    request
+    reqd
+    (fun ~store:_ ~meta ~format ~source_bytes ->
+       match
+         Document_renderer.get_rendition_pdf
+           ?runner
+           ~base_path
+           ~source_sha256:meta.sha256
+           ~format
+           ~source_bytes
+           ()
+       with
+       | Error (Document_renderer.Pdf_refused refusal) ->
+         respond_rendition_err
+           ~status:(`Code 422)
+           ~cache_control:rendition_cache_control
+           ~code:"document_refused"
+           ~message:(refusal_message refusal)
+           ~extra:[ "refusal", Document_renderer.refusal_to_json refusal ]
+           ~extra_headers
+           request
+           reqd
+       | Error (Document_renderer.Pdf_unavailable unavailable) ->
+         respond_rendition_err
+           ~status:`Service_unavailable
+           ~cache_control:"no-store"
+           ~code:"document_renderer_unavailable"
+           ~message:(unavailable_message unavailable)
+           ~extra:[ "unavailable", Document_renderer.unavailable_to_json unavailable ]
+           ~extra_headers
+           request
+           reqd
+       | Ok (pdf_bytes, pdf_sha256, renderer) ->
+         let etag =
+           Document_renderer.rendition_etag ~renderer ~content_digest:pdf_sha256
+         in
+         if Http.Response.request_holds_tag ~etag request
+         then respond_rendition_not_modified ~etag ~extra_headers request reqd
+         else (
+           let disposition = pdf_content_disposition_of ~download ~format ~meta in
+           let headers =
+             ("etag", "\"" ^ etag ^ "\"")
+             :: ("cache-control", rendition_cache_control)
+             :: ("content-disposition", disposition)
+             :: rendition_security_headers ~extra_headers request
+           in
+           Http.Response.bytes
+             ~status:`OK
+             ~content_type:"application/pdf"
+             ~headers
+             pdf_bytes
+             reqd))
+;;
+
+let serve_document_text
+      ?runner
+      ~may_read
+      ~extra_headers
+      ~base_path
+      ~raw_id
+      request
+      reqd
+  =
+  with_loaded_document
+    ~may_read
+    ~extra_headers
+    ~base_path
+    ~raw_id
+    request
+    reqd
+    (fun ~store:_ ~meta ~format ~source_bytes ->
+       match
+         Document_renderer.get_extracted_text
+           ?runner
+           ~base_path
+           ~source_sha256:meta.sha256
+           ~format
+           ~source_bytes
+           ()
+       with
+       | Error Document_renderer.Pdf_uses_builtin_reader ->
+         respond_rendition_err
+           ~status:`Not_found
+           ~cache_control:rendition_cache_control
+           ~code:"pdf_text_not_served"
+           ~message:
+             "PDF text is read through the builtin PDF reader, not the rendition text route"
+           ~extra_headers
+           request
+           reqd
+       | Error (Document_renderer.Text_refused refusal) ->
+         respond_rendition_err
+           ~status:(`Code 422)
+           ~cache_control:rendition_cache_control
+           ~code:"document_refused"
+           ~message:(refusal_message refusal)
+           ~extra:[ "refusal", Document_renderer.refusal_to_json refusal ]
+           ~extra_headers
+           request
+           reqd
+       | Error (Document_renderer.Text_unavailable unavailable) ->
+         respond_rendition_err
+           ~status:`Service_unavailable
+           ~cache_control:"no-store"
+           ~code:"document_renderer_unavailable"
+           ~message:(unavailable_message unavailable)
+           ~extra:[ "unavailable", Document_renderer.unavailable_to_json unavailable ]
+           ~extra_headers
+           request
+           reqd
+       | Ok (text_md, text_sha256, renderer) ->
+         let etag =
+           Document_renderer.rendition_etag ~renderer ~content_digest:text_sha256
+         in
+         if Http.Response.request_holds_tag ~etag request
+         then respond_rendition_not_modified ~etag ~extra_headers request reqd
+         else (
+           let headers =
+             ("etag", "\"" ^ etag ^ "\"")
+             :: ("cache-control", rendition_cache_control)
+             :: rendition_security_headers ~extra_headers request
+           in
+           Http.Response.bytes
+             ~status:`OK
+             ~content_type:"text/markdown; charset=utf-8"
+             ~headers
+             text_md
+             reqd))
+;;
+
+let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path request reqd =
   let path = Http.Request.path request in
   match extract_path_param ~prefix:Attachment_store.url_prefix path with
   | None ->
@@ -861,6 +1534,43 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
                     [ "ok", `Bool true
                     ; "data", Attachment_store.meta_to_wire_json meta
                     ])))
+     | [ raw_id; "rendition" ] ->
+       serve_document_rendition
+         ?runner
+         ~may_read
+         ~extra_headers
+         ~base_path
+         ~raw_id
+         request
+         reqd
+     | [ raw_id; "pages"; raw_page ] ->
+       serve_document_page
+         ?runner
+         ~may_read
+         ~extra_headers
+         ~base_path
+         ~raw_id
+         ~raw_page
+         request
+         reqd
+     | [ raw_id; "rendition.pdf" ] ->
+       serve_document_pdf
+         ?runner
+         ~may_read
+         ~extra_headers
+         ~base_path
+         ~raw_id
+         request
+         reqd
+     | [ raw_id; "text" ] ->
+       serve_document_text
+         ?runner
+         ~may_read
+         ~extra_headers
+         ~base_path
+         ~raw_id
+         request
+         reqd
      | [ raw_id ] ->
        (match Attachment_store.parse_id raw_id with
         | Error msg ->
@@ -902,6 +1612,10 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
          ~message:"unknown attachment route"
          request
          reqd)
+;;
+
+let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
+  serve_get_subpath_with_runner ~may_read ~extra_headers ~base_path request reqd
 ;;
 
 (* The stored bytes as they are: no thumbnail, poster or format change. *)

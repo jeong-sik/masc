@@ -17,6 +17,8 @@ type reader_failure =
   | Stt_failed of Voice_bridge.transcription_error
   | Empty_transcript
   | Pdf_failed of Verification_pdf_inspection.error
+  | Document_refused of Document_renderer.refusal
+  | Document_unavailable of Document_renderer.unavailable
   | Empty_extraction
   | Empty_reading
 
@@ -30,6 +32,7 @@ let reader ~identity ~read = { identity; read }
 type resolution_failure =
   | No_matching_reader
   | Stt_unavailable of Voice_bridge.transcription_error
+  | Document_renderer_unavailable of Document_renderer.unavailable
 
 type resolver =
   kind:kind -> media_type:string -> (reader, resolution_failure) result
@@ -219,7 +222,40 @@ let extract_pdf ~base_path ~bytes =
     else Ok joined
 ;;
 
-let production_readers ~base_path ~kind ~media_type =
+let extract_document ~document_runner ~base_path ~format ~bytes =
+  let source_sha256 = Agent_core_sha256.(to_hex (digest_string bytes)) in
+  match
+    Document_renderer.get_extracted_text
+      ~runner:document_runner
+      ~base_path
+      ~source_sha256
+      ~format
+      ~source_bytes:bytes
+      ()
+  with
+  | Ok (text, _, _) ->
+    if String.trim text = "" then Error Empty_extraction else Ok text
+  | Error Document_renderer.Pdf_uses_builtin_reader -> Error Empty_extraction
+  | Error (Document_renderer.Text_refused reason) -> Error (Document_refused reason)
+  | Error (Document_renderer.Text_unavailable reason) -> Error (Document_unavailable reason)
+;;
+
+let document_refusal_reason : Document_renderer.refusal -> string = function
+  | Document_renderer.Corrupt _ -> "document_corrupt"
+  | Document_renderer.Empty_document -> "document_empty"
+  | Document_renderer.Output_too_large _ -> "document_output_too_large"
+;;
+
+let document_unavailable_reason : Document_renderer.unavailable -> string = function
+  | Document_renderer.Engine_unreachable _ -> "document_renderer_unreachable"
+  | Document_renderer.Image_missing -> "document_renderer_image_missing"
+  | Document_renderer.Spawn_failed _ -> "document_renderer_spawn_failed"
+  | Document_renderer.Timed_out -> "document_renderer_timed_out"
+  | Document_renderer.Output_invalid _ -> "document_renderer_output_invalid"
+  | Document_renderer.Cancelled -> "document_renderer_cancelled"
+;;
+
+let production_readers_with_runner ~document_runner ~base_path ~kind ~media_type =
   match kind with
   | Audio ->
     (match Voice_bridge.prepare_transcription () with
@@ -232,12 +268,61 @@ let production_readers ~base_path ~kind ~media_type =
        in
        Ok (reader ~identity ~read:(transcribe_bytes prepared ~media_type)))
   | Document ->
-    (match Document_format.of_wire_mime (String.lowercase_ascii media_type) with
-     | Some Pdf ->
+    (match Attachment_store.mime_of_string media_type with
+     | Some (Attachment_store.Document Document_format.Pdf) ->
        Ok (reader ~identity:{ id = "builtin.pdf_text"; revision = "1" }
          ~read:(extract_pdf ~base_path))
-     | Some (Hwp | Hwpx | Doc | Docx | Xls | Xlsx | Ppt | Pptx) | None ->
-       Error No_matching_reader)
+     | Some
+         (Attachment_store.Document
+            (( Document_format.Hwp
+             | Document_format.Hwpx
+             | Document_format.Doc
+             | Document_format.Docx
+             | Document_format.Xls
+             | Document_format.Xlsx
+             | Document_format.Ppt
+             | Document_format.Pptx ) as format)) ->
+       (match document_runner.Document_renderer.resolve_renderer () with
+        | Error unavailable -> Error (Document_renderer_unavailable unavailable)
+        | Ok renderer ->
+          let identity =
+            { id = "builtin.document_text"
+            ; revision =
+                Printf.sprintf "%s:%s" renderer.image_digest renderer.revision
+            }
+          in
+          let pinned_runner =
+            { document_runner with
+              Document_renderer.resolve_renderer = (fun () -> Ok renderer)
+            }
+          in
+          Ok
+            (reader
+               ~identity
+               ~read:(extract_document ~document_runner:pinned_runner ~base_path ~format)))
+     | Some
+         ( Attachment_store.Image_png
+         | Attachment_store.Image_jpeg
+         | Attachment_store.Image_webp
+         | Attachment_store.Image_gif
+         | Attachment_store.Audio_mpeg
+         | Attachment_store.Audio_wav
+         | Attachment_store.Audio_ogg
+         | Attachment_store.Audio_midi
+         | Attachment_store.Audio_mp4
+         | Attachment_store.Audio_webm
+         | Attachment_store.Video_mp4
+         | Attachment_store.Video_webm
+         | Attachment_store.Video_quicktime )
+     | None -> Error No_matching_reader)
+;;
+
+let production_readers ~base_path ~kind ~media_type =
+  production_readers_with_runner
+    ~document_runner:(Document_renderer.default_docker_runner ())
+    ~base_path
+    ~kind
+    ~media_type
 ;;
 
 let media_error_reason : Agent_core.History.media_error -> string = function
@@ -257,6 +342,8 @@ let failure_to_string = function
   | External_failed reason -> external_failure_to_string reason
   | Resolution_failed No_matching_reader -> "no_matching_reader"
   | Resolution_failed (Stt_unavailable error) -> stt_unavailable_reason error
+  | Resolution_failed (Document_renderer_unavailable error) ->
+    document_unavailable_reason error
   | Invalid_source_reference _ -> "invalid_source_reference"
   | Source_unavailable error -> media_error_reason error
   | Reader_failed { reason; _ } ->
@@ -266,6 +353,8 @@ let failure_to_string = function
      | Stt_failed _ -> "stt_failed"
      | Empty_transcript -> "empty_transcript"
      | Pdf_failed error -> pdf_reason error
+     | Document_refused reason -> document_refusal_reason reason
+     | Document_unavailable reason -> document_unavailable_reason reason
      | Empty_extraction -> "empty_extraction"
      | Empty_reading -> "empty_reading")
 ;;

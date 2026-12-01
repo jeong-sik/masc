@@ -200,6 +200,7 @@
   masc.tool_schemas
   masc.masc_tool_blob_store
   masc.attachment_store
+  masc.media_format
   masc.activity_graph
   masc.prompt_registry
   masc.mcp_transport_protocol

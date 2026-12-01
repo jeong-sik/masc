@@ -178,6 +178,52 @@ let test_stream_callback_rejection_closes_open_response = with_runtime (fun env 
   Pool.shutdown pool;
   Eio.Stream.take completed)
 
+(* An answer of length 0: [Content-Length: 0], and a 204, which has no body
+   whatever its headers say. Piaf gives each an empty body whose chunk
+   iterator does not return, so neither reader may walk it. The fixture
+   deadline fails a read that waits. *)
+let test_empty_bodies = with_runtime (fun env sw ->
+  let answers =
+    [ 200, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+    ; 416, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\n\r\n"
+    ; 204, "HTTP/1.1 204 No Content\r\n\r\n"
+    ] in
+  let url, completed, requests = start_server ~sw env (fun index flow ->
+    Eio.Flow.copy_string (snd (List.nth answers (index - 1))) flow) in
+  let pool = Pool.create ~sw ~env () in
+  List.iter (fun (status, _) ->
+    let response = Pool.request pool ~max_body_bytes:limit ~method_:`GET ~url ()
+        |> require_response in
+    Alcotest.(check int) "status" status response.status;
+    Alcotest.(check string) "no body" "" response.body)
+    answers;
+  Alcotest.(check int) "one connection reads all three" 2
+    (Pool.stats pool).reuse_count_total;
+  Alcotest.(check int) "one request per answer" 3 !requests;
+  Pool.shutdown pool;
+  Eio.Stream.take completed)
+
+(* A streaming request reads a failure status whole. With an empty body it
+   ends with that status, not at the idle window. *)
+let test_empty_failure_ends_a_stream = with_runtime (fun env sw ->
+  let url, completed, requests = start_server ~sw env (fun _ flow ->
+    Eio.Flow.copy_string
+      "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n" flow) in
+  let pool = Pool.create ~sw ~env () in
+  let chunks = ref 0 in
+  (match Pool.request_streaming pool ~retention:Pool.Keep_body ~clock:env#clock
+      ~idle_timeout_sec:30.0 ~method_:`GET ~url
+      ~on_chunk:(fun _ -> incr chunks) () with
+   | Ok (Pool.Buffered response) ->
+     Alcotest.(check int) "the status" 429 response.status;
+     Alcotest.(check string) "no body" "" response.body
+   | Ok (Pool.Streamed _) -> Alcotest.fail "a failure status was streamed"
+   | Error error -> Alcotest.fail (Pool.request_error_to_string error));
+  Alcotest.(check int) "no chunk" 0 !chunks;
+  Alcotest.(check int) "one request" 1 !requests;
+  Pool.shutdown pool;
+  Eio.Stream.take completed)
+
 let () =
   Alcotest.run "Pool response body limit"
     [ "real HTTP", [
@@ -190,4 +236,7 @@ let () =
       ; Alcotest.test_case "cancellation closes partial body" `Quick test_cancellation_closes_partial_body
       ; Alcotest.test_case "stream callback rejection closes an open response" `Quick
           test_stream_callback_rejection_closes_open_response
+      ; Alcotest.test_case "answers of length 0 are read" `Quick test_empty_bodies
+      ; Alcotest.test_case "an empty failure ends a stream" `Quick
+          test_empty_failure_ends_a_stream
       ] ]

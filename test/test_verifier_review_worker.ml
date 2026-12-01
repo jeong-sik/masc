@@ -182,8 +182,7 @@ let test_frozen_prompt_media_and_lookup () = with_workspace (fun config store ->
     restore Prompt_names.verification_system system_before) (fun () ->
     get (Prompt_registry.set_override Prompt_names.verification (before.effective ^ "\nChanged after retention."));
     get (Prompt_registry.set_override Prompt_names.verification_system (system_before.effective ^ "\nSystem changed after retention."));
-    let root = Keeper_sandbox_config.host_root_abs_of_producer
-      ~base_path:(Store.project_root_of_base_path config.Workspace.base_path) ~agent_name:producer in
+    let root = Store.producer_host_root ~base_path:config.Workspace.base_path ~producer in
     Fs_compat.mkdir_p root;
     Out_channel.with_open_bin (Filename.concat root "receipt.txt") (fun out -> output_string out "retained evidence");
     let identity = get (Runtime_response_identity.make ~execution_id:"retained-execution"

@@ -69,11 +69,13 @@ let load_declared_profile ~path =
                          raw
                          (String.concat ", " valid_sandbox_profile_strings)))))
 
-let sandbox_profile_of_agent ~base_path ~agent_name =
-  let path = keeper_toml_path ~base_path ~agent_name in
+let declared_profile ~path =
   match load_declared_profile ~path with
   | Ok profile -> profile
   | Error e -> raise (Invalid_keeper_sandbox_config e)
+
+let sandbox_profile_of_agent ~base_path ~agent_name =
+  declared_profile ~path:(keeper_toml_path ~base_path ~agent_name)
 
 let host_root_rel_of_profile profile name =
   match profile with
@@ -105,10 +107,14 @@ let host_root_abs_of_agent ~base_path ~agent_name =
    answered the undeclared case on their own. One answer, here: an undeclared
    producer owns the playground bundle, whether or not anything has been
    written there yet. *)
-let host_root_abs_of_producer ~base_path ~agent_name =
-  if Sys.file_exists (keeper_toml_path ~base_path ~agent_name)
-  then host_root_abs_of_agent ~base_path ~agent_name
-  else Filename.concat base_path (Playground_paths.bundle_root agent_name)
+let host_root_abs_of_producer ~base_path ~agent_name ~declaration_path =
+  let relative =
+    if Sys.file_exists declaration_path then
+      host_root_rel_of_profile (declared_profile ~path:declaration_path) agent_name
+    else
+      Playground_paths.bundle_root agent_name
+  in
+  Filename.concat base_path relative
 
 let container_root_of_agent ~agent_name =
   Filename.concat

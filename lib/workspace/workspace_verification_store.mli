@@ -125,6 +125,11 @@ val project_root_of_base_path : string -> string
     root is derived by this function everywhere rather than re-derived beside
     it. *)
 
+val producer_host_root : base_path:string -> producer:string -> string
+(** Shared host evidence root for direct submission snapshots and review
+    producers without live Keeper metadata. Uses the selected Keeper
+    declaration, with the workspace producer bundle for an absent declaration. *)
+
 (** The reference shapes this store can read, decided without touching the
     filesystem. *)
 type reference_form =

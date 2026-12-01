@@ -4946,9 +4946,7 @@ let test_a_sibling_playground_is_not_captured_as_evidence () =
     ensure_producer_playground config "fallback-worker";
     let project_root = VS.project_root_of_base_path config.base_path in
     let sibling_root =
-      Keeper_sandbox_config.host_root_abs_of_producer
-        ~base_path:project_root
-        ~agent_name:"sibling-keeper"
+      VS.producer_host_root ~base_path:config.base_path ~producer:"sibling-keeper"
     in
     let secret_path = Filename.concat sibling_root "secret.txt" in
     Fs_compat.mkdir_p (Filename.dirname secret_path);

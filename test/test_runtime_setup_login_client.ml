@@ -212,14 +212,20 @@ let a_new_logins_home_is_found_again () = fixture (fun root _ ->
 let antigravity_reauthentication_starts_without_a_login () = fixture (fun root env ->
   let (_ : Runtime_account_access.host_account) =
     Masc_test_deps.host_account Runtime_account_access.Antigravity in
-  let credential_file = Filename.concat root "selected-oauth" in
   let contents = Masc_test_deps.antigravity_oauth_fixture "selected-account" in
-  Auth.save_private_text_file credential_file contents;
   let reference, _ = Accounts.create ~workspace:root ~integration_id:"antigravity" ~cli_path:"agy"
-    ~import:(fun ~base_path:_ -> Ok {Accounts.credential_file; timeout_s=123.; catalog=`Null})
+    ~import:(fun ~base_path ->
+      let credential_file = Filename.concat base_path "selected-oauth" in
+      Auth.save_private_text_file credential_file contents;
+      Ok { Accounts.credential_file; timeout_s = 123.; catalog = `Null })
     |> account_ok in
   let existing = Accounts.resolve ~workspace:root ~integration_id:"antigravity" ~cli_path:"agy" reference
     |> account_ok in
+  let credential_file =
+    match existing with
+    | Accounts.Antigravity_account { credential_file; _ } -> credential_file
+    | Accounts.Native_home _ -> fail "expected an imported Antigravity account"
+  in
   let login = at_this_machine ~runtime_root:root ~account_id:"reauthentication"
     ~client:Login.Antigravity ~existing:(Some existing) |> ok in
   check string "selected credential is unchanged" contents (Fs_compat.load_file credential_file);

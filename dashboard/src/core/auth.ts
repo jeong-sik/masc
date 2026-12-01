@@ -1221,6 +1221,62 @@ export async function refreshMultiAccountCsrf(
 }
 
 /**
+ * Reconciles an already-fetched `/api/v1/auth/whoami` observation against the
+ * active `multi_account_signed_in` session (fenced by `expectedEpoch`).
+ *
+ * - Account switch (`observedAccountId !== cur.accountId`) or lost session
+ *   (`observedAccountId === null`) wipes transient CSRF state, updates the
+ *   cross-tab account marker, bumps `sessionEpoch`, and transitions
+ *   `authSession` to `account_changed` so all views render the canonical
+ *   session-changed banner instead of mixed-identity state.
+ * - Same-account privilege change (`observedRole` differs from `cur.role`,
+ *   matching `parseRole` across `bootstrapAuthSession` and
+ *   `scheduleForbiddenRoleRecheck`) updates `authSession` and bumps
+ *   `sessionEpoch` immediately.
+ *
+ * Returns `true` only when the observed identity still matches the current
+ * session without a transition.
+ */
+export function reconcileMultiAccountWhoami(
+  expectedEpoch: number,
+  observedAccountId: string | null,
+  observedRole?: UserRole | 'unrecognised',
+): boolean {
+  if (!isEpochCurrent(expectedEpoch)) return false
+  const cur = authSession.peek()
+  if (cur.kind !== 'multi_account_signed_in') return false
+
+  if (observedAccountId === null || observedAccountId !== cur.accountId) {
+    activeCsrfToken = null
+    writeAccountMarker(observedAccountId)
+    batch(() => {
+      bumpSessionEpoch()
+      authSession.value = {
+        kind: 'account_changed',
+        mode: 'multi_account',
+        previousAccountId: cur.accountId,
+        nextAccountId: observedAccountId,
+        authMethods: cur.authMethods,
+      }
+    })
+    return false
+  }
+
+  if (
+    observedRole !== undefined
+    && observedRole !== 'unrecognised'
+    && observedRole !== cur.role
+  ) {
+    batch(() => {
+      bumpSessionEpoch()
+      authSession.value = { ...cur, role: observedRole }
+    })
+    return false
+  }
+  return true
+}
+
+/**
  * Triggers a throttled background `GET /api/v1/auth/whoami` recheck after a non-CSRF
  * HTTP 403 in `multi_account_signed_in` mode so freshly demoted admins transition
  * promptly and bump `sessionEpoch` (aborting in-flight admin reads and clearing cache)

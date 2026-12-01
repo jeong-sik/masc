@@ -35,6 +35,7 @@ import {
   ROUTE_MANIFEST,
   isAdminLockedForSession,
   isHiddenForSession,
+  isSingleUserOnlyLockedForSession,
   navigate,
 } from '../routes/router'
 import { ShellIcon } from './icons'
@@ -76,14 +77,20 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
   // 1. All A+ routes (excluding Account routes duplicated under explicit Account: namespace)
   for (const entry of ROUTE_MANIFEST) {
     if (entry.workspace === 'account' || isHiddenForSession(entry, session)) continue
-    const locked = isAdminLockedForSession(entry.access, session)
+    const adminLockedEntry = isAdminLockedForSession(entry.access, session)
+    const singleUserLockedEntry = isSingleUserOnlyLockedForSession(entry.access, session)
+    const locked = adminLockedEntry || singleUserLockedEntry
     cmds.push({
       id: `route:${entry.id}`,
       label: entry.label,
       category: entry.workspace,
       keywords: [...entry.keywords, entry.path],
       group: 'Route',
-      subtitle: locked ? `${entry.path} · Admin only` : entry.path,
+      subtitle: singleUserLockedEntry
+        ? `${entry.path} · Single-user only`
+        : adminLockedEntry
+          ? `${entry.path} · Admin only`
+          : entry.path,
       locked,
       run: () => navigate(entry.path),
     })

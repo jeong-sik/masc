@@ -11,6 +11,7 @@ import {
   evaluateRouteAccess,
   isAdminLockedForSession,
   isHiddenForSession,
+  isSingleUserOnlyLockedForSession,
   navigate,
   resetRouterForTests,
   resolveRoute,
@@ -167,6 +168,22 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(isAdminLockedForSession('su_read_ma_admin', workerSession)).toBe(true)
     expect(isAdminLockedForSession('su_read_ma_admin', singleWorker)).toBe(false)
     expect(isAdminLockedForSession('member', probing)).toBe(false)
+
+    // single_user_only (e.g. /runtime/prompts): SU Admin/Worker allowed; SU Player role_restricted; MA Admin & Worker blocked
+    expect(resolveRoute('/runtime/prompts').access).toBe('single_user_only')
+    expect(evaluateRouteAccess('single_user_only', singleLocal)).toEqual({ allowed: true })
+    expect(evaluateRouteAccess('single_user_only', singleWorker)).toEqual({ allowed: true })
+    expect(evaluateRouteAccess('single_user_only', singlePlayer)).toEqual({ allowed: false, reason: 'role_restricted' })
+    expect(evaluateRouteAccess('single_user_only', adminSession)).toEqual({ allowed: false, reason: 'single_user_only' })
+    expect(evaluateRouteAccess('single_user_only', workerSession)).toEqual({ allowed: false, reason: 'single_user_only' })
+    expect(evaluateRouteAccess('single_user_only', signedOut)).toEqual({ allowed: false, reason: 'auth_required' })
+    expect(isSingleUserOnlyLockedForSession('single_user_only', adminSession)).toBe(true)
+    expect(isSingleUserOnlyLockedForSession('single_user_only', workerSession)).toBe(true)
+    expect(isSingleUserOnlyLockedForSession('single_user_only', singleLocal)).toBe(false)
+    expect(isSingleUserOnlyLockedForSession('single_user_only', singleWorker)).toBe(false)
+    expect(isAdminLockedForSession('single_user_only', adminSession)).toBe(false)
+    expect(isAdminLockedForSession('single_user_only', workerSession)).toBe(false)
+    expect(isAdminLockedForSession('single_user_only', singlePlayer)).toBe(true)
   })
 
   it('syncs navigate() into currentRoute and window.location.hash', () => {

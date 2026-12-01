@@ -21,7 +21,7 @@ import {
 import type { ViewProvenance } from '../core/observer'
 import type { WorkspaceId } from '../workspaces/types'
 
-export type RouteAccess = 'public' | 'member' | 'su_read_ma_admin' | 'admin'
+export type RouteAccess = 'public' | 'member' | 'single_user_only' | 'su_read_ma_admin' | 'admin'
 
 export interface L1SubTab {
   readonly id: string
@@ -185,7 +185,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'efficiency', label: 'Efficiency', path: '/runtime/efficiency', access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
       { id: 'lanes', label: 'Lanes', path: '/runtime/lanes', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'tools', label: 'Tools', path: '/runtime/tools', access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-      { id: 'prompts', label: 'Prompts', path: '/runtime/prompts', access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'prompts', label: 'Prompts', path: '/runtime/prompts', access: 'single_user_only', defaultProvenance: 'SYNCED' },
       { id: 'addons', label: 'Add-ons', path: '/runtime/addons', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
     ],
   },
@@ -264,7 +264,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'runtime-efficiency', workspace: 'runtime', subroute: 'efficiency', path: '/runtime/efficiency', label: '5 Runtime → Efficiency & Prompt Cache', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'runtime-lanes', workspace: 'runtime', subroute: 'lanes', path: '/runtime/lanes', label: '5 Runtime → Lanes, Exact Output & Fusion', keywords: ['lane', 'failover', 'exact', 'fusion', 'model', '레인'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'runtime-tools', workspace: 'runtime', subroute: 'tools', path: '/runtime/tools', label: '5 Runtime → Tools, Skills & Connectors', keywords: ['tool', 'skill', 'connector', 'discord', 'slack', '도구'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'runtime-prompts', workspace: 'runtime', subroute: 'prompts', path: '/runtime/prompts', label: '5 Runtime → Prompts, World & Presets', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'runtime-prompts', workspace: 'runtime', subroute: 'prompts', path: '/runtime/prompts', label: '5 Runtime → Prompts, World & Presets', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋'], access: 'single_user_only', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'runtime-addons', workspace: 'runtime', subroute: 'addons', path: '/runtime/addons', label: '5 Runtime → Lane Add-ons & Browser Lane', keywords: ['addon', 'browser', 'plugin', '애드온'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'infra-sandboxes', workspace: 'infra', subroute: 'sandboxes', path: '/infra/sandboxes', label: '6 Infra → Sandboxes (MicroVM / SSH / Docker)', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'su_read_ma_admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'infra-repos', workspace: 'infra', subroute: 'repos', path: '/infra/repos', label: '6 Infra → Repositories & 24h Diffs', keywords: ['repo', 'git', 'diff', '저장소'], access: 'su_read_ma_admin', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
@@ -501,17 +501,19 @@ export type RouteGuardDecision =
   | { readonly allowed: true }
   | {
       readonly allowed: false
-      readonly reason: 'probing' | 'auth_required' | 'admin_only' | 'role_restricted' | 'account_changed' | 'unavailable'
+      readonly reason: 'probing' | 'auth_required' | 'admin_only' | 'role_restricted' | 'single_user_only' | 'account_changed' | 'unavailable'
     }
 
 /**
  * Judges whether the current `AuthSession` may mount a route with `access`.
  * - `public` routes (e.g. `/account`) always mount.
- * - `single_user_local`: Admin unlocks `member` + `su_read_ma_admin` + `admin` (when token-admin);
- *   `worker` unlocks `member` + `su_read_ma_admin` and receives `admin_only` on `admin`;
- *   `player` (holds only `CanPlayMachine`) receives `role_restricted` on `member` and `admin_only`
+ * - `single_user_local`: Admin unlocks `member` + `single_user_only` + `su_read_ma_admin` + `admin` (when token-admin);
+ *   `worker` unlocks `member` + `single_user_only` + `su_read_ma_admin` and receives `admin_only` on `admin`;
+ *   `player` (holds only `CanPlayMachine`) receives `role_restricted` on `member` / `single_user_only` and `admin_only`
  *   on `su_read_ma_admin` / `admin` WITHOUT mounting or firing speculative 403 requests.
- * - `multi_account_signed_in`: `role === 'admin'` unlocks `admin` + `su_read_ma_admin`;
+ * - `multi_account_signed_in`: `single_user_only` receives `single_user_only` for ALL roles (matching
+ *   unbridged single-user server routes & TUI `Rbac.Single_user_read` so zero 404s are fired);
+ *   `role === 'admin'` unlocks `admin` + `su_read_ma_admin`;
  *   `worker`/`viewer` unlock `member` and receive `admin_only` on `su_read_ma_admin` / `admin`.
  */
 export function evaluateRouteAccess(
@@ -531,7 +533,7 @@ export function evaluateRouteAccess(
     case 'single_user_auth_required':
       return { allowed: false, reason: 'auth_required' }
     case 'single_user_local':
-      if (access === 'member' && !canAccessMemberWorkspace(session)) {
+      if ((access === 'member' || access === 'single_user_only') && !canAccessMemberWorkspace(session)) {
         return { allowed: false, reason: 'role_restricted' }
       }
       if (access === 'su_read_ma_admin' && !canReadSuOrMaAdmin(session)) {
@@ -542,6 +544,9 @@ export function evaluateRouteAccess(
       }
       return { allowed: true }
     case 'multi_account_signed_in':
+      if (access === 'single_user_only') {
+        return { allowed: false, reason: 'single_user_only' }
+      }
       if (access === 'su_read_ma_admin' && !canReadSuOrMaAdmin(session)) {
         return { allowed: false, reason: 'admin_only' }
       }
@@ -563,12 +568,16 @@ export function isHiddenForSession(
 }
 
 export function isAdminLockedForSession(access: RouteAccess, session: AuthSession): boolean {
-  if (access === 'member') {
+  if (access === 'member' || access === 'single_user_only') {
     return session.kind === 'single_user_local' && session.role === 'player'
   }
   if (access === 'su_read_ma_admin') return !canReadSuOrMaAdmin(session)
   if (access === 'admin') return !canAccessTokenAdmin(session)
   return false
+}
+
+export function isSingleUserOnlyLockedForSession(access: RouteAccess, session: AuthSession): boolean {
+  return access === 'single_user_only' && session.kind === 'multi_account_signed_in'
 }
 
 // ── Reactive Hash Router ────────────────────────────────────────────────

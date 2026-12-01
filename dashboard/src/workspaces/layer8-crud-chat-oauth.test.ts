@@ -1036,7 +1036,18 @@ candidates = ["safe.model"]
       }
       if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
         verifyBodies.push(JSON.parse(String(init.body)))
-        return jsonResponse({ ok: true })
+        return jsonResponse({
+          verification: {
+            schema: 'masc.runtime_verification.v1',
+            runtime_id: 'acct-ref-77.gpt-5-codex',
+            model: 'gpt-5-codex',
+            observed_model: 'gpt-5-codex',
+            status: 'verified',
+            checks: { response: true, tool_called: true, tool_roundtrip: true },
+            failure: null,
+          },
+          runtime: { runtime_id: 'acct-ref-77.gpt-5-codex', record: 'made' },
+        })
       }
       return jsonResponse({})
     }) as typeof fetch

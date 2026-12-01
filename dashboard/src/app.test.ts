@@ -127,6 +127,50 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(historicalIncidents.value).toHaveLength(0)
   })
 
+  it.each(['admin', 'worker'] as const)(
+    'gates single-user-only #/runtime/prompts in multi_account mode (%s) with zero 404 fetches',
+    async (role) => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        if (url === '/health') {
+          return jsonResponse({
+            account_mode: 'Multi_account',
+            auth_methods: { google: true, github: true, dev_token: false },
+          })
+        }
+        if (url === '/auth/session') {
+          return jsonResponse({
+            user_id: `u-${role}`,
+            csrf_token: 'csrf-ma',
+            reads_shared_source: false,
+            expires_at_ms: Date.now() + 3_600_000,
+          })
+        }
+        if (url === '/api/v1/auth/whoami') {
+          return jsonResponse({
+            principal: { kind: 'human', id: `u-${role}` },
+            role,
+          })
+        }
+        return jsonResponse({ error: 'not found' }, 404)
+      })
+
+      window.location.hash = '#/runtime/prompts'
+      resetRouterForTests('/runtime/prompts')
+
+      await act(async () => {
+        render(h(App, {}), container)
+      })
+
+      await waitFor(() => {
+        expect(authSession.value.kind).toBe('multi_account_signed_in')
+        expect(container.querySelector('[data-testid="route-gate-single-user-only"]')).not.toBeNull()
+      })
+      const calledUrls = fetchSpy.mock.calls.map(([u]) => String(u))
+      expect(calledUrls.some((u) => u.includes('/api/v1/prompts') || u.includes('/api/v1/presets'))).toBe(false)
+    },
+  )
+
   it('blocks single-user Player role on member routes without observer SSE or HITL fetches', async () => {
     const requestedUrls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

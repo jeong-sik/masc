@@ -321,6 +321,28 @@ function WorkspaceHost(): VNode {
         </section>
       `
     }
+    if (decision.reason === 'single_user_only') {
+      return html`
+        <section class="ap-gate" role="status" data-testid="route-gate-single-user-only">
+          <div class="ap-card">
+            <span class="ap-eyebrow">MODE · SINGLE-USER ONLY</span>
+            <h1 class="ap-card-title">단일 사용자 모드 전용 경로입니다</h1>
+            <p class="ap-muted">
+              <code class="mono">${route.path}</code> 경로는 Multi-Account 서버에 브리지되지 않은
+              <code class="mono">single_user</code> 전용 기능입니다. 지원되지 않는 API 요청은 전송하지 않습니다.
+            </p>
+            <div class="ap-placeholder-actions">
+              <button type="button" class="btn-primary" onClick=${() => navigate('/runtime/quotas')}>
+                Runtime → Quotas로 이동
+              </button>
+              <button type="button" class="btn-ghost" onClick=${() => navigate('/pulse')}>
+                1 Pulse로 이동
+              </button>
+            </div>
+          </div>
+        </section>
+      `
+    }
     if (decision.reason === 'admin_only') {
       return html`
         <section class="ap-gate" role="status" data-testid="route-gate-admin-only">

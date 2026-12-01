@@ -1029,8 +1029,8 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
    Nothing is queued and nothing wakes. The chat row is what later reads select,
    so it is written even when the evidence row could not be.
 
-   It runs on the gateway path, so it makes no REST call: the channel is called
-   by the name already on file. *)
+   A turn about to read the transcript may run it, so it makes no REST call:
+   the channel is called by the name on file. *)
 let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(channel_id : string) ~(guild_id : string option) ~(message_id : string)
       ~(author_id : string) ~(author_name : string option)
@@ -1083,12 +1083,9 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
          Discord_observability.record_ambient
            Discord_observability.Ambient_record_failed)
 
-(* A passive row is written before the gateway handles its next event. A later
-   trigger submits its operation on that same path, so the row is in the
-   transcript before that turn can read it; a write queued on the ingress lane
-   could still be waiting behind an earlier reply. A failure here must not end
-   the gateway loop, as a raising lane callback does not end the lane. *)
-let write_passive_row_now ~channel_id ~keeper_name write =
+(* A passive row is written by the Keeper's ingress lane or by a turn about to
+   read the transcript, so a failure stays here and reaches neither. *)
+let write_passive_row ~channel_id ~keeper_name write =
   try write () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -1189,24 +1186,26 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
            Discord_observability.record_ambient
              Discord_observability.Ambient_ignored_by_binding
          | Channel_gate_discord_binding.Passive ->
-           write_passive_row_now
-             ~channel_id
-             ~keeper_name:resolution.State.keeper_name
+           let keeper_name = resolution.State.keeper_name in
+           (* Listed on this path, before the next event, and not written on it:
+              see [Server_discord_passive_writes]. *)
+           Server_discord_passive_writes.add ~base_path:base_dir ~keeper_name
              (fun () ->
-                handle_passive ~resolution ~base_dir ~channel_id ~guild_id
-                  ~message_id ~author_id ~author_name ~guild_nickname
-                  ~raw_content ~resolved_mentions ~bot_user_id ~attachments
-                  ~author_is_user_message ());
-           (* A name not on file yet is looked up for later messages, off the
-              gateway path because it asks Discord. *)
-           if Option.is_none (recall_channel_name ~base_dir ~channel_id)
-           then
-             submit_ingress
-               ingress
-               ~lane
-               ~event_id:{ source = "discord_channel_name"; opaque_id = message_id }
-               (fun () ->
-                  ignore (resolve_channel_name ~base_dir ~channel_id : string option))
+                write_passive_row ~channel_id ~keeper_name (fun () ->
+                  handle_passive ~resolution ~base_dir ~channel_id ~guild_id
+                    ~message_id ~author_id ~author_name ~guild_nickname
+                    ~raw_content ~resolved_mentions ~bot_user_id ~attachments
+                    ~author_is_user_message ()));
+           submit_ingress
+             ingress
+             ~lane
+             ~event_id:{ source = "discord_passive"; opaque_id = message_id }
+             (fun () ->
+                (* The name is learned first so the row can carry it. A turn
+                   that writes the row sooner uses what is on file. *)
+                ignore (resolve_channel_name ~base_dir ~channel_id : string option);
+                Server_discord_passive_writes.write_pending ~base_path:base_dir
+                  ~keeper_name)
          | Channel_gate_discord_binding.Wake ->
            submit_ingress
              ingress

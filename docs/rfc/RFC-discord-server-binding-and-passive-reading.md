@@ -109,17 +109,19 @@ rows through `keeper_surface_read` under the same binding checks.
 **Read interval and budget.** Select only rows from the exact Discord
 conversation and Keeper resolved for the trigger. The trigger's own Discord
 message id is the upper bound: a passive row is eligible when its message is
-older than the trigger's. Message ids order by creation time. The gateway
-handles events one at a time and writes a passive row before it handles the
-next one, on the same path that submits a trigger's operation, so the rows of
-messages it handled before a trigger are in the transcript before that turn
-can read it. That write makes no REST call; a channel name not on file is
-looked up on the ingress lane for later messages. The accepted operation
-already carries the id, so acceptance stores nothing new. Read in durable
-transcript order after that conversation's last consumed position. A row of an
-older message that is written after a turn selected is appended after that
-position and the next trigger quotes it. Parent channels and sibling threads
-stay separate.
+older than the trigger's. Message ids order by creation time. The gateway loop
+is shared by every Keeper and appending to a long transcript reads the whole
+file, so the loop only lists a passive write before it takes its next event. A
+job on the Keeper's ingress lane runs the listed writes, and a triggered turn
+runs them before it reads the transcript, so the rows of messages handled
+before a trigger are in the transcript that turn reads even while the lane is
+held by an earlier reply. The list is in memory, as the lane queue is. A
+listed write makes no REST call; the lane looks a missing channel name up
+before it runs the list. The accepted operation already carries the id, so
+acceptance stores nothing new. Read in durable transcript order after that
+conversation's last consumed position. A row of an older message that is
+written after a turn selected is appended after that position and the next
+trigger quotes it. Parent channels and sibling threads stay separate.
 On the first trigger, start at the beginning of the eligible passive rows.
 Reuse the transcript preview limits already applied by
 `Keeper_world_observation_message_scope` (`default_recent_direct_limit`, eight

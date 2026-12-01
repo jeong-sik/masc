@@ -520,6 +520,60 @@ let test_a_display_name_cannot_break_the_line () =
     | other -> failf "unexpected quote rendering: %d lines" (List.length other))
 ;;
 
+(* One fiber stands for the ingress lane and one for a triggered turn. *)
+let test_a_turn_waits_for_a_write_already_running () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let base_path = "/passive-writes/running" in
+  let ran = ref [] in
+  let release, resolve_release = Eio.Promise.create () in
+  let add name wait =
+    Server_discord_passive_writes.add ~base_path ~keeper_name (fun () ->
+      wait ();
+      ran := name :: !ran)
+  in
+  let write_pending () =
+    Server_discord_passive_writes.write_pending ~base_path ~keeper_name
+  in
+  add "first" (fun () -> Eio.Promise.await release);
+  add "second" Fun.id;
+  let lane = Eio.Fiber.fork_promise ~sw write_pending in
+  Eio.Fiber.yield ();
+  let turn =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      write_pending ();
+      List.rev !ran)
+  in
+  Eio.Fiber.yield ();
+  check bool "the turn waits for the running write" false (Eio.Promise.is_resolved turn);
+  Eio.Promise.resolve resolve_release ();
+  check (list string) "both ran, in order, before the turn went on"
+    [ "first"; "second" ]
+    (Eio.Promise.await_exn turn);
+  Eio.Promise.await_exn lane
+;;
+
+let test_a_write_added_during_a_call_is_left_for_the_next () =
+  Eio_main.run @@ fun _env ->
+  let base_path = "/passive-writes/later" in
+  let ran = ref [] in
+  let add write =
+    Server_discord_passive_writes.add ~base_path ~keeper_name write
+  in
+  let write_pending () =
+    Server_discord_passive_writes.write_pending ~base_path ~keeper_name
+  in
+  add (fun () ->
+    add (fun () -> ran := "added during" :: !ran);
+    ran := "added before" :: !ran);
+  write_pending ();
+  check (list string) "the call ends with what it found" [ "added before" ]
+    (List.rev !ran);
+  write_pending ();
+  check (list string) "the next call runs the rest" [ "added before"; "added during" ]
+    (List.rev !ran)
+;;
+
 let test_only_a_succeeded_operation_counts_as_read () =
   let failure =
     { Keeper_chat_operation.kind = Keeper_chat_operation.Delivery_failed
@@ -583,7 +637,8 @@ let test_the_operation_prompt_carries_the_quote () =
         (List.mem
            "> [user_id 500000000000000005] 민수: step 3 broke"
            (String.split_on_char '\n' prompt));
-      check (option string) "the user row records the same quote" (Some row)
+      check (option string) "the operation carries the same quote for its user row"
+        (Some row)
         (Option.map (fun (quote : Store.passive_quote) -> quote.through_row_id) quote))
 ;;
 
@@ -615,6 +670,10 @@ let () =
             test_a_display_name_cannot_break_the_line
         ; test_case "only success counts as read" `Quick
             test_only_a_succeeded_operation_counts_as_read
+        ; test_case "a turn waits for a running write" `Quick
+            test_a_turn_waits_for_a_write_already_running
+        ; test_case "a write added during a call" `Quick
+            test_a_write_added_during_a_call_is_left_for_the_next
         ; test_case "the operation prompt carries the quote" `Quick
             test_the_operation_prompt_carries_the_quote
         ; test_case "no passive rows" `Quick

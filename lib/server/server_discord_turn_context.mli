@@ -121,9 +121,11 @@ val passive :
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
   Keeper_chat_operation_payload.decoded_source ->
   passive
-(** The transcript is read as other conversation readers read it: a row that
-    does not decode is left out, and [Passive_unread] answers when the file
-    itself cannot be read. A delivery whose user row is already
+(** For a Discord message it first writes the passive rows the gateway still
+    holds ({!Server_discord_passive_writes.write_pending}). The transcript is
+    then read as other conversation readers read it: a row that does not decode
+    is left out, and [Passive_unread] answers when the file itself cannot be
+    read. A delivery whose user row is already
     written quotes what that row recorded, even when that is nothing, so a
     retry or a resumed turn sees the rows its first execution saw. *)
 

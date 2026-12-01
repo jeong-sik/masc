@@ -506,6 +506,8 @@ let passive
   | Surface_ref.Discord _ ->
     (match source.conversation_id, source.external_message_id with
      | Some conversation_id, Some trigger_message_id ->
+       (* The gateway may still hold rows of messages older than the trigger. *)
+       Server_discord_passive_writes.write_pending ~base_path ~keeper_name;
        (match
           Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
             Keeper_chat_store.load_all_or_read_error ~base_dir:base_path ~keeper_name)

@@ -782,12 +782,32 @@ let test_passive_row_records_and_queues_nothing () =
       (List.length redelivered)
   | other -> failf "expected one chat row, got %d" (List.length other)
 
-(* The lane is held, as it is while an earlier reply is being sent. A passive
-   message must be in the transcript before the gateway moves on, and so before
-   a later trigger's turn is dispatched. *)
-let test_a_passive_row_is_written_before_a_later_trigger_is_dispatched () =
+(* What the executor of a turn the gateway admitted would decode: the delivery's
+   own coordinates. *)
+let admitted_source (delivery : Gate_keeper_backend.connector_delivery)
+    ~channel_user_id ~channel_user_name =
+  match
+    Result.bind
+      (Keeper_chat_operation_payload.source_to_json
+         ~submitted_by:channel_user_id ~thread_id:"keeper:luna"
+         ~continuation_channel:delivery.continuation_channel
+         ~surface:delivery.surface ~channel:"discord" ~channel_user_id
+         ~channel_user_name ~channel_workspace_id:"G123"
+         ~conversation_id:delivery.conversation_id
+         ~external_message_id:delivery.external_message_id
+         ~workspace_id:delivery.workspace_id ~extra_mentions:[]
+         ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append)
+      Keeper_chat_operation_payload.source_of_json
+  with
+  | Ok source -> source
+  | Error detail -> fail detail
+
+(* The lane is held, as it is while an earlier reply is being sent. The gateway
+   does not write a passive row on its own loop, and the turn a later trigger
+   starts still quotes it. *)
+let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
   let channel = Channel_gate_discord_binding.Channel "C123" in
-  let at_dispatch = ref None in
+  let quoted = ref None in
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna
     ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
@@ -808,10 +828,24 @@ let test_a_passive_row_is_written_before_a_later_trigger_is_dispatched () =
        with
        | Ok () -> ()
        | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
-      let dispatch_for_delivery _delivery ~channel:_ ~channel_user_id:_
-          ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+      let dispatch_for_delivery delivery ~channel:_ ~channel_user_id
+          ~channel_user_name ~channel_workspace_id:_ ~keeper_name:_
           ~idempotency_key:_ ~metadata:_ ~content:_ =
-        at_dispatch := Some (passive_ids ());
+        let request_id =
+          match
+            Keeper_chat_delivery_identity.Request_id.of_string "op-after-passive"
+          with
+          | Ok request_id -> request_id
+          | Error detail -> fail detail
+        in
+        quoted :=
+          Some
+            (Server_discord_turn_context.passive ~base_path:base_dir
+               ~keeper_name:"luna"
+               ~succeeded:(fun _ -> Ok false)
+               ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
+               (admitted_source delivery ~channel_user_id ~channel_user_name)
+             |> Server_discord_turn_context.passive_lines);
         Gate_protocol.Reply
           { content = ""; structured = None; stats = None; message_request = None }
       in
@@ -819,16 +853,20 @@ let test_a_passive_row_is_written_before_a_later_trigger_is_dispatched () =
         ~dispatch_for_delivery
         (plain_message ~content:"step 3 broke" ~channel_id:"C123"
            ~message_id:"9300" ());
-      check (list string) "written while the lane is still held" [ "9300" ]
+      check (list string) "the gateway wrote nothing on its own loop" []
         (passive_ids ());
       G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
         ~dispatch_for_delivery ~base_dir
         (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
            ~message_id:"9301");
       Eio.Promise.resolve resolve_release ();
-      fun () -> ());
-  check (option (list string)) "the trigger's dispatch sees the passive row"
-    (Some [ "9300" ]) !at_dispatch
+      fun () ->
+        check (list string) "the row is written once" [ "9300" ] (passive_ids ()));
+  match !quoted with
+  | None -> fail "the trigger was not dispatched"
+  | Some lines ->
+    check bool "the turn quotes what was said before the trigger" true
+      (List.exists (String.ends_with ~suffix:": step 3 broke") lines)
 
 module Gw = Discord_gateway_state
 
@@ -1115,9 +1153,8 @@ let () =
             test_row_stance_decides_an_unmentioned_message
         ; test_case "a passive row records the message and queues nothing" `Quick
             test_passive_row_records_and_queues_nothing
-        ; test_case "a passive row is written before a later trigger is dispatched"
-            `Quick
-            test_a_passive_row_is_written_before_a_later_trigger_is_dispatched
+        ; test_case "a turn quotes a passive row while the lane is held" `Quick
+            test_a_turn_quotes_a_passive_row_while_the_lane_is_held
         ; test_case "Discord thread and guild nickname survive ingress" `Quick
             test_thread_and_guild_nickname_survive_ingress
         ] )

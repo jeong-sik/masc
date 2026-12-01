@@ -172,6 +172,13 @@ type login_clients =
     are the clients of a config that decoded. *)
 val multi_account_login_clients : multi_account -> login_clients
 
+(** The [shared_source] member of the [config.json] that {!boot} judged: the
+    installation whose shared records this server shows its members, or [None]
+    when the file has no such member. It comes from the same bytes as
+    {!multi_account_login_clients}. The member is decoded and not yet judged: a
+    server that serves it checks that its [url] is loopback before it listens. *)
+val multi_account_shared_source : multi_account -> Masc_domain.shared_source option
+
 (** What a boot runs on a base path. *)
 type booted =
   | Single_user of single_user

@@ -105,6 +105,13 @@ val with_credential_transaction :
     keeps its result if lock cleanup fails, with the cleanup failure logged.
     Body exceptions propagate after release. *)
 
+val read_regular_auth_file : string -> (string, masc_error) result
+(** The bytes of a file that holds a secret, read as [Auth] reads its own
+    files: only a regular file (a symlink to one is accepted), opened so that a
+    FIFO is refused rather than waited on, and checked not to have changed while
+    it was read. The bytes are returned as they are; cancellation propagates.
+    The account server reads the token file of its shared source with it. *)
+
 val credential_exists_in_transaction :
   credential_transaction -> string -> (bool, masc_error) result
 (** Check the name file under the caller's admission. Only ENOENT is missing;

@@ -66,6 +66,17 @@
     another host fails at the provider or at the callback of the first
     login.
 
+    {b The shared source.} It is the [shared_source] member of the same
+    [config.json] ({!Authz_boot_mode_read.multi_account_shared_source}). A
+    member that {!Shared_source.of_config} refuses stops the boot
+    ({!Shared_source_refused}): a [url] that is not an [http] origin on
+    loopback, or a [token_file] that is not an absolute path. The boot reads no
+    token and connects to nothing, so an installation that is down does not
+    stop it. With the member, the dashboard routes that show the Board ask that
+    installation and the routes that show a wiki page, a published artifact or
+    an attachment answer 404 ({!Server_account_dashboard_bridge.add_routes});
+    the boot says so in the log.
+
     {b The probes.} They are answered with no credential, to a request whose
     Host is an identity of the server ({!Server_http_ingress.serve_table}),
     and say nothing of the host or of the process.
@@ -137,6 +148,10 @@ type refusal =
       (** A login client that [config.json] names was refused. The refusal
           names the provider and what was refused
           ({!Server_account_login.refusal}). *)
+  | Shared_source_refused of Shared_source.refusal
+      (** The [shared_source] member of [config.json] was refused
+          ({!Shared_source.of_config}). The server does not go on with its own
+          records in place of the ones the operator named. *)
   | Route_of_another_kind of Server_account_table.refusal
       (** The table holds a route that is neither [Always_public] nor
           [Self_authenticated] with [Browser_session], [Person_mcp], or
@@ -180,7 +195,7 @@ val health_version : string -> string option
 
 (** Reads the HTTP mode, opens the zone and reads it again, looks in the
     folder of Keeper definitions and for a Keeper configuration journal,
-    builds the login clients, makes the table, binds [address]:[port], binds the HTTPS listener of the environment,
+    builds the login clients, judges the shared source, makes the table, binds [address]:[port], binds the HTTPS listener of the environment,
     makes the trust policy, announces the port to the host under [lease]
     ({!Server_startup_takeover.announce_account_server}), publishes the
     access, gives the environment and [sw] to the transport of a login

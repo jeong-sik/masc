@@ -2394,6 +2394,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
     Eio.Switch.run (fun sw ->
       let router =
         Server_account_dashboard_bridge.add_routes
+          ~shared_source:None
           ~sw
           ~clock:(Eio.Stdenv.clock t.env)
           ~login:t.routes
@@ -3040,6 +3041,7 @@ let dashboard_bridge_live_engine_regressions () =
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
       let router =
         Server_account_dashboard_bridge.add_routes
+          ~shared_source:None
           ~sw
           ~clock:(Eio.Stdenv.clock t.env)
           ~login:t.routes
@@ -3293,6 +3295,7 @@ let a_member_reads_what_the_workspace_shares () =
       let router =
         Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router
         |> Server_account_dashboard_bridge.add_routes
+             ~shared_source:None
              ~sw
              ~clock:(Eio.Stdenv.clock t.env)
              ~login:t.routes
@@ -3608,6 +3611,166 @@ let cookie_diagnostic_uses_browser_origin () =
     ~bind_host:"127.0.0.1" ~base_url:(Some "https://masc.example") "https_secure_cookies"
 ;;
 
+(* With a shared source the Board of a member is the one of the installation:
+   the bridge asks it with the token of the source and only its own query
+   names, and the routes that would read this server's own base path are
+   closed. No route of either kind asks for the engine of this server. *)
+let a_member_reads_what_the_installation_shares () =
+  with_installation (fun t ->
+    Eio.Switch.run (fun sw ->
+      Masc_http_client.with_scoped_pool ~sw ~env:t.env (fun () ->
+        let origin = Shared_origin_stub.start ~sw ~net:(Eio.Stdenv.net t.env) in
+        let token_file = Filename.concat t.base "shared-reader.token" in
+        Out_channel.with_open_bin token_file (fun out -> output_string out "shared-reader-token\n");
+        let source =
+          get_ok
+            (Masc.Shared_source.of_config
+               { Masc_domain.url = Shared_origin_stub.url origin; token_file })
+        in
+        let router =
+          Server_account_dashboard_bridge.add_routes
+            ~shared_source:(Some source)
+            ~sw
+            ~clock:(Eio.Stdenv.clock t.env)
+            ~login:t.routes
+            ~engine_state:(fun () -> Alcotest.fail "a shared route asked for the engine")
+            t.router
+        in
+        let admin = fresh_browser () in
+        Alcotest.(check int)
+          "Admin signs in"
+          200
+          (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:701).status;
+        let admin_csrf = csrf_of t admin in
+        let (_ : string) =
+          registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":702}|})
+        in
+        let a_member = fresh_browser () in
+        Alcotest.(check int) "Worker joins" 200 (sign_in t a_member ~user_id:702).status;
+        let service_headers =
+          match
+            Authz_service_credential.issue
+              t.routes.R.zone
+              ~service_id:(get_ok (Service_id.of_string "svc-shared-reader"))
+              ~draw:(fun () -> "cred-svc-shared-1")
+          with
+          | Ok token ->
+            [ "Authorization", "Bearer " ^ Authz_credential_token.Service_credential.to_string token ]
+          | Error error -> Alcotest.fail (Authz_service_credential.error_to_string error)
+        in
+        let asked_of_the_installation () = List.length (Shared_origin_stub.take origin) in
+        let refused_with error (reply : reply) =
+          Option.equal Yojson.Safe.equal (Some (`String error)) (member "error" reply)
+        in
+        let shared_answer = {|{"posts":[{"id":"p-of-the-installation"}]}|} in
+        Shared_origin_stub.answers origin (fun (_ : string) -> 200, shared_answer);
+        (* The member's path, and the one the installation is asked. *)
+        let relayed =
+          [ ( "/api/v1/dashboard/board?hearth=open&limit=5&agent=someone&exclude_system=true"
+            , "/api/v1/shared/board/posts?hearth=open&limit=5" )
+          ; ( "/api/v1/board/p-1?comment_offset=2&voter=someone"
+            , "/api/v1/shared/board/posts/p-1?comment_offset=2" )
+          ; "/api/v1/board/hearths", "/api/v1/shared/board/hearths"
+          ; "/api/v1/board/sub-boards", "/api/v1/shared/board/sub-boards"
+          ; "/api/v1/board/sub-boards/sb-1", "/api/v1/shared/board/sub-boards/sb-1"
+          ]
+        in
+        List.iter
+          (fun (path, (_ : string)) ->
+             Alcotest.(check int)
+               ("no session: " ^ path)
+               401
+               (send (fresh_browser ()) router ~meth:"GET" ~path).status;
+             Alcotest.(check int)
+               ("a service: " ^ path)
+               403
+               (send (fresh_browser ()) router ~meth:"GET" ~path ~headers:service_headers).status)
+          relayed;
+        Alcotest.(check int) "no one else reached the installation" 0 (asked_of_the_installation ());
+        List.iter
+          (fun (path, asked) ->
+             let reply = send a_member router ~meth:"GET" ~path in
+             Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status;
+             Alcotest.(check bool)
+               (path ^ ": the answer of the installation")
+               true
+               (Yojson.Safe.equal
+                  (Yojson.Safe.from_string shared_answer)
+                  (Yojson.Safe.from_string reply.body));
+             Alcotest.(check bool)
+               (path ^ ": kept by no cache")
+               true
+               (List.mem "private, no-store" (all "cache-control" reply));
+             match Shared_origin_stub.take origin with
+             | [ seen ] ->
+               Alcotest.(check string) (path ^ ": asked") asked seen.Shared_origin_stub.target;
+               Alcotest.(check (option string))
+                 (path ^ ": the token of the source")
+                 (Some "Bearer shared-reader-token")
+                 (List.assoc_opt "authorization" seen.Shared_origin_stub.headers);
+               Alcotest.(check (option string))
+                 (path ^ ": no cookie of the member")
+                 None
+                 (List.assoc_opt "cookie" seen.Shared_origin_stub.headers)
+             | received -> Alcotest.failf "%s: %d requests" path (List.length received))
+          relayed;
+        let not_an_id = send a_member router ~meth:"GET" ~path:"/api/v1/board/p%2F1" in
+        Alcotest.(check int) ("not an id: " ^ not_an_id.body) 404 not_an_id.status;
+        Alcotest.(check int) "an id that is not one is not asked" 0 (asked_of_the_installation ());
+        (* What this server would read from its own base path. *)
+        let not_shared label (reply : reply) =
+          Alcotest.(check int) (label ^ ": " ^ reply.body) 404 reply.status;
+          Alcotest.(check bool) (label ^ ": not shared") true (refused_with "not_shared" reply)
+        in
+        List.iter
+          (fun path ->
+             Alcotest.(check int)
+               ("no session: " ^ path)
+               401
+               (send (fresh_browser ()) router ~meth:"GET" ~path).status;
+             not_shared path (send a_member router ~meth:"GET" ~path))
+          [ "/api/v1/wiki"
+          ; "/api/v1/wiki/search?q=x"
+          ; "/api/v1/wiki/log"
+          ; "/api/v1/wiki/lint"
+          ; "/api/v1/wiki/a-page"
+          ; "/api/v1/published-artifacts"
+          ; "/api/v1/published-artifacts/artifact-1"
+          ; Attachment_store.url_prefix ^ String.make 64 'a'
+          ];
+        (* A write needs the CSRF token of the session, and is closed with it. *)
+        Alcotest.(check int)
+          "a write with no CSRF token"
+          403
+          (send admin router ~meth:"PUT" ~path:"/api/v1/wiki/a-page" ~headers:(changing ())).status;
+        not_shared
+          "a write"
+          (send
+             admin
+             router
+             ~meth:"PUT"
+             ~path:"/api/v1/wiki/a-page"
+             ~headers:(changing ~csrf:admin_csrf ()));
+        Alcotest.(check int) "a closed route asks nothing" 0 (asked_of_the_installation ());
+        (* What the member learns when the installation does not give an answer. *)
+        List.iter
+          (fun (label, path, origin_status, status, error) ->
+             Shared_origin_stub.answers origin (fun (_ : string) ->
+               origin_status, {|{"error":"installation-detail"}|});
+             let reply = send a_member router ~meth:"GET" ~path in
+             Alcotest.(check int) (label ^ ": " ^ reply.body) status reply.status;
+             Alcotest.(check bool) (label ^ ": " ^ error) true (refused_with error reply);
+             Alcotest.(check bool)
+               (label ^ ": the body of the installation is not passed on")
+               false
+               (contains ~sub:"installation-detail" reply.body))
+          [ "a refused token", "/api/v1/board/hearths", 403, 502, "shared_source_unauthorized"
+          ; "a broken installation", "/api/v1/board/hearths", 500, 502, "shared_source_unavailable"
+          ; "no such route", "/api/v1/board/hearths", 404, 502, "shared_source_unavailable"
+          ; "a post that is not shown", "/api/v1/board/p-1", 404, 404, "not_found"
+          ])))
+;;
+
 let () =
   Alcotest.run
     "server_login_http"
@@ -3647,6 +3810,10 @@ let () =
             "a member reads what the workspace shares"
             `Quick
             a_member_reads_what_the_workspace_shares
+        ; Alcotest.test_case
+            "a member reads what the installation shares"
+            `Quick
+            a_member_reads_what_the_installation_shares
         ] )
     ]
 ;;

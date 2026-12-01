@@ -405,6 +405,8 @@ let refusal_label : Server_accounts.refusal -> string = function
   | Server_accounts.Login_client_refused
       (Server_account_login.Redirect_not_read { provider = Login_routes.Google; redirect_uri }) ->
     Printf.sprintf "google redirect not read: %S" redirect_uri
+  | Server_accounts.Shared_source_refused refusal ->
+    "shared source refused: " ^ Shared_source.refusal_to_string refusal
   | Server_accounts.Route_of_another_kind _ -> "route of another kind"
   | Server_accounts.Https_listener_refused _ -> "HTTPS listener refused"
   | Server_accounts.Listener_not_bound { host; port = _; reason = _ } ->
@@ -662,6 +664,32 @@ let recorded_port ~base =
    ([Env_config.Transport.configure_h2_from_env]); a value outside its
    vocabulary is refused and not kept. This case therefore runs before every
    case that reads the mode: after one of them the value below is not read. *)
+(* A shared source off loopback stops the boot: the server does not come up
+   showing its own records in place of the installation the operator named.
+   The port is not bound yet, so nothing is recorded for the CLI. *)
+let test_stops_on_a_shared_source_off_loopback () =
+  let auth_config =
+    Yojson.Safe.to_string
+      (`Assoc
+          [ "enabled", `Bool true
+          ; "require_token", `Bool true
+          ; "account_mode", `String "Multi_account"
+          ; ( "shared_source"
+            , `Assoc
+                [ "url", `String "http://10.0.0.1:8935"
+                ; "token_file", `String "/shared-reader.token"
+                ] )
+          ])
+  in
+  with_installation ~auth_config (fun env { base; config = _; store = _; multi_account } ->
+    Alcotest.(check string)
+      "the boot over a shared source off loopback"
+      ("shared source refused: "
+       ^ Shared_source.refusal_to_string (Shared_source.Url_not_loopback { host = "10.0.0.1" }))
+      (boot_outcome env ~port:(free_port ()) multi_account);
+    Alcotest.(check (option int)) "no port is recorded for the CLI" None (recorded_port ~base))
+;;
+
 (* A login client that config.json names and that cannot be built stops the
    boot: the server does not come up with the login of that provider left
    out. The port is not bound yet, so nothing is recorded for the CLI. *)
@@ -1800,6 +1828,10 @@ let () =
             "the boot stops on an HTTP mode outside its vocabulary"
             `Quick
             test_stops_on_an_http_mode_outside_its_vocabulary
+        ; Alcotest.test_case
+            "the boot stops on a shared source off loopback"
+            `Quick
+            test_stops_on_a_shared_source_off_loopback
         ; Alcotest.test_case "the boot stops when the store is gone" `Quick test_stops_when_the_store_is_gone
         ; Alcotest.test_case "the boot stops when the store was emptied" `Quick test_stops_when_the_store_was_emptied
         ; Alcotest.test_case

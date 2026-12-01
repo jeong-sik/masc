@@ -1,0 +1,222 @@
+(* See the interface. *)
+
+let ( let* ) = Result.bind
+
+(* [origin] holds the scheme, host and port of the installation and nothing
+   else: every path of it is made from a [request]. *)
+type t =
+  { origin : Uri.t
+  ; token_file : string
+  }
+
+type refusal =
+  | Url_not_readable
+  | Url_not_http
+  | Url_names_more_than_an_origin
+  | Url_not_loopback of { host : string }
+  | Url_without_a_port_in_range
+  | Token_file_not_absolute of { token_file : string }
+
+let refusal_to_string = function
+  | Url_not_readable -> "shared_source.url names no host"
+  | Url_not_http ->
+    "shared_source.url must be an http URL, for example http://127.0.0.1:8935"
+  | Url_names_more_than_an_origin ->
+    "shared_source.url must name an origin only: a host and a port, with no user, path, \
+     query or fragment"
+  | Url_not_loopback { host } ->
+    Printf.sprintf
+      "shared_source.url host %S is not loopback: the account server reads an installation \
+       on its own machine"
+      host
+  | Url_without_a_port_in_range ->
+    "shared_source.url must name its port, from 1 to 65535, for example \
+     http://127.0.0.1:8935"
+  | Token_file_not_absolute { token_file } ->
+    Printf.sprintf "shared_source.token_file %S is not an absolute path" token_file
+;;
+
+let max_tcp_port = 65535
+
+(* [Uri.port] is [None] for an empty port or one too large for an int, so a URL
+   without a readable port is refused instead of being dialled on port 80. A
+   number past the last TCP port is refused too: glibc's getaddrinfo keeps its
+   low 16 bits, so 74471 would reach port 8935. *)
+let named_port uri =
+  match Uri.port uri with
+  | Some port when port >= 1 && port <= max_tcp_port -> Ok port
+  | Some (_ : int) | None -> Error Url_without_a_port_in_range
+;;
+
+let names_only_an_origin uri =
+  Option.is_none (Uri.userinfo uri)
+  && Option.is_none (Uri.fragment uri)
+  && (match Uri.path uri with
+      | "" | "/" -> true
+      | (_ : string) -> false)
+  &&
+  match Uri.query uri with
+  | [] -> true
+  | (_ : (string * string list)) :: (_ : (string * string list) list) -> false
+;;
+
+let of_config ({ url; token_file } : Masc_domain.shared_source) =
+  let uri = Uri.of_string url in
+  let* () =
+    match Option.map String.lowercase_ascii (Uri.scheme uri) with
+    | Some "http" -> Ok ()
+    | Some (_ : string) | None -> Error Url_not_http
+  in
+  let* host =
+    match Uri.host uri with
+    | Some host when not (String.equal host "") -> Ok host
+    | Some (_ : string) | None -> Error Url_not_readable
+  in
+  let* () = if names_only_an_origin uri then Ok () else Error Url_names_more_than_an_origin in
+  let* () =
+    if Masc_network_defaults.is_loopback_host host
+    then Ok ()
+    else Error (Url_not_loopback { host })
+  in
+  let* port = named_port uri in
+  let* () =
+    if Filename.is_relative token_file
+    then Error (Token_file_not_absolute { token_file })
+    else Ok ()
+  in
+  Ok { origin = Uri.make ~scheme:"http" ~host ~port (); token_file }
+;;
+
+let origin_to_string t = Uri.to_string t.origin
+
+(* ---- the questions ---- *)
+
+(* What an answer of 404 means: a record that is not there, or, for a list the
+   installation always answers, a route that is not there. *)
+type shape =
+  | Listing
+  | Record
+
+type request =
+  { shape : shape
+  ; path : string
+  ; query : (string * string list) list
+  }
+
+let board_path = "/api/v1/shared/board"
+
+(* The query names that the routes of the installation read
+   ([Server_shared_board_http]). A name that is not listed is not asked. The
+   value of one that is goes out as the member wrote it: the installation
+   decides what it means, and the encoding of the URL keeps it one value. *)
+let posts_query_names = [ "hearth"; "sort_by"; "limit"; "offset"; "q" ]
+let post_query_names = [ "comment_offset"; "comment_limit" ]
+
+let asked ~query names =
+  List.filter_map
+    (fun name -> Option.map (fun value -> name, [ value ]) (query name))
+    names
+;;
+
+let board_posts ~query =
+  { shape = Listing; path = board_path ^ "/posts"; query = asked ~query posts_query_names }
+;;
+
+let board_post ~query ~post_id =
+  match Board.Post_id.of_string post_id with
+  | Error (_ : Board.board_error) -> None
+  | Ok id ->
+    Some
+      { shape = Record
+      ; path = Printf.sprintf "%s/posts/%s" board_path (Board.Post_id.to_string id)
+      ; query = asked ~query post_query_names
+      }
+;;
+
+let board_hearths = { shape = Listing; path = board_path ^ "/hearths"; query = [] }
+let board_sub_boards = { shape = Listing; path = board_path ^ "/sub-boards"; query = [] }
+
+let board_sub_board ~sub_board_id =
+  match Board.Sub_board_id.of_string sub_board_id with
+  | Error (_ : Board.board_error) -> None
+  | Ok id ->
+    Some
+      { shape = Record
+      ; path = Printf.sprintf "%s/sub-boards/%s" board_path (Board.Sub_board_id.to_string id)
+      ; query = []
+      }
+;;
+
+let uri_of_request t request =
+  Uri.with_query (Uri.with_path t.origin request.path) request.query
+;;
+
+let target_of_request request =
+  Uri.to_string
+    (Uri.with_query (Uri.with_path (Uri.make ()) request.path) request.query)
+;;
+
+(* ---- the answers ---- *)
+
+type failure =
+  | No_such_record
+  | Unauthorized of string
+  | Unavailable of string
+
+(* A page of 200 posts is the most the installation answers. This is 160 KiB a
+   post, far above a post of a Keeper, and an answer over it is a server that
+   is not the installation. *)
+let max_answer_bytes = 32 * 1024 * 1024
+
+(* The token is read for each request: a credential issued after the boot is
+   the one the next request sends. Surrounding whitespace is not part of a
+   token: [echo] ends a file with a newline. *)
+let read_token token_file =
+  match Auth.read_regular_auth_file token_file with
+  | Error error ->
+    Error
+      (Printf.sprintf
+         "the token file %s cannot be read: %s"
+         token_file
+         (Masc_domain.masc_error_to_string error))
+  | Ok content ->
+    (match String.trim content with
+     | "" -> Error (Printf.sprintf "the token file %s is blank" token_file)
+     | token -> Ok token)
+;;
+
+let is_success status = status >= 200 && status < 300
+
+let failure_of_status shape ~status =
+  match status, shape with
+  | 404, Record -> No_such_record
+  | 404, Listing -> Unavailable "the installation has no such route (404)"
+  | (401 | 403), (Listing | Record) ->
+    Unauthorized (Printf.sprintf "the installation refused the token (%d)" status)
+  | _, (Listing | Record) ->
+    Unavailable (Printf.sprintf "the installation answered %d" status)
+;;
+
+let fetch t ~clock request =
+  let* token = Result.map_error (fun detail -> Unauthorized detail) (read_token t.token_file) in
+  match
+    Masc_http_client.request
+      ~clock
+      ~timeout_sec:Masc_http_client.default_request_timeout_sec
+      ~max_body_bytes:max_answer_bytes
+      ~method_:`GET
+      ~url:(Uri.to_string (uri_of_request t request))
+      ~headers:[ "authorization", "Bearer " ^ token; "accept", "application/json" ]
+      ()
+  with
+  | Error failure -> Error (Unavailable (Masc_http_client.failure_to_string failure))
+  | Ok { Masc_http_client.status; body; headers = _ } ->
+    if is_success status
+    then (
+      match Yojson.Safe.from_string body with
+      | json -> Ok json
+      (* The parser's message quotes the body, so it is not kept. *)
+      | exception Yojson.Json_error (_ : string) ->
+        Error (Unavailable "the installation answered what is not JSON"))
+    else Error (failure_of_status request.shape ~status)
+;;

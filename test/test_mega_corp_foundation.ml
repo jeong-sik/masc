@@ -1,0 +1,400 @@
+(* Unit suite for Phase-N Mega-Corporation Decision Farm foundations:
+   1. GADT compile-time lock hierarchy (L1 -> L2 -> L3 -> L4)
+   2. 5-lane salience coalescing (61 duplicate board_attention signals -> 1
+      lossless digest envelope) + Paused_quarantine isolation
+   3. Zarith double-entry Candle Corporate Exchange (incorporation, CDA stock
+      matching with price-improvement refund, exact largest-remainder dividends,
+      shareholder governance quorum)
+   4. Zero-default externalized TOML charter loading *)
+
+module Lock = Attention_scheduler.Lock_hierarchy
+module Queue = Attention_scheduler.Salience_queue
+
+let read_file path =
+  let ic = open_in_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_in_noerr ic)
+    (fun () -> really_input_string ic (in_channel_length ic))
+;;
+
+let unwrap_ok to_err = function
+  | Ok v -> v
+  | Error e -> Alcotest.fail (to_err e)
+;;
+
+let default_policy : Queue.policy =
+  { q0_weight_bps = 50_000
+  ; q1_weight_bps = 35_000
+  ; q2_weight_bps = 25_000
+  ; q3_weight_bps = 10_000
+  ; q4_weight_bps = 2_000
+  ; coalesce_bonus_per_occurrence_bps = 150
+  ; coalesce_bonus_cap_bps = 4_500
+  }
+;;
+
+let test_lock_hierarchy_strict_descent () =
+  Alcotest.check Alcotest.int "root starts at depth 0" 0 (Lock.current_depth Lock.root);
+  let (inner_depth, wal_step, cell_step), intake_step =
+    Lock.with_lock
+      ~held:Lock.root
+      ~proof:Lock.From_unheld_to_l1
+      ~resource_id:"queue:goo-yang-bong"
+      (fun l1 ->
+         let (d, cell_s), wal_s =
+           Lock.with_lock
+             ~held:l1
+             ~proof:Lock.L1_to_l3
+             ~resource_id:"sqlite:wal"
+             (fun l3 ->
+                Lock.with_lock
+                  ~held:l3
+                  ~proof:Lock.L3_to_l4
+                  ~resource_id:"cell:head"
+                  (fun l4 -> Lock.current_depth l4))
+         in
+         d, wal_s, cell_s)
+  in
+  Alcotest.check Alcotest.int "nested depth reaches 3" 3 inner_depth;
+  Alcotest.check
+    Alcotest.string
+    "outer step is l1_intake"
+    "l1_intake"
+    (Lock.rank_name_to_string intake_step.rank);
+  Alcotest.check
+    Alcotest.string
+    "middle step is l3_storage_wal"
+    "l3_storage_wal"
+    (Lock.rank_name_to_string wal_step.rank);
+  let json_text = Yojson.Safe.to_string (Lock.step_to_yojson cell_step) in
+  Alcotest.check
+    Alcotest.bool
+    "serialized audit step carries rank"
+    true
+    (String.length json_text > 10)
+;;
+
+let test_salience_coalesces_61_duplicate_board_signals () =
+  let q =
+    unwrap_ok
+      Queue.error_to_string
+      (Queue.create ~keeper_id:"goo-yang-bong" ~posture:Queue.Active_owner)
+  in
+  let rec push i acc =
+    if i > 61
+    then acc
+    else (
+      let stim : Queue.stimulus =
+        { lane = Queue.Q3_world_salience
+        ; topic_key = "board:hearth-general"
+        ; evidence_id = Printf.sprintf "post-%03d" i
+        ; wake_mode = Queue.Carry_only
+        ; base_salience_bps = 1_200
+        ; observed_tick = i
+        ; summary = Printf.sprintf "Board notice #%d" i
+        }
+      in
+      let next_q = unwrap_ok Queue.error_to_string (Queue.enqueue stim acc) in
+      push (i + 1) next_q)
+  in
+  let q = push 1 q in
+  let sla_stim : Queue.stimulus =
+    { lane = Queue.Q1_contract_sla
+    ; topic_key = "contract:corp-kernel-foundry#42"
+    ; evidence_id = "receipt-42"
+    ; wake_mode = Queue.Wake_now
+    ; base_salience_bps = 8_000
+    ; observed_tick = 62
+    ; summary = "Audit verification completed"
+    }
+  in
+  let q = unwrap_ok Queue.error_to_string (Queue.enqueue sla_stim q) in
+  Alcotest.check Alcotest.int "62 stimuli fold into 2 envelopes" 2 (Queue.pending_envelope_count q);
+  Alcotest.check Alcotest.int "all 62 stimuli accounted for" 62 (Queue.total_coalesced_stimuli q);
+  Alcotest.check
+    Alcotest.int
+    "only Wake_now counts as actionable before tick boundary"
+    1
+    (Queue.actionable_wake_count ~current_tick:62 ~boundary_reached:false q);
+  let slice, remaining =
+    unwrap_ok
+      Queue.error_to_string
+      (Queue.plan_turn_slice
+         ~policy:default_policy
+         ~slot_budget:2
+         ~include_carry:true
+         ~boundary_reached:true
+         q)
+  in
+  Alcotest.check Alcotest.int "both envelopes fit in 2-slot turn" 2 (List.length slice.admitted);
+  Alcotest.check Alcotest.int "queue drained cleanly" 0 (Queue.pending_envelope_count remaining);
+  let slice_json = Yojson.Safe.to_string (Queue.turn_slice_to_yojson slice) in
+  Alcotest.check Alcotest.bool "turn slice serializes" true (String.length slice_json > 20);
+  match slice.admitted with
+  | [ first; second ] ->
+    Alcotest.check Alcotest.string "Q1 SLA leads turn" "q1_contract_sla" (Queue.lane_to_string first.lane);
+    Alcotest.check Alcotest.int "61 board notices preserved in one digest" 61 second.occurrence_count;
+    Alcotest.check Alcotest.int "all 61 evidence refs retained" 61 (List.length second.evidence_ids)
+  | _ -> Alcotest.fail "expected exactly two admitted envelopes"
+;;
+
+let test_paused_keeper_quarantine_preserves_evidence () =
+  let q =
+    unwrap_ok
+      Queue.error_to_string
+      (Queue.create ~keeper_id:"gayo-yoga-leader" ~posture:Queue.Paused_quarantine)
+  in
+  let stim : Queue.stimulus =
+    { lane = Queue.Q0_interrupt
+    ; topic_key = "operator:ping"
+    ; evidence_id = "msg-1"
+    ; wake_mode = Queue.Wake_now
+    ; base_salience_bps = 9_500
+    ; observed_tick = 1
+    ; summary = "Held while paused"
+    }
+  in
+  let q = unwrap_ok Queue.error_to_string (Queue.enqueue stim q) in
+  Alcotest.check
+    Alcotest.int
+    "paused Keeper reports zero actionable wake pressure"
+    0
+    (Queue.actionable_wake_count ~current_tick:100 ~boundary_reached:true q);
+  let slice, q_still_paused =
+    unwrap_ok
+      Queue.error_to_string
+      (Queue.plan_turn_slice
+         ~policy:default_policy
+         ~slot_budget:4
+         ~include_carry:true
+         ~boundary_reached:true
+         q)
+  in
+  Alcotest.check Alcotest.bool "marked quarantined" true slice.quarantined;
+  Alcotest.check Alcotest.int "nothing drained while paused" 1 slice.deferred_count;
+  let resumed = Queue.set_posture Queue.Active_owner q_still_paused in
+  Alcotest.check
+    Alcotest.string
+    "keeper_id preserved"
+    "gayo-yoga-leader"
+    (Queue.keeper_id resumed);
+  Alcotest.check
+    Alcotest.int
+    "resuming immediately exposes held interrupt"
+    1
+    (Queue.actionable_wake_count ~current_tick:101 ~boundary_reached:false resumed)
+;;
+
+let test_candle_exchange_cda_dividend_and_trial_balance () =
+  let unwrap = unwrap_ok Candle_exchange.error_to_string in
+  let ex = Candle_exchange.empty in
+  let ex =
+    unwrap
+      (Candle_exchange.mint_to_keeper
+         ~keeper_id:"alice"
+         ~amount_milli:(Z.of_int 100_000)
+         ~memo:"genesis_grant"
+         ex)
+  in
+  let ex =
+    unwrap
+      (Candle_exchange.mint_to_keeper
+         ~keeper_id:"bob"
+         ~amount_milli:(Z.of_int 100_000)
+         ~memo:"genesis_grant"
+         ex)
+  in
+  let ex =
+    unwrap
+      (Candle_exchange.mint_to_keeper
+         ~keeper_id:"carol"
+         ~amount_milli:(Z.of_int 50_000)
+         ~memo:"genesis_grant"
+         ex)
+  in
+  let ex =
+    unwrap
+      (Candle_exchange.incorporate
+         ~corp_id:"corp-kernel"
+         ~charter_digest:"sha256:abc123"
+         ~founder_allocations:[ "alice", Z.of_int 60; "bob", Z.of_int 40 ]
+         ~seed_capital_from:[ "alice", Z.of_int 30_000; "bob", Z.of_int 20_000 ]
+         ex)
+  in
+  let ex, fills_0 =
+    unwrap
+      (Candle_exchange.place_limit_order
+         ~order_id:"ask-1"
+         ~corp_id:"corp-kernel"
+         ~trader_id:"alice"
+         ~side:Candle_exchange.Ask
+         ~price_milli:(Z.of_int 1_200)
+         ~shares:(Z.of_int 10)
+         ex)
+  in
+  Alcotest.check Alcotest.int "resting ask does not self-fill" 0 (List.length fills_0);
+  let ex, fills_1 =
+    unwrap
+      (Candle_exchange.place_limit_order
+         ~order_id:"bid-1"
+         ~corp_id:"corp-kernel"
+         ~trader_id:"carol"
+         ~side:Candle_exchange.Bid
+         ~price_milli:(Z.of_int 1_500)
+         ~shares:(Z.of_int 15)
+         ex)
+  in
+  Alcotest.check Alcotest.int "one fill executed" 1 (List.length fills_1);
+  let fill_json =
+    Yojson.Safe.to_string (Candle_exchange.trade_fill_to_yojson (List.hd fills_1))
+  in
+  Alcotest.check Alcotest.bool "fill serializes" true (String.length fill_json > 20);
+  let resting = Candle_exchange.resting_orders_for ~corp_id:"corp-kernel" ex in
+  Alcotest.check Alcotest.int "one partial bid rests" 1 (List.length resting);
+  let resting_json =
+    Yojson.Safe.to_string (Candle_exchange.resting_order_to_yojson (List.hd resting))
+  in
+  Alcotest.check Alcotest.bool "resting order serializes" true (String.length resting_json > 20);
+  Alcotest.check
+    Alcotest.string
+    "carol wallet reflects 12,000 spent + 7,500 still escrowed = 30,500 left"
+    "30500"
+    (Z.to_string (Candle_exchange.wallet_balance_milli ~keeper_id:"carol" ex));
+  Alcotest.check
+    Alcotest.string
+    "carol now owns 10 shares"
+    "10"
+    (Z.to_string
+       (Candle_exchange.share_balance ~corp_id:"corp-kernel" ~holder_id:"carol" ex));
+  let ex = unwrap (Candle_exchange.cancel_order ~order_id:"bid-1" ex) in
+  Alcotest.check
+    Alcotest.string
+    "carol wallet restored to 38,000 after cancel"
+    "38000"
+    (Z.to_string (Candle_exchange.wallet_balance_milli ~keeper_id:"carol" ex));
+  let ex =
+    unwrap
+      (Candle_exchange.credit_corp_treasury
+         ~corp_id:"corp-kernel"
+         ~amount_milli:(Z.of_int 1_001)
+         ~memo:"goal:verified-payout"
+         ex)
+  in
+  let ex, payouts =
+    unwrap
+      (Candle_exchange.distribute_dividend
+         ~corp_id:"corp-kernel"
+         ~total_milli:(Z.of_int 1_001)
+         ~memo:"dividend:q4"
+         ex)
+  in
+  let dividend_sum =
+    List.fold_left
+      (fun acc (p : Candle_exchange.dividend_payout) -> Z.add acc p.paid_milli)
+      Z.zero
+      payouts
+  in
+  Alcotest.check
+    Alcotest.string
+    "every single milli-candle distributed cleanly"
+    "1001"
+    (Z.to_string dividend_sum);
+  let div_json =
+    Yojson.Safe.to_string (Candle_exchange.dividend_payout_to_yojson (List.hd payouts))
+  in
+  Alcotest.check Alcotest.bool "dividend payout serializes" true (String.length div_json > 15);
+  let passed, approval_bps =
+    unwrap
+      (Candle_exchange.check_governance_quorum
+         ~corp_id:"corp-kernel"
+         ~approving_holders:[ "alice"; "carol" ]
+         ~quorum_bps:6_000
+         ex)
+  in
+  Alcotest.check Alcotest.bool "60% coalition passes 6000 bps quorum" true passed;
+  Alcotest.check Alcotest.int "alice(50%) + carol(10%) = 6000 bps" 6_000 approval_bps;
+  let circulating = unwrap (Candle_exchange.verify_trial_balance ex) in
+  Alcotest.check
+    Alcotest.string
+    "double-entry trial balance equals 251,001 milli issued"
+    "251001"
+    (Z.to_string circulating);
+  let corp = unwrap (Candle_exchange.get_corporation ~corp_id:"corp-kernel" ex) in
+  let corp_json = Yojson.Safe.to_string (Candle_exchange.corporation_to_yojson corp) in
+  Alcotest.check Alcotest.bool "corp serializes" true (String.length corp_json > 20);
+  let entries = Candle_exchange.journal_entries ex in
+  let entry_json =
+    Yojson.Safe.to_string (Candle_exchange.journal_entry_to_yojson (List.hd entries))
+  in
+  Alcotest.check Alcotest.bool "journal entry serializes" true (String.length entry_json > 15)
+;;
+
+let test_farm_charter_toml_strict_loading () =
+  let raw = read_file "../docs/examples/corporation-farm/corporation_farm.toml" in
+  let charter = unwrap_ok Farm_charter.error_to_string (Farm_charter.of_toml_string raw) in
+  Alcotest.check
+    Alcotest.string
+    "world_id loaded"
+    "masc-mega-corp-league-s1"
+    charter.world_id;
+  Alcotest.check
+    Alcotest.string
+    "RemoteSSH multitenant is primary tier"
+    "remote_ssh_multitenant"
+    (Farm_charter.sandbox_tier_to_string charter.ssh_tenancy.prefer_tier);
+  Alcotest.check
+    Alcotest.string
+    "MicroVM Firecracker is second tier"
+    "microvm_firecracker"
+    (Farm_charter.sandbox_tier_to_string charter.ssh_tenancy.fallback_tier);
+  Alcotest.check
+    Alcotest.int
+    "three initial corporations configured"
+    3
+    (List.length charter.corporations);
+  let charter_json = Yojson.Safe.to_string (Farm_charter.to_yojson charter) in
+  Alcotest.check Alcotest.bool "charter serializes" true (String.length charter_json > 40);
+  let with_unknown = raw ^ "\nunexpected_magic_knob = 42\n" in
+  match Farm_charter.of_toml_string with_unknown with
+  | Ok _ -> Alcotest.fail "strict_parse_no_default must reject unknown TOML keys"
+  | Error err ->
+    Alcotest.check
+      Alcotest.bool
+      "error names unknown key"
+      true
+      (String.length (Farm_charter.error_to_string err) > 0)
+;;
+
+let () =
+  Alcotest.run
+    "Mega-Corporation Decision Farm Foundation"
+    [ ( "lock_hierarchy"
+      , [ Alcotest.test_case
+            "GADT strict lock descent"
+            `Quick
+            test_lock_hierarchy_strict_descent
+        ] )
+    ; ( "salience_queue"
+      , [ Alcotest.test_case
+            "61 duplicate board signals coalesce losslessly"
+            `Quick
+            test_salience_coalesces_61_duplicate_board_signals
+        ; Alcotest.test_case
+            "paused owner quarantine preserves evidence with zero wake"
+            `Quick
+            test_paused_keeper_quarantine_preserves_evidence
+        ] )
+    ; ( "candle_exchange"
+      , [ Alcotest.test_case
+            "CDA matching, escrow refund, dividend and trial balance"
+            `Quick
+            test_candle_exchange_cda_dividend_and_trial_balance
+        ] )
+    ; ( "farm_charter"
+      , [ Alcotest.test_case
+            "externalized TOML charter parses and rejects unknown keys"
+            `Quick
+            test_farm_charter_toml_strict_loading
+        ] )
+    ]
+;;

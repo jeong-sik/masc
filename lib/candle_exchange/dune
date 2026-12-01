@@ -1,0 +1,13 @@
+(include_subdirs no)
+
+;; Double-entry corporate capital ledger and price-time priority Continuous
+;; Double Auction (CDA) Stock Exchange for Multi-Corporation MASC.
+;; Pure Zarith integer arithmetic: zero floating-point operations.
+
+(library
+ (name candle_exchange)
+ (public_name masc.candle_exchange)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries zarith yojson))

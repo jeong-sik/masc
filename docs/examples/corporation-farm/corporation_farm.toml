@@ -1,0 +1,46 @@
+# Externalized Multi-Corporation Farm Charter (zero inline strings in OCaml)
+# Bundled during Worldview Export/Import (.masc-world.tar.zst)
+
+world_id = "masc-mega-corp-league-s1"
+wit_catalog_ref = "prompts/persona/dry_wit_catalog.md"
+
+[salience]
+q0_weight_bps = 50000
+q1_weight_bps = 35000
+q2_weight_bps = 25000
+q3_weight_bps = 10000
+q4_weight_bps = 2000
+coalesce_bonus_per_occurrence_bps = 150
+coalesce_bonus_cap_bps = 4500
+
+[cognitive]
+system1_max_latency_ms = 800
+system2_escalate_uncertainty_bps = 3200
+system2_panel_quorum = 3
+
+[sandbox]
+shim_install_template = "~/.local/share/masc/tenants/{operator}/{commit}/bin/masc-exec-shim"
+config_template = "~/.config/masc/tenants/{operator}/workspaces/{workspace}/shim.conf"
+prefer_tier = "remote_ssh_multitenant"
+fallback_tier = "microvm_firecracker"
+
+[[corporations]]
+corp_id = "corp-kernel-foundry"
+display_name = "OCaml Kernel & Verification Foundry"
+mission_prompt_ref = "prompts/charters/corp_kernel_foundry.md"
+authorized_shares = 10000
+governance_quorum_bps = 6667
+
+[[corporations]]
+corp_id = "corp-quant-observatory"
+display_name = "Token Economics & Salience Observatory"
+mission_prompt_ref = "prompts/charters/corp_quant_observatory.md"
+authorized_shares = 10000
+governance_quorum_bps = 5001
+
+[[corporations]]
+corp_id = "corp-harmonic-studio"
+display_name = "TUI DAW, MIDI & alphaTex Harmonic Studio"
+mission_prompt_ref = "prompts/charters/corp_harmonic_studio.md"
+authorized_shares = 5000
+governance_quorum_bps = 5001

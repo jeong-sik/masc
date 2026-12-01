@@ -403,10 +403,12 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 - 실패·없음 칸을 다시 읽는 동안 실패 문구 대신 「불러오는 중」을 그려요. 1c 의 다섯 칸, 저장소 변경, 파일 미리보기예요.
 - 그 다시 읽기는 GET 이 하나 늘어요. 지금의 `needs_fetch` 는 `Loading` 을 다시 요청할 칸으로 보고, 다시 해 볼 수 없는 실패(`retryable = false`)는 보지 않아요. 그래서 읽는 동안 계획마다 같은 GET 이 들어가고, executor 가 이것을 하나로 합쳐 앞 읽기 뒤에 한 번 더 보내요.
 - `fetch_failed` 는 값 칸에 실패를 `Read_failed` 로 남겨요. 값은 지금처럼 stale 이고, 지금의 `needs_fetch` 는 `freshness` 만 봐서 요청은 같아요.
-- 1e-3a: `update_http` 의 404 답(그 항목이 없음)은 `settle answer_absent` 예요. 읽는 동안 알림이 왔으면 `Unreported` 가 되고 planner 가 다시 물어요.
-- 1e-3a: 실패를 칸에 바로 쓰던 401·403·404 갈래는 `Observed.without_value` 칸에 `settle (answer_failed f)` 를 해요. 값은 지금처럼 실패로 바뀌고, 나가 있는 읽기에 온 알림은 그 실패를 다시 해 볼 실패로 만들어요. 값을 stale `Read_failed` 로 남기면 지금의 `needs_fetch` 가 계획마다 다시 물어요.
+- 1e-3a: `update_http` 의 404 답(그 항목이 없음, `skills` 는 401·403 도 같은 갈래) 7곳은 `settle answer_absent` 예요. 읽는 동안 알림이 왔으면 `Unreported` 가 되고 planner 가 다시 물어요.
+- 1e-3a: 실패를 칸에 바로 쓰던 갈래 13곳(401·403·404, 늦은 승인의 503, board 격리 목록과 MCP 호출 결과의 모든 실패)은 `Observed.without_value` 칸에 `settle (answer_failed f)` 를 해요. 값은 지금처럼 실패로 바뀌고, 나가 있는 읽기에 온 알림은 그 실패를 다시 해 볼 실패로 만들어요. 값을 stale `Read_failed` 로 남기면 지금의 `needs_fetch` 가 계획마다 다시 물어요.
+- 1e-3a: 위 칸들은 대기열 말고는 지금 예약되지 않아 알림을 담지 못해요. 그래서 오늘 요청이 바뀌는 곳은 대기열뿐이에요. 쪽을 나눠 읽는 동안 알림이 오고 뒤 쪽이 실패하면, 그 실패가 다시 해 볼 실패가 돼요. 나머지는 2단계 예약이 들어오면 알림을 봐요.
 - 1e-3a: 3.5 의 `Read_failed` 행을 이 층에 당겨 넣었다가 되돌렸어요. key 칸의 실패가 다른 key 의 값에 `Read_failed { retryable = false }` 로 남아, 다른 key 로 옮겨도 읽지 않았어요(6절). 이 행은 2단계에서 key 칸과 예약 없는 읽기를 다룬 뒤 넣어요.
 - 1e-3a: `tools_dashboard` 의 준비 중 답은 `settle answer_not_ready` 예요. 이 칸은 예약되지 않아 `Loading` 이 없으니 요청은 같아요.
+- 1e-3b: `keeper_context_store` 에서 flag 를 세우지 않는 실패 8곳(provider input 조각, turn records, 도구 결과 첫 실패, turn flow, checkpoints, metrics, sandbox logs)을 `without_value` 칸에 `settle` 해요. 이 칸들은 예약되지 않아 요청은 같아요. `mark_*_denied` 판정과 없음 표시는 `*_auth_denied`·`*_absent`·`absent_*_ref` 가 planner 를 막으니 바로 쓰기로 둬요. 1e-3a 가 바꾼 `preset_detail` 401·403 도 `presets_auth_denied` 를 세우는 판정이라 바로 쓰기로 되돌려요.
 - 1e-3a: 바로 쓰기로 남긴 자리가 있어요.
   - `*_absent`·`*_auth_denied` flag 를 세우는 404·401·403 갈래 16곳: 경로가 없거나 권한이 없다는 판정이에요. 알림이 와도 flag 가 planner 를 막으니 `Unreported` 는 화면만 바꿔요.
   - 끊긴 답장의 실패: 일부러 부분 읽기를 버려요(주석에 이유).

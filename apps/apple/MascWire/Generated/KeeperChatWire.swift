@@ -3,92 +3,77 @@
 
 import Foundation
 
-/// Any JSON value. Numbers are Double, so an integer above 2^53 loses
-/// precision.
-public enum JSONValue: Decodable, Equatable, Sendable {
-    case null
-    case bool(Bool)
-    case number(Double)
-    case string(String)
-    case array([JSONValue])
-    case object([String: JSONValue])
-
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() {
-            self = .null
-        } else if let value = try? container.decode(Bool.self) {
-            self = .bool(value)
-        } else if let value = try? container.decode(Double.self) {
-            self = .number(value)
-        } else if let value = try? container.decode(String.self) {
-            self = .string(value)
-        } else if let value = try? container.decode([JSONValue].self) {
-            self = .array(value)
-        } else {
-            self = .object(try container.decode([String: JSONValue].self))
-        }
-    }
-}
-
-public enum Role: String, Decodable, Equatable, Sendable {
+public enum Role: String, Equatable, Sendable, WireValue {
     case developer = "developer"
     case system = "system"
     case assistant = "assistant"
     case user = "user"
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        let name = try String(wire: wire)
+        guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
+            throw .unknownName(name)
+        }
+        self = value
+    }
 }
 
-public struct ResponseIdentity: Decodable, Equatable, Sendable {
+public struct ResponseIdentity: Equatable, Sendable, WireValue {
     public let contentGeneration: Int
     public let streamScope: Int
 
-    private enum CodingKeys: String, CodingKey {
-        case contentGeneration = "content_generation"
-        case streamScope = "stream_scope"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.contentGeneration = try wire.required("content_generation")
+        self.streamScope = try wire.required("stream_scope")
     }
 }
 
-public struct MascFrame: Decodable, Equatable, Sendable {
+public struct MascFrame: Equatable, Sendable, WireValue {
     public let threadId: String
     public let runId: String?
 
-    private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
-        case runId = "runId"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.threadId = try wire.required("threadId")
+        self.runId = try wire.optional("runId")
     }
 }
 
-public struct FrameMetadata: Decodable, Equatable, Sendable {
+public struct FrameMetadata: Equatable, Sendable, WireValue {
     public let masc: MascFrame
 
-    private enum CodingKeys: String, CodingKey {
-        case masc = "masc"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
     }
 }
 
-public struct MascTextContent: Decodable, Equatable, Sendable {
+public struct MascTextContent: Equatable, Sendable, WireValue {
     public let threadId: String
     public let runId: String?
     public let textStreamScope: Int?
     public let textResponse: ResponseIdentity?
 
-    private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
-        case runId = "runId"
-        case textStreamScope = "textStreamScope"
-        case textResponse = "textResponse"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.threadId = try wire.required("threadId")
+        self.runId = try wire.optional("runId")
+        self.textStreamScope = try wire.optional("textStreamScope")
+        self.textResponse = try wire.optional("textResponse")
     }
 }
 
-public struct TextContentMetadata: Decodable, Equatable, Sendable {
+public struct TextContentMetadata: Equatable, Sendable, WireValue {
     public let masc: MascTextContent
 
-    private enum CodingKeys: String, CodingKey {
-        case masc = "masc"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
     }
 }
 
-public struct MascToolOccurrence: Decodable, Equatable, Sendable {
+public struct MascToolOccurrence: Equatable, Sendable, WireValue {
     public let threadId: String
     public let runId: String?
     public let toolStreamScope: Int
@@ -96,279 +81,331 @@ public struct MascToolOccurrence: Decodable, Equatable, Sendable {
     public let providerToolCallId: String?
     public let toolCallBlockIndex: Int
 
-    private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
-        case runId = "runId"
-        case toolStreamScope = "toolStreamScope"
-        case providerMessageId = "providerMessageId"
-        case providerToolCallId = "providerToolCallId"
-        case toolCallBlockIndex = "toolCallBlockIndex"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.threadId = try wire.required("threadId")
+        self.runId = try wire.optional("runId")
+        self.toolStreamScope = try wire.required("toolStreamScope")
+        self.providerMessageId = try wire.optional("providerMessageId")
+        self.providerToolCallId = try wire.optional("providerToolCallId")
+        self.toolCallBlockIndex = try wire.required("toolCallBlockIndex")
     }
 }
 
-public struct ToolMetadata: Decodable, Equatable, Sendable {
+public struct ToolMetadata: Equatable, Sendable, WireValue {
     public let masc: MascToolOccurrence
 
-    private enum CodingKeys: String, CodingKey {
-        case masc = "masc"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
     }
 }
 
-public enum OperationState: String, Decodable, Equatable, Sendable {
+public enum OperationState: String, Equatable, Sendable, WireValue {
     case queued = "Queued"
     case running = "Running"
     case succeeded = "Succeeded"
     case failed = "Failed"
     case cancelled = "Cancelled"
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        let name = try String(wire: wire)
+        guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
+            throw .unknownName(name)
+        }
+        self = value
+    }
 }
 
-public enum InteractiveOutcome: String, Decodable, Equatable, Sendable {
+public enum InteractiveOutcome: String, Equatable, Sendable, WireValue {
     case applied = "applied"
     case staleControl = "stale_control"
     case paused = "paused"
     case replayed = "replayed"
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        let name = try String(wire: wire)
+        guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
+            throw .unknownName(name)
+        }
+        self = value
+    }
 }
 
-public struct InterruptError: Decodable, Equatable, Sendable {
+public struct InterruptError: Equatable, Sendable, WireValue {
     public let message: String
     public let code: String
     public let incidentId: String
 
-    private enum CodingKeys: String, CodingKey {
-        case message = "message"
-        case code = "code"
-        case incidentId = "incidentId"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.message = try wire.required("message")
+        self.code = try wire.required("code")
+        self.incidentId = try wire.required("incidentId")
     }
 }
 
-public struct InteractiveReceipt: Decodable, Equatable, Sendable {
+public struct InteractiveReceipt: Equatable, Sendable, WireValue {
     public let outcome: InteractiveOutcome
     public let chatControlToken: String
     public let signalled: Bool
     public let resumed: Bool
     public let interruptError: InterruptError?
 
-    private enum CodingKeys: String, CodingKey {
-        case outcome = "outcome"
-        case chatControlToken = "chatControlToken"
-        case signalled = "signalled"
-        case resumed = "resumed"
-        case interruptError = "interruptError"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.outcome = try wire.required("outcome")
+        self.chatControlToken = try wire.required("chatControlToken")
+        self.signalled = try wire.required("signalled")
+        self.resumed = try wire.required("resumed")
+        self.interruptError = try wire.optional("interruptError")
     }
 }
 
-public struct MascRunStarted: Decodable, Equatable, Sendable {
+public struct MascRunStarted: Equatable, Sendable, WireValue {
     public let operationId: String
     public let state: OperationState
     public let queuedCount: Int
     public let interactive: InteractiveReceipt?
 
-    private enum CodingKeys: String, CodingKey {
-        case operationId = "operationId"
-        case state = "state"
-        case queuedCount = "queuedCount"
-        case interactive = "interactive"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.operationId = try wire.required("operationId")
+        self.state = try wire.required("state")
+        self.queuedCount = try wire.required("queuedCount")
+        self.interactive = try wire.optional("interactive")
     }
 }
 
-public struct RunStartedMetadata: Decodable, Equatable, Sendable {
+public struct RunStartedMetadata: Equatable, Sendable, WireValue {
     public let masc: MascRunStarted
 
-    private enum CodingKeys: String, CodingKey {
-        case masc = "masc"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
     }
 }
 
-public struct RunStarted: Decodable, Equatable, Sendable {
+public struct RunStarted: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let threadId: String
     public let runId: String
     public let protocolVersion: String
     public let metadata: RunStartedMetadata?
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case threadId = "threadId"
-        case runId = "runId"
-        case protocolVersion = "protocolVersion"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.threadId = try wire.required("threadId")
+        self.runId = try wire.required("runId")
+        self.protocolVersion = try wire.required("protocolVersion")
+        self.metadata = try wire.optional("metadata")
     }
 }
 
-public enum RunOutcomeKind: String, Decodable, Equatable, Sendable {
+public enum RunOutcomeKind: String, Equatable, Sendable, WireValue {
     case runSucceeded = "success"
     case runCancelled = "cancelled"
-}
 
-public struct RunOutcome: Decodable, Equatable, Sendable {
-    public let kind: RunOutcomeKind
-
-    private enum CodingKeys: String, CodingKey {
-        case kind = "type"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        let name = try String(wire: wire)
+        guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
+            throw .unknownName(name)
+        }
+        self = value
     }
 }
 
-public struct RunFinished: Decodable, Equatable, Sendable {
+public struct RunOutcome: Equatable, Sendable, WireValue {
+    public let kind: RunOutcomeKind
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.kind = try wire.required("type")
+    }
+}
+
+public struct RunFinished: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let threadId: String
     public let runId: String
     public let outcome: RunOutcome
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case threadId = "threadId"
-        case runId = "runId"
-        case outcome = "outcome"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.threadId = try wire.required("threadId")
+        self.runId = try wire.required("runId")
+        self.outcome = try wire.required("outcome")
     }
 }
 
-public struct RunError: Decodable, Equatable, Sendable {
+public struct RunError: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let message: String
     public let code: String?
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case message = "message"
-        case code = "code"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.message = try wire.required("message")
+        self.code = try wire.optional("code")
     }
 }
 
-public struct TextMessageStart: Decodable, Equatable, Sendable {
+public struct TextMessageStart: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let messageId: String
     public let role: Role
     public let metadata: FrameMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case messageId = "messageId"
-        case role = "role"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.messageId = try wire.required("messageId")
+        self.role = try wire.required("role")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public struct TextMessageContent: Decodable, Equatable, Sendable {
+public struct TextMessageContent: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let messageId: String
     public let delta: String
     public let metadata: TextContentMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case messageId = "messageId"
-        case delta = "delta"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.messageId = try wire.required("messageId")
+        self.delta = try wire.required("delta")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public struct TextMessageEnd: Decodable, Equatable, Sendable {
+public struct TextMessageEnd: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let messageId: String
     public let metadata: FrameMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case messageId = "messageId"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.messageId = try wire.required("messageId")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public struct MascReasoning: Decodable, Equatable, Sendable {
+public struct MascReasoning: Equatable, Sendable, WireValue {
     public let threadId: String
     public let runId: String?
     public let reasoningResponse: ResponseIdentity
     public let thinkingBlockIndex: Int
 
-    private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
-        case runId = "runId"
-        case reasoningResponse = "reasoningResponse"
-        case thinkingBlockIndex = "thinkingBlockIndex"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.threadId = try wire.required("threadId")
+        self.runId = try wire.optional("runId")
+        self.reasoningResponse = try wire.required("reasoningResponse")
+        self.thinkingBlockIndex = try wire.required("thinkingBlockIndex")
     }
 }
 
-public struct ReasoningMetadata: Decodable, Equatable, Sendable {
+public struct ReasoningMetadata: Equatable, Sendable, WireValue {
     public let masc: MascReasoning
 
-    private enum CodingKeys: String, CodingKey {
-        case masc = "masc"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
     }
 }
 
-public enum ReasoningRole: String, Decodable, Equatable, Sendable {
+public enum ReasoningRole: String, Equatable, Sendable, WireValue {
     case reasoning = "reasoning"
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        let name = try String(wire: wire)
+        guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
+            throw .unknownName(name)
+        }
+        self = value
+    }
 }
 
-public struct ReasoningBoundary: Decodable, Equatable, Sendable {
+public struct ReasoningBoundary: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let messageId: String
     public let metadata: ReasoningMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case messageId = "messageId"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.messageId = try wire.required("messageId")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public struct ReasoningMessageStart: Decodable, Equatable, Sendable {
+public struct ReasoningMessageStart: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let messageId: String
     public let role: ReasoningRole
     public let metadata: ReasoningMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case messageId = "messageId"
-        case role = "role"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.messageId = try wire.required("messageId")
+        self.role = try wire.required("role")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public struct ReasoningMessageContent: Decodable, Equatable, Sendable {
+public struct ReasoningMessageContent: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let messageId: String
     public let delta: String
     public let metadata: ReasoningMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case messageId = "messageId"
-        case delta = "delta"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.messageId = try wire.required("messageId")
+        self.delta = try wire.required("delta")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public struct ToolCallStart: Decodable, Equatable, Sendable {
+public struct ToolCallStart: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let toolCallId: String
     public let toolCallName: String
     public let metadata: ToolMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case toolCallId = "toolCallId"
-        case toolCallName = "toolCallName"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.toolCallId = try wire.required("toolCallId")
+        self.toolCallName = try wire.required("toolCallName")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public struct ToolCallArgs: Decodable, Equatable, Sendable {
+public struct ToolCallArgs: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let toolCallId: String
     public let delta: String
     public let metadata: ToolMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case toolCallId = "toolCallId"
-        case delta = "delta"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.toolCallId = try wire.required("toolCallId")
+        self.delta = try wire.required("delta")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public struct ToolCallArgsReplaced: Decodable, Equatable, Sendable {
+public struct ToolCallArgsReplaced: Equatable, Sendable, WireValue {
     public let threadId: String
     public let runId: String?
     public let toolStreamScope: Int
@@ -378,31 +415,33 @@ public struct ToolCallArgsReplaced: Decodable, Equatable, Sendable {
     public let toolCallId: String
     public let snapshot: String
 
-    private enum CodingKeys: String, CodingKey {
-        case threadId = "threadId"
-        case runId = "runId"
-        case toolStreamScope = "toolStreamScope"
-        case providerMessageId = "providerMessageId"
-        case providerToolCallId = "providerToolCallId"
-        case toolCallBlockIndex = "toolCallBlockIndex"
-        case toolCallId = "toolCallId"
-        case snapshot = "snapshot"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.threadId = try wire.required("threadId")
+        self.runId = try wire.optional("runId")
+        self.toolStreamScope = try wire.required("toolStreamScope")
+        self.providerMessageId = try wire.optional("providerMessageId")
+        self.providerToolCallId = try wire.optional("providerToolCallId")
+        self.toolCallBlockIndex = try wire.required("toolCallBlockIndex")
+        self.toolCallId = try wire.required("toolCallId")
+        self.snapshot = try wire.required("snapshot")
     }
 }
 
-public struct ToolCallEnd: Decodable, Equatable, Sendable {
+public struct ToolCallEnd: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let toolCallId: String
     public let metadata: ToolMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case toolCallId = "toolCallId"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.toolCallId = try wire.required("toolCallId")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public enum CustomName: Decodable, Equatable, Sendable {
+public enum CustomName: Equatable, Sendable, WireValue {
     case keeperTurnStarted
     case keeperTurnFinished
     case keeperTurnFailed
@@ -435,65 +474,64 @@ public enum CustomName: Decodable, Equatable, Sendable {
     case keeperNativeToolEnd
     case keeperNativeToolProgress
     case mascEvent
-    /// A name this client does not know yet. Show it as it is; it never
-    /// stands for a known name.
     case unrecognized(String)
 
-    public init(from decoder: any Decoder) throws {
-        let name = try decoder.singleValueContainer().decode(String.self)
+    init(wire: JSONValue) throws(WireDecodingError) {
+        let name = try String(wire: wire)
         switch name {
-        case "masc.KEEPER_TURN_STARTED": self = .keeperTurnStarted
-        case "masc.KEEPER_TURN_FINISHED": self = .keeperTurnFinished
-        case "masc.KEEPER_TURN_FAILED": self = .keeperTurnFailed
-        case "masc.KEEPER_CONNECTED": self = .keeperConnected
-        case "masc.KEEPER_RUNTIME_ATTEMPT_STARTED": self = .keeperRuntimeAttemptStarted
-        case "masc.KEEPER_PROVIDER_RETRY": self = .keeperProviderRetry
-        case "masc.KEEPER_STREAM_MESSAGE_START": self = .keeperStreamMessageStart
-        case "masc.KEEPER_STREAM_MESSAGE_DELTA": self = .keeperStreamMessageDelta
-        case "masc.KEEPER_STREAM_MESSAGE_STOP": self = .keeperStreamMessageStop
-        case "masc.KEEPER_STREAM_PING": self = .keeperStreamPing
-        case "masc.KEEPER_CONTENT_BLOCK_START": self = .keeperContentBlockStart
-        case "masc.KEEPER_CONTENT_BLOCK_STOP": self = .keeperContentBlockStop
-        case "masc.KEEPER_MODEL_CONTENT_ACTIVITY": self = .keeperModelContentActivity
-        case "masc.KEEPER_THINKING_SNAPSHOT": self = .keeperThinkingSnapshot
-        case "masc.KEEPER_THINKING_SIGNATURE_DELTA": self = .keeperThinkingSignatureDelta
-        case "masc.KEEPER_MEDIA_DELTA": self = .keeperMediaDelta
-        case "masc.KEEPER_ATTACHMENT": self = .keeperAttachment
-        case "masc.KEEPER_STREAM_PROTOCOL_ERROR": self = .keeperStreamProtocolError
-        case "masc.KEEPER_CHAT_BATCH_BOUND": self = .keeperChatBatchBound
-        case "masc.KEEPER_CONTINUATION_CHECKPOINT": self = .keeperContinuationCheckpoint
-        case "masc.KEEPER_EXTERNAL_EFFECT_COMPLETED": self = .keeperExternalEffectCompleted
-        case "masc.KEEPER_REPLY_DETAILS": self = .keeperReplyDetails
-        case "masc.KEEPER_TOOL_APPROVAL_REQUESTED": self = .keeperToolApprovalRequested
-        case "masc.KEEPER_TOOL_APPROVAL_SETTLED": self = .keeperToolApprovalSettled
-        case "masc.KEEPER_TOOL_CALL_ADMITTED": self = .keeperToolCallAdmitted
-        case "masc.KEEPER_TOOL_CALL_ARGS_REPLACED": self = .keeperToolCallArgsReplaced
-        case "masc.KEEPER_TOOL_RESULT_READY": self = .keeperToolResultReady
-        case "masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED": self = .keeperToolTranscriptCommitted
-        case "masc.KEEPER_NATIVE_TOOL_START": self = .keeperNativeToolStart
-        case "masc.KEEPER_NATIVE_TOOL_END": self = .keeperNativeToolEnd
-        case "masc.KEEPER_NATIVE_TOOL_PROGRESS": self = .keeperNativeToolProgress
-        case "masc.MASC_EVENT": self = .mascEvent
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TURN_STARTED".utf8): self = .keeperTurnStarted
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TURN_FINISHED".utf8): self = .keeperTurnFinished
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TURN_FAILED".utf8): self = .keeperTurnFailed
+        case _ where name.utf8.elementsEqual("masc.KEEPER_CONNECTED".utf8): self = .keeperConnected
+        case _ where name.utf8.elementsEqual("masc.KEEPER_RUNTIME_ATTEMPT_STARTED".utf8): self = .keeperRuntimeAttemptStarted
+        case _ where name.utf8.elementsEqual("masc.KEEPER_PROVIDER_RETRY".utf8): self = .keeperProviderRetry
+        case _ where name.utf8.elementsEqual("masc.KEEPER_STREAM_MESSAGE_START".utf8): self = .keeperStreamMessageStart
+        case _ where name.utf8.elementsEqual("masc.KEEPER_STREAM_MESSAGE_DELTA".utf8): self = .keeperStreamMessageDelta
+        case _ where name.utf8.elementsEqual("masc.KEEPER_STREAM_MESSAGE_STOP".utf8): self = .keeperStreamMessageStop
+        case _ where name.utf8.elementsEqual("masc.KEEPER_STREAM_PING".utf8): self = .keeperStreamPing
+        case _ where name.utf8.elementsEqual("masc.KEEPER_CONTENT_BLOCK_START".utf8): self = .keeperContentBlockStart
+        case _ where name.utf8.elementsEqual("masc.KEEPER_CONTENT_BLOCK_STOP".utf8): self = .keeperContentBlockStop
+        case _ where name.utf8.elementsEqual("masc.KEEPER_MODEL_CONTENT_ACTIVITY".utf8): self = .keeperModelContentActivity
+        case _ where name.utf8.elementsEqual("masc.KEEPER_THINKING_SNAPSHOT".utf8): self = .keeperThinkingSnapshot
+        case _ where name.utf8.elementsEqual("masc.KEEPER_THINKING_SIGNATURE_DELTA".utf8): self = .keeperThinkingSignatureDelta
+        case _ where name.utf8.elementsEqual("masc.KEEPER_MEDIA_DELTA".utf8): self = .keeperMediaDelta
+        case _ where name.utf8.elementsEqual("masc.KEEPER_ATTACHMENT".utf8): self = .keeperAttachment
+        case _ where name.utf8.elementsEqual("masc.KEEPER_STREAM_PROTOCOL_ERROR".utf8): self = .keeperStreamProtocolError
+        case _ where name.utf8.elementsEqual("masc.KEEPER_CHAT_BATCH_BOUND".utf8): self = .keeperChatBatchBound
+        case _ where name.utf8.elementsEqual("masc.KEEPER_CONTINUATION_CHECKPOINT".utf8): self = .keeperContinuationCheckpoint
+        case _ where name.utf8.elementsEqual("masc.KEEPER_EXTERNAL_EFFECT_COMPLETED".utf8): self = .keeperExternalEffectCompleted
+        case _ where name.utf8.elementsEqual("masc.KEEPER_REPLY_DETAILS".utf8): self = .keeperReplyDetails
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TOOL_APPROVAL_REQUESTED".utf8): self = .keeperToolApprovalRequested
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TOOL_APPROVAL_SETTLED".utf8): self = .keeperToolApprovalSettled
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TOOL_CALL_ADMITTED".utf8): self = .keeperToolCallAdmitted
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TOOL_CALL_ARGS_REPLACED".utf8): self = .keeperToolCallArgsReplaced
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TOOL_RESULT_READY".utf8): self = .keeperToolResultReady
+        case _ where name.utf8.elementsEqual("masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED".utf8): self = .keeperToolTranscriptCommitted
+        case _ where name.utf8.elementsEqual("masc.KEEPER_NATIVE_TOOL_START".utf8): self = .keeperNativeToolStart
+        case _ where name.utf8.elementsEqual("masc.KEEPER_NATIVE_TOOL_END".utf8): self = .keeperNativeToolEnd
+        case _ where name.utf8.elementsEqual("masc.KEEPER_NATIVE_TOOL_PROGRESS".utf8): self = .keeperNativeToolProgress
+        case _ where name.utf8.elementsEqual("masc.MASC_EVENT".utf8): self = .mascEvent
         default: self = .unrecognized(name)
         }
     }
 }
 
-public struct Custom: Decodable, Equatable, Sendable {
+public struct Custom: Equatable, Sendable, WireValue {
     public let timestamp: Int
     public let name: CustomName
     public let value: JSONValue
     public let metadata: FrameMetadata
 
-    private enum CodingKeys: String, CodingKey {
-        case timestamp = "timestamp"
-        case name = "name"
-        case value = "value"
-        case metadata = "metadata"
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.name = try wire.required("name")
+        self.value = try wire.required("value")
+        self.metadata = try wire.required("metadata")
     }
 }
 
-public enum Frame: Decodable, Equatable, Sendable {
+public enum Frame: Equatable, Sendable, WireValue {
     case runStarted(RunStarted)
     case runFinished(RunFinished)
     case runError(RunError)
@@ -512,30 +550,30 @@ public enum Frame: Decodable, Equatable, Sendable {
     /// A kind this client does not know yet, with the whole frame.
     case unrecognized(name: String, raw: JSONValue)
 
-    private enum TagKey: String, CodingKey {
-        case tag = "type"
+    /// Decode one JSON frame from the transport payload.
+    public static func decode(_ data: Data) throws(WireDecodingError) -> Self {
+        try Self(wire: JSONValue.parse(data))
     }
 
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: TagKey.self)
-        let tag = try container.decode(String.self, forKey: .tag)
+    init(wire: JSONValue) throws(WireDecodingError) {
+        let tag: String = try wire.required("type")
         switch tag {
-        case "RUN_STARTED": self = .runStarted(try RunStarted(from: decoder))
-        case "RUN_FINISHED": self = .runFinished(try RunFinished(from: decoder))
-        case "RUN_ERROR": self = .runError(try RunError(from: decoder))
-        case "TEXT_MESSAGE_START": self = .textMessageStart(try TextMessageStart(from: decoder))
-        case "TEXT_MESSAGE_CONTENT": self = .textMessageContent(try TextMessageContent(from: decoder))
-        case "TEXT_MESSAGE_END": self = .textMessageEnd(try TextMessageEnd(from: decoder))
-        case "REASONING_START": self = .reasoningStart(try ReasoningBoundary(from: decoder))
-        case "REASONING_MESSAGE_START": self = .reasoningMessageStart(try ReasoningMessageStart(from: decoder))
-        case "REASONING_MESSAGE_CONTENT": self = .reasoningMessageContent(try ReasoningMessageContent(from: decoder))
-        case "REASONING_MESSAGE_END": self = .reasoningMessageEnd(try ReasoningBoundary(from: decoder))
-        case "REASONING_END": self = .reasoningEnd(try ReasoningBoundary(from: decoder))
-        case "TOOL_CALL_START": self = .toolCallStart(try ToolCallStart(from: decoder))
-        case "TOOL_CALL_ARGS": self = .toolCallArgs(try ToolCallArgs(from: decoder))
-        case "TOOL_CALL_END": self = .toolCallEnd(try ToolCallEnd(from: decoder))
-        case "CUSTOM": self = .custom(try Custom(from: decoder))
-        default: self = .unrecognized(name: tag, raw: try JSONValue(from: decoder))
+        case _ where tag.utf8.elementsEqual("RUN_STARTED".utf8): self = .runStarted(try RunStarted(wire: wire))
+        case _ where tag.utf8.elementsEqual("RUN_FINISHED".utf8): self = .runFinished(try RunFinished(wire: wire))
+        case _ where tag.utf8.elementsEqual("RUN_ERROR".utf8): self = .runError(try RunError(wire: wire))
+        case _ where tag.utf8.elementsEqual("TEXT_MESSAGE_START".utf8): self = .textMessageStart(try TextMessageStart(wire: wire))
+        case _ where tag.utf8.elementsEqual("TEXT_MESSAGE_CONTENT".utf8): self = .textMessageContent(try TextMessageContent(wire: wire))
+        case _ where tag.utf8.elementsEqual("TEXT_MESSAGE_END".utf8): self = .textMessageEnd(try TextMessageEnd(wire: wire))
+        case _ where tag.utf8.elementsEqual("REASONING_START".utf8): self = .reasoningStart(try ReasoningBoundary(wire: wire))
+        case _ where tag.utf8.elementsEqual("REASONING_MESSAGE_START".utf8): self = .reasoningMessageStart(try ReasoningMessageStart(wire: wire))
+        case _ where tag.utf8.elementsEqual("REASONING_MESSAGE_CONTENT".utf8): self = .reasoningMessageContent(try ReasoningMessageContent(wire: wire))
+        case _ where tag.utf8.elementsEqual("REASONING_MESSAGE_END".utf8): self = .reasoningMessageEnd(try ReasoningBoundary(wire: wire))
+        case _ where tag.utf8.elementsEqual("REASONING_END".utf8): self = .reasoningEnd(try ReasoningBoundary(wire: wire))
+        case _ where tag.utf8.elementsEqual("TOOL_CALL_START".utf8): self = .toolCallStart(try ToolCallStart(wire: wire))
+        case _ where tag.utf8.elementsEqual("TOOL_CALL_ARGS".utf8): self = .toolCallArgs(try ToolCallArgs(wire: wire))
+        case _ where tag.utf8.elementsEqual("TOOL_CALL_END".utf8): self = .toolCallEnd(try ToolCallEnd(wire: wire))
+        case _ where tag.utf8.elementsEqual("CUSTOM".utf8): self = .custom(try Custom(wire: wire))
+        default: self = .unrecognized(name: tag, raw: wire)
         }
     }
 }

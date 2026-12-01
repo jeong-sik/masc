@@ -314,8 +314,8 @@ let kotlin_keywords =
    swiftc refuses as type names. A definition with one of these names would
    shadow or break the generated code. *)
 let swift_taken_types =
-  [ "String"; "Int"; "Double"; "Bool"; "JSONValue"; "Decodable"; "Equatable"; "Sendable"
-  ; "Decoder"; "CodingKey"; "CodingKeys"; "DecodingError"; "TagKey"; "Self"; "Any"
+  [ "String"; "Int"; "Double"; "Bool"; "Data"; "JSONValue"; "WireValue"; "WireDecodingError"
+  ; "Equatable"; "Sendable"; "Self"; "Any"
   ]
 
 (* Type names the generated Kotlin already uses. *)

@@ -3931,23 +3931,38 @@ let test_preparation_marker_requires_no_prior_dispatch () =
     (Option.is_none (Internal.guidance_preparation_failure (failure (run true))));
   Alcotest.check dispatch_disposition "positive preparation result is rejected before dispatch"
     Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (Masc.Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform:None (Error error));
+    (Masc.Keeper_official_client_attempt.dispatch_of_client_result (Error error));
   let ordinary = Agent_core.Error.Config (Agent_core.Error.InvalidConfig {field="other";detail="not a witness"}) in
   Alcotest.check dispatch_disposition "ordinary Config failure keeps conservative dispatch"
     Masc.Keeper_attempt_dispatch.Dispatched
-    (Masc.Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform:None (Error ordinary));
+    (Masc.Keeper_official_client_attempt.dispatch_of_client_result (Error ordinary));
   Alcotest.check dispatch_disposition "unknown transport failure keeps conservative dispatch"
     Masc.Keeper_attempt_dispatch.Dispatched
-    (Masc.Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform:None
-      (Error (retryable_network_error "partial write or unknown outcome")));
+    (Masc.Keeper_official_client_attempt.dispatch_of_client_result (Error (retryable_network_error "partial write or unknown outcome")));
   Alcotest.check dispatch_disposition "binding refusal is rejected before dispatch"
     Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (Masc.Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform:None
-      (Error
+    (Masc.Keeper_official_client_attempt.dispatch_of_client_result (Error
          (Agent_core.Error.Api
             (Llm_provider.Retry.InvalidRequest
                { message = "auth status: invalid JSON"
-               ; reason = Llm_provider.Retry.Attempt_rejected }))))
+               ; reason = Llm_provider.Retry.Attempt_rejected }))));
+  let module Attempt = Masc.Keeper_official_client_attempt in
+  let busy =
+    Keeper_provider_refusal.core_error
+      (Keeper_provider_refusal.Account_busy { provider = "provider"; account_id = "account" })
+  in
+  let before = Attempt.refused_before_dispatch busy in
+  let entered =
+    Eio_main.run (fun _ ->
+      Attempt.run ~event_bus:None ~keeper_name:"dispatch-test"
+        (fun ~result_scope:_ _recorder -> Error busy))
+  in
+  Alcotest.check dispatch_disposition "account admission declined before calling the client"
+    Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
+    (Attempt.dispatch_evidence before ~finalized:before.result);
+  Alcotest.check dispatch_disposition "the same error from an entered client has no local witness"
+    Masc.Keeper_attempt_dispatch.Dispatched
+    (Attempt.dispatch_evidence entered ~finalized:entered.result)
 ;;
 
 let test_attempt_loop_retries_provider_wire_failure_same_turn () =

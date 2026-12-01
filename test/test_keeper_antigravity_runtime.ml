@@ -2414,7 +2414,7 @@ let test_a_message_agy_would_cut_rotates_the_lane_without_rest () =
   check string "the walk records no dispatch" "rejected_before_dispatch"
     (Keeper_attempt_dispatch.to_string
        (Masc.Keeper_official_client_attempt.dispatch_of_client_result
-          ~provider_config_transform:None (Error core)));
+          (Error core)));
   check bool "the route rotates for this binding's admission" true
     (Route.route_of_error ~boundary:Route.Agent_core_execution core
      = Route.Rotate_now { rotate = Route.Admission });

@@ -70,7 +70,7 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 ### 1.3 turn driver 갈래 넷
 
 - turn driver 는 클라이언트마다 갈래 하나를 둔다. 갈래마다 그 어댑터의 `run` 을 부른다(`Keeper_codex_runtime.run`, `Keeper_claude_code_runtime.run`, `Keeper_antigravity_runtime.run`, `Keeper_acp_runtime.run`).
-- 갈래마다 같은 일을 한다. 계정 판정, `run` 호출, `apply_official_client_accept`, `settle_accepted_official_client_results`, `observe_official_result`, `selected_runtime_result`, `Keeper_official_client_attempt.dispatch_of_client_result` 다.
+- 갈래마다 같은 일을 한다. 계정 판정, `run` 호출, `apply_official_client_accept`, `settle_accepted_official_client_results`, `observe_official_result`, `selected_runtime_result`, `Keeper_official_client_attempt.dispatch_evidence` 다.
 - 계정 판정은 둘로 갈린다. Codex·Claude Code 는 `authorize_account` 를, Antigravity·ACP 는 `authorize_host_account` 를 부른다.
 - Codex 갈래만 `successful_tool_completion` 을 읽고 빈 글 완료를 받아들인다.
 

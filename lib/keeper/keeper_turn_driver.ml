@@ -3303,7 +3303,7 @@ let run_named
         ( selected_runtime_result ?official_client_settlement:codex_attempt.outcome.settled_session runtime ~lane_attempt_index:idx codex_result
         , None
         , fence_if_streamed_user_text codex_attempt.outcome.effect_disposition
-        , Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform codex_result )
+        , Keeper_official_client_attempt.dispatch_evidence codex_attempt.outcome ~finalized:codex_result )
       | Runtime_execution.Antigravity_cli config ->
         let ( reset_model_input_observation
             , on_model_input_window_observation
@@ -3435,7 +3435,7 @@ let run_named
         ( selected_runtime_result ?official_client_settlement:antigravity_attempt.settled_session runtime ~lane_attempt_index:idx antigravity_result
         , None
         , fence_if_streamed_user_text antigravity_attempt.effect_disposition
-        , Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform antigravity_result )
+        , Keeper_official_client_attempt.dispatch_evidence antigravity_attempt ~finalized:antigravity_result )
       | Runtime_execution.Acp config ->
         let pending_history = ref None in
         let ( reset_model_input_observation
@@ -3574,7 +3574,7 @@ let run_named
         ( selected_runtime_result ?official_client_settlement:acp_attempt.settled_session runtime ~lane_attempt_index:idx acp_result
         , None
         , fence_if_streamed_user_text acp_attempt.effect_disposition
-        , Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform acp_result )
+        , Keeper_official_client_attempt.dispatch_evidence acp_attempt ~finalized:acp_result )
       | Runtime_execution.Claude_code config ->
         let ( reset_model_input_observation
             , on_model_input_window_observation
@@ -3742,7 +3742,7 @@ let run_named
         ( selected_runtime_result ?official_client_settlement:claude_attempt.settled_session runtime ~lane_attempt_index:idx claude_result
         , None
         , fence_if_streamed_user_text claude_attempt.effect_disposition
-        , Keeper_official_client_attempt.dispatch_of_client_result ~provider_config_transform claude_result )
+        , Keeper_official_client_attempt.dispatch_evidence claude_attempt ~finalized:claude_result )
       | Runtime_execution.Agent_core sealed ->
        let request_input = Eio.Lazy.force continuity in
        with_account_call_slot

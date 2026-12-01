@@ -825,9 +825,6 @@ let fetches_for_workspace ~force (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.runtime.efficiency)
            (Cmd.Get_efficiency { month = None })
-      |> add_if
-           (needs_fetch ~force m.runtime.runtime_resolved)
-           Cmd.Get_runtime_resolved
   | Nav.Work -> (
       match m.work.active_tab with
       | Nav.Work_pipeline ->

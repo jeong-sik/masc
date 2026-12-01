@@ -343,8 +343,9 @@ let apply_dataset_invalidation (m : Model.t) ds =
               get_cmd e Cmd.Get_runtime_resolved;
               get_cmd e (Cmd.Get_provider_usage { days = 7 });
             ]
-        | Nav.Pulse | Nav.Keepers -> [ get_cmd e Cmd.Get_runtime_resolved ]
-        | Nav.Work | Nav.Knowledge | Nav.Infra -> []
+        | Nav.Keepers -> [ get_cmd e Cmd.Get_runtime_resolved ]
+        (* Pulse draws nothing from runtime/resolved. *)
+        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
   | Wire_observer.Dataset_runtime_probe ->

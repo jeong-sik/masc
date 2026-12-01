@@ -173,11 +173,6 @@ type exit_report = {
   output : startup_output;
 }
 
-let status_text = function
-  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "killed by OCaml signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "stopped by OCaml signal %d" signal
-
 let exit_report (t : owned_server) =
   let report status =
     let last_line =
@@ -189,7 +184,7 @@ let exit_report (t : owned_server) =
   in
   match observe_exit t with
   | Still_running -> None
-  | Exited_with status -> report (status_text status)
+  | Exited_with status -> report (Process_exit_text.of_status status)
   | Reaped_elsewhere -> report "exit status already collected elsewhere"
 
 let describe_output = function

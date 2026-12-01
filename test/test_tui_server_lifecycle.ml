@@ -233,7 +233,7 @@ let test_a_refusal_is_read_back_with_its_status () =
   in
   let owned = start_fake ~script ~base_path ~port:18998 in
   let report = await_exit_report owned in
-  Alcotest.(check string) "the exit status is kept" "exit 1" report.L.status;
+  Alcotest.(check string) "the exit status is kept" "exited with status 1" report.L.status;
   Alcotest.check last_line_testable "the last line is the refusal"
     (L.Said "[FATAL] Base path is locked. The lease records PID 4242.")
     report.L.last_line;
@@ -246,6 +246,18 @@ let test_a_refusal_is_read_back_with_its_status () =
   Alcotest.(check bool) "a second look reads the same exit" true
     (L.exit_report owned = Some report)
 
+let test_signal_report_uses_its_name () =
+  let base_path = temp_dir "tui-lifecycle-signal" in
+  let script =
+    write_script base_path "fake-masc"
+      "#!/bin/sh\necho starting >&2\nkill -KILL $$\n"
+  in
+  let report = await_exit_report (start_fake ~script ~base_path ~port:18994) in
+  Alcotest.(check string) "the signal has its standard name"
+    "was killed by SIGKILL" report.L.status;
+  Alcotest.check last_line_testable "the final output is still available"
+    (L.Said "starting") report.L.last_line
+
 (* One file per port, emptied by each start: the second start's reader must
    not take the first start's last words for its own. *)
 let test_each_start_empties_its_file () =
@@ -256,7 +268,7 @@ let test_each_start_empties_its_file () =
   Alcotest.check last_line_testable "first start" (L.Said "first-start-refusal")
     report.L.last_line;
   let report = await_exit_report (start_fake ~script:second ~base_path ~port:18997) in
-  Alcotest.(check string) "second status" "exit 0" report.L.status;
+  Alcotest.(check string) "second status" "exited with status 0" report.L.status;
   Alcotest.check last_line_testable "the second start said nothing"
     L.Said_nothing report.L.last_line
 
@@ -268,7 +280,7 @@ let test_an_unopenable_log_does_not_stop_the_start () =
     output_string oc "not a directory");
   let script = write_script base_path "fake-masc" "#!/bin/sh\necho lost >&2\nexit 2\n" in
   let report = await_exit_report (start_fake ~script ~base_path ~port:18996) in
-  Alcotest.(check string) "the child still ran" "exit 2" report.L.status;
+  Alcotest.(check string) "the child still ran" "exited with status 2" report.L.status;
   (match report.L.output with
    | L.Not_kept { path; reason = _ } ->
      Alcotest.(check string) "names the file it could not open"
@@ -411,6 +423,8 @@ let () =
             test_each_start_empties_its_file;
           Alcotest.test_case "an unopenable log does not stop the start" `Quick
             test_an_unopenable_log_does_not_stop_the_start;
+          Alcotest.test_case "signal report uses its name" `Quick
+            test_signal_report_uses_its_name;
           Alcotest.test_case "the tail read keeps the last line whole" `Quick
             test_the_tail_read_keeps_the_last_line_whole;
           Alcotest.test_case "last line of text" `Quick test_last_line_of_text;

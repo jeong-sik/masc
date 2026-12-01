@@ -2434,6 +2434,63 @@ keeper.instructions = "Keep this"
       ])
 ;;
 
+let test_configured_keeper_groups_read_past_stale_shell () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    write_file_raw (Filename.concat keepers_dir "unreadable.toml") "[keeper\n";
+    let read_groups () =
+      Server_dashboard_http_core.configured_keeper_groups_json config
+    in
+    let before = read_groups () in
+    let publisher = Dashboard_snapshot.activate ~config ~is_current:(fun () -> true) in
+    Fun.protect ~finally:(fun () -> Dashboard_snapshot.retire publisher) (fun () ->
+      Dashboard_snapshot.publish_shell publisher ~shell:before ~shell_light:before;
+      let schema =
+        Candle_cfg_api.config_schema_json ~base_path ~target:Target_keeper_create ()
+        |> ok_or_fail "GET schema keeper_create"
+        |> json_member_exn "data"
+      in
+      let body_str =
+        Yojson.Safe.to_string
+          (`Assoc
+             [ "target", `String "keeper_create"
+             ; "keeper_name", `String "new-keeper"
+             ; "expected_sha256", `String (json_string_exn "file_sha256" schema)
+             ; "dry_run", `Bool false
+             ; ( "changes"
+               , `List
+                   [ `Assoc
+                       [ "op", `String "set_string"
+                       ; "full_key", `String "keeper.group"
+                       ; "value", `String "New"
+                       ] ] )
+             ])
+      in
+      let result =
+        Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str ()
+        |> ok_or_fail "POST patch keeper_create"
+      in
+      Alcotest.(check bool) "Keeper creation changed profiles" true
+        (json_bool_exn "changed" (json_member_exn "data" result));
+      let current = read_groups () in
+      Alcotest.(check (list (option string))) "new configured group is immediately visible"
+        [ Some "New" ]
+        (List.map keeper_group_name_exn (json_list_exn "groups" current));
+      Alcotest.(check (list string)) "unreadable Keeper is listed without a group"
+        [ "new-keeper"; "unreadable" ]
+        (List.map Yojson.Safe.Util.to_string (json_list_exn "configured_keeper_names" current));
+      (match Dashboard_snapshot.shell_for_config config with
+       | Some (shell, _) ->
+         Alcotest.(check int) "the published Shell still predates creation" 0
+           (List.length (json_list_exn "groups" shell))
+       | None -> Alcotest.fail "expected the published Shell snapshot");
+      Dashboard_snapshot.publish_shell publisher ~shell:current ~shell_light:current;
+      Unix.unlink (Filename.concat keepers_dir "new-keeper.toml");
+      Alcotest.(check int) "deleted declaration disappears from the current group read" 0
+        (List.length (json_list_exn "groups" (read_groups ())))))
+;;
+
 let test_v25_neutral_keeper_groups_and_config_entity_metadata () =
   (* 1. Deployment-neutral keeper grouping uses explicit [keeper.group] (trimmed),
      emits null for absent groups, sorts named groups alphabetically with null
@@ -4203,6 +4260,8 @@ let () =
         ; Alcotest.test_case "dashboard 24h rollup + groups" `Quick test_dashboard_24h_rollup_and_groups
         ; Alcotest.test_case "keeper group patch handles TOML layouts" `Quick
             test_keeper_group_patch_roundtrips_toml_layouts
+        ; Alcotest.test_case "configured group reads see changes before Shell refresh" `Quick
+            test_configured_keeper_groups_read_past_stale_shell
         ; Alcotest.test_case "v2.5 neutral keeper.group grouping + config entity metadata" `Quick test_v25_neutral_keeper_groups_and_config_entity_metadata
         ; Alcotest.test_case "Track A3/A5 scorecard_24h + capabilities advertisement" `Quick test_track_a_scorecard_and_capabilities
         ] )

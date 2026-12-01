@@ -288,6 +288,26 @@ let keeper_groups_json (keepers : (string * string option) list) : Yojson.Safe.t
   `List rows
 ;;
 
+let keeper_groups_of_snapshot snapshot configured_names =
+  configured_names
+  |> List.filter_map (fun name ->
+       match Keeper_types_profile.snapshot_profile_defaults snapshot name with
+       | Ok defaults -> Some (name, defaults.group)
+       | Error _ -> None)
+  |> keeper_groups_json
+;;
+
+let configured_keeper_groups_json (config : Workspace.config) =
+  let snapshot =
+    Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
+  in
+  let names = Keeper_types_profile.snapshot_configured_keeper_names snapshot in
+  `Assoc
+    [ "groups", keeper_groups_of_snapshot snapshot names
+    ; "configured_keeper_names", `List (List.map (fun name -> `String name) names)
+    ]
+;;
+
 let fleet_turns_24h_from_pulse ~now ~base_path (keeper_names : string list) : int option =
   let total = ref 0 in
   let seeded = ref 0 in
@@ -557,15 +577,7 @@ let dashboard_shell_payload_json
            ]
            @ additive_fields))
     in
-    let keeper_group_entries =
-      List.filter_map
-        (fun name ->
-          match Keeper_types_profile.snapshot_profile_defaults profile_snapshot name with
-          | Ok defaults -> Some (name, defaults.group)
-          | Error _ -> None)
-        configured_names
-    in
-    let groups_json = keeper_groups_json keeper_group_entries in
+    let groups_json = keeper_groups_of_snapshot profile_snapshot configured_names in
     shell_projection_trace_finish trace Shell_trace_finished;
     `Assoc
       [ "generated_at", `String (Masc_domain.now_iso ())

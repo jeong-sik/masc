@@ -2,10 +2,8 @@ import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { fetchConfigSchemaApi, patchOpForField, postConfigPatchApi } from '../../api/config-schema'
 import { authSession, isSingleUserMember, sessionEpoch } from '../../core/auth'
-import { apiGet } from '../../core/transport'
-import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
+import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { compareKeeperGroupNames, keeperGroupLabel, keeperGroupName, type KeeperGroupObservation } from '../../lib/keeper-group'
-import { isRecord } from '../../lib/type-guards'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 import { isAdminLockedForSession } from '../../routes/router'
 import type { DashboardShellGroup } from '../../types/dashboard-execution'
@@ -62,16 +60,16 @@ function isKeeperActive(k: KeeperRosterItem): boolean {
   return k.keepalive_running || k.active_turn !== null
 }
 
-/** Use live rows for observed membership and status, and shell membership for Keepers missing from the live roster. */
+/** Use live rows for observed membership and status, and declarations for Keepers missing from the live roster. */
 export function buildKeeperGroupSummaries(
   keepers: readonly KeeperRosterItem[],
-  shellGroups: readonly DashboardShellGroup[] = [],
+  configuredGroups: readonly DashboardShellGroup[] = [],
 ): readonly KeeperGroupSummary[] {
   const byGroup = new Map<KeeperGroupObservation, KeeperRosterItem[]>()
   const rosterNames = new Set(keepers.map((keeper) => keeper.name))
   const configuredOnly = new Map<KeeperGroupObservation, number>()
 
-  for (const declaration of shellGroups) {
+  for (const declaration of configuredGroups) {
     const missing = declaration.keepers.filter((name) => !rosterNames.has(name)).length
     if (missing > 0) {
       configuredOnly.set(declaration.group, missing)
@@ -147,8 +145,8 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
   const adminLocked = isAdminLockedForSession('admin', session)
   const epoch = sessionEpoch.value
 
-  const [shellGroups, setShellGroups] = useState<readonly DashboardShellGroup[]>([])
-  const [shellLoadError, setShellLoadError] = useState<string | null>(null)
+  const [configuredGroups, setConfiguredGroups] = useState<readonly DashboardShellGroup[]>([])
+  const [groupsLoadError, setGroupsLoadError] = useState<string | null>(null)
   const [assignOpen, setAssignOpen] = useState(false)
   const [assignDraft, setAssignDraft] = useState('')
   const [assignBusy, setAssignBusy] = useState(false)
@@ -163,20 +161,17 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
   }, [])
 
   useEffect(() => {
-    setShellGroups([])
-    setShellLoadError(null)
+    setConfiguredGroups([])
+    setGroupsLoadError(null)
     if (!isSingleUser) return
     const ctrl = new AbortController()
-    void apiGet('/api/v1/dashboard/shell', {
-      signal: ctrl.signal,
-      decode: (payload) => decodeDashboardShellGroups(isRecord(payload) ? payload.groups : undefined),
-    }).then((res) => {
+    void fetchConfiguredKeeperGroups(ctrl.signal).then((res) => {
       if (!mountedRef.current || ctrl.signal.aborted) return
       if (res.ok) {
-        setShellGroups(res.value)
-        setShellLoadError(null)
+        setConfiguredGroups(res.value.groups)
+        setGroupsLoadError(null)
       } else {
-        setShellLoadError(res.error.message)
+        setGroupsLoadError(res.error.message)
       }
     })
     return () => ctrl.abort()
@@ -188,8 +183,8 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
   }, [activeKeeper?.name, activeKeeper?.group])
 
   const summaries = useMemo(
-    () => buildKeeperGroupSummaries(keepers, shellGroups),
-    [keepers, shellGroups],
+    () => buildKeeperGroupSummaries(keepers, configuredGroups),
+    [keepers, configuredGroups],
   )
 
   const autocompleteGroups = useMemo(
@@ -264,13 +259,13 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
         </div>
 
         <div class="kgb-head-actions">
-          ${shellLoadError && html`
+          ${groupsLoadError && html`
             <span
               class="kp-pill"
               data-tone="warn"
               role="status"
-              data-testid="kgb-shell-error"
-              title=${`그룹 목록 조회 실패: ${shellLoadError}`}
+              data-testid="kgb-groups-error"
+              title=${`그룹 목록 조회 실패: ${groupsLoadError}`}
             >
               그룹 목록 일부 미반영
             </span>

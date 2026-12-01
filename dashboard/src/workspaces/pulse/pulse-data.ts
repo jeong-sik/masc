@@ -479,7 +479,7 @@ export function readPulseBundle(win: TimeWindow): PulseLoadBundle {
 }
 
 const PULSE_RESOURCE_TOPICS = {
-  shell: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'task', 'goal', 'goal_projection_changed', 'shell'],
+  shell: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'task', 'goal', 'goal_projection_changed', 'shell', 'runtime_resolved'],
   keepers: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'keeper_turn_complete', 'provider_standing', 'keeper_turn', 'keeper_lifecycle'],
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
   usage: ['provider', 'provider_standing', 'provider_usage', 'quota'],

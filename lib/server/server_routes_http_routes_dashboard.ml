@@ -314,6 +314,13 @@ let add_routes ~sw ~clock router =
            in
            Http.Response.json_value ~compress:true ~request:req ~extra_headers:(Server_timing.extra_header timing) json reqd
        )
+  |> Server_route.get (Server_route.Permission Masc_domain.CanReadState)
+       "/api/v1/dashboard/keeper-groups" (fun state req reqd ->
+         let config = Mcp_server.workspace_config state in
+         let json = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+           Server_dashboard_http_core.configured_keeper_groups_json config)
+         in
+         Http.Response.json_value ~compress:true ~request:req json reqd)
   (* read-only snapshot of the in-memory fusion run registry
      (in-progress + recently completed). The fusion panel fetches this on load and
      re-fetches on the [fusion_run_status] SSE event. Registry reads are O(runs)

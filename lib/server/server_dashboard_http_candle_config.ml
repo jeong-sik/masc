@@ -3291,6 +3291,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                             (match write_res with
                              | Error _ as err -> err
                              | Ok () ->
+                               (match target with
+                                | Target_keeper _ | Target_keeper_create when file_changed ->
+                                  Keeper_row_broadcast.roster_changed ()
+                                | Target_runtime | Target_keeper _ | Target_keeper_create -> ());
                                Audit_log.log_action
                                  config
                                  ~agent_id:

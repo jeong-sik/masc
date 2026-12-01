@@ -23,8 +23,8 @@ let components_of_input input =
         | Event_queue | Waiting_inventory _; _}
     | Gate _ | Connector _ -> [Tools]
     | Execution_invalidated -> [Shell; Telemetry]
-    | Keeper {change = Phase _ | Composite | Row; _}
-    | Every_keeper_row -> [Telemetry]
+    | Keeper {change = Phase _ | Composite | Row; _} -> [Telemetry]
+    | Every_keeper_row -> [Shell; Telemetry]
     | Store Runtime_config | Dataset Runtime_config -> [Telemetry]
     | Keeper {change = Turn | Turn_preview | Chat
         | Native_tasks | Child_content | Memory_journal | Async_requests; _}

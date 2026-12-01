@@ -96,8 +96,8 @@ describe('KeeperGroupBar', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url.includes('/api/v1/dashboard/shell')) {
-          return jsonResponse({ groups: [
+        if (url === '/api/v1/dashboard/keeper-groups') {
+          return jsonResponse({ configured_keeper_names: ['configured-only', 'sangsu', 'dreamer'], groups: [
             { group: 'General', keeper_count: 1, keepers: ['configured-only'] },
             { group: 'ops', keeper_count: 1, keepers: ['sangsu'] },
             { group: null, keeper_count: 1, keepers: ['dreamer'] },
@@ -201,9 +201,14 @@ describe('KeeperGroupBar', () => {
     ])
   })
 
-  it('refreshes configured-only members after a roster change', async () => {
+  it('refreshes configured-only members while the Shell still shows its previous snapshot', async () => {
     let groups = [{ group: 'old', keeper_count: 1, keepers: ['deleted'] }]
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ groups })))
+    const staleShell = groups
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === '/api/v1/dashboard/keeper-groups'
+        ? jsonResponse({ configured_keeper_names: groups.flatMap((group) => group.keepers), groups })
+        : jsonResponse({ groups: staleShell }))
+    vi.stubGlobal('fetch', fetchMock)
     const renderBar = (groupsRevision: number) => html`
       <${KeeperGroupBar}
         keepers=${[]}
@@ -219,16 +224,20 @@ describe('KeeperGroupBar', () => {
     view.rerender(renderBar(1))
     await view.findByTestId('kgb-group-current')
     expect(view.queryByTestId('kgb-group-old')).toBeNull()
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      '/api/v1/dashboard/keeper-groups',
+      '/api/v1/dashboard/keeper-groups',
+    ])
   })
 
-  it('aborts group assignment without sending patch when schema fetch fails and surfaces shell load errors', async () => {
+  it('aborts group assignment without sending patch when schema fetch fails and surfaces group load errors', async () => {
     const patchCalls = vi.fn()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.includes('/api/v1/dashboard/shell')) {
-          return jsonResponse({ error: 'shell unavailable' }, 503)
+        if (url === '/api/v1/dashboard/keeper-groups') {
+          return jsonResponse({ error: 'group inventory unavailable' }, 503)
         }
         if (url.includes('/api/v1/config/schema')) {
           return jsonResponse({ error: 'schema unavailable' }, 500)
@@ -254,7 +263,7 @@ describe('KeeperGroupBar', () => {
     )
 
     await waitFor(() => {
-      expect(view.getByTestId('kgb-shell-error')).toBeTruthy()
+      expect(view.getByTestId('kgb-groups-error')).toBeTruthy()
     })
 
     fireEvent.click(view.getByTestId('kgb-assign-toggle'))

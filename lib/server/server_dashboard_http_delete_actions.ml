@@ -769,6 +769,10 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
               (match artifact with
                | Keeper_runtime_directory_artifact ->
                  Keeper_fs.invalidate_dir path
+               | Keeper_configuration_artifact ->
+                 (match outcome with
+                  | Path_removed -> Keeper_row_broadcast.roster_changed ()
+                  | Path_absent -> ())
                | Keeper_metrics_store_artifact
                | Keeper_root_logs_artifact
                | Keeper_memory_current_artifact
@@ -781,7 +785,6 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                | Keeper_memory_events_artifact
                | Keeper_playground_bundles_artifact
                | Keeper_runtime_configuration_artifact
-               | Keeper_configuration_artifact
                | Keeper_chat_store_artifact
                | Keeper_board_attention_candidates_artifact
                | Keeper_board_attention_partitions_artifact

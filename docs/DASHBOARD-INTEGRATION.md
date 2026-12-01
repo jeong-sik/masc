@@ -23,6 +23,10 @@ status: reference
   - Each `groups` row includes `group`, `keeper_count`, and `keepers`. A null `group`
     means no group is configured. All group names, including `General` and
     `ungrouped`, are kept as strings.
+- `GET /api/v1/dashboard/keeper-groups`
+  - Returns `groups` in the same format from the current Keeper declarations.
+    `configured_keeper_names` includes every discovered Keeper name, including
+    declarations whose group could not be read.
 - `GET /api/v1/dashboard/project-snapshot`
   - journey / agents / shared project snapshot
   - goal navigator runtime status

@@ -201,3 +201,7 @@ val keeper_groups_json : (string * string option) list -> Yojson.Safe.t
     [keeper.group] TOML field. Each row has [group] (a name or explicit
     JSON null), [keeper_count] and [keepers]. Named groups and member names
     are sorted alphabetically, with the null group last. *)
+
+val configured_keeper_groups_json : Workspace.config -> Yojson.Safe.t
+(** Read current Keeper declarations in this workspace. Profile read failures
+    omit membership while retaining the configured names. *)

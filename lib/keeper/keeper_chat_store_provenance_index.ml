@@ -1,10 +1,14 @@
 open Keeper_chat_store_row_codec
 open Keeper_chat_store_delivery_rules
 
+module Role = Keeper_chat_types.Role
+
+type indexed_row = { row_id : string; role : Role.t }
+
 type scanned_provenance =
   | No_provenance
   | Valid_provenance of
-      Keeper_chat_delivery_identity.delivery_provenance * string
+      Keeper_chat_delivery_identity.delivery_provenance * indexed_row
   | Poisoned_delivery_key of
       Keeper_chat_delivery_identity.delivery_key * string
 
@@ -24,10 +28,16 @@ let provenance_of_line ~line_number line =
          (match validate_delivery_fields ~provenance fields with
           | Error detail -> Ok (Poisoned_delivery_key (provenance.delivery_key, detail))
           | Ok () ->
-            match List.assoc_opt "id" fields with
-            | Some (`String row_id) when String.trim row_id <> "" ->
-              Ok (Valid_provenance (provenance, row_id))
-            | _ -> fail "provenance row requires a nonblank id"))
+            let role =
+              match List.assoc_opt "role" fields with
+              | Some (`String label) -> Role.of_label label
+              | Some _ | None -> None
+            in
+            match List.assoc_opt "id" fields, role with
+            | Some (`String row_id), Some role when String.trim row_id <> "" ->
+              Ok (Valid_provenance (provenance, { row_id; role }))
+            | _, None -> fail "provenance row requires a recognized role"
+            | _, Some _ -> fail "provenance row requires a nonblank id"))
     | _ -> fail "row must be a JSON object"
   with Yojson.Json_error detail -> fail detail
 ;;
@@ -73,7 +83,7 @@ end
 module Execution_index = Hashtbl.Make (Execution_id_key)
 
 type indexed_provenance =
-  | Unique_provenance of string
+  | Unique_provenance of indexed_row
   | Duplicate_provenance
 
 type indexed_tool_ordinal =
@@ -165,11 +175,11 @@ let empty_provenance_index () =
   }
 ;;
 
-let add_provenance index (provenance, row_id) =
+let add_provenance index (provenance, row) =
   register_autonomous_inputs index provenance;
   (match Provenance_index.find_opt index.valid provenance with
    | None ->
-     Provenance_index.add index.valid provenance (Unique_provenance row_id)
+     Provenance_index.add index.valid provenance (Unique_provenance row)
    | Some (Unique_provenance _ | Duplicate_provenance) ->
      Provenance_index.replace index.valid provenance Duplicate_provenance;
      poison_delivery_key index provenance.delivery_key
@@ -196,7 +206,7 @@ let add_provenance index (provenance, row_id) =
          Tool_ordinal_index.add
            index.tool_ordinals
            key
-           (Unique_tool_ordinal (provenance.transcript_slot, row_id))
+           (Unique_tool_ordinal (provenance.transcript_slot, row.row_id))
        | Some (Unique_tool_ordinal _ | Duplicate_tool_ordinal) ->
          Tool_ordinal_index.replace
            index.tool_ordinals
@@ -223,7 +233,7 @@ let add_provenance index (provenance, row_id) =
 
 let add_scanned_provenance index = function
   | No_provenance -> ()
-  | Valid_provenance (provenance, row_id) -> add_provenance index (provenance, row_id)
+  | Valid_provenance (provenance, row) -> add_provenance index (provenance, row)
   | Poisoned_delivery_key (delivery_key, detail) ->
     Poisoned_delivery_keys.replace index.poisoned_delivery_keys delivery_key detail
 ;;
@@ -364,7 +374,25 @@ let find_indexed_provenance index ~provenance =
      | None ->
        (match Provenance_index.find_opt index.valid provenance with
         | None -> Ok None
-        | Some (Unique_provenance row_id) -> Ok (Some row_id)
+        | Some (Unique_provenance row) -> Ok (Some row.row_id)
         | Some Duplicate_provenance ->
           Error "duplicate Keeper chat delivery provenance rows"))
+;;
+
+let find_indexed_settled_failure index ~delivery_key =
+  match find_indexed_provenance index
+          ~provenance:{ Keeper_chat_delivery_identity.delivery_key; transcript_slot = Settled_failure }
+  with
+  | (Error _ | Ok (Some _)) as existing -> existing
+  | Ok None ->
+    (* The exact lookup checked the delivery's quarantine before this search.
+       A terminal failure and its settlement describe the same failed request. *)
+    let terminal =
+      { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Terminal_result }
+    in
+    (match Provenance_index.find_opt index.valid terminal with
+     | Some (Unique_provenance { row_id; role }) ->
+       Ok (if Role.equal role Role.Request_failure then Some row_id else None)
+     | None -> Ok None
+     | Some Duplicate_provenance -> Error "duplicate Keeper chat delivery provenance rows")
 ;;

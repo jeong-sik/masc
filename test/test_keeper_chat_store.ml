@@ -3614,6 +3614,55 @@ let settled_failure_rows path =
   |> List.length
 ;;
 
+let test_settlement_reuses_an_existing_terminal_failure () =
+  let base_dir = temp_base_path "keeper-chat-store-terminal-failure" in
+  Fun.protect
+    ~finally:(fun () -> remove_tree base_dir)
+    (fun () ->
+      let keeper_name = "keeper-chat-terminal-failure" in
+      let path = chat_path ~base_dir ~keeper_name in
+      let delivery_key = operation_delivery_key "kmsg-detailed-failure" in
+      let content = "The model provider refused the request" in
+      let row_id =
+        match K.append_request_failure_once ~base_dir ~keeper_name ~delivery_key ~content () with
+        | Ok (K.Appended { row_id }) -> row_id
+        | Ok (K.Already_present _) -> Alcotest.fail "the terminal row already existed"
+        | Error detail -> Alcotest.fail detail
+      in
+      let before = read_file path in
+      let route = lazy (Alcotest.fail "a reused row must not force the settlement route") in
+      let generic = "The operation could not complete" in
+      (match K.append_settled_failure_once ~base_dir ~keeper_name
+          ~delivery_key ~content:generic ~route () with
+       | Ok (K.Already_present { row_id = existing }) ->
+         Alcotest.(check string) "single settlement returns the terminal row" row_id existing
+       | Ok (K.Appended _) -> Alcotest.fail "the single settlement added a second failure"
+       | Error detail -> Alcotest.fail detail);
+      let candidate = { (settled_failure "kmsg-detailed-failure" generic) with route } in
+      (match K.append_settled_failures_once ~base_dir ~keeper_name [ (), candidate ] with
+       | Ok [ (), Ok (K.Already_present { row_id = existing }) ] ->
+         Alcotest.(check string) "batch settlement returns the terminal row" row_id existing
+       | Ok [ (), Ok (K.Appended _) ] -> Alcotest.fail "batch settlement added a second failure"
+       | Ok [ (), Error detail ] -> Alcotest.fail detail
+       | Ok ([] | _ :: _ :: _) -> Alcotest.fail "batch settlement returned the wrong number of receipts"
+       | Error detail -> Alcotest.fail detail);
+      Alcotest.(check string) "both settlement paths preserve the detailed row bytes" before
+        (read_file path);
+      let assistant_key = operation_delivery_key "kmsg-assistant-then-settlement" in
+      (match K.append_assistant_message_once ~base_dir ~keeper_name
+          ~delivery_key:assistant_key ~content:"Assistant output" () with
+       | Ok (K.Appended _) -> ()
+       | Ok (K.Already_present _) -> Alcotest.fail "the assistant row already existed"
+       | Error detail -> Alcotest.fail detail);
+      (match K.append_settled_failure_once ~base_dir ~keeper_name
+          ~delivery_key:assistant_key ~content:generic ~route:(lazy K.Row_route.none) () with
+       | Ok (K.Appended _) -> ()
+       | Ok (K.Already_present _) -> Alcotest.fail "assistant output absorbed the settlement failure"
+       | Error detail -> Alcotest.fail detail);
+      Alcotest.(check int) "assistant output and its settlement both remain" 3
+        (settled_failure_rows path))
+;;
+
 (* One read answers every failure as the single append would: an earlier row
    is found, a missing one is appended once, and a key repeated in the batch
    reuses the row the batch added. A second batch changes nothing. *)
@@ -4942,6 +4991,8 @@ let () =
             `Quick test_half_provenance_blocks_append_once;
           Alcotest.test_case "duplicate provenance poisons its delivery key"
             `Quick test_duplicate_provenance_poisons_whole_delivery_key;
+          Alcotest.test_case "settlement reuses an existing terminal failure"
+            `Quick test_settlement_reuses_an_existing_terminal_failure;
           Alcotest.test_case "settled failure batch answers each failure once"
             `Quick test_settled_failure_batch_answers_each_failure_once;
           Alcotest.test_case "settled failure batch refuses only a quarantined key"

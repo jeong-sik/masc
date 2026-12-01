@@ -164,14 +164,14 @@ let append_lines_once_with_added_slots ?(reject_partial_after_result = false) pa
         let rec loop found additions = function
           | [] -> Ok (found, List.rev additions)
           | ({ transcript_slot; row_id; line = _ } as candidate) :: rest ->
-            (match
-               find_indexed_provenance
-                 index
-                 ~provenance:
-                   { Keeper_chat_delivery_identity.delivery_key
-                   ; transcript_slot
-                   }
-             with
+            let existing =
+              if Keeper_chat_delivery_identity.transcript_slot_equal transcript_slot Settled_failure
+              then find_indexed_settled_failure index ~delivery_key
+              else
+                find_indexed_provenance index
+                  ~provenance:{ Keeper_chat_delivery_identity.delivery_key; transcript_slot }
+            in
+            (match existing with
              | Error detail -> Error detail
              | Ok (Some existing_row_id) ->
                loop

@@ -215,8 +215,9 @@ let update_keeper ~keeper f t =
 
 (* A failure answer. It replaces a value as before (see
    [Observed.without_value]); a notice during the read makes it retryable.
-   The [mark_*_denied] verdicts stay direct writes: their [*_auth_denied]
-   flag stops the planner whatever the slot says. *)
+   The [mark_*_denied] verdicts that set an [*_auth_denied] flag stay direct
+   writes: the flag stops the planner whatever the slot says. A denied
+   provider input part sets no flag, so it settles. *)
 let settle_failed ~reason ~retryable ~at slot =
   Observed.settle
     (Observed.answer_failed { reason; retryable; at })

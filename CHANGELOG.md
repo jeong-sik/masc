@@ -259,7 +259,7 @@
 - The dashboard runtime walk decoder now reads the `local_admission` fault the server already emits instead of dropping the whole observation as unreadable (#55904).
 - Clear the Dashboard API key field and recheck sign-in when a multi-account key registration returns HTTP 401 (#55905).
 - Keeper connector admissions keep large events visible to recent lookup and deduplication (#55906).
-- TUI: when a chat queue change notice arrives during a paged queue read and a later page fails, the queue is read again instead of keeping a final failure (#55913).
+- TUI: when a chat queue change notice arrives during a paged queue read or the refresh after run-next, and that read fails, the queue is read again instead of keeping a final failure (#55913).
 - `installed-music-bundle` 시험이 설치기의 규칙 방식 설치 목록(#55652)을 그대로 따라 번들을 만들어요. seed 한 줄만 읽어 모듈 없이 실패하던 alphatex 하네스가 다시 설치본과 같은 번들을 검사합니다(#55914).
 - Keeper turn cycle and retry-deferred logs now set the `keeper_name` log field instead of `system` (#55916).
 - `/health?full=1` now emits `schedule_runner` and rolls its grade statuses into `overall_status` (#55917).

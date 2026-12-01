@@ -61,6 +61,7 @@ private fun kind(frame: Frame): String? = when (frame) {
     is Frame.ToolCallStart -> "TOOL_CALL_START"
     is Frame.ToolCallArgs -> "TOOL_CALL_ARGS"
     is Frame.ToolCallEnd -> "TOOL_CALL_END"
+    is Frame.MessagesSnapshot -> "MESSAGES_SNAPSHOT"
     is Frame.Custom -> "CUSTOM"
     is Frame.Unrecognized -> null
 }

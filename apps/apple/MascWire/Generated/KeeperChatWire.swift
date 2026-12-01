@@ -531,6 +531,17 @@ public struct Custom: Equatable, Sendable, WireValue {
     }
 }
 
+public struct MessagesSnapshot: Equatable, Sendable, WireValue {
+    public let timestamp: Int
+    public let messages: [JSONValue]
+
+    init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.timestamp = try wire.required("timestamp")
+        self.messages = try wire.required("messages")
+    }
+}
+
 public enum Frame: Equatable, Sendable, WireValue {
     case runStarted(RunStarted)
     case runFinished(RunFinished)
@@ -546,6 +557,7 @@ public enum Frame: Equatable, Sendable, WireValue {
     case toolCallStart(ToolCallStart)
     case toolCallArgs(ToolCallArgs)
     case toolCallEnd(ToolCallEnd)
+    case messagesSnapshot(MessagesSnapshot)
     case custom(Custom)
     /// A kind this client does not know yet, with the whole frame.
     case unrecognized(name: String, raw: JSONValue)
@@ -572,6 +584,7 @@ public enum Frame: Equatable, Sendable, WireValue {
         case _ where tag.utf8.elementsEqual("TOOL_CALL_START".utf8): self = .toolCallStart(try ToolCallStart(wire: wire))
         case _ where tag.utf8.elementsEqual("TOOL_CALL_ARGS".utf8): self = .toolCallArgs(try ToolCallArgs(wire: wire))
         case _ where tag.utf8.elementsEqual("TOOL_CALL_END".utf8): self = .toolCallEnd(try ToolCallEnd(wire: wire))
+        case _ where tag.utf8.elementsEqual("MESSAGES_SNAPSHOT".utf8): self = .messagesSnapshot(try MessagesSnapshot(wire: wire))
         case _ where tag.utf8.elementsEqual("CUSTOM".utf8): self = .custom(try Custom(wire: wire))
         default: self = .unrecognized(name: tag, raw: wire)
         }

@@ -785,12 +785,12 @@ let test_category_edit_preserves_original_export_and_worker () =
       let decl = member "declaration" state in
       check string "common inventory carries valid declaration" "valid" (text "kind" decl);
       check bool "common inventory exposes the current declaration category" true
-        (Lane_addon_category.of_json (member "ui_category" (member "package" decl))
+        (Lane_addon_category.of_json (member "ui_category" decl)
          = Ok Lane_addon_category.Memory_and_judgment);
       (match member "instances" state |> Yojson.Safe.Util.to_list with
        | [instance] ->
          check bool "common inventory independently exposes the original worker category" true
-           (Lane_addon_category.of_json (member "ui_category" (member "package" instance))
+           (Lane_addon_category.of_json (member "ui_category" instance)
             = Ok Lane_addon_category.Analysis)
        | _ -> fail "common inventory lost the original worker instance");
       admit (); call ();

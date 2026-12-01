@@ -1840,6 +1840,24 @@ let validate_official_binding
   refuse_anthropic_thinking_control_on_official_client provider spec
 ;;
 
+let validate_official_subscription_declaration
+      (provider : Runtime_schema.provider)
+      (spec : Runtime_schema.model_spec)
+      (binding : Runtime_schema.binding)
+  =
+  let open Result.Syntax in
+  let* () = validate_official_binding provider spec binding in
+  (* Subscription verification substitutes the person's credentials for the
+     template's. Here only the declaration is known, before account lookup. *)
+  let provider = { provider with credentials = None } in
+  match provider.api_format with
+  | Codex_app_server_runtime -> Result.map (fun (_ : string) -> ()) (validate_codex_provider provider)
+  | Claude_code_runtime ->
+    Result.map (fun (_ : string * claude_credential) -> ()) (validate_claude_provider provider)
+  | Antigravity_cli_runtime | Acp_runtime | Messages_api | Chat_completions_api
+  | Ollama_api | Gemini_api | Vertex_gemini_api -> Error "not a person subscription runtime"
+;;
+
 let official_execution_materialization result =
   Result.map
     (fun execution ->

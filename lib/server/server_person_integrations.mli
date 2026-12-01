@@ -27,19 +27,17 @@ type withheld =
   | Model_refused of Runtime_verification.unavailable
       (** {!Runtime_verification.model_refusal} refuses the row: a
           verification of it ends there, before any client starts. *)
+  | Runtime_declaration_invalid
+      (** A Claude Code or Codex binding fails the static execution checks
+          that materialization uses, without exposing a private diagnostic. *)
 
 type integration =
   { integration_id : string  (** The id the connect request names. *)
   ; display_name : string
   ; models : string list
-      (** The models of the bindings of this provider in runtime.toml whose
-          model row declares tool calling ({!Runtime_verification.model_refusal}),
-          the [model] a verification names. A verification refuses the others
-          before any client starts, so a provider may have none. A binding the
-          runtime cannot build from its declaration alone, such as one of a
-          provider without [is-non-interactive = true], is still listed: its
-          verification ends with "The runtime of this account does not load"
-          (masc #51775). *)
+      (** The models a verification may name. Their declarations allow tool
+          calling and, for a subscription, pass the static provider and
+          binding checks before any client starts. *)
   ; withheld : (string * withheld) list
       (** The other bindings of this provider, each with the model it names
           and why that model is not in [models]. With [models] it holds every
@@ -106,7 +104,8 @@ val path : string
     and ["calls":"refused","refusal":<code>] for a refused one, where the code
     names the {!Runtime_account_access.native_refusal}. A member of
     ["withheld"] is [{"model":<id>,"reason":<code>}]: the code is
-    ["model_undeclared"], or the {!Runtime_verification.failure_code} of the
+    ["model_undeclared"], ["runtime_declaration_invalid"], or the
+    {!Runtime_verification.failure_code} of the
     refusal a verification of the model ends with, such as
     ["tools_not_declared"]. A runtime.toml that cannot be read is a 503. *)
 val answer : base_path:string -> Login_routes.answer

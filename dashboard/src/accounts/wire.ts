@@ -70,9 +70,9 @@ export type Calls = { readonly kind: 'allowed' } | { readonly kind: 'refused'; r
 /** The codes this console has words for, of those the server gives for a
     model the operator bound to a subscription that is not one a person may
     name (lib/server/server_person_integrations.ml, `withheld_code`): a model
-    with no row, and the refusal of a row a verification ends with today
-    (`Runtime_verification.model_refusal`). */
-const withheldCodes = ['tools_not_declared', 'model_undeclared'] as const
+    with no row, an invalid runtime declaration, and the model refusal a
+    verification can report (`Runtime_verification.model_refusal`). */
+const withheldCodes = ['tools_not_declared', 'model_undeclared', 'runtime_declaration_invalid'] as const
 
 /** Why such a model is left out. A code this console does not know is kept
     apart: the console says the model is left out, and not why. */

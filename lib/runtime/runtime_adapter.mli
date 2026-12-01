@@ -167,6 +167,15 @@ val materialize_provider_binding
     is unresolved, or when the provider transport/kind cannot be mapped to a
     concrete provider config. *)
 
+val validate_official_subscription_declaration
+  :  Runtime_schema.provider
+  -> Runtime_schema.model_spec
+  -> Runtime_schema.binding
+  -> (unit, string) result
+(** The static Claude Code and Codex subscription checks used during runtime
+    materialization. The provider's credentials are replaced at verification.
+    This check does not look up a client executable or read an account home. *)
+
 val materialize_execution
   :  construction:construction
   -> Runtime_schema.config

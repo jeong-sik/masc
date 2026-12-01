@@ -589,6 +589,66 @@ let declare_providers ?(toml = declared_toml) t =
     (fun out -> output_string out toml)
 ;;
 
+let subscription_models_pass_execution_declarations () =
+  with_installation (fun t ->
+    declare_providers t ~toml:(declared_toml ^ {|
+[providers.claude_interactive]
+display-name = "Interactive Claude"
+protocol = "claude-code"
+command = "deliberately-uninstalled-claude-interactive"
+
+[models.claude-tool-model]
+api-name = "claude-tool-model"
+max-context = 200000
+tools-support = true
+streaming = true
+
+[models.claude-thinking-policy]
+api-name = "claude-thinking-policy"
+max-context = 200000
+tools-support = true
+streaming = true
+
+[models.claude-thinking-policy.capabilities]
+anthropic-thinking-control = "always_adaptive"
+
+[claude_interactive.claude-tool-model]
+
+[claude_code.claude-tool-model]
+disable-parallel-tool-use = true
+
+[claude_code.claude-thinking-policy]
+|});
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins" 200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let reply = send admin router ~meth:"GET" ~path:Server_person_integrations.path in
+    Alcotest.(check int) ("integrations: " ^ reply.body) 200 reply.status;
+    let open Yojson.Safe.Util in
+    let rows = Yojson.Safe.from_string reply.body |> member "integrations" |> to_list in
+    let read id field =
+      List.find (fun row -> member "integration_id" row = `String id) rows
+      |> member field |> to_list
+    in
+    let check_models id expected =
+      Alcotest.(check (list string)) id expected (List.map to_string (read id "models"))
+    in
+    let check_refusals id expected =
+      let rows = read id "withheld" in
+      Alcotest.(check (list (pair string string)))
+        id
+        (List.map (fun model -> model, "runtime_declaration_invalid") expected |> List.sort compare)
+        (List.map (fun row -> (member "model" row |> to_string), (member "reason" row |> to_string)) rows
+         |> List.sort compare)
+    in
+    check_models "claude_code" [ "claude-sonnet-5" ];
+    check_refusals "claude_code" [ "claude-tool-model"; "claude-thinking-policy" ];
+    check_models "claude_interactive" [];
+    check_refusals "claude_interactive" [ "claude-tool-model" ])
+;;
+
 (* An account [login_id] of the person whose login of [integration] left its
    receipt, as the connect route leaves it, with a Runtime of each of
    [models] on it (plan L2b). The id of a login has the shape of a generated
@@ -4017,6 +4077,10 @@ let () =
     [ ( "login"
       , [ Alcotest.test_case "a browser signs in, acts and signs out" `Quick a_browser_signs_in_acts_and_signs_out
         ; Alcotest.test_case "the preview follows a login" `Quick the_preview_follows_a_login
+        ; Alcotest.test_case
+            "subscription models pass the execution declaration checks"
+            `Quick
+            subscription_models_pass_execution_declarations
         ; Alcotest.test_case
             "preview return_to validation and loopback HTTP diagnostic"
             `Quick

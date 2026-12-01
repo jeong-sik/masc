@@ -8,6 +8,7 @@ type calls =
 type withheld =
   | Model_undeclared
   | Model_refused of Runtime_verification.unavailable
+  | Runtime_declaration_invalid
 
 type integration =
   { integration_id : string
@@ -40,13 +41,19 @@ let calls_of client =
 (* Official-client rows declare tool support directly on [model_spec].
    HTTP [Agent_core] rows resolve tool support via {!Runtime_adapter.http_model_declares_tools}
    so catalog rows are never overridden by TOML defaults. *)
-let official_verdict (config : Runtime_schema.config) (binding : Runtime_schema.binding) =
+let official_verdict
+      (config : Runtime_schema.config)
+      (provider : Runtime_schema.provider)
+      (binding : Runtime_schema.binding)
+  =
   match Runtime_schema.model_of_id config binding.model_id with
   | None -> Error Model_undeclared
   | Some model ->
     (match Runtime_verification.model_refusal model with
      | Some unavailable -> Error (Model_refused unavailable)
-     | None -> Ok ())
+     | None ->
+       Runtime_adapter.validate_official_subscription_declaration provider model binding
+       |> Result.map_error (fun (_ : string) -> Runtime_declaration_invalid))
 ;;
 
 let http_verdict
@@ -99,7 +106,7 @@ let of_config (config : Runtime_schema.config) =
          | Error (_ : Server_setup_account_login.person_refusal) -> None
          | Ok client ->
            let models, withheld =
-             models_and_withheld_by ~verdict:(official_verdict config) config provider.id
+             models_and_withheld_by ~verdict:(official_verdict config provider) config provider.id
            in
            Some
              { integration_id = provider.id
@@ -132,6 +139,7 @@ let calls_fields = function
    verification to name it. *)
 let withheld_code = function
   | Model_undeclared -> "model_undeclared"
+  | Runtime_declaration_invalid -> "runtime_declaration_invalid"
   | Model_refused unavailable ->
     Runtime_verification.failure_code (Runtime_verification.Unavailable unavailable)
 ;;

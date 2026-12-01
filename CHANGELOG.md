@@ -22,6 +22,9 @@
 
 ### Changed
 
+- A Discord message that starts a Keeper turn now gets a 👀 reaction when the Keeper's queue takes it. The connector no longer posts the `<keeper> accepted operation <id> (<state>)` reply. The bot needs the Read Message History and Add Reactions permissions; if Discord refuses the reaction, the message gets no mark and the turn is still queued. (#55991)
+- `masc_discord_inbound_dispatch_total` counts these receipts as `receipt_reacted` or `receipt_reaction_error`. They are no longer counted as `reply_sent`, and they no longer add to `masc_discord_outbound_replies_total`. (#55991)
+
 - With `shared_source`, the wiki log, wiki lint, wiki `PUT` and attachment routes of the account server answer 404 `not_shared`, and the Board, wiki, artifact and attachment routes admit a person's session or read PAT but no service credential (#55958).
 - Every `[share] wiki_pages` entry must be a valid wiki page name other than `search`, whose path the shared search route has. Another entry makes the `[share]` table invalid, and every shared route answers 503 until it is corrected (#55965).
 - A triggered Discord turn writes the passive rows the gateway still holds before it reads the transcript. A passive row is still written by a job on the Keeper's ingress lane, so a reply being sent on that lane could otherwise leave an earlier message out of the turn's quote with nothing saying so. The gateway lists the write before it takes its next event and does not write on its own loop, which every Keeper shares. The list is held in memory, like the lane queue. A row a turn writes before the lane has looked a new channel's name up records the channel by its id (#55966).

@@ -6036,6 +6036,18 @@ and execute_action ~now (m : Model.t) action =
                         then
                           Update_nav.keeper_enter_action ~name
                             ~tab:Nav.Keeper_trace m
+                        else if
+                          Keeper_context_store.equal_trace_section
+                            ks.trace_section Keeper_context_store.Trace_context
+                          && Keeper_context_store.equal_context_subtab ks.subtab
+                               Keeper_context_store.Ctx_prompt_blocks
+                        then
+                          let keeper_context =
+                            Keeper_context_store.cycle_prompt_blocks_mode
+                              ~keeper:name m.keeper_context
+                          in
+                          let next = { m with keeper_context } in
+                          (next, View_fetches.fetches_for_current_view next)
                         else (m, [])
                     | None -> (m, [])
                   else if
@@ -7706,6 +7718,33 @@ and execute_action ~now (m : Model.t) action =
                 in
                 let next = { m with knowledge } in
                 (next, View_fetches.fetches_for_current_view next)
+            | Nav.Keepers
+              when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
+                   && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
+                        Nav.Keeper_trace -> (
+                match Model.selected_keeper_name m with
+                | Some name ->
+                    let ks =
+                      Keeper_context_store.get_keeper ~keeper:name
+                        m.keeper_context
+                    in
+                    if
+                      Keeper_context_store.equal_trace_section ks.trace_section
+                        Keeper_context_store.Trace_context
+                      && Keeper_context_store.equal_context_subtab ks.subtab
+                           Keeper_context_store.Ctx_prompt_blocks
+                    then
+                      let keeper_context =
+                        m.keeper_context
+                        |> Keeper_context_store.set_prompt_blocks_mode
+                             ~keeper:name
+                             Keeper_context_store.Prompt_mode_block_diff
+                        |> Keeper_context_store.cycle_compare_turn ~keeper:name
+                      in
+                      let next = { m with keeper_context } in
+                      (next, View_fetches.fetches_for_current_view next)
+                    else (m, [])
+                | None -> (m, []))
             | Nav.Runtime
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_tools_usage ->

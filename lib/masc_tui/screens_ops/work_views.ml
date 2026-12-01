@@ -5088,8 +5088,10 @@ let candle_decay_parameters (ledger : Wire_work.candle_ledger) =
   | _ -> None
 
 let build_decay_curve_samples ~circulating_c ~half_life_sec =
-  Array.init 28 (fun i ->
-      let seconds = Float.of_int i *. 21600.0 in
+  let sample_count = 28 in
+  let horizon_sec = 7.0 *. 86400.0 in
+  Array.init sample_count (fun i ->
+      let seconds = horizon_sec *. Float.of_int i /. Float.of_int (sample_count - 1) in
       circulating_c *. Float.pow 0.5 (seconds /. half_life_sec))
 
 let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
@@ -5269,20 +5271,19 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         | [ t; b ] -> (t, b)
         | _ -> (left_rect, Rect.empty)
       in
-      let hl_label =
-        match ledger_opt with
-        | Some { half_life_sec = Some s; _ } when Float.is_finite s && s > 0.0 ->
-            Format_val.format_duration_s s
-        | Some _ | None -> Glyph.to_utf8 Glyph.Missing_absent
+      let decay = Option.bind ledger_opt candle_decay_parameters in
+      let balance_title =
+        match decay with
+        | Some (_, half_life_sec) ->
+            Printf.sprintf "%s (%s)"
+              (Ops_common.say model ~ko:"반감기 감쇠 곡선 · 키퍼 잔액"
+                 ~en:"Half-Life Decay & Balances")
+              (Format_val.format_duration_s half_life_sec)
+        | None -> Ops_common.say model ~ko:"키퍼별 잔액" ~en:"Keeper Balances"
       in
       let bal_spec : Card.spec =
         {
-          (Card.default_spec
-             ~title:
-               (Printf.sprintf "%s (%s)"
-                  (Ops_common.say model ~ko:"반감기 감쇠 곡선 · 키퍼 잔액"
-                     ~en:"Half-Life Decay & Balances")
-                  hl_label))
+          (Card.default_spec ~title:balance_title)
           with
           badge =
             (match ledger_opt with
@@ -5310,8 +5311,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               ~lang:model.lang model.work.candle_ledger
               ~empty_msg:
                 (Say.make ~ko:"캔들 원장 데이터 없음" ~en:"No candle ledger data")
-        | Some ledger ->
-            let decay = candle_decay_parameters ledger in
+        | Some _ ->
             let chart_h =
               match decay with
               | None -> 0
@@ -5335,8 +5335,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 {
                   title =
                     Say.make
-                      ~ko:(Printf.sprintf "반감기 감쇠 곡선 (%s)" hl_label)
-                      ~en:(Printf.sprintf "Half-Life Decay (%s)" hl_label);
+                      ~ko:"반감기 감쇠 곡선" ~en:"Half-Life Decay";
                   kind =
                     Chart.Spec.Time_series
                       {
@@ -5359,7 +5358,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                           };
                         scale =
                           Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
-                        window = Chart.Time_window.Last_7d;
+                        window = Chart.Time_window.Next_7d;
                       };
                   hotkey_hint = None;
                 }

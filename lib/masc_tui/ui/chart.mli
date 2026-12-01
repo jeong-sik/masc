@@ -29,6 +29,7 @@ module Time_window : sig
     | Last_7d
     | Last_14d
     | Last_30d
+    | Next_7d
     | Rev_span of { from_rev : int; to_rev : int }
 
   val label : t -> string

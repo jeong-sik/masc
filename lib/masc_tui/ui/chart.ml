@@ -19,6 +19,7 @@ module Time_window = struct
     | Last_7d
     | Last_14d
     | Last_30d
+    | Next_7d
     | Rev_span of { from_rev : int; to_rev : int }
 
   let label = function
@@ -28,6 +29,7 @@ module Time_window = struct
     | Last_7d -> "7d"
     | Last_14d -> "14d"
     | Last_30d -> "30d"
+    | Next_7d -> "7d forecast"
     | Rev_span { from_rev; to_rev } -> Printf.sprintf "r%d..r%d" from_rev to_rev
 
   let ticks = function
@@ -37,6 +39,7 @@ module Time_window = struct
     | Last_7d -> ("-7d", "-3.5d", "now")
     | Last_14d -> ("-14d", "-7d", "now")
     | Last_30d -> ("-30d", "-15d", "now")
+    | Next_7d -> ("now", "+3.5d", "+7d")
     | Rev_span { from_rev; to_rev } ->
         let mid = (from_rev + to_rev) / 2 in
         ( Printf.sprintf "r%d" from_rev

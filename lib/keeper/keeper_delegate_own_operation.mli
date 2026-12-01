@@ -1,13 +1,26 @@
 (** Which operation a (target, operation_id) reference of the delegate tools
     names among the operations its caller submitted to that target. An
     operation another caller submitted and an id no operation has are the same
-    answer, and that answer is a function of the caller's own operations only. *)
+    answer, [Not_own], and its match is counted from the caller's operations
+    only: the rows whose source and id are read and whose source names the
+    caller.
+
+    Only the row the given id names can fail the call instead of answering it,
+    whoever submitted it; for a member of a batch that includes its membership
+    row and the row of the execution that holds it. [Owner_command_failed]
+    carries the store's refusal to read them and [Source_unreadable] a source
+    that does not decode. The content of no other row changes the result.
+
+    The time the call takes is not part of that: it grows with the number of
+    the target's operations whose id begins with the given id, other callers'
+    included. *)
 
 type found =
   | Own of Keeper_chat_operation.t
   | Not_own of Keeper_chat_operation_store.id_prefix_match
       (** No operation the caller submitted to the target has the given id.
-          The match counts the caller's operations there whose id begins with it. *)
+          The match counts the operations there whose source and id are read,
+          whose source names the caller and whose id begins with it. *)
 
 type error =
   | Owner_command_failed of Keeper_owner_registry.command_error

@@ -1110,7 +1110,7 @@ let not_own_operation_data
         Keeper_owner.Chat_operation.Operation_id.to_string operation_id
       in
       ( Printf.sprintf
-          "One operation you submitted to %s has an id that begins with it: %s. If \
+          "An operation you submitted to %s has an id that begins with it: %s. If \
            that is the operation you meant, send %s as operation_id."
           keeper_name
           operation_id

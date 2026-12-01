@@ -744,6 +744,9 @@ let test_operations_beginning_with_counts_only_accepted_rows () =
     ; "kmsg-aa12", "alice"
     ; "kmsg-ab", "bob"
     ; "other-1", "alice"
+    ; "Kmsg-aa11", "alice"
+    ; "u_1", "alice"
+    ; "ub1", "alice"
     ];
   (* A finished operation is still found. *)
   ignore
@@ -772,9 +775,97 @@ let test_operations_beginning_with_counts_only_accepted_rows () =
   check_for "alice" "kmsg-ab" Store.No_counted_operation;
   check_for "alice" "other-" (one "other-1");
   check_for "alice" "z" Store.No_counted_operation;
+  (* An id is compared byte for byte: case counts and "_" stands for itself. *)
+  check_for "alice" "K" (one "Kmsg-aa11");
+  check_for "alice" "u_" (one "u_1");
+  check_for "alice" "u" Store.Several_counted_operations;
   (* Bob's row sits between two of Alice's, after one the test does not count. *)
   check_for "bob" "kmsg-aa11" (one "kmsg-aa11bb");
   check_for "bob" "kmsg-a" Store.Several_counted_operations
+;;
+
+(* The read was asked which rows a test accepts, not whether the rows in that
+   key range are intact. A row it cannot read is not counted and does not fail
+   it, whoever submitted the row; [get] reports that row when asked for it. The
+   rows are rewritten beside the store: they are queued, and the schema lets an
+   UPDATE change a queued row. *)
+let test_operations_beginning_with_passes_over_unreadable_rows () =
+  with_store "id-beginning-unreadable" @@ fun path store ->
+  List.iteri
+    (fun index (operation_id, submitter) ->
+       ignore
+         (Store.submit
+            store
+            ~now:(float_of_int index)
+            ~operation_id:(id operation_id)
+            ~source:(source submitter)
+            ~input:(input operation_id)
+          |> store_ok
+          |> accepted))
+    [ "kmsg-ca01", "alice"
+    ; "kmsg-ca02", "bob"
+    ; "kmsg-cb01", "alice"
+    ; "kmsg-cc01", "alice"
+    ; "kmsg-cd01", "alice"
+    ];
+  let alice_asks store prefix =
+    store_ok
+      (Store.operations_beginning_with
+         store
+         ~prefix:(id prefix)
+         ~counted:(fun ~source:stored -> Yojson.Safe.equal stored (source "alice")))
+  in
+  let one operation_id = Store.One_counted_operation (id operation_id) in
+  check
+    id_prefix_match
+    "kmsg-ca, every row readable"
+    (one "kmsg-ca01")
+    (alice_asks store "kmsg-ca");
+  check
+    id_prefix_match
+    "kmsg-c, every row readable"
+    Store.Several_counted_operations
+    (alice_asks store "kmsg-c");
+  store_ok (Store.close store);
+  let db = Sqlite3.db_open path in
+  Fun.protect
+    ~finally:(fun () -> ignore (close_database db : bool))
+    (fun () ->
+       List.iter
+         (fun sql -> check bool sql true (Sqlite3.Rc.is_success (Sqlite3.exec db sql)))
+         [ (* Bob's source parses, but is not the canonical text. *)
+           "UPDATE operations SET source_json = ' ' || source_json WHERE operation_id = 'kmsg-ca02'"
+         ; (* So does Alice's. *)
+           "UPDATE operations SET source_json = source_json || ' ' WHERE operation_id = 'kmsg-cb01'"
+         ; (* Does not parse. *)
+           "UPDATE operations SET source_json = '{' WHERE operation_id = 'kmsg-cc01'"
+         ; (* Begins like an id and is not one. *)
+           "UPDATE operations SET operation_id = 'kmsg-cd!1' WHERE operation_id = 'kmsg-cd01'"
+         ]);
+  let store = store_ok (Store.open_existing ~path) in
+  Fun.protect
+    ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result))
+    (fun () ->
+       check
+         id_prefix_match
+         "another submitter's unreadable row leaves the answer"
+         (one "kmsg-ca01")
+         (alice_asks store "kmsg-ca");
+       check
+         id_prefix_match
+         "a row whose stored id is not an id is not counted"
+         Store.No_counted_operation
+         (alice_asks store "kmsg-cd");
+       check
+         id_prefix_match
+         "a row whose source is not read is not counted"
+         (one "kmsg-ca01")
+         (alice_asks store "kmsg-c");
+       (* The rewritten row is one no other read accepts. *)
+       match Store.get store (id "kmsg-ca02") with
+       | Error (Store.Integrity_error _) -> ()
+       | Ok _ -> fail "a source that is not canonical JSON was read"
+       | Error error -> fail (Store.error_to_string error))
 ;;
 
 let () =
@@ -783,6 +874,8 @@ let () =
     [ ( "store"
       , [ test_case "an id beginning counts only the rows the test accepts" `Quick
             test_operations_beginning_with_counts_only_accepted_rows
+        ; test_case "an id beginning passes over rows it cannot read" `Quick
+            test_operations_beginning_with_passes_over_unreadable_rows
         ; test_case "interactive admission preserves cohort order atomically" `Quick test_interactive_admission_prioritizes_cohort_atomically
         ; test_case "batch atomic dispatch and identity settlement" `Quick test_batch_claim_freezes_inputs_and_settles_members
         ; test_case "batch restart and failed commit" `Quick test_batch_restart_and_commit_failure

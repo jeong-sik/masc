@@ -235,7 +235,16 @@ type id_prefix_match =
     row's stored source and must be pure: it runs inside the store call, as a
     {!batch_selector} does. The read stops at the second counted row. It is a
     lookup of the id index, not a way to name an operation: {!get} still takes
-    the whole id. *)
+    the whole id.
+
+    A row whose stored source or id cannot be read is passed over, neither
+    counted nor reported: this read never returns [Integrity_error]. {!get}
+    reports the integrity of the row it is asked for, and
+    {!inspect_durable_records} that of every row.
+
+    Every row in that key range is read until the second counted one, so the
+    time this takes grows with the number of ids that begin with [prefix],
+    counted or not. *)
 val operations_beginning_with
   :  t
   -> prefix:Operation.Operation_id.t

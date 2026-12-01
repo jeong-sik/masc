@@ -280,6 +280,9 @@ type _ command =
       -> (Keeper_meta_contract.keeper_meta option, error) result command
   | Exact_operation :
       Operation_id.t -> (Chat_operation.t option, error) result command
+  | Operations_beginning_with :
+      { prefix : Operation_id.t; counted : source:Yojson.Safe.t -> bool }
+      -> (Chat_operation_store.id_prefix_match, error) result command
   | Enter_direct_preparation : {operation_id:Operation_id.t;execution_digest:string;child:Keeper_interrupt_token.t} ->
       (unit,error) result command
   | Direct_preparation_wait : Operation_id.t ->
@@ -735,6 +738,7 @@ let answer : type response. response command -> answer = function
   | Exact_projection -> In_its_drain_step
   | Apply_meta _ -> In_its_drain_step
   | Exact_operation _ -> In_its_drain_step
+  | Operations_beginning_with _ -> In_its_drain_step
   | Enter_direct_preparation _ | Direct_preparation_wait _ | Wait_direct_preparation _ | Retry_direct_preparation _ -> In_its_drain_step
   | Direct_checkpoint _ -> In_its_drain_step
   | Begin_direct_input_response _ | Prepare_direct_input_response _ | Commit_direct_input_response _ -> In_its_drain_step
@@ -2473,6 +2477,13 @@ let start_impl
           in
           Eio.Promise.resolve resolve response;
           loop state
+        | Command (Operations_beginning_with { prefix; counted }, resolve) ->
+          let response =
+            run_operation_read t ~label:"find Keeper chat operations by id beginning" (fun () ->
+              Chat_operation_store.operations_beginning_with t.operation_store ~prefix ~counted)
+          in
+          Eio.Promise.resolve resolve response;
+          loop state
         | Command (Enter_direct_preparation {operation_id;execution_digest;child}, resolve) ->
           let response = match Atomic.get t.turn_in_flight,
               (Atomic.get t.operation_projection).running_operation_id with
@@ -3635,6 +3646,9 @@ let resume_direct_runtime_retry t ~operation_id ~observed =
   request t (Resume_direct_runtime_retry {operation_id; observed})
 
 let exact_operation t operation_id = request t (Exact_operation operation_id)
+
+let operations_beginning_with t ~prefix ~counted =
+  request t (Operations_beginning_with { prefix; counted })
 
 let failed_operations_at_start t = t.failed_at_start
 let complete_restart_settlement t ~prior_writers ~journal_terminal =

@@ -706,11 +706,84 @@ let test_inspections_beside_the_owner_never_fence_its_writes () =
     admissions
 ;;
 
+let id_prefix_match =
+  testable
+    (fun formatter -> function
+       | Store.No_counted_operation -> Format.pp_print_string formatter "none"
+       | Store.One_counted_operation operation_id ->
+         Format.fprintf formatter "one %s" (Id.to_string operation_id)
+       | Store.Several_counted_operations -> Format.pp_print_string formatter "several")
+    (fun left right ->
+       match left, right with
+       | Store.No_counted_operation, Store.No_counted_operation
+       | Store.Several_counted_operations, Store.Several_counted_operations -> true
+       | Store.One_counted_operation left, Store.One_counted_operation right ->
+         Id.equal left right
+       | ( ( Store.No_counted_operation
+           | Store.One_counted_operation _
+           | Store.Several_counted_operations )
+         , _ ) -> false)
+;;
+
+let test_operations_beginning_with_counts_only_accepted_rows () =
+  with_store "id-beginning" @@ fun _path store ->
+  List.iteri
+    (fun index (operation_id, submitter) ->
+       ignore
+         (Store.submit
+            store
+            ~now:(float_of_int index)
+            ~operation_id:(id operation_id)
+            ~source:(source submitter)
+            ~input:(input operation_id)
+          |> store_ok
+          |> accepted))
+    [ "kmsg-aa11", "alice"
+    ; "kmsg-aa11bb", "bob"
+    ; "kmsg-aa11cc", "alice"
+    ; "kmsg-aa12", "alice"
+    ; "kmsg-ab", "bob"
+    ; "other-1", "alice"
+    ];
+  (* A finished operation is still found. *)
+  ignore
+    (store_ok
+       (Store.cancel_queued store ~now:10.0 ~operation_id:(id "kmsg-aa11cc")));
+  let check_for submitter prefix expected =
+    check
+      id_prefix_match
+      (submitter ^ " asks " ^ prefix)
+      expected
+      (store_ok
+         (Store.operations_beginning_with
+            store
+            ~prefix:(id prefix)
+            ~counted:(fun ~source:stored ->
+              Yojson.Safe.equal stored (source submitter))))
+  in
+  let one operation_id = Store.One_counted_operation (id operation_id) in
+  check_for "alice" "j" Store.No_counted_operation;
+  check_for "alice" "kmsg-a" Store.Several_counted_operations;
+  check_for "alice" "kmsg-aa11" Store.Several_counted_operations;
+  check_for "alice" "kmsg-aa11b" Store.No_counted_operation;
+  check_for "alice" "kmsg-aa11c" (one "kmsg-aa11cc");
+  check_for "alice" "kmsg-aa11d" Store.No_counted_operation;
+  check_for "alice" "kmsg-aa12" (one "kmsg-aa12");
+  check_for "alice" "kmsg-ab" Store.No_counted_operation;
+  check_for "alice" "other-" (one "other-1");
+  check_for "alice" "z" Store.No_counted_operation;
+  (* Bob's row sits between two of Alice's, after one the test does not count. *)
+  check_for "bob" "kmsg-aa11" (one "kmsg-aa11bb");
+  check_for "bob" "kmsg-a" Store.Several_counted_operations
+;;
+
 let () =
   run
     "keeper-chat-operation-store"
     [ ( "store"
-      , [ test_case "interactive admission preserves cohort order atomically" `Quick test_interactive_admission_prioritizes_cohort_atomically
+      , [ test_case "an id beginning counts only the rows the test accepts" `Quick
+            test_operations_beginning_with_counts_only_accepted_rows
+        ; test_case "interactive admission preserves cohort order atomically" `Quick test_interactive_admission_prioritizes_cohort_atomically
         ; test_case "batch atomic dispatch and identity settlement" `Quick test_batch_claim_freezes_inputs_and_settles_members
         ; test_case "batch restart and failed commit" `Quick test_batch_restart_and_commit_failure
         ; test_case "priority preserves other producers, replay and running boundary" `Quick

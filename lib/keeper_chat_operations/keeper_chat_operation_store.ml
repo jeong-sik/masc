@@ -552,6 +552,47 @@ let list_failed store =
         else Error (Store_unavailable (sqlite_error store.db "read durable failed operations" rc)) in
       read [])
 ;;
+
+type id_prefix_match =
+  | No_counted_operation
+  | One_counted_operation of Id.t
+  | Several_counted_operations
+
+(* Ids that begin with [prefix] sit next to each other in key order, starting
+   at the first id not below [prefix]. The read starts there and ends at the
+   first id that does not begin with it, which marks the end of that key
+   range. *)
+let operations_beginning_with store ~prefix ~counted =
+  let* () = ensure_open store in
+  let operation = "read operations by id beginning" in
+  let prefix = Id.to_string prefix in
+  with_statement store.db ~operation
+    "SELECT operation_id, source_json FROM operations WHERE operation_id >= ? ORDER BY operation_id"
+    (fun stmt ->
+      let* () = bind_text store.db stmt ~operation:"bind operation id beginning" 1 prefix in
+      let rec read found =
+        let rc = Sqlite3.step stmt in
+        if rc = Sqlite3.Rc.DONE then Ok found
+        else if rc = Sqlite3.Rc.ROW then
+          let operation_id = Sqlite3.column_text stmt 0 in
+          if not (String.starts_with ~prefix operation_id) then Ok found
+          else
+            let* source = json_of_stored "source_json" (Sqlite3.column_text stmt 1) in
+            if not (counted ~source) then read found
+            else
+              match found with
+              | No_counted_operation ->
+                let* operation_id =
+                  Id.of_string operation_id
+                  |> Result.map_error (fun detail -> Integrity_error detail)
+                in
+                read (One_counted_operation operation_id)
+              | One_counted_operation _ | Several_counted_operations ->
+                Ok Several_counted_operations
+        else Error (Store_unavailable (sqlite_error store.db operation rc))
+      in
+      read No_counted_operation)
+;;
 let batch_operations store ~operation_id =
   let* () = ensure_open store in
   let* execution_id = batch_execution_with_db store.db operation_id in

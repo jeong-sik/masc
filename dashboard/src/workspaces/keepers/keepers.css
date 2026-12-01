@@ -411,6 +411,7 @@
 }
 
 .kp-hero-top {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -597,8 +598,14 @@
   color: var(--warn-fg);
 }
 
-.kp-meta-popover {
-  min-width: 240px;
+.kp-hero-text .pm-wrap {
+  position: static;
+}
+
+.kp-hero-top .kp-meta-popover {
+  width: min(26rem, 100%);
+  min-width: 0;
+  max-width: 100%;
   padding: var(--sp-2) var(--sp-3);
   gap: var(--sp-2);
 }
@@ -1878,76 +1885,15 @@ details[open] > .kp-sub-summary::before {
   }
 }
 
-.kp-diag-banner {
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-2);
-  background: var(--bg-2);
-  color: var(--fg-2);
-  font-size: var(--fs-12);
-  line-height: var(--lh-body);
-  min-width: 0;
-}
-
-.kp-diag-banner[data-tone="bad"] {
-  border-color: var(--err-fg);
-}
-
-.kp-diag-banner[data-tone="warn"] {
-  border-color: var(--warn-fg);
-}
-
-.kp-diag-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  cursor: pointer;
-  list-style: none;
-  font-weight: 500;
-  min-width: 0;
-}
-
-.kp-diag-summary::-webkit-details-marker {
-  display: none;
-}
-
-.kp-diag-summary:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--focus);
-  border-radius: var(--radius-sm);
-}
-
-.kp-diag-summary-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.kp-diag-chevron {
-  flex: none;
-  font-size: var(--fs-11);
-  color: var(--fg-3);
-  transition: transform var(--t-fast) var(--ease);
-}
-
-.kp-diag-banner[open] > .kp-diag-summary .kp-diag-chevron {
-  transform: rotate(90deg);
-}
-
 .kp-diag-body {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  max-height: 160px;
-  overflow-y: auto;
-  padding: var(--sp-2) var(--sp-3);
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-1);
-  min-width: 0;
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  color: var(--fg-2);
 }
 
 .kp-diag-row {

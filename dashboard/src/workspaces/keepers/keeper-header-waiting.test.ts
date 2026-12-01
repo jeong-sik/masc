@@ -5,7 +5,7 @@
 import 'preact/debug'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from 'htm/preact'
-import { cleanup, render } from '@testing-library/preact'
+import { cleanup, fireEvent, render } from '@testing-library/preact'
 import { KeeperHeader } from './keeper-header'
 import type { KeeperRosterItem, KeeperWaitingHead } from './types'
 
@@ -33,6 +33,7 @@ describe('the waiting rows of the Keeper header', () => {
       <${KeeperHeader} keeper=${keeper([queued('보드 이벤트 3건'), queued('멘션 1건')])} activeTab="chat"
         onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />
     `)
+    fireEvent.click(view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
     const rows = [...view.container.querySelectorAll('.kp-diag-lane-meta')].map((row) => row.firstElementChild?.textContent)
     expect(rows).toEqual(['보드 이벤트 3건', '멘션 1건'])
     expect(complaints.mock.calls.map((call) => String(call[0])).filter((said) => said.includes('same key'))).toEqual([])

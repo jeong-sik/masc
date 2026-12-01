@@ -741,6 +741,61 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await streamPromise.catch(() => {})
   })
 
+  it('sends the displayed conversation and keeps the draft when another tab starts one', async () => {
+    authSession.value = makeMaSession('worker')
+    let current = 'conv-first'
+    const posted: unknown[] = []
+    const turns: { message: string; outcome: 'answered'; text: string; model: string;
+      asked_at_ms: number; answered_at_ms: number }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/keepers') {
+        return jsonResponse({ keepers: [{ keeper_id: 'alpha', runtime_id: 'rt-claude-sonnet' }] })
+      }
+      if (url === '/api/v1/auth/provider-accounts') return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
+      if (url === '/api/v1/auth/keepers/conversation?keeper_id=alpha') {
+        return jsonResponse({
+          keeper_id: 'alpha', conversation_id: current, current_conversation_id: current, turns,
+          conversations: [{ conversation_id: current, provider_account_id: 'pa-claude-1', started_at_ms: 1_700_000_000_000 }],
+        })
+      }
+      if (url === '/api/v1/auth/keepers/turn' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { message: string; expected_conversation_id?: string | null }
+        posted.push(body)
+        if (body.expected_conversation_id !== current) {
+          return jsonResponse({ error: 'Current conversation changed.', code: 'conversation_changed' }, 409)
+        }
+        const text = 'Reply after confirming the new conversation'
+        const model = 'claude-sonnet-4-6'
+        turns.push({ message: body.message, outcome: 'answered', text, model,
+          asked_at_ms: 1_700_000_000_001, answered_at_ms: 1_700_000_000_002 })
+        return jsonResponse({ keeper_id: 'alpha', runtime_id: 'rt-claude-sonnet', model, text,
+          conversation_id: current, continued: true })
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`)
+    }))
+
+    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => expect(view.container.querySelector('[data-conversation-id="conv-first"]')).not.toBeNull())
+    current = 'conv-second'
+    const draft = 'Keep this draft'
+    const textarea = view.getByLabelText('개인 Keeper 메시지 입력') as HTMLTextAreaElement
+    fireEvent.input(textarea, { target: { value: draft } })
+    fireEvent.click(view.getByTestId('ma-send-turn-btn'))
+    await waitFor(() => {
+      expect(view.getByTestId('ma-turn-action-error').textContent).toContain('대화가 바뀌었어요')
+      expect(view.container.querySelector('[data-conversation-id="conv-second"]')).not.toBeNull()
+    })
+    expect(posted).toEqual([{ keeper_id: 'alpha', message: draft, expected_conversation_id: 'conv-first' }])
+    expect(turns).toHaveLength(0)
+    expect(textarea.value).toBe(draft)
+
+    fireEvent.click(view.getByTestId('ma-send-turn-btn'))
+    await waitFor(() => expect(view.container.textContent).toContain('Reply after confirming the new conversation'))
+    expect(posted[1]).toEqual({ keeper_id: 'alpha', message: draft, expected_conversation_id: 'conv-second' })
+    expect(textarea.value).toBe('')
+  })
+
   it('handles ephemeral turn replies, preserves draft on turn error with conversation re-read, and purges state across account switches', async () => {
     authSession.value = makeMaSession('worker', 'acct-alice', 'csrf-alice')
     let turnAttempt = 0
@@ -775,6 +830,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/turn') {
+        expect(JSON.parse(String(init?.body))).toHaveProperty('expected_conversation_id', null)
         turnAttempt += 1
         if (turnAttempt === 1) {
           return jsonResponse({ error: 'No quota left.', code: 'no_quota' }, 429)

@@ -327,7 +327,10 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
     setConfirmDeleteId(null)
 
     try {
-      const res = await sendPersonalKeeperTurnApi(targetKeeper, messageToSend, ctrl.signal)
+      const res = await sendPersonalKeeperTurnApi(targetKeeper, messageToSend, {
+        expectedConversationId: conversation?.current_conversation_id,
+        signal: ctrl.signal,
+      })
       if (
         !mountedRef.current
         || activeKeeperRef.current !== targetKeeper
@@ -342,6 +345,10 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
         setActionError(formatPersonalKeeperError(res.error, 'turn'))
+        if (res.error.code === 'conversation_changed') {
+          selectedConversationIdRef.current = null
+          setSelectedConversationId(null)
+        }
         if (res.error.kind !== 'unauthorized' && res.error.kind !== 'csrf_rejected') {
           await loadConversation(null)
         }

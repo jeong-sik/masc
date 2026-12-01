@@ -578,12 +578,29 @@ let split_pasted_words raw =
   loop 0 None;
   List.rev !words
 
+(* The files of every word, or none at all when one word is not a file. It stops
+   at the first word that is not one, so ordinary text costs one lookup a pass. *)
+let every_media_file words =
+  let rec resolve acc = function
+    | [] -> List.rev acc
+    | word :: rest -> (
+        match resolve_local_media_file word with
+        | Some path -> resolve (path :: acc) rest
+        | None -> [])
+  in
+  resolve [] words
+
+(* Finder copies several files as one path per line, spaces left as they are, so a
+   line is tried whole before the line is cut into words. *)
 let pasted_media_files raw =
-  match split_pasted_words raw with
-  | [] -> []
-  | words ->
-      let resolved = List.filter_map resolve_local_media_file words in
-      if List.compare_lengths resolved words = 0 then resolved else []
+  let lines =
+    List.filter
+      (fun line -> not (String.equal line ""))
+      (List.map String.trim (String.split_on_char '\n' raw))
+  in
+  match every_media_file lines with
+  | _ :: _ as files -> files
+  | [] -> every_media_file (split_pasted_words raw)
 
 let decode_attachment_ref json =
   let* id_opt = optional_nonblank_string json "id" in

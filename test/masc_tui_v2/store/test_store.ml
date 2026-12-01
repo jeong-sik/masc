@@ -25917,9 +25917,13 @@ let test_discord_reply_clipboard_image () =
         (discord_sent_ids request)
   | _ -> Alcotest.fail "expected exactly one clipboard upload"
 
+let with_discord_spaced_media_file f =
+  with_discord_media_file_named "masc tui spaced " f
+
 let test_discord_reply_refuses_several_pasted_paths () =
   with_discord_media_file @@ fun first ->
   with_discord_media_file @@ fun second ->
+  with_discord_spaced_media_file @@ fun spaced ->
   let form = discord_reply_form "see this" in
   List.iter
     (fun (label, text) ->
@@ -25934,33 +25938,56 @@ let test_discord_reply_refuses_several_pasted_paths () =
         (pasted.toast <> form.toast))
     [ ("two paths on one line", first ^ " " ^ second);
       ("two paths on two lines", first ^ "\n" ^ second);
-      ("two quoted paths", "'" ^ first ^ "' '" ^ second ^ "'") ];
-  let words, cmds = Update.step ~now:t0 form (Msg.Paste_text "some more words") in
-  Alcotest.(check int) "ordinary text starts no upload" 0
-    (List.length (discord_uploads cmds));
-  Alcotest.(check int) "and is still pasted into the reply"
-    (String.length "see this" + String.length "some more words")
-    (String.length (discord_field Discord_reply_store.Content words))
+      ("two quoted paths", "'" ^ first ^ "' '" ^ second ^ "'");
+      ("two paths with spaces on two lines", spaced ^ "\n" ^ first);
+      ("two paths with blank lines between", first ^ "\r\n\r\n" ^ spaced ^ "\n") ];
+  let one_with_spaces, cmds = Update.step ~now:t0 form (Msg.Paste_text spaced) in
+  (match discord_uploads cmds with
+   | [ (_, uploaded) ] ->
+       Alcotest.(check string) "one path with spaces is one file, not several"
+         spaced uploaded
+   | _ -> Alcotest.fail "one path with spaces must start exactly one upload");
+  Alcotest.(check (list string)) "and it waits on the form" [ "uploading" ]
+    (discord_form_files one_with_spaces);
+  List.iter
+    (fun (label, text) ->
+      let pasted, cmds = Update.step ~now:t0 form (Msg.Paste_text text) in
+      Alcotest.(check int) (label ^ " starts no upload") 0
+        (List.length (discord_uploads cmds));
+      Alcotest.(check (list string)) (label ^ " adds no file") []
+        (discord_form_files pasted);
+      Alcotest.(check int) (label ^ " is still pasted into the reply")
+        (String.length "see this" + String.length text)
+        (String.length (discord_field Discord_reply_store.Content pasted)))
+    [ ("ordinary text", "some more words");
+      ("a path and a line of text", first ^ "\nnot a file at all");
+      ("a line of text and a path", "not a file at all\n" ^ first) ]
 
 let test_pasted_media_files () =
   with_discord_media_file @@ fun first ->
-  let spaced = Filename.temp_file "masc tui spaced " ".png" in
-  Fun.protect
-    ~finally:(fun () -> Sys.remove spaced)
-    (fun () ->
-      Out_channel.with_open_bin spaced (fun channel ->
-          Out_channel.output_string channel "\x89PNG\r\n\x1a\n");
-      let escaped = String.concat "\\ " (String.split_on_char ' ' spaced) in
-      Alcotest.(check (list string)) "an escaped space stays inside its word"
-        [ spaced; first ]
-        (Wire_attachment.pasted_media_files (escaped ^ " " ^ first));
-      Alcotest.(check (list string)) "a quoted path stays one word"
-        [ spaced; first ]
-        (Wire_attachment.pasted_media_files ("'" ^ spaced ^ "' " ^ first));
-      Alcotest.(check (list string)) "one word that is no file makes it plain text"
-        [] (Wire_attachment.pasted_media_files (first ^ " more words"));
-      Alcotest.(check (list string)) "plain text names no file" []
-        (Wire_attachment.pasted_media_files "just words"))
+  with_discord_spaced_media_file @@ fun spaced ->
+  let escaped = String.concat "\\ " (String.split_on_char ' ' spaced) in
+  let files = Alcotest.(check (list string)) in
+  files "an escaped space stays inside its word" [ spaced; first ]
+    (Wire_attachment.pasted_media_files (escaped ^ " " ^ first));
+  files "a quoted path stays one word" [ spaced; first ]
+    (Wire_attachment.pasted_media_files ("'" ^ spaced ^ "' " ^ first));
+  files "a path with spaces left as they are is one line" [ spaced ]
+    (Wire_attachment.pasted_media_files spaced);
+  files "lines are read whole, spaces and all" [ spaced; first ]
+    (Wire_attachment.pasted_media_files (spaced ^ "\n" ^ first));
+  files "blank lines and CRLF between them are skipped" [ spaced; first ]
+    (Wire_attachment.pasted_media_files ("\n" ^ spaced ^ "\r\n\r\n" ^ first ^ "\n"));
+  files "a line that is no file makes it plain text" []
+    (Wire_attachment.pasted_media_files (spaced ^ "\nnot a file at all"));
+  files "so does one that is no file anywhere in the lines" []
+    (Wire_attachment.pasted_media_files ("not a file at all\n" ^ first));
+  files "one word that is no file makes it plain text" []
+    (Wire_attachment.pasted_media_files (first ^ " more words"));
+  files "plain text names no file" []
+    (Wire_attachment.pasted_media_files "just words");
+  files "blank text names no file" []
+    (Wire_attachment.pasted_media_files " \n\r\n ")
 
 let test_discord_reply_voice_message () =
   with_discord_media_file @@ fun path ->
@@ -26170,6 +26197,40 @@ let test_discord_reply_recovers_its_files () =
   let rewritten, _ = discord_posted (snd (discord_enter dropped)) in
   Alcotest.(check bool) "which go out as a new operation" false
     (snd (identity rewritten) = operation_id)
+
+let test_discord_reply_reconnect_then_drop () =
+  let open Wire_discord_reply in
+  with_discord_media_file @@ fun path ->
+  let a = discord_attachment 'a' in
+  let ready = discord_attached (discord_reply_form "see this") path a in
+  let sending, cmds = discord_enter ready in
+  let request, workspace = discord_posted cmds in
+  let target, operation_id = identity request in
+  let status = Status { target; operation_id } in
+  let unobserved =
+    discord_received sending request workspace
+      (Error (Msg.Transport Health.Timeout))
+  in
+  let checking, _ = discord_enter unobserved in
+  let absent =
+    discord_received checking status workspace (Error (discord_status_error 404))
+  in
+  Alcotest.(check bool) "before a reconnect the same operation is resent" true
+    (Discord_reply_store.can_resend (discord_attempt absent));
+  let renewed = { absent with epoch = Epoch.next absent.epoch } in
+  Alcotest.(check bool) "after a reconnect nothing can be resent" false
+    (Discord_reply_store.can_resend (discord_attempt renewed));
+  Alcotest.(check bool) "Enter then only reads the receipt" true
+    (fst (discord_posted (snd (discord_enter renewed))) = status);
+  Alcotest.(check bool) "and dropping it empties the form" true
+    (Discord_reply_store.discard_outcome (discord_attempt renewed)
+     = Some Discord_reply_store.Empties_form);
+  let dropped = discord_drop renewed in
+  Alcotest.(check bool) "the form takes a new reply" true
+    (Discord_reply_store.can_compose (discord_attempt dropped));
+  Alcotest.(check string) "with no text" ""
+    (discord_field Discord_reply_store.Content dropped);
+  Alcotest.(check (list string)) "and no file" [] (discord_form_files dropped)
 
 let test_discord_reply_source_and_receipt () =
   let open Wire_discord_reply in
@@ -26997,6 +27058,8 @@ let () =
             `Quick test_discord_reply_refuses_several_pasted_paths;
           Alcotest.test_case "a paste is a list of files only when every word is a file"
             `Quick test_pasted_media_files;
+          Alcotest.test_case "dropping after a reconnect empties the form" `Quick
+            test_discord_reply_reconnect_then_drop;
           Alcotest.test_case "a refused reply gives its text and files back" `Quick
             test_discord_reply_refused_keeps_the_reply;
           Alcotest.test_case "files survive a refusal and an unrecorded operation can be dropped"

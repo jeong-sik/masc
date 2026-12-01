@@ -107,9 +107,11 @@ val resolve_local_media_file : string -> string option
     magic bytes). *)
 
 val pasted_media_files : string -> string list
-(** Every file a paste names, split at line breaks and at unescaped, unquoted
-    spaces. Empty unless every word resolves like {!resolve_local_media_file}
-    does, so ordinary text is never taken for a list of files. *)
+(** Every file a paste names. Each non-blank line is tried as one whole path,
+    spaces included. When some line is not a file, the paste is cut at line
+    breaks and at unescaped, unquoted spaces and tried word by word. Empty
+    unless every piece resolves like {!resolve_local_media_file} does, so
+    ordinary text is never taken for a list of files. *)
 
 val decode_attachment_ref : Yojson.Safe.t -> (t, string) result
 (** Decode a canonical server [AttachmentRef] JSON object. *)

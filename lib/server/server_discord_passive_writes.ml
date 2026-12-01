@@ -1,5 +1,6 @@
 type scope =
   | All
+  | One of { conversation_id : string; message_id : string }
   | Before of { conversation_id : string; trigger_message_id : string }
 
 module Message = Map.Make (struct
@@ -47,19 +48,24 @@ let add ~base_path ~keeper_name ~conversation_id ~message_id run =
       pending.writes <- Message.add message { added = pending.added; run } pending.writes))
 ;;
 
-let includes scope (conversation, message_id) =
-  match scope with
-  | All -> true
-  | Before { conversation_id; trigger_message_id } ->
-    String.equal conversation conversation_id
-    && Keeper_passive_context.message_precedes_trigger ~trigger_message_id message_id
-;;
-
 let writes_through pending ~last ~scope =
   let writes = Stdlib.Mutex.protect lists_mutex (fun () -> pending.writes) in
-  Message.to_list writes
-  |> List.filter (fun (message, (write : write)) ->
-    write.added <= last && includes scope message)
+  let selected =
+    match scope with
+    | All -> Message.to_list writes
+    | One { conversation_id; message_id } ->
+      let key = conversation_id, message_id in
+      (match Message.find_opt key writes with
+       | None -> []
+       | Some write -> [ key, write ])
+    | Before { conversation_id; trigger_message_id } ->
+      Message.to_list writes
+      |> List.filter (fun ((conversation, message_id), _) ->
+        String.equal conversation conversation_id
+        && Keeper_passive_context.message_precedes_trigger ~trigger_message_id message_id)
+  in
+  selected
+  |> List.filter (fun (_, (write : write)) -> write.added <= last)
   |> List.sort (fun (_, (a : write)) (_, (b : write)) -> Int.compare a.added b.added)
 ;;
 

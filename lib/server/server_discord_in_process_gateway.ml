@@ -1063,6 +1063,7 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(author_id : string) ~(author_name : string option)
       ~guild_nickname
       ~author_is_user_message
+      ~attention_recorded
       ~(raw_content : string)
       ~(resolved_mentions : Discord_gateway_state.resolved_mention list)
       ~(bot_user_id : string option)
@@ -1077,12 +1078,16 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
       Discord_observability.record_ambient outcome;
       Ok ()
     | Ok { content; conversation; thread_id = _; display_name } ->
-      ignore
-        (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
-           ~conversation ~message_id ~author_id ~author_name ~display_name
-           ~content ~mentions_bot:false ~author_is_user_message ~route:"passive"
-           ~urgency:Keeper_external_attention.Ambient
-         : string option);
+      (* Retries reuse evidence from this admission even after the attention
+         log's bounded duplicate search has advanced past it. *)
+      if not !attention_recorded then
+        attention_recorded :=
+          Option.is_some
+            (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
+               ~conversation ~message_id ~author_id ~author_name ~display_name
+               ~content ~mentions_bot:false ~author_is_user_message ~route:"passive"
+               ~urgency:Keeper_external_attention.Ambient);
+
       let stored =
         let open Result.Syntax in
         let* request_id =
@@ -1224,6 +1229,7 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
            (* Listed on this path, before the next event, and not written on it:
               see [Server_discord_passive_writes]. *)
            let conversation_id = discord_conversation_id ~guild_id ~channel_id in
+           let attention_recorded = ref false in
            Server_discord_passive_writes.add ~base_path:base_dir ~keeper_name
              ~conversation_id ~message_id
              (fun () ->
@@ -1231,20 +1237,18 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
                   handle_passive ~resolution ~base_dir ~channel_id ~guild_id
                     ~message_id ~author_id ~author_name ~guild_nickname
                     ~raw_content ~resolved_mentions ~bot_user_id ~attachments
-                    ~author_is_user_message ()));
+                    ~author_is_user_message ~attention_recorded ()));
            submit_ingress
              ingress
              ~lane
              ~event_id:{ source = "discord_passive"; opaque_id = message_id }
              (fun () ->
-                match
-                  Server_discord_passive_writes.write_pending ~base_path:base_dir
-                    ~keeper_name ~scope:All
-                with
-                | Error _ -> ()
-                | Ok () ->
-                  (* A name not on file is learned after the write. *)
-                  ignore (resolve_channel_name ~base_dir ~channel_id : string option))
+                ignore
+                  (Server_discord_passive_writes.write_pending ~base_path:base_dir
+                     ~keeper_name ~scope:(One { conversation_id; message_id })
+                    : (unit, string) result);
+                (* A name not on file is learned after the write attempt. *)
+                ignore (resolve_channel_name ~base_dir ~channel_id : string option))
          | Channel_gate_discord_binding.Wake ->
            submit_ingress
              ingress

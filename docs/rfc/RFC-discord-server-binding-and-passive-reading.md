@@ -121,8 +121,8 @@ conversation and Keeper resolved for the trigger. The trigger's own Discord
 message id is the upper bound: a passive row is eligible when its message is
 older than the trigger's. Message IDs order by creation time. The gateway
 loop is shared by every Keeper. Transcript appends may need to rebuild an evicted provenance index, so the loop registers the write before
-it takes its next event. The Keeper's ingress lane attempts pending writes
-while a triggered turn attempts the writes for its conversation before its
+it takes its next event. Each ingress callback attempts its own message.
+A triggered turn attempts the writes for its conversation before its
 own message. A failed write stays pending for retry. A new trigger with an
 eligible unresolved write receives an unread-context notice. The pending
 list is process-local, so a restart can still lose a message whose transcript

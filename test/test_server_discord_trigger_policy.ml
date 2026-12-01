@@ -1021,6 +1021,35 @@ let test_a_trigger_retries_a_failed_passive_append () =
         (plain_message ~content:"kept after write failure" ~channel_id:"C123"
            ~message_id:"9300" ());
       fun () ->
+        let attention () =
+          Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna"
+        in
+        let original =
+          match attention () with
+          | [ Keeper_external_attention.Recorded item ] -> item
+          | _ -> fail "the failed append still leaves one attention record"
+        in
+        let dedupe_key =
+          Keeper_external_attention.discord_message_dedupe_key
+            ~conversation_id:original.conversation.conversation_id ~message_id:"9302"
+        in
+        let filler =
+          { original with
+            event_id = Keeper_external_attention.event_id_of_dedupe_key dedupe_key
+          ; dedupe_key
+          ; external_message =
+              Option.map
+                (fun (message : Keeper_external_attention.external_message_ref) ->
+                  { message with message_id = "9302" })
+                original.external_message
+          ; content_preview =
+              String.make (Keeper_external_attention.dedup_window_bytes + 1) 'x'
+          }
+        in
+        (match Keeper_external_attention.record ~base_path:base_dir filler with
+         | `Recorded -> ()
+         | `Duplicate _ -> fail "the filler was already recorded"
+         | `Error detail -> fail detail);
         Unix.rmdir path;
         G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
           ~dispatch_for_delivery ~base_dir
@@ -1035,7 +1064,15 @@ let test_a_trigger_retries_a_failed_passive_append () =
             | Keeper_chat_store.Passive_row -> stored.external_message_id
             | Keeper_chat_store.Conversation -> None)
         in
-        check (list string) "the retry commits exactly one passive row" [ "9300" ] passive_ids)
+        check (list string) "the retry commits exactly one passive row" [ "9300" ] passive_ids;
+        let original_records =
+          List.filter
+            (fun (Keeper_external_attention.Recorded item) ->
+              String.equal item.event_id original.event_id)
+            (attention ())
+        in
+        check int "retry reuses the original attention beyond the dedup window" 1
+          (List.length original_records))
 
 module Gw = Discord_gateway_state
 

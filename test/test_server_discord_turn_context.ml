@@ -662,6 +662,7 @@ let test_a_failed_write_is_retried_without_hiding_other_conversations () =
   let base_path = "/passive-writes/failing" in
   let ran = ref [] in
   let unavailable = ref true in
+  let attempts = ref 0 in
   let add conversation_id message_id run =
     Server_discord_passive_writes.add ~base_path ~keeper_name
       ~conversation_id ~message_id run
@@ -673,7 +674,9 @@ let test_a_failed_write_is_retried_without_hiding_other_conversations () =
   let drain scope =
     Server_discord_passive_writes.write_pending ~base_path ~keeper_name ~scope
   in
-  add "one" "10" (fun () -> if !unavailable then Error "disk full" else mark "retry" ());
+  add "one" "10" (fun () ->
+    incr attempts;
+    if !unavailable then Error "disk full" else mark "retry" ());
   add "one" "10" (mark "duplicate");
   add "one" "11" (mark "next");
   add "two" "10" (mark "other conversation");
@@ -682,6 +685,11 @@ let test_a_failed_write_is_retried_without_hiding_other_conversations () =
    | Error detail -> check string "the eligible failure is visible" "disk full" detail
    | Ok () -> fail "the eligible failure disappeared");
   check (list string) "only eligible writes ran" [ "next" ] (List.rev !ran);
+  add "one" "31" (mark "new ingress");
+  (match drain (One { conversation_id = "one"; message_id = "31" }) with
+   | Error detail -> fail detail
+   | Ok () -> ());
+  check int "a new ingress callback attempts only its own message" 1 !attempts;
   (match drain (Before { conversation_id = "two"; trigger_message_id = "20" }) with
    | Error detail -> fail detail
    | Ok () -> ());
@@ -690,7 +698,7 @@ let test_a_failed_write_is_retried_without_hiding_other_conversations () =
    | Error detail -> fail detail
    | Ok () -> ());
   check (list string) "the failed write is retried once and other writes keep their scope"
-    [ "next"; "other conversation"; "retry"; "newer message" ] (List.rev !ran)
+    [ "next"; "new ingress"; "other conversation"; "retry"; "newer message" ] (List.rev !ran)
 ;;
 
 let test_unfinished_write_marks_new_context_unread () =

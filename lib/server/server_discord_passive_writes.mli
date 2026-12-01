@@ -7,6 +7,7 @@
 
 type scope =
   | All
+  | One of { conversation_id : string; message_id : string }
   | Before of { conversation_id : string; trigger_message_id : string }
 
 val add :

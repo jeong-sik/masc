@@ -41,6 +41,20 @@ val replay :
     the redaction it has now: a secret registered for the keeper after the
     turn is redacted here and was not on the live wire. *)
 
+val projection_before :
+  redact_text:(string -> string) ->
+  seq:int ->
+  Keeper_chat_event_log.journaled_event list ->
+  Server_keeper_chat_agui_projection.t
+(** The projection after every entry before [seq]: what a live projection
+    whose next event is [seq] continues from, so its frames are the ones a
+    replay of the whole journal gives that event. A turn a restart cut stays
+    open in it, and the next [Run_started] closes its items
+    (RFC-agui-1-0-conformance D2 「끊긴 item」). Entries at or after [seq]
+    are left out, so a journal read after the next turn began appending
+    gives the same state. The state holds no attachment meta, so the store
+    is not read. *)
+
 val open_item_ends :
   ?base_path:string ->
   redact_text:(string -> string) ->

@@ -2906,6 +2906,53 @@ let operation_wire_projection_mode_of_channel = function
   | Keeper_continuation_channel.Keeper _ -> On_publish_projects
   | Keeper_continuation_channel.Unrouted _ -> No_observer_projection
 
+(* What [read] makes of an operation's journal, or [none] after a warning
+   naming [reader] when the journal cannot be read or [read] raises. A
+   missing journal is an operation with nothing journaled yet: [none], with
+   no warning. Never raises but for cancellation. *)
+let from_journal ~base_path ~keeper_name ~operation_id ~reader ~none read =
+  let path =
+    Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name ~operation_id
+  in
+  let skipped detail =
+    Log.Keeper.warn "keeper chat %s skipped operation=%s: %s" reader operation_id detail;
+    none
+  in
+  match Keeper_chat_event_log.read_journal_path_result path with
+  | Error Keeper_chat_event_log.Journal_missing -> none
+  | Error (Journal_unreadable detail | Journal_corrupt detail) -> skipped detail
+  | Error (Journal_unsupported_version version) ->
+      skipped (Keeper_chat_event_log.version_mismatch_to_string version)
+  | Ok entries ->
+    (match read entries with
+     | value -> value
+     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+     | exception exn -> skipped (Printexc.to_string exn))
+;;
+
+(* The keeper's redaction now, as a replay applies it. *)
+let current_redaction ~base_path ~keeper_name =
+  Keeper_secret_redaction.redact_text
+    (Keeper_secret_redaction.snapshot ~base_path ~keeper_name)
+
+(* The projection each member's live projection starts from for a turn
+   whose first event is [first_seq]: its journal before it, folded as a
+   replay folds it. A turn a restart cut left its items open; the new turn's
+   Run_started then closes them live with the replay's frames and positions
+   (RFC-agui-1-0-conformance D2 「끊긴 item」). Both live paths start here:
+   the on-publish observer projection and the Dashboard and Gate adapter.
+   The journal holds public content, which the live projections also
+   project, so the fold redacts nothing more. *)
+let resumed_projections ~base_path ~keeper_name ~first_seq member_ids =
+  List.map
+    (fun member_id ->
+      ( member_id
+      , from_journal ~base_path ~keeper_name
+          ~operation_id:(Keeper_chat_operation.Operation_id.to_string member_id)
+          ~reader:"live projection resume" ~none:Server_keeper_chat_agui_projection.initial
+          (Server_keeper_chat_replay.projection_before ~redact_text:Fun.id ~seq:first_seq) ))
+    member_ids
+
 let project_and_emit_operation_member ~base_path ~keeper_name ~redact_text ~seq ~ts
     ~member_id projection event =
   let member_event =
@@ -2936,8 +2983,7 @@ let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
     ref
       (match projection_mode with
        | On_publish_projects ->
-         List.map (fun (member_id, _) ->
-           member_id, Server_keeper_chat_agui_projection.initial) journals
+         resumed_projections ~base_path ~keeper_name ~first_seq (List.map fst journals)
        | Adapter_projects | No_observer_projection -> [])
   in
   let emit_to_observers ~seq ~ts public_event =
@@ -3107,7 +3153,8 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                    if is_terminal && not terminal_seen then settle_delivery (Ok ());
                    loop ~terminal_seen:(terminal_seen || is_terminal) projections
                  in
-                 loop ~terminal_seen:false (List.map (fun id -> id, Server_keeper_chat_agui_projection.initial) member_ids))
+                 loop ~terminal_seen:false
+                   (resumed_projections ~base_path ~keeper_name ~first_seq member_ids))
              | Keeper_continuation_channel.Discord { channel_id; reply_to_message_id; _ } ->
                (match Env_config_discord.bot_token_opt () with
                 | Some token ->
@@ -3326,38 +3373,13 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
   | execution -> execution
 ;;
 
-(* What [frames] makes of an operation's journal under the keeper's
-   redaction now, or [] after a warning naming [reader] when the journal
-   cannot be read or [frames] raises. A missing journal is an operation with
-   nothing journaled yet, and is silent. Never raises but for cancellation. *)
-let from_journal ~base_path ~keeper_name ~operation_id ~reader frames =
-  let path =
-    Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name ~operation_id
-  in
-  let skipped detail =
-    Log.Keeper.warn "keeper chat %s skipped operation=%s: %s" reader operation_id detail;
-    []
-  in
-  match Keeper_chat_event_log.read_journal_path_result path with
-  | Error Keeper_chat_event_log.Journal_missing -> []
-  | Error (Journal_unreadable detail | Journal_corrupt detail) -> skipped detail
-  | Error (Journal_unsupported_version version) ->
-      skipped (Keeper_chat_event_log.version_mismatch_to_string version)
-  | Ok entries ->
-    (match
-       let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-       frames ~redact_text:(Keeper_secret_redaction.redact_text redaction) entries
-     with
-     | frames -> frames
-     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-     | exception exn -> skipped (Printexc.to_string exn))
-;;
-
 let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
   from_journal ~base_path ~keeper_name ~operation_id
     ~reader:("replay since_seq=" ^ Server_keeper_chat_replay.resume_to_string resume)
-    (fun ~redact_text entries ->
-      Server_keeper_chat_replay.replay ~base_path ~redact_text ~resume entries)
+    ~none:[]
+    (fun entries ->
+      Server_keeper_chat_replay.replay ~base_path
+        ~redact_text:(current_redaction ~base_path ~keeper_name) ~resume entries)
 ;;
 
 (* The thread every Keeper chat run names: the one the response head names. *)
@@ -3401,9 +3423,10 @@ let operation_run_close ~base_path ~keeper_name (operation : Keeper_chat_operati
       let item_ends =
         from_journal ~base_path ~keeper_name
           ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation.operation_id)
-          ~reader:"run end item close"
-          (fun ~redact_text entries ->
-            Server_keeper_chat_replay.open_item_ends ~base_path ~redact_text
+          ~reader:"run end item close" ~none:[]
+          (fun entries ->
+            Server_keeper_chat_replay.open_item_ends ~base_path
+              ~redact_text:(current_redaction ~base_path ~keeper_name)
               ~timestamp:completed_at entries)
       in
       { item_ends; run_end })
@@ -3429,8 +3452,19 @@ let publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq
     turn_failure_seq;
   Option.iter
     (fun { item_ends; run_end } ->
-      List.iter (publish None) item_ends;
-      publish None run_end)
+      let close = item_ends @ [ run_end ] in
+      (* Every live sink takes the whole close before any observer does. A
+         live push suspends nowhere (a Stdlib mutex, then a pump push within
+         its reserved capacity), so no heartbeat end, which carries the same
+         item ends, comes between an item's end and the run's end. Observer
+         fan-out runs external callbacks and goes after. *)
+      List.iter
+        (publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position:None)
+        close;
+      List.iter
+        (fun event ->
+          Keeper_chat_broadcast.operation_event ~keeper_name ~operation_id ~position:None ~event)
+        close)
     (operation_run_close ~base_path ~keeper_name operation)
 
 (* The Owner supplies the committed batch. Looking it up through admission

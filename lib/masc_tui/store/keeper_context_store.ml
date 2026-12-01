@@ -40,6 +40,14 @@ type prompt_blocks_mode =
   | Prompt_mode_system_prompt
   | Prompt_mode_assembled
 
+type prompt_diff_line_tone =
+  | Diff_tone_header
+  | Diff_tone_hunk
+  | Diff_tone_added
+  | Diff_tone_removed
+  | Diff_tone_context
+  | Diff_tone_meta
+
 type logs_subview =
   | Logs_metrics
   | Logs_sandbox
@@ -491,6 +499,284 @@ let block_text_in_capture (capture : Wire_keeper_context.prompt_capture)
             && Int.equal capture.pc_absolute_turn record.absolute_turn
           then Block_text_rewritten c.pcb_text
           else Block_text_differs)
+
+let format_bytes_short n =
+  Format_val.format_value Format_val.Bytes (float_of_int (Int.max 0 n))
+
+let format_signed_bytes delta =
+  if delta > 0 then "+" ^ format_bytes_short delta
+  else if delta < 0 then "-" ^ format_bytes_short (-delta)
+  else "0 B"
+
+let destination_short = function
+  | Wire_keeper_context.Dest_system_prompt -> "sys"
+  | Wire_keeper_context.Dest_extra_context -> "ctx"
+
+let append_hunk_rows acc (hunks : Wire_keeper_context.prompt_diff_hunk list) =
+  List.fold_left
+    (fun acc (h : Wire_keeper_context.prompt_diff_hunk) ->
+      let hdr =
+        Printf.sprintf "@@ -%d,%d +%d,%d @@" h.pdh_old_start h.pdh_old_count
+          h.pdh_new_start h.pdh_new_count
+      in
+      let acc = (Diff_tone_hunk, hdr) :: acc in
+      List.fold_left
+        (fun acc -> function
+          | Wire_keeper_context.Diff_context { old_line; new_line; text } ->
+              ( Diff_tone_context
+              , Printf.sprintf "%4d %4d   %s" old_line new_line text )
+              :: acc
+          | Wire_keeper_context.Diff_removed { old_line; text } ->
+              (Diff_tone_removed, Printf.sprintf "%4d      - %s" old_line text)
+              :: acc
+          | Wire_keeper_context.Diff_added { new_line; text } ->
+              (Diff_tone_added, Printf.sprintf "     %4d + %s" new_line text)
+              :: acc)
+        acc h.pdh_lines)
+    acc hunks
+
+let carrier_status_summary ~lang ~name = function
+  | Wire_keeper_context.Carrier_both_absent ->
+      Say.resolve lang
+        (Say.make
+           ~ko:(Printf.sprintf "%s: 양쪽 턴 모두 없음" name)
+           ~en:(Printf.sprintf "%s: absent in both turns" name))
+  | Wire_keeper_context.Carrier_same { bytes; _ } ->
+      Say.resolve lang
+        (Say.make
+           ~ko:(Printf.sprintf "%s: 동일 (%s)" name (format_bytes_short bytes))
+           ~en:(Printf.sprintf "%s: unchanged (%s)" name (format_bytes_short bytes)))
+  | Wire_keeper_context.Carrier_added { to_bytes; added_lines; _ } ->
+      Say.resolve lang
+        (Say.make
+           ~ko:
+             (Printf.sprintf "%s: 추가 (+%s, +%d줄)" name
+                (format_bytes_short to_bytes) added_lines)
+           ~en:
+             (Printf.sprintf "%s: added (+%s, +%d lines)" name
+                (format_bytes_short to_bytes) added_lines))
+  | Wire_keeper_context.Carrier_removed { from_bytes; removed_lines; _ } ->
+      Say.resolve lang
+        (Say.make
+           ~ko:
+             (Printf.sprintf "%s: 삭제 (-%s, -%d줄)" name
+                (format_bytes_short from_bytes) removed_lines)
+           ~en:
+             (Printf.sprintf "%s: removed (-%s, -%d lines)" name
+                (format_bytes_short from_bytes) removed_lines))
+  | Wire_keeper_context.Carrier_changed
+      { delta_bytes; added_lines; removed_lines; _ } ->
+      Say.resolve lang
+        (Say.make
+           ~ko:
+             (Printf.sprintf "%s: 변경 (%s, +%d/-%d줄)" name
+                (format_signed_bytes delta_bytes) added_lines removed_lines)
+           ~en:
+             (Printf.sprintf "%s: changed (%s, +%d/-%d lines)" name
+                (format_signed_bytes delta_bytes) added_lines removed_lines))
+
+let block_diff_id = function
+  | Wire_keeper_context.Block_diff_added { id; _ }
+  | Wire_keeper_context.Block_diff_removed { id; _ }
+  | Wire_keeper_context.Block_diff_changed { id; _ }
+  | Wire_keeper_context.Block_diff_unchanged { id; _ } ->
+      id
+
+let format_prompt_diff_rows ~lang ~selected_block
+    (diff : Wire_keeper_context.prompt_diff) =
+  let s = diff.pd_summary in
+  let acc =
+    [
+      ( Diff_tone_header
+      , Printf.sprintf "%s -> %s · %s (+%d -%d ~%d =%d)" diff.pd_from_turn_ref
+          diff.pd_to_turn_ref
+          (format_signed_bytes s.pds_delta_bytes)
+          s.pds_blocks_added s.pds_blocks_removed s.pds_blocks_changed
+          s.pds_blocks_unchanged );
+    ]
+  in
+  let acc =
+    match selected_block with
+    | None -> acc
+    | Some bid -> (
+        let found =
+          List.find_opt
+            (fun bd -> Prompt_block_id.equal (block_diff_id bd) bid)
+            diff.pd_blocks
+        in
+        match found with
+        | None ->
+            ( Diff_tone_meta
+            , Say.resolve lang
+                (Say.make ~ko:"선택한 블록은 이 비교 결과에 없어요."
+                   ~en:"Selected block is not present in this diff.") )
+            :: acc
+        | Some (Wire_keeper_context.Block_diff_unchanged { bytes; destination; _ })
+          ->
+            ( Diff_tone_meta
+            , Say.resolve lang
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf "변경 없음 · %s · %s (SHA-256 동일)"
+                        (format_bytes_short bytes)
+                        (destination_short destination))
+                   ~en:
+                     (Printf.sprintf "Unchanged · %s · %s (SHA-256 identical)"
+                        (format_bytes_short bytes)
+                        (destination_short destination))) )
+            :: acc
+        | Some
+            (Wire_keeper_context.Block_diff_added
+               { to_bytes; to_destination; added_lines; hunks; _ }) ->
+            let acc =
+              ( Diff_tone_added
+              , Say.resolve lang
+                  (Say.make
+                     ~ko:
+                       (Printf.sprintf "추가됨 · +%s · %s · +%d줄"
+                          (format_bytes_short to_bytes)
+                          (destination_short to_destination) added_lines)
+                     ~en:
+                       (Printf.sprintf "Added · +%s · %s · +%d lines"
+                          (format_bytes_short to_bytes)
+                          (destination_short to_destination) added_lines)) )
+              :: acc
+            in
+            append_hunk_rows acc hunks
+        | Some
+            (Wire_keeper_context.Block_diff_removed
+               { from_bytes; from_destination; removed_lines; hunks; _ }) ->
+            let acc =
+              ( Diff_tone_removed
+              , Say.resolve lang
+                  (Say.make
+                     ~ko:
+                       (Printf.sprintf "삭제됨 · -%s · %s · -%d줄"
+                          (format_bytes_short from_bytes)
+                          (destination_short from_destination) removed_lines)
+                     ~en:
+                       (Printf.sprintf "Removed · -%s · %s · -%d lines"
+                          (format_bytes_short from_bytes)
+                          (destination_short from_destination) removed_lines)) )
+              :: acc
+            in
+            append_hunk_rows acc hunks
+        | Some
+            (Wire_keeper_context.Block_diff_changed
+               {
+                 from_bytes;
+                 to_bytes;
+                 delta_bytes;
+                 from_destination;
+                 to_destination;
+                 added_lines;
+                 removed_lines;
+                 hunks;
+                 _;
+               }) ->
+            let dest_note =
+              if
+                Wire_keeper_context.equal_prompt_block_destination
+                  from_destination to_destination
+              then destination_short to_destination
+              else
+                Printf.sprintf "%s->%s"
+                  (destination_short from_destination)
+                  (destination_short to_destination)
+            in
+            let acc =
+              ( Diff_tone_meta
+              , Say.resolve lang
+                  (Say.make
+                     ~ko:
+                       (Printf.sprintf "변경됨 · %s -> %s (%s) · %s · +%d/-%d줄"
+                          (format_bytes_short from_bytes)
+                          (format_bytes_short to_bytes)
+                          (format_signed_bytes delta_bytes)
+                          dest_note added_lines removed_lines)
+                     ~en:
+                       (Printf.sprintf
+                          "Changed · %s -> %s (%s) · %s · +%d/-%d lines"
+                          (format_bytes_short from_bytes)
+                          (format_bytes_short to_bytes)
+                          (format_signed_bytes delta_bytes)
+                          dest_note added_lines removed_lines)) )
+              :: acc
+            in
+            if hunks = [] then
+              ( Diff_tone_meta
+              , Say.resolve lang
+                  (Say.make ~ko:"본문은 동일하며 배치 위치만 바뀌었어요."
+                     ~en:"Text identical; only destination partition changed.") )
+              :: acc
+            else append_hunk_rows acc hunks)
+  in
+  let other_changes =
+    List.filter
+      (fun bd ->
+        let is_selected =
+          match selected_block with
+          | Some bid -> Prompt_block_id.equal (block_diff_id bd) bid
+          | None -> false
+        in
+        (not is_selected)
+        &&
+        match bd with
+        | Wire_keeper_context.Block_diff_unchanged _ -> false
+        | Wire_keeper_context.Block_diff_added _
+        | Wire_keeper_context.Block_diff_removed _
+        | Wire_keeper_context.Block_diff_changed _ ->
+            true)
+      diff.pd_blocks
+  in
+  let acc =
+    if other_changes = [] then acc
+    else
+      let acc =
+        ( Diff_tone_header
+        , Say.resolve lang
+            (Say.make ~ko:"── 이 턴 비교의 다른 변경 블록 ──"
+               ~en:"── Other changed blocks in this diff ──") )
+        :: (Diff_tone_meta, "") :: acc
+      in
+      List.fold_left
+        (fun acc -> function
+          | Wire_keeper_context.Block_diff_added { id; to_bytes; added_lines; _ }
+            ->
+              ( Diff_tone_added
+              , Printf.sprintf "+ %s (+%s, +%d)"
+                  (Prompt_block_id.to_string id)
+                  (format_bytes_short to_bytes)
+                  added_lines )
+              :: acc
+          | Wire_keeper_context.Block_diff_removed
+              { id; from_bytes; removed_lines; _ } ->
+              ( Diff_tone_removed
+              , Printf.sprintf "- %s (-%s, -%d)"
+                  (Prompt_block_id.to_string id)
+                  (format_bytes_short from_bytes)
+                  removed_lines )
+              :: acc
+          | Wire_keeper_context.Block_diff_changed
+              { id; delta_bytes; added_lines; removed_lines; _ } ->
+              ( Diff_tone_meta
+              , Printf.sprintf "~ %s (%s, +%d/-%d)"
+                  (Prompt_block_id.to_string id)
+                  (format_signed_bytes delta_bytes)
+                  added_lines removed_lines )
+              :: acc
+          | Wire_keeper_context.Block_diff_unchanged _ -> acc)
+        acc other_changes
+  in
+  let acc =
+    ( Diff_tone_meta
+    , carrier_status_summary ~lang ~name:"extra_context" diff.pd_assembled )
+    :: ( Diff_tone_meta
+       , carrier_status_summary ~lang ~name:"system_prompt"
+           diff.pd_system_prompt )
+    :: (Diff_tone_meta, "") :: acc
+  in
+  List.rev acc
 
 type prompt_blocks_layout = {
   pb_header : Rect.t;

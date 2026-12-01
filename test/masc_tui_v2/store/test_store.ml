@@ -20380,6 +20380,119 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
     (has_get
        (is_prompt_diff_pair ~from_ref:"tr-900#89" ~to_ref:"tr-900#90")
        cmds_after_400);
+  (* 4c. Keymap Space cycles prompt_blocks_mode; w enters diff mode and cycles
+     compare_turn_ref; format_prompt_diff_rows emits typed tone rows. *)
+  let m_with_idx =
+    {
+      m_blocks with
+      keeper_context =
+        Keeper_context_store.apply_prompt_captures ~observed_at:t1 ~keeper
+          idx_3 m_blocks.keeper_context;
+    }
+  in
+  let m_w_from_text, cmds_w_from_text =
+    Update_actions.execute_action ~now:t1 m_with_idx Keymap.Cycle_time_window
+  in
+  Alcotest.(check bool) "w from Block Text enters Prompt_mode_block_diff" true
+    (Keeper_context_store.equal_prompt_blocks_mode
+       (Keeper_context_store.get_keeper ~keeper m_w_from_text.keeper_context)
+         .prompt_blocks_mode
+       Keeper_context_store.Prompt_mode_block_diff);
+  Alcotest.(check bool) "w from Block Text fetches prompt-diff for cycled base"
+    true
+    (has_get
+       (is_prompt_diff_pair ~from_ref:"tr-900#88" ~to_ref:"tr-900#90")
+       cmds_w_from_text);
+  let m_space, cmds_space =
+    Update_actions.execute_action ~now:t1 m_with_idx Keymap.Toggle_expand
+  in
+  Alcotest.(check bool) "Space enters Prompt_mode_block_diff" true
+    (Keeper_context_store.equal_prompt_blocks_mode
+       (Keeper_context_store.get_keeper ~keeper m_space.keeper_context)
+         .prompt_blocks_mode
+       Keeper_context_store.Prompt_mode_block_diff);
+  Alcotest.(check bool) "Space entering diff mode requests prompt-diff" true
+    (has_get
+       (is_prompt_diff_pair ~from_ref:"tr-900#89" ~to_ref:"tr-900#90")
+       cmds_space);
+  let m_base, cmds_base =
+    Update_actions.execute_action ~now:t1 m_space Keymap.Cycle_time_window
+  in
+  Alcotest.(check (option string)) "w cycles compare_turn_ref to older capture"
+    (Some "tr-900#88")
+    (Keeper_context_store.effective_compare_turn_ref
+       (Keeper_context_store.get_keeper ~keeper m_base.keeper_context));
+  Alcotest.(check bool) "w requests prompt-diff for new compare base" true
+    (has_get
+       (is_prompt_diff_pair ~from_ref:"tr-900#88" ~to_ref:"tr-900#90")
+       cmds_base);
+  let sample_diff =
+    let sha_a =
+      "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    in
+    let sha_b =
+      "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7"
+    in
+    match
+      Wire_keeper_context.decode_prompt_diff
+        (Yojson.Safe.from_string
+           (Printf.sprintf
+              {|{"schema":"masc.prompt-diff.v1","keeper":"alpha",
+                 "from_turn_ref":"tr-900#89","to_turn_ref":"tr-900#90",
+                 "from_captured_at":1.0,"to_captured_at":2.0,
+                 "summary":{"from_total_bytes":10,"to_total_bytes":5,"delta_bytes":-5,
+                            "blocks_added":0,"blocks_removed":1,"blocks_changed":1,"blocks_unchanged":0},
+                 "blocks":[
+                   {"status":"changed","id":"dynamic_context","from_bytes":5,"to_bytes":5,"delta_bytes":0,
+                    "from_sha256":"%s","to_sha256":"%s","from_destination":"extra_context","to_destination":"extra_context",
+                    "added_lines":1,"removed_lines":1,
+                    "hunks":[{"old_start":1,"old_count":1,"new_start":1,"new_count":1,
+                              "lines":[{"kind":"removed","old_line":1,"text":"hello"},
+                                       {"kind":"added","new_line":1,"text":"world"}]}]},
+                   {"status":"removed","id":"operator_note","from_bytes":5,"from_sha256":"%s",
+                    "from_destination":"extra_context","removed_lines":1,"hunks":[]}
+                 ],
+                 "system_prompt":{"status":"both_absent"},
+                 "assembled":{"status":"same","bytes":5,"sha256":"%s"}}|}
+              sha_a sha_b sha_a sha_b))
+    with
+    | Ok d -> d
+    | Error e -> Alcotest.fail ("decode_prompt_diff failed: " ^ e)
+  in
+  let diff_rows =
+    Keeper_context_store.format_prompt_diff_rows ~lang:Say.Lang_en
+      ~selected_block:(Some Prompt_block_id.Dynamic_context) sample_diff
+  in
+  let has_tone expected =
+    List.exists
+      (fun (tone, _) ->
+        match (tone, expected) with
+        | Keeper_context_store.Diff_tone_header, Keeper_context_store.Diff_tone_header
+        | Keeper_context_store.Diff_tone_hunk, Keeper_context_store.Diff_tone_hunk
+        | Keeper_context_store.Diff_tone_added, Keeper_context_store.Diff_tone_added
+        | Keeper_context_store.Diff_tone_removed, Keeper_context_store.Diff_tone_removed
+        | Keeper_context_store.Diff_tone_context, Keeper_context_store.Diff_tone_context
+        | Keeper_context_store.Diff_tone_meta, Keeper_context_store.Diff_tone_meta ->
+            true
+        | ( Keeper_context_store.Diff_tone_header
+          | Keeper_context_store.Diff_tone_hunk
+          | Keeper_context_store.Diff_tone_added
+          | Keeper_context_store.Diff_tone_removed
+          | Keeper_context_store.Diff_tone_context
+          | Keeper_context_store.Diff_tone_meta )
+          , ( Keeper_context_store.Diff_tone_header
+            | Keeper_context_store.Diff_tone_hunk
+            | Keeper_context_store.Diff_tone_added
+            | Keeper_context_store.Diff_tone_removed
+            | Keeper_context_store.Diff_tone_context
+            | Keeper_context_store.Diff_tone_meta ) ->
+            false)
+      diff_rows
+  in
+  Alcotest.(check bool) "diff rows include hunk, removed, and added tones" true
+    (has_tone Keeper_context_store.Diff_tone_hunk
+     && has_tone Keeper_context_store.Diff_tone_removed
+     && has_tone Keeper_context_store.Diff_tone_added);
   (* 5. Ctrl+T Drawer_context still fetches next-request + cache-outcome without provider-input/transcript *)
   let m_dive, _ =
     Update_nav.jump_to_keeper ~preserve_return:false ~zoomed:true

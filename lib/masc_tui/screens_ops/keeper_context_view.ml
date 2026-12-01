@@ -1675,10 +1675,15 @@ let draw_context_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
             let model_s =
               match r.selected_model with Some m -> " · " ^ m | None -> ""
             in
+            let cap_s =
+              match Keeper_context_store.selected_turn_capture_indexed st with
+              | Some _ -> " · cap"
+              | None -> ""
+            in
             let live_s = if page.live_turn_in_progress then " · LIVE" else "" in
-            Printf.sprintf "Turn #%d (%d/%d) · %s · %s%s%s" r.absolute_turn pos
-              total (Ids.Turn_ref.to_string r.turn_ref) r.runtime_profile model_s
-              live_s
+            Printf.sprintf "Turn #%d (%d/%d) · %s · %s%s%s%s" r.absolute_turn
+              pos total (Ids.Turn_ref.to_string r.turn_ref) r.runtime_profile
+              model_s cap_s live_s
         | Observed.Value { data = page; _ }, None ->
             Printf.sprintf "%s (%d)"
               (Ops_common.say model ~ko:"턴 레코드 없음" ~en:"No turn records")

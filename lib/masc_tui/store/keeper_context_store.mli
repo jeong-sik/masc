@@ -53,6 +53,14 @@ type prompt_blocks_mode =
   | Prompt_mode_system_prompt
   | Prompt_mode_assembled
 
+type prompt_diff_line_tone =
+  | Diff_tone_header
+  | Diff_tone_hunk
+  | Diff_tone_added
+  | Diff_tone_removed
+  | Diff_tone_context
+  | Diff_tone_meta
+
 type logs_subview =
   | Logs_metrics
   | Logs_sandbox
@@ -217,6 +225,14 @@ val block_text_in_capture :
   Turn_record.prompt_block ->
   block_text
 (** [block_text_in_capture capture record block] reads [block] of [record]. *)
+
+val format_prompt_diff_rows :
+  lang:Say.lang ->
+  selected_block:Prompt_block_id.t option ->
+  Wire_keeper_context.prompt_diff ->
+  (prompt_diff_line_tone * string) list
+(** Deterministic line projection shared by [Keeper_prompt_blocks_view] and
+    [Update_nav] scroll clamping for [Prompt_mode_block_diff]. *)
 
 type prompt_blocks_layout = {
   pb_header : Rect.t;

@@ -381,7 +381,7 @@ related: []
 
 | 필드 | 받는 값과 하는 일 | 그 밖의 값 |
 |---|---|---|
-| `threadId` | `keeper:<경로의 keeper>` | 400. Keeper 하나에 대화는 하나라 새 thread 를 만들 수 없다. 클라이언트 설정으로 threadId 를 정해야 한다 |
+| `threadId` | `keeper:<경로의 keeper>` | 400. Keeper 하나에 대화는 하나라 새 thread 를 만들 수 없다. 클라이언트 설정으로 threadId 를 정해야 한다. CopilotKit 기본값은 agent 마다 만든 UUID 라 설정 없이는 이 갈래다(Q6) |
 | `runId` | 아무 문자열. 이 응답의 `RUN_*` 에 그대로 쓰고 저장하지 않는다 | — |
 | `messages` 의 마지막 user 메시지 | 그 id 로 operation 을 찾거나 만든다(아래). 그 뒤에 assistant·reasoning·tool 메시지가 있어도 같다 | user 메시지가 없으면 턴을 만들지 않는다. `RUN_STARTED` → `MESSAGES_SNAPSHOT` → `RUN_FINISHED` 로 닫는다 |
 | 그 메시지의 content part | text part 를 이어 붙여 입력으로 쓴다 | 다른 part 는 건너뛰고 `masc.KEEPER_INPUT_PART_SKIPPED` 를 보낸다(`run-input.md`: 쓸 수 없는 part 로 run 을 실패시키지 MUST NOT). text 가 하나도 없으면 턴을 만들지 않고 위처럼 닫는다 |
@@ -419,12 +419,14 @@ related: []
     - journal 쓰기는 실패해도 턴을 멈추지 않는다(`keeper_chat_event_log.mli` `append`). 보존 기간이 지나면 지워진다(`server_runtime_startup_maintenance.ml`).
     - continuation 턴 하나의 쓰기가 통째로 빠지면 seq 는 이어지고 마지막 이벤트도 앞 턴의 경계라, journal 만 봐서는 빠진 것을 알 수 없다.
   - 각 요청의 user 행은 그 요청의 operation id로 찾는다. 답·tool·reasoning 행은 `batch_membership.execution_id`의 delivery key로 찾고, 묶음이 없으면 요청의 operation id를 쓴다(`Server_keeper_operation_transcript.persist`). 턴의 답, tool call, trace block 이 행에 있다. 미뤄진 runtime 시도(`Runtime_deferred`)는 tool 행만 쓴다(`tools_only`).
-- 응답은 live를 먼저 등록하고 operation 기록을 읽은 뒤, 기록 상태로 갈린다. 처음 claim한 사실을 operation에 단조 증가하는 저장 사실로 남긴다. 이미 claim한 native call을 재시작 뒤 `Queued`로 돌려도 이 사실은 유지한다. 묶음 member는 실행 head의 claim 여부를 따른다. 이 사실이 혼재하는 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim한 경로를 쓴다.
+- 응답은 live를 먼저 등록하고 operation 기록을 읽은 뒤, 기록 상태로 갈린다.
+- 첫 claim 사실은 저장하지 않는다(정함 2026-12-01 운영자). `Queued` 는 claim 여부와 상관없이 하나로 다룬다.
+  - 한 번도 claim 되지 않았음을 확인할 저장 사실이 없다. `claim_next` 는 native call 행을 쓰지 않고, journal 은 fail-open 이고 보존 기간이 지나면 지워진다.
+  - 새 필드는 durable truth 를 지키는 데 필요하지 않다. 없어도 답이 틀리지 않고, 큐에 있는 operation 에 다시 붙은 client 가 live frame 대신 끝에서 한 번에 받을 뿐이다.
 
 | 기록 상태 | 응답 |
 |---|---|
-| `Queued`, 한 번도 claim되지 않았음을 확인함 | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame → 끝. 등록한 뒤에 읽었으므로 이 operation 의 이벤트는 모두 live 로 온다 |
-| `Queued`, 이미 claim됨 또는 claim 이력 미확인 | `RUN_STARTED` → SSE comment → operation 이 끝나면 끝난 상태의 행대로 보낸다. live frame 은 보내지 않는다 |
+| `Queued` | `RUN_STARTED` → SSE comment → operation 이 끝나면 끝난 상태의 행대로 보낸다. live frame 은 보내지 않는다 |
 | `Running` | 위와 같다 |
 | `Succeeded`·`Failed`·`Cancelled` | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 이 operation 의 행) → 기록으로 만든 끝(D2 「run 의 끝」) |
 | 끝났는데 행 읽기가 `Error` | `RUN_STARTED` → `masc.KEEPER_RESTORE_FAILED` → 기록으로 만든 끝. snapshot 을 보내지 않으므로 클라이언트가 가진 메시지는 그대로다 |
@@ -505,7 +507,7 @@ related: []
      - TUI `fleet_store` 는 run 끝(`Chunk_turn_done`·`Chunk_run_cancelled`·`Chunk_error`)에서 stream 을 닫는다. 응답 머리의 끝 상태(`Succeeded`·`Failed`·`Cancelled`)로는 닫지 않으므로, 끝난 operation 에 붙어도 재생 frame 과 실패 메시지를 받는다. 이 RFC 전에는 머리로 닫았다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**
-   - 먼저 정할 것: 첫 claim 사실(「이벤트 순서」)을 어디에 둘지와, 그 사실이 없는 기존 기록을 어떻게 읽을지. 기존 기록에서 첫 claim 전임을 확인할 수 없으면 이미 claim 한 경로를 쓴다는 규칙은 그대로다.
+   - 정함(2026-12-01): 첫 claim 사실은 저장하지 않는다(「이벤트 순서」). CopilotKit 이 보내는 값은 Q6 에서 쟀다.
    - 확인: 입력 해석 표의 행마다 시험, 중복 전송 표의 행마다 시험(붙은 응답의 최종 글이 한 번인지 포함), `MESSAGES_SNAPSHOT` 을 포함한 응답이 순서 시험을 통과.
    - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때 기존 live id와 답·tool·reasoning id가 일치하는지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
 4. **외부 클라이언트 확인**(D4)
@@ -517,7 +519,18 @@ related: []
 - **Q3. provider native 도구, 큐 대기와 `ACTIVITY_*`.** `ACTIVITY_*` 는 `messages` 로 되돌아가지 않는 진행 표시다. native 도구의 진행과 큐 대기가 그 뜻에 맞는지 이벤트마다 본다.
 - **Q4. 검사기.** 정함(2026-11-30 운영자): pip 를 쓰지 않는다. 2026-11-28 `opam search` 로 JSON Schema 2020-12 검사기를 찾지 못했고, Python `jsonschema` 를 쓰면 `type-check` job 에 설치가 는다. 그래서 이 스키마가 쓰는 키워드만 OCaml 로 검사한다(D1).
 - **Q5. 인자 `snapshot`.** 정함(2026-12-01 운영자): 보낸 글과 같으면 frame 없음, 보낸 글로 시작하면 늘어난 부분만 `delta`, 앞부분이 다르면 `masc.KEEPER_TOOL_CALL_ARGS_REPLACED`(D2 「`snapshot`」). snapshot 은 OpenAI 호환·Ollama 서버가 `arguments` 를 문자열 대신 JSON 객체로 보낼 때와 Gemini 가 같은 값을 다시 보낼 때 온다(agent_sdk `InputJsonSnapshot`).
-- **Q6. CopilotKit 이 기본으로 보내는 값.** 단계 3 전에 실제 요청으로 본다. 볼 것은 `tools`·`context`·`forwardedProps` 의 값, threadId 를 정하는 설정, `protocolVersion` 이다. `context` 를 모델에 넘길지는 이 측정 뒤 정한다.
+- **Q6. CopilotKit 이 기본으로 보내는 값.** 측정함(2026-12-01, `@copilotkit/core`·`@copilotkit/runtime` 1.90.2, `@ag-ui/client` 1.0.5).
+  - 방법: `CopilotKitCore`(React hook 아래의 client)를 Node 에서 돌려 `CopilotRuntime`(v2, `HttpAgent` 하나)에 붙이고, `HttpAgent` 가 부르는 주소에 요청을 기록하는 로컬 서버를 뒀다. 밖으로 나가는 요청은 막고 기록했고 0건이었다.
+  - runtime 은 client 가 보낸 본문을 그대로 agent 에 넘긴다. 아래 값은 모두 브라우저 쪽 client 가 정한다.
+  - `protocolVersion`: `"1.0"`. `state`: `{}`. `parentRunId`: 없음.
+  - `threadId`: agent 마다 만든 UUID. 같은 agent 의 run 끼리는 같다. 정하려면 그 agent 의 `threadId` 를 바꾼다(`@ag-ui/client` `AgentConfig.threadId`, `AbstractAgent.threadId` setter).
+  - `runId`: run 마다 만든 UUID.
+  - `messages`: run 마다 그 thread 의 기록 전체. 앞 run 의 assistant 메시지도 agent 가 준 id 로 들어 있다.
+  - `tools`: 기본은 `[]`. frontend tool 을 등록하면 `{name, description, parameters(JSON Schema)}`.
+  - `context`: 기본은 `[]`. 앱이 넣은 항목만 `{description, value}` 로 온다.
+  - `forwardedProps`: 늘 `__copilotkitRequestId`(요청마다 UUID)가 있고, 앱이 정한 `properties` 가 더해진다.
+  - 헤더(runtime → agent): `content-type: application/json`, `accept: text/event-stream`. 인증 헤더는 `HttpAgent` 의 `headers` 로 따로 줘야 한다.
+  - `context` 는 앱이 넣은 값뿐이라, 표의 첫 버전 동작(모델에 넘기지 않음)을 바꿀 근거는 측정에서 나오지 않았다.
 - **Q7. 실행 중 다시 붙기의 이어 흘리기.** 첫 버전은 끝날 때 snapshot 으로 보낸다. 실행 중에 이어 흘리려면 그 시점까지의 내용을 journal 에서 만들어야 하고, 아래가 같이 정해져야 한다.
   - journal 이 빠짐없다는 판정. seq 연속만으로는 continuation 턴 하나가 통째로 빠진 경우를 못 잡는다.
   - live owner 의 위치와 journal 끝을 맞대는 길.

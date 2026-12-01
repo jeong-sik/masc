@@ -287,6 +287,9 @@ let test_shared_reader_is_a_non_expiring_reader_in_a_private_file () =
    off, so issuing one there would turn auth on as a side effect. *)
 let test_shared_reader_is_refused_while_auth_is_off () =
   with_temp_dir "auth-login-shared-reader-auth-off" @@ fun base_path ->
+  (* A workspace with no config.json runs with bearer auth on, so the fixture
+     turns it off. *)
+  Auth.disable_auth base_path;
   check_forbidden ~what:"auth off" (Auth_login.mint_shared_reader ~base_path);
   check bool "auth stays off" false (Auth.is_auth_enabled base_path);
   check (option string) "no token was written" None

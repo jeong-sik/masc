@@ -1,0 +1,641 @@
+(* The shared Board routes over the server's HTTP/1 router (RFC
+   accounts-read-a-running-installation 3.1, 3.2 and 6): which credentials are
+   let in, that an Admin and a Reader get one answer, that the answer is not
+   cached and carries no CORS header, that no other route of the table asks for
+   a permission a Reader has, and that /mcp refuses a Reader. *)
+
+open Alcotest
+open Masc
+module Router = Http_server_eio.Router
+module U = Yojson.Safe.Util
+
+let () = Mirage_crypto_rng_unix.use_default ()
+let () = Random.self_init ()
+
+(* ---- the route table ---- *)
+
+let shared_paths =
+  [ "/api/v1/shared/board/posts"
+  ; "/api/v1/shared/board/posts/"
+  ; "/api/v1/shared/board/hearths"
+  ; "/api/v1/shared/board/sub-boards"
+  ; "/api/v1/shared/board/sub-boards/"
+  ]
+;;
+
+let with_full_route_table f =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  f
+    (Server_routes_http.make_routes
+       ~port:0
+       ~host:"127.0.0.1"
+       ~sw
+       ~clock:(Eio.Stdenv.clock env))
+;;
+
+let asks_for_can_read_shared (route : Router.route) =
+  match route.Router.access with
+  | Route_access.Token_permission Masc_domain.CanReadShared -> true
+  | _ -> false
+;;
+
+let test_only_the_shared_board_routes_ask_for_can_read_shared () =
+  with_full_route_table
+  @@ fun routes ->
+  let asking = List.filter asks_for_can_read_shared (Router.routes routes) in
+  check
+    (list string)
+    "the routes that ask for CanReadShared"
+    (List.sort String.compare shared_paths)
+    (List.sort
+       String.compare
+       (List.map (fun (route : Router.route) -> route.Router.path) asking));
+  List.iter
+    (fun (route : Router.route) ->
+       check
+         bool
+         (route.Router.path ^ " answers GET only")
+         true
+         (route.Router.methods = [ `GET ]))
+    asking
+;;
+
+let refuses_a_reader ~path permission =
+  check
+    bool
+    (Printf.sprintf
+       "%s asks for %s, which a Reader lacks"
+       path
+       (Masc_domain.show_permission permission))
+    false
+    (Masc_domain.has_permission Masc_domain.Reader permission)
+;;
+
+(* RFC 6, third row. Every kind of access is named, so a new kind does not
+   compile until this test says what a Reader meets there. *)
+let test_no_other_route_admits_a_reader () =
+  with_full_route_table
+  @@ fun routes ->
+  List.iter
+    (fun (route : Router.route) ->
+       let path = route.Router.path in
+       match route.Router.access with
+       | Route_access.Token_permission Masc_domain.CanReadShared -> ()
+       | Route_access.Permission permission
+       | Route_access.Token_permission permission
+       | Route_access.Private_token_permission permission ->
+         refuses_a_reader ~path permission
+       | Route_access.Read_auth | Route_access.Public_read Route_access.Credential_when_strict
+         -> refuses_a_reader ~path Masc_domain.CanReadState
+       | Route_access.Tool { tool_name }
+       | Route_access.Tool_observation { tool_name }
+       | Route_access.Tool_actor { tool_name } ->
+         (match
+            Auth.authorize_tool_for_role
+              ~agent_name:Auth_login.shared_reader_name
+              ~role:Masc_domain.Reader
+              ~tool_name
+          with
+          | Error _ -> ()
+          | Ok () -> failf "%s lets a Reader call the tool %s" path tool_name)
+       (* These do not turn on what the credential may do. The first two are open
+          to every caller, so a credential adds nothing. The person kinds belong
+          to the accounts of a multi-account server. A self-authenticated route
+          judges the caller in its own handler, which this test does not reach:
+          /mcp is checked below. *)
+       | Route_access.Always_public
+       | Route_access.Public_read Route_access.Open_when_strict
+       | Route_access.Manage_own_provider
+       | Route_access.Manage_own_keeper
+       | Route_access.Self_authenticated (_ : Route_access.self_authenticated_reason) -> ())
+    (Router.routes routes)
+;;
+
+(* ---- one installation with authentication on ---- *)
+
+let authority_of host =
+  match Server_request_authority.of_host_port ~host ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> failf "failed to construct the request authority of %s" host
+;;
+
+type response =
+  { status : int
+  ; headers : (string * string) list
+  ; body : string
+  }
+
+let parse_response raw =
+  let separator = "\r\n\r\n" in
+  let rec find index =
+    if index + String.length separator > String.length raw
+    then failf "no end of headers in %S" raw
+    else if String.sub raw index (String.length separator) = separator
+    then index
+    else find (index + 1)
+  in
+  let split = find 0 in
+  let head = String.sub raw 0 split in
+  let body =
+    String.sub
+      raw
+      (split + String.length separator)
+      (String.length raw - split - String.length separator)
+  in
+  match List.map String.trim (String.split_on_char '\n' head) with
+  | status_line :: header_lines ->
+    let status =
+      match String.split_on_char ' ' status_line with
+      | _ :: code :: _ -> int_of_string code
+      | _ -> failf "no status in %S" status_line
+    in
+    let headers =
+      List.filter_map
+        (fun line ->
+           match String.index_opt line ':' with
+           | None -> None
+           | Some i ->
+             let name = String.lowercase_ascii (String.sub line 0 i) in
+             let value =
+               String.trim (String.sub line (i + 1) (String.length line - i - 1))
+             in
+             Some (name, value))
+        header_lines
+    in
+    { status; headers; body }
+  | [] -> failf "empty response %S" raw
+;;
+
+let dispatch ?token router path =
+  Server_request_authority.with_current (authority_of "127.0.0.1") (fun () ->
+    let output = Buffer.create 256 in
+    let connection =
+      Httpun.Server_connection.create (fun reqd ->
+        Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
+    in
+    let authorization =
+      Option.fold
+        ~none:""
+        ~some:(fun token -> "Authorization: Bearer " ^ token ^ "\r\n")
+        token
+    in
+    let raw_request =
+      Printf.sprintf
+        "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\n%s\r\n"
+        path
+        authorization
+    in
+    let input =
+      Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
+    in
+    ignore
+      (Httpun.Server_connection.read_eof
+         connection
+         input
+         ~off:0
+         ~len:(Bigstringaf.length input));
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let bytes =
+          List.fold_left
+            (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+               Buffer.add_string
+                 output
+                 (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+               total + iov.len)
+            0
+            iovecs
+        in
+        Httpun.Server_connection.report_write_result connection (`Ok bytes);
+        drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    parse_response (Buffer.contents output))
+;;
+
+let remove_tree path =
+  let rec go path =
+    match Unix.lstat path with
+    | { Unix.st_kind = Unix.S_DIR; _ } ->
+      Array.iter (fun name -> go (Filename.concat path name)) (Sys.readdir path);
+      Unix.rmdir path
+    | _ -> Unix.unlink path
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+  in
+  go path
+;;
+
+let rec mkdir_p dir =
+  if not (Sys.file_exists dir)
+  then (
+    mkdir_p (Filename.dirname dir);
+    Unix.mkdir dir 0o755)
+;;
+
+(* [Server_auth.http_auth_strict_enabled] reads these variables, and a shell that
+   exports a public [MASC_HTTP_BASE_URL] turns strict auth on by itself. The test
+   pins all three. A variable that was unset cannot be unset again, so it is left
+   empty, which every reader treats as unset. *)
+let with_http_environment ~strict f =
+  let bindings =
+    [ "MASC_HTTP_AUTH_STRICT", string_of_bool strict
+    ; "MASC_HOST", "127.0.0.1"
+    ; "MASC_HTTP_BASE_URL", "http://127.0.0.1:8935"
+    ]
+  in
+  let previous = List.map (fun (name, _) -> name, Sys.getenv_opt name) bindings in
+  List.iter (fun (name, value) -> Unix.putenv name value) bindings;
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter
+        (fun (name, old) -> Unix.putenv name (Option.value old ~default:""))
+        previous)
+    f
+;;
+
+type installation =
+  { base_path : string
+  ; state : Mcp_server.server_state
+  ; sw : Eio.Switch.t
+  ; clock : float Eio.Time.clock_ty Eio.Resource.t
+  ; router : Router.t
+  ; worker : string
+  ; player : string
+  ; admin : string
+  ; reader : string
+  ; chosen_post_id : string
+  ; other_post_id : string
+  }
+
+let chosen_hearth = "open"
+let chosen_marker = "CHOSEN-HEARTH-MARKER"
+let other_marker = "OTHER-HEARTH-MARKER"
+let chosen_share = Printf.sprintf "[share]\nboard_hearths = [\"%s\"]\n" chosen_hearth
+
+let write_runtime_toml ~base_path text =
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel text)
+;;
+
+let create_post ~hearth ~title =
+  match
+    Board_dispatch.create_post
+      ~author:"alice"
+      ~content:(title ^ " body")
+      ~title
+      ~post_kind:Board.Human_post
+      ~visibility:Board.Public
+      ~hearth
+      ()
+  with
+  | Ok post -> post
+  | Error error -> fail (Board.Post_publication_failure.to_string error)
+;;
+
+let id_of (post : Board.post) = Board.Post_id.to_string post.id
+
+(* A server state with bearer authentication on, a token for each role, and a
+   Board with one post in the hearth [open] and one in [other]. [share] is the
+   text of runtime.toml; with [None] there is no file. The settings are read
+   once for each base path, so the file is written before the first request. *)
+let with_installation_sharing ~share ~strict f =
+  with_http_environment ~strict
+  @@ fun () ->
+  let base_path =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-shared-routes-%d-%d" (Unix.getpid ()) (Random.int 1_000_000))
+  in
+  Unix.mkdir base_path 0o700;
+  Unix.putenv "MASC_BASE_PATH" base_path;
+  let previous_state = Server_auth.For_testing.snapshot_server_state () in
+  let previous_startup = Server_startup_state.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Server_startup_state.For_testing.restore previous_startup;
+      Server_auth.For_testing.restore_server_state previous_state;
+      remove_tree base_path)
+    (fun () ->
+       Eio_main.run
+       @@ fun env ->
+       Eio.Switch.run
+       @@ fun sw ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       Fun.protect ~finally:Fs_compat.clear_fs
+       @@ fun () ->
+       let state = Mcp_server.For_testing.create_state ~base_path in
+       ignore (Workspace.init (Mcp_server.workspace_config state) ~agent_name:(Some "test"));
+       Server_auth.For_testing.restore_server_state (Some state);
+       (match Server_startup_state.mark_state_ready () with
+        | Ok () -> ()
+        | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
+       Auth.save_auth_config
+         base_path
+         { Masc_domain.default_auth_config with enabled = true; require_token = true };
+       let token ~agent_name ~role =
+         match Auth.create_token base_path ~agent_name ~role with
+         | Ok (token, _) -> token
+         | Error error -> fail (Masc_domain.masc_error_to_string error)
+       in
+       let reader =
+         match Auth_login.mint_shared_reader ~base_path with
+         | Error error -> fail (Masc_domain.masc_error_to_string error)
+         | Ok (_ : string) ->
+           (match
+              Auth_login.read_persisted_token
+                ~base_path
+                ~agent_name:Auth_login.shared_reader_name
+            with
+            | Some token -> token
+            | None -> fail "no shared-reader token was persisted")
+       in
+       Option.iter (write_runtime_toml ~base_path) share;
+       Board.reset_global_for_test ();
+       Board_dispatch.reset_for_test ();
+       Result.get_ok
+         (Board_dispatch.init_jsonl
+            ~base_path
+            ~recipient_lookup:Recipient_lookup.none_declared
+            ());
+       let chosen_post = create_post ~hearth:chosen_hearth ~title:chosen_marker in
+       let other_post = create_post ~hearth:"other" ~title:other_marker in
+       f
+         { base_path
+         ; state
+         ; sw
+         ; clock = Eio.Stdenv.clock env
+         ; router = Server_shared_board_http.add_routes (Router.create ())
+         ; worker = token ~agent_name:"route-worker" ~role:Masc_domain.Worker
+         ; player = token ~agent_name:"route-player" ~role:Masc_domain.Player
+         ; admin = token ~agent_name:"route-admin" ~role:Masc_domain.Admin
+         ; reader
+         ; chosen_post_id = id_of chosen_post
+         ; other_post_id = id_of other_post
+         })
+;;
+
+let with_installation ~strict f =
+  with_installation_sharing ~share:(Some chosen_share) ~strict f
+;;
+
+let contains haystack needle =
+  let needle_length = String.length needle
+  and haystack_length = String.length haystack in
+  let rec from index =
+    index + needle_length <= haystack_length
+    && (String.equal (String.sub haystack index needle_length) needle || from (index + 1))
+  in
+  needle_length = 0 || from 0
+;;
+
+let titles_of body =
+  Yojson.Safe.from_string body
+  |> U.member "posts"
+  |> U.to_list
+  |> List.map (fun post -> U.to_string (U.member "title" post))
+;;
+
+let hearth_names_of body =
+  Yojson.Safe.from_string body
+  |> U.member "hearths"
+  |> U.to_list
+  |> List.map (fun hearth -> U.to_string (U.member "name" hearth))
+;;
+
+let paths_of installation =
+  [ "/api/v1/shared/board/posts"
+  ; "/api/v1/shared/board/posts/" ^ installation.chosen_post_id
+  ; "/api/v1/shared/board/hearths"
+  ; "/api/v1/shared/board/sub-boards"
+  ]
+;;
+
+let test_who_is_let_in ~strict () =
+  with_installation ~strict
+  @@ fun installation ->
+  List.iter
+    (fun path ->
+       let status ?token () = (dispatch ?token installation.router path).status in
+       check int (path ^ ": no credential") 401 (status ());
+       check int (path ^ ": a token nobody holds") 401 (status ~token:"not-a-token" ());
+       check int (path ^ ": a Worker") 403 (status ~token:installation.worker ());
+       check int (path ^ ": a Player") 403 (status ~token:installation.player ());
+       let admin = dispatch ~token:installation.admin installation.router path in
+       let reader = dispatch ~token:installation.reader installation.router path in
+       check int (path ^ ": an Admin") 200 admin.status;
+       check int (path ^ ": a Reader") 200 reader.status;
+       check string (path ^ ": an Admin and a Reader get one answer") admin.body reader.body;
+       check
+         bool
+         (path ^ ": not cached")
+         true
+         (List.mem ("cache-control", "private, no-store") reader.headers);
+       check
+         bool
+         (path ^ ": no CORS header")
+         false
+         (List.exists
+            (fun (name, _) -> String.starts_with ~prefix:"access-control-" name)
+            reader.headers))
+    (paths_of installation)
+;;
+
+let test_the_answer_holds_the_chosen_hearth_only () =
+  with_installation ~strict:true
+  @@ fun installation ->
+  let answer path = dispatch ~token:installation.reader installation.router path in
+  check
+    (list string)
+    "the list shows the chosen post only"
+    [ chosen_marker ]
+    (titles_of (answer "/api/v1/shared/board/posts").body);
+  check
+    (list string)
+    "the hearths name the chosen one only"
+    [ chosen_hearth ]
+    (hearth_names_of (answer "/api/v1/shared/board/hearths").body);
+  check
+    int
+    "the chosen post is found"
+    200
+    (answer ("/api/v1/shared/board/posts/" ^ installation.chosen_post_id)).status;
+  let other = answer ("/api/v1/shared/board/posts/" ^ installation.other_post_id) in
+  check int "a post of another hearth is not found" 404 other.status;
+  check bool "and the answer does not say what it held" false (contains other.body other_marker)
+;;
+
+let test_nothing_is_shown_without_a_share_table () =
+  with_installation_sharing ~share:None ~strict:true
+  @@ fun installation ->
+  let answer path = dispatch ~token:installation.reader installation.router path in
+  let posts = answer "/api/v1/shared/board/posts" in
+  check int "the list answers" 200 posts.status;
+  check (list string) "the list is empty" [] (titles_of posts.body);
+  let hearths = answer "/api/v1/shared/board/hearths" in
+  check int "the hearths answer" 200 hearths.status;
+  check (list string) "no hearth is named" [] (hearth_names_of hearths.body);
+  check
+    int
+    "a post is not found"
+    404
+    (answer ("/api/v1/shared/board/posts/" ^ installation.chosen_post_id)).status
+;;
+
+let test_a_revoked_reader_is_refused_from_the_next_request () =
+  with_installation ~strict:true
+  @@ fun installation ->
+  let path = "/api/v1/shared/board/posts" in
+  check int "before" 200 (dispatch ~token:installation.reader installation.router path).status;
+  Auth.delete_credential installation.base_path Auth_login.shared_reader_name;
+  check int "after" 401 (dispatch ~token:installation.reader installation.router path).status
+;;
+
+let test_authentication_off_refuses_every_credential () =
+  with_installation ~strict:false
+  @@ fun installation ->
+  Auth.save_auth_config
+    installation.base_path
+    { Masc_domain.default_auth_config with enabled = false; require_token = false };
+  List.iter
+    (fun path ->
+       check
+         int
+         (path ^ ": an Admin token while authentication is off")
+         401
+         (dispatch ~token:installation.admin installation.router path).status;
+       check
+         int
+         (path ^ ": no credential while authentication is off")
+         401
+         (dispatch installation.router path).status)
+    (paths_of installation)
+;;
+
+(* ---- /mcp ---- *)
+
+let mcp_request method_ params =
+  Yojson.Safe.to_string
+    (`Assoc
+        [ "jsonrpc", `String "2.0"
+        ; "id", `Int 1
+        ; "method", `String method_
+        ; "params", params
+        ])
+;;
+
+(* The dispatcher of /mcp, given the principal its door admits for [token]. The
+   two handlers it is given only count the requests that get past its gate. *)
+let ask_mcp installation ~token ~reached method_ params =
+  let principal =
+    match
+      Auth.admit_request
+        installation.base_path
+        ~auth_cfg:(Auth.load_auth_config installation.base_path)
+        ~token:(Some token)
+        ~internal_keeper_agent:None
+    with
+    | Ok principal -> principal
+    | Error _ -> fail "the door did not admit the credential"
+  in
+  let handle_call_tool_eio
+        ~sw:_
+        ~clock:_
+        ~profile:_
+        ~protocol:_
+        ?mcp_session_id:_
+        ~bearer:_
+        _state
+        _id
+        _request
+    =
+    incr reached;
+    `Assoc []
+  in
+  Mcp_server_eio_protocol.handle_request
+    ~handle_call_tool_eio
+    ~handle_read_resource_eio:(fun ?caller:_ _state _id _params ->
+      incr reached;
+      `Assoc [])
+    ~clock:installation.clock
+    ~sw:installation.sw
+    ~sender:(Mcp_server_eio_types.Admitted principal)
+    installation.state
+    (mcp_request method_ params)
+;;
+
+let error_code answer =
+  match U.member "error" answer with
+  | `Assoc _ as error ->
+    (match U.member "code" error with
+     | `Int code -> Some code
+     | _ -> None)
+  | _ -> None
+;;
+
+(* RFC 3.1: a Reader holds no MCP right. A Worker is let through the same gate,
+   so the refusal is the Reader's and not the stub's. *)
+let test_a_reader_is_refused_at_mcp () =
+  with_installation ~strict:true
+  @@ fun installation ->
+  let auth_error = Mcp_error_code.to_wire_code Mcp_error_code.Auth_error in
+  List.iter
+    (fun (method_, params) ->
+       let reached = ref 0 in
+       check
+         (option int)
+         (method_ ^ ": a Reader gets an authentication error")
+         (Some auth_error)
+         (error_code (ask_mcp installation ~token:installation.reader ~reached method_ params));
+       check int (method_ ^ ": a Reader does not reach the handler") 0 !reached;
+       check
+         (option int)
+         (method_ ^ ": a Worker passes the gate")
+         None
+         (error_code (ask_mcp installation ~token:installation.worker ~reached method_ params));
+       check int (method_ ^ ": a Worker reaches the handler") 1 !reached)
+    [ "tools/call", `Assoc [ "name", `String "masc_status"; "arguments", `Assoc [] ]
+    ; "resources/read", `Assoc [ "uri", `String "masc://status" ]
+    ]
+;;
+
+let () =
+  run
+    "shared-board-routes"
+    [ ( "route table"
+      , [ test_case
+            "only the shared Board routes ask for CanReadShared"
+            `Quick
+            test_only_the_shared_board_routes_ask_for_can_read_shared
+        ; test_case "no other route admits a Reader" `Quick test_no_other_route_admits_a_reader
+        ] )
+    ; ( "credentials"
+      , [ test_case "who is let in, strict auth on" `Quick (test_who_is_let_in ~strict:true)
+        ; test_case "who is let in, strict auth off" `Quick (test_who_is_let_in ~strict:false)
+        ; test_case
+            "authentication off refuses every credential"
+            `Quick
+            test_authentication_off_refuses_every_credential
+        ; test_case
+            "a revoked Reader is refused from the next request"
+            `Quick
+            test_a_revoked_reader_is_refused_from_the_next_request
+        ; test_case "a Reader is refused at /mcp" `Quick test_a_reader_is_refused_at_mcp
+        ] )
+    ; ( "answer"
+      , [ test_case
+            "the answer holds the chosen hearth only"
+            `Quick
+            test_the_answer_holds_the_chosen_hearth_only
+        ; test_case
+            "nothing is shown without a share table"
+            `Quick
+            test_nothing_is_shown_without_a_share_table
+        ] )
+    ]
+;;

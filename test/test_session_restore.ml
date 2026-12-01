@@ -290,10 +290,26 @@ let test_actor_release_rejects_late_read_after_restart () = with_temp_base @@ fu
     let (_ : Session.session) = require_session registry "late" in
     ())
 
+let test_activity_keeps_order_across_saturation () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let registry = Session.create () in
+  let _session = Session.register registry ~agent_name:"listener" in
+  Session.start_loop registry ~sw;
+  (* Submit more than a mailbox of updates on this fiber before an awaiting
+     read gives the actor a turn. The last update ends the listen. *)
+  for _i = 1 to 10_001 do
+    Session.update_activity registry ~agent_name:"listener" ~is_listening:true ()
+  done;
+  Session.update_activity registry ~agent_name:"listener" ~is_listening:false ();
+  Eio.Fiber.yield ();
+  check bool "the final listen change wins" false (require_session registry "listener").is_listening
+
 let () =
   run "session_restore"
     ["directory and notification lifecycle",
-      [test_case "direct discovery and repeat restore keep live queue and state" `Quick
+      [test_case "activity keeps submission order across saturation" `Quick test_activity_keeps_order_across_saturation;
+       test_case "direct discovery and repeat restore keep live queue and state" `Quick
          test_direct_discovery_retains_live_state;
        test_case "actor discovery keeps a real new connection and accepted message" `Quick
          test_actor_discovery_retains_new_connection_and_notification;

@@ -75,6 +75,29 @@ type registry_state = {
   rate_trackers: rate_tracker AgentMap.t;
 }
 
+(* The owner's mutex covers both taking a message and applying it. A producer
+   finding the FIFO full helps with the oldest message, leaving room for its
+   own. The stream only wakes an idle actor, and never carries a state change. *)
+module Mailbox = struct
+  type 'a t = { pending : 'a Queue.t; wake : unit Eio.Stream.t; capacity : int }
+
+  let create capacity = { pending = Queue.create (); wake = Eio.Stream.create 1; capacity }
+
+  let enqueue t ~apply msg =
+    if Queue.length t.pending = t.capacity then apply (Queue.take t.pending);
+    Queue.add msg t.pending;
+    if Eio.Stream.length t.wake = 0 then Eio.Stream.add t.wake ()
+
+  let rec run t ~mutex ~apply =
+    let worked = Mutex.protect mutex (fun () ->
+      match Queue.take_opt t.pending with
+      | Some msg -> apply msg; true
+      | None -> false)
+    in
+    if not worked then Eio.Stream.take t.wake;
+    run t ~mutex ~apply
+end
+
 (** Session registry - manages all connected agents.
 
     Most server paths call [start_loop] and serialize updates through
@@ -84,7 +107,7 @@ type registry_state = {
     promise with no actor consumer. *)
 type registry = {
   config: rate_limit_config;
-  mailbox: msg Eio.Stream.t;
+  mailbox: msg Mailbox.t;
   state: registry_state ref;
   state_mutex: Mutex.t;
   loop_started: bool Atomic.t;
@@ -106,9 +129,7 @@ let empty_registry_state () = {
 
 let create ?(config = default_rate_limit) () = {
   config;
-  (* Capacity is enforced under [state_mutex] via [max_registry_mailbox] so
-     [Eio.Stream.add] never suspends while holding [state_mutex]. *)
-  mailbox = Eio.Stream.create max_int;
+  mailbox = Mailbox.create max_registry_mailbox;
   state = ref (empty_registry_state ());
   state_mutex = Mutex.create ();
   loop_started = Atomic.make false;
@@ -379,16 +400,15 @@ let process_msg ~restore_scopes config state msg =
            Eio.Promise.resolve_ok p ();
            { state with sessions })
 
+let apply_msg registry msg =
+  registry.state := process_msg ~restore_scopes:registry.restore_scopes
+      registry.config !(registry.state) msg
+
 let dispatch registry msg =
   Stdlib.Mutex.protect registry.state_mutex (fun () ->
     if Atomic.get registry.loop_started
-       && Eio.Stream.length registry.mailbox < max_registry_mailbox
-    then
-      Eio.Stream.add registry.mailbox msg
-    else
-      registry.state :=
-        process_msg ~restore_scopes:registry.restore_scopes
-          registry.config !(registry.state) msg)
+    then Mailbox.enqueue registry.mailbox ~apply:(apply_msg registry) msg
+    else apply_msg registry msg)
 
 (* Plain-promise variant for McpSessionStore, whose actor resolves bare values
    (not [('a, exn) result]). The registry actor uses [await_exn_if_needed] so
@@ -428,22 +448,14 @@ let start_loop registry ~sw =
         Atomic.set registry.loop_started false;
         Restore_scopes.clear registry.restore_scopes;
         let rec drain () =
-          match Eio.Stream.take_nonblocking registry.mailbox with
+          match Queue.take_opt registry.mailbox.pending with
           | None -> ()
           | Some msg -> resolve_msg_error msg; drain ()
         in
         drain ())
     );
     Eio.Fiber.fork_daemon ~sw (fun () ->
-      let rec loop () =
-        let msg = Eio.Stream.take registry.mailbox in
-        Stdlib.Mutex.protect registry.state_mutex (fun () ->
-          registry.state :=
-            process_msg ~restore_scopes:registry.restore_scopes
-              registry.config !(registry.state) msg);
-        loop ()
-      in
-      loop ()
+      Mailbox.run registry.mailbox ~mutex:registry.state_mutex ~apply:(apply_msg registry)
     )
   end
 
@@ -622,9 +634,7 @@ module McpSessionStore = struct
      prevents heap exhaustion if the consumer fiber stalls. *)
   let max_mcp_session_mailbox = 10_000
 
-  (* Capacity is enforced under [state_mutex] via [max_mcp_session_mailbox] so
-     [Eio.Stream.add] never suspends while holding [state_mutex]. *)
-  let mailbox = Eio.Stream.create max_int
+  let mailbox = Mailbox.create max_mcp_session_mailbox
   let state = ref AgentMap.empty
   let state_mutex = Mutex.create ()
   let loop_started = Atomic.make false
@@ -704,14 +714,13 @@ module McpSessionStore = struct
         Eio.Promise.resolve p mem;
         if mem then AgentMap.remove id state else state
 
+  let apply_msg msg = state := process_msg !state msg
+
   let dispatch msg =
     Stdlib.Mutex.protect state_mutex (fun () ->
       if Atomic.get loop_started
-         && Eio.Stream.length mailbox < max_mcp_session_mailbox
-      then
-        Eio.Stream.add mailbox msg
-      else
-        state := process_msg !state msg)
+      then Mailbox.enqueue mailbox ~apply:apply_msg msg
+      else apply_msg msg)
 
   let start_loop ~sw =
     if Atomic.compare_and_set loop_started false true then begin
@@ -726,7 +735,7 @@ module McpSessionStore = struct
         Stdlib.Mutex.protect state_mutex (fun () ->
           Atomic.set loop_started false;
           let rec drain () =
-            match Eio.Stream.take_nonblocking mailbox with
+            match Queue.take_opt mailbox.pending with
             | None -> ()
             | Some msg ->
               (match msg with
@@ -761,13 +770,7 @@ module McpSessionStore = struct
           in
           drain ()));
       Eio.Fiber.fork_daemon ~sw (fun () ->
-        let rec loop () =
-          let msg = Eio.Stream.take mailbox in
-          Stdlib.Mutex.protect state_mutex (fun () ->
-            state := process_msg !state msg);
-          loop ()
-        in
-        loop ())
+        Mailbox.run mailbox ~mutex:state_mutex ~apply:apply_msg)
     end
 
   let generate_id () =

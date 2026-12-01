@@ -1,89 +1,199 @@
-(** Periodic OTel samples for runtime health surfaces that
-    have no store cell: console-sink writer health (#20684), keeper
-    transition-audit drain queue (#20677), fd accounting, and on-disk
-    telemetry store sizes (#20682). The store writer computes them once at
-    server bootstrap and then every half minute, so they are present from
-    process start (no absence-vs-zero ambiguity). *)
+(** Periodic runtime health samples and filesystem store observations. *)
 
-(* Series names live in [Otel_runtime_metric_names] (via the
-   [Otel_metric_store] facade): the dashboard runtime-observables endpoint
-   reads the same cells this module writes, so producer and reader share
-   one constant per series. *)
-
-(* Stores implicated in the 2026-06 freeze incidents: unbounded JSONL growth
-   in tool_calls / agent-core-events starved the telemetry readers (#20677), and
-   trajectories reached 483MB (#20682). Sizes are per masc-root subdirectory;
-   the label value is the directory name. *)
-let watched_store_dirs =
-  [ "tool_calls"
-  ; "agent-core-events"
-  ; "telemetry"
-  ; "tool_usage"
-  ; "trajectories"
-  ; Keeper_transition_audit.store_dirname
-  ; "logs"
-  ; "tool_blobs"
-  ; "execute_output"
-  ; "keepers"
-  ; "playground"
-  ]
+(* Keep the selected runtime stores anchored to the same location definitions
+   as their writers. These are logical regular-file sizes, not disk blocks. *)
+let watched_stores ~masc_root =
+  let module Root = Dated_jsonl.Store.Root in
+  let dated =
+    List.map Root.relative_path
+      [ Root.Tool_calls; Agent_core_events; Telemetry; Tool_usage; Transition_audit ]
+  in
+  List.map
+    (fun relative -> Filename.basename relative, Filename.concat masc_root relative)
+    (dated
+     @ [ Common.keeper_runtime_store_dirname Common.Keeper_trajectories
+       ; Common.logs_dirname
+       ; Tool_blob_store.dirname
+       ; Keeper_execute_output_files.capture_dirname
+       ; Common.keepers_runtime_dirname
+       ; Playground_paths.dirname
+       ])
 ;;
 
-(* Bound per-store traversal so large keeper playgrounds (e.g. build trees or
-   package caches) cannot stall the background I/O pool. *)
+(* A walk is bounded so one runtime store does not monopolize the I/O worker. *)
 let max_walk_depth = 32
 let max_walk_entries_per_store = 50_000
-
-(* Directory walks are not free on a 0.5s export tick; recompute each store
-   at its own interval (60s small, 300s medium, 900s heavy) and serve the
-   cached samples in between. The walk itself
-   is one lstat per file and one readdir per directory over every watched
-   store; on the live root it held the sampler's fiber, and with it the main
-   domain, for about 200 ms per refresh (2026-09-05 stack sample, RFC
-   main-domain-scheduler-latency §8.8). It runs as one job on the domain
-   pool when one is installed and inline otherwise. *)
 let store_walk_small_interval_sec = 60.0
 let store_walk_medium_interval_sec = 300.0
 let store_walk_heavy_interval_sec = 900.0
 let medium_store_entry_threshold = 5_000
 
-let is_pruned_workspace_subdir ~store name =
-(String.equal store "playground" || String.equal store "keepers")
-&& (String.equal name ".git"
-|| String.equal name "_build"
-|| String.equal name "node_modules"
-|| String.equal name ".opam"
-|| String.equal name "target"
-|| String.equal name ".venv"
-|| String.equal name "__pycache__")
+type store_totals = { bytes : Z.t; files : int }
+type partial_reason = Depth_limit | Entry_limit | Scan_read_failed
+type unavailable_reason = Not_a_directory | Root_read_failed
+
+type store_read =
+  | Complete of store_totals
+  | Partial of store_totals * partial_reason list
+  | Missing
+  | Unavailable of unavailable_reason
+
+type store_observation =
+  { store : string
+  ; observed_at : float
+  ; read : store_read
+  }
+
+let status = function
+  | Complete _ -> `Complete
+  | Partial _ -> `Partial
+  | Missing -> `Missing
+  | Unavailable _ -> `Unavailable
 ;;
 
-let is_hex2_shard name =
-Int.equal (String.length name) 2
-&& (let is_hex = function
-| '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
-| _ -> false
-in
-is_hex name.[0] && is_hex name.[1])
+let status_name = function
+  | `Complete -> "complete"
+  | `Partial -> "partial"
+  | `Missing -> "missing"
+  | `Unavailable -> "unavailable"
 ;;
 
-type immutable_shard_entry =
-{ dev : int
-; ino : int
-; mtime : float
-; ctime : float
-; bytes : float
-; files : int
-}
+let store_status read = status_name (status read)
 
-type per_store_cache_entry =
-{ expires_at : float
-; samples : Otel_metrics.sample list
-}
+let partial_reason_name = function
+  | Depth_limit -> "depth_limit"
+  | Entry_limit -> "entry_limit"
+  | Scan_read_failed -> "scan_read_failed"
+;;
 
-let store_cache_mu = Stdlib.Mutex.create ()
-let per_store_cache : (string, per_store_cache_entry) Hashtbl.t = Hashtbl.create 16
-let blob_shard_cache : (string, immutable_shard_entry) Hashtbl.t = Hashtbl.create 256
+let unavailable_reason_name = function
+  | Not_a_directory -> "not_a_directory"
+  | Root_read_failed -> "root_read_failed"
+;;
+
+let observe_directory root =
+  let totals = ref { bytes = Z.zero; files = 0 } in
+  let visited = ref 1 in
+  let reasons = ref [] in
+  let mark reason =
+    if not (List.mem reason !reasons) then reasons := reason :: !reasons
+  in
+  let rec children ~depth dir =
+    match Unix.opendir dir with
+    | exception (Unix.Unix_error _ | Sys_error _) -> Error ()
+    | handle ->
+      Fun.protect
+        ~finally:(fun () -> try Unix.closedir handle with Unix.Unix_error _ -> ())
+        (fun () ->
+           let rec read_next () =
+             match Unix.readdir handle with
+             | exception End_of_file -> Ok ()
+             | exception (Unix.Unix_error _ | Sys_error _) -> Error ()
+             | "." | ".." -> read_next ()
+             | _ when depth > max_walk_depth -> mark Depth_limit; Ok ()
+             | _ when !visited >= max_walk_entries_per_store -> mark Entry_limit; Ok ()
+             | name ->
+               incr visited;
+               visit ~depth (Filename.concat dir name);
+               read_next ()
+           in
+           read_next ())
+  and visit ~depth path =
+    match Unix.LargeFile.lstat path with
+    | exception (Unix.Unix_error _ | Sys_error _) -> mark Scan_read_failed
+    | { st_kind = Unix.S_REG; st_size; _ } ->
+      let { bytes; files } = !totals in
+      totals := { bytes = Z.add bytes (Z.of_int64 st_size); files = files + 1 }
+    | { st_kind = Unix.S_DIR; _ } ->
+      (match children ~depth:(depth + 1) path with
+       | Ok () -> ()
+       | Error () -> mark Scan_read_failed)
+    | { st_kind = (Unix.S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } -> ()
+  in
+  let read =
+    match children ~depth:1 root with
+    | Error () when !visited = 1 -> Unavailable Root_read_failed
+    | result ->
+      (match result with Ok () -> () | Error () -> mark Scan_read_failed);
+      (match !reasons with
+       | [] -> Complete !totals
+       | _ :: _ -> Partial (!totals, List.sort compare !reasons))
+  in
+  read, !visited
+;;
+
+let observe_store path =
+  match Unix.LargeFile.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Missing, 0
+  | exception (Unix.Unix_error _ | Sys_error _) -> Unavailable Root_read_failed, 0
+  | { st_kind = Unix.S_DIR; _ } -> observe_directory path
+  | { st_kind = (Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } ->
+    Unavailable Not_a_directory, 0
+;;
+
+type cached_store = { observation : store_observation; expires_at : float }
+
+type store_snapshot =
+  { root : string
+  ; cache : cached_store list
+  ; observations : store_observation list
+  }
+
+(* Only the periodic writer publishes. Readers take one immutable snapshot. *)
+let current_stores : store_snapshot option Atomic.t = Atomic.make None
+
+let store_observations () =
+  match Atomic.get current_stores with
+  | None -> []
+  | Some snapshot -> snapshot.observations
+;;
+
+let ttl read visited =
+  match read with
+  | Missing | Unavailable _ -> store_walk_small_interval_sec
+  | Partial (_, reasons) when List.mem Entry_limit reasons -> store_walk_heavy_interval_sec
+  | Complete _ | Partial _ when visited >= medium_store_entry_threshold ->
+    store_walk_medium_interval_sec
+  | Complete _ | Partial _ -> store_walk_small_interval_sec
+;;
+
+let refresh_stores ~elapsed ~wall_time ~masc_root =
+  let now = elapsed () in
+  let previous =
+    match Atomic.get current_stores with
+    | Some { root; cache; _ } when String.equal root masc_root ->
+      List.map (fun entry -> entry.observation.store, entry) cache
+    | Some _ | None -> []
+  in
+  let selected =
+    List.map
+      (fun (store, path) ->
+         let cached =
+           match List.assoc_opt store previous with
+           | Some entry when now < entry.expires_at -> Some entry
+           | Some _ | None -> None
+         in
+         store, path, cached)
+      (watched_stores ~masc_root)
+  in
+  if List.exists (fun (_, _, cached) -> Option.is_none cached) selected
+  then (
+    let entries =
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        List.map
+          (function
+            | _, _, Some entry -> entry
+            | store, path, None ->
+              let read, visited = observe_store path in
+              let observed_at = wall_time () in
+              { observation = { store; observed_at; read }
+              ; expires_at = elapsed () +. ttl read visited
+              })
+          selected)
+    in
+    let observations = List.map (fun entry -> entry.observation) entries in
+    Atomic.set current_stores (Some { root = masc_root; cache = entries; observations }))
+;;
 
 let counter name value =
 { Otel_metrics.name; value; labels = []; kind = Otel_metrics.Counter }
@@ -97,197 +207,29 @@ let gauge ?(labels = []) name value =
 { Otel_metrics.name; value; labels; kind = Otel_metrics.Gauge }
 ;;
 
-type walk_totals =
-{ bytes : float
-; files : int
-; visited : int
-; truncated : bool
-}
-
-let walk_immutable_blob_shard ~remaining_budget shard_path (st : Unix.LargeFile.stats) =
-let cached =
-Stdlib.Mutex.protect store_cache_mu (fun () ->
-Hashtbl.find_opt blob_shard_cache shard_path)
-in
-match cached with
-| Some c
-when Int.equal c.dev st.st_dev
-&& Int.equal c.ino st.st_ino
-&& Float.equal c.mtime st.st_mtime
-&& Float.equal c.ctime st.st_ctime ->
-c.bytes, c.files, 1, false
-| Some _ | None ->
-let s_bytes = ref 0.0 in
-let s_files = ref 0 in
-let s_entries = ref 1 in
-let s_truncated = ref false in
-let s_failed = ref false in
-(match Unix.opendir shard_path with
-| exception (Unix.Unix_error _ | Sys_error _) -> s_failed := true
-| dh ->
-Fun.protect
-~finally:(fun () -> try Unix.closedir dh with Unix.Unix_error _ -> ())
-(fun () ->
-try
-while not !s_truncated do
-let name = Unix.readdir dh in
-if not (String.equal name "." || String.equal name "..")
-then
-if !s_entries >= remaining_budget
-then s_truncated := true
-else (
-incr s_entries;
-let child = Filename.concat shard_path name in
-match (Unix.LargeFile.lstat child : Unix.LargeFile.stats) with
-| exception (Unix.Unix_error _ | Sys_error _) -> s_failed := true
-| cst ->
-(match cst.st_kind with
-| Unix.S_REG ->
-s_bytes := !s_bytes +. Int64.to_float cst.st_size;
-incr s_files
-| Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> ()))
-done
-with End_of_file -> ()));
-if not !s_truncated && not !s_failed
-then (
-let entry =
-{ dev = st.st_dev
-; ino = st.st_ino
-; mtime = st.st_mtime
-; ctime = st.st_ctime
-; bytes = !s_bytes
-; files = !s_files
-}
-in
-Stdlib.Mutex.protect store_cache_mu (fun () ->
-Hashtbl.replace blob_shard_cache shard_path entry));
-!s_bytes, !s_files, !s_entries, !s_truncated
-;;
-
-let walk_dir_totals ~store root =
-let bytes = ref 0.0 in
-let files = ref 0 in
-let visited = ref 0 in
-let truncated = ref false in
-let rec go ~depth path =
-if !visited >= max_walk_entries_per_store
-then truncated := true
-else if depth > max_walk_depth
-then ()
-else (
-incr visited;
-match (Unix.LargeFile.lstat path : Unix.LargeFile.stats) with
-| exception (Unix.Unix_error _ | Sys_error _) -> ()
-| st ->
-(match st.st_kind with
-| Unix.S_REG ->
-bytes := !bytes +. Int64.to_float st.st_size;
-incr files
-| Unix.S_DIR ->
-if Int.equal depth 1
-&& String.equal store "tool_blobs"
-&& is_hex2_shard (Filename.basename path)
-then (
-let remaining_budget = Int.max 1 (max_walk_entries_per_store - !visited + 1) in
-let sb, sf, sv, st_trunc =
-walk_immutable_blob_shard ~remaining_budget path st
-in
-bytes := !bytes +. sb;
-files := !files + sf;
-visited := !visited + (sv - 1);
-if st_trunc then truncated := true)
-else if depth >= max_walk_depth
-then ()
-else if !visited >= max_walk_entries_per_store
-then truncated := true
-else (
-match Unix.opendir path with
-| exception (Unix.Unix_error _ | Sys_error _) -> ()
-| dh ->
-Fun.protect
-~finally:(fun () ->
-try Unix.closedir dh with Unix.Unix_error _ -> ())
-(fun () ->
-try
-while not !truncated do
-let name = Unix.readdir dh in
-if not (String.equal name "."
-|| String.equal name ".."
-|| is_pruned_workspace_subdir ~store name)
-then
-if !visited >= max_walk_entries_per_store
-then truncated := true
-else go ~depth:(depth + 1) (Filename.concat path name)
-done
-with End_of_file -> ()))
-| Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> ()))
-in
-go ~depth:0 root;
-{ bytes = !bytes; files = !files; visited = !visited; truncated = !truncated }
-;;
-
-let ttl_for_walk ~store (w : walk_totals) =
-if w.truncated || String.equal store "playground"
-then store_walk_heavy_interval_sec
-else if w.visited >= medium_store_entry_threshold
-then store_walk_medium_interval_sec
-else store_walk_small_interval_sec
-;;
-
-let is_existing_dir path =
-match (Unix.LargeFile.lstat path : Unix.LargeFile.stats) with
-| { st_kind = Unix.S_DIR; _ } -> true
-| { st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
-false
-| exception (Unix.Unix_error _ | Sys_error _) -> false
-;;
-
-let store_samples ~masc_root () =
-let now = Unix.gettimeofday () in
-let stale_stores =
-Stdlib.Mutex.protect store_cache_mu (fun () ->
-List.filter
-(fun store ->
-let key = Filename.concat masc_root store in
-match Hashtbl.find_opt per_store_cache key with
-| Some entry when now < entry.expires_at -> false
-| Some _ | None -> true)
-watched_store_dirs)
-in
-(match stale_stores with
-| [] -> ()
-| _ :: _ ->
-let refreshed =
-Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-List.map
-(fun store ->
-let dir = Filename.concat masc_root store in
-if is_existing_dir dir
-then (
-let w = walk_dir_totals ~store dir in
-let ttl = ttl_for_walk ~store w in
-let s =
-[ gauge ~labels:[ "store", store ] Otel_metric_store.metric_store_bytes w.bytes
-; gauge
-~labels:[ "store", store ]
-Otel_metric_store.metric_store_files
-(Float.of_int w.files)
-]
-in
-dir, { expires_at = now +. ttl; samples = s })
-else dir, { expires_at = now +. store_walk_small_interval_sec; samples = [] })
-stale_stores)
-in
-Stdlib.Mutex.protect store_cache_mu (fun () ->
-List.iter (fun (key, entry) -> Hashtbl.replace per_store_cache key entry) refreshed));
-Stdlib.Mutex.protect store_cache_mu (fun () ->
-List.concat_map
-(fun store ->
-let key = Filename.concat masc_root store in
-match Hashtbl.find_opt per_store_cache key with
-| Some entry -> entry.samples
-| None -> [])
-watched_store_dirs)
+let store_metrics () =
+  List.concat_map
+    (fun { store; observed_at; read } ->
+       let labels = ["store", store] in
+       let open Otel_runtime_metric_names in
+       let states =
+         List.map
+           (fun state ->
+              gauge ~labels:(("status", status_name state) :: labels)
+                metric_store_observation_status
+                (if state = status read then 1.0 else 0.0))
+           [`Complete; `Partial; `Missing; `Unavailable]
+       in
+       let observations =
+         gauge ~labels metric_store_observed_at_unixtime observed_at :: states
+       in
+       match read with
+       | Complete { bytes; files } ->
+         gauge ~labels metric_store_bytes (Z.to_float bytes)
+         :: gauge ~labels metric_store_files (Float.of_int files)
+         :: observations
+       | Partial _ | Missing | Unavailable _ -> observations)
+    (store_observations ())
 ;;
 
 let fd_samples () =
@@ -397,7 +339,7 @@ let pool_samples () =
     ]
 ;;
 
-let samples ~masc_root () =
+let samples () =
   List.concat
     [ [ counter Otel_metric_store.metric_console_sink_dropped (Float.of_int (Console_sink.dropped_count ()))
       ; gauge Otel_metric_store.metric_console_sink_queue_depth (Float.of_int (Console_sink.queue_depth ()))
@@ -408,22 +350,16 @@ let samples ~masc_root () =
     ; fd_samples ()
     ; bus_samples ()
     ; pool_samples ()
-    ; store_samples ~masc_root ()
     ]
 ;;
 
-(* masc#29023: these samples used to reach the world only through the
-   OTLP export tick, and that tick fires only when a collector backend
-   is installed — with no collector every surface above computed
-   nothing. Sampling is now decoupled from export: the store writer
-   lands the values in Otel_metric_store cells (read back by the
-   dashboard runtime-observables endpoint), and the store's own registered
-   OTLP source exports those cells when a collector exists — one
-   writer, one exporter, no duplicate series. Cumulative readings land
-   via [set_gauge] exactly like the GC sampler's
-   monotonic-by-construction gauges. *)
-let write_samples_to_store ~masc_root () =
-  let samples = samples ~masc_root () in
+(* The ordinary runtime metrics accumulate in cells. Filesystem observations
+   have a replaceable, typed snapshot, shared by HTTP and OTLP. *)
+let elapsed_seconds () = Int64.to_float (Mtime_clock.elapsed_ns ()) /. 1e9
+
+let write_samples_to_store ?(elapsed = elapsed_seconds) ?(wall_time = Unix.gettimeofday) ~masc_root () =
+  refresh_stores ~elapsed ~wall_time ~masc_root;
+  let samples = samples () in
   List.iter
     (fun { Otel_metrics.name; value; labels; kind = _ } ->
        Otel_metric_store_core.set_gauge name ~labels value)
@@ -438,22 +374,7 @@ let write_samples_to_store ~masc_root () =
   List.length samples
 ;;
 
-let registered = Atomic.make false
-let registration_mu = Stdlib.Mutex.create ()
-
-let register_once ~masc_root () =
-  if not (Atomic.get registered)
-  then
-    Stdlib.Mutex.protect registration_mu (fun () ->
-      if not (Atomic.get registered)
-      then (
-        (* One synchronous write keeps the property: every
-           sample is present from process start, absence never reads as
-           zero. *)
-        (* fire-and-forget: the count only serves callers that log it *)
-        ignore (write_samples_to_store ~masc_root () : int);
-        Atomic.set registered true))
-;;
+let source_registered = Atomic.make false
 
 (* One refresh per half minute keeps queue-depth and byte-size surfaces
    near-live while the directory walks stay amortized behind their own
@@ -461,7 +382,9 @@ let register_once ~masc_root () =
 let store_writer_interval_s = 30.0
 
 let start_store_writer ~sw ~clock ~masc_root () =
-  register_once ~masc_root ();
+  ignore (write_samples_to_store ~masc_root () : int);
+  if Atomic.compare_and_set source_registered false true
+  then Otel_metrics.register_source store_metrics;
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       Eio.Time.sleep clock store_writer_interval_s;
@@ -476,9 +399,7 @@ let start_store_writer ~sw ~clock ~masc_root () =
 
 module For_testing = struct
   let samples = samples
+  let store_metrics = store_metrics
   let write_samples_to_store = write_samples_to_store
-  let reset_store_cache () =
-    Stdlib.Mutex.protect store_cache_mu (fun () ->
-      Hashtbl.clear per_store_cache;
-      Hashtbl.clear blob_shard_cache)
+  let reset_store_cache () = Atomic.set current_stores None
 end

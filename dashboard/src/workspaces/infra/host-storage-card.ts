@@ -1,12 +1,10 @@
 /**
- * Host Disk Space & `.masc/` Store Pressure Telemetry Card.
+ * Host disk capacity and runtime store observations.
  *
  * - Decodes `host_storage` / `disk_observation` (filesystem probe + ENOSPC observations)
  * - Threshold-colored capacity bar: ok (<80%), warn (80-90% or status=warning),
  *   bad (>=90% or status=degraded|error or ENOSPC > 0)
- * - Fetches `GET /api/v1/dashboard/runtime-observables` for sorted `.masc/` store size
- *   breakdown with mini proportion bars (default-collapsed when >5 rows)
- * - Preserves default-collapsed raw JSON disclosure (`sandbox-host-storage-toggle/body`)
+ * - Shows complete, partial, missing, and unavailable runtime store observations.
  */
 
 import { html } from 'htm/preact'
@@ -106,8 +104,50 @@ function pressureBadgeLabel(level: DiskPressureLevel, hasData: boolean): string 
 type StoresLoadState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly stores: readonly RuntimeObservablesStoreEntry[]; readonly ageSeconds: number | null }
+  | { readonly kind: 'ready'; readonly stores: readonly RuntimeObservablesStoreEntry[] }
   | { readonly kind: 'unavailable'; readonly reason: string }
+
+function measuredBytes(entry: RuntimeObservablesStoreEntry): number | null {
+  switch (entry.status) {
+    case 'complete': return entry.bytes
+    case 'partial': return entry.observed_bytes
+    case 'missing':
+    case 'unavailable': return null
+  }
+}
+
+const partialReasonLabels = {
+  depth_limit: '탐색 깊이 제한',
+  entry_limit: '탐색 항목 제한',
+  scan_read_failed: '일부 경로 읽기 실패',
+}
+
+const unavailableReasonLabels = {
+  not_a_directory: '저장소 경로가 디렉터리가 아님',
+  root_read_failed: '저장소 경로 읽기 실패',
+}
+
+function storeSize(entry: RuntimeObservablesStoreEntry): string {
+  switch (entry.status) {
+    case 'complete': return formatBinaryBytes(entry.bytes)
+    case 'partial': return `부분 집계 · ${formatBinaryBytes(entry.observed_bytes)}`
+    case 'missing': return '경로 없음'
+    case 'unavailable': return unavailableReasonLabels[entry.reason]
+  }
+}
+
+function completeStoreTotal(stores: readonly RuntimeObservablesStoreEntry[]): number | null {
+  let total: number | null = null
+  for (const store of stores) {
+    switch (store.status) {
+      case 'complete': total = (total ?? 0) + store.bytes; break
+      case 'missing': break
+      case 'partial':
+      case 'unavailable': return null
+    }
+  }
+  return total
+}
 
 export function HostStorageCard(props: HostStorageCardProps) {
   const { hostStorage, onInspect, fetchObservables = true } = props
@@ -143,8 +183,8 @@ export function HostStorageCard(props: HostStorageCardProps) {
       setStoresState({ kind: 'unavailable', reason: 'runtime-observables 미보고' })
       return
     }
-    const sorted = [...parsed.stores].sort((a, b) => b.bytes - a.bytes)
-    setStoresState({ kind: 'ready', stores: sorted, ageSeconds: parsed.age_seconds })
+    const sorted = parsed.sort((a, b) => (measuredBytes(b) ?? -1) - (measuredBytes(a) ?? -1))
+    setStoresState({ kind: 'ready', stores: sorted })
   }, [fetchObservables])
 
   useEffect(() => {
@@ -163,10 +203,13 @@ export function HostStorageCard(props: HostStorageCardProps) {
   const recentEnospc = isRecentEnospcObservation(decoded)
 
   const storesList = storesState.kind === 'ready' ? storesState.stores : []
-  const totalStoreBytes = useMemo(
-    () => storesList.reduce((acc, s) => acc + Math.max(0, s.bytes), 0),
-    [storesList],
-  )
+  const totalStoreBytes = completeStoreTotal(storesList)
+  const hasIncompleteStores = storesList.some((entry) => entry.status === 'partial' || entry.status === 'unavailable')
+  const storesSummary = totalStoreBytes !== null
+    ? `${formatBinaryBytes(totalStoreBytes)} · ${storesList.length}개 스토어`
+    : hasIncompleteStores
+      ? `전체 크기 미확인 · ${storesList.length}개 스토어`
+      : storesList.length === 0 ? '관측 대기' : '관측한 저장소 경로 없음'
   const storesExpanded = storesOpenPref ?? (storesList.length > 0 && storesList.length <= 5)
 
   return html`
@@ -277,7 +320,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
               </div>
             `}
 
-      <!-- .masc/ Store Size Breakdown -->
+      <!-- Runtime store observations -->
       ${fetchObservables && html`
         <div class="hst-stores" data-testid="host-storage-masc-stores">
           <button
@@ -288,12 +331,12 @@ export function HostStorageCard(props: HostStorageCardProps) {
             onClick=${() => setStoresOpenPref(!storesExpanded)}
           >
             <span class="hst-stores-summary">
-              <span>.masc/ 저장소 사용량</span>
+              <span>런타임 저장소 관측</span>
               <span class="mono tnum hst-meta">
                 ${storesState.kind === 'loading'
                   ? '불러오는 중…'
                   : storesState.kind === 'ready'
-                    ? `${formatBinaryBytes(totalStoreBytes)} · ${storesList.length}개 스토어`
+                    ? storesSummary
                     : storesState.kind === 'unavailable'
                       ? storesState.reason
                       : '대기 중'}
@@ -313,24 +356,36 @@ export function HostStorageCard(props: HostStorageCardProps) {
                           <th class="hst-num">크기</th>
                           <th class="hst-num">파일</th>
                           <th>비중</th>
+                          <th>관측 시각</th>
                         </tr>
                       </thead>
                       <tbody>
                         ${storesList.map((entry) => {
-                          const share = totalStoreBytes > 0
-                            ? Math.max(0, Math.min(100, (entry.bytes / totalStoreBytes) * 100))
-                            : 0
+                          const share = entry.status === 'complete' && totalStoreBytes !== null && totalStoreBytes > 0
+                            ? (entry.bytes / totalStoreBytes) * 100
+                            : null
+                          const files = entry.status === 'complete'
+                            ? entry.files
+                            : entry.status === 'partial' ? entry.observed_files : null
                           return html`
                             <tr key=${entry.store}>
                               <td class="mono hst-store-name" title=${entry.store}>${entry.store}</td>
-                              <td class="mono tnum hst-num">${formatBinaryBytes(entry.bytes)}</td>
-                              <td class="mono tnum hst-num">${entry.files !== null ? entry.files.toLocaleString() : '—'}</td>
-                              <td class="hst-store-bar-cell">
-                                <div class="hst-store-bar-track">
-                                  <div class="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
-                                </div>
-                                <span class="mono tnum hst-store-share">${share.toFixed(0)}%</span>
+                              <td class="mono tnum hst-num">
+                                ${storeSize(entry)}
+                                ${entry.status === 'partial' && html`
+                                  <div class="hst-meta">${entry.reasons.map((reason) => partialReasonLabels[reason]).join(' · ')}</div>
+                                `}
                               </td>
+                              <td class="mono tnum hst-num">${files !== null ? files.toLocaleString() : '—'}</td>
+                              <td class="hst-store-bar-cell">
+                                ${share === null ? '—' : html`
+                                  <div class="hst-store-bar-track">
+                                    <div class="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
+                                  </div>
+                                  <span class="mono tnum hst-store-share">${share.toFixed(0)}%</span>
+                                `}
+                              </td>
+                              <td class="mono tnum">${formatUnixTs(entry.observed_at)}</td>
                             </tr>
                           `
                         })}
@@ -343,7 +398,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
                         ? '런타임 스토어 통계 수집 중…'
                         : storesState.kind === 'unavailable'
                           ? `스토어 통계를 불러오지 못했습니다 (${storesState.reason})`
-                          : '기록된 .masc/ 스토어 항목 없음'}
+                          : '관측 대기'}
                     </div>
                   `}
             </div>

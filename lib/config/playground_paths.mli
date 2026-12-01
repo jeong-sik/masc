@@ -11,6 +11,9 @@
     literal [".masc/playground"] and the sanitization rules live in
     one place. *)
 
+val dirname : string
+(** The playground directory under the MASC state root. *)
+
 val all_playgrounds_prefix : string
 (** Shared prefix for all keeper playgrounds, relative to the server's
     [base_path]. Built from {!Common.masc_dirname} so the literal

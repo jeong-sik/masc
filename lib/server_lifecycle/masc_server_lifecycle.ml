@@ -81,7 +81,7 @@ type startup_output =
 
 let startup_output_file ~port =
   Filename.concat
-    (Filename.concat Common.masc_dirname "logs")
+    (Filename.concat Common.masc_dirname Common.logs_dirname)
     (Printf.sprintf "masc-server-%d.log" port)
 
 let startup_output_path ~base_path ~port =

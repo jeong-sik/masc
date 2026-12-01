@@ -297,7 +297,7 @@
  (modules masc_trace)
  (public_name masc-trace)
  (package masc)
- (libraries yojson masc.config_dir_resolver masc.keeper_contract masc.tool_types))
+ (libraries yojson masc.config_dir_resolver masc.keeper_contract masc.masc_core masc.tool_types))
 
 ;; What bare `masc` does: the TUI on a terminal, the server everywhere else.
 ;; Own library, no dependencies, so the rule runs under a test without a TTY,

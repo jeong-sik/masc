@@ -8,38 +8,54 @@
     publish-blocked seconds for the masc_domain and agent_core_runtime buses),
     HTTP pool occupancy (masc_pool_* from Pool_metrics.current_snapshot —
     this IS the pool export wiring), and on-disk telemetry store sizes
-    (#20682: masc_store_bytes / masc_store_files, directory walks cached
-    per store for 60s / 300s / 900s).
+    (directory walks cached per store for 60s / 300s / 900s). *)
 
-    The first write happens synchronously before the store-writer fiber
-    starts, so every sample is present from process start — no
-    absence-vs-zero ambiguity for these surfaces. *)
+type store_totals = { bytes : Z.t; files : int }
+type partial_reason = Depth_limit | Entry_limit | Scan_read_failed
+type unavailable_reason = Not_a_directory | Root_read_failed
 
-(** Register the sample source with [Otel_metrics]. Idempotent; call once
-    from server bootstrap (next to
-    [Otel_metric_store.register_otel_source_once]). [masc_root] anchors the
-    watched store directories. *)
-(** Start the maintenance fiber that refreshes the store cells every
-    half minute (the first write happens synchronously before the fiber starts). Call once from server bootstrap next to the
-    other maintenance fibers. *)
+type store_read = private
+  | Complete of store_totals
+  | Partial of store_totals * partial_reason list
+  | Missing
+  | Unavailable of unavailable_reason
+
+type store_observation =
+  { store : string
+  ; observed_at : float
+  ; read : store_read
+  }
+
+val store_status : store_read -> string
+val partial_reason_name : partial_reason -> string
+val unavailable_reason_name : unavailable_reason -> string
+
+val store_observations : unit -> store_observation list
+(** The current observed stores. Empty before the first sample. Store reads count
+    regular-file path entries and their logical byte sizes. Each observation
+    keeps the time of its own walk across cache hits. The list is reused
+    until the writer publishes a new observation. *)
+
 val start_store_writer :
   sw:Eio.Switch.t ->
   clock:_ Eio.Time.clock ->
   masc_root:string ->
   unit ->
   unit
+(** Perform one synchronous sample and start the periodic writer. The Dashboard
+    and the OTLP source read the same committed store observations. *)
 
 module For_testing : sig
-  val samples : masc_root:string -> unit -> Otel_metrics.sample list
+  val samples : unit -> Otel_metrics.sample list
+  (** The runtime metrics written to metric cells. *)
 
-  (** Compute the samples once and land them in [Otel_metric_store]
-      cells via [set_gauge] (masc#29023) — the internal step the
-      {!start_store_writer} fiber repeats. Returns how many samples
-      were written. After the whole sample and its timestamp are committed,
-      announces the process [Runtime_observables] read model. Individual
-      metric writes and SSE transport activity do not announce this sample.
-      Exposed for tests; production callers go through
-      {!start_store_writer}. *)
-  val write_samples_to_store : masc_root:string -> unit -> int
+  val store_metrics : unit -> Otel_metrics.sample list
+  (** The OTLP projection of the current committed store observations. *)
+
+  val write_samples_to_store :
+    ?elapsed:(unit -> float) -> ?wall_time:(unit -> float) -> masc_root:string -> unit -> int
+  (** Same write as the production fiber, with injectable monotonic and wall
+      clocks. Returns the number of metric cells refreshed. *)
+
   val reset_store_cache : unit -> unit
 end

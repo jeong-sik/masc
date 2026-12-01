@@ -45,9 +45,7 @@ let test_observable_export_absent_without_pool () =
      source must yield no masc_pool_* samples (absent, not zero — a pool
      that does not exist has no honest occupancy value). *)
   let samples =
-    Masc.Otel_runtime_observables.For_testing.samples
-      ~masc_root:(Filename.get_temp_dir_name ())
-      ()
+    Masc.Otel_runtime_observables.For_testing.samples ()
   in
   check int "no masc_pool_* samples without a pool" 0
     (List.length (observable_pool_names samples))

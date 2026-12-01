@@ -64,7 +64,7 @@ let runtime_manifests_dir ~base_path ~keeper =
     [ "keepers"; keeper; "runtime-manifests" ]
 
 let logs_dir ~base_path =
-  List.fold_left Filename.concat (masc_root ~base_path) [ "logs" ]
+  Filename.concat (masc_root ~base_path) Common.logs_dirname
 
 let tool_calls_dir ~base_path =
   List.fold_left Filename.concat (masc_root ~base_path) [ "tool_calls" ]

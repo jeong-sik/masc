@@ -34,59 +34,77 @@ let with_temp_masc_root f =
     (fun () -> f root)
 
 let test_core_samples_always_present () =
-  with_temp_masc_root (fun root ->
-    Obs.For_testing.reset_store_cache ();
-    let samples = Obs.For_testing.samples ~masc_root:root () in
-    List.iter
-      (fun name ->
-        check bool (Printf.sprintf "sample %s present" name) true
-          (Option.is_some (find name samples)))
-      [ "masc_console_sink_dropped_total"
-      ; "masc_console_sink_queue_depth"
-      ; "masc_keeper_transition_audit_queue_depth"
-      ];
-    match find "masc_console_sink_dropped_total" samples with
-    | None -> fail "unreachable"
-    | Some s -> check bool "dropped is a counter" true (s.kind = Otel_metrics.Counter))
+  let samples = Obs.For_testing.samples () in
+  List.iter
+    (fun name ->
+      check bool (Printf.sprintf "sample %s present" name) true
+        (Option.is_some (find name samples)))
+    [ "masc_console_sink_dropped_total"
+    ; "masc_console_sink_queue_depth"
+    ; "masc_keeper_transition_audit_queue_depth"
+    ];
+  match find "masc_console_sink_dropped_total" samples with
+  | None -> fail "unreachable"
+  | Some s -> check bool "dropped is a counter" true (s.kind = Otel_metrics.Counter)
 
 let test_bus_and_pool_absent_without_subsystems () =
-  with_temp_masc_root (fun root ->
-    Obs.For_testing.reset_store_cache ();
-    let names = sample_names (Obs.For_testing.samples ~masc_root:root ()) in
-    List.iter
-      (fun prefix ->
-        check bool
-          (Printf.sprintf "no %s* without the subsystem" prefix)
-          false
-          (List.exists (fun n -> String.starts_with ~prefix n) names))
-      [ "masc_event_bus_"; "masc_pool_" ])
+  let names = sample_names (Obs.For_testing.samples ()) in
+  List.iter
+    (fun prefix ->
+      check bool
+        (Printf.sprintf "no %s* without the subsystem" prefix)
+        false
+        (List.exists (fun n -> String.starts_with ~prefix n) names))
+    [ "masc_event_bus_"; "masc_pool_" ]
 
-let test_store_bytes_from_walk () =
+let store_metric name store samples =
+  List.find_opt
+    (fun (sample : Otel_metrics.sample) ->
+       String.equal sample.name name && sample.labels = [ "store", store ])
+    samples
+;;
+
+let test_store_refresh_withdraws_the_old_total () =
   with_temp_masc_root (fun root ->
     Obs.For_testing.reset_store_cache ();
-    let samples = Obs.For_testing.samples ~masc_root:root () in
-    let bytes =
-      List.find_opt
-        (fun (s : Otel_metrics.sample) ->
-          String.equal s.name "masc_store_bytes"
-          && s.labels = [ "store", "tool_calls" ])
-        samples
+    let dir = Filename.concat root "tool_calls" in
+    let moved = Filename.concat root "moved-store" in
+    let sample elapsed wall_time =
+      ignore
+        (Obs.For_testing.write_samples_to_store
+           ~elapsed:(fun () -> elapsed) ~wall_time:(fun () -> wall_time)
+           ~masc_root:root ()
+         : int);
+      Obs.For_testing.store_metrics ()
     in
-    match bytes with
-    | None -> fail "masc_store_bytes{store=tool_calls} missing"
-    | Some s ->
-      check bool "bytes counted" true (s.value > 0.0);
-      (* second call inside the store's window serves the cache *)
-      let again = Obs.For_testing.samples ~masc_root:root () in
-      (match
-         List.find_opt
-           (fun (x : Otel_metrics.sample) ->
-             String.equal x.name "masc_store_bytes"
-             && x.labels = [ "store", "tool_calls" ])
-           again
-       with
-       | None -> fail "cached store sample missing"
-       | Some s2 -> check (float 0.0) "cached value identical" s.value s2.value))
+    let bytes samples =
+      store_metric "masc_store_bytes" "tool_calls" samples
+      |> Option.map (fun s -> s.Otel_metrics.value)
+    in
+    let observed_at samples =
+      store_metric "masc_store_observed_at_unixtime" "tool_calls" samples
+      |> Option.map (fun s -> s.Otel_metrics.value)
+    in
+    let current = sample 100.0 200.0 in
+    check (option (float 0.0)) "both lines in the regular file contribute" (Some 16.0) (bytes current);
+    Unix.rename dir moved;
+    Fun.protect ~finally:(fun () -> Unix.rename moved dir) (fun () ->
+      let cached = sample 130.0 180.0 in
+      check (option (float 0.0)) "the cache preserves the observed time" (Some 200.0)
+        (observed_at cached);
+      check (option (float 0.0)) "cached total" (Some 16.0) (bytes cached);
+      let removed = sample 200.0 190.0 in
+      check (option (float 0.0)) "the removed store has no current total" None (bytes removed);
+      check (option (float 0.0)) "the missing path was observed after a wall-clock rollback" (Some 190.0)
+        (observed_at removed);
+      check bool "the collector receives a missing observation" true
+        (List.exists
+           (fun (s : Otel_metrics.sample) ->
+              s.name = "masc_store_observation_status"
+              && s.labels = [ "status", "missing"; "store", "tool_calls" ]
+              && Float.equal s.value 1.0)
+           removed)))
+;;
 
 (* The walk runs on the domain pool when one is installed. Inline (no
    pool, no Eio) and pooled (one-domain pool inside Eio) must report the
@@ -103,7 +121,8 @@ let store_sizes samples =
 let test_store_walk_matches_on_the_pool () =
   with_temp_masc_root (fun root ->
     Obs.For_testing.reset_store_cache ();
-    let inline = store_sizes (Obs.For_testing.samples ~masc_root:root ()) in
+    ignore (Obs.For_testing.write_samples_to_store ~masc_root:root () : int);
+    let inline = store_sizes (Obs.For_testing.store_metrics ()) in
     check bool "inline walk reports the store" true (inline <> []);
     let pooled =
       Eio_main.run (fun env ->
@@ -116,7 +135,8 @@ let test_store_walk_matches_on_the_pool () =
             ~finally:Domain_pool_ref.clear_for_tests
             (fun () ->
               Obs.For_testing.reset_store_cache ();
-              store_sizes (Obs.For_testing.samples ~masc_root:root ()))))
+              ignore (Obs.For_testing.write_samples_to_store ~masc_root:root () : int);
+              store_sizes (Obs.For_testing.store_metrics ()))))
     in
     check
       (list (triple string (list (pair string string)) (float 0.0)))
@@ -126,25 +146,21 @@ let test_store_walk_matches_on_the_pool () =
 ;;
 
 let test_fd_samples_present () =
-  with_temp_masc_root (fun root ->
-    Obs.For_testing.reset_store_cache ();
-    let samples = Obs.For_testing.samples ~masc_root:root () in
-    check bool "active-operation gauge present" true
-      (Option.is_some (find "masc_fd_active_operations" samples));
-    check bool "typed resource-error counter present" true
-      (Option.is_some (find "masc_fd_resource_errors_total" samples));
-    check bool "legacy pressure gauge absent" true
-      (Option.is_none (find "masc_fd_pressure_active" samples)))
+  let samples = Obs.For_testing.samples () in
+  check bool "active-operation gauge present" true
+    (Option.is_some (find "masc_fd_active_operations" samples));
+  check bool "typed resource-error counter present" true
+    (Option.is_some (find "masc_fd_resource_errors_total" samples));
+  check bool "legacy pressure gauge absent" true
+    (Option.is_none (find "masc_fd_pressure_active" samples))
 
-(* masc#29023: the store writer lands every computed sample in an
-   Otel_metric_store cell, so fleet HTTP and the dashboard read them
-   with no collector installed. *)
+(* The ordinary runtime gauges are still readable with no collector. *)
 let test_store_writer_lands_samples_in_cells () =
   with_temp_masc_root (fun root ->
     Obs.For_testing.reset_store_cache ();
     let written = Obs.For_testing.write_samples_to_store ~masc_root:root () in
     check bool "writer reports the sample count" true (written > 0);
-    let samples = Obs.For_testing.samples ~masc_root:root () in
+    let samples = Obs.For_testing.samples () in
     let queue =
       List.find
         (fun (s : Otel_metrics.sample) ->
@@ -156,23 +172,7 @@ let test_store_writer_lands_samples_in_cells () =
       queue.value
       (Masc.Otel_metric_store.metric_value_or_zero
          "masc_console_sink_queue_depth"
-         ());
-    match
-      List.find_opt
-        (fun (s : Otel_metrics.sample) ->
-          String.equal s.name "masc_store_bytes"
-          && s.labels = [ "store", "tool_calls" ])
-        samples
-    with
-    | None -> fail "masc_store_bytes sample missing"
-    | Some bytes ->
-      check (float 0.0)
-        "store bytes readable from the labeled cell"
-        bytes.value
-        (Masc.Otel_metric_store.metric_value_or_zero
-           "masc_store_bytes"
-           ~labels:[ "store", "tool_calls" ]
-           ()))
+         ()))
 
 let () =
   run "otel_runtime_observables"
@@ -180,7 +180,8 @@ let () =
       , [ test_case "core samples always present" `Quick test_core_samples_always_present
         ; test_case "bus/pool absent without subsystems" `Quick
             test_bus_and_pool_absent_without_subsystems
-        ; test_case "store bytes from walk + cache" `Quick test_store_bytes_from_walk
+        ; test_case "refresh withdraws a removed store's total" `Quick
+            test_store_refresh_withdraws_the_old_total
         ; test_case "fd samples present" `Quick test_fd_samples_present
         ; test_case "store walk matches on the pool" `Quick test_store_walk_matches_on_the_pool
         ; test_case "store writer lands samples in cells (masc#29023)" `Quick

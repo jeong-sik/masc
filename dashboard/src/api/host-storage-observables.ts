@@ -1,49 +1,60 @@
-import { asNumber, isRecord } from '../components/common/normalize'
+import { isRecord } from '../components/common/normalize'
 
-export interface RuntimeObservablesStoreEntry {
-  store: string
-  bytes: number
-  files: number | null
+type PartialReason = 'depth_limit' | 'entry_limit' | 'scan_read_failed'
+type UnavailableReason = 'not_a_directory' | 'root_read_failed'
+
+interface StoreObservation {
+  readonly store: string
+  readonly observed_at: number
 }
 
-function numberOrNull(value: unknown): number | null {
-  if (value === null || value === undefined) return null
-  return asNumber(value) ?? null
+export type RuntimeObservablesStoreEntry = StoreObservation & (
+  | { readonly status: 'complete'; readonly bytes: number; readonly files: number }
+  | { readonly status: 'partial'; readonly observed_bytes: number; readonly observed_files: number; readonly reasons: readonly PartialReason[] }
+  | { readonly status: 'missing' }
+  | { readonly status: 'unavailable'; readonly reason: UnavailableReason }
+)
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
-function requiredNumber(value: unknown): number | undefined {
-  return asNumber(value)
-}
-
-function requiredString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
+function isPartialReason(value: unknown): value is PartialReason {
+  return value === 'depth_limit' || value === 'entry_limit' || value === 'scan_read_failed'
 }
 
 function decodeStoreEntry(raw: unknown): RuntimeObservablesStoreEntry | null {
   if (!isRecord(raw)) return null
-  const store = requiredString(raw.store)
-  const bytes = requiredNumber(raw.bytes)
-  if (store === undefined || bytes === undefined) return null
-  return { store, bytes, files: numberOrNull(raw.files) }
-}
-
-function decodeAll<T>(raw: unknown, decode: (entry: unknown) => T | null): T[] | null {
-  if (!Array.isArray(raw)) return null
-  const out: T[] = []
-  for (const entry of raw) {
-    const decoded = decode(entry)
-    if (decoded === null) return null
-    out.push(decoded)
+  const { store, observed_at, status } = raw
+  if (typeof store !== 'string' || typeof observed_at !== 'number' || !Number.isFinite(observed_at)) return null
+  switch (status) {
+    case 'complete':
+      return isCount(raw.bytes) && isCount(raw.files)
+        ? { store, observed_at, status, bytes: raw.bytes, files: raw.files }
+        : null
+    case 'partial':
+      return isCount(raw.observed_bytes) && isCount(raw.observed_files) &&
+        Array.isArray(raw.reasons) && raw.reasons.length > 0 && raw.reasons.every(isPartialReason)
+        ? { store, observed_at, status, observed_bytes: raw.observed_bytes, observed_files: raw.observed_files, reasons: raw.reasons }
+        : null
+    case 'missing':
+      return { store, observed_at, status }
+    case 'unavailable':
+      return raw.reason === 'not_a_directory' || raw.reason === 'root_read_failed'
+        ? { store, observed_at, status, reason: raw.reason }
+        : null
+    default:
+      return null
   }
-  return out
 }
 
-/** Decode the fields used by the host storage card. */
-export function decodeHostStorageObservables(raw: unknown): {
-  stores: RuntimeObservablesStoreEntry[]
-  age_seconds: number | null
-} | null {
-  if (!isRecord(raw)) return null
-  const stores = decodeAll(raw.stores, decodeStoreEntry)
-  return stores === null ? null : { stores, age_seconds: numberOrNull(raw.age_seconds) }
+export function decodeHostStorageObservables(raw: unknown): RuntimeObservablesStoreEntry[] | null {
+  if (!isRecord(raw) || !Array.isArray(raw.stores)) return null
+  const stores: RuntimeObservablesStoreEntry[] = []
+  for (const entry of raw.stores) {
+    const observation = decodeStoreEntry(entry)
+    if (!observation) return null
+    stores.push(observation)
+  }
+  return stores
 }

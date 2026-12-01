@@ -17,6 +17,8 @@ const GIB = 1024 * 1024 * 1024
 function makeObservablesPayload(storeCount: number) {
   const stores = Array.from({ length: storeCount }, (_, i) => ({
     store: `store-${i + 1}`,
+    status: 'complete',
+    observed_at: 1_700_000_000,
     bytes: (i + 1) * 10 * 1024 * 1024,
     files: (i + 1) * 3,
   }))
@@ -86,6 +88,36 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(rows).toHaveLength(3)
     expect(rows[0]!.textContent).toContain('store-3')
     expect(rows[2]!.textContent).toContain('store-1')
+  })
+
+  it('withdraws the total and percentages when a refresh observes incomplete stores', async () => {
+    const observed_at = 1_700_000_060
+    const next = {
+      stores: [
+        { store: 'tool_calls', status: 'complete', observed_at, bytes: 0, files: 0 },
+        { store: 'telemetry', status: 'partial', observed_at, observed_bytes: 128, observed_files: 1, reasons: ['depth_limit'] },
+        { store: 'logs', status: 'missing', observed_at },
+        { store: 'keepers', status: 'unavailable', observed_at, reason: 'root_read_failed' },
+      ],
+    }
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(makeObservablesPayload(1)))
+      .mockResolvedValueOnce(Response.json(next))
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+    const toggle = view.getByTestId('host-storage-stores-toggle')
+    await waitFor(() => expect(toggle.textContent).toContain('10.0 MiB'))
+    expect(view.getByText('100%')).toBeTruthy()
+
+    fireEvent.click(view.getByRole('button', { name: '저장소 새로고침' }))
+    await waitFor(() => expect(toggle.textContent).toContain('전체 크기 미확인'))
+    expect(view.getByText('부분 집계 · 128 B')).toBeTruthy()
+    expect(view.getByText('탐색 깊이 제한')).toBeTruthy()
+    expect(view.getByText('경로 없음')).toBeTruthy()
+    expect(view.getByText('저장소 경로 읽기 실패')).toBeTruthy()
+    expect(view.getByText('0 B')).toBeTruthy()
+    expect(view.queryByText('100%')).toBeNull()
+    expect(view.queryByText('store-1')).toBeNull()
   })
 
   it('renders ENOSPC alert banner when exhaustion observation is recent and collapses >5 store rows by default', async () => {

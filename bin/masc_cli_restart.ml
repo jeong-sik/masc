@@ -226,7 +226,7 @@ let refusal_message ~run_dir ~base_path ~port = function
 let default_log_path ~base_path =
   let now = Unix.gmtime (Unix.gettimeofday ()) in
   Filename.concat
-    (Filename.concat (Filename.concat base_path Common.masc_dirname) "logs")
+    (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.logs_dirname)
     (Printf.sprintf "masc-start-%04d%02d%02dT%02d%02d%02dZ.log"
        (now.tm_year + 1900) (now.tm_mon + 1) now.tm_mday now.tm_hour now.tm_min now.tm_sec)
 

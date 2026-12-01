@@ -83,7 +83,7 @@ let collect ~config ~meta ~keepers_dir =
                  `Assoc
                    [ "store", `String "current_memory_snapshot"
                    ; "memory_id", `String id
-                   ; "current_fact", Memory.fact_to_json fact
+                   ; "current_fact", Memory.fact_to_tool_json fact
                    ; ( "provenance_guidance"
                      , `String
                          "Historical observations and lineage are lookup provenance, not additional current claims." )
@@ -290,7 +290,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
                        `Assoc
                          [ "store", `String "current_memory_snapshot"
                          ; "memory_id", `String choice.id
-                         ; "current_fact", Memory.fact_to_json fact
+                         ; "current_fact", Memory.fact_to_tool_json fact
                          ]
                    in
                    selected :=

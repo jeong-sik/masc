@@ -907,7 +907,7 @@ let in_personal_scope scope (f : fact) =
   | Observed (Transcript | Board _) | Derived _ -> false
 ;;
 
-let fact_to_json (f : fact) =
+let fact_json ~timestamp_to_json (f : fact) =
   if not (non_empty_string f.claim)
   then invalid_arg "memory fact claim must be non-empty";
   if not (Float.is_finite f.first_seen)
@@ -917,11 +917,18 @@ let fact_to_json (f : fact) =
   `Assoc
     [ wire_field_claim, `String f.claim
     ; wire_field_category, `String (category_to_string f.category)
-    ; wire_field_first_seen, `Float f.first_seen
-    ; wire_field_last_seen, `Float f.last_seen
+    ; wire_field_first_seen, timestamp_to_json f.first_seen
+    ; wire_field_last_seen, timestamp_to_json f.last_seen
     ; wire_field_origin, origin_to_json f.origin
     ; wire_field_basis, basis_to_json f.basis
     ]
+;;
+
+let fact_to_json = fact_json ~timestamp_to_json:(fun seconds -> `Float seconds)
+
+let fact_to_tool_json =
+  fact_json ~timestamp_to_json:(fun seconds ->
+    `String (Masc_domain.iso8601_of_unix_seconds seconds))
 ;;
 
 (* Strict decoder for the closed canonical fact shape. *)

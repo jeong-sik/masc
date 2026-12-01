@@ -95,6 +95,12 @@ let older_message ~than message_id =
   | by_length -> by_length < 0
 ;;
 
+let message_precedes_trigger ~trigger_message_id message_id =
+  is_message_id trigger_message_id
+  && is_message_id message_id
+  && older_message ~than:trigger_message_id message_id
+;;
+
 let uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messages =
   let open Result.Syntax in
   let covered ~before message_id =
@@ -129,7 +135,7 @@ let uncovered_before ~conversation_id ~succeeded ~trigger_message_id ~rows messa
     | [] -> Ok eligible
     | (row : Keeper_chat_store.chat_message) :: rest ->
       (match row.external_message_id with
-       | Some id when is_message_id id && older_message ~than:trigger_message_id id ->
+       | Some id when message_precedes_trigger ~trigger_message_id id ->
          let* before, pending = extend ~position ~message_id:id before pending in
          let eligible = if covered ~before id then eligible else row :: eligible in
          collect (position - 1) before pending eligible rest

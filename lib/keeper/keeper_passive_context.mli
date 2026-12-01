@@ -34,6 +34,10 @@ type error =
 
 val error_to_string : error -> string
 
+val message_precedes_trigger : trigger_message_id:string -> string -> bool
+(** Whether both IDs are well-formed Discord snowflakes and the message is
+    older than the trigger. *)
+
 val select :
   succeeded:(Keeper_chat_delivery_identity.Request_id.t -> (bool, string) result) ->
   conversation_id:string ->

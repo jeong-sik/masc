@@ -119,17 +119,15 @@ rows through `keeper_surface_read` under the same binding checks.
 **Read interval and budget.** Select only rows from the exact Discord
 conversation and Keeper resolved for the trigger. The trigger's own Discord
 message id is the upper bound: a passive row is eligible when its message is
-older than the trigger's. Message ids order by creation time. The gateway loop
-is shared by every Keeper and appending to a long transcript reads the whole
-file, so the loop only lists a passive write before it takes its next event. A
-job on the Keeper's ingress lane runs the listed writes, and a triggered turn
-runs them before it reads the transcript, so the rows of messages handled
-before a trigger are in the transcript that turn reads even while the lane is
-held by an earlier reply. The list is in memory, as the lane queue is: a
-trigger accepted before a restart and run after it is quoted without a row
-that had not been written, and nothing says so. A listed write makes no REST
-call; the lane looks a missing channel name up after it runs the list. The
-accepted operation already carries the id, so acceptance stores nothing new.
+older than the trigger's. Message IDs order by creation time. The gateway
+loop is shared by every Keeper. Transcript appends may need to rebuild an evicted provenance index, so the loop registers the write before
+it takes its next event. The Keeper's ingress lane attempts pending writes
+while a triggered turn attempts the writes for its conversation before its
+own message. A failed write stays pending for retry. A new trigger with an
+eligible unresolved write receives an unread-context notice. The pending
+list is process-local, so a restart can still lose a message whose transcript
+row was not committed. Channel name lookup over REST happens after the lane
+has written the rows. The accepted operation already carries the message ID.
 Read uncovered messages in durable transcript order. A passive row written
 after a turn selected remains eligible for the next trigger. A message newer
 than that turn's trigger also remains eligible even if it was written earlier

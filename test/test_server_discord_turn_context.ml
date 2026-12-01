@@ -521,6 +521,21 @@ let test_a_display_name_cannot_break_the_line () =
 ;;
 
 (* One fiber stands for the ingress lane and one for a triggered turn. *)
+let test_write_id = ref 0
+
+let add_passive_write ~base_path write =
+  incr test_write_id;
+  Server_discord_passive_writes.add ~base_path ~keeper_name
+    ~conversation_id:"test" ~message_id:(string_of_int !test_write_id)
+    (fun () -> write (); Ok ())
+;;
+
+let drain_passive_writes ~base_path =
+  match Server_discord_passive_writes.write_pending ~base_path ~keeper_name ~scope:All with
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
 let test_a_turn_waits_for_a_write_already_running () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -528,12 +543,12 @@ let test_a_turn_waits_for_a_write_already_running () =
   let ran = ref [] in
   let release, resolve_release = Eio.Promise.create () in
   let add name wait =
-    Server_discord_passive_writes.add ~base_path ~keeper_name (fun () ->
+    add_passive_write ~base_path (fun () ->
       wait ();
       ran := name :: !ran)
   in
   let write_pending () =
-    Server_discord_passive_writes.write_pending ~base_path ~keeper_name
+    drain_passive_writes ~base_path
   in
   add "first" (fun () -> Eio.Promise.await release);
   add "second" Fun.id;
@@ -561,10 +576,10 @@ let test_a_write_added_during_a_call_is_left_for_the_next () =
   let base_path = "/passive-writes/later" in
   let ran = ref [] in
   let add write =
-    Server_discord_passive_writes.add ~base_path ~keeper_name write
+    add_passive_write ~base_path write
   in
   let write_pending () =
-    Server_discord_passive_writes.write_pending ~base_path ~keeper_name
+    drain_passive_writes ~base_path
   in
   add (fun () ->
     add (fun () -> ran := "added during" :: !ran);
@@ -588,7 +603,7 @@ let interrupted ~sw ~base_path ~cancel =
   Eio.Fiber.fork_promise ~sw (fun () ->
     Eio.Fiber.first
       (fun () ->
-        Server_discord_passive_writes.write_pending ~base_path ~keeper_name)
+        drain_passive_writes ~base_path)
       (fun () -> Eio.Promise.await cancel))
 ;;
 
@@ -600,7 +615,7 @@ let test_a_cancelled_turn_stops_between_writes () =
   let release, resolve_release = Eio.Promise.create () in
   let cancel, resolve_cancel = Eio.Promise.create () in
   let add name wait =
-    Server_discord_passive_writes.add ~base_path ~keeper_name (fun () ->
+    add_passive_write ~base_path (fun () ->
       wait ();
       ran := name :: !ran)
   in
@@ -614,7 +629,7 @@ let test_a_cancelled_turn_stops_between_writes () =
   Eio.Promise.await_exn turn;
   check bool "the running write is not cut short" false left_inside_a_write;
   check (list string) "the cancelled turn stops after it" [ "first" ] (List.rev !ran);
-  Server_discord_passive_writes.write_pending ~base_path ~keeper_name;
+  drain_passive_writes ~base_path;
   check (list string) "what it did not take is still listed" [ "first"; "second" ]
     (List.rev !ran)
 ;;
@@ -625,11 +640,11 @@ let test_a_cancelled_turn_does_not_wait_for_another_fiber () =
   let base_path = "/passive-writes/waiting" in
   let release, resolve_release = Eio.Promise.create () in
   let cancel, resolve_cancel = Eio.Promise.create () in
-  Server_discord_passive_writes.add ~base_path ~keeper_name (fun () ->
+  add_passive_write ~base_path (fun () ->
     Eio.Promise.await release);
   let lane =
     Eio.Fiber.fork_promise ~sw (fun () ->
-      Server_discord_passive_writes.write_pending ~base_path ~keeper_name)
+      drain_passive_writes ~base_path)
   in
   let turn = interrupted ~sw ~base_path ~cancel in
   Eio.Promise.resolve resolve_cancel ();
@@ -642,27 +657,62 @@ let test_a_cancelled_turn_does_not_wait_for_another_fiber () =
     left_while_waiting
 ;;
 
-let test_a_failing_write_leaves_the_rest_listed () =
+let test_a_failed_write_is_retried_without_hiding_other_conversations () =
   Eio_main.run @@ fun _env ->
   let base_path = "/passive-writes/failing" in
   let ran = ref [] in
-  let add write =
-    Server_discord_passive_writes.add ~base_path ~keeper_name write
+  let unavailable = ref true in
+  let add conversation_id message_id run =
+    Server_discord_passive_writes.add ~base_path ~keeper_name
+      ~conversation_id ~message_id run
   in
-  let write_pending () =
-    Server_discord_passive_writes.write_pending ~base_path ~keeper_name
+  let mark name () =
+    ran := name :: !ran;
+    Ok ()
   in
-  add (fun () -> failwith "disk full");
-  add (fun () -> ran := "behind it" :: !ran);
-  let reached_the_caller =
-    match write_pending () with
-    | () -> false
-    | exception Failure _ -> true
+  let drain scope =
+    Server_discord_passive_writes.write_pending ~base_path ~keeper_name ~scope
   in
-  check bool "the exception reaches the caller" true reached_the_caller;
-  check (list string) "the write behind it has not run" [] !ran;
-  write_pending ();
-  check (list string) "and runs on the next call" [ "behind it" ] !ran
+  add "one" "10" (fun () -> if !unavailable then Error "disk full" else mark "retry" ());
+  add "one" "10" (mark "duplicate");
+  add "one" "11" (mark "next");
+  add "two" "10" (mark "other conversation");
+  add "one" "30" (mark "newer message");
+  (match drain (Before { conversation_id = "one"; trigger_message_id = "20" }) with
+   | Error detail -> check string "the eligible failure is visible" "disk full" detail
+   | Ok () -> fail "the eligible failure disappeared");
+  check (list string) "only eligible writes ran" [ "next" ] (List.rev !ran);
+  (match drain (Before { conversation_id = "two"; trigger_message_id = "20" }) with
+   | Error detail -> fail detail
+   | Ok () -> ());
+  unavailable := false;
+  (match drain All with
+   | Error detail -> fail detail
+   | Ok () -> ());
+  check (list string) "the failed write is retried once and other writes keep their scope"
+    [ "next"; "other conversation"; "retry"; "newer message" ] (List.rev !ran)
+;;
+
+let test_unfinished_write_marks_new_context_unread () =
+  Eio_main.run @@ fun _env ->
+  with_transcript "discord-passive-pending" (fun base_path ->
+    let first = overheard ~base_path ~message_id:"101" "committed" in
+    let recorded = quote_for ~base_path ~op:"recorded" ~trigger_message_id:"200" () in
+    ignore
+      (append ~base_path ~delivery_key:(operation "recorded")
+         ~external_message_id:"200" ?passive_quote:(Context.passive_quote recorded)
+         "recorded trigger");
+    let source = discord_source ~trigger_message_id:"200" in
+    let conversation_id =
+      match source.conversation_id with
+      | Some id -> id
+      | None -> fail "Discord source has no conversation"
+    in
+    Server_discord_passive_writes.add ~base_path ~keeper_name ~conversation_id
+      ~message_id:"102" (fun () -> Error "append refused");
+    check_unread (quote_for ~base_path ~op:"fresh" ~trigger_message_id:"300" ());
+    check (list string) "an already recorded delivery keeps its stored quote" [ first ]
+      (quoted_ids (quote_for ~base_path ~op:"recorded" ~trigger_message_id:"200" ())))
 ;;
 
 let test_only_a_succeeded_operation_counts_as_read () =
@@ -769,8 +819,10 @@ let () =
             test_a_cancelled_turn_stops_between_writes
         ; test_case "a cancelled turn does not wait for another fiber" `Quick
             test_a_cancelled_turn_does_not_wait_for_another_fiber
-        ; test_case "a failing write" `Quick
-            test_a_failing_write_leaves_the_rest_listed
+        ; test_case "retry a failed write in its conversation" `Quick
+            test_a_failed_write_is_retried_without_hiding_other_conversations
+        ; test_case "a new turn notices an unfinished write" `Quick
+            test_unfinished_write_marks_new_context_unread
         ; test_case "the operation prompt carries the quote" `Quick
             test_the_operation_prompt_carries_the_quote
         ; test_case "no passive rows" `Quick

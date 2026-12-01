@@ -507,19 +507,26 @@ let passive
     (match source.conversation_id, source.external_message_id with
      | Some conversation_id, Some trigger_message_id ->
        (* The gateway may still hold rows of messages older than the trigger. *)
-       Server_discord_passive_writes.write_pending ~base_path ~keeper_name;
+       let pending =
+         Server_discord_passive_writes.write_pending ~base_path ~keeper_name
+           ~scope:(Before { conversation_id; trigger_message_id })
+       in
        (match
           Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
             Keeper_chat_store.load_all_or_read_error ~base_dir:base_path ~keeper_name)
         with
         | Ok rows ->
           (* Outside the pool: [succeeded] asks the Keeper's Owner. *)
-          passive_of_rows
-            ~succeeded
-            ~delivery_key
-            ~conversation_id
-            ~trigger_message_id
-            rows
+          (match pending with
+           | Error detail when not (List.exists (accepted_user_row ~delivery_key) rows) ->
+             Passive_unread detail
+           | Ok () | Error _ ->
+             passive_of_rows
+               ~succeeded
+               ~delivery_key
+               ~conversation_id
+               ~trigger_message_id
+               rows)
         | Error detail -> Passive_unread detail)
      | Some _, None | None, (Some _ | None) -> No_passive_rows)
   | Surface_ref.Dashboard _

@@ -1,27 +1,29 @@
-(** Passive chat rows the Discord gateway has taken and not yet written.
+(** Passive chat rows the Discord gateway has taken and not yet written. The
+    gateway registers each message before handling the next event. The
+    Keeper's ingress lane or a triggered turn can then persist those rows.
 
-    Every Keeper shares the gateway's one event loop, and appending to a long
-    transcript reads the whole file, so the gateway does not write on that loop.
-    It adds the write here before it handles its next event. A job on the
-    Keeper's ingress lane runs what is pending, and a triggered turn runs it
-    before it reads the transcript. So a turn reads the rows of the passive
-    messages the gateway handled before its trigger, however long the lane is
-    held.
+    Pending writes are process-local. A restart can lose a message whose
+    transcript row was not committed. *)
 
-    The list is held in memory, as the lane's queue is: a process that stops
-    loses what was pending. A trigger it had accepted can still run after the
-    restart, and its turn then quotes without those rows with nothing saying
-    so. *)
+type scope =
+  | All
+  | Before of { conversation_id : string; trigger_message_id : string }
 
-val add : base_path:string -> keeper_name:string -> (unit -> unit) -> unit
-(** Puts a write at the end of the Keeper's list. It runs nothing and does not
-    suspend. *)
+val add :
+  base_path:string ->
+  keeper_name:string ->
+  conversation_id:string ->
+  message_id:string ->
+  (unit -> (unit, string) result) ->
+  unit
+(** Registers one write per pending Discord message identity. The callback
+    runs outside the registry lock. *)
 
-val write_pending : base_path:string -> keeper_name:string -> unit
-(** Runs, in the order they were added, the writes added before this call, and
-    returns after all of them have finished, including one another fiber is
-    running. A write added during the call is left for a later one. The caller
-    can be cancelled while it waits for another fiber and between writes, never
-    inside a write, and the writes it has not taken stay pending. A write that
-    raises is dropped, the exception reaches the caller that ran it, and the
-    ones behind it stay pending. A write must not call this function. *)
+val write_pending :
+  base_path:string -> keeper_name:string -> scope:scope -> (unit, string) result
+(** Tries each matching write registered before this call, in arrival order.
+    A successful write is removed. A failed write stays pending and the first
+    failure is returned after the other matching writes have been attempted.
+    Cancellation can stop a wait for a different writer or stop the drain
+    between writes. A write started by this call settles before it observes
+    cancellation. A callback must not call this function. *)

@@ -6,6 +6,43 @@ open Result.Syntax
 include Runtime_acp_driver
 include Runtime_acp_profile
 
+(* Public printers include this module name in their output. Re-exporting the
+   representations here keeps those diagnostics stable and checks each constructor
+   against the closed driver type. *)
+type driver = Runtime_acp_driver.driver =
+  | Antigravity
+  | Kimi_code
+  | Mistral_vibe
+  | Muse_code
+  | Grok_build
+[@@deriving show]
+
+type contributor_mode = Runtime_acp_driver.contributor_mode =
+  | Contributor_off
+  | Contributor_on
+[@@deriving show]
+
+type model_selection = Runtime_acp_driver.model_selection =
+  | Keep_cli_default
+  | Explicit_model of string
+[@@deriving show]
+
+type mcp_server_isolation = Runtime_acp_driver.mcp_server_isolation =
+  | Single_pinned_server of string
+  | Shared_or_multi_server
+[@@deriving show]
+
+type mcp_identifier_syntax = Runtime_acp_driver.mcp_identifier_syntax =
+  | Mcp_call_wrapper
+  | Mcp_paren_wrapper
+  | Mcp_double_underscore
+  | Mcp_dot_prefix
+  | Mcp_underscore_prefix
+  | Server_underscore_prefix
+  | Implicit_vendor_mcp_kind
+  | Grok_use_tool_wrapper
+[@@deriving show]
+
 let resolve_mode_for_posture ~driver ~(posture : Runtime_native_tools.posture) ~configured_mode =
   let profile = profile_of_driver driver in
   let desired_opt =

@@ -77,6 +77,25 @@ let test_lifecycle =
     check bool "removed home" false (Sys.file_exists account_home);
     check string "neighbor key remains" original (read root neighbor first))
 
+let test_key_status_and_cleanup =
+  with_root (fun _ root ->
+    make root account;
+    let history = Filename.concat (home root account) "history" in
+    Out_channel.with_open_text history (fun file -> Out_channel.output_string file "history");
+    let status () = Files.key_state ~runtime_root:root ~account_id:account ~generation:first in
+    (match status () with
+     | Files.Key_readable -> ()
+     | _ -> fail "new key should be readable");
+    Unix.chmod (key_path root account first) 0o640;
+    (match status () with
+     | Files.Key_not_read (Key.Key_unreadable _) -> ()
+     | _ -> fail "group-readable key should be unreadable");
+    ok (Files.remove_keys ~runtime_root:root ~account_id:account);
+    (match status () with
+     | Files.Key_not_read Key.Key_missing -> ()
+     | _ -> fail "removed key should be reported missing");
+    check bool "key-only cleanup keeps client state" true (Sys.file_exists history))
+
 let test_http_key =
   with_root (fun _ root ->
     let home_kind = Files.No_home in
@@ -175,6 +194,8 @@ let () =
   run "runtime key account files"
     [ "account files",
       [ test_case "create, rotate and remove" `Quick test_lifecycle
+      ; test_case "report key status and preserve client state on key-only cleanup" `Quick
+          test_key_status_and_cleanup
       ; test_case "HTTP key without a client home" `Quick test_http_key
       ; test_case "refuse a client directory readable by its group" `Quick test_private_home
       ; test_case "keep symlink targets intact" `Quick test_symlink

@@ -26,6 +26,12 @@ val list_with_authors : base_path:string -> (listing, error) result
     or establish current editor presence. *)
 val read : base_path:string -> id:string -> revision:int option ->
   (Published_artifact.t * Published_artifact.revision * string, error) result
+val latest_revisions : base_path:string -> ids:string list ->
+  ((string * (Published_artifact.revision, error) result) list, error) result
+(** The latest revision of each of [ids], in their order, reading the metadata
+    of those artifacts only and no revision body. [Error] when the artifact
+    directory cannot be read. Each result is [Missing] for an id no artifact
+    has, and every id is [Missing] when the directory does not exist. *)
 val exists : base_path:string -> id:string -> (bool, error) result
 (** [Ok true] iff [id] is a valid artifact id whose metadata file exists and
     decodes cleanly under [<base_path>/.masc/published_artifacts]. Returns

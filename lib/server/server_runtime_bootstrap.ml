@@ -1360,8 +1360,8 @@ let start_owner_lazy_tasks ~sw state =
 
 let runs_memory_lanes access =
   match Runtime_account_access.published_access access with
-  | Runtime_account_access.Single_user (_ : Authz_boot_mode_read.single_user)
-  | Runtime_account_access.Multi_account { zone = _; base_path = _; now = _ } -> true
+  | Runtime_account_access.Single_user (_ : Authz_boot_mode_read.single_user) -> true
+  | Runtime_account_access.Multi_account _ -> false
 ;;
 
 let claim_and_start_keeper_persistence

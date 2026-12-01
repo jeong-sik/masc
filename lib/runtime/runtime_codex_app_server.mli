@@ -557,6 +557,10 @@ val run_turn :
   (* Called after the complete turn-input message is written to the CLI.
       This is transport evidence, not provider acceptance. Never called for
       preparation, spawn, handshake, or incomplete input-write failures. *)
+  ?on_terminal_http_failure:(status:int -> received_at:Mtime.t -> unit) ->
+  (* Only a matching failed turn/completed or non-retrying error notification
+     with a structured HTTP 4xx/5xx code. The timestamp is captured when the
+     dispatch reader receives the terminal, before waiting for tool workers. *)
   ?on_reasoning_effort_resolved:(model:string ->
     requested:Llm_provider.Reasoning_effort.t option ->
     effective:Llm_provider.Reasoning_effort.t option -> unit) ->

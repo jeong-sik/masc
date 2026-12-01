@@ -63,25 +63,27 @@ let run_result_answered (run_result : Runtime_agent.run_result) =
   | Runtime_agent.InputRequired _ -> false
 ;;
 
-(* The prompt-sent callback is the invocation boundary, including resumed
-   conversations. Configuration/admission errors before that boundary must not
-   invent a provider attempt. An Error carries no run_result capture; retain
-   that missing evidence explicitly even if an inner host-stop producer had
-   already recorded an execution before a later session commit failed. *)
+(* A native-client HTTP failure may come with execution from its own
+   terminal. Otherwise a complete prompt handoff permits reporting the gap,
+   while a pre-transmission refusal has no execution observation. *)
 let official_client_observation ~keeper_name ?turn_id ~runtime_id
-    ~prompt_sent_at ~execution_result result =
+    ~prompt_sent_at ?failed_execution ~execution_result result =
+  let accept observation =
+    let acceptance = match result with
+      | Ok _ -> Runtime_observation.Accepted
+      | Error error -> Runtime_observation.Rejected (Agent_core.Error.to_string error) in
+    Runtime_observation.record_host_acceptance ~keeper_name ?turn_id observation acceptance
+  in
   match execution_result with
   | Ok (execution : Runtime_agent.run_result) ->
-    Option.map (fun observation ->
-      let acceptance = match result with
-        | Ok _ -> Runtime_observation.Accepted
-        | Error error -> Runtime_observation.Rejected (Agent_core.Error.to_string error) in
-      Runtime_observation.record_host_acceptance ~keeper_name ?turn_id
-        observation acceptance) execution.runtime_observation
+    Option.map accept execution.runtime_observation
   | Error error ->
-    Option.map (fun _ -> Runtime_observation.observe_uncaptured_failure
-      ~runtime_id ~keeper_name ?turn_id ~error:(Agent_core.Error.to_string error) ())
-      prompt_sent_at
+    (match failed_execution with
+     | Some observation -> Some (accept observation)
+     | None ->
+       Option.map (fun _ -> Runtime_observation.observe_uncaptured_failure
+         ~runtime_id ~keeper_name ?turn_id ~error:(Agent_core.Error.to_string error) ())
+         prompt_sent_at)
 ;;
 
 let apply_official_client_accept ~runtime_id ~accept ~terminal_effect_state
@@ -2733,13 +2735,14 @@ let run_named
         on_runtime_attempt;
       let error_runtime_id = attempt_runtime_id in
       let official_prompt_sent_at = ref None in
-      let observe_official_result ~execution_result result =
+      let observe_official_result (attempt : Keeper_official_client_attempt.outcome) result =
         let observation = official_client_observation
           ~keeper_name
           ?turn_id:(Option.bind runtime_manifest_context (fun context ->
             context.Keeper_runtime_manifest.manifest_keeper_turn_id))
           ~runtime_id:attempt_runtime_id
-          ~prompt_sent_at:!official_prompt_sent_at ~execution_result result in
+          ~prompt_sent_at:!official_prompt_sent_at ?failed_execution:attempt.failed_execution
+          ~execution_result:attempt.result result in
         Option.iter (fun observe -> Option.iter observe observation) on_runtime_observation;
         Result.map (fun (run_result : Runtime_agent.run_result) ->
           { run_result with runtime_observation = observation }) result
@@ -3069,7 +3072,7 @@ let run_named
         let codex_result = settle_accepted_official_client_results
           ~pending_result_receipts:codex_attempt.outcome.pending_result_receipts codex_result in
         let codex_result = observe_official_result
-          ~execution_result:codex_attempt.outcome.result codex_result in
+          codex_attempt.outcome codex_result in
         let codex_result = guidance_result codex_result in
         (match codex_result with
          | Error error when Keeper_turn_driver_try_provider.is_size_refusal error ->
@@ -3201,7 +3204,7 @@ let run_named
         let antigravity_result = settle_accepted_official_client_results
           ~pending_result_receipts:antigravity_attempt.pending_result_receipts antigravity_result in
         let antigravity_result = observe_official_result
-          ~execution_result:antigravity_attempt.result antigravity_result in
+          antigravity_attempt antigravity_result in
         let antigravity_result = guidance_result antigravity_result in
         (match antigravity_result with
          | Error error when Keeper_turn_driver_try_provider.is_size_refusal error ->
@@ -3339,7 +3342,7 @@ let run_named
         let acp_result = settle_accepted_official_client_results
           ~pending_result_receipts:acp_attempt.pending_result_receipts acp_result in
         let acp_result = observe_official_result
-          ~execution_result:acp_attempt.result acp_result in
+          acp_attempt acp_result in
         let acp_result = guidance_result acp_result in
         Keeper_acp_runtime.publish_accepted_history ~update:!pending_history acp_result;
         (match acp_result with
@@ -3509,7 +3512,7 @@ let run_named
         let claude_result = settle_accepted_official_client_results
           ~pending_result_receipts:claude_attempt.pending_result_receipts claude_result in
         let claude_result = observe_official_result
-          ~execution_result:claude_attempt.result claude_result in
+          claude_attempt claude_result in
         let claude_result = guidance_result claude_result in
         (match claude_result with
          | Error error when Keeper_turn_driver_try_provider.is_size_refusal error ->

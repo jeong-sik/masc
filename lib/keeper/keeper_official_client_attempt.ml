@@ -3,6 +3,7 @@ type invocation = Not_invoked | Client_invoked
 type outcome =
   { invocation : invocation
   ; result : (Runtime_agent.run_result, Agent_core.Error.t) result
+  ; failed_execution : Runtime_observation.runtime_observation option
   ; settled_session : Keeper_official_client_session_store.t option
   ; pending_result_receipts : Keeper_client_tool_outbox.consumption option
   ; effect_disposition : Keeper_provider_attempt_effect.t
@@ -11,6 +12,7 @@ type outcome =
 let refused_before_dispatch error =
   { invocation = Not_invoked
   ; result = Error error
+  ; failed_execution = None
   ; settled_session = None
   ; pending_result_receipts = None
   ; effect_disposition = Keeper_provider_attempt_effect.No_effect_observed
@@ -119,15 +121,18 @@ let fence_effect_capable_call
 type recorder =
   { on_session_settled : Keeper_official_client_session_store.t -> unit
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
+  ; on_failed_execution : Runtime_observation.runtime_observation -> unit
   ; effect_cell : Effect_cell.t
   }
 
 let run ~event_bus ~keeper_name attempt =
   let settled_session = Atomic.make None in
   let pending_result_receipts = Atomic.make None in
+  let failed_execution = Atomic.make None in
   let recorder =
     { on_session_settled = (fun value -> Atomic.set settled_session (Some value))
     ; on_results_ready = (fun value -> Atomic.set pending_result_receipts value)
+    ; on_failed_execution = (fun observation -> Atomic.set failed_execution (Some observation))
     ; effect_cell = Effect_cell.create ()
     }
   in
@@ -138,6 +143,7 @@ let run ~event_bus ~keeper_name attempt =
   in
   { invocation = Client_invoked
   ; result
+  ; failed_execution = (match result with Error _ -> Atomic.get failed_execution | Ok _ -> None)
   ; settled_session = Atomic.get settled_session
   ; pending_result_receipts =
       (match result with

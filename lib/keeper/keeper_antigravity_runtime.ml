@@ -1896,7 +1896,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ?argument_source
   in
   Keeper_official_client_attempt.run ~event_bus ~keeper_name
     (fun ~result_scope
-         { Keeper_official_client_attempt.on_session_settled; on_results_ready; effect_cell } ->
+         { Keeper_official_client_attempt.on_session_settled; on_results_ready; effect_cell; _ } ->
       Keeper_turn_driver_try_provider.context_overflow_shrink_sequence
         ~on_memory_capacity_refusal
         ~on_memory_retry:(fun () ->

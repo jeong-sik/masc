@@ -4222,6 +4222,7 @@ let run
          { Keeper_official_client_attempt.on_session_settled
          ; on_results_ready
          ; effect_cell
+         ; _
          } ->
        let observe_effect_attempted () =
          Keeper_official_client_attempt.Effect_cell.attempted effect_cell

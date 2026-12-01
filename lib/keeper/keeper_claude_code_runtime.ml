@@ -1073,6 +1073,22 @@ let observe_stream_effect ~built_ins ~live_stream_consumer ~streamed_user_text
   | Runtime_claude_code.Turn_finished _ -> ()
 ;;
 
+(* Only a positive HTTP-status witness from the submitted turn is an
+   observed provider rejection. A startup refusal or the CLI's own quota
+   verdict without that status cannot establish it. *)
+let provider_http_failure_status (error : Runtime_claude_code.error) =
+  match error with
+  | Turn_failed_with_observation { api_error_status; _ }
+  | Quota_blocked { api_error_status; _ } ->
+      (match api_error_status with
+       | Some status when status >= 400 && status <= 599 -> Some status
+       | Some _ | None -> None)
+  | Invalid_config _ | Spawn_refused _ | Protocol_error _ | Subscription_required _
+  | Unsupported_control_request _ | Turn_transport_interrupted _ | Context_window_exceeded _
+  | Turn_failed _ | Startup_refused _ | Stopped_by_host _ | Process_exited _
+  | Unhandled_exception _ | Timeout _ -> None
+;;
+
 let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
@@ -1080,7 +1096,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
     ~context ~terminal_effect_state ~event_bus ~raw_trace ~live_stream_consumer ~on_event ~effect_cell
     ~context_overflow_retry_safe
     ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
-    ~on_provider_retry ~on_usage_report ~on_tool_execution
+    ~on_provider_retry ~on_usage_report ~on_tool_execution ~on_failed_execution
     ~(account : Runtime_claude_code.authorized_account) ~(config : Runtime_execution.claude_code) =
   on_results_ready None;
   context_overflow_retry_safe := false;
@@ -1797,6 +1813,8 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                 event;
               Option.iter (fun forward -> forward event) on_stream_event)
         in
+        let prompt_sent_at = ref None in
+        let terminal_received_at = ref None in
         let client_result =
            Runtime_claude_code.run_turn
              ~mgr:process_mgr
@@ -1815,6 +1833,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                    ~session_id
                    ~updated_at:(Time_compat.now ())))
              ~on_prompt_sent:(fun () ->
+               prompt_sent_at := Some (Mtime_clock.now ());
                note_uncertainty_beyond_masc_tools ~built_ins effect_cell;
                report_transmitted_input ())
              ~on_turn_starting:(fun ~session_id ->
@@ -1835,7 +1854,9 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                    ~turn_id
                    ~turn_count
                    ~updated_at:(Time_compat.now ())))
-             ~on_terminal_received:close_delivery_frontier
+             ~on_terminal_received:(fun () ->
+               terminal_received_at := Some (Mtime_clock.now ());
+               close_delivery_frontier ())
              ?on_stream_event ~on_input_observation
              ~account
              client_config
@@ -1933,6 +1954,21 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                  ~gate_continuation:(Option.is_some official_client_continuation)
                  error
                |> guard_pre_dispatch_phase ~phase:(!session_state).Session_store.phase;
+           (match !prompt_sent_at, !terminal_received_at, provider_http_failure_status error with
+            | Some sent, Some received, Some status ->
+                let latency_ms =
+                  Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6)
+                in
+                let capture = Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name () in
+                Runtime_observation.record_attempt_terminal capture
+                  ~model_id:(Option.value config.model ~default:runtime_id)
+                  ~latency_ms:(Some latency_ms)
+                  ~error:(Some (Printf.sprintf "Claude Code reported HTTP %d" status));
+                on_failed_execution
+                  (Runtime_observation.runtime_observation_of_capture ~selected_model:None
+                     ~capture ~attempt_details_source:"claude_code_http_error"
+                     ~agent_core_internal_runtime_allowed:false ())
+            | None, _, _ | Some _, None, _ | Some _, Some _, None -> ());
            Error (claude_error_to_core_error ~account error)
          | Ok turn ->
            natural_completion := true;
@@ -2134,7 +2170,8 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
   in
   Keeper_official_client_attempt.run ~event_bus ~keeper_name
     (fun ~result_scope
-         { Keeper_official_client_attempt.on_session_settled; on_results_ready; effect_cell } ->
+         { Keeper_official_client_attempt.on_session_settled; on_results_ready;
+           on_failed_execution; effect_cell } ->
       Keeper_turn_driver_try_provider.context_overflow_shrink_sequence
         ~on_memory_capacity_refusal
         ~on_memory_retry:(fun () ->
@@ -2183,7 +2220,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
               previous_capacity_bytes
               capacity_bytes)
         ~attempt:(fun ~capacity:capacity_bytes ->
-          run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
+          run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
             ~configured_reasoning_effort ~turn_timeout_s
           ~required_native_posture
             ~runtime_id

@@ -813,6 +813,32 @@ let test_grep_at_reads_a_checkout () =
            (Repo_git.grep_at ~local_path:source ~pathspec:"" ~pattern:""
               ~ignore_case:false ~max_matches:5 ())))
 
+let test_grep_at_refuses_a_truncated_process_capture () =
+  with_temp_dir (fun tmp ->
+      let source = Filename.concat tmp "source" in
+      init_local_repo source;
+      let head_cap = Common.max_process_capture_head_bytes in
+      let tail_cap = Common.max_process_capture_tail_bytes in
+      let row_overhead = String.length (grep_row "a.txt" 1 "") + 1 in
+      (* The first row ends at the capture seam. The tail starts inside the
+         second row, then includes the third row's two NUL separators. A
+         parser handed the preview could read that entire tail as a row. *)
+      write_file (Filename.concat source "a.txt")
+        (String.make (head_cap - row_overhead) 'x' ^ "\n");
+      write_file (Filename.concat source "b.txt") (String.make (2 * tail_cap) 'x' ^ "\n");
+      write_file (Filename.concat source "c.txt") "x\n";
+      match run_cmd ~cwd:source [ "git"; "add"; "--"; "a.txt"; "b.txt"; "c.txt" ] with
+      | Error e -> Alcotest.fail ("git add failed: " ^ e)
+      | Ok () ->
+          match
+            Repo_git.grep_at ~local_path:source ~pathspec:"" ~pattern:"x"
+              ~ignore_case:false ~max_matches:50 ()
+          with
+          | Error detail ->
+              Alcotest.(check string) "capture limit surfaced"
+                "git grep output exceeded the process capture limit" detail
+          | Ok _ -> Alcotest.fail "oversized capture was accepted as search results")
+
 let test_status_files_preserve_paths_and_axes () =
   with_temp_dir (fun tmp ->
       let source = Filename.concat tmp "source" in
@@ -1100,5 +1126,7 @@ let () =
 	            test_grep_rows_refuse_what_they_cannot_read;
 	          Alcotest.test_case "reads a real checkout" `Quick
 	            test_grep_at_reads_a_checkout;
+	          Alcotest.test_case "refuses an oversized process capture" `Quick
+	            test_grep_at_refuses_a_truncated_process_capture;
 	        ] );
 	    ]

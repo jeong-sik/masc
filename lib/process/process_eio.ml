@@ -105,6 +105,18 @@ let create_capture () =
     ~head_cap:Common.max_process_capture_head_bytes
     ~tail_cap:Common.max_process_capture_tail_bytes
 
+type captured_stdout =
+  | Untruncated_stdout of string
+  | Truncated_stdout of string
+
+let captured_stdout buf =
+  let preview = Exec_buffer.render buf in
+  if Exec_buffer.bytes_dropped buf = 0 then Untruncated_stdout preview
+  else Truncated_stdout preview
+
+let stdout_preview = function
+  | Untruncated_stdout stdout | Truncated_stdout stdout -> stdout
+
 exception Explicit_process_timeout of float
 
 let validate_timeout_sec = function
@@ -479,7 +491,7 @@ let with_unix_capture ?env ?cwd ?stdin_content ?(capture_stderr = false)
     ?timeout_sec ?on_refusal
     (argv : string list)
     ~(on_error : string -> string -> 'a)
-    ~(on_success : Unix.process_status -> string -> string -> 'a) : 'a =
+    ~(on_success : Unix.process_status -> captured_stdout -> string -> 'a) : 'a =
   let timeout_sec = validate_timeout_sec timeout_sec in
   (* Both readings are taken in this process, so the interval between them is
      the interval that elapsed. Off the wall clock it was not: a forward NTP
@@ -722,7 +734,7 @@ let with_unix_capture ?env ?cwd ?stdin_content ?(capture_stderr = false)
                 | Some status -> status
                 | None -> Unix_foreground_process.terminate owner
             in
-            let stdout = Exec_buffer.render stdout_buf in
+            let stdout = captured_stdout stdout_buf in
             let stderr = captured_stderr_or_empty !stderr_path_ref in
             let timeout_event =
               if !timed_out then timeout_sec else None
@@ -730,7 +742,7 @@ let with_unix_capture ?env ?cwd ?stdin_content ?(capture_stderr = false)
             let stderr =
               match timeout_event with
               | Some timeout_sec
-                when String.trim stdout = "" && String.trim stderr = "" ->
+                when String.trim (stdout_preview stdout) = "" && String.trim stderr = "" ->
                 process_error_output
                   ~label:(String.concat " " (List.map Filename.quote argv))
                   ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec)
@@ -775,7 +787,7 @@ let run_unix_argv_fallback ?timeout_sec ?env (argv : string list) : string =
       Log.Misc.error "[Process_eio] Unix fallback error: %s — %s" label reason;
       process_error_output ~label ~reason ~stderr ())
     ~on_success:(fun status stdout stderr ->
-      output_for_status ~status ~stdout ~stderr)
+      output_for_status ~status ~stdout:(stdout_preview stdout) ~stderr)
 
 let run_unix_argv_with_status_split_fallback ?timeout_sec ?env ?cwd (argv : string list) :
     Unix.process_status * string * string =
@@ -785,20 +797,21 @@ let run_unix_argv_with_status_split_fallback ?timeout_sec ?env ?cwd (argv : stri
       Log.Misc.error "[Process_eio] Unix fallback error: %s — %s" label reason;
       (Unix.WEXITED 127, "", process_error_output ~label ~reason ~stderr ()))
     ~on_success:(fun status stdout stderr ->
-      (status, stdout, stderr))
+      (status, stdout_preview stdout, stderr))
 
-(* Same as [run_unix_argv_with_status_split_fallback] except that a failure
-   before the child exists comes back as [Error (refusal, exn)] instead of
-   the 127 tuple, and is not logged here: the caller asked for it as a value. *)
+(* Preserve the stdout capture extent and return pre-child failures as
+   [Error (refusal, exn)] so the caller owns how to report them. *)
 let run_unix_argv_with_status_split_fallback_resolving ?timeout_sec ?env ?cwd
     (argv : string list) :
-    (Unix.process_status * string * string, spawn_refusal * exn) result =
+    (Unix.process_status * captured_stdout * string, spawn_refusal * exn) result =
   let label = String.concat " " (List.map Filename.quote argv) in
   with_unix_capture ?env ?cwd ?timeout_sec ~capture_stderr:true argv
     ~on_refusal:(fun refusal exn -> Error (refusal, exn))
     ~on_error:(fun reason stderr ->
       Log.Misc.error "[Process_eio] Unix fallback error: %s — %s" label reason;
-      Ok (Unix.WEXITED 127, "", process_error_output ~label ~reason ~stderr ()))
+      Ok
+        (Unix.WEXITED 127, Untruncated_stdout "",
+         process_error_output ~label ~reason ~stderr ()))
     ~on_success:(fun status stdout stderr -> Ok (status, stdout, stderr))
 
 let run_unix_argv_with_stdin_fallback ?timeout_sec ?env ~(stdin_content : string)
@@ -809,7 +822,7 @@ let run_unix_argv_with_stdin_fallback ?timeout_sec ?env ~(stdin_content : string
       Log.Misc.error "[Process_eio] Unix fallback error: %s — %s" label reason;
       process_error_output ~label ~reason ~stderr ())
     ~on_success:(fun status stdout stderr ->
-      output_for_status ~status ~stdout ~stderr)
+      output_for_status ~status ~stdout:(stdout_preview stdout) ~stderr)
 
 let run_unix_argv_with_stdin_and_status_split_fallback
     ?timeout_sec
@@ -823,7 +836,7 @@ let run_unix_argv_with_stdin_and_status_split_fallback
       Log.Misc.error "[Process_eio] Unix fallback error: %s — %s" label reason;
       (Unix.WEXITED 127, "", process_error_output ~label ~reason ~stderr ()))
     ~on_success:(fun status stdout stderr ->
-      (status, stdout, stderr))
+      (status, stdout_preview stdout, stderr))
 
 (** ── Eio-native process execution (global refs) ─────────────────── *)
 
@@ -1298,8 +1311,7 @@ let run_argv_with_redirects ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr
        | exn -> Error (Printf.sprintf "%s: %s" label (Printexc.to_string exn))))
 ;;
 
-(* Shared body of [run_argv_with_status_split] and
-   [run_argv_with_status_split_or_refusal]. [Error (refusal, exn)] is a
+(* Shared body for the split stdout runners. [Error (refusal, exn)] is a
    failure that precedes the process ({!spawn_refusal}); the Unix fallback
    reports the same set through [with_unix_capture]. Nothing is logged for it
    here because the two callers disagree on what it is: the tuple runner
@@ -1307,7 +1319,7 @@ let run_argv_with_redirects ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr
    back. *)
 let run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd
     (argv : string list) :
-    (Unix.process_status * string * string, spawn_refusal * exn) result =
+    (Unix.process_status * captured_stdout * string, spawn_refusal * exn) result =
   let timeout_sec = validate_timeout_sec timeout_sec in
   Exec_tap.record ~kind:Exec_tap.Process_eio_run_argv_with_status ~argv ?env ?cwd ();
   with_spawn_guard (fun () ->
@@ -1338,16 +1350,16 @@ let run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd
                              ~clock:clk argv stdout_buf stderr_buf)
                      in
                      ( unix_status,
-                       Exec_buffer.render stdout_buf,
+                       captured_stdout stdout_buf,
                        Exec_buffer.render stderr_buf )))
             with
             | Explicit_process_timeout timeout_sec ->
                 note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
                 let timeout_status = timed_out_status in
-                let stdout = Exec_buffer.render stdout_buf in
+                let stdout = captured_stdout stdout_buf in
                 let stderr = Exec_buffer.render stderr_buf in
                 let stderr =
-                  if String.trim stdout = "" && String.trim stderr = "" then
+                  if String.trim (stdout_preview stdout) = "" && String.trim stderr = "" then
                     process_error_output ~label
                       ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
                   else stderr
@@ -1392,34 +1404,39 @@ let run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd
                     label (Printexc.to_string exn);
                   Ok
                     ( Unix.WEXITED 127,
-                      "",
+                      Untruncated_stdout "",
                       process_error_output ~label
                         ~reason:"pipe closed by reader" () )
                 ) else (
                   log_argv_error ~label exn;
                   Ok
                     ( Unix.WEXITED 127,
-                      "",
+                      Untruncated_stdout "",
                       process_error_output ~label
                         ~reason:(reason_of_exn_for_output exn) () )))
 
-let run_argv_with_status_split ?timeout_sec ?env ?cwd
-    (argv : string list) : Unix.process_status * string * string =
+let run_argv_with_status_split_captured_stdout ?timeout_sec ?env ?cwd argv =
   match run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd argv with
   | Ok outcome -> outcome
   | Error (_refusal, exn) ->
       let label = String.concat " " (List.map Filename.quote argv) in
       log_argv_error ~label exn;
       ( Unix.WEXITED 127,
-        "",
+        Untruncated_stdout "",
         process_error_output ~label ~reason:(reason_of_exn_for_output exn) () )
+
+let run_argv_with_status_split ?timeout_sec ?env ?cwd argv =
+  let status, stdout, stderr =
+    run_argv_with_status_split_captured_stdout ?timeout_sec ?env ?cwd argv
+  in
+  status, stdout_preview stdout, stderr
 
 let run_argv_with_status_split_or_refusal ?timeout_sec ?env ?cwd
     (argv : string list) :
     (Unix.process_status * string * string, spawn_refusal) result =
-  Result.map_error
-    (fun (refusal, _exn) -> refusal)
-    (run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd argv)
+  match run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd argv with
+  | Ok (status, stdout, stderr) -> Ok (status, stdout_preview stdout, stderr)
+  | Error (refusal, _exn) -> Error refusal
 
 let run_argv_with_status_split_streaming
     ?timeout_sec

@@ -214,6 +214,21 @@ val run_argv_with_status_split :
     read the tuple; {!run_argv_with_status_split_or_refusal} returns the same
     failure as a value. *)
 
+type captured_stdout =
+  | Untruncated_stdout of string
+  | Truncated_stdout of string
+
+val run_argv_with_status_split_captured_stdout :
+  ?timeout_sec:float ->
+  ?env:string array ->
+  ?cwd:string ->
+  string list ->
+  Unix.process_status * captured_stdout * string
+(** As {!run_argv_with_status_split}, with the stdout capture limit reported
+    separately. [Truncated_stdout] contains the same human-readable preview
+    as the string runner. Callers parsing stdout should check the exit status
+    and use only [Untruncated_stdout]. *)
+
 (** {1 Spawn refusal} *)
 
 (** Everything either spawn path can fail with before a child process exists.

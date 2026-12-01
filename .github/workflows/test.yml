@@ -104,6 +104,11 @@ jobs:
       - name: Check the targeted runner boundary
         run: python3 -m unittest discover -s scripts/ci/tests -p test_targeted_stanza_isolation.py
 
+      # The sharded full-suite path must list every stanza spelling; a missing
+      # one would let a sharded run pass while skipping suites. Binary-free.
+      - name: Check the shard target list covers every test stanza
+        run: python3 -m unittest discover -s scripts/ci/tests -p test_shard_target_list.py
+
       - name: Setup OCaml toolchain
         uses: ./.github/actions/setup-ocaml-toolchain
 

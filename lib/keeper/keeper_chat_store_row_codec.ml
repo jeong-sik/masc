@@ -24,6 +24,28 @@ let parse_stream_lifecycle ~path json =
   | `List items -> parse_items [] items
   | _ -> invalid "stream_lifecycle field is not a list"
 
+let is_trim_space = function
+  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+  | _ -> false
+;;
+
+let is_blank_string s =
+  let len = String.length s in
+  let rec loop idx =
+    if idx >= len
+    then true
+    else if is_trim_space (String.unsafe_get s idx)
+    then loop (idx + 1)
+    else false
+  in
+  loop 0
+;;
+
+let nonblank_string_of_json = function
+  | Some (`String value) when not (is_blank_string value) -> Some value
+  | Some _ | None -> None
+;;
+
 let parse_approval_lifecycle ~path = function
   | `Assoc fields ->
     let invalid detail =
@@ -33,20 +55,31 @@ let parse_approval_lifecycle ~path = function
         ~detail;
       None
     in
-    let string_field name =
-      match List.assoc_opt name fields with
-      | Some (`String value) when String.trim value <> "" -> Some value
-      | Some _ | None -> None
-    in
-    (match string_field "approval_id", string_field "phase" with
+    let approval_id = ref None in
+    let phase = ref None in
+    let tool_name = ref None in
+    let artifact_ref_json = ref None in
+    let call_summary = ref None in
+    List.iter
+      (fun (key, value) ->
+         match key with
+         | "approval_id" -> if Option.is_none !approval_id then approval_id := Some value
+         | "phase" -> if Option.is_none !phase then phase := Some value
+         | "tool_name" -> if Option.is_none !tool_name then tool_name := Some value
+         | "artifact_ref" ->
+           if Option.is_none !artifact_ref_json then artifact_ref_json := Some value
+         | "call_summary" -> if Option.is_none !call_summary then call_summary := Some value
+         | _ -> ())
+      fields;
+    (match nonblank_string_of_json !approval_id, nonblank_string_of_json !phase with
      | Some approval_id, Some phase_label ->
        (match approval_lifecycle_phase_of_label phase_label with
         | None ->
           invalid (Printf.sprintf "unknown approval lifecycle phase %S" phase_label)
         | Some phase ->
-          let tool_name = string_field "tool_name" in
+          let tool_name = nonblank_string_of_json !tool_name in
           let artifact_ref =
-            match List.assoc_opt "artifact_ref" fields with
+            match !artifact_ref_json with
             | None -> Ok None
             | Some json ->
               (match Tool_output.normalized_artifact_ref_of_json json with
@@ -78,7 +111,7 @@ let parse_approval_lifecycle ~path = function
                  ; tool_name
                  ; phase
                  ; artifact_ref
-                 ; call_summary = string_field "call_summary"
+                 ; call_summary = nonblank_string_of_json !call_summary
                  }))
      | None, _ | _, None ->
        invalid "approval lifecycle is missing approval_id or phase")
@@ -101,7 +134,38 @@ let mint_message_id ~ts =
   let n = Atomic.fetch_and_add message_id_counter 1 in
   Printf.sprintf "msg-%016.0f-%d" (ts *. 1_000_000.) n
 
-let validate_row_fields fields =
+let is_allowed_row_field = function
+  | "id"
+  | "role"
+  | "content"
+  | "ts"
+  | "attachments"
+  | "mentions"
+  | "tool_call_id"
+  | "execution_id"
+  | "tool_call_name"
+  | "surface"
+  | "conversation_id"
+  | "external_message_id"
+  | "workspace_id"
+  | "speaker_id"
+  | "speaker_name"
+  | "speaker_authority"
+  | "audio"
+  | "blocks"
+  | "turn_ref"
+  | "failure_kind"
+  | "stream_lifecycle"
+  | "approval_lifecycle"
+  | "delivery_key"
+  | "transcript_slot"
+  | "disposition"
+  | "passive_quote"
+  | "source" -> true
+  | _ -> false
+;;
+
+let rec validate_row_fields = function
   (* [encode_line] does not write the label-only [source] field, but older
      rows still carry it, so the strict reader must tolerate it: a retired
      label never restores a typed surface, but it must not delete the row
@@ -115,16 +179,11 @@ let validate_row_fields fields =
      it is dropped with [unknown chat row field "kind"] rather than read.
      test/test_keeper_chat_store.ml, "retired kind row dropped
      (kind-contract)" pins the drop. *)
-  let allowed =
-    [ "id"; "role"; "content"; "ts"; "attachments"; "mentions"; "tool_call_id"
-    ; "execution_id"; "tool_call_name"; "surface"; "conversation_id"
-    ; "external_message_id"; "workspace_id"; "speaker_id"; "speaker_name"
-    ; "speaker_authority"; "audio"; "blocks"; "turn_ref"; "failure_kind"
-    ; "stream_lifecycle"; "approval_lifecycle"; "delivery_key"
-    ; "transcript_slot"; "disposition"; "passive_quote"; "source" ] in
-  match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
-  | None -> Ok ()
-  | Some (key, _) -> Error (Printf.sprintf "unknown chat row field %S" key)
+  | [] -> Ok ()
+  | (key, _) :: rest ->
+    if is_allowed_row_field key
+    then validate_row_fields rest
+    else Error (Printf.sprintf "unknown chat row field %S" key)
 ;;
 
 let reaction_to_json (reaction : reaction) : Yojson.Safe.t =

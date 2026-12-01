@@ -9,8 +9,11 @@ type t
 val empty : t
 
 val copy_for_current_domain : t -> t
-(** Recompile the captured exact values on the calling domain. No secret files
-    are reread and no mutable compiled pattern is shared with the source. *)
+(** Obtain a domain-local redaction snapshot for the captured exact values.
+    No secret files are reread and no mutable compiled pattern is shared with
+    the source snapshot or across domains; repeated calls on the same domain
+    with identical exact values reuse that domain's cached compiled patterns
+    and warmed DFAs. *)
 
 val same_policy : t -> t -> bool
 (** Whether the snapshots redact the same exact values. Compiled patterns are

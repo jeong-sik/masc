@@ -4906,6 +4906,125 @@ let test_failure_kind_tolerant_decode_and_read_drops () =
         (row.failure_kind = None)) rows)
 ;;
 
+let test_single_pass_decode_first_occurrence_unknown_key_and_whitespace () =
+  let module Codec = Masc.Keeper_chat_store_row_codec in
+  let module Decode = Masc.Keeper_chat_store_line_decode in
+  let module Rows = Masc.Keeper_chat_store_transcript_rows in
+  let all_allowed =
+    [ "id", `String "m1"
+    ; "role", `String "user"
+    ; "content", `String "hi"
+    ; "ts", `Float 1.0
+    ; "attachments", `List []
+    ; "mentions", `List []
+    ; "tool_call_id", `String "tc1"
+    ; "execution_id", `String "ex1"
+    ; "tool_call_name", `String "Read"
+    ; "surface", `Null
+    ; "conversation_id", `String "c1"
+    ; "external_message_id", `String "e1"
+    ; "workspace_id", `String "w1"
+    ; "speaker_id", `String "s1"
+    ; "speaker_name", `String "s"
+    ; "speaker_authority", `String "owner"
+    ; "audio", `Null
+    ; "blocks", `Null
+    ; "turn_ref", `String "t1"
+    ; "failure_kind", `String "timeout"
+    ; "stream_lifecycle", `List []
+    ; "approval_lifecycle", `Null
+    ; "delivery_key", `Null
+    ; "transcript_slot", `Null
+    ; "disposition", `String "passive"
+    ; "passive_quote", `Null
+    ; "source", `String "legacy"
+    ]
+  in
+  Alcotest.(check (result unit string))
+    "all 27 allowed row fields pass validate_row_fields"
+    (Ok ())
+    (Codec.validate_row_fields all_allowed);
+  Alcotest.(check (result unit string))
+    "retired kind stays rejected"
+    (Error {|unknown chat row field "kind"|})
+    (Codec.validate_row_fields [ "id", `String "m1"; "kind", `String "assistant" ]);
+  Alcotest.(check (result unit string))
+    "first unknown key wins in validate_row_fields"
+    (Error {|unknown chat row field "z_unknown"|})
+    (Codec.validate_row_fields
+       [ "id", `String "m1"; "z_unknown", `Int 1; "a_unknown", `Int 2 ]);
+  (* Duplicate JSON keys follow first-occurrence-wins parity with List.assoc_opt. *)
+  let dup_json =
+    `Assoc
+      [ "id", `String "first-id"
+      ; "id", `String "second-id"
+      ; "role", `String "user"
+      ; "role", `String "assistant"
+      ; "content", `String "first content"
+      ; "content", `String "second content"
+      ; "ts", `Float 10.0
+      ; "ts", `Float 20.0
+      ; "source", `String "legacy-ignored"
+      ]
+  in
+  let decoded = Decode.parse_json_decoded ~file_path:"mem.jsonl" dup_json in
+  Alcotest.(check bool) "duplicate valid keys have no strict error" true
+    (Option.is_none decoded.strict_decode_error);
+  (match decoded.message with
+   | Some msg ->
+     Alcotest.(check string) "first id wins" "first-id" msg.id;
+     Alcotest.(check string) "first role wins" "user" (K.Role.to_label msg.role);
+     Alcotest.(check string) "first content wins" "first content" msg.content;
+     Alcotest.(check (float 0.0)) "first ts wins" 10.0 msg.ts
+   | None -> Alcotest.fail "expected valid message for duplicate known keys");
+  let dup_with_unknown =
+    `Assoc
+      [ "id", `String "first-id"
+      ; "id", `String "second-id"
+      ; "role", `String "user"
+      ; "content", `String "ok"
+      ; "ts", `Float 10.0
+      ; "first_bad", `Bool true
+      ; "second_bad", `Bool false
+      ]
+  in
+  let decoded_bad = Decode.parse_json_decoded ~file_path:"mem.jsonl" dup_with_unknown in
+  Alcotest.(check bool) "unknown key after duplicates drops message" true
+    (Option.is_none decoded_bad.message);
+  Alcotest.(check bool) "first unknown key is reported in strict_decode_error" true
+    (decoded_bad.strict_decode_error
+     = Some (Decode.Invalid_row_contract {|unknown chat row field "first_bad"|}));
+  let non_obj = Decode.parse_json_decoded ~file_path:"mem.jsonl" (`List [ `Int 1 ]) in
+  Alcotest.(check bool) "non-object JSON returns None message" true
+    (Option.is_none non_obj.message);
+  Alcotest.(check bool) "non-object JSON reports Invalid_row_contract" true
+    (non_obj.strict_decode_error
+     = Some (Decode.Invalid_row_contract "chat row must be an object"));
+  (* Whitespace-trimmed slice streaming preserves line numbers and handles CRLF/blanks. *)
+  let row1 = {|{"id":"r1","role":"user","content":"one","ts":1.0}|} in
+  let row2 = {|{"id":"r2","role":"assistant","content":"two","ts":2.0}|} in
+  let payload = "\n  \t \r\n" ^ row1 ^ "\r\n\n  " ^ row2 ^ "  \n" in
+  let permissive =
+    Rows.parse_transcript_rows
+      ~path:"slice.jsonl"
+      ~redaction:Masc.Keeper_secret_redaction.empty
+      payload
+  in
+  Alcotest.(check (list string)) "permissive slice reader decodes both rows"
+    [ "r1"; "r2" ]
+    (List.map (fun (m : K.chat_message) -> m.id) permissive);
+  (match
+     Rows.parse_transcript_rows_result
+       ~path:"slice.jsonl"
+       ~redaction:Masc.Keeper_secret_redaction.empty
+       (row1 ^ "\n\n" ^ {|{"id":"r3","role":"user","content":"bad","ts":3.0,"kind":"old"}|} ^ "\n")
+   with
+   | Ok _ -> Alcotest.fail "expected strict reader to reject line 3"
+   | Error err ->
+     Alcotest.(check string) "strict reader preserves exact 1-based line number across blanks"
+       "slice.jsonl:3" err.location)
+;;
+
 let () =
   Alcotest.run "keeper_chat_store"
     [
@@ -4938,6 +5057,8 @@ let () =
             test_retired_kind_row_dropped;
           Alcotest.test_case "unknown role row dropped (RFC-0232)" `Quick
             test_unknown_role_row_dropped;
+          Alcotest.test_case "single-pass decode preserves first-occurrence, unknown key, and slice line numbers"
+            `Quick test_single_pass_decode_first_occurrence_unknown_key_and_whitespace;
         ] );
       ( "audio_expiry (RFC-0235 P3)",
         [

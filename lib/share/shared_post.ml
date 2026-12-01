@@ -81,7 +81,7 @@ let hearth_counts config posts =
     | by_count -> by_count)
 ;;
 
-let to_yojson t : Yojson.Safe.t =
+let to_yojson ~attachment_meta t : Yojson.Safe.t =
   `Assoc
     [ "id", `String t.id
     ; "title", `String t.title
@@ -106,5 +106,6 @@ let to_yojson t : Yojson.Safe.t =
              (fun (emoji, count) -> `Assoc [ "emoji", `String emoji; "count", `Int count ])
              t.reactions) )
     ; "attachment_ids", `List (List.map (fun id -> `String id) t.attachment_ids)
+    ; "attachments", Shared_attachment_ref.to_yojson ~attachment_meta t.attachment_ids
     ]
 ;;

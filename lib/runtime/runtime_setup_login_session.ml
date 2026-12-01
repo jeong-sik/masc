@@ -11,7 +11,8 @@ type auth_hint =
       { code : string
       ; verification_uri : string option
       }
-type command = Input of input | Cancel
+type operator_command = Input of input | Cancel
+type command = Operator of operator_command | Terminal_reply of string
 type phase = Preparing | Running | Observing | Closed
 type actor = Agent of string | Person of string
 let same_actor left right = match left, right with
@@ -107,15 +108,16 @@ let enqueue ~workspace ~actor ~login_id command =
          (match command with
           | Input (Key Eof) when not (Atomic.get t.terminal) -> Atomic.set t.pipe_input_closed true
           | Input (Text _ | Key (Enter | Up | Down | Tab | Eof)) | Cancel -> ());
-         Eio.Stream.add t.commands command; Ok ()))
+         Eio.Stream.add t.commands (Operator command); Ok ()))
   | Some _ | None -> Error Not_found
 let submit ~workspace ~actor ~login_id input = enqueue ~workspace ~actor ~login_id (Input input)
 let cancel ~workspace ~actor ~login_id = enqueue ~workspace ~actor ~login_id Cancel
 
 let command_json = function
-  | Cancel -> `Assoc ["kind", `String "cancel"]
-  | Input (Text text) -> `Assoc ["kind", `String "text"; "text", `String text]
-  | Input (Key key) ->
+  | Terminal_reply data -> `Assoc ["kind", `String "terminal_reply"; "data", `String data]
+  | Operator Cancel -> `Assoc ["kind", `String "cancel"]
+  | Operator (Input (Text text)) -> `Assoc ["kind", `String "text"; "text", `String text]
+  | Operator (Input (Key key)) ->
     let key = match key with Enter -> "enter" | Up -> "up" | Down -> "down" | Tab -> "tab" | Eof -> "eof" in
     `Assoc ["kind", `String "key"; "key", `String key]
 
@@ -148,10 +150,9 @@ let screen_cols = 80
 
 (* A full-screen login redraws in place: it moves the cursor up and writes
    over what it drew. Only a terminal's screen shows what the program meant.
-   This terminal answers nothing, because the helper writes only the
-   person's input to the program, so it models no extension a reply would
-   announce. It keeps no scrollback: only the screen is sent, and agy draws
-   its login on the alternate screen, which has none. *)
+   Model the VT core that can reply from its own state. It keeps no scrollback:
+   only the screen is sent, and agy draws its login on the alternate screen,
+   which has none. *)
 let terminal_screen () =
   Vte.create ~extensions:[] ~scrollback:0 ~rows:screen_rows ~cols:screen_cols ()
 
@@ -491,12 +492,15 @@ let run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv
       let rec send () =
         let command = Eio.Stream.take t.commands in
         match command with
-        | Input _ when check_saved_login () -> `Stop_daemon
-        | Cancel | Input _ ->
+        | Operator (Input _) when check_saved_login () -> `Stop_daemon
+        | Operator (Cancel | Input _) | Terminal_reply _ ->
           (match
              Eio.Flow.copy_string (Yojson.Safe.to_string (command_json command) ^ "\n") stdin_w
            with
-           | () -> (match command with Cancel -> `Stop_daemon | Input _ -> send ())
+           | () ->
+             (match command with
+              | Operator Cancel -> `Stop_daemon
+              | Operator (Input _) | Terminal_reply _ -> send ())
            | exception Eio.Io _ -> `Stop_daemon) in
       send ());
     Atomic.set t.phase Running;
@@ -585,10 +589,10 @@ let run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv
         emit_hints rendered
     in
     let draw screen text =
-      (* Replies are dropped: see [terminal_screen]. So are requests to the
-         host (bell, notification, clipboard), which nothing here performs;
-         kept, each would stay in [screen] for the rest of the login. *)
-      ignore (Vte.feed_string screen text);
+      let reply = Vte.feed_string screen text |> Matrix_input.Reply.encode in
+      if not (String.equal reply "") then
+        Eio.Stream.add t.commands (Terminal_reply reply);
+      (* Bell, notification and clipboard requests have no owner here. *)
       Vte.clear_requests screen;
       (* A cursor move or a new pen alone changes no row, so nothing new shows. *)
       let changed = Vte.dirty_rows screen <> [] in

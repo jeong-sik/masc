@@ -7,8 +7,9 @@
     through a tool counts like one that answered in reply text. A failed or
     cancelled operation counts for nothing, including one whose reply was
     written but could not be delivered, and so does one that has not settled.
-    The position is the furthest row any succeeded quote reaches, so a turn
-    that settles late never moves it back.
+    Each succeeded quote covers earlier passive messages through its last
+    selected row and below its own trigger's Discord message ID. A later
+    settlement can add coverage. It cannot remove previous coverage.
 
     Every function takes the whole transcript in file order, as
     {!Keeper_chat_store.load_all_or_read_error} returns it, and looks only at
@@ -22,6 +23,8 @@ type error =
   | Quoted_row_not_found of { row_id : string }
       (** A recorded quote names a row that is not a passive row of the
           conversation. *)
+  | Quote_trigger_id_unavailable of { operation_id : string }
+      (** A succeeded quote has no valid recorded trigger ID. *)
   | Operation_unread of
       { operation_id : string
       ; detail : string
@@ -38,11 +41,11 @@ val select :
   Keeper_chat_store.chat_message list ->
   (Keeper_chat_store.passive_quote option, error) result
 (** [succeeded] answers from the operation ledger: [Ok true] only for an
-    operation it holds as succeeded. It is asked about quoting operations from
-    the furthest quote down, until one succeeded.
+    operation it holds as succeeded. The read checks the operation and its
+    accepted user row before extending coverage to earlier passive messages.
 
-    The result is the passive rows after the read position whose Discord
-    message is older than [trigger_message_id], keeping the newest
+    The result is the uncovered passive rows whose Discord message is older
+    than [trigger_message_id], keeping the newest
     {!Keeper_world_observation_message_scope.default_recent_direct_limit} and
     counting the older ones as omitted. [Ok None] when there is none.
 
@@ -54,12 +57,10 @@ val select :
     are in the transcript the turn selects from. The list is in memory: a
     trigger that runs after a restart is quoted without a row that had not been
     written, and nothing says so. A
-    passive row of an older message that is written after a turn selected is
-    appended after the read position, so the next trigger quotes it. The one
-    row this never quotes is a newer message that sits before an older,
-    later-written row in the transcript when a trigger between the two is
-    answered; it stays readable through [keeper_surface_read]. A row without a
-    Discord message id cannot be ordered and is never quoted. *)
+    passive row appended after the selected rows stays uncovered until a
+    subsequent eligible trigger. A row newer than a previous trigger stays
+    uncovered even when it occurs earlier in the file. A row without a Discord
+    message ID cannot be ordered and is never quoted. *)
 
 type line =
   { speaker_id : string option

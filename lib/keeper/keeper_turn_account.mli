@@ -1,6 +1,9 @@
 (** Account admission for a Keeper's runtime attempt. The walk supplies its
     principal and candidate. Runtime_account_access owns authorization. *)
 
+val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
+(** Translate an admission refusal to a non-rotating turn error. *)
+
 val authorize :
   Runtime_account_access.request -> 'client Runtime_account_access.sealed ->
   ('client Runtime_account_access.authorized, Agent_core.Error.t) result

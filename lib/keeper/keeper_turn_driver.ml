@@ -265,6 +265,8 @@ type walk_owner =
   | Person_keeper_turn of person_turn
   | One_shot_walk
 
+let account_refused = Keeper_turn_account.account_refused
+
 (* Whose walk is ordering the lane. A failed attempt holds until its candidate
    answers, and while a sibling answers the candidate is never dispatched to
    answer; the lane stayed on its fallback until restart (#38174). So in the

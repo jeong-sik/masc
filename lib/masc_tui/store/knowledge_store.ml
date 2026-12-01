@@ -1923,18 +1923,27 @@ let settle_failed ~reason ~retryable ~at slot =
 (* The slot holds the read of the thread it targets. A failure for another
    thread starts from no answer. *)
 let mark_thread_failed ?target ~at ~reason ~retryable t =
+  let active_thread =
+    settle_failed ~reason ~retryable ~at
+      (if Option.equal String.equal t.active_thread_target target then t.active_thread
+       else Observed.unreported)
+  in
+  (* The thread is read again after a retryable failure, including one a
+     notice made retryable, so the comment cursor stays for that answer. *)
+  let read_again =
+    match active_thread with
+    | Observed.Failed failure -> failure.retryable
+    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported -> false
+  in
   let thread_selected_comment =
     match target with
-    | Some post_id when retryable && Option.equal String.equal t.active_thread_target target ->
+    | Some post_id when read_again && Option.equal String.equal t.active_thread_target target ->
         thread_comment_id ~post_id t
     | Some _ | None -> None
   in
   {
     t with
-    active_thread =
-      settle_failed ~reason ~retryable ~at
-        (if Option.equal String.equal t.active_thread_target target then t.active_thread
-         else Observed.unreported);
+    active_thread;
     active_thread_target = target;
     board_thread_meta = None;
     thread_selected_comment;

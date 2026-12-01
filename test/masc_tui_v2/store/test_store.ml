@@ -12160,13 +12160,18 @@ let test_a_harness_failure_after_a_notice_is_retried () =
     (failed_with ~retryable:true after_notice);
   Alcotest.(check bool) "the harness is read again" true (asks_again after_notice)
 
-(* The same for a board thread read. *)
+(* The same for a board thread read. The comment cursor stays for the read
+   that follows a retryable failure. *)
 let test_a_board_thread_failure_after_a_notice_is_retried () =
   let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
   let base =
     { base with knowledge = Knowledge_store.set_tab Nav.Knowledge_board base.knowledge }
   in
   let reading, _ = Update_nav.jump_to_knowledge_thread base "post-x" in
+  let reading =
+    { reading with
+      knowledge = { reading.knowledge with thread_selected_comment = Some "c-1" } }
+  in
   let gone (m : Model.t) =
     Update.step ~now:t2 m
       (Msg.Http_reply
@@ -12201,7 +12206,11 @@ let test_a_board_thread_failure_after_a_notice_is_retried () =
   let after_notice = gone noticed in
   Alcotest.(check bool) "a failure after a notice is retryable" true
     (failed_with ~retryable:true after_notice);
-  Alcotest.(check bool) "the thread is read again" true (asks_again after_notice)
+  Alcotest.(check bool) "the thread is read again" true (asks_again after_notice);
+  Alcotest.(check (option string)) "a final failure drops the comment cursor" None
+    unnoticed.knowledge.thread_selected_comment;
+  Alcotest.(check (option string)) "a retried thread keeps the comment cursor" (Some "c-1")
+    after_notice.knowledge.thread_selected_comment
 
 (* Two queue reads overlap after a notice. The newer read's first page takes
    the queue and keeps the notice, since the store cannot tell whether it came

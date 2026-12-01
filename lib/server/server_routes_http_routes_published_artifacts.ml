@@ -119,13 +119,14 @@ let capability_read handler state request reqd =
       | Ok () -> handler state actor request reqd
       | Error () -> ()
 
-let revision_param request =
-  match query_param request "revision" with
+let parse_revision = function
   | None -> Ok None
   | Some text ->
     match int_of_string_opt text with
     | Some n when n > 0 -> Ok (Some n)
     | Some _ | None -> Error (Store.Invalid "revision must be a positive integer")
+
+let revision_param request = parse_revision (query_param request "revision")
 
 let response_of_pair (json, status) = { status; json }
 let ok json = { status = `OK; json }

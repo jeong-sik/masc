@@ -1,4 +1,8 @@
 val error_response : Published_artifact_store.error -> Yojson.Safe.t * Httpun.Status.t
+
+(** The [revision] query of an artifact read: absent asks for the latest.
+    [Error] when it is not a positive integer. *)
+val parse_revision : string option -> (int option, Published_artifact_store.error) result
 val check_error_response : Published_artifact_check_store.error -> Yojson.Safe.t * Httpun.Status.t
 val decode_publication_request : config:Workspace.config -> body:string ->
   (Published_artifact.request, Yojson.Safe.t * Httpun.Status.t) result

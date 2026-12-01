@@ -3,6 +3,7 @@
 open Server_utils
 module Http = Http_server_eio
 module Store = Published_artifact_store
+module Published = Server_routes_http_routes_published_artifacts
 
 type response = Server_shared_http.response
 
@@ -53,18 +54,13 @@ let ( let* ) result continue =
   | Error (answer : response) -> answer
 ;;
 
-(* [None] asks for the latest revision. *)
-let requested_revision = function
-  | None -> Ok None
-  | Some text ->
-    (match int_of_string_opt text with
-     | Some number when number > 0 -> Ok (Some number)
-     | Some _ | None ->
-       Error
-         (error_response
-            `Bad_request
-            "invalid_artifact_request"
-            "revision must be a positive integer"))
+(* Refused as [/api/v1/published-artifacts] refuses it. *)
+let requested_revision text =
+  Result.map_error
+    (fun error : response ->
+       let body, status = Published.error_response error in
+       status, body)
+    (Published.parse_revision text)
 ;;
 
 let newest_first left right =

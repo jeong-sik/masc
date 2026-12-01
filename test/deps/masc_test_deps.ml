@@ -269,11 +269,11 @@ let meta_of_json_fixture (json : Yojson.Safe.t) =
         | Schema.Last_proactive_reason
         | Schema.Last_proactive_preview -> `String ""
         | Schema.Message_scope_ack_id
-        | Schema.Usage_cursor
         | Schema.Last_usage_resolution
         | Schema.Latched_reason
         | Schema.Current_task_id
         | Schema.Keeper_id -> `Null
+        | Schema.Usage_cursors -> `List []
         | Schema.Paused -> `Bool false
         | Schema.Agent_core_env -> `Assoc []
       in

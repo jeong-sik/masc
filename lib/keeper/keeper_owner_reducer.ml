@@ -28,7 +28,7 @@ type turn_runtime_delta =
   ; next_keeper_id : Keeper_id.Uid.t option
   ; next_trace_id : Keeper_id.Trace_id.t
   ; proactive_observation : Keeper_meta_contract.proactive_runtime observed_change
-  ; usage_cursor : Keeper_usage_resolution.cursor option observed_change
+  ; usage_cursors : Keeper_usage_resolution.cursors observed_change
   ; last_usage_resolution : Keeper_usage_resolution.t option observed_change
   ; message_scope_ack_id : string option observed_change
   ; updated_at : string
@@ -263,7 +263,7 @@ let turn_runtime_delta_of_snapshots
       ; next_trace_id = after_rt.trace_id
       ; proactive_observation =
           observed_change before_rt.proactive_rt after_rt.proactive_rt
-      ; usage_cursor = observed_change before_rt.usage_cursor after_rt.usage_cursor
+      ; usage_cursors = observed_change before_rt.usage_cursors after_rt.usage_cursors
       ; last_usage_resolution =
           observed_change
             before_rt.last_usage_resolution
@@ -349,7 +349,7 @@ let apply_turn_runtime_delta
       { runtime with
         trace_id = delta.next_trace_id
       ; proactive_rt
-      ; usage_cursor = apply_observed_change runtime.usage_cursor delta.usage_cursor
+      ; usage_cursors = apply_observed_change runtime.usage_cursors delta.usage_cursors
       ; last_usage_resolution =
           apply_observed_change
             runtime.last_usage_resolution

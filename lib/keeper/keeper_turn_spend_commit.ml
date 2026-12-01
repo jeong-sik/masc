@@ -31,13 +31,13 @@ let commit
       ~settled_start
       after
   =
-  let resolved, usage_cursor =
+  let resolved, usage_cursors =
     Keeper_turn_spend.resolve
-      ~cursor:before.runtime.usage_cursor
+      ~cursors:before.runtime.usage_cursors
       ~observed_at:(Time_compat.now ())
       attempt_spend
   in
-  let after = Keeper_unified_metrics.with_attempt_spend after ~resolved ~usage_cursor in
+  let after = Keeper_unified_metrics.with_attempt_spend after ~resolved ~usage_cursors in
   let open Result.Syntax in
   let* cost = Keeper_turn_spend.cost_coverage ~resolved attempt_spend
     |> Result.map_error (fun error -> Cost_observation_rejected error) in

@@ -29,11 +29,7 @@ let meta_to_json (m : keeper_meta) : Yojson.Safe.t =
     ; Last_input_tokens, `Int rt.usage.last_input_tokens
     ; Last_output_tokens, `Int rt.usage.last_output_tokens
     ; Last_total_tokens, `Int rt.usage.last_total_tokens
-    ; ( Usage_cursor
-      , Option.fold
-          ~none:`Null
-          ~some:Keeper_usage_resolution.cursor_to_json
-          rt.usage_cursor )
+    ; Usage_cursors, Keeper_usage_resolution.cursors_to_json rt.usage_cursors
     ; ( Last_usage_resolution
       , Option.fold
           ~none:`Null

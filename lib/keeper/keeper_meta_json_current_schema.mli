@@ -20,7 +20,7 @@ type field =
   | Last_input_tokens
   | Last_output_tokens
   | Last_total_tokens
-  | Usage_cursor
+  | Usage_cursors
   | Last_usage_resolution
   | Last_latency_ms
   | Proactive_count_total

@@ -79,7 +79,7 @@ let with_last_reported_usage
 
 type agent_runtime_state =
   { usage : usage_metrics
-  ; usage_cursor : Keeper_usage_resolution.cursor option
+  ; usage_cursors : Keeper_usage_resolution.cursors
   ; last_usage_resolution : Keeper_usage_resolution.t option
   ; proactive_rt : proactive_runtime
   ; trace_id : Keeper_id.Trace_id.t

@@ -15,7 +15,7 @@ include Keeper_unified_metrics_json_support
 let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
     ~(observation : Keeper_world_observation.world_observation)
     ~(usage_resolution : Keeper_usage_resolution.t)
-    ~(usage_cursor : Keeper_usage_resolution.cursor option)
+    ~(usage_cursors : Keeper_usage_resolution.cursors)
     ?(is_autonomous_turn = true)
     (result : Keeper_agent_run.run_result) : keeper_meta =
   let now_ts = Time_compat.now () in
@@ -59,7 +59,7 @@ let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
       result.usage.input_tokens, Inference_utils.total_tokens result.usage
   in
   (* Runtime usage is not necessarily a turn delta. The resolver combines the
-     producer's fresh/resumed conversation authority with the durable cursor;
+     producer's fresh/resumed conversation authority with the durable cursors;
      every downstream aggregate consumes that same delta. *)
   let aggregate_input_tokens, aggregate_output_tokens, aggregate_total_tokens =
     match usage_resolution.delta with
@@ -121,7 +121,7 @@ let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
           ~output_tokens:observed_output_tokens
           ~total_tokens:observed_total_tokens
           ~observed_at:now_ts;
-      usage_cursor;
+      usage_cursors;
       last_usage_resolution = Some usage_resolution;
       (* Deterministic scheduled autonomous cycle accounting is separated from
          nondeterministic model output visibility. *)

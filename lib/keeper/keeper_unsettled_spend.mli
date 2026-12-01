@@ -20,7 +20,7 @@
     attempt readings of their own turn. A row without one is not settled.
 
     A conversation-cumulative report is not settled: it is read against the
-    Keeper's committed cursor, so the next count of the same conversation
+    Keeper's committed cursors, so the next count of the same conversation
     already covers it, and settling it here as well would count it twice.
 
     An execution whose commit holds and writes every resolved row leaves no

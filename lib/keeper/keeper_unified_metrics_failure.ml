@@ -111,12 +111,12 @@ let update_metrics_from_failure (meta : keeper_meta) ~(latency_ms : int)
   }
 
 (* What a failed turn's attempts spent, resolved. The deltas join the
-   running totals the way a successful turn's delta does, and the cursor
-   moves to where the attempts left the conversation counter, so the next
+   running totals the way a successful turn's delta does, and each counted
+   conversation's cursor moves to where the attempts left it, so the next
    turn resolves from there rather than counting this turn's spend again. *)
 let with_attempt_spend (meta : keeper_meta)
     ~(resolved : Keeper_turn_spend.resolved list)
-    ~(usage_cursor : Keeper_usage_resolution.cursor option) : keeper_meta =
+    ~(usage_cursors : Keeper_usage_resolution.cursors) : keeper_meta =
   let input_tokens, output_tokens, total_tokens =
     List.fold_left
       (fun (input, output, total) (resolved : Keeper_turn_spend.resolved) ->
@@ -140,7 +140,7 @@ let with_attempt_spend (meta : keeper_meta)
             ; total_output_tokens = rt.usage.total_output_tokens + output_tokens
             ; total_tokens = rt.usage.total_tokens + total_tokens
             }
-        ; usage_cursor
+        ; usage_cursors
         }
     }
   in

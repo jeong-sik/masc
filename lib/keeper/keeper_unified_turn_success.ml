@@ -529,11 +529,11 @@ let handle
   let observed_at = Time_compat.now () in
   let turn_spend =
     Keeper_turn_spend.resolve_turn
-      ~cursor:lifecycle.KEC.updated_meta.runtime.usage_cursor
+      ~cursors:lifecycle.KEC.updated_meta.runtime.usage_cursors
       ~observed_at
       spend
   in
-  let usage_cursor = turn_spend.cursor in
+  let usage_cursors = turn_spend.cursors in
   let usage_resolution =
     match turn_spend.turn_reading with
     | Some turn_reading -> turn_reading.resolution
@@ -541,7 +541,7 @@ let handle
       (* The attempt the result came from counted nothing. *)
       fst
         (Keeper_usage_resolution.resolve
-           ~cursor:usage_cursor
+           ~cursors:usage_cursors
            ~basis:Keeper_usage_resolution.Unavailable
            ~observation:None
            ~observed_at)
@@ -578,7 +578,7 @@ let handle
       ~latency_ms
       ~observation
       ~usage_resolution
-      ~usage_cursor
+      ~usage_cursors
       ~is_autonomous_turn:(Keeper_execution_outcome.is_autonomous execution_outcome)
       result
   in
@@ -586,7 +586,7 @@ let handle
     KUM.with_attempt_spend
       updated_meta
       ~resolved:turn_spend.other_readings
-      ~usage_cursor
+      ~usage_cursors
   in
   (* Cost coverage consumes only actual readings, once, after token updates.
      The synthetic winner usage resolution is not a provider reading. *)
@@ -709,9 +709,9 @@ let handle
   Keeper_unified_metrics_support.record_keeper_total_cost_usd
     ~keeper_name:updated_meta.name
     ~total_cost_usd:updated_meta.runtime.usage.total_cost_usd.known_cost_usd;
-  (* The spend rows follow the commit that moved the cursor. Written before
+  (* The spend rows follow the commit that moved the cursors. Written before
      it, a failed commit left rows whose spend the next turn resolved again
-     from the old cursor.
+     from the old cursors.
 
      The turn's start goes back only when every reading the turn holds has a
      resolved row in the file. Otherwise the next execution reads the ledger.

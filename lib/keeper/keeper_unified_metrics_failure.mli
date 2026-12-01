@@ -18,11 +18,11 @@ val update_metrics_from_failure :
   unit ->
   Keeper_meta_contract.keeper_meta
 
-(** Adds resolved attempt token deltas and advances the usage cursor. Cost
+(** Adds resolved attempt token deltas and stores the usage cursors. Cost
     coverage is accumulated once from all actual readings by the terminal
     commit path, including attempts without readings. *)
 val with_attempt_spend :
   Keeper_meta_contract.keeper_meta ->
   resolved:Keeper_turn_spend.resolved list ->
-  usage_cursor:Keeper_usage_resolution.cursor option ->
+  usage_cursors:Keeper_usage_resolution.cursors ->
   Keeper_meta_contract.keeper_meta

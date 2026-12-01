@@ -156,14 +156,11 @@ let decode_current_meta fields =
   let* last_input_tokens = int_field fields "last_input_tokens" in
   let* last_output_tokens = int_field fields "last_output_tokens" in
   let* last_total_tokens = int_field fields "last_total_tokens" in
-  let* usage_cursor =
-    let* json = required_field fields "usage_cursor" in
-    match json with
-    | `Null -> Ok None
-    | json ->
-      (match Keeper_usage_resolution.cursor_of_json json with
-       | Ok value -> Ok (Some value)
-       | Error detail -> invalidf "usage_cursor: %s" detail)
+  let* usage_cursors =
+    let* json = required_field fields "usage_cursors" in
+    match Keeper_usage_resolution.cursors_of_json json with
+    | Ok value -> Ok value
+    | Error detail -> invalidf "usage_cursors: %s" detail
   in
   let* last_usage_resolution =
     let* json = required_field fields "last_usage_resolution" in
@@ -233,7 +230,7 @@ let decode_current_meta fields =
     in
     let runtime : agent_runtime_state =
       { usage
-      ; usage_cursor
+      ; usage_cursors
       ; last_usage_resolution
       ; proactive_rt
       ; trace_id

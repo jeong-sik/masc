@@ -64,7 +64,7 @@ let attempt_of_json json =
 (* A row without the observation was written before rows carried one, or is
    a count the spend did not read (an official client's own response); either
    way there is nothing to observe again. A conversation-cumulative report is
-   read against the committed cursor, so the next count of its conversation
+   read against the committed cursors, so the next count of its conversation
    already covers it. An observation that does not decode is its own case: the
    row says it was a reading, but not one this build can hand back. *)
 let observation_of_json json =
@@ -166,9 +166,9 @@ let settle_rows ~masc_root ~agent_name ~observed_at rows =
     List.fold_left
       (fun (settled, unwritten) ((trace_id, keeper_turn_id), turn_rows) ->
          let attempts = group_in_order (fun placed -> placed.attempt) turn_rows in
-         let resolved, (_ : Keeper_usage_resolution.cursor option) =
+         let resolved, (_ : Keeper_usage_resolution.cursors) =
            Keeper_turn_spend.resolve
-             ~cursor:None
+             ~cursors:Keeper_usage_resolution.no_cursors
              ~observed_at
              (Keeper_turn_spend.attempts (spend_of_attempts attempts))
          in

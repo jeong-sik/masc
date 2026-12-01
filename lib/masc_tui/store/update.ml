@@ -982,21 +982,6 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
          | Cmd.Get_keepers_roster ->
              wait m.fleet.keepers (fun keepers ->
                  { m with fleet = { m.fleet with keepers } })
-         | Cmd.Get_keeper_turns ->
-             let fleet = m.fleet in
-             let fleet =
-               match fleet.turns with
-               | Observed.Value { reading = Observed.Reading current; _ }
-               | Observed.Loading current when Epoch.equal current.epoch epoch ->
-                   { fleet with turns_queued_read = Some read }
-               | Observed.Value
-                   { reading = (Observed.Reading _ | Observed.Idle | Observed.Read_failed _); _ }
-               | Observed.Loading _ | Observed.Absent
-               | Observed.Failed _ | Observed.Unreported ->
-                   { fleet with turns = Observed.reserve read fleet.turns;
-                                turns_queued_read = None }
-             in
-             { m with fleet }
          | Cmd.Get_config_schema target
            when Config_store.equal_config_target target m.config.target ->
              wait m.config.schema (fun schema ->
@@ -1021,6 +1006,29 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
      | _ -> m) [@warning "-4"]
   in
   List.fold_left reserve m flat_cmds
+
+(* Coalesce refresh intents at the point that owns the turn observation.
+   The follow-up starts only after this reducer consumes the current reply. *)
+let admit_keeper_turn_reads ~now (m : Model.t) cmds =
+  let admit (fleet, admitted, deferred) cmd =
+    (match cmd with
+     | Cmd.Http_get { epoch; req = Cmd.Get_keeper_turns } when Epoch.equal epoch m.epoch ->
+         (match fleet.Fleet_store.turns with
+          | Observed.Value { reading = Observed.Reading current; _ }
+          | Observed.Loading current when Epoch.equal current.epoch epoch ->
+              ({ fleet with turns_refresh_queued = true }, admitted, true)
+          | Observed.Value
+              { reading = (Observed.Reading _ | Observed.Idle | Observed.Read_failed _); _ }
+          | Observed.Loading _ | Observed.Absent | Observed.Failed _ | Observed.Unreported ->
+              let read = Cmd.read_of_get ~epoch ~now Cmd.Get_keeper_turns in
+              let turns = Observed.reserve read fleet.turns in
+              ({ fleet with turns; turns_refresh_queued = false }, cmd :: admitted, deferred))
+     | _ -> (fleet, cmd :: admitted, deferred))
+    [@warning "-4"]
+  in
+  let fleet, admitted, deferred = List.fold_left admit (m.fleet, [], false) cmds in
+  let m = if fleet == m.fleet then m else { m with fleet } in
+  (m, if deferred then Some (List.rev admitted) else None)
 
 let reserve_account_reads ~now (m : Model.t) flat_cmds =
   match flat_cmds with
@@ -1138,6 +1146,12 @@ let step ~now m msg =
   in
   let flat_final =
     match final_cmds with [] -> [] | _ -> Cmd.flatten final_cmds
+  in
+  let next, filtered = admit_keeper_turn_reads ~now next flat_final in
+  let final_cmds, flat_final =
+    match filtered with
+    | None -> (final_cmds, flat_final)
+    | Some admitted -> (admitted, admitted)
   in
   let next =
     match flat_final with

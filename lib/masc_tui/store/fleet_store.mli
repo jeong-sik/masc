@@ -139,7 +139,7 @@ type t = {
           background refresh. Command authority still depends on [turns]. *)
   turns_pending_lifecycle : String_set.t;
       (** Keepers with a lifecycle notice received after the last fresh reply. *)
-  turns_queued_read : Observed.read option;
+  turns_refresh_queued : bool;
       (** Follow-up requested while the executor is serving another turn read. *)
   turn_preview_updates : Wire_fleet.turn_preview_update String_map.t;
   worked : (float * int) String_map.t;

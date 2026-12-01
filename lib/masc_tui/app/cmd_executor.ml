@@ -2479,11 +2479,12 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
       in
-      (* A later Goals receipt can arrive before the UI drains this terminal
-         result. Keep both in arrival order so a completed Tasks read survives
-         a subsequent Execution failure as the last observation. *)
+      (* Planning combines Goals and Tasks receipts in arrival order. Keeper
+         turn reads share that ordering with lifecycle notices so a reply
+         cannot overtake a notice that invalidated it. *)
       ((match req with
         | Cmd.Get_planning
+        | Cmd.Get_keeper_turns
         | Cmd.Get_keeper_operator_note { modal_prefill_id = Some _; _ } ->
             Ui_bus.publish_stream_receipt t.bus msg
         | _ -> Ui_bus.publish_snapshot t.bus ~key:snapshot_key msg)

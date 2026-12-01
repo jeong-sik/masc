@@ -148,7 +148,7 @@ type t = {
   turns : Wire_fleet.keeper_turn_row list Observed.t;
   turns_background_refresh : bool;
   turns_pending_lifecycle : String_set.t;
-  turns_queued_read : Observed.read option;
+  turns_refresh_queued : bool;
   turn_preview_updates : Wire_fleet.turn_preview_update String_map.t;
   worked : (float * int) String_map.t;
       (** Last observed successful completion per Keeper as (Unix time, elapsed ms). *)
@@ -197,7 +197,7 @@ let empty =
     turns = Observed.unreported;
     turns_background_refresh = false;
     turns_pending_lifecycle = String_set.empty;
-    turns_queued_read = None;
+    turns_refresh_queued = false;
     turn_preview_updates = String_map.empty;
     worked = String_map.empty;
     interrupting_turn_tokens = String_map.empty;
@@ -1416,23 +1416,15 @@ let apply_turns ~observed_at rows t =
   let interrupting_turn_tokens = prune_turn_tokens t.interrupting_turn_tokens in
   let esc_attempted_turn_tokens = prune_turn_tokens t.esc_attempted_turn_tokens in
   let keepers = Observed.map (overlay_turns_on_keepers rows) t.keepers in
-  (* A stale answer had another notice arrive while it was out. The command
-     executor runs the coalesced read after it, so keep the display between
-     those two answers. *)
   let turns = Observed.settle (Observed.answer ~observed_at rows) t.turns in
   let stale = Observed.is_stale turns in
-  let turns =
-    match t.turns_queued_read with
-    | Some read -> Observed.reserve read turns
-    | None -> turns
-  in
   {
     t with
     turns;
     turns_background_refresh = t.turns_background_refresh && stale;
     turns_pending_lifecycle =
       (if stale then t.turns_pending_lifecycle else String_set.empty);
-    turns_queued_read = None;
+    turns_refresh_queued = false;
     interrupting_turn_tokens;
     esc_attempted_turn_tokens;
     chat_control_tokens;

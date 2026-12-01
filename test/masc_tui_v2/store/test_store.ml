@@ -18974,11 +18974,11 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
     let owner_key = Digest.BLAKE256.(to_hex (string token)) in
     send_preview model ~owner_key ~revision ~text
   in
-  let reply model rows =
-    fst
-      (Update.step ~now:t2 model
-         (Msg.Http_reply { epoch = model.epoch; reply = Msg.Reply_keeper_turns (Ok rows) }))
+  let reply_step model rows =
+    Update.step ~now:t2 model
+      (Msg.Http_reply { epoch = model.epoch; reply = Msg.Reply_keeper_turns (Ok rows) })
   in
+  let reply model rows = fst (reply_step model rows) in
   let active model name = Fleet_store.active_turn_for ~keeper:name model.Model.fleet in
   let presenting model name =
     Option.bind (active model name)
@@ -19025,8 +19025,8 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
      | Observed.Absent | Observed.Unreported
      | Observed.Loading _ | Observed.Failed _ -> false);
   let repeated, repeat_cmds = refresh rereading in
-  Alcotest.(check bool) "repeated notices retain display while scheduling a follow-up" true
-    (has_fleet_read repeat_cmds && repeated.fleet.turns_background_refresh);
+  Alcotest.(check bool) "repeated notices retain display and defer the next read" true
+    (not (has_fleet_read repeat_cmds) && repeated.fleet.turns_background_refresh);
   let trace, trace_cmds =
     frame repeated
       (`Assoc [ "type", `String "dashboard_observation_changed";
@@ -19035,9 +19035,9 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   Alcotest.(check bool) "trace refresh does not supersede the turn observation" true
     (trace.fleet.turns_background_refresh && trace.fleet.turns == repeated.fleet.turns
      && not (has_fleet_read trace_cmds));
-  let first_answer = reply repeated [ a; other ] in
-  Alcotest.(check bool) "an overlapping older answer keeps the follow-up pending" true
-    (first_answer.fleet.turns_background_refresh
+  let first_answer, followup_cmds = reply_step repeated [ a; other ] in
+  Alcotest.(check bool) "the older answer launches the deferred read" true
+    (has_fleet_read followup_cmds && first_answer.fleet.turns_background_refresh
      && Option.is_none (Chat_transcript.fresh_turn_state ~model:first_answer ~keeper));
   let beta_changed model =
     frame model (`Assoc [ "type", `String "keeper_turn_changed"; "name", `String "beta" ])
@@ -19051,9 +19051,9 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let initial_old = reply initial_changed [ a; other ] in
   Alcotest.(check bool) "a lifecycle notice invalidates an outstanding initial read" true
     (Observed.is_stale initial_old.fleet.turns && not (presenting initial_old "beta"));
-  let ending, _ = beta_changed repeated in
-  Alcotest.(check bool) "lifecycle change only withdraws the affected Keeper" true
-    (presenting ending keeper && not (presenting ending "beta")
+  let ending, ending_cmds = beta_changed repeated in
+  Alcotest.(check bool) "lifecycle change defers another read and withdraws only that Keeper" true
+    (not (has_fleet_read ending_cmds) && presenting ending keeper && not (presenting ending "beta")
      && match ending.fleet.turns with
      | Observed.Value { reading = Observed.Reading { invalidated = true; _ }; _ } -> true
      | Observed.Value
@@ -19065,9 +19065,11 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   Alcotest.(check bool) "an old answer revives neither the changed Keeper nor authority" true
     (presenting old_answer keeper && not (presenting old_answer "beta")
      && Option.is_none (Chat_transcript.fresh_turn_state ~model:old_answer ~keeper));
-  let fresh_answer = reply old_answer [ a; other ] in
-  Alcotest.(check bool) "the authoritative answer can present both Keepers" true
-    (presenting fresh_answer keeper && presenting fresh_answer "beta");
+  let fresh_answer, settled_cmds = reply_step old_answer [ a; other ] in
+  Alcotest.(check bool) "the follow-up settles once and restores display and authority" true
+    (not (has_fleet_read settled_cmds) && not (Observed.is_loading fresh_answer.fleet.turns)
+     && presenting fresh_answer keeper && presenting fresh_answer "beta"
+     && Option.is_some (Chat_transcript.fresh_turn_state ~model:fresh_answer ~keeper));
   let during_followup, _ = beta_changed first_answer in
   let older_followup = reply during_followup [ a; other ] in
   Alcotest.(check bool) "notice during the queued read survives that read's old answer" true
@@ -19079,11 +19081,11 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
     (not (has_fleet_read hidden_gap_cmds) && not after_gap.fleet.turns_background_refresh
      && not (presenting (reply after_gap [ a; other ]) keeper));
   let fail model =
-    fst (Update.step ~now:t2 model
+    Update.step ~now:t2 model
       (Msg.Http_reply { epoch = model.Model.epoch; reply =
-          Msg.Reply_keeper_turns (Error (Msg.Transport Health.Timeout)) }))
+          Msg.Reply_keeper_turns (Error (Msg.Transport Health.Timeout)) })
   in
-  let failed = fail rereading in
+  let failed, _ = fail rereading in
   let retrying, retry_cmds = refresh failed in
   Alcotest.(check bool) "retry tracks its read without live display after a failure" true
     (has_fleet_read retry_cmds && not retrying.fleet.turns_background_refresh
@@ -19096,7 +19098,9 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let old_retry = reply changed_during_retry [ a; other ] in
   Alcotest.(check bool) "a lifecycle notice invalidates an outstanding retry" true
     (Observed.is_stale old_retry.fleet.turns && not (presenting old_retry "beta"));
-  let queued_after_failure = fail repeated in
+  let queued_after_failure, recovery_cmds = fail repeated in
+  Alcotest.(check bool) "failure also dispatches the deferred read" true
+    (has_fleet_read recovery_cmds);
   let changed_during_queued_read, _ = beta_changed queued_after_failure in
   let old_queued = reply changed_during_queued_read [ a; other ] in
   Alcotest.(check bool) "a read queued before failure still honors later lifecycle changes" true

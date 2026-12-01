@@ -581,7 +581,12 @@ let reader_replaces_no_other_role ~agent_name ~(role : agent_role)
   | Reader, Some { role = Admin | Worker | Player; _ } ->
     Error (Auth (Auth_error.Forbidden
       { agent = agent_name
-      ; action = "issue a reader credential over a credential of another role" }))
+      ; action =
+          Printf.sprintf
+            "issue a reader credential over a credential of another role; run `masc token \
+             revoke %s` first"
+            agent_name
+      }))
   | Reader, (Some { role = Reader; _ } | None)
   | (Admin | Worker | Player), (Some _ | None) -> Ok ()
 ;;

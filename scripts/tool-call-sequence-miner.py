@@ -338,24 +338,6 @@ def _descriptor(row: dict[str, Any], gaps: set[str]) -> str | None:
     elif not isinstance(descriptor_id, str) or not descriptor_id:
         raise RowError("route_evidence.descriptor_id must be a non-empty string")
 
-    composable = evidence.get("composable_output")
-    if composable is None:
-        gaps.add("missing_composable_output_contract")
-    elif not isinstance(composable, dict):
-        raise RowError("route_evidence.composable_output must be an object")
-    else:
-        kind = composable.get("kind")
-        if kind == "opaque":
-            gaps.add("opaque_output")
-        elif kind == "json":
-            if "schema" not in composable:
-                gaps.add("missing_output_schema")
-        elif kind is None:
-            gaps.add("missing_composable_output_contract")
-        else:
-            raise RowError(
-                "route_evidence.composable_output.kind must be opaque or json"
-            )
     return descriptor_id
 
 

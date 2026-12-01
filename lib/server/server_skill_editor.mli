@@ -205,8 +205,9 @@ val preview_new :
   source_id:Skill_source_config.source_id -> package_id:string -> string ->
   (preview, error) result
 
-(** Discovery projection of the same descriptor names accepted by composition
-    plans. This grants no execution capability; preview/create revalidate. *)
+(** Discovery projection of the model-facing descriptor names: name,
+    description, input schema and execution mode. This grants no execution
+    capability; preview/create revalidate. *)
 val authoring_tools_to_yojson : Keeper_tool_descriptor.t list -> Yojson.Safe.t
 
 val save :

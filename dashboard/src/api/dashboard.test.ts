@@ -541,7 +541,6 @@ describe('keeper tool telemetry fetchers', () => {
               sandbox: 'none',
               runtime_handler: 'tool_lane_status',
               execution: 'concurrent',
-              composable_output: { kind: 'json' },
               receipt_labels: {
                 descriptor_id: 'keeper.lane.status',
                 executor: 'in_process',

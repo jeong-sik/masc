@@ -472,10 +472,6 @@ let authoring_descriptors ~config ~access =
 
 let authoring_tools_to_yojson descriptors =
   let tools = List.concat_map (fun (descriptor : Keeper_tool_descriptor.t) ->
-    let output = match descriptor.composable_output with
-      | Keeper_tool_descriptor.Opaque_output -> `Assoc [ "kind", `String "opaque" ]
-      | Keeper_tool_descriptor.Json_output { schema } ->
-        `Assoc [ "kind", `String "json"; "schema", schema ] in
     let execution = match descriptor.execution with
       | Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Serial -> "serial"
       | Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Concurrent -> "concurrent"
@@ -485,7 +481,6 @@ let authoring_tools_to_yojson descriptors =
       [ "name", `String name
       ; "description", `String descriptor.description
       ; "input_schema", descriptor.input_schema
-      ; "output", output
       ; "execution", `String execution ])) descriptors
     |> List.sort (fun (left, _) (right, _) -> String.compare left right) in
   `Assoc [ "schema", `String "masc.skill-authoring-tools/v1"

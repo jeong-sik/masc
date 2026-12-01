@@ -435,7 +435,7 @@ val log_call :
     JSON-bearing model-output string. Those GC roots deliberately carry an
     empty preview; model/UI preview projection remains owned by [output]. The
     composition fields are an explicit observation envelope supplied by the
-    typed plan executor; readers must not reconstruct them from [tool_use_id]
+    caller; readers must not reconstruct them from [tool_use_id]
     or tool-name strings. [file_change_evidence] is producer-owned typed data,
     persisted independently of the truncated opaque [output] preview.
     [file_target] is the producer-resolved file of a filesystem tool call,

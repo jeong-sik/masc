@@ -60,21 +60,6 @@ let tool_kind_of_string = function
   | unknown -> Error ("unknown tool kind: " ^ unknown)
 ;;
 
-type composable_output =
-  | Opaque_output
-  | Json_output of { schema : Yojson.Safe.t }
-
-let composable_output_kind = function
-  | Opaque_output -> "opaque"
-  | Json_output _ -> "json"
-;;
-
-let composable_output_to_json = function
-  | Opaque_output -> `Assoc [ "kind", `String "opaque" ]
-  | Json_output { schema } ->
-    `Assoc [ "kind", `String "json"; "schema", schema ]
-;;
-
 type identity_validation =
   | Validate_once_before_translation
   | Validate_once_after_translation
@@ -181,7 +166,6 @@ type t =
   ; description : string
   ; input_schema : Yojson.Safe.t
   ; model_output_projection : Tool_output.model_projection
-  ; composable_output : composable_output
   ; execution : execution
   ; tool_kind : tool_kind
   ; policy : policy
@@ -603,7 +587,6 @@ let descriptor
       ~description
       ~input_schema
       ?(model_output_projection = Tool_output.default_model_projection)
-      ?(composable_output = Opaque_output)
       ?(ordinary_execution_mode = Serial)
       ?(tool_kind = Atomic_tool)
       ~policy
@@ -709,7 +692,6 @@ let descriptor
     ; "sandbox", sandbox_to_string sandbox
     ; "runtime_handler", runtime_handler_to_string runtime_handler
     ; "execution", execution_to_string execution
-    ; "composable_output", composable_output_kind composable_output
     ; "input_schema_source", input_schema_source_to_string input_schema_source
     ]
     @ (match keeper_model_projection with
@@ -726,7 +708,6 @@ let descriptor
   ; description
   ; input_schema
   ; model_output_projection
-  ; composable_output
   ; execution
   ; tool_kind
   ; policy
@@ -747,282 +728,6 @@ let with_eval_tags eval_tags descriptor =
 
 let with_model_output_projection model_output_projection descriptor =
   { descriptor with model_output_projection }
-;;
-
-let with_composable_output composable_output descriptor =
-  { descriptor with composable_output }
-;;
-
-let normalized_artifact_ref_schema =
-  `Assoc
-    [ "type", `String "object"
-    ; ( "properties"
-      , `Assoc
-          [ ( "_blob"
-            , `Assoc
-                [ "type", `String "object"
-                ; ( "properties"
-                  , `Assoc
-                      [ "sha256", `Assoc [ "type", `String "string" ]
-                      ; "bytes", `Assoc [ "type", `String "integer" ]
-                      ; "mime", `Assoc [ "type", `String "string" ]
-                      ; "preview", `Assoc [ "type", `String "string" ]
-                      ] )
-                ; ( "required"
-                  , `List
-                      (List.map
-                         (fun name -> `String name)
-                         [ "sha256"; "bytes"; "mime"; "preview" ]) )
-                ; "additionalProperties", `Bool false
-                ] )
-          ] )
-    ; "required", `List [ `String "_blob" ]
-    ; "additionalProperties", `Bool false
-    ]
-;;
-
-let execute_output_schema =
-  `Assoc
-    [ "type", `String "object"
-    ; ( "properties"
-      , `Assoc
-          [ "ok", `Assoc [ "type", `String "boolean" ]
-          ; ( "status"
-            , `Assoc
-                [ "type", `String "object"
-                ; ( "properties"
-                  , `Assoc
-                      [ "kind", `Assoc [ "type", `String "string" ]
-                      ; "code", `Assoc [ "type", `String "integer" ]
-                      ; "signal", `Assoc [ "type", `String "integer" ]
-                      ] )
-                ; "required", `List [ `String "kind" ]
-                ; "additionalProperties", `Bool false
-                ] )
-          ; "output", `Assoc [ "type", `String "string" ]
-          ; "output_artifact", normalized_artifact_ref_schema
-          ; "stdout_artifact", normalized_artifact_ref_schema
-          ; "stderr_artifact", normalized_artifact_ref_schema
-            (* "complete" means both streams reached EOF and were preserved;
-               "capture_only" means the producer supplied retained output
-               without that proof. A completed Execute's output carries only
-               "complete"; "capture_only" is recorded in the tool-call
-               ledger's execution_evidence and is absent here (#39035).
-               The values are not declared as an [enum]:
-               the composable schema contract admits only [type] on a string
-               (validate_schema_contract), the plan runtime checks nothing an
-               enum would add, and the keyword kept every declared schema from
-               satisfying the contract test since #33925. *)
-          ; "output_completeness", `Assoc [ "type", `String "string" ]
-          ; "typed", `Assoc [ "type", `String "boolean" ]
-          ; "execution_time_ms", `Assoc [ "type", `String "integer" ]
-          ] )
-    ; ( "required"
-      , `List
-          (List.map
-             (fun name -> `String name)
-             [ "ok"; "status"; "typed"; "execution_time_ms" ]) )
-    ; "additionalProperties", `Bool true
-    ]
-;;
-
-(* Browser reads have mode-specific payloads. Compositions can retain the whole
-   object; navigation and interaction receipts expose typed data edges. *)
-let browser_read_output_schema = `Assoc ["type",`String "object";
-  "properties",`Assoc [];"required",`List [];"additionalProperties",`Bool true]
-
-(* The live connection observes the landing document after Page_goto. Its URL
-   can differ from the requested URL after a redirect. Browser_addon_tools
-   returns that receipt with the browser that served it (Browser_binding.annotate:
-   [source], [lane], [browserSelection], and the connection's [clientId],
-   [transport] and the ego [browserSpace]). Only the page receipt is required;
-   the browser fields are declared so the object stays closed. *)
-let browser_goto_output_schema =
-  let object_value = `Assoc [ "type", `String "object" ] in
-  `Assoc
-    [ "type", `String "object"
-    ; "properties", `Assoc
-        [ "url", `Assoc [ "type", `String "string" ]
-        ; "title", `Assoc [ "type", `String "string" ]
-        ; "source", `Assoc [ "type", `String "string" ]
-        ; "lane", `Assoc [ "type", `String "string" ]
-        ; "clientId", `Assoc [ "type", `String "string" ]
-        ; "transport", `Assoc [ "type", `String "string" ]
-        ; "browserSelection", object_value
-        ; Browser_lane.space_field, object_value
-        ]
-    ; "required", `List [ `String "url"; `String "title" ]
-    ; "additionalProperties", `Bool false
-    ]
-;;
-
-let browser_interact_output_schema = `Assoc ["type",`String "object";
-  "properties",`Assoc ["tabId",`Assoc ["type",`String "integer"];
-    "url",`Assoc ["type",`String "string"];"urlBefore",`Assoc ["type",`String "string"];
-    "action",`Assoc ["type",`String "string"];
-    "destinationUrl",`Assoc ["type",`String "string"];
-    "active",`Assoc ["type",`String "boolean"];
-    "navigationSource",`Assoc ["type",`String "object";
-      "properties",`Assoc ["url",`Assoc ["type",`String "string"];
-        "documentId",`Assoc ["type",`String "string"]];
-      "required",`List [`String "url";`String "documentId"];"additionalProperties",`Bool false]];
-  "required",`List (List.map (fun key -> `String key) ["tabId";"url";"urlBefore";"action"]);
-  "additionalProperties",`Bool true]
-
-(* [object_output_schema] sits ahead of [public_descriptors] so the
-   filesystem tool descriptors can name their schemas; the schemas for tools
-   declared later in this file stay next to those declarations. *)
-(* An object this schema does not open: the value must be an object and its
-   contents are owned elsewhere. browser_read_output_schema is the same shape
-   for the same reason. *)
-let opaque_object_schema =
-  `Assoc
-    [ "type", `String "object"
-    ; "properties", `Assoc []
-    ; "required", `List []
-    ; "additionalProperties", `Bool true
-    ]
-;;
-
-let object_output_schema ~properties ~required =
-  `Assoc
-    [ "type", `String "object"
-    ; "properties", `Assoc properties
-    ; "required", `List (List.map (fun name -> `String name) required)
-    ; "additionalProperties", `Bool false
-    ]
-;;
-
-(* Producers: Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
-   [payload_of_slice] and handle_owned_read_file_with_outcome
-   (lib/keeper/keeper_tool_filesystem_runtime_read.ml and
-   keeper_tool_filesystem_runtime_owned_read.ml); the owned lane serves
-   verification_authority_tools.ml, not composition, and always carries
-   [file_bytes] but never [via]. On the dispatch lane [via] marks a
-   backend-routed read and is absent on the host lane; [next_offset] appears
-   only on a truncated window; [file_bytes] only on the host lane;
-   [last_line_partial] only when the window ends mid-line. *)
-let read_file_output_schema =
-  object_output_schema
-    ~properties:
-      [ "ok", `Assoc [ "type", `String "boolean" ]
-      ; "path", `Assoc [ "type", `String "string" ]
-      ; "bytes", `Assoc [ "type", `String "integer" ]
-      ; "truncated", `Assoc [ "type", `String "boolean" ]
-      ; "offset", `Assoc [ "type", `String "integer" ]
-      ; "returned_lines", `Assoc [ "type", `String "integer" ]
-      ; "content", `Assoc [ "type", `String "string" ]
-      ; "next_offset", `Assoc [ "type", `String "integer" ]
-      ; "last_line_partial", `Assoc [ "type", `String "boolean" ]
-      ; "file_bytes", `Assoc [ "type", `String "integer" ]
-      ; "via", `Assoc [ "type", `String "string" ]
-      ]
-    ~required:
-      [ "ok"; "path"; "bytes"; "truncated"; "offset"; "returned_lines"; "content" ]
-;;
-
-(* Producer: Keeper_workspace_read_ops.try_handle_with_outcome, rg lane —
-   the sandbox-routed and host argv branches build the same envelope
-   (lib/keeper/keeper_workspace_read_ops.ml). [error_detail] is failure-side
-   only; composition validation sees Completed nodes, where it is absent. It
-   is declared so a composition may reference /error_detail — not declaring it
-   would reject such a node at plan-create time. *)
-let search_files_output_schema =
-  object_output_schema
-    ~properties:
-      [ "ok", `Assoc [ "type", `String "boolean" ]
-      ; "op", `Assoc [ "type", `String "string" ]
-      ; "path", `Assoc [ "type", `String "string" ]
-      ; "pattern", `Assoc [ "type", `String "string" ]
-      ; "via", `Assoc [ "type", `String "string" ]
-      ; ( "status"
-        , `Assoc
-            [ "type", `String "object"
-            ; ( "properties"
-              , `Assoc
-                  [ "kind", `Assoc [ "type", `String "string" ]
-                  ; "code", `Assoc [ "type", `String "integer" ]
-                  ; "signal", `Assoc [ "type", `String "integer" ]
-                  ] )
-            ; "required", `List [ `String "kind" ]
-            ; "additionalProperties", `Bool false
-            ] )
-      ; ( "matches"
-        , `Assoc
-            [ "type", `String "array"; "items", `Assoc [ "type", `String "string" ] ] )
-      ; "error_detail", `Assoc [ "type", `String "string" ]
-      ]
-    ~required:[ "ok"; "op"; "path"; "pattern"; "via"; "status"; "matches" ]
-;;
-
-(* Producer: Keeper_tool_filesystem_runtime content-write
-   (overwrite/append) [Write_succeeded] sites, and
-   Keeper_tool_filesystem_remote_write.success_payload for endpoint-owned
-   trees. [via] is absent on the host lane. Write's input is content-only, so
-   every advertised field is emitted by every mode Write can take, on both
-   lanes — advertising the patch fields here let a Write node reference
-   [/occurrences] past plan-create and fail only after the file was already
-   written (PR #34928 review). *)
-let file_write_output_schema =
-  object_output_schema
-    ~properties:
-      [ "ok", `Assoc [ "type", `String "boolean" ]
-      ; "path", `Assoc [ "type", `String "string" ]
-      ; "mode", `Assoc [ "type", `String "string" ]
-      ; "bytes_written", `Assoc [ "type", `String "integer" ]
-      ; "via", `Assoc [ "type", `String "string" ]
-      ]
-    ~required:[ "ok"; "path"; "mode"; "bytes_written" ]
-;;
-
-(* Producer: the patch-write [Write_succeeded] site on the host lane, and
-   Keeper_tool_filesystem_remote_write's patch branch for endpoint-owned
-   trees — both emit [occurrences] and [replace_all] (the remote branch from
-   the same apply_patch application it already computes evidence from).
-   Edit's input schema is closed to the four patch keys, so the insert
-   operation the shared runtime handler knows is unreachable from this tool
-   and its fields are not advertised. [via] is absent on the host lane.
-
-   [edit_snapshots] is the patch lane's before/after evidence. It is added at
-   the payload site from [store_edit_snapshots] rather than by the field list
-   around it, which is how it reached the wire undeclared: the
-   composable-output probe rejects an Edit result carrying it, and
-   test_keeper_tool_dispatch_runtime has been red on that since nightly
-   34384710653. [status] is "stored" or "unavailable"; a stored pair carries
-   [before] and [after], an unavailable one carries [detail]. This validator
-   has no oneOf, so both shapes live in one object with [status] the only
-   required key. [before] and [after] are normalized artifact references whose
-   shape Tool_output owns ([normalized_artifact_ref_to_json]); declaring it
-   again here would give that shape a second place to drift from, so they stay
-   objects this schema does not open. Only the host and sandbox patch site
-   emits the field -- Keeper_tool_filesystem_remote_write's patch branch does
-   not -- so it is advertised and not required. *)
-let file_edit_output_schema =
-  object_output_schema
-    ~properties:
-      [ "ok", `Assoc [ "type", `String "boolean" ]
-      ; "path", `Assoc [ "type", `String "string" ]
-      ; "mode", `Assoc [ "type", `String "string" ]
-      ; "bytes_written", `Assoc [ "type", `String "integer" ]
-      ; "via", `Assoc [ "type", `String "string" ]
-      ; "changed", `Assoc [ "type", `String "boolean" ]
-      ; "occurrences", `Assoc [ "type", `String "integer" ]
-      ; "replace_all", `Assoc [ "type", `String "boolean" ]
-      ; ( "edit_snapshots"
-        , `Assoc
-            [ "type", `String "object"
-            ; ( "properties"
-              , `Assoc
-                  [ "status", `Assoc [ "type", `String "string" ]
-                  ; "before", opaque_object_schema
-                  ; "after", opaque_object_schema
-                  ; "detail", `Assoc [ "type", `String "string" ]
-                  ] )
-            ; "required", `List [ `String "status" ]
-            ; "additionalProperties", `Bool false
-            ] )
-      ]
-    ~required:[ "ok"; "path"; "mode"; "bytes_written" ]
 ;;
 
 let public_descriptors =
@@ -1052,8 +757,7 @@ let public_descriptors =
             ()
         ]
       ~input_translation:(Identity Validate_once_before_translation)
-      ()
-     |> with_composable_output (Json_output { schema = execute_output_schema }))
+      ())
   ; descriptor
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Preferred_public_name
@@ -1083,7 +787,6 @@ let public_descriptors =
            ; validation = Validate_before_and_after_translation
            })
       ()
-      |> with_composable_output (Json_output { schema = search_files_output_schema })
   ; descriptor
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Preferred_public_name
@@ -1113,7 +816,6 @@ let public_descriptors =
            ; validation = Validate_before_then_runtime_handler
            })
       ()
-      |> with_composable_output (Json_output { schema = read_file_output_schema })
   ; descriptor
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Preferred_public_name
@@ -1139,7 +841,6 @@ let public_descriptors =
            ; validation = Validate_before_then_runtime_handler
            })
       ()
-      |> with_composable_output (Json_output { schema = file_edit_output_schema })
   ; descriptor
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Preferred_public_name
@@ -1165,7 +866,6 @@ let public_descriptors =
            ; validation = Validate_before_then_runtime_handler
            })
       ()
-      |> with_composable_output (Json_output { schema = file_write_output_schema })
   ; descriptor
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Preferred_public_name
@@ -1250,7 +950,6 @@ let public_descriptors =
       ~runtime_handler:Tool_browser_read
       ~input_translation:(Identity Validate_once_before_translation)
       ()
-      |> with_composable_output (Json_output {schema=browser_read_output_schema})
   ; descriptor
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Preferred_public_name
@@ -1279,7 +978,6 @@ let public_descriptors =
       ~internal_name:Tool_schemas_misc.browser_goto_schema.name
       ~description:Tool_schemas_misc.browser_goto_schema.description
       ~input_schema:Tool_schemas_misc.browser_goto_schema.input_schema
-      ~composable_output:(Json_output { schema = browser_goto_output_schema })
       (* A navigation reaches the web from a live connection's tab. Serial:
          Concurrent here demands a statically read-only tool this is not. *)
       ~ordinary_execution_mode:Serial
@@ -1323,7 +1021,6 @@ let public_descriptors =
       ~runtime_handler:Tool_browser_interact
       ~input_translation:(Identity Validate_once_before_translation)
       ()
-      |> with_composable_output (Json_output {schema=browser_interact_output_schema})
   ]
 ;;
 
@@ -1623,355 +1320,6 @@ let cluster_descriptor ?ordinary_execution_mode
     ()
 ;;
 
-let board_stats_output_schema =
-  object_output_schema
-    ~properties:
-      [ "post_count", `Assoc [ "type", `String "integer" ]
-      ; "comment_count", `Assoc [ "type", `String "integer" ]
-      ; "expired_pending", `Assoc [ "type", `String "integer" ]
-      ; "last_sweep", `Assoc [ "type", `String "number" ]
-      ; "backend", `Assoc [ "type", `String "string" ]
-      ]
-    ~required:
-      [ "post_count"; "comment_count"; "expired_pending"; "last_sweep"; "backend" ]
-;;
-
-(* Producer: Keeper_tool_lane_status.handle. [lane], [endpoint] and
-   [operator_action] are null when unknown; [probe] and [last_dispatch] are
-   the typed report's variants spelled out. Docker adds [note]; an unattached
-   remote lane adds [unreachable], and a microVM guest observed as not
-   running also adds [note]. All are successful status observations. *)
-let lane_status_output_schema =
-  object_output_schema
-    ~properties:
-      [ "profile", `Assoc [ "type", `String "string" ]
-      ; "lane", `Assoc [ "type", `List [ `String "string"; `String "null" ] ]
-      ; "endpoint", `Assoc [ "type", `List [ `String "string"; `String "null" ] ]
-      ; "probe", `Assoc [ "type", `List [ `String "object"; `String "null" ] ]
-      ; "last_dispatch", `Assoc [ "type", `List [ `String "object"; `String "null" ] ]
-      ; "operator_action", `Assoc [ "type", `List [ `String "string"; `String "null" ] ]
-      ; "note", `Assoc [ "type", `String "string" ]
-      ; "unreachable", `Assoc [ "type", `String "string" ]
-      ]
-    ~required:[ "profile"; "lane"; "endpoint"; "operator_action" ]
-;;
-
-(* Producer: Snapshot_protocol.to_yojson via dispatch_board_list
-   (keeper_tool_board_runtime.ml). [snapshot] carries the formatted post
-   listing as one string and is absent on the [unchanged] variant. *)
-let board_list_output_schema =
-  object_output_schema
-    ~properties:
-      [ "kind", `Assoc [ "type", `String "string" ]
-      ; "revision", `Assoc [ "type", `String "string" ]
-      ; "snapshot", `Assoc [ "type", `String "string" ]
-      ]
-    ~required:[ "kind"; "revision" ]
-;;
-
-(* Producer: Masc_domain.task_compact_to_yojson by default and
-   Masc_domain.task_to_yojson under projection "full" (lib/types/types_core.ml).
-   Required are the fields both shapes emit unconditionally; [description] and
-   [files] are declared because the full shape always carries them; the
-   status-variant and presence-conditional fields pass through
-   [additionalProperties]. *)
-let exact_skill_identity_schema =
-  `Assoc
-    [ "type", `String "object"
-    ; ( "properties"
-      , `Assoc
-          [ "source_id", `Assoc [ "type", `String "string" ]
-          ; "package_id", `Assoc [ "type", `String "string" ]
-          ; "name", `Assoc [ "type", `String "string" ]
-          ] )
-    ; ( "required"
-      , `List
-          [ `String "source_id"; `String "package_id"; `String "name" ] )
-    ; "additionalProperties", `Bool false
-    ]
-;;
-
-let exact_skill_reference_schema =
-  `Assoc
-    [ "type", `String "object"
-    ; ( "properties"
-      , `Assoc
-          [ "identity", exact_skill_identity_schema
-          ; ( "content_revision"
-            , `Assoc [ "type", `String "string" ] )
-          ] )
-    ; ( "required"
-      , `List [ `String "identity"; `String "content_revision" ] )
-    ; "additionalProperties", `Bool false
-    ]
-;;
-
-let tasks_list_task_item_schema =
-  `Assoc
-    [ "type", `String "object"
-    ; ( "properties"
-      , `Assoc
-          [ "id", `Assoc [ "type", `String "string" ]
-          ; "title", `Assoc [ "type", `String "string" ]
-          ; "description", `Assoc [ "type", `String "string" ]
-          ; "priority", `Assoc [ "type", `String "integer" ]
-          ; ( "files"
-            , `Assoc
-                [ "type", `String "array"
-                ; "items", `Assoc [ "type", `String "string" ]
-                ] )
-          ; ( "skills"
-            , `Assoc
-                [ "type", `String "array"
-                ; "items", exact_skill_reference_schema
-                ] )
-          ; "created_at", `Assoc [ "type", `String "string" ]
-          ; "status", `Assoc [ "type", `String "string" ]
-          ] )
-    ; ( "required"
-      , `List
-          (List.map
-             (fun name -> `String name)
-             [ "id"; "title"; "priority"; "created_at"; "status" ]) )
-    ; "additionalProperties", `Bool true
-    ]
-;;
-
-(* Producer: Tasks_list Ok branch (keeper_tool_task_runtime.ml) — the
-   Snapshot_protocol envelope prefixed with backlog provenance and the row
-   shape that was served. [snapshot] and the row statistics
-   ([matching_count]/[returned_count]/[truncated]) are absent on the
-   [unchanged] variant: it carries no rows, so row statistics would
-   contradict it. [new_tasks]/[new_tasks_count] name the newest visible
-   rows the first claim-order page does not already carry, so a task that
-   sorts behind it is still reported. Continuation pages carry an empty
-   newest window; both fields are absent on [unchanged]. *)
-let tasks_list_output_schema =
-  object_output_schema
-    ~properties:
-      [ "backlog_authority", `Assoc [ "type", `String "string" ]
-      ; "degraded", `Assoc [ "type", `String "boolean" ]
-      ; "projection", `Assoc [ "type", `String "string" ]
-      ; "kind", `Assoc [ "type", `String "string" ]
-      ; "revision", `Assoc [ "type", `String "string" ]
-      ; ( "snapshot"
-        , `Assoc
-            [ "type", `String "array"; "items", tasks_list_task_item_schema ] )
-      ; "matching_count", `Assoc [ "type", `String "integer" ]
-      ; "returned_count", `Assoc [ "type", `String "integer" ]
-      ; ( "new_tasks"
-        , `Assoc
-            [ "type", `String "array"; "items", tasks_list_task_item_schema ] )
-      ; "new_tasks_count", `Assoc [ "type", `String "integer" ]
-      ; "truncated", `Assoc [ "type", `String "boolean" ]
-        (* Emitted by [Keeper_tool_task_runtime] only when a page is cut
-           short; the last page carries none, so it stays optional. Absent
-           here until #32488 added the keyset cursor to the response without
-           widening this schema, which made every composition holding a
-           [keeper_tasks_list] node fail output validation with
-           [unexpected_field: next_cursor] instead of returning. *)
-      ; "next_cursor", `Assoc [ "type", `String "string" ]
-      ]
-    ~required:
-      [ "backlog_authority"; "degraded"; "projection"; "kind"; "revision" ]
-;;
-
-(* Producers: Keeper_artifact_read.page_to_json for a page and
-   Keeper_artifact_read.search_to_json for a search. A search carries the page
-   fields and adds [match_count] and, when some lines were too long to search,
-   [skipped_lines]; neither is required. *)
-let artifact_read_output_schema =
-  object_output_schema
-    ~properties:
-      [ "ok", `Assoc [ "type", `String "boolean" ]
-      ; "sha256", `Assoc [ "type", `String "string" ]
-      ; "offset", `Assoc [ "type", `String "integer" ]
-      ; "next_offset", `Assoc [ "type", `String "integer" ]
-      ; "total_bytes", `Assoc [ "type", `String "integer" ]
-      ; "eof", `Assoc [ "type", `String "boolean" ]
-      ; "encoding", `Assoc [ "type", `String "string" ]
-      ; "content", `Assoc [ "type", `String "string" ]
-      ; "match_count", `Assoc [ "type", `String "integer" ]
-      ; "skipped_lines", `Assoc [ "type", `String "integer" ]
-      ]
-    ~required:
-      [ "ok"
-      ; "sha256"
-      ; "offset"
-      ; "next_offset"
-      ; "total_bytes"
-      ; "eof"
-      ; "encoding"
-      ; "content"
-      ]
-;;
-
-(* Producer: Workspace_goals.handle_goal_list over rollup_to_yojson. A short
-   row is the fields declared here and criterion_revision. A whole row
-   (detailed, or a goal_id read) is Goal_store.goal_to_yojson with the
-   verification ledger (Goal_verification.record_to_yojson) joined per goal
-   as [verification]. Option-carrying goal fields serialize as
-   string-or-null and stay undeclared; [criterion_revision] and
-   [verification] ride the items' additionalProperties:true. *)
-let goal_list_output_schema =
-  object_output_schema
-    ~properties:
-      [ "status", `Assoc [ "type", `String "string" ]
-      ; "generated_at", `Assoc [ "type", `String "string" ]
-      ; "count", `Assoc [ "type", `String "integer" ]
-      ; ( "goals"
-        , `Assoc
-            [ "type", `String "array"
-            ; ( "items"
-              , `Assoc
-                  [ "type", `String "object"
-                  ; ( "properties"
-                    , `Assoc
-                        [ "id", `Assoc [ "type", `String "string" ]
-                        ; "title", `Assoc [ "type", `String "string" ]
-                        ; "priority", `Assoc [ "type", `String "integer" ]
-                        ; "phase", `Assoc [ "type", `String "string" ]
-                        ; "created_at", `Assoc [ "type", `String "string" ]
-                        ; "updated_at", `Assoc [ "type", `String "string" ]
-                        ] )
-                  ; ( "required"
-                    , `List
-                        (List.map
-                           (fun name -> `String name)
-                           [ "id"
-                           ; "title"
-                           ; "priority"
-                           ; "phase"
-                           ; "created_at"
-                           ; "updated_at"
-                           ]) )
-                  ; "additionalProperties", `Bool true
-                  ] )
-            ] )
-      ; ( "rollup"
-        , object_output_schema
-            ~properties:
-              [ "active_count", `Assoc [ "type", `String "integer" ]
-              ; "verifying_count", `Assoc [ "type", `String "integer" ]
-              ; "awaiting_confirmation_count", `Assoc [ "type", `String "integer" ]
-              ; "done_count", `Assoc [ "type", `String "integer" ]
-              ; "paused_count", `Assoc [ "type", `String "integer" ]
-              ; "blocked_count", `Assoc [ "type", `String "integer" ]
-              ; "dropped_count", `Assoc [ "type", `String "integer" ]
-              ]
-            ~required:
-              [ "active_count"; "verifying_count"; "awaiting_confirmation_count"; "done_count"
-              ; "paused_count"; "blocked_count"; "dropped_count" ] )
-      ]
-    ~required:[ "status"; "generated_at"; "count"; "goals"; "rollup" ]
-;;
-
-(* Producer: Run_eio.run_listing_to_json. [agent_name] serializes as
-   string-or-null and stays undeclared. A row carries [plan_bytes], not the
-   plan: masc_run_get reads one run's plan. *)
-let run_list_output_schema =
-  object_output_schema
-    ~properties:
-      [ "count", `Assoc [ "type", `String "integer" ]
-      ; "shown", `Assoc [ "type", `String "integer" ]
-      ; ( "runs"
-        , `Assoc
-            [ "type", `String "array"
-            ; ( "items"
-              , `Assoc
-                  [ "type", `String "object"
-                  ; ( "properties"
-                    , `Assoc
-                        [ "task_id", `Assoc [ "type", `String "string" ]
-                        ; "plan_bytes", `Assoc [ "type", `String "integer" ]
-                        ; "created_at", `Assoc [ "type", `String "string" ]
-                        ; "updated_at", `Assoc [ "type", `String "string" ]
-                        ] )
-                  ; ( "required"
-                    , `List
-                        (List.map
-                           (fun name -> `String name)
-                           [ "task_id"; "plan_bytes"; "created_at"; "updated_at" ]) )
-                  ; "additionalProperties", `Bool true
-                  ] )
-            ] )
-      ]
-    ~required:[ "count"; "shown"; "runs" ]
-;;
-
-(* Producer: Metrics_store_eio.agent_metrics_to_yojson. Absence is explicit. *)
-let metric_number_schema = `Assoc [ "type", `String "number" ]
-let nullable_metric_number_schema =
-  `Assoc [ "type", `List [ `String "number"; `String "null" ] ]
-
-let agent_metrics_output_properties =
-  [ "agent_id", `Assoc [ "type", `String "string" ]
-  ; "period_start", metric_number_schema
-  ; "period_end", metric_number_schema
-  ; "outcome_basis", `Assoc [ "type", `String "string" ]
-  ; "external_acceptance", object_output_schema
-      ~properties:
-        [ "kind", `Assoc [ "type", `String "string" ]
-        ; "completed_tasks", `Assoc [ "type", `String "integer" ] ]
-      ~required:[ "kind"; "completed_tasks" ]
-  ]
-  @ List.map (fun name -> name, `Assoc [ "type", `String "integer" ])
-      [ "record_count"; "total_tasks"; "conflicting_tasks"; "completed_tasks"; "successful_tasks"; "failed_tasks";
-        "handoff_tasks"; "completed_handoff_tasks"; "successful_handoff_tasks" ]
-  @ [ "avg_completion_time_s", nullable_metric_number_schema
-    ; "task_completion_rate", metric_number_schema
-    ; "task_success_rate", nullable_metric_number_schema
-    ; "error_rate", nullable_metric_number_schema
-    ; "handoff_task_success_rate", nullable_metric_number_schema
-    ; "unique_collaborators", `Assoc
-        [ "type", `String "array"; "items", `Assoc [ "type", `String "string" ] ]
-    ]
-;;
-
-(* Every aggregate property is always emitted; absence uses a nullable value. *)
-let agent_metrics_output_required = List.map fst agent_metrics_output_properties
-;;
-
-(* Producer: Tool_agent.handle_get_metrics serializes the observed aggregate. *)
-let get_metrics_output_schema =
-  object_output_schema
-    ~properties:agent_metrics_output_properties
-    ~required:agent_metrics_output_required
-;;
-
-(* Producer: Tool_agent.handle_agent_fitness. A named missing observation has
-   null metrics and components. Metric source failures are tool errors. *)
-let agent_fitness_output_schema =
-  let nullable_object ~properties ~required =
-    `Assoc [
-      "type", `List [ `String "object"; `String "null" ];
-      "properties", `Assoc properties;
-      "required", `List (List.map (fun name -> `String name) required);
-      "additionalProperties", `Bool false;
-    ]
-  in
-  object_output_schema
-    ~properties:[
-      "count", `Assoc [ "type", `String "integer" ];
-      "agents", `Assoc [ "type", `String "array";
-        "items", object_output_schema
-          ~properties:[
-            "agent_id", `Assoc [ "type", `String "string" ];
-            "components", nullable_object
-              ~properties:[
-                "completion", `Assoc [ "type", `String "number" ];
-                "task_lifecycle_success", nullable_metric_number_schema;
-                "speed", nullable_metric_number_schema;
-                "handoff_task_success", nullable_metric_number_schema;
-              ]
-              ~required:[ "completion"; "task_lifecycle_success"; "speed"; "handoff_task_success" ];
-            "metrics", nullable_object ~properties:agent_metrics_output_properties
-              ~required:agent_metrics_output_required;
-          ] ~required:[ "agent_id"; "components"; "metrics" ];
-      ];
-    ] ~required:[ "count"; "agents" ]
-;;
-
 let masc_board_descriptor board_name =
   let canonical_schema = Board_tool_registry.schema_for_board_name board_name in
   let name = Tool_name.Board_name.to_string board_name in
@@ -2071,34 +1419,7 @@ let masc_board_descriptor board_name =
        ~handler:Tool_board_dispatch
        ()
   in
-  match board_name with
-  | Tool_name.Board_name.Board_stats ->
-    descriptor
-    |> with_composable_output (Json_output { schema = board_stats_output_schema })
-  | Tool_name.Board_name.Board_list ->
-    descriptor
-    |> with_composable_output (Json_output { schema = board_list_output_schema })
-  | ( Board_cleanup
-    | Board_close
-    | Board_comment
-    | Board_comment_vote
-    | Board_curation_read
-    | Board_curation_submit
-    | Board_delete
-    | Board_hearths
-    | Board_post
-    | Board_post_get
-    | Board_post_update
-    | Board_profile
-    | Board_reaction
-    | Board_reopen
-    | Board_search
-    | Board_sub_board_create
-    | Board_sub_board_delete
-    | Board_sub_board_get
-    | Board_sub_board_list
-    | Board_sub_board_update
-    | Board_vote ) -> descriptor
+  descriptor
 ;;
 
 let masc_board_descriptors =
@@ -2304,57 +1625,6 @@ let masc_schedule_descriptor (definition : Tool_schemas_schedule.definition) =
     ()
 ;;
 
-(* All owned-job actions use Keeper_owned_job_store.result_json. Composition
-   schemas describe its field structure; enum refinements are unsupported.
-   Phase/status and cleanup values come from the store's closed codecs and projection,
-   while artifacts retain the canonical normalized _blob wrapper. Status may
-   persist terminal evidence, so it shares the Serial effectful policy. *)
-let owned_job_output_schema =
-  let nullable_string =
-    `Assoc [ "type", `List [ `String "string"; `String "null" ] ]
-  in
-  let nullable_integer =
-    `Assoc [ "type", `List [ `String "integer"; `String "null" ] ]
-  in
-  let source_schema =
-    object_output_schema
-      ~properties:
-        [ "task_id", nullable_string
-        ; "turn_ref", nullable_string
-        ; "tool_use_id", nullable_string
-        ; "trace_id", nullable_string
-        ; "keeper_turn_id", nullable_integer
-        ]
-      ~required:[ "task_id"; "turn_ref"; "tool_use_id"; "trace_id"; "keeper_turn_id" ]
-  in
-  let reconciliation_schema =
-    object_output_schema
-      ~properties:
-        [ "state", `Assoc [ "type", `String "string" ]
-        ; "reason", nullable_string ]
-      ~required:[ "state"; "reason" ]
-  in
-  object_output_schema
-    ~properties:
-      [ "job_id", `Assoc [ "type", `String "string" ]
-      ; "status", `Assoc [ "type", `String "string" ]
-      ; "result_ready", `Assoc [ "type", `String "boolean" ]
-      ; "reconciliation", reconciliation_schema
-      ; "source", source_schema
-      ; "phase", `Assoc [ "type", `String "string" ]
-      ; "cancel_requested", `Assoc [ "type", `String "boolean" ]
-      ; "cleanup", `Assoc [ "type", `String "string" ]
-      ; "artifacts", `Assoc
-          [ "type", `String "array"; "items", normalized_artifact_ref_schema ]
-      ; "detail", nullable_string
-      ; "container_id", nullable_string
-      ; "exit_code", nullable_integer
-      ]
-    ~required:[ "job_id"; "status"; "result_ready"; "reconciliation";
-                "source"; "phase"; "cancel_requested"; "cleanup";
-                "artifacts"; "detail"; "container_id"; "exit_code" ]
-;;
-
 let keeper_owned_job_descriptor (definition : Tool_schemas_owned_job.definition) =
   let schema : Masc_domain.tool_schema = definition.schema in
   cluster_descriptor_with_schema_source
@@ -2369,7 +1639,6 @@ let keeper_owned_job_descriptor (definition : Tool_schemas_owned_job.definition)
     ~ordinary_execution_mode:(if definition.read_only then Concurrent else Serial)
     ~readonly:definition.read_only
     ()
-  |> with_composable_output (Json_output { schema = owned_job_output_schema })
 ;;
 
 let keeper_code_query_descriptor () =
@@ -2396,7 +1665,7 @@ let keeper_code_query_descriptor () =
 
 (* The turn ends once the wait is recorded, and the record is written when the
    turn's checkpoint is retained, so the call is a write and runs alone in
-   order. It is never a composition leaf: a composition has no turn to end. *)
+   order. *)
 let keeper_receipt_wait_descriptor () =
   let schema : Masc_domain.tool_schema = Tools.receipt_wait_schema in
   cluster_descriptor_with_schema_source
@@ -2541,8 +1810,7 @@ let internal_descriptors : t list =
        ~ordinary_execution_mode:Concurrent
        ~policy:(read_only_in_process_policy ())
        ~handler:Tool_lane_status
-       ()
-     |> with_composable_output (Json_output { schema = lane_status_output_schema }))
+       ())
   ; (in_process_descriptor_with_schema_source
        ~capability_identity:Internal_name_identity
        ~keeper_model_projection:Internal_name
@@ -2613,8 +1881,7 @@ let internal_descriptors : t list =
       ~policy:(read_only_in_process_policy ())
       ~handler:Tool_artifact_read
       ()
-    |> with_model_output_projection Tool_output.bounded_inline_model_projection
-    |> with_composable_output (Json_output { schema = artifact_read_output_schema }))
+    |> with_model_output_projection Tool_output.bounded_inline_model_projection)
   ; in_process_descriptor_with_schema_source
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Internal_name
@@ -3014,8 +2281,7 @@ let internal_descriptors : t list =
        ~capability_identity:(Named_capability "masc_tasks")
        "list"
        "keeper_tasks_list"
-       ~readonly:true
-     |> with_composable_output (Json_output { schema = tasks_list_output_schema }))
+       ~readonly:true)
   ; task_descriptor
       ~ordinary_execution_mode:Concurrent
       ~capability_identity:Internal_name_identity
@@ -3105,8 +2371,7 @@ let internal_descriptors : t list =
        ~readonly:false
   ; (masc_run_descriptor ~ordinary_execution_mode:Concurrent
        "masc_run_list"
-       ~readonly:true
-     |> with_composable_output (Json_output { schema = run_list_output_schema }))
+       ~readonly:true)
   ; masc_run_descriptor "masc_run_get"
       ~readonly:false
   (* readonly:false: Run_eio.update_plan writes run.json and the plan
@@ -3119,19 +2384,13 @@ let internal_descriptors : t list =
         ~ordinary_execution_mode:Concurrent
         "card" "masc_agent_card"
         ~readonly:true
-     (* No composable output: #29681 took this off the model surface. No
-        production code checks a result against this field's schema; the export
-        sites carry it unchanged. *)
      |> with_eval_tags [ "agent_profile_lookup" ])
   ; (masc_agent_descriptor ~ordinary_execution_mode:Concurrent
        "fitness" "masc_agent_fitness"
-       ~readonly:true
-     |> with_composable_output
-          (Json_output { schema = agent_fitness_output_schema }))
+       ~readonly:true)
   ; (masc_agent_descriptor ~ordinary_execution_mode:Concurrent
        "get_metrics" "masc_get_metrics"
-       ~readonly:true
-     |> with_composable_output (Json_output { schema = get_metrics_output_schema }))
+       ~readonly:true)
   (* ── masc_workspace_* cluster (8 entries) ────────────────────────── *)
   (* Operator-only: [masc_status] answers with the operator's status *screen*.
      Workspace_status renders it for a terminal — emoji, a box-drawing rule, a
@@ -3168,8 +2427,7 @@ let internal_descriptors : t list =
        ~readonly:true
   ; (masc_workspace_descriptor ~ordinary_execution_mode:Concurrent
        "goal_list" "masc_goal_list"
-       ~readonly:true
-     |> with_composable_output (Json_output { schema = goal_list_output_schema }))
+       ~readonly:true)
   ; masc_workspace_descriptor "goal_upsert" "masc_goal_upsert"
        ~readonly:false
   ; masc_workspace_descriptor "goal_measure" "masc_goal_measure"
@@ -3258,8 +2516,6 @@ let internal_descriptors : t list =
   ; (masc_agent_timeline_descriptor ~keeper_model_projection:Operator_only
        ~ordinary_execution_mode:Concurrent
        "masc_agent_timeline"
-       (* No composable output, for the same reason as masc_agent_card above:
-          off the model surface since #29681, so no plan can name it. *)
        ~readonly:true)
   (* ── Scheduled internal automation ─────── *)
   ]
@@ -3370,8 +2626,8 @@ let declared_loading descriptor =
   | None -> Tool_loading_declarations.required descriptor.internal_name
 ;;
 
-(* A name no descriptor offers (a Skill composition, an attached tool) is
-   looked up as its own tool file; with none it rides in every request. *)
+(* A name no descriptor offers is looked up as its own tool file; with none the
+   answer is [Always_loaded]. *)
 let declared_loading_of_model_name name =
   match
     List.find_opt
@@ -3504,7 +2760,6 @@ let route_evidence_json d =
      ; "runtime_handler", `String (runtime_handler_to_string d.runtime_handler)
      ; "execution", `String (execution_to_string d.execution)
      ; "tool_kind", `String (tool_kind_to_string d.tool_kind)
-     ; "composable_output", composable_output_to_json d.composable_output
      ; "receipt_labels", receipt_labels_json d
      ; "eval_tags", eval_tags_json d
      ]
@@ -3540,7 +2795,6 @@ let discovery_fields d =
    ; "runtime_handler", `String (runtime_handler_to_string d.runtime_handler)
    ; "execution", `String (execution_to_string d.execution)
    ; "tool_kind", `String (tool_kind_to_string d.tool_kind)
-   ; "composable_output", composable_output_to_json d.composable_output
    ; "policy", discovery_policy_json d.policy
    ; "schema_shape", Tool_input_validation.schema_shape_json d.input_schema
    ]

@@ -261,8 +261,7 @@ let upsert_strands_running_review ~(previous : Goal_store.goal)
 
 (* What a list row carries. A short row names the Goal and says where it
    stands: id, criterion_revision, title, priority, phase, created_at and
-   updated_at, the fields [Keeper_tool_descriptor.goal_list_output_schema]
-   requires. A whole row adds the criterion fields, the review note and the
+   updated_at. A whole row adds the criterion fields, the review note and the
    verification, criterion review and measurement joins, which are most of
    the bytes of a row. *)
 type goal_list_rows =

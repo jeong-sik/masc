@@ -50,8 +50,8 @@ type composition_cause =
       ; model_tool_name : string
       ; deferral : node_deferral
       }
-      (** A node deferred. It produces no composable output, so the plan stops
-          there; that is not the same event as a node failing, and the node's
+      (** A node deferred. It produces no output for a later node, so the plan
+          stops there; that is not the same event as a node failing, and the node's
           deferred data is a JSON document, so it stays in [payload] instead
           of being stringified into a message. *)
   | Node_observation_failed of

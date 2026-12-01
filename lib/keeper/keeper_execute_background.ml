@@ -79,10 +79,9 @@ let delivery_text =
    and the receipt carries this request_id."
 ;;
 
-(* An Execute payload, so that a composition plan node which sets
-   [run_in_background] passes the output schema the executor validates against:
-   [status] is an object with a [kind], and [typed] and the call time are
-   present. [kind] is [started] where a finished call has [exit]. *)
+(* The start result of a background Execute: [status] is an object with a
+   [kind], and [typed] and the call time are present as in a finished payload.
+   [kind] is [started] where a finished call has [exit]. *)
 let started_json ~request_id ~elapsed_ms =
   `Assoc
     [ "ok", `Bool true

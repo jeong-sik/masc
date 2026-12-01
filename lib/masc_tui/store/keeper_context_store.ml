@@ -213,6 +213,16 @@ let update_keeper ~keeper f t =
   let cur = get_keeper ~keeper t in
   { t with by_keeper = String_map.add keeper (f cur) t.by_keeper }
 
+(* A failure answer. It replaces a value as before (see
+   [Observed.without_value]); a notice during the read makes it retryable.
+   The [mark_*_denied] verdicts that set an [*_auth_denied] flag stay direct
+   writes: the flag stops the planner whatever the slot says. A denied
+   provider input part sets no flag, so it settles. *)
+let settle_failed ~reason ~retryable ~at slot =
+  Observed.settle
+    (Observed.answer_failed { reason; retryable; at })
+    (Observed.without_value slot)
+
 let trace_section_rank = function
   | Trace_context -> 0
   | Trace_tool_calls -> 1
@@ -815,14 +825,15 @@ let mark_provider_input_part_denied ~at ~keeper ~turn_ref ~index ~reason t =
       else
         {
           ks with
-          part_content = Observed.failed ~reason ~retryable:false ~at;
+          part_content =
+            settle_failed ~reason ~retryable:false ~at ks.part_content;
         })
     t
 
 let mark_turn_records_failed ~at ~keeper ~reason ~retryable t =
   update_keeper ~keeper
     (fun ks ->
-      { ks with turn_records = Observed.failed ~reason ~retryable ~at })
+      { ks with turn_records = settle_failed ~reason ~retryable ~at ks.turn_records })
     t
 
 let mark_provider_input_absent ~keeper ~turn_ref t =
@@ -1211,7 +1222,9 @@ let mark_tool_result_absent ~keeper ~execution_id t =
 let store_initial_tool_result_failure ~at ~execution_id ~reason ~retryable ks =
   let ks =
     put_tool_result_cache ~execution_id
-      (Observed.failed ~reason ~retryable ~at)
+      (settle_failed ~reason ~retryable ~at
+         (Option.value ~default:Observed.unreported
+            (String_map.find_opt execution_id ks.tool_results)))
       ks
   in
   let matches =
@@ -1227,7 +1240,7 @@ let store_initial_tool_result_failure ~at ~execution_id ~reason ~retryable ks =
     | Some { execution_id = None; _ } | None -> true
   in
   if matches then
-    { ks with tool_result = Observed.failed ~reason ~retryable ~at }
+    { ks with tool_result = settle_failed ~reason ~retryable ~at ks.tool_result }
   else ks
 
 let mark_tool_result_failed ~at ~keeper ~execution_id ~reason ~retryable t =
@@ -1530,7 +1543,7 @@ let mark_turn_flow_failed ~at ~keeper ~turn_ref ~reason ~retryable t =
       else
         {
           ks with
-          turn_flow = Observed.failed ~reason ~retryable ~at;
+          turn_flow = settle_failed ~reason ~retryable ~at ks.turn_flow;
         })
     t
 
@@ -1569,7 +1582,7 @@ let mark_checkpoints_absent ~keeper t =
 let mark_checkpoints_failed ~at ~keeper ~reason ~retryable t =
   update_keeper ~keeper
     (fun ks ->
-      { ks with checkpoints = Observed.failed ~reason ~retryable ~at })
+      { ks with checkpoints = settle_failed ~reason ~retryable ~at ks.checkpoints })
     t
 
 let flow_estimated_rows ks =
@@ -1784,7 +1797,7 @@ let apply_metrics ~observed_at ~keeper snap t =
 
 let mark_metrics_failed ~at ~keeper ~reason ~retryable t =
   update_keeper ~keeper
-    (fun ks -> { ks with metrics = Observed.failed ~reason ~retryable ~at })
+    (fun ks -> { ks with metrics = settle_failed ~reason ~retryable ~at ks.metrics })
     t
 
 let apply_sandbox_logs ~observed_at ~keeper logs t =
@@ -1799,7 +1812,8 @@ let apply_sandbox_logs ~observed_at ~keeper logs t =
 
 let mark_sandbox_logs_failed ~at ~keeper ~reason ~retryable t =
   update_keeper ~keeper
-    (fun ks -> { ks with sandbox_logs = Observed.failed ~reason ~retryable ~at })
+    (fun ks ->
+      { ks with sandbox_logs = settle_failed ~reason ~retryable ~at ks.sandbox_logs })
     t
 
 let apply_oauth_providers ~observed_at snap t =

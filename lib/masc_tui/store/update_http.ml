@@ -9896,8 +9896,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                     x with
                     presets_auth_denied = true;
                     preset_detail =
-                      settle_failed ~reason:clean_err
-                        ~retryable:false x.preset_detail;
+                      Observed.failed ~reason:clean_err ~retryable:false ~at:now;
                   })
                 m
             , [] )

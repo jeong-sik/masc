@@ -12010,6 +12010,53 @@ let test_queue_pages_keep_a_notice_from_the_first_page () =
          | _ -> false)
        (View_fetches.overlay_fetches last))
 
+(* A notice during a paged queue read reaches a failure on a later page too:
+   the failure becomes retryable and the queue is read again. Without the
+   notice the same failure is final. *)
+let test_a_queue_failure_after_a_notice_is_retried () =
+  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let drafts = Drafts.set_active_keeper "alpha" model.drafts in
+  let model, _ = Update.execute_action ~now:t0 { model with drafts } Keymap.Open_queue_context in
+  let receive model result =
+    Update.step ~now:t2 model
+      (Msg.Http_reply
+         { epoch = model.Model.epoch;
+           reply =
+             Msg.Reply_chat_queue
+               { keeper = "alpha"; requested_at = t1; operations = []; running_batch = None; result } })
+    |> fst
+  in
+  let queue_read (m : Model.t) = (Fleet_store.chat_queue_for ~keeper:"alpha" m.fleet).read in
+  let failed_with ~retryable (m : Model.t) =
+    match queue_read m with
+    | Observed.Failed f -> Bool.equal f.retryable retryable
+    | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent -> false
+  in
+  let asks_again (m : Model.t) =
+    List.exists
+      (function
+        | Cmd.Http_get { req = Cmd.Get_chat_queue { keeper = "alpha" }; _ } -> true
+        | _ -> false)
+      (View_fetches.overlay_fetches m)
+  in
+  let gone = Some (Error (Msg.Http_error { status = 404; body = "gone"; api_error = None })) in
+  let first = receive model None in
+  let unnoticed = receive first gone in
+  Alcotest.(check bool) "a failure with no notice is final" true
+    (failed_with ~retryable:false unnoticed);
+  Alcotest.(check bool) "a final failure is not read again" false (asks_again unnoticed);
+  let queue = Fleet_store.chat_queue_for ~keeper:"alpha" first.fleet in
+  let noticed =
+    { first with
+      fleet =
+        Fleet_store.set_chat_queue ~keeper:"alpha"
+          { queue with read = Observed.invalidate queue.read } first.fleet }
+  in
+  let after_notice = receive noticed gone in
+  Alcotest.(check bool) "a failure after a notice is retryable" true
+    (failed_with ~retryable:true after_notice);
+  Alcotest.(check bool) "the queue is read again" true (asks_again after_notice)
+
 (* Two queue reads overlap after a notice. The newer read's first page takes
    the queue and keeps the notice, since the store cannot tell whether it came
    before the newer read went out. The older read's later page is dropped, and
@@ -12125,7 +12172,9 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
 
 (* A refusal a branch used to write straight into the slot still replaces the
    value, so the planner stops asking until a notice or r. A notice during
-   the read makes the refusal retryable. *)
+   the read makes the refusal retryable. Nothing reserves [lane_addon_asks]
+   yet, so the test reserves it by hand: it checks the transition the reply
+   branch uses, ready for stage 2's reservations. *)
 let test_a_refused_read_replaces_the_value_and_keeps_a_notice () =
   let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
   let held =
@@ -26261,6 +26310,8 @@ let () =
             `Quick test_planning_tasks_keep_a_notice_from_the_goals_read;
           Alcotest.test_case "Queue pages keep a notice from the first page"
             `Quick test_queue_pages_keep_a_notice_from_the_first_page;
+          Alcotest.test_case "A queue failure after a notice is retried"
+            `Quick test_a_queue_failure_after_a_notice_is_retried;
           Alcotest.test_case "Run-next overtakes the queue read out"
             `Quick test_run_next_overtakes_the_queue_read_out;
           Alcotest.test_case "A newer queue read takes the queue between pages"

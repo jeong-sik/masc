@@ -4837,12 +4837,15 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
     | Some c -> Observed.known ~observed_at:obs_at (f c)
     | None -> Observed.unreported
   in
-  let turns_from_fleet =
-    match
-      Fleet_store.total_turns_24h ~now_unix:m.freshness.last_wall_unix m.fleet
-    with
-    | Some n -> Observed.known ~observed_at:obs_at n
-    | None -> Observed.unreported
+  let turns_24h =
+    let shell_turns = Observed.bind m.fleet.shell (fun _ -> base.turns_24h) in
+    if Observed.is_value shell_turns then shell_turns
+    else
+      match
+        Fleet_store.total_turns_24h ~now_unix:m.freshness.last_wall_unix m.fleet
+      with
+      | Some n -> Observed.known ~observed_at:obs_at n
+      | None -> shell_turns
   in
   let spend_from_rt = Runtime_store.effective_spend_24h_usd m.runtime in
   let board_posts_fb =
@@ -4889,7 +4892,7 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
     verifications_passed_24h = base.verifications_passed_24h;
     verifications_rejected_24h = base.verifications_rejected_24h;
     board_posts_24h = or_observed base.board_posts_24h board_posts_fb;
-    turns_24h = or_observed base.turns_24h turns_from_fleet;
+    turns_24h;
     cost_24h_usd = or_observed base.cost_24h_usd spend_from_rt;
   }
 

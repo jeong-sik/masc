@@ -13856,6 +13856,35 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
            roster_truncated = false;
          }
   in
+  let check_turns label expected fleet =
+    let hero = Model.pulse_hero_metrics { m0 with fleet } in
+    Alcotest.(check bool) label true
+      (Observed.equal Int.equal expected hero.turns_24h)
+  in
+  let loading =
+    Observed.reserve
+      (Observed.read ~epoch:m0.epoch ~since_ns:t0 ~deadline_ns:t1)
+      Observed.unreported
+  in
+  let failed = Observed.failed ~reason:"HTTP 503" ~retryable:true ~at:t1 in
+  check_turns "initial shell read stays loading" loading
+    { m0.fleet with shell = loading };
+  check_turns "initial shell error stays failed" failed
+    { m0.fleet with shell = failed };
+  let shell_with_turns turns_24h =
+    { shell_stub with scorecard_24h = { shell_stub.scorecard_24h with turns_24h } }
+  in
+  check_turns "absent turn field survives unavailable roster fallback"
+    Observed.absent
+    (Fleet_store.apply_shell ~observed_at:t0
+       (shell_with_turns Observed.absent) m0.fleet);
+  check_turns "known roster count stays useful when shell fails"
+    (Observed.known ~observed_at:Clock.Mono.zero 4)
+    { fleet with shell = failed };
+  let reported_zero = Observed.known ~observed_at:t0 0 in
+  check_turns "reported zero takes precedence over roster count" reported_zero
+    (Fleet_store.apply_shell ~observed_at:t0
+       (shell_with_turns reported_zero) fleet);
   (* Stale keeper has only the 48-slots-ago expired boundary slot and a future
      slot: 0 turns in 24h window and 48 zero slots. *)
   Alcotest.(check (option int)) "stale keeper excludes 48-slots-ago and future slots"

@@ -327,21 +327,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
       in
       match Observed.to_option hero.turns_24h with
       | Some n -> fmt_turns n
-      | None -> (
-          match
-            Fleet_store.total_turns_24h ~now_unix:model.freshness.last_wall_unix
-              model.fleet
-          with
-          | Some n -> fmt_turns n
-          | None ->
-              let slot_n =
-                match Observed.to_option model.fleet.shell with
-                | Some sh -> sh.counts.total_runtimes
-                | None -> 0
-              in
-              match lang with
-              | Say.Lang_ko -> "슬롯 " ^ int_s slot_n
-              | Say.Lang_en -> int_s slot_n ^ " slots")
+      | None -> format_observed_marker ~lang hero.turns_24h
     in
     let crit_st = Typography.status ~bg ~bold:true theme Theme.Status_critical in
     let cache_pct_opt = Observed.to_option hero.cache_hit_pct in

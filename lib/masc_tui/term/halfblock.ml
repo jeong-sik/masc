@@ -8,6 +8,7 @@ type viewport = {
 }
 
 let upper_half_block = "\xe2\x96\x80"
+let upper_half_block_cp = 0x2580
 
 let fit_cells ~image_pixels:(iw, ih) ~columns ~rows =
   let max_cols = Int.max 1 columns in
@@ -31,7 +32,10 @@ let fit_cells ~image_pixels:(iw, ih) ~columns ~rows =
 let unpack_rgb hex =
   ((hex lsr 16) land 0xFF, (hex lsr 8) land 0xFF, hex land 0xFF)
 
-let sample_box ~(img : Png_decode.rgba_image) ~bg_r ~bg_g ~bg_b ~x0 ~y0 ~x1 ~y1 =
+(* Returns packed 24-bit RGB [0x00RRGGBB] with zero heap allocation.
+   Caller must validate [Bytes.length img.rgba >= img.width * img.height * 4]. *)
+let sample_box_rgb ~(img : Png_decode.rgba_image) ~bg_r ~bg_g ~bg_b ~x0 ~y0 ~x1
+    ~y1 =
   let ix0 = Int.max 0 (Int.min (img.width - 1) x0) in
   let iy0 = Int.max 0 (Int.min (img.height - 1) y0) in
   let ix1 = Int.max (ix0 + 1) (Int.min img.width x1) in
@@ -43,40 +47,51 @@ let sample_box ~(img : Png_decode.rgba_image) ~bg_r ~bg_g ~bg_b ~x0 ~y0 ~x1 ~y1 
   let sum_b = ref 0 in
   let count = ref 0 in
   let rgba = img.rgba in
-  let w = img.width in
+  let row_stride = img.width * 4 in
   let y = ref iy0 in
   while !y < iy1 do
-    let row_off = !y * w * 4 in
+    let row_off = !y * row_stride in
     let x = ref ix0 in
     while !x < ix1 do
       let off = row_off + (!x * 4) in
-      let r = Char.code (Bytes.get rgba off) in
-      let g = Char.code (Bytes.get rgba (off + 1)) in
-      let b = Char.code (Bytes.get rgba (off + 2)) in
-      let a = Char.code (Bytes.get rgba (off + 3)) in
-      let cr, cg, cb =
-        if a = 255 then (r, g, b)
-        else if a = 0 then (bg_r, bg_g, bg_b)
-        else
-          let inv = 255 - a in
-          ( ((r * a) + (bg_r * inv) + 127) / 255
-          , ((g * a) + (bg_g * inv) + 127) / 255
-          , ((b * a) + (bg_b * inv) + 127) / 255 )
-      in
-      sum_r := !sum_r + cr;
-      sum_g := !sum_g + cg;
-      sum_b := !sum_b + cb;
+      let r = Char.code (Bytes.unsafe_get rgba off) in
+      let g = Char.code (Bytes.unsafe_get rgba (off + 1)) in
+      let b = Char.code (Bytes.unsafe_get rgba (off + 2)) in
+      let a = Char.code (Bytes.unsafe_get rgba (off + 3)) in
+      if a = 255 then begin
+        sum_r := !sum_r + r;
+        sum_g := !sum_g + g;
+        sum_b := !sum_b + b
+      end
+      else if a = 0 then begin
+        sum_r := !sum_r + bg_r;
+        sum_g := !sum_g + bg_g;
+        sum_b := !sum_b + bg_b
+      end
+      else begin
+        let inv = 255 - a in
+        sum_r := !sum_r + (((r * a) + (bg_r * inv) + 127) / 255);
+        sum_g := !sum_g + (((g * a) + (bg_g * inv) + 127) / 255);
+        sum_b := !sum_b + (((b * a) + (bg_b * inv) + 127) / 255)
+      end;
       incr count;
       x := !x + step_x
     done;
     y := !y + step_y
   done;
   let n = Int.max 1 !count in
-  (!sum_r / n, !sum_g / n, !sum_b / n)
+  ((!sum_r / n) lsl 16) lor ((!sum_g / n) lsl 8) lor (!sum_b / n)
 
 let draw_rgba ?viewport ?(bg_rgb = 0x111111) grid ~(rect : Rect.t)
     (img : Png_decode.rgba_image) =
-  if Rect.is_empty rect || img.width <= 0 || img.height <= 0 then ()
+  let valid_rgba =
+    img.width > 0
+    && img.height > 0
+    && img.width <= max_int / 4
+    && img.height <= max_int / (img.width * 4)
+    && Bytes.length img.rgba >= img.width * img.height * 4
+  in
+  if Rect.is_empty rect || not valid_rgba then ()
   else
     let vx, vy, vw, vh =
       match viewport with
@@ -104,19 +119,23 @@ let draw_rgba ?viewport ?(bg_rgb = 0x111111) grid ~(rect : Rect.t)
       for c = 0 to draw_cols - 1 do
         let sx0 = vx + ((c * vw) / draw_cols) in
         let sx1 = vx + (((c + 1) * vw) / draw_cols) in
-        let tr, tg, tb =
-          sample_box ~img ~bg_r ~bg_g ~bg_b ~x0:sx0 ~y0:top_sy0 ~x1:sx1
+        let top_rgb =
+          sample_box_rgb ~img ~bg_r ~bg_g ~bg_b ~x0:sx0 ~y0:top_sy0 ~x1:sx1
             ~y1:top_sy1
         in
-        let br, bg, bb =
-          sample_box ~img ~bg_r ~bg_g ~bg_b ~x0:sx0 ~y0:bot_sy0 ~x1:sx1
+        let bot_rgb =
+          sample_box_rgb ~img ~bg_r ~bg_g ~bg_b ~x0:sx0 ~y0:bot_sy0 ~x1:sx1
             ~y1:bot_sy1
         in
         let style =
-          Style.make ~fg:(Color.rgb ~r:tr ~g:tg ~b:tb)
-            ~bg:(Color.rgb ~r:br ~g:bg ~b:bb) ()
+          {
+            Style.fg = Color.of_rgb top_rgb;
+            bg = Color.of_rgb bot_rgb;
+            attrs = Attr.none;
+            hyperlink_id = 0;
+          }
         in
-        Cell_grid.set_cell ~clip:rect grid ~x:(off_x + c) ~y:py
-          { glyph = Cell_grid.Utf8 upper_half_block; width = 1; style }
+        Cell_grid.put_uchar_w1 ~clip:rect grid ~x:(off_x + c) ~y:py ~style
+          upper_half_block_cp
       done
     done

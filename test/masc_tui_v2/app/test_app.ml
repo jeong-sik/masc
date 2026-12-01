@@ -340,7 +340,24 @@ let test_scheduler_60fps_burst_and_0hz_idle () =
   Alcotest.(check int) "last_dirty_cells" 80 tel.last_dirty_cells;
   Alcotest.(check int) "avg_render_us" 1000 tel.avg_render_us;
   Alcotest.(check int) "avg_diff_us" 200 tel.avg_diff_us;
-  Alcotest.(check int) "max_render_us" 1200 tel.max_render_us
+  Alcotest.(check int) "max_render_us" 1200 tel.max_render_us;
+  (* Rolling window eviction keeps exact running average over capacity. *)
+  let sw =
+    Frame_scheduler.create ~window_capacity:2 ()
+    |> Frame_scheduler.record_rendered ~now_ns:1L ~render_us:100 ~diff_us:10
+         ~dirty_cells:1 ~bytes_emitted:10
+    |> Frame_scheduler.record_rendered ~now_ns:2L ~render_us:200 ~diff_us:20
+         ~dirty_cells:1 ~bytes_emitted:10
+    |> Frame_scheduler.record_rendered ~now_ns:3L ~render_us:300 ~diff_us:30
+         ~dirty_cells:1 ~bytes_emitted:10
+    |> Frame_scheduler.record_rendered ~now_ns:4L ~render_us:500 ~diff_us:50
+         ~dirty_cells:1 ~bytes_emitted:10
+  in
+  let tel_w = Frame_scheduler.telemetry sw in
+  Alcotest.(check int) "evicted window_samples" 2 tel_w.window_samples;
+  Alcotest.(check int) "evicted avg_render_us" 400 tel_w.avg_render_us;
+  Alcotest.(check int) "evicted avg_diff_us" 40 tel_w.avg_diff_us;
+  Alcotest.(check int) "evicted max_render_us" 500 tel_w.max_render_us
 
 let test_scheduler_backpressure_and_animation () =
   let t0 = 5_000_000_000L in
@@ -442,6 +459,12 @@ let test_signals_state_machine_and_restore () =
     (Signals.equal_exit_verdict (Signals.poll_exit sigs) Signals.Continue);
   Signals.record_resize sigs;
   Alcotest.(check int) "resize gen 1" 1 (Signals.resize_generation sigs);
+  Alcotest.(check int) "resume gen stays 0 on resize" 0
+    (Signals.resume_generation sigs);
+  Signals.record_resume sigs;
+  Alcotest.(check int) "resume gen 1" 1 (Signals.resume_generation sigs);
+  Alcotest.(check int) "resize gen stays 1 on resume" 1
+    (Signals.resize_generation sigs);
   (* First SIGINT arms; withdraw disarms; two consecutive SIGINT confirm. *)
   Signals.record_interrupt sigs;
   Alcotest.(check bool) "first SIGINT armed" true

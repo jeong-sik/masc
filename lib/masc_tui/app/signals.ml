@@ -34,6 +34,7 @@ type sigtstp_state =
 type t = {
   bell : Wake_bell.t;
   resize_gen : int Atomic.t;
+  resume_gen : int Atomic.t;
   terminate_sig : string option Atomic.t;
   interrupt_pending : bool Atomic.t;
   interrupt_armed_until : Clock.Mono.t option Atomic.t;
@@ -44,6 +45,7 @@ let create ~bell =
   {
     bell;
     resize_gen = Atomic.make 0;
+    resume_gen = Atomic.make 0;
     terminate_sig = Atomic.make None;
     interrupt_pending = Atomic.make false;
     interrupt_armed_until = Atomic.make None;
@@ -52,6 +54,10 @@ let create ~bell =
 
 let record_resize t =
   Atomic.incr t.resize_gen;
+  Wake_bell.ring_from_signal t.bell Wake_bell.Resize
+
+let record_resume t =
+  Atomic.incr t.resume_gen;
   Wake_bell.ring_from_signal t.bell Wake_bell.Resize
 
 let record_interrupt t =
@@ -160,6 +166,7 @@ let clear_interrupts t =
   Atomic.set t.interrupt_pending false;
   Atomic.set t.interrupt_armed_until None
 let resize_generation t = Atomic.get t.resize_gen
+let resume_generation t = Atomic.get t.resume_gen
 let terminate_signal t = Atomic.get t.terminate_sig
 
 let pending_signal t =

@@ -42,7 +42,11 @@ type t = {
   last_present_ns : int64 option;
   extra_deadline_ns : int64 option;
   window_capacity : int;
-  samples : sample list;
+  front_samples : sample list;
+  back_samples : sample list;
+  sample_count : int;
+  sum_render_us : int;
+  sum_diff_us : int;
   frames_rendered : int;
   frames_skipped_backpressure : int;
   last_render_us : int;
@@ -59,7 +63,11 @@ let create ?(window_capacity = 60) () =
     last_present_ns = None;
     extra_deadline_ns = None;
     window_capacity = max 1 window_capacity;
-    samples = [];
+    front_samples = [];
+    back_samples = [];
+    sample_count = 0;
+    sum_render_us = 0;
+    sum_diff_us = 0;
     frames_rendered = 0;
     frames_skipped_backpressure = 0;
     last_render_us = 0;
@@ -107,28 +115,49 @@ let decide ~now_ns ~output_behind t =
         if Int64.compare now_ns due_ns >= 0 then Render_now
         else Wait_until { deadline_ns = due_ns }
 
-let take_prefix limit xs =
-  let rec loop n acc = function
-    | [] -> List.rev acc
-    | _ when n <= 0 -> List.rev acc
-    | x :: rest -> loop (n - 1) (x :: acc) rest
-  in
-  loop limit [] xs
+let push_sample t fresh =
+  if t.sample_count < t.window_capacity then
+    ( fresh :: t.front_samples
+    , t.back_samples
+    , t.sample_count + 1
+    , t.sum_render_us + fresh.render_us
+    , t.sum_diff_us + fresh.diff_us )
+  else
+    match t.back_samples with
+    | oldest :: rest ->
+        ( fresh :: t.front_samples
+        , rest
+        , t.sample_count
+        , t.sum_render_us - oldest.render_us + fresh.render_us
+        , t.sum_diff_us - oldest.diff_us + fresh.diff_us )
+    | [] -> (
+        match List.rev t.front_samples with
+        | oldest :: rest ->
+            ( [ fresh ]
+            , rest
+            , t.sample_count
+            , t.sum_render_us - oldest.render_us + fresh.render_us
+            , t.sum_diff_us - oldest.diff_us + fresh.diff_us )
+        | [] -> ([ fresh ], [], 1, fresh.render_us, fresh.diff_us))
 
 let record_rendered ~now_ns ~render_us ~diff_us ~dirty_cells ~bytes_emitted t =
   let render_us = max 0 render_us in
   let diff_us = max 0 diff_us in
   let dirty_cells = max 0 dirty_cells in
   let bytes_emitted = max 0 bytes_emitted in
-  let samples =
-    take_prefix t.window_capacity ({ render_us; diff_us } :: t.samples)
+  let front_samples, back_samples, sample_count, sum_render_us, sum_diff_us =
+    push_sample t { render_us; diff_us }
   in
   {
     t with
     dirty = false;
     pace = Pace_animation;
     last_present_ns = Some now_ns;
-    samples;
+    front_samples;
+    back_samples;
+    sample_count;
+    sum_render_us;
+    sum_diff_us;
     frames_rendered = t.frames_rendered + 1;
     last_render_us = render_us;
     last_diff_us = diff_us;
@@ -154,14 +183,9 @@ let next_deadline ~now_ns ~output_behind t =
   | Sleep_idle -> Next_deadline_ns None
 
 let telemetry t =
-  let count = List.length t.samples in
-  let sum_render, sum_diff =
-    List.fold_left
-      (fun (sr, sd) s -> (sr + s.render_us, sd + s.diff_us))
-      (0, 0) t.samples
-  in
-  let avg_render_us = if count = 0 then 0 else sum_render / count in
-  let avg_diff_us = if count = 0 then 0 else sum_diff / count in
+  let count = t.sample_count in
+  let avg_render_us = if count = 0 then 0 else t.sum_render_us / count in
+  let avg_diff_us = if count = 0 then 0 else t.sum_diff_us / count in
   {
     frames_rendered = t.frames_rendered;
     frames_skipped_backpressure = t.frames_skipped_backpressure;

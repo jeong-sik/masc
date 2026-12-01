@@ -45,7 +45,10 @@ val is_sigtstp_guarded : t -> bool
 (** [true] iff [SIGTSTP] is currently caught by the TUI safety guard. *)
 
 val record_resize : t -> unit
-(** Record a window resize / resume event and ring {!Wake_bell.Resize}. *)
+(** Record a window resize ([SIGWINCH]) event and ring {!Wake_bell.Resize}. *)
+
+val record_resume : t -> unit
+(** Record a terminal resume ([SIGCONT]) event and ring {!Wake_bell.Resize}. *)
 
 val record_interrupt : t -> unit
 (** Record a [SIGINT] interrupt and ring {!Wake_bell.Interrupt}. *)
@@ -82,7 +85,12 @@ val clear_interrupts : t -> unit
     child editor) without clearing [SIGTERM]/[SIGHUP]. *)
 
 val resize_generation : t -> int
-(** Monotonic counter incremented on every [SIGWINCH] / [SIGCONT]. *)
+(** Monotonic counter incremented on every [SIGWINCH] resize event. *)
+
+val resume_generation : t -> int
+(** Monotonic counter incremented on every [SIGCONT] resume event so the main
+    loop can force a full screen repaint on resume without repainting on
+    duplicate same-size [SIGWINCH] notifications. *)
 
 val terminate_signal : t -> string option
 (** [Some name] once a termination signal has been recorded, else [None]. *)

@@ -23,6 +23,10 @@ val write : string -> unit
 val flush : unit -> unit
 (** Wake the writer systhread to emit queued bytes. *)
 
+val write_and_flush : string -> unit
+(** Append a complete frame payload to the atomic queue and wake the writer
+    systhread in one step. No-op when the string is empty. *)
+
 val behind : unit -> bool
 (** [true] while bytes are queued or mid-[write(2)], allowing the render loop
     to coalesce intermediate frames on slow links. *)

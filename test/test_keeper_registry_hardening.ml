@@ -892,6 +892,16 @@ let test_nested_keeper_directives_and_event_intake () =
         |> List.map (fun (item : Keeper_event_queue.stimulus) -> item.post_id)
       in
       wake ~base_path:child_input "before-registration";
+      let module Streak = Masc.Keeper_turn_failure_streak_store in
+      let seed_streak ~base_path count =
+        match Streak.save ~base_path ~keeper_name:name count with
+        | Ok () -> ()
+        | Error error -> fail (Streak.error_to_string error)
+      in
+      let parent_streak = 4 in
+      let child_streak = 1 in
+      seed_streak ~base_path:workspace parent_streak;
+      seed_streak ~base_path:child child_streak;
       let parent = KR.For_testing.register ~base_path:workspace name meta in
       let nested = KR.For_testing.register ~base_path:child_input name meta in
       check (list string) "nested registration reads the already durable payload"
@@ -966,7 +976,30 @@ let test_nested_keeper_directives_and_event_intake () =
       check (list string) "a fenced child receives no additional durable payload" nested_payloads
         (List.sort String.compare (durable ~base_path:child_input));
       check (list string) "parent still accepts its own payload" [ "parent-remains-open" ]
-        (durable ~base_path:workspace))
+        (durable ~base_path:workspace);
+      let durable_streak ~base_path =
+        match Streak.load ~base_path ~keeper_name:name with
+        | Ok streak -> streak
+        | Error error -> fail (Streak.error_to_string error)
+      in
+      check int "parent registration restores its prior failure streak" parent_streak
+        (KR.get_turn_failures ~base_path:workspace name);
+      check int "child registration restores its prior failure streak" child_streak
+        (KR.get_turn_failures ~base_path:child_input name);
+      (* The same entry captured at registration sees both crashes. The second
+         increment must read the latest counter for the selected lane. *)
+      for count = child_streak + 1 to child_streak + 2 do
+        Masc.Keeper_heartbeat_loop.record_crashed_cycle_failure
+          ~record_pulse:false ~registry_entry:nested ~cause:None (Failure "nested cycle crash");
+        check int "a child crash advances only the child registry streak" count
+          (KR.get_turn_failures ~base_path:child_input name);
+        check int "the same-name parent's registry streak is unchanged" parent_streak
+          (KR.get_turn_failures ~base_path:workspace name);
+        check (option int) "child crash streak reloads from the resolved child path" (Some count)
+          (durable_streak ~base_path:nested.base_path);
+        check (option int) "the parent's durable streak is unchanged" (Some parent_streak)
+          (durable_streak ~base_path:workspace)
+      done)
 ;;
 
 let test_tool_usage_restore_uses_lifecycle_authority () =

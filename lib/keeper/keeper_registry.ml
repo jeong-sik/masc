@@ -174,9 +174,9 @@ let touch_last_turn_ts ~base_path name =
       (registry_entry_validation_error_to_string err)
 ;;
 
-let increment_turn_failures ~base_path name =
+let increment_turn_failures_for_base_path ~base_path name =
   match
-    update_entry ~base_path name (fun e ->
+    update_entry_for_base_path ~base_path name (fun e ->
       { e with turn_consecutive_failures = e.turn_consecutive_failures + 1 })
   with
   | Ok () -> ()
@@ -185,6 +185,10 @@ let increment_turn_failures ~base_path name =
       "%s: failed to increment turn failures: %s"
       name
       (registry_entry_validation_error_to_string err)
+;;
+
+let increment_turn_failures ~base_path name =
+  increment_turn_failures_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
 ;;
 
 let reset_turn_failures ~base_path name =
@@ -197,10 +201,14 @@ let reset_turn_failures ~base_path name =
       (registry_entry_validation_error_to_string err)
 ;;
 
-let get_turn_failures ~base_path name =
-  match get ~base_path name with
+let get_turn_failures_for_base_path ~base_path name =
+  match get_for_base_path ~base_path name with
   | Some e -> e.turn_consecutive_failures
   | None -> 0
+;;
+
+let get_turn_failures ~base_path name =
+  get_turn_failures_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
 ;;
 
 let is_running ~base_path name =

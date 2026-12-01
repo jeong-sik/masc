@@ -387,12 +387,14 @@ val touch_last_turn_ts : base_path:string -> string -> unit
 
 (** Increment turn consecutive failure counter. *)
 val increment_turn_failures : base_path:string -> string -> unit
+val increment_turn_failures_for_base_path : base_path:Registry_base_path.t -> string -> unit
 
 (** Reset turn consecutive failure counter (on success). *)
 val reset_turn_failures : base_path:string -> string -> unit
 
 (** Get current turn consecutive failure count. *)
 val get_turn_failures : base_path:string -> string -> int
+val get_turn_failures_for_base_path : base_path:Registry_base_path.t -> string -> int
 
 (** Record a crash entry in the crash log (keeps last 5). *)
 val record_crash : base_path:string -> string -> float -> string -> unit

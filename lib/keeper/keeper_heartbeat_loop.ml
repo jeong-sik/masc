@@ -100,7 +100,7 @@ let run_keeper_cycle = Cycle.run_keeper_cycle
    [Turn_cycle_crashed] (T6 audit): the catch-all in
    [run_keepalive_unified_turn] swallowed an exception to keep the keeper
    fiber alive, or event-queue work did not complete. That failure was
-   recorded through [Keeper_turn_failure_streak.increment], the same streak
+   recorded through [Keeper_turn_failure_streak.increment_for_entry], the same streak
    [Keeper_unified_turn_failure] advances. Such a cycle must NOT refresh the
    work-as-heartbeat lease. *)
 type keepalive_cycle_status =
@@ -584,7 +584,7 @@ let record_crashed_cycle_failure
   if current_lane
   then (
     let _turn_fail_count =
-      Keeper_turn_failure_streak.increment ~base_path ~keeper_name
+      Keeper_turn_failure_streak.increment_for_entry registry_entry
     in
     Health.record_failure ~agent_name:keeper_name ~reason:detail;
     if record_pulse

@@ -615,23 +615,39 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
         | None -> false
         | Some model ->
           let catalog_provider =
-            Option.fold provider ~none:binding.provider_id ~some:Runtime_schema.catalog_provider_id
+            let id = Option.fold provider ~none:binding.provider_id ~some:Runtime_schema.catalog_provider_id in
+            Llm_provider.Model_catalog.Declared_provider id
+          in
+          let catalog_model =
+            match Llm_provider.Catalog_snapshot.model_catalog_for_provider
+                    (Llm_provider.Catalog_snapshot.current ()) catalog_provider,
+                  Llm_provider.Model_identifiers.Model_id.of_string model.api_name with
+            | Some catalog, Ok model_id -> Some (catalog, model_id)
+            | None, _ | Some _, Error _ -> None
           in
           let catalog_context =
-            match Llm_provider.Catalog_snapshot.model_catalog_for_provider
-                    (Llm_provider.Catalog_snapshot.current ())
-                    (Llm_provider.Model_catalog.Declared_provider catalog_provider),
-                  Llm_provider.Model_identifiers.Model_id.of_string model.api_name with
-            | Some catalog, Ok model_id ->
-              (match Llm_provider.Model_catalog.lookup_model_for_provider catalog
-                       ~provider:(Llm_provider.Model_catalog.Declared_provider catalog_provider)
-                       ~model_id with
-               | Some entry ->
-                 (match entry.max_context_tokens with
-                  | Some cap when cap > 0 -> Some cap
-                  | Some _ | None -> None)
-               | None -> None)
-            | None, _ | Some _, Error _ -> None
+            Option.bind catalog_model (fun (catalog, model_id) ->
+                match Llm_provider.Model_catalog.lookup_model_for_provider catalog
+                        ~provider:catalog_provider ~model_id with
+                | Some {max_context_tokens = Some cap; _} when cap > 0 -> Some cap
+                | Some _ | None -> None)
+          in
+          let matches_image_input =
+            match spec.supports_image_input with
+            | None -> true
+            | Some _ as requested ->
+              let effective_image_input =
+                match Option.bind model.capabilities (fun caps -> caps.Runtime_schema.supports_image_input) with
+                | Some _ as declared -> declared
+                | None ->
+                  Option.bind catalog_model (fun (catalog, model_id) ->
+                      let wire = match spec.transport with
+                        | Http connection -> Some (schema_kind connection.kind)
+                        | Client _ -> None in
+                      Llm_provider.Capabilities.declared_image_input_for_provider_model
+                        ~catalog ~wire ~provider:catalog_provider ~model_id)
+              in
+              effective_image_input = requested
           in
           let declared_context =
             match binding.max_context, Option.bind provider (fun p -> p.Runtime_schema.max_context), model.max_context with
@@ -654,9 +670,7 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
              than refusing the match, as the interface documents. *)
           && (named.reasoning_effort=None
               || model.reasoning_effort=named.reasoning_effort)
-          && (spec.supports_image_input=None
-              || Option.bind model.capabilities (fun caps ->
-                  caps.Runtime_schema.supports_image_input)=spec.supports_image_input)))
+          && matches_image_input))
 let render_json value = `Assoc ["runtime_id",`String value.runtime_id;"runtime_toml",`String value.runtime_toml]
 
 let model_id spec = spec.model

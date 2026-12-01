@@ -10,6 +10,7 @@ import { asNumber, isRecord } from '../components/common/normalize'
 
 export type KeeperMemoryHealthAlertCode =
   | 'snapshot_read_error'
+  | 'commit_log_rows_skipped'
   | 'source_snapshot_read_error'
   | 'librarian_failures'
   | 'librarian_starvation'
@@ -19,6 +20,7 @@ export type KeeperMemoryHealthAlertSeverity = 'warn' | 'error'
 
 export type KeeperMemoryHealthAlertTarget =
   | 'snapshot_read_error'
+  | 'commit_log_rows_skipped'
   | 'source_snapshot_read_error'
   | 'librarian_failures'
   | 'librarian_starvation'
@@ -32,6 +34,7 @@ const KEEPER_MEMORY_HEALTH_ALERT_SEVERITY: Record<
   KeeperMemoryHealthAlertSeverity
 > = {
   snapshot_read_error: 'warn',
+  commit_log_rows_skipped: 'warn',
   source_snapshot_read_error: 'warn',
   librarian_failures: 'warn',
   librarian_starvation: 'error',
@@ -229,6 +232,7 @@ function decodeKeeperMemoryHealthAlert(raw: unknown): KeeperMemoryHealthAlert | 
   ])) return null
   const code =
     raw.code === 'snapshot_read_error'
+    || raw.code === 'commit_log_rows_skipped'
     || raw.code === 'source_snapshot_read_error'
     || raw.code === 'librarian_failures'
     || raw.code === 'librarian_starvation'
@@ -237,6 +241,7 @@ function decodeKeeperMemoryHealthAlert(raw: unknown): KeeperMemoryHealthAlert | 
       : null
   const target =
     raw.target === 'snapshot_read_error'
+    || raw.target === 'commit_log_rows_skipped'
     || raw.target === 'source_snapshot_read_error'
     || raw.target === 'librarian_failures'
     || raw.target === 'librarian_starvation'

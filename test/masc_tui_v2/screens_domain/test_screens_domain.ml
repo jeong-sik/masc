@@ -502,8 +502,11 @@ let make_rich_model ~lang ~cols ~rows =
             supporting_keepers = [ "e-masc-the-leader"; "code-reviewer" ];
             support_count = 2;
             has_source_bound = true;
+            category = Some "constraint";
+            scope = Some "workspace";
           };
         ];
+      edges = [];
       active_conflicts =
         [
           {

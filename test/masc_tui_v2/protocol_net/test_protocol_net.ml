@@ -1010,7 +1010,55 @@ let test_wire_knowledge () =
             }|}))
   in
   Alcotest.(check int) "claims_count" 2 world_mem.claims_count;
+  Alcotest.(check int) "legacy world_memory without edges decodes empty edges" 0
+    (List.length world_mem.edges);
   Alcotest.(check bool) "briefing missing" true (world_mem.briefing.status = Wire_knowledge.Briefing_missing);
+  (* World Memory with MVCC category/scope/edges and strict edge kind validation *)
+  let world_mem_mvcc =
+    expect_ok "world memory mvcc edges"
+      (Wire_knowledge.decode_world_memory
+         (parse_json
+            {|{
+              "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.0,
+              "data": {
+                "ledger_state": "available",
+                "inventory": { "ledger_sha256": "dead", "claims_count": 2, "facts_count": 2, "conflicts_count": 1, "excluded_count": 0 },
+                "claims": [
+                  { "claim_id": "w1", "claim": "Policy A", "stage": "canonical", "supporting_keepers": ["k1"], "support_count": 1, "has_source_bound": false, "category": "constraint", "scope": "workspace" },
+                  { "claim_id": "w2", "claim": "Policy B", "stage": "working", "supporting_keepers": ["k2"], "support_count": 1, "has_source_bound": false, "category": "lesson", "scope": "tui" }
+                ],
+                "edges": [
+                  { "from_fact_id": "w1", "to_fact_id": "w2", "kind": "contradicts", "reason": "conflict" },
+                  { "from_fact_id": "w2", "to_fact_id": "w1", "kind": "synthesizes_from", "reason": "merge" }
+                ],
+                "active_conflicts": [],
+                "briefing": { "status": "current", "text": "ok", "source_ids_count": 2, "error": null, "building_pass": null },
+                "librarian_writers": { "writers": "none_in_process" }
+              }
+            }|}))
+  in
+  Alcotest.(check (option string)) "claim0 category" (Some "constraint")
+    (List.hd world_mem_mvcc.claims).category;
+  Alcotest.(check (option string)) "claim0 scope" (Some "workspace")
+    (List.hd world_mem_mvcc.claims).scope;
+  Alcotest.(check int) "decoded 2 world edges" 2 (List.length world_mem_mvcc.edges);
+  Alcotest.(check bool) "edge0 kind contradicts" true
+    (Wire_knowledge.equal_world_edge_kind
+       (List.hd world_mem_mvcc.edges).kind
+       Wire_knowledge.World_edge_contradicts);
+  ignore
+    (expect_err "reject unknown world edge kind"
+       (Wire_knowledge.decode_world_memory
+          (parse_json
+             {|{
+               "ledger_state": "available",
+               "inventory": { "ledger_sha256": null, "claims_count": 0, "facts_count": 0, "conflicts_count": 0, "excluded_count": 0 },
+               "claims": [],
+               "edges": [{ "from_fact_id": "w1", "to_fact_id": "w2", "kind": "invented_edge", "reason": "bad" }],
+               "active_conflicts": [],
+               "briefing": { "status": "missing", "text": null, "source_ids_count": 0, "error": null, "building_pass": null },
+               "librarian_writers": { "writers": "none_in_process" }
+             }|})));
   (match world_mem.librarian_writers with
   | Wire_knowledge.Writers_running
       {
@@ -4363,6 +4411,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
               "first_seen": 1795200000.0,
               "last_seen": 1795251000.0,
               "basis": { "kind": "observed", "board": { "post_id": "p-42", "comment_id": "c-7" } },
+              "merged_from": ["m-raw-1", "m-raw-2"],
               "events": {
                 "retrieved_count": 5,
                 "retrieved_distinct_days": 2,
@@ -4425,6 +4474,10 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
         (Wire_knowledge.memory_fact_category_to_string f0.category);
       Alcotest.(check string) "cat1 custom" "custom_topic"
         (Wire_knowledge.memory_fact_category_to_string f1.category);
+      Alcotest.(check (list string)) "f0 merged_from decoded"
+        [ "m-raw-1"; "m-raw-2" ] f0.merged_from;
+      Alcotest.(check (list string)) "f1 absent merged_from defaults empty"
+        [] f1.merged_from;
       (match f0.events.retrieval with
       | Wire_knowledge.Retrieved { count = 5; distinct_days = 2; _ } -> ()
       | Wire_knowledge.Retrieved _ | Wire_knowledge.Never_retrieved ->
@@ -4457,6 +4510,27 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
   | Wire_knowledge.Memory_store_absent, Wire_knowledge.Memory_store_read_error "disk corrupt" -> ()
   | _ -> Alcotest.fail "expected absent ordinary + read_error source_bound");
   (* Strict rejections on memory-facts *)
+  ignore
+    (expect_err "reject blank merged_from entry"
+       (Wire_knowledge.decode_keeper_memory_facts
+          (parse_json
+             {|{
+               "keeper": "alpha",
+               "ordinary": {
+                 "present": true, "revision": 1, "snapshot_sha256": "aa", "updated_at": 1.0,
+                 "facts": [{
+                   "memory_id": "m1", "claim": "x", "category": "fact", "origin": "authored",
+                   "first_seen": 1.0, "last_seen": 2.0,
+                   "basis": { "kind": "observed" },
+                   "merged_from": ["  "],
+                   "events": { "retrieved_count": 0, "retrieved_distinct_days": 0, "last_retrieved_at": null, "retracted_count": 0, "revised_from": [] }
+                 }],
+                 "support_invalidations": []
+               },
+               "source_bound": { "present": false },
+               "events_unreadable_lines": 0,
+               "events_read_error": null
+             }|})));
   ignore
     (expect_err "reject forbidden category 'all'"
        (Wire_knowledge.decode_keeper_memory_facts

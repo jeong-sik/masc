@@ -6153,6 +6153,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       conflicts_count = 4;
       excluded_count = 0;
       claims = [];
+      edges = [];
       active_conflicts = conflicts4;
       briefing =
         {
@@ -8538,6 +8539,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       conflicts_count = 0;
       excluded_count = 0;
       claims = [];
+      edges = [];
       active_conflicts = [];
       briefing =
         {
@@ -8657,6 +8659,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       basis = Wire_knowledge.Basis_observed;
       first_seen_unix = 1795251000.0;
       last_seen_unix = 1795252000.0;
+      merged_from = [];
       events = { retrieval = Wire_knowledge.Never_retrieved; retracted_count = 0; revised_from = [] };
     }
   in
@@ -8669,6 +8672,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       basis = Wire_knowledge.Basis_observed;
       first_seen_unix = 1795200000.0;
       last_seen_unix = 1795210000.0;
+      merged_from = [];
       events =
         {
           retrieval =

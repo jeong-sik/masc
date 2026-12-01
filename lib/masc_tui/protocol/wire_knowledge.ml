@@ -2007,6 +2007,42 @@ type memory_recovery_act =
   | Act_skip_item of { turn_log : string; line : int }
   | Act_skip_line of { offset : int }
 
+type world_edge_kind =
+  | World_edge_supersedes
+  | World_edge_refines
+  | World_edge_contradicts
+  | World_edge_synthesizes_from
+
+let world_edge_kind_rank = function
+  | World_edge_supersedes -> 0
+  | World_edge_refines -> 1
+  | World_edge_contradicts -> 2
+  | World_edge_synthesizes_from -> 3
+
+let equal_world_edge_kind a b =
+  Int.equal (world_edge_kind_rank a) (world_edge_kind_rank b)
+
+let world_edge_kind_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "supersedes" -> Some World_edge_supersedes
+  | "refines" -> Some World_edge_refines
+  | "contradicts" -> Some World_edge_contradicts
+  | "synthesizes_from" -> Some World_edge_synthesizes_from
+  | _ -> None
+
+let world_edge_kind_to_string = function
+  | World_edge_supersedes -> "supersedes"
+  | World_edge_refines -> "refines"
+  | World_edge_contradicts -> "contradicts"
+  | World_edge_synthesizes_from -> "synthesizes_from"
+
+type world_memory_edge = {
+  from_fact_id : string;
+  to_fact_id : string;
+  kind : world_edge_kind;
+  reason : string;
+}
+
 type world_claim = {
   claim_id : string;
   claim : string;
@@ -2014,6 +2050,8 @@ type world_claim = {
   supporting_keepers : string list;
   support_count : int;
   has_source_bound : bool;
+  category : string option;
+  scope : string option;
 }
 
 type competing_claim = {
@@ -2071,6 +2109,7 @@ type world_memory = {
   conflicts_count : int;
   excluded_count : int;
   claims : world_claim list;
+  edges : world_memory_edge list;
   active_conflicts : memory_conflict list;
   briefing : world_briefing;
   librarian_writers : librarian_writers_section;
@@ -2352,7 +2391,26 @@ let decode_world_claim json =
   let* supporting_keepers = required_string_list json "supporting_keepers" in
   let* support_count = required_nonnegative_int_field json "support_count" in
   let* has_source_bound = required_bool_field json "has_source_bound" in
-  Ok { claim_id; claim; stage; supporting_keepers; support_count; has_source_bound }
+  let* category = optional_nonblank_string json "category" in
+  let* scope = optional_nonblank_string json "scope" in
+  Ok
+    {
+      claim_id;
+      claim;
+      stage;
+      supporting_keepers;
+      support_count;
+      has_source_bound;
+      category;
+      scope;
+    }
+
+let decode_world_memory_edge json =
+  let* from_fact_id = required_nonblank_string json "from_fact_id" in
+  let* to_fact_id = required_nonblank_string json "to_fact_id" in
+  let* kind = decode_enum ~field:"kind" world_edge_kind_of_string json in
+  let* reason = required_string_field json "reason" in
+  Ok { from_fact_id; to_fact_id; kind; reason }
 
 let decode_competing_claim json =
   let* store_kind = required_nonblank_string json "store_kind" in
@@ -2469,6 +2527,12 @@ let decode_world_memory json =
   in
   let* claim_items = required_list_field body "claims" in
   let* claims = decode_list "claims" decode_world_claim claim_items in
+  let* edges =
+    if has_field body "edges" then
+      let* edge_items = required_list_field body "edges" in
+      decode_list "edges" decode_world_memory_edge edge_items
+    else Ok []
+  in
   let* conflict_items = required_list_field body "active_conflicts" in
   let* active_conflicts =
     decode_list "active_conflicts" decode_conflict conflict_items
@@ -2486,6 +2550,7 @@ let decode_world_memory json =
       conflicts_count;
       excluded_count;
       claims;
+      edges;
       active_conflicts;
       briefing;
       librarian_writers;
@@ -2570,6 +2635,7 @@ let decode_workspace_memory_inventory_as_world_memory json =
       conflicts_count;
       excluded_count;
       claims = [];
+      edges = [];
       active_conflicts = [];
       briefing;
       librarian_writers = Writers_none_in_process;
@@ -3209,6 +3275,7 @@ type keeper_ordinary_fact = {
   basis : memory_fact_basis;
   first_seen_unix : float;
   last_seen_unix : float;
+  merged_from : string list;
   events : memory_fact_events;
 }
 
@@ -3400,6 +3467,11 @@ let decode_keeper_ordinary_fact json =
   let* last_seen_unix = required_finite_float json "last_seen" in
   let* basis_obj = required_object_field json "basis" in
   let* basis = decode_memory_fact_basis basis_obj in
+  let* merged_from =
+    if has_field json "merged_from" then
+      decode_nonblank_string_list json "merged_from"
+    else Ok []
+  in
   let* events_obj = required_object_field json "events" in
   let* events = decode_memory_fact_events events_obj in
   Ok
@@ -3411,6 +3483,7 @@ let decode_keeper_ordinary_fact json =
       basis;
       first_seen_unix;
       last_seen_unix;
+      merged_from;
       events;
     }
 

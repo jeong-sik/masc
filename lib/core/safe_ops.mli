@@ -10,6 +10,10 @@ val handle : (unit -> 'a) -> (exn -> 'a) -> 'a
 (** Cancel-aware exception handler.
     Re-raises [Eio.Cancel.Cancelled]; delegates other exceptions to the handler. *)
 
+val waitpid_nointr : int -> int * Unix.process_status
+(** Blocking [Unix.waitpid []] that retries after [EINTR]. Other errors
+    are propagated to the caller. *)
+
 (** {1 JSON Parsing} *)
 
 type utf8_repair_stats =

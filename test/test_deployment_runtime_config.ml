@@ -26,7 +26,7 @@ let run_exe ?cwd exe root args =
     (fun () ->
       Option.iter Sys.chdir cwd;
       let pid = Unix.create_process exe (Array.of_list (exe :: args)) Unix.stdin output errors in
-      snd (Unix.waitpid [] pid)) in
+      snd (Masc_test_deps.waitpid_nointr pid)) in
   status, read stdout_path ^ read stderr_path
 
 let invoke ?cwd exe root argument extra =

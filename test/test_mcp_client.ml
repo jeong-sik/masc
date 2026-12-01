@@ -793,7 +793,7 @@ let test_legacy_bound_call_checks_the_live_catalog () =
    | Ok _ -> Alcotest.fail "legacy call accepted an approval without a schema");
   let changed = Mcp_client.Bound (Some { Mcp_client.input_schema = `Assoc []; read_only = Some true }) in
   (match Mcp_client.call_tool ~post ~catalog_authority:changed client ~name:"remote" ~arguments:(`Assoc []) with
-   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
    | Error error -> Alcotest.failf "wrong changed-schema error: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "legacy call accepted changed authority");
   check (Alcotest.list str) "changed schema sends a list but no tool call"

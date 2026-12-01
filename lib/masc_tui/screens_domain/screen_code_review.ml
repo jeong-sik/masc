@@ -109,6 +109,20 @@ let draw_row ~grid ~theme ~(rect : Rect.t) ~y = function
   | L.Single l -> draw_single ~grid ~theme ~rect ~y l
   | L.Pair { left; right } -> draw_pair ~grid ~theme ~rect ~y ~left ~right
 
+let no_hunk_notice = function
+  | Some Wire_infra.File_added ->
+      Say.make ~ko:"파일 추가 · 텍스트 변경 없음" ~en:"Added file · no text diff"
+  | Some Wire_infra.File_deleted ->
+      Say.make ~ko:"파일 삭제 · 텍스트 변경 없음" ~en:"Deleted file · no text diff"
+  | Some (Wire_infra.Mode_changed { old_mode; new_mode }) ->
+      Say.make
+        ~ko:(Printf.sprintf "파일 모드 변경 · %s → %s" old_mode new_mode)
+        ~en:(Printf.sprintf "File mode changed · %s → %s" old_mode new_mode)
+  | Some Wire_infra.Binary_changed ->
+      Say.make ~ko:"바이너리 파일 변경" ~en:"Binary file changed"
+  | None ->
+      Say.make ~ko:"파일 변경 · 텍스트 변경 없음" ~en:"Changed file · no text diff"
+
 let draw_diff ~(model : Model.t) ~grid ~(hdr_rect : Rect.t) ~(vis_rect : Rect.t)
     ~(theme : Theme.t) =
   let inf = model.infra in
@@ -126,11 +140,13 @@ let draw_diff ~(model : Model.t) ~grid ~(hdr_rect : Rect.t) ~(vis_rect : Rect.t)
         inf.code.git_status
   | Some change, [] -> (
       match Observed.to_option inf.code.git_diff with
-      | Some (_, path, (df : Wire_infra.git_diff_snapshot))
-        when String.equal path change.path && not df.has_changes ->
+      | Some (scope, path, (df : Wire_infra.git_diff_snapshot))
+        when Wire_infra.equal_workspace_scope scope inf.code.scope
+             && String.equal path change.path ->
           H.draw_empty_notice ~grid ~rect:vis_rect ~theme
             (Say.resolve lang
-               (if change.untracked then
+               (if df.has_changes then no_hunk_notice df.no_hunk_change
+                else if change.untracked then
                   Say.make ~ko:"추적하지 않는 파일이라 HEAD 와 비교할 diff 가 없어요"
                     ~en:"Untracked file: no diff against HEAD"
                 else Say.make ~ko:"HEAD 와 같아요" ~en:"Same as HEAD"))

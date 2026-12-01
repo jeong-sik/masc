@@ -12,6 +12,12 @@ type row =
   | Added of { new_line : int; text : string }
   | Deleted of { old_line : int; text : string }
 
+type no_hunk_change =
+  | File_added
+  | File_deleted
+  | Mode_changed of { old_mode : string; new_mode : string }
+  | Binary_changed
+
 let hunk_open = "@@ "
 let hunk_close = " @@"
 
@@ -137,6 +143,46 @@ let parse lines =
                      old_left new_left)))
   in
   go Between_hunks [] lines
+
+let classify_no_hunk_change lines =
+  let mode prefix =
+    List.find_map
+      (fun line ->
+        if String.starts_with ~prefix line
+           && String.length line = String.length prefix + 6
+        then
+          let mode = String.sub line (String.length prefix) 6 in
+          if String.for_all (fun c -> c >= '0' && c <= '7') mode then Some mode else None
+        else None)
+      lines
+  in
+  match List.filter (String.starts_with ~prefix:"diff --git ") lines with
+  | [ _ ] ->
+      if List.exists
+           (fun line ->
+             (String.starts_with ~prefix:"Binary files " line
+              && String.ends_with ~suffix:" differ" line)
+             || String.equal line "GIT binary patch")
+           lines
+      then Some Binary_changed
+      else if Option.is_some (mode "new file mode ") then Some File_added
+      else if Option.is_some (mode "deleted file mode ") then Some File_deleted
+      else (
+        match mode "old mode ", mode "new mode " with
+        | Some old_mode, Some new_mode -> Some (Mode_changed { old_mode; new_mode })
+        | _ -> None)
+  | _ -> None
+
+let no_hunk_change_to_json change =
+  let kind, fields =
+    match change with
+    | File_added -> "file_added", []
+    | File_deleted -> "file_deleted", []
+    | Mode_changed { old_mode; new_mode } ->
+        "mode_changed", [ ("old_mode", `String old_mode); ("new_mode", `String new_mode) ]
+    | Binary_changed -> "binary", []
+  in
+  `Assoc (("kind", `String kind) :: fields)
 
 let row_to_json = function
   | Hunk { old_start; old_count; new_start; new_count; section } ->

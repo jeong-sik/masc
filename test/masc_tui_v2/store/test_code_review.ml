@@ -143,7 +143,7 @@ let selected_with_diff () =
     (reply m
        (Msg.Reply_git_diff
           { scope = Wire_infra.Ws_project; path = "a.ml";
-            result = Ok { has_changes = true; rows = long_diff } }))
+            result = Ok { has_changes = true; rows = long_diff; no_hunk_change = None } }))
 
 let test_next_change_reads_its_diff () =
   let m, cmds = Update.step ~now:t0 (selected_with_diff ()) (Msg.Key_event (char_key ">")) in

@@ -16,6 +16,12 @@ type row =
   | Added of { new_line : int; text : string }
   | Deleted of { old_line : int; text : string }
 
+type no_hunk_change =
+  | File_added
+  | File_deleted
+  | Mode_changed of { old_mode : string; new_mode : string }
+  | Binary_changed
+
 val parse : string list -> (row list, string) result
 (** [parse lines] reads the lines of one unified diff. Each hunk body is read
     by its header's line counts, so a deleted line whose text starts with
@@ -25,3 +31,9 @@ val parse : string list -> (row list, string) result
     [Error]. The error never quotes file content. *)
 
 val row_to_json : row -> Yojson.Safe.t
+
+val classify_no_hunk_change : string list -> no_hunk_change option
+(** Classify Git's extended headers for one file after [parse] returns no
+    text rows. An unrecognized header or multiple files have no summary. *)
+
+val no_hunk_change_to_json : no_hunk_change -> Yojson.Safe.t

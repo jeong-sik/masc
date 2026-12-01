@@ -2197,9 +2197,19 @@ let handle_git_diff_get
                           ~site:"git_diff_parse" ~path:rel (Failure detail);
                         raise Git_diff_failed
                       | Ok rows ->
+                        let metadata =
+                          match rows with
+                          | [] ->
+                              Option.to_list
+                                (Option.map
+                                   (fun change ->
+                                     ("no_hunk_change", Git_unified_diff.no_hunk_change_to_json change))
+                                   (Git_unified_diff.classify_no_hunk_change diff_lines))
+                          | _ :: _ -> []
+                        in
                         `Assoc
-                          [ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
-                          ; ("has_changes", `Bool true) ]))))
+                          ([ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
+                           ; ("has_changes", `Bool true) ] @ metadata)))))
          with
          | Git_diff_failed -> Error ()
        in

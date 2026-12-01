@@ -6553,6 +6553,8 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "has_changes": true, "unified": [{ "kind": "hunk", "oldStart": 1, "oldCount": 1, "newStart": 1, "newCount": 2, "section": "let x" }, { "kind": "context", "oldLine": 1, "newLine": 1, "text": "let x = 1" }, { "kind": "add", "newLine": 2, "text": "let y = 2" }] }|}))
   in
   Alcotest.(check int) "hunk and 2 git diff lines" 3 (List.length g_diff.rows);
+  Alcotest.(check bool) "old wire format has no file summary" true
+    (Option.is_none g_diff.no_hunk_change);
   (match g_diff.rows with
    | Wire_infra.Hunk { new_start = 1; new_count = 2; section = Some "let x"; _ } :: _ -> ()
    | _ -> Alcotest.fail "first row is the hunk header");
@@ -6560,6 +6562,18 @@ let test_wave3_live_wire_codecs () =
     (Result.is_error
        (Wire_infra.decode_git_diff
           (parse_json {|{ "has_changes": true, "unified": [{ "kind": "binary" }] }|})));
+  let header_only =
+    expect_ok "git mode change without hunks"
+      (Wire_infra.decode_git_diff
+         (parse_json {|{ "has_changes": true, "unified": [], "no_hunk_change": { "kind": "mode_changed", "old_mode": "100644", "new_mode": "100755" } }|}))
+  in
+  (match header_only.no_hunk_change with
+   | Some (Wire_infra.Mode_changed { old_mode = "100644"; new_mode = "100755" }) -> ()
+   | _ -> Alcotest.fail "file summary keeps both Git modes");
+  Alcotest.(check bool) "mode summary requires both modes" true
+    (Result.is_error
+       (Wire_infra.decode_git_diff
+          (parse_json {|{ "has_changes": true, "unified": [], "no_hunk_change": { "kind": "mode_changed", "old_mode": "100644" } }|})));
 
   (* Surface 4: Memory Health, Ledger, Context, Facts Tree, Journal *)
   let mhf =

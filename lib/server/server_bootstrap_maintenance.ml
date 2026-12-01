@@ -689,7 +689,8 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
      dashboard-only approval route only mutate the durable ledger; this loop is
      the production caller that observes due rows and emits at-most-once generic wake signals.  It
      catches per-tick failures so a corrupt schedule row or transient write
-     error cannot cancel unrelated keeper/server fibers. *)
+     error cannot cancel unrelated keeper/server fibers. It also retires
+     finished rows using the configured retention window. *)
   fork_logged_fiber
     ~sw
     ~on_error:(log_server_fiber_crash "schedule_runner")
@@ -970,24 +971,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
                  "periodic JSONL prune: pruned %d day-files (retention=%dd from %s)"
                  outcome.pruned
                  outcome.days
-                 (Server_runtime_startup_maintenance.retention_source_label outcome.source);
-               (* Schedule terminal-row GC on the same 24h cadence: terminal
-                  rows (Succeeded/Failed/Cancelled/Expired) otherwise
-                accumulate unbounded — the only pruner was the manual
-                dashboard action (Server_dashboard_http_schedule_actions).
-                Same operation as that button, so operator semantics are
-                unchanged; the cadence bounds how long terminal history
-                lingers, mirroring the dated-JSONL retention above. *)
-             (match Schedule_service.prune (Mcp_server.workspace_config state) with
-              | Ok (_, pruned) when pruned > 0 ->
-                Log.Server.info
-                  "periodic schedule prune: removed %d terminal rows"
-                  pruned
-              | Ok (_, _) -> ()
-              | Error err ->
-                Log.Server.warn
-                  "periodic schedule prune failed: %s"
-                  (Schedule_service.service_error_to_string err));
+                 (Server_runtime_startup_maintenance.retention_source_label outcome.source)
            with
            | Eio.Cancel.Cancelled _ as e -> raise e
            | exn ->

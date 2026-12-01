@@ -479,72 +479,60 @@ let push_text_fragment acc fragment =
        acc
 ;;
 
-let collect_inline_images fragment =
-  let doc = Cmarkit.Doc.of_string ~strict:false ~locs:true fragment in
+type markdown_replacement =
+  | Inline_image of { alt : string; url : string }
+  | Code_fence of { lang : string option; source : string }
+
+type markdown_span =
+  { first : int
+  ; stop : int
+  ; replacement : markdown_replacement
+  }
+
+let markdown_span ~length meta replacement =
+  let loc = Cmarkit.Meta.textloc meta in
+  if Cmarkit.Textloc.is_none loc || Cmarkit.Textloc.is_empty loc
+  then None
+  else
+    Some
+      { first = Cmarkit.Textloc.first_byte loc
+      ; stop = Int.min length (Cmarkit.Textloc.last_byte loc + 1)
+      ; replacement
+      }
+;;
+
+let collect_inline_images ~length doc =
   let defs = Cmarkit.Doc.defs doc in
-  let len = String.length fragment in
   let inline _folder acc = function
     | Cmarkit.Inline.Image (link, meta) ->
-      let loc = Cmarkit.Meta.textloc meta in
+      let url =
+        match Cmarkit.Inline.Link.reference_definition defs link with
+        | Some (Cmarkit.Link_definition.Def (definition, _)) ->
+          Option.map fst (Cmarkit.Link_definition.dest definition)
+        | Some _ | None -> None
+      in
       let acc =
-        if Cmarkit.Textloc.is_none loc || Cmarkit.Textloc.is_empty loc
-        then acc
-        else (
-          let url_opt =
-            match Cmarkit.Inline.Link.reference_definition defs link with
-            | Some (Cmarkit.Link_definition.Def (ld, _)) ->
-              Option.map fst (Cmarkit.Link_definition.dest ld)
-            | Some _ | None -> None
+        match url with
+        | Some url ->
+          let alt =
+            Cmarkit.Inline.to_plain_text
+              ~break_on_soft:false
+              (Cmarkit.Inline.Link.text link)
+            |> List.map (String.concat "")
+            |> String.concat "\n"
           in
-          match url_opt with
-          | Some url ->
-            let first = Cmarkit.Textloc.first_byte loc in
-            let stop = Int.min len (Cmarkit.Textloc.last_byte loc + 1) in
-            let alt =
-              Cmarkit.Inline.to_plain_text
-                ~break_on_soft:false
-                (Cmarkit.Inline.Link.text link)
-              |> List.map (String.concat "")
-              |> String.concat "\n"
-            in
-            (first, stop, alt, url) :: acc
-          | None -> acc)
+          (match markdown_span ~length meta (Inline_image { alt; url }) with
+           | Some span -> span :: acc
+           | None -> acc)
+        | None -> acc
       in
       Cmarkit.Folder.ret acc
     | _ -> Cmarkit.Folder.default
   in
   Cmarkit.Folder.fold_doc (Cmarkit.Folder.make ~inline ()) [] doc
-  |> List.sort (fun (a, _, _, _) (b, _, _, _) -> Int.compare a b)
 ;;
 
-let scan_non_code_fragment acc fragment =
-  let len = String.length fragment in
-  let images = collect_inline_images fragment in
-  let acc, last_index =
-    List.fold_left
-      (fun (acc, last_index) (start, stop, alt, url) ->
-         if start < last_index || stop < start
-         then acc, last_index
-         else (
-           let before = String.sub fragment last_index (start - last_index) in
-           let acc = push_text_fragment acc before in
-           if is_http_url url
-           then (
-             let cap = if String.trim alt = "" then None else Some alt in
-             Image { src = url; cap; mime_type = None } :: acc, stop)
-           else (
-             let fallback = String.sub fragment start (stop - start) in
-             push_text_fragment acc fallback, stop)))
-      (acc, 0)
-      images
-  in
-  if last_index < len
-  then push_text_fragment acc (String.sub fragment last_index (len - last_index))
-  else acc
-;;
-
-let collect_top_level_fenced_blocks text =
-  let doc = Cmarkit.Doc.of_string ~strict:false ~locs:true text in
+let collect_top_level_fenced_blocks ~length doc =
   let rec walk acc = function
     | Cmarkit.Block.Blocks (blocks, _) -> List.fold_left walk acc blocks
     | Cmarkit.Block.Code_block (code, meta)
@@ -554,12 +542,9 @@ let collect_top_level_fenced_blocks text =
         | `Fenced { closing_fence; _ } -> Option.is_some closing_fence
         | `Indented -> false
       in
-      let loc = Cmarkit.Meta.textloc meta in
-      if (not closed) || Cmarkit.Textloc.is_none loc || Cmarkit.Textloc.is_empty loc
+      if not closed
       then acc
       else (
-        let first = Cmarkit.Textloc.first_byte loc in
-        let stop = Int.min (String.length text) (Cmarkit.Textloc.last_byte loc + 1) in
         let lang =
           match
             Option.bind (Cmarkit.Block.Code_block.info_string code) (fun (info, _) ->
@@ -575,10 +560,12 @@ let collect_top_level_fenced_blocks text =
           |> List.map Cmarkit.Block_line.to_string
           |> String.concat "\n"
         in
-        (first, stop, lang, source) :: acc)
+        match markdown_span ~length meta (Code_fence { lang; source }) with
+        | Some span -> span :: acc
+        | None -> acc)
     | _ -> acc
   in
-  List.rev (walk [] (Cmarkit.Doc.block doc))
+  walk [] (Cmarkit.Doc.block doc)
 ;;
 
 let is_pele_diagram_fence = function
@@ -713,39 +700,47 @@ let chart_series_to_yojson { label; color; values } =
      @ [ ("values", `List (List.map (fun v -> `Float v) values)) ])
 ;;
 
+let fenced_chat_block lang source =
+  match lang with
+  | Some "chart" ->
+    (match parse_chart_fence_json source with
+     | Some chart -> Chart chart
+     | None -> Code { cap = lang; html = escape_html source; source = Some source })
+  | Some tag when is_pele_diagram_fence tag -> Mermaid { source; caption = None }
+  | Some _ | None -> Code { cap = lang; html = escape_html source; source = Some source }
+;;
+
 let parse_text_to_blocks text : chat_block list =
-  let len = String.length text in
-  let fences = collect_top_level_fenced_blocks text in
+  let length = String.length text in
+  let doc = Cmarkit.Doc.of_string ~strict:false ~locs:true text in
+  (* Definitions and byte offsets belong to the same complete document. *)
+  let spans =
+    List.rev_append
+      (collect_inline_images ~length doc)
+      (collect_top_level_fenced_blocks ~length doc)
+    |> List.sort (fun a b -> Int.compare a.first b.first)
+  in
   let acc, cursor =
     List.fold_left
-      (fun (acc, cursor) (first, stop, lang, source) ->
+      (fun (acc, cursor) { first; stop; replacement } ->
          if first < cursor || stop < first
          then acc, cursor
          else (
-           let before = String.sub text cursor (first - cursor) in
-           let acc = scan_non_code_fragment acc before in
-           let block =
-             match lang with
-             | Some "chart" ->
-               (match parse_chart_fence_json source with
-                | Some chart -> Chart chart
-                | None ->
-                  Code { cap = lang; html = escape_html source; source = Some source })
-             | Some tag when is_pele_diagram_fence tag ->
-               Mermaid { source; caption = None }
-             | Some _ | None ->
-               Code { cap = lang; html = escape_html source; source = Some source }
+           let acc = push_text_fragment acc (String.sub text cursor (first - cursor)) in
+           let acc =
+             match replacement with
+             | Inline_image { alt; url } when is_http_url url ->
+               let cap = if String.trim alt = "" then None else Some alt in
+               Image { src = url; cap; mime_type = None } :: acc
+             | Inline_image _ ->
+               push_text_fragment acc (String.sub text first (stop - first))
+             | Code_fence { lang; source } -> fenced_chat_block lang source :: acc
            in
-           block :: acc, stop))
+           acc, stop))
       ([], 0)
-      fences
+      spans
   in
-  let acc =
-    if cursor < len
-    then scan_non_code_fragment acc (String.sub text cursor (len - cursor))
-    else acc
-  in
-  List.rev acc
+  List.rev (push_text_fragment acc (String.sub text cursor (length - cursor)))
 ;;
 
 let block_to_yojson = function

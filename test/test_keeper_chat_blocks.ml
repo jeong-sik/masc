@@ -102,6 +102,43 @@ let test_code_fence_preserves_markdown_image_literal () =
     ]
     (blocks_to_json_list blocks)
 
+let test_reference_images_use_document_definitions_across_code () =
+  let blocks =
+    B.parse_text_to_blocks
+      {|
+![앞 이미지][after]
+
+[before]: https://example.com/before.png
+
+```md
+![literal][after]
+[after]: https://example.com/inside-code.png
+```
+
+![뒤 이미지][before]
+
+[after]: https://example.com/after.png
+[before]: https://example.com/duplicate.png
+|}
+  in
+  let images_and_code =
+    List.filter_map
+      (function
+        | B.Image { src; cap; _ } -> Some (`Image (src, cap))
+        | B.Code { source = Some source; _ } -> Some (`Code source)
+        | _ -> None)
+      blocks
+  in
+  match images_and_code with
+  | [ `Image (before_code, cap_before); `Code code; `Image (after_code, cap_after) ] ->
+      Alcotest.(check (pair string (option string))) "reference to the later definition"
+        ("https://example.com/after.png", Some "앞 이미지") (before_code, cap_before);
+      Alcotest.(check string) "reference syntax and definition inside the fence stay code"
+        "![literal][after]\n[after]: https://example.com/inside-code.png" code;
+      Alcotest.(check (pair string (option string))) "first definition across the fence wins"
+        ("https://example.com/before.png", Some "뒤 이미지") (after_code, cap_after)
+  | _ -> Alcotest.fail "expected image, code, image in source order"
+
 let test_mermaid_fence_becomes_mermaid_block () =
   let blocks = B.parse_text_to_blocks "```mermaid\ngraph TD\nA-->B\n```" in
   Alcotest.(check (list yojson_testable))
@@ -933,6 +970,8 @@ let () =
             test_code_fence_becomes_code_block;
           Alcotest.test_case "code fence preserves markdown image literal" `Quick
             test_code_fence_preserves_markdown_image_literal;
+          Alcotest.test_case "reference images use document definitions across code" `Quick
+            test_reference_images_use_document_definitions_across_code;
           Alcotest.test_case "mermaid fence becomes mermaid block" `Quick
             test_mermaid_fence_becomes_mermaid_block;
           Alcotest.test_case "commonmark tilde, 4-backtick, info options, and pele tags" `Quick

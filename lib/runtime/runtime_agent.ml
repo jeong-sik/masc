@@ -198,14 +198,11 @@ let runtime_id_of_config (config : config) =
    transport below records every provider request into it, so a failed run
    reports the attempts it made and only a run that never reached the
    transport can fail without a capture. *)
-type execution_capture = Runtime_observation.runtime_metrics_capture
+type execution_capture = Runtime_observation.attempt_capture
 
 let execution_capture ?keeper_name ?turn_id (config : config) =
-  let capture, _metrics =
-    Runtime_observation.runtime_metrics_for_candidates
-      ~runtime_id:(runtime_id_of_config config) ?keeper_name ?turn_id ()
-  in
-  capture
+  Runtime_observation.create_attempt_capture
+    ~runtime_id:(runtime_id_of_config config) ?keeper_name ?turn_id ()
 
 let transport_attempt_details_source = "runtime_agent_transport"
 
@@ -234,7 +231,7 @@ let run_failure_of_capture capture error =
     Failed_after_dispatch
       { error
       ; runtime_observation =
-          Runtime_observation.runtime_observation_with_metrics
+          Runtime_observation.runtime_observation_of_capture
             ~selected_model:None
             ~capture
             ~attempt_details_source:transport_attempt_details_source
@@ -248,7 +245,7 @@ let settle_cancelled_attempts capture =
 (* A run that completes after a cut-off request returned no error for it. *)
 let completed_runtime_observation capture ~usage_scope (config : config) =
   settle_cancelled_attempts capture;
-  Runtime_observation.runtime_observation_with_metrics
+  Runtime_observation.runtime_observation_of_capture
     ~selected_model:(Some config.model_id)
     ~capture
     ~attempt_details_source:transport_attempt_details_source

@@ -1998,8 +1998,8 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
                  (internal_error
                     ("Claude Code session settlement failed: " ^ detail))
            in
-           let capture, _metrics =
-             Runtime_observation.runtime_metrics_for_candidates ~runtime_id ~keeper_name ()
+           let capture =
+             Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name ()
            in
            Runtime_observation.record_attempt_terminal
              capture
@@ -2007,7 +2007,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
              ~latency_ms:(Some latency_ms)
              ~error:None;
            let runtime_observation =
-             Runtime_observation.runtime_observation_with_metrics
+             Runtime_observation.runtime_observation_of_capture
                ~selected_model:(Some turn.model)
                ~capture
                ~attempt_details_source:"claude_code"

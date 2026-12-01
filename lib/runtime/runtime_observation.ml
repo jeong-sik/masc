@@ -65,9 +65,6 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     ?(attempt_details_available = false)
     ?(attempt_details_source = "opaque_named_runtime")
     ?(agent_core_internal_runtime_allowed = false)
-    ?(streaming_ttfrc_ms = None)
-    ?(streaming_inter_chunk_count = 0)
-    ?(streaming_inter_chunk_avg_ms = None)
     ?(usage_scope = Runtime_usage_scope.Usage_scope_unavailable)
     ?request_context
     ?reported_context_window
@@ -88,29 +85,15 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     attempt_details_available;
     attempt_details_source;
     agent_core_internal_runtime_allowed;
-    streaming_ttfrc_ms;
-    streaming_inter_chunk_count;
-    streaming_inter_chunk_avg_ms;
+    streaming_ttfrc_ms = None;
+    streaming_inter_chunk_count = 0;
+    streaming_inter_chunk_avg_ms = None;
     usage_scope;
     request_context;
     reported_context_window;
   }
 
-(* ================================================================ *)
-(* Metrics capture callbacks                                         *)
-(* ================================================================ *)
-
-type streaming_metrics_capture = {
-  mutable ttfrc_ms : float option;
-      (** Time To First Response Chunk in milliseconds. [None] until
-          the first [on_streaming_first_chunk] callback fires. *)
-  mutable inter_chunk_count : int;
-      (** Number of inter-chunk intervals observed. *)
-  mutable inter_chunk_total_ms : float;
-      (** Cumulative inter-chunk latency in milliseconds. *)
-}
-
-type runtime_metrics_capture = {
+type attempt_capture = {
   observation_id : string;
   runtime_id : string;
   keeper_name : string option;
@@ -118,34 +101,9 @@ type runtime_metrics_capture = {
   mutable next_attempt_index : int;
   mutable attempts_rev : runtime_attempt list;
   mutable interrupted : interrupted_attempt list;
-  streaming : streaming_metrics_capture;
 }
 
 and interrupted_attempt = { interrupted_index : int; interrupted_latency_ms : int }
-
-let update_first_attempt_if ~predicate ~update attempts_rev =
-  let rec loop = function
-    | [] -> None
-    | attempt :: rest ->
-        if predicate attempt then
-          let updated = update attempt in
-          Some (updated, updated :: rest)
-        else Option.map (fun (updated, rest') -> updated, attempt :: rest') (loop rest)
-  in
-  loop attempts_rev
-
-let record_attempt_start (capture : runtime_metrics_capture) ~model_id:_ =
-  let attempt_index = capture.next_attempt_index in
-  capture.next_attempt_index <- capture.next_attempt_index + 1;
-  capture.attempts_rev <-
-    {
-      attempt_index;
-      model_id = public_runtime_model_label;
-      model_label = None;
-      latency_ms = None;
-      error = None;
-    }
-    :: capture.attempts_rev
 
 type observation_stage = Runtime_execution | Host_acceptance | Observation_gap
 
@@ -166,7 +124,7 @@ let identity_fields stage ~observation_id ~runtime_id =
   ; "runtime_id", `String runtime_id
   ]
 
-let log_runtime_attempt_terminal (capture : runtime_metrics_capture)
+let log_runtime_attempt_terminal (capture : attempt_capture)
     ~outcome (attempt : runtime_attempt) =
   let details = `Assoc
     (identity_fields Runtime_execution
@@ -183,32 +141,8 @@ let log_runtime_attempt_terminal (capture : runtime_metrics_capture)
     (Printf.sprintf "runtime execution terminal: observation=%s attempt=%d outcome=%s"
        capture.observation_id attempt.attempt_index outcome)
 
-let ensure_terminal_attempt (capture : runtime_metrics_capture)
-    ~model_id:_ ~(latency_ms : int option) ~(error : string option) =
-  let model_id = public_runtime_model_label in
-  let is_open attempt =
-    String.equal attempt.model_id model_id
-    && Option.is_none attempt.latency_ms
-    && Option.is_none attempt.error
-  in
-  let update attempt = { attempt with latency_ms; error } in
-  let terminal =
-    match update_first_attempt_if ~predicate:is_open ~update capture.attempts_rev with
-    | Some (terminal, attempts_rev) ->
-      capture.attempts_rev <- attempts_rev;
-      terminal
-    | None ->
-      let attempt_index = capture.next_attempt_index in
-      capture.next_attempt_index <- capture.next_attempt_index + 1;
-      let terminal = { attempt_index; model_id; model_label = None; latency_ms; error } in
-      capture.attempts_rev <- terminal :: capture.attempts_rev;
-      terminal
-  in
-  let outcome = match terminal.error with Some _ -> "failure" | None -> "success" in
-  log_runtime_attempt_terminal capture ~outcome terminal
-
 (* #52969: a request closes the attempt it opened, found by its own index. *)
-type attempt_handle = { owner : runtime_metrics_capture; index : int }
+type attempt_handle = { owner : attempt_capture; index : int }
 
 type attempt_terminal =
   | Attempt_succeeded of { latency_ms : int option }
@@ -316,82 +250,35 @@ let record_attempt_terminal capture ~model_id:_ ~latency_ms ~error =
      | None -> Attempt_succeeded { latency_ms }
      | Some error -> Attempt_failed { latency_ms; error })
 
-let capture_has_attempts (capture : runtime_metrics_capture) =
+let capture_has_attempts (capture : attempt_capture) =
   match capture.attempts_rev with
   | [] -> false
   | _ :: _ -> true
 
-let empty_streaming_capture () : streaming_metrics_capture =
-  { ttfrc_ms = None; inter_chunk_count = 0; inter_chunk_total_ms = 0.0 }
+let create_attempt_capture ~runtime_id ?keeper_name ?turn_id () =
+  { observation_id = Agent_core.Event_bus.fresh_id ()
+  ; runtime_id
+  ; keeper_name
+  ; turn_id
+  ; next_attempt_index = 0
+  ; attempts_rev = []
+  ; interrupted = []
+  }
 
-let streaming_metrics_of_capture (s : streaming_metrics_capture) =
-  let avg =
-    if s.inter_chunk_count > 0
-    then Some (s.inter_chunk_total_ms /. Float.of_int s.inter_chunk_count)
-    else None
-  in
-  (s.ttfrc_ms, s.inter_chunk_count, avg)
-
-let runtime_metrics_for_candidates ~runtime_id ?keeper_name ?turn_id () =
-  let capture =
-    { observation_id = Agent_core.Event_bus.fresh_id ()
-    ; runtime_id
-    ; keeper_name
-    ; turn_id
-    ; next_attempt_index = 0
-    ; attempts_rev = []
-    ; interrupted = []
-    ; streaming = empty_streaming_capture ()
-    }
-  in
-  let metrics : Llm_provider.Metrics.t =
-    { Llm_provider.Metrics.
-      on_cache_hit = (fun ~model_id:_ -> ());
-      on_cache_miss = (fun ~model_id:_ -> ());
-      on_request_start = (fun ~model_id ->
-        record_attempt_start capture ~model_id);
-      on_request_end = (fun ~model_id ~latency_ms ->
-        ensure_terminal_attempt capture ~model_id ~latency_ms ~error:None);
-      on_error = (fun ~model_id ~message ~reason:_ ->
-        ensure_terminal_attempt capture ~model_id ~latency_ms:None
-          ~error:(Some message));
-      on_capability_drop = (fun ~model_id:_ ~field:_ -> ());
-      on_http_status = (fun ~provider:_ ~model_id:_ ~status:_ -> ());
-      on_retry = (fun ~provider:_ ~model_id:_ ~attempt:_ -> ());
-      on_token_usage =
-        (fun ~provider:_ ~model_id:_ ~input_tokens:_ ~output_tokens:_ -> ());
-      on_tool_calls = (fun ~provider:_ ~model_id:_ ~count:_ -> ());
-      on_streaming_first_chunk = (fun ~provider:_ ~model_id:_ ~ttfrc_ms ->
-        capture.streaming.ttfrc_ms <- Some ttfrc_ms);
-      on_streaming_chunk = (fun ~provider:_ ~model_id:_ ~chunk_index:_ ~inter_chunk_ms ->
-        capture.streaming.inter_chunk_count <-
-          capture.streaming.inter_chunk_count + 1;
-        capture.streaming.inter_chunk_total_ms <-
-          capture.streaming.inter_chunk_total_ms +. inter_chunk_ms);
-    }
-  in
-  (capture, metrics)
-
-let runtime_observation_with_metrics
-    ~(selected_model : string option) ~(capture : runtime_metrics_capture)
-    ?(attempt_details_source = "agent_core_metrics_callbacks")
+let runtime_observation_of_capture
+    ~(selected_model : string option) ~(capture : attempt_capture)
+    ~attempt_details_source
     ?(agent_core_internal_runtime_allowed = false)
     ?(usage_scope = Runtime_usage_scope.Usage_scope_unavailable)
     ?request_context
     ?reported_context_window
     () =
-  let ttfrc, chunk_count, chunk_avg =
-    streaming_metrics_of_capture capture.streaming
-  in
   runtime_observation_of_candidates ~observation_id:capture.observation_id
     ~runtime_id:capture.runtime_id ~selected_model
     ~attempts:(List.rev capture.attempts_rev)
     ~attempt_details_available:true
     ~attempt_details_source
     ~agent_core_internal_runtime_allowed
-    ~streaming_ttfrc_ms:ttfrc
-    ~streaming_inter_chunk_count:chunk_count
-    ~streaming_inter_chunk_avg_ms:chunk_avg
     ~usage_scope
     ?request_context
     ?reported_context_window

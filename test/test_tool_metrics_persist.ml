@@ -459,7 +459,7 @@ let test_summary_cache_tracks_inserts_prunes_and_external_writes () =
 let test_write_failure_does_not_raise () =
   with_tmp_dir (fun base_path ->
     let masc_path = Filename.concat base_path ".masc" in
-    Fs_compat.append_file masc_path "not-a-directory";
+    Fs_compat.save_file masc_path "not-a-directory";
     P.enqueue
       ~base_path
       (make_result ~name:"unpersisted" ~success:true ~duration_ms:1.0);
@@ -497,7 +497,7 @@ let test_writes_publish_workspace_owner () =
 
 let test_uncertain_write_notifies_without_claiming_success () =
   with_tmp_dir (fun base_path ->
-    Fs_compat.append_file (masc_root base_path) "not-a-directory";
+    Fs_compat.save_file (masc_root base_path) "not-a-directory";
     with_metric_observations (fun seen ->
       P.enqueue ~base_path (make_result ~name:"unpersisted" ~success:true ~duration_ms:1.0);
       Alcotest.(check bool) "failed attempt invalidates owning workspace"

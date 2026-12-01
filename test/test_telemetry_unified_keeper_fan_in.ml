@@ -51,7 +51,7 @@ let seed_keeper masc_root ~name ~timestamps =
         (Printf.sprintf {|{"timestamp":%.1f,"keeper":"%s","kind":"metric"}|} ts name);
       Buffer.add_char buf '\n')
     timestamps;
-  Fs_compat.append_file (Filename.concat month_dir "01.jsonl") (Buffer.contents buf)
+  Fs_compat.append_lines (Filename.concat month_dir "01.jsonl") (Buffer.contents buf)
 
 let timestamps_of entries =
   List.map

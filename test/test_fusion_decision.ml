@@ -143,7 +143,7 @@ let test_generated_decision_note_is_read_without_rewriting_history () =
       | _ -> fail "recorded decision is not an object" in
     let historical = `Assoc (("notes", `String note) :: fields) in
     let dated = events_day_file config in
-    Fs_compat.append_file dated.path (Yojson.Safe.to_string historical ^ "\n");
+    Fs_compat.append_lines dated.path (Yojson.Safe.to_string historical ^ "\n");
     let decisions = Fusion_decision.read ~config ~run_id:"run-advice"
       |> require "read historical decision" in
     check int "both immutable decision rows remain readable" 2 (List.length decisions);
@@ -205,7 +205,7 @@ let test_bad_source_and_storage () = with_fixture (fun config task_id _ ->
   rejected (Fusion_decision.read_for_keeper ~config ~keeper:"foreign" ~run_id:"run-advice");
   rejected (Fusion_decision.read_for_keeper ~config ~keeper:"fusion-keeper" ~run_id:"absent");
   let dated = events_day_file config in
-  Fs_compat.append_file dated.path "malformed historical event\n";
+  Fs_compat.append_lines dated.path "malformed historical event\n";
   (match Fusion_decision.record ~config ~keeper:"fusion-keeper" ~turn_ref proposal with
    | Error (Fusion_decision.Storage_failure _ as error) ->
        check bool "corrupt storage is runtime failure" true

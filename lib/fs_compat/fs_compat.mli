@@ -41,7 +41,7 @@ module Input : sig
 end
 
 (** #9921: raised by mutating [Fs_compat] entry points
-    ([append_file], [save_file], [mkdir_p]) when the target path falls
+    ([append_lines], [save_file], [mkdir_p]) when the target path falls
     under [HOME] and the process is a test executable. Defense in depth
     behind [Env_config_core.base_path_prod_guard]. Bypass with
     [MASC_TEST_ALLOW_HOME_BASE_PATH=1]. *)
@@ -1242,35 +1242,20 @@ val cleanup_atomic_orphans
   -> unit
   -> atomic_orphan_cleanup_report
 
-(** Append string to file, right after the file's last byte, whatever
-    that byte is. A writer of lines uses {!append_lines}.
+(** Append whole lines to file. [lines] contains one or more complete
+    lines, each ending in a newline. If an earlier writer left unfinished
+    bytes, a newline is written first so the new lines can be read whole.
+    The last byte of a regular file is checked on every call. If the byte
+    cannot be read and the file is still nonempty, the leading newline
+    can leave an empty line. A FIFO or another stream receives [lines]
+    as supplied.
 
-    When the append fails, nothing is kept to be written later. Bytes a
-    write had already put in a regular file are removed again, with two
-    exceptions that the [Sys_error] message names: removing them failed,
-    or the file is not as long as this call alone would have left it, in
-    which case nothing is removed, so another writer's bytes are not cut. What
-    remains possible against a writer in another process is described in
-    [Fd_append_whole]. A regular file must be readable as well as
-    writable.
-    @raise Sys_error when the path cannot be examined, opened or
-    written. The message starts with the file's canonical path (the
-    symlinks of its directory resolved), which can differ from [path]. *)
-val append_file : string -> string -> unit
-
-(** Append whole lines to file: [lines] is one or more lines, each ending
-    in a newline. As {!append_file}, and the lines start at a line start.
-    When the file ends in the middle of a line (a writer died part-way, or
-    raw bytes were appended), a newline is written before the lines, so
-    the unfinished bytes stay a line of their own and every appended line
-    is read whole. The file's last byte is read on each call to decide
-    that; when it cannot be read (another process cut the file at that
-    moment), the newline is written as well, which can leave an empty
-    line. Bytes a failed {!append_file} or {!append_lines} did not remove
-    are such unfinished bytes. A FIFO or another non-regular file has no
-    last byte to read, and the lines are written to it as they are.
+    A partial failed write is removed when the file is exactly as long
+    as this call alone would have left it. The error reports whether
+    any bytes remain. See [Fd_append_whole] for concurrent writers using
+    another descriptor. A regular file must be readable and writable.
     @raise Sys_error when the path cannot be examined, opened, read or
-    written. *)
+    written. The message starts with the canonical path. *)
 val append_lines : string -> string -> unit
 
 (** Check if path exists (follows symlinks via [Eio.Path.stat] when Eio fs
@@ -2502,7 +2487,7 @@ val append_fd_durable_for_testing :
     Backed by a process-local per-path fd cache (RFC-0162 §3.4).
     Each path keeps one cached descriptor reused across appends;
     cross-domain serialization is provided by the same per-path
-    mutex registry as [append_file_unix], so two records this process
+    mutex registry as {!append_lines}, so two records this process
     appends to one path never interleave. The cache holds at most 32
     descriptors that are not in use, with LRU eviction, and closes
     them at [at_exit] ([Fd_cache]). *)
@@ -2517,7 +2502,7 @@ val append_jsonl_rows : string -> string -> unit
 
 (** [append_jsonl_batch path jsons] writes multiple JSON entries to [path]
     under one hold of the path lock, as one append. When it fails and its
-    bytes cannot be taken back (see {!append_file}), the entries written
+    bytes cannot be taken back (see {!append_lines}), the entries written
     before the failure stay in the file, and writing the batch again
     repeats them. More efficient than calling [append_jsonl]
     repeatedly when batching pending entries. Uses the same joined-thread
@@ -2544,13 +2529,11 @@ val reset_fd_cache_for_testing : unit -> unit
     at the public append boundary. *)
 val with_cached_writer_for_testing : string -> (Unix.file_descr -> 'a) -> 'a
 
-(** The plain append with its descriptor operations supplied by the
-    caller, on the same per-path mutex and cached descriptor as
-    {!append_file}. Test-only — lets a test make the write fail after a
-    chosen number of bytes. *)
-val append_file_unix_with_io_for_testing
+(** The line append with its descriptor operations supplied by the caller.
+    Test-only. Uses the same cached descriptor and per-path mutex so a test
+    can inject a partial failure at the actual write boundary. *)
+val append_lines_unix_with_io_for_testing
   :  io:Fs_compat_internal.Fd_append_whole.io
-  -> start:Fs_compat_internal.Fd_append_whole.start
   -> string
   -> string
   -> unit

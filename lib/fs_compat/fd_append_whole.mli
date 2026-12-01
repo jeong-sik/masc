@@ -20,9 +20,8 @@
 
     {2 Lines}
 
-    A caller that writes lines asks for {!At_line_start}. {!run} then reads
-    the file's last byte before it writes. When the file ends in the middle
-    of a line, the append writes a newline first, so its lines never join
+    {!run} reads the file's last byte before it writes. When the file
+    ends in the middle of a line, the append writes a newline first, so its lines never join
     onto bytes an earlier writer left unfinished, including bytes a failed
     write of this module did not remove. The newline belongs to the same
     write as the content and is removed with it when that write fails.
@@ -36,7 +35,7 @@
     reads pass over an empty line; a reader that splits the file into lines
     itself has to as well.
 
-    The last byte is read from the file on every such call and nothing about
+    The last byte is read from the file on every call and nothing about
     the file's end is remembered between calls. A remembered end would be
     wrong after another descriptor changed the file, and no cheaper check
     than the read tells whether one did.
@@ -119,15 +118,6 @@ type io =
 
 val unix_io : io
 
-(** Where an append to a regular file begins. *)
-type start =
-  | Anywhere
-    (** Right after the file's last byte, whatever that byte is. *)
-  | At_line_start
-    (** On a new line. When the file is not empty and its last byte is not
-        a newline or cannot be read, a newline is written before the
-        content. *)
-
 (** Why {!run} did not remove the bytes of a failed write. *)
 type not_rolled_back =
   | Not_a_regular_file
@@ -166,16 +156,14 @@ type failure =
       ; rollback : rollback
       }
 
-(** [run ~io ~start target content] appends all of [content] or reports why
-    it could not. An empty [content] writes nothing, not even the newline of
-    {!At_line_start}.
+(** [run ~io target lines] appends complete lines at a line boundary or
+    reports the failure. Empty input writes nothing.
 
-    On a regular file a successful {!Anywhere} append costs one
-    [end_offset] and the write; an {!At_line_start} append also reads the
-    last byte, and reads the length once more when that byte could not be
-    read. Another [end_offset] and the truncation happen after a failed
-    write. On a stream the append is the write alone and [start] has no
-    effect. *)
-val run : io:io -> start:start -> target -> string -> (unit, failure) result
+    On a nonempty regular file, the writer reads the end offset and last
+    byte. If the byte could not be read, it observes the offset again
+    before deciding whether to insert a newline. Another offset read and
+    truncation happen after a partial failed write. A stream receives the
+    supplied bytes directly. *)
+val run : io:io -> target -> string -> (unit, failure) result
 
 val failure_to_string : failure -> string

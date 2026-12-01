@@ -187,13 +187,10 @@ let test_lru_evict_preserves_data () =
     paths
 ;;
 
-(* Record-interleave-0 over the cached [append_file_unix] path.
-   task-196 reinstated the fd cache for [append_file_unix]; this
-   stress re-runs the canonical 16-thread case against that path so the
-   cache must not degrade the existing guarantee. *)
-let test_append_file_unix_concurrent_records () =
+(* Stress the shared cached line writer with multiple thread writers. *)
+let test_append_lines_unix_concurrent_records () =
   Fs_compat.reset_fd_cache_for_testing ();
-  let dir = tmpdir "fd_cache_append_file" in
+  let dir = tmpdir "fd_cache_append_lines" in
   let path = Filename.concat dir "out.log" in
   let n_threads = 16 in
   let n_records_per_thread = 100 in
@@ -202,7 +199,7 @@ let test_append_file_unix_concurrent_records () =
       Thread.create
         (fun () ->
           for seq = 0 to n_records_per_thread - 1 do
-            Fs_compat.append_file path (Printf.sprintf "%d:%d\n" tid seq)
+            Fs_compat.append_lines path (Printf.sprintf "%d:%d\n" tid seq)
           done)
         ())
   in
@@ -210,7 +207,7 @@ let test_append_file_unix_concurrent_records () =
   let lines = read_lines path in
   check
     int
-    "line count == threads × records (append_file_unix)"
+    "line count == threads × records (append_lines_unix)"
     (n_threads * n_records_per_thread)
     (List.length lines);
   let seen = Hashtbl.create (n_threads * n_records_per_thread) in
@@ -228,7 +225,7 @@ let test_append_file_unix_concurrent_records () =
     lines;
   check
     int
-    "unique (tid, seq) pairs (append_file_unix)"
+    "unique (tid, seq) pairs (append_lines_unix)"
     (n_threads * n_records_per_thread)
     (Hashtbl.length seen)
 ;;
@@ -356,22 +353,22 @@ let io_failing_after budget =
   }
 ;;
 
-let failing_append ?(start = Whole.Anywhere) ~io path content =
-  match Fs_compat.append_file_unix_with_io_for_testing ~io ~start path content with
+let failing_append ~io path content =
+  match Fs_compat.append_lines_unix_with_io_for_testing ~io path content with
   | () -> fail "the append was expected to fail"
   | exception Sys_error message -> message
 ;;
 
-let fail_append ?start ~budget path content =
-  ignore (failing_append ?start ~io:(io_failing_after budget) path content : string)
+let fail_append ~budget path content =
+  ignore (failing_append ~io:(io_failing_after budget) path content : string)
 ;;
 
 (* One [Whole.run] on a descriptor of its own, for the typed result. *)
-let run_on_own_descriptor ~io ~start path content =
+let run_on_own_descriptor ~io path content =
   let target = Whole.open_target path in
   Fun.protect
     ~finally:(fun () -> Unix.close (Whole.descriptor target))
-    (fun () -> Whole.run ~io ~start target content)
+    (fun () -> Whole.run ~io target content)
 ;;
 
 let describe = function
@@ -387,19 +384,19 @@ let row_b = "{\"row\":\"B\"}\n"
 let failed_append_file name =
   Fs_compat.reset_fd_cache_for_testing ();
   let path = Filename.concat (tmpdir "fd_cache_failed_append") name in
-  Fs_compat.append_file path row_0;
+  Fs_compat.append_lines path row_0;
   path
 ;;
 
 let test_failed_append_without_bytes_leaves_nothing () =
   let path = failed_append_file "no-bytes.jsonl" in
   let io = io_failing_after 0 in
-  (match run_on_own_descriptor ~io ~start:Whole.Anywhere path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Error (Whole.Write_failed { rollback = Whole.Nothing_written; _ }) -> ()
    | other -> failf "expected nothing written, got: %s" (describe other));
   fail_append ~budget:0 path row_a;
   check string "file after the failed append" row_0 (read_all path);
-  Fs_compat.append_file path row_b;
+  Fs_compat.append_lines path row_b;
   check string "the next append adds its own row only" (row_0 ^ row_b) (read_all path)
 ;;
 
@@ -407,7 +404,7 @@ let test_failed_append_with_bytes_is_rolled_back () =
   let path = failed_append_file "some-bytes.jsonl" in
   fail_append ~budget:4 path row_a;
   check string "the four written bytes are removed again" row_0 (read_all path);
-  Fs_compat.append_file path row_b;
+  Fs_compat.append_lines path row_b;
   check string "the next append starts where the file ended" (row_0 ^ row_b) (read_all path)
 ;;
 
@@ -423,13 +420,13 @@ let test_repeated_failed_appends_do_not_pile_up () =
   fail_append ~budget:4 path row_a;
   fail_append ~budget:6 path row_a2;
   check string "file after two failed appends" row_0 (read_all path);
-  Fs_compat.append_file path row_b;
+  Fs_compat.append_lines path row_b;
   check string "only the append that succeeded is in the file" (row_0 ^ row_b) (read_all path)
 ;;
 
 let test_rollback_result_names_the_bytes () =
   let path = failed_append_file "typed.jsonl" in
-  (match run_on_own_descriptor ~io:(io_failing_after 4) ~start:Whole.Anywhere path row_a with
+  (match run_on_own_descriptor ~io:(io_failing_after 4) path row_a with
    | Error
        (Whole.Write_failed
          { rollback = Whole.Rolled_back { bytes = 4 }
@@ -446,7 +443,7 @@ let test_rollback_spans_several_writes () =
   let path = failed_append_file "several-writes.jsonl" in
   let content = String.make 149_999 'x' ^ "\n" in
   (match
-     run_on_own_descriptor ~io:(io_failing_after 100_000) ~start:Whole.Anywhere path content
+     run_on_own_descriptor ~io:(io_failing_after 100_000) path content
    with
    | Error (Whole.Write_failed { rollback = Whole.Rolled_back { bytes = 100_000 }; _ }) -> ()
    | other -> failf "expected 100000 bytes rolled back, got: %s" (describe other));
@@ -470,7 +467,6 @@ let test_failed_rollback_is_reported () =
     match
       run_on_own_descriptor
         ~io:(io_whose_truncate_fails ~budget:4 attempts)
-        ~start:Whole.Anywhere
         path
         row_a
     with
@@ -509,7 +505,7 @@ let test_failed_rollback_is_reported () =
 (* What a writer in another process does: its own descriptor, the same
    append. *)
 let append_as_another_writer path lines =
-  match run_on_own_descriptor ~io:Whole.unix_io ~start:Whole.At_line_start path lines with
+  match run_on_own_descriptor ~io:Whole.unix_io path lines with
   | Ok () -> ()
   | Error failure -> failf "the other writer failed: %s" (Whole.failure_to_string failure)
 ;;
@@ -536,7 +532,7 @@ let test_another_writers_row_survives_a_failed_append () =
   let torn = String.sub row_a 0 4 in
   let expected_size = String.length row_0 + 4 in
   let size = expected_size + 1 + String.length row_b in
-  (match run_on_own_descriptor ~io ~start:Whole.At_line_start path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Error
        (Whole.Write_failed
          { rollback =
@@ -569,7 +565,7 @@ let file_size_limit_probe path bytes =
      unless it is ignored. *)
   Sys.set_signal Sys.sigxfsz Sys.Signal_ignore;
   let content = String.make (bytes - 1) 'x' ^ "\n" in
-  match run_on_own_descriptor ~io:Whole.unix_io ~start:Whole.At_line_start path content with
+  match run_on_own_descriptor ~io:Whole.unix_io path content with
   | Error (Whole.Write_failed { rollback = Whole.Rolled_back { bytes }; _ }) when bytes > 0 ->
     exit 0
   | other ->
@@ -609,10 +605,10 @@ let test_stream_is_written_as_it_is () =
       (match target with
        | Whole.Stream _ -> ()
        | Whole.Regular_file _ -> fail "a FIFO was opened as a regular file");
-      (match Whole.run ~io:Whole.unix_io ~start:Whole.At_line_start target row_a with
+      (match Whole.run ~io:Whole.unix_io target row_a with
        | Ok () -> ()
        | Error failure -> failf "append to a FIFO: %s" (Whole.failure_to_string failure));
-      (match Whole.run ~io:(io_failing_after 2) ~start:Whole.At_line_start target row_b with
+      (match Whole.run ~io:(io_failing_after 2) target row_b with
        | Error
            (Whole.Write_failed
              { rollback =
@@ -632,14 +628,14 @@ let test_stream_is_written_as_it_is () =
 (* The descriptor is [O_APPEND]: a row another writer added after this call
    looked at the end of the file is not written over. *)
 let test_append_lands_after_another_writers_row () =
-  let lands_after name start io_for =
+  let lands_after name io_for =
     let path = failed_append_file name in
-    (match run_on_own_descriptor ~io:(io_for path) ~start path row_a with
+    (match run_on_own_descriptor ~io:(io_for path) path row_a with
      | Ok () -> ()
      | other -> failf "expected the append to succeed, got: %s" (describe other));
     check string "both rows are whole" (row_0 ^ row_b ^ row_a) (read_all path)
   in
-  lands_after "after-length.jsonl" Whole.Anywhere (fun path ->
+  lands_after "after-length.jsonl" (fun path ->
     { Whole.unix_io with
       end_offset =
         (fun fd ->
@@ -647,7 +643,7 @@ let test_append_lands_after_another_writers_row () =
           append_as_another_writer path row_b;
           size)
     });
-  lands_after "after-last-byte.jsonl" Whole.At_line_start (fun path ->
+  lands_after "after-last-byte.jsonl" (fun path ->
     { Whole.unix_io with
       last_byte =
         (fun fd ~size ->
@@ -676,7 +672,7 @@ let test_file_found_shorter_is_left_as_it_is () =
     }
   in
   let expected_size = String.length row_0 + 4 in
-  (match run_on_own_descriptor ~io ~start:Whole.Anywhere path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Error
        (Whole.Write_failed
          { rollback =
@@ -712,7 +708,7 @@ let test_interrupted_rollback_is_finished () =
               else Unix.ftruncate fd length)
         }
       in
-      (match run_on_own_descriptor ~io ~start:Whole.Anywhere path row_a with
+      (match run_on_own_descriptor ~io path row_a with
        | Error (Whole.Write_failed { rollback = Whole.Rolled_back { bytes = 4 }; _ }) ->
          ()
        | other -> failf "expected 4 bytes rolled back, got: %s" (describe other));
@@ -746,7 +742,7 @@ let test_interrupted_length_read_keeps_the_interrupted_truncation () =
           else Whole.unix_io.end_offset fd)
     }
   in
-  (match run_on_own_descriptor ~io ~start:Whole.Anywhere path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Error (Whole.Write_failed { rollback = Whole.Rolled_back { bytes = 4 }; _ }) -> ()
    | other -> failf "expected 4 bytes rolled back, got: %s" (describe other));
   check bool "the length read was interrupted" true !length_read_interrupted;
@@ -771,7 +767,7 @@ let test_bytes_another_writer_cut_are_not_reported_as_removed () =
           else Unix.single_write_substring fd content offset (min length 4))
     }
   in
-  (match run_on_own_descriptor ~io ~start:Whole.Anywhere path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Error
        (Whole.Write_failed
          { rollback =
@@ -803,7 +799,7 @@ let test_other_exception_passes_through () =
           else Unix.single_write_substring fd content offset (min length 4))
     }
   in
-  let append = Fs_compat.append_file_unix_with_io_for_testing ~io ~start:Whole.Anywhere in
+  let append = Fs_compat.append_lines_unix_with_io_for_testing ~io in
   (match append path row_a with
    | () -> fail "the append was expected to fail"
    | exception Stop_writing -> ());
@@ -816,9 +812,8 @@ let test_open_failure_names_the_path () =
   Out_channel.with_open_bin plain_file (fun channel -> output_string channel "x");
   let path = Filename.concat plain_file "x.jsonl" in
   match
-    Fs_compat.append_file_unix_with_io_for_testing
+    Fs_compat.append_lines_unix_with_io_for_testing
       ~io:Whole.unix_io
-      ~start:Whole.At_line_start
       path
       row_a
   with
@@ -1677,29 +1672,12 @@ let test_line_append_at_a_line_start_adds_nothing () =
   check string "no blank line between rows" "1\n2\n3\n" (read_all path)
 ;;
 
-(* The raw append is a byte append: a row written in two calls stays one row. *)
-let test_raw_append_continues_the_line () =
-  let path = line_start_file "raw.jsonl" in
-  Fs_compat.append_file path "{\"i\":";
-  Fs_compat.append_file path "1}\n";
-  Fs_compat.append_jsonl path (`Int 2);
-  check string "raw bytes are not split" "{\"i\":1}\n2\n" (read_all path)
-;;
-
-let test_line_append_after_raw_unfinished_bytes () =
-  let path = line_start_file "raw-unfinished.jsonl" in
-  Fs_compat.append_file path unfinished;
-  Fs_compat.append_jsonl path (`Int 2);
-  check string "the row starts on a new line" (unfinished ^ "\n2\n") (read_all path)
-;;
-
 (* Bytes a failed append could not remove are unfinished bytes like any
    other: the next row does not join them. *)
 let test_line_append_after_failed_rollback () =
   let path = failed_append_file "after-failed-rollback.jsonl" in
   ignore
     (failing_append
-       ~start:Whole.At_line_start
        ~io:(io_whose_truncate_fails ~budget:4 (ref 0))
        path
        row_a
@@ -1741,7 +1719,7 @@ let test_empty_line_append_writes_nothing () =
 let test_failed_line_append_removes_its_newline_too () =
   let path = line_start_file "newline-rolled-back.jsonl" in
   write_through_another_descriptor path (row_0 ^ unfinished);
-  fail_append ~start:Whole.At_line_start ~budget:3 path row_a;
+  fail_append ~budget:3 path row_a;
   check string "the file is as it was" (row_0 ^ unfinished) (read_all path)
 ;;
 
@@ -1753,7 +1731,7 @@ let test_unreadable_end_writes_nothing () =
       end_offset = (fun _ -> raise (Unix.Unix_error (Unix.EIO, "lseek", "")))
     }
   in
-  ignore (failing_append ~start:Whole.At_line_start ~io:unreadable path row_a : string);
+  ignore (failing_append ~io:unreadable path row_a : string);
   check string "nothing was written" row_0 (read_all path)
 ;;
 
@@ -1763,7 +1741,7 @@ let test_unreadable_last_byte_starts_a_new_line () =
   let path = line_start_file "no-last-byte.jsonl" in
   write_through_another_descriptor path row_0;
   let io = { Whole.unix_io with last_byte = (fun _ ~size:_ -> None) } in
-  (match run_on_own_descriptor ~io ~start:Whole.At_line_start path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Ok () -> ()
    | other -> failf "expected the append to succeed, got: %s" (describe other));
   check string "the row follows an empty line" (row_0 ^ "\n" ^ row_a) (read_all path)
@@ -1793,7 +1771,7 @@ let test_file_cut_while_its_end_is_read () =
       let path = line_start_file name in
       write_through_another_descriptor path (row_0 ^ row_b);
       let io = io_cutting_after_the_first_length_read path ~cut_to in
-      (match run_on_own_descriptor ~io ~start:Whole.At_line_start path row_a with
+      (match run_on_own_descriptor ~io path row_a with
        | Ok () -> ()
        | other ->
          failf "%s: expected the append to succeed, got: %s" name (describe other));
@@ -1811,7 +1789,7 @@ let test_failed_append_after_a_cut_is_taken_back () =
   write_through_another_descriptor path (row_0 ^ row_b);
   let cutting = io_cutting_after_the_first_length_read path ~cut_to:3 in
   let io = { (io_failing_after 4) with end_offset = cutting.Whole.end_offset } in
-  (match run_on_own_descriptor ~io ~start:Whole.At_line_start path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Error (Whole.Write_failed { rollback = Whole.Rolled_back { bytes = 4 }; _ }) -> ()
    | other -> failf "expected 4 bytes rolled back, got: %s" (describe other));
   check string "the file is as the cut left it" (String.sub row_0 0 3) (read_all path)
@@ -1844,7 +1822,7 @@ let test_interrupted_calls_are_made_again () =
     ; truncate = Whole.unix_io.truncate
     }
   in
-  (match run_on_own_descriptor ~io ~start:Whole.At_line_start path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Ok () -> ()
    | other -> failf "expected the append to succeed, got: %s" (describe other));
   check (list string) "every call was interrupted once" [] !pending;
@@ -1867,7 +1845,7 @@ let test_newline_and_row_are_one_write () =
           Whole.unix_io.write fd content offset length)
     }
   in
-  (match run_on_own_descriptor ~io ~start:Whole.At_line_start path row_a with
+  (match run_on_own_descriptor ~io path row_a with
    | Ok () -> ()
    | other -> failf "expected the append to succeed, got: %s" (describe other));
   check (list int) "one write carries both" [ 1 + String.length row_a ] !lengths
@@ -1905,9 +1883,9 @@ let tests () =
             `Quick
             test_lru_evict_preserves_data
         ; test_case
-            "16 threads × 100 records over cached append_file_unix"
+            "16 threads × 100 records over cached append_lines_unix"
             `Quick
-            test_append_file_unix_concurrent_records
+            test_append_lines_unix_concurrent_records
         ; test_case
             "LRU eviction does not close active writer"
             `Quick
@@ -2062,14 +2040,6 @@ let tests () =
             "a row at a line start gets no extra newline"
             `Quick
             test_line_append_at_a_line_start_adds_nothing
-        ; test_case
-            "the raw append continues an unfinished line"
-            `Quick
-            test_raw_append_continues_the_line
-        ; test_case
-            "a row after raw unfinished bytes starts a new line"
-            `Quick
-            test_line_append_after_raw_unfinished_bytes
         ; test_case
             "a row after a failed rollback starts a new line"
             `Quick

@@ -220,7 +220,7 @@ let test_file_crash_recovery_aborts_incomplete () =
      | Ok () -> ()
      | Error err -> Alcotest.fail (Log.error_to_string err));
     (* Append a truncated newline-less JSON fragment simulating crash mid-write *)
-    Fs_compat.append_file path "{\"kind\":\"change\",\"seq\":4,\"batch_id\":\"batch-crash";
+    Test_file_fixture.append_bytes path "{\"kind\":\"change\",\"seq\":4,\"batch_id\":\"batch-crash";
     let before_abort =
       match Log.recover_file ~path with
       | Ok r -> r

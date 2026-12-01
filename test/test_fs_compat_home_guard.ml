@@ -24,7 +24,7 @@ let test_append_under_home_raises () =
   disable_escape_hatch ();
   let path = guard_path "_9921_guard_probe.jsonl" in
   try
-    FC.append_file path "{\"probe\":1}\n";
+    FC.append_lines path "{\"probe\":1}\n";
     Alcotest.failf "expected Test_isolation_breach, but write succeeded to %S" path
   with FC.Test_isolation_breach msg ->
     Alcotest.(check bool)
@@ -63,7 +63,7 @@ let test_tmp_write_allowed () =
   in
   FC.mkdir_p dir;
   let path = Filename.concat dir "probe.txt" in
-  FC.append_file path "ok\n";
+  FC.append_lines path "ok\n";
   Alcotest.(check bool) "tmp write succeeded" true (Sys.file_exists path);
   (* clean up *)
   (try Sys.remove path with Sys_error _ -> ());
@@ -84,7 +84,7 @@ let test_escape_hatch_allows_home () =
     (fun () ->
       FC.mkdir_p parent;
       try
-        FC.append_file path "{\"bypass\":1}\n";
+        FC.append_lines path "{\"bypass\":1}\n";
         Alcotest.(check bool) "bypass write succeeded" true (Sys.file_exists path)
       with FC.Test_isolation_breach msg ->
         Alcotest.failf

@@ -3399,7 +3399,7 @@ let test_continuity_preserves_blank_and_incomplete_lines () =
     let row = Yojson.Safe.to_string
       (`Assoc ["keeper", `String "alice"; "tool", `String "tail"; "ts", `Int 1]) in
     let split = String.length row / 2 in
-    Fs_compat.append_file path ("\n" ^ String.sub row 0 split);
+    Test_file_fixture.append_bytes path ("\n" ^ String.sub row 0 split);
     let first = read Index.empty_frontier in
     Alcotest.(check int) "partial row is not evidence" 1 (List.length first.rows);
     let ledger_dir = Dated_jsonl.base_dir store in
@@ -3407,7 +3407,7 @@ let test_continuity_preserves_blank_and_incomplete_lines () =
     Unix.unlink (Index.database_path ~ledger_dir);
     let restored = read first.frontier in
     Alcotest.(check int) "blank-line witness survives rebuild" 0 (List.length restored.rows);
-    Fs_compat.append_file path (String.sub row split (String.length row - split) ^ "\n");
+    Test_file_fixture.append_bytes path (String.sub row split (String.length row - split) ^ "\n");
     let completed = read restored.frontier in
     Alcotest.(check (list string)) "only the now-complete row becomes new evidence" ["tail"]
       (tool_names (List.map (fun (row : _ Index.positioned) -> row.value) completed.rows)))

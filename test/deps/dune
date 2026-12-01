@@ -19,6 +19,10 @@
  (libraries eio_main masc.runtime unix))
 
 (library
+ (name test_file_fixture)
+ (modules test_file_fixture))
+
+(library
  (name masc_test_deps)
  (modules masc_test_deps)
  (foreign_stubs
@@ -58,6 +62,7 @@
   (re_export eio.unix)
   (re_export fmt)
   (re_export fs_compat)
+  (re_export test_file_fixture)
   (re_export httpun)
   (re_export masc_backend)
   (re_export masc_candle_runtime)

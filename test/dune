@@ -1649,7 +1649,7 @@
 (test
  (name test_fusion_run_registry_persist)
  (modules test_fusion_run_registry_persist)
- (libraries alcotest fs_compat yojson masc.fusion_core masc.run_registry_core masc.string_util))
+ (libraries alcotest fs_compat test_file_fixture yojson masc.fusion_core masc.run_registry_core masc.string_util))
 
 ; RFC-0207: per-keeper LLM runtime routing (runtime assignment + driver fail-fast).
 
@@ -4765,7 +4765,7 @@
 (test
  (name test_workspace_memory_log)
  (modules test_workspace_memory_log)
- (libraries alcotest masc masc.fs_compat unix))
+ (libraries alcotest masc masc.fs_compat test_file_fixture unix))
 
 (test
  (name test_keeper_direct_runtime_resume)

@@ -440,7 +440,7 @@ let test_diagnostics_read_preserves_errors_and_source () =
       remove ~base_path retired;
       add ~base_path (article ~author:"outside-roster" "unresolved norm");
       let path = Store.ledger_path ~base_path in
-      Fs_compat.append_file path "\n{broken}\n{unfinished";
+      append_bytes ~base_path "\n{broken}\n{unfinished";
       let bytes = Fs_compat.load_file path in
       let diagnostics = read () in
       Alcotest.(check (list int)) "rejected physical line numbers include blanks"

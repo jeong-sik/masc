@@ -1,37 +1,16 @@
 open Fs_compat_internal
 open Fs_compat_base_io
 
-(* Appended on a system thread inside Eio, inline otherwise; both go
-   through the per-path mutex of [append_file_unix], so two appends to one
-   path from two threads stay whole. *)
-let append_through ~op ~label ~write (path : string) (content : string) : unit =
-  test_exec_home_guard ~op path;
+(* The per-path mutex keeps whole line appends from interleaving. Inside
+   Eio the complete write runs on a system thread. *)
+let append_lines (path : string) (lines : string) : unit =
+  test_exec_home_guard ~op:"append_lines" path;
   with_fs_or_fallback
     ~path
-    ~fallback:(fun () -> write path content)
-    (fun _fs -> on_systhread ~label:(labelled label path) (fun () -> write path content))
-;;
-
-(** Append string to file, right after the file's last byte.
-    @raises Sys_error on all I/O failures. *)
-let append_file (path : string) (content : string) : unit =
-  append_through
-    ~op:"append_file"
-    ~label:"fs-compat-append-file"
-    ~write:append_file_unix
-    path
-    content
-;;
-
-(** Append whole lines to file, starting at a line start.
-    @raises Sys_error on all I/O failures. *)
-let append_lines (path : string) (lines : string) : unit =
-  append_through
-    ~op:"append_lines"
-    ~label:"fs-compat-append-lines"
-    ~write:append_lines_unix
-    path
-    lines
+    ~fallback:(fun () -> append_lines_unix path lines)
+    (fun _fs ->
+      on_systhread ~label:(labelled "fs-compat-append-lines" path) (fun () ->
+        append_lines_unix path lines))
 ;;
 
 (** Check if path exists (follows symlinks via [Eio.Path.stat] when Eio fs

@@ -193,20 +193,8 @@ let save_file_unix (path : string) (content : string) : unit =
    ledger/, plus "}{"-concat in agent-core-events/ — total 243 live
    malformed lines).
 
-   PR #15936 addressed [append_jsonl]
-   with its own per-path registry but left [append_file_unix] still
-   pointing at the cache. This PR extends the fix to
-   [append_file_unix] (and removes the now-dead [Append_fd_cache]
-   module and [at_exit] hook) so the ~15 [append_file] callers
-   (metrics_store_eio, workspace_utils_ops, board_core,
-   keeper_chat_store, etc.) get the
-   same guarantee.
-
-   The mutex registry is shared between [append_file_unix] and
-   [append_jsonl] (single [append_path_mutex_registry]) so a
-   caller mixing the two helpers on a single path remains
-   race-free. Per-path granularity lets appends to *different*
-   files run concurrently. *)
+   [append_lines] and [append_jsonl] share this registry and cache.
+   Per-path granularity lets appends to different files run concurrently. *)
 type append_path_mutex_entry =
   { mutex : Stdlib.Mutex.t
   ; mutable active_waiters_and_holders : int
@@ -319,17 +307,17 @@ let canonical_append_mutex_path_for_testing = canonical_append_mutex_path
    [Fd_append_whole.run] removes the bytes a partial write added when the
    file is exactly as long as this call alone would have left it, and
    says so when it removed nothing.
-   With [~start:At_line_start] the content does not join onto a line an
-   earlier writer left unfinished (#52974).
+   New lines are kept separate from unfinished bytes left by an earlier
+   writer (#52974).
    The path is resolved once, and that one text is the lock's key and the
    cached writer's name. [Unix.realpath] keeps the runtime lock for the whole
    call on OCaml 5.5.2, so a second resolution held every other thread of
    this domain for as long again. *)
-let append_file_unix_with_io ~io ~start (path : string) (content : string) : unit =
+let append_lines_unix_with_io ~io (path : string) (content : string) : unit =
   let canonical = capture_append_path_mutex_key path in
   with_captured_append_path_mutex canonical (fun () ->
     Fd_cache.with_writer canonical (fun target ->
-      match Fd_append_whole.run ~io ~start target content with
+      match Fd_append_whole.run ~io target content with
       | Ok () -> ()
       | Error
           (Fd_append_whole.Write_failed
@@ -352,23 +340,11 @@ let append_file_unix_with_io ~io ~start (path : string) (content : string) : uni
           (Sys_error (canonical ^ ": " ^ Fd_append_whole.failure_to_string failure))))
 ;;
 
-let append_file_unix (path : string) (content : string) : unit =
-  append_file_unix_with_io
-    ~io:Fd_append_whole.unix_io
-    ~start:Fd_append_whole.Anywhere
-    path
-    content
+let append_lines_unix path lines =
+  append_lines_unix_with_io ~io:Fd_append_whole.unix_io path lines
 ;;
 
-let append_lines_unix (path : string) (lines : string) : unit =
-  append_file_unix_with_io
-    ~io:Fd_append_whole.unix_io
-    ~start:Fd_append_whole.At_line_start
-    path
-    lines
-;;
-
-let append_file_unix_with_io_for_testing = append_file_unix_with_io
+let append_lines_unix_with_io_for_testing = append_lines_unix_with_io
 
 let mkdir_p_unix (path : string) : unit =
   let require_directory p =

@@ -120,7 +120,7 @@ let test_read_entries_is_chronological_and_drops_corrupt_rows () =
           Filename.concat month_dir (Sys.readdir month_dir).(0)
         | _ -> fail "expected exactly one month directory"
       in
-      Fs_compat.append_file day_file ({|{"not":"an audit entry"}|} ^ "\n");
+      Fs_compat.append_lines day_file ({|{"not":"an audit entry"}|} ^ "\n");
       let entries = Audit_log.read_entries ~n:10 config in
       check (list (float 0.001)) "oldest first"
         [ 100.0; 200.0; 300.0 ]
@@ -145,7 +145,7 @@ let sole_audit_day_file config =
   | _ -> fail "expected exactly one month directory"
 
 let append_undecodable_row config label =
-  Fs_compat.append_file
+  Fs_compat.append_lines
     (sole_audit_day_file config)
     (Printf.sprintf {|{"not":"an audit entry","label":%S}|} label ^ "\n")
 
@@ -498,14 +498,14 @@ let test_cached_day_file_tracks_appends_replacements_and_truncation () =
       check (list (float 0.001)) "warm cached read" [ 111.0; 222.0 ]
         (List.map (fun (e : Audit_log.audit_entry) -> e.timestamp) warm);
       (* Settled external append with unterminated line, then completion + newline. *)
-      Fs_compat.append_file day_file (row_json 300.0 "keeper-a");
+      Test_file_fixture.append_bytes day_file (row_json 300.0 "keeper-a");
       settle ();
       let with_unterminated =
         Audit_log.read_entries_matching ~n:10 ~keep:(fun _ -> true) config
       in
       check (list (float 0.001)) "unterminated trailing row is observed" [ 111.0; 222.0; 300.0 ]
         (List.map (fun (e : Audit_log.audit_entry) -> e.timestamp) with_unterminated);
-      Fs_compat.append_file day_file ("\n" ^ row_json 400.0 "keeper-a" ^ "\n");
+      Test_file_fixture.append_bytes day_file ("\n" ^ row_json 400.0 "keeper-a" ^ "\n");
       settle ();
       let after_complete =
         Audit_log.read_entries_matching ~n:10 ~keep:(fun _ -> true) config
@@ -587,7 +587,7 @@ let test_settled_tail_stamp_tracks_mutations_and_corrupt_rows () =
         (Option.is_some stamp2 && stamp1 <> stamp2);
       (* Corrupt row suppresses settled_tail_stamp so error logging is never skipped. *)
       let day_file = sole_audit_day_file config in
-      Fs_compat.append_file day_file "{\"timestamp\":400.0}\n";
+      Fs_compat.append_lines day_file "{\"timestamp\":400.0}\n";
       settle ();
       ignore (Audit_log.read_entries_matching ~n:10 ~keep:(fun _ -> true) config);
       check bool "corrupt row forces None stamp" true

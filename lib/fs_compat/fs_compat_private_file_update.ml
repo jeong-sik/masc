@@ -519,7 +519,7 @@ let read_jsonl_rows_end fd =
 ;;
 
 (* The caller holds the path mutex, which the other appenders here also take
-   ([append_file], [append_jsonl], [update_private_file_durable_locked_result]),
+   ([append_lines], [append_jsonl], [update_private_file_durable_locked_result]),
    and the exclusive [lockf], which every durable writer in another process
    takes. No such writer is in the file while it is cut back to [rows_end] and
    fsynced; a writer in another process that takes neither lock is not

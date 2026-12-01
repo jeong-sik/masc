@@ -1089,7 +1089,7 @@ beanie = %d
     let account = require_ok Candle_shop.error_to_string (Candle_shop.account ~now:Time_compat.now ~base_path ~keeper:owner) in
     check int "equipping spends no Candle" 800 account.balance_milli;
     check bool "reset preserves purchase ownership" true (List.mem item account.owned_items);
-    Fs_compat.append_file (Candle_ledger.path ~base_path) "{partial";
+    Test_file_fixture.append_bytes (Candle_ledger.path ~base_path) "{partial";
     let corrupt = ledger_bytes () in
     check int "unreadable ledger refuses a cached portrait" 503 (get ~router (path ~size:"160" keeper)).status;
     check int "unreadable ledger refuses a cached portrait" 503 (get ~router (path ~size:"96" keeper)).status;

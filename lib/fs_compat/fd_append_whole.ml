@@ -84,10 +84,6 @@ let unix_io =
   }
 ;;
 
-type start =
-  | Anywhere
-  | At_line_start
-
 type not_rolled_back =
   | Not_a_regular_file
   | Changed_by_another_writer of
@@ -155,23 +151,20 @@ type before =
    reads pass over an empty line; a reader that splits the file into lines
    itself has to as well. The length is read again so that a failed write is
    taken back from the end the file has now. *)
-let observe_once ~io ~start fd =
+let observe_once ~io fd =
   let size = io.end_offset fd in
-  match start with
-  | Anywhere -> { size; may_end_mid_line = false }
-  | At_line_start ->
-    if size = 0
-    then { size; may_end_mid_line = false }
-    else (
-      match io.last_byte fd ~size with
-      | Some byte -> { size; may_end_mid_line = not (Char.equal byte '\n') }
-      | None ->
-        let size = io.end_offset fd in
-        { size; may_end_mid_line = size > 0 })
+  if size = 0
+  then { size; may_end_mid_line = false }
+  else (
+    match io.last_byte fd ~size with
+    | Some byte -> { size; may_end_mid_line = not (Char.equal byte '\n') }
+    | None ->
+      let size = io.end_offset fd in
+      { size; may_end_mid_line = size > 0 })
 ;;
 
-let observe ~io ~start fd =
-  match retrying_eintr (fun () -> observe_once ~io ~start fd) with
+let observe ~io fd =
+  match retrying_eintr (fun () -> observe_once ~io fd) with
   | Ok before -> Ok before
   | Error (error, function_name, argument) ->
     Error (End_unreadable { error; function_name; argument })
@@ -209,8 +202,8 @@ let roll_back ~io ~fd ~size_before ~bytes =
     attempt ~truncate_interrupted:false)
 ;;
 
-let append_to_regular_file ~io ~start fd content =
-  match observe ~io ~start fd with
+let append_to_regular_file ~io fd content =
+  match observe ~io fd with
   | Error failure -> Error failure
   | Ok before ->
     let bytes = if before.may_end_mid_line then "\n" ^ content else content in
@@ -235,12 +228,12 @@ let append_to_stream ~io fd content =
     Error (Write_failed { write_failure; rollback })
 ;;
 
-let run ~io ~start target content =
+let run ~io target content =
   if String.equal content ""
   then Ok ()
   else (
     match target with
-    | Regular_file fd -> append_to_regular_file ~io ~start fd content
+    | Regular_file fd -> append_to_regular_file ~io fd content
     | Stream fd -> append_to_stream ~io fd content)
 ;;
 

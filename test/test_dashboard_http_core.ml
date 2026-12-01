@@ -3426,7 +3426,7 @@ beanie = 200
   check bool "equipment refresh does not rebuild cached mission metadata" true
     ((Server_dashboard_http_core.snapshot (Server_dashboard_http_core.mission_cache ~state)).json = mission_source);
   let ledger = Candle_ledger.path ~base_path in
-  Fs_compat.append_file ledger "{partial";
+  Test_file_fixture.append_bytes ledger "{partial";
   let corrupt = Fs_compat.load_file ledger in
   check bool "unreadable authority refuses prepared HTTP bytes" true
     (match Surface.dashboard_execution_cached_http_response (context ()) with

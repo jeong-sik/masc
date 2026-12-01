@@ -94,6 +94,8 @@ flowchart LR
 
 고르지 않은 id 와 slug 는 404 다. 첨부의 `/meta` 와 Ephemeral 첨부는 없다.
 
+첨부는 저장한 bytes 를 그대로 준다. byte `Range` 는 받고, query 로 크기·형식·poster 를 바꾸지 않는다. 밖의 구성원이 원본에서 이미지·영상 변환을 돌리지 않게 하려는 것이다. 원본은 첨부의 metadata 를 먼저 읽고, 그 id 의 Durable 첨부가 없으면 Board 를 찾지 않고 404 다. 있으면 Board 를 먼저 찾고, 없으면 고른 wiki 쪽을 읽는다.
+
 ### 3.3 거르기와 싣는 칸
 
 - 응답 encoder 는 `Shared_post`, `Shared_page`, `Shared_artifact`, `Shared_attachment` 만 받는다. 이 타입은 고른 것과 원본 값을 받는 함수만 만든다. 거르지 않은 값은 응답에 실을 수 없다.
@@ -176,6 +178,8 @@ artifacts = []       # artifact id
 - 고른 글이 고르지 않은 것을 옮겨 적었거나 이름을 적었으면 그 글자는 보인다.
 - 글 작성자로 Keeper 이름이 보인다.
 - artifact 안에서만 가리키는 첨부는 열리지 않는다. 그 그림은 비어 보인다.
+- Board 는 글과 댓글의 `attachment_ids` 를 검증하지 않는다. 고른 hearth 에 글이나 댓글을 쓰는 이는 digest 를 아는 Durable 첨부를 달아 보이게 할 수 있다.
+- wiki 쪽의 media 가운데 첨부 저장소에 없는 것(옛 media 저장소)은 열리지 않는다.
 - 원본이 꺼지면 구성원 화면의 공유 기록이 보이지 않는다.
 - `shared_source` 가 있으면 지금 service 자격도 읽는 `/api/v1/dashboard/board`·wiki 가 `Member_read` 로 올라간다. service 는 403 이므로 기존에 service 자격으로 이 경로를 읽던 소비자는 끊긴다. 의도된 변화다.
 

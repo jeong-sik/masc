@@ -23,11 +23,9 @@ export const nowSecondsSignal = ticker.signal
 
 /**
  * Reference-counted hook: while at least one component using this hook
- * is mounted, a single shared interval updates `nowSecondsSignal` every
- * 5 s.  When the last consumer unmounts the interval stops.
- *
- * Pause-aware callers should still gate via their own visibility logic
- * (the ticker keeps running regardless of `document.visibilityState`).
+ * is mounted and the tab is visible, a single shared interval updates
+ * `nowSecondsSignal` every 5 s. Pauses at 0 Hz while `document.hidden` is true
+ * and snaps back to the current clock in one batch on visibility restore.
  */
 export const useNowSecondsTicker = ticker.use
 

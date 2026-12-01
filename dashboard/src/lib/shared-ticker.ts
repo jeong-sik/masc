@@ -1,12 +1,10 @@
-// Refcounted shared interval factory.
+// Refcounted, visibility-aware shared interval factory.
 //
-// Both `now-signal.ts` (5 s wall-clock for elapsed-duration displays)
-// and `components/common/time-ago.ts` (30 s relative-clock for
-// `<TimeAgo />`) had near-identical boilerplate: a module-level
-// `signal<number>`, a `setInterval` armed on first consumer mount,
-// cleared on last unmount, plus the two helper functions and the SSR
-// `typeof window === 'undefined'` guard.  This factory captures that
-// shape once so both files are ~10 LOC instead of ~25 each.
+// `now-signal.ts` (1 s & 5 s wall-clock for elapsed-duration displays) and
+// `components/common/time-ago.ts` (30 s relative-clock for `<TimeAgo />`)
+// share one visibility listener: intervals pause at 0 Hz while `document.hidden`
+// is true and snap all active tickers back to the current clock inside a single
+// Preact `batch()` when the tab becomes visible again.
 //
 // Returns a `signal` (callers `.value` it from render) and a `use()`
 // hook (callers call it from a component to participate in refcounting).
@@ -14,12 +12,39 @@
 // again when the interval starts, so a consumer that mounts after an idle
 // stretch does not render the moment the last consumer left.
 
-import { signal, type Signal } from '@preact/signals'
+import { batch, signal, type Signal } from '@preact/signals'
 import { useEffect } from 'preact/hooks'
 
 export interface SharedTicker {
   signal: Signal<number>
   use: (active?: boolean) => void
+}
+
+interface ManagedTicker {
+  pause(): void
+  resume(): void
+}
+
+const activeTickers = new Set<ManagedTicker>()
+let visibilityGuardInstalled = false
+
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden === true
+}
+
+function ensureVisibilityGuard(): void {
+  if (visibilityGuardInstalled || typeof document === 'undefined') return
+  visibilityGuardInstalled = true
+  document.addEventListener('visibilitychange', () => {
+    if (activeTickers.size === 0) return
+    if (isDocumentHidden()) {
+      for (const ticker of activeTickers) ticker.pause()
+    } else {
+      batch(() => {
+        for (const ticker of activeTickers) ticker.resume()
+      })
+    }
+  })
 }
 
 export function createSharedTicker(
@@ -30,22 +55,43 @@ export function createSharedTicker(
   let timerId: number | null = null
   let consumerCount = 0
 
-  function start(): void {
-    if (timerId != null) return
-    if (typeof window === 'undefined') return
-    // The value stood still while nothing was mounted. Read the clock now, or
-    // the first consumer shows that old moment until the first tick.
-    sig.value = initialValue()
-    timerId = window.setInterval(() => {
-      sig.value = initialValue()
-    }, intervalMs)
-  }
-
-  function stop(): void {
+  function clearTimer(): void {
     if (timerId == null) return
     if (typeof window === 'undefined') return
     window.clearInterval(timerId)
     timerId = null
+  }
+
+  function armTimer(): void {
+    if (timerId != null) return
+    if (typeof window === 'undefined') return
+    if (isDocumentHidden()) return
+    // Refresh the clock immediately on start/resume so consumers never render
+    // a stale timestamp captured before an idle or hidden-tab stretch.
+    sig.value = initialValue()
+    timerId = window.setInterval(() => {
+      if (isDocumentHidden()) {
+        clearTimer()
+        return
+      }
+      sig.value = initialValue()
+    }, intervalMs)
+  }
+
+  const managed: ManagedTicker = {
+    pause: clearTimer,
+    resume: armTimer,
+  }
+
+  function start(): void {
+    ensureVisibilityGuard()
+    activeTickers.add(managed)
+    armTimer()
+  }
+
+  function stop(): void {
+    activeTickers.delete(managed)
+    clearTimer()
   }
 
   function use(active = true): void {

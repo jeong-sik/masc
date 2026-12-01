@@ -221,7 +221,14 @@ export class ResourceCache {
 
     if (cur.kind === 'value' && !cur.stale) {
       entry.state.value = { ...cur, stale: true }
-    } else if (cur.kind !== 'value' && cur.kind !== 'loading') {
+    } else if (
+      cur.kind === 'failed'
+      || ((cur.kind === 'absent' || cur.kind === 'unreported')
+        && (reason === 'manual' || reason === 'mount'))
+    ) {
+      // Background `sse` / `route` refreshes preserve `absent` / `unreported`
+      // until the new response resolves, avoiding absent -> loading -> absent
+      // spinner flashes on empty queues.
       entry.state.value = observedLoading<T>()
     }
 
@@ -270,6 +277,14 @@ export class ResourceCache {
         const stillCurrentGen = fetchGen === entry.invalidationGen
         if (result.ok) {
           const ts = this.now()
+          const prev = entry.state.peek()
+          if (result.value === null && prev.kind === 'absent' && prev.reason === undefined) {
+            if (stillCurrentGen) {
+              entry.updatedAt = ts
+              entry.invalidated = false
+            }
+            return prev
+          }
           const next: Observed<T> = result.value === null
             ? observedAbsent<T>()
             : observedValue<T>(result.value, ts, !stillCurrentGen)
@@ -284,6 +299,14 @@ export class ResourceCache {
           return entry.state.peek()
         }
         if (result.error.kind === 'not_found') {
+          const prev = entry.state.peek()
+          if (prev.kind === 'absent' && prev.reason === result.error.message) {
+            if (stillCurrentGen) {
+              entry.updatedAt = this.now()
+              entry.invalidated = false
+            }
+            return prev
+          }
           const next = observedAbsent<T>(result.error.message)
           if (stillCurrentGen) {
             entry.updatedAt = this.now()

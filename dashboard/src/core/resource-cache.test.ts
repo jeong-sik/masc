@@ -218,4 +218,46 @@ describe('core/resource-cache & Observed<T>', () => {
     expect(runs).toBe(3)
     dispose()
   })
+
+  it('preserves absent state during background sse/route refreshes without flashing loading', async () => {
+    await cache.fetch<string>('queue:empty', async () => ok(null), {
+      ttlMs: 30_000,
+      topics: ['queue'],
+      reason: 'mount',
+    })
+    const sig = cache.observe<string>('queue:empty')
+    expect(sig.value.kind).toBe('absent')
+
+    const seenKinds: string[] = []
+    const dispose = effect(() => {
+      seenKinds.push(sig.value.kind)
+    })
+    expect(seenKinds).toEqual(['absent'])
+
+    // Background SSE invalidation + refetch that stays absent must emit ZERO loading flash or extra signal churn
+    cache.invalidateTopic('queue')
+    let resolveBg!: (v: ReturnType<typeof ok<string | null>>) => void
+    const bg = cache.fetch<string>(
+      'queue:empty',
+      () => new Promise<ReturnType<typeof ok<string | null>>>((r) => { resolveBg = r }),
+      { ttlMs: 30_000, topics: ['queue'], reason: 'sse' },
+    )
+    expect(sig.value.kind).toBe('absent')
+    resolveBg(ok(null))
+    await bg
+    expect(seenKinds).toEqual(['absent'])
+
+    // Explicit manual refresh still transitions to loading honestly
+    let resolveManual!: (v: ReturnType<typeof ok<string | null>>) => void
+    const manual = cache.fetch<string>(
+      'queue:empty',
+      () => new Promise<ReturnType<typeof ok<string | null>>>((r) => { resolveManual = r }),
+      { ttlMs: 30_000, topics: ['queue'], reason: 'manual' },
+    )
+    expect(sig.value.kind).toBe('loading')
+    resolveManual(ok('item-1'))
+    await manual
+    expect(seenKinds).toEqual(['absent', 'loading', 'value'])
+    dispose()
+  })
 })

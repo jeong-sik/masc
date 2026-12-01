@@ -40,3 +40,15 @@ val replay :
     frames the live adapter wrote under the same redaction. The caller passes
     the redaction it has now: a secret registered for the keeper after the
     turn is redacted here and was not on the live wire. *)
+
+val open_item_ends :
+  ?base_path:string ->
+  redact_text:(string -> string) ->
+  timestamp:float ->
+  Keeper_chat_event_log.journaled_event list ->
+  Ag_ui.event list
+(** The ends of the items the projection of every entry leaves open, stamped
+    [timestamp], in the order a turn's end closes them. A turn that wrote no
+    end -- its process stopped and a restart requeued it -- leaves its items
+    open; they close before the run's end (RFC-agui-1-0-conformance D2
+    「끊긴 item」). [[]] when every item closed. *)

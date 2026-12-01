@@ -2,13 +2,16 @@
    (RFC-agui-1-0-conformance D1 「순서 시험」). Each case is an operation's
    journal and its settled record. The response is what the server writes
    to a client that attaches after the operation settled: the head, the
-   whole journal through the replay projection, then the run's end from
-   the record, put together by the route's own handler
-   (Server_routes_http_keeper_stream.For_testing.serve_accepted_chat).
+   whole journal through the replay projection, then the ends of the items
+   the journal left open and the run's end from the record. The route's own
+   functions put it together (Server_routes_http_keeper_stream.For_testing:
+   journal_replay_frames, operation_run_close, serve_accepted_chat).
 
-   The journals are written by hand from Agui_turn_events, in the order the
-   route publishes a turn. Every entry goes through the journal codec first,
-   so the replay reads what the journal file would hold. *)
+   Agui_turn_events supplies the turn rows relevant to frame order. These
+   cases omit silent rows and other route diagnostics, so journal positions
+   are specific to each fixture. The route reads the resulting journal file
+   under a fresh base path. Failed operations use the journal's settlement
+   writer to append their operation-level error after the turn error. *)
 
 module E = Masc.Keeper_chat_events
 module Op = Keeper_chat_operation
@@ -21,18 +24,20 @@ type case =
   | Continuation_two_turns
   | Cancelled_in_queue
   | Cancelled_after_gate_turn
+  | Cancelled_after_cut_turn
   | Provider_retry
   | Failed_in_turn
 
 let all =
   [ One_turn; Continuation_two_turns; Cancelled_in_queue; Cancelled_after_gate_turn
-  ; Provider_retry; Failed_in_turn ]
+  ; Cancelled_after_cut_turn; Provider_retry; Failed_in_turn ]
 
 let name = function
   | One_turn -> "one_turn"
   | Continuation_two_turns -> "continuation_two_turns"
   | Cancelled_in_queue -> "cancelled_in_queue"
   | Cancelled_after_gate_turn -> "cancelled_after_gate_turn"
+  | Cancelled_after_cut_turn -> "cancelled_after_cut_turn"
   | Provider_retry -> "provider_retry"
   | Failed_in_turn -> "failed_in_turn"
 
@@ -83,6 +88,27 @@ let turns case : (turn_context -> E.keeper_chat_event list) list =
           ]
         @ turn_end ctx ~text_scope:None Awaiting_gate)
     ]
+  | Cancelled_after_cut_turn ->
+    (* The process stops inside a tool call's arguments, so the turn writes
+       no end. The restart puts the operation back in the queue (its native
+       call was active), and a cancel settles it there
+       (keeper_chat_operation_store.ml settle_running_without_executor_with_journal_terminal). *)
+    let occurrence = occurrence ~scope:1 in
+    [ (fun ctx ->
+        connected
+        @ [ E.Agent_core_stream_message_start
+              { content_generation = Some ctx.generation
+              ; stream_scope = 1
+              ; provider_message_id = provider_message_id 1
+              ; model = "claude-fixture"
+              ; usage = None
+              }
+          ]
+        @ text ctx ~scope:1 [ "Reading the file." ]
+        @ [ E.Tool_call_start { occurrence; tool_call_id = Some "toolu_cat"; tool_call_name = "shell" }
+          ; E.Tool_call_args { occurrence; tool_call_id = Some "toolu_cat"; delta = "{\"cmd\":\"ca" }
+          ])
+    ]
   | Provider_retry ->
     [ (fun ctx ->
         connected
@@ -127,13 +153,15 @@ let turns case : (turn_context -> E.keeper_chat_event list) list =
         @ turn_end ctx ~text_scope:None (Turn_error "provider stream ended early"))
     ]
 
-let completed_at entries = first_ts +. (journal_tick *. Float.of_int (List.length entries + 1))
+let entry_ts seq = first_ts +. (journal_tick *. Float.of_int seq)
+let completed_at events = entry_ts (List.length events + 1)
 
 let settled case ~completed_at : Op.state =
   match case with
   | One_turn | Continuation_two_turns | Provider_retry ->
     Succeeded { completed_at; outcome_ref = "outcome-fixture" }
-  | Cancelled_in_queue | Cancelled_after_gate_turn -> Cancelled { completed_at }
+  | Cancelled_in_queue | Cancelled_after_gate_turn | Cancelled_after_cut_turn ->
+    Cancelled { completed_at }
   | Failed_in_turn ->
     Failed
       { completed_at
@@ -147,28 +175,49 @@ let wire_state : Op.state -> W.operation_state = function
   | Failed _ -> Failed
   | Cancelled _ -> Cancelled
 
-(* The journal of [case], each entry read back through the codec. *)
-let journal ~run_id case =
-  let events =
-    List.fold_left
-      (fun (events, absolute_turn) turn ->
-        let ctx =
-          { run_id; operation_id = operation_id_text; generation = List.length events; absolute_turn }
-        in
-        events @ (E.Run_started { run_id; thread_id } :: turn ctx), absolute_turn + 1)
-      ([], 1) (turns case)
-    |> fst
-  in
+(* The journal events of [case], from seq 0. *)
+let journal_events ~run_id case =
   List.fold_left
-    (fun acc event ->
-      let* entries = acc in
-      let seq = List.length entries in
-      let* event =
-        Masc.Keeper_chat_event_log.keeper_chat_event_of_json
-          (Masc.Keeper_chat_event_log.keeper_chat_event_to_json event)
+    (fun (events, absolute_turn) turn ->
+      let ctx =
+        { run_id; operation_id = operation_id_text; generation = List.length events; absolute_turn }
       in
-      Ok (entries @ [ { Masc.Keeper_chat_event_log.seq; ts = first_ts +. (journal_tick *. Float.of_int seq); event } ]))
-    (Ok []) events
+      events @ (E.Run_started { run_id; thread_id } :: turn ctx), absolute_turn + 1)
+    ([], 1) (turns case)
+  |> fst
+
+(* Writes [events] to the operation's journal under [base_path]. *)
+let write_journal ~base_path (operation : Op.t) events =
+  let module Journal = Masc.Keeper_chat_event_log in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name
+      ~operation_id:operation_id_text () in
+  let* _ =
+    List.fold_left
+      (fun acc event ->
+        let* seq = acc in
+        let* () = Journal.append_result journal ~seq ~ts:(entry_ts seq) event in
+        Ok (seq + 1))
+      (Ok 0) events
+  in
+  match operation.state with
+  | Failed { completed_at; failure } ->
+    let segment =
+      Journal.Operation_settlement { operation_id = operation.operation_id; completed_at } in
+    Journal.record_terminal_error ~segment journal ~ts:completed_at
+      ~message:(Op.public_failure_message failure.kind)
+    |> Result.map ignore
+  | Queued | Running _ | Succeeded _ | Cancelled _ -> Ok ()
+
+(* A fresh directory for one response's journal, removed after [f]. *)
+let with_base_path f =
+  let base_path = Filename.temp_dir "agui-responses-" "" in
+  let rec remove path =
+    if Sys.is_directory path then (
+      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+      Sys.rmdir path)
+    else Sys.remove path
+  in
+  Fun.protect ~finally:(fun () -> remove base_path) (fun () -> f base_path)
 
 let operation operation_id state : (Op.t, string) result =
   let source = `Assoc [ "thread_id", `String thread_id ] in
@@ -191,8 +240,8 @@ let operation operation_id state : (Op.t, string) result =
 let response case : (string, string) result =
   let* operation_id = Keeper_operation_id.of_string operation_id_text in
   let run_id = Masc.Keeper_chat_operation_batch.run_id operation_id in
-  let* entries = journal ~run_id case in
-  let* operation = operation operation_id (settled case ~completed_at:(completed_at entries)) in
+  let events = journal_events ~run_id case in
+  let* operation = operation operation_id (settled case ~completed_at:(completed_at events)) in
   let head =
     Ag_ui.chat_event_to_sse
       (Ag_ui.run_started ~timestamp:first_ts ~thread_id ~run_id
@@ -204,18 +253,21 @@ let response case : (string, string) result =
            }
          ())
   in
-  let replay =
-    Server_keeper_chat_replay.replay ~redact_text:Fun.id ~resume:Whole_turn entries
-  in
   let written = Buffer.create 4096 in
-  let ending =
+  let* ending =
     Eio_main.run (fun _env ->
-      let queue = Server_sse_pump.Queue.create ~max_queued_events:64 in
-      Stream.For_testing.serve_accepted_chat
-        ~send:(fun bytes -> Buffer.add_string written bytes; Server_sse_response.Written)
-        ~closed:Eio.Fiber.await_cancel ~queue ~head_frame:head
-        ~replay:(fun () -> replay)
-        ~run_end:(fun () -> Stream.For_testing.operation_run_end ~keeper_name operation))
+      with_base_path (fun base_path ->
+        let* () = write_journal ~base_path operation events in
+        let queue = Server_sse_pump.Queue.create ~max_queued_events:64 in
+        Ok
+          (Stream.For_testing.serve_accepted_chat
+             ~send:(fun bytes -> Buffer.add_string written bytes; Server_sse_response.Written)
+             ~closed:Eio.Fiber.await_cancel ~queue ~head_frame:head
+             ~replay:(fun () ->
+               Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
+                 ~operation_id:operation_id_text ~resume:Whole_turn)
+             ~run_end:(fun () ->
+               Stream.For_testing.operation_run_close ~base_path ~keeper_name operation))))
   in
   match ending with
   | Some Finished -> Ok (Buffer.contents written)

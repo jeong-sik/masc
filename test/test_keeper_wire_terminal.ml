@@ -1143,6 +1143,77 @@ let test_a_queue_cancel_sends_each_member_its_cancelled_end () =
        ( json |> member "operation_id" |> to_string
        , json |> member "ag_ui_event" |> member "outcome" |> member "type" |> to_string )))
 
+(* A turn whose process stopped wrote no end. The restart requeued its
+   operation (its native call was active) and a cancel settled it in the
+   queue. Every path that ends the run closes that turn's open items first,
+   without positions, in the order a turn's end closes them, then sends the
+   run's end: the queue-cancel hook to live sinks and observers, the
+   heartbeat, and the end after a replay (RFC-agui-1-0-conformance D2
+   「끊긴 item」). *)
+let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
+  with_workspace @@ fun base_path ->
+  let operation_id = "op-cut-turn" in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+  let occurrence : Events.tool_stream_occurrence =
+    { stream_scope = 1; provider_message_id = Some "msg_1"; block_index = 1 }
+  in
+  List.iteri
+    (fun seq event -> Journal.append journal ~seq ~ts:(1. +. Float.of_int seq) event)
+    [ Events.Run_started
+        { run_id = "keeper-operation-run-" ^ operation_id; thread_id = "keeper:" ^ keeper_name }
+    ; Events.Text_delta { text = "Reading"; response = Events.Unobserved_scope (Some 1) }
+    ; Events.Tool_call_start
+        { occurrence; tool_call_id = Some "toolu_cat"; tool_call_name = "shell" }
+    ];
+  let operation =
+    operation_record keeper_name (op_id operation_id) (Cancelled { completed_at = 44. })
+  in
+  let closing = [ "TEXT_MESSAGE_END"; "TOOL_CALL_END"; "RUN_FINISHED" ] in
+  let observed = ref [] in
+  let sub_id = "test-cut-turn-observer" in
+  Sse.subscribe_external ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
+  let received, sink = collect_sink () in
+  let unregister =
+    Stream.For_testing.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+  in
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) (fun () ->
+    Stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
+      ~operations:[ operation ]);
+  check (list (pair string string)) "live: the item ends, then the run's end, no positions"
+    (List.map (fun kind -> "-", kind) closing) (received_frames received);
+  let open Yojson.Safe.Util in
+  check (list string) "observers: the same frames" closing
+    (observer_op_events ~keeper_name !observed
+     |> List.map (fun json -> kind_of_json (json |> member "ag_ui_event")));
+  check bool "the item ends are not journaled" true
+    (match Journal.read_journal_path_result
+             (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id) with
+     | Ok entries -> List.length entries = 3
+     | Error _ -> false);
+  let queued = ref [] in
+  ignore
+    (Stream.For_testing.keeper_chat_idle ~operation:(fun () -> Some operation)
+       ~run_close:(Stream.For_testing.operation_run_close ~base_path ~keeper_name)
+       ~queue_run_end:(fun close -> queued := close :: !queued)
+     : Server_sse_response.idle);
+  (match !queued with
+   | [ { Stream.For_testing.item_ends; run_end } ] ->
+     check (list string) "heartbeat: the same frames" closing
+       (List.map kind (item_ends @ [ run_end ]))
+   | queued -> failf "the heartbeat queued %d ends" (List.length queued));
+  match Stream.For_testing.operation_run_close ~base_path ~keeper_name operation with
+  | None -> fail "a cancelled record has an end"
+  | Some close ->
+    (match Stream.For_testing.keeper_chat_step ~replayed:(Hashtbl.create 1) (Run_end close) with
+     | Send_last frames ->
+       check (list string) "after a replay: the same frames, in one last write" closing
+         (String.split_on_char '\n' frames
+          |> List.filter_map (fun line ->
+            if String.starts_with ~prefix:"data: " line then
+              Some (kind_of_json (Yojson.Safe.from_string (String.sub line 6 (String.length line - 6))))
+            else None))
+     | Skip | Send _ | Stop -> fail "a run's end is the stream's last write")
+
 let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   with_workspace @@ fun base_path ->
   let keeper_name = "connector-live" in
@@ -1475,6 +1546,8 @@ let () =
             test_a_succeeded_settlement_sends_run_finished
         ; test_case "a queue cancel sends each member its cancelled end" `Quick
             test_a_queue_cancel_sends_each_member_its_cancelled_end
+        ; test_case "a cancel after a cut turn closes its items first" `Quick
+            test_a_cancel_after_a_cut_turn_closes_its_items_first
         ; test_case "settle sends the record's end when the journal reads no frame" `Quick
             test_settle_sends_the_record_end_when_the_journal_reads_no_frame
         ; test_case "settle persists without audience" `Quick

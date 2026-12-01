@@ -51,3 +51,8 @@ val project :
   t ->
   Keeper_chat_events.keeper_chat_event ->
   t * (Chat_frame_position.t * Ag_ui.event) list
+
+val close_open_items : timestamp:float -> t -> t * Ag_ui.event list
+(** The ends of every item [t] holds open, in the order a turn's end closes
+    them: reasoning, the message, then tool calls in the order they started.
+    The frames have no position: they are not any journal event's. *)

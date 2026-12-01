@@ -3326,16 +3326,16 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
   | execution -> execution
 ;;
 
-let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
+(* What [frames] makes of an operation's journal under the keeper's
+   redaction now, or [] after a warning naming [reader] when the journal
+   cannot be read or [frames] raises. A missing journal is an operation with
+   nothing journaled yet, and is silent. Never raises but for cancellation. *)
+let from_journal ~base_path ~keeper_name ~operation_id ~reader frames =
   let path =
     Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name ~operation_id
   in
   let skipped detail =
-    Log.Keeper.warn
-      "keeper chat replay skipped operation=%s since_seq=%s: %s"
-      operation_id
-      (Server_keeper_chat_replay.resume_to_string resume)
-      detail;
+    Log.Keeper.warn "keeper chat %s skipped operation=%s: %s" reader operation_id detail;
     []
   in
   match Keeper_chat_event_log.read_journal_path_result path with
@@ -3346,15 +3346,18 @@ let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
   | Ok entries ->
     (match
        let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-       Server_keeper_chat_replay.replay
-         ~base_path
-         ~redact_text:(Keeper_secret_redaction.redact_text redaction)
-         ~resume
-         entries
+       frames ~redact_text:(Keeper_secret_redaction.redact_text redaction) entries
      with
      | frames -> frames
      | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
      | exception exn -> skipped (Printexc.to_string exn))
+;;
+
+let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
+  from_journal ~base_path ~keeper_name ~operation_id
+    ~reader:("replay since_seq=" ^ Server_keeper_chat_replay.resume_to_string resume)
+    (fun ~redact_text entries ->
+      Server_keeper_chat_replay.replay ~base_path ~redact_text ~resume entries)
 ;;
 
 (* The thread every Keeper chat run names: the one the response head names. *)
@@ -3365,20 +3368,46 @@ let keeper_thread_id keeper_name = "keeper:" ^ keeper_name
    Cancelled, RUN_ERROR with the record's public failure for Failed, stamped
    with the completion time. The record holds no seq, so the frame has no
    position. [None] while the operation can still run, deferred or not. *)
-let operation_run_end ~keeper_name (operation : Keeper_chat_operation.t) =
+let settled_run_end ~keeper_name (operation : Keeper_chat_operation.t) =
   let run_finished ~completed_at outcome =
     Ag_ui.run_finished ~timestamp:completed_at ~thread_id:(keeper_thread_id keeper_name)
       ~run_id:(Keeper_chat_operation_batch.run_id operation.operation_id) ~outcome ()
   in
   match operation.state with
   | Queued | Running _ -> None
-  | Succeeded { completed_at; _ } -> Some (run_finished ~completed_at Run_succeeded)
-  | Cancelled { completed_at } -> Some (run_finished ~completed_at Run_cancelled)
+  | Succeeded { completed_at; _ } -> Some (completed_at, run_finished ~completed_at Run_succeeded)
+  | Cancelled { completed_at } -> Some (completed_at, run_finished ~completed_at Run_cancelled)
   | Failed { completed_at; failure } ->
     Some
-      (Ag_ui.run_error ~timestamp:completed_at
-         ~message:(Keeper_chat_operation.public_failure_message failure.kind)
-         ~code:(Keeper_chat_operation.failure_kind_to_string failure.kind) ())
+      ( completed_at
+      , Ag_ui.run_error ~timestamp:completed_at
+          ~message:(Keeper_chat_operation.public_failure_message failure.kind)
+          ~code:(Keeper_chat_operation.failure_kind_to_string failure.kind) () )
+
+let operation_run_end ~keeper_name operation =
+  Option.map snd (settled_run_end ~keeper_name operation)
+
+(* The frames that end an operation's run (RFC-agui-1-0-conformance D2
+   「끊긴 item」): the ends of the items its journal left open, then the run's
+   end from the record, both stamped with the completion time. A turn whose
+   process stopped wrote no end; the restart puts the operation back in the
+   queue when its native call was active, and a cancel can settle it there
+   with that turn's items open. [None] while the operation can still run. *)
+type run_close = { item_ends : Ag_ui.event list; run_end : Ag_ui.event }
+
+let operation_run_close ~base_path ~keeper_name (operation : Keeper_chat_operation.t) =
+  Option.map
+    (fun (completed_at, run_end) ->
+      let item_ends =
+        from_journal ~base_path ~keeper_name
+          ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation.operation_id)
+          ~reader:"run end item close"
+          (fun ~redact_text entries ->
+            Server_keeper_chat_replay.open_item_ends ~base_path ~redact_text
+              ~timestamp:completed_at entries)
+      in
+      { item_ends; run_end })
+    (settled_run_end ~keeper_name operation)
 
 (* What the settlement adds to the wire of one operation, in order. A failure
    it wrote to the journal goes as the frames replay projects at that seq:
@@ -3398,7 +3427,11 @@ let publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq
     |> List.iter (fun ((position : Chat_frame_position.t), event) ->
       if Int.equal position.seq seq then publish (Some position) event))
     turn_failure_seq;
-  Option.iter (publish None) (operation_run_end ~keeper_name operation)
+  Option.iter
+    (fun { item_ends; run_end } ->
+      List.iter (publish None) item_ends;
+      publish None run_end)
+    (operation_run_close ~base_path ~keeper_name operation)
 
 (* The Owner supplies the committed batch. Looking it up through admission
    here would fail during shutdown and re-enter the actor while it is settling.
@@ -3441,11 +3474,12 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
 ;;
 
 (* A queue cancel runs no turn, so it journals nothing and has no failure to
-   project. A queued operation is fresh or a continuation put back in the
-   queue, and a continuation's last turn wrote its end (Run_finished or
-   Event_error) before it went back, so no item is open. Each cancelled
-   member's response and observers get only the run's end its record builds
-   (RUN_FINISHED, outcome cancelled). *)
+   project. A queued operation is fresh, a continuation whose last turn wrote
+   its end (Run_finished or Event_error) before it went back, or one a
+   restart put back while its native call was active, whose cut turn wrote
+   no end. Each cancelled member's response and observers get the ends of the
+   items its journal left open, then RUN_FINISHED with outcome cancelled
+   (operation_run_close). *)
 let on_queued_operation_cancelled ~base_path ~keeper_name ~operations =
   List.iter
     (publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq:None)
@@ -3500,12 +3534,12 @@ let live_event_is_new ~replayed = function
 
 (* A heartbeat reads the operation record. A running or queued operation gets
    a comment; a settled one, the run's end the record builds. *)
-let operation_heartbeat_decision ~keeper_name = function
+let operation_heartbeat_decision ~run_close = function
   | None -> `Retain_idle_timeout
   | Some operation ->
-    (match operation_run_end ~keeper_name operation with
+    (match run_close operation with
      | None -> `Send_comment
-     | Some run_end -> `Send_run_end run_end)
+     | Some close -> `Send_run_end close)
 ;;
 
 (* Everything a reconnect replays, or nothing. Reads the journal, projects it
@@ -3527,7 +3561,7 @@ let keeper_chat_max_queued_events = 4096
    first end sent closes the stream, so a response carries one. *)
 type chat_stream_item =
   | Live of Chat_frame_position.t option * Ag_ui.event
-  | Run_end of Ag_ui.event  (** The end the operation record builds. *)
+  | Run_end of run_close  (** The end the operation record and journal build. *)
 
 let keeper_chat_step ~replayed : chat_stream_item -> Server_sse_pump.step = function
   | Live (position, event) ->
@@ -3536,7 +3570,10 @@ let keeper_chat_step ~replayed : chat_stream_item -> Server_sse_pump.step = func
     else
       let frame = Ag_ui.chat_event_to_sse ?position event in
       if ag_ui_terminal_event event then Send_last frame else Send frame
-  | Run_end event -> Send_last (Ag_ui.chat_event_to_sse event)
+  | Run_end { item_ends; run_end } ->
+    (* One write, so no other frame comes between an item's end and the
+       run's end. *)
+    Send_last (String.concat "" (List.map Ag_ui.chat_event_to_sse (item_ends @ [ run_end ])))
 ;;
 
 (* The operation for the heartbeat, or [None] after a warning when the record
@@ -3563,8 +3600,8 @@ let read_operation ~base_path ~keeper_name ~operation_id request_id =
 (* The response asks this once its stream was quiet for an interval. An
    operation the registry does not hold, as before its submit is accepted,
    reads as no record and gets [Quiet]. *)
-let keeper_chat_idle ~keeper_name ~operation ~queue_run_end : Server_sse_response.idle =
-  match operation_heartbeat_decision ~keeper_name (operation ()) with
+let keeper_chat_idle ~operation ~run_close ~queue_run_end : Server_sse_response.idle =
+  match operation_heartbeat_decision ~run_close (operation ()) with
   | `Send_comment ->
     (* A queued operation has no journal events until its Keeper gets the
        slot. The comment keeps the stream alive during that silence, so a
@@ -3610,7 +3647,7 @@ let serve_accepted_chat ~send ~closed ~queue ~head_frame ~replay ~run_end =
     if not (send_replay (replay ()))
     then None
     else (
-      Option.iter (fun event -> Server_sse_pump.Queue.push queue (Run_end event)) (run_end ());
+      Option.iter (fun close -> Server_sse_pump.Queue.push queue (Run_end close)) (run_end ());
       Some
         (Server_sse_pump.run ~source:(Server_sse_pump.Queue.source queue)
            ~step:(keeper_chat_step ~replayed) ~closed ~send))
@@ -3641,11 +3678,12 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
       ~clock
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
       ~idle:(fun () ->
-        keeper_chat_idle ~keeper_name:payload.name
+        let base_path = (Mcp_server.workspace_config state).base_path in
+        keeper_chat_idle
           ~operation:(fun () ->
-            read_operation ~base_path:(Mcp_server.workspace_config state).base_path
-              ~keeper_name:payload.name ~operation_id payload.request_id)
-          ~queue_run_end:(fun event -> Server_sse_pump.Queue.push queue (Run_end event)))
+            read_operation ~base_path ~keeper_name:payload.name ~operation_id payload.request_id)
+          ~run_close:(operation_run_close ~base_path ~keeper_name:payload.name)
+          ~queue_run_end:(fun close -> Server_sse_pump.Queue.push queue (Run_end close)))
       reqd
       (Httpun.Response.create ~headers:(keeper_chat_stream_request_headers request) `OK)
   in
@@ -3822,7 +3860,8 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
              ~closed:(fun () -> Server_sse_response.await_closed response)
              ~queue ~head_frame:frame
              ~replay:(fun () -> replay_frames acceptance)
-             ~run_end:(fun () -> operation_run_end ~keeper_name:payload.name operation)
+             ~run_end:(fun () ->
+               operation_run_close ~base_path ~keeper_name:payload.name operation)
          with
          (* [Server_sse_response.send] logs a stalled frame with the request path. *)
          | None | Some (Client_gone | Stalled | Finished) -> ()
@@ -3861,9 +3900,11 @@ module For_testing = struct
   let live_event_is_new = live_event_is_new
   let journal_replay_frames = journal_replay_frames
   let operation_run_end = operation_run_end
+  type nonrec run_close = run_close = { item_ends : Ag_ui.event list; run_end : Ag_ui.event }
+  let operation_run_close = operation_run_close
   type nonrec chat_stream_item = chat_stream_item =
     | Live of Chat_frame_position.t option * Ag_ui.event
-    | Run_end of Ag_ui.event
+    | Run_end of run_close
   let keeper_chat_step = keeper_chat_step
   let keeper_chat_idle = keeper_chat_idle
   let serve_accepted_chat = serve_accepted_chat

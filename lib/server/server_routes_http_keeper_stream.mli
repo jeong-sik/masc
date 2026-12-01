@@ -179,8 +179,8 @@ val handle_keeper_chat_stream :
     its events in that stream's queue. While the stream is quiet the response
     itself writes the keepalive, or queues the run's end once the operation
     settled ({!For_testing.keeper_chat_idle}). The stream ends after the
-    run's end, which the operation record builds
-    ({!For_testing.operation_run_end}), when the client is gone, when a frame
+    run's end, which the operation record and its journal build
+    ({!For_testing.operation_run_close}), when the client is gone, when a frame
     has waited 90 seconds for the socket, or when 4,096 events wait in the
     queue. The client then reconnects with [since_seq] and gets the
     journaled events back; a queued event whose journal append failed is
@@ -338,13 +338,28 @@ module For_testing : sig
       [RUN_ERROR] with the record's public failure code and message, stamped
       with the completion time. [None] while it is queued or running. *)
 
+  (** The frames that end an operation's run: the ends of the items its
+      journal left open, then {!operation_run_end}. *)
+  type run_close = { item_ends : Ag_ui.event list; run_end : Ag_ui.event }
+
+  val operation_run_close :
+    base_path:string -> keeper_name:string -> Keeper_chat_operation.t -> run_close option
+  (** What every path that ends a run sends -- the settle and queue-cancel
+      hooks to live and observer streams, the heartbeat, the end after a
+      replay -- so they agree (RFC-agui-1-0-conformance D2 「끊긴 item」). A
+      turn whose process stopped wrote no end; a restart requeues it when its
+      native call was active, and a cancel can settle it in the queue with
+      its items open. Their ends come first, stamped with the completion
+      time, with no position. A journal that cannot be read closes nothing,
+      after a warning. [None] while the operation is queued or running. *)
+
   (** What a Keeper chat stream's sending fiber takes from its queue. *)
   type chat_stream_item =
     | Live of Chat_frame_position.t option * Ag_ui.event
         (** From the live sink, with its position. *)
-    | Run_end of Ag_ui.event
-        (** The run's end the record holds, queued after the replay or by
-            the heartbeat. *)
+    | Run_end of run_close
+        (** The run's end, queued after the replay or by the heartbeat. Its
+            frames go out in one write, the last of the stream. *)
 
   val keeper_chat_step :
     replayed:(Chat_frame_position.t, unit) Hashtbl.t -> chat_stream_item -> Server_sse_pump.step
@@ -352,9 +367,9 @@ module For_testing : sig
       already wrote, and the last frame for a run's end. *)
 
   val keeper_chat_idle :
-    keeper_name:string ->
     operation:(unit -> Keeper_chat_operation.t option) ->
-    queue_run_end:(Ag_ui.event -> unit) ->
+    run_close:(Keeper_chat_operation.t -> run_close option) ->
+    queue_run_end:(run_close -> unit) ->
     Server_sse_response.idle
   (** What a quiet stream's response does: sends a keepalive while the
       operation is queued or running, queues the run's end and waits once it
@@ -367,7 +382,7 @@ module For_testing : sig
     queue:chat_stream_item Server_sse_pump.Queue.t ->
     head_frame:string ->
     replay:(unit -> (Chat_frame_position.t * Ag_ui.event) list) ->
-    run_end:(unit -> Ag_ui.event option) ->
+    run_end:(unit -> run_close option) ->
     Server_sse_pump.ending option
   (** The handler after an accepted submit: writes the head and the replay,
       queues the run's end the record held at acceptance behind the live

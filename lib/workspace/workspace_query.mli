@@ -195,8 +195,10 @@ val list_tasks :
 (** AwaitingVerification tasks expose request metadata only. Submitted evidence
     is available through the authenticated completion-authority boundary. *)
 
-(** Return recent messages as a formatted string. *)
-val get_messages : config -> since_seq:int -> limit:int -> string
+(** Format messages with their durable sequence numbers. [since_seq = None]
+    selects the newest window, newest first. [Some seq] starts at the oldest
+    message after [seq] so the final displayed sequence can resume the read. *)
+val get_messages : config -> since_seq:int option -> limit:int -> string
 
 (** {1 Filename Validation} *)
 

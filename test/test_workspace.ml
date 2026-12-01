@@ -235,7 +235,7 @@ let test_broadcast_message () =
   Alcotest.(check bool) "broadcast success" true (String.contains result.rendered '[');
 
   (* Get messages *)
-  let msgs = Workspace.get_messages config ~since_seq:0 ~limit:10 in
+  let msgs = Workspace.get_messages config ~since_seq:None ~limit:10 in
   Alcotest.(check bool) "has messages" true (String.length msgs > 50);
 
   (* Cleanup *)
@@ -1398,7 +1398,7 @@ let test_message_sequence () =
     let _ = Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude" ~content:"Second" in
     let _ = Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude" ~content:"Third" in
 
-    let msgs = Workspace.get_messages config ~since_seq:0 ~limit:10 in
+    let msgs = Workspace.get_messages config ~since_seq:None ~limit:10 in
     Alcotest.(check bool) "has messages" true (str_contains msgs "First" || str_contains msgs "Third")
   )
 

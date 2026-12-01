@@ -56,13 +56,21 @@ let config_of text =
 (* The operator chose the hearth [open]. *)
 let chosen = config_of "[share]\nboard_hearths = [\"open\"]\n"
 
-let create_post ?hearth ?meta_json ?attachment_ids ~visibility ~title content =
+let create_post
+      ?(post_kind = Board.Human_post)
+      ?hearth
+      ?meta_json
+      ?attachment_ids
+      ~visibility
+      ~title
+      content
+  =
   match
     Board_dispatch.create_post
       ~author:"alice"
       ~content
       ~title
-      ~post_kind:Board.Human_post
+      ~post_kind
       ?meta_json
       ~visibility
       ?hearth
@@ -342,6 +350,32 @@ let test_the_list_pages_and_narrows () =
     (to_int (member "count" (json_of (posts_answer ~query:"?hearth=OPEN" chosen))))
 ;;
 
+(* The two exclusions of the Board routes of an installation, applied before
+   the page is cut, so a page is full of the posts that stay. *)
+let test_the_list_leaves_out_the_post_kinds_asked_for () =
+  let fixture = make_fixture () in
+  let of_kind post_kind title =
+    create_post ~post_kind ~hearth:"open" ~visibility:Board.Public ~title "body"
+  in
+  let system_post = of_kind Board.System_post "Open system" in
+  let automation_post = of_kind Board.Automation_post "Open automation" in
+  let people = [ fixture.public_open; fixture.unlisted_open; fixture.internal_open ] in
+  let listed query = listed_ids (json_of (posts_answer ~query chosen)) in
+  List.iter
+    (fun (query, expected) ->
+       check (list string) ("kinds listed for " ^ query) (sorted_ids expected) (listed query))
+    [ "?limit=10", system_post :: automation_post :: people
+    ; "?exclude_system=true", automation_post :: people
+    ; "?exclude_automation=true", system_post :: people
+    ];
+  let page =
+    json_of
+      (posts_answer ~query:"?exclude_system=true&exclude_automation=true&limit=3" chosen)
+  in
+  check int "a full page of the posts that stay" 3 (to_int (member "count" page));
+  check bool "and no further page" false (Yojson.Safe.Util.to_bool (member "has_more" page))
+;;
+
 (* A page far past the chosen posts is empty and says so. A cut offset would
    answer an earlier page again, and a reader that follows [has_more] would not
    reach the end. *)
@@ -586,6 +620,8 @@ let () =
             (with_board test_the_list_holds_the_chosen_posts_only)
         ; test_case "the list pages and narrows" `Quick
             (with_board test_the_list_pages_and_narrows)
+        ; test_case "the list leaves out the post kinds asked for" `Quick
+            (with_board test_the_list_leaves_out_the_post_kinds_asked_for)
         ; test_case "a large offset is not cut" `Quick
             (with_board test_a_large_offset_is_not_cut)
         ; test_case "a search reaches the chosen posts only" `Quick

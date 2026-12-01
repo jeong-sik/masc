@@ -121,11 +121,13 @@ val callback
 val logout : t -> Authz_browser_request.request -> answer
 
 (** [GET /auth/session]. The JSON
-    [{"user_id": ..., "expires_at_ms": ..., "csrf_token": ...}] of the
-    session, or a JSON [{"error": ...}] with a 401 or a 403, or the 503 of
-    {!zone_uncertain}. A page reads the CSRF token here, as the cookie is
-    HttpOnly. *)
-val session : t -> Authz_browser_request.request -> answer
+    [{"user_id": ..., "expires_at_ms": ..., "csrf_token": ...,
+    "reads_shared_source": ...}] of the session, or a JSON [{"error": ...}]
+    with a 401 or a 403, or the 503 of {!zone_uncertain}. A page reads the
+    CSRF token here, as the cookie is HttpOnly. [reads_shared_source] says
+    whether this server shows the records of another installation (a
+    [shared_source]); the dashboard then hides what it does not show. *)
+val session : t -> reads_shared_source:bool -> Authz_browser_request.request -> answer
 
 (** For the other routes a browser session calls (the allowlist of plan
     C3-9): the session that [request] acts through, and its cookie, or the

@@ -15,10 +15,12 @@ type response = Httpun.Status.t * Yojson.Safe.t
 
 val posts : Share_config.t -> base_path:string -> Httpun.Request.t -> response
 (** [GET /api/v1/shared/board/posts]. Query: [hearth], [q], [sort_by],
-    [limit] (1 to 200, default 50) and [offset] (default 0, with no upper
-    bound, so a reader that follows [has_more] reaches every chosen post). A
-    [hearth] that was not chosen gives an empty list. [base_path] is where the
-    attachments of the shown posts are read. *)
+    [exclude_system] and [exclude_automation] as the Board routes of this
+    installation read them, [limit] (1 to 200, default 50) and [offset]
+    (default 0, with no upper bound, so a reader that follows [has_more]
+    reaches every chosen post). The two exclusions are applied before the
+    page is cut. A [hearth] that was not chosen gives an empty list.
+    [base_path] is where the attachments of the shown posts are read. *)
 
 val post :
   Share_config.t -> base_path:string -> Httpun.Request.t -> post_id:string -> response

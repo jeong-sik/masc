@@ -178,9 +178,13 @@ val refusal_to_string : refusal -> string
     login routes of [login] ({!Server_login_http.add_routes}), the routes of
     a person ({!Server_login_http.add_person_routes}), the page at [/] among
     them, and the console ({!Server_account_console.add_routes}). The
-    account server registers them, and so does [masc auth preview]. *)
+    account server registers them, and so does [masc auth preview].
+    [shared_source] is the installation whose records this server shows, as
+    {!Server_account_dashboard_bridge.add_routes} takes it; the session
+    answer says whether there is one. *)
 val add_routes_of_people
-  :  Login_routes.t
+  :  shared_source:Shared_source.t option
+  -> Login_routes.t
   -> env:Eio_unix.Stdenv.base
   -> base_path:string
   -> Http_server_eio.Router.t

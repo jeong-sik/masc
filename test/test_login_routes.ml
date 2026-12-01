@@ -372,7 +372,9 @@ let request ?(method_ = Q.Unsafe) ?(origin = Q.Same_origin) ?csrf ?(bearer = fal
   { Q.method_; session_cookie = cookies_of browser; bearer; query_credential = false; origin; csrf }
 ;;
 
-let read_session ?origin t browser = R.session t.routes (request ~method_:Q.Safe ?origin browser)
+let read_session ?origin ?(reads_shared_source = false) t browser =
+  R.session t.routes ~reads_shared_source (request ~method_:Q.Safe ?origin browser)
+;;
 
 let member name (answer : R.answer) =
   match Yojson.Safe.from_string answer.body with
@@ -540,6 +542,13 @@ let a_google_sign_in_gives_a_session_until_the_sign_out () =
     Alcotest.(check int) "the session reads" 200 (code read);
     let csrf = string_member "csrf_token" read in
     Alcotest.(check string) "its CSRF token" (Bs.csrf_token (cookie_of value)) csrf;
+    List.iter
+      (fun reads_shared_source ->
+         match member "reads_shared_source" (read_session ~reads_shared_source t b) with
+         | Some (`Bool said) ->
+           Alcotest.(check bool) "what the server reads" reads_shared_source said
+         | Some _ | None -> Alcotest.fail "no reads_shared_source")
+      [ false; true ];
     (match member "expires_at_ms" read with
      | Some (`Int at) -> Alcotest.(check int) "7 days from the sign-in" (start_ms + Authz_session_state.lifetime_ms) at
      | _ -> Alcotest.fail "no expiry");
@@ -721,7 +730,10 @@ let a_sign_out_or_a_read_that_is_refused () =
     refused "a sign-out with the cookie twice" (R.logout t.routes twice) 401 ~clears:false;
     refused
       "a read with the cookie twice"
-      (R.session t.routes { twice with Q.method_ = Q.Safe; csrf = None })
+      (R.session
+         t.routes
+         ~reads_shared_source:false
+         { twice with Q.method_ = Q.Safe; csrf = None })
       401
       ~clears:false;
     refused "a read from another origin" (read_session ~origin:Q.Other_origin t b) 403 ~clears:false;

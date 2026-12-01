@@ -162,9 +162,11 @@ let readiness ~engine zone (_ : Httpun.Request.t) reqd =
     | Error (_ : Authz_zone.uncertain) -> not_ready ())
 ;;
 
-let add_routes_of_people login ~env ~base_path router =
+let add_routes_of_people ~shared_source login ~env ~base_path router =
   router
-  |> Server_login_http.add_routes login
+  |> Server_login_http.add_routes
+       ~reads_shared_source:(Option.is_some shared_source)
+       login
   |> Server_login_http.add_person_routes login ~env ~base_path
   |> Server_account_console.add_routes
 ;;
@@ -189,7 +191,7 @@ let register
          Server_route.Always_public
          Server_health_paths.readiness
          (readiness ~engine zone)
-    |> add_routes_of_people login ~env ~base_path
+    |> add_routes_of_people ~shared_source login ~env ~base_path
     |> Server_account_dashboard_bridge.add_routes
          ~shared_source
          ~sw

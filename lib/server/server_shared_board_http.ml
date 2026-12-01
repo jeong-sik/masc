@@ -128,8 +128,20 @@ let posts config ~base_path request : response =
   (* No upper bound: a smaller offset than the one asked would answer an
      earlier page again, and the chosen list is already read whole. *)
   let offset = max 0 (int_query_param request "offset" ~default:0) in
+  let exclude_system = bool_query_param request "exclude_system" ~default:false in
+  let exclude_automation =
+    bool_query_param request "exclude_automation" ~default:false
+  in
   let chosen =
-    Board_dispatch.list_posts ~reader ?hearth ?text_query ~sort_by ~limit:max_int ()
+    Board_dispatch.list_posts
+      ~reader
+      ?hearth
+      ?text_query
+      ~sort_by
+      ~exclude_system
+      ~exclude_automation
+      ~limit:max_int
+      ()
     |> List.filter (Shared_post.selected config)
   in
   let page = chosen |> drop offset |> take limit in

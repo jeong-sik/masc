@@ -162,6 +162,7 @@ let member_query =
   ; "voter", "someone"
   ; "author", "someone"
   ; "exclude_system", "true"
+  ; "exclude_automation", "false"
   ; "token", "member-secret"
   ; "tag", "a/b c&d"
   ; "query", "other words"
@@ -209,7 +210,9 @@ let asked label = function
   | None -> Alcotest.failf "%s: refused" label
 ;;
 
-let posts_names = [ "hearth"; "sort_by"; "limit"; "offset"; "q" ]
+let posts_names =
+  [ "hearth"; "sort_by"; "limit"; "offset"; "q"; "exclude_system"; "exclude_automation" ]
+;;
 let post_names = [ "comment_offset"; "comment_limit" ]
 
 let test_only_listed_names_are_asked () =

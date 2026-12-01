@@ -307,6 +307,22 @@ let test_the_list_pages_and_narrows () =
     (to_int (member "count" (json_of (posts_answer ~query:"?hearth=OPEN" chosen))))
 ;;
 
+(* A page far past the chosen posts is empty and says so. A cut offset would
+   answer an earlier page again, and a reader that follows [has_more] would not
+   reach the end. *)
+let test_a_large_offset_is_not_cut () =
+  let (_ : fixture) = make_fixture () in
+  let page query = json_of (posts_answer ~query chosen) in
+  let has_more json = Yojson.Safe.Util.to_bool (member "has_more" json) in
+  let beyond = page "?limit=50&offset=5050" in
+  check int "the offset asked for" 5050 (to_int (member "offset" beyond));
+  check int "no posts there" 0 (to_int (member "count" beyond));
+  check bool "no further page" false (has_more beyond);
+  let largest = page (Printf.sprintf "?offset=%d" max_int) in
+  check int "the largest offset" max_int (to_int (member "offset" largest));
+  check bool "no further page past the largest offset" false (has_more largest)
+;;
+
 let test_a_search_reaches_chosen_posts_only () =
   let fixture = make_fixture () in
   check
@@ -484,6 +500,8 @@ let () =
             (with_board test_the_list_holds_the_chosen_posts_only)
         ; test_case "the list pages and narrows" `Quick
             (with_board test_the_list_pages_and_narrows)
+        ; test_case "a large offset is not cut" `Quick
+            (with_board test_a_large_offset_is_not_cut)
         ; test_case "a search reaches the chosen posts only" `Quick
             (with_board test_a_search_reaches_chosen_posts_only)
         ] )

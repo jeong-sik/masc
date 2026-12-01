@@ -57,7 +57,6 @@ let ( let* ) result continue =
 
 let default_limit = 50
 let max_limit = 200
-let max_offset = 5000
 
 (* A blank value is no value. *)
 let trimmed_param request name =
@@ -99,9 +98,9 @@ let posts config request : response =
     int_query_param request "limit" ~default:default_limit
     |> clamp ~min_v:1 ~max_v:max_limit
   in
-  let offset =
-    int_query_param request "offset" ~default:0 |> clamp ~min_v:0 ~max_v:max_offset
-  in
+  (* No upper bound: a smaller offset than the one asked would answer an
+     earlier page again, and the chosen list is already read whole. *)
+  let offset = max 0 (int_query_param request "offset" ~default:0) in
   let chosen =
     Board_dispatch.list_posts ~reader ?hearth ?text_query ~sort_by ~limit:max_int ()
     |> List.filter (Shared_post.selected config)
@@ -121,7 +120,8 @@ let posts config request : response =
       ; "limit", `Int limit
       ; "offset", `Int offset
       ; "sort_by", `String (board_sort_label sort_by)
-      ; "has_more", `Bool (List.length chosen > offset + limit)
+      (* [offset + limit] can pass [max_int]; the difference cannot. *)
+      ; "has_more", `Bool (List.length chosen - offset > limit)
       ] )
 ;;
 

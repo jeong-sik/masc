@@ -15,8 +15,9 @@ type response = Httpun.Status.t * Yojson.Safe.t
 
 val posts : Share_config.t -> Httpun.Request.t -> response
 (** [GET /api/v1/shared/board/posts]. Query: [hearth], [q], [sort_by],
-    [limit] (1 to 200, default 50) and [offset]. A [hearth] that was not chosen
-    gives an empty list. *)
+    [limit] (1 to 200, default 50) and [offset] (default 0, with no upper
+    bound, so a reader that follows [has_more] reaches every chosen post). A
+    [hearth] that was not chosen gives an empty list. *)
 
 val post : Share_config.t -> Httpun.Request.t -> post_id:string -> response
 (** [GET /api/v1/shared/board/posts/<id>]: the post and one page of its

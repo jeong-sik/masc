@@ -21,8 +21,8 @@ let fixture_cursor =
     | Ok { next_cursor = Some cursor; _ } -> cursor
     | Ok _ | Error _ -> fail "fixture must produce a physical cursor")
 
-let respond ?bindings ~surface ~cursor ~next_cursor history_messages =
-  SR.respond ?bindings ~surface ~cursor
+let respond ?bindings ?passive_replay_error ~surface ~cursor ~next_cursor history_messages =
+  SR.respond ?bindings ?passive_replay_error ~surface ~cursor
     { Store.history_messages; next_cursor }
 
 let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
@@ -110,6 +110,14 @@ let test_lane_filter_excludes_other_surfaces_and_unscoped () =
       "drive-by, no display name";
     ]
     contents
+
+let test_replay_failure_keeps_committed_rows () =
+  let json = answered (respond ~surface:"discord" ~cursor:None ~next_cursor:None
+    ~passive_replay_error:"writing receipt failed" discord_fixture) in
+  check int "already committed rows remain readable" 4 (to_int (member "returned" json));
+  check string "the missing context is visible" "writing receipt failed"
+    (to_string_j (member "passive_replay_error" json))
+;;
 
 let test_roster_groups_by_id_latest_name_wins () =
   let json = answered (respond ~surface:"discord" ~cursor:None ~next_cursor:None discord_fixture) in
@@ -348,6 +356,7 @@ let () =
         ] );
       ( "lane filter",
         [
+          test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
           test_case "excludes other surfaces and unscoped rows" `Quick
             test_lane_filter_excludes_other_surfaces_and_unscoped;
           test_case "page rows are never hidden from the cursor" `Quick

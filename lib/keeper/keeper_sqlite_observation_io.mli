@@ -17,7 +17,7 @@ val statement : error:(operation:string -> detail:string -> 'e) ->
   (Sqlite3.stmt -> ('a, 'e) result) -> ('a, 'e) result
 val bind : error:(operation:string -> detail:string -> 'e) ->
   Sqlite3.db -> Sqlite3.stmt -> Sqlite3.Data.t list -> (unit, 'e) result
-val with_database : label:string -> before_open:(unit -> (unit, 'e) result) ->
+val with_database : ?open_writer:(string -> Sqlite3.db) -> label:string -> before_open:(unit -> (unit, 'e) result) ->
   error:(operation:string -> detail:string -> 'e) ->
   on_cleanup:(operation:string -> detail:string -> unit) ->
   close:(Sqlite3.db -> bool) -> journal:Sqlite_file.journal -> create:bool -> path:string ->

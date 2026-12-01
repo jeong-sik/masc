@@ -61,6 +61,10 @@ val request_directory_refresh :
     recent participants. Safe to call after READY and successful binding
     mutations. *)
 
+val replay_pending_passive : base_dir:string -> unit
+(** Recover pending passive receipts for current Keepers, including those with
+    persisted metadata that have no running fiber. *)
+
 module For_testing : sig
   val discord_channel_directory_entry :
     Yojson.Safe.t -> (string * string, string) result

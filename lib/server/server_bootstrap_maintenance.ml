@@ -852,6 +852,10 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     let reconcile_owned_job_completions () =
       Keeper_owned_job_completion_wake.pulse ~sw owned_job_completions
     in
+    let replay_discord_passive () =
+      let base_dir = (Mcp_server.workspace_config state).base_path in
+      Server_discord_in_process_gateway.replay_pending_passive ~base_dir
+    in
     let unread_tool_results =
       Keeper_client_tool_outbox_wake.create ~config
         ~settle_lost_waits:Keeper_receipt_wait_sweep.settle_lost in
@@ -884,6 +888,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     run_steps
       [ "goal_events", reconcile_goal_events
       ; "owned_job_completions", reconcile_owned_job_completions
+      ; "discord_passive_replay", replay_discord_passive
       ; "unread_tool_results", reconcile_unread_tool_results
       ; ( "transition_outboxes"
         , fun () -> project_transition_outboxes Server_transition_outbox_recovery.Startup )
@@ -903,6 +908,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
         ; "broadcast_mentions", reconcile_broadcast_mentions
         ; "goal_events", reconcile_goal_events
         ; "owned_job_completions", reconcile_owned_job_completions
+        ; "discord_passive_replay", replay_discord_passive
         ; "unread_tool_results", reconcile_unread_tool_results
         ; "memory_writers", pulse_memory_writers
         ];

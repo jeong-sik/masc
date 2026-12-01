@@ -177,7 +177,7 @@ let classify_surface ~bindings ~whole_history ~(page_labels : string list)
       if List.mem surface page_labels || not whole_history then None
       else Some (Unknown_label page_labels)
 
-let respond_unverified ~surface (page : Store.history_page) : string =
+let respond_unverified ?passive_replay_error ~surface (page : Store.history_page) : string =
   (* The store applies the limit before the lane filter. Every matching row
      must be returned before publishing that page's next cursor. *)
   let lane =
@@ -193,7 +193,7 @@ let respond_unverified ~surface (page : Store.history_page) : string =
   in
   Yojson.Safe.to_string
     (`Assoc
-      [ "surface", `String surface
+      ([ "surface", `String surface
       ; "messages", `List (List.map message_json lane)
       ; "participants", `List (List.map participant_json (roster lane))
       ; "lane_row_count", `Int (List.length lane)
@@ -202,13 +202,13 @@ let respond_unverified ~surface (page : Store.history_page) : string =
       ; "next_cursor", (match page.next_cursor with
           | Some cursor -> `String (Keeper_chat_history_page.cursor_to_string cursor)
           | None -> `Null)
-      ])
+      ] @ Option.to_list (Option.map (fun detail -> "passive_replay_error", `String detail) passive_replay_error)))
 
 (* The tool entry: a blank surface is refused, then — only when the
    runtime supplied binding knowledge — a label that can be proven wrong is
    refused instead of answered with a silent zero-row page. Without
    [bindings] the projection stays unverified. *)
-let respond ?bindings ~surface ~cursor
+let respond ?bindings ?passive_replay_error ~surface ~cursor
     (page : Store.history_page) : (string, string) result =
   let surface = String.trim surface in
   if surface = "" then
@@ -218,7 +218,7 @@ let respond ?bindings ~surface ~cursor
        not a connector-wide channel registry."
   else
     match bindings with
-    | None -> Ok (respond_unverified ~surface page)
+    | None -> Ok (respond_unverified ?passive_replay_error ~surface page)
     | Some bindings ->
         (match
            classify_surface ~bindings
@@ -226,7 +226,7 @@ let respond ?bindings ~surface ~cursor
              ~page_labels:(page_labels page.history_messages) surface
          with
          | None ->
-             Ok (respond_unverified ~surface page)
+             Ok (respond_unverified ?passive_replay_error ~surface page)
          | Some Unbound_connector ->
              Error
                (Printf.sprintf "surface %s is not connected: %s" surface

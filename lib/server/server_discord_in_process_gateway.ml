@@ -87,19 +87,10 @@ let metadata_opt key = function
 
 let metadata_bool key value = [ (key, string_of_bool value) ]
 
-let discord_conversation_id ~guild_id ~channel_id =
-  let guild_label =
-    match guild_id with
-    | Some guild_id when not (String.equal (String.trim guild_id) "") ->
-        guild_id
-    | Some _ | None -> "dm"
-  in
-  Printf.sprintf "discord:%s:channel:%s" guild_label channel_id
-
 let discord_conversation ~guild_id ~channel_id ~channel_name ~parent_channel_id =
   let thread_id = Option.map (fun _ -> channel_id) parent_channel_id in
   let conversation : Keeper_external_attention.conversation_ref =
-    { conversation_id = discord_conversation_id ~guild_id ~channel_id
+    { conversation_id = Keeper_discord_conversation.id ~guild_id ~channel_id
     ; surface =
         Surface_ref.Discord
           { guild_id; channel_id; channel_name; parent_channel_id; thread_id }
@@ -1047,27 +1038,12 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
       Discord_observability.record_ambient
         Discord_observability.Ambient_recorded
 
-(* A bound message that does not start a turn, on a [Passive] row, is
-   conversation the Keeper sits in and was not asked to answer. It is kept as a
-   passive chat row under the Discord message's own identity, with the
-   attention row as evidence, so a redelivery handled as passive again finds
-   the chat row instead of writing a second one. The other paths key their rows
-   differently, so a redelivery that one of them handles writes its own row.
-   It creates no Keeper turn or pending mention. The chat row is what later
-   reads select, so it is written even when the evidence row could not be.
-
-   A turn about to read the transcript may run it, so it makes no REST call:
-   the channel is called by the name on file. *)
-let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
-      ~(channel_id : string) ~(guild_id : string option) ~(message_id : string)
-      ~(author_id : string) ~(author_name : string option)
-      ~guild_nickname
-      ~author_is_user_message
-      ~attention_recorded
-      ~(raw_content : string)
-      ~(resolved_mentions : Discord_gateway_state.resolved_mention list)
-      ~(bot_user_id : string option)
-      ~(attachments : Discord_gateway_state.inbound_attachment list) () =
+(* The ordered dispatch worker commits each redacted passive payload before
+   invoking the next callback. The Keeper lane or a reader projects the receipt. *)
+let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
+      ~current_owner
+      ~channel_id ~guild_id ~message_id ~author_id ~author_name ~guild_nickname
+      ~author_is_user_message ~raw_content ~resolved_mentions ~bot_user_id ~attachments =
     let keeper_name = resolution.State.keeper_name in
     match
       read_unmentioned_message ~resolution ~channel_name_of:recall_channel_name
@@ -1076,48 +1052,32 @@ let handle_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
     with
     | Error outcome ->
       Discord_observability.record_ambient outcome;
-      Ok ()
+      None
     | Ok { content; conversation; thread_id = _; display_name } ->
-      (* Retries reuse evidence from this admission even after the attention
-         log's bounded duplicate search has advanced past it. *)
-      if not !attention_recorded then
-        attention_recorded :=
-          Option.is_some
-            (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
-               ~conversation ~message_id ~author_id ~author_name ~display_name
-               ~content ~mentions_bot:false ~author_is_user_message ~route:"passive"
-               ~urgency:Keeper_external_attention.Ambient);
-
-      let stored =
-        let open Result.Syntax in
-        let* request_id =
-          Keeper_chat_delivery_identity.Request_id.of_string
-            (discord_attention_event_id ~conversation ~message_id)
-        in
-        Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
-          ~delivery_key:
-            (Keeper_chat_delivery_identity.Connector_message request_id)
-          ~content ~surface:conversation.surface
-          ~conversation_id:conversation.conversation_id
-          ~external_message_id:message_id
-          ~speaker:(external_speaker ~author_id ~display_name)
-          ~mention_policy:Keeper_chat_store.Passive_context
-          ~disposition:Keeper_chat_store.Passive_row ()
+      let record_attention ~content =
+        try
+          ignore (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
+            ~conversation ~message_id ~author_id ~author_name ~display_name ~content
+            ~mentions_bot:false ~author_is_user_message ~route:"passive"
+            ~urgency:Keeper_external_attention.Ambient : string option)
+        with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn ->
+          Log.Server.warn "discord passive attention failed: %s" (Printexc.to_string exn)
       in
-      (match stored with
-       | Ok
-           ( Keeper_chat_store.Appended _
-           | Keeper_chat_store.Already_present _ ) ->
-         Discord_observability.record_ambient
-           Discord_observability.Ambient_recorded_passive;
-         Ok ()
+      (match
+         Keeper_discord_passive_inbox.retain ~base_path:base_dir ~keeper_name ~current_owner
+           ~record_attention ~conversation_id:conversation.conversation_id ~message_id
+           ~surface:conversation.surface ~author_id ~display_name ~content
+       with
        | Error detail ->
          Log.Server.error
-           "discord passive row was not written (channel=%s keeper=%s): %s"
+           "discord passive receipt failed (channel=%s keeper=%s): %s"
            channel_id keeper_name detail;
-         Discord_observability.record_ambient
-           Discord_observability.Ambient_record_failed;
-         Error detail)
+         Discord_observability.record_ambient Discord_observability.Ambient_record_failed;
+         None
+       | Ok _ -> Some conversation.conversation_id)
+;;
 
 let reaction_text ~emoji ~message_id ~message_author_id ~bot_user_id =
   let own =
@@ -1129,14 +1089,9 @@ let reaction_text ~emoji ~message_id ~message_author_id ~bot_user_id =
   Printf.sprintf "reacted %s to message_id %s%s" emoji message_id own
 ;;
 
-(* A reaction on a bound conversation is kept as a row a later turn can quote.
-   It starts no turn and wakes no Keeper. A redelivery of the same account's
-   same emoji on the same message finds the row it wrote. A turn about to read
-   the transcript may run this, so it makes no REST call. *)
-let handle_reaction ~(resolution : State.keeper_binding_resolution) ~base_dir
-      ~channel_id ~guild_id ~message_id ~user_id ~reactor_name ~emoji
-      ~message_author_id ~bot_user_id () =
-  let keeper_name = resolution.State.keeper_name in
+let retain_reaction ~(resolution : State.keeper_binding_resolution) ~base_dir
+      ~current_owner ~channel_id ~guild_id ~message_id ~user_id ~reactor_name
+      ~emoji ~message_author_id ~bot_user_id =
   let conversation, _thread_id =
     discord_conversation ~guild_id ~channel_id
       ~channel_name:(recall_channel_name ~base_dir ~channel_id)
@@ -1149,53 +1104,20 @@ let handle_reaction ~(resolution : State.keeper_binding_resolution) ~base_dir
       Keeper_connector_names.recall ~base_dir ~connector:State.channel
         ~scope:Keeper_connector_names.Person ~id:user_id
   in
-  let stored =
-    let open Result.Syntax in
-    let* request_id =
-      Keeper_chat_delivery_identity.Request_id.of_string
-        (Keeper_external_attention.event_id_of_dedupe_key
-           (String.concat "\n"
-              [ "discord-reaction"; conversation.conversation_id; message_id
-              ; user_id; emoji ]))
-    in
-    Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
-      ~delivery_key:(Keeper_chat_delivery_identity.Connector_message request_id)
-      ~content:(reaction_text ~emoji ~message_id ~message_author_id ~bot_user_id)
-      ~surface:conversation.surface
-      ~conversation_id:conversation.conversation_id
-      ~speaker:(external_speaker ~author_id:user_id ~display_name)
-      ~mention_policy:Keeper_chat_store.Passive_context
-      ~disposition:
-        (Keeper_chat_store.Reaction_row
-           { emoji; reacted_message_id = message_id })
-      ()
-  in
-  match stored with
-  | Ok (Keeper_chat_store.Appended _ | Keeper_chat_store.Already_present _) ->
-    Discord_observability.record_ambient
-      Discord_observability.Ambient_recorded_reaction;
-    Ok ()
-  | Error detail ->
-    Log.Server.error
-      "discord reaction row was not written (channel=%s keeper=%s): %s"
-      channel_id keeper_name detail;
-    Discord_observability.record_ambient
-      Discord_observability.Ambient_record_failed;
-    Error detail
+  let content = reaction_text ~emoji ~message_id ~message_author_id ~bot_user_id in
+  Keeper_discord_passive_inbox.retain_reaction ~base_path:base_dir
+    ~keeper_name:resolution.keeper_name ~current_owner ~conversation_id:conversation.conversation_id
+    ~message_id ~surface:conversation.surface ~user_id ~display_name ~emoji ~content
+  |> Result.map (fun _ -> conversation.conversation_id)
 ;;
 
-(* Convert unexpected exceptions to failed writes and leave cancellation
-   with the scope running the write. *)
-let write_passive_row ~channel_id ~keeper_name write =
-  try write () with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-    let detail = Printexc.to_string exn in
-    Log.Server.error
-      "discord passive row was not written (channel=%s keeper=%s): %s"
-      channel_id keeper_name detail;
-    Discord_observability.record_ambient Discord_observability.Ambient_record_failed;
-    Error detail
+let replay_passive ~base_dir ~keeper_name ~current_owner ~scope observed =
+  match Keeper_discord_passive_inbox.replay_if_owned ~base_path:base_dir
+          ~keeper_name ~scope ~current_owner with
+  | Ok () -> Discord_observability.record_ambient observed
+  | Error detail ->
+    Log.Server.error "discord passive replay failed (keeper=%s): %s" keeper_name detail;
+    Discord_observability.record_ambient Discord_observability.Ambient_record_failed
 ;;
 
 let submit_ingress ingress ~lane ~event_id run =
@@ -1212,7 +1134,7 @@ let submit_ingress ingress ~lane ~event_id run =
 (* A message resolves its binding once, guild included, and that one answer
    decides the turn, the record or the drop. [passed_connector_policy] is the
    state machine's verdict; it also counts a message no row answers for. *)
-let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
+let submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
       ~passed_connector_policy (ev : Gw.gateway_event) =
   match ev with
   | Gw.Message_create
@@ -1291,29 +1213,25 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
              Discord_observability.Ambient_ignored_by_binding
          | Channel_gate_discord_binding.Passive ->
            let keeper_name = resolution.State.keeper_name in
-           (* Listed on this path, before the next event, and not written on it:
-              see [Server_discord_passive_writes]. *)
-           let conversation_id = discord_conversation_id ~guild_id ~channel_id in
-           let attention_recorded = ref false in
-           Server_discord_passive_writes.add ~base_path:base_dir ~keeper_name
-             ~conversation_id ~message_id
-             (fun () ->
-                write_passive_row ~channel_id ~keeper_name (fun () ->
-                  handle_passive ~resolution ~base_dir ~channel_id ~guild_id
-                    ~message_id ~author_id ~author_name ~guild_nickname
-                    ~raw_content ~resolved_mentions ~bot_user_id ~attachments
-                    ~author_is_user_message ~attention_recorded ()));
-           submit_ingress
-             ingress
-             ~lane
-             ~event_id:{ source = "discord_passive"; opaque_id = message_id }
-             (fun () ->
-                ignore
-                  (Server_discord_passive_writes.write_pending ~base_path:base_dir
-                     ~keeper_name ~scope:(One { conversation_id; message_id; item = Message })
-                    : (unit, string) result);
-                (* A name not on file is learned after the write attempt. *)
-                ignore (resolve_channel_name ~base_dir ~channel_id : string option))
+           let current_owner = passive_owner ~base_dir ~keeper_name in
+           (match
+              retain_passive ~resolution ~base_dir ~current_owner ~channel_id ~guild_id
+                ~message_id ~author_id ~author_name ~guild_nickname ~author_is_user_message
+                ~raw_content ~resolved_mentions ~bot_user_id ~attachments
+            with
+            | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+            | exception exn ->
+              Log.Server.error "discord passive receipt failed: %s" (Printexc.to_string exn);
+              Discord_observability.record_ambient Discord_observability.Ambient_record_failed
+            | None -> ()
+            | Some conversation_id ->
+              submit_ingress ingress ~lane
+                ~event_id:{ source = "discord_passive"; opaque_id = message_id }
+                (fun () ->
+                  replay_passive ~base_dir ~keeper_name ~current_owner
+                    ~scope:(One { conversation_id; message_id; item = Message })
+                    Discord_observability.Ambient_recorded_passive;
+                  ignore (resolve_channel_name ~base_dir ~channel_id : string option)))
          | Channel_gate_discord_binding.Wake ->
            submit_ingress
              ingress
@@ -1353,25 +1271,31 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
         | Channel_gate_discord_binding.Passive
         | Channel_gate_discord_binding.Wake ->
           let keeper_name = resolution.State.keeper_name in
-          let conversation_id = discord_conversation_id ~guild_id ~channel_id in
-          let item = Server_discord_passive_writes.Reaction { user_id; emoji } in
-          Server_discord_passive_writes.add ~base_path:base_dir ~keeper_name
-            ~conversation_id ~message_id ~item (fun () ->
-               write_passive_row ~channel_id ~keeper_name (fun () ->
-                 handle_reaction ~resolution ~base_dir ~channel_id ~guild_id
-                   ~message_id ~user_id ~reactor_name ~emoji
-                   ~message_author_id ~bot_user_id ()));
-          submit_ingress
-            ingress
-            ~lane:(Connector_ingress_lane.Keeper_lane keeper_name)
-            ~event_id:
-              { source = "discord_reaction"
-              ; opaque_id = message_id ^ ":" ^ user_id ^ ":" ^ emoji
-              }
-            (fun () ->
-               ignore (Server_discord_passive_writes.write_pending ~base_path:base_dir
-                 ~keeper_name ~scope:(One { conversation_id; message_id; item })
-                 : (unit, string) result))))
+          let current_owner = passive_owner ~base_dir ~keeper_name in
+          let retained =
+            try
+              retain_reaction ~resolution ~base_dir ~current_owner ~channel_id ~guild_id
+                ~message_id ~user_id ~reactor_name ~emoji ~message_author_id ~bot_user_id
+            with
+            | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | exn -> Error (Printexc.to_string exn)
+          in
+          (match retained with
+           | Error detail ->
+             Log.Server.error
+               "discord reaction receipt failed (channel=%s keeper=%s): %s"
+               channel_id keeper_name detail;
+             Discord_observability.record_ambient Discord_observability.Ambient_record_failed
+           | Ok conversation_id ->
+             let item = Keeper_discord_passive_inbox.Reaction { user_id; emoji } in
+             let opaque_id = Keeper_discord_passive_inbox.event_id ~conversation_id ~message_id item in
+             submit_ingress ingress
+               ~lane:(Connector_ingress_lane.Keeper_lane keeper_name)
+               ~event_id:{ source = "discord_reaction"; opaque_id }
+               (fun () ->
+                  replay_passive ~base_dir ~keeper_name ~current_owner
+                    ~scope:(One { conversation_id; message_id; item })
+                    Discord_observability.Ambient_recorded_reaction))))
   | Gw.Ready _
   | Gw.Thread_tracked _
   | Gw.Threads_bulk_tracked _
@@ -1380,20 +1304,57 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
     accept_control_event ev
 ;;
 
-let submit_triggered_event ?deliver ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
+let passive_owner ~base_dir ~keeper_name =
+  let same_lifetime = Keeper_discord_passive_inbox.until_purged ~base_path:base_dir ~keeper_name in
+  let expected = Keeper_registry.get ~base_path:base_dir keeper_name in
+  let path = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
+      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
+  let present () =
+    match expected, Keeper_registry.get ~base_path:base_dir keeper_name with
+    | Some previous, Some current when previous.fiber_stop == current.fiber_stop -> true
+    | Some _, Some _ | None, Some _ | (Some _ | None), None ->
+      (match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_dir path with
+       | Ok (Some meta) -> String.equal meta.name keeper_name
+       | Ok None | Error _ -> false)
+  in
+  let admitted_owner = present () in
+  fun () -> admitted_owner && same_lifetime () && present ()
+;;
+
+let replay_pending_passive ~base_dir =
+  match Keeper_discord_passive_inbox.pending_keepers ~base_path:base_dir with
+  | Error detail -> Log.Server.warn "discord passive inbox: %s" detail
+  | Ok keepers ->
+    List.iter
+      (fun keeper_name ->
+         let current_owner = passive_owner ~base_dir ~keeper_name in
+         match
+           Keeper_discord_passive_inbox.replay_if_owned ~base_path:base_dir
+             ~keeper_name ~scope:All ~current_owner
+         with
+         | Ok () -> ()
+         | Error detail ->
+           Log.Server.warn "discord passive replay failed (keeper=%s): %s"
+             keeper_name detail)
+      keepers
+;;
+
+let submit_triggered_event ?deliver ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:true ev
 ;;
 
-let submit_ambient_event ?deliver ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
+let submit_ambient_event ?deliver ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:false ev
 ;;
 
 module For_testing = struct
   let receipt_emoji = receipt_emoji
-  let submit_triggered_event = submit_triggered_event
-  let submit_ambient_event = submit_ambient_event
+  let submit_triggered_event ?deliver =
+    submit_triggered_event ?deliver ~passive_owner
+  let submit_ambient_event ?deliver =
+    submit_ambient_event ?deliver ~passive_owner
   let discord_channel_directory_entry = discord_channel_directory_entry
   let discord_channel_directory_entries = discord_channel_directory_entries
   let discord_member_directory_page = discord_member_directory_page
@@ -1455,7 +1416,7 @@ let start ~sw ~env ~clock ~state =
           ~on_event:(fun ev ->
             let config = Mcp_server.workspace_config state in
             submit_triggered_event
-              ingress
+              ~passive_owner ingress
               ~dispatch_for_delivery:(dispatch_for_config config)
               ~base_dir:config.base_path
               ev;
@@ -1470,7 +1431,7 @@ let start ~sw ~env ~clock ~state =
           ~on_ambient:(fun ev ->
             let config = Mcp_server.workspace_config state in
             submit_ambient_event
-              ingress
+              ~passive_owner ingress
               ~dispatch_for_delivery:(dispatch_for_config config)
               ~base_dir:config.base_path
               ev)

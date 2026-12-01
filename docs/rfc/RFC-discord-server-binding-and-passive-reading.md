@@ -111,7 +111,7 @@ binding's stance changes. At the append boundary use
 `Keeper_chat_store.Passive_context` as the mention policy, so even literal
 `@names` and explicit mention hints produce an empty persisted mention list.
 Record external-attention evidence without calling
-`Server_connector_attention_delivery.deliver`. The record creates no queue entry and no pending mention. Filter out
+`Server_connector_attention_delivery.deliver`. A passive receipt creates no Keeper turn or pending mention. Filter out
 `Passive_context` rows before applying the limit to the owner-direct recent
 conversation preview. A standalone Keeper cycle may explicitly read those
 rows through `keeper_surface_read` under the same binding checks.
@@ -119,15 +119,31 @@ rows through `keeper_surface_read` under the same binding checks.
 **Read interval and budget.** Select only rows from the exact Discord
 conversation and Keeper resolved for the trigger. The trigger's own Discord
 message id is the upper bound: a passive row is eligible when its message is
-older than the trigger's. Message IDs order by creation time. The gateway
-loop is shared by every Keeper. Transcript appends may need to rebuild an evicted provenance index, so the loop registers the write before
-it takes its next event. Each ingress callback attempts its own message.
-A triggered turn attempts the writes for its conversation before its
-own message. A failed write stays pending for retry. A new trigger with an
-eligible unresolved write receives an unread-context notice. The pending
-list is process-local, so a restart can still lose a message whose transcript
-row was not committed. Channel name lookup over REST happens after the lane
-has written the rows. The accepted operation already carries the message ID.
+older than the trigger's. Message IDs order by creation time. The Gateway
+dispatch worker commits a redacted passive receipt with the resolved Keeper
+and conversation before running the next callback. The socket drive can
+continue handling heartbeat requests while that write is pending. If the
+dispatch queue fills, the drive disconnects without advancing past the frame
+it could not queue. It waits for admitted callbacks to finish before
+reconnecting from the last accepted position when Discord permits Resume.
+A paused or manual Keeper can receive messages through its persisted metadata
+before a runtime fiber starts. If SQLite refuses admission, the process keeps
+the first redacted payload for retry by its receipt identity. A process exit
+before the first successful SQLite commit can still lose that payload.
+The Keeper lane projects each message or reaction into the transcript.
+Triggered turns first replay earlier receipts from the same
+conversation. Bootstrap maintenance replays retained receipts for Keepers
+with a live runtime or persisted metadata, even when the Discord Gateway
+cannot start. Standalone local Discord reads also replay them
+before reading the transcript. Replay retries the selected admissions in one
+SQLite transaction. It confirms transcript writes outside the database and
+settles the confirmed receipts together. A failed admission can still leave
+durable messages readable while their receipts await the next settlement.
+The surface read returns committed messages with `passive_replay_error` while
+recovery is incomplete. The transcript's exact delivery slot controls settlement. After an interrupted append, replay confirms the existing file
+durably before clearing the receipt. A new turn with an earlier unresolved
+receipt reports unread context. The accepted operation already carries the
+message ID.
 Read uncovered messages in durable transcript order. A passive row written
 after a turn selected remains eligible for the next trigger. A message newer
 than that turn's trigger also remains eligible even if it was written earlier
@@ -167,8 +183,8 @@ The row is a user row whose disposition is a typed reaction
 message, and it names no mention. One account's same emoji on the same message
 is one row, so a redelivery adds none and neither does adding it again after
 removing it. Removal events record nothing, and no external-attention item is
-written. It is listed with the passive writes and written the same way. A
-quote orders it by the reacted-to message id, so it is eligible when that
+written. The same durable inbox stores the reaction independently of the message
+body and other reactions. A quote orders it by the reacted-to message id, so it is eligible when that
 message is older than the trigger. A reaction on the trigger or a newer message
 stays uncovered until a later eligible trigger, even when the current quote
 covers a row written after the reaction. Messages and reactions each keep their newest

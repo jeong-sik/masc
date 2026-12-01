@@ -598,6 +598,73 @@ let test_surface_read_rejects_duplicate_dispatch_fields () =
       check (option string) "a blank lane label is the caller's to fix"
         (Some "policy_rejection") (failure_class (run (`Assoc [ "surface", `String " " ]))))
 
+let test_discord_surface_read_remains_available_during_inbox_failure () =
+  with_exec_fixture
+    "keeper_discord_surface_read_inbox_failure"
+    (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
+      let module Inbox = Masc.Keeper_discord_passive_inbox in
+      let base_path = config.Workspace.base_path in
+      let channel_id = "300000000000000001" in
+      let guild_id = Some "100" in
+      let bindings_path = Filename.concat base_path "discord-bindings.json" in
+      with_env "MASC_DISCORD_BINDING_STORE_PATH" bindings_path @@ fun () ->
+      write_file bindings_path
+        (Channel_gate_discord_binding.encode
+           [ { target = Channel channel_id
+             ; keeper_name = meta.name
+             ; stance = Channel_gate_discord_binding.default_stance
+             } ]
+         |> Yojson.Safe.to_string);
+      let conversation_id = Masc.Keeper_discord_conversation.id ~guild_id ~channel_id in
+      let surface =
+        Masc.Surface_ref.Discord
+          { guild_id; channel_id; channel_name = None; parent_channel_id = None; thread_id = None }
+      in
+      let retain message_id content =
+        Inbox.retain ~base_path ~keeper_name:meta.name ~current_owner:(fun () -> true)
+          ~record_attention:(fun ~content:_ -> ())
+          ~conversation_id ~message_id ~surface ~author_id:"500000000000000005"
+          ~display_name:None ~content
+      in
+      let handled () =
+        let result =
+          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+            ~config ~meta ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
+        in
+        (match result.disposition with
+         | Tool_result.Completed () -> ()
+         | Tool_result.Failed _ | Tool_result.Deferred () -> fail result.raw_output);
+        parse_json result.raw_output
+      in
+      let contents response =
+        let open Yojson.Safe.Util in
+        response |> member "messages" |> to_list
+        |> List.map (fun row -> row |> member "content" |> to_string)
+      in
+      (match retain "101" "already committed" with Ok _ -> () | Error detail -> fail detail);
+      (match Inbox.replay ~base_path ~keeper_name:meta.name ~scope:All with
+       | Ok () -> ()
+       | Error detail -> fail detail);
+      let path = Inbox.For_testing.path ~base_path in
+      let saved = path ^ ".saved" in
+      Unix.rename path saved;
+      Unix.mkdir path 0o700;
+      Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename saved path) (fun () ->
+        check bool "blocked SQLite preserves the admission for replay" true
+          (Result.is_error (retain "102" "original waiting payload"));
+        let response = handled () in
+        check (list string) "the real tool still reads committed history" ["already committed"]
+          (contents response);
+        (match Yojson.Safe.Util.member "passive_replay_error" response with
+         | `String _ -> ()
+         | _ -> fail "expected an inbox warning"));
+      let response = handled () in
+      check (list string) "the recovered payload appears once"
+        ["already committed"; "original waiting payload"] (contents response);
+      check bool "recovery clears the warning" true
+        (Yojson.Safe.Util.member "passive_replay_error" response = `Null))
+;;
+
 let test_discord_surface_read_rest_failure_causes () =
   let module Rest = Discord_rest_client in
   let check_failure label error expected_code expected_class =
@@ -8331,6 +8398,8 @@ let () =
         test_public_read_accepts_offset_without_enrichment;
       test_case "surface Read rejects duplicate dispatch fields" `Quick
         test_surface_read_rejects_duplicate_dispatch_fields;
+      test_case "Discord local read survives inbox failure" `Quick
+        test_discord_surface_read_remains_available_during_inbox_failure;
       test_case "Discord surface Read preserves REST failure causes" `Quick
         test_discord_surface_read_rest_failure_causes;
       test_case "Discord surface Read selects typed channel causes" `Quick

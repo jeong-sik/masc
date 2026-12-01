@@ -1203,7 +1203,13 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
            Safe_ops.json_int ~default:Keeper_surface_read.default_limit "limit" args
            |> Keeper_surface_read.normalize_limit
          in
-         (match
+         let replay =
+           if String.equal (String.trim surface) "discord" then
+             Keeper_discord_passive_inbox.replay
+               ~base_path:config.Workspace.base_path ~keeper_name:meta.name ~scope:All
+           else Ok ()
+         in
+         match
            Keeper_chat_store.load_history_page_result
              ~base_dir:config.Workspace.base_path
              ~keeper_name:meta.name
@@ -1244,13 +1250,15 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
                       discord_servers = bound_discord_servers })
            in
            (match
-              Keeper_surface_read.respond ?bindings ~surface ~cursor page
+              Keeper_surface_read.respond ?bindings
+                ?passive_replay_error:(match replay with Ok () -> None | Error detail -> Some detail)
+                ~surface ~cursor page
             with
             | Ok body -> Keeper_tool_execution.success body
             | Error refusal ->
               Keeper_tool_execution.failure
                 ~class_:Tool_result.Policy_rejection
-                (Keeper_tool_shared_runtime.error_json refusal)))))
+                (Keeper_tool_shared_runtime.error_json refusal))))
 ;;
 
 (* Slack bot token, resolved through the config boundary ({!Env_config_slack})
@@ -1330,9 +1338,9 @@ let normalize_discord_continuation_channel = function
 let discord_conversation_id_for ~guild_id ~is_dm ~channel_id =
   match guild_id with
   | Some guild_id when String.trim guild_id <> "" ->
-    Some (Printf.sprintf "discord:%s:channel:%s" guild_id channel_id)
+    Some (Keeper_discord_conversation.id ~guild_id:(Some guild_id) ~channel_id)
   | Some _ | None ->
-    if is_dm then Some (Printf.sprintf "discord:dm:channel:%s" channel_id) else None
+    if is_dm then Some (Keeper_discord_conversation.id ~guild_id:None ~channel_id) else None
 ;;
 
 let discord_post_chat_route

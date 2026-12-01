@@ -1945,8 +1945,30 @@ let test_wss_closed_fatal_goes_to_failed () =
   (match S.state m' with
    | S.Failed _ -> ()
    | _ -> fail "expected Failed for fatal close code 4014");
+  check bool "fatal close releases the socket" true (has_close_wss effects);
   check bool "no Schedule_backoff on fatal close" false
     (has_schedule_backoff effects)
+
+let test_wss_closed_invalidates_session () =
+  let connected =
+    connected_at
+      ~session_id:"sess-1"
+      ~resume_url:"wss://resume.discord.gg/"
+      ~user_id:"42"
+  in
+  let check_close code =
+    let closed, _ =
+      S.step connected ~now_mono:10.0 (S.Wss_closed { code; reason = "" })
+    in
+    let awaiting_hello, _ = S.step closed ~now_mono:20.0 S.Backoff_elapsed in
+    let _, effects =
+      S.step awaiting_hello ~now_mono:21.0
+        (S.Frame_received (hello_frame ~heartbeat_interval:41250))
+    in
+    check bool (Printf.sprintf "close %d starts a new session" code)
+      true (has_send_identify effects)
+  in
+  List.iter check_close [4007; 4009]
 
 let test_heartbeat_ack_timeout () =
   let m =
@@ -2841,6 +2863,8 @@ let () =
             `Quick test_wss_closed_from_connected_is_resumable
         ; test_case "Wss_closed (code=4014 disallowed intents) → Failed"
             `Quick test_wss_closed_fatal_goes_to_failed
+        ; test_case "invalid sequence or timed-out session starts a new session"
+            `Quick test_wss_closed_invalidates_session
         ; test_case
             "Heartbeat_ack_timeout (Connected) → Close_wss + Schedule_backoff"
             `Quick test_heartbeat_ack_timeout

@@ -65,9 +65,9 @@ val lifecycle_log_line :
   lifecycle_outcome ->
   Log.level * string
 (** The severity and the single log line for one lifecycle outcome. Severity
-    follows docs/spec/18-log-severity-taxonomy.md § 3.6. A carried reason is
-    appended last as [reason=...] with newlines collapsed to spaces, so free
-    text from a dispatched tool cannot split the record across lines. *)
+    follows the structured log contract in docs/spec/18-log-severity-taxonomy.md.
+    A carried reason is appended last as [reason=...] with newlines collapsed
+    to spaces, so free text from a dispatched tool stays on one log line. *)
 
 
 type shutdown_outcome =

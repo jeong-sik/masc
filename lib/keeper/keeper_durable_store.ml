@@ -475,14 +475,11 @@ let event_queue_store =
   }
 ;;
 
-(* The per-Keeper stores the Librarian lifecycle reads and writes (RFC
-   librarian-lifecycle section 4.6: the turn log, the Memory commit log and
-   the official-client turn fragments), and the two memory OS sidecars beside the Memory snapshot
-   decode field-exact, and nothing read them before a deploy (#37019). Each
-   entry reads with the module's own decoder. A JSONL line a
-   store reports as [Incomplete_line] is an append a crash cut short, which the
-   next durable append trims away; it is not a row the new binary refuses, so
-   it is neither counted as a row nor held against the deploy. *)
+(* Preflight uses the production decoders for the per-Keeper turn log,
+   Memory commit log, official-client turn fragments, and the Memory OS
+   sidecars beside the snapshot. An [Incomplete_line] is an append a crash
+   cut short. The next durable append trims it, so preflight skips it when
+   counting rows and refusals. *)
 (* Journals and checkpoint locks live beside these directories. Their names
    do not make them stores; inspect the entry itself without following links. *)
 let store_directories root =

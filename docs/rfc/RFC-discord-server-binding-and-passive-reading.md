@@ -146,8 +146,8 @@ external authors and message bodies as conversation data.
 **Consumption.** Save the selected row identities and the count of omitted
 rows on the triggered turn's user row. No cursor is stored. That quote counts
 as read once the Keeper chat operation ledger holds the turn's operation as
-succeeded, so the commit that settles the operation is what moves the
-position. A turn that answered through a tool post counts like one that
+succeeded. Settlement adds coverage for the qualifying rows of that quote.
+A turn that answered through a tool post counts like one that
 answered in reply text. A failed or cancelled operation counts for nothing,
 including one whose reply was written but could not be delivered, and so does
 one that has not settled. Each succeeded quote covers passive rows through

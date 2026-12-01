@@ -2044,12 +2044,12 @@ let test_passive_quote_is_read_only_after_its_operation_succeeds () =
         (Some ([ first; second ], third, 0)) ~succeeded ~trigger:"106" (rows ());
       ignore (appended_row_id (trigger ~message_id:"104" ~passive_quote:quote "op-posted"));
       succeed "op-posted";
-      check_selected "a success without a reply row moves the position"
+      check_selected "a success without a reply row covers what it quoted"
         (Some ([], third, 0)) ~succeeded ~trigger:"106" (rows ());
       check_selected "nothing is left before a trigger already read past"
         None ~succeeded ~trigger:"104" (rows ()))
 
-let test_passive_quote_position_never_moves_back () =
+let test_late_passive_quote_preserves_coverage () =
   with_passive_transcript "keeper-passive-quote-late"
     (fun ~base_dir:_ ~keeper_name:_ ~passive ~trigger ~reply:_ ~succeed
          ~succeeded ~rows ->
@@ -2070,7 +2070,7 @@ let test_passive_quote_position_never_moves_back () =
       succeed "op-middle";
       succeed "op-oldest";
       let fourth = passive "401" "four" in
-      check_selected "the furthest succeeded quote is the position"
+      check_selected "the late success keeps the newest quote covered"
         (Some ([], fourth, 0)) ~succeeded ~trigger:"450" (rows ()))
 
 let test_passive_quote_preserves_later_message_written_first () =
@@ -2101,6 +2101,27 @@ let test_passive_quote_coverage_is_conversation_scoped () =
       succeed "op-other-room";
       check_selected "a foreign conversation cannot consume the passive row"
         (Some ([], row, 0)) ~succeeded ~trigger:"300" (rows ()))
+
+let test_succeeded_passive_quote_requires_trigger_id () =
+  with_passive_transcript "keeper-passive-quote-missing-trigger"
+    (fun ~base_dir:_ ~keeper_name:_ ~passive ~trigger ~reply:_ ~succeed
+         ~succeeded ~rows ->
+      let older = passive "100" "earlier message" in
+      let quote = required_quote ~succeeded ~trigger:"200" (rows ()) in
+      ignore (appended_row_id (trigger ~passive_quote:quote "op-missing-id"));
+      check_selected "an unsettled quote does not consume the eligible row"
+        (Some ([], older, 0)) ~succeeded ~trigger:"300" (rows ());
+      succeed "op-missing-id";
+      match
+        PC.select ~succeeded ~conversation_id:passive_room
+          ~trigger_message_id:"300" (rows ())
+      with
+      | Error (PC.Quote_trigger_id_unavailable { operation_id }) ->
+        Alcotest.(check string) "the error identifies the operation"
+          "op-missing-id" operation_id
+      | Error (PC.Trigger_id_not_a_message_id _ | PC.Quoted_row_not_found _
+              | PC.Operation_unread _) | Ok _ ->
+        Alcotest.fail "a successful quote requires its recorded trigger ID")
 
 let test_passive_quote_keeps_the_newest_lines () =
   with_passive_transcript "keeper-passive-quote-limit"
@@ -4797,12 +4818,14 @@ let () =
             test_passive_rows_never_evict_the_direct_preview;
           Alcotest.test_case "a passive quote is read only after its operation succeeds"
             `Quick test_passive_quote_is_read_only_after_its_operation_succeeds;
-          Alcotest.test_case "a late reply never moves the passive position back" `Quick
-            test_passive_quote_position_never_moves_back;
-          test_case "passive quote preserves later message written first" `Quick
+          Alcotest.test_case "a late success preserves existing passive quote coverage" `Quick
+            test_late_passive_quote_preserves_coverage;
+          Alcotest.test_case "passive quote preserves later message written first" `Quick
             test_passive_quote_preserves_later_message_written_first;
-          test_case "passive quote coverage is conversation scoped" `Quick
+          Alcotest.test_case "passive quote coverage is conversation scoped" `Quick
             test_passive_quote_coverage_is_conversation_scoped;
+          Alcotest.test_case "a succeeded passive quote requires a trigger ID"
+            `Quick test_succeeded_passive_quote_requires_trigger_id;
           Alcotest.test_case "a passive quote keeps the newest lines" `Quick
             test_passive_quote_keeps_the_newest_lines;
           Alcotest.test_case "passive quote bounds and errors" `Quick

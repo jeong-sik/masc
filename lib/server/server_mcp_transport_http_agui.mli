@@ -7,7 +7,9 @@
 
     The internal surface is deliberately narrow.  All helpers
     (`ag_ui_event_of_masc_event`, `sse_stream_headers` re-export) stay
-    private so the surface stays auditable. *)
+    private so the surface stays auditable. {!For_testing} exposes only the
+    pure frame builder, so the wire fixture holds the frame this endpoint
+    writes. *)
 
 val handle_ag_ui_events :
   deps:Server_mcp_transport_http_types.deps ->
@@ -81,3 +83,10 @@ val handle_presence_events :
     stream open while subscribing to live-only presence traffic.
     Presence events are not replayed from {!Sse.replay_after_for_session};
     reconnecting clients receive only future liveness/awareness frames. *)
+
+module For_testing : sig
+  val masc_event_of_delivery : Sse.delivery -> Ag_ui.event
+  (** The [masc.MASC_EVENT] frame [GET /ag-ui/events] writes for a delivery:
+      its payload as the value, stamped with its [emitted_at]. The SSE id is
+      the delivery's [event_id] and is not part of the event. *)
+end

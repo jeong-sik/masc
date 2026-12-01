@@ -11,7 +11,9 @@ type source =
       (** A [Journal] that names an attachment in the store: its frame must
           carry the store's meta, not the frame the projection builds when
           the store has none. *)
-  | Built of Ag_ui.event
+  | Delivered of Masc.Sse.delivery
+      (** What the event bus hands [GET /ag-ui/events]; the endpoint's own
+          builder makes the frame. *)
 
 let ( let* ) = Result.bind
 let timestamp = Agui_frame_cases.timestamp
@@ -258,5 +260,10 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
          ])
   | Masc_event ->
     Ok
-      (Built
-         (Ag_ui.of_custom ~timestamp ~name:Masc_event (`Assoc [ "type", `String "task_updated" ])))
+      (Delivered
+         { Masc.Sse.event_id = 1
+         ; frame = "" (* the endpoint reads [payload], never [frame] (Sse.delivery) *)
+         ; payload = `Assoc [ "type", `String "task_updated" ]
+         ; emitted_at = timestamp
+         ; audience = Masc.Sse.Broadcast_audience Masc.Sse.Observers
+         })

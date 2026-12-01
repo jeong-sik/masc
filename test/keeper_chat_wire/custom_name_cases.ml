@@ -6,8 +6,8 @@
    The projection reads attachment meta from the store under [base_path], as
    the live and replay paths do; masc.KEEPER_ATTACHMENT names an attachment
    put there first, and a frame without the store's meta fails the case.
-   masc.MASC_EVENT belongs to the /ag-ui/events stream, which builds it with
-   Ag_ui.of_custom instead of projecting a journal. *)
+   masc.MASC_EVENT belongs to the /ag-ui/events stream: its frame is that
+   endpoint's builder's for a bus delivery, not a journal's projection. *)
 
 module E = Masc.Keeper_chat_events
 module W = Keeper_chat_wire.Keeper_chat_wire_t
@@ -65,7 +65,9 @@ let case ~base_path ~json_name (name : W.custom_name) : (string * Ag_ui.event, s
     match source with
     | Journal events -> carried ~label:json_name ~stored:false name (project ~base_path (in_turn events))
     | Stored events -> carried ~label:json_name ~stored:true name (project ~base_path (in_turn events))
-    | Built event -> carried ~label:json_name ~stored:false name [ event ]
+    | Delivered delivery ->
+      carried ~label:json_name ~stored:false name
+        [ Server_mcp_transport_http_agui.For_testing.masc_event_of_delivery delivery ]
   in
   Ok ("projected " ^ json_name, frame)
 

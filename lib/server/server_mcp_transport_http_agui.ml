@@ -6,12 +6,14 @@ open Server_mcp_transport_http_respond
 
 let sse_stream_headers = Server_mcp_transport_http_headers.sse_stream_headers
 
-let ag_ui_event_of_masc_event (delivery : Sse.delivery) =
+let masc_event_of_delivery (delivery : Sse.delivery) =
   Ag_ui.of_custom
     ~timestamp:delivery.emitted_at
     ~name:Keeper_chat_wire.Keeper_chat_wire_t.Masc_event
     delivery.payload
-  |> Ag_ui.event_to_sse ~id:delivery.event_id
+
+let ag_ui_event_of_masc_event (delivery : Sse.delivery) =
+  masc_event_of_delivery delivery |> Ag_ui.event_to_sse ~id:delivery.event_id
 
 let presence_stream_headers ~deps raw_session_id protocol_version origin =
   Httpun.Headers.of_list
@@ -243,3 +245,7 @@ let handle_presence_events ~deps request reqd =
                   | exception exn ->
                     Log.Server.error "presence drain loop error: %s"
                       (Printexc.to_string exn)))))
+
+module For_testing = struct
+  let masc_event_of_delivery = masc_event_of_delivery
+end

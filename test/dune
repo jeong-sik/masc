@@ -5646,3 +5646,7 @@
 (include stanzas/test_media_format_compound.inc)
 
 (include stanzas/test_attachments_http_and_gc.inc)
+
+(include stanzas/test_share_config.inc)
+
+(include stanzas/test_shared_board.inc)

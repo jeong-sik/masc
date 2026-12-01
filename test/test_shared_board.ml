@@ -1,0 +1,500 @@
+(* What the shared Board answers (RFC accounts-read-a-running-installation
+   3.2 and 3.3): only what the operator chose, and only the columns the RFC
+   lists. The fixture puts posts the operator chose beside posts it did not
+   choose, a Direct post in a chosen hearth, and a post with no hearth, and every
+   answer is read as text for what must not be there. *)
+
+open Alcotest
+open Masc
+
+let () = Mirage_crypto_rng_unix.use_default ()
+let () = Random.self_init ()
+
+let fresh_base_path () =
+  let dir =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-test-shared-board-%d-%06x" (Unix.getpid ()) (Random.bits ()))
+  in
+  Fs_compat.mkdir_p dir;
+  Unix.putenv "MASC_BASE_PATH" dir;
+  dir
+;;
+
+let with_board f () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  ignore (fresh_base_path ());
+  Board.reset_global_for_test ();
+  Board_dispatch.reset_for_test ();
+  Result.get_ok
+    (Board_dispatch.init_jsonl
+       ~base_path:(Env_config_core.base_path ())
+       ~recipient_lookup:Recipient_lookup.none_declared
+       ());
+  f ()
+;;
+
+let operator = Masc_board_handlers.Board_access.Operator
+
+let config_of text =
+  match Share_config.of_toml (Otoml.Parser.from_string text) with
+  | Ok config -> config
+  | Error message -> failf "bad fixture settings: %s" message
+;;
+
+(* The operator chose the hearth [open]. *)
+let chosen = config_of "[share]\nboard_hearths = [\"open\"]\n"
+
+let create_post ?hearth ?meta_json ~visibility ~title content =
+  match
+    Board_dispatch.create_post
+      ~author:"alice"
+      ~content
+      ~title
+      ~post_kind:Board.Human_post
+      ?meta_json
+      ~visibility
+      ?hearth
+      ()
+  with
+  | Ok post -> post
+  | Error error -> fail (Board.Post_publication_failure.to_string error)
+;;
+
+type fixture =
+  { public_open : Board.post
+  ; unlisted_open : Board.post
+  ; internal_open : Board.post
+  ; direct_open : Board.post
+  ; public_closed : Board.post
+  ; public_no_hearth : Board.post
+  }
+
+let make_fixture () =
+  let public_open =
+    create_post
+      ~hearth:"open"
+      ~visibility:Board.Public
+      ~title:"Open public"
+      "OPEN-PUBLIC-BODY needle"
+  in
+  let unlisted_open =
+    create_post ~hearth:"open" ~visibility:Board.Unlisted ~title:"Open unlisted" "unlisted body"
+  in
+  let internal_open =
+    create_post
+      ~hearth:"open"
+      ~meta_json:(`Assoc [ "secret_meta", `String "META-MARKER" ])
+      ~visibility:Board.Internal
+      ~title:"Open internal"
+      "internal body"
+  in
+  let direct_open =
+    create_post
+      ~hearth:"open"
+      ~visibility:Board.Direct
+      ~title:"Open direct"
+      "DIRECT-MARKER"
+  in
+  let public_closed =
+    create_post
+      ~hearth:"closed"
+      ~visibility:Board.Public
+      ~title:"CLOSED-TITLE-MARKER"
+      "CLOSED-HEARTH-MARKER needle"
+  in
+  let public_no_hearth =
+    create_post ~visibility:Board.Public ~title:"No hearth" "NO-HEARTH-MARKER"
+  in
+  { public_open
+  ; unlisted_open
+  ; internal_open
+  ; direct_open
+  ; public_closed
+  ; public_no_hearth
+  }
+;;
+
+let every_post fixture =
+  [ fixture.public_open
+  ; fixture.unlisted_open
+  ; fixture.internal_open
+  ; fixture.direct_open
+  ; fixture.public_closed
+  ; fixture.public_no_hearth
+  ]
+;;
+
+let id_of (post : Board.post) = Board.Post_id.to_string post.id
+
+let sorted_ids posts = List.sort String.compare (List.map id_of posts)
+
+let add_comment ?parent_id ~post_id ~author content =
+  match Board_dispatch.add_comment ~reader:operator ~post_id ~author ~content ?parent_id () with
+  | Ok comment -> comment
+  | Error error -> fail (Board.show_board_error error)
+;;
+
+let comment_id (comment : Board.comment) = Board.Comment_id.to_string comment.id
+
+let create_sub_board ~slug ~name =
+  match
+    Board_dispatch.create_sub_board
+      ~reader:operator
+      ~slug
+      ~name
+      ~description:("About " ^ name)
+      ~owner:"owner-secret-name"
+      ()
+  with
+  | Ok board -> board
+  | Error error -> fail (Board.show_board_error error)
+;;
+
+(* Requests and answers. *)
+
+let get target = Httpun.Request.create `GET target
+let status_of ((status, _) : Server_shared_board_http.response) = Httpun.Status.to_code status
+
+let json_of (answer : Server_shared_board_http.response) =
+  check int "status" 200 (status_of answer);
+  snd answer
+;;
+
+let member = Yojson.Safe.Util.member
+let to_list = Yojson.Safe.Util.to_list
+let to_string = Yojson.Safe.Util.to_string
+let to_int = Yojson.Safe.Util.to_int
+let keys json = List.sort String.compare (Yojson.Safe.Util.keys json)
+let list_of name json = to_list (member name json)
+
+let posts_answer ?(query = "") config =
+  Server_shared_board_http.posts config (get ("/api/v1/shared/board/posts" ^ query))
+;;
+
+let post_answer ?(query = "") config ~post_id =
+  Server_shared_board_http.post
+    config
+    (get ("/api/v1/shared/board/posts/" ^ post_id ^ query))
+    ~post_id
+;;
+
+let listed_ids json = List.sort String.compare (List.map (fun post -> to_string (member "id" post)) (list_of "posts" json))
+
+let contains haystack needle =
+  let needle_length = String.length needle
+  and haystack_length = String.length haystack in
+  let rec from index =
+    index + needle_length <= haystack_length
+    && (String.equal (String.sub haystack index needle_length) needle
+        || from (index + 1))
+  in
+  needle_length = 0 || from 0
+;;
+
+let sorted names = List.sort String.compare names
+
+(* The columns of RFC 3.3, one list for each kind of record. *)
+let post_columns =
+  sorted
+    [ "id"
+    ; "title"
+    ; "body"
+    ; "author"
+    ; "hearth"
+    ; "post_kind"
+    ; "created_at"
+    ; "updated_at"
+    ; "votes_up"
+    ; "votes_down"
+    ; "comment_count"
+    ; "pinned"
+    ; "closed"
+    ; "reactions"
+    ; "attachment_ids"
+    ]
+;;
+
+let comment_columns =
+  sorted
+    [ "id"
+    ; "post_id"
+    ; "parent_id"
+    ; "author"
+    ; "body"
+    ; "created_at"
+    ; "votes_up"
+    ; "votes_down"
+    ; "attachment_ids"
+    ]
+;;
+
+let sub_board_columns = sorted [ "id"; "slug"; "name"; "description"; "post_count" ]
+
+(* ---- what is chosen ---- *)
+
+let test_selection_follows_the_hearth_and_never_picks_direct () =
+  let fixture = make_fixture () in
+  check
+    (list string)
+    "the posts of the chosen hearth, Direct left out"
+    (sorted_ids [ fixture.public_open; fixture.unlisted_open; fixture.internal_open ])
+    (sorted_ids (List.filter (Shared_post.selected chosen) (every_post fixture)));
+  check bool "a Direct post in a chosen hearth" false
+    (Shared_post.selected chosen fixture.direct_open);
+  check bool "a post with no hearth" false
+    (Shared_post.selected chosen fixture.public_no_hearth);
+  check bool "nothing is chosen until a list names it" false
+    (List.exists (Shared_post.selected Share_config.empty) (every_post fixture))
+;;
+
+let test_a_hearth_is_chosen_without_regard_to_case_or_blanks () =
+  let fixture = make_fixture () in
+  let spelled = config_of "[share]\nboard_hearths = [\"  OPEN \"]\n" in
+  check bool "a post in open" true (Shared_post.selected spelled fixture.public_open);
+  check bool "a post in closed" false (Shared_post.selected spelled fixture.public_closed)
+;;
+
+let test_nothing_is_shown_until_a_hearth_is_chosen () =
+  let fixture = make_fixture () in
+  let nothing = Share_config.empty in
+  check int "no post is listed" 0 (List.length (list_of "posts" (json_of (posts_answer nothing))));
+  check int "no hearth is listed" 0
+    (List.length (list_of "hearths" (json_of (Server_shared_board_http.hearths nothing))));
+  check int "no sub-board is listed" 0
+    (List.length (list_of "sub_boards" (json_of (Server_shared_board_http.sub_boards nothing))));
+  check int "a post answers 404" 404
+    (status_of (post_answer nothing ~post_id:(id_of fixture.public_open)))
+;;
+
+(* ---- lists ---- *)
+
+let test_the_list_holds_the_chosen_posts_only () =
+  let fixture = make_fixture () in
+  let json = json_of (posts_answer chosen) in
+  check
+    (list string)
+    "listed posts"
+    (sorted_ids [ fixture.public_open; fixture.unlisted_open; fixture.internal_open ])
+    (listed_ids json);
+  check int "count" 3 (to_int (member "count" json));
+  check bool "no more pages" false
+    (Yojson.Safe.Util.to_bool (member "has_more" json))
+;;
+
+let test_the_list_pages_and_narrows () =
+  let (_ : fixture) = make_fixture () in
+  let first = json_of (posts_answer ~query:"?limit=2" chosen) in
+  check int "first page" 2 (to_int (member "count" first));
+  check bool "a second page exists" true (Yojson.Safe.Util.to_bool (member "has_more" first));
+  let second = json_of (posts_answer ~query:"?limit=2&offset=2" chosen) in
+  check int "second page" 1 (to_int (member "count" second));
+  check bool "the last page" false (Yojson.Safe.Util.to_bool (member "has_more" second));
+  check int "a hearth that was not chosen" 0
+    (to_int (member "count" (json_of (posts_answer ~query:"?hearth=closed" chosen))));
+  check int "the chosen hearth, spelled with capitals" 3
+    (to_int (member "count" (json_of (posts_answer ~query:"?hearth=OPEN" chosen))))
+;;
+
+let test_a_search_reaches_chosen_posts_only () =
+  let fixture = make_fixture () in
+  check
+    (list string)
+    "the word is in a chosen and in an unchosen post"
+    [ id_of fixture.public_open ]
+    (listed_ids (json_of (posts_answer ~query:"?q=needle" chosen)))
+;;
+
+(* ---- one post ---- *)
+
+let test_a_post_carries_only_the_listed_columns () =
+  let fixture = make_fixture () in
+  let post_id = id_of fixture.internal_open in
+  (match
+     Board_dispatch.toggle_reaction
+       ~reader:operator
+       ~target_type:Board.Reaction_post
+       ~target_id:post_id
+       ~user_id:"reactor-secret-name"
+       ~emoji:"👍"
+   with
+   | Ok _ -> ()
+   | Error error -> fail (Board.show_board_error error));
+  (match
+     Board_dispatch.set_closed
+       ~post_id
+       ~closed_by:"closer-name"
+       ~successor:(Board.Successor (id_of fixture.public_open))
+       ~summary:"CLOSE-SUMMARY-MARKER"
+       ()
+   with
+   | Ok () -> ()
+   | Error error -> fail (Board.show_board_error error));
+  let json = json_of (post_answer chosen ~post_id) in
+  let post = member "post" json in
+  check (list string) "the columns of a post" post_columns (keys post);
+  check (list string) "the columns of a close" [ "closed_at"; "closed_by" ]
+    (keys (member "closed" post));
+  check string "who closed it" "closer-name" (to_string (member "closed_by" (member "closed" post)));
+  check
+    (list (pair string int))
+    "an emoji and its count"
+    [ "👍", 1 ]
+    (List.map
+       (fun reaction -> to_string (member "emoji" reaction), to_int (member "count" reaction))
+       (list_of "reactions" post));
+  check (list string) "the columns of a reaction" [ "count"; "emoji" ]
+    (keys (List.hd (list_of "reactions" post)));
+  let text = Yojson.Safe.to_string json in
+  List.iter
+    (fun marker -> check bool (marker ^ " is not in the answer") false (contains text marker))
+    [ "META-MARKER"; "CLOSE-SUMMARY-MARKER"; "reactor-secret-name"; id_of fixture.public_open ]
+;;
+
+let test_a_post_that_is_not_chosen_is_not_found () =
+  let fixture = make_fixture () in
+  List.iter
+    (fun (label, post) ->
+       check int label 404 (status_of (post_answer chosen ~post_id:(id_of post))))
+    [ "another hearth", fixture.public_closed
+    ; "a Direct post in a chosen hearth", fixture.direct_open
+    ; "a post with no hearth", fixture.public_no_hearth
+    ];
+  check int "an id that is not an id" 404 (status_of (post_answer chosen ~post_id:"..%2Fescape"));
+  check int "an id nobody wrote" 404 (status_of (post_answer chosen ~post_id:"p-nobody"))
+;;
+
+let test_comments_carry_only_the_listed_columns_and_page () =
+  let fixture = make_fixture () in
+  let post_id = id_of fixture.public_open in
+  let first = add_comment ~post_id ~author:"bob" "first comment" in
+  let second = add_comment ~parent_id:(comment_id first) ~post_id ~author:"carol" "reply" in
+  let third = add_comment ~post_id ~author:"bob" "third comment" in
+  let json = json_of (post_answer chosen ~post_id) in
+  let comments = list_of "comments" json in
+  check
+    (list string)
+    "comments, oldest first"
+    [ comment_id first; comment_id second; comment_id third ]
+    (List.map (fun comment -> to_string (member "id" comment)) comments);
+  List.iter
+    (fun comment ->
+       check (list string) "the columns of a comment" comment_columns (keys comment))
+    comments;
+  check string "a reply names its parent" (comment_id first)
+    (to_string (member "parent_id" (List.nth comments 1)));
+  check int "the thread's size" 3 (to_int (member "total" (member "comment_page" json)));
+  let page =
+    member "comment_page" (json_of (post_answer ~query:"?comment_limit=2" chosen ~post_id))
+  in
+  check int "a page of two" 2 (to_int (member "returned" page));
+  check int "the next page starts at two" 2 (to_int (member "next_offset" page));
+  check int "an offset past the end" 400
+    (status_of (post_answer ~query:"?comment_offset=9" chosen ~post_id));
+  check int "an offset that is not a number" 400
+    (status_of (post_answer ~query:"?comment_offset=x" chosen ~post_id))
+;;
+
+(* ---- hearths and sub-boards ---- *)
+
+let test_hearths_count_chosen_posts_only () =
+  let (_ : fixture) = make_fixture () in
+  let hearths = list_of "hearths" (json_of (Server_shared_board_http.hearths chosen)) in
+  check
+    (list (pair string int))
+    "the chosen hearth and its chosen posts"
+    [ "open", 3 ]
+    (List.map (fun hearth -> to_string (member "name" hearth), to_int (member "count" hearth)) hearths)
+;;
+
+let test_a_sub_board_is_shown_when_its_slug_is_chosen () =
+  let (_ : fixture) = make_fixture () in
+  let open_board = create_sub_board ~slug:"open" ~name:"Open board" in
+  let closed_board = create_sub_board ~slug:"closed" ~name:"CLOSED-BOARD-MARKER" in
+  let listed = list_of "sub_boards" (json_of (Server_shared_board_http.sub_boards chosen)) in
+  check int "one sub-board is shown" 1 (List.length listed);
+  let shown = List.hd listed in
+  check (list string) "the columns of a sub-board" sub_board_columns (keys shown);
+  check string "its slug" "open" (to_string (member "slug" shown));
+  check int "the Direct post is not counted" 3 (to_int (member "post_count" shown));
+  let id (board : Board.sub_board) = Board.Sub_board_id.to_string board.id in
+  check int "the chosen sub-board by id" 200
+    (status_of (Server_shared_board_http.sub_board chosen ~sub_board_id:(id open_board)));
+  check int "the other sub-board by id" 404
+    (status_of (Server_shared_board_http.sub_board chosen ~sub_board_id:(id closed_board)));
+  check int "an id nobody made" 404
+    (status_of (Server_shared_board_http.sub_board chosen ~sub_board_id:"sb-nobody"))
+;;
+
+(* ---- the whole answer ---- *)
+
+let test_no_answer_names_what_was_not_chosen () =
+  let fixture = make_fixture () in
+  let (_ : Board.sub_board) = create_sub_board ~slug:"open" ~name:"Open board" in
+  let (_ : Board.sub_board) = create_sub_board ~slug:"closed" ~name:"CLOSED-BOARD-MARKER" in
+  let chosen_ids = [ fixture.public_open; fixture.unlisted_open; fixture.internal_open ] in
+  let answers =
+    [ posts_answer chosen
+    ; posts_answer ~query:"?q=needle" chosen
+    ; Server_shared_board_http.hearths chosen
+    ; Server_shared_board_http.sub_boards chosen
+    ]
+    @ List.map (fun post -> post_answer chosen ~post_id:(id_of post)) chosen_ids
+  in
+  let text = String.concat "\n" (List.map (fun (_, json) -> Yojson.Safe.to_string json) answers) in
+  List.iter
+    (fun marker -> check bool (marker ^ " is not in any answer") false (contains text marker))
+    [ "DIRECT-MARKER"
+    ; "CLOSED-HEARTH-MARKER"
+    ; "CLOSED-TITLE-MARKER"
+    ; "NO-HEARTH-MARKER"
+    ; "CLOSED-BOARD-MARKER"
+    ; "META-MARKER"
+    ; "owner-secret-name"
+    ; id_of fixture.direct_open
+    ; id_of fixture.public_closed
+    ; id_of fixture.public_no_hearth
+    ]
+;;
+
+let () =
+  run
+    "shared-board"
+    [ ( "chosen"
+      , [ test_case "the hearth decides and Direct is never picked" `Quick
+            (with_board test_selection_follows_the_hearth_and_never_picks_direct)
+        ; test_case "a hearth ignores case and blanks" `Quick
+            (with_board test_a_hearth_is_chosen_without_regard_to_case_or_blanks)
+        ; test_case "nothing is shown until a hearth is chosen" `Quick
+            (with_board test_nothing_is_shown_until_a_hearth_is_chosen)
+        ] )
+    ; ( "lists"
+      , [ test_case "the list holds the chosen posts only" `Quick
+            (with_board test_the_list_holds_the_chosen_posts_only)
+        ; test_case "the list pages and narrows" `Quick
+            (with_board test_the_list_pages_and_narrows)
+        ; test_case "a search reaches the chosen posts only" `Quick
+            (with_board test_a_search_reaches_chosen_posts_only)
+        ] )
+    ; ( "post"
+      , [ test_case "a post carries only the listed columns" `Quick
+            (with_board test_a_post_carries_only_the_listed_columns)
+        ; test_case "a post that is not chosen is not found" `Quick
+            (with_board test_a_post_that_is_not_chosen_is_not_found)
+        ; test_case "comments carry only the listed columns and page" `Quick
+            (with_board test_comments_carry_only_the_listed_columns_and_page)
+        ] )
+    ; ( "aggregates"
+      , [ test_case "hearths count the chosen posts only" `Quick
+            (with_board test_hearths_count_chosen_posts_only)
+        ; test_case "a sub-board is shown when its slug is chosen" `Quick
+            (with_board test_a_sub_board_is_shown_when_its_slug_is_chosen)
+        ] )
+    ; ( "whole answers"
+      , [ test_case "no answer names what was not chosen" `Quick
+            (with_board test_no_answer_names_what_was_not_chosen)
+        ] )
+    ]
+;;

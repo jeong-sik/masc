@@ -1,0 +1,140 @@
+(* The [share] table of runtime.toml names what an account server's members
+   may read. Nothing is shared until a list names it, and a mistake in the
+   table is an error rather than a smaller selection. *)
+
+open Alcotest
+open Masc
+
+let artifact_id = "artifact-0123456789abcdef0123456789abcdef"
+
+let parse text =
+  try Otoml.Parser.from_string text with
+  | Otoml.Parse_error (_, message) -> failf "fixture did not parse: %s" message
+
+let shared text =
+  match Share_config.of_toml (parse text) with
+  | Ok config -> config
+  | Error message -> failf "the table was refused: %s" message
+
+let check_refused ~what text =
+  match Share_config.of_toml (parse text) with
+  | Ok _ -> failf "%s: the table was accepted" what
+  | Error _ -> ()
+
+let test_nothing_is_shared_until_a_list_names_it () =
+  List.iter
+    (fun (what, text) ->
+      let config = shared text in
+      check (list string) (what ^ ": hearths") [] (Share_config.board_hearths config);
+      check (list string) (what ^ ": wiki pages") [] (Share_config.wiki_pages config);
+      check (list string) (what ^ ": artifacts") [] (Share_config.artifacts config);
+      check bool (what ^ ": no hearth is a member") false
+        (Share_config.mem_hearth config "ops"))
+    [ "an empty file", ""
+    ; "another table only", "[board]\nsomething = 1\n"
+    ; "an empty share table", "[share]\n"
+    ; "empty lists", "[share]\nboard_hearths = []\nwiki_pages = []\nartifacts = []\n"
+    ];
+  check (list string) "the constant is empty too" []
+    (Share_config.board_hearths Share_config.empty)
+
+let test_the_chosen_lists_are_normalised () =
+  let config =
+    shared
+      (Printf.sprintf
+         "[share]\n\
+          board_hearths = [\" Ops \", \"design\", \"OPS\"]\n\
+          wiki_pages = [\"runbooks/deploy\", \" runbooks/deploy \"]\n\
+          artifacts = [\"%s\", \"%s\"]\n"
+         artifact_id artifact_id)
+  in
+  check (list string) "hearths are trimmed, lowercased and distinct"
+    [ "ops"; "design" ] (Share_config.board_hearths config);
+  check (list string) "wiki slugs are trimmed and distinct" [ "runbooks/deploy" ]
+    (Share_config.wiki_pages config);
+  check (list string) "artifact ids are distinct" [ artifact_id ]
+    (Share_config.artifacts config);
+  check bool "a hearth is a member whatever its case" true
+    (Share_config.mem_hearth config "OPS");
+  check bool "an unlisted hearth is not" false (Share_config.mem_hearth config "random");
+  check bool "a listed wiki page is a member" true
+    (Share_config.mem_wiki_page config "runbooks/deploy");
+  check bool "an unlisted wiki page is not" false
+    (Share_config.mem_wiki_page config "runbooks");
+  check bool "a listed artifact is a member" true
+    (Share_config.mem_artifact config artifact_id);
+  check bool "an unlisted artifact is not" false
+    (Share_config.mem_artifact config "artifact-ffffffffffffffffffffffffffffffff")
+
+let test_a_mistake_is_an_error_not_a_smaller_selection () =
+  List.iter
+    (fun (what, text) -> check_refused ~what text)
+    [ "an unknown key", "[share]\nwiki_page = [\"a\"]\n"
+    ; "a string for a list", "[share]\nboard_hearths = \"ops\"\n"
+    ; "a number in a list", "[share]\nboard_hearths = [1]\n"
+    ; "an empty hearth", "[share]\nboard_hearths = [\"ops\", \" \"]\n"
+    ; "an empty wiki slug", "[share]\nwiki_pages = [\"\"]\n"
+    ; "an artifact id of the wrong shape", "[share]\nartifacts = [\"artifact-1\"]\n"
+    ; "an uppercase artifact id"
+    , "[share]\nartifacts = [\"artifact-0123456789ABCDEF0123456789ABCDEF\"]\n"
+    ; "a share that is not a table", "share = 3\n"
+    ]
+
+let rec rm_rf path =
+  if Sys.file_exists path then
+    if Sys.is_directory path then begin
+      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
+      Unix.rmdir path
+    end
+    else Sys.remove path
+
+let with_temp_dir prefix f =
+  let dir = Filename.temp_file prefix "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
+
+let rec mkdir_p dir =
+  if not (Sys.file_exists dir) then begin
+    mkdir_p (Filename.dirname dir);
+    Unix.mkdir dir 0o755
+  end
+
+let write_runtime_toml ~base_path text =
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel text)
+
+let test_load_reads_the_runtime_toml_of_the_base_path () =
+  with_temp_dir "share-config" @@ fun base_path ->
+  (match Share_config.load ~base_path with
+   | Ok config ->
+     check (list string) "a missing file shares nothing" []
+       (Share_config.board_hearths config)
+   | Error message -> failf "a missing file was refused: %s" message);
+  write_runtime_toml ~base_path "[share]\nboard_hearths = [\"ops\"]\n";
+  (match Share_config.load ~base_path with
+   | Ok config ->
+     check (list string) "the file's list is read" [ "ops" ]
+       (Share_config.board_hearths config)
+   | Error message -> failf "a valid file was refused: %s" message);
+  write_runtime_toml ~base_path "[share\nboard_hearths = [\"ops\"]\n";
+  check bool "a file that does not parse is an error" true
+    (Result.is_error (Share_config.load ~base_path));
+  write_runtime_toml ~base_path "[share]\nboard_hearth = [\"ops\"]\n";
+  check bool "a mistake in the table is an error" true
+    (Result.is_error (Share_config.load ~base_path))
+
+let () =
+  run "share_config"
+    [ ( "share"
+      , [ test_case "nothing is shared until a list names it" `Quick
+            test_nothing_is_shared_until_a_list_names_it
+        ; test_case "the chosen lists are normalised" `Quick
+            test_the_chosen_lists_are_normalised
+        ; test_case "a mistake is an error, not a smaller selection" `Quick
+            test_a_mistake_is_an_error_not_a_smaller_selection
+        ; test_case "load reads the runtime.toml of the base path" `Quick
+            test_load_reads_the_runtime_toml_of_the_base_path
+        ] )
+    ]

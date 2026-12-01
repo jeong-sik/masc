@@ -1,0 +1,37 @@
+(** The shared Board routes (RFC accounts-read-a-running-installation 3.2).
+
+    Read-only GETs under [/api/v1/shared/board/], registered with
+    [Token_permission CanReadShared]. They show the posts, comments and
+    sub-boards of the hearths the operator chose in the [share] table of
+    runtime.toml, and nothing else. The answer does not depend on who holds the
+    credential: the Board is read as an anonymous reader whatever the caller
+    is, and each record goes through {!Shared_post}, {!Shared_comment} or
+    {!Shared_sub_board}, which hold only the columns the RFC lists.
+
+    A post, comment or sub-board that was not chosen answers 404, the same as
+    one that does not exist. When no hearth is chosen every list is empty. *)
+
+type response = Httpun.Status.t * Yojson.Safe.t
+
+val posts : Share_config.t -> Httpun.Request.t -> response
+(** [GET /api/v1/shared/board/posts]. Query: [hearth], [q], [sort_by],
+    [limit] (1 to 200, default 50) and [offset]. A [hearth] that was not chosen
+    gives an empty list. *)
+
+val post : Share_config.t -> Httpun.Request.t -> post_id:string -> response
+(** [GET /api/v1/shared/board/posts/<id>]: the post and one page of its
+    comments, oldest first. Query: [comment_offset] (default 0) and
+    [comment_limit]. *)
+
+val hearths : Share_config.t -> response
+(** [GET /api/v1/shared/board/hearths]: each chosen hearth that holds a chosen
+    post, with the number of those posts. *)
+
+val sub_boards : Share_config.t -> response
+(** [GET /api/v1/shared/board/sub-boards]: the sub-boards whose slug is a
+    chosen hearth. *)
+
+val sub_board : Share_config.t -> sub_board_id:string -> response
+(** [GET /api/v1/shared/board/sub-boards/<id>]. *)
+
+val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

@@ -1,0 +1,302 @@
+(* The shared Board routes. See server_shared_board_http.mli. *)
+
+open Server_utils
+module Http = Http_server_eio
+
+type response = Httpun.Status.t * Yojson.Safe.t
+
+(* The Board is read as an anonymous reader whoever calls, so a Direct post
+   stays unread here. [Shared_post.selected] refuses it a second time. *)
+let reader = Masc_board_handlers.Board_access.Anonymous
+
+let error_response status code message : response =
+  status, `Assoc [ "error", `String message; "code", `String code ]
+;;
+
+let not_found = error_response `Not_found "not_found" "Not found."
+
+let unavailable =
+  error_response `Service_unavailable "shared_board_unavailable" "The Board cannot be read."
+;;
+
+let share_config_invalid =
+  error_response
+    `Service_unavailable
+    "share_config_invalid"
+    "The share settings of this installation cannot be read."
+;;
+
+let invalid_comment_page message =
+  error_response `Bad_request "invalid_board_comment_page" message
+;;
+
+let of_read_error : Board.board_read_error -> response = function
+  | Board.Read_invalid_id _ | Board.Read_post_not_found _ | Board.Read_comment_not_found _
+    -> not_found
+  | Board.Read_source_unavailable _ -> unavailable
+;;
+
+let of_board_error : Board.board_error -> response = function
+  | Board.Io_error _ -> unavailable
+  | Board.Invalid_id _
+  | Board.Post_not_found _
+  | Board.Comment_not_found _
+  | Board.Validation_error _
+  | Board.Already_voted _
+  | Board.Already_exists _
+  | Board.Unauthorized _
+  | Board.Recipient_lookup_failed _ -> not_found
+;;
+
+(* A step that can end the request with its answer. *)
+let ( let* ) result continue =
+  match result with
+  | Ok value -> continue value
+  | Error (answer : response) -> answer
+;;
+
+let default_limit = 50
+let max_limit = 200
+let max_offset = 5000
+
+(* A blank value is no value. *)
+let trimmed_param request name =
+  match query_param request name with
+  | None -> None
+  | Some raw ->
+    (match String.trim raw with
+     | "" -> None
+     | value -> Some value)
+;;
+
+(* Every post the anonymous reader may read. What the operator chose is cut
+   from it by {!Shared_post}, so counts and lists share one decision. *)
+let all_posts () =
+  Board_dispatch.list_posts ~reader ~sort_by:Board_dispatch.Recent ~limit:max_int ()
+;;
+
+(* The emoji and count of each reaction on [posts]. *)
+let reactions_of (posts : Board.post list) =
+  match posts with
+  | [] -> Ok (fun (_ : Board.post) -> [])
+  | _ :: _ ->
+    let target (post : Board.post) =
+      Board.Reaction_post, Board.Post_id.to_string post.id
+    in
+    (match Board_dispatch.list_reactions_batch ~reader ~targets:(List.map target posts) () with
+     | Ok rows ->
+       Ok (fun post -> Option.value (List.assoc_opt (target post) rows) ~default:[])
+     | Error error ->
+       Log.Server.warn "shared board: reactions failed: %s" (Board.show_board_error error);
+       Error unavailable)
+;;
+
+let posts config request : response =
+  let hearth = trimmed_param request "hearth" in
+  let text_query = trimmed_param request "q" in
+  let sort_by = board_sort_order_of_request request in
+  let limit =
+    int_query_param request "limit" ~default:default_limit
+    |> clamp ~min_v:1 ~max_v:max_limit
+  in
+  let offset =
+    int_query_param request "offset" ~default:0 |> clamp ~min_v:0 ~max_v:max_offset
+  in
+  let chosen =
+    Board_dispatch.list_posts ~reader ?hearth ?text_query ~sort_by ~limit:max_int ()
+    |> List.filter (Shared_post.selected config)
+  in
+  let page = chosen |> drop offset |> take limit in
+  let* reactions_for = reactions_of page in
+  let shown =
+    List.filter_map
+      (fun (post : Board.post) ->
+         Shared_post.of_post config ~reactions:(reactions_for post) post)
+      page
+  in
+  ( `OK
+  , `Assoc
+      [ "posts", `List (List.map Shared_post.to_yojson shown)
+      ; "count", `Int (List.length shown)
+      ; "limit", `Int limit
+      ; "offset", `Int offset
+      ; "sort_by", `String (board_sort_label sort_by)
+      ; "has_more", `Bool (List.length chosen > offset + limit)
+      ] )
+;;
+
+(* [comment_offset] starts at the oldest comment unless it says otherwise. *)
+let comment_page_request request =
+  let integer name =
+    match query_param request name with
+    | None -> Ok None
+    | Some raw ->
+      (match int_of_string_opt (String.trim raw) with
+       | Some value -> Ok (Some value)
+       | None -> Error (invalid_comment_page (name ^ " must be an integer")))
+  in
+  Result.bind (integer "comment_offset") (fun offset ->
+    Result.bind (integer "comment_limit") (fun limit ->
+      let fields =
+        ("comment_offset", `Int (Option.value offset ~default:0))
+        :: (match limit with
+            | Some value -> [ "comment_limit", `Int value ]
+            | None -> [])
+      in
+      Board.Comment_page.request_of_args (`Assoc fields)
+      |> Result.map_error (fun error ->
+        invalid_comment_page (Board.Comment_page.request_error_to_string error))))
+;;
+
+let chosen_post config ~post_id =
+  match Board_dispatch.read_post ~reader ~post_id with
+  | Error error -> Error (of_read_error error)
+  | Ok post when Shared_post.selected config post -> Ok post
+  | Ok _ -> Error not_found
+;;
+
+let comments_answer ~shared ~page_request comments : response =
+  match
+    Board.Comment_page.select
+      ~comment_id_of:(fun (comment : Board.comment) ->
+        Some (Board.Comment_id.to_string comment.id))
+      page_request
+      comments
+  with
+  | Board.Comment_page.Page page ->
+    let shown = List.filter_map (Shared_comment.of_comment ~post:shared) page.items in
+    ( `OK
+    , `Assoc
+        [ "post", Shared_post.to_yojson shared
+        ; "comments", `List (List.map Shared_comment.to_yojson shown)
+        ; ( "comment_page"
+          , Board.Comment_page.Position.to_yojson (Board.Comment_page.Position.of_page page) )
+        ] )
+  | Board.Comment_page.Offset_out_of_range { requested; total } ->
+    invalid_comment_page
+      (Printf.sprintf
+         "comment_offset %d is past the end of a thread with %d comments"
+         requested
+         total)
+  | Board.Comment_page.Comment_not_found { comment_id = _; total = _ } ->
+    invalid_comment_page "The comment is not in this thread."
+;;
+
+let post config request ~post_id : response =
+  let* post = chosen_post config ~post_id in
+  let* page_request = comment_page_request request in
+  let* reactions_for = reactions_of [ post ] in
+  let* shared =
+    Option.to_result
+      ~none:not_found
+      (Shared_post.of_post config ~reactions:(reactions_for post) post)
+  in
+  let* comments =
+    Result.map_error of_read_error (Board_dispatch.read_comments ~reader ~post_id)
+  in
+  comments_answer ~shared ~page_request comments
+;;
+
+let hearths config : response =
+  let counts = Shared_post.hearth_counts config (all_posts ()) in
+  ( `OK
+  , `Assoc
+      [ ( "hearths"
+        , `List
+            (List.map
+               (fun (name, count) -> `Assoc [ "name", `String name; "count", `Int count ])
+               counts) )
+      ] )
+;;
+
+let post_count_of counts slug =
+  Option.value
+    (List.assoc_opt (String.lowercase_ascii (String.trim slug)) counts)
+    ~default:0
+;;
+
+let sub_boards config : response =
+  let* boards = Result.map_error of_board_error (Board_dispatch.list_sub_boards ~reader ()) in
+  let counts = Shared_post.hearth_counts config (all_posts ()) in
+  let shown =
+    List.filter_map
+      (fun (board : Board.sub_board) ->
+         Shared_sub_board.of_sub_board
+           config
+           ~post_count:(post_count_of counts board.slug)
+           board)
+      boards
+  in
+  `OK, `Assoc [ "sub_boards", `List (List.map Shared_sub_board.to_yojson shown) ]
+;;
+
+let sub_board config ~sub_board_id : response =
+  let* board =
+    Result.map_error of_board_error (Board_dispatch.get_sub_board ~reader ~sub_board_id)
+  in
+  let counts = Shared_post.hearth_counts config (all_posts ()) in
+  let* shared =
+    Option.to_result
+      ~none:not_found
+      (Shared_sub_board.of_sub_board
+         config
+         ~post_count:(post_count_of counts board.slug)
+         board)
+  in
+  `OK, Shared_sub_board.to_yojson shared
+;;
+
+(* Routes. *)
+
+let permission = Server_route.Token_permission Masc_domain.CanReadShared
+let posts_prefix = "/api/v1/shared/board/posts/"
+let sub_boards_prefix = "/api/v1/shared/board/sub-boards/"
+
+let respond request reqd ((status, json) : response) =
+  Server_auth.respond_no_store_json_value ~cors:[] ~status request reqd json
+;;
+
+(* The settings are read once for each base path. When they cannot be read
+   nothing is shown, and the cause goes to the log rather than the caller. *)
+let answer state request reqd handle =
+  let base_path = (Mcp_server.workspace_config state).base_path in
+  match Share_config.cached ~base_path with
+  | Ok config -> respond request reqd (handle config)
+  | Error message ->
+    Log.Server.warn "shared board routes: %s" message;
+    respond request reqd share_config_invalid
+;;
+
+let id_after ~prefix request = extract_path_param ~prefix (Http.Request.path request)
+
+let add_routes routes =
+  routes
+  |> Server_route.get
+       permission
+       "/api/v1/shared/board/posts"
+       (fun state _token_id request reqd ->
+          answer state request reqd (fun config -> posts config request))
+  |> Server_route.prefix_get permission posts_prefix (fun state _token_id request reqd ->
+    answer state request reqd (fun config ->
+      match id_after ~prefix:posts_prefix request with
+      | Some post_id -> post config request ~post_id
+      | None -> not_found))
+  |> Server_route.get
+       permission
+       "/api/v1/shared/board/hearths"
+       (fun state _token_id request reqd ->
+          answer state request reqd hearths)
+  |> Server_route.get
+       permission
+       "/api/v1/shared/board/sub-boards"
+       (fun state _token_id request reqd ->
+          answer state request reqd sub_boards)
+  |> Server_route.prefix_get
+       permission
+       sub_boards_prefix
+       (fun state _token_id request reqd ->
+          answer state request reqd (fun config ->
+            match id_after ~prefix:sub_boards_prefix request with
+            | Some sub_board_id -> sub_board config ~sub_board_id
+            | None -> not_found))
+;;

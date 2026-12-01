@@ -87,7 +87,7 @@ let install ~sw t =
       [
         install_one Sys.sigpipe Sys.Signal_ignore;
         install_one Sys.sigwinch (Sys.Signal_handle (fun _ -> record_resize t));
-        install_one Sys.sigcont (Sys.Signal_handle (fun _ -> record_resize t));
+        install_one Sys.sigcont (Sys.Signal_handle (fun _ -> record_resume t));
         install_one Sys.sigint (Sys.Signal_handle (fun _ -> record_interrupt t));
         install_one Sys.sigterm
           (Sys.Signal_handle (fun _ -> record_terminate_opt t some_sigterm));

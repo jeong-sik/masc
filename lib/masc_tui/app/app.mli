@@ -81,7 +81,7 @@ val equal_memory_graphic_state :
 
 type memory_graphic_step = {
   pre_present_bytes : string;
-  invalidate_presenter : bool;
+  invalidate_rect : Masc_tui_core.Rect.t option;
   post_present_bytes : string;
   next_state : memory_graphic_state option;
 }

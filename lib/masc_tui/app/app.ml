@@ -150,7 +150,7 @@ let equal_memory_graphic_state a b =
 
 type memory_graphic_step = {
   pre_present_bytes : string;
-  invalidate_presenter : bool;
+  invalidate_rect : Rect.t option;
   post_present_bytes : string;
   next_state : memory_graphic_state option;
 }
@@ -241,19 +241,24 @@ let desired_inspector_graphic ~(probe : Probe.observation) ~term_program
 
 let plan_inspector_graphic_clear_with ~active ~in_tmux ~desired =
   match active, desired with
-  | None, _ -> ("", false, None)
+  | None, _ -> ("", None, None)
   | Some prev, Some (next, _) when equal_inspector_graphic_state prev next ->
-      ("", false, active)
+      ("", None, active)
   | Some prev, Some (next, _)
     when Graphics.equal_graphics_protocol prev.protocol Graphics.Kitty_protocol
          && Graphics.equal_graphics_protocol next.protocol Graphics.Kitty_protocol
          && String.equal prev.url next.url ->
       (* Same Kitty image URL retained in terminal: keep pixels alive for
          zero-retransmit [Graphics.put_viewport] on zoom/pan! *)
-      ("", false, active)
+      ("", None, active)
   | Some prev, (None | Some _) ->
       let bytes = teardown_inspector_graphic_bytes ~in_tmux (Some prev) in
-      (bytes, true, None)
+      let invalidate_rect =
+        match prev.protocol with
+        | Graphics.ITerm2_protocol -> Some prev.rect
+        | Graphics.Kitty_protocol | Graphics.Unsupported_protocol -> None
+      in
+      (bytes, invalidate_rect, None)
 
 let plan_inspector_graphic_place_with ~active ~in_tmux ~desired ~full_repaint =
   match active, desired with
@@ -374,12 +379,17 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
 
 let plan_memory_graphic_clear_with ~active ~in_tmux ~desired =
   match active, desired with
-  | None, _ -> ("", false, None)
+  | None, _ -> ("", None, None)
   | Some prev, Some (next, _, _) when equal_memory_graphic_state prev next ->
-      ("", false, active)
+      ("", None, active)
   | Some prev, (None | Some _) ->
       let bytes = teardown_memory_graphic_bytes ~in_tmux (Some prev) in
-      (bytes, true, None)
+      let invalidate_rect =
+        match prev.protocol with
+        | Graphics.ITerm2_protocol -> Some prev.rect
+        | Graphics.Kitty_protocol | Graphics.Unsupported_protocol -> None
+      in
+      (bytes, invalidate_rect, None)
 
 let plan_memory_graphic_place_with ~active ~(probe : Probe.observation) ~in_tmux
     ~desired ~full_repaint =
@@ -413,16 +423,16 @@ let plan_memory_graphic_place_with ~active ~(probe : Probe.observation) ~in_tmux
 let step_memory_graphic ~active ~probe ~term_program ~in_tmux ~model
     ~full_repaint =
   let desired = desired_memory_graphic ~probe ~term_program ~in_tmux ~model in
-  let pre_present_bytes, invalidate_presenter, after_clear =
+  let pre_present_bytes, invalidate_rect, after_clear =
     plan_memory_graphic_clear_with ~active ~in_tmux ~desired
   in
   let post_present_bytes, next_state =
     plan_memory_graphic_place_with ~active:after_clear ~probe ~in_tmux ~desired
-      ~full_repaint:(full_repaint || invalidate_presenter)
+      ~full_repaint
   in
   {
     pre_present_bytes;
-    invalidate_presenter;
+    invalidate_rect;
     post_present_bytes;
     next_state;
   }
@@ -1358,10 +1368,10 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                    scheduler :=
                      Frame_scheduler.mark_dirty
                        ~pace:Frame_scheduler.Pace_interactive !scheduler;
-                   (* Trigger the main loop's resize path so any terminal geometry
-                      change during $EDITOR runs through Update.step and executes
-                      all resulting commands without dropping them. *)
-                   Signals.record_resize signals;
+                   (* Trigger the main loop's resume path so returning from
+                      $EDITOR clears presented_run_next, runs Resize if terminal
+                      geometry changed, and forces a full repaint otherwise. *)
+                   Signals.record_resume signals;
                    Wake_bell.ring bell Wake_bell.Resize);
              }
            in
@@ -1497,9 +1507,38 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
         in
 
         let last_resize_gen = ref (Signals.resize_generation signals) in
+        let last_resume_gen = ref (Signals.resume_generation signals) in
         let last_voice_tick_ns = ref 0L in
         let last_clock_minute = ref (clock_minute_of_unix init_wall_unix) in
         let progress_deadline = ref None in
+
+        let sync_resize_and_resume ~now () =
+          let cur_resize_gen = Signals.resize_generation signals in
+          let cur_resume_gen = Signals.resume_generation signals in
+          let resized = cur_resize_gen <> !last_resize_gen in
+          let resumed = cur_resume_gen <> !last_resume_gen in
+          if resized || resumed then begin
+            last_resize_gen := cur_resize_gen;
+            last_resume_gen := cur_resume_gen;
+            let cols, rows =
+              measure_terminal_size
+                ~fallback:(!model.viewport.cols, !model.viewport.rows)
+            in
+            if cols <> !model.viewport.cols || rows <> !model.viewport.rows then begin
+              presented_run_next := None;
+              Presenter.resize presenter ~cols ~rows;
+              Card.Cache.clear card_cache;
+              apply_msg ~now (Msg.Resize { cols; rows })
+            end
+            else if resumed then begin
+              presented_run_next := None;
+              Presenter.invalidate presenter;
+              scheduler :=
+                Frame_scheduler.mark_dirty
+                  ~pace:Frame_scheduler.Pace_interactive !scheduler
+            end
+          end
+        in
 
         (* Boot sequence: GET /health + Voice probe; healthy reply triggers
            workspace guard, declarative Sync_streams, and bootstrap fetches. *)
@@ -1580,27 +1619,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
 
             (* 2. Dynamic SIGWINCH / SIGCONT resize handling. *)
             if not !should_quit then begin
-              let cur_gen = Signals.resize_generation signals in
-              if cur_gen <> !last_resize_gen then begin
-                presented_run_next := None;
-                last_resize_gen := cur_gen;
-                let cols, rows =
-                  measure_terminal_size
-                    ~fallback:(!model.viewport.cols, !model.viewport.rows)
-                in
-                if cols <> !model.viewport.cols || rows <> !model.viewport.rows
-                then begin
-                  Presenter.resize presenter ~cols ~rows;
-                  Card.Cache.clear card_cache;
-                  apply_msg ~now (Msg.Resize { cols; rows })
-                end
-                else begin
-                  Presenter.invalidate presenter;
-                  scheduler :=
-                    Frame_scheduler.mark_dirty
-                      ~pace:Frame_scheduler.Pace_interactive !scheduler
-                end
-              end;
+              sync_resize_and_resume ~now ();
 
               (* Sync any late terminal probe observation into Presenter capabilities. *)
               let latest_obs = Atomic.get pending_probe_obs in
@@ -1739,6 +1758,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                      !scheduler
                  with
                 | Frame_scheduler.Render_now ->
+                    sync_resize_and_resume ~now:now_after ();
                     let render_start = Clock.Mono.now () in
                     let grid = Presenter.back_grid presenter in
                     Cell_grid.clear grid;
@@ -1809,33 +1829,80 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                                ~bg:(Color.of_rgb theme.surface_2) theme)
                           ()
                     | None -> ());
-                    let pre_bytes, invalidate_for_graphic, remaining_graphic =
+                    let mem_pre, mem_inv_rect, remaining_graphic =
                       plan_memory_graphic_clear_with
                         ~active:!active_memory_graphic ~in_tmux
                         ~desired:desired_memory
                     in
                     active_memory_graphic := remaining_graphic;
-                    let insp_pre, insp_invalidate, remaining_insp =
+                    let insp_pre, insp_inv_rect, remaining_insp =
                       plan_inspector_graphic_clear_with
                         ~active:!active_inspector_graphic ~in_tmux
                         ~desired:desired_inspector
                     in
                     active_inspector_graphic := remaining_insp;
-                    let invalidate_for_graphic =
-                      invalidate_for_graphic || insp_invalidate
-                      || document_invalidate
-                    in
-                    let pre_bytes = pre_bytes ^ insp_pre ^ document_pre in
-                    if not (String.equal pre_bytes "") then begin
-                      Terminal_out.write pre_bytes;
-                      Terminal_out.flush ()
+                    if document_invalidate then Presenter.invalidate presenter
+                    else begin
+                      Option.iter (Presenter.invalidate_rect presenter)
+                        mem_inv_rect;
+                      Option.iter (Presenter.invalidate_rect presenter)
+                        insp_inv_rect
                     end;
-                    if invalidate_for_graphic then Presenter.invalidate presenter;
-                    let diff_stats =
-                      Presenter.present_back presenter ~cursor
-                        ~write:Terminal_out.write
+                    let rect_overlaps_opt rect = function
+                      | None -> false
+                      | Some r -> not (Rect.is_empty (Rect.intersect rect r))
                     in
-                    if diff_stats.bytes_emitted > 0 then Terminal_out.flush ();
+                    let pre_bytes = mem_pre ^ insp_pre ^ document_pre in
+                    let diff_stats =
+                      Presenter.present_back ~pre_bytes
+                        ~post_bytes:(fun ~full_repaint ->
+                          let mem_full_repaint =
+                            full_repaint
+                            ||
+                            match !active_memory_graphic with
+                            | Some st ->
+                                Graphics.equal_graphics_protocol st.protocol
+                                  Graphics.ITerm2_protocol
+                                && rect_overlaps_opt st.rect insp_inv_rect
+                            | None -> false
+                          in
+                          let mem_post, next_graphic =
+                            plan_memory_graphic_place_with
+                              ~active:!active_memory_graphic ~probe:probe_obs
+                              ~in_tmux ~desired:desired_memory
+                              ~full_repaint:mem_full_repaint
+                          in
+                          active_memory_graphic := next_graphic;
+                          let insp_full_repaint =
+                            full_repaint
+                            ||
+                            match !active_inspector_graphic with
+                            | Some st ->
+                                Graphics.equal_graphics_protocol st.protocol
+                                  Graphics.ITerm2_protocol
+                                && rect_overlaps_opt st.rect mem_inv_rect
+                            | None -> false
+                          in
+                          let insp_post, next_insp =
+                            plan_inspector_graphic_place_with
+                              ~active:!active_inspector_graphic ~in_tmux
+                              ~desired:desired_inspector
+                              ~full_repaint:insp_full_repaint
+                          in
+                          active_inspector_graphic := next_insp;
+                          let doc_full_repaint =
+                            full_repaint
+                            || Option.is_some mem_inv_rect
+                            || Option.is_some insp_inv_rect
+                          in
+                          let document_post =
+                            Document_graphics.after_present document_graphics
+                              ~in_tmux ~full_repaint:doc_full_repaint
+                              desired_document
+                          in
+                          mem_post ^ insp_post ^ document_post)
+                        presenter ~cursor ~write:Terminal_out.write_and_flush
+                    in
                     (* Settled drag-select text is copied once via the async
                        clipboard path; the executor publishes the outcome
                        toast. The highlight stays until the next key/wheel. *)
@@ -1855,32 +1922,6 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     presented_run_next :=
                       Option.map (fun target -> frame_model.epoch, target)
                         (Update_nav.queue_run_next_target frame_model);
-                    let post_bytes, next_graphic =
-                      plan_memory_graphic_place_with
-                        ~active:!active_memory_graphic ~probe:probe_obs ~in_tmux
-                        ~desired:desired_memory
-                        ~full_repaint:
-                          (diff_stats.full_repaint || invalidate_for_graphic)
-                    in
-                    active_memory_graphic := next_graphic;
-                    let insp_post, next_insp =
-                      plan_inspector_graphic_place_with
-                        ~active:!active_inspector_graphic ~in_tmux
-                        ~desired:desired_inspector
-                        ~full_repaint:
-                          (diff_stats.full_repaint || invalidate_for_graphic)
-                    in
-                    active_inspector_graphic := next_insp;
-                    let document_post =
-                      Document_graphics.after_present document_graphics ~in_tmux
-                        ~full_repaint:(diff_stats.full_repaint || invalidate_for_graphic)
-                        desired_document
-                    in
-                    let post_bytes = post_bytes ^ insp_post ^ document_post in
-                    if not (String.equal post_bytes "") then begin
-                      Terminal_out.write post_bytes;
-                      Terminal_out.flush ()
-                    end;
                     let finished_ns = Clock.Mono.to_ns (Clock.Mono.now ()) in
                     scheduler :=
                       Frame_scheduler.record_rendered ~now_ns:finished_ns

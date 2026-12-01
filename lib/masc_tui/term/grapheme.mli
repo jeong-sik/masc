@@ -21,6 +21,10 @@ val is_simple_ascii_or_cjk_hangul : string -> bool
     symbol, precomposed Hangul syllable, or CJK Unified Ideograph. Zero
     allocation. *)
 
+val is_simple_ascii_or_cjk_hangul_from : string -> start:int -> bool
+(** Same as {!is_simple_ascii_or_cjk_hangul}, starting from byte offset [start]
+    when the prefix [0 .. start - 1] is already known to be printable ASCII. *)
+
 val sanitize_controls : string -> string
 (** Strip raw ANSI CSI/OSC sequences, C0/DEL/C1 control characters, and unsafe
     default-ignorable invisibles (bidi overrides, lone joiners/selectors, tag

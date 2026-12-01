@@ -192,5 +192,6 @@ module Raw : sig
   val glyph_extra_flag : int
   val glyph_wide_min : int
   val style_has_link_bit : int
+  val style_dirty_sentinel : int
   val style_el0_forbidden_mask : int
 end

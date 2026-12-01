@@ -49,6 +49,10 @@ val hidden_cursor : cursor
 val create : cols:int -> rows:int -> capabilities:capabilities -> t
 val capabilities : t -> capabilities
 val set_capabilities : t -> capabilities -> unit
+(** Update terminal capabilities. Forces a full repaint only when cell-rendering
+    capabilities ([color_depth], [braille_safe], [unicode_blocks],
+    [osc8_hyperlinks]) actually change; metadata-only probe updates such as
+    [graphics] or [cell_pixels] preserve differential presentation. *)
 
 val back_grid : t -> Cell_grid.t
 (** Preallocated back framebuffer owned by [t]. Clear and draw into it, then
@@ -63,13 +67,20 @@ val invalidate : t -> unit
 (** Force a full repaint on the next present (e.g. after [Terminal_out.take_lost]
     or SIGCONT). *)
 
-val present_back :
-  t -> cursor:cursor -> write:(string -> unit) -> diff_stats
-(** Diff {!back_grid} against the presented front grid, emit synchronized ANSI
-    via [write], and swap front/back buffers in O(1). Emits zero bytes and skips
-    [write] when identical to the previous frame and cursor. *)
+val invalidate_rect : t -> Masc_tui_core.Rect.t -> unit
+(** Mark only the front-grid cells overlapping [rect] dirty so the next
+    {!present_back} differentially repaints that rectangle without forcing a
+    full-screen repaint (e.g. clearing an iTerm2 inline graphic). *)
 
-val present :
-  t -> grid:Cell_grid.t -> cursor:cursor -> write:(string -> unit) -> diff_stats
-(** Diff an external [grid] against the presented front grid, emit synchronized
-    ANSI via [write], and retain a copy in the front buffer. *)
+val present_back :
+  ?pre_bytes:string ->
+  ?post_bytes:(full_repaint:bool -> string) ->
+  t ->
+  cursor:cursor ->
+  write:(string -> unit) ->
+  diff_stats
+(** Diff {!back_grid} against the presented front grid, emit synchronized ANSI
+    via [write] (wrapping optional [pre_bytes] before cell diffs and
+    [post_bytes ~full_repaint] after cell diffs inside a single CSI 2026 frame),
+    and swap front/back buffers in O(1). Emits zero bytes and skips [write]
+    when cells, cursor, and overlay bytes are all empty/unchanged. *)

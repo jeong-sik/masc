@@ -407,23 +407,27 @@ let start_fixture_agent ~root row =
      | _ -> Unix.close listener)
   | _ :: _ :: _ -> fail "the fixture guest publishes more than its agent socket"
 
-(* A guest that ends cleanly takes its agent with it, and the runtime
-   removes the published socket file. *)
-let create_fake_volume_image ~root name =
+(* The discard default comes in as an argument: reading the [discard-absent]
+   marker here would couple the fresh-image encoding to write order, which is
+   how a seeded [discard-absent] test used to silently get a discard-set
+   image. *)
+let create_fake_volume_image ~root ~discard_absent name =
   let bytes = Bytes.make 2048 '\000' in
   Bytes.set_uint16_le bytes (1024 + 0x38) 0xEF53;
-  Bytes.set_int32_le bytes (1024 + 0x100)
-    (if Sys.file_exists (Filename.concat root "discard-absent") then 0l else 0x0400l);
+  Bytes.set_int32_le bytes (1024 + 0x100) (if discard_absent then 0l else 0x0400l);
   write (Filename.concat root (name ^ ".img")) (Bytes.to_string bytes)
 
 (* Tests that intend the legacy volume resolution must model a pre-existing
    legacy volume image before boot (the creation path never writes one, so
-   the fake's inspect would otherwise lie about the volume). *)
-let seed_legacy_volumes root =
+   the fake's inspect would otherwise lie about the volume). The seed also
+   mirrors the fake create handler's side effect of modeling the build
+   filesystem root for the build volume. *)
+let seed_legacy_volumes ~discard_absent root =
   let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
   let build = value (Microvm.build_volume_name ~keeper_name:keeper) in
-  create_fake_volume_image ~root work;
-  create_fake_volume_image ~root build
+  create_fake_volume_image ~root ~discard_absent work;
+  create_fake_volume_image ~root ~discard_absent build;
+  if models_build_filesystem root then Fs_compat.mkdir_p (fixture_build_root root)
 
 let retire_fixture_agent ~root row =
   List.iter (fun path ->
@@ -498,7 +502,7 @@ let rec provider_command root args =
       Fs_compat.remove_tree (fixture_build_root root)
   | "volume" :: "create" :: rest ->
     let name = List.hd (List.rev rest) in
-    create_fake_volume_image ~root name;
+    create_fake_volume_image ~root ~discard_absent:(Sys.file_exists (file "discard-absent")) name;
     (let build_names =
        [ value (Microvm.build_volume_name ~keeper_name:keeper)
        ; value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper) ]
@@ -1871,8 +1875,8 @@ let with_fixture use =
     Unix.putenv "PATH" (bin ^ ":" ^ previous_path);
     write (Filename.concat root "calls") ""; write (Filename.concat root "requests") "";
     (* Volume seeding is opt-in: a test that exercises the legacy branch
-       writes the [legacy-volumes] marker before booting. Every other boot
-       takes the [Workspace_scoped] path production uses on fresh hosts. *)
+       calls [seed_legacy_volumes] before booting. Every other boot takes
+       the [Workspace_scoped] path production uses on fresh hosts. *)
     use root)
 
 let step root operation =
@@ -1994,7 +1998,15 @@ let adoption_read = function
   | _ -> false
 
 let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fixture @@ fun root ->
-  seed_legacy_volumes root;
+  let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  seed_legacy_volumes ~discard_absent:true root;
+  (* The seeded work image encodes the absent discard default the test is
+     about. *)
+  let read_path = Filename.concat root (work ^ ".img") in
+  check bool "the seeded work volume has no discard default" true
+    (match Keeper_volume_filesystem.read_discard_default_image ~path:read_path with
+     | Ok Keeper_volume_filesystem.Discard_default_absent -> true
+     | Ok Keeper_volume_filesystem.Discard_default_set | Error _ -> false);
   write (Filename.concat root "discard-absent") "";
   boot root;
   let operations = calls root in
@@ -2014,7 +2026,7 @@ let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fix
     [Keeper_sandbox_runtime_setup.normalize_base_path_for_hash root] (fixture_claimants root)
 
 let test_unconfirmed_claim_blocks_guest_and_retains_evidence () = with_fixture @@ fun root ->
-  seed_legacy_volumes root;
+  seed_legacy_volumes ~discard_absent:false root;
   let failure = Filename.concat root "claim-report-failure" in
   write failure "";
   let status, stderr = step_captured root "turn" in
@@ -2116,7 +2128,7 @@ let assert_modeled_build_link root checkout =
 let test_work_resource_alias_does_not_cleanup_later_output () =
   List.iter (fun operation -> with_fixture (fun root ->
     initialize_build_filesystem root;
-    seed_legacy_volumes root;
+    seed_legacy_volumes ~discard_absent:false root;
     let status, stderr = step_captured root operation in
     (match status with Unix.WEXITED 0 -> ()
      | _ -> failf "%s: resource alias handoff failed: %s" operation stderr);
@@ -2209,7 +2221,7 @@ let test_temporary_target_failure_recovers_without_invalidation () =
 let test_unknown_symlink_effect_survives_resource_aliases () =
   List.iter (fun operation -> with_fixture (fun root ->
     initialize_build_filesystem root;
-    seed_legacy_volumes root;
+    seed_legacy_volumes ~discard_absent:false root;
     write (Filename.concat root "build-effect-status-2-link") "";
     write (Filename.concat root "apply-before-build-failure") "";
     let status, stderr = step_captured root operation in
@@ -2909,7 +2921,7 @@ let test_checkout_observation_cannot_late_forget_handoff () = with_fixture @@ fu
   check int "race does not delete a guest" 0 (count "delete" root)
 
 let test_captured_authority_rechecks_sequential_replacement () = with_fixture @@ fun root ->
-  seed_legacy_volumes root;
+  seed_legacy_volumes ~discard_absent:false root;
   let status, stderr = step_captured root "authority-collision" in
   (match status with Unix.WEXITED 0 -> () | _ -> failf "captured authority fixture failed: %s" stderr);
   check int "both owners boot their own guest" 2 (count_guest_runs root);

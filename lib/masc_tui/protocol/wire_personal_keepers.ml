@@ -379,12 +379,16 @@ let encode_assign_keeper ~keeper_id ~runtime_id =
 let encode_start_conversation ~keeper_id =
   `Assoc [ ("keeper_id", `String (String.trim keeper_id)) ]
 
-let encode_turn ~keeper_id ~message =
+let encode_turn ~keeper_id ~message ~expected_conversation_id =
+  let expectation =
+    match expected_conversation_id with
+    | None -> []
+    | Some None -> [ ("expected_conversation_id", `Null) ]
+    | Some (Some id) -> [ ("expected_conversation_id", `String id) ]
+  in
   `Assoc
-    [
-      ("keeper_id", `String (String.trim keeper_id));
-      ("message", `String message);
-    ]
+    ([ ("keeper_id", `String (String.trim keeper_id)); ("message", `String message) ]
+     @ expectation)
 
 (* ---- Strict Field Helpers ---- *)
 

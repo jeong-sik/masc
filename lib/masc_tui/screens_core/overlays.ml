@@ -3973,11 +3973,16 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
         (Say.make
            ~ko:("런타임 배정 · " ^ keeper_id)
            ~en:("Assign Runtime · " ^ keeper_id))
-  | Nav.Ma_keeper_turn_form { keeper_id } ->
+  | Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id } ->
+      let target =
+        match expected_conversation_id with
+        | Some (Some id) -> keeper_id ^ " · " ^ id
+        | Some None | None -> keeper_id
+      in
       Say.resolve lang
         (Say.make
-           ~ko:("메시지 전송 · " ^ keeper_id)
-           ~en:("Send Turn · " ^ keeper_id))
+           ~ko:("메시지 전송 · " ^ target)
+           ~en:("Send Turn · " ^ target))
   | Nav.Btw_query ->
       Say.resolve lang (Say.make ~ko:"임시 질문 (/btw)" ~en:"Side-Query (/btw)")
   | Nav.Gate_reject id ->

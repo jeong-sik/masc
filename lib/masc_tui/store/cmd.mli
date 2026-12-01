@@ -327,6 +327,7 @@ type post_request =
   | Post_auth_keeper_turn of {
       keeper_id : string;
       message : string;
+      expected_conversation_id : string option option;
     }
   | Post_sandbox_probe of [ `All | `Keeper of string | `Ssh_pool of string ]
   | Post_config_patch of Wire_config.patch_request

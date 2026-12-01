@@ -316,6 +316,7 @@ type post_request =
   | Post_auth_keeper_turn of {
       keeper_id : string;
       message : string;
+      expected_conversation_id : string option option;
     }
   | Post_sandbox_probe of [ `All | `Keeper of string | `Ssh_pool of string ]
   | Post_config_patch of Wire_config.patch_request
@@ -1235,8 +1236,8 @@ let post_request_body = function
       Wire_personal_keepers.encode_assign_keeper ~keeper_id ~runtime_id
   | Post_auth_keeper_conversation_start { keeper_id } ->
       Wire_personal_keepers.encode_start_conversation ~keeper_id
-  | Post_auth_keeper_turn { keeper_id; message } ->
-      Wire_personal_keepers.encode_turn ~keeper_id ~message
+  | Post_auth_keeper_turn { keeper_id; message; expected_conversation_id } ->
+      Wire_personal_keepers.encode_turn ~keeper_id ~message ~expected_conversation_id
   | Post_sandbox_probe target -> Wire_infra.encode_sandbox_probe_request target
   | Post_config_patch req -> Wire_config.encode_patch_request req
   | Post_tui_preference change ->

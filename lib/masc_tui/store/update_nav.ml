@@ -1893,6 +1893,18 @@ let open_inline_modal (m : Model.t) kind =
     match kind with
     | Nav.Discord_reply_form _ ->
         { modal with fields = discord_reply_fields (discord_reply_attempt m kind) modal }
+    | Nav.Ma_keeper_turn_form { keeper_id; _ } -> (
+        match Personal_keepers_store.turn_retry_draft ~keeper_id m.personal_keepers with
+        | None -> modal
+        | Some value ->
+            let fields =
+              List.map
+                (fun (field : Model.modal_form_field) ->
+                  if String.equal field.key "ma_turn_message" then { field with value }
+                  else field)
+                modal.fields
+            in
+            { modal with fields })
     | Nav.Ma_provider_key_add_form ->
         let default_integration =
           Account_store.integrations_list m.account
@@ -1968,7 +1980,6 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Ma_provider_key_replace_form _
     | Nav.Ma_provider_key_remove_confirm _
     | Nav.Ma_keeper_create_form
-    | Nav.Ma_keeper_turn_form _
     | Nav.Btw_query
     | Nav.Gate_reject _
     | Nav.Verification_reject _
@@ -7283,7 +7294,7 @@ let submit_inline_modal ~now (m : Model.t) =
                               { keeper_id; runtime_id };
                         };
                     ] ))
-          | Nav.Ma_keeper_turn_form { keeper_id } -> (
+          | Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id } -> (
               match m.personal_keepers.turn_in_flight with
               | Some (tk, _) ->
                   let msg =
@@ -7350,7 +7361,8 @@ let submit_inline_modal ~now (m : Model.t) =
                             {
                               epoch = m.epoch;
                               req =
-                                Cmd.Post_auth_keeper_turn { keeper_id; message };
+                                Cmd.Post_auth_keeper_turn
+                                  { keeper_id; message; expected_conversation_id };
                             };
                         ] ))) ))
 

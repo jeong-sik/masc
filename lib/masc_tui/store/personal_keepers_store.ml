@@ -19,6 +19,7 @@ type t = {
   ephemeral_turns : ephemeral_turn list;
   turn_in_flight : (string * string) option;
   last_turn_error : (string * string) option;
+  turn_retry_drafts : (string * string) list;
   delete_armed_conv_id : string option;
   delete_in_flight : string option;
   last_delete_notice : string option;
@@ -38,6 +39,7 @@ let empty =
     ephemeral_turns = [];
     turn_in_flight = None;
     last_turn_error = None;
+    turn_retry_drafts = [];
     delete_armed_conv_id = None;
     delete_in_flight = None;
     last_delete_notice = None;
@@ -88,6 +90,14 @@ let conversation_for_selected t =
   match (selected_keeper_id t, Observed.to_option t.conversation) with
   | Some kid, Some (ckid, snap) when String.equal kid ckid -> Some snap
   | Some _, Some _ | Some _, None | None, _ -> None
+
+let current_conversation_is_fresh t =
+  match selected_keeper_id t, t.conversation with
+  | Some selected, Observed.Value { data = (keeper, _); freshness = Observed.Fresh; _ } ->
+      String.equal selected keeper
+  | _ -> false
+
+let turn_retry_draft ~keeper_id t = List.assoc_opt keeper_id t.turn_retry_drafts
 
 let selected_conversation_summary t =
   match conversation_for_selected t with
@@ -419,6 +429,7 @@ let finish_turn_ok ~keeper_id ~message (answer : Wire_personal_keepers.turn_answ
     last_turn_error = None;
     ephemeral_turns;
     requested_conversation_id;
+    turn_retry_drafts = List.remove_assoc keeper_id t.turn_retry_drafts;
   }
 
 let finish_turn_error ~keeper_id ~reason t =
@@ -427,6 +438,17 @@ let finish_turn_error ~keeper_id ~reason t =
     turn_in_flight = clear_turn_in_flight_for ~keeper_id t.turn_in_flight;
     last_turn_error = Some (keeper_id, reason);
   }
+
+let finish_turn_conflict ~keeper_id ~message ~reason t =
+  let t = finish_turn_error ~keeper_id ~reason t in
+  let conversation =
+    match Observed.to_option t.conversation with
+    | Some (keeper, _) when String.equal keeper keeper_id ->
+        Observed.invalidate t.conversation
+    | Some _ | None -> t.conversation
+  in
+  { t with conversation; turn_retry_drafts =
+      (keeper_id, message) :: List.remove_assoc keeper_id t.turn_retry_drafts }
 
 let arm_delete ~conversation_id t =
   { t with delete_armed_conv_id = Some conversation_id }

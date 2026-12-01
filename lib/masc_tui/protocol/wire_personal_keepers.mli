@@ -170,7 +170,9 @@ val encode_assign_keeper :
 val encode_start_conversation : keeper_id:string -> Yojson.Safe.t
 (** Exact 1-key JSON object [{"keeper_id": "<name>"}]. *)
 
-val encode_turn : keeper_id:string -> message:string -> Yojson.Safe.t
+val encode_turn :
+  keeper_id:string -> message:string -> expected_conversation_id:string option option -> Yojson.Safe.t
+(** An unread conversation omits the field. A successful empty read sends null. *)
 (** Exact 2-key JSON object [{"keeper_id": "<name>", "message": "<text>"}]. *)
 
 (** {1 Fail-Closed Response Decoders} *)

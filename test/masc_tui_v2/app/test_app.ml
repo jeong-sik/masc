@@ -1226,7 +1226,8 @@ let test_ma_personal_keepers_loopback_http () =
   let module Wpk = Masc_tui_protocol.Wire_personal_keepers in
   Alcotest.(check bool) "Post_auth_keeper_turn timeout budget > 120s" true
     (Cmd.timeout_sec_for_post
-       (Cmd.Post_auth_keeper_turn { keeper_id = "alpha"; message = "hi" })
+       (Cmd.Post_auth_keeper_turn
+          { keeper_id = "alpha"; message = "hi"; expected_conversation_id = None })
      > 120.0);
   let tmp = make_temp_dir () in
   Fun.protect
@@ -1448,7 +1449,8 @@ let test_ma_personal_keepers_loopback_http () =
                  epoch = ep;
                  req =
                    Cmd.Post_auth_keeper_turn
-                     { keeper_id = "alpha"; message = "ping" };
+                     { keeper_id = "alpha"; message = "ping";
+                       expected_conversation_id = Some (Some "conv-2") };
                });
           Alcotest.(check bool) "POST /api/v1/auth/keepers/turn ok" true
             (match await_reply () with

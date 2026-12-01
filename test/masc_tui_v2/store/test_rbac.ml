@@ -4654,10 +4654,82 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
         { m_turn_modal with inline_modal = Some { md with fields } }
     | None -> Alcotest.fail "expected Ma_keeper_turn_form modal"
   in
-  let m_turn_sent, _ =
-    Update.step ~now:t1 m_turn_filled
+  let refreshed_snap =
+    { k2_snap with current_conversation_id = Some "conv-k2-old";
+                   conversation_id = Some "conv-k2-old" }
+  in
+  let receive_conversation (model : Model.t) snap =
+    fst
+      (Update.step ~now:t1 model
+         (Msg.Http_reply
+            { epoch = model.epoch;
+              reply = Msg.Reply_auth_keeper_conversation
+                { keeper_id = "k2"; conversation_id = None; result = Ok snap } }))
+  in
+  let enter (model : Model.t) =
+    Update.step ~now:t1 model
       (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
   in
+  let turn_json cmds =
+    List.find_map
+      (function
+        | Cmd.Http_post { req = (Cmd.Post_auth_keeper_turn _ as req); _ } ->
+            Some (Cmd.post_request_body req)
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let expected_field = function
+    | Some (`Assoc fields) -> List.assoc_opt "expected_conversation_id" fields
+    | _ -> None
+  in
+  let m_turn_sent, first_cmds =
+    enter (receive_conversation m_turn_filled refreshed_snap)
+  in
+  Alcotest.(check bool) "The open draft keeps its original current conversation after refresh"
+    true (expected_field (turn_json first_cmds) = Some (`String "conv-k2"));
+  List.iter
+    (fun (expected_conversation_id, field) ->
+      let req = Cmd.Post_auth_keeper_turn
+          { keeper_id = "k2"; message = "draft"; expected_conversation_id } in
+      Alcotest.(check bool) "Unread and observed-empty have different turn bodies" true
+        (expected_field (Some (Cmd.post_request_body req)) = field))
+    [ (None, None); (Some None, Some `Null) ];
+  let conflict = Msg.Http_error
+      { status = 409; body = "";
+        api_error = Some
+          { Wire_common.code = Wire_common.Other_code "conversation_changed";
+            message = "The current conversation changed";
+            field = None; expected_instance = None; observed_instance = None;
+            observed_workspace_sha256 = None } }
+  in
+  let m_conflict, refresh_cmds =
+    Update.step ~now:t1 m_turn_sent
+      (Msg.Http_reply
+         { epoch = m_turn_sent.epoch;
+           reply = Msg.Reply_auth_keeper_turn
+             { keeper_id = "k2"; message = ko_msg; result = Error conflict } })
+  in
+  Alcotest.(check bool) "Typed conflict saves the exact draft and only reads the current conversation"
+    true
+    (Personal_keepers_store.turn_retry_draft ~keeper_id:"k2" m_conflict.personal_keepers = Some ko_msg
+     && Option.is_none m_conflict.personal_keepers.turn_in_flight
+     && Option.is_none (turn_json refresh_cmds)
+     && List.exists
+          (function
+            | Cmd.Http_get
+                { req = Cmd.Get_auth_keeper_conversation { keeper_id = "k2"; conversation_id = None }; _ } -> true
+            | _ -> false)
+          (Cmd.flatten refresh_cmds));
+  let reopen model = Update.step ~now:t1 model (Msg.Key_event (char_key "s")) in
+  let still_waiting, _ = reopen m_conflict in
+  Alcotest.(check bool) "The draft waits for a new conversation observation" true
+    (Option.is_none still_waiting.inline_modal);
+  let reopened, _ = reopen (receive_conversation m_conflict refreshed_snap) in
+  Alcotest.(check (option string)) "The reopened draft preserves the typed message" (Some ko_msg)
+    (Option.map (Model.modal_field_raw_value ~key:"ma_turn_message") reopened.inline_modal);
+  let _, retry_cmds = enter reopened in
+  Alcotest.(check bool) "An explicit retry is pinned to the refreshed conversation" true
+    (expected_field (turn_json retry_cmds) = Some (`String "conv-k2-old"));
   Alcotest.(check bool) "Korean >60-byte turn preview is valid UTF-8 and truncated cleanly"
     true
     (match m_turn_sent.personal_keepers.turn_in_flight with

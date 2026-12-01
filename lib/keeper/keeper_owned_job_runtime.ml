@@ -281,7 +281,7 @@ let finish ~tool_name ~start_time ~job_id = function
   | Error error -> failure ~job_id ~effect_disposition:Tool_result.Effect_outcome_unknown
       Tool_result.Runtime_failure (Store.error_to_string error)
 
-let handle ~config ~meta ~owned_job_replay ~source_context ~continuation_channel ~tool_use_id ~turn_ref ~trace_id ~name ~args =
+let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~turn_ref ~trace_id ~name ~args =
   let start_time = Tool_timing.start () in
   let invalid message = failure ~effect_disposition:Tool_result.Proven_pre_effect
       Tool_result.Policy_rejection message in
@@ -301,13 +301,10 @@ let handle ~config ~meta ~owned_job_replay ~source_context ~continuation_channel
                   | Some trace_id, Some absolute_turn -> Some (Ids.Turn_ref.make ~trace_id ~absolute_turn)
                   | None, _ | _, None -> None)
              | None, None -> None in
-           let current_source = Store.
+           let source = Store.
              { task_id = Option.bind source_context (fun context -> context.Keeper_tool_call_log_context.task_id)
              ; keeper_turn_id = Option.bind source_context (fun context -> context.Keeper_tool_call_log_context.keeper_turn_id)
              ; turn_ref; tool_use_id; trace_id } in
-           let source = match owned_job_replay with
-             | Some replay -> Invocation.replay_source replay
-             | None -> current_source in
            let prepare job_id =
              let* base_path = Store.canonical_base_path config.Workspace.base_path in
              let* paths = Store.prepare_workspace ~base_path job_id inputs in
@@ -326,27 +323,11 @@ let handle ~config ~meta ~owned_job_replay ~source_context ~continuation_channel
            (match Invocation.invocation_of_source source with
             | Error detail -> invalid detail
             | Ok invocation ->
-           let reservation = match owned_job_replay with
-             | Some replay ->
-                 (match Invocation.reserve_existing ~base_path:config.base_path ~keeper_name:meta.name
-                     replay ~argv ~inputs with
-                  | Ok prior -> Ok (Some (Invocation.Existing prior))
-                  | Error ({cause=Store.Missing;_} as missing) ->
-                      (match Store.source_absent ~base_path:config.base_path ~keeper_name:meta.name
-                          ~source:(Invocation.replay_source replay), invocation with
-                       | Ok true, Some invocation ->
-                           Invocation.reserve ~base_path:config.base_path ~keeper_name:meta.name
-                             ~invocation ~source ~argv ~inputs |> Result.map Option.some
-                       | Ok true, None | Ok false, _ -> Error missing
-                       | Error cause, _ -> Error {job_id=None;cause})
-                  | Error ({cause=(Store.Invalid_authority _ | Store.Corrupt _ | Store.Conflict
-                      | Store.Io_failed _ | Store.Commit_unconfirmed _);_} as error) -> Error error)
-             | None ->
-                 (match invocation with
-                  | None -> Ok None
-                  | Some invocation ->
-                      Invocation.reserve ~base_path:config.base_path ~keeper_name:meta.name
-                        ~invocation ~source ~argv ~inputs |> Result.map Option.some) in
+           let reservation = match invocation with
+             | None -> Ok None
+             | Some invocation ->
+                 Invocation.reserve ~base_path:config.base_path ~keeper_name:meta.name
+                   ~invocation ~source ~argv ~inputs |> Result.map Option.some in
            (match reservation with
             | Ok None -> start_new (Store.Job_id.fresh ())
             | Ok (Some (Invocation.Fresh reservation)) -> start_new reservation.job_id

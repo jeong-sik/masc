@@ -140,8 +140,3 @@ val retire_delivery_marker : record -> (unit, error) result
 (** Retire only an acknowledged owner whose resource cleanup is confirmed.
     Pending discovery survives interrupted cleanup; no historical scan is needed.
     Cleanup uncertainty cannot permit another launch or delivery. *)
-val source_absent :
-  base_path:string -> keeper_name:string -> source:source -> (bool, error) result
-(** Prove whether every owned-job authority directory and pending completion
-    marker under [base_path] is readable and none carries [(keeper_name, source)].
-    Any missing, unreadable or corrupt job journal returns [Error], never [Ok true]. *)

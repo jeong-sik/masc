@@ -268,23 +268,40 @@ let test_tools_access_fields_roundtrip () =
   (match write with
   | None -> Alcotest.fail "inventory is missing the Keeper Write tool"
   | Some entry ->
-      Alcotest.(check bool) "Write has no catalog permission or visibility" true
+      Alcotest.(check bool)
+        "Write has no catalog permission, visibility or direct-call answer"
+        true
         (entry.required_permission = Wire_runtime.Field_not_reported
-        && entry.visibility = Wire_runtime.Field_not_reported));
+        && entry.visibility = Wire_runtime.Field_not_reported
+        && Option.is_none entry.direct_call_allowed));
   List.iter
     (fun (e : Wire_runtime.tool_catalog_entry) ->
-      let permission, visibility =
+      let permission, visibility, direct_call =
         match Tool_catalog.registered_metadata e.name with
-        | None -> Wire_runtime.Field_not_reported, Wire_runtime.Field_not_reported
+        | None ->
+            ( Wire_runtime.Field_not_reported
+            , Wire_runtime.Field_not_reported
+            , None )
         | Some meta ->
             ( Wire_runtime.Field_reported meta.required_permission
-            , Wire_runtime.Field_reported (tui_visibility meta.visibility) )
+            , Wire_runtime.Field_reported (tui_visibility meta.visibility)
+            , Some (Tool_catalog.allow_direct_call e.name) )
       in
       Alcotest.(check bool) (e.name ^ " visibility") true
         (e.visibility = visibility);
       Alcotest.(check bool) (e.name ^ " required permission") true
-        (e.required_permission = permission))
+        (e.required_permission = permission);
+      Alcotest.(check (option bool)) (e.name ^ " direct call") direct_call
+        e.direct_call_allowed)
     served_entries;
+  (* MCP tools/list, help and transport keep the fail-closed fallback for a
+     name the catalog does not register. *)
+  Alcotest.(check bool) "MCP metadata keeps CanAdmin for an unregistered name"
+    true
+    (List.assoc_opt "requiredPermission"
+       (Tool_catalog.metadata_to_fields "not_a_catalog_tool")
+    = Some
+        (`String (Masc_domain.permission_to_string Masc_domain.CanAdmin)));
   List.iter
     (fun permission ->
       let spelled = Masc_domain.permission_to_string permission in

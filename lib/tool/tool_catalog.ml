@@ -725,13 +725,18 @@ let access_fields meta =
 
 let metadata_to_fields name = access_fields (metadata name) @ implementation_fields
 
-let inventory_metadata_to_fields name =
-  match registered_metadata name with
-  | Some meta -> access_fields meta @ implementation_fields
-  | None -> implementation_fields
-
-let allow_direct_call name =
-  let meta = metadata name in
+let direct_call_allowed_of_metadata (meta : metadata) =
   match meta.visibility with
   | Default -> true
   | Hidden -> meta.allow_direct_call_when_hidden
+
+(* Auth refuses every name the catalog does not register, so an inventory row
+   for such a name has no permission, visibility or direct-call answer. *)
+let inventory_metadata_to_fields name =
+  match registered_metadata name with
+  | Some meta ->
+    ("direct_call_allowed", `Bool (direct_call_allowed_of_metadata meta))
+    :: (access_fields meta @ implementation_fields)
+  | None -> implementation_fields
+
+let allow_direct_call name = direct_call_allowed_of_metadata (metadata name)

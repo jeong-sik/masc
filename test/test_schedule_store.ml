@@ -2544,6 +2544,64 @@ let test_a_finished_schedule_leaves_the_ledger_a_week_after_its_wake () =
     (Workspace_core.read_text config (schedules_path config))
 ;;
 
+let test_cancelling_a_recurring_schedule_restarts_retention () =
+  with_workspace @@ fun config ->
+  let due_at = Unix.gettimeofday () -. days_to_seconds 17 in
+  let recurrence = Interval { interval_sec = 30 * 24 * 60 * 60 } in
+  let operator_id = "operator-cancel" and retired_id = "consumer-retired" in
+  let ids = [ retired_id; operator_id ] in
+  List.iter
+    (fun schedule_id ->
+       let request = make_request ~schedule_id ~recurrence () in
+       ignore (insert_ok config { request with due_at }))
+    ids;
+  ignore (store_ok "refresh both occurrences" (refresh_due config ~now:due_at));
+  List.iter
+    (fun schedule_id ->
+       let started = store_ok "start" (start_request config ~now:due_at ~schedule_id) in
+       let next = store_ok "accept" (accept_running config ~now:(due_at +. 1.0)
+         ~attempt:started.attempt ()) in
+       check_status "recurrence is scheduled again" Scheduled next.status)
+    ids;
+  let cancelled = store_ok "cancel" (cancel_request config ~schedule_id:operator_id) in
+  store_ok "retire consumer"
+    (cancel_matching config
+       ~should_cancel:(fun request -> String.equal request.schedule_id retired_id));
+  let ledger = Yojson.Safe.from_string (Fs_compat.load_file (schedules_path config)) in
+  let persisted =
+    Yojson.Safe.Util.member "schedules" ledger |> Yojson.Safe.Util.to_list
+    |> List.map (fun json ->
+      match schedule_request_of_yojson json with
+      | Ok request -> request
+      | Error detail -> fail detail)
+  in
+  let cancellation_time schedule_id =
+    let request = List.find
+      (fun (request : schedule_request) -> String.equal request.schedule_id schedule_id)
+      persisted in
+    check_status "stored cancellation" Cancelled request.status;
+    match request.cancelled_at with
+    | None -> fail "cancellation time missing from the ledger"
+    | Some at -> at
+  in
+  let operator_at = cancellation_time operator_id in
+  let retired_at = cancellation_time retired_id in
+  check (option (float 0.001)) "cancel returned the stored stamp"
+    (Some operator_at) cancelled.cancelled_at;
+  let latest = Float.max operator_at retired_at in
+  let state, _ =
+    store_ok "tick after cancel" (refresh_due config ~now:((read_state config).updated_at +. 1.0))
+  in
+  check (list string) "both cancels keep their schedule and wake" ids (schedule_ids state);
+  check int "both old wakes are kept" 2 (List.length state.wakes);
+  let state, _ =
+    store_ok "tick past cancellation retention" (refresh_due config ~now:(latest +. retention_s +. 1.0))
+  in
+  check (list string) "both schedules expired after the cancellation window"
+    [] (schedule_ids state);
+  check int "both wakes were removed with their schedule" 0 (List.length state.wakes)
+;;
+
 let test_retention_ignores_retired_note_timestamps () =
   with_workspace @@ fun config ->
   let schedule_id = "uncommitted-note" in
@@ -3111,6 +3169,8 @@ let () =
             test_recovers_from_last_good;
           test_case "a finished schedule leaves the ledger a week after its wake" `Quick
             test_a_finished_schedule_leaves_the_ledger_a_week_after_its_wake;
+          test_case "cancelling a recurring schedule restarts retention" `Quick
+            test_cancelling_a_recurring_schedule_restarts_retention;
           test_case "the retention window is the caller's to set" `Quick
             test_the_retention_window_is_the_callers_to_set;
           test_case "retention ignores retired note timestamps" `Quick

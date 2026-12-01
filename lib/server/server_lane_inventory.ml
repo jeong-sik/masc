@@ -140,7 +140,7 @@ let read_declarations ~config =
   let declarations : Config.snapshot = match resolution.status with
     | Config_dir_resolver.Invalid_env_status ->
         {declarations=[];paths=[];complete=false;
-         issues=[{source_path=directory;id=None;message=String.concat "; " resolution.warnings}]}
+         issues=[{source_path=directory;id=None;kind=Unreadable;message=String.concat "; " resolution.warnings}]}
     | Ready | Warn | Missing_status ->
         Eio_unix.run_in_systhread (fun () -> Config.load
           ~packages:(Config_dir_resolver.packages_dir ~base_path:config.Workspace.base_path)

@@ -49,7 +49,18 @@ type declaration = {
       Reconcile compares a running worker's authority on its own. *)
 }
 
-type issue = { source_path : string; id : string option; message : string }
+type issue_kind =
+  | Invalid_declaration
+  | Duplicate_id
+  | Unreadable
+  | Reconciliation_notice
+
+type issue = {
+  source_path : string;
+  id : string option;
+  kind : issue_kind;
+  message : string;
+}
 
 type snapshot = {
   declarations : declaration list;

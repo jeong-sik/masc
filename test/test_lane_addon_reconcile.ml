@@ -745,10 +745,29 @@ let test_detach_preserves_newer_or_malformed_declaration () =
       (Result.is_error (attempt ()));
     check string "newer desired bytes survive rejected Detach" changed
       (In_channel.with_open_bin path In_channel.input_all);
+    let check_refused label expected =
+      match attempt () with
+      | Error reason -> check string label expected reason
+      | Ok _ -> failf "%s: Detach unexpectedly succeeded" label
+    in
+    let invalid_message =
+      "Lane declaration is invalid; correct or remove the declaration before detaching"
+    in
+    let invalid = "unexpected = true\n" ^ original in
+    write path invalid;
+    check_refused "a rejected declaration with an ID needs correction" invalid_message;
+    check string "rejected declaration bytes survive" invalid
+      (In_channel.with_open_bin path In_channel.input_all);
+    let duplicate = Filename.concat directory "duplicate.toml" in
+    write duplicate original;
+    check_refused "a valid and a rejected declaration with the same ID are duplicates"
+      "Lane configuration identity is ambiguous; remove its duplicate declarations";
+    check string "the competing declaration remains in place" original
+      (In_channel.with_open_bin duplicate In_channel.input_all);
+    Sys.remove duplicate;
     let malformed = "id = [\n" in
     write path malformed;
-    check bool "unreadable desired identity is not unlinked speculatively" true
-      (Result.is_error (attempt ()));
+    check_refused "a rejected declaration without an ID still needs correction" invalid_message;
     check string "malformed declaration remains available for repair" malformed
       (In_channel.with_open_bin path In_channel.input_all);
     check int "uncertain removal does not stop the active worker" 0 (List.length (stops state));

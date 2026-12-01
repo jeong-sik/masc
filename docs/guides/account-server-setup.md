@@ -418,6 +418,10 @@ What members see:
   title, tags, revision and body, its summary in the list, and no author,
   dates, backlinks or link list. Wiki writes, the wiki log and lint answer
   404 `not_shared`.
+- The source sends the account server no events, so an open screen does not
+  change by itself. The refresh button of the Board, wiki or artifact view
+  reads the list and the open item again. When the open item cannot be read
+  again, it stays on the screen with the error above it.
 - A durable attachment opens when a shared post, comment or wiki page
   carries it, from `/api/v1/media/<sha256>` links too. A picture that only a
   shared artifact points at does not load, and neither does a file of the

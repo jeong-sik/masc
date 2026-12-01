@@ -60,10 +60,6 @@ let string_contains haystack needle =
 let check_contains label ~needle haystack =
   check bool label true (string_contains haystack needle)
 
-let assoc_field key = function
-  | `Assoc fields -> List.assoc_opt key fields
-  | _ -> None
-
 let message_with_blocks blocks =
   { origin = Llm_provider.Types.Conversation;  Agent_core.Types.role = Agent_core.Types.User
   ; content = blocks
@@ -567,43 +563,6 @@ let test_degrade_note_none_when_empty () =
   check (option string) "no note when all counts zero" None
     (Runtime_agent.media_degrade_note ~runtime_id:"r" [ ("image", 0) ])
 
-let test_degrade_manifest_public_projection () =
-  let decision =
-    Masc.Keeper_turn_media.degradation_decision ~runtime_id:"text-runtime"
-      (Masc.Keeper_turn_media.Dropped [ "image", 1; "audio", 2 ])
-  in
-  let public = Masc.Keeper_runtime_manifest.public_projection_of_decision decision in
-  check (option string) "routing action"
-    (Some "media_degraded_to_text")
-    (match assoc_field "routing_action" public with
-     | Some (`String value) -> Some value
-     | _ -> None);
-  check (option string) "routing reason"
-    (Some "no_configured_runtime_accepts_required_media")
-    (match assoc_field "routing_reason" public with
-     | Some (`String value) -> Some value
-     | _ -> None);
-  check (option string) "runtime id"
-    (Some "text-runtime")
-    (match assoc_field "degraded_runtime_id" public with
-     | Some (`String value) -> Some value
-     | _ -> None);
-  check (option int) "drop total"
-    (Some 3)
-    (match assoc_field "media_dropped_total" public with
-     | Some (`Int value) -> Some value
-     | _ -> None);
-  check (option string) "deterministic count summary"
-    (Some "audio=2,image=1")
-    (match assoc_field "media_dropped_counts" public with
-     | Some (`String value) -> Some value
-     | _ -> None);
-  check (option string) "payload role is explicit operator evidence"
-    (Some "operator_evidence")
-    (match assoc_field "payload_role" public with
-     | Some (`String value) -> Some value
-     | _ -> None)
-
 let test_media_degrade_restores_canonical_replay_prefix () =
   let canonical_history =
     [ message_with_blocks
@@ -1051,8 +1010,6 @@ let () =
             test_degrade_note_some_when_dropped
         ; test_case "degrade note none when empty" `Quick
             test_degrade_note_none_when_empty
-        ; test_case "degrade manifest public projection" `Quick
-            test_degrade_manifest_public_projection
         ; test_case "degrade restores canonical replay prefix" `Quick
             test_media_degrade_restores_canonical_replay_prefix
         ; test_case "degrade rejects checkpoint prefix drift" `Quick

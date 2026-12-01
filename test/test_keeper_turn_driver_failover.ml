@@ -2517,14 +2517,15 @@ let test_media_rows_keep_their_fields_in_the_public_view () =
       | Some runtime -> runtime
       | None -> Alcotest.failf "missing runtime %s" runtime_id
     in
-    let public_row ~status ~project_images =
+    let goal = [ Agent_core.Types.Text "describe"; synthetic_image () ] in
+    let public_row ?project_media ~status ~project_images goal_blocks =
       let events = ref [] in
       ignore
         (Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
-           ~project_images
+           ?project_media ~project_images
            ~keeper_name:"media-row-public-view"
            ~emit_runtime_manifest:(emit_manifest_collector events)
-           ~goal_blocks:(Some [ Agent_core.Types.Text "describe"; synthetic_image () ]) ~goal_metadata:[]
+           ~goal_blocks:(Some goal_blocks) ~goal_metadata:[]
            ~initial_messages:[]
            ~agent_core_checkpoint:None
            ~runtime_id
@@ -2547,7 +2548,7 @@ let test_media_rows_keep_their_fields_in_the_public_view () =
         ~project_images:
           (Masc.Keeper_vision_ingest.fallback_projector ~media_store:test_media_store
              ~keeper_name:"media-row-public-view"
-             ())
+             ()) goal
     in
     Alcotest.(check (option json_testable))
       "the delegated row keeps its image count"
@@ -2564,12 +2565,27 @@ let test_media_rows_keep_their_fields_in_the_public_view () =
                   | block -> block)
                 blocks
           ; delegated_images = 0
-          })
+          }) goal
     in
     Alcotest.(check (option json_testable))
       "the degrade_unavailable row keeps the modality it could not remove"
       (Some (`String "image"))
-      (assoc_member "required_modalities" unavailable))
+      (assoc_member "required_modalities" unavailable);
+    let dropped =
+      public_row ~status:"degraded"
+        ~project_images:(fun ~mode:_ blocks -> { Masc.Keeper_vision_ingest.blocks; delegated_images = 0 })
+        ~project_media:(fun ~needs_projection:_ blocks -> blocks, [])
+        [ synthetic_image (); h5_audio_block (); h5_audio_block () ]
+    in
+    List.iter (fun (key, expected) ->
+      Alcotest.(check (option json_testable)) key (Some expected) (assoc_member key dropped))
+      [ "routing_action", `String "media_degraded_to_text"
+      ; "routing_reason", `String "no_configured_runtime_accepts_required_media"
+      ; "degraded_runtime_id", `String runtime_id
+      ; "media_dropped_total", `Int 3
+      ; "media_dropped_counts", `String "audio=2,image=1"
+      ; "payload_role", `String "operator_evidence"
+      ])
 
 let test_image_fallback_checkpoint_keeps_canonical_prefix () =
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->

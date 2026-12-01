@@ -80,7 +80,7 @@ val cancel :
   withdraw_queued_wakes:
     (Schedule_domain.schedule_request ->
      Schedule_domain.cancellation ->
-     (unit, string) result) ->
+     (unit, Schedule_store.queued_wake_withdrawal_error) result) ->
   (Schedule_domain.schedule_request, service_error) result
 (** Cancels one active schedule and stores who cancelled it and why
     ({!Schedule_domain.make_cancellation}; a blank actor id or reason is

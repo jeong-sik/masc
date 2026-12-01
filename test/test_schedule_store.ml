@@ -2132,6 +2132,7 @@ let test_contract_vocabularies_own_strings_and_errors () =
        rejection_error (Schedule_contract_values.status_selector_of_string "nope"))
     ; ("error_kind",
        [ "due_already_past"
+       ; "queued_wake_withdrawal_failed"
        ; "transition_refused"
        ; "due_inputs_conflict"
        ; "due_input_missing"

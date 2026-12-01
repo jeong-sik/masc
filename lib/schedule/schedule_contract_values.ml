@@ -309,6 +309,7 @@ let owner_kind_strings = List.map owner_kind_to_string owner_kinds
    without a kind here is one whose sentence is the whole answer. *)
 type refusal_kind =
   | Refusal_due_already_past
+  | Refusal_queued_wake_withdrawal_failed
   | Refusal_transition_refused
   | Refusal_due_inputs_conflict
   | Refusal_due_input_missing
@@ -324,6 +325,7 @@ let refusal_kinds = all_of_refusal_kind
 
 let refusal_kind_to_string = function
   | Refusal_due_already_past -> "due_already_past"
+  | Refusal_queued_wake_withdrawal_failed -> "queued_wake_withdrawal_failed"
   | Refusal_transition_refused -> "transition_refused"
   | Refusal_due_inputs_conflict -> "due_inputs_conflict"
   | Refusal_due_input_missing -> "due_input_missing"

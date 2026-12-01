@@ -41,6 +41,7 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
+import { scheduleCancelFailure } from './schedule-cancel-failure'
 import {
   asNonEmptyString,
   asSafeInt,
@@ -809,7 +810,7 @@ export function TasksTab(props: WorkspaceViewProps) {
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `예약 취소 실패: ${res.error.message}` })
+      setFeedback({ kind: 'err', message: `예약 취소 실패: ${scheduleCancelFailure(res.error, scheduleId)}` })
       return
     }
     setFeedback(null)

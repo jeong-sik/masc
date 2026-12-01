@@ -86,6 +86,19 @@ let read ~base_path ~id ~revision =
       let* content = read_revision_body ~base_path selected in
       Ok (artifact, selected, content))
 
+let latest_revisions ~base_path ~ids = protect (fun () ->
+  let* entries = directory_entries ~base_path in
+  let latest_of id =
+    if not (valid_id id) then Error (Invalid "invalid artifact id")
+    else match entries with
+      | None -> Error Missing
+      | Some _ -> protect (fun () ->
+        let* artifact = load ~base_path id in
+        match select_revision ~revision:None artifact with
+        | Some latest -> Ok latest
+        | None -> Error (Unavailable "empty revision history")) in
+  Ok (List.map (fun id -> id, latest_of id) ids))
+
 let exists ~base_path ~id =
   if not (valid_id id) then Ok false
   else

@@ -7,7 +7,8 @@ import {
   resourceCache,
 } from '../../core'
 import { navigate, resetRouterForTests } from '../../routes/router'
-import { activeContrast, activeTheme, resetShellStateForTests } from '../../shell/shell-state'
+import { resetShellStateForTests } from '../../shell/shell-state'
+import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs } from '../../lib/user-prefs'
 import {
   CANONICAL_SETTINGS_CATEGORIES,
   SettingsWorkspace,
@@ -74,6 +75,7 @@ const SAMPLE_SCHEMA: ConfigSchemaData = {
 
 describe('workspaces/settings', () => {
   let container: HTMLDivElement
+  let disposePrefs: () => void
   let originalFetch: typeof globalThis.fetch
 
   beforeEach(() => {
@@ -94,11 +96,14 @@ describe('workspaces/settings', () => {
     delete document.documentElement.dataset.theme
     delete document.documentElement.dataset.contrast
     localStorage.clear()
+    resetUserPrefs()
+    disposePrefs = initUserPrefs()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
 
   afterEach(() => {
+    disposePrefs()
     render(null, container)
     container.remove()
     resourceCache.clearAll()
@@ -177,7 +182,7 @@ describe('workspaces/settings', () => {
       expect(navButtons.some((b) => b.textContent?.includes(cat.title))).toBe(true)
     }
 
-    // Verify Appearance Panel Dark/Light + Static High-Contrast toggles sync shell-state signals
+    // Verify Appearance Panel Dark/Light + Static High-Contrast toggles update user preferences
     const lightBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Light · Warm Paper'),
     ) as HTMLButtonElement

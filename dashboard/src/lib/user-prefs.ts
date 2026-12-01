@@ -8,30 +8,15 @@
  * corrupt or partial `localStorage` payloads can never crash the dashboard.
  */
 
-import { effect } from '@preact/signals'
+import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals'
 import { persistentSignal } from './persisted-ui-signal'
-import {
-  applyContrast,
-  applyTheme,
-  onContrastApplied,
-  onThemeApplied,
-  persistContrast,
-  persistTheme,
-  readContrastSearchParam,
-  readLegacyStoredContrast,
-  readLegacyStoredTheme,
-  readThemeSearchParam,
-  resolveBaseThemeForPreset,
-  type ConcreteThemePresetId,
-  type ContrastId,
-  type ThemeId,
-  type ThemePresetId,
-} from './theme'
 
 export const USER_PREFS_STORAGE_KEY = 'masc:user-prefs:v1'
 
-export type ThemePreset = ThemePresetId
-export type ConcreteThemePreset = ConcreteThemePresetId
+export type ThemePreset = 'system' | 'dark' | 'midnight' | 'ash' | 'light' | 'paper-sepia'
+type ConcreteThemePreset = Exclude<ThemePreset, 'system'>
+type ThemeId = 'dark' | 'light'
+type ContrastId = 'normal' | 'high'
 export type AccentId = 'brass' | 'steel' | 'jade' | 'rose' | 'iris'
 export type ContrastPref = 'auto' | 'normal' | 'high'
 export type DensityPref = 'compact' | 'normal' | 'comfortable'
@@ -214,123 +199,63 @@ export function sanitizeUserPrefs(raw: unknown): UserPrefs {
   }
 }
 
-export const userPrefs = persistentSignal<UserPrefs>({
+const storedPrefs = persistentSignal<UserPrefs>({
   key: USER_PREFS_STORAGE_KEY,
   defaultValue: DEFAULT_USER_PREFS,
   deserialize: (raw: string) => sanitizeUserPrefs(JSON.parse(raw)),
 })
 
-export function isSystemLightPreferred(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false
-  }
-  try {
-    return window.matchMedia('(prefers-color-scheme: light)').matches
-  } catch {
-    return false
-  }
-}
+export const userPrefs: ReadonlySignal<UserPrefs> = storedPrefs
 
-export function resolveConcreteTheme(preset: ThemePreset): ConcreteThemePreset {
-  if (preset === 'system') {
-    return isSystemLightPreferred() ? 'light' : 'dark'
-  }
-  return preset
-}
+const systemLight = signal(false)
 
-export function resolveEffectiveBaseTheme(preset: ThemePreset): ThemeId {
-  return resolveBaseThemeForPreset(resolveConcreteTheme(preset))
-}
+export const concreteTheme = computed<ConcreteThemePreset>(() => {
+  const preset = userPrefs.value.theme
+  return preset === 'system' ? (systemLight.value ? 'light' : 'dark') : preset
+})
 
-let applyingFromUserPrefs = false
+export const activeTheme = computed<ThemeId>(() => {
+  const preset = concreteTheme.value
+  return preset === 'light' || preset === 'paper-sepia' ? 'light' : 'dark'
+})
 
-function readStoredUserPrefsRaw(): string | null {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage.getItem(USER_PREFS_STORAGE_KEY) : null
-  } catch {
-    return null
-  }
-}
+export const activeContrast = computed<ContrastId | null>(() => {
+  const contrast = userPrefs.value.contrast
+  return contrast === 'auto' ? null : contrast
+})
 
-function resolveInitialUserPrefs(): {
-  readonly prefs: UserPrefs
-  readonly hasStoredPrefs: boolean
-} {
-  const urlTheme = readThemeSearchParam()
-  const urlContrast = readContrastSearchParam()
-  const raw = readStoredUserPrefsRaw()
-
-  if (raw !== null) {
-    let parsed: UserPrefs = DEFAULT_USER_PREFS
-    try {
-      parsed = sanitizeUserPrefs(JSON.parse(raw))
-    } catch {
-      parsed = DEFAULT_USER_PREFS
-    }
-    const overridden =
-      urlTheme !== null || urlContrast !== null
-        ? sanitizeUserPrefs({
-            ...parsed,
-            theme: urlTheme ?? parsed.theme,
-            contrast: urlContrast ?? parsed.contrast,
-          })
-        : parsed
-    return { prefs: overridden, hasStoredPrefs: true }
-  }
-
-  const legacyTheme = readLegacyStoredTheme()
-  const legacyContrast = readLegacyStoredContrast()
-  const seeded = sanitizeUserPrefs({
-    ...DEFAULT_USER_PREFS,
-    theme: urlTheme ?? legacyTheme ?? DEFAULT_USER_PREFS.theme,
-    contrast: urlContrast ?? legacyContrast ?? DEFAULT_USER_PREFS.contrast,
-  })
-  return { prefs: seeded, hasStoredPrefs: false }
-}
-
-export function applyUserPrefsToDocument(
-  prefs: UserPrefs = userPrefs.peek(),
-  opts?: { readonly persistLegacy?: boolean },
-): void {
+function applyDocumentPrefs(): void {
   if (typeof document === 'undefined') return
+  const prefs = userPrefs.value
   const root = document.documentElement
-  const concreteTheme = resolveConcreteTheme(prefs.theme)
-  const baseTheme = resolveBaseThemeForPreset(concreteTheme)
-  const contrastId: ContrastId | null = prefs.contrast === 'auto' ? null : prefs.contrast
-  const persistLegacy = opts?.persistLegacy ?? true
+  if (activeTheme.value === 'light') root.dataset.theme = 'light'
+  else delete root.dataset.theme
 
-  applyingFromUserPrefs = true
-  try {
-    applyTheme(baseTheme)
-    if (persistLegacy) persistTheme(baseTheme)
-    applyContrast(contrastId)
-    if (persistLegacy) persistContrast(contrastId)
+  const contrast = activeContrast.value
+  if (contrast === null) delete root.dataset.contrast
+  else root.dataset.contrast = contrast
 
-    root.dataset.themePreset = concreteTheme
-    root.dataset.accent = prefs.accent
-    root.dataset.density = prefs.density
-    root.dataset.chatLayout = prefs.chatLayout
-    root.dataset.chatMeasure = prefs.chatMeasure
-    root.dataset.reduceMotion = prefs.reduceMotion
-    root.dataset.uiFont = prefs.uiFont
-    root.dataset.codeFont = prefs.codeFont
+  root.dataset.themePreset = concreteTheme.value
+  root.dataset.accent = prefs.accent
+  root.dataset.density = prefs.density
+  root.dataset.chatLayout = prefs.chatLayout
+  root.dataset.chatMeasure = prefs.chatMeasure
+  root.dataset.reduceMotion = prefs.reduceMotion
+  root.dataset.uiFont = prefs.uiFont
+  root.dataset.codeFont = prefs.codeFont
 
-    root.style.setProperty('--ui-scale', String(prefs.uiScale))
-    root.style.setProperty('--chat-font-size', `${prefs.chatFontSize}px`)
-    root.style.setProperty('--code-font-size', `${prefs.codeFontSize}px`)
-    root.style.setProperty('--density-scale', String(DENSITY_SCALE_MAP[prefs.density]))
-    root.style.setProperty('--chat-measure', CHAT_MEASURE_MAP[prefs.chatMeasure])
-    root.style.setProperty('--ui-font-family', UI_FONT_MAP[prefs.uiFont])
-    root.style.setProperty('--code-font-family', CODE_FONT_MAP[prefs.codeFont])
-  } finally {
-    applyingFromUserPrefs = false
-  }
+  root.style.setProperty('--ui-scale', String(prefs.uiScale))
+  root.style.setProperty('--chat-font-size', `${prefs.chatFontSize}px`)
+  root.style.setProperty('--code-font-size', `${prefs.codeFontSize}px`)
+  root.style.setProperty('--density-scale', String(DENSITY_SCALE_MAP[prefs.density]))
+  root.style.setProperty('--chat-measure', CHAT_MEASURE_MAP[prefs.chatMeasure])
+  root.style.setProperty('--ui-font-family', UI_FONT_MAP[prefs.uiFont])
+  root.style.setProperty('--code-font-family', CODE_FONT_MAP[prefs.codeFont])
 }
 
 export function updateUserPrefs(patch: Partial<UserPrefs>): UserPrefs {
   const next = sanitizeUserPrefs({ ...userPrefs.peek(), ...patch })
-  userPrefs.value = next
-  applyUserPrefsToDocument(next)
+  storedPrefs.value = next
   return next
 }
 
@@ -361,8 +286,7 @@ export function resetMicrophonePrefs(): UserPrefs {
 }
 
 export function resetUserPrefs(): UserPrefs {
-  userPrefs.value = DEFAULT_USER_PREFS
-  applyUserPrefsToDocument(DEFAULT_USER_PREFS)
+  storedPrefs.value = DEFAULT_USER_PREFS
   return DEFAULT_USER_PREFS
 }
 
@@ -381,67 +305,27 @@ export function stepUiScale(delta: number): number {
 }
 
 export function initUserPrefs(): () => void {
-  const { prefs: initial, hasStoredPrefs } = resolveInitialUserPrefs()
-  const cur = userPrefs.peek()
-  if (
-    cur.theme !== initial.theme
-    || cur.contrast !== initial.contrast
-    || (hasStoredPrefs && JSON.stringify(cur) !== JSON.stringify(initial))
-  ) {
-    userPrefs.value = initial
+  if (typeof window === 'undefined') return () => {}
+  const params = new URLSearchParams(window.location.search)
+  const prefs = userPrefs.peek()
+  const theme = pickEnum(params.get('theme'), THEME_PRESETS, prefs.theme)
+  const contrast = pickEnum(params.get('contrast'), CONTRAST_PREFS, prefs.contrast)
+  const scheme = window.matchMedia?.('(prefers-color-scheme: light)')
+
+  batch(() => {
+    systemLight.value = scheme?.matches ?? false
+    if (theme !== prefs.theme || contrast !== prefs.contrast) {
+      updateUserPrefs({ theme, contrast })
+    }
+  })
+
+  const onSchemeChange = (event: MediaQueryListEvent) => {
+    systemLight.value = event.matches
   }
-
-  let initialEffectRun = true
-  const disposeEffect = effect(() => {
-    const next = userPrefs.value
-    const persistLegacy = !initialEffectRun || hasStoredPrefs
-    initialEffectRun = false
-    applyUserPrefsToDocument(next, { persistLegacy })
-  })
-
-  const disposeThemeSync = onThemeApplied((theme) => {
-    if (applyingFromUserPrefs) return
-    const cur = userPrefs.peek()
-    const currentBase = resolveEffectiveBaseTheme(cur.theme)
-    if (currentBase !== theme) {
-      userPrefs.value = sanitizeUserPrefs({ ...cur, theme })
-    }
-  })
-
-  const disposeContrastSync = onContrastApplied((contrast) => {
-    if (applyingFromUserPrefs) return
-    const cur = userPrefs.peek()
-    const nextContrast: ContrastPref = contrast ?? 'auto'
-    if (cur.contrast !== nextContrast) {
-      userPrefs.value = sanitizeUserPrefs({ ...cur, contrast: nextContrast })
-    }
-  })
-
-  let removeMediaListener: (() => void) | null = null
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    try {
-      const mql = window.matchMedia('(prefers-color-scheme: light)')
-      const onSchemeChange = () => {
-        if (userPrefs.peek().theme === 'system') {
-          applyUserPrefsToDocument(userPrefs.peek())
-        }
-      }
-      if (typeof mql.addEventListener === 'function') {
-        mql.addEventListener('change', onSchemeChange)
-        removeMediaListener = () => mql.removeEventListener('change', onSchemeChange)
-      } else if (typeof mql.addListener === 'function') {
-        mql.addListener(onSchemeChange)
-        removeMediaListener = () => mql.removeListener(onSchemeChange)
-      }
-    } catch {
-      // matchMedia unavailable
-    }
-  }
-
+  scheme?.addEventListener('change', onSchemeChange)
+  const disposeEffect = effect(applyDocumentPrefs)
   return () => {
     disposeEffect()
-    disposeThemeSync()
-    disposeContrastSync()
-    removeMediaListener?.()
+    scheme?.removeEventListener('change', onSchemeChange)
   }
 }

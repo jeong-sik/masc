@@ -54,7 +54,7 @@ MASC is **bilingual Korean/English** under the hood — titles, goals and some c
   - `layout.css` — the 3-col × 7-row cockpit grid
   - `sidebar.css` · `ticker.css` · `kpi.css` · `lifeline.css` · `center.css` · `swimlanes.css` · `deck.css` · `drawer.css` · `rail.css` — zone-specific styles
   - `code.css` · `layers.css` — code mode + stacked overlays
-- **Live app styles** — the Preact app also loads `dashboard/src/styles/tokens.css` and `dashboard/src/styles/keeper-v2/colors_and_type.css`; see `dashboard/CSS-ARCHITECTURE.md`.
+- **Live app styles** — the dashboard loads its generated tokens and preference overrides through `dashboard/src/main.ts`. See [CSS architecture](../CSS-ARCHITECTURE.md).
 - **Synthetic seed data only** — repository previews must not embed `.masc/` records, keeper prompts, provider model names, decision logs, auth material, trajectories, or operator transcripts.
 - No Figma provided.
 - No slide template provided — `slides/` is omitted per instructions.

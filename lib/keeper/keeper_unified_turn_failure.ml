@@ -73,6 +73,7 @@ let record_failure_observation
    | Keeper_registry.Exception _
    | Keeper_registry.Operator_interrupt -> publish_reason ());
   Log.Keeper.warn
+    ~keeper_name:meta.name
     "%s: turn failure observed (consecutive=%d); Keeper lifecycle remains active: %s"
     meta.name
     count

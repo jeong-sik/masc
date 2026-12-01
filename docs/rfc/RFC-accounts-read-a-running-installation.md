@@ -117,7 +117,7 @@ flowchart LR
 | sub-board | id, slug, name, description, post_count | owner, members, access |
 | wiki 쪽 | slug, sha256, body_markdown, frontmatter 의 title·revision·tags, media_refs | backlinks, 링크 목록, lint |
 | wiki 목록·검색 | 고른 쪽의 slug·title·summary·revision·tags 와 그 쪽들의 tag 수. 검색 결과는 score·match_tier·snippets 를 더한다 | 읽지 못한 파일, lint, 전체 개수, source·author·created·updated, backlink 수 |
-| artifact | 지금 revision 의 id, url, revision, title, summary, format, author, created_at, 본문의 sha256·bytes. 문서는 content 를 더한다 | 지난 revision, task_id·goal_id(null), 공유 상태, media_refs, 본문 preview, diagnostics, 원본의 host |
+| artifact | 지금 revision 의 id, url, revision, title, summary, format, author, created_at, 본문의 sha256·bytes·mime. 문서는 content 를 더한다 | 지난 revision, task_id·goal_id(null), 공유 상태, media_refs, 본문 preview, diagnostics, 원본의 host |
 
 - 화면이 꼭 요구하는 칸은 빈 목록이나 null 로 채운다(`dashboard/src/api/published-artifacts.ts` 의 `diagnostics`, `revisions`, `task_id`).
 - artifact 의 `url` 은 dashboard 안의 상대 경로다. 문서의 `?revision` 은 지금 revision 번호만 받고, 지난 번호는 404 다.

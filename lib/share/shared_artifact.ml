@@ -46,7 +46,14 @@ let to_yojson t : Yojson.Safe.t =
     ; "author", `String t.author
     ; "created_at", `String t.created_at
     ; ( "body"
-      , `Assoc [ "_blob", `Assoc [ "sha256", `String t.sha256; "bytes", `Int t.bytes ] ] )
+      , `Assoc
+          [ ( "_blob"
+            , `Assoc
+                [ "sha256", `String t.sha256
+                ; "bytes", `Int t.bytes
+                ; "mime", `String (Published_artifact.media_type t.format)
+                ] )
+          ] )
     ; "task_id", `Null
     ; "goal_id", `Null
     ]

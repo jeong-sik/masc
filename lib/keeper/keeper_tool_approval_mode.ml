@@ -286,14 +286,13 @@ let set t ~base_path ~actor ~keeper_name mode =
          ();
        Ok Applied
      with
-     | Sys_error detail ->
+     | Fs_compat.Append_io_error { detail; _ } | Sys_error detail ->
        Ok
          (Applied_audit_failed
             (Printf.sprintf "tool approval mode audit failed: %s" detail))
      | Unix.Unix_error (code, operation, argument) ->
-       (* The audit append creates its dated directory with [Unix.mkdir]
-          ([Fs_compat.mkdir_p_unix]), which raises [Unix_error] rather than
-          [Sys_error] when the store path is blocked (ENOTDIR) or unwritable. *)
+       (* Creating the dated directory can report a Unix error before the
+          append attempts to open the day file. *)
        Ok
          (Applied_audit_failed
             (Printf.sprintf

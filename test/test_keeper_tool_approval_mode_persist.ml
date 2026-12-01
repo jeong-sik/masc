@@ -412,19 +412,27 @@ let block_audit_store ~base_path =
   | Error detail -> fail ("could not block audit store path: " ^ detail)
 ;;
 
-let test_set_applies_when_audit_log_fails () =
+let block_audit_day_file ~base_path =
+  let open Dated_jsonl.Store in
+  let day = dated_path_now (at (root_of_base_path ~base_path) Root.Audit) in
+  Fs_compat.mkdir_p (Filename.dirname day.path);
+  Unix.mkdir day.path 0o700;
+  day.path
+;;
+
+let test_set_applies_when_audit_log_fails ~block () =
   with_temp_dir @@ fun base_path ->
-  ignore (block_audit_store ~base_path : string);
+  let blocked_path = block ~base_path in
   let keeper_name = "persist-audit-fail" in
   let store = Mode.create () in
   (match
      Mode.set store ~base_path ~actor:"test-operator" ~keeper_name Mode.Yolo
    with
    | Ok (Mode.Applied_audit_failed detail) ->
-     check bool "audit failure detail is non-empty" true
-       (Astring.String.is_infix ~affix:"tool approval mode audit failed" detail)
+     check bool "audit failure names the blocked path" true
+       (Astring.String.is_infix ~affix:blocked_path detail)
    | Ok Mode.Applied ->
-     fail "expected Applied_audit_failed when audit path is a regular file"
+     fail "expected Applied_audit_failed when the audit write is blocked"
    | Error detail ->
      fail ("expected stance to apply despite audit failure, got Error: " ^ detail));
   check bool "in-memory stance is Yolo" true
@@ -577,8 +585,10 @@ let () =
             test_wrong_schema_tag_is_rejected
         ; test_case "invalid mode word is rejected" `Quick
             test_invalid_mode_word_is_rejected
-        ; test_case "set applies when audit log fails" `Quick
-            test_set_applies_when_audit_log_fails
+        ; test_case "set applies when audit store setup fails" `Quick
+            (test_set_applies_when_audit_log_fails ~block:block_audit_store)
+        ; test_case "set applies when audit day file append fails" `Quick
+            (test_set_applies_when_audit_log_fails ~block:block_audit_day_file)
         ] )
     ; ( "route"
       , [ test_case "GET surfaces restore_error" `Quick

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import type { AttachmentRef } from '../../api/attachments'
-import { currentSessionEpoch } from '../../core/auth'
+import { currentSessionEpoch, verifyAndApplySingleUserToken } from '../../core/auth'
 import { dedupeHistoryToolRows, groupTranscriptEntries, parseChatMessageBlocks, shouldRenderChatEntry, DEFAULT_CHAT_BLOCK_PREFS } from './chat-blocks'
 import { KeeperChatTab } from './keeper-chat-tab'
+import * as keepersApi from './keepers-api'
 import {
   buildChatStreamRequestBody,
   decodeHistoryRow,
@@ -349,6 +350,46 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     })
     expect(view.container.querySelector(`[data-attachment-id="${ATT_USER.attachment_id}"]`)).not.toBeNull()
     expect(view.container.querySelector(`[data-attachment-id="${ATT_GEN.attachment_id}"]`)).not.toBeNull()
+  })
+
+  it('blocks attachments and chat actions during local token verification', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(JSON.stringify({ rows: [] }), { headers: { 'Content-Type': 'application/json' } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(html`<${KeeperChatTab} keeper=${makeKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    let finishVerification!: (response: Response) => void
+    const health = new Promise<Response>((resolve) => { finishVerification = resolve })
+    const text = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    fireEvent.input(text, { target: { value: '첨부와 함께 전송할 메시지' } })
+    let finishControlLookup!: (token: string) => void
+    const controlLookup = new Promise<string>((resolve) => { finishControlLookup = resolve })
+    const fetchControl = vi.spyOn(keepersApi, 'fetchKeeperControlToken').mockReturnValueOnce(controlLookup)
+    fireEvent.keyDown(text, { key: 'Enter', metaKey: true })
+    expect(fetchControl).toHaveBeenCalledOnce()
+    const verification = verifyAndApplySingleUserToken('candidate-token', { fetchImpl: () => health })
+    const picker = view.getByTestId('attachment-file-input') as HTMLInputElement
+    const queue = view.getByRole('button', { name: 'Queue ↵' }) as HTMLButtonElement
+    const steer = view.getByRole('button', { name: 'Steer ⌘↵' }) as HTMLButtonElement
+    try {
+      await waitFor(() => {
+        expect([text.disabled, picker.disabled, queue.disabled, steer.disabled]).toEqual([true, true, true, true])
+      })
+      fireEvent.change(picker, { target: { files: [new File([PNG_BYTES], 'pending.png', { type: 'image/png' })] } })
+      fireEvent.keyDown(text, { key: 'Enter' })
+      await act(async () => { finishControlLookup('old-session-control-token') })
+      expect(view.queryByTestId('attachment-chip')).toBeNull()
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+    } finally {
+      finishVerification(new Response(null, { status: 503 }))
+      await verification
+      fetchControl.mockRestore()
+    }
+    await waitFor(() => {
+      expect([text.disabled, picker.disabled, queue.disabled, steer.disabled]).toEqual([false, false, false, false])
+      expect(text.value).toBe('첨부와 함께 전송할 메시지')
+    })
   })
 
   it('blocks KeeperChatTab submit when a draft attachment failed to upload and preserves the failed chip', async () => {

@@ -150,6 +150,8 @@ function writeSessionBearerToken(
 }
 
 export const authSession = signal<AuthSession>({ kind: 'probing' })
+const pendingLocalTokenVerifications = signal(0)
+export const localTokenVerificationPending = computed(() => pendingLocalTokenVerifications.value > 0)
 export const sessionEpoch = signal<number>(1)
 export const workspaceTargets = signal<readonly WorkspaceTarget[]>([
   { id: 'default', label: 'Default Workspace' },
@@ -805,14 +807,12 @@ export interface BootstrapAuthOptions {
   readonly timeoutMs?: number
 }
 
-async function fetchWithBootstrapTimeout(
-  fetchImpl: typeof fetch,
-  url: string,
-  init: RequestInit,
+async function withBootstrapTimeout<T>(
+  run: (signal?: AbortSignal) => Promise<T>,
   timeoutMs: number,
-): Promise<Response> {
+): Promise<T> {
   if (typeof AbortController === 'undefined' || timeoutMs <= 0) {
-    return fetchImpl(url, init)
+    return run()
   }
   const controller = new AbortController()
   let timedOut = false
@@ -821,7 +821,7 @@ async function fetchWithBootstrapTimeout(
     controller.abort()
   }, timeoutMs)
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal })
+    return await run(controller.signal)
   } catch (error) {
     if (timedOut) {
       const secs = Math.max(1, Math.round(timeoutMs / 1000))
@@ -831,6 +831,34 @@ async function fetchWithBootstrapTimeout(
   } finally {
     clearTimeout(timer)
   }
+}
+
+function fetchWithBootstrapTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  return withBootstrapTimeout(
+    (signal) => fetchImpl(url, signal ? { ...init, signal } : init),
+    timeoutMs,
+  )
+}
+
+function fetchTokenVerificationJson(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<{ response: Response; body: unknown }> {
+  return withBootstrapTimeout(async (signal) => {
+    const response = await fetchImpl(url, signal ? { ...init, signal } : init)
+    const body: unknown = response.ok ? await response.json().catch((error: unknown) => {
+      if (signal?.aborted || url === '/health') throw error
+      return null
+    }) : null
+    return { response, body }
+  }, timeoutMs)
 }
 
 export type VerifySingleUserTokenResult =
@@ -857,9 +885,10 @@ export async function verifyAndApplySingleUserToken(
   const candidate = parsed.token
   const epoch = currentSessionEpoch()
   const bearerRevision = currentStoredTokenRevision()
+  pendingLocalTokenVerifications.value += 1
 
   try {
-    const healthRes = await fetchWithBootstrapTimeout(
+    const { response: healthRes, body: healthBody } = await fetchTokenVerificationJson(
       fetchImpl,
       '/health',
       { method: 'GET', credentials: 'same-origin', headers: { Accept: 'application/json' } },
@@ -868,13 +897,13 @@ export async function verifyAndApplySingleUserToken(
     if (!healthRes.ok) {
       return { ok: false, error: `GET /health 실패 (HTTP ${healthRes.status})` }
     }
-    const health = (await healthRes.json()) as Record<string, unknown>
+    const health = healthBody as Record<string, unknown>
     const mode = parseAccountMode(health.account_mode)
     if (mode !== 'single_user') {
       return { ok: false, error: '현재 서버는 싱글유저 Bearer 토큰 모드가 아닙니다.' }
     }
     const authMethods = parseAuthMethods(health.auth_methods)
-    const shellRes = await fetchWithBootstrapTimeout(
+    const { response: shellRes, body: shellBody } = await fetchTokenVerificationJson(
       fetchImpl,
       '/api/v1/dashboard/shell',
       {
@@ -898,10 +927,6 @@ export async function verifyAndApplySingleUserToken(
     }
     if (!shellRes.ok) {
       return { ok: false, error: `서버 상태 오류 (HTTP ${shellRes.status})` }
-    }
-    const shellBody = await shellRes.json().catch(() => null)
-    if (!isEpochCurrent(epoch) || currentStoredTokenRevision() !== bearerRevision) {
-      return { ok: false, error: '검증 중 다른 인증 변경이 발생했습니다. 다시 시도하세요.' }
     }
     const parsedShellAuth = parseSingleUserShellAuth(shellBody)
     if (parsedShellAuth.kind === 'auth_required') {
@@ -939,6 +964,8 @@ export async function verifyAndApplySingleUserToken(
       ok: false,
       error: error instanceof Error ? error.message : String(error),
     }
+  } finally {
+    pendingLocalTokenVerifications.value -= 1
   }
 }
 

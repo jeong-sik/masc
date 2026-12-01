@@ -42,6 +42,7 @@ import {
   canUseSingleUserTokenAdmin,
   currentSessionEpoch,
   isEpochCurrent,
+  localTokenVerificationPending,
   sessionEpoch,
 } from '../../core/auth'
 import { formatObserved } from '../../core/resource-cache'
@@ -522,6 +523,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     })
     return () => { live = false }
   }, [discordEpoch, hasBearer, hasDiscordReplySource])
+  const composerAuthPending = localTokenVerificationPending.value
   const [composerAttachments, setComposerAttachmentsState] = useState<readonly ComposerAttachmentItem[]>([])
   const composerAttachmentsRef = useRef<readonly ComposerAttachmentItem[]>([])
   const setComposerAttachments = useCallback(
@@ -542,6 +544,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   useEffect(() => () => revokeComposerPreviews(composerAttachmentsRef.current), [])
   const [sending, setSending] = useState(false)
   const [followUpSubmitting, setFollowUpSubmitting] = useState(false)
+  const composerSubmitDisabled = composerAuthPending || followUpSubmitting
+    || hasUploadingAttachments(composerAttachments) || hasFailedAttachments(composerAttachments)
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
   const [companionOpen, setCompanionOpen] = useState(false)
@@ -2344,6 +2348,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   }
 
   const submitMessage = async (intent: 'queue' | 'steer') => {
+    if (localTokenVerificationPending.peek()) return
     if (followUpSubmittingRef.current) return
     if (hasUploadingAttachments(composerAttachmentsRef.current)) {
       setHistoryError('첨부 파일 업로드가 완료된 뒤 전송하세요.')
@@ -2413,6 +2418,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     let steerToken: string | null = null
     if (intent === 'steer') {
       steerToken = controlToken ?? (await fetchKeeperControlToken(targetKeeper))
+      if (localTokenVerificationPending.peek()) return
       if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
         return
       }
@@ -2706,17 +2712,19 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 
   const handleVoiceFile = async (e: Event) => {
     const input = e.currentTarget as HTMLInputElement
-    if (!canUseSingleUserTokenAdmin(authSession.peek())) {
+    if (localTokenVerificationPending.peek() || !canUseSingleUserTokenAdmin(authSession.peek())) {
       input.value = ''
       return
     }
     const file = input.files?.[0]
     if (!file) return
+    const startEpoch = currentSessionEpoch()
     setVoiceBusy(true)
     try {
       const buf = await file.arrayBuffer()
+      if (localTokenVerificationPending.peek() || !isEpochCurrent(startEpoch)) return
       const res = await transcribeVoiceAudio(buf, file.type || 'audio/webm')
-      if (res.ok && res.value.trim()) {
+      if (isEpochCurrent(startEpoch) && res.ok && res.value.trim()) {
         setDraft((cur) => (cur.trim() ? `${cur.trim()} ${res.value.trim()}` : res.value.trim()))
       }
     } finally {
@@ -3924,6 +3932,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           className="kp-composer"
           items=${composerAttachments}
           onChange=${setComposerAttachments}
+          disabled=${composerAuthPending}
           showTrigger=${false}
           pickerRef=${openAttachmentPickerRef}
           onError=${(message: string) => setHistoryError(message)}
@@ -3958,12 +3967,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             </div>
           `}
 
+          ${composerAuthPending && html`<span role="status">토큰 확인 중…</span>`}
           <textarea
             ref=${composerRef}
             class="kp-textarea"
             rows=${3}
             placeholder=${`${keeper.name}에게 메시지 전송 (Enter: Queue · ⌘↵: Steer · 이미지 붙여넣기/드롭 · /btw <질문>)`}
             aria-label="Keeper 채팅 입력"
+            disabled=${composerAuthPending}
             value=${draft}
             onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
             onKeyDown=${handleComposerKeyDown}
@@ -3973,6 +3984,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             ref=${voiceInputRef}
             type="file"
             accept="audio/*"
+            disabled=${composerAuthPending}
             class="kp-hidden-input"
             onChange=${(e: Event) => void handleVoiceFile(e)}
           />
@@ -3999,6 +4011,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               <button
                 type="button"
                 class="btn-ghost"
+                disabled=${composerAuthPending}
                 onClick=${() => openAttachmentPickerRef.current?.()}
               >
                 첨부
@@ -4007,7 +4020,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                 <button
                   type="button"
                   class="btn-ghost"
-                  disabled=${voiceBusy}
+                  disabled=${composerAuthPending || voiceBusy}
                   onClick=${() => voiceInputRef.current?.click()}
                 >
                   ${voiceBusy ? 'STT 인식 중…' : '음성 STT'}
@@ -4019,7 +4032,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               <button
                 type="button"
                 class="btn-ghost"
-                disabled=${followUpSubmitting || hasUploadingAttachments(composerAttachments) || hasFailedAttachments(composerAttachments)}
+                disabled=${composerSubmitDisabled}
                 onClick=${() => void submitMessage('queue')}
               >
                 Queue ↵
@@ -4027,7 +4040,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               <button
                 type="button"
                 class="btn-primary"
-                disabled=${followUpSubmitting || hasUploadingAttachments(composerAttachments) || hasFailedAttachments(composerAttachments)}
+                disabled=${composerSubmitDisabled}
                 onClick=${() => void submitMessage('steer')}
               >
                 Steer ⌘↵

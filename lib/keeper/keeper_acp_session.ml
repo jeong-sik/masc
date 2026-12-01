@@ -6,7 +6,7 @@ module Acp = Runtime_acp_client
    left. *)
 type baseline =
   | No_count
-  (* A session masc just opened, or resumed without a replayed count. *)
+  (* A session with no recorded or replayed occupancy. *)
   | Counted of int
   | Count_lost
 (* A session kept across a Gate pause whose stopped prompt left no count. *)
@@ -21,22 +21,33 @@ type t =
   ; mutable baseline : baseline
   }
 
-type slot = t option ref
+type binding =
+  | Empty
+  | Detached of { session_id : string; baseline : baseline }
+  | Open of t
 
-let create () : slot = ref None
-let current (slot : slot) = !slot
+type slot = binding ref
 
-let close_current (slot : slot) ~close =
+let create () : slot = ref Empty
+
+let current slot =
   match !slot with
-  | None -> ()
-  | Some session ->
-    slot := None;
-    close session.info.session_id
+  | Open session -> Some session
+  | Empty | Detached _ -> None
+;;
+
+let close_current slot ~close =
+  match !slot with
+  | Empty | Detached _ -> ()
+  | Open session ->
+    let session_id = session.info.session_id in
+    slot := Detached { session_id; baseline = session.baseline };
+    close session_id
 ;;
 
 let attach slot info baseline =
   let session = { info; baseline } in
-  slot := Some session;
+  slot := Open session;
   session
 ;;
 
@@ -49,7 +60,11 @@ let resume slot (info : Acp.session_info) =
   let baseline =
     match info.replayed_context_used with
     | Some n when n > 0 -> Counted n
-    | None | Some _ -> No_count
+    | None | Some _ ->
+      (match !slot with
+       | Detached { session_id; baseline } when String.equal session_id info.session_id ->
+         baseline
+       | Empty | Detached _ | Open _ -> No_count)
   in
   attach slot info baseline
 ;;

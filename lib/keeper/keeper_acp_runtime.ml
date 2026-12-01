@@ -3110,6 +3110,7 @@ let run_without_lifecycle
           | Some { session_id; _ }, Some session
             when String.equal session_id (Session.info session).session_id ->
             let latest = Acp.latest_session_context entry.client ~session_id in
+            Session.observe_latest session latest;
             (match
                rollover_before_resume
                  ~is_gate_continuation
@@ -3140,7 +3141,6 @@ let run_without_lifecycle
                  ~system_prompt_append:start_sys
                  ~msgs:start_msgs
              | None ->
-               Session.observe_latest session latest;
                let* () =
                  Session.reconfigure
                    entry.client

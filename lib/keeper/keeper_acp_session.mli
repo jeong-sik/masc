@@ -9,16 +9,20 @@ type compaction_reading
 val create : unit -> slot
 val current : slot -> t option
 val close_current : slot -> close:(string -> unit) -> unit
+(** Detach the open session before closing it. Keep its ID and immutable
+    occupancy baseline for a later resume on this child. *)
 
 val start :
   slot -> close:(string -> unit) ->
   open_session:(unit -> (Runtime_acp_client.session_info, 'e) result) -> (t, 'e) result
-(** Detach the previous session before closing it. A rejected start leaves the
-    child without a session or an occupancy count. Slot operations are serialized
-    by the owning child's turn mutex. *)
+(** A successful new session starts with an empty baseline. If opening fails,
+    the previous session stays detached. Slot operations are serialized by
+    the owning child's turn mutex. *)
 
 val resume : slot -> Runtime_acp_client.session_info -> t
-(** A resumed session starts from its own positive replayed count, when supplied. *)
+(** Attach the vendor session after a successful resume or load. A positive
+    replayed count takes precedence. Without it, only a matching detached
+    session supplies its last baseline, including a count lost at a Gate. *)
 
 val info : t -> Runtime_acp_client.session_info
 val baseline : t -> baseline

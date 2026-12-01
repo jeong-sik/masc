@@ -2790,21 +2790,52 @@ let test_acp_session_owns_its_context () =
     check bool "old session detaches before close" true (Option.is_none (Session.current slot));
     closed := id :: !closed
   in
-  let failed = Session.start slot ~close ~open_session:(fun () -> Error "refused") in
-  check bool "setup refusal reaches the caller" true (failed = Error "refused");
-  check bool "failed replacement leaves the child without a session" true (Option.is_none (Session.current slot));
-  check (list string) "the previous vendor session closed once" ["old"] !closed;
-  List.iter (fun (replayed, expected) ->
+  let reject_start () =
+    let failed = Session.start slot ~close ~open_session:(fun () -> Error "refused") in
+    check bool "setup refusal reaches the caller" true (failed = Error "refused");
+    check bool "failed replacement leaves no open session" true (Option.is_none (Session.current slot))
+  in
+  let resume id replayed =
     Session.close_current slot ~close;
-    let next = Session.resume slot (info "replacement" replayed) in
-    check (option int) "replacement starts from its own replay" expected (prior next);
-    check bool "no recorded compaction in the replacement keeps held context" false
-      (clears next (Some Not_compacted));
-    Session.observe_metadata old (Mode_updated "old-mode");
-    check (option string) "old metadata belongs to the old session" None (Session.info next).current_mode_id)
-    [ None, None; Some 0, None; Some (-1), None; Some 173, Some 173 ];
-  check (option string) "active metadata still updates its owner" (Some "old-mode")
-    (Session.info old).current_mode_id
+    Session.resume slot (info id replayed)
+  in
+  reject_start ();
+  check (list string) "the previous vendor session closed once" ["old"] !closed;
+  Session.completed old (Some 1);
+  Session.observe_metadata old (Mode_updated "old-mode");
+  List.iter (fun replayed ->
+    let restored = resume "old" replayed in
+    check (option int) "same ID recovers the count at detach" (Some 9400) (prior restored);
+    check bool "first prompt can still detect a fall" true (fell restored);
+    check (option string) "resumed catalog comes from the vendor" None
+      (Session.info restored).current_mode_id)
+    [ None; Some 0; Some (-1) ];
+  check (option string) "late metadata updates its original handle" (Some "old-mode")
+    (Session.info old).current_mode_id;
+  let replayed = resume "old" (Some 173) in
+  check (option int) "positive replay supersedes the detached count" (Some 173) (prior replayed);
+  Session.stopped replayed None;
+  Session.observe_latest replayed (Some {held_tokens = 173; window_tokens = None});
+  reject_start ();
+  let lost = resume "old" None in
+  check bool "same ID retains uncertainty after its Gate stop" true (clears lost (Some Not_compacted));
+  let other = resume "replacement" None in
+  check bool "another ID starts without the previous Gate uncertainty" false
+    (clears other (Some Not_compacted));
+  Session.completed other (Some 212);
+  let returning = resume "old" None in
+  check (option int) "another ID cannot supply the comparison count" None (prior returning);
+  Session.completed returning (Some 840);
+  reject_start ();
+  let fresh =
+    match Session.start slot ~close ~open_session:(fun () -> Ok (info "old" None)) with
+    | Ok session -> session
+    | Error () -> fail "fresh setup failed after a rejection"
+  in
+  check (option int) "a successful new session discards even a matching detached count" None
+    (prior fresh);
+  check (option int) "a later resume sees the new session's baseline" None
+    (prior (resume "old" None))
 ;;
 
 (* code-reviewer-father, 11-27: turn 3910 settled with no count, Kimi Code

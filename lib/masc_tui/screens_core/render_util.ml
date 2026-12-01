@@ -63,8 +63,16 @@ let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang
              notice Theme.Status_critical
                (retry (Say.make ~ko:"상세 조회 실패" ~en:"Detail read failed"))
                [ Say.literal failure.reason ])
-    | None, Observed.Value { freshness = Observed.Stale; _ } ->
-        [ (Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed", Theme.Status_historical) ]
+    | None, Observed.Value { freshness = Observed.Stale; reading; _ } ->
+        let refusal =
+          match reading with
+          | Observed.Read_failed failure -> Observed.refusal_notice failure
+          | Observed.Idle | Observed.Reading _ -> None
+        in
+        (match refusal with
+         | Some label -> [ (label, Theme.Status_attention) ]
+         | None ->
+             [ (Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed", Theme.Status_historical) ])
     | None, Observed.Value { freshness = Observed.Fresh; _ } -> []
   in
   if Rect.is_empty rect then 0

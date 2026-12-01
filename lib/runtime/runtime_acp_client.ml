@@ -5375,7 +5375,9 @@ let attach_existing_session
          | Muse_usage_journal root ->
            (match
               Result.bind root (fun root ->
-                Runtime_muse_session_log.last_request root ~session_id)
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  Runtime_muse_session_log.last_request
+                    ~between_reads:Eio_guard.fair_yield root ~session_id))
             with
             | Ok newest -> Option.map muse_held_tokens newest
             | Error err ->

@@ -178,10 +178,14 @@ val mark : root -> session_id:string -> (mark, error) result
     turn: the prompt's own counts are not returned either. *)
 val read_turn : mark -> (turn, error) result
 
-(** [last_request root ~session_id] reads the end of the session's journal and
-    returns the counts of its newest model request: what the session held when
-    its last prompt ended. Records are decoded as {!read_turn} decodes them.
-    [Ok None] when the end it reads holds no request: the session never
-    completed one, or its newest one lies further back than the few megabytes
-    read. *)
-val last_request : root -> session_id:string -> (counts option, error) result
+(** [last_request root ~session_id] searches the journal's complete records
+    from newest to oldest for the latest model request. An unterminated final
+    record is ignored. A malformed or unsupported complete record encountered
+    before finding the request is an error. [Ok None] means the journal
+    contains no complete model request. [between_reads] can yield to the
+    caller's scheduler before each journal read. *)
+val last_request
+  :  ?between_reads:(unit -> unit)
+  -> root
+  -> session_id:string
+  -> (counts option, error) result

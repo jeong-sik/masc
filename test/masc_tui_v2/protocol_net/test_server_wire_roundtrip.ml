@@ -228,10 +228,11 @@ let test_tools_catalog_roundtrip () =
 
 (* GET /api/v1/dashboard/tools: the route's inventory rows come from
    [Tool_misc_introspection.tool_inventory_json ~include_hidden:true], which
-   appends [Tool_catalog.metadata_to_fields]. Every row, and a name the
-   catalog does not classify (served Hidden), reads back as the server's
-   visibility and required permission. Every permission the server can spell
-   reads back as itself, whether or not some tool requires it. *)
+   appends [Tool_catalog.metadata_to_fields]. The route serves both default
+   and hidden tools, and every served row reads back as the server's
+   visibility and required permission. So does a name the catalog does not
+   classify. Every permission the server can spell reads back as itself,
+   whether or not some tool requires it. *)
 let test_tools_access_fields_roundtrip () =
   let tui_visibility : Tool_catalog.visibility -> Wire_runtime.tool_visibility =
     function
@@ -256,20 +257,20 @@ let test_tools_access_fields_roundtrip () =
       (("name", `String "not_a_catalog_tool")
       :: Tool_catalog.metadata_to_fields "not_a_catalog_tool")
   in
-  let rows = unclassified_row :: served_rows in
-  let entries = decode rows in
-  Alcotest.(check int) "every inventory row decodes" (List.length rows)
-    (List.length entries);
-  let decodes_as visibility =
+  let served_entries = decode served_rows in
+  Alcotest.(check int) "every served row decodes" (List.length served_rows)
+    (List.length served_entries);
+  let served_as visibility =
     List.exists
       (fun (e : Wire_runtime.tool_catalog_entry) ->
         e.visibility = Wire_runtime.Field_reported visibility)
-      entries
+      served_entries
   in
-  Alcotest.(check bool) "a default row is among them" true
-    (decodes_as Wire_runtime.Visibility_default);
-  Alcotest.(check bool) "a hidden row is among them" true
-    (decodes_as Wire_runtime.Visibility_hidden);
+  Alcotest.(check bool) "the route serves a default row" true
+    (served_as Wire_runtime.Visibility_default);
+  Alcotest.(check bool) "the route serves a hidden row" true
+    (served_as Wire_runtime.Visibility_hidden);
+  let entries = decode [ unclassified_row ] @ served_entries in
   List.iter
     (fun (e : Wire_runtime.tool_catalog_entry) ->
       let meta = Tool_catalog.metadata e.name in

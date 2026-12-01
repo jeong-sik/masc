@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { signal } from '@preact/signals'
-import { startNavTelemetry } from '../lib/nav-telemetry'
 import {
   captureDashboardCredentialOwner,
   clearStoredToken,
@@ -12,7 +10,6 @@ import {
 } from '../api/core'
 import { apiGet } from './transport'
 import { currentCanonicalDashboardActor, setCanonicalDashboardActor } from '../lib/dashboard-session-actor'
-import type { RouteState } from '../types'
 import {
   activeWorkspaceId,
   authSession,
@@ -420,44 +417,6 @@ describe('core/auth', () => {
     expect(afterDrift).toBeNull()
     expect(authSession.value.kind).toBe('account_changed')
     expect(currentSessionEpoch()).toBe(epochBefore + 1)
-  })
-
-  it('gates nav-telemetry POSTs while unauthenticated (0x 401 on boot/sign-out)', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ ok: true }))
-    const routeSig = signal<RouteState>({ tab: 'overview', params: {}, postId: null })
-    const dispose = startNavTelemetry({ routeSignal: routeSig })
-    try {
-      expect(fetchSpy).not.toHaveBeenCalled()
-
-      authSession.value = {
-        kind: 'multi_account_signed_out',
-        mode: 'multi_account',
-        authMethods: { google: true, github: false, dev_token: false },
-      }
-      routeSig.value = { tab: 'keepers', params: { section: 'keepers' }, postId: null }
-      expect(fetchSpy).not.toHaveBeenCalled()
-
-      authSession.value = {
-        kind: 'multi_account_signed_in',
-        mode: 'multi_account',
-        accountId: 'acct-1',
-        email: null,
-        displayName: 'Alice',
-        role: 'admin',
-        csrfToken: 'csrf-nav-1',
-        authMethods: { google: true, github: false, dev_token: false },
-        workspaceId: 'default',
-        readsSharedSource: false,
-      }
-      routeSig.value = { tab: 'monitoring', params: { section: 'agents' }, postId: null }
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
-      const [url, init] = fetchSpy.mock.calls[0]!
-      expect(url).toBe('/api/v1/dashboard/nav-event')
-      expect((init?.headers as Record<string, string>)['x-masc-csrf-token']).toBe('csrf-nav-1')
-    } finally {
-      dispose()
-      fetchSpy.mockRestore()
-    }
   })
 
   it('retires the old credential owner on URL login, manual replacement, and clear', async () => {

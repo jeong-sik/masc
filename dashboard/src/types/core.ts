@@ -841,9 +841,8 @@ export interface KeeperConversationAudioClip {
   expired?: boolean | null
 }
 
-// --- Keeper v2 rich chat blocks (optional; when present the bubble renderer
-// uses them instead of plain markdown text). See ChatMessageBubble in
-// src/components/chat/primitives.ts.
+// --- Structured rich chat blocks (optional; when present, renderers use them
+// instead of plain markdown text).
 
 export type ChatTextBlock = { t: 'p'; html: string }
 export type ChatHeadingBlock = { t: 'h4'; html: string }

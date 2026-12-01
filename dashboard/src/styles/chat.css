@@ -1,38 +1,5 @@
 /* MASC Dashboard — Keeper Conversation & Workspace Chat */
 
-.kw-roster {
-  border-right: 1px solid var(--line-1);
-  background: var(--bg-1);
-  overflow-y: auto;
-  min-width: 0;
-}
-
-.chat-transcript {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding: var(--sp-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-
-.chat-bubble {
-  max-width: var(--chat-measure, 78ch);
-  padding: var(--sp-3) var(--sp-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  min-width: 0;
-}
-
-.chat-block-code {
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
-  background: var(--bg-0);
-  overflow: hidden;
-  margin: var(--sp-2) 0;
-}
-
 /* Keep tool activity and live turn cards within the chat measure. */
 .kp-activity-single,
 .kp-activity-group,
@@ -49,8 +16,7 @@
 }
 
 .kp-block-summary > :first-child,
-.kp-open-work-row > .kp-open-work-phrase,
-.kp-queue-row > .kp-queue-msg {
+.kp-open-work-row > .kp-open-work-phrase {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -64,30 +30,5 @@
 .kp-open-work-row > time,
 .kp-queue-row > button,
 .kp-queue-row > .kp-pill {
-  flex-shrink: 0;
-}
-
-.kp-attachment-chip,
-.kp-composer-chip,
-.kp-attach-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  min-width: 0;
-  max-width: 100%;
-}
-
-.kp-attachment-chip > span,
-.kp-composer-chip > span,
-.kp-attach-chip > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.kp-attachment-chip > button,
-.kp-composer-chip > button,
-.kp-attach-chip > button {
   flex-shrink: 0;
 }

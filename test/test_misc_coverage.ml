@@ -163,6 +163,8 @@ let () =
       test_case "set_level" `Quick test_log_set_level;
       test_case "set_level_from_string" `Quick test_log_set_level_from_string;
       test_case "timestamp" `Quick test_log_timestamp;
+    ];
+    "keeper-routine", [
       test_case "routine tagged entry" `Quick test_log_routine_tagged_entry;
     ];
     "config", [

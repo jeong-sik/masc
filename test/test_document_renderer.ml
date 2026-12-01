@@ -488,6 +488,18 @@ let test_image_dockerfile_pins_rhwp_and_natural_sort () =
     loop 0
   in
   Alcotest.(check bool)
+    "uses glibc >= 2.39 base image"
+    true
+    (has "FROM debian:trixie-slim" df);
+  Alcotest.(check bool)
+    "extracts rhwp/rhwp binary directly"
+    true
+    (has {|tar -xzf "/tmp/${asset}" -C /usr/local/bin --strip-components=1 rhwp/rhwp|} df);
+  Alcotest.(check bool)
+    "smoke-checks rhwp executable at build time"
+    true
+    (has "/usr/local/bin/rhwp --version" df);
+  Alcotest.(check bool)
     "pins amd64 sha256"
     true
     (has

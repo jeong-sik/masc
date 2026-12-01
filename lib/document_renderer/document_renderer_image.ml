@@ -11,7 +11,7 @@ let dockerfile_contents =
   {|# MASC isolated document renderer (RFC workspace-documents-arrive-as-pages-and-text §3.2).
 # Converts HWP/HWPX/DOC/DOCX/XLS/XLSX/PPT/PPTX/PDF into PDF, page PNGs, and extracted text
 # with --network none, --read-only, --cap-drop ALL, and tmpfs /tmp.
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 ARG TARGETARCH
 ARG RHWP_VERSION=0.9.1
@@ -33,7 +33,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libreoffice-calc \
       libreoffice-impress \
       libreoffice-writer \
-      pandoc \
       poppler-utils \
       python3 \
     && fc-cache -f \
@@ -52,8 +51,15 @@ RUN set -eux; \
     curl -fsSL "${base_url}/${asset}" -o "/tmp/${asset}"; \
     grep "  ${asset}\$" /tmp/SHA256SUMS.txt | (cd /tmp && sha256sum -c -); \
     printf '%s  /tmp/%s\n' "${expected_sha}" "${asset}" | sha256sum -c -; \
-    tar -xzf "/tmp/${asset}" -C /usr/local/bin rhwp; \
+    tar -xzf "/tmp/${asset}" -C /usr/local/bin --strip-components=1 rhwp/rhwp; \
+    test -f /usr/local/bin/rhwp; \
     chmod 0755 /usr/local/bin/rhwp; \
+    /usr/local/bin/rhwp --version; \
+    soffice --version; \
+    pdfinfo -v; \
+    pdftoppm -v; \
+    pdftotext -v; \
+    python3 --version; \
     rm -f /tmp/SHA256SUMS.txt "/tmp/${asset}"
 
 RUN useradd --create-home --home-dir /tmp --shell /usr/sbin/nologin --uid 10001 renderer

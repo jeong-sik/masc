@@ -1201,11 +1201,11 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~base_dir
              ~lane
              ~event_id:{ source = "discord_passive"; opaque_id = message_id }
              (fun () ->
-                (* The name is learned first so the row can carry it. A turn
-                   that writes the row sooner uses what is on file. *)
-                ignore (resolve_channel_name ~base_dir ~channel_id : string option);
                 Server_discord_passive_writes.write_pending ~base_path:base_dir
-                  ~keeper_name)
+                  ~keeper_name;
+                (* A name not on file is learned after the write, so the row does
+                   not wait for Discord to answer. Later rows carry it. *)
+                ignore (resolve_channel_name ~base_dir ~channel_id : string option))
          | Channel_gate_discord_binding.Wake ->
            submit_ingress
              ingress

@@ -861,7 +861,8 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
            ~message_id:"9301");
       Eio.Promise.resolve resolve_release ();
       fun () ->
-        check (list string) "the row is written once" [ "9300" ] (passive_ids ()));
+        check (list string) "one row after the lane ran too" [ "9300" ]
+          (passive_ids ()));
   match !quoted with
   | None -> fail "the trigger was not dispatched"
   | Some lines ->

@@ -276,10 +276,45 @@ let test_the_ordinary_read_does_not_carry_it () =
   check bool "the account id is not" false (contains ~needle:account_id raw)
 ;;
 
+let test_folded_retraction_on_facts_route () =
+  with_fixture @@ fun ~base_path ~router ~admin ~worker:_ ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
+  let archive_path = Librarian_log_store.archive_path_of_log_path path in
+  let history = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history path) in
+  let last = List.hd (List.rev history.changes) in
+  let fact = history.changes
+    |> List.concat_map (fun (c : Librarian_memory_change.t) -> c.added)
+    |> List.find Types.is_ordinary in
+  let change i added removed =
+    { last with seq = last.seq + i; revision = last.revision + i; added; removed }
+  in
+  let retract = Librarian_effects.Retracted { by = Keeper; reason = "correct fact" } in
+  let tail = change 1 [] [fact, retract] :: change 2 [fact] []
+    :: List.init Librarian_archive.max_detailed_rows (fun i -> change (3 + i) [] []) in
+  require_ok Fun.id (Librarian_archive.write_history ~archive_path
+    { history with changes = history.changes @ tail });
+  let status, raw = get ~router ~token:admin facts_path in
+  check int "reads folded history" 200 status;
+  let open Yojson.Safe.Util in
+  let body = json_body raw in
+  let row = body |> member "ordinary" |> member "facts" |> to_list
+    |> List.find (fun row -> row |> member "claim" |> to_string = ordinary_claim) in
+  check int "re-added fact keeps its folded retraction" 1
+    (row |> member "events" |> member "retracted_count" |> to_int);
+  check bool "count has complete coverage" true (body |> member "events_read_error" = `Null);
+  let folded = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history path) in
+  require_ok Fun.id (Librarian_archive.write_history ~archive_path { folded with id_counts = None });
+  let _, raw = get ~router ~token:admin facts_path in
+  check bool "missing counters are reported" true
+    (Option.is_some (json_body raw |> member "events_read_error" |> to_string_option))
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
-      , [ test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
+      , [ test_case "re-added fact after folding" `Quick test_folded_retraction_on_facts_route
+        ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "an unprotected workspace reads nothing" `Quick
             test_an_unprotected_workspace_reads_nothing
         ; test_case "another workspace is refused" `Quick

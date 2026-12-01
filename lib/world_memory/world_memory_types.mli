@@ -97,6 +97,21 @@ val is_private_scope : string -> bool
     as opposed to a Keeper-local Memory OS fact ID. *)
 val is_world_fact_id : string -> bool
 
+(** Scrub Keeper-local [source_fact_ids] from [Proposed_by] provenance and
+    restrict [Cross_keeper_synthesized] [source_world_fact_ids] to valid World
+    Memory fact IDs (and, when [?is_public_world_fact] is given, only IDs
+    accepted by that predicate). Shared SSOT for workspace-readable routes. *)
+val scrub_provenance_for_workspace_reader
+  :  ?is_public_world_fact:(string -> bool)
+  -> provenance
+  -> provenance
+
+(** Apply {!scrub_provenance_for_workspace_reader} to [fact.provenance]. *)
+val scrub_fact_for_workspace_reader
+  :  ?is_public_world_fact:(string -> bool)
+  -> world_fact
+  -> world_fact
+
 (** Validate and normalize a single facet tag: non-empty, at most
     {!max_facet_bytes}, and free of ASCII control characters including ['\n'],
     ['\r'], and ['\000']. *)

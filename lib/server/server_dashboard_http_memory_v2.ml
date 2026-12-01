@@ -320,6 +320,12 @@ let world_json_from_mvcc_db ~now ~base_path ~writer_health =
                  ])
            | Supersedes | Refines | Synthesizes_from -> None)
     in
+    let public_provenance_json (prov : World_memory_types.provenance) =
+      World_memory_types.scrub_provenance_for_workspace_reader
+        ~is_public_world_fact:(Hashtbl.mem public_fact_tbl)
+        prov
+      |> World_memory_types.provenance_to_json
+    in
     let claims_json =
       List.map
         (fun (fact : World_memory_types.world_fact) ->
@@ -335,9 +341,11 @@ let world_json_from_mvcc_db ~now ~base_path ~writer_health =
              ; "scope", `String fact.scope
              ; "facets", `List (List.map (fun fc -> `String fc) fact.facets)
              ; "revision", `Int fact.revision
+             ; "provenance", public_provenance_json fact.provenance
              ])
         public_facts
     in
+    let edges_json = List.map World_memory_types.world_edge_to_json public_edges in
     let briefing_obj, digest_sha256, mvcc_summary =
       match snapshot.digest with
       | None ->
@@ -433,6 +441,7 @@ let world_json_from_mvcc_db ~now ~base_path ~writer_health =
               ] )
         ; "world_mvcc", mvcc_summary
         ; "claims", `List claims_json
+        ; "edges", `List edges_json
         ; "active_conflicts", `List active_conflicts_json
         ; "briefing", briefing_obj
         ; "recent_batches", log_report_json
@@ -502,6 +511,7 @@ let world_json ?(now = Time_compat.now ()) ~config () =
               ; "excluded_count", `Int 0
               ] )
         ; "claims", `List []
+        ; "edges", `List []
         ; "active_conflicts", `List []
         ; ( "briefing"
           , `Assoc
@@ -595,6 +605,7 @@ let world_json ?(now = Time_compat.now ()) ~config () =
                  ; "ordinary_absence", ordinary_absence_json
                  ] )
            ; "claims", `List claims_json
+           ; "edges", `List []
            ; "active_conflicts", `List active_conflicts_json
            ; "briefing", briefing_json ~briefing ~building
            ; "recent_batches", log_report_json

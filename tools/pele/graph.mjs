@@ -205,7 +205,20 @@ export function renderGraphSvg(source, { colors } = {}) {
   const reasonLineHeight = 19;
 
   const nodeSpecs = new Map();
-  const g = new dagre.graphlib.Graph({ multigraph: true });
+  const rawClusters = Array.isArray(payload.clusters) ? payload.clusters : [];
+  const clusterSpecs = new Map();
+  for (const c of rawClusters) {
+    if (c && typeof c.id === 'string' && c.id !== '') {
+      clusterSpecs.set(c.id, {
+        id: c.id,
+        label: String(c.label ?? c.id),
+        subtitle: typeof c.subtitle === 'string' ? c.subtitle : '',
+        tone: typeof c.tone === 'string' ? c.tone : 'info',
+      });
+    }
+  }
+  const hasClusters = clusterSpecs.size > 0;
+  const g = new dagre.graphlib.Graph({ multigraph: true, compound: hasClusters });
   g.setGraph({
     rankdir: 'TB',
     nodesep: 38,
@@ -214,9 +227,22 @@ export function renderGraphSvg(source, { colors } = {}) {
     marginx: 28,
     marginy: 26,
     acyclicer: 'greedy',
-    ranker: 'network-simplex',
+    ranker: hasClusters ? 'longest-path' : 'network-simplex',
   });
   g.setDefaultEdgeLabel(() => ({}));
+
+  if (hasClusters) {
+    for (const [cid, cspec] of clusterSpecs.entries()) {
+      g.setNode(cid, {
+        label: cspec.label,
+        clusterLabelPos: 'top',
+        paddingTop: 42,
+        paddingBottom: 16,
+        paddingLeft: 18,
+        paddingRight: 18,
+      });
+    }
+  }
 
   for (const node of payload.nodes) {
     if (!node || typeof node.id !== 'string' || node.id === '') {
@@ -225,19 +251,24 @@ export function renderGraphSvg(source, { colors } = {}) {
     if (node.kind === 'fact') {
       const lines = Array.isArray(node.lines) && node.lines.length > 0 ? node.lines.map(String) : [''];
       const tagText = String(node.tag ?? '');
+      const catText = typeof node.category === 'string' ? node.category.trim() : '';
       const memIdText = String(node.memoryId ?? '');
       const badgeText = String(node.badge ?? '');
       const headerWidth =
         estimateTextWidth(tagText, monoFontSize, true) + 22 +
+        (catText ? estimateTextWidth(catText, monoFontSize, false) + 22 : 0) +
         estimateTextWidth(memIdText, monoFontSize, true) + 22 +
         estimateTextWidth(badgeText, monoFontSize, false) + 26 + 44;
       const bodyWidth = Math.max(0, ...lines.map(line => estimateTextWidth(line, bodyFontSize, false))) + 46;
       const width = Math.max(320, Math.min(760, Math.ceil(Math.max(headerWidth, bodyWidth))));
       const headerHeight = 36;
       const height = headerHeight + 14 + lines.length * bodyLineHeight + 14;
-      const spec = { ...node, lines, width, height, headerHeight };
+      const spec = { ...node, category: catText, lines, width, height, headerHeight };
       nodeSpecs.set(node.id, spec);
       g.setNode(node.id, { width, height });
+      if (hasClusters && typeof node.cluster === 'string' && node.cluster !== node.id && clusterSpecs.has(node.cluster)) {
+        g.setParent(node.id, node.cluster);
+      }
     } else if (node.kind === 'event') {
       const tagText = String(node.tag ?? '');
       const countsText = String(node.counts ?? '');
@@ -259,6 +290,9 @@ export function renderGraphSvg(source, { colors } = {}) {
       const spec = { ...node, metaText, reasonLines, width, height, baseHeight, reasonBoxHeight };
       nodeSpecs.set(node.id, spec);
       g.setNode(node.id, { width, height });
+      if (hasClusters && typeof node.cluster === 'string' && node.cluster !== node.id && clusterSpecs.has(node.cluster)) {
+        g.setParent(node.id, node.cluster);
+      }
     } else {
       throw new TypeError(`Unsupported graph node kind: ${String(node.kind)}`);
     }
@@ -324,6 +358,8 @@ export function renderGraphSvg(source, { colors } = {}) {
     ['arrow-output', theme.tones.info.stroke],
     ['arrow-selected', theme.tones.cyan.stroke],
     ['arrow-warn', theme.tones.warn.stroke],
+    ['arrow-ok', theme.tones.ok.stroke],
+    ['arrow-bad', theme.tones.bad.stroke],
   ];
   for (const [id, color] of markers) {
     push(`<marker id="${id}" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1.5 L8 4.5 L1 7.5 Z" fill="${color}"/></marker>`);
@@ -371,6 +407,24 @@ export function renderGraphSvg(source, { colors } = {}) {
   // Graph body
   push(`<g transform="translate(${graphOffsetX.toFixed(1)}, ${graphOffsetY.toFixed(1)})">`);
 
+  // Render optional compound category clusters behind edges & nodes
+  if (hasClusters) {
+    for (const [cid, cspec] of clusterSpecs.entries()) {
+      const layout = g.node(cid);
+      if (!layout || !Number.isFinite(layout.width) || !Number.isFinite(layout.height)) continue;
+      const cx = layout.x - layout.width / 2;
+      const cy = layout.y - layout.height / 2;
+      const ctone = toneForEvent(theme, cspec.tone);
+      push(`<g data-cluster-id="${escapeXml(cid)}" transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)})">`);
+      push(`<rect width="${layout.width.toFixed(1)}" height="${layout.height.toFixed(1)}" rx="16" fill="${ctone.pillBg}" fill-opacity="0.42" stroke="${ctone.stroke}" stroke-opacity="0.55" stroke-width="1.4"/>`);
+      const labelText = cspec.subtitle ? `${cspec.label} · ${cspec.subtitle}` : cspec.label;
+      const lw = Math.ceil(estimateTextWidth(labelText, 12, false) + 22);
+      push(`<rect x="12" y="8" width="${Math.min(Math.max(80, lw), Math.max(80, layout.width - 24)).toFixed(1)}" height="24" rx="10" fill="${theme.headerBg}" stroke="${ctone.stroke}" stroke-width="1"/>`);
+      push(`<text x="22" y="24" font-family="sans-serif" font-size="12" font-weight="700" fill="${ctone.text}">${escapeXml(labelText)}</text>`);
+      push(`</g>`);
+    }
+  }
+
   // Render edges behind nodes
   for (const spec of edgeSpecs) {
     const edgeData = g.edge(spec.from, spec.to, spec.name);
@@ -382,11 +436,20 @@ export function renderGraphSvg(source, { colors } = {}) {
     let marker = 'arrow-input';
     let width = touchesSelected ? 2.2 : 1.6;
     let dash = '';
-    if (spec.dashed || spec.role === 'unconfirmed') {
+    if (spec.role === 'conflict') {
+      stroke = theme.tones.bad.stroke;
+      marker = 'arrow-bad';
+      width = touchesSelected ? 2.5 : 2.0;
+      dash = ' stroke-dasharray="6 4"';
+    } else if (spec.dashed || spec.role === 'unconfirmed') {
       stroke = theme.tones.warn.stroke;
       marker = 'arrow-warn';
       width = touchesSelected ? 2.4 : 1.8;
       dash = ' stroke-dasharray="6 4"';
+    } else if (spec.role === 'derives') {
+      stroke = theme.tones.ok.stroke;
+      marker = 'arrow-ok';
+      width = touchesSelected ? 2.4 : 1.9;
     } else if (spec.role === 'output') {
       stroke = touchesSelected ? theme.tones.cyan.stroke : theme.tones.info.stroke;
       marker = touchesSelected ? 'arrow-selected' : 'arrow-output';
@@ -394,6 +457,13 @@ export function renderGraphSvg(source, { colors } = {}) {
     }
     const d = bezierPath(edgeData.points);
     push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-linecap="round"${dash} marker-end="url(#${marker})"/>`);
+    if (typeof spec.label === 'string' && spec.label.trim() !== '') {
+      const mid = edgeData.points[Math.floor(edgeData.points.length / 2)];
+      const lbl = spec.label.trim();
+      const lw = Math.ceil(estimateTextWidth(lbl, 10.5, false) + 14);
+      push(`<rect x="${(mid.x - lw / 2).toFixed(1)}" y="${(mid.y - 10).toFixed(1)}" width="${lw}" height="20" rx="10" fill="${theme.pageBg}" stroke="${stroke}" stroke-width="1"/>`);
+      push(`<text x="${mid.x.toFixed(1)}" y="${(mid.y + 3.5).toFixed(1)}" text-anchor="middle" font-family="sans-serif" font-size="10.5" font-weight="600" fill="${theme.ink}">${escapeXml(lbl)}</text>`);
+    }
   }
 
   // Render nodes
@@ -415,13 +485,19 @@ export function renderGraphSvg(source, { colors } = {}) {
       // Left accent bar
       push(`<rect x="1" y="8" width="4" height="${spec.height - 16}" rx="2" fill="${tone.stroke}"/>`);
 
-      // Header pills: F-tag, memory_id, right-aligned status badge
+      // Header pills: F-tag, optional category, memory_id, right-aligned status badge
       let hx = 14;
       if (spec.tag) {
         const tw = Math.ceil(estimateTextWidth(spec.tag, monoFontSize, true) + 14);
         push(`<rect x="${hx}" y="7" width="${tw}" height="22" rx="6" fill="${tone.pillBg}" stroke="${tone.stroke}" stroke-width="1"/>`);
         push(`<text x="${hx + 7}" y="22" font-family="Menlo,monospace" font-size="${monoFontSize}" font-weight="700" fill="${tone.pillText}">${escapeXml(spec.tag)}</text>`);
         hx += tw + 8;
+      }
+      if (spec.category) {
+        const cw = Math.ceil(estimateTextWidth(spec.category, monoFontSize, false) + 14);
+        push(`<rect x="${hx}" y="7" width="${cw}" height="22" rx="6" fill="${theme.tones.info.pillBg}" stroke="${theme.tones.info.stroke}" stroke-width="1"/>`);
+        push(`<text x="${hx + 7}" y="22" font-family="sans-serif" font-size="${monoFontSize}" font-weight="600" fill="${theme.tones.info.pillText}">${escapeXml(spec.category)}</text>`);
+        hx += cw + 8;
       }
       if (spec.memoryId) {
         const mw = Math.ceil(estimateTextWidth(spec.memoryId, monoFontSize, true) + 14);

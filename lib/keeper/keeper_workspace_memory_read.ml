@@ -3,18 +3,7 @@ let failure ~failure_class detail =
     (`Assoc ["ok", `Bool false; "error", `String detail])
 
 let scrub_fact_for_workspace_reader (fact : World_memory_types.world_fact) =
-  let provenance =
-    match fact.provenance with
-    | World_memory_types.Proposed_by { keeper_id; source_fact_ids = _ } ->
-      World_memory_types.Proposed_by { keeper_id; source_fact_ids = [] }
-    | World_memory_types.Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
-      let filtered_ids =
-        List.filter World_memory_types.is_world_fact_id source_world_fact_ids
-      in
-      World_memory_types.Cross_keeper_synthesized
-        { keeper_ids; source_world_fact_ids = filtered_ids }
-  in
-  { fact with provenance }
+  World_memory_types.scrub_fact_for_workspace_reader fact
 ;;
 
 let is_shared_workspace_scope scope = not (World_memory_types.is_private_scope scope)

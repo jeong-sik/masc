@@ -159,22 +159,26 @@ let undecodable_log_line_to_string = function
 
 let read_commit_lineage_from_log ~keepers_dir ~keeper_id =
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let collect revisions (fact, removal) =
+  let collect (revisions, merges) (fact, removal) =
     match (removal : Librarian_effects.removal) with
     | Revised_into into_id | Superseded_by into_id when Keeper_memory_os_types.is_ordinary fact ->
       { Keeper_memory_os_types.superseded = Keeper_memory_os_types.memory_id fact
-      ; superseded_by = into_id } :: revisions
-    | Revised_into _ | Superseded_by _ | Retracted _ | Dropped _ | Merged_into _
-    | Support_lost _ | Molted _ -> revisions
+      ; superseded_by = into_id } :: revisions, merges
+    | Merged_into into_id when Keeper_memory_os_types.is_ordinary fact ->
+      revisions,
+      { Keeper_memory_os_types.absorbed = Keeper_memory_os_types.memory_id fact
+      ; into = into_id } :: merges
+    | Revised_into _ | Superseded_by _ | Merged_into _ | Retracted _ | Dropped _
+    | Support_lost _ | Molted _ -> revisions, merges
   in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     Librarian_archive.history log_path
     |> Result.map (fun history ->
       let old = List.fold_left (fun acc (entry : Librarian_archive.left) ->
-        collect acc (entry.fact, entry.removal)) [] history.Librarian_archive.unsequenced in
-      let revisions = List.fold_left (fun acc (c : Librarian_memory_change.t) ->
+        collect acc (entry.fact, entry.removal)) ([], []) history.Librarian_archive.unsequenced in
+      let revisions, merges = List.fold_left (fun acc (c : Librarian_memory_change.t) ->
         List.fold_left collect acc c.removed) old history.changes in
-      List.rev revisions, Librarian_archive.memory_id_counts history, history.unreadable)
+      List.rev revisions, List.rev merges, Librarian_archive.memory_id_counts history, history.unreadable)
     |> Result.map_error Private_jsonl_scan.error_to_string)
 ;;
 
@@ -356,18 +360,31 @@ let handle_facts_get state req reqd name =
       | Error error ->
         [], Some (Keeper_memory_os_events.file_read_error_to_string error)
     in
-    let revisions, counts, lineage_read_error =
+    let revisions, merges, counts, lineage_read_error =
       match read_commit_lineage_from_log ~keepers_dir ~keeper_id:name with
-      | Ok (revisions, counts, unreadable) ->
+      | Ok (revisions, merges, counts, unreadable) ->
         let detail =
           if unreadable > 0 then
             Some (Printf.sprintf "%d unreadable or conflicting memory history records; retraction counts are lower bounds" unreadable)
           else if counts.lower_bound then Some "older history was folded without complete retraction counts"
           else None
         in
-        revisions, counts, detail
+        revisions, merges, counts, detail
       | Error detail ->
-        [], Memory_id_clset.empty, Some ("memory commit log lineage read failed: " ^ detail)
+        [], [], Memory_id_clset.empty, Some ("memory commit log lineage read failed: " ^ detail)
+    in
+    let merged_from_index : (string, string list) Hashtbl.t = Hashtbl.create 16 in
+    List.iter
+      (fun (link : Keeper_memory_os_types.absorbed_statement) ->
+         if not (String.equal link.absorbed link.into) then (
+           let prev =
+             Option.value ~default:[] (Hashtbl.find_opt merged_from_index link.into)
+           in
+           Hashtbl.replace merged_from_index link.into (link.absorbed :: prev)))
+      merges;
+    let merged_from_for memory_id =
+      Option.value ~default:[] (Hashtbl.find_opt merged_from_index memory_id)
+      |> List.sort_uniq String.compare
     in
     let events_read_error =
       match sidecar_read_error, lineage_read_error with
@@ -406,6 +423,8 @@ let handle_facts_get state req reqd name =
         ; "last_seen", `Float fact.last_seen
         ; "memory_id", `String memory_id
         ; "basis", Keeper_memory_os_types.basis_to_json fact.basis
+        ; ( "merged_from"
+          , `List (List.map (fun id -> `String id) (merged_from_for memory_id)) )
         ; ( "events"
           , Keeper_memory_os_events.summary_to_json event_summary )
         ]

@@ -218,6 +218,30 @@ let is_world_fact_id id =
   String.starts_with ~prefix:"wf-" id || String.starts_with ~prefix:"wf_syn_" id
 ;;
 
+let scrub_provenance_for_workspace_reader ?is_public_world_fact = function
+  | Proposed_by { keeper_id; source_fact_ids = _ } ->
+    Proposed_by { keeper_id; source_fact_ids = [] }
+  | Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
+    let filtered_ids =
+      List.filter
+        (fun id ->
+           is_world_fact_id id
+           &&
+           match is_public_world_fact with
+           | None -> true
+           | Some pred -> pred id)
+        source_world_fact_ids
+    in
+    Cross_keeper_synthesized { keeper_ids; source_world_fact_ids = filtered_ids }
+;;
+
+let scrub_fact_for_workspace_reader ?is_public_world_fact fact =
+  { fact with
+    provenance =
+      scrub_provenance_for_workspace_reader ?is_public_world_fact fact.provenance
+  }
+;;
+
 let validate_facet raw =
   if has_any_control_char raw
   then Error "world memory facet must not contain control characters or newlines"

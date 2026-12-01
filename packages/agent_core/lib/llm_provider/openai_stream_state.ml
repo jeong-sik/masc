@@ -54,6 +54,7 @@ type openai_stream_state =
   ; responses_text_blocks : ((int * int), int) Hashtbl.t
   ; responses_thinking_blocks : (int, int) Hashtbl.t
   ; responses_reasoning : (int, Responses_reasoning_stream.t) Hashtbl.t
+  ; mutable responses_response_id : string option
   ; responses_output_ids : (int, string) Hashtbl.t
   ; responses_output_kinds : (int, Response_replay.kind) Hashtbl.t
   ; responses_output_groups : (int, Response_replay.kind * int list) Hashtbl.t
@@ -97,6 +98,7 @@ let create_openai_stream_state
   ; responses_text_blocks = Hashtbl.create 4
   ; responses_thinking_blocks = Hashtbl.create 4
   ; responses_reasoning = Hashtbl.create 4
+  ; responses_response_id = None
   ; responses_output_ids = Hashtbl.create 4
   ; responses_output_kinds = Hashtbl.create 4
   ; responses_output_groups = Hashtbl.create 4

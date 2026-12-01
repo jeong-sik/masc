@@ -48,7 +48,7 @@ let event_carries_stream_failure = function
   | Types.ContentBlockDelta _
   | Types.ContentBlockStop _
   | Types.MessageDelta _
-  | Types.InlineContentReplay _ | Types.ResponsesOutputItems _
+  | Types.InlineContentReplay _ | Types.ResponsesOutputItems _ | Types.PromptProgress _
   | Types.MessageStop
   | Types.Ping
   | Types.Timeout _
@@ -669,7 +669,7 @@ let complete_stream_http
            | None -> `Skip)
         | Types.MessageDelta _ -> `Skip
         | Types.MessageStop -> `Done
-        | Types.InlineContentReplay _ | Types.ResponsesOutputItems _ -> `Skip
+        | Types.InlineContentReplay _ | Types.ResponsesOutputItems _ | Types.PromptProgress _ -> `Skip
         | Types.Ping -> `Heartbeat
         (* A provider-owned error envelope is NOT a wire failure: the response
            satisfied its contract and the provider reported a problem inside
@@ -1139,7 +1139,7 @@ let complete_stream_http
                                     | Types.SSEUnsupportedPart _
                                     | Types.SSEUnsupportedResponse _
                                     | Types.InlineContentReplay _
-                                    | Types.ResponsesOutputItems _
+                                    | Types.ResponsesOutputItems _ | Types.PromptProgress _
                                     | Types.Connected
                                     | Types.Timeout _
                                     | Types.StreamIncomplete _ )

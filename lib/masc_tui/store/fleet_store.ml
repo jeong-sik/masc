@@ -299,6 +299,7 @@ let next_group_axis = function
 type open_work_kind =
   | Open_tool_running
   | Open_tool_called
+  | Open_prefill
   | Open_reasoning
   | Open_answer
   | Open_nothing_yet
@@ -312,6 +313,7 @@ type open_work = {
 }
 
 let open_activity_kind = function
+  | Wire_fleet.Open_response { channel = Wire_fleet.Channel_prefill _; _ } -> Open_prefill
   | Wire_fleet.Open_tool { stage = Wire_fleet.Tool_executing; _ } -> Open_tool_running
   | Wire_fleet.Open_tool { stage = Wire_fleet.Tool_requested; _ } -> Open_tool_called
   | Wire_fleet.Open_response { channel = Wire_fleet.Channel_thinking; _ } ->
@@ -321,6 +323,14 @@ let open_activity_kind = function
       Open_nothing_yet
 
 let open_activity_phrase = function
+  | Wire_fleet.Open_response
+      { channel = Wire_fleet.Channel_prefill { processed_tokens; total_tokens }; _ } ->
+      if Int.equal processed_tokens total_tokens then
+        Say.make ~ko:"프롬프트 처리 완료 · 첫 출력 대기" ~en:"Prefill complete · Waiting for output"
+      else
+        Say.make
+          ~ko:(Printf.sprintf "프롬프트 처리 중 · %d/%d 토큰" processed_tokens total_tokens)
+          ~en:(Printf.sprintf "Prompt prefill · %d/%d tokens" processed_tokens total_tokens)
   | Wire_fleet.Open_tool { name; stage = Wire_fleet.Tool_executing; _ } ->
       Say.make ~ko:("도구 실행 중 · " ^ name) ~en:("Running " ^ name)
   | Wire_fleet.Open_tool { name; stage = Wire_fleet.Tool_requested; _ } ->

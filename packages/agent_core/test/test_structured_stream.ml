@@ -126,6 +126,7 @@ let test_on_event_callback_fires () =
       | SSEUnsupportedResponse _ -> "unsupported_response"
       | Connected -> "connected"
       | Timeout _ -> "timeout"
+      | PromptProgress _ -> "prompt_progress"
       | StreamIncomplete _ -> "stream_incomplete"
     in
     event_types := t :: !event_types);

@@ -1335,7 +1335,8 @@ let observed_turn_badges ~model ~keeper (turn : Wire_fleet.active_turn) =
             with
             | Some
                 { kind =
-                    ( Fleet_store.Open_reasoning
+                    ( Fleet_store.Open_prefill
+                    | Fleet_store.Open_reasoning
                     | Fleet_store.Open_nothing_yet
                     | Fleet_store.Open_nothing );
                   _

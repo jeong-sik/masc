@@ -70,6 +70,7 @@ type openai_stream_state =
   ; responses_text_blocks : (int * int, int) Hashtbl.t
   ; responses_thinking_blocks : (int, int) Hashtbl.t
   ; responses_reasoning : (int, Responses_reasoning_stream.t) Hashtbl.t
+  ; mutable responses_response_id : string option
   ; responses_output_ids : (int, string) Hashtbl.t
   ; responses_output_kinds : (int, Response_replay.kind) Hashtbl.t
   ; responses_output_groups : (int, Response_replay.kind * int list) Hashtbl.t

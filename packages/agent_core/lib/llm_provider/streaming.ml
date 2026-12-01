@@ -38,7 +38,7 @@ let sse_event_is_first_token_signal (e : sse_event) : bool =
   | ContentBlockStop _
   | MessageDelta _
   | MessageStop
-  | InlineContentReplay _ | ResponsesOutputItems _ | Ping
+  | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
@@ -68,7 +68,7 @@ let sse_event_is_deliverable_progress_signal (e : sse_event) : bool =
   | ContentBlockStop _
   | MessageDelta _
   | MessageStop
-  | InlineContentReplay _ | ResponsesOutputItems _ | Ping
+  | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _

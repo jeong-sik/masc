@@ -1135,6 +1135,13 @@ type sse_event =
       { stop_reason : stop_reason option
       ; usage : delta_usage option
       }
+  | PromptProgress of
+      { response_id : string
+      ; processed_tokens : int
+      ; total_tokens : int
+      }
+  (** Provider-observed prompt processing. It carries neither generated
+      content nor evidence that the first output token has arrived. *)
   | InlineContentReplay of { raw_content : string; block_indices : int list }
     (** Terminal raw Chat content and native stream block identities. *)
   | ResponsesOutputItems of (Response_replay.kind * int list) list

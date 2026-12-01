@@ -1398,7 +1398,8 @@ let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
   let activity_row ~indent activity =
     let glyph, fg =
       match activity with
-      | Wire_fleet.Open_response { channel = Wire_fleet.Channel_thinking; _ } ->
+      | Wire_fleet.Open_response
+          { channel = Wire_fleet.Channel_thinking | Wire_fleet.Channel_prefill _; _ } ->
           (Glyph.Ai_spark, theme.status_ai)
       | Wire_fleet.Open_response
           { channel = Wire_fleet.Channel_text | Wire_fleet.Channel_none; _ } ->

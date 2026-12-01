@@ -258,7 +258,7 @@ let on_event t (event : Agent_core.Types.sse_event) =
   | ContentBlockDelta
       { delta = ThinkingSignatureDelta _ | RedactedThinkingSnapshot _ | MediaDelta _; _ }
   | MessageStart _
-  | InlineContentReplay _ | ResponsesOutputItems _ | Ping | Connected | MessageDelta { stop_reason = None; _ } -> [ event ]
+  | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | Connected | MessageDelta { stop_reason = None; _ } -> [ event ]
 ;;
 
 module Scoped = struct

@@ -192,7 +192,11 @@ type turn_preview_activity =
   | Preview_tool_observed
   | Preview_failed
 
-type turn_response_channel = Channel_none | Channel_thinking | Channel_text
+type turn_response_channel =
+  | Channel_none
+  | Channel_prefill of { processed_tokens : int; total_tokens : int }
+  | Channel_thinking
+  | Channel_text
 
 type turn_tool_stage = Tool_requested | Tool_executing
 
@@ -791,13 +795,14 @@ let equal_turn_preparation (a : turn_preparation) (b : turn_preparation) =
   && equal_turn_preparation_state a.state b.state
   && Float.equal a.started_at_unix b.started_at_unix
 
-let turn_response_channel_tag = function
-  | Channel_none -> 0
-  | Channel_thinking -> 1
-  | Channel_text -> 2
-
 let equal_turn_response_channel a b =
-  Int.equal (turn_response_channel_tag a) (turn_response_channel_tag b)
+  match a, b with
+  | Channel_none, Channel_none
+  | Channel_thinking, Channel_thinking
+  | Channel_text, Channel_text -> true
+  | Channel_prefill a, Channel_prefill b ->
+      Int.equal a.processed_tokens b.processed_tokens && Int.equal a.total_tokens b.total_tokens
+  | (Channel_none | Channel_prefill _ | Channel_thinking | Channel_text), _ -> false
 
 let turn_tool_stage_tag = function
   | Tool_requested -> 0
@@ -1169,6 +1174,19 @@ let decode_turn_open_activity json =
   | "response" ->
       let* channel =
         decode_enum ~field:"channel" turn_response_channel_of_string json
+      in
+      let* prefill = optional_object_field json "prefill" in
+      let* channel =
+        match channel, prefill with
+        | Channel_none, Some progress ->
+            let* processed_tokens = required_nonnegative_int_field progress "processed_tokens" in
+            let* total_tokens = required_nonnegative_int_field progress "total_tokens" in
+            if total_tokens > 0 && processed_tokens <= total_tokens
+            then Ok (Channel_prefill { processed_tokens; total_tokens })
+            else Error "invalid prompt prefill token counts"
+        | (Channel_none | Channel_thinking | Channel_text), None -> Ok channel
+        | (Channel_thinking | Channel_text), Some _
+        | Channel_prefill _, _ -> Error "prompt prefill requires the waiting response channel"
       in
       Ok (Open_response { channel; started_at_unix; since_unix })
   | "tool" ->

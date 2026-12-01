@@ -561,7 +561,7 @@ let normalize_event state event =
       }
   | Types.ContentBlockStop _
   | Types.MessageDelta _
-  | Types.InlineContentReplay _ | Types.ResponsesOutputItems _
+  | Types.InlineContentReplay _ | Types.ResponsesOutputItems _ | Types.PromptProgress _
   | Types.MessageStop
   | Types.Ping
   | Types.SSEError _
@@ -1044,7 +1044,7 @@ let transition_open state = function
        in
        close_all_blocks
          { state with completion; message_lifecycle = Message_stopped })
-  | Types.Ping | Types.Connected | Types.Timeout _ -> state
+  | Types.PromptProgress _ | Types.Ping | Types.Connected | Types.Timeout _ -> state
 ;;
 
 let transition_with_resolution state event =

@@ -7,7 +7,11 @@ type activity = Preparing | Awaiting_response | Receiving_response | Tool_observ
 (** What the turn is doing now, computed from {!open_activities} on every
     write. [Tool_observed] means a tool call is open, not that one was seen. *)
 
-type response_channel = No_content | Thinking | Text
+type response_channel =
+  | No_content
+  | Prefill of { response_id : string; processed_tokens : int; total_tokens : int }
+  | Thinking
+  | Text
 (** What the model's open response is emitting. [No_content] until its first
     content delta. *)
 

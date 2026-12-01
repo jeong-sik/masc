@@ -867,9 +867,19 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
     (Agent_core.Types.MessageStart { id = "msg_1"; model = "m"; usage = None });
   Alcotest.(check bool) "the message start does not open a second response" true
     ((current ()).open_activities = response Preview.No_content 2.);
+  let prefill processed_tokens =
+    Agent_core.Types.PromptProgress { response_id = "msg_1"; processed_tokens; total_tokens = 26 }
+  in
+  Preview.note_stream ~writer ~now:2.6 (prefill 0);
+  Preview.note_stream ~writer ~now:2.7 (prefill 16);
+  Preview.note_stream ~writer ~now:2.8 (prefill 0);
+  Alcotest.(check bool) "prefill advances without resetting the phase clock" true
+    ((current ()).open_activities =
+     response (Preview.Prefill { response_id = "msg_1"; processed_tokens = 16; total_tokens = 26 }) 2.6);
   Preview.note_stream ~writer ~now:3. (thinking_delta "weighing");
   Alcotest.(check string) "reasoning is its own channel" "receiving reasoning"
     (Preview.status_text (current ()));
+  Preview.note_stream ~writer ~now:3.5 (prefill 26);
   Preview.note_stream ~writer ~now:4. (thinking_delta " options");
   Alcotest.(check bool) "more of the same channel moves nothing" true
     ((current ()).open_activities = response Preview.Thinking 3.);
@@ -879,6 +889,7 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
   Alcotest.(check bool) "of the response that opened at the request" true
     ((current ()).open_activities = response Preview.Text 5.);
   Preview.note_stream ~writer ~now:6. Agent_core.Types.MessageStop;
+  Preview.note_stream ~writer ~now:6.5 (prefill 26);
   Alcotest.(check bool) "the message stop ends the response" true
     ((current ()).open_activities = []);
   Alcotest.(check bool) "so the turn no longer says it is receiving" true

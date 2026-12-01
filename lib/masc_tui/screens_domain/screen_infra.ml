@@ -2438,12 +2438,6 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
 
 (* --- 3. Sub-Tab 3: Activity & Logs (Calm Badges + Italic Timestamps + Json_tree) --- *)
 
-let activity_kind_label = function
-  | Infra_store.Activity_tool_call -> "TOOL"
-  | Infra_store.Activity_turn_complete -> "TURN"
-  | Infra_store.Activity_agent_core -> "CORE"
-  | Infra_store.Activity_stream_gap -> "GAP"
-
 let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
@@ -2814,13 +2808,14 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
         }
       in
       let format_event_row idx (ev : Infra_store.activity_row) =
-        let kind_lbl = activity_kind_label ev.kind in
+        let kind_lbl = Infra_store.activity_kind_label ev.kind in
         let kind_tone =
           match ev.kind with
           | Infra_store.Activity_stream_gap -> Theme.Status_attention
           | Infra_store.Activity_tool_call
           | Infra_store.Activity_turn_complete
-          | Infra_store.Activity_agent_core ->
+          | Infra_store.Activity_agent_core
+          | Infra_store.Activity_other ->
               Theme.Status_active
         in
         let keeper_txt =
@@ -2880,7 +2875,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
     match sel_entry with
     | Some (Infra_store.Entry_log e) -> Some ("LOG #" ^ string_of_int e.seq)
     | Some (Infra_store.Entry_event ev) ->
-        Some ("EVT · " ^ activity_kind_label ev.kind)
+        Some ("EVT · " ^ Infra_store.activity_kind_label ev.kind)
     | None -> None
   in
   let det_inner =
@@ -2982,13 +2977,14 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
         end
     | Some (Infra_store.Entry_event ev) ->
         let pad_x = H.pad_x ~bp det_inner in
-        let kind_lbl = activity_kind_label ev.kind in
+        let kind_lbl = Infra_store.activity_kind_label ev.kind in
         let kind_tone =
           match ev.kind with
           | Infra_store.Activity_stream_gap -> Theme.Status_attention
           | Infra_store.Activity_tool_call
           | Infra_store.Activity_turn_complete
-          | Infra_store.Activity_agent_core ->
+          | Infra_store.Activity_agent_core
+          | Infra_store.Activity_other ->
               Theme.Status_ai
         in
         let local_ts =

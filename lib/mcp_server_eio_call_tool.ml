@@ -890,8 +890,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
       ~actor:(Activity_graph.entity ~kind:"agent" agent_name)
       ~subject:(Activity_graph.entity ~kind:"tool" name)
       ~kind:
-        (Activity_graph.tool_execution_event_kind_to_string
-           Activity_graph.External_tool_called)
+        (Activity_event_kind.to_string (Tool_execution External_tool_called))
       ~payload:activity_payload
       ~tags:(if success then ["tool"; "success"] else ["tool"; "failure"])
       ())

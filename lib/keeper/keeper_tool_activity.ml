@@ -19,8 +19,7 @@ let emit_tool_exec
          ~actor:(Activity_graph.entity ~kind:"agent" meta.name)
          ~subject:(Activity_graph.entity ~kind:"tool" tool_name)
          ~kind:
-           (Activity_graph.tool_execution_event_kind_to_string
-              Activity_graph.Keeper_in_turn_tool_executed)
+           (Activity_event_kind.to_string (Tool_execution Keeper_in_turn_tool_executed))
          ~payload:
            (`Assoc
                [ "tool_name", `String tool_name

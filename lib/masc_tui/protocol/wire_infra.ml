@@ -1259,7 +1259,7 @@ type activity_event_item = {
   seq : int;
   ts_ms : int;
   ts_iso : string;
-  kind : string;
+  kind : Activity_event_kind.t;
   actor_id : string option;
   actor_kind : string option;
   subject_id : string option;
@@ -1271,7 +1271,11 @@ let decode_activity_event_item json =
   let* seq = required_int_field json "seq" in
   let* ts_ms = required_int_field json "ts_ms" in
   let* ts_iso = required_nonblank_string json "ts_iso" in
-  let* kind = required_nonblank_string json "kind" in
+  let* kind = required_string_field json "kind" in
+  let* kind =
+    if String.equal (String.trim kind) "" then Error "field \"kind\" must not be blank"
+    else Ok (Activity_event_kind.of_string kind)
+  in
   let actor_id, actor_kind =
     match optional_object_field json "actor" with
     | Ok (Some a) ->
@@ -1986,27 +1990,6 @@ let decode_repository_observation json =
         None
   in
   Ok { repo_id; git_status; sync_currency }
-
-type activity_event_category =
-  | Act_tool_call
-  | Act_turn_complete
-  | Act_agent_core
-
-let classify_activity_event_kind raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "tool.called" | "keeper.tool_exec" -> Act_tool_call
-  | "keeper.turn_completed"
-  | "keeper.turn_input_required"
-  | "keeper.turn_blocked"
-  | "keeper.turn_cancelled"
-  | "keeper.turn_skipped" ->
-      Act_turn_complete
-  | k when String.starts_with ~prefix:"tool." k -> Act_tool_call
-  | k
-    when String.starts_with ~prefix:"turn." k
-         || String.starts_with ~prefix:"keeper.turn_" k ->
-      Act_turn_complete
-  | _ -> Act_agent_core
 
 type guest_presence =
   | Presence_running

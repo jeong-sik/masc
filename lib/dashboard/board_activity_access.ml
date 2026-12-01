@@ -65,9 +65,9 @@ let keep reader (event : Activity_graph.event) =
     (* Old generic tool rows can contain Board arguments/results in previews.
        They have no authoritative parent reference, so they cannot authorize
        their content on this public projection. Keep other tool telemetry. *)
-    (match Activity_graph.tool_execution_event_kind_of_string event.kind with
-     | None -> true
-     | Some (Activity_graph.External_tool_called | Keeper_in_turn_tool_executed) ->
+    (match Activity_event_kind.of_string event.kind with
+     | Keeper_turn _ | Other _ -> true
+     | Tool_execution _ ->
        match event.payload with
        | `Assoc fields ->
          (match List.assoc_opt "tool_name" fields with

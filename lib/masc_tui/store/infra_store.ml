@@ -12,6 +12,7 @@ type activity_kind =
   | Activity_tool_call
   | Activity_turn_complete
   | Activity_agent_core
+  | Activity_other
   | Activity_stream_gap
 
 type activity_row = {
@@ -587,10 +588,11 @@ let visible_logs t =
         level_ok && keeper_ok && query_ok)
       t.logs
 
-let activity_kind_str = function
+let activity_kind_label = function
   | Activity_tool_call -> "TOOL"
   | Activity_turn_complete -> "TURN"
   | Activity_agent_core -> "CORE"
+  | Activity_other -> "EVENT"
   | Activity_stream_gap -> "GAP"
 
 let visible_activity_events t =
@@ -612,7 +614,7 @@ let visible_activity_events t =
           if String.equal q "" then true
           else
             contains_ci ~needle:q ev.summary
-            || contains_ci ~needle:q (activity_kind_str ev.kind)
+            || contains_ci ~needle:q (activity_kind_label ev.kind)
             || (match ev.keeper with Some k -> contains_ci ~needle:q k | None -> false)
             ||
             match ev.detail with
@@ -1471,24 +1473,17 @@ let forget_log_cursor t =
     activity_seen_entries = [];
   }
 
-let activity_kind_rank = function
-  | Activity_tool_call -> 0
-  | Activity_turn_complete -> 1
-  | Activity_agent_core -> 2
-  | Activity_stream_gap -> 3
-
 let equal_activity_row (a : activity_row) (b : activity_row) =
   Float.equal a.at_unix b.at_unix
-  && Int.equal (activity_kind_rank a.kind) (activity_kind_rank b.kind)
+  && a.kind = b.kind
   && Option.equal String.equal a.keeper b.keeper
   && String.equal a.summary b.summary
   && Option.equal String.equal a.detail b.detail
 
-let activity_kind_of_wire kind =
-  match Wire_infra.classify_activity_event_kind kind with
-  | Wire_infra.Act_tool_call -> Activity_tool_call
-  | Wire_infra.Act_turn_complete -> Activity_turn_complete
-  | Wire_infra.Act_agent_core -> Activity_agent_core
+let activity_kind_of_wire = function
+  | Activity_event_kind.Tool_execution _ -> Activity_tool_call
+  | Activity_event_kind.Keeper_turn _ -> Activity_turn_complete
+  | Activity_event_kind.Other _ -> Activity_other
 
 let apply_activity_events_backfill (items : Wire_infra.activity_event_item list) t =
   let sorted_items =
@@ -1503,10 +1498,11 @@ let apply_activity_events_backfill (items : Wire_infra.activity_event_item list)
         let key = Int.to_string ev.seq in
         if String_set.mem key seen_acc then (seen_acc, rows_acc, entries_acc)
         else
+          let event_name = Activity_event_kind.to_string ev.kind in
           let summary =
             match ev.subject_id with
-            | Some subj -> Printf.sprintf "%s (%s)" ev.kind subj
-            | None -> ev.kind
+            | Some subj -> Printf.sprintf "%s (%s)" event_name subj
+            | None -> event_name
           in
           let detail =
             match ev.payload with

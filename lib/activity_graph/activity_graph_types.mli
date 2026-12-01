@@ -1,16 +1,5 @@
 (** Activity_graph_types — type definitions and JSON serde for activity graph. *)
 
-(** Closed activity kinds whose payload describes one executed tool. Producers
-    and timeline readers share this type rather than maintaining
-    independent string lists. *)
-type tool_execution_event_kind =
-  | External_tool_called
-  | Keeper_in_turn_tool_executed
-
-val tool_execution_event_kind_to_string : tool_execution_event_kind -> string
-val tool_execution_event_kind_of_string : string -> tool_execution_event_kind option
-val all_tool_execution_event_kinds : tool_execution_event_kind list
-
 (** {1 Graph entities} *)
 
 type entity_ref = {

@@ -398,7 +398,7 @@ type activity_event_item = {
   seq : int;
   ts_ms : int;
   ts_iso : string;
-  kind : string;
+  kind : Activity_event_kind.t;
   actor_id : string option;
   actor_kind : string option;
   subject_id : string option;
@@ -607,13 +607,6 @@ type repository_observation = {
 
 val decode_repository_observation :
   Yojson.Safe.t -> (repository_observation, string) result
-
-type activity_event_category =
-  | Act_tool_call
-  | Act_turn_complete
-  | Act_agent_core
-
-val classify_activity_event_kind : string -> activity_event_category
 
 type guest_presence =
   | Presence_running

@@ -55,7 +55,6 @@ let decide_and_record
       ~runtime_id:(runtime_id_of_meta meta)
       ~outcome:`Cancelled
       ~terminal_reason:Keeper_terminal_reason.Supervisor_stop
-      ~activity_kind:"keeper.turn_cancelled"
       ~trajectory_outcome:
         (Trajectory.Gated (Keeper_terminal_reason.to_wire Keeper_terminal_reason.Supervisor_stop))
       ~keeper_turn_id
@@ -82,7 +81,6 @@ let decide_and_record
       ~runtime_id:(runtime_id_of_meta meta)
       ~outcome:`Skipped
       ~terminal_reason
-      ~activity_kind:"keeper.turn_skipped"
       ~trajectory_outcome:(Trajectory.Gated (Keeper_terminal_reason.to_wire terminal_reason))
       ~keeper_turn_id
       ();
@@ -111,7 +109,6 @@ let decide_and_record
       ~runtime_id:(runtime_id_of_meta meta)
       ~outcome:`Error
       ~terminal_reason
-      ~activity_kind:"keeper.turn_blocked"
       ~trajectory_outcome:(Trajectory.Failed terminal_reason_code)
       ~error_kind:
         (Keeper_execution_receipt.error_kind_of_string terminal_reason_code)

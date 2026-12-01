@@ -392,9 +392,7 @@ let test_tool_call_sources_merge () =
   with_config (fun config ->
       ignore
         (Activity_graph.emit config
-           ~kind:
-             (Activity_graph.tool_execution_event_kind_to_string
-                Activity_graph.External_tool_called)
+           ~kind:"tool.called"
            ~actor:(Activity_graph.entity ~kind:"agent" "testkeeper")
            ~subject:(Activity_graph.entity ~kind:"tool" "external_tool")
            ~payload:(`Assoc [ ("tool_name", `String "external_tool") ])

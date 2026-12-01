@@ -106,6 +106,7 @@ let mark_turn_finished ~observation_token ~base_path name =
           ; started_at = obs.started_at
           ; ended_at = now
           ; outcome = completed_turn_outcome_of_observation obs
+          ; wake = Some (observe_turn_wake obs.wake)
           };
         let last_completed_turn = Some
           { ct_turn_id = obs.turn_id

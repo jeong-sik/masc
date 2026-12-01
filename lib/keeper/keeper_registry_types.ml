@@ -54,6 +54,13 @@ type wake_reason =
   | Woken of Keeper_event_queue.stimulus_payload list
   | Chat_request
 
+let observe_turn_wake (wake : wake_reason) : Keeper_transition_audit_types.turn_wake =
+  match wake with
+  | Proactive_tick -> Proactive_tick
+  | Woken stimuli -> Woken (List.map Keeper_event_queue.payload_kind_label stimuli)
+  | Chat_request -> Chat_request
+;;
+
 type turn_measurement =
   { tm_captured_at : float
   ; tm_context_actions : Keeper_state_machine.context_actions

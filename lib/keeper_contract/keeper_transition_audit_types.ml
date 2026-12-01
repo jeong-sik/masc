@@ -40,11 +40,23 @@ type completed_turn_outcome =
   | Turn_substantive
   | Turn_failed
 
+type turn_wake =
+  | Proactive_tick
+  | Woken of string list
+  | Chat_request
+
+let wake_kind_and_stimuli = function
+  | Proactive_tick -> "proactive_tick", []
+  | Woken stimuli -> "woken", stimuli
+  | Chat_request -> "chat_request", []
+;;
+
 type completed_turn_record =
   { turn_id : int
   ; started_at : float
   ; ended_at : float
   ; outcome : completed_turn_outcome
+  ; wake : turn_wake option
   }
 
 type turn_fsm_transition_record =
@@ -69,12 +81,19 @@ let completed_turn_outcome_of_json = function
 ;;
 
 let completed_turn_to_json (r : completed_turn_record) : Yojson.Safe.t =
+  let wake_fields =
+    match r.wake with
+    | None -> []
+    | Some wake ->
+      let kind, stimuli = wake_kind_and_stimuli wake in
+      [ "wake", `Assoc [ "kind", `String kind; "stimulus_kinds", Json_util.json_string_list stimuli ] ]
+  in
   `Assoc
-    [ "turn_id", `Int r.turn_id
-    ; "started_at", `Float r.started_at
-    ; "ended_at", `Float r.ended_at
-    ; "outcome", completed_turn_outcome_to_json r.outcome
-    ]
+    ([ "turn_id", `Int r.turn_id
+     ; "started_at", `Float r.started_at
+     ; "ended_at", `Float r.ended_at
+     ; "outcome", completed_turn_outcome_to_json r.outcome
+     ] @ wake_fields)
 ;;
 
 let turn_fsm_transition_to_json (r : turn_fsm_transition_record) : Yojson.Safe.t =
@@ -146,8 +165,19 @@ let turn_fsm_transition_of_json = function
          (Json_util.kind_name json))
 ;;
 
+let turn_wake_of_json = function
+  | `Assoc fields as json ->
+    (match List.assoc_opt "kind" fields, Json_util.json_string_list_member_strict "stimulus_kinds" json with
+     | Some (`String "proactive_tick"), Some [] -> Some Proactive_tick
+     | Some (`String "woken"), Some stimuli -> Some (Woken stimuli)
+     | Some (`String "chat_request"), Some [] -> Some Chat_request
+     | _ -> None)
+  | _ -> None
+;;
+
 let completed_turn_of_json = function
   | `Assoc fields ->
+    let wake = Option.bind (List.assoc_opt "wake" fields) turn_wake_of_json in
     (match
        ( List.assoc_opt "turn_id" fields
        , List.assoc_opt "started_at" fields
@@ -159,7 +189,7 @@ let completed_turn_of_json = function
        , Some (`Float ended_at)
        , Some outcome_json ) ->
        (match completed_turn_outcome_of_json outcome_json with
-        | Some outcome -> Some { turn_id; started_at; ended_at; outcome }
+        | Some outcome -> Some { turn_id; started_at; ended_at; outcome; wake }
         | None -> None)
      | ( Some (`Int turn_id)
        , Some (`Int started_at)
@@ -172,6 +202,7 @@ let completed_turn_of_json = function
             ; started_at = float_of_int started_at
             ; ended_at = float_of_int ended_at
             ; outcome
+            ; wake
             }
         | None -> None)
      | _ -> None)

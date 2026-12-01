@@ -11,6 +11,7 @@ import type { ComponentChildren } from 'preact'
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { formatDateTimeKo, formatTimeAgo } from '../../lib/format-time'
 import type { OrdinaryMemoryFact, SourceBoundMemoryFact } from './types'
+import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-api'
 
 /** As many digits as #54930 gave the ID cell. */
 const DIGEST_HEAD_LENGTH = 8
@@ -96,4 +97,62 @@ export function withToggled(set: ReadonlySet<string>, key: string): ReadonlySet<
   const next = new Set(set)
   if (!next.delete(key)) next.add(key)
   return next
+}
+
+/** Compact basis, merge/revision provenance, and graph focus cell for an ordinary fact. */
+export function FactLineageCell(props: {
+  readonly fact: RichOrdinaryMemoryFact
+  readonly onFocusGraph: (memoryId: string) => void
+}) {
+  const { fact } = props
+  let basisBadge: string
+  let basisTone: 'ok' | 'info' | 'warn'
+  switch (fact.basis.kind) {
+    case 'observed':
+      basisBadge = '관측'
+      basisTone = 'ok'
+      break
+    case 'observed_board':
+      basisBadge = '보드'
+      basisTone = 'ok'
+      break
+    case 'derived':
+      basisBadge = `유도(${fact.basis.derivations.length})`
+      basisTone = 'info'
+      break
+    case 'personal':
+      basisBadge = '개인'
+      basisTone = 'info'
+      break
+    case 'unknown':
+      basisBadge = '미확인'
+      basisTone = 'warn'
+      break
+  }
+
+  return html`
+    <div class="kp-pill-row">
+      <span class="kp-pill" data-tone=${basisTone}>${basisBadge}</span>
+      ${fact.merged_from.length > 0 && html`
+        <span class="kp-pill" data-tone="warn" title=${`병합 원본 ${fact.merged_from.length}건`}>
+          ⊕${fact.merged_from.length}
+        </span>
+      `}
+      ${fact.revised_from.length > 0 && html`
+        <span class="kp-pill" data-tone="info" title=${`수정 계승 ${fact.revised_from.length}건`}>
+          ~${fact.revised_from.length}
+        </span>
+      `}
+      ${fact.retrieved_count > 0 && html`
+        <span class="kp-roster-sub mono">${fact.retrieved_count}x</span>
+      `}
+      <button
+        type="button"
+        class="btn-ghost btn-compact"
+        onClick=${() => props.onFocusGraph(fact.memory_id)}
+      >
+        그래프
+      </button>
+    </div>
+  `
 }

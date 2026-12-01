@@ -17,13 +17,25 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
+import { UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
+import {
+  buildCategoryDistribution,
+  buildKeeperCategoryGraphLayout,
+  buildKeeperMergePipelineLayout,
+  buildKeeperMergeVelocityData,
+  labelForActivityKind,
+  normalizeCategory,
+  toneForActivityKind,
+} from '../knowledge/memory-graph-model'
+import { MemoryGraphView, type MemoryGraphFocusRequest } from '../knowledge/memory-graph-view'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import {
   FactClaim,
   FactDigest,
+  FactLineageCell,
   FactSeen,
   ordinaryFactKey,
   sourceBoundFactKey,
@@ -31,13 +43,23 @@ import {
 } from './keeper-memory-fact-cells'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
 import {
-  fetchKeeperMemoryFactsApi,
-  fetchKeeperMemoryJournalApi,
-  fetchKeeperMemoryOsInternalsApi,
+  fetchKeeperMemoryFactsGraph,
+  fetchKeeperMemoryInternalsLive,
+  fetchKeeperMemoryJournalGraph,
+  toKeeperGraphFacts,
+  type RichOrdinaryMemoryFact,
+} from './keeper-memory-graph-api'
+import {
   postKeeperMemoryAct,
   postKeeperMemoryRetractions,
 } from './keepers-api'
-import type { OrdinaryMemoryFact, SourceBoundMemoryFact } from './types'
+import type { SourceBoundMemoryFact } from './types'
+
+const KEEPER_MERGE_VELOCITY_SERIES: readonly UPlotSeriesSpec[] = [
+  { label: '생성 · 재관측', colorToken: '--ok-fg', width: 1.75, fillAlpha: 0.14 },
+  { label: '병합 · 수정', colorToken: '--brass-1', width: 2.0, fillAlpha: 0.16 },
+  { label: '철회 · 무효화', colorToken: '--err-fg', width: 1.75, fillAlpha: 0.12 },
+]
 
 export interface KeeperMemoryTabProps {
   readonly keeperName: string
@@ -100,18 +122,21 @@ function MemoryActionNotice({ state, pending }: {
 function KeeperMemoryView(props: KeeperMemoryTabProps) {
   const { keeperName } = props
   const factsRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperMemoryFactsApi(keeperName, signal), [keeperName],
+    (signal: AbortSignal) => fetchKeeperMemoryFactsGraph(keeperName, signal), [keeperName],
   ))
   const internalsRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperMemoryOsInternalsApi(keeperName, signal), [keeperName],
+    (signal: AbortSignal) => fetchKeeperMemoryInternalsLive(keeperName, signal), [keeperName],
   ))
   const journalRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperMemoryJournalApi(keeperName, 50, signal), [keeperName],
+    (signal: AbortSignal) => fetchKeeperMemoryJournalGraph(keeperName, 150, signal), [keeperName],
   ))
   const { data: facts } = factsRead
   const { data: internals } = internalsRead
   const { data: journal } = journalRead
   const [search, setSearch] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null)
+  const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
+  const [focusFactReq, setFocusFactReq] = useState<MemoryGraphFocusRequest | null>(null)
   const [showAllJournal, setShowAllJournal] = useState(false)
   const [showAllActivity, setShowAllActivity] = useState(false)
   const [toolsOpen, setToolsOpen] = useState(false)
@@ -147,16 +172,72 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
     retractRequest.current?.abort()
   }, [])
 
-  const filteredOrdinary = useMemo<readonly OrdinaryMemoryFact[]>(() => {
+  const graphFacts = useMemo(
+    () => (facts && facts.ordinary.state === 'present' ? toKeeperGraphFacts(facts.ordinary.facts) : []),
+    [facts],
+  )
+
+  const categoryBuckets = useMemo(
+    () => buildCategoryDistribution(graphFacts, internals?.librarian_molt.pending_molt_categories ?? []),
+    [graphFacts, internals],
+  )
+
+  const categoryGraphLayout = useMemo(() => {
+    if (!facts || facts.ordinary.state !== 'present') return null
+    return buildKeeperCategoryGraphLayout({
+      keeper: keeperName,
+      revision: facts.ordinary.revision,
+      facts: graphFacts,
+      pendingMoltCategories: internals?.librarian_molt.pending_molt_categories ?? [],
+      invalidations: facts.ordinary.support_invalidations,
+      categoryFilter,
+      searchQuery: search,
+    })
+  }, [facts, keeperName, graphFacts, internals, categoryFilter, search])
+
+  const mergePipelineLayout = useMemo(() => {
+    const act = journal?.activity
+    if (!act) return null
+    const mergedCats = new Map(journal.factCategories)
+    for (const f of graphFacts) mergedCats.set(f.memoryId, normalizeCategory(f.category))
+    const liveFactIds = facts && facts.ordinary.state === 'present'
+      ? new Set(facts.ordinary.facts.map((f) => f.memory_id))
+      : undefined
+    return buildKeeperMergePipelineLayout({
+      keeper: keeperName,
+      events: act.events,
+      factCategories: mergedCats,
+      liveFactIds,
+      brushRange,
+      notes: act.dropped_unknown_events > 0
+        ? [...act.notes, `알 수 없는 활동 이벤트 ${act.dropped_unknown_events}건이 제외되었습니다.`]
+        : act.notes,
+    })
+  }, [journal, facts, graphFacts, keeperName, brushRange])
+
+  const mergeVelocityData = useMemo(
+    () => buildKeeperMergeVelocityData(journal?.activity?.events ?? []),
+    [journal],
+  )
+
+  const visibleActivityEvents = useMemo(() => {
+    const events = journal?.activity?.events ?? []
+    if (!brushRange) return events
+    return events.filter((ev) => ev.recordedAt >= brushRange.fromSec && ev.recordedAt <= brushRange.toSec)
+  }, [journal, brushRange])
+
+  const filteredOrdinary = useMemo<readonly RichOrdinaryMemoryFact[]>(() => {
     if (!facts || facts.ordinary.state !== 'present') return []
     const q = search.trim().toLowerCase()
-    if (!q) return facts.ordinary.facts
-    return facts.ordinary.facts.filter(
-      (f) => f.claim.toLowerCase().includes(q)
+    const cat = categoryFilter ? normalizeCategory(categoryFilter) : null
+    return facts.ordinary.facts.filter((f) => {
+      if (cat && normalizeCategory(f.category) !== cat) return false
+      if (!q) return true
+      return f.claim.toLowerCase().includes(q)
         || f.category.toLowerCase().includes(q)
-        || f.memory_id.toLowerCase().includes(q),
-    )
-  }, [facts, search])
+        || f.memory_id.toLowerCase().includes(q)
+    })
+  }, [facts, search, categoryFilter])
 
   const filteredSourceBound = useMemo<readonly SourceBoundMemoryFact[]>(() => {
     if (!facts || facts.source_bound.state !== 'present') return []
@@ -167,11 +248,17 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
     )
   }, [facts, search])
 
-  const ordinaryColumns = useMemo<readonly DataTableColumn<OrdinaryMemoryFact>[]>(() => [
+  const selectFactForRetract = useCallback((memoryId: string) => {
+    setRetractId(memoryId)
+    setRetractReason((prev) => prev || 'operator_cleanup')
+    setToolsOpen(true)
+  }, [])
+
+  const ordinaryColumns = useMemo<readonly DataTableColumn<RichOrdinaryMemoryFact>[]>(() => [
     {
       id: 'category',
       header: 'Category',
-      width: '10rem',
+      width: '9.5rem',
       accessor: (r) => r.category,
       cell: (r) => html`<span class="kp-mem-clip" title=${r.category}>${r.category}</span>`,
       sortable: true,
@@ -183,6 +270,21 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
         <${FactClaim} open=${openClaims.has(ordinaryFactKey(r))} onToggle=${() => toggleClaim(ordinaryFactKey(r))}>
           <${MarkdownContent} text=${r.claim} />
         <//>
+      `,
+    },
+    {
+      id: 'lineage',
+      header: 'Lineage',
+      width: '12.5rem',
+      cell: (r) => html`
+        <${FactLineageCell}
+          fact=${r}
+          onFocusGraph=${(id: string) => {
+            const factCat = normalizeCategory(r.category)
+            setCategoryFilter((cur) => (cur && normalizeCategory(cur) !== factCat ? null : cur))
+            setFocusFactReq((prev) => ({ rawId: id, seq: (prev?.seq ?? 0) + 1 }))
+          }}
+        />
       `,
     },
     {
@@ -202,17 +304,13 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
         <button
           type="button"
           class="btn-ghost btn-compact"
-          onClick=${() => {
-            setRetractId(r.memory_id)
-            if (!retractReason) setRetractReason('operator_cleanup')
-            setToolsOpen(true)
-          }}
+          onClick=${() => selectFactForRetract(r.memory_id)}
         >
           Retract 선택
         </button>
       `,
     },
-  ], [retractReason, openClaims, toggleClaim])
+  ], [selectFactForRetract, openClaims, toggleClaim])
 
   const sourceBoundColumns = useMemo<readonly DataTableColumn<SourceBoundMemoryFact>[]>(() => [
     { id: 'path', header: 'Source Path', width: '18rem', accessor: (r) => r.path, sortable: true },
@@ -393,9 +491,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
               </span>
               <span
                 class="kp-roster-sub kp-wrap-text"
-                title=${`${pendingMoltLabel ? `대기 molt: ${pendingMoltLabel} · ` : ''}acts: ${internals.librarian_molt.available_acts.length > 0 ? internals.librarian_molt.available_acts.join(', ') : '없음'}`}
+                title=${`${pendingMoltLabel ? `대기 molt: ${pendingMoltLabel} · ` : ''}${internals.librarian_molt.pending_molt_categories.length > 0 ? `정리 대기: ${internals.librarian_molt.pending_molt_categories.join(', ')} · ` : ''}acts: ${internals.librarian_molt.available_acts.length > 0 ? internals.librarian_molt.available_acts.join(', ') : '없음'}`}
               >
-                ${pendingMoltLabel ? `대기 molt: ${pendingMoltLabel} · ` : ''}acts: ${internals.librarian_molt.available_acts.length > 0 ? internals.librarian_molt.available_acts.join(', ') : '없음'}
+                ${pendingMoltLabel ? `대기 molt: ${pendingMoltLabel} · ` : ''}${internals.librarian_molt.pending_molt_categories.length > 0 ? `molt 대상 ${internals.librarian_molt.pending_molt_categories.length}개 · ` : ''}acts: ${internals.librarian_molt.available_acts.length > 0 ? internals.librarian_molt.available_acts.join(', ') : '없음'}
               </span>
             </div>
           </section>
@@ -412,6 +510,79 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
             ? ` (해독 불가 ${facts.events_unreadable_lines}줄)`
             : ''}
         </div>
+      `}
+
+      <!-- Category Distribution & Merge Velocity Timeline (Chart Brushing) -->
+      ${categoryBuckets.length > 0 && html`
+        <section class="kp-card mg-cat-dist" aria-label="카테고리 분포">
+          <div class="kp-card-head">
+            <h3>Category Distribution (${categoryBuckets.length})</h3>
+            ${categoryFilter && html`
+              <button type="button" class="btn-ghost btn-compact" onClick=${() => setCategoryFilter(null)}>
+                필터 해제 (${categoryFilter})
+              </button>
+            `}
+          </div>
+          <div class="mg-cat-bar" role="img" aria-label="카테고리별 기억 비율 막대">
+            ${categoryBuckets.map((b) => {
+              const totalFacts = graphFacts.length || 1
+              const pct = Math.max(4, Math.round((b.total / totalFacts) * 100))
+              return html`
+                <div
+                  key=${b.category}
+                  class=${`mg-cat-bar-seg mg-cat-bar-seg--${b.tone}`}
+                  style=${`width:${pct}%`}
+                  title=${`${b.category}: ${b.total}건 (관측 ${b.observed} · 유도 ${b.derived})${b.pendingMolt ? ' · 정리 대기' : ''}`}
+                />
+              `
+            })}
+          </div>
+          <div class="mg-cat-chips" role="group" aria-label="카테고리 필터 칩">
+            ${categoryBuckets.map((b) => html`
+              <button
+                key=${b.category}
+                type="button"
+                class=${`mg-cat-chip ${b.pendingMolt ? 'mg-cat-chip--molt' : ''}`}
+                aria-pressed=${categoryFilter === b.category}
+                onClick=${() => setCategoryFilter((cur) => cur === b.category ? null : b.category)}
+              >
+                <span>${b.category}</span>
+                <span class="mg-seg-count">${b.total} (${b.observed}/${b.derived})${b.pendingMolt ? ' ⚠' : ''}</span>
+              </button>
+            `)}
+          </div>
+        </section>
+      `}
+
+      ${mergeVelocityData[0].length > 0 && html`
+        <${UPlotChart}
+          id=${`keeper-memory-merge-${keeperName}`}
+          title="Librarian Merge & Consolidation Velocity"
+          subtitle=${html`<span class="kp-roster-sub mono">events ${journal?.activity?.events.length ?? 0}건</span>`}
+          data=${mergeVelocityData}
+          series=${KEEPER_MERGE_VELOCITY_SERIES}
+          height=${170}
+          brushRange=${brushRange}
+          onBrushRange=${setBrushRange}
+          brushHint="드래그하여 병합 파이프라인 · 활동 시간 필터"
+          emptyLabel="관측된 병합 활동 틱이 없습니다."
+        />
+      `}
+
+      ${categoryGraphLayout && html`
+        <${MemoryGraphView}
+          primaryLayout=${categoryGraphLayout}
+          mergeLayout=${mergePipelineLayout}
+          availableCategories=${categoryBuckets.map((b) => ({ category: b.category, count: b.total, pendingMolt: b.pendingMolt }))}
+          activeCategoryFilter=${categoryFilter}
+          onCategoryFilterChange=${setCategoryFilter}
+          focusRequest=${focusFactReq}
+          onSelectForRetract=${selectFactForRetract}
+          brushRange=${brushRange}
+          brushAppliesTo="merge"
+          onClearBrush=${() => setBrushRange(null)}
+          testIdPrefix="keeper-mg"
+        />
       `}
 
       <!-- Ordinary Memory Facts (3-way discriminated) -->
@@ -642,13 +813,13 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
                 `)}
               </div>
             `}
-        ${journal?.activity && journal.activity.events.length > 0 && html`
+        ${visibleActivityEvents.length > 0 && html`
           <div>
             <div class="kp-card-head">
               <span class="kp-kv-k">
-                Recent Activity Events (${showAllActivity ? journal.activity.events.length : Math.min(10, journal.activity.events.length)} / ${journal.activity.events.length})
+                Merge & Evolution Activity (${showAllActivity ? visibleActivityEvents.length : Math.min(8, visibleActivityEvents.length)} / ${visibleActivityEvents.length})
               </span>
-              ${journal.activity.events.length > 10 && html`
+              ${visibleActivityEvents.length > 8 && html`
                 <button
                   type="button"
                   class="btn-ghost"
@@ -658,12 +829,23 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
                 </button>
               `}
             </div>
-            <div class="kp-pill-row">
-              ${(showAllActivity ? journal.activity.events : journal.activity.events.slice(0, 10)).map((ev, i) => html`
-                <span key=${i} class="kp-pill" data-tone="info">
-                  ${ev.kind} · r${ev.revision}
-                </span>
-              `)}
+            <div class="kp-grid-2" data-testid="keeper-activity-cards">
+              ${(showAllActivity ? visibleActivityEvents : visibleActivityEvents.slice(0, 8)).map((ev, i) => {
+                const tone = toneForActivityKind(ev.kind)
+                const pillTone = tone === 'err' ? 'bad' : tone === 'warn' || tone === 'brass' ? 'warn' : tone === 'ok' ? 'ok' : 'info'
+                return html`
+                  <div key=${ev.identity || i} class="kp-kv-box">
+                    <div class="kp-card-head">
+                      <span class="kp-pill" data-tone=${pillTone}>${labelForActivityKind(ev.kind)}</span>
+                      <span class="kp-roster-sub mono">r${ev.revision} · ${ev.before.length} → ${ev.kind === 'relation_unavailable' ? '?' : ev.after.length}</span>
+                    </div>
+                    ${ev.reason && html`<span class="kp-roster-sub kp-wrap-text">${ev.reason}</span>`}
+                    ${ev.after[0]?.claim && html`
+                      <span class="kp-mem-clip" title=${ev.after[0].claim}>${ev.after[0].claim}</span>
+                    `}
+                  </div>
+                `
+              })}
             </div>
           </div>
         `}

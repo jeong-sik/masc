@@ -279,9 +279,9 @@ let test_the_ordinary_read_does_not_carry_it () =
 let test_folded_retraction_on_facts_route () =
   with_fixture @@ fun ~base_path ~router ~admin ~worker:_ ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
-  let archive_path = Librarian_log_store.archive_path_of_log_path path in
-  let history = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history path) in
+  let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
+  let archive_path = Librarian_log_store.archive_path_of_log_path log_path in
+  let history = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
   let last = List.hd (List.rev history.changes) in
   let fact = history.changes
     |> List.concat_map (fun (c : Librarian_memory_change.t) -> c.added)
@@ -303,7 +303,7 @@ let test_folded_retraction_on_facts_route () =
   check int "re-added fact keeps its folded retraction" 1
     (row |> member "events" |> member "retracted_count" |> to_int);
   check bool "count has complete coverage" true (body |> member "events_read_error" = `Null);
-  let folded = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history path) in
+  let folded = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
   require_ok Fun.id (Librarian_archive.write_history ~archive_path { folded with id_counts = None });
   let _, raw = get ~router ~token:admin facts_path in
   check bool "missing counters are reported" true

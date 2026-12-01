@@ -7,7 +7,9 @@
    the live and replay paths do; masc.KEEPER_ATTACHMENT names an attachment
    put there first, and a frame without the store's meta fails the case.
    masc.MASC_EVENT belongs to the /ag-ui/events stream: its frame is that
-   endpoint's builder's for a bus delivery, not a journal's projection. *)
+   endpoint's builder's for a bus delivery, not a journal's projection.
+   masc.KEEPER_INPUT_PART_SKIPPED and masc.KEEPER_RESTORE_FAILED belong to the
+   RunAgentInput route: their frames are the Ag_ui builders that route calls. *)
 
 module E = Masc.Keeper_chat_events
 module W = Keeper_chat_wire.Keeper_chat_wire_t
@@ -69,6 +71,7 @@ let case ~base_path ~json_name (name : W.custom_name) : (string * Ag_ui.event, s
     | Delivered delivery ->
       carried ~label:json_name ~stored:false name
         [ Server_mcp_transport_http_agui.For_testing.masc_event_of_delivery delivery ]
+    | Built frame -> carried ~label:json_name ~stored:false name [ frame ]
   in
   Ok ("projected " ^ json_name, frame)
 

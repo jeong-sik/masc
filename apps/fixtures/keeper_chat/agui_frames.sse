@@ -167,8 +167,14 @@ id: 56:0
 data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"masc.KEEPER_NATIVE_TOOL_PROGRESS","timestamp":1795821563250,"type":"CUSTOM","value":{"progress":{"elapsed_seconds":30,"kind":"heartbeat_reported"},"providerMessageId":"msg_01","toolCallBlockIndex":2,"toolCallId":"srvtoolu_01","toolCallName":"web_search","toolStreamScope":3}}
 
 id: 57:0
-data: {"metadata":{"masc":{"threadId":"default"}},"name":"masc.MASC_EVENT","timestamp":1795821563250,"type":"CUSTOM","value":{"type":"task_updated"}}
+data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"masc.KEEPER_INPUT_PART_SKIPPED","timestamp":1795821563250,"type":"CUSTOM","value":{"messageId":"client-message-1","parts":[{"index":1,"type":"image"},{"index":3,"type":"x-unknown"}]}}
 
 id: 58:0
+data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"masc.KEEPER_RESTORE_FAILED","timestamp":1795821563250,"type":"CUSTOM","value":{"code":"store_unreadable","incidentId":"agui-3980faf1614c11842a40c24a35c9f1ca","message":"Keeper chat history could not be read"}}
+
+id: 59:0
+data: {"metadata":{"masc":{"threadId":"default"}},"name":"masc.MASC_EVENT","timestamp":1795821563250,"type":"CUSTOM","value":{"type":"task_updated"}}
+
+id: 60:0
 data: {"metadata":{"masc":{"threadId":"default"}},"name":"masc.KEEPER_ATTACHMENT","timestamp":1795821563250,"type":"CUSTOM","value":{"attachment_id":"att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3","bytes":71,"caption":"chart","created_at_unix":1795821563.25,"filename":null,"height":2,"id":"att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3","kind":"image","mime_type":"image/png","origin":"model_generated","retention":"durable","role":"assistant","sha256":"d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3","tool_call_id":null,"url":"/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3","width":2}}
 

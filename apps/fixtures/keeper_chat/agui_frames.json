@@ -1026,6 +1026,46 @@
     }
   },
   {
+    "case": "projected masc.KEEPER_INPUT_PART_SKIPPED",
+    "frame": {
+      "metadata": {
+        "masc": {
+          "runId": "keeper-operation-run-op-1",
+          "threadId": "keeper:imp"
+        }
+      },
+      "name": "masc.KEEPER_INPUT_PART_SKIPPED",
+      "timestamp": 1795821563250,
+      "type": "CUSTOM",
+      "value": {
+        "messageId": "client-message-1",
+        "parts": [
+          { "index": 1, "type": "image" },
+          { "index": 3, "type": "x-unknown" }
+        ]
+      }
+    }
+  },
+  {
+    "case": "projected masc.KEEPER_RESTORE_FAILED",
+    "frame": {
+      "metadata": {
+        "masc": {
+          "runId": "keeper-operation-run-op-1",
+          "threadId": "keeper:imp"
+        }
+      },
+      "name": "masc.KEEPER_RESTORE_FAILED",
+      "timestamp": 1795821563250,
+      "type": "CUSTOM",
+      "value": {
+        "code": "store_unreadable",
+        "incidentId": "agui-3980faf1614c11842a40c24a35c9f1ca",
+        "message": "Keeper chat history could not be read"
+      }
+    }
+  },
+  {
     "case": "projected masc.MASC_EVENT",
     "frame": {
       "metadata": { "masc": { "threadId": "default" } },

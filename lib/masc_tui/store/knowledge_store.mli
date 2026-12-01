@@ -80,6 +80,10 @@ type memory_reading_entry =
 type memory_diagram_kind =
   | Diagram_pele_card
   | Diagram_formation_tree
+  | Diagram_category_graph
+  | Diagram_merge_pipeline
+  | Diagram_merge_metrics
+  | Diagram_world_graph
 
 type memory_diagram_mode =
   | Diagram_mode_auto
@@ -106,7 +110,15 @@ type memory_diagram_render =
 
 type memory_diagram_source =
   | Diagram_source_event of string
-  | Diagram_source_fact_snapshot of string
+  | Diagram_source_category_graph of string option
+  | Diagram_source_merge_pipeline of string option
+  | Diagram_source_merge_metrics of Masc_tui_ui.Memory_lineage.merge_chart_kind
+  | Diagram_source_world_graph
+
+val world_diagram_scope_key : string
+(** Sentinel scope label stored in [memory_diagram_state.keeper] when
+    [source = Diagram_source_world_graph]. Scope matching always checks
+    [source], never this label. *)
 
 type memory_diagram_state = {
   request_id : int;

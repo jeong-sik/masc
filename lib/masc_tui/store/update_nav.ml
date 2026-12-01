@@ -3703,23 +3703,29 @@ type diagram_launch_target =
       activity : Wire_knowledge.keeper_memory_activity;
       selected : Wire_knowledge.memory_activity_event;
     }
-  | Launch_fact_snapshot of {
-      revision : int;
-      fact : Wire_knowledge.keeper_ordinary_fact;
-      activity : Wire_knowledge.keeper_memory_activity option;
+  | Launch_category_graph of {
+      facts : Wire_knowledge.keeper_memory_facts;
+      internals : Wire_knowledge.memory_os_internals option;
+      focus_id : string option;
     }
 
 let effective_activity_for ~keeper (k : Knowledge_store.t) =
   Observed.to_option (Knowledge_store.keeper_memory_activity_for ~keeper k)
 
+let effective_facts_for ~keeper (k : Knowledge_store.t) =
+  Observed.to_option (Knowledge_store.keeper_memory_facts_for ~keeper k)
+
+let effective_internals_for ~keeper (k : Knowledge_store.t) =
+  Observed.to_option (Knowledge_store.memory_os_internals_for ~keeper k)
+
 let ordinary_fact_by_id ~keeper ~memory_id (k : Knowledge_store.t) =
-  match Observed.to_option (Knowledge_store.keeper_memory_facts_for ~keeper k) with
-  | Some { ordinary = Wire_knowledge.Memory_store_present om; _ } ->
+  match effective_facts_for ~keeper k with
+  | Some ({ ordinary = Wire_knowledge.Memory_store_present om; _ } as facts) ->
       List.find_opt
         (fun (f : Wire_knowledge.keeper_ordinary_fact) ->
           String.equal f.memory_id memory_id)
         om.facts
-      |> Option.map (fun f -> (om.revision, f))
+      |> Option.map (fun f -> (facts, f))
   | Some
       {
         ordinary =
@@ -3730,26 +3736,42 @@ let ordinary_fact_by_id ~keeper ~memory_id (k : Knowledge_store.t) =
   | None ->
       None
 
-let selected_facts_tree_ordinary_fact ~keeper (k : Knowledge_store.t) =
-  match Observed.to_option (Knowledge_store.keeper_memory_facts_for ~keeper k) with
-  | Some ({ ordinary = Wire_knowledge.Memory_store_present om; _ } as facts) -> (
+let present_ordinary_facts_for ~keeper (k : Knowledge_store.t) =
+  match effective_facts_for ~keeper k with
+  | Some ({ ordinary = Wire_knowledge.Memory_store_present om; _ } as facts) ->
+      if om.facts = [] then None else Some (facts, om)
+  | Some
+      {
+        ordinary =
+          Wire_knowledge.Memory_store_absent
+          | Wire_knowledge.Memory_store_read_error _;
+        _;
+      }
+  | None ->
+      None
+
+let selected_facts_tree_category_graph ~keeper (k : Knowledge_store.t) =
+  match present_ordinary_facts_for ~keeper k with
+  | Some (facts, _) ->
       let cats = keeper_facts_categories facts in
-      match
-        List.nth_opt cats (clamp_index (List.length cats) k.facts_selected_index)
-      with
-      | Some (_, f :: _) -> Some (om.revision, f)
-      | Some (_, []) | None -> None)
-  | Some
-      {
-        ordinary =
-          Wire_knowledge.Memory_store_absent
-          | Wire_knowledge.Memory_store_read_error _;
-        _;
-      }
-  | None ->
-      None
+      let focus_id =
+        match
+          List.nth_opt cats (clamp_index (List.length cats) k.facts_selected_index)
+        with
+        | Some (_, (f : Wire_knowledge.keeper_ordinary_fact) :: _) ->
+            Some f.memory_id
+        | Some (_, []) | None -> None
+      in
+      Some
+        (Launch_category_graph
+           {
+             facts;
+             internals = effective_internals_for ~keeper k;
+             focus_id;
+           })
+  | None -> None
 
-let target_for_ordinary_fact ~act_opt ~revision
+let target_for_ordinary_fact ~keeper ~k ~act_opt ~facts
     (fact : Wire_knowledge.keeper_ordinary_fact) =
   match
     Option.bind act_opt (fun act ->
@@ -3757,7 +3779,13 @@ let target_for_ordinary_fact ~act_opt ~revision
         |> Option.map (fun ev -> (act, ev)))
   with
   | Some (activity, selected) -> Launch_event { activity; selected }
-  | None -> Launch_fact_snapshot { revision; fact; activity = act_opt }
+  | None ->
+      Launch_category_graph
+        {
+          facts;
+          internals = effective_internals_for ~keeper k;
+          focus_id = Some fact.memory_id;
+        }
 
 let selected_event_of_activity ~keeper (act : Wire_knowledge.keeper_memory_activity)
     (k : Knowledge_store.t) =
@@ -3841,10 +3869,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
     ~mode ~target (m : Model.t) =
   match target with
   | Launch_event { activity; selected } -> (
-      let facts =
-        Observed.to_option
-          (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge)
-      in
+      let facts = effective_facts_for ~keeper m.knowledge in
       match Memory_diagram.chart_of_activity ~keeper ~activity ~facts ~selected with
       | None ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -3857,33 +3882,70 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
           launch_memory_diagram_chart ~keeper ~content_rect ~kind ~mode
             ~source:(Knowledge_store.Diagram_source_event selected.identity)
             ~event_identity:selected.identity ~revision:selected.revision
-            ~chart:(Masc_tui_ui.Memory_lineage.Lineage chart)
+            ~chart:(Masc_tui_ui.Memory_lineage.Single_lineage chart)
             m)
-  | Launch_fact_snapshot { revision; fact; activity } ->
-      let chart =
-        Masc_tui_ui.Memory_lineage.Current_snapshot
-          (Memory_diagram.snapshot_of_ordinary_fact ~revision ~activity fact)
-      in
-      launch_memory_diagram_chart ~keeper ~content_rect ~kind ~mode
-        ~source:(Knowledge_store.Diagram_source_fact_snapshot fact.memory_id)
-        ~event_identity:("snapshot:" ^ fact.memory_id) ~revision ~chart m
+  | Launch_category_graph { facts; internals; focus_id } -> (
+      match
+        Memory_diagram.category_graph_of_facts ~keeper ~facts ?internals
+          ?focus_id ()
+      with
+      | None ->
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make
+                 ~ko:"카테고리 기억 그래프를 구성할 수 없습니다"
+                 ~en:"Could not build category memory graph")
+              m
+          , [] )
+      | Some cg ->
+          let event_identity =
+            match focus_id with
+            | Some id -> "category:" ^ id
+            | None -> "category:all"
+          in
+          launch_memory_diagram_chart ~keeper ~content_rect
+            ~kind:Knowledge_store.Diagram_category_graph ~mode
+            ~source:(Knowledge_store.Diagram_source_category_graph focus_id)
+            ~event_identity ~revision:cg.revision
+            ~chart:(Masc_tui_ui.Memory_lineage.Category_graph cg) m)
 
 let resolve_source_target ~keeper ~source (m : Model.t) =
-  let act_opt = effective_activity_for ~keeper m.knowledge in
   match source with
   | Knowledge_store.Diagram_source_event ev_id ->
+      let act_opt = effective_activity_for ~keeper m.knowledge in
       Option.bind act_opt (fun activity ->
           List.find_opt
             (fun (ev : Wire_knowledge.memory_activity_event) ->
               String.equal ev.identity ev_id)
             activity.events
           |> Option.map (fun selected -> Launch_event { activity; selected }))
-  | Knowledge_store.Diagram_source_fact_snapshot fact_id ->
-      ordinary_fact_by_id ~keeper ~memory_id:fact_id m.knowledge
-      |> Option.map (fun (revision, fact) ->
-             Launch_fact_snapshot { revision; fact; activity = act_opt })
+  | Knowledge_store.Diagram_source_category_graph focus_id -> (
+      match present_ordinary_facts_for ~keeper m.knowledge with
+      | Some (facts, _) ->
+          Some
+            (Launch_category_graph
+               {
+                 facts;
+                 internals = effective_internals_for ~keeper m.knowledge;
+                 focus_id;
+               })
+      | None -> None)
+  | Knowledge_store.Diagram_source_merge_pipeline _
+  | Knowledge_store.Diagram_source_merge_metrics _
+  | Knowledge_store.Diagram_source_world_graph ->
+      None
 
 let open_memory_diagram ~now ~kind (m : Model.t) =
+  let requested_mode_for_multi =
+    match kind with
+    | Knowledge_store.Diagram_formation_tree ->
+        Knowledge_store.Diagram_mode_tree
+    | Knowledge_store.Diagram_pele_card
+    | Knowledge_store.Diagram_category_graph
+    | Knowledge_store.Diagram_merge_pipeline
+    | Knowledge_store.Diagram_merge_metrics
+    | Knowledge_store.Diagram_world_graph ->
+        Knowledge_store.Diagram_mode_auto
+  in
   match Memory_diagram.active_memory_content_rect m with
   | None ->
       let on_world_memory =
@@ -3903,11 +3965,8 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
       else (m, [])
   | Some (keeper, content_rect) -> (
       let act_opt = effective_activity_for ~keeper m.knowledge in
-      let facts_loaded =
-        Option.is_some
-          (Observed.to_option
-             (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge))
-      in
+      let facts_opt = effective_facts_for ~keeper m.knowledge in
+      let facts_loaded = Option.is_some facts_opt in
       let fetch_missing_cmds () =
         let act_cmd =
           if Option.is_none act_opt then
@@ -3949,20 +4008,27 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
             , Say.make ~ko:"다이어그램을 열 기억 변천 이벤트가 없습니다"
                 ~en:"No memory evolution event available for diagram" )
         | Knowledge_store.View_facts -> (
-            match Knowledge_store.selected_memory_fact_row ~keeper m.knowledge with
-            | Some (Knowledge_store.Fact_ordinary { revision; fact }) ->
-                ( Some (target_for_ordinary_fact ~act_opt ~revision fact)
+            match
+              Knowledge_store.selected_memory_fact_row ~keeper m.knowledge,
+              facts_opt
+            with
+            | Some (Knowledge_store.Fact_ordinary { fact; _ }), Some facts ->
+                ( Some
+                    (target_for_ordinary_fact ~keeper ~k:m.knowledge ~act_opt
+                       ~facts fact)
                 , false
                 , Say.make ~ko:"다이어그램을 열 일반 기억 사실을 선택하세요"
                     ~en:"Select an ordinary memory fact to open its diagram" )
-            | Some
-                ( Knowledge_store.Fact_source _
-                | Knowledge_store.Fact_source_invalidation _ ) ->
+            | ( Some
+                  ( Knowledge_store.Fact_source _
+                  | Knowledge_store.Fact_source_invalidation _ )
+              , (Some _ | None) ) ->
                 ( None
                 , true
                 , Say.make ~ko:"다이어그램을 열 일반 기억 사실을 선택하세요"
                     ~en:"Select an ordinary memory fact to open its diagram" )
-            | None ->
+            | Some (Knowledge_store.Fact_ordinary _), None
+            | None, (Some _ | None) ->
                 ( None
                 , facts_loaded
                 , Say.make ~ko:"다이어그램을 열 일반 기억 사실을 선택하세요"
@@ -3980,9 +4046,15 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                 | Some _ as t -> t
                 | None ->
                     ordinary_fact_by_id ~keeper ~memory_id m.knowledge
-                    |> Option.map (fun (revision, fact) ->
-                           Launch_fact_snapshot
-                             { revision; fact; activity = act_opt })
+                    |> Option.map
+                         (fun (facts, (fact : Wire_knowledge.keeper_ordinary_fact)) ->
+                           Launch_category_graph
+                             {
+                               facts;
+                               internals =
+                                 effective_internals_for ~keeper m.knowledge;
+                               focus_id = Some fact.memory_id;
+                             })
               in
               match
                 Knowledge_store.selected_memory_diff_item_for
@@ -4012,8 +4084,17 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
       | Some d -> (
           match resolve_source_target ~keeper ~source:d.source m with
           | Some target ->
-              launch_memory_diagram_target ~now ~keeper ~content_rect ~kind
-                ~mode:d.mode ~target m
+              let next_kind, next_mode =
+                match d.source with
+                | Knowledge_store.Diagram_source_event _ -> (kind, d.mode)
+                | Knowledge_store.Diagram_source_category_graph _
+                | Knowledge_store.Diagram_source_merge_pipeline _
+                | Knowledge_store.Diagram_source_merge_metrics _
+                | Knowledge_store.Diagram_source_world_graph ->
+                    (d.kind, requested_mode_for_multi)
+              in
+              launch_memory_diagram_target ~now ~keeper ~content_rect
+                ~kind:next_kind ~mode:next_mode ~target m
           | None ->
               ( Model.with_toast ~now ~level:Model.Toast_info
                   (Say.make ~ko:"선택한 기억 대상을 찾을 수 없습니다"
@@ -4031,9 +4112,9 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
               match m.knowledge.keeper_memory_subview with
               | Knowledge_store.Kmem_diff_flow -> resolve_diff_flow ()
               | Knowledge_store.Kmem_facts_tree -> (
-                  match selected_facts_tree_ordinary_fact ~keeper m.knowledge with
-                  | Some (revision, fact) ->
-                      ( Some (target_for_ordinary_fact ~act_opt ~revision fact)
+                  match selected_facts_tree_category_graph ~keeper m.knowledge with
+                  | Some _ as target ->
+                      ( target
                       , false
                       , Say.make ~ko:"다이어그램을 열 기억 사실이 없습니다"
                           ~en:"No ordinary memory fact available for diagram" )
@@ -4061,8 +4142,13 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
           in
           match target_opt with
           | Some target ->
+              let initial_mode =
+                match target with
+                | Launch_event _ -> Knowledge_store.Diagram_mode_auto
+                | Launch_category_graph _ -> requested_mode_for_multi
+              in
               launch_memory_diagram_target ~now ~keeper ~content_rect ~kind
-                ~mode:Knowledge_store.Diagram_mode_auto ~target m
+                ~mode:initial_mode ~target m
           | None -> (
               if explicit_reject then
                 (Model.with_toast ~now ~level:Model.Toast_info empty_toast m, [])
@@ -12064,7 +12150,7 @@ let memory_reading_max_scroll (m : Model.t) =
 
 let memory_diagram_max_scroll (m : Model.t) =
   match
-    Memory_diagram.active_diagram m, Memory_diagram.active_memory_content_rect m
+    Memory_diagram.active_diagram m, Memory_diagram.active_memory_scope_rect m
   with
   | Some d, Some (_, content_rect) ->
       let body_rect, _ = Memory_diagram.diagram_body_rect ~content_rect d in

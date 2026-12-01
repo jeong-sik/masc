@@ -288,6 +288,14 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
           say lang ~ko:"Pele/Mermaid 카드" ~en:"Pele/Mermaid Card"
       | Knowledge_store.Diagram_formation_tree ->
           say lang ~ko:"기억 형성 트리" ~en:"Formation Tree"
+      | Knowledge_store.Diagram_category_graph ->
+          say lang ~ko:"카테고리 그래프" ~en:"Category Graph"
+      | Knowledge_store.Diagram_merge_pipeline ->
+          say lang ~ko:"병합 파이프라인" ~en:"Merge Pipeline"
+      | Knowledge_store.Diagram_merge_metrics ->
+          say lang ~ko:"병합 지표 차트" ~en:"Merge Metrics"
+      | Knowledge_store.Diagram_world_graph ->
+          say lang ~ko:"월드 메모리 그래프" ~en:"World Memory Graph"
     in
     let mode_lbl =
       match diagram.mode with
@@ -300,11 +308,30 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Knowledge_store.Diagram_mode_tree -> "Tree"
     in
     let title =
-      Printf.sprintf "%s · r%d [%s]" kind_lbl diagram.revision mode_lbl
+      match diagram.kind with
+      | Knowledge_store.Diagram_world_graph ->
+          Printf.sprintf "%s · %d%s [%s]" kind_lbl diagram.revision
+            (say lang ~ko:"주장" ~en:" claims")
+            mode_lbl
+      | Knowledge_store.Diagram_pele_card
+      | Knowledge_store.Diagram_formation_tree
+      | Knowledge_store.Diagram_category_graph
+      | Knowledge_store.Diagram_merge_pipeline
+      | Knowledge_store.Diagram_merge_metrics ->
+          Printf.sprintf "%s · r%d [%s]" kind_lbl diagram.revision mode_lbl
     in
     let hint =
-      say lang ~ko:"[v] Pele/Mermaid/Tree · [y] 복사 · [Esc] 닫기"
-        ~en:"[v] Pele/Mermaid/Tree · [y] Copy · [Esc] Close"
+      match diagram.kind with
+      | Knowledge_store.Diagram_world_graph ->
+          say lang ~ko:"[v] Pele/Mermaid/Tree · [y] 복사 · [Esc] 닫기"
+            ~en:"[v] Pele/Mermaid/Tree · [y] Copy · [Esc] Close"
+      | Knowledge_store.Diagram_pele_card
+      | Knowledge_store.Diagram_formation_tree
+      | Knowledge_store.Diagram_category_graph
+      | Knowledge_store.Diagram_merge_pipeline
+      | Knowledge_store.Diagram_merge_metrics ->
+          say lang ~ko:"[t] 유형 · [v] Pele/Mermaid/Tree · [y] 복사 · [Esc] 닫기"
+            ~en:"[t] Type · [v] Pele/Mermaid/Tree · [y] Copy · [Esc] Close"
     in
     let hw = Grapheme.display_width hint in
     ignore

@@ -74,20 +74,6 @@ let chart_of_activity ~keeper ~(activity : Wire_knowledge.keeper_memory_activity
     in
     Memory_lineage.select ~event_id:selected.identity lineage_activity
 
-let snapshot_of_ordinary_fact ~revision
-    ~(activity : Wire_knowledge.keeper_memory_activity option)
-    (fact : Wire_knowledge.keeper_ordinary_fact) : Memory_lineage.snapshot =
-  {
-    fact = { memory_id = fact.memory_id; claim = nonblank_opt (Some fact.claim) };
-    revision;
-    category = Wire_knowledge.memory_fact_category_to_string fact.category;
-    origin = Wire_knowledge.memory_fact_origin_to_string fact.origin;
-    first_seen = fact.first_seen_unix;
-    last_seen = fact.last_seen_unix;
-    activity_entries = Option.map (fun (a : Wire_knowledge.keeper_memory_activity) ->
-        List.length a.events) activity;
-  }
-
 let fact_basis_of_wire = function
   | Wire_knowledge.Basis_observed -> Memory_lineage.Basis_observed
   | Wire_knowledge.Basis_observed_board { post_id; comment_id } ->
@@ -444,14 +430,22 @@ let find_latest_event_for_fact ~memory_id
 let parse_png_dimensions = Masc_tui_term.Graphics.png_dimensions
 
 let mermaid_source ?tz_offset_sec ~ko ?now ~kind chart =
-  match chart, kind with
-  | Memory_lineage.Current_snapshot snapshot,
-    (Knowledge_store.Diagram_pele_card | Knowledge_store.Diagram_formation_tree) ->
-      Memory_lineage.snapshot_mermaid ?tz_offset_sec ~ko ?now snapshot
-  | Memory_lineage.Lineage chart, Knowledge_store.Diagram_pele_card ->
-      Memory_lineage.transition_mermaid ?tz_offset_sec ~ko ?now chart
-  | Memory_lineage.Lineage chart, Knowledge_store.Diagram_formation_tree ->
-      Memory_lineage.mermaid ?tz_offset_sec ~ko ?now chart
+  match chart with
+  | Memory_lineage.Single_lineage lineage -> (
+      match kind with
+      | Knowledge_store.Diagram_pele_card ->
+          Memory_lineage.transition_mermaid ?tz_offset_sec ~ko ?now lineage
+      | Knowledge_store.Diagram_formation_tree
+      | Knowledge_store.Diagram_category_graph
+      | Knowledge_store.Diagram_merge_pipeline
+      | Knowledge_store.Diagram_merge_metrics
+      | Knowledge_store.Diagram_world_graph ->
+          Memory_lineage.mermaid ?tz_offset_sec ~ko ?now lineage)
+  | Memory_lineage.Category_graph _
+  | Memory_lineage.Merge_pipeline _
+  | Memory_lineage.Merge_metrics_chart _
+  | Memory_lineage.World_graph _ ->
+      Memory_lineage.multi_mermaid ?tz_offset_sec ~ko ?now chart
 
 let mermaid_failure_note ~ko = function
   | Mermaid.Too_wide { cells; cols; _ } ->
@@ -478,26 +472,13 @@ let render_mermaid_fallback ?tz_offset_sec ~ko ?now ~max_width ~kind chart =
   let src = mermaid_source ?tz_offset_sec ~ko ?now ~kind chart in
   match Mermaid.render_adaptive ~cols src with
   | Ok rows -> (rows, None)
-  | Error failure -> (
-      match chart with
-      | Memory_lineage.Current_snapshot snapshot ->
-          let note =
-            if ko then "현재 스냅샷을 텍스트로 표시합니다"
-            else "Showing the current snapshot as text"
-          in
-          (Memory_lineage.snapshot_lines ?tz_offset_sec ~ko ?now ~max_width:cols snapshot, Some note)
-      | Memory_lineage.Lineage _ ->
-          let raw_lines = Knowledge_store.wrap_lines ~max_width:cols src in
-          (raw_lines, Some (mermaid_failure_note ~ko failure)))
+  | Error failure ->
+      let raw_lines = Knowledge_store.wrap_lines ~max_width:cols src in
+      (raw_lines, Some (mermaid_failure_note ~ko failure))
 
 let render_tree_lines ?tz_offset_sec ~ko ?now ?keeper_name ~max_width chart =
-  match chart with
-  | Memory_lineage.Lineage lineage ->
-      Memory_tree.render_lines ?tz_offset_sec ~ko ?now ?keeper_name
-        ~max_width:(Int.max 12 max_width) lineage
-  | Memory_lineage.Current_snapshot snapshot ->
-      Memory_lineage.snapshot_lines ?tz_offset_sec ~ko ?now ~max_width snapshot
-      |> List.map (fun text -> { Memory_tree.kind = Memory_tree.Scope; text })
+  Memory_tree.render_multi_lines ?tz_offset_sec ~ko ?now ?keeper_name
+    ~max_width:(Int.max 12 max_width) chart
 
 let copy_source_of_chart ?tz_offset_sec ~ko ?now ?keeper_name ~max_width ~kind
     ~mode chart =
@@ -514,7 +495,12 @@ let copy_source_of_chart ?tz_offset_sec ~ko ?now ?keeper_name ~max_width ~kind
       match kind with
       | Knowledge_store.Diagram_pele_card ->
           mermaid_source ?tz_offset_sec ~ko ?now ~kind chart
-      | Knowledge_store.Diagram_formation_tree -> tree_text ())
+      | Knowledge_store.Diagram_formation_tree
+      | Knowledge_store.Diagram_category_graph
+      | Knowledge_store.Diagram_merge_pipeline
+      | Knowledge_store.Diagram_merge_metrics
+      | Knowledge_store.Diagram_world_graph ->
+          tree_text ())
 
 (* --- Single-SSOT Screen Geometry (matches Chrome + Knowledge + Keepers) --- *)
 
@@ -729,10 +715,9 @@ let active_memory_keeper (m : Model.t) =
   Option.map fst (active_memory_content_rect m)
 
 let active_diagram (m : Model.t) =
-  match active_memory_content_rect m, m.knowledge.memory_diagram with
-  | Some (keeper, _), Some d
-    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt:(Some keeper)
-           d ->
+  match active_memory_scope_rect m, m.knowledge.memory_diagram with
+  | Some (keeper_opt, _), Some d
+    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d ->
       Some d
   | (Some _ | None), (Some _ | None) -> None
 
@@ -770,10 +755,9 @@ let diagram_body_rect ~(content_rect : Rect.t)
       else (after_hdr, false)
 
 let active_diagram_body_rect (m : Model.t) =
-  match active_memory_content_rect m, m.knowledge.memory_diagram with
-  | Some (keeper, content_rect), Some d
-    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt:(Some keeper)
-           d ->
+  match active_memory_scope_rect m, m.knowledge.memory_diagram with
+  | Some (keeper_opt, content_rect), Some d
+    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d ->
       let body, _ = diagram_body_rect ~content_rect d in
       if Rect.is_empty body then None else Some body
   | (Some _ | None), (Some _ | None) -> None

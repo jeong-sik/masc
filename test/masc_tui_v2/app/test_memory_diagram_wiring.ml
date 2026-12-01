@@ -231,7 +231,7 @@ let test_wire_to_lineage_adapter () =
     m3_status;
 
   (* Pure fallbacks never crash even on very narrow widths *)
-  let chart = Memory_lineage.Lineage chart in
+  let chart = Memory_lineage.Single_lineage chart in
   let narrow_rows, narrow_note =
     Memory_diagram.render_mermaid_fallback ~ko:false ~now:1_700_000_500.0
       ~max_width:14 ~kind:Knowledge_store.Diagram_pele_card chart
@@ -667,7 +667,7 @@ let test_cmd_executor_render_decisions () =
     Memory_diagram.chart_of_activity ~keeper:"alpha" ~activity:act
       ~facts:(Some facts) ~selected:ev2
     |> Option.get
-    |> fun lineage -> Memory_lineage.Lineage lineage
+    |> fun lineage -> Memory_lineage.Single_lineage lineage
   in
   let pal = sample_palette () in
   let kitty_probe : Probe.observation =
@@ -1097,7 +1097,7 @@ let test_term_dumb_masks_term_program () =
     Memory_diagram.chart_of_activity ~keeper:"alpha" ~activity:act
       ~facts:(Some facts) ~selected:(List.hd act.events)
     |> Option.get
-    |> fun lineage -> Memory_lineage.Lineage lineage
+    |> fun lineage -> Memory_lineage.Single_lineage lineage
   in
   let pele_calls = ref 0 in
   let payload =
@@ -1554,12 +1554,13 @@ let test_pele_cooperative_cancellation () =
   check bool "Markdown reference documents Formation Tree on Ctrl+O" true
     (has_substring md_ref "Formation Tree"))
 
-let test_all_subviews_and_orphan_fact_snapshot () =
+let test_all_subviews_and_orphan_fact_category_graph () =
   let m0 = model_in_keeper_memory_dive ~keeper:"alpha" in
 
   (* 1. All keeper-scoped subviews in Keepers Memory allow '.' and Ctrl+O,
-        and Esc restores the exact prior subview *)
-  let check_keeper_subview label subview =
+        and Esc restores the exact prior subview. Kmem_facts_tree opens the
+        full multi-node Category_graph instead of a single-fact snapshot. *)
+  let check_keeper_subview ~expect_category_graph label subview =
     let m_sv =
       { m0 with knowledge = { m0.knowledge with keeper_memory_subview = subview } }
     in
@@ -1573,10 +1574,19 @@ let test_all_subviews_and_orphan_fact_snapshot () =
     let m_tree, _ =
       Update.step ~now:now0 m_open (Msg.Key_event (key_char ~ctrl:true "o"))
     in
-    check bool (label ^ ": Ctrl+O switches to Formation Tree") true
-      (Knowledge_store.equal_memory_diagram_kind
-         (Option.get m_tree.knowledge.memory_diagram).kind
-         Knowledge_store.Diagram_formation_tree);
+    let d_tree = Option.get m_tree.knowledge.memory_diagram in
+    if expect_category_graph then begin
+      check bool (label ^ ": opens Diagram_category_graph") true
+        (Knowledge_store.equal_memory_diagram_kind d_tree.kind
+           Knowledge_store.Diagram_category_graph);
+      check bool (label ^ ": Ctrl+O switches Category_graph to Tree mode") true
+        (Knowledge_store.equal_memory_diagram_mode d_tree.mode
+           Knowledge_store.Diagram_mode_tree)
+    end
+    else
+      check bool (label ^ ": Ctrl+O switches to Formation Tree") true
+        (Knowledge_store.equal_memory_diagram_kind d_tree.kind
+           Knowledge_store.Diagram_formation_tree);
     let m_esc, _ =
       Update.step ~now:now0 m_tree (Msg.Key_event (key_special Keymap.Input.Escape))
     in
@@ -1586,9 +1596,12 @@ let test_all_subviews_and_orphan_fact_snapshot () =
       (Knowledge_store.equal_keeper_memory_subview
          m_esc.knowledge.keeper_memory_subview subview)
   in
-  check_keeper_subview "Kmem_facts_tree" Knowledge_store.Kmem_facts_tree;
-  check_keeper_subview "Kmem_health" Knowledge_store.Kmem_health;
-  check_keeper_subview "Kmem_journal" Knowledge_store.Kmem_journal;
+  check_keeper_subview ~expect_category_graph:true "Kmem_facts_tree"
+    Knowledge_store.Kmem_facts_tree;
+  check_keeper_subview ~expect_category_graph:false "Kmem_health"
+    Knowledge_store.Kmem_health;
+  check_keeper_subview ~expect_category_graph:false "Kmem_journal"
+    Knowledge_store.Kmem_journal;
 
   (* 2. Non-Diff_flow subviews in 3 Knowledge -> Memory (Mem_health_ledger, Mem_context)
         allow '.' and Ctrl+O when a keeper is selected *)
@@ -1634,8 +1647,8 @@ let test_all_subviews_and_orphan_fact_snapshot () =
       ("Mem_context", Knowledge_store.Mem_context);
     ];
 
-  (* 3. Ordinary fact absent from last 50 activity events (m-orphan) opens an honest
-        single-fact current-snapshot chart instead of rejecting with a toast! *)
+  (* 3. Ordinary fact absent from last 50 activity events (m-orphan) opens the
+        full multi-node Category_graph covering all facts with m-orphan focused! *)
   let m_facts_en =
     let m_en =
       Model.initial ~cols:140 ~rows:40 ~lang:Say.Lang_en
@@ -1663,87 +1676,94 @@ let test_all_subviews_and_orphan_fact_snapshot () =
     | Some d -> d
     | None ->
         fail
-          "expected honest current-snapshot diagram for ordinary fact absent from activity"
+          "expected multi-node category graph for ordinary fact absent from activity"
   in
-  check string "orphan fact snapshot event_identity" "snapshot:m-orphan"
+  check string "orphan fact category graph event_identity" "category:m-orphan"
     d_orphan.event_identity;
-  check bool "orphan fact snapshot uses Diagram_source_fact_snapshot" true
+  check bool "orphan fact opens Diagram_category_graph" true
+    (Knowledge_store.equal_memory_diagram_kind d_orphan.kind
+       Knowledge_store.Diagram_category_graph);
+  check bool "orphan fact uses Diagram_source_category_graph (Some m-orphan)" true
     (match d_orphan.source with
-    | Knowledge_store.Diagram_source_fact_snapshot id ->
+    | Knowledge_store.Diagram_source_category_graph (Some id) ->
         String.equal id "m-orphan"
-    | Knowledge_store.Diagram_source_event _ -> false);
+    | Knowledge_store.Diagram_source_category_graph None
+    | Knowledge_store.Diagram_source_event _
+    | Knowledge_store.Diagram_source_merge_pipeline _
+    | Knowledge_store.Diagram_source_merge_metrics _
+    | Knowledge_store.Diagram_source_world_graph ->
+        false);
   (match find_render_cmd orphan_cmds with
-  | Some (Cmd.Render_memory_diagram { chart = Current_snapshot snapshot; _ }) ->
-      check string "current fact ID" "m-orphan" snapshot.fact.memory_id;
-      check (option string) "current claim" (Some "Fact with no activity event")
-        snapshot.fact.claim;
-      check (option int) "actual number of returned events" (Some 3)
-        snapshot.activity_entries;
-      let chart = Memory_lineage.Current_snapshot snapshot in
+  | Some (Cmd.Render_memory_diagram { chart = Category_graph cg; _ }) ->
+      check (option string) "focus_id points to m-orphan" (Some "m-orphan")
+        cg.focus_id;
+      let total_facts =
+        List.fold_left
+          (fun acc (cl : Memory_lineage.category_cluster) ->
+            acc + List.length cl.facts)
+          0 cg.clusters
+      in
+      check int "all 3 ordinary facts included in multi-node Category_graph" 3
+        total_facts;
+      let chart = Memory_lineage.Category_graph cg in
       let probe = { Probe.empty_observation with graphics = Some Probe.Graphics_supported } in
-      let render ~kind ~mode run_pele =
+      let render ~mode run_pele =
         Cmd_executor.render_memory_diagram_payload ~run_pele ~probe
-          ~term_program:None ~palette:None ~keeper:"alpha" ~kind ~mode ~ko:false
+          ~term_program:None ~palette:None ~keeper:"alpha"
+          ~kind:Knowledge_store.Diagram_category_graph ~mode ~ko:false
           ~tz_offset_sec:0 ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
       in
-      let scene_for_snapshot (scene : Pele.scene) =
-        check bool "single Mermaid fact scene" true
-          (match scene.format with Pele.Mermaid -> true | Svg | Graph | Chart -> false);
-        check string "Pele receives the same source as the clipboard"
-          d_orphan.copy_source scene.source;
-        check bool "snapshot has one fact node and no event or edge" true
-          (match String.split_on_char '\n' scene.source with
-          | [ "flowchart TD"; node; "" ] ->
-              String.starts_with ~prefix:"Fact[" node
-              && has_substring node "Current snapshot" && has_substring node "m-orphan"
-          | _ -> false);
-        Ok (sample_png ~w:640 ~h:480)
+      let scene_for_category (scene : Pele.scene) =
+        check bool "category graph uses Pele.Graph format" true
+          (match scene.format with Pele.Graph -> true | Svg | Mermaid | Chart -> false);
+        check bool "category graph JSON carries clusters & m-orphan" true
+          (has_substring scene.source "\"clusters\""
+          && has_substring scene.source "m-orphan");
+        Ok (sample_png ~w:960 ~h:640)
       in
-      List.iter (fun kind ->
-          match render ~kind ~mode:Knowledge_store.Diagram_mode_auto scene_for_snapshot with
-          | Knowledge_store.Diagram_pele_png { format_label; _ } ->
-              check string "snapshot graphics format" "Pele Mermaid" format_label
-          | Diagram_text _ -> fail "expected a graphical snapshot")
-        [ Knowledge_store.Diagram_pele_card; Diagram_formation_tree ];
-      let narrow_lines, note =
-        Memory_diagram.render_mermaid_fallback ~ko:false ~max_width:24
-          ~kind:Knowledge_store.Diagram_pele_card chart
-      in
-      check bool "narrow Mermaid fallback displays the fact without source markup" true
-        (Option.is_some note && List.mem "m-orphan" narrow_lines
-         && List.for_all (fun line -> Grapheme.display_width line <= 24) narrow_lines);
+      (match render ~mode:Knowledge_store.Diagram_mode_auto scene_for_category with
+      | Knowledge_store.Diagram_pele_png { format_label; _ } ->
+          check string "category graph graphics format" "Pele Graph" format_label
+      | Diagram_text _ -> fail "expected Pele Graph PNG for Category_graph");
       let no_pele _ = fail "forced text must not call Pele" in
-      List.iter (fun mode ->
-          match render ~kind:Knowledge_store.Diagram_formation_tree ~mode no_pele with
-          | Knowledge_store.Diagram_text { lines; _ } ->
+      List.iter
+        (fun mode ->
+          match render ~mode no_pele with
+          | Knowledge_store.Diagram_text { lines = _ :: _ as lines; _ } ->
               let body = String.concat "\n" lines in
-              check bool "text shows the selected fact as a snapshot" true
-                (has_substring body "Current snapshot" && has_substring body "m-orphan");
-              check bool "text invents no re-observation" false (has_substring body "Reobserved")
-          | Diagram_pele_png _ -> fail "expected a text snapshot")
+              check bool "text contains focused m-orphan fact" true
+                (has_substring body "m-orphan")
+          | Knowledge_store.Diagram_text _ | Diagram_pele_png _ ->
+              fail "expected non-empty text fallback for Category_graph")
         [ Knowledge_store.Diagram_mode_mermaid; Diagram_mode_tree ]
-  | Some _ | None -> fail "expected a snapshot render command for the selected fact");
+  | Some _ | None -> fail "expected Category_graph render command for orphan fact");
+  (* Works even when activity is Observed.absent *)
   let unobserved =
-    { m_facts_en with knowledge = Knowledge_store.set_keeper_memory_activity
-        ~keeper:"alpha" Observed.absent m_facts_en.knowledge }
+    {
+      m_facts_en with
+      knowledge =
+        Knowledge_store.set_keeper_memory_activity ~keeper:"alpha"
+          Observed.absent m_facts_en.knowledge;
+    }
   in
-  let _, unobserved_cmds = Update.step ~now:now0 unobserved (Msg.Key_event (key_char ".")) in
+  let _, unobserved_cmds =
+    Update.step ~now:now0 unobserved (Msg.Key_event (key_char "."))
+  in
   (match find_render_cmd unobserved_cmds with
-   | Some (Cmd.Render_memory_diagram { chart = Current_snapshot snapshot; _ }) ->
-       check (option int) "missing journal has no observed count" None snapshot.activity_entries;
-       check bool "missing activity stays unobserved in the snapshot" true
-         (List.mem "Activity unavailable"
-            (Memory_lineage.snapshot_lines ~ko:false ~max_width:100 snapshot))
-   | Some _ | None -> fail "expected the selected fact from the available snapshot");
-  (* Cycling [v] on snapshot diagram works cleanly (Auto -> Mermaid -> Tree) *)
+  | Some (Cmd.Render_memory_diagram { chart = Category_graph cg; _ }) ->
+      check (option string) "absent activity still opens Category_graph on m-orphan"
+        (Some "m-orphan") cg.focus_id
+  | Some _ | None ->
+      fail "expected Category_graph when activity is Observed.absent");
+  (* Cycling [v] on Category_graph works cleanly (Auto -> Mermaid -> Tree) *)
   let m_orphan_v1, cmds_v1 =
     Update.step ~now:now0 m_orphan_open (Msg.Key_event (key_char "v"))
   in
-  check bool "v cycles snapshot diagram to Mermaid" true
+  check bool "v cycles Category_graph to Mermaid" true
     (Knowledge_store.equal_memory_diagram_mode
        (Option.get m_orphan_v1.knowledge.memory_diagram).mode
        Knowledge_store.Diagram_mode_mermaid);
-  check bool "v re-dispatches Render_memory_diagram for snapshot" true
+  check bool "v re-dispatches Render_memory_diagram for Category_graph" true
     (Option.is_some (find_render_cmd cmds_v1))
 
 let test_dot_without_selected_event_opens_nothing () =
@@ -1864,8 +1884,8 @@ let () =
             "Compact 4 Keepers, hidden tab non-hijack, 3->Memory Enter no-op, [r] retry & Resize relayout"
             `Quick test_visibility_enter_refresh_and_resize;
           test_case
-            "All keeper-scoped subviews & orphan ordinary fact current-snapshot chart"
-            `Quick test_all_subviews_and_orphan_fact_snapshot;
+            "All keeper-scoped subviews & orphan ordinary fact multi-node Category_graph"
+            `Quick test_all_subviews_and_orphan_fact_category_graph;
           test_case
             "'.' without a selected journal event opens no diagram"
             `Quick test_dot_without_selected_event_opens_nothing;

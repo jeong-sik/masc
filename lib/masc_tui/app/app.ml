@@ -338,10 +338,10 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
   | Graphics.Unsupported_protocol -> None
   | Graphics.Kitty_protocol | Graphics.ITerm2_protocol -> (
       match
-        Memory_diagram.active_memory_content_rect model,
+        Memory_diagram.active_memory_scope_rect model,
         Memory_diagram.active_diagram model
       with
-      | Some (keeper, content_rect), Some d
+      | Some (keeper_opt, content_rect), Some d
         when Memory_diagram.can_render_png_in_rect ~content_rect d -> (
           match Knowledge_store.memory_diagram_rendered d with
           | Some
@@ -353,10 +353,19 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
                 rect.w >= Memory_diagram.min_graphic_cols
                 && rect.h >= Memory_diagram.min_graphic_rows
               then
+                let scope_key =
+                  match keeper_opt with
+                  | Some k -> k
+                  | None -> Knowledge_store.world_diagram_scope_key
+                in
                 let kind_s =
                   match d.kind with
                   | Knowledge_store.Diagram_pele_card -> "card"
                   | Knowledge_store.Diagram_formation_tree -> "tree"
+                  | Knowledge_store.Diagram_category_graph -> "category"
+                  | Knowledge_store.Diagram_merge_pipeline -> "merge"
+                  | Knowledge_store.Diagram_merge_metrics -> "metrics"
+                  | Knowledge_store.Diagram_world_graph -> "world"
                 in
                 let fit_cols, fit_rows =
                   match protocol with
@@ -367,7 +376,7 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
                       (rect.w, rect.h)
                 in
                 let key =
-                  Printf.sprintf "%s|%s|%s|%dx%d|%s" keeper d.event_identity
+                  Printf.sprintf "%s|%s|%s|%dx%d|%s" scope_key d.event_identity
                     kind_s fit_cols fit_rows (cached_png_digest png)
                 in
                 Some ({ key; rect; protocol }, png, pixel_size)

@@ -6,6 +6,8 @@ open Alcotest
 open Masc
 module Http = Http_server_eio
 module Types = Keeper_memory_os_types
+module Tui_wire = Masc_tui_protocol.Wire_personal_memory
+module Cleanup = Server_dashboard_http_keeper_memory_cleanup
 
 let () = Mirage_crypto_rng_unix.use_default ()
 
@@ -33,22 +35,11 @@ let contains ~needle haystack =
   at 0
 ;;
 
-(* One GET through the router's HTTP/1 server: status and the whole answer. *)
-let get ~router ?token path =
+(* One bodiless request through an HTTP/1 server connection: status and the
+   whole answer. *)
+let exchange ~handler raw_request =
   let output = Buffer.create 1024 in
-  let connection =
-    Httpun.Server_connection.create (fun reqd ->
-      Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
-  in
-  let authorization =
-    match token with
-    | None -> ""
-    | Some token -> "Authorization: Bearer " ^ token ^ "\r\n"
-  in
-  let raw_request =
-    Printf.sprintf "GET %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 0\r\n\r\n" path
-      authorization
-  in
+  let connection = Httpun.Server_connection.create handler in
   let input =
     Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
   in
@@ -77,7 +68,21 @@ let get ~router ?token path =
   status, raw
 ;;
 
-let json_body raw =
+(* One GET through the router. *)
+let get ~router ?token path =
+  let authorization =
+    match token with
+    | None -> ""
+    | Some token -> "Authorization: Bearer " ^ token ^ "\r\n"
+  in
+  exchange
+    ~handler:(fun reqd ->
+      Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
+    (Printf.sprintf "GET %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 0\r\n\r\n" path
+       authorization)
+;;
+
+let body_text raw =
   let rec offset index =
     if index + 4 > String.length raw
     then fail ("no HTTP body: " ^ raw)
@@ -86,8 +91,10 @@ let json_body raw =
     else offset (index + 1)
   in
   let start = offset 0 in
-  Yojson.Safe.from_string (String.sub raw start (String.length raw - start))
+  String.sub raw start (String.length raw - start)
 ;;
+
+let json_body raw = Yojson.Safe.from_string (body_text raw)
 
 let scope_json =
   `Assoc
@@ -327,6 +334,76 @@ let test_folded_retraction_on_facts_route () =
     (Option.is_some (json_body raw |> member "events_read_error" |> to_string_option))
 ;;
 
+(* The retraction route's handler, given the body the terminal client builds.
+   The handler takes the body as read, so the request line carries none. *)
+let post_retraction ~state (request : Tui_wire.retraction_request) =
+  let path = Tui_wire.retraction_path ~keeper:keeper_name in
+  let target =
+    match Cleanup.route path with
+    | Some target -> target
+    | None -> fail "the client's retraction path is not a route"
+  in
+  let status, raw =
+    exchange
+      ~handler:(fun reqd ->
+        Cleanup.handle_post state ~actor:"memory-admin" (Httpun.Reqd.request reqd)
+          (Http_reqd.of_httpun reqd) target
+          (Yojson.Safe.to_string (Tui_wire.retraction_body request)))
+      (Printf.sprintf "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n" path)
+  in
+  Tui_wire.retraction_of_response request ~status ~body:(body_text raw)
+;;
+
+(* The terminal client reads through one route and retracts through the other.
+   Its codec is held to what they really answer. *)
+let test_the_terminal_client_reads_and_retracts () =
+  with_fixture @@ fun ~base_path:_ ~router ~admin ~worker ->
+  let state =
+    match Server_auth.For_testing.snapshot_server_state () with
+    | Some state -> state
+    | None -> fail "the fixture has no server state"
+  in
+  let read token =
+    let status, raw = get ~router ~token (Tui_wire.path ~keeper:keeper_name) in
+    Tui_wire.read_of_response ~keeper:keeper_name ~status ~body:(body_text raw)
+  in
+  let fact =
+    match read admin with
+    | Ok (Tui_wire.Snapshot { facts = [ fact ]; revision = _ }) -> fact
+    | Ok _ | Error _ -> fail "the client did not read the one personal fact"
+  in
+  check string "account" account_id fact.account_id;
+  check (option string) "guild" (Some guild_id) fact.guild_id;
+  check string "channel" channel_id fact.channel_id;
+  check string "claim" personal_claim fact.claim;
+  check (list string) "evidence" [ message_id ] fact.evidence_message_ids;
+  (match read worker with
+   | Error (Tui_wire.Refused Tui_wire.Not_permitted) -> ()
+   | Ok _ | Error _ -> fail "a worker is not told it is not permitted");
+  let reason =
+    match Tui_wire.reason_of_input "wrong account" with
+    | Some reason -> reason
+    | None -> fail "the reason was refused"
+  in
+  let request : Tui_wire.retraction_request =
+    { keeper = keeper_name; plan_id = "tui-retract-fixture"; memory_id = fact.memory_id
+    ; reason
+    }
+  in
+  (match post_retraction ~state request with
+   | Tui_wire.Retracted { removed_memory_ids; _ } ->
+     check bool "the fact left Memory" true (List.mem fact.memory_id removed_memory_ids)
+   | Tui_wire.Not_current | Tui_wire.Rejected _ | Tui_wire.Not_taken _
+   | Tui_wire.Unconfirmed _ -> fail "the client did not read a retraction");
+  (match read admin with
+   | Ok (Tui_wire.Snapshot { facts = []; revision = _ }) -> ()
+   | Ok _ | Error _ -> fail "the retracted fact is still listed");
+  match post_retraction ~state request with
+  | Tui_wire.Not_current -> ()
+  | Tui_wire.Retracted _ | Tui_wire.Rejected _ | Tui_wire.Not_taken _
+  | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
@@ -340,6 +417,8 @@ let () =
             test_the_row_carries_account_destination_and_evidence
         ; test_case "the ordinary read does not carry it" `Quick
             test_the_ordinary_read_does_not_carry_it
+        ; test_case "the terminal client reads and retracts" `Quick
+            test_the_terminal_client_reads_and_retracts
         ] )
     ]
 ;;

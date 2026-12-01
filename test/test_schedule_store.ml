@@ -2836,6 +2836,44 @@ let test_invalid_ledger_fields_block_mutation () =
     invalid_ledgers
 ;;
 
+let test_inline_notes_in_both_ledgers_are_corrupt () =
+  with_workspace @@ fun config ->
+  let request = insert_ok config (make_request ~schedule_id:"before-note-split" ()) in
+  let append body now =
+    append_note config ~schedule_id:request.schedule_id ~author_id:"operator"
+      ~author_kind:Human_operator ~body ~now
+  in
+  ignore (store_ok "seed note log" (append "already split" 101.0));
+  let primary = schedules_path config in
+  let mirror = schedules_recovery_path config in
+  let note_log = schedule_notes_path config in
+  let notes_before = Fs_compat.load_file note_log in
+  let old_ledger =
+    match Workspace_core.read_json config primary with
+    | `Assoc fields ->
+      let fields = List.remove_assoc "note_last_written_at" fields in
+      Yojson.Safe.to_string (`Assoc (("notes", `List []) :: fields))
+    | _ -> fail "expected a schedule ledger object"
+  in
+  Workspace_core.write_text config primary old_ledger;
+  Workspace_core.write_text config mirror old_ledger;
+  (match read_state_observed config with
+   | Error (Corrupt_read_ledger { primary_err = _; recovery_err = Some _ }) -> ()
+   | Error error -> fail (read_error_to_string error)
+   | Ok _ -> fail "an older mirror was accepted for observation");
+  (match read_notes_for_schedule_result config ~schedule_id:request.schedule_id with
+   | Error (Corrupt_notes_ledger _) -> ()
+   | Error _ -> fail "expected a corrupt notes ledger error"
+   | Ok _ -> fail "notes escaped ledger validation");
+  (match append "must not append" 102.0 with
+   | Error (Corrupt_ledger { primary_err = _; recovery_err = Some _ }) -> ()
+   | Error error -> fail (store_error_to_string error)
+   | Ok _ -> fail "two older ledgers allowed an authoritative write");
+  check string "primary preserved" old_ledger (Fs_compat.load_file primary);
+  check string "mirror preserved" old_ledger (Fs_compat.load_file mirror);
+  check string "notes log preserved" notes_before (Fs_compat.load_file note_log)
+;;
+
 let test_corrupt_notes_log_fails_closed_and_torn_tail_recovers () =
   with_workspace @@ fun config ->
   let request = insert_ok config (make_request ~schedule_id:"torn-and-corrupt" ()) in
@@ -3098,6 +3136,8 @@ let () =
             test_notes_live_in_separate_append_only_jsonl_not_schedules_json;
           test_case "invalid schedule ledger fields block writes" `Quick
             test_invalid_ledger_fields_block_mutation;
+          test_case "inline notes in both ledgers are corrupt" `Quick
+            test_inline_notes_in_both_ledgers_are_corrupt;
           test_case "corrupt notes log fails closed and torn tail recovers" `Quick
             test_corrupt_notes_log_fails_closed_and_torn_tail_recovers;
           test_case "notes split works on memory backend" `Quick

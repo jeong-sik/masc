@@ -569,9 +569,8 @@ let test_degrade_note_none_when_empty () =
 
 let test_degrade_manifest_public_projection () =
   let decision =
-    Masc.Keeper_turn_driver.For_testing.media_degrade_manifest_decision
-      ~runtime_id:"text-runtime"
-      [ ("image", 1); ("audio", 2) ]
+    Masc.Keeper_turn_media.degradation_decision ~runtime_id:"text-runtime"
+      (Masc.Keeper_turn_media.Dropped [ "image", 1; "audio", 2 ])
   in
   let public = Masc.Keeper_runtime_manifest.public_projection_of_decision decision in
   check (option string) "routing action"

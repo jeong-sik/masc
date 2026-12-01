@@ -11,44 +11,27 @@ let modality_counts_summary counts =
   |> List.map (fun (modality, n) -> Printf.sprintf "%s=%d" modality n)
   |> String.concat ","
 
-let modality_counts_total counts =
-  counts
-  |> positive_modality_counts
-  |> List.fold_left (fun acc (_, n) -> acc + n) 0
+type degradation = Dropped of (string * int) list | Projected of (string * int) list
 
-let media_degrade_manifest_decision ~(runtime_id : string)
-    (dropped : (string * int) list) =
-  let summary = modality_counts_summary dropped in
+let degradation_decision ~runtime_id degradation =
+  let counts = match degradation with Dropped counts | Projected counts -> counts in
+  let total = List.fold_left (fun sum (_, count) -> sum + max 0 count) 0 counts in
+  let summary = modality_counts_summary counts in
+  let fields =
+    match degradation with
+    | Dropped _ ->
+      [ "media_dropped_total", `Int total; "media_dropped_counts", `String summary ]
+    | Projected _ ->
+      [ "media_dropped_total", `Int 0
+      ; "media_projected_total", `Int total
+      ; "media_projected_counts", `String summary ]
+  in
   Keeper_runtime_manifest.with_payload_role
     ~payload_role:Keeper_runtime_manifest.Operator_evidence
     (`Assoc
-      [
-        ("routing_action", `String "media_degraded_to_text");
-        ( "routing_reason",
-          `String "no_configured_runtime_accepts_required_media" );
-        ("degraded_runtime_id", `String runtime_id);
-        ("media_dropped_total", `Int (modality_counts_total dropped));
-        ("media_dropped_counts", `String summary);
-      ])
-
-(* H5: audio/document that the candidate cannot take were not dropped but
-   projected to attachment readings or unavailable markers. Same routing action
-   and reason as a drop (the turn still reaches the runtime as text), with the
-   projected counts named separately so an operator can tell the two apart. *)
-let media_projection_manifest_decision ~(runtime_id : string)
-    (projected : (string * int) list) =
-  Keeper_runtime_manifest.with_payload_role
-    ~payload_role:Keeper_runtime_manifest.Operator_evidence
-    (`Assoc
-      [
-        ("routing_action", `String "media_degraded_to_text");
-        ( "routing_reason",
-          `String "no_configured_runtime_accepts_required_media" );
-        ("degraded_runtime_id", `String runtime_id);
-        ("media_dropped_total", `Int 0);
-        ("media_projected_total", `Int (modality_counts_total projected));
-        ("media_projected_counts", `String (modality_counts_summary projected));
-      ])
+       ([ "routing_action", `String "media_degraded_to_text"
+        ; "routing_reason", `String "no_configured_runtime_accepts_required_media"
+        ; "degraded_runtime_id", `String runtime_id ] @ fields))
 
 (* The dispatch view of one candidate's input. RFC-0265 media degrade projects
    the goal, the pre-turn history and the resumed checkpoint against the input
@@ -270,7 +253,7 @@ let project_input_for_attempt
             keeper_name runtime_id (modality_counts_summary projected);
           emit_runtime_manifest
             ~status:"degraded"
-            ~decision:(media_projection_manifest_decision ~runtime_id projected)
+            ~decision:(degradation_decision ~runtime_id (Projected projected))
             Keeper_runtime_manifest.Runtime_routed
         | _ -> ());
        Option.iter
@@ -280,7 +263,7 @@ let project_input_for_attempt
              keeper_name runtime_id (modality_counts_summary dropped);
            emit_runtime_manifest
              ~status:"degraded"
-             ~decision:(media_degrade_manifest_decision ~runtime_id dropped)
+             ~decision:(degradation_decision ~runtime_id (Dropped dropped))
              Keeper_runtime_manifest.Runtime_routed)
          note;
        let goal_with_note =

@@ -3910,8 +3910,8 @@ let run_named
                     | [] -> ()
                     | _ :: _ ->
                       emit_runtime_manifest ~status:"degraded"
-                        ~decision:(Keeper_turn_media.media_projection_manifest_decision
-                          ~runtime_id:attempt_runtime_id projected)
+                        ~decision:(Keeper_turn_media.degradation_decision
+                          ~runtime_id:attempt_runtime_id (Keeper_turn_media.Projected projected))
                         Keeper_runtime_manifest.Runtime_routed)
                   ~prepare_media:(Keeper_media_reading.prepare
                     ?source_reader:(Option.map

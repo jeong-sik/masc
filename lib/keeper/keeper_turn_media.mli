@@ -23,8 +23,10 @@ val canonical :
   attempt_input
 (** Retains the original history and uses the identity replay projection. *)
 
-val media_projection_manifest_decision :
-  runtime_id:string -> (string * int) list -> Yojson.Safe.t
+type degradation = Dropped of (string * int) list | Projected of (string * int) list
+
+val degradation_decision : runtime_id:string -> degradation -> Yojson.Safe.t
+(** Operator evidence for the media omitted or converted to attachment readings. *)
 
 val admit :
   input_source:Keeper_request_source.t ->

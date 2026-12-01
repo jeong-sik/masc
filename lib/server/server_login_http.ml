@@ -277,8 +277,14 @@ let issue_pat t request reqd =
     with_body reqd (fun body -> respond reqd (Login_pat_routes.issue t browser ~body)))
 ;;
 
+let expected_user (request : Httpun.Request.t) =
+  Httpun.Headers.get_multi request.headers "x-masc-expected-user-id"
+  |> R.expected_user_of_values
+;;
+
 let list_pats t request reqd =
-  with_browser request reqd (fun browser -> respond reqd (Login_pat_routes.list t browser))
+  with_browser request reqd (fun browser ->
+    respond reqd (Login_pat_routes.list ~expected_user:(expected_user request) t browser))
 ;;
 
 let revoke_pat t request reqd =
@@ -464,22 +470,11 @@ let replace_key_of_account t ~base_path request reqd =
 
 let provider_accounts t ~base_path request reqd =
   as_person t request reqd (fun state person ->
-    let matches_owner =
-      match Httpun.Headers.get_multi request.headers "x-masc-expected-user-id" with
-      | [] -> true
-      | [ expected ] ->
-        (match Authz_types.User_id.of_string expected with
-         | Ok user_id -> Authz_types.User_id.equal user_id person.user_id
-         | Error _ -> false)
-      | _ :: _ :: _ -> false
-    in
-    if matches_owner then (
+    match R.require_expected_user (expected_user request) person.user_id with
+    | Error answer -> respond reqd answer
+    | Ok () ->
       let config = Result.to_option (Server_runtime_setup_actions.config ~base_path) in
       respond reqd (Auth_preview.provider_accounts ~base_path ~config state person))
-    else
-      respond reqd
-        (R.json R.Forbidden_403
-           [ "error", `String "The signed-in account differs from the account shown in the console." ]))
 ;;
 
 let integrations t ~base_path request reqd =
@@ -491,7 +486,9 @@ let as_keeper_owner t request reqd f = as_gated t ~gate:Auth_preview.keeper_owne
 
 let keepers t request reqd =
   as_keeper_owner t request reqd (fun state user_id ->
-    respond reqd (Auth_preview_keeper.list state user_id))
+    match R.require_expected_user (expected_user request) user_id with
+    | Error answer -> respond reqd answer
+    | Ok () -> respond reqd (Auth_preview_keeper.list state user_id))
 ;;
 
 let make_keeper (t : R.t) request reqd =

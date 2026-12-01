@@ -123,7 +123,7 @@ describe('reading the answers about tokens', () => {
 describe('sending about tokens', () => {
   it('lists, makes and revokes with the cookie of the session, and the CSRF token on each write', async () => {
     const { send, sent } = answering([listed(), issuedAnswer('pat_1'), revoked()])
-    await list(send)
+    await list(send, 'person-a')
     await issue(send, 'token-1', scopeOf('mcp'), issuedAt)
     await revoke(send, 'token-1', 'pat_1/x')
     expect(sent.map(({ path, init }) => {

@@ -181,10 +181,15 @@ let listed ~now_ms pats (pat_id, { State.scope; expires_at_ms; issued_at_ms; _ }
 (* The list commits nothing, so it shows the PATs of the
    trusted snapshot that judged the session ({!R.acting_reading}) and reads
    the zone no second time. *)
-let list (t : R.t) request =
-  match R.acting_reading t request with
+let list ?(expected_user = R.expected_user_of_values []) (t : R.t) request =
+  let read =
+    let* ({ Authz_browser_session.user_id; _ }, state) = R.acting_reading t request in
+    let* () = R.require_expected_user expected_user user_id in
+    Ok (user_id, state)
+  in
+  match read with
   | Error answer -> answer
-  | Ok ({ Authz_browser_session.user_id; _ }, state) ->
+  | Ok (user_id, state) ->
     let pats = state.S.pats in
     let now_ms = ms_of (t.R.now ()) in
     let entries =

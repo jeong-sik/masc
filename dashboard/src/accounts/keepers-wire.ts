@@ -3,7 +3,7 @@
 // `assign`). An answer that is not what the route promises is not read.
 
 import { isRecord } from '../lib/type-guards'
-import { bodyOf, csrfHeader, deliver, get, problemOf } from './wire'
+import { bodyOf, csrfHeader, deliver, expectedUserIdHeader, get, problemOf } from './wire'
 import type { Answer, Send } from './wire'
 
 export const keepersPath = '/api/v1/auth/keepers'
@@ -66,7 +66,8 @@ async function post<T>(to: Send, path: string, csrfToken: string, body: unknown,
   return value === null ? { ok: false, problem: { kind: 'unreadable' } } : { ok: true, value }
 }
 
-export const readList = (to: Send): Promise<Answer<readonly Keeper[]>> => get(to, keepersPath, readKeepers)
+export const readList = (to: Send, forUser: string): Promise<Answer<readonly Keeper[]>> =>
+  get(to, keepersPath, readKeepers, { [expectedUserIdHeader]: forUser })
 export const make = (to: Send, csrfToken: string, name: string): Promise<Answer<Made>> =>
   post(to, keepersPath, csrfToken, { keeper_id: name }, readMade)
 export const assign = (to: Send, csrfToken: string, name: string, runtimeId: string): Promise<Answer<Assigned>> =>

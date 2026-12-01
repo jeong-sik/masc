@@ -582,3 +582,27 @@ let session t ~reads_shared_source request =
 ;;
 
 let json status fields = json status fields
+
+type expected_user =
+  | No_expectation
+  | Expected_user of Authz_types.User_id.t
+  | Invalid_expectation
+
+let expected_user_of_values = function
+  | [] -> No_expectation
+  | [ value ] ->
+    (match Authz_types.User_id.of_string value with
+     | Ok user_id -> Expected_user user_id
+     | Error _ -> Invalid_expectation)
+  | _ :: _ :: _ -> Invalid_expectation
+;;
+
+let require_expected_user expected user_id =
+  match expected with
+  | No_expectation -> Ok ()
+  | Expected_user expected when Authz_types.User_id.equal expected user_id -> Ok ()
+  | Expected_user _ | Invalid_expectation ->
+    Error
+      (json Forbidden_403
+         [ "error", `String "The signed-in account differs from the account shown in the console." ])
+;;

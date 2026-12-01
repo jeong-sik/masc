@@ -4,7 +4,7 @@
 // not read.
 
 import { isRecord } from '../lib/type-guards'
-import { bodyOf, csrfHeader, deliver, get, problemOf } from './wire'
+import { bodyOf, csrfHeader, deliver, expectedUserIdHeader, get, problemOf } from './wire'
 import type { Answer, Send } from './wire'
 
 export const patsPath = '/api/v1/auth/pats'
@@ -137,7 +137,8 @@ export function readIssued(json: unknown): Issued | null {
 const bodyOfScope = (scope: Scope): Readonly<Record<string, unknown>> =>
   ({ runtimes: scope.runtimes, channels: scope.channels, allowed_effects: scope.effects })
 
-export const list = (to: Send): Promise<Answer<readonly Pat[]>> => get(to, patsPath, readPats)
+export const list = (to: Send, forUser: string): Promise<Answer<readonly Pat[]>> =>
+  get(to, patsPath, readPats, { [expectedUserIdHeader]: forUser })
 
 /** Makes a token of `scope` that expires at `expiresAtMs`, or never when it is null. */
 export async function issue(to: Send, csrfToken: string, scope: Scope, expiresAtMs: number | null): Promise<Answer<Issued>> {

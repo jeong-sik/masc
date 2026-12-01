@@ -107,6 +107,11 @@ refusal, use the same procedure to recover:
    has `notes`, check the mirror write error and finish the rewrite in the
    transitional build before upgrading.
 
+Older split ledgers may still have a `note_last_written_at` key. The current
+reader ignores that derived value and the next schedule ledger write drops it.
+Retention uses the current instance's finished wakes and committed JSONL
+notes. Note append writes the JSONL log alone.
+
 ### Keeper chat operation journals
 
 The journal is

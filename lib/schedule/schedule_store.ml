@@ -5,7 +5,6 @@ type state =
   ; updated_at : float
   ; schedules : Schedule_domain.schedule_request list
   ; wakes : Schedule_domain.wake_record list
-  ; note_last_written_at : (string * float) list
   }
 
 type attempted_transition =
@@ -297,7 +296,6 @@ let default_state () =
   ; updated_at = now ()
   ; schedules = []
   ; wakes = []
-  ; note_last_written_at = []
   }
 ;;
 
@@ -311,8 +309,6 @@ let state_to_yojson (state : state) =
     ; ( "wakes"
       , `List
           (List.map Schedule_domain.wake_record_to_yojson state.wakes) )
-    ; ( "note_last_written_at"
-      , `Assoc (List.map (fun (id, ts) -> id, `Float ts) state.note_last_written_at) )
     ]
 ;;
 
@@ -345,22 +341,6 @@ module Schedule_id_set = Set.Make (String)
 module Attempt_id_set = Set.Make (String)
 module Note_id_set = Set.Make (String)
 
-let merge_last_written_into map schedule_id ts =
-  match Schedule_id_map.find_opt schedule_id map with
-  | Some seen when seen >= ts -> map
-  | Some _ | None -> Schedule_id_map.add schedule_id ts map
-;;
-
-let upsert_note_last_written_at entries ~schedule_id ~ts =
-  let map =
-    List.fold_left
-      (fun acc (id, existing_ts) -> merge_last_written_into acc id existing_ts)
-      Schedule_id_map.empty
-      entries
-  in
-  Schedule_id_map.bindings (merge_last_written_into map schedule_id ts)
-;;
-
 module Schedule_instance_key = struct
   type t = string * string
 
@@ -372,35 +352,14 @@ end
 
 module Schedule_instance_map = Map.Make (Schedule_instance_key)
 
-let parse_note_last_written_at fields =
-  match List.assoc_opt "note_last_written_at" fields with
-  | None -> Ok Schedule_id_map.empty
-  | Some (`Assoc entries) ->
-    let rec loop acc = function
-      | [] -> Ok acc
-      | (schedule_id, value) :: rest ->
-        let* ts =
-          match value with
-          | `Float v when Float.is_finite v -> Ok v
-          | `Int v -> Ok (float_of_int v)
-          | `Float _ | `Bool _ | `Intlit _ | `String _ | `Null | `Assoc _ | `List _ ->
-            Error ("note_last_written_at." ^ schedule_id ^ ": expected finite float")
-        in
-        if Schedule_id_map.mem schedule_id acc
-        then Error ("duplicate note_last_written_at entry: " ^ schedule_id)
-        else loop (Schedule_id_map.add schedule_id ts acc) rest
-    in
-    loop Schedule_id_map.empty entries
-  | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
-    Error "expected object field: note_last_written_at"
-;;
-
 let state_of_yojson = function
   | `Assoc fields ->
     let rec validate_fields seen = function
       | [] -> Ok ()
       | (field, _) :: rest ->
         (match field with
+         (* Earlier writers always emitted the derived timestamp map. Accept
+            the retired key without using its value as evidence of a note. *)
          | "version" | "updated_at" | "schedules" | "wakes" | "note_last_written_at" ->
            if List.mem field seen
            then Error ("duplicate schedule ledger field: " ^ field)
@@ -412,7 +371,6 @@ let state_of_yojson = function
     let* updated_at = Schedule_domain.float_field "updated_at" fields in
     let* schedules_json = list_field "schedules" fields in
     let* wakes_json = list_field "wakes" fields in
-    let* note_last_written_map = parse_note_last_written_at fields in
     let* schedules =
       collect_results Schedule_domain.schedule_request_of_yojson schedules_json
     in
@@ -433,15 +391,7 @@ let state_of_yojson = function
       in
       unique Attempt_id_set.empty wakes
     in
-    let state =
-      { version
-      ; updated_at
-      ; schedules
-      ; wakes
-      ; note_last_written_at = Schedule_id_map.bindings note_last_written_map
-      }
-    in
-    Ok state
+    Ok { version; updated_at; schedules; wakes }
   | json -> Error ("state_of_yojson: " ^ Yojson.Safe.to_string json)
 ;;
 
@@ -772,12 +722,13 @@ let encode_note_line (note : Schedule_domain.schedule_note)
    [Workspace_utils.commit_under_held_lease config (schedules_path config)].
    [keep_written] runs inside that fence only when the observed inode and
    exact byte size match the expected append end offset. *)
-let append_encoded_notes_under_fence config ~(current_index : notes_index) ~notes suffix
+let append_encoded_note_under_fence config ~(current_index : notes_index) ~note line
   : (notes_index, store_error) result
   =
   ensure_dirs config;
   let path = schedule_notes_path config in
-  let updated_idx = List.fold_left insert_note_into_index current_index notes in
+  let suffix = line ^ "\n" in
+  let updated_idx = insert_note_into_index current_index note in
   match config.Workspace_utils.backend with
   | Workspace_utils.Memory _ ->
     (match Workspace_utils.key_of_path config path with
@@ -1158,83 +1109,43 @@ let prune_wakes ~now ~schedules wakes =
   live @ List.rev retained_rev
 ;;
 
-let bump_state ?note_last_written_at state ~schedules ~wakes =
+let bump_state state ~schedules ~wakes =
   let stamp = now () in
-  let note_last_written_at =
-    Option.value note_last_written_at ~default:state.note_last_written_at
-  in
   { version = state.version + 1
   ; updated_at = stamp
   ; schedules
   ; wakes = prune_wakes ~now:stamp ~schedules wakes
-  ; note_last_written_at
   }
 ;;
 
-(* When each schedule id last finished a wake, and when anything was last
-   written about it. A note keeps its schedule: someone is still using it. *)
-let ledger_times state =
-  let keep table schedule_id time =
-    match Schedule_id_map.find_opt schedule_id table with
-    | Some seen when seen >= time -> table
-    | Some _ | None -> Schedule_id_map.add schedule_id time table
-  in
-  let finished, written_about =
-    List.fold_left
-      (fun (finished, written_about) (wake : Schedule_domain.wake_record) ->
-         match wake.Schedule_domain.finished_at with
-         | None -> finished, written_about
-         | Some finished_at ->
-           let schedule_id = wake.Schedule_domain.schedule_id in
-           ( keep finished schedule_id finished_at
-           , keep written_about schedule_id finished_at ))
-      (Schedule_id_map.empty, Schedule_id_map.empty)
-      state.wakes
-  in
-  let written_about =
-    List.fold_left
-      (fun written_about (schedule_id, created_at) ->
-         keep written_about schedule_id created_at)
-      written_about
-      state.note_last_written_at
-  in
-  finished, written_about
+let last_finished_at_if_terminal ~finished_by_instance (request : schedule_request) =
+  if Schedule_domain.is_terminal request.status
+  then
+    Schedule_instance_map.find_opt
+      (request.schedule_id, request.schedule_instance_id)
+      finished_by_instance
+  else None
 ;;
 
-(* When anything was last written about [request], if it is a terminal
-   schedule that finished a wake. Only such a schedule is forgotten, once
-   [now] is more than the retention past this time. *)
-let last_written_if_finished ~finished ~written_about (request : schedule_request) =
-  if not (Schedule_domain.is_terminal request.status)
-  then None
-  else
-    Option.map
-      (fun finished_at ->
-         Float.max
-           finished_at
-           (Option.value
-              (Schedule_id_map.find_opt request.schedule_id written_about)
-              ~default:finished_at))
-      (Schedule_id_map.find_opt request.schedule_id finished)
-;;
-
-let compute_oldest_last_written state =
-  let finished, written_about = ledger_times state in
+(* A note can only extend retention. Until an instance's newest finished
+   wake is old enough, the note log cannot affect the decision. *)
+let oldest_finished_at ~finished_by_instance schedules =
   List.fold_left
     (fun oldest request ->
-       match last_written_if_finished ~finished ~written_about request, oldest with
+       match last_finished_at_if_terminal ~finished_by_instance request, oldest with
        | None, _ -> oldest
-       | Some last_written, None -> Some last_written
-       | Some last_written, Some earlier -> Some (Float.min_num earlier last_written))
+       | Some finished_at, None -> Some finished_at
+       | Some finished_at, Some earlier -> Some (Float.min_num earlier finished_at))
     None
-    state.schedules
+    schedules
 ;;
 
 type prepared_state =
   { state : state
   ; schedules_by_id : Schedule_domain.schedule_request Schedule_id_map.t
   ; wakes_by_instance : Schedule_domain.wake_record list Schedule_instance_map.t
-  ; oldest_finished_last_written : float option
+  ; finished_by_instance : float Schedule_instance_map.t
+  ; oldest_finished_at : float option
   }
 
 let build_prepared_state (state : state) : prepared_state =
@@ -1247,25 +1158,33 @@ let build_prepared_state (state : state) : prepared_state =
       Schedule_id_map.empty
       state.schedules
   in
-  let wakes_rev_by_instance =
+  let wakes_rev_by_instance, finished_by_instance =
     List.fold_left
-      (fun acc (wake : Schedule_domain.wake_record) ->
+      (fun (wakes, finished) (wake : Schedule_domain.wake_record) ->
          let key = wake.schedule_id, wake.schedule_instance_id in
          let existing =
-           Option.value (Schedule_instance_map.find_opt key acc) ~default:[]
+           Option.value (Schedule_instance_map.find_opt key wakes) ~default:[]
          in
-         Schedule_instance_map.add key (wake :: existing) acc)
-      Schedule_instance_map.empty
+         let finished =
+           match wake.status, wake.finished_at with
+           | (Wake_succeeded | Wake_failed), Some at ->
+             Schedule_instance_map.update key
+               (function None -> Some at | Some previous -> Some (Float.max previous at))
+               finished
+           | (Wake_succeeded | Wake_failed), None | Wake_running, _ -> finished
+         in
+         Schedule_instance_map.add key (wake :: existing) wakes, finished)
+      (Schedule_instance_map.empty, Schedule_instance_map.empty)
       state.wakes
   in
   let wakes_by_instance =
     Schedule_instance_map.map List.rev wakes_rev_by_instance
   in
-  let oldest_finished_last_written = compute_oldest_last_written state in
   { state
   ; schedules_by_id
   ; wakes_by_instance
-  ; oldest_finished_last_written
+  ; finished_by_instance
+  ; oldest_finished_at = oldest_finished_at ~finished_by_instance state.schedules
   }
 ;;
 
@@ -1321,12 +1240,9 @@ let replace_schedule schedules (updated : schedule_request) =
     schedules
 ;;
 
-(* Notes (task-381): the store owns identity and ordering. [note_id] stays a
-   monotonic counter above both [state.version] and the highest numeric id in
-   [schedule_notes.jsonl], so ids never collide after deletes, restarts, or
-   partial failures. Note appends intentionally bypass [bump_state] so wakes
-   are not pruned, and append the note body to [schedule_notes.jsonl] instead
-   of rewriting note history inside [schedules.json]. *)
+(* [note_id] stays above both the ledger revision and the highest numeric id
+   already in the log. The ledger lock protects schedule authority and note
+   identity, while the append publishes only to [schedule_notes.jsonl]. *)
 let append_note config ~schedule_id ~author_id ~author_kind ~body ~now =
   with_observed_mutation_core config (fun ~mark_attempted ->
     let* state = load_for_mutation config in
@@ -1354,24 +1270,10 @@ let append_note config ~schedule_id ~author_id ~author_kind ~body ~now =
         |> Result.map_error (fun msg ->
           Persistence_failed ("schedule note encoding failed: " ^ msg))
       in
-      let note_last_written_at =
-        upsert_note_last_written_at state.note_last_written_at ~schedule_id ~ts:now
-      in
-      let next_state =
-        { version = state.version + 1
-        ; updated_at = now
-        ; schedules = state.schedules
-        ; wakes = state.wakes
-        ; note_last_written_at
-        }
-      in
-      let* content, reread = encode_state_payload next_state in
-      (* The ledger and its note append share the same lease fence. *)
       publish_under_ledger_lease config (fun () ->
-        let* () = write_encoded_state_under_fence config ~content ~reread in
         let* next_idx =
-          append_encoded_notes_under_fence config ~current_index:notes_idx
-            ~notes:[ repaired_note ] (encoded_line ^ "\n")
+          append_encoded_note_under_fence config ~current_index:notes_idx
+            ~note:repaired_note encoded_line
         in
         let count =
           Option.value (Schedule_id_map.find_opt schedule_id next_idx.counts) ~default:0
@@ -1703,12 +1605,17 @@ let past_retention ~now ~retention_days last_written =
    append-only evidence about intent and history, which [prune_completed] also
    leaves behind, and a note about a schedule the ledger no longer holds is
    still what someone wrote. *)
-let forget_finished_schedules ~now ~retention_days state =
-  let finished, written_about = ledger_times state in
+let forget_finished_schedules ~now ~retention_days ~finished_by_instance ~notes schedules wakes =
   let forgettable request =
-    match last_written_if_finished ~finished ~written_about request with
+    match last_finished_at_if_terminal ~finished_by_instance request with
     | None -> false
-    | Some last_written -> past_retention ~now ~retention_days last_written
+    | Some finished_at ->
+      let last_written =
+        match Schedule_id_map.find_opt request.schedule_id notes.rev_by_schedule_id with
+        | Some (note :: _) -> Float.max finished_at note.created_at
+        | Some [] | None -> finished_at
+      in
+      past_retention ~now ~retention_days last_written
   in
   let kept_rev, forgotten_ids, forgotten_count =
     List.fold_left
@@ -1723,32 +1630,18 @@ let forget_finished_schedules ~now ~retention_days state =
            , Schedule_id_set.add request.schedule_id forgotten_ids
            , forgotten_count + 1 ))
       ([], Schedule_id_set.empty, 0)
-      state.schedules
+      schedules
   in
   let kept = List.rev kept_rev in
   let holds_a_kept_schedule schedule_id =
     not (Schedule_id_set.mem schedule_id forgotten_ids)
   in
-  let note_last_written_at =
-    List.filter
-      (fun (schedule_id, _) -> holds_a_kept_schedule schedule_id)
-      state.note_last_written_at
-  in
   ( kept
   , List.filter
       (fun (wake : Schedule_domain.wake_record) ->
          holds_a_kept_schedule wake.Schedule_domain.schedule_id)
-      state.wakes
-  , note_last_written_at
+      wakes
   , forgotten_count )
-;;
-
-(* The oldest [last_written_if_finished] among a state's schedules, kept on
-   the state's prepared projection. [now -. t] never shrinks as [t] gets older,
-   so when the oldest is not past the retention no schedule is, and the pass
-   would forget nothing. *)
-let oldest_last_written state =
-  (prepared_of_state state).oldest_finished_last_written
 ;;
 
 let refresh_due config ~now ~retention_days =
@@ -1768,21 +1661,31 @@ let refresh_due config ~now ~retention_days =
         state.schedules
     in
     let schedules = List.rev schedules_rev in
-    (* A clock behind the ledger's own last write cannot judge how long ago
-       anything finished, so such a tick only marks what is due. A tick that
-       marked nothing holds the loaded state's own schedules, so when the
-       oldest of them is inside the retention it has nothing to forget. *)
-    let nothing_to_forget () =
-      match oldest_last_written state with
-      | None -> true
-      | Some oldest -> not (past_retention ~now ~retention_days oldest)
-    in
-    let schedules, wakes, note_last_written_at, forgotten =
+    let kept_all = schedules, state.wakes, 0 in
+    let schedules, wakes, forgotten =
+      (* A clock behind the ledger's last write only marks due work. The
+         wake-only lower bound avoids reading the log until a terminal
+         instance can actually be old enough to forget. *)
       if now < state.updated_at
-      then schedules, state.wakes, state.note_last_written_at, 0
-      else if changed = 0 && nothing_to_forget ()
-      then schedules, state.wakes, state.note_last_written_at, 0
-      else forget_finished_schedules ~now ~retention_days { state with schedules }
+      then kept_all
+      else
+        let prepared = prepared_of_state state in
+        let oldest =
+          if changed = 0 then prepared.oldest_finished_at
+          else oldest_finished_at ~finished_by_instance:prepared.finished_by_instance schedules
+        in
+        match oldest with
+        | Some at when past_retention ~now ~retention_days at ->
+          (match load_notes_index config with
+           | Ok notes ->
+             forget_finished_schedules ~now ~retention_days
+               ~finished_by_instance:prepared.finished_by_instance ~notes schedules state.wakes
+           | Error detail ->
+             Log.Misc.warn
+               "schedule_store: retention skipped because schedule notes could not be read: %s"
+               detail;
+             kept_all)
+        | Some _ | None -> kept_all
     in
     if changed = 0 && forgotten = 0
     then Ok (state, 0)
@@ -1793,9 +1696,7 @@ let refresh_due config ~now ~retention_days =
           "schedule_store: forgot %d schedule(s) whose wake finished more than %d days ago"
           forgotten
           retention_days;
-      let next_state =
-        bump_state ~note_last_written_at state ~schedules ~wakes
-      in
+      let next_state = bump_state state ~schedules ~wakes in
       let* () = write_state config next_state in
       Ok (next_state, changed)))
 ;;
@@ -2172,18 +2073,11 @@ let prune_completed config =
            Schedule_id_set.mem wake.schedule_id remaining_ids)
         state.wakes
     in
-    let note_last_written_at =
-      List.filter
-        (fun (schedule_id, _) -> Schedule_id_set.mem schedule_id remaining_ids)
-        state.note_last_written_at
-    in
-    if pruned_count = 0
-       && List.length wakes = List.length state.wakes
-       && List.length note_last_written_at = List.length state.note_last_written_at
+    if pruned_count = 0 && List.length wakes = List.length state.wakes
     then
       Ok (state, 0)
     else
-      let next_state = bump_state ~note_last_written_at state ~schedules ~wakes in
+      let next_state = bump_state state ~schedules ~wakes in
       let* () = write_state config next_state in
       Ok (next_state, pruned_count))
 ;;

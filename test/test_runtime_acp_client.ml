@@ -8241,9 +8241,12 @@ for line in sys.stdin:
         }})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": sid,
-            "update": {"sessionUpdate": "usage_update", "used": 1500, "size": 200000}
+            "update": {"sessionUpdate": "usage_update", "used": 1500, "size": 200000,
+                       "_meta": {"inputTokens": 1500}}
         }})
-        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "stopReason": "end_turn", "usage": {"inputTokens": 1600}
+        }})
     elif method == "session/close":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif mid is not None:
@@ -8251,7 +8254,7 @@ for line in sys.stdin:
 |}
 ;;
 
-let test_streamed_usage_keeps_an_unsent_cache_write_unreported () =
+let test_partial_session_usage_preserves_last_complete_sample () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-streamed-cache-" "" in
   let mock_script = Filename.concat tmp "mock_streamed_cache.py" in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc streamed_cache_mock_script);
@@ -8291,6 +8294,8 @@ let test_streamed_usage_keeps_an_unsent_cache_write_unreported () =
             let usage = result.Runtime_acp_client.usage in
             check int "input from the frames" 1000 usage.Runtime_acp_client.input_tokens;
             check int "output from the frames" 200 usage.Runtime_acp_client.output_tokens;
+            check (option int) "latest context occupancy" (Some 1500)
+              usage.Runtime_acp_client.context_used;
             check (option int) "the cache read the first frame sent" (Some 300)
               usage.Runtime_acp_client.cached_read_tokens;
             check (option int) "no frame sent a cache write" None
@@ -8776,8 +8781,8 @@ let () =
     ; ( "session_context"
       , [ test_case "a usage_update after the prompt response stays with the session" `Quick
             test_a_usage_update_after_the_prompt_response_stays_with_the_session
-        ; test_case "streamed usage keeps an unsent cache write unreported" `Quick
-            test_streamed_usage_keeps_an_unsent_cache_write_unreported
+        ; test_case "partial session usage preserves the last complete sample" `Quick
+            test_partial_session_usage_preserves_last_complete_sample
         ] )
     ; ( "muse_usage_journal"
       , [ test_case "prompt reads its token counts from the host journal" `Quick

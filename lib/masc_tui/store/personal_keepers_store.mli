@@ -45,9 +45,13 @@ val keepers_list : t -> Wire_personal_keepers.personal_keeper list
 val selected_keeper : t -> Wire_personal_keepers.personal_keeper option
 val selected_keeper_id : t -> string option
 val conversation_for_selected : t -> Wire_personal_keepers.conversation_snapshot option
-val fresh_current_conversation_for_selected : t -> Wire_personal_keepers.conversation_snapshot option
-(** A fresh response displaying the selected Keeper's current conversation,
-    including a successful read with no current conversation. *)
+type turn_target = Refresh_current | Compose_with of string option
+
+val turn_target_for_selected : t -> turn_target
+(** A fresh snapshot for the selected Keeper can bind a turn to its displayed
+    current conversation, or to the confirmed absence of a current conversation
+    even while history is displayed. *)
+
 val turn_retry_draft : keeper_id:string -> t -> string option
 val selected_conversation_summary : t -> Wire_personal_keepers.conversation_summary option
 val delete_target_conversation_id : t -> string option

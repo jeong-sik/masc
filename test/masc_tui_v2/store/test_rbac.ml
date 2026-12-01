@@ -4083,11 +4083,30 @@ let test_ma_rest_snapshot_and_post_delete_history_fallback () =
       turns = [];
     }
   in
-  let m_after_empty_cur, cmds_fallback =
+  let m_deleted, delete_cmds =
     Update.step ~now:t0 m_ma_k
       (Msg.Http_reply
+         { epoch = m_ma_k.epoch;
+           reply = Msg.Reply_auth_keeper_conversation_delete
+             { keeper_id = "bob-personal"; conversation_id = "conv-deleted";
+               result = Ok { conversation_id = "conv-deleted";
+                             vendor_copy = Wire_personal_keepers.Vendor_copy_removed } } })
+  in
+  let reads_current cmds =
+    List.exists
+      (function
+        | Cmd.Http_get { req = Cmd.Get_auth_keeper_conversation
+              { keeper_id = "bob-personal"; conversation_id = None }; _ } -> true
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  Alcotest.(check bool) "delete fetches the current conversation" true
+    (reads_current delete_cmds);
+  let m_after_empty_cur, cmds_fallback =
+    Update.step ~now:t0 m_deleted
+      (Msg.Http_reply
          {
-           epoch = m_ma_k.epoch;
+           epoch = m_deleted.epoch;
            reply =
              Msg.Reply_auth_keeper_conversation
                {
@@ -4165,6 +4184,37 @@ let test_ma_rest_snapshot_and_post_delete_history_fallback () =
      with
     | Some s -> s.conversation_id = Some "conv-older-1" && List.length s.turns = 1
     | None -> false);
+  let press model key = Update.step ~now:t1 model (Msg.Key_event (char_key key)) in
+  let composer, open_cmds = press m_conv1_loaded "s" in
+  Alcotest.(check bool) "compose from history after deletion without another fetch" true
+    (match composer.inline_modal with
+     | Some { kind = Nav.Ma_keeper_turn_form
+           { keeper_id = "bob-personal"; expected_conversation_id = None }; _ } ->
+         not (reads_current open_cmds)
+     | _ -> false);
+  let typed, _ = press composer "x" in
+  let _, send_cmds = Update.step ~now:t1 typed
+      (Msg.Key_event { key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
+  Alcotest.(check bool) "turn from fallback history sends explicit JSON null" true
+    (List.exists
+       (function
+         | Cmd.Http_post { req = (Cmd.Post_auth_keeper_turn _ as req); _ } ->
+             (match Cmd.post_request_body req with
+              | `Assoc fields -> List.assoc_opt "expected_conversation_id" fields = Some `Null
+              | _ -> false)
+         | _ -> false)
+       (Cmd.flatten send_cmds));
+  let different_current = { conv1_loaded_snap with
+      current_conversation_id = Some "conv-live";
+      conversations = [ { conv1_summary with conversation_id = "conv-live" }; conv1_summary ] } in
+  let viewing_history, _ = Update.step ~now:t1 m_conv1_loaded
+      (Msg.Http_reply { epoch = m_conv1_loaded.epoch;
+         reply = Msg.Reply_auth_keeper_conversation
+             { keeper_id = "bob-personal"; conversation_id = Some "conv-older-1";
+               result = Ok different_current } }) in
+  let waiting, fetch_cmds = press viewing_history "s" in
+  Alcotest.(check bool) "viewing history with an active conversation still refreshes" true
+    (Option.is_none waiting.inline_modal && reads_current fetch_cmds);
   (* Snapshot_only on Keepers picks up observed_at from loaded personal_keepers *)
   Alcotest.(check bool) "Snapshot_only on Keepers tracks personal_keepers observed_at"
     true

@@ -91,17 +91,19 @@ let conversation_for_selected t =
   | Some kid, Some (ckid, snap) when String.equal kid ckid -> Some snap
   | Some _, Some _ | Some _, None | None, _ -> None
 
-let fresh_current_conversation_for_selected t =
+type turn_target = Refresh_current | Compose_with of string option
+
+let turn_target_for_selected t =
   match selected_keeper_id t, t.conversation with
-  | Some selected, Observed.Value { data = (keeper, snapshot); freshness = Observed.Fresh; _ } ->
-      if String.equal selected keeper
-         && Option.equal String.equal snapshot.conversation_id snapshot.current_conversation_id
-      then Some snapshot
-      else None
-  | None, Observed.Value _
-  | Some _, Observed.Value { freshness = Observed.Stale; _ }
-  | _, (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
-      None
+  | Some selected, Observed.Value { data = (keeper, snapshot); freshness = Observed.Fresh; _ }
+    when String.equal selected keeper ->
+      (match snapshot.current_conversation_id with
+       | None -> Compose_with None
+       | Some current when Option.equal String.equal (Some current) snapshot.conversation_id ->
+           Compose_with (Some current)
+       | Some _ -> Refresh_current)
+  | _, (Observed.Value _ | Observed.Loading _ | Observed.Absent
+       | Observed.Unreported | Observed.Failed _) -> Refresh_current
 
 let turn_retry_draft ~keeper_id t = List.assoc_opt keeper_id t.turn_retry_drafts
 

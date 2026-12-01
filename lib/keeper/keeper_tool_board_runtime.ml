@@ -97,6 +97,7 @@ let bind_board_identity ~keeper_name board_name args =
 
 let handle_board_name_with_outcome
       ~(meta : keeper_meta)
+      ~turn_ref
       ~(result_projection : Tool_output.model_projection)
       ~(board_name : Tool_name.Board_name.t)
       ~(args : Yojson.Safe.t)
@@ -160,10 +161,13 @@ let handle_board_name_with_outcome
            args)
     in
     Log.Keeper.debug "board_args: %s" (Yojson.Safe.pretty_to_string board_args);
+    let post_origin =
+      Option.map (fun turn_ref ->
+        Board.keeper_authored_origin ~source:keeper_source ~turn_ref ()) turn_ref
+    in
     let result =
-      Board_tool_dispatch.handle_tool ~reader
-        ~result_boundary
-        (Tool_name.Board_name.to_string Tool_name.Board_name.Board_post)
+      Board_tool_dispatch.handle_tool ?post_origin ~reader
+        ~result_boundary keeper_source
         board_args
     in
     let disposition = Tool_result.string_of_disposition result in
@@ -192,13 +196,14 @@ let handle_board_name_with_outcome
 
 let handle_board_tool_with_outcome
       ~(meta : keeper_meta)
+      ~turn_ref
       ~(result_projection : Tool_output.model_projection)
       ~(name : string)
       ~(args : Yojson.Safe.t)
   =
   match Tool_name.Board_name.of_string name with
   | Some board_name ->
-    handle_board_name_with_outcome ~meta ~result_projection ~board_name ~args
+    handle_board_name_with_outcome ~meta ~turn_ref ~result_projection ~board_name ~args
   | None ->
     Keeper_tool_execution.failure
       ~class_:Tool_result.Policy_rejection
@@ -206,5 +211,5 @@ let handle_board_tool_with_outcome
 ;;
 
 let handle_board_tool ~meta ~result_projection ~name ~args =
-  (handle_board_tool_with_outcome ~meta ~result_projection ~name ~args).raw_output
+  (handle_board_tool_with_outcome ~meta ~turn_ref:None ~result_projection ~name ~args).raw_output
 ;;

@@ -478,6 +478,7 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_tool_board_runtime.handle_board_tool_with_outcome
          ~meta:ctx.meta
+         ~turn_ref:ctx.turn_ref
          ~result_projection:(result_projection_for ctx descriptor)
          ~name
          ~args)

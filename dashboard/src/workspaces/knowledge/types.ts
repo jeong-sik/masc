@@ -108,6 +108,7 @@ export interface BoardPostItem {
   readonly title: string
   readonly body: string
   readonly author: string
+  readonly originatingTurn: string | null
   readonly hearth: string | null
   readonly postKind: 'direct' | 'automation' | 'system' | null
   readonly visibility: string | null
@@ -397,6 +398,7 @@ export function decodeBoardPost(raw: unknown): BoardPostItem | null {
     title,
     body,
     author,
+    originatingTurn: isRecord(raw.origin) ? asNonEmptyString(raw.origin.turn_ref) : null,
     hearth,
     postKind,
     visibility: asNonEmptyString(raw.visibility),

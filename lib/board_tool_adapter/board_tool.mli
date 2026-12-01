@@ -95,6 +95,7 @@ val tools : Masc_domain.tool_schema list
 (** {1 Board dispatcher} *)
 
 val handle_tool :
+  ?post_origin:Masc_board_handlers.Board.post_origin ->
   reader:Masc_board_handlers.Board_access.reader ->
   result_boundary:Tool_output.result_boundary -> string -> Yojson.Safe.t -> Tool_result.result
 (** Routes [name] to the matching internal handler.

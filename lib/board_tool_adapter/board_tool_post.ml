@@ -130,7 +130,7 @@ let parse_and_promote_attachment_ids ~base_path args : (string list, string) res
   | Some _ -> Error "attachment_ids must be an array of canonical att_<64hex> strings"
 ;;
 
-let handle_post_create ~tool_name ~start_time args : Tool_result.result =
+let handle_post_create ?origin ~tool_name ~start_time args : Tool_result.result =
   let progress = ref Before_creation in
   try
   match Board_tool_attachment.parse_args args with
@@ -233,6 +233,7 @@ let handle_post_create ~tool_name ~start_time args : Tool_result.result =
              ~ttl_hours
              ?hearth
              ?thread_id
+             ?origin
              ~attachment_ids
              ()
          with

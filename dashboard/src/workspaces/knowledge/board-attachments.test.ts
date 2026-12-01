@@ -79,6 +79,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
       title: '스크린샷 보고',
       body: '아래 이미지를 참고하세요.',
       author: 'keeper-a',
+      origin: { turn_ref: 'board-origin-trace#19' },
       hearth: 'design',
       post_kind: 'direct',
       is_signal: true,
@@ -153,6 +154,9 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     await waitFor(() => {
       expect(view.container.querySelector(`[data-attachment-id="${ATT_POST.attachment_id}"]`)).not.toBeNull()
     })
+
+    expect(view.getAllByText('Keeper 턴').map((badge) => badge.getAttribute('title')))
+      .toEqual(['board-origin-trace#19', 'board-origin-trace#19'])
 
     // Open Create Post form, attach an image via paste
     fireEvent.click(view.getByRole('button', { name: '+ 새 글' }))

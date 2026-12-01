@@ -104,6 +104,10 @@ function decodeCommentPageInfo(raw: unknown): BoardCommentPageInfo | null {
   }
 }
 
+function renderOriginatingTurn(turn: string | null) {
+  return turn ? html`<span class="kn-badge kn-badge--info" title=${turn}>Keeper 턴</span>` : null
+}
+
 function renderAudienceBadges(audience: BoardAudience | null | undefined, compact = false) {
   if (!audience) return null
   if (audience.kind === 'targets' && audience.targets.length > 0) {
@@ -1051,6 +1055,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         </div>
         <div class="kn-row-meta">
           <${KeeperBadge} id=${p.author} size="sm" />
+          ${renderOriginatingTurn(p.originatingTurn)}
           <span class="tnum">▲ ${p.votes}</span>
           <span class="tnum">💬 ${p.commentCount}</span>
           ${p.attachments.length > 0 && html`<span class="tnum" aria-label=${`첨부 ${p.attachments.length}개`}>📎 ${p.attachments.length}</span>`}
@@ -1298,6 +1303,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             <div class="kn-min-w-0">
               <div class="kn-row-meta">
                 <${KeeperBadge} id=${activePost.author} size="sm" />
+                ${renderOriginatingTurn(activePost.originatingTurn)}
                 ${activePost.hearth && html`<span class="kn-badge">#${activePost.hearth}</span>`}
                 ${renderAudienceBadges(activePost.audience)}
                 ${activePost.pinned && html`<span class="kn-badge kn-badge--info">Pinned</span>`}

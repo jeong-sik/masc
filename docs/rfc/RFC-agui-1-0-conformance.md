@@ -294,10 +294,11 @@ related: []
 - 끊긴 item: projection 은 응답마다 열린 message·tool call·reasoning 을 들고 있다가 닫는다.
   - 닫는 때: 턴 끝(`masc.KEEPER_TURN_FINISHED`·`_FAILED` 앞), provider 재시도(`masc.KEEPER_PROVIDER_RETRY` 앞), run 끝 앞.
     - 끝이 journal 에 남지 않은 턴의 item 은 다음 `RUN_STARTED` 앞에서 닫는다. 그 item 은 앞 턴의 것이라 새 턴 안에서 닫지 않는다.
+      - 다음 턴 없이 run 이 끝나면(재시작이 큐로 되돌린 operation 의 취소) run 끝 앞에서 닫는다(`operation_run_close`).
     - 다른 응답의 글이나 thinking 이 오면 열린 message·reasoning 을 먼저 닫는다. block 의 `masc.KEEPER_CONTENT_BLOCK_STOP` 은 그 block 의 reasoning 을 닫는다. journal 의 `Text_message_end` 는 열린 message 를 닫는다.
     - 닫는 순서는 reasoning, message, tool call(시작한 순서)이다.
-    - Owner 가 settle 때 journal 에 쓴 오류는 재생이 그 seq 에 내는 frame 을 journal 에서 다시 읽어 보낸다. 닫는 `_END` 들과 `RUN_ERROR` 가 live·observer·재생에서 같은 위치를 가진다(`synthesize_wire_terminal_on_settle`).
-      - journal 을 다시 읽지 못해 그 seq 의 frame 이 없으면, 다시 붙는 client 가 받는 것과 같은 기록으로 만든 위치 없는 `RUN_ERROR` 를 보낸다(`operation_terminal_after_replay`).
+    - Owner 가 settle 때 journal 에 쓴 오류는 재생이 그 seq 에 내는 frame 을 journal 에서 다시 읽어 보낸다. 닫는 `_END` 들과 `masc.KEEPER_TURN_FAILED` 가 live·observer·재생에서 같은 위치를 가진다(`publish_settled_operation`). 그 뒤의 `RUN_ERROR` 는 기록에서 만들고 위치가 없다.
+      - journal 을 다시 읽지 못하면 그 seq 의 frame 도, run 끝 앞의 `_END` 도 없이 기록의 끝만 간다.
   - 재시도 뒤 item 은 앞과 다른 id 를 쓴다. runtime attempt 재시도는 새 scope 에서 item 을 연다. provider 요청 재시도는 진행이 없으면 새 scope 로 넘어가고, 진행이 있으면 그 scope 를 막는다(위 「겹치지 않는 근거」). 그래서 runtime attempt 를 id 에 넣지 않는다.
 - `snapshot`: `TOOL_CALL_ARGS` 는 `delta` 만 싣는다(Q5). projection 이 열린 call 마다 지금까지 보낸 인자 글을 들고, provider 의 snapshot 을 셋으로 나눈다.
   - 보낸 글과 같다: frame 을 내지 않는다. Gemini 가 같은 값을 다시 보내는 경우다.

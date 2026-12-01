@@ -198,6 +198,25 @@ type host_tool_grant =
         picture and answers with its path, and the file is read into
         [media_outputs]. Another ACP host names tools without Grok's
         structured name, so it gets {!No_host_tool}. *)
+
+(** How an ACP host started for a run is set up. *)
+type acp_host =
+  { grok_host_use : Runtime_grok_home.host_use
+      (** What a Grok Build host's agent profile offers; other drivers
+          ignore it. *)
+  ; permission_policy : Runtime_acp_client.permission_policy
+      (** How the run's prompt answers the host's permission requests. *)
+  }
+
+val acp_host : driver:Runtime_acp_client.driver -> host_tool_grant -> acp_host
+(** Both fields come from one match. {!Host_image_generation} on Grok Build
+    gets {!Runtime_grok_home.Image_generation}, whose profile offers
+    [image_gen] alone, and {!Runtime_acp_client.Allow_host_image_generation},
+    which admits it. Every other pair gets {!Runtime_grok_home.Answer_only}
+    and {!Runtime_acp_client.Deny_all}: the host keeps its own tools, because
+    what it does with an empty list was not measured, and every call it asks
+    about is refused. *)
+
 type failure =
   | Missing_reply
       (** The provider turn completed without an assistant message required by this consumer. *)

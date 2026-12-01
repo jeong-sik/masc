@@ -446,8 +446,7 @@ let with_wiki_lock ~tool_name ~start_time ctx f : Tool_result.result =
    reported as one: the caller learns that the page changed and which file did
    not follow. *)
 let media_refs_of_body ~base_path body =
-  let media_refs = Wiki_link.page_media_refs body in
-  media_refs, Workspace_media.known_missing ~base_path media_refs
+  Wiki_link.page_media_references body |> Workspace_media.check_references ~base_path
 
 let write_page ~tool_name ~start_time ctx ~path ~content ~body ~action ~revision ~page
     ~(author : Line.t) ~(note : Line.t) ~written

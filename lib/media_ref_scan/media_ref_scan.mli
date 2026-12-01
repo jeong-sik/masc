@@ -12,16 +12,23 @@ val obsidian_media_scheme : string
 val is_valid_media_token : string -> bool
 (** [true] iff [token] is a valid 64-char lowercase hex SHA-256 digest. *)
 
-val parse_media_token : string -> string option
-(** Parse either canonical [att_<64-hex>] or bare [<64-hex>] into the
-    normalized 64-char lowercase hex SHA-256 digest. *)
+type reference =
+  | Attachment of string
+  | Media_alias of string
+(** An explicit attachment ID or a bare media alias, each carrying its SHA-256. *)
 
-val parse_attachment_id_token : string -> string option
-(** Parse strictly canonical [att_<64-hex>] into the normalized 64-char
-    lowercase hex SHA-256 digest. *)
+val reference_sha256 : reference -> string
+val reference_digests : reference list -> string list
+(** Sorted, deduplicated SHA-256 digests. *)
 
-val strip_url_query : string -> string
-(** Return the substring before the first ['?'], or the full string if absent. *)
+val parse_attachment_reference : string -> reference option
+(** Parse an explicit [att_<64-hex>] attachment ID. *)
+
+val parse_media_reference : string -> reference option
+(** Parse an explicit attachment ID or a bare [<64-hex>] media token. *)
+
+val strip_url_suffix : string -> string
+(** Return the path before the first query or fragment delimiter. *)
 
 val blank_code_spans : string -> string
 (** Replace backtick-delimited inline code spans on a single line with spaces
@@ -45,22 +52,15 @@ val split_obsidian_scheme_payload :
 (** Split a trimmed Obsidian target on the first [':'], trimming both scheme
     and payload to stay in lockstep with Dashboard [parseObsidianEmbed]. *)
 
-val extract_url_media_refs : string -> string list -> string list
-(** Scan [text] for boundary-delimited [/api/v1/attachments/att_<64-hex>]
-    (with optional query params) and legacy [/api/v1/media/<64-hex>] (or
-    [att_<64-hex>]) tokens, prepending normalized 64-hex digests onto [acc]. *)
-
-val extract_obsidian_media_refs : string -> string list -> string list
-(** Scan an unquoted Markdown line for [![[media:att_<64-hex>]]] or legacy
-    [![[media:<64-hex>]]] embeds (with trimmed scheme/target) and prepend
-    normalized 64-hex digests onto [acc]. *)
-
 val blank_html_comments_and_scripts : string -> string
 (** Blank HTML comments ([<!-- ... -->]) and [<script>...</script>] blocks with
     spaces while preserving [<style>] blocks so CSS
     [url(/api/v1/attachments/att_<sha256>)] and [url(/api/v1/media/<sha256>)]
     references are discovered and commented [<script>] tags do not swallow
     subsequent HTML. *)
+
+val extract_markdown_media_references : string -> reference list
+(** Scan Markdown media links and embeds outside code, preserving reference kind. *)
 
 val extract_markdown_media_refs : string -> string list
 (** Extract sorted, deduplicated 64-hex workspace media digests from Markdown

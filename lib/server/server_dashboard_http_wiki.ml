@@ -322,16 +322,18 @@ let link_to_json ~graph (link : Wiki_link.link) =
     ]
 ;;
 
-let embed_to_json ~graph ~media_exists ~artifact_exists (embed : Wiki_link.embed) =
+let embed_to_json ~graph ~base_path ~artifact_exists (embed : Wiki_link.embed) =
   let target_kind, target_name, exists, extra =
     match embed.target with
-    | Wiki_link.Media_embed sha256 ->
-      let exists_opt =
-        match media_exists sha256 with
-        | Ok present -> Some present
-        | Error _ -> None
+    | Wiki_link.Media_embed reference ->
+      let exists, path =
+        match Workspace_media.resolve_path ~base_path reference with
+        | Ok (Some path) -> Some true, Some path
+        | Ok None -> Some false, None
+        | Error _ -> None, None
       in
-      "media", sha256, exists_opt, []
+      "media", Workspace_media.sha256 reference, exists,
+      [ "path", Json_util.string_opt_to_json path ]
     | Wiki_link.Wiki_embed slug -> "wiki", slug, Some (Wiki_graph.file_exists graph slug), []
     | Wiki_link.Artifact_embed id ->
       let exists_opt =
@@ -948,7 +950,7 @@ let get_page_json ?now ~base_path ~slug () =
                  ; ( "embeds"
                    , `List
                        (List.map
-                          (embed_to_json ~graph ~media_exists ~artifact_exists)
+                          (embed_to_json ~graph ~base_path ~artifact_exists)
                           p.embeds) )
                  ; "media_refs", `List (List.map (fun s -> `String s) media_refs)
                  ; "backlinks", `List (List.map (fun s -> `String s) backlinks)
@@ -1240,9 +1242,9 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                                     ; "revision", `Int next_rev
                                     ]
                                   ();
-                                let media_refs = Wiki_link.page_media_refs body in
-                                let missing_media_refs =
-                                  Workspace_media.known_missing ~base_path media_refs
+                                let media_refs, missing_media_refs =
+                                  Wiki_link.page_media_references body
+                                  |> Workspace_media.check_references ~base_path
                                 in
                                 let media_warning =
                                   match missing_media_refs with
@@ -1366,9 +1368,9 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                               ~dataset:"wiki"
                               ~extra:[ "slug", `String valid_slug; "revision", `Int 1 ]
                               ();
-                            let media_refs = Wiki_link.page_media_refs body in
-                            let missing_media_refs =
-                              Workspace_media.known_missing ~base_path media_refs
+                            let media_refs, missing_media_refs =
+                              Wiki_link.page_media_references body
+                              |> Workspace_media.check_references ~base_path
                             in
                             let media_warning =
                               match missing_media_refs with

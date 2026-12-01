@@ -238,8 +238,13 @@ type wiki_outgoing_link = {
   line : int;
 }
 
+type wiki_media =
+  | Media_ready of { path : string }
+  | Media_missing
+  | Media_unavailable
+
 type wiki_embed_target =
-  | Embed_media of { sha256 : string; exists : bool option }
+  | Embed_media of { sha256 : string; media : wiki_media }
       (** [exists] is [None] when the server could not read the attachment
           metadata. *)
   | Embed_wiki of { slug : string; exists : bool }

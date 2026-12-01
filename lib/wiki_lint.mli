@@ -95,7 +95,7 @@ val subject : finding -> string
 (** The page (or file) the finding is about. *)
 
 val run :
-  ?media_exists:(string -> (bool, string) result) ->
+  ?media_exists:(Workspace_media.reference -> (bool, string) result) ->
   ?artifact_exists:(string -> (bool, string) result) ->
   Wiki_graph.t ->
   log:Wiki_log.t ->

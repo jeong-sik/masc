@@ -312,7 +312,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     expect(rawImgHtml).toContain(`data-masc-media-src="${path}"`)
     expect(rawImgHtml).toContain(`data-masc-media-alt="Raw"`)
 
-    const malformed = renderMarkdown('![bad](/api/v1/media/not-64-hex)')
+    const malformed = renderMarkdown(`![bad](${path}extra#preview)`)
     expect(malformed).not.toContain('<img')
     expect(malformed).toContain('masc-embed-invalid')
   })
@@ -407,7 +407,9 @@ describe('MarkdownContent workspace media & rich embeds', () => {
   })
 
   it('draws a 640px thumbnail for an attachment but opens the lightbox on the original image', async () => {
-    const path = `/api/v1/attachments/att_${'d'.repeat(64)}`
+    const base = `/api/v1/attachments/att_${'d'.repeat(64)}`
+    const path = `${base}?download=inline#preview`
+    const thumbnail = `${base}?download=inline&max_px=640#preview`
     let blobSeq = 0
     vi.stubGlobal('URL', Object.assign(URL, {
       createObjectURL: vi.fn(() => `blob:md-att-${++blobSeq}`),
@@ -436,7 +438,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       await waitFor(() => {
         expect(container.querySelector('.masc-media-img')?.getAttribute('src')).toBe('blob:md-att-1')
       })
-      expect(fetched()).toEqual([`${window.location.origin}${path}?max_px=640`])
+      expect(fetched()).toEqual([`${window.location.origin}${thumbnail}`])
 
       // The first original fetch fails: the lightbox says so instead of showing the thumbnail.
       fireEvent.click(container.querySelector<HTMLButtonElement>('.masc-media-trigger')!)
@@ -453,7 +455,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         expect(dialog()?.querySelector('img')?.getAttribute('src')).toBe('blob:md-att-2')
       })
       expect(fetched()).toEqual([
-        `${window.location.origin}${path}?max_px=640`,
+        `${window.location.origin}${thumbnail}`,
         `${window.location.origin}${path}`,
         `${window.location.origin}${path}`,
       ])

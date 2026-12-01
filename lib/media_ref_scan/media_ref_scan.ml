@@ -1,22 +1,43 @@
 let obsidian_media_scheme = "media"
 let is_valid_media_token token = Attachment_store.is_valid_sha256 token
 
-let parse_media_token raw =
-  match Attachment_store.parse_id_or_sha256 raw with
-  | Ok sha256 -> Some sha256
-  | Error _ -> None
+type reference =
+  | Attachment of string
+  | Media_alias of string
+
+let reference_sha256 = function
+  | Attachment sha256 | Media_alias sha256 -> sha256
 ;;
 
-let parse_attachment_id_token raw =
+let reference_digests references =
+  List.map reference_sha256 references |> List.sort_uniq String.compare
+;;
+
+let parse_attachment_reference raw =
   match Attachment_store.parse_id raw with
-  | Ok sha256 -> Some sha256
+  | Ok sha256 -> Some (Attachment sha256)
   | Error _ -> None
 ;;
 
-let strip_url_query url =
-  match String.index_opt url '?' with
-  | Some idx -> String.sub url 0 idx
-  | None -> url
+let parse_media_reference raw =
+  match parse_attachment_reference raw with
+  | Some _ as reference -> reference
+  | None when is_valid_media_token raw -> Some (Media_alias raw)
+  | None -> None
+;;
+
+let is_url_suffix_delimiter = function
+  | '?' | '#' -> true
+  | _ -> false
+;;
+
+let strip_url_suffix url =
+  let rec path_end index =
+    if index = String.length url then url
+    else if is_url_suffix_delimiter url.[index] then String.sub url 0 index
+    else path_end (index + 1)
+  in
+  path_end 0
 ;;
 
 let backtick_run_end text from =
@@ -153,8 +174,8 @@ let is_url_start_boundary = function
 ;;
 
 let is_url_end_boundary = function
-  | '?' | ')' | '>' | '"' | '\'' | ']' | '|' | ' ' | '\t' | '\n' | '\r' | ',' | ';' -> true
-  | _ -> false
+  | ')' | '>' | '"' | '\'' | ']' | '|' | ' ' | '\t' | '\n' | '\r' | ',' | ';' -> true
+  | next -> is_url_suffix_delimiter next
 ;;
 
 let scan_prefixed_url_refs ~prefix ~parse_token ~token_lengths text acc =
@@ -167,7 +188,7 @@ let scan_prefixed_url_refs ~prefix ~parse_token ~token_lengths text acc =
       if token_end <= len && (token_end = len || is_url_end_boundary text.[token_end])
       then (
         match parse_token (String.sub text token_start tlen) with
-        | Some sha256 -> Some sha256
+        | Some _ as reference -> reference
         | None -> try_lengths token_start rest)
       else try_lengths token_start rest
   in
@@ -184,7 +205,7 @@ let scan_prefixed_url_refs ~prefix ~parse_token ~token_lengths text acc =
           if start_ok
           then (
             match try_lengths token_start token_lengths with
-            | Some sha256 -> sha256 :: acc
+            | Some reference -> reference :: acc
             | None -> acc)
           else acc
         in
@@ -193,25 +214,25 @@ let scan_prefixed_url_refs ~prefix ~parse_token ~token_lengths text acc =
   scan 0 acc
 ;;
 
-let extract_url_media_refs text acc =
+let extract_url_media_references text acc =
   let att_id_len = String.length Attachment_store.id_prefix + 64 in
   let acc =
     scan_prefixed_url_refs
       ~prefix:Attachment_store.url_prefix
-      ~parse_token:parse_attachment_id_token
+      ~parse_token:parse_attachment_reference
       ~token_lengths:[ att_id_len ]
       text
       acc
   in
   scan_prefixed_url_refs
     ~prefix:Masc_network_defaults.media_path_prefix
-    ~parse_token:parse_media_token
+    ~parse_token:parse_media_reference
     ~token_lengths:[ att_id_len; 64 ]
     text
     acc
 ;;
 
-let extract_obsidian_media_refs line acc =
+let extract_obsidian_media_references line acc =
   let open_tok = "![[" in
   let open_len = String.length open_tok in
   let len = String.length line in
@@ -231,8 +252,8 @@ let extract_obsidian_media_refs line acc =
            let acc =
              match split_obsidian_scheme_payload target with
              | `Qualified (scheme, payload) when String.equal scheme obsidian_media_scheme ->
-               (match parse_media_token payload with
-                | Some sha256 -> sha256 :: acc
+               (match parse_media_reference payload with
+                | Some reference -> reference :: acc
                 | None -> acc)
              | `Bare _ | `Qualified _ -> acc
            in
@@ -324,18 +345,25 @@ let blank_html_comments_and_scripts html =
   Bytes.to_string bytes
 ;;
 
-let extract_markdown_media_refs content =
+let markdown_media_references content =
   fold_unquoted_lines
     (fun ~line_no:_ line acc ->
-       let acc = extract_url_media_refs line acc in
-       extract_obsidian_media_refs line acc)
+       let acc = extract_url_media_references line acc in
+       extract_obsidian_media_references line acc)
     content
-  |> List.sort_uniq String.compare
+;;
+
+let extract_markdown_media_references content =
+  markdown_media_references content |> List.sort_uniq compare
+;;
+
+let extract_markdown_media_refs content =
+  markdown_media_references content |> reference_digests
 ;;
 
 let extract_html_media_refs content =
-  extract_url_media_refs (blank_html_comments_and_scripts content) []
-  |> List.sort_uniq String.compare
+  extract_url_media_references (blank_html_comments_and_scripts content) []
+  |> reference_digests
 ;;
 
 (* Attachment GC reads raw store bytes, while a reader resolves the decoded

@@ -48,9 +48,15 @@ export function attachmentUrlForId(id: string): string {
   return `${WORKSPACE_ATTACHMENT_PREFIX}${encodeURIComponent(id)}`
 }
 
-export function stripPathQuery(path: string): string {
-  const q = path.indexOf('?')
-  return q >= 0 ? path.slice(0, q) : path
+function splitMediaUrl(path: string) {
+  const fragmentStart = path.indexOf('#')
+  const beforeFragment = fragmentStart >= 0 ? path.slice(0, fragmentStart) : path
+  const queryStart = beforeFragment.indexOf('?')
+  return {
+    pathname: queryStart >= 0 ? beforeFragment.slice(0, queryStart) : beforeFragment,
+    query: queryStart >= 0 ? beforeFragment.slice(queryStart + 1) : '',
+    fragment: fragmentStart >= 0 ? path.slice(fragmentStart) : '',
+  }
 }
 
 export function hasWorkspaceMediaPrefix(value: unknown): value is string {
@@ -66,14 +72,14 @@ export function containsWorkspaceMediaRef(text: string): boolean {
 
 export function isWorkspaceAttachmentPath(value: unknown): value is string {
   if (typeof value !== 'string' || !value.startsWith(WORKSPACE_ATTACHMENT_PREFIX)) return false
-  const pathname = stripPathQuery(value)
+  const { pathname } = splitMediaUrl(value)
   const id = pathname.slice(WORKSPACE_ATTACHMENT_PREFIX.length)
   return isWorkspaceAttachmentId(id)
 }
 
 export function isLegacyWorkspaceMediaPath(value: unknown): value is string {
   if (typeof value !== 'string' || !value.startsWith(WORKSPACE_MEDIA_PREFIX)) return false
-  const pathname = stripPathQuery(value)
+  const { pathname } = splitMediaUrl(value)
   const token = pathname.slice(WORKSPACE_MEDIA_PREFIX.length)
   return isWorkspaceMediaSha256(token) || isWorkspaceAttachmentId(token)
 }
@@ -94,17 +100,17 @@ export function workspaceAttachmentPath(idOrSha256: string): string | null {
 
 export function extractAttachmentIdFromPath(value: unknown): string | null {
   if (!isWorkspaceAttachmentPath(value)) return null
-  return stripPathQuery(value).slice(WORKSPACE_ATTACHMENT_PREFIX.length)
+  return splitMediaUrl(value).pathname.slice(WORKSPACE_ATTACHMENT_PREFIX.length)
 }
 
 export function extractWorkspaceMediaSha256(value: unknown): string | null {
   if (typeof value !== 'string') return null
   if (isWorkspaceAttachmentPath(value)) {
-    const id = stripPathQuery(value).slice(WORKSPACE_ATTACHMENT_PREFIX.length)
+    const id = splitMediaUrl(value).pathname.slice(WORKSPACE_ATTACHMENT_PREFIX.length)
     return id.slice(4)
   }
   if (isLegacyWorkspaceMediaPath(value)) {
-    const token = stripPathQuery(value).slice(WORKSPACE_MEDIA_PREFIX.length)
+    const token = splitMediaUrl(value).pathname.slice(WORKSPACE_MEDIA_PREFIX.length)
     return token.startsWith('att_') ? token.slice(4) : token
   }
   return null
@@ -118,14 +124,13 @@ export function appendAttachmentQuery(
     (entry): entry is [string, string | number] => entry[1] !== undefined && entry[1] !== null && entry[1] !== '',
   )
   if (entries.length === 0) return path
-  const qIdx = path.indexOf('?')
-  const base = qIdx >= 0 ? path.slice(0, qIdx) : path
-  const search = new URLSearchParams(qIdx >= 0 ? path.slice(qIdx + 1) : '')
+  const { pathname, query, fragment } = splitMediaUrl(path)
+  const search = new URLSearchParams(query)
   for (const [k, v] of entries) {
     search.set(k, String(v))
   }
   const qs = search.toString()
-  return qs ? `${base}?${qs}` : base
+  return `${pathname}?${qs}${fragment}`
 }
 
 /**

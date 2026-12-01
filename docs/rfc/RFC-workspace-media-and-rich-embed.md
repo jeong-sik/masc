@@ -57,8 +57,8 @@ This RFC specifies a single non-duplicating layer stack on top of `Attachment_st
     - `/api/v1/attachments/att_<64hex>` (with optional query parameters such as `?max_px=640`, stripped before token validation),
     - legacy `/api/v1/media/<64hex>` and `/api/v1/media/att_<64hex>`,
     - Obsidian `![[media:att_<64hex>|caption]]` and `![[media:<64hex>|caption]]`.
-  - Normalized internal token for `Media_embed`, `media_refs`, and existence lookup is the bare 64-character lowercase hexadecimal SHA-256 (`Attachment_store.parse_id_or_sha256`).
-  - Media existence at the server/tool edge checks `Attachment_store.get_meta_by_sha256` first and falls back to `Keeper_chat_media_store.file_path_of_token` only when absent, matching `server_routes_http_routes_voice.ml`.
+  - `Media_embed` distinguishes explicit attachment IDs from bare media aliases. The `media_refs` inventory still records normalized SHA-256 digests for reachability.
+  - `Workspace_media` checks attachment metadata first. Only a bare alias with absent metadata can resolve to a historical keeper media file. Wiki detail projects the resolved content route in `path` beside `exists`. Both fields are null on a metadata lookup error. The content route authorizes the eventual read.
 
 ## 4. Attachment GC Reachability Coverage (`Tool_blob_maintenance`, `Tool_blob_sweep`, `Server_tool_blob_scope`)
 
@@ -85,17 +85,17 @@ All embed forms are skipped inside fenced code blocks (backtick or tilde fences)
   - Wiki embed: `![[wiki:<slug>]]` or `![[wiki:<slug>|label]]` (bare `![[<slug>|label]]` accepted when no `:` is present)
   - Artifact embed: `![[artifact:<id>]]` or `![[artifact:<id>|label]]`
 - **Strict parsing rules** (optional label splits on the first `|`, trimmed; empty label becomes `None`):
-  1. `![[media:<raw>]]` -> `Media_embed sha256` if `Attachment_store.parse_id_or_sha256 raw = Ok sha256`, else `Invalid_embed { kind = Embed_media; raw }`.
+  1. `![[media:<raw>]]` -> `Media_embed (Attachment sha256)` for an explicit `att_<64hex>` ID, `Media_embed (Media_alias sha256)` for a bare digest, or `Invalid_embed { kind = Embed_media; raw }`.
   2. `![[wiki:<raw>]]` or bare `![[<raw>]]` -> `Wiki_embed slug` if `Wiki_page_name.validate_page_name raw = Ok slug`, else `Invalid_embed { kind = Embed_wiki; raw }`.
   3. `![[artifact:<raw>]]` -> `Artifact_embed id` if `Published_artifact.valid_id raw` (`^artifact-[0-9a-f]{32}$`), else `Invalid_embed { kind = Embed_artifact; raw }`.
   4. `![[<scheme>:<raw>]]` for any other `<scheme>` -> `Unsupported_embed { scheme; raw }`.
-  5. `![alt](/api/v1/attachments/<raw>)` or `![alt](/api/v1/media/<raw>)` -> `Media_embed sha256` (syntax `Markdown_media`, label from trimmed non-empty `alt`) when `raw` (before optional `?query`) passes `parse_id_or_sha256`, else `Invalid_embed { kind = Embed_media; raw }`. Non-workspace `![alt](...)` remains ignored by the wiki link/embed graph.
+  5. Markdown images on `/api/v1/attachments/` require an explicit attachment ID. Images on `/api/v1/media/` use the same token grammar as Obsidian media embeds. The parser validates the token before any `?query` and takes the label from trimmed non-empty `alt`. A malformed workspace token is `Invalid_embed`. The wiki link/embed graph skips images on other routes.
 
 ### 5.2 OCaml Types (`Media_ref_scan`, `Wiki_link`, `Wiki_graph`, `Wiki_lint`, `Published_artifact`)
 
-- Cycle-free leaf scanner `lib/media_ref_scan.{ml,mli}` shared by `Wiki_link` and `Published_artifact`:
+- Cycle-free leaf scanner `lib/media_ref_scan/` shared by `Wiki_link` and `Published_artifact`:
   - Provides Markdown fence/code-span blanking, Obsidian embed splitting, and HTML comment + `<script>` blanking (preserving `<style>` CSS `url(...)`).
-  - Extracts normalized 64-hex SHA-256 tokens from `/api/v1/attachments/att_<64hex>` (with optional query), `/api/v1/media/<64hex>` (or `att_<64hex>`), and `![[media:...]]`.
+  - Preserves typed references for Wiki write warnings, including ordinary Markdown links. Its digest projection extracts normalized SHA-256 tokens from `/api/v1/attachments/att_<64hex>` (with optional query), `/api/v1/media/<64hex>` (or `att_<64hex>`), and `![[media:...]]`.
 - `Wiki_link`:
   - `Wiki_link.extract` skips `![[...]]` so existing `outgoing_links` stays within the 9 closed kinds decoded by `lib/masc_tui/protocol/wire_knowledge.ml`.
   - Adds `embed_kind`, `embed_target`, `embed_syntax`, `embed`, and `extract_embeds : string -> embed list`.
@@ -103,7 +103,7 @@ All embed forms are skipped inside fenced code blocks (backtick or tilde fences)
   - Stores `embeds` per readable page and counts `Wiki_embed slug` alongside `Page slug` in `incoming` (excluding self-embeds) so transcluded pages are not flagged as `Orphan`.
 - `Wiki_lint`:
   - Adds `Broken_media_embed`, `Broken_wiki_embed`, `Broken_artifact_embed`, `Invalid_embed`, and `Unsupported_embed` to `Wiki_lint.finding`, updating `Wiki_lint_report` and `config/tools/masc_wiki_lint.toml` in lockstep.
-  - Parameterized by pure `?media_exists:(string -> bool)` and `?artifact_exists:(string -> (bool, string) result)` so store I/O errors are never misreported as `Broken_artifact_embed`.
+  - Parameterized by pure `?media_exists:(Workspace_media.reference -> (bool, string) result)` and `?artifact_exists:(string -> (bool, string) result)` so store I/O errors are never misreported as `Broken_artifact_embed`.
 - `Published_artifact` & `Published_artifact_store`:
   - Keeps `Published_artifact.revision` disk fields unchanged.
   - Adds `Published_artifact.extract_media_refs : format -> string -> string list` and `Published_artifact_store.exists : base_path:string -> id:string -> (bool, error) result`.

@@ -1165,7 +1165,7 @@ let make_stream_projection
     Hashtbl.create 8
   in
   let closed_native_tool_ids : (string, unit) Hashtbl.t = Hashtbl.create 8 in
-  let seen_streamed_tool_media : (string, unit) Hashtbl.t = Hashtbl.create 4 in
+  let seen_streamed_tool_media : (string * string * string, unit) Hashtbl.t = Hashtbl.create 4 in
   let anonymous_native_blocks : (int * Runtime_native_tools.observation) list ref = ref [] in
   let emit_queue : Agent_core.Types.sse_event Queue.t = Queue.create () in
   let emit_draining = ref false in
@@ -1635,9 +1635,7 @@ let make_stream_projection
       in
       List.iter
         (fun (media : Acp.media_output) ->
-           let dedupe_key =
-             Printf.sprintf "%s\000%s\000%s" tool_call_id media.mime_type media.data_bytes
-           in
+           let dedupe_key = tool_call_id, media.mime_type, media.data_bytes in
            let is_new =
              Stdlib.Mutex.protect stream_mu (fun () ->
                if Hashtbl.mem seen_streamed_tool_media dedupe_key

@@ -5843,12 +5843,13 @@ let test_host_image_generation_policy () =
 ;;
 
 let test_image_update_keeps_distinct_media () =
-  let image mime bytes =
+  let image mime data =
     `Assoc [ "type", `String "image"; "mimeType", `String mime
-           ; "data", `String (Base64.encode_string bytes) ]
+           ; "data", `String data ]
   in
   let mime = "image/x-example" in
-  let first = image mime "a\000b" and second = image (mime ^ "\000a") "b" in
+  let second_mime = mime ^ "\000a" in
+  let first = image mime "YQBi" and second = image second_mime "Yg==" in
   let meta = `Assoc [ "version", `Int 1; "name", `String "image_gen"
                     ; "kind", `String "image_gen"; "namespace", `String "grok_build" ] in
   let update =
@@ -5857,13 +5858,30 @@ let test_image_update_keeps_distinct_media () =
            ; "_meta", `Assoc [ "x.ai/tool", meta ]; "content", `List [ first; second; first ] ]
   in
   match Runtime_acp_client.For_testing.parse_session_update ~driver:Grok_build update with
-  | Some (Tool_call_updated { media_outputs; _ }) ->
+  | Some (Tool_call_updated { media_outputs; _ } as event) ->
     let observed =
       List.map (fun (m : Runtime_acp_client.media_output) -> m.mime_type, m.data_bytes, m.tool_call_id)
         media_outputs
     in
     check (list (triple string string (option string))) "first observation of each exact pair"
-      [ mime, "a\000b", Some "tc-media"; (mime ^ "\000a"), "b", Some "tc-media" ] observed
+      [ mime, "a\000b", Some "tc-media"; second_mime, "b", Some "tc-media" ] observed;
+    let streamed = ref [] in
+    let on_acp_event, _, _, _, _ =
+      Keeper_acp_runtime.For_testing.project_stream_for_testing
+        ~on_event:(fun event ->
+          match[@warning "-4"] event with
+          | Agent_core.Types.ContentBlockDelta { delta = MediaDelta { media_type; source }; _ } ->
+            streamed := (media_type, source) :: !streamed
+          | _ -> ())
+        ~driver:Grok_build ~mcp_server_name:(bridge_name_of Grok_build)
+        ~model:"fixture" ~session_id:"sess-media" ~turn_count:1
+        ~native_posture:Runtime_native_tools.Native_none ~allowed_tool_names:[] ()
+    in
+    on_acp_event event;
+    on_acp_event event;
+    let source = testable Llm_provider.Types.pp_media_source ( = ) in
+    check (list (pair string source)) "live images after replaying the update"
+      [ mime, Base64 "YQBi"; second_mime, Base64 "Yg==" ] (List.rev !streamed)
   | None
   | Some (Text_delta _ | Media_output _ | Thought_delta _ | Tool_call_started _
          | Usage_updated _ | Mode_updated _ | Config_options_updated _) ->

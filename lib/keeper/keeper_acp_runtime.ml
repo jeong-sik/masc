@@ -3725,6 +3725,7 @@ let run_without_lifecycle
         in
         let projected =
           Host.host_stop_result
+            ~keeper_name
             ~runtime_id
             ~model:effective_model
             ~session_id

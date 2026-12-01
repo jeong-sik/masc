@@ -139,6 +139,7 @@ let with_run_lifecycle_events ~event_bus ~keeper_name run =
 ;;
 
 let host_stop_result
+      ~keeper_name
       ~runtime_id
       ~model
       ~session_id
@@ -171,7 +172,9 @@ let host_stop_result
        "unmapped_runtime_state". The vendor loop ran exactly one attempt to
        get here, so record that attempt the same way the in-loop terminal
        does. *)
-    let capture = Runtime_observation.create_attempt_capture ~runtime_id () in
+    let capture =
+      Runtime_observation.create_attempt_capture ~keeper_name ~runtime_id ()
+    in
     Runtime_observation.record_attempt_terminal
       capture
       ~model_id:model

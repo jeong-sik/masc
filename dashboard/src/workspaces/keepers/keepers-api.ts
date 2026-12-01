@@ -2839,6 +2839,39 @@ export function fetchKeeperMemoryFactsApi(
   )
 }
 
+function decodeKeeperMemoryCompaction(raw: unknown): KeeperMemoryOsInternalsData['compaction'] {
+  if (!isRecord(raw) || typeof raw.present !== 'boolean') {
+    throw new Error('Memory OS 응답의 compaction 상태가 올바르지 않습니다.')
+  }
+  const count = (field: string) => {
+    const value = asSafeInt(raw[field])
+    if (value === null || value < 0) {
+      throw new Error(`Memory OS 응답의 compaction.${field} 값이 올바르지 않습니다.`)
+    }
+    return value
+  }
+  const nullableText = (field: string) => {
+    const rawValue = raw[field]
+    if (rawValue === null) return null
+    const value = asStr(rawValue)
+    if (value === null) {
+      throw new Error(`Memory OS 응답의 compaction.${field} 값이 올바르지 않습니다.`)
+    }
+    return value
+  }
+  return {
+    present: raw.present,
+    epoch_count: count('epoch_count'),
+    archived_turns_count: count('archived_turns_count'),
+    anchor_bytes: count('anchor_bytes'),
+    latest_epoch_id: raw.latest_epoch_id === null ? null : count('latest_epoch_id'),
+    covers_through_turn: nullableText('covers_through_turn'),
+    archived_epochs_through: raw.archived_epochs_through === null ? null : count('archived_epochs_through'),
+    observations_count: count('observations_count'),
+    read_error: nullableText('read_error'),
+  }
+}
+
 export function fetchKeeperMemoryOsInternalsApi(
   keeper: string,
   signal?: AbortSignal,
@@ -2849,7 +2882,6 @@ export function fetchKeeperMemoryOsInternalsApi(
       signal,
       decode: (raw) => {
         const rec = isRecord(raw) ? raw : {}
-        const comp = isRecord(rec.compaction) ? rec.compaction : {}
         const canon = isRecord(rec.canonical_turns) ? rec.canonical_turns : {}
         const dig = isRecord(rec.memory_digest) ? rec.memory_digest : {}
         const molt = isRecord(rec.librarian_molt) ? rec.librarian_molt : {}
@@ -2858,17 +2890,7 @@ export function fetchKeeperMemoryOsInternalsApi(
           : []
         return {
           keeper: asStr(rec.keeper) ?? keeper,
-          compaction: {
-            present: comp.present === true,
-            epoch_count: asNum(comp.epoch_count) ?? 0,
-            archived_turns_count: asNum(comp.archived_turns_count) ?? 0,
-            anchor_bytes: asNum(comp.anchor_bytes) ?? 0,
-            latest_epoch_id: asNum(comp.latest_epoch_id),
-            verified_facts_count: asNum(comp.verified_facts_count) ?? 0,
-            decisions_count: asNum(comp.decisions_count) ?? 0,
-            open_threads_count: asNum(comp.open_threads_count) ?? 0,
-            read_error: asStr(comp.read_error),
-          },
+          compaction: decodeKeeperMemoryCompaction(rec.compaction),
           canonical_turns: {
             present: canon.present === true,
             turn_count: asNum(canon.turn_count) ?? 0,

@@ -26,7 +26,19 @@ const sourceBoundFact = (claim: string, path = 'docs/guides/operations.md') => (
   sha256: digest('e'),
 })
 
-function serveMemory(ordinary: readonly unknown[], sourceBound: readonly unknown[] = []) {
+const currentCompaction = {
+  present: true,
+  epoch_count: 1,
+  archived_turns_count: 0,
+  anchor_bytes: 0,
+  latest_epoch_id: 1,
+  observations_count: 0,
+  archived_epochs_through: null,
+  covers_through_turn: null,
+  read_error: null,
+}
+
+function serveMemory(ordinary: readonly unknown[], sourceBound: readonly unknown[] = [], compaction: unknown = currentCompaction) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     const json = (data: unknown) =>
@@ -45,7 +57,7 @@ function serveMemory(ordinary: readonly unknown[], sourceBound: readonly unknown
     if (url.includes('/memory-os-internals')) {
       return json({
         keeper: KEEPER,
-        compaction: { present: true, epoch_count: 1, archived_turns_count: 0, anchor_bytes: 0, latest_epoch_id: 1, verified_facts_count: 0, decisions_count: 0, open_threads_count: 0, read_error: null },
+        compaction,
         canonical_turns: { present: true, turn_count: 1, latest_turn_id: 't1', compaction_watermark_seq: 0, compaction_watermark_epoch: 1, history_resets_count: 0, read_error: null },
         memory_digest: { present: true, revision: 7, digest_sha256: 'abc', bytes: 64, fact_count: ordinary.length, derived_count: 0 },
         librarian_molt: { writer_kind: 'llm', writer_state: null, pending_molt: null, available_acts: [] },
@@ -101,10 +113,19 @@ describe('Keeper memory fact tables', () => {
 
   it('opens with the fact seen last on top and says so in the header', async () => {
     serveMemory([ordinaryFact('a', 'seen first', 100), ordinaryFact('b', 'seen last', 300), ordinaryFact('c', 'seen between', 200)])
-    const { table } = await openTab('Ordinary Memory Facts')
+    const { view, table } = await openTab('Ordinary Memory Facts')
 
     expect(cells(table, 'Claim').map((cell) => cell.textContent?.trim())).toEqual(['seen last', 'seen between', 'seen first'])
     expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toContain('Last seen')
+    expect(await view.findByText('archived 0 · observations 0')).toBeTruthy()
+  })
+
+  it.each([undefined, '0'])('reports a decode failure for an invalid observations count (%s)', async (observationsCount) => {
+    serveMemory([], [], { ...currentCompaction, observations_count: observationsCount })
+    const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} />`)
+
+    expect(await view.findByText(/Memory OS 내부 상태 조회 실패.*compaction\.observations_count/)).toBeTruthy()
+    expect(view.queryByRole('region', { name: 'Memory OS 내부 상태' })).toBeNull()
   })
 
   it('shows the head of a digest and keeps the whole of it as the tooltip', async () => {

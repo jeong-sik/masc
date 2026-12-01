@@ -1981,7 +1981,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/memory-os-internals')) {
         return json({
           keeper: 'code-reviewer-sister',
-          compaction: { present: true, epoch_count: 3, archived_turns_count: 45, anchor_bytes: 2048, latest_epoch_id: 3, verified_facts_count: 12, decisions_count: 4, open_threads_count: 1, read_error: null },
+          compaction: { present: true, epoch_count: 3, archived_turns_count: 45, anchor_bytes: 2048, latest_epoch_id: 3, observations_count: 12, archived_epochs_through: 2, covers_through_turn: 't45', read_error: null },
           canonical_turns: { present: true, turn_count: 60, latest_turn_id: 't60', compaction_watermark_seq: 45, compaction_watermark_epoch: 3, history_resets_count: 0, read_error: null },
           memory_digest: { present: true, revision: 9, digest_sha256: 'abc', bytes: 1024, fact_count: 12, derived_count: 2 },
           librarian_molt: { writer_kind: 'llm', writer_state: null, pending_molt: null, available_acts: ['resume'] },
@@ -2060,6 +2060,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
       expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('present: false')
+      expect(mem.container.textContent).toContain('archived 45 · observations 12 · archived through epoch 2 · covers t45')
     })
     mem.unmount()
 
@@ -3066,7 +3067,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/memory-os-internals')) {
         return json({
           keeper: 'code-reviewer-sister',
-          compaction: { present: false, epoch_count: 0, archived_turns_count: 0, anchor_bytes: 0, latest_epoch_id: null, verified_facts_count: 0, decisions_count: 0, open_threads_count: 0, read_error: 'compaction crc mismatch' },
+          compaction: { present: false, epoch_count: 0, archived_turns_count: 0, anchor_bytes: 0, latest_epoch_id: null, observations_count: 0, archived_epochs_through: null, covers_through_turn: null, read_error: 'compaction crc mismatch' },
           canonical_turns: { present: false, turn_count: 0, latest_turn_id: null, compaction_watermark_seq: null, compaction_watermark_epoch: null, history_resets_count: 0, read_error: 'canonical log truncated' },
           memory_digest: { present: true, revision: 4, digest_sha256: 'abc', bytes: 120, fact_count: 2, derived_count: 1 },
           librarian_molt: { writer_kind: 'in_process', writer_state: { state: 'stopped', stop: 'snapshot_mismatch' }, pending_molt: { kind: 'compaction' }, available_acts: ['resume'] },

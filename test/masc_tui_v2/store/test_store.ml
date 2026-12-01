@@ -13713,7 +13713,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       summary = "";
       author = "alpha";
       created_at_unix = 1_795_254_000.0;
-      body = { sha256 = "same-artifact-bytes"; bytes = 128; mime = "text/html" };
+      body = { sha256 = "sha-list-001"; bytes = 64; mime = "text/markdown" };
     }
   in
   let art_dive : Wire_knowledge.artifact_entry =
@@ -13724,7 +13724,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       summary = "";
       author = "beta";
       created_at_unix = 1_795_254_100.0;
-      body = art_list.body;
+      body = { sha256 = "sha-dive-002"; bytes = 128; mime = "text/html" };
     }
   in
   let knowledge =
@@ -13846,15 +13846,22 @@ let test_media_viewer_follows_artifact_dive_target () =
              String.equal id art_dive.id
          | _ -> false)
        (Cmd.flatten cmds_share));
+  let same_body_entry = { art_list with body = art_dive.body } in
   let other_publication =
-    { dive_detail with artifact = art_list; sharing = Some { shared = true; version = 7 } }
+    {
+      dive_detail with
+      artifact = same_body_entry;
+      sharing = Some { shared = true; version = 7 };
+    }
   in
   let m_wrong_detail =
     {
       m_with_ws with
       knowledge =
-        Knowledge_store.apply_artifact_detail ~observed_at:t1 other_publication
-          m_with_ws.knowledge;
+        m_with_ws.knowledge
+        |> Knowledge_store.apply_artifacts ~observed_at:t1 [ same_body_entry; art_dive ]
+        |> Knowledge_store.select_artifact_by_id ~id_or_sha:art_dive.id
+        |> Knowledge_store.apply_artifact_detail ~observed_at:t1 other_publication;
     }
   in
   let _, cmds_wrong_detail =

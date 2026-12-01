@@ -636,14 +636,15 @@ let test_thread_and_guild_nickname_survive_ingress () =
 
 (* A message that does not mention the bot, as the state machine would hand
    it to the ambient path under the connector policy. *)
-let plain_message ?(guild = true) ~channel_id ~message_id () =
+let plain_message ?(guild = true) ?(content = "그냥 말") ~channel_id ~message_id
+    () =
   let guild_fields = if guild then [ "guild_id", `String "G123" ] else [] in
   let payload =
     `Assoc
       ([ "id", `String message_id
        ; "type", `Int 0
        ; "channel_id", `String channel_id
-       ; "content", `String "그냥 말"
+       ; "content", `String content
        ; ( "author"
          , `Assoc
              [ "id", `String "900000000000000007"; "username", `String "operator" ] )
@@ -700,6 +701,10 @@ let test_row_stance_decides_an_unmentioned_message () =
     (route_plain_message
        ~rows:[ row ~trigger:Discord_gateway_state.All channel ]
        ~channel_id:"C123" ());
+  outcome "a passive row records it" (0, [ "9200" ])
+    (route_plain_message
+       ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
+       ~channel_id:"C123" ());
   outcome "an ignoring row records nothing" (0, [])
     (route_plain_message
        ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Ignore channel ]
@@ -714,6 +719,60 @@ let test_row_stance_decides_an_unmentioned_message () =
     (route_plain_message
        ~rows:[ row (Channel_gate_discord_binding.Server "G123") ]
        ~guild:false ~channel_id:"C123" ())
+
+(* What one unmentioned message that names the Keeper leaves behind on a row
+   with the given stance: the chat rows, how many entries the Keeper's queue
+   holds, how many lines it owes, and its recent direct lines. *)
+let stored_after_unmentioned_message ~unmentioned =
+  let rows = ref [] and queued = ref (-1) in
+  let channel = Channel_gate_discord_binding.Channel "C123" in
+  with_bound_luna ~rows:[ row ~unmentioned channel ] (fun ~base_dir ingress ->
+    G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
+      ~dispatch_for_delivery:no_turn
+      (plain_message ~content:"@luna 이건 지나가는 말" ~channel_id:"C123"
+         ~message_id:"9300" ());
+    fun () ->
+      rows := Keeper_chat_store.load ~base_dir ~keeper_name:"luna";
+      queued :=
+        (match
+           Keeper_registry_event_queue.snapshot_result ~base_path:base_dir "luna"
+         with
+         | Ok queue -> Keeper_event_queue.length queue
+         | Error detail -> fail detail));
+  let owed =
+    Keeper_world_observation_message_scope.pending_messages_of_messages
+      ~targets:[ "luna" ] !rows
+  in
+  let recent =
+    Keeper_world_observation_message_scope.recent_direct_conversation_of_messages
+      !rows
+  in
+  !rows, !queued, List.length owed, List.length recent
+
+let test_passive_row_records_and_queues_nothing () =
+  (* The [Wake] row is the control: the same message is queued, owed and
+     recent there, so the zeros below are the stance's doing. *)
+  let _, wake_queued, wake_owed, wake_recent =
+    stored_after_unmentioned_message
+      ~unmentioned:Channel_gate_discord_binding.Wake
+  in
+  check (triple int int int) "wake: queued, owed, recent" (1, 1, 1)
+    (wake_queued, wake_owed, wake_recent);
+  let rows, queued, owed, recent =
+    stored_after_unmentioned_message
+      ~unmentioned:Channel_gate_discord_binding.Passive
+  in
+  check (triple int int int) "passive: queued, owed, recent" (0, 0, 0)
+    (queued, owed, recent);
+  match rows with
+  | [ stored ] ->
+    check bool "the row is passive" true
+      (stored.Keeper_chat_store.disposition = Keeper_chat_store.Passive_row);
+    check int "the literal name is not a mention" 0
+      (List.length stored.Keeper_chat_store.mentions);
+    check (option string) "the row carries the Discord message id"
+      (Some "9300") stored.Keeper_chat_store.external_message_id
+  | other -> failf "expected one chat row, got %d" (List.length other)
 
 module Gw = Discord_gateway_state
 
@@ -998,6 +1057,8 @@ let () =
             test_ambient_own_bot_mention_reads_as_the_bound_keeper
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
+        ; test_case "a passive row records the message and queues nothing" `Quick
+            test_passive_row_records_and_queues_nothing
         ; test_case "Discord thread and guild nickname survive ingress" `Quick
             test_thread_and_guild_nickname_survive_ingress
         ] )

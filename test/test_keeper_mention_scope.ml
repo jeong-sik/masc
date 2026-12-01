@@ -493,6 +493,41 @@ let test_voice_audio_self_output_is_not_recent_context () =
     (List.map (fun (line : MS.recent_direct_line) -> line.content) lines)
 ;;
 
+let passive (message : Store.chat_message) =
+  { message with disposition = Store.Passive_row }
+
+let test_passive_rows_are_not_recent_direct_lines () =
+  (* The passive rows are newer than the direct line, so a limit applied
+     before the filter would keep only them. *)
+  let messages =
+    [ msg ~id:"direct" ~role:Store.Role.User ~ts:10.0 "direct line"
+    ; passive (msg ~id:"p1" ~role:Store.Role.User ~ts:11.0 "overheard one")
+    ; passive (msg ~id:"p2" ~role:Store.Role.User ~ts:12.0 "overheard two")
+    ]
+  in
+  check (list string) "passive rows are filtered before the limit"
+    [ "direct line" ]
+    (List.map
+       (fun (line : MS.recent_direct_line) -> line.content)
+       (MS.recent_direct_conversation_of_messages ~limit:1 messages))
+;;
+
+let test_passive_row_is_in_no_pending_lane () =
+  (* The writer gives a passive row no mention; the lanes leave one out even if
+     a stored row carries a mention or an operator speaker. *)
+  let mentioning = msg ~id:"p1" ~role:Store.Role.User "@alice overheard" in
+  let from_owner =
+    msg ~id:"p2" ~role:Store.Role.User ~speaker:owner "overheard from the operator"
+  in
+  check int "as conversation both rows are pending" 2
+    (List.length
+       (MS.pending_messages_of_messages ~targets [ mentioning; from_owner ]));
+  check int "as passive rows neither is" 0
+    (List.length
+       (MS.pending_messages_of_messages ~targets
+          [ passive mentioning; passive from_owner ]))
+;;
+
 let test_unrelated_assistant_does_not_clear_pending () =
   let lane =
     [ msg ~id:"m1" ~role:Store.Role.User "@alice a"
@@ -627,6 +662,10 @@ let () =
             test_transport_failure_does_not_clear
         ; test_case "voice_audio_self_output_not_recent_context" `Quick
             test_voice_audio_self_output_is_not_recent_context
+        ; test_case "passive_rows_are_not_recent_direct_lines" `Quick
+            test_passive_rows_are_not_recent_direct_lines
+        ; test_case "passive_row_is_in_no_pending_lane" `Quick
+            test_passive_row_is_in_no_pending_lane
         ; test_case "unrelated_assistant_does_not_clear" `Quick
             test_unrelated_assistant_does_not_clear_pending
         ; test_case "indexed historical answers and first ack" `Quick

@@ -182,12 +182,11 @@ val keeper_speaker : Keeper_identity.Keeper_id.t -> speaker
     name. *)
 
 (** What a persisted row is for. [Passive_row] marks conversation a Keeper
-    sits in but was not asked to answer. This type only records the mark: no
-    reader treats a passive row differently yet. Skipping it for turn input and
-    for the owner-direct preview is planned in RFC
-    discord-server-binding-and-passive-reading, section 2.2, and the writer
-    never gives it a mention. A row with no persisted disposition is
-    [Conversation]. *)
+    sits in but was not asked to answer. The writer never gives it a mention,
+    and {!Keeper_world_observation_message_scope} leaves it out of the pending
+    lanes and of the recent direct conversation. Transcript reads such as
+    [keeper_surface_read] return it like any other row. A row with no persisted
+    disposition is [Conversation]. *)
 type disposition = Keeper_chat_types.disposition =
   | Conversation
   | Passive_row

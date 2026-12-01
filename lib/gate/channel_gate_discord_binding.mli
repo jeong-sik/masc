@@ -11,6 +11,10 @@ type target =
 
 type unmentioned =
   | Ignore  (** A message that does not start a turn is not recorded. *)
+  | Passive
+      (** It is recorded as conversation the Keeper was not asked to answer:
+          nothing is queued and nothing wakes. The bind request does not accept
+          it yet, so only a row written into the store file can hold it. *)
   | Wake  (** It is recorded and queued for the Keeper to judge. *)
 
 type stance =

@@ -36,6 +36,10 @@ type ambient_outcome =
   | Ambient_ignored_by_binding
       (** A bound message that does not start a turn, on a binding that
           records nothing else. *)
+  | Ambient_recorded_passive
+      (** Recorded as a passive chat row: no queue entry and no wake. *)
+  | Ambient_record_failed
+      (** The passive chat row could not be written. *)
 
 type reply_outcome =
   | Reply_empty

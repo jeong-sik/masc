@@ -70,12 +70,12 @@
     [config.json] ({!Authz_boot_mode_read.multi_account_shared_source}). A
     member that {!Shared_source.of_config} refuses stops the boot
     ({!Shared_source_refused}): a [url] that is not an [http] origin on
-    loopback, or a [token_file] that is not an absolute path. The boot reads no
-    token and connects to nothing, so an installation that is down does not
-    stop it. With the member, the dashboard routes that show the Board ask that
-    installation and the routes that show a wiki page, a published artifact or
-    an attachment answer 404 ({!Server_account_dashboard_bridge.add_routes});
-    the boot says so in the log.
+    loopback with a port, or a [token_file] that is not an absolute path. The
+    boot reads no token and connects to nothing, so an installation that is
+    down does not stop it. With the member, the Board, wiki, published-artifact
+    and attachment reads of the dashboard ask that installation, media links
+    among them ({!Server_account_dashboard_bridge.add_routes}), the
+    [/auth/session] answer says so, and the boot says so in the log.
 
     {b The probes.} They are answered with no credential, to a request whose
     Host is an identity of the server ({!Server_http_ingress.serve_table}),

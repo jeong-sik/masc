@@ -35,6 +35,7 @@ type error =
       { input_requests : Yojson.Safe.t option
       ; request_state : string option
       }
+  | Tool_schema_changed
   | Before_tool_call of error
   | Malformed of string
 
@@ -55,6 +56,8 @@ let rec error_to_string = function
     Printf.sprintf "the server refused the call (%d): %s" code message
   | Input_required _ ->
     "the server requires additional input; the operation has not completed"
+  | Tool_schema_changed ->
+    "the tool schema changed since approval (input schema or read-only status)"
   | Before_tool_call error ->
     "the tool request was not sent: " ^ error_to_string error
   | Malformed detail ->
@@ -409,10 +412,10 @@ let rpc ?deadline ~extra_headers ~post t ~include_protocol_version ~id ~method_ 
                || (status = 404 && code = -32601) ->
           Error (Rpc { code; message; data; http_status = Some status })
         | Ok _ | Error (Transport _ | Unauthorized _ | Http _ | Rpc _
-                        | Input_required _ | Before_tool_call _ | Malformed _) -> Error original)
+                        | Input_required _ | Tool_schema_changed | Before_tool_call _ | Malformed _) -> Error original)
      | exception Yojson.Json_error _ -> Error original)
   | Error ((Transport _ | Unauthorized _ | Http _ | Rpc _
-           | Input_required _ | Before_tool_call _ | Malformed _) as error) -> Error error
+           | Input_required _ | Tool_schema_changed | Before_tool_call _ | Malformed _) as error) -> Error error
 
 let notify ~post t ~method_ =
   let body =
@@ -519,7 +522,7 @@ let connect ~post ~url ~access_token () =
     | Error (Rpc { code = -32601; http_status = Some 404; _ } as error) -> Error error
     | Error (Http { status = (400 | 404); _ }) -> fallback ()
     | Error (Rpc _ | Malformed _) -> fallback ()
-    | Error ((Transport _ | Unauthorized _ | Http _ | Input_required _ | Before_tool_call _) as error) -> Error error
+    | Error ((Transport _ | Unauthorized _ | Http _ | Input_required _ | Tool_schema_changed | Before_tool_call _) as error) -> Error error
     in
     probe initial_version [ initial_version ]
 
@@ -798,7 +801,7 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
            | Bound (Some expected)
              when same_json expected.input_schema tool.input_schema
                   && expected.read_only = tool.read_only -> Ok ()
-           | Bound (Some _) -> Error (Malformed "the tool schema changed since approval")
+           | Bound (Some _) -> Error Tool_schema_changed
            | Bound None -> Error (Malformed "the approval does not bind a tool schema")
          in
          let* headers = match t.era with
@@ -901,7 +904,7 @@ let state_only_step ~deadline ~client ~name ~arguments ~catalog_authority = func
      | Modern, (Unbound | Bound None) -> Error (Malformed "the original tool schema was not observed")
      | Legacy, (Unbound | Bound _) -> Error error)
   | Error (Transport _ | Unauthorized _ | Http _ | Rpc _ | Input_required _
-          | Before_tool_call _ | Malformed _ as error) -> Error error
+          | Tool_schema_changed | Before_tool_call _ | Malformed _ as error) -> Error error
 
 let start_tool_with_continuation ~post ?(catalog_authority = Unbound) client ~name ~arguments =
   let deadline = operation_deadline post in

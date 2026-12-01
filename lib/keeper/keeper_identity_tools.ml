@@ -344,7 +344,8 @@ let is_method_not_found_error = function
      | Some (Mcp_error_code.Header_mismatch) | Some (Mcp_error_code.Unsupported_protocol_version)
      | Some (Mcp_error_code.Quiet _) -> false)
   | Mcp_client.Transport _ | Mcp_client.Unauthorized _ | Mcp_client.Http _
-  | Mcp_client.Malformed _ | Mcp_client.Input_required _ | Mcp_client.Before_tool_call _ -> false
+  | Mcp_client.Malformed _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
+  | Mcp_client.Before_tool_call _ -> false
 ;;
 
 (* What changed between the catalog a turn was assembled from and what the
@@ -421,7 +422,7 @@ let call_proof_of_call_error : call_error -> call_proof = function
       { phase = Tool_call
       ; error =
           Mcp_client.Unauthorized _ | Mcp_client.Rpc _ | Mcp_client.Http _ | Mcp_client.Malformed _
-          | Mcp_client.Transport _ | Mcp_client.Input_required _
+          | Mcp_client.Transport _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
       } -> Outcome_unknown
 ;;
 
@@ -610,6 +611,10 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
   | Error (Mcp { error = Mcp_client.Input_required _; _ }) ->
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
       "the service requires additional input; this operation has not completed and may already have applied effects, so check its state before starting it again"
+  | Error (Mcp { error = Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed as error; _ }) ->
+    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+      (Mcp_client.error_to_string error
+       ^ ". Refresh the service catalog and authorize a new request.")
   | Error (Mcp { error = Mcp_client.Before_tool_call error; _ }) ->
     failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
       ~compose:(fun detail -> "the tool request was not sent: " ^ detail)
@@ -618,7 +623,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
       (Mcp
          { error =
              ( Mcp_client.Transport _ | Mcp_client.Rpc _ | Mcp_client.Http _
-             | Mcp_client.Malformed _ ) as error
+             | Mcp_client.Malformed _ | Mcp_client.Tool_schema_changed ) as error
          ; _
          } as call_error) ->
     let detail = Mcp_client.error_to_string error in
@@ -626,7 +631,8 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
       match error with
       | Mcp_client.Transport _ -> Agent_core.Types.Transient
       | Mcp_client.Rpc _ | Mcp_client.Http _ | Mcp_client.Malformed _
-      | Mcp_client.Unauthorized _ | Mcp_client.Input_required _ | Mcp_client.Before_tool_call _ -> Agent_core.Types.Deterministic
+      | Mcp_client.Unauthorized _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
+      | Mcp_client.Before_tool_call _ -> Agent_core.Types.Deterministic
     in
     (* A remote annotation cannot prove an uncertain effect did not happen.
        Use the same transport evidence that replay uses. *)
@@ -1010,7 +1016,7 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
     | Error (Mcp { phase = (Session_open | Tool_call)
                  ; error = (Mcp_client.Transport _ | Mcp_client.Http _ | Mcp_client.Rpc _
                            | Mcp_client.Malformed _ | Mcp_client.Input_required _
-                           | Mcp_client.Before_tool_call _) })) as other -> other
+                           | Mcp_client.Tool_schema_changed | Mcp_client.Before_tool_call _) })) as other -> other
 ;;
 
 let agent_tools ~(provider : Provider.t) catalog =

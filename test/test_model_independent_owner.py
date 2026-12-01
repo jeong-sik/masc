@@ -104,7 +104,35 @@ class OwnerWithoutModel(unittest.TestCase):
                         # Model settings are saved by another process, exactly as the CLI
                         # wizard does. Resume must affect this same existing owner.
                         runtime.write_text(seed_without_lanes)
-                        for attempt in range(2):
+                        resume_url = url + '/api/v1/runtime/setup/resume'
+                        resume_headers = {'Authorization': 'Bearer ' + token, 'X-MASC-Agent': 'local-admin',
+                                          'Content-Type': 'application/json'}
+                        other_directory = base / 'other-config'
+                        other_directory.mkdir()
+                        before = get('/health', resume_headers)[1]['startup']['model_runtime']['status']
+                        request = Request(resume_url,
+                                          data=json.dumps({'expected_imp_directory': str(other_directory)}).encode(),
+                                          headers=resume_headers)
+                        with self.assertRaises(HTTPError) as rejected:
+                            urlopen(request, timeout=5)
+                        self.assertEqual(rejected.exception.code, 409)
+                        detail = rejected.exception.read().decode()
+                        self.assertIn('a different configuration directory', detail)
+                        self.assertNotIn(str(other_directory), detail)
+                        self.assertEqual(get('/health', resume_headers)[1]['startup']['model_runtime']['status'], before)
+                        keeper_directory = (base / '.masc/config/keepers').resolve()
+                        attested_body = json.dumps({'expected_imp_directory': str(keeper_directory)}).encode()
+                        subprocess.run([BINARY, 'login', '--base-path', tmp, '--port', str(port),
+                                        '--agent', 'other-admin', '--role', 'admin',
+                                        '--client-env', 'FIXTURE_MASC_TOKEN'],
+                                       env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+                        other_token = (base/'.masc/auth/other-admin.token').read_text().strip()
+                        other_headers = {**resume_headers, 'Authorization': 'Bearer ' + other_token,
+                                         'X-MASC-Agent': 'other-admin'}
+                        with self.assertRaises(HTTPError) as rejected:
+                            urlopen(Request(resume_url, data=attested_body, headers=other_headers), timeout=5)
+                        self.assertEqual(rejected.exception.code, 403)
+                        for attempt, body in enumerate((b'{}', b'', attested_body)):
                             if attempt == 0:
                                 # Same native command invoked by setup after local login.
                                 result = subprocess.run([BINARY, 'runtime-resume', '--base-path', tmp,
@@ -112,16 +140,18 @@ class OwnerWithoutModel(unittest.TestCase):
                                                         capture_output=True, text=True, timeout=30)
                                 self.assertEqual(result.returncode, 0, result.stderr)
                                 self.assertNotIn(token, result.stdout + result.stderr)
-                            request = Request(url+'/api/v1/runtime/setup/resume', data=b'{}',
-                                              headers={'Authorization': 'Bearer '+token, 'X-MASC-Agent': 'local-admin',
-                                                       'Content-Type': 'application/json'})
-                            with urlopen(request, timeout=10) as response: resumed = json.load(response)
+                            with urlopen(Request(resume_url, data=body, headers=resume_headers), timeout=10) as response:
+                                resumed = json.load(response)
+                            if body == attested_body:
+                                self.assertIs(resumed['imp_directory_confirmed'], True)
+                            else:
+                                self.assertNotIn('imp_directory_confirmed', resumed)
                             self.assertTrue(resumed['runtime_ready'])
                             self.assertFalse(resumed['exact_output_authority_available'])
                             self.assertEqual(resumed['model_setup']['status'], 'available')
                         self.assertIsNone(process.poll(), 'resume must preserve the running workspace owner')
                         self.assertEqual((base/'.masc/auth/local-admin.token').read_text().strip(), token)
-                        self.assertEqual(get('/health?full=1')[1]['startup']['model_runtime']['status'], 'available')
+                        self.assertEqual(get('/health', resume_headers)[1]['startup']['model_runtime']['status'], 'available')
                     finally:
                         if process.poll() is None:
                             os.killpg(process.pid, signal.SIGTERM)

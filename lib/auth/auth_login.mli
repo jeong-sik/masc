@@ -24,6 +24,9 @@
     no list of "known" MCP clients — those conventions live in the
     operator's wrapper scripts and the runbook, not in server code. *)
 
+val local_operator_agent : string
+(** The workspace operator identity used by native Setup. *)
+
 (** {1 Auth configuration change taxonomy} *)
 
 type auth_change = Auth.login_auth_change =

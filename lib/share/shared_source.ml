@@ -14,6 +14,7 @@ type refusal =
   | Url_not_http
   | Url_names_more_than_an_origin
   | Url_not_loopback of { host : string }
+  | Url_without_a_port_in_range
   | Token_file_not_absolute of { token_file : string }
 
 let refusal_to_string = function
@@ -28,8 +29,23 @@ let refusal_to_string = function
       "shared_source.url host %S is not loopback: the account server reads an installation \
        on its own machine"
       host
+  | Url_without_a_port_in_range ->
+    "shared_source.url must name its port, from 1 to 65535, for example \
+     http://127.0.0.1:8935"
   | Token_file_not_absolute { token_file } ->
     Printf.sprintf "shared_source.token_file %S is not an absolute path" token_file
+;;
+
+let max_tcp_port = 65535
+
+(* [Uri.port] is [None] for an empty port or one too large for an int, so a URL
+   without a readable port is refused instead of being dialled on port 80. A
+   number past the last TCP port is refused too: glibc's getaddrinfo keeps its
+   low 16 bits, so 74471 would reach port 8935. *)
+let named_port uri =
+  match Uri.port uri with
+  | Some port when port >= 1 && port <= max_tcp_port -> Ok port
+  | Some (_ : int) | None -> Error Url_without_a_port_in_range
 ;;
 
 let names_only_an_origin uri =
@@ -62,12 +78,13 @@ let of_config ({ url; token_file } : Masc_domain.shared_source) =
     then Ok ()
     else Error (Url_not_loopback { host })
   in
+  let* port = named_port uri in
   let* () =
     if Filename.is_relative token_file
     then Error (Token_file_not_absolute { token_file })
     else Ok ()
   in
-  Ok { origin = Uri.make ~scheme:"http" ~host ?port:(Uri.port uri) (); token_file }
+  Ok { origin = Uri.make ~scheme:"http" ~host ~port (); token_file }
 ;;
 
 let origin_to_string t = Uri.to_string t.origin

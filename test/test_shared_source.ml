@@ -92,6 +92,7 @@ let refusal_label : S.refusal -> string = function
   | S.Url_not_http -> "url not http"
   | S.Url_names_more_than_an_origin -> "url names more than an origin"
   | S.Url_not_loopback { host } -> "url not loopback: " ^ host
+  | S.Url_without_a_port_in_range -> "url without a port in range"
   | S.Token_file_not_absolute { token_file } -> "token file not absolute: " ^ token_file
 ;;
 
@@ -109,6 +110,8 @@ let test_urls_on_loopback () =
     ; "HTTP://127.0.0.1:8935", "http://127.0.0.1:8935"
     ; "http://localhost:8935", "http://localhost:8935"
     ; "http://[::1]:8935", "http://[::1]:8935"
+    ; "http://127.0.0.1:1", "http://127.0.0.1:1"
+    ; "http://127.0.0.1:65535", "http://127.0.0.1:65535"
     ]
 ;;
 
@@ -126,6 +129,12 @@ let test_urls_refused () =
     ; "http://0.0.0.0:8935", "url not loopback: 0.0.0.0"
     ; "http://127.invalid:8935", "url not loopback: 127.invalid"
     ; "http://masc.example", "url not loopback: masc.example"
+    ; "http://127.0.0.1", "url without a port in range"
+    ; "http://127.0.0.1:", "url without a port in range"
+    ; "http://127.0.0.1:0", "url without a port in range"
+    ; "http://127.0.0.1:65536", "url without a port in range"
+    ; "http://127.0.0.1:74471", "url without a port in range"
+    ; "http://127.0.0.1:99999999999999999999", "url without a port in range"
     ]
 ;;
 
@@ -355,9 +364,30 @@ let test_what_an_answer_means () =
           , {|{"error":"installation-detail"}|}
           , S.board_hearths
           , "unavailable" )
-        ; "a redirect", 302, "{}", S.board_hearths, "unavailable"
+        ; "a 302 without a Location", 302, "{}", S.board_hearths, "unavailable"
         ; "an answer that is not JSON", 200, "installation-detail", post, "unavailable"
         ]))
+;;
+
+(* The bearer goes to the configured origin only: a redirect to another
+   listener is not followed. *)
+let test_a_redirect_is_not_followed () =
+  with_origin (fun ~net ~clock origin ->
+    with_token_file "reader-token" (fun token_file ->
+      Eio.Switch.run (fun sw ->
+        let elsewhere = Stub.start ~sw ~net in
+        Stub.redirects origin ~location:(Stub.url elsewhere ^ "/api/v1/shared/board/hearths");
+        Stub.answers origin (fun (_ : string) -> 302, "{}");
+        let source = source_of ~url:(Stub.url origin) ~token_file in
+        Alcotest.(check string)
+          "answer"
+          "unavailable"
+          (outcome (S.fetch source ~clock S.board_hearths));
+        Alcotest.(check int) "the origin is asked once" 1 (List.length (Stub.take origin));
+        Alcotest.(check int)
+          "nothing reaches the other listener"
+          0
+          (List.length (Stub.take elsewhere)))))
 ;;
 
 (* A port that was free a moment ago has no listener. *)
@@ -403,6 +433,7 @@ let () =
         ; Alcotest.test_case "token read each time" `Quick test_the_token_is_read_for_each_request
         ; Alcotest.test_case "no token" `Quick test_nothing_is_sent_without_a_token
         ; Alcotest.test_case "statuses" `Quick test_what_an_answer_means
+        ; Alcotest.test_case "redirect" `Quick test_a_redirect_is_not_followed
         ; Alcotest.test_case "down" `Quick test_an_installation_that_is_down
         ] )
     ]

@@ -23,6 +23,8 @@ type refusal =
           installation are built here. *)
   | Url_not_loopback of { host : string }
       (** The account server reads an installation on its own machine. *)
+  | Url_without_a_port_in_range
+      (** The [url] does not name a port from 1 to 65535. *)
   | Token_file_not_absolute of { token_file : string }
       (** A relative path would name another file for each working directory. *)
 

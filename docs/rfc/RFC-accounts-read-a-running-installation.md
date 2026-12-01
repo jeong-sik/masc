@@ -135,7 +135,7 @@ artifacts = []       # artifact id
 "shared_source": { "url": "http://127.0.0.1:8935", "token_file": "<path>" }
 ```
 
-- `url` 은 loopback(`localhost`, `127.0.0.0/8`, `::1`)의 `http` origin 만 받는다. host 와 port 만 적고 user, path, query, fragment 는 없다. `token_file` 은 절대 경로다. 어기면 boot 를 거절한다. boot 는 token 을 읽지 않고 원본에 연결하지도 않으므로 원본이 꺼져 있어도 계정 서버는 뜬다.
+- `url` 은 loopback(`localhost`, `127.0.0.0/8`, `::1`)의 `http` origin 만 받는다. host 와 1~65535 의 port 를 적고 user, path, query, fragment 는 없다. `token_file` 은 절대 경로다. 어기면 boot 를 거절한다. boot 는 token 을 읽지 않고 원본에 연결하지도 않으므로 원본이 꺼져 있어도 계정 서버는 뜬다.
 - 이 칸이 있으면 아래 경로는 원본의 shared 경로에서 읽는다. 계정 서버 자기의 Board, wiki, artifact, 첨부는 보이지 않는다.
   - `/api/v1/dashboard/board`, `/api/v1/board/<id>`, `/api/v1/board/hearths`, `/api/v1/board/sub-boards`(`/<id>`)
   - `/api/v1/wiki`, `/api/v1/wiki/search`, `/api/v1/wiki/<slug>`
@@ -144,6 +144,7 @@ artifacts = []       # artifact id
 - 이 경로는 모두 `Member_read` 로 판정한다. 지금 service 도 읽는 `/api/v1/dashboard/board` 와 wiki 도 사람의 세션과 읽기 PAT 만 부른다.
 - 원본 path 는 parse 한 id 와 slug 로 새로 만든다. 받은 path 를 그대로 잇지 않는다. query 는 목록에 hearth, sort_by, limit, offset, q 를, 글 상세에 comment_offset 과 comment_limit 을 넘기고 그 밖의 것은 넘기지 않는다. 이름은 원본의 기존 Board 경로와 같다.
 - 구성원의 cookie 와 token 은 원본에 보내지 않는다. 응답의 보안 header 는 계정 서버의 것을 쓴다.
+- 원본이 redirect 로 답해도 따라가지 않는다. bearer 는 설정한 origin 에만 간다.
 - 글, sub-board, wiki, artifact, 첨부처럼 하나를 묻는 경로에 원본이 404 로 답하면 404 `not_found` 다. 목록의 404 는 원본에 그 경로가 없다는 뜻이라(원본이 아직 옛 빌드다) `502 shared_source_unavailable` 이다.
 - 원본의 401·403 과, 보낼 token 을 읽지 못한 경우는 `502 shared_source_unauthorized` 다. 401 이나 403 으로 답하면 dashboard 가 구성원의 session 이 끝난 것으로 읽는다.
 - 그 밖의 2xx 가 아닌 답, JSON 이 아닌 답, 연결 실패는 `502 shared_source_unavailable` 이다. 원본의 오류 body 는 넘기지 않는다. 자기 base path 로 되돌아가 읽지 않는다.
@@ -217,3 +218,4 @@ artifacts = []       # artifact id
 - 2026-11-30: 반박 검토를 반영했다. 기존 경로의 권한을 낮추는 대신, 항상 거르는 shared 경로를 새로 두고 싣는 칸을 정했다. 첨부는 가리키는 것만 열고 artifact 는 `[share]` 에서 고른다. 계정 서버는 path 를 새로 만들고 오류 body 를 넘기지 않는다. `Reader` 가 격리라는 주장을 지웠다.
 - 2026-12-01: 쿼리 이름을 원본의 기존 Board 경로가 쓰는 이름에 맞췄다(`sort` 는 `sort_by`, 글 상세의 댓글 쪽은 `comment_offset`·`comment_limit`). 계정 서버가 이름을 바꾸지 않고 그대로 넘기려는 것이다.
 - 2026-12-01: 계정 서버의 판정을 구현하며 3.5 를 고쳤다. `url` 은 loopback 의 `http` origin, `token_file` 은 절대 경로다. 원본의 401·403 과 읽지 못한 token 은 `502 shared_source_unauthorized`, 목록의 404 는 `502`, 닫은 경로는 404 `not_shared` 다.
+- 2026-12-01: `url` 은 port 를 1~65535 로 적어야 한다. `Uri` 는 범위를 넘는 port 를 그대로 받고, 읽지 못하는 port 는 없는 것으로 읽는다. glibc 의 `getaddrinfo` 는 아래 16 bit 만 남겨 다른 port 로 잇는다. redirect 를 따라가지 않는다고 적었다.

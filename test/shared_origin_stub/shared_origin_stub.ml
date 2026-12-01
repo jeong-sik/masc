@@ -11,6 +11,8 @@ type t =
   { port : int
   ; mutable answer : string -> int * string
         (** From the target, a status and a body. *)
+  ; mutable location : string option
+        (** Sent as the [Location] header of every answer, when set. *)
   ; mutable received : seen list  (** Newest first. *)
   }
 
@@ -43,16 +45,22 @@ let serve_one t flow =
   let headers = read_headers reader in
   t.received <- { target; headers } :: t.received;
   let status, body = t.answer target in
+  let location_header =
+    match t.location with
+    | Some location -> Printf.sprintf "Location: %s\r\n" location
+    | None -> ""
+  in
   Eio.Flow.copy_string
     (Printf.sprintf
        "HTTP/1.1 %d Stub\r\n\
         Content-Type: application/json\r\n\
         Content-Length: %d\r\n\
-        Connection: close\r\n\
+        %sConnection: close\r\n\
         \r\n\
         %s"
        status
        (String.length body)
+       location_header
        body)
     flow
 ;;
@@ -73,7 +81,9 @@ let start ~sw ~net =
     | `Tcp (_, port) -> port
     | `Unix (_ : string) -> failwith "shared origin stub: not a TCP socket"
   in
-  let t = { port; answer = (fun (_ : string) -> 200, "{}"); received = [] } in
+  let t =
+    { port; answer = (fun (_ : string) -> 200, "{}"); location = None; received = [] }
+  in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec accept () =
       Eio.Net.accept_fork
@@ -92,6 +102,9 @@ let url t = Printf.sprintf "http://127.0.0.1:%d" t.port
 
 (* What every later request is answered, until the next call. *)
 let answers t answer = t.answer <- answer
+
+(* Every later answer carries this [Location] header. *)
+let redirects t ~location = t.location <- Some location
 
 (* The requests received since the last call, oldest first. *)
 let take t =

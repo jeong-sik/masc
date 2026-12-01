@@ -28,6 +28,7 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -687,7 +688,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                       <details class="ap-disclosure mg-diff-raw">
                         <summary class="ap-disclosure-trigger">원본 JSON</summary>
                         <div class="ap-disclosure-body">
-                          <pre class="kn-diff-box">${item.rawJson}</pre>
+                          <${StructuredPayloadView} value=${item.rawJson} defaultCollapsed=${false} testId="memory-diff-payload" />
                         </div>
                       </details>
                     </div>

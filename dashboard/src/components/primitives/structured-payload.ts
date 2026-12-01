@@ -20,6 +20,7 @@ export const DEFAULT_COLLAPSE_LINES = 8
 export const DEFAULT_COLLAPSE_CHARS = 600
 export const DEFAULT_MAX_DEPTH = 6
 export const DEFAULT_ARRAY_PAGE_SIZE = 50
+export const DEFAULT_OBJECT_PAGE_SIZE = 30
 export const DEFAULT_STRING_PREVIEW_CHARS = 4096
 
 export interface ParsedStructuredPayload {
@@ -40,6 +41,7 @@ export interface StructuredPayloadViewProps {
   readonly collapseThresholdChars?: number
   readonly maxDepth?: number
   readonly arrayPageSize?: number
+  readonly objectPageSize?: number
   readonly maxStringPreviewChars?: number
   readonly testId?: string
   readonly bodyTestId?: string
@@ -326,6 +328,7 @@ interface JsonTreeNodeProps {
   readonly depth: number
   readonly maxDepth: number
   readonly arrayPageSize: number
+  readonly objectPageSize: number
   readonly maxStringPreviewChars: number
   readonly redactSecrets: boolean
   readonly inSecretContainer: boolean
@@ -434,6 +437,7 @@ function JsonTreeNode({
   depth,
   maxDepth,
   arrayPageSize,
+  objectPageSize,
   maxStringPreviewChars,
   redactSecrets,
   inSecretContainer,
@@ -446,6 +450,7 @@ function JsonTreeNode({
   const isObject = value !== null && typeof value === 'object' && !isArray
   const [open, setOpen] = useState(depth < 2)
   const [visibleCount, setVisibleCount] = useState(arrayPageSize)
+  const [visibleKeys, setVisibleKeys] = useState(objectPageSize)
 
   useEffect(() => {
     if (!bulkCommand) return
@@ -459,7 +464,8 @@ function JsonTreeNode({
 
   useEffect(() => {
     setVisibleCount(arrayPageSize)
-  }, [queryLower, arrayPageSize])
+    setVisibleKeys(objectPageSize)
+  }, [queryLower, arrayPageSize, objectPageSize])
 
   if (queryLower && !valueMatchesQuery(name, value, queryLower, depth, maxDepth, redactSecrets, inSecretContainer)) {
     return null
@@ -592,6 +598,7 @@ function JsonTreeNode({
                 depth=${depth + 1}
                 maxDepth=${maxDepth}
                 arrayPageSize=${arrayPageSize}
+                objectPageSize=${objectPageSize}
                 maxStringPreviewChars=${maxStringPreviewChars}
                 redactSecrets=${redactSecrets}
                 inSecretContainer=${nextSecretContainer}
@@ -627,6 +634,13 @@ function JsonTreeNode({
     `
   }
 
+  const matchingEntries = queryLower
+    ? entries.filter(([key, entry]) =>
+      valueMatchesQuery(key, entry, queryLower, depth + 1, maxDepth, redactSecrets, nextSecretContainer))
+    : entries
+  const shownEntries = effectiveOpen ? matchingEntries.slice(0, visibleKeys) : []
+  const remainingKeys = matchingEntries.length - shownEntries.length
+
   return html`
     <div class="spv-branch" data-json-path=${path}>
       <div class="spv-branch-head">
@@ -644,7 +658,7 @@ function JsonTreeNode({
       </div>
       ${effectiveOpen && html`
         <div class="spv-children">
-          ${entries.map(([k, v]) => html`
+          ${shownEntries.map(([k, v]) => html`
             <${JsonTreeNode}
               key=${k}
               name=${k}
@@ -653,6 +667,7 @@ function JsonTreeNode({
               depth=${depth + 1}
               maxDepth=${maxDepth}
               arrayPageSize=${arrayPageSize}
+              objectPageSize=${objectPageSize}
               maxStringPreviewChars=${maxStringPreviewChars}
               redactSecrets=${redactSecrets}
               inSecretContainer=${nextSecretContainer}
@@ -662,6 +677,16 @@ function JsonTreeNode({
               copiedTag=${copiedTag}
             />
           `)}
+          ${remainingKeys > 0 && html`
+            <button
+              type="button"
+              class="btn-ghost btn-compact spv-more-btn"
+              data-testid="spv-object-more"
+              onClick=${() => setVisibleKeys((c) => c + objectPageSize)}
+            >
+              키 더 보기 (+${Math.min(objectPageSize, remainingKeys)} / 남은 ${remainingKeys}개)
+            </button>
+          `}
         </div>
       `}
     </div>
@@ -679,6 +704,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
     collapseThresholdChars = DEFAULT_COLLAPSE_CHARS,
     maxDepth = DEFAULT_MAX_DEPTH,
     arrayPageSize = DEFAULT_ARRAY_PAGE_SIZE,
+    objectPageSize = DEFAULT_OBJECT_PAGE_SIZE,
     maxStringPreviewChars = DEFAULT_STRING_PREVIEW_CHARS,
     testId,
     bodyTestId,
@@ -935,6 +961,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
                   depth=${0}
                   maxDepth=${maxDepth}
                   arrayPageSize=${arrayPageSize}
+                  objectPageSize=${objectPageSize}
                   maxStringPreviewChars=${maxStringPreviewChars}
                   redactSecrets=${redactSecrets}
                   inSecretContainer=${false}

@@ -13,6 +13,8 @@ import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { persistentSignal } from './persisted-ui-signal'
 
 export const USER_PREFS_STORAGE_KEY = 'masc:user-prefs:v1'
+export const LEGACY_THEME_STORAGE_KEYS = ['masc-theme', 'masc-theme-v2', 'dashboardTheme'] as const
+export const LEGACY_CONTRAST_STORAGE_KEY = 'masc-contrast'
 
 export type ThemePreset = 'system' | 'dark' | 'midnight' | 'ash' | 'light' | 'paper-sepia'
 type ConcreteThemePreset = Exclude<ThemePreset, 'system'>
@@ -319,12 +321,48 @@ export function stepUiScale(delta: number): number {
   return updated.uiScale
 }
 
+export function readLegacyStoredTheme(): ThemePreset | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    for (const key of LEGACY_THEME_STORAGE_KEYS) {
+      const raw = localStorage.getItem(key)
+      if (raw !== null && (THEME_PRESETS as readonly string[]).includes(raw)) {
+        return raw as ThemePreset
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function readLegacyStoredContrast(): ContrastPref | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const raw = localStorage.getItem(LEGACY_CONTRAST_STORAGE_KEY)
+    if (raw !== null && (CONTRAST_PREFS as readonly string[]).includes(raw)) {
+      return raw as ContrastPref
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 export function initUserPrefs(): () => void {
   if (typeof window === 'undefined') return () => {}
   const params = new URLSearchParams(window.location.search)
   const prefs = userPrefs.peek()
-  const theme = pickEnum(params.get('theme'), THEME_PRESETS, prefs.theme)
-  const contrast = pickEnum(params.get('contrast'), CONTRAST_PREFS, prefs.contrast)
+  let hasStoredV1 = false
+  try {
+    hasStoredV1 = typeof localStorage !== 'undefined' && localStorage.getItem(USER_PREFS_STORAGE_KEY) !== null
+  } catch {
+    hasStoredV1 = false
+  }
+  const seededTheme = hasStoredV1 ? prefs.theme : (readLegacyStoredTheme() ?? prefs.theme)
+  const seededContrast = hasStoredV1 ? prefs.contrast : (readLegacyStoredContrast() ?? prefs.contrast)
+  const theme = pickEnum(params.get('theme'), THEME_PRESETS, seededTheme)
+  const contrast = pickEnum(params.get('contrast'), CONTRAST_PREFS, seededContrast)
   const language = pickLanguage(params.get('lang'), prefs.language)
   const scheme = window.matchMedia?.('(prefers-color-scheme: light)')
 

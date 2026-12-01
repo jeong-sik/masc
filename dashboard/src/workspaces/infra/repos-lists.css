@@ -36,11 +36,12 @@
 /* Rows fill left to right, so reading order survives the scroll. */
 .rp-dir ul {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: 0 var(--sp-4);
   margin: var(--sp-1) 0 var(--sp-2);
   padding: 0 0 0 var(--sp-4);
   list-style: none;
+  min-width: 0;
 }
 
 .rp-dir li {

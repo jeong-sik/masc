@@ -45,7 +45,7 @@ import {
 } from '../../api/dashboard-runtime'
 import { parseFusionRunsResponse, type DashboardFusionRunsResponse, type FusionRunRecord } from '../../api/dashboard-fusion'
 import type { LaneRunKind, LaneRunsResponse, LaneRunSummary } from '../../api/dashboard-exact-lane-runs'
-import { DataTable, VirtualList, type DataTableColumn } from '../../components/primitives'
+import { DataTable, StructuredPayloadView, VirtualList, type DataTableColumn } from '../../components/primitives'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatDuration } from '../../lib/format-time'
@@ -132,7 +132,11 @@ function FusionRunSnapshot({ row, epoch }: { row: FusionRunRecord; epoch: number
     ${read.ok
       ? html`<p class="ap-muted">상세를 열 때 읽은 스냅샷입니다.</p>`
       : html`<div class="ap-error" role="alert">실행 상세 조회 실패. 아래는 목록에서 마지막으로 읽은 값입니다. ${read.error.message}</div>`}
-    <pre class="ap-inspect-json mono">${JSON.stringify(read.ok ? read.value : row, null, 2)}</pre>
+    <${StructuredPayloadView}
+      value=${read.ok ? read.value : row}
+      defaultCollapsed=${false}
+      testId="lane-run-inspect-payload"
+    />
   `
 }
 
@@ -1101,17 +1105,22 @@ export function LanesTab(props: WorkspaceViewProps) {
           ${exact && html`
             <div class="wka-card">
               <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)' }}>슬롯 관측 (Slot Observations)</h4>
-              <pre class="mono" style=${{ margin: 0, fontSize: 'var(--fs-11)', overflowX: 'auto', whiteSpace: 'pre-wrap', background: 'var(--bg-0)', padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)' }}>
-                ${JSON.stringify(exact.slotObservations ?? { state: 'unobserved' }, null, 2)}
-              </pre>
+              <${StructuredPayloadView}
+                value=${exact.slotObservations ?? { state: 'unobserved' }}
+                defaultCollapsed=${false}
+                testId="lane-slot-observations"
+              />
             </div>
           `}
 
           <div class="wka-card">
             <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)' }}>Raw Output Payload</h4>
-            <pre class="mono" style=${{ margin: 0, fontSize: 'var(--fs-11)', overflowX: 'auto', whiteSpace: 'pre-wrap', background: 'var(--bg-0)', padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)' }}>
-              ${record?.output !== undefined ? JSON.stringify(record.output, null, 2) : '없음'}
-            </pre>
+            <${StructuredPayloadView}
+              value=${record?.output}
+              defaultCollapsed=${false}
+              emptyText="없음"
+              testId="lane-raw-output"
+            />
           </div>
         </div>
       `,

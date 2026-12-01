@@ -29,6 +29,7 @@ import { err, ok } from '../../lib/result'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
@@ -457,7 +458,12 @@ export function CandleTab(props: WorkspaceViewProps) {
 
             ${goalCandleError && html`<div class="wk-notice wk-notice--err" role="alert">${goalCandleError}</div>`}
             ${currentObservation && html`
-              <pre class="wk-code-preview">${JSON.stringify(currentObservation.data, null, 2)}</pre>
+              <${StructuredPayloadView}
+                value=${currentObservation.data}
+                label="Candle 관측 JSON"
+                defaultCollapsed=${true}
+                testId="candle-observation-payload"
+              />
             `}
 
             ${currentObservation && heldRequestId && heldVerificationId && (canReleaseHold

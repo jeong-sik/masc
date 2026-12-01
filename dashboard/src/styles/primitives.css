@@ -267,12 +267,20 @@
   }
   .dtable td {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: baseline;
     gap: var(--sp-2);
     padding: var(--sp-0) 0;
     border: none;
     text-align: right;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dtable td > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   .dtable td::before {
     content: attr(data-label);
@@ -303,6 +311,11 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
+}
+
+.md-split[data-resizable="true"] {
+  grid-template-columns: minmax(220px, min(var(--md-master-w, 420px), calc(100% - 260px))) 6px minmax(0, 1fr);
+  gap: var(--sp-2);
 }
 
 .md-master,
@@ -368,10 +381,15 @@
    position. It is sized as if empty: where the height comes from the content,
    the cell is as tall as the pane shown and not as the taller of the two. */
 @container master-detail (max-width: 767px) {
-  .md-split {
+  .md-split,
+  .md-split[data-resizable="true"] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     gap: var(--sp-2);
+  }
+
+  .md-split[data-resizable="true"] > .md-split-handle {
+    display: none;
   }
 
   .md-switch {
@@ -517,6 +535,9 @@
 .tla-kv {
   display: inline-flex;
   gap: var(--sp-1);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .tla-k {
@@ -775,6 +796,8 @@
   border-radius: var(--radius-sm);
   background: var(--bg-0);
   border: 1px solid var(--line-1);
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   font-size: var(--fs-12);
 }
@@ -783,17 +806,25 @@
   border-radius: var(--radius-xs);
   background: var(--bg-3);
   font-size: 0.92em;
+  overflow-wrap: anywhere;
 }
 .markdown-content pre code {
   padding: 0;
   background: transparent;
+  overflow-wrap: normal;
+}
+.markdown-content .rich-code-block[data-collapsed="true"] > .rich-code-pre {
+  max-height: 9.5rem;
+  overflow: hidden;
 }
 /* Cells wrap between words only (Korean between eojeol). A table whose words
    do not fit scrolls sideways in its box instead of breaking them; measured
    on the 55 workspace wiki tables at 560px, words broken across lines went
    from 126 to 25 and one table scrolls. */
 .markdown-content .markdown-table-scroll {
+  width: 100%;
   max-inline-size: 100%;
+  min-width: 0;
   overflow-x: auto;
   margin: var(--sp-2) 0;
 }
@@ -818,6 +849,7 @@
   color: var(--info-fg);
   text-decoration: underline;
   text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 
 .rich-code-preview {
@@ -1161,7 +1193,7 @@
 }
 .att-image-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
   gap: var(--sp-2);
   min-width: 0;
 }

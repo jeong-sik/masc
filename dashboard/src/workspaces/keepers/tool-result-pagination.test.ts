@@ -1310,4 +1310,105 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       expect(container.querySelector('.kp-block-pre--expanded')).toBeNull()
     })
   })
+
+  it('independently folds extreme 38-param Args and 22KB inline Result with byte/line badges and Tree mode pagination', async () => {
+    const argsObj: Record<string, string> = {}
+    for (let i = 1; i <= 38; i += 1) {
+      argsObj[`param_${String(i).padStart(2, '0')}`] = `extreme_arg_${i}`
+    }
+    const resultObj = {
+      status: 'ok',
+      records: Array.from({ length: 40 }, (_, i) => ({
+        idx: i + 1,
+        blob: 'X'.repeat(500),
+      })),
+    }
+    const messages = [
+      {
+        id: 'extreme-tool-row-1',
+        role: 'tool',
+        content: '',
+        ts: 3001,
+        tool_call_name: 'masc_extreme_diagnostic_analyzer_38_params_22kb_json',
+        tool_input: argsObj,
+        tool_output: resultObj,
+      },
+    ]
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) {
+        return jsonResponse({ messages, has_more: false, next_cursor: null })
+      }
+      if (url.includes('/chat/operations')) {
+        return jsonResponse({ operations: [] })
+      }
+      return jsonResponse({})
+    }))
+
+    const { container } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="chat-tool-card"]')).not.toBeNull()
+    })
+
+    const card = container.querySelector('[data-testid="chat-tool-card"]') as HTMLDetailsElement
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+
+    await waitFor(() => {
+      const bars = container.querySelectorAll('[data-testid="tool-section-bar"]')
+      expect(bars).toHaveLength(2)
+    })
+
+    const bars = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="tool-section-bar"]'))
+    // Both Args (38 params) and inline Result (>20KB) default to folded with byte/line badges
+    expect(bars[0]!.getAttribute('data-folded')).toBe('true')
+    expect(bars[1]!.getAttribute('data-folded')).toBe('true')
+    const metas = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="tool-section-meta"]'))
+    expect(metas).toHaveLength(2)
+    expect(metas[0]!.textContent).toContain('줄')
+    expect(metas[1]!.textContent).toContain('KB')
+    expect(container.querySelectorAll('[data-testid="tool-section-preview"]')).toHaveLength(2)
+
+    // Unfold Args independently: Result remains folded
+    const argsFoldBtn = bars[0]!.querySelector<HTMLButtonElement>('[data-testid="tool-section-fold-toggle"]')!
+    expect(argsFoldBtn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(argsFoldBtn)
+
+    await waitFor(() => {
+      const updatedBars = container.querySelectorAll('[data-testid="tool-section-bar"]')
+      expect(updatedBars[0]!.getAttribute('data-folded')).toBe('false')
+      expect(updatedBars[1]!.getAttribute('data-folded')).toBe('true')
+    })
+
+    // Switch unfolded Args to Tree mode -> 30-key object pagination with remaining 8 keys
+    const treeToggleBtn = container.querySelector<HTMLButtonElement>('[data-testid="tool-section-tree-toggle"]')!
+    expect(treeToggleBtn).not.toBeNull()
+    fireEvent.click(treeToggleBtn)
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="tool-section-tree"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="spv-object-more"]')?.textContent).toContain('남은 8개')
+    })
+
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="spv-object-more"]')!)
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="tool-section-tree"]')?.textContent).toContain('"param_38"')
+      expect(container.querySelector('[data-testid="spv-object-more"]')).toBeNull()
+    })
+
+    // Open Debug Companion -> renders resizable SplitHandle
+    const debugBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('디버그'),
+    )
+    if (debugBtn) {
+      fireEvent.click(debugBtn)
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="keeper-companion-split-handle"]')).not.toBeNull()
+      })
+    }
+  })
 })

@@ -52,6 +52,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -1069,7 +1070,11 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span class="wk-kv-v tnum">${toolApprovalTimeoutText(selectedEntry.item, countdownNowMs)}</span>
               </div>
             </div>
-            <pre class="wk-code-preview">${selectedEntry.item.argsPreview}</pre>
+            <${StructuredPayloadView}
+              value=${selectedEntry.item.argsPreview}
+              label="도구 인자"
+              testId="inbox-tool-args"
+            />
             <${TargetLockedAction}
               target=${{
                 workspaceId: wsId,
@@ -1246,7 +1251,13 @@ export function InboxTab(props: WorkspaceViewProps) {
               </ul>
             `}
             ${selectedEntry.item.rationale && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.rationale} />`}
-            ${selectedEntry.item.inputPreview && html`<pre class="wk-code-preview">${selectedEntry.item.inputPreview}</pre>`}
+            ${selectedEntry.item.inputPreview && html`
+              <${StructuredPayloadView}
+                value=${selectedEntry.item.inputPreview}
+                label="입력 페이로드"
+                testId="inbox-gate-input"
+              />
+            `}
             <div class="wk-field">
               <label for="gate-reject-reason">거절 사유 (Reject 시 필수)</label>
               <input
@@ -1355,6 +1366,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       ${multiAccountNotice}
       <div class="wk-pane-grow">
         <${MasterDetail}
+          splitId="work-inbox"
           master=${masterPane}
           detail=${detailPane}
           hasSelection=${selectedEntry !== null}

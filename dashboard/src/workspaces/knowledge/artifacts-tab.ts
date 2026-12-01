@@ -520,6 +520,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   return html`
     <${MasterDetail}
+      splitId="knowledge-artifacts"
       master=${masterPane}
       detail=${detailPane}
       hasSelection=${selectedId !== null}

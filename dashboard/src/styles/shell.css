@@ -190,15 +190,15 @@
 .ap-mobile-subtabs {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
-  padding: 0 var(--sp-2);
+  width: 100%;
+  max-width: 100%;
+  padding: var(--sp-1) var(--sp-2);
   background: var(--bg-1);
   border-bottom: 1px solid var(--line-1);
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+  overflow-x: hidden;
   min-width: 0;
   z-index: calc(var(--z-sticky) - 1);
 }
@@ -208,9 +208,13 @@
 }
 
 .ap-mobile-subtabs .ap-subtab {
-  height: var(--mobile-touch-target-min);
-  min-height: var(--mobile-touch-target-min);
-  padding: 0 var(--sp-3);
+  height: auto;
+  min-height: 36px;
+  padding: var(--sp-1) var(--sp-2);
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border: none;
   border-bottom: 2px solid transparent;
   border-radius: 0;

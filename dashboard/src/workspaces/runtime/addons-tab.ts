@@ -28,7 +28,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { MasterDetail, RefreshButton, VirtualList } from '../../components/primitives'
+import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
   expectOptionalArrayField,
@@ -410,9 +410,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       kind: 'addon_action_receipt',
       data: res.value,
       render: () => html`
-        <pre class="mono" style=${{ margin: 0, fontSize: 'var(--fs-11)', overflowX: 'auto', whiteSpace: 'pre-wrap' }}>
-          ${JSON.stringify(res.value, null, 2)}
-        </pre>
+        <${StructuredPayloadView}
+          value=${res.value}
+          defaultCollapsed=${false}
+          testId="addon-action-receipt-payload"
+        />
       `,
     })
   }
@@ -816,6 +818,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         : html`
             <div style=${{ flex: '1 1 0%', minHeight: 0 }}>
               <${MasterDetail}
+                splitId="runtime-addons"
                 masterLabel="Lane-Addons 인스턴스"
                 detailLabel="Browser Lane 클라이언트"
                 master=${leftPane}

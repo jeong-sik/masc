@@ -4,8 +4,9 @@
 .kp-activity-single,
 .kp-activity-group,
 .kp-live-turn-card {
-  max-width: var(--chat-measure, 78ch);
+  max-width: min(var(--chat-measure, 78ch), 100%);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Flex-shrink collision guards so status / elapsed / remove buttons never clip on long names */
@@ -13,6 +14,19 @@
 .kp-open-work-row,
 .kp-queue-row {
   min-width: 0;
+  max-width: 100%;
+}
+
+.kp-block-summary {
+  overflow: hidden;
+}
+
+.kp-block-summary > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kp-block-summary > :first-child,
@@ -22,8 +36,8 @@
   text-overflow: ellipsis;
 }
 
-.kp-block-summary > .kp-pill,
-.kp-block-summary > .mono,
+.kp-block-summary > .kp-pill:not(:first-child),
+.kp-block-summary > .mono:not(:first-child),
 .kp-block-summary > button,
 .kp-open-work-row > .kp-open-work-reach,
 .kp-open-work-row > .kp-open-work-elapsed,

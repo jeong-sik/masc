@@ -1451,6 +1451,7 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   return html`
     <${MasterDetail}
+      splitId="knowledge-wiki"
       master=${masterPane}
       detail=${detailPane}
       hasSelection=${editing || pageDetail !== null || pageLoading || pageError !== null}

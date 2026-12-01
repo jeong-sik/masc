@@ -863,4 +863,79 @@ describe('MasterDetail pane switch', () => {
       expect(document.activeElement).toBe(related)
     })
   })
+
+  describe('built-in SplitHandle resize', () => {
+    beforeEach(() => {
+      localStorage.clear()
+    })
+
+    it('renders a keyboard-resizable SplitHandle, clamps bounds, persists width, and resets on Enter', async () => {
+      await act(() => {
+        render(
+          html`
+            <${MasterDetail}
+              splitId="test-master-detail"
+              defaultMasterWidth=${420}
+              minMasterWidth=${260}
+              maxMasterWidth=${520}
+              master=${html`<div>Master</div>`}
+              detail=${html`<div>Detail</div>`}
+              hasSelection=${true}
+              masterLabel="목록"
+              detailLabel="상세"
+            />
+          `,
+          container,
+        )
+      })
+
+      const splitEl = container.querySelector('.md-split') as HTMLElement
+      const handleEl = container.querySelector('[data-testid="master-detail-split-handle"]') as HTMLElement
+      expect(splitEl.getAttribute('data-resizable')).toBe('true')
+      expect(handleEl).not.toBeNull()
+      expect(handleEl.getAttribute('role')).toBe('separator')
+      expect(splitEl.style.getPropertyValue('--md-master-w')).toBe('420px')
+
+      // Shift+ArrowRight widens by 48px (420 -> 468)
+      await act(() => {
+        handleEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+      })
+      expect(splitEl.style.getPropertyValue('--md-master-w')).toBe('468px')
+      expect(localStorage.getItem('masc:split:md-test-master-detail:v1')).toBe('468')
+
+      // Further Shift+ArrowRight steps clamp cleanly at maxMasterWidth (520)
+      await act(() => {
+        handleEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+      })
+      expect(splitEl.style.getPropertyValue('--md-master-w')).toBe('516px')
+      await act(() => {
+        handleEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+      })
+      expect(splitEl.style.getPropertyValue('--md-master-w')).toBe('520px')
+
+      // Enter resets back to defaultMasterWidth (420)
+      await act(() => {
+        handleEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      expect(splitEl.style.getPropertyValue('--md-master-w')).toBe('420px')
+    })
+
+    it('omits SplitHandle when resizable={false}', async () => {
+      await act(() => {
+        render(
+          html`
+            <${MasterDetail}
+              resizable=${false}
+              master=${html`<div>Master</div>`}
+              detail=${html`<div>Detail</div>`}
+              hasSelection=${true}
+            />
+          `,
+          container,
+        )
+      })
+      expect(container.querySelector('.md-split')?.getAttribute('data-resizable')).toBeNull()
+      expect(container.querySelector('[data-testid="master-detail-split-handle"]')).toBeNull()
+    })
+  })
 })

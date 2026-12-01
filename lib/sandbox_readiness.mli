@@ -54,6 +54,8 @@ val apple_container_service : host:host -> run:runner -> state
 val probe : host:host -> run:runner -> require_rootless:bool -> require_userns:bool -> backend -> entry
 val recommend : host:host -> configured:backend option -> entry list -> backend option
 val catalog_json : host:host -> configured:backend option -> entry list -> Yojson.Safe.t
+val imp_declaration_path : base_path:string -> string
+(** Resolve imp's declaration through the workspace's active config directory. *)
 val declaration : base_path:string -> (selection option, configuration_error) result
 (** Read imp's declared sandbox from the workspace. [Ok None] means that no
     imp declaration exists. No request overrides and no host default: a

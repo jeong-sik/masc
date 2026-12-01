@@ -1,6 +1,10 @@
 name = "masc_keeper_delegate_cancel"
 description = """
-Cancel one queued Keeper chat operation by exact target and operation_id."""
+Cancel one queued Keeper chat operation by exact target and operation_id.
+A cancelled operation sends no completion notice.
+A running or finished one is refused. This tool does not stop a running turn;
+a Keeper that submitted the running operation still gets its notice when it ends.
+masc_keeper_delegate_status reads its state."""
 additional_properties = false
 
 

@@ -203,6 +203,257 @@ describe('WikiTab body links', () => {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     }
   })
+
+  it('replaces typed /<query> slash trigger cleanly without leaving /table text in the body', async () => {
+    await openWikiWithPageA([], 'Intro line')
+    const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('CAS 편집'))
+    expect(editBtn).toBeDefined()
+    act(() => editBtn!.click())
+    await settle()
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')
+    expect(textarea).not.toBeNull()
+    act(() => {
+      textarea!.value = 'Intro line\n/table'
+      textarea!.setSelectionRange(textarea!.value.length, textarea!.value.length)
+      textarea!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+
+    expect(container.querySelector('[data-testid="slash-command-menu"]')).not.toBeNull()
+    act(() => {
+      textarea!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    await settle()
+
+    expect(textarea!.value).toContain('| 항목 | 값 |')
+    expect(textarea!.value).not.toContain('/table')
+    expect(textarea!.value.startsWith('Intro line\n')).toBe(true)
+  })
+
+  it('preserves edited fields and original CAS expectedSha/expectedRev when switching Wiki tabs', async () => {
+    let pageBRev = 1
+    let pageBSha = 'sha-page-b-rev1'
+    let pageBBody = 'Body of page B rev 1'
+    let capturedPutBody: Record<string, unknown> | null = null
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.startsWith('/api/v1/wiki?')) {
+        return Promise.resolve(jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1732430000,
+          data: {
+            pages_total: 3, pages_readable: 3, pages_unreadable: 0,
+            pages: [
+              indexPage('page-a', 'Page A', ''),
+              indexPage('page-b', 'Page B', 'The second page'),
+              indexPage('constructor', 'Constructor Guide', 'Prototype key check'),
+            ],
+            unreadable_pages: [], tags: [], sources: { observation: 3 },
+            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
+          },
+        }))
+      }
+      if (url === '/api/v1/wiki/page-a') {
+        return Promise.resolve(jsonResponse(pageEnvelope('page-a', 'Body of page A', [])))
+      }
+      if (url === '/api/v1/wiki/constructor') {
+        return Promise.resolve(jsonResponse(pageEnvelope('constructor', 'Body of constructor page', [])))
+      }
+      if (url === '/api/v1/wiki/page-b' && method === 'PUT') {
+        capturedPutBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        return Promise.resolve(new Response(JSON.stringify({
+          error: 'conflict_cas',
+          message: 'revision mismatch',
+        }), { status: 409, headers: { 'content-type': 'application/json' } }))
+      }
+      if (url === '/api/v1/wiki/page-b') {
+        const env = pageEnvelope('page-b', pageBBody, [])
+        env.data.sha256 = pageBSha
+        env.data.frontmatter.revision = pageBRev
+        return Promise.resolve(jsonResponse(env))
+      }
+      return Promise.resolve(jsonResponse({}))
+    }) as typeof fetch
+
+    act(() => {
+      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    })
+    await settle()
+
+    // Opening a slug named "constructor" must stay in read mode (Map lookup, never Object.prototype).
+    const ctorRow = [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn')]
+      .find((btn) => btn.textContent?.includes('Constructor Guide'))
+    expect(ctorRow).toBeDefined()
+    act(() => ctorRow!.click())
+    await settle()
+    expect(container.querySelector('.kn-md-panel')?.textContent).toContain('Body of constructor page')
+    expect(container.querySelector('textarea[aria-label="Markdown 본문 편집기"]')).toBeNull()
+    expect(container.querySelector('[data-testid="doc-tab-dirty-constructor"]')).toBeNull()
+
+    // Open page B from the sidebar so both page-a and page-b tabs exist.
+    const pageBRow = [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn')]
+      .find((btn) => btn.textContent?.includes('Page B'))
+    expect(pageBRow).toBeDefined()
+    act(() => pageBRow!.click())
+    await settle()
+
+    expect(container.querySelector('[data-testid="doc-tab-page-a"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="doc-tab-page-b"]')).not.toBeNull()
+
+    // Enter edit mode on page B and modify every editable field.
+    const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('CAS 편집'))
+    expect(editBtn).toBeDefined()
+    act(() => editBtn!.click())
+    await settle()
+
+    const setInput = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      el.value = value
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    act(() => {
+      setInput(container.querySelector<HTMLInputElement>('#wiki-title')!, 'Edited Title B')
+      setInput(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')!, 'Edited Summary B')
+      const sourceSelect = container.querySelector<HTMLSelectElement>('#wiki-source')!
+      sourceSelect.value = 'research'
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      setInput(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')!, 'ops, cas')
+      setInput(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')!, 'switch tab note')
+      setInput(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!, 'Edited body of page B')
+    })
+    await settle()
+
+    expect(container.querySelector('[data-testid="doc-tab-dirty-page-b"]')).not.toBeNull()
+
+    // Simulate another author advancing page B on the server while user inspects tab A.
+    pageBRev = 2
+    pageBSha = 'sha-page-b-rev2'
+    pageBBody = 'Server v2 body'
+
+    // Switch to tab A via DocumentTabs onSelect.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-page-a"]')!.click())
+    await settle()
+
+    expect(container.querySelector('.kn-md-panel')?.textContent).toContain('Body of page A')
+    expect(container.querySelector('[data-testid="doc-tab-dirty-page-b"]')).not.toBeNull()
+
+    // Return to tab B via DocumentTabs onSelect — editor restores all fields & original CAS lock.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-page-b"]')!.click())
+    await settle()
+
+    expect(container.querySelector<HTMLInputElement>('#wiki-title')?.value).toBe('Edited Title B')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')?.value).toBe('Edited Summary B')
+    expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.value).toBe('research')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')?.value).toBe('ops, cas')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')?.value).toBe('switch tab note')
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
+      .toBe('Edited body of page B')
+    expect(container.textContent).toContain('CAS Lock: rev 1 · sha256 sha-page-b-r…')
+
+    // Saving uses original rev 1 / sha-page-b-rev1 so the intervening rev 2 surfaces as 409 conflict_cas.
+    const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('CAS 저장'))
+    expect(saveBtn).toBeDefined()
+    act(() => saveBtn!.click())
+    await settle()
+
+    expect(capturedPutBody).toMatchObject({
+      title: 'Edited Title B',
+      summary: 'Edited Summary B',
+      source: 'research',
+      tags: ['ops', 'cas'],
+      body: 'Edited body of page B',
+      note: 'switch tab note',
+      expected_sha256: 'sha-page-b-rev1',
+      expected_revision: 1,
+    })
+    expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
+  })
+
+  it('preserves a new Wiki page draft when switching to an existing tab and guards closing it', async () => {
+    await openWikiWithPageA([], 'Body of page A')
+
+    const newPageBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('+ 새 페이지'))
+    expect(newPageBtn).toBeDefined()
+    act(() => newPageBtn!.click())
+    await settle()
+
+    expect(container.querySelector('[data-testid="doc-tab-__new__"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="doc-tab-dirty-__new__"]')).not.toBeNull()
+
+    const setInput = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      el.value = value
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    act(() => {
+      setInput(container.querySelector<HTMLInputElement>('#wiki-slug')!, 'new-guide')
+      setInput(container.querySelector<HTMLInputElement>('#wiki-title')!, 'New Guide')
+      setInput(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')!, 'Draft summary')
+      const sourceSelect = container.querySelector<HTMLSelectElement>('#wiki-source')!
+      sourceSelect.value = 'experiment'
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      setInput(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')!, 'draft')
+      setInput(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')!, 'initial draft')
+      setInput(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!, 'Unsaved new page body')
+    })
+    await settle()
+
+    // Switch to existing tab A via DocumentTabs.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-page-a"]')!.click())
+    await settle()
+
+    expect(container.querySelector('.kn-md-panel')?.textContent).toContain('Body of page A')
+    expect(container.querySelector('[data-testid="doc-tab-__new__"]')?.textContent).toContain('New Guide')
+    expect(container.querySelector('[data-testid="doc-tab-dirty-__new__"]')).not.toBeNull()
+
+    // Return via the new-page tab — every field is preserved.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-__new__"]')!.click())
+    await settle()
+
+    expect(container.querySelector<HTMLInputElement>('#wiki-slug')?.value).toBe('new-guide')
+    expect(container.querySelector<HTMLInputElement>('#wiki-title')?.value).toBe('New Guide')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')?.value).toBe('Draft summary')
+    expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.value).toBe('experiment')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')?.value).toBe('draft')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')?.value).toBe('initial draft')
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
+      .toBe('Unsaved new page body')
+
+    // Switch to tab A again and click "+ 새 페이지" — resumes existing draft without clearing it.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-page-a"]')!.click())
+    await settle()
+    act(() => newPageBtn!.click())
+    await settle()
+    expect(container.querySelector<HTMLInputElement>('#wiki-slug')?.value).toBe('new-guide')
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
+      .toBe('Unsaved new page body')
+
+    // Closing the new-page tab prompts confirmation; canceling keeps draft, confirming discards it.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-close-__new__"]')!.click())
+    await settle()
+    expect(container.querySelector('[data-testid="doc-tab-close-confirm"]')).not.toBeNull()
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-close-cancel"]')!.click())
+    await settle()
+    expect(container.querySelector<HTMLInputElement>('#wiki-slug')?.value).toBe('new-guide')
+
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-close-__new__"]')!.click())
+    await settle()
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="doc-tab-close-confirm-btn"]')!.click())
+    await settle()
+    expect(container.querySelector('[data-testid="doc-tab-__new__"]')).toBeNull()
+
+    // Opening "+ 새 페이지" after confirming close starts a fresh empty draft.
+    act(() => newPageBtn!.click())
+    await settle()
+    expect(container.querySelector<HTMLInputElement>('#wiki-slug')?.value).toBe('')
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value).toBe('')
+  })
 })
 
 describe('Knowledge reading a shared source', () => {

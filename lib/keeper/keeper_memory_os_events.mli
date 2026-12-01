@@ -128,7 +128,7 @@ type summary =
 val summaries_for :
   memory_ids:string list ->
   revisions:Keeper_memory_os_types.revision list ->
-  retractions:string list ->
+  retracted_count:(string -> int) ->
   event list -> summary list
 (** Analyze one captured event list and commit-log lineage
     ({!Librarian_log_store}) for only the requested ids. Results have exactly

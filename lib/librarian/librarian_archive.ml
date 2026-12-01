@@ -254,6 +254,11 @@ let id_counts_through (history : history) old =
   List.fold_left count_change base old
 ;;
 
+let memory_id_counts (history : history) =
+  let counts = id_counts_through history history.changes in
+  if history.unreadable = 0 then counts else Memory_id_clset.mark_lower_bound counts
+;;
+
 let compact_details (history : history) =
   let excess = List.length history.changes - max_detailed_rows in
   if excess <= 0 then history else

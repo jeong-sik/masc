@@ -276,10 +276,62 @@ let test_the_ordinary_read_does_not_carry_it () =
   check bool "the account id is not" false (contains ~needle:account_id raw)
 ;;
 
+let test_folded_retraction_on_facts_route () =
+  with_fixture @@ fun ~base_path ~router ~admin ~worker:_ ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
+  let archive_path = Librarian_log_store.archive_path_of_log_path log_path in
+  let history = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
+  let last = List.hd (List.rev history.changes) in
+  let fact = history.changes
+    |> List.concat_map (fun (c : Librarian_memory_change.t) -> c.added)
+    |> List.find Types.is_ordinary in
+  let change i added removed =
+    { last with seq = last.seq + i; revision = last.revision + i; added; removed }
+  in
+  let retract = Librarian_effects.Retracted { by = Keeper; reason = "correct fact" } in
+  let read () = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
+  let write h = require_ok Fun.id (Librarian_archive.write_history ~archive_path h) in
+  let check_receipt label expected =
+    let status, raw = get ~router ~token:admin facts_path in
+    check int label 200 status;
+    let open Yojson.Safe.Util in
+    let body = json_body raw in
+    let row = body |> member "ordinary" |> member "facts" |> to_list
+      |> List.find (fun row -> row |> member "claim" |> to_string = ordinary_claim) in
+    let receipt = Keeper_memory_id_history.of_history ~memory_id:(Types.memory_id fact) (read ()) in
+    check int (label ^ " receipt") expected receipt.retracted;
+    check int (label ^ " HTTP") receipt.retracted (row |> member "events" |> member "retracted_count" |> to_int);
+    check bool (label ^ " exact") true (body |> member "events_read_error" = `Null)
+  in
+  let width = Librarian_archive.max_detailed_rows in
+  let filler first = List.init width (fun i -> change (first + i) [] []) in
+  let readd first = [change first [] [fact, retract]; change (first + 1) [fact] []] in
+  let append changes =
+    let h = read () in
+    write { h with changes = h.changes @ changes }
+  in
+  append (readd 1);
+  check_receipt "before fold" 1;
+  append (filler 3);
+  check_receipt "folded re-add" 1;
+  append (readd (width + 3));
+  check_receipt "second retraction" 2;
+  append (filler (width + 5));
+  check_receipt "second fold" 2;
+  let folded = read () in
+  write { folded with id_counts = None };
+  let _, raw = get ~router ~token:admin facts_path in
+  let open Yojson.Safe.Util in
+  check bool "missing counters are reported" true
+    (Option.is_some (json_body raw |> member "events_read_error" |> to_string_option))
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
-      , [ test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
+      , [ test_case "re-added fact after folding" `Quick test_folded_retraction_on_facts_route
+        ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "an unprotected workspace reads nothing" `Quick
             test_an_unprotected_workspace_reads_nothing
         ; test_case "another workspace is refused" `Quick

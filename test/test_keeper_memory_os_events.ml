@@ -33,7 +33,8 @@ let retrieved ?trace_id ?memory_id ~at query =
 let link superseded superseded_by : Types.revision = { superseded; superseded_by }
 
 let summaries ?(revisions = []) ?(retractions = []) ~memory_ids events =
-  Events.summaries_for ~memory_ids ~revisions ~retractions events
+  let retracted_count id = List.length (List.filter (String.equal id) retractions) in
+  Events.summaries_for ~memory_ids ~revisions ~retracted_count events
 ;;
 
 let require_ok what = function

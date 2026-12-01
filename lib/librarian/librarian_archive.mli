@@ -81,6 +81,11 @@ type history =
 
 val history_unlocked : string -> (history, Private_jsonl_scan.error) result
 val history : string -> (history, Private_jsonl_scan.error) result
+
+(** Cumulative counts across both the folded prefix and detailed changes.
+    A damaged or incompletely covered history yields lower bounds. *)
+val memory_id_counts : history -> Memory_id_clset.t
+
 val left_of_history : history -> current:fact list -> t
 val write_history : archive_path:string -> history -> (unit, string) result
 

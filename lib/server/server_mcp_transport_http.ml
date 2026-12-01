@@ -366,11 +366,18 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
     in
     Ok (Http.Request.read_body_async reqd (fun body_str ->
       ignore (
+      let stateless_request = request_uses_stateless_protocol request body_str in
+      let decide ~session_is_known =
+        Server_mcp_request_context.decide_post_body ~request ~context
+          ~session_is_known body_str
+      in
       let* post_context =
         match
-          Server_mcp_request_context.decide_post_body ~request ~context
-            ~session_is_known:(is_known_session session_id)
-            body_str
+          if stateless_request then decide ~session_is_known:false
+          else
+            let otel_transport_context = transport_context_of_reqd reqd in
+            Server_mcp_transport_http_session.admit_mcp_profile
+              ~otel_transport_context session_id profile decide
         with
         | Ok decision -> Ok decision
         | Error (Server_mcp_request_context.Session_required msg) ->
@@ -431,10 +438,6 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
             Http_reqd.respond_with_string reqd response body;
             Error ()
       in
-      let stateless_request = request_uses_stateless_protocol request body_str in
-      if not stateless_request then (
-        let otel_transport_context = transport_context_of_reqd reqd in
-        remember_mcp_profile ~otel_transport_context session_id profile);
       let accept_mode = post_context.accept_mode in
       let* runtime =
         match deps.get_runtime_result () with
@@ -820,8 +823,10 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
       (match standalone_observer_instance with
        | Some _ -> ()
        | None ->
-           if is_known_session session_id then
-             remember_mcp_profile ~otel_transport_context session_id profile);
+           ignore
+             (Server_mcp_transport_http_session.admit_mcp_profile
+                ~otel_transport_context session_id profile
+                (fun ~session_is_known -> if session_is_known then Ok () else Error ())));
       let token =
         match sse_kind with
         | `Observer ->

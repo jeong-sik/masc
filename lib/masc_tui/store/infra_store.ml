@@ -125,6 +125,20 @@ type file_peek_read = {
   peek_content : Wire_infra.workspace_file_content Observed.t;
 }
 
+type sandbox_target = Browse_sandboxes | Target_keeper of string
+
+type sandbox_entry =
+  | Entry_microvm of Wire_infra.microvm_guest
+  | Entry_ssh_bound of Wire_infra.ssh_pool * Wire_infra.ssh_keeper_session
+  | Entry_ssh_unbound of Wire_infra.ssh_unbound_keeper
+  | Entry_docker of Wire_infra.docker_keeper
+
+type sandbox_view = {
+  entries : sandbox_entry list;
+  selected : (int * sandbox_entry) option;
+  filtered_out : bool;
+}
+
 type t = {
   active_tab : Nav.infra_tab;
   sandboxes : Wire_infra.sandboxes_snapshot Observed.t;
@@ -152,7 +166,7 @@ type t = {
   file_peek : file_peek_read option;
       (** The File inspector's read. [None] until one opens. *)
   show_raw_json : bool;
-  pending_sandbox_keeper : string option;
+  sandbox_target : sandbox_target;
   selected_index : int;
   scroll_offset : int;
   diff_scroll_offset : int;
@@ -189,7 +203,7 @@ let empty =
     code = empty_code_state;
     file_peek = None;
     show_raw_json = false;
-    pending_sandbox_keeper = None;
+    sandbox_target = Browse_sandboxes;
     selected_index = 0;
     scroll_offset = 0;
     diff_scroll_offset = 0;
@@ -206,7 +220,7 @@ let set_tab active_tab t =
   {
     t with
     active_tab;
-    pending_sandbox_keeper = None;
+    sandbox_target = Browse_sandboxes;
     selected_index = 0;
     scroll_offset = 0;
     diff_scroll_offset = 0;
@@ -223,55 +237,75 @@ let cycle_tab dir t =
   in
   set_tab next_tab t
 
-let all_sandbox_keepers_of_snapshot (s : Wire_infra.sandboxes_snapshot) =
-  let microvms =
-    List.map (fun (g : Wire_infra.microvm_guest) -> g.keeper) s.microvm_guests
-  in
-  let ssh_bound =
+let fleet_entries_of_snapshot (s : Wire_infra.sandboxes_snapshot) :
+    sandbox_entry list =
+  let mvs = List.map (fun g -> Entry_microvm g) s.microvm_guests in
+  let ssh_b =
     List.concat_map
       (fun (p : Wire_infra.ssh_pool) ->
-        List.map
-          (fun (ks : Wire_infra.ssh_keeper_session) -> ks.keeper)
-          p.keeper_sessions)
+        List.map (fun ks -> Entry_ssh_bound (p, ks)) p.keeper_sessions)
       s.ssh_pools
   in
-  let ssh_unbound =
-    List.map
-      (fun (u : Wire_infra.ssh_unbound_keeper) -> u.keeper)
-      s.ssh_unbound_keepers
+  let ssh_u = List.map (fun u -> Entry_ssh_unbound u) s.ssh_unbound_keepers in
+  let dock = List.map (fun d -> Entry_docker d) s.docker_keepers in
+  mvs @ ssh_b @ ssh_u @ dock
+
+let sandbox_entry_keeper = function
+  | Entry_microvm g -> g.keeper
+  | Entry_ssh_bound (_, ks) -> ks.keeper
+  | Entry_ssh_unbound u -> u.keeper
+  | Entry_docker d -> d.keeper
+
+let entry_search_haystack = function
+  | Entry_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
+  | Entry_ssh_bound (p, ks) -> ks.keeper ^ " " ^ p.pool_name ^ " " ^ p.host ^ " ssh"
+  | Entry_ssh_unbound u -> u.keeper ^ " " ^ u.backend ^ " ssh"
+  | Entry_docker d -> d.keeper ^ " " ^ d.backend ^ " docker"
+
+let sandbox_view t =
+  let all_entries =
+    match Observed.to_option t.sandboxes with
+    | Some snapshot -> fleet_entries_of_snapshot snapshot
+    | None -> []
   in
-  let docker =
-    List.map (fun (d : Wire_infra.docker_keeper) -> d.keeper) s.docker_keepers
+  let query = String.trim t.filter_query in
+  let entries =
+    if String.equal query "" then all_entries
+    else
+      List.filter
+        (fun entry -> contains_ci ~needle:query (entry_search_haystack entry))
+        all_entries
   in
-  microvms @ ssh_bound @ ssh_unbound @ docker
+  let selected =
+    match t.sandbox_target with
+    | Browse_sandboxes ->
+        let index = clamp_index (List.length entries) t.selected_index in
+        Option.map (fun entry -> index, entry) (List.nth_opt entries index)
+    | Target_keeper keeper ->
+        List.find_mapi
+          (fun index entry ->
+            if String.equal keeper (sandbox_entry_keeper entry) then Some (index, entry)
+            else None)
+          entries
+  in
+  { entries; selected; filtered_out = entries = [] && all_entries <> [] }
+
+let selected_sandbox_keeper t =
+  Option.map (fun (_, entry) -> sandbox_entry_keeper entry) (sandbox_view t).selected
+
+let align_sandbox_target t =
+  match t.sandbox_target with
+  | Browse_sandboxes -> t
+  | Target_keeper _ ->
+      (match (sandbox_view t).selected with
+      | None -> t
+      | Some (selected_index, _) ->
+          let scroll_offset = Store_scroll.adjust_scroll ~scroll:t.scroll_offset selected_index in
+          { t with selected_index; scroll_offset })
 
 let apply_sandboxes ~observed_at sandboxes t =
-  let base =
-    {
-      t with
-      sandboxes = Observed.settle (Observed.answer ~observed_at sandboxes) t.sandboxes;
-      sandboxes_fallback_404 = false;
-    }
-  in
-  match base.pending_sandbox_keeper with
-  | None -> base
-  | Some keeper ->
-      let names = all_sandbox_keepers_of_snapshot sandboxes in
-      let rec find i = function
-        | [] -> None
-        | k :: rest -> if String.equal k keeper then Some i else find (i + 1) rest
-      in
-      (match find 0 names with
-      | Some idx ->
-          {
-            base with
-            pending_sandbox_keeper = None;
-            filter_query = "";
-            selected_index = idx;
-            scroll_offset = Store_scroll.adjust_scroll ~scroll:base.scroll_offset idx;
-            detail_scroll_offset = 0;
-          }
-      | None -> { base with pending_sandbox_keeper = None })
+  let sandboxes = Observed.settle (Observed.answer ~observed_at sandboxes) t.sandboxes in
+  align_sandbox_target { t with sandboxes; sandboxes_fallback_404 = false }
 
 let empty_tool_metrics_24h : Wire_infra.tool_metrics_24h =
   {
@@ -416,11 +450,7 @@ let apply_sandboxes_fallback ~observed_at ~wall_unix
         ];
     }
   in
-  {
-    t with
-    sandboxes = Observed.settle (Observed.answer ~observed_at snapshot) t.sandboxes;
-    sandboxes_fallback_404 = true;
-  }
+  { (apply_sandboxes ~observed_at snapshot t) with sandboxes_fallback_404 = true }
 
 let keeper_sandbox_read_for ~keeper t =
   match String_map.find_opt keeper t.keeper_sandboxes with
@@ -498,7 +528,6 @@ let clear_sandbox_observations t =
     sandboxes = Observed.unreported;
     sandboxes_fallback_404 = false;
     keeper_sandboxes = String_map.empty;
-    pending_sandbox_keeper = None;
   }
 
 let keeper_sandbox_needed ~force ~keeper t =
@@ -818,50 +847,6 @@ let set_log_keeper_filter log_keeper_filter t =
 
 let toggle_raw_json t = { t with show_raw_json = not t.show_raw_json }
 
-let filtered_sandbox_keepers t =
-  let q = String.trim t.filter_query in
-  match Observed.to_option t.sandboxes with
-  | None -> []
-  | Some s ->
-      let matches haystack =
-        String.equal q "" || contains_ci ~needle:q haystack
-      in
-      let microvms =
-        List.filter_map
-          (fun (g : Wire_infra.microvm_guest) ->
-            if matches (g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend) then
-              Some g.keeper
-            else None)
-          s.microvm_guests
-      in
-      let ssh_bound =
-        List.concat_map
-          (fun (p : Wire_infra.ssh_pool) ->
-            List.filter_map
-              (fun (ks : Wire_infra.ssh_keeper_session) ->
-                if matches (ks.keeper ^ " " ^ p.pool_name ^ " " ^ p.host ^ " ssh")
-                then Some ks.keeper
-                else None)
-              p.keeper_sessions)
-          s.ssh_pools
-      in
-      let ssh_unbound =
-        List.filter_map
-          (fun (u : Wire_infra.ssh_unbound_keeper) ->
-            if matches (u.keeper ^ " " ^ u.backend ^ " ssh") then Some u.keeper
-            else None)
-          s.ssh_unbound_keepers
-      in
-      let docker =
-        List.filter_map
-          (fun (d : Wire_infra.docker_keeper) ->
-            if matches (d.keeper ^ " " ^ d.backend ^ " docker") then
-              Some d.keeper
-            else None)
-          s.docker_keepers
-      in
-      microvms @ ssh_bound @ ssh_unbound @ docker
-
 let repo_matches_metadata ~needle (r : Wire_infra.repository) =
   contains_ci ~needle r.name
   || contains_ci ~needle r.url
@@ -900,35 +885,12 @@ let filtered_repositories t =
             loaded_activity_matches ~needle:q ~repo_id:r.id t)
           all
 
-let selected_sandbox_keeper t =
-  let names = filtered_sandbox_keepers t in
-  List.nth_opt names (clamp_index (List.length names) t.selected_index)
-
 let select_sandbox_by_keeper keeper t =
-  let find_idx names =
-    let rec loop i = function
-      | [] -> None
-      | k :: rest -> if String.equal k keeper then Some i else loop (i + 1) rest
-    in
-    loop 0 names
-  in
-  let t0, idx_opt =
-    match find_idx (filtered_sandbox_keepers t) with
-    | Some i -> (t, Some i)
-    | None ->
-        let cleared = { t with filter_query = "" } in
-        (cleared, find_idx (filtered_sandbox_keepers cleared))
-  in
-  match idx_opt with
-  | Some idx ->
-      {
-        t0 with
-        pending_sandbox_keeper = None;
-        selected_index = idx;
-        scroll_offset = Store_scroll.adjust_scroll ~scroll:t0.scroll_offset idx;
-        detail_scroll_offset = 0;
-      }
-  | None -> { t0 with pending_sandbox_keeper = Some keeper }
+  align_sandbox_target
+    { t with
+      sandbox_target = Target_keeper keeper;
+      filter_query = "";
+      detail_scroll_offset = 0 }
 
 let selected_repository t =
   let repos = filtered_repositories t in
@@ -1176,18 +1138,33 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
             (t.detail_scroll_offset + delta)
         in
         { t with detail_scroll_offset }
-      else
-        let len = List.length (filtered_sandbox_keepers t) in
-        let selected_index = clamp_index len (t.selected_index + delta) in
-        let scroll_offset =
-          adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
-        in
-        let detail_scroll_offset =
-          if Int.equal selected_index t.selected_index then
-            t.detail_scroll_offset
-          else 0
-        in
-        { t with selected_index; scroll_offset; detail_scroll_offset }
+      else (
+        let view = sandbox_view t in
+        match view.entries with
+        | [] -> t
+        | _ :: _ ->
+            let next_index =
+              match view.selected with
+              | Some (index, _) -> index + delta
+              | None -> max 1 delta - 1
+            in
+            let selected_index = clamp_index (List.length view.entries) next_index in
+            let scroll_offset =
+              adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
+            in
+            let unchanged =
+              Int.equal delta 0
+              || Option.exists
+                   (fun (index, _) -> Int.equal index selected_index)
+                   view.selected
+            in
+            if unchanged then { t with selected_index; scroll_offset }
+            else
+              { t with
+                sandbox_target = Browse_sandboxes;
+                selected_index;
+                scroll_offset;
+                detail_scroll_offset = 0 })
   | Nav.Infra_repos_changes -> (
       let has_changes = repo_changes t <> [] in
       let is_changes_pane = has_changes && pane_index = 1 in
@@ -1422,6 +1399,7 @@ let set_filter filter_query t =
   {
     t with
     filter_query;
+    sandbox_target = Browse_sandboxes;
     selected_index = 0;
     scroll_offset = 0;
     diff_scroll_offset = 0;

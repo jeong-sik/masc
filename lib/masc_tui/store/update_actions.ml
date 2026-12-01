@@ -9239,19 +9239,25 @@ and execute_action ~now (m : Model.t) action =
                   Nav.equal_workspace m.nav.workspace Nav.Infra
                   && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes
                 then
-                  let target =
-                    match Infra_store.selected_sandbox_keeper m.infra with
-                    | Some name -> Wire_config.Target_keeper name
-                    | None -> Wire_config.Target_runtime
-                  in
-                  let config =
-                    m.config
-                    |> Config_store.set_search_query ""
-                    |> Config_store.set_target target
-                    |> Config_store.set_tab Nav.Settings_sandbox_ssh
-                  in
-                  Update_nav.open_overlay { m with config }
-                    (Nav.Settings Nav.Settings_sandbox_ssh)
+                  (let target =
+                     match Infra_store.selected_sandbox_keeper m.infra,
+                           m.infra.sandbox_target with
+                     | Some name, _ -> Some (Wire_config.Target_keeper name)
+                     | None, Infra_store.Browse_sandboxes ->
+                         Some Wire_config.Target_runtime
+                     | None, Infra_store.Target_keeper _ -> None
+                   in
+                   match target with
+                   | None -> (m, [])
+                   | Some target ->
+                       let config =
+                         m.config
+                         |> Config_store.set_search_query ""
+                         |> Config_store.set_target target
+                         |> Config_store.set_tab Nav.Settings_sandbox_ssh
+                       in
+                       Update_nav.open_overlay { m with config }
+                         (Nav.Settings Nav.Settings_sandbox_ssh))
                 else (m, [])))
   | Keymap.Configure_provider_key -> (
       match active_keeper_for_tab Nav.Keeper_identity m with
@@ -9628,9 +9634,11 @@ and execute_action ~now (m : Model.t) action =
               | Nav.Infra
                 when Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes
                 -> (
-                  match Infra_store.selected_sandbox_keeper m.infra with
-                  | Some k -> Some (`Keeper k, k)
-                  | None -> Some (`All, "all"))
+                  match Infra_store.selected_sandbox_keeper m.infra,
+                         m.infra.sandbox_target with
+                  | Some k, _ -> Some (`Keeper k, k)
+                  | None, Infra_store.Browse_sandboxes -> Some (`All, "all")
+                  | None, Infra_store.Target_keeper _ -> None)
               | Nav.Keepers
                 when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                      && Nav.equal_keeper_tab m.fleet.keeper_dive_tab

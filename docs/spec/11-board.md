@@ -90,6 +90,10 @@ invariants.
 | `sweeper_batch_size` | 100 | 스위퍼 배치 크기 (`MASC_BOARD_SWEEPER_BATCH_SIZE`) |
 | `comment_count_cap` | 100 | 게시물당 최대 댓글 수 상한 |
 
+댓글 쓰기와 `masc_board_post_get`·`masc_board_list`·`masc_board_search`의 글 머리는
+한도를 같은 술어로 판정한다. 머리는 닫힌 글과 한도에 닿은 글을 `comment_intake`로
+갈라 표시한다. 한도에 닿은 글은 닫힌 글이 아니며, 이 값은 읽을 때 계산하고 저장하지 않는다.
+
 ---
 
 ## 4. Filesystem store

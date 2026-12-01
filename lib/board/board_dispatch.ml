@@ -827,6 +827,10 @@ let read_comments ~reader ~post_id =
 let get_comments ~reader ~post_id =
   read_comments ~reader ~post_id |> Result.map_error Board.board_error_of_read_error
 
+let comment_intake (post : Board.post) =
+  let store = backend () in
+  Board.comment_intake store post
+
 let require_persisted_sources_readable () =
   let store = backend () in
       Board.with_persist_lock store (fun () ->

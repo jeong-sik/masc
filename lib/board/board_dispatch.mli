@@ -459,6 +459,10 @@ val get_post_and_comments : reader:Board_access.reader ->
   post_id:string ->
   (Board.post * Board.comment list, Board.board_error) Result.t
 
+val comment_intake : Board.post -> Board.comment_intake
+(** {!Board.comment_intake} on the live store, for a post the caller already
+    read through a path that applied its reader. *)
+
 val list_comments : reader:Board_access.reader -> ?limit:int -> unit -> Board.comment list
 
 type attachment_listing =

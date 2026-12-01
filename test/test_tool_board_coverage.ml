@@ -2751,6 +2751,95 @@ let test_post_get_continued_read_shows_closed_state () =
   Alcotest.(check bool) "continued-read compact header names the closer" true
     (String_util.contains_substring body "closed by post-get-closer")
 
+let test_comment_intake_markers_differ () =
+  let id_exn = function
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  let closed =
+    Board_tool_format.comment_intake_marker
+      (Board.Closed_to_comments
+         { closed_by = id_exn (Board.Agent_id.of_string "marker-closer")
+         ; closed_at = 0.0
+         ; successor_id = None
+         ; summary = None
+         })
+  in
+  let full =
+    Board_tool_format.comment_intake_marker
+      (Board.Comment_cap_reached { cap = Board.Limits.comment_count_cap })
+  in
+  Alcotest.(check string)
+    "an open post carries no marker"
+    ""
+    (Board_tool_format.comment_intake_marker Board.Takes_comments);
+  Alcotest.(check bool) "a closed post carries one" false (String.equal closed "");
+  Alcotest.(check bool) "a full post carries one" false (String.equal full "");
+  Alcotest.(check bool) "the two differ" false (String.equal closed full)
+
+(* A full post is not closed, so nothing on the stored row says it refuses the
+   next comment. Each read a Keeper takes before writing carries the marker the
+   formatter gives the store's answer, in both header shapes, and none of them
+   does one comment under the cap. *)
+let test_board_reads_mark_a_post_at_the_comment_cap () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let query = "intake-marker-probe" in
+  let post =
+    match
+      Board_dispatch.create_post ~author:"intake-reader" ~content:query
+        ~post_kind:Board.Human_post ()
+    with
+    | Ok post -> post
+    | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
+  in
+  let post_id = Board.Post_id.to_string post.id in
+  let add n =
+    match
+      Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+        ~post_id ~author:"commenter" ~content:(Printf.sprintf "comment %d" n) ()
+    with
+    | Ok _ -> ()
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  let cap = Board.Limits.comment_count_cap in
+  for n = 1 to cap - 1 do
+    add n
+  done;
+  let marker =
+    Board_tool_format.comment_intake_marker (Board.Comment_cap_reached { cap })
+  in
+  let reads =
+    [ "get, newest page", "masc_board_post_get", [ "post_id", `String post_id ]
+    ; ( "get, continued page"
+      , "masc_board_post_get"
+      , [ "post_id", `String post_id; "comment_offset", `Int 1 ] )
+    ; "list, compact", "masc_board_list", [ "compact", `Bool true ]
+    ; "list, full", "masc_board_list", [ "compact", `Bool false ]
+    ; ( "search, compact"
+      , "masc_board_search"
+      , [ "query", `String query; "compact", `Bool true ] )
+    ; ( "search, full"
+      , "masc_board_search"
+      , [ "query", `String query; "compact", `Bool false ] )
+    ]
+  in
+  let check_reads ~marked =
+    List.iter
+      (fun (label, name, args) ->
+         let ok, body = dispatch name (make_args args) in
+         Alcotest.(check bool) (label ^ " ok") true ok;
+         Alcotest.(check bool) (label ^ " lists the post") true
+           (String_util.contains_substring body post_id);
+         Alcotest.(check bool) (label ^ " carries the cap marker") marked
+           (String_util.contains_substring body marker))
+      reads
+  in
+  check_reads ~marked:false;
+  add cap;
+  check_reads ~marked:true
+
 let create_post_with_comments ~count =
   let ok, body =
     dispatch
@@ -4698,6 +4787,10 @@ let () =
             test_post_get_shows_closed_state_and_successor;
           Alcotest.test_case "get continued read shows closed state" `Quick
             test_post_get_continued_read_shows_closed_state;
+          Alcotest.test_case "comment intake markers differ" `Quick
+            test_comment_intake_markers_differ;
+          Alcotest.test_case "reads mark a post at the comment cap" `Quick
+            test_board_reads_mark_a_post_at_the_comment_cap;
           Alcotest.test_case
             "get comment pages carry their range"
             `Quick

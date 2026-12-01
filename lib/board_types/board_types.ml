@@ -259,6 +259,11 @@ type post = {
   attachment_ids: string list; (* Canonical att_<64hex> ids; absent key on read = [] *)
 }
 
+type comment_intake =
+  | Takes_comments
+  | Closed_to_comments of post_close_state
+  | Comment_cap_reached of { cap : int }
+
 type comment = {
   id: Comment_id.t;
   post_id: Post_id.t;

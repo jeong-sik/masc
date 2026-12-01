@@ -233,21 +233,33 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
       (* A listing does not read threads; the stored count is its only
          source for how many replies each post has. *)
       let header = Printf.sprintf "'%s' 검색 결과 (%d개):\n\n" query (List.length results) in
-      let one_line (post : Board.post) =
-        Board_tool_format.format_post_compact ~replies:post.reply_count post
+      let one_line ~intake (post : Board.post) =
+        Board_tool_format.format_post_compact ~replies:post.reply_count ~intake post
       in
       let text =
         if compact
-        then header ^ String.concat "\n" (List.map one_line results)
+        then
+          header
+          ^ String.concat
+              "\n"
+              (List.map
+                 (fun post ->
+                    one_line ~intake:(Board_dispatch.comment_intake post) post)
+                 results)
         else
           Board_tool_format.join_search_hits
             ~max_bytes:(Tool_output.result_ceiling_bytes result_boundary)
             ~header
             (List.map
                (fun (post : Board.post) ->
+                 (* One read per hit, so its two shapes cannot disagree. *)
+                 let intake = Board_dispatch.comment_intake post in
                  { Board_tool_format.full =
-                     Board_tool_format.format_post ~replies:post.reply_count post
-                 ; one_line = one_line post
+                     Board_tool_format.format_post
+                       ~replies:post.reply_count
+                       ~intake
+                       post
+                 ; one_line = one_line ~intake post
                  })
                results)
       in

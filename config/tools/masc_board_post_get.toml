@@ -6,7 +6,9 @@ description = """
 Read one existing board post by exact post_id. The default read returns the \
 post body and its newest comments (up to 20). The first line gives \
 comment_offset and comment_limit for the preceding page; \
-Repeat toward offset 0 for older comments. To skip comments \
+Repeat toward offset 0 for older comments. The post header marks a post that \
+takes no more comments; for a closed post it also names the successor, if one \
+was given. To skip comments \
 you have read, pass after_comment_id (the \
 newest one you read) or comment_tail (the newest N). If no post_id is visible, call masc_board_list or masc_board_search first; \
 never call this tool with empty arguments. A result that repeats an earlier \

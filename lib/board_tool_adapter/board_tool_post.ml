@@ -430,9 +430,11 @@ let handle_post_list ~reader ~tool_name ~start_time args : Tool_result.result =
         (* A listing does not read threads; the stored count is its only
            source for how many replies each post has. *)
         let fmt (post : Board.post) =
+          let intake = Board_dispatch.comment_intake post in
           if compact
-          then Board_tool_format.format_post_compact ~replies:post.reply_count post
-          else Board_tool_format.format_post ~replies:post.reply_count post
+          then
+            Board_tool_format.format_post_compact ~replies:post.reply_count ~intake post
+          else Board_tool_format.format_post ~replies:post.reply_count ~intake post
         in
         fmt p ^ indicator
       in
@@ -536,17 +538,19 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
           reader asks for when it does not know the thread yet. A read that
           continues from an offset or from a comment the reader has seen names
           the post in one line. *)
+       let intake = Board_dispatch.comment_intake post in
        let full_post () =
          Board_tool_format.format_post
            ?viewer_vote:(viewer_vote_of_post post.id)
            ~replies:total
+           ~intake
            post
        in
        let post_block =
          match request.Board.Comment_page.start with
          | Board.Comment_page.From_offset 0 | Board.Comment_page.Latest -> full_post ()
          | Board.Comment_page.From_offset _ | Board.Comment_page.After_comment _ ->
-           Board_tool_format.format_post_compact ~replies:total post
+           Board_tool_format.format_post_compact ~replies:total ~intake post
        in
        (* Each vote is read once; the page is re-rendered while it grows. *)
        let votes = ref String_map.empty in

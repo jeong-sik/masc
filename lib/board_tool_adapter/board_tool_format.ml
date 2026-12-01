@@ -217,13 +217,12 @@ let viewer_vote_marker = function
 (* task-1758/#39356 completion criterion 4: masc_board_post_get's actual
    return path is this text formatter, not Board.post_to_yojson (a
    different, JSON-only encoder used by the HTTP/dashboard surface) -- an
-   agent reading a closed post through the MCP tool must see that it is
-   closed and where the successor is, or the tool's own reader has no way
-   to know the thread ended. *)
-let format_closed_marker (p : Board.post) =
-  match p.closed with
-  | None -> ""
-  | Some c ->
+   agent reading a post that takes no more comments through the MCP tool must
+   see that, and where a closed post's successor is, before it writes a
+   comment the board will refuse. *)
+let comment_intake_marker : Board.comment_intake -> string = function
+  | Board.Takes_comments -> ""
+  | Board.Closed_to_comments c ->
     let successor_str =
       match c.successor_id with
       | Some sid -> Printf.sprintf " → successor: %s" (Board.Post_id.to_string sid)
@@ -232,9 +231,11 @@ let format_closed_marker (p : Board.post) =
     Printf.sprintf " [🔒 closed by %s%s]"
       (Board.Agent_id.to_string c.closed_by)
       successor_str
+  | Board.Comment_cap_reached { cap } ->
+    Printf.sprintf " [🔒 takes no more comments: comment cap %d reached, not closed]" cap
 ;;
 
-let format_post ?viewer_vote ~replies (p : Board.post) =
+let format_post ?viewer_vote ~replies ~intake (p : Board.post) =
   let vis_str = Board.visibility_to_string p.visibility in
   let time_str = format_timestamp_absolute p.created_at in
   let ttl_str = format_expiry p.expires_at in
@@ -249,14 +250,14 @@ let format_post ?viewer_vote ~replies (p : Board.post) =
     | Some t -> Printf.sprintf " [→ Thread: %s]" t
     | None -> ""
   in
-  let closed_str = format_closed_marker p in
+  let intake_str = comment_intake_marker intake in
   Printf.sprintf
     "**%s** · %s [%s]%s%s (by %s, %s, expires: %s)\n%s\n[↑%d ↓%d = %+d%s] [%d replies]%s"
     (Board.Post_id.to_string p.id)
     p.title
     vis_str
     hearth_str
-    closed_str
+    intake_str
     (Board.Agent_id.to_string p.author)
     time_str
     ttl_str
@@ -271,7 +272,7 @@ let format_post ?viewer_vote ~replies (p : Board.post) =
 
 (** Compact one-line format: id, title, author, time, score. Omits
     body/TTL/visibility/thread to minimize token usage. *)
-let format_post_compact ~replies (p : Board.post) =
+let format_post_compact ~replies ~intake (p : Board.post) =
   let time_str = format_timestamp_absolute p.created_at in
   let score = p.votes_up - p.votes_down in
   let hearth_str =
@@ -279,13 +280,13 @@ let format_post_compact ~replies (p : Board.post) =
     | Some h -> Printf.sprintf " [%s]" h
     | None -> ""
   in
-  let closed_str = format_closed_marker p in
+  let intake_str = comment_intake_marker intake in
   Printf.sprintf
     "%s · %s%s%s (by %s, %s, %+d, %d replies)"
     (Board.Post_id.to_string p.id)
     p.title
     hearth_str
-    closed_str
+    intake_str
     (Board.Agent_id.to_string p.author)
     time_str
     score

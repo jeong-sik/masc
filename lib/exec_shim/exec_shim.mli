@@ -650,6 +650,11 @@ val closed_standard_descriptor_exit_code : int
     [0] after the payload's trailer, [1] after a shim-failure trailer and
     [2] for usage. *)
 
+val reserve_missing_standard_descriptors : unit -> unit
+(** Fill closed standard descriptors with close-on-exec null descriptors.
+    Call once at detached agent startup before opening other descriptors.
+    Already-open standard streams retain their original destinations. *)
+
 (** {1 Entry points} *)
 
 val probe : unit -> Exec_ssh_protocol.probe
@@ -665,8 +670,9 @@ val probe : unit -> Exec_ssh_protocol.probe
 val main : unit -> unit
 (** [masc-exec-shim --probe] prints {!probe} via
     {!Exec_ssh_protocol.render_probe} and exits [0];
-    [masc-exec-shim --serve SOCKET UID:GID] runs the guest agent
-    ({!Shim_agent.main}); with no arguments runs [run], or exits
+    [masc-exec-shim --serve SOCKET UID:GID] reserves missing standard
+    descriptors and runs the guest agent ({!Shim_agent.main}); with no
+    arguments runs [run], or exits
     {!closed_standard_descriptor_exit_code} before reading anything when
     {!closed_standard_descriptors} is not empty; anything else prints usage
     and exits [2]. *)

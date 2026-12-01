@@ -67,8 +67,8 @@ val playback_timeout_sec_for : duration_sec:float option -> float
     {!unknown_duration_playback_timeout_sec} otherwise. *)
 
 val audio_duration_seconds : audio_file:string -> float option
-(** Probe the audio duration via [afinfo] (macOS) or [ffprobe]. [None] when
-    neither tool is available or parsing fails. *)
+(** Probe the positive, finite audio duration via [afinfo] (macOS) or
+    [ffprobe]. [None] when neither tool can report a usable duration. *)
 
 (** {1 Local playback} *)
 
@@ -111,11 +111,10 @@ val run_local_playback :
       check-then-act race);
     - [`Skipped reason] — playback was intentionally skipped, for example
       because local playback is disabled for the agent;
-    - [`Failed reason] — local playback was requested but no candidate player
-      succeeded, or the player was killed by the playback timeout. A timeout
-      kill is terminal: the fallback chain is NOT tried, because partial audio
-      has likely played and a fallback player would replay the same file from
-      0:00 (the audible-repeat amplifier in the 2026-06-10 voice incident);
+    - [`Failed reason] — no candidate player succeeded, the player reached
+      its timeout, or a foreground player exited early by a full second
+      even after conservatively rounding the two durations. A timeout or early successful
+      exit is terminal because some audio may already have played;
     - [`Opened duration_seconds] — the file was handed to macOS [open(1)] after
       all blocking players failed. This is a GUI handoff fallback; playback
       completion is not observable from the runtime;

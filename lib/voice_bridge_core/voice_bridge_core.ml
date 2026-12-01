@@ -183,6 +183,11 @@ let playback_timeout_margin_sec = 30.0
 let unknown_duration_playback_timeout_sec = 300.0
 let duration_probe_timeout_sec = 10.0
 
+let parse_duration_seconds text =
+  match float_of_string_opt text with
+  | Some seconds when Float.is_finite seconds && seconds > 0. -> Some seconds
+  | Some _ | None -> None
+
 let parse_afinfo_duration output =
   (* afinfo prints e.g. "estimated duration: 12.345 sec" among other lines. *)
   let prefix = "estimated duration:" in
@@ -204,10 +209,10 @@ let parse_afinfo_duration output =
         | Some i -> String.sub rest 0 i
         | None -> rest
       in
-      float_of_string_opt number)
+      parse_duration_seconds number)
     else None)
 
-let parse_ffprobe_duration output = float_of_string_opt (String.trim output)
+let parse_ffprobe_duration output = parse_duration_seconds (String.trim output)
 
 let playback_timeout_sec_for ~duration_sec =
   match duration_sec with
@@ -279,10 +284,8 @@ let run_local_playback ~sw:_ ~agent_id ~message ~audio_file () =
       | candidates ->
         (* Probe BEFORE taking the playback mutex so a slow probe never
            extends the global playback serialization window. *)
-        let playback_timeout_sec =
-          playback_timeout_sec_for
-            ~duration_sec:(audio_duration_seconds ~audio_file)
-        in
+        let duration_sec = audio_duration_seconds ~audio_file in
+        let playback_timeout_sec = playback_timeout_sec_for ~duration_sec in
         File_lock_eio.with_lock (playback_lock_path ()) (fun () ->
           let dedup_hit = is_dedup_hit ~agent_id ~message in
           if dedup_hit then begin
@@ -304,7 +307,7 @@ let run_local_playback ~sw:_ ~agent_id ~message ~audio_file () =
                 in
                 `Failed reason
               | argv :: rest ->
-                let t0 = Unix.gettimeofday () in
+                let playback_clock = Monotonic_deadline.start () in
                 let executable =
                   match argv with h :: _ -> h | [] -> "unknown"
                 in
@@ -315,7 +318,7 @@ let run_local_playback ~sw:_ ~agent_id ~message ~audio_file () =
                       argv
                   with
                   | Unix.WEXITED 0, _ ->
-                    let dur = Unix.gettimeofday () -. t0 in
+                    let dur = Monotonic_deadline.elapsed_seconds playback_clock in
                     if String.equal (Filename.basename executable) "open" then begin
                       log_info
                         (Printf.sprintf
@@ -323,14 +326,26 @@ let run_local_playback ~sw:_ ~agent_id ~message ~audio_file () =
                             duration=%.1fs"
                            agent_id audio_file executable dur);
                       `Opened dur
-                    end else begin
-                      log_info
-                        (Printf.sprintf
-                           "local voice playback finished: agent=%s file=%s via=%s \
-                            duration=%.1fs"
-                           agent_id audio_file executable dur);
-                      `Played dur
-                    end
+                    end else (
+                      match duration_sec with
+                      | Some expected when Float.ceil dur < Float.floor expected ->
+                        (* A foreground player normally waits for playback. Use
+                           whole-second bounds because the probe can estimate
+                           the duration and the player has its own clock. *)
+                        let reason =
+                          Printf.sprintf
+                            "%s exited after %.2fs for a %.2fs audio clip"
+                            executable dur expected
+                        in
+                        log_error ("local voice playback ended early: " ^ reason);
+                        `Failed reason
+                      | Some _ | None ->
+                        log_info
+                          (Printf.sprintf
+                             "local voice playback finished: agent=%s file=%s via=%s \
+                              duration=%.1fs"
+                             agent_id audio_file executable dur);
+                        `Played dur)
                   | status', _
                     when Process_eio.exit_reason_of_status status'
                          = Process_eio.Timed_out ->

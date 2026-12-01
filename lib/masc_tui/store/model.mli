@@ -121,9 +121,6 @@ type view_ssot_mode =
       observer : Health.source_freshness;
       observed_at : Clock.Mono.t option;
     }
-  | Rest_polling of { observed_at : Clock.Mono.t option }
-  (** Authenticated session with no SSE subscriptions (e.g. Multi-Account PAT
-      or non-SSE credential) backed by explicit REST polling. *)
   | Snapshot_only of { observed_at : Clock.Mono.t option }
 
 type mismatch_state =

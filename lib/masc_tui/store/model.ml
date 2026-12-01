@@ -95,7 +95,6 @@ type view_ssot_mode =
       observer : Health.source_freshness;
       observed_at : Clock.Mono.t option;
     }
-  | Rest_polling of { observed_at : Clock.Mono.t option }
   | Snapshot_only of { observed_at : Clock.Mono.t option }
 
 type mismatch_state =
@@ -4932,7 +4931,7 @@ let rest_live_view_observed_at m =
   | Nav.Infra | Nav.Work | Nav.Knowledge -> None
 
 let active_view_ssot_mode m =
-  let rest_polling_mode =
+  let snapshot_mode =
     Rbac.is_authenticated m.auth_session
     && not (Rbac.is_allowed m.auth_session Rbac.Single_user_read)
   in
@@ -5376,13 +5375,12 @@ let active_view_ssot_mode m =
                       ];
                 }))
   in
-  if not rest_polling_mode then base_mode
+  if not snapshot_mode then base_mode
   else
     match base_mode with
     | Live_sse _ ->
-        Rest_polling { observed_at = rest_live_view_observed_at m }
-    | Synced_snapshot { observed_at; _ } -> Rest_polling { observed_at }
-    | Rest_polling _ as mode -> mode
+        Snapshot_only { observed_at = rest_live_view_observed_at m }
+    | Synced_snapshot { observed_at; _ } -> Snapshot_only { observed_at }
     | Snapshot_only _ as mode -> mode
 
 let trimmed_nonempty_opt = function

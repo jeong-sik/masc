@@ -3966,13 +3966,13 @@ let test_ma_own_provider_wire_and_actions () =
      | Some { error = Some _; _ } -> true
      | Some _ | None -> false)
 
-(* 7b. Multi-Account PAT REST-polling SSOT status (Bug #6) & Post-delete history fallback (Bug #5) *)
-let test_ma_rest_polling_and_post_delete_history_fallback () =
+(* 7b. Multi-Account PAT on-demand REST SSOT status (Bug #6) & Post-delete history fallback (Bug #5) *)
+let test_ma_rest_snapshot_and_post_delete_history_fallback () =
   let t0 = Clock.Mono.of_ns 20_000_000_000L in
   let t1 = Clock.Mono.of_ns 25_000_000_000L in
 
   (* Bug #6: Multi-Account authenticated sessions (PAT/Session, Worker/Admin) have
-     0 SSE subscriptions, so Model.active_view_ssot_mode settles to Model.Rest_polling
+     0 SSE subscriptions, so Model.active_view_ssot_mode settles to Model.Snapshot_only
      instead of staying stuck in Live_sse/Synced_snapshot Health.Connecting. *)
   List.iter
     (fun (label, session) ->
@@ -3982,20 +3982,10 @@ let test_ma_rest_polling_and_post_delete_history_fallback () =
       List.iter
         (fun (ws_name, ws) ->
           let m_ws = { m_base with nav = { m_base.nav with workspace = ws } } in
-          (match Model.active_view_ssot_mode m_ws with
-          | Model.Rest_polling _ -> ()
-          | Model.Live_sse _ | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
-              Alcotest.failf "%s on %s expected Model.Rest_polling" label ws_name);
-          let _glyph, _lbl, tone =
-            Render_util.freshness_pill ~model:m_ws ~compact:false
-          in
-          Alcotest.(check bool)
-            (Printf.sprintf "%s on %s pill settles to Status_ok (not Connecting)" label ws_name)
-            true
-            (match tone with
-            | Theme.Status_ok -> true
-            | Theme.Status_active | Theme.Status_attention | Theme.Status_ai
-            | Theme.Status_critical | Theme.Status_historical -> false))
+          match Model.active_view_ssot_mode m_ws with
+          | Model.Snapshot_only _ -> ()
+          | Model.Live_sse _ | Model.Synced_snapshot _ ->
+              Alcotest.failf "%s on %s expected an on-demand snapshot" label ws_name)
         [
           ("Pulse", Nav.Pulse);
           ("Work", Nav.Work);
@@ -4040,12 +4030,12 @@ let test_ma_rest_polling_and_post_delete_history_fallback () =
     true
     ((match Model.active_view_ssot_mode m_su with
      | Model.Live_sse _ -> true
-     | Model.Synced_snapshot _ | Model.Rest_polling _ | Model.Snapshot_only _ ->
+     | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
          false)
      &&
      match Model.active_view_ssot_mode m_probing with
      | Model.Live_sse _ -> true
-     | Model.Synced_snapshot _ | Model.Rest_polling _ | Model.Snapshot_only _ ->
+     | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
          false);
 
   (* Bug #5: After deleting the current conversation while an older readable
@@ -4175,13 +4165,13 @@ let test_ma_rest_polling_and_post_delete_history_fallback () =
      with
     | Some s -> s.conversation_id = Some "conv-older-1" && List.length s.turns = 1
     | None -> false);
-  (* Rest_polling on Keepers picks up observed_at from loaded personal_keepers *)
-  Alcotest.(check bool) "Rest_polling on Keepers tracks personal_keepers observed_at"
+  (* Snapshot_only on Keepers picks up observed_at from loaded personal_keepers *)
+  Alcotest.(check bool) "Snapshot_only on Keepers tracks personal_keepers observed_at"
     true
     (match Model.active_view_ssot_mode m_conv1_loaded with
-    | Model.Rest_polling { observed_at = Some ts } -> Clock.Mono.equal ts t1
-    | Model.Rest_polling { observed_at = None }
-    | Model.Live_sse _ | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
+    | Model.Snapshot_only { observed_at = Some ts } -> Clock.Mono.equal ts t1
+    | Model.Snapshot_only { observed_at = None }
+    | Model.Live_sse _ | Model.Synced_snapshot _ ->
         false);
   (* Deletion_failed-only list NEVER emits ?conversation_id=<failed_id> *)
   let only_failed_snap : Wire_personal_keepers.conversation_snapshot =
@@ -5721,8 +5711,8 @@ let () =
             `Quick test_chrome_footer_help_and_locked_screens;
           Alcotest.test_case "2-step bootstrap handshakes & in-place demotion cleanup"
             `Quick test_bootstrap_and_inplace_demotion_cleanup;
-          Alcotest.test_case "MA REST-polling status mode & post-delete history fallback"
-            `Quick test_ma_rest_polling_and_post_delete_history_fallback;
+          Alcotest.test_case "MA on-demand REST status mode & post-delete history fallback"
+            `Quick test_ma_rest_snapshot_and_post_delete_history_fallback;
         ] );
       ( "account_session_and_own_provider"
       , [

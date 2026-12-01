@@ -254,33 +254,13 @@ let freshness_pill ~(model : Model.t) ~compact =
                   (Format_val.format_duration_s age_sec)
             in
             (Glyph.Transport_stale, lbl, Theme.Status_attention))
-    | Model.Rest_polling { observed_at } ->
-        let age_suffix =
-          match snapshot_age_str ~model observed_at with
-          | Some a -> " " ^ Glyph.to_utf8 Glyph.Separator_dot ^ " " ^ a
-          | None -> ""
-        in
-        let lbl =
-          if compact then Say.resolve lang (Say.make ~ko:"REST" ~en:"REST")
-          else
-            Say.resolve lang (Say.make ~ko:"REST 폴링" ~en:"REST") ^ age_suffix
-        in
-        (Glyph.Live_working, lbl, Theme.Status_ok)
     | Model.Snapshot_only { observed_at } ->
-        let lbl =
+        let label =
           if compact then Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAP")
-          else
-            match snapshot_age_str ~model observed_at with
-            | Some a ->
-                Printf.sprintf "%s %s %s r"
-                  (Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAPSHOT"))
-                  a
-                  (Glyph.to_utf8 Glyph.Separator_dot)
-            | None ->
-                Printf.sprintf "%s %s r"
-                  (Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAPSHOT"))
-                  (Glyph.to_utf8 Glyph.Separator_dot)
+          else Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAPSHOT")
         in
+        let age = Option.to_list (snapshot_age_str ~model observed_at) in
+        let lbl = String.concat " " ([label] @ age @ [Glyph.to_utf8 Glyph.Separator_dot; "r"]) in
         (Glyph.Live_idle, lbl, Theme.Status_historical)
 
 let attention_kind_tag = function

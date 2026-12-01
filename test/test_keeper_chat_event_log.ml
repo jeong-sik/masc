@@ -467,12 +467,18 @@ let test_journal_append_is_fail_open () =
            ~operation_id:"op"
            ()
        in
-       L.append
-         journal
-         ~seq:0
-         ~ts:1_762_300_000.0
-         (E.Text_delta {text="dropped, logged, live path unaffected"; response=Unobserved_scope (None)});
-       Alcotest.(check bool) "append did not raise" true true)
+       let since_seq = (Log.Ring.bounds ()).total - 1 in
+       L.append journal ~seq:0 ~ts:1_762_300_000.0
+         (E.Text_delta { text = "dropped"; response = Unobserved_scope None });
+       let errors = Log.Ring.recent ~module_filter:"Keeper" ~since_seq () in
+       Alcotest.(check bool) "append failure reaches the Keeper error log" true
+         (List.exists
+            (fun (entry : Log.Ring.entry) ->
+              entry.level = Log.Error
+              && String.starts_with ~prefix:"keeper_chat_event_log: journal append failed "
+                   entry.message)
+            errors))
+
 
 let test_journal_skips_non_finite_floats () =
   let base_dir = temp_base_path "keeper-chat-event-log-nan" in

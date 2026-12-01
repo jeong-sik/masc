@@ -3474,7 +3474,14 @@
 (test
  (name test_misc_coverage)
  (modules test_misc_coverage)
- (libraries masc_test_deps))
+ (libraries masc_test_deps)
+ (action
+  (setenv MASC_LOG_ROUTINE_LEVEL info
+   (setenv MASC_LOG_KEEPER_LEVEL debug
+    (progn
+     (run %{test})
+     (setenv MASC_LOG_ROUTINE_LEVEL off (run %{test} test ^keeper-routine$))
+     (setenv MASC_LOG_KEEPER_LEVEL error (run %{test} test ^keeper-routine$)))))))
 
 ; RFC-0083 PR-2 — Tool_name.t exhaustive closure test. Round-trips all
 ; Masc_keeper.t variants through to_string/of_string and pins the variant

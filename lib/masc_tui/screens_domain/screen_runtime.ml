@@ -6052,8 +6052,10 @@ let bound_target_label ~lang ~rt ~connector_id
   | Wire_runtime.Server_target server_id ->
       Printf.sprintf "%s %s" (server_word ~lang) server_id
 
-(* What the row does with messages that do not start a turn, and which messages
-   start one. A row without a trigger of its own follows the connector's. *)
+(* What the row does with messages that do not start a turn, then which
+   messages start one. The first part is the short one, so a cell that clips the
+   text still shows it. A row without a trigger of its own follows the
+   connector's. *)
 let binding_stance_label ~lang (stance : Wire_runtime.binding_stance) =
   let trigger =
     match stance.trigger with
@@ -6067,7 +6069,7 @@ let binding_stance_label ~lang (stance : Wire_runtime.binding_stance) =
     | Wire_runtime.Unmentioned_ignore ->
         Say.resolve lang (Say.make ~ko:"무시" ~en:"ignore")
   in
-  Printf.sprintf "%s · %s" trigger unmentioned
+  Printf.sprintf "%s · %s" unmentioned trigger
 
 let gateway_state_display ~lang = function
   | Wire_runtime.Gateway_connected ->
@@ -6185,6 +6187,27 @@ let connector_status_lines ~lang ~(theme : Theme.t)
 
 (* The binding table needs its header, the rule under it and one row. *)
 let connector_binding_table_min_h = 3
+
+(* A half-width table clips a Discord id and a [user_only:<id>] trigger, so the
+   selected row's full id and stance are written on their own lines under it. *)
+let connector_binding_detail_lines ~lang (b : Wire_runtime.connector_binding) =
+  let kind =
+    match b.target with
+    | Wire_runtime.Channel_target _ ->
+        Say.resolve lang (Say.make ~ko:"채널" ~en:"channel")
+    | Wire_runtime.Server_target _ -> server_word ~lang
+  in
+  let stance =
+    match b.stance with
+    | Some stance -> binding_stance_label ~lang stance
+    | None -> Glyph.to_utf8 Glyph.Missing_absent
+  in
+  [
+    Printf.sprintf "%s ID %s" kind (Wire_runtime.binding_target_id b.target);
+    Printf.sprintf "%s %s"
+      (Say.resolve lang (Say.make ~ko:"반응" ~en:"Stance"))
+      stance;
+  ]
 
 (* Draws the status rows that leave the table its minimum, and returns what is
    left for the table. *)
@@ -6328,14 +6351,42 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                   })
                 bindings
             in
+            let selected_index =
+              H.clamp_index (List.length bindings)
+                rt.connector_binding_selected_index
+            in
+            let detail_lines =
+              match List.nth_opt bindings selected_index with
+              | Some binding -> connector_binding_detail_lines ~lang binding
+              | None -> []
+            in
+            (* A card too short for both keeps the table. *)
+            let detail_lines =
+              if
+                inner.h
+                >= connector_binding_table_min_h + List.length detail_lines
+              then detail_lines
+              else []
+            in
+            let table_rect =
+              Rect.make ~x:inner.x ~y:inner.y ~w:inner.w
+                ~h:(inner.h - List.length detail_lines)
+            in
+            List.iteri
+              (fun i line ->
+                ignore
+                  (H.put_clipped ~grid ~clip:inner ~x:inner.x
+                     ~y:(table_rect.y + table_rect.h + i)
+                     ~max_w:inner.w
+                     ~style:(H.secondary_style ~theme ())
+                     line))
+              detail_lines;
             ignore
-              (Table.draw grid ~rect:inner ~theme ~caps:H.default_caps ~lang
+              (Table.draw grid ~rect:table_rect ~theme ~caps:H.default_caps
+                 ~lang
                  ~col_gap:(Layout.table_col_gap bp)
                  ~scroll:rt.connector_binding_scroll_offset
-                 ~selected:
-                   (H.clamp_index (List.length bindings)
-                      rt.connector_binding_selected_index)
-                 ~focused ~columns rows))
+                 ~selected:selected_index ~focused ~columns rows))
 
 let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =

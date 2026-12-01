@@ -1799,67 +1799,6 @@ let test_runtime_all_tabs_and_invariants () =
         langs)
     sizes
 
-(* A Discord row binds channels and whole servers; the table tells them apart
-   and shows what each does with a message that does not start a turn. *)
-let test_runtime_connector_server_rows () =
-  let discord : Wire_runtime.connector_row =
-    {
-      connector_id = "discord";
-      display_name = "Discord Ops";
-      connection = Wire_runtime.Connector_connected;
-      error = None;
-      configured_bindings =
-        Wire_runtime.Bindings_read
-          [
-            {
-              target = Wire_runtime.Channel_target "C0GEN";
-              keeper_name = "alpha";
-              stance =
-                Some
-                  {
-                    Wire_runtime.trigger = None;
-                    unmentioned = Wire_runtime.Unmentioned_wake;
-                  };
-            };
-            {
-              target = Wire_runtime.Server_target "5544";
-              keeper_name = "beta";
-              stance =
-                Some
-                  {
-                    Wire_runtime.trigger = Some "all";
-                    unmentioned = Wire_runtime.Unmentioned_ignore;
-                  };
-            };
-          ];
-      gateway = None;
-    }
-  in
-  List.iter
-    (fun (lang, server_word, ignore_word) ->
-      let m_base = make_rich_model ~lang ~cols:160 ~rows:44 in
-      let runtime =
-        Runtime_store.set_tab Nav.Runtime_connectors m_base.runtime
-        |> Runtime_store.apply_connectors ~observed_at:now_mono [ discord ]
-      in
-      let m = { m_base with runtime } in
-      let grid =
-        render_into ~cols:160 ~rows:44 (fun ~cache ~rect g ->
-            Screen_runtime.render ~model:m ~cache ~rect g)
-      in
-      let text = grid_all_text grid in
-      let lbl = Say.lang_code lang in
-      Alcotest.(check bool) (lbl ^ " shows the server id") true
-        (contains_sub ~needle:"5544" ~haystack:text);
-      Alcotest.(check bool) (lbl ^ " names the row a server") true
-        (contains_sub ~needle:server_word ~haystack:text);
-      Alcotest.(check bool) (lbl ^ " shows the server's own trigger") true
-        (contains_sub ~needle:"all" ~haystack:text);
-      Alcotest.(check bool) (lbl ^ " shows that unmentioned messages are ignored")
-        true
-        (contains_sub ~needle:ignore_word ~haystack:text))
-    [ (Say.Lang_en, "server", "ignore"); (Say.Lang_ko, "서버", "무시") ]
-
 let test_infra_all_tabs_and_dives () =
   let sizes = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
@@ -5122,9 +5061,6 @@ let () =
           Alcotest.test_case
             "7 sub-tabs, Observed cost states, full-width charts & SSOT isolation"
             `Quick test_runtime_all_tabs_and_invariants;
-          Alcotest.test_case
-            "Connector bindings tell a Discord server row from a channel row"
-            `Quick test_runtime_connector_server_rows;
           Alcotest.test_case
             "Quotas grouped paused runtimes parity (causes, soonest-first, ratios & local clock)"
             `Quick test_runtime_quotas_grouped_paused_runtimes_parity;

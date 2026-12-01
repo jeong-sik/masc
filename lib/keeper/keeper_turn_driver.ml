@@ -3012,7 +3012,7 @@ let run_named
                is preserved instead of being erased with it (masc#27812). *)
             (match checkpoint with
              | Some _ ->
-               Log.Keeper.info
+               Log.Keeper.info ~keeper_name
                  "%s: official-client runtime %s resolves start-or-resume from \
                   its durable session store; the AGENT_CORE checkpoint payload is not \
                   replayed"
@@ -3173,7 +3173,7 @@ let run_named
                         "provider config transforms cannot target an antigravity-cli runtime"
                     }))
           | None, Some _ ->
-            Log.Keeper.info
+            Log.Keeper.info ~keeper_name
               "%s: official-client runtime %s resolves start-or-resume from \
                its durable session store; the Agent Core checkpoint payload is not \
                replayed"
@@ -3311,7 +3311,7 @@ let run_named
                     ; detail = "provider config transforms cannot target an ACP runtime"
                     }))
           | None, Some _ ->
-            Log.Keeper.info
+            Log.Keeper.info ~keeper_name
               "%s: official-client runtime %s resolves start-or-resume from \
                its durable session store; the Agent Core checkpoint payload is not \
                replayed"
@@ -3481,7 +3481,7 @@ let run_named
                present Agent Core checkpoint only means its payload is not
                replayed — it does not make the turn a fresh session. Same
                vocabulary as the codex-app-server arm (#27938, masc#27812). *)
-            Log.Keeper.info
+            Log.Keeper.info ~keeper_name
               "%s: official-client runtime %s resolves start-or-resume from \
                its durable session store; the Agent Core checkpoint payload is not \
                replayed"

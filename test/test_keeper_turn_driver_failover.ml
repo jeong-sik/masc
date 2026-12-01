@@ -2924,6 +2924,8 @@ let test_deferred_lane_text_then_vision_projects_per_candidate () =
   |> check_deferred_lane_views
        ~order:[ "primary.text_model"; "lanevision.vision_model" ]
 
+let checkpoint_lane_keeper = "checkpoint-runtime-compat-keeper"
+
 let run_checkpoint_lane_turn ~history_messages ~on_manifests =
   with_runtime_config runtime_toml_checkpoint_lane (fun () ->
     Eio_main.run
@@ -2933,7 +2935,7 @@ let run_checkpoint_lane_turn ~history_messages ~on_manifests =
     Masc_test_deps.init_eio_clock ~sw env;
     let manifests = ref [] in
     let context : Runtime_manifest.turn_context =
-      { manifest_keeper_name = "checkpoint-runtime-compat-keeper"
+      { manifest_keeper_name = checkpoint_lane_keeper
       ; manifest_trace_id = "checkpoint-runtime-compat-trace"
       ; manifest_keeper_turn_id = Some 1
       }
@@ -2944,10 +2946,10 @@ let run_checkpoint_lane_turn ~history_messages ~on_manifests =
       }
     in
     match
-      Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "checkpoint-runtime-compat-keeper" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+      Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = checkpoint_lane_keeper }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
         ~system_prompt:"You are the runtime failover test Keeper."
         ~runtime_id:"checkpoint_lane"
-        ~keeper_name:"checkpoint-runtime-compat-keeper"
+        ~keeper_name:checkpoint_lane_keeper
         ~base_path:(Filename.get_temp_dir_name ()) ~media_store:(Tool_blob_media_store.of_base_path ~base_path:(Filename.get_temp_dir_name ()))
         ~agent_core_tools:[]
         ~goal:"continue the AGENT_CORE turn"
@@ -2991,7 +2993,22 @@ let test_agent_core_checkpoint_preserves_official_client_history () =
         ()
     ]
   in
+  let since_seq = (Log.Ring.bounds ()).total - 1 in
   run_checkpoint_lane_turn ~history_messages ~on_manifests:(fun manifests ->
+    let checkpoint_notice =
+      Log.Ring.recent ~since_seq ~module_filter:"Keeper" ()
+      |> List.find_opt (fun (entry : Log.Ring.entry) ->
+             String.starts_with
+               ~prefix:(checkpoint_lane_keeper ^ ": official-client runtime codex.codex resolves start-or-resume")
+               entry.message)
+    in
+    (match checkpoint_notice with
+     | None -> Alcotest.fail "the official-client checkpoint decision was not logged"
+     | Some entry ->
+       Alcotest.(check (option string))
+         "official-client checkpoint decision has a structured Keeper identity"
+         (Some checkpoint_lane_keeper)
+         entry.keeper_name);
     (match routed_rows_with_status "fresh_session" manifests with
      | [] -> ()
      | _ :: _ ->

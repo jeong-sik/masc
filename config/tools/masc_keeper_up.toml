@@ -112,6 +112,7 @@ array to clear it, which leaves the keeper reaching nothing."""
 [[params]]
 name = "microvm_backend"
 type = "string"
+nullable = true
 description = """
 MicroVM runtime: apple_container, microsandbox, or nerdctl_kata. Valid only \
 with sandbox_profile = "microvm"; Linux requires an explicit backend. Omit to \
@@ -120,6 +121,7 @@ keep the existing choice; pass null to clear it when changing profiles."""
 [[params]]
 name = "remote_endpoint"
 type = "string"
+nullable = true
 description = """
 Endpoint registry name under [exec.ssh.endpoints.<name>] in runtime.toml. \
 Required with sandbox_profile = "remote_ssh"; pass null to clear it when \
@@ -134,6 +136,7 @@ description = "Owner activation and initiative: manual never starts the owner by
 [[params]]
 name = "group"
 type = "string"
+nullable = true
 description = "Optional deployment-neutral group label for dashboard grouping. Blank or null clears it; the keeper then groups under ungrouped."
 
 [[params]]

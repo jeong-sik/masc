@@ -1026,6 +1026,43 @@ let test_keeper_up_accepts_live_traffic_fields () =
       "expected masc_keeper_up to accept its live-traffic fields, got %s"
       (Yojson.Safe.to_string (Tool_result.data result))
 
+let test_keeper_up_forwards_explicit_clears () =
+  let tool = "masc_keeper_up" in
+  let schema = keeper_schema_input tool in
+  let validate extra =
+    Tool_input_validation.validate_args ~schema ~name:tool
+      ~args:(`Assoc (("name", `String "alpha") :: extra)) ()
+  in
+  let expect_fields expected =
+    match validate expected with
+    | Ok (`Assoc fields) ->
+      List.iter
+        (fun field ->
+          let show = function None -> "omitted" | Some v -> Yojson.Safe.to_string v in
+          Alcotest.(check string) field
+            (show (List.assoc_opt field expected))
+            (show (List.assoc_opt field fields)))
+        [ "group"; "microvm_backend"; "remote_endpoint" ]
+    | Ok forwarded ->
+      Alcotest.failf "expected an argument object, got %s"
+        (Yojson.Safe.to_string forwarded)
+    | Error result ->
+      Alcotest.failf "expected valid keeper_up arguments, got %s"
+        (Yojson.Safe.to_string (Tool_result.data result))
+  in
+  expect_fields [];
+  List.iter
+    (fun (field, value) ->
+      expect_fields [ field, `Null ];
+      expect_fields [ field, `String value ];
+      match validate [ field, `Int 42 ] with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.failf "expected keeper_up to reject integer %s" field)
+    [ "group", "team"
+    ; "microvm_backend", "microsandbox"
+    ; "remote_endpoint", "fixture"
+    ]
+
 let test_keeper_clear_accepts_live_traffic_fields () =
   match
     Tool_input_validation.validate_args
@@ -2876,6 +2913,8 @@ let () =
         test_keeper_down_rejects_undeclared_field;
       Alcotest.test_case "keeper_up accepts live-traffic fields" `Quick
         test_keeper_up_accepts_live_traffic_fields;
+      Alcotest.test_case "keeper_up forwards explicit clears" `Quick
+        test_keeper_up_forwards_explicit_clears;
       Alcotest.test_case "keeper_clear accepts live-traffic fields" `Quick
         test_keeper_clear_accepts_live_traffic_fields;
       Alcotest.test_case "keeper_up accepts network_mode" `Quick

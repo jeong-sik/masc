@@ -2323,10 +2323,10 @@ models = [
 ]
 
 # ── ACP v1 runtimes ──────────────────────────────────────────────────────────
-# One ACP v1 JSON-RPC 2.0 stdio runtime per Keeper: Antigravity (`agy acp`),
-# Kimi Code (`kimi acp`), and Mistral Vibe (`vibe-acp`).
-# Each Keeper has its own child process and its own loopback HTTP MCP bridge.
-# MASC built-in tools and skills run inside that Keeper's child process.
+# ACP v1 uses JSON-RPC 2.0 over stdio with clients such as Antigravity
+# (`agy acp`), Kimi Code (`kimi acp`), and Mistral Vibe (`vibe-acp`).
+# The client calls MASC tools over its Keeper's loopback HTTP MCP bridge.
+# MASC hosts the bridge and executes the calls, including `keeper_skill`.
 
 [providers.antigravity_acp]
 display-name = "Antigravity ACP"

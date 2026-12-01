@@ -128,6 +128,11 @@ let http_error_summary = function
   | Workspace_mismatch _ ->
       Say.make ~ko:"워크스페이스 불일치 · 재동기화"
         ~en:"Workspace mismatch · resyncing"
+  | Http_error
+      { status = 409; api_error = Some api_error; _ }
+    when api_error.code = Wire_common.Workspace_precondition_failed ->
+      Say.make ~ko:"워크스페이스 조건이 달라 서버가 요청을 거절했어요"
+        ~en:"Server declined the request because the workspace did not match"
   | Http_error { status; body; api_error } -> (
       match extract_http_error_reason ~body ~api_error with
       | Some reason ->

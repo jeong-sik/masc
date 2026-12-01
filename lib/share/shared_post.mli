@@ -21,6 +21,8 @@ val of_post :
 
 val id : t -> string
 
+val attachment_ids : t -> string list
+
 val hearth_counts : Share_config.t -> Board.post list -> (string * int) list
 (** How many chosen posts each chosen hearth holds, most posts first and then
     by name. A hearth without a chosen post is absent. Counts only what

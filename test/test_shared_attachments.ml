@@ -1,0 +1,287 @@
+(* Which attachments the shared route serves (RFC
+   accounts-read-a-running-installation 3.2 and 3.3): a Durable attachment that
+   a chosen post, a comment on a chosen post or a chosen wiki page points at,
+   and nothing else. The fixture gives each kind of record its own attachment,
+   so every answer names exactly one reason. The bytes and headers of the
+   answer are in test_shared_board_routes. *)
+
+open Alcotest
+open Masc
+
+let () = Mirage_crypto_rng_unix.use_default ()
+let () = Random.self_init ()
+
+let fresh_base_path () =
+  let dir =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf
+         "masc-test-shared-attachments-%d-%06x"
+         (Unix.getpid ())
+         (Random.bits ()))
+  in
+  Fs_compat.mkdir_p dir;
+  Unix.putenv "MASC_BASE_PATH" dir;
+  dir
+;;
+
+(* A Direct post needs a declared target, so every name written after [@] is a
+   Keeper here. *)
+let every_name_declared =
+  Recipient_lookup.make (fun candidate ->
+    Ok
+      (Result.to_option
+         (Board.Agent_id.parse (Recipient_lookup.Candidate.to_string candidate))))
+;;
+
+(* A GIF whose bytes, and so its digest, differ by [marker]. *)
+let gif marker = "GIF89a\001\000\001\000\000\000\000;" ^ marker
+
+let put ~base_path ~retention marker =
+  let store = Attachment_store.create ~base_path in
+  match
+    Attachment_store.put
+      ~origin:Attachment_store.User_upload
+      ~created_by:"alice"
+      ~retention
+      store
+      ~bytes:(gif marker)
+  with
+  | Ok meta -> meta
+  | Error error -> fail (Attachment_store.put_error_to_string error)
+;;
+
+let post ?hearth ~visibility ~attachment_ids title =
+  match
+    Board_dispatch.create_post
+      ~author:"alice"
+      ~content:(title ^ " @bob")
+      ~title
+      ~post_kind:Board.Human_post
+      ~visibility
+      ?hearth
+      ~attachment_ids
+      ()
+  with
+  | Ok post -> post
+  | Error error -> fail (Board.Post_publication_failure.to_string error)
+;;
+
+let comment ~(on : Board.post) ~attachment_ids text =
+  match
+    Board_dispatch.add_comment
+      ~reader:Masc_board_handlers.Board_access.Operator
+      ~post_id:(Board.Post_id.to_string on.id)
+      ~author:"bob"
+      ~content:text
+      ~attachment_ids
+      ()
+  with
+  | Ok (_ : Board.comment) -> ()
+  | Error error -> fail (Board.show_board_error error)
+;;
+
+let write_wiki_page ~base_path slug ~(media : Attachment_store.meta) =
+  let line text = Result.get_ok (Wiki_page.Line.of_string text) in
+  let path = Tool_wiki.page_path ~base_path slug in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun channel ->
+    Out_channel.output_string
+      channel
+      (Wiki_page.render_page
+         { Wiki_page.title = line slug
+         ; summary = line "A page with one picture"
+         ; source = Wiki_page.Direct_experience
+         ; author = line "alice"
+         ; created = line "2026-12-01"
+         ; revision = 1
+         ; tags = []
+         }
+         ~updated:(line "2026-12-01")
+         ~body:(Printf.sprintf "The picture: ![[media:%s]]" media.sha256)))
+;;
+
+let config_of text =
+  match Share_config.of_toml (Otoml.Parser.from_string text) with
+  | Ok config -> config
+  | Error message -> failf "bad fixture settings: %s" message
+;;
+
+(* The operator chose the hearth [open] and the page [chosen-page]. *)
+let chosen =
+  config_of "[share]\nboard_hearths = [\"open\"]\nwiki_pages = [\"chosen-page\"]\n"
+
+type fixture =
+  { base_path : string
+  ; on_chosen_post : Attachment_store.meta
+  ; on_chosen_comment : Attachment_store.meta
+  ; on_chosen_page : Attachment_store.meta
+  ; refused : (string * Attachment_store.meta) list
+  }
+
+let make_fixture base_path =
+  let durable marker = put ~base_path ~retention:Attachment_store.Durable marker in
+  let on_chosen_post = durable "chosen-post" in
+  let on_chosen_comment = durable "chosen-comment" in
+  let on_chosen_page = durable "chosen-page" in
+  let on_unchosen_post = durable "unchosen-post" in
+  let on_unchosen_comment = durable "unchosen-comment" in
+  let on_direct_post = durable "direct-post" in
+  let on_unchosen_page = durable "unchosen-page" in
+  let unlisted = durable "unlisted-anywhere" in
+  let frame =
+    put
+      ~base_path
+      ~retention:(Attachment_store.Ephemeral { keeper = "kp-someone" })
+      "keeper-frame"
+  in
+  let chosen_post =
+    post
+      ~hearth:"open"
+      ~visibility:Board.Public
+      ~attachment_ids:[ on_chosen_post.id; frame.id ]
+      "Open post"
+  in
+  comment ~on:chosen_post ~attachment_ids:[ on_chosen_comment.id ] "a reply";
+  let unchosen_post =
+    post
+      ~hearth:"closed"
+      ~visibility:Board.Public
+      ~attachment_ids:[ on_unchosen_post.id ]
+      "Closed post"
+  in
+  comment ~on:unchosen_post ~attachment_ids:[ on_unchosen_comment.id ] "a reply";
+  ignore
+    (post
+       ~hearth:"open"
+       ~visibility:Board.Direct
+       ~attachment_ids:[ on_direct_post.id ]
+       "Direct post"
+     : Board.post);
+  write_wiki_page ~base_path "chosen-page" ~media:on_chosen_page;
+  write_wiki_page ~base_path "secret-page" ~media:on_unchosen_page;
+  { base_path
+  ; on_chosen_post
+  ; on_chosen_comment
+  ; on_chosen_page
+  ; refused =
+      [ "a post of another hearth", on_unchosen_post
+      ; "a comment on a post of another hearth", on_unchosen_comment
+      ; "a Direct post in a chosen hearth", on_direct_post
+      ; "a page that was not chosen", on_unchosen_page
+      ; "nothing", unlisted
+      ; "a Keeper's frame on a chosen post", frame
+      ]
+  }
+;;
+
+let with_base f () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = fresh_base_path () in
+  Board.reset_global_for_test ();
+  Board_dispatch.reset_for_test ();
+  Result.get_ok
+    (Board_dispatch.init_jsonl
+       ~base_path:(Env_config_core.base_path ())
+       ~recipient_lookup:every_name_declared
+       ());
+  f base_path
+;;
+
+let with_fixture f = with_base (fun base_path -> f (make_fixture base_path))
+
+let status config ~base_path id =
+  match Server_shared_attachment_http.find config ~base_path ~id with
+  | Ok shared -> 200, Some (Shared_attachment.meta shared).Attachment_store.id
+  | Error (status, _) -> Httpun.Status.to_code status, None
+;;
+
+let served what config fixture (meta : Attachment_store.meta) =
+  check
+    (pair int (option string))
+    what
+    (200, Some meta.id)
+    (status config ~base_path:fixture.base_path meta.id)
+;;
+
+let refused what config ~base_path id =
+  check (pair int (option string)) what (404, None) (status config ~base_path id)
+;;
+
+let test_what_a_chosen_record_points_at_is_served fixture =
+  served "a chosen post" chosen fixture fixture.on_chosen_post;
+  served "a comment on a chosen post" chosen fixture fixture.on_chosen_comment;
+  served "a chosen page" chosen fixture fixture.on_chosen_page
+;;
+
+let test_everything_else_is_not_found fixture =
+  List.iter
+    (fun (what, (meta : Attachment_store.meta)) ->
+       refused what chosen ~base_path:fixture.base_path meta.id)
+    fixture.refused;
+  let sha = fixture.on_chosen_post.sha256 in
+  List.iter
+    (fun id -> refused (Printf.sprintf "%S" id) chosen ~base_path:fixture.base_path id)
+    [ "att_" ^ String.make 64 'a' (* no such attachment *)
+    ; sha (* a digest without the prefix *)
+    ; fixture.on_chosen_post.id ^ "/meta"
+    ; "att_" ^ String.uppercase_ascii sha
+    ; "../" ^ fixture.on_chosen_post.id
+    ]
+;;
+
+let test_nothing_is_served_without_a_share_table fixture =
+  List.iter
+    (fun (meta : Attachment_store.meta) ->
+       refused meta.id Share_config.empty ~base_path:fixture.base_path meta.id)
+    [ fixture.on_chosen_post; fixture.on_chosen_comment; fixture.on_chosen_page ]
+;;
+
+let test_a_wiki_that_cannot_be_listed_matters_only_without_a_board_reference base_path =
+  let root = Tool_wiki.wiki_root ~base_path in
+  let on_post = put ~base_path ~retention:Attachment_store.Durable "post" in
+  let unlisted = put ~base_path ~retention:Attachment_store.Durable "unlisted" in
+  ignore
+    (post ~hearth:"open" ~visibility:Board.Public ~attachment_ids:[ on_post.id ] "Open post"
+     : Board.post);
+  Fs_compat.mkdir_p (Filename.dirname root);
+  Out_channel.with_open_bin root (fun channel ->
+    Out_channel.output_string channel "a file where the directory belongs");
+  check
+    (pair int (option string))
+    "the Board points at it"
+    (200, Some on_post.id)
+    (status chosen ~base_path on_post.id);
+  check
+    (pair int (option string))
+    "only the wiki could point at it"
+    (503, None)
+    (status chosen ~base_path unlisted.id)
+;;
+
+let () =
+  let case name f = test_case name `Quick (with_fixture f) in
+  run
+    "shared-attachments"
+    [ ( "served"
+      , [ case
+            "what a chosen record points at is served"
+            test_what_a_chosen_record_points_at_is_served
+        ] )
+    ; ( "refused"
+      , [ case "everything else is not found" test_everything_else_is_not_found
+        ; case
+            "nothing is served without a share table"
+            test_nothing_is_served_without_a_share_table
+        ] )
+    ; ( "unreadable"
+      , [ test_case
+            "a wiki that cannot be listed matters only without a Board reference"
+            `Quick
+            (with_base
+               test_a_wiki_that_cannot_be_listed_matters_only_without_a_board_reference)
+        ] )
+    ]
+;;

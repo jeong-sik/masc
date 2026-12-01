@@ -25,6 +25,10 @@ val summary : t -> string
 val tags : t -> string list
 val body : t -> string
 
+val media_refs : t -> string list
+(** The attachment digests the page embeds, as {!Wiki_link.page_media_refs}
+    reads them. *)
+
 val row_fields : t -> (string * Yojson.Safe.t) list
 (** [slug], [title], [summary], [revision] and [tags]: a row of the list, and
     the start of a search result. *)

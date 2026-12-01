@@ -64,6 +64,7 @@ let of_post config ~reactions (post : Board.post) =
 ;;
 
 let id t = t.id
+let attachment_ids t = t.attachment_ids
 
 let hearth_counts config posts =
   let add counts post =

@@ -1,4 +1,4 @@
-(* The shared Board, wiki and artifact routes over the server's HTTP/1 router
+(* The shared Board, wiki, artifact and attachment routes over the server's HTTP/1 router
    (RFC accounts-read-a-running-installation 3.1, 3.2 and 6): which credentials are
    let in, that an Admin and a Reader get one answer, that the answer is not
    cached and carries no CORS header, that no other route of the table asks for
@@ -25,6 +25,7 @@ let shared_paths =
   ; "/api/v1/shared/wiki/"
   ; "/api/v1/shared/artifacts"
   ; "/api/v1/shared/artifacts/"
+  ; "/api/v1/shared/attachments/"
   ]
 ;;
 
@@ -174,7 +175,7 @@ let parse_response raw =
   | [] -> failf "empty response %S" raw
 ;;
 
-let dispatch ?token router path =
+let dispatch ?token ?range router path =
   Server_request_authority.with_current (authority_of "127.0.0.1") (fun () ->
     let output = Buffer.create 256 in
     let connection =
@@ -187,11 +188,15 @@ let dispatch ?token router path =
         ~some:(fun token -> "Authorization: Bearer " ^ token ^ "\r\n")
         token
     in
+    let range =
+      Option.fold ~none:"" ~some:(fun value -> "Range: " ^ value ^ "\r\n") range
+    in
     let raw_request =
       Printf.sprintf
-        "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\n%s\r\n"
+        "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\n%s%s\r\n"
         path
         authorization
+        range
     in
     let input =
       Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
@@ -278,6 +283,7 @@ type installation =
   ; chosen_post_id : string
   ; other_post_id : string
   ; chosen_artifact_id : string
+  ; chosen_attachment_id : string
   }
 
 let chosen_hearth = "open"
@@ -337,7 +343,22 @@ let publish_artifact ~base_path =
   | Error error -> fail (Published_artifact_store.error_message error)
 ;;
 
-let create_post ~hearth ~title =
+let attachment_bytes = "GIF89a\001\000\001\000\000\000\000;chosen picture"
+
+let put_attachment ~base_path =
+  match
+    Attachment_store.put
+      ~origin:Attachment_store.User_upload
+      ~created_by:"alice"
+      ~retention:Attachment_store.Durable
+      (Attachment_store.create ~base_path)
+      ~bytes:attachment_bytes
+  with
+  | Ok meta -> meta.Attachment_store.id
+  | Error error -> fail (Attachment_store.put_error_to_string error)
+;;
+
+let create_post ~hearth ~title ~attachment_ids =
   match
     Board_dispatch.create_post
       ~author:"alice"
@@ -346,6 +367,7 @@ let create_post ~hearth ~title =
       ~post_kind:Board.Human_post
       ~visibility:Board.Public
       ~hearth
+      ~attachment_ids
       ()
   with
   | Ok post -> post
@@ -425,8 +447,14 @@ let with_installation_sharing ~share ~strict f =
             ~base_path
             ~recipient_lookup:Recipient_lookup.none_declared
             ());
-       let chosen_post = create_post ~hearth:chosen_hearth ~title:chosen_marker in
-       let other_post = create_post ~hearth:"other" ~title:other_marker in
+       let chosen_attachment_id = put_attachment ~base_path in
+       let chosen_post =
+         create_post
+           ~hearth:chosen_hearth
+           ~title:chosen_marker
+           ~attachment_ids:[ chosen_attachment_id ]
+       in
+       let other_post = create_post ~hearth:"other" ~title:other_marker ~attachment_ids:[] in
        f
          { base_path
          ; state
@@ -438,6 +466,7 @@ let with_installation_sharing ~share ~strict f =
              |> Server_shared_board_http.add_routes
              |> Server_shared_wiki_http.add_routes
              |> Server_shared_artifact_http.add_routes
+             |> Server_shared_attachment_http.add_routes
          ; worker = token ~agent_name:"route-worker" ~role:Masc_domain.Worker
          ; player = token ~agent_name:"route-player" ~role:Masc_domain.Player
          ; admin = token ~agent_name:"route-admin" ~role:Masc_domain.Admin
@@ -446,6 +475,7 @@ let with_installation_sharing ~share ~strict f =
          ; chosen_post_id = id_of chosen_post
          ; other_post_id = id_of other_post
          ; chosen_artifact_id
+         ; chosen_attachment_id
          })
 ;;
 
@@ -487,6 +517,7 @@ let paths_of installation =
   ; "/api/v1/shared/wiki/" ^ chosen_page
   ; "/api/v1/shared/artifacts"
   ; "/api/v1/shared/artifacts/" ^ installation.chosen_artifact_id
+  ; "/api/v1/shared/attachments/" ^ installation.chosen_attachment_id
   ]
 ;;
 
@@ -497,6 +528,8 @@ let without_the_time body =
   | `Assoc fields ->
     Yojson.Safe.to_string (`Assoc (List.remove_assoc "generated_at_unix" fields))
   | json -> Yojson.Safe.to_string json
+  (* The attachment route answers bytes. *)
+  | exception Yojson.Json_error _ -> body
 ;;
 
 let test_who_is_let_in ~strict () =
@@ -531,6 +564,38 @@ let test_who_is_let_in ~strict () =
             (fun (name, _) -> String.starts_with ~prefix:"access-control-" name)
             reader.headers))
     (paths_of installation)
+;;
+
+let test_the_attachment_route_serves_the_stored_bytes () =
+  with_installation ~strict:true
+  @@ fun installation ->
+  let path = "/api/v1/shared/attachments/" ^ installation.chosen_attachment_id in
+  let ask ?range path =
+    dispatch ~token:installation.reader ?range installation.router path
+  in
+  let whole = ask path in
+  check int "the whole attachment" 200 whole.status;
+  check string "its bytes" attachment_bytes whole.body;
+  check
+    bool
+    "its media type"
+    true
+    (List.mem ("content-type", "image/gif") whole.headers);
+  let part = ask ~range:"bytes=0-5" path in
+  check int "a range" 206 part.status;
+  check string "the first six bytes" "GIF89a" part.body;
+  check
+    string
+    "a query changes no byte"
+    attachment_bytes
+    (ask (path ^ "?max_px=160&format=png&poster=1")).body;
+  let meta = ask (path ^ "/meta") in
+  check int "no metadata path" 404 meta.status;
+  check
+    bool
+    "and its answer is not cached"
+    true
+    (List.mem ("cache-control", "private, no-store") meta.headers)
 ;;
 
 let test_the_answer_holds_the_chosen_hearth_only () =
@@ -882,6 +947,12 @@ let () =
             "an account server reads this installation"
             `Quick
             test_the_account_server_reads_this_installation
+        ] )
+    ; ( "attachment"
+      , [ test_case
+            "the attachment route serves the stored bytes"
+            `Quick
+            test_the_attachment_route_serves_the_stored_bytes
         ] )
     ; ( "answer"
       , [ test_case

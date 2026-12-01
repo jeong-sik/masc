@@ -12,7 +12,7 @@
     anything reads it.
 
     All top-level runtime.toml tables (including typed runtime settings tables
-    such as [memory], [wiki_contents], [maintenance], [transport], [turn], etc.)
+    such as [wiki_contents], [maintenance], [transport], [turn], etc.)
     are declared here as the single source of truth. *)
 
 type t =
@@ -45,7 +45,6 @@ type t =
   | Turn  (** keeper turn runtime settings *)
   | Supervisor  (** keeper supervisor settings *)
   | Metrics  (** keeper metrics rotation settings *)
-  | Memory  (** keeper memory working-set and Memory OS settings *)
   | Wiki_contents  (** wiki table-of-contents injection settings *)
   | Vision  (** keeper vision tool settings *)
   | Maintenance  (** JSONL retention and maintenance settings *)

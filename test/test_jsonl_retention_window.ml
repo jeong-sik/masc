@@ -51,7 +51,7 @@ let check_days_opt = option int
 
 let test_parse_absent_table_yields_none () =
   check check_days_opt "no table means no window" None
-    (match Maintenance.parse_string "[memory]\ncategory_cap = 30\n" with
+    (match Maintenance.parse_string "[wiki_contents]\nenabled = true\n" with
      | Ok days -> days
      | Error _ -> fail "absent table must parse")
 

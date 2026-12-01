@@ -1230,6 +1230,7 @@ let test_scheduled_request_survives_discovery_and_checkpoint () =
     init_runtime_default_for_tests ();
     let module Prompt = Masc.Keeper_unified_prompt in
     let module Context = Masc.Keeper_context_runtime in
+    let module Layers = Masc.Keeper_context_layers in
     let prompt = build_prompt ~meta:minimal_meta
         { base_observation with
           pending_board_events = [ sample_board_event; sample_scheduled_wake ] } in
@@ -1263,8 +1264,11 @@ let test_scheduled_request_survives_discovery_and_checkpoint () =
         ~dynamic_context_partition:(Some prompt.world_partition)
         ~existing_extra_system_context:None
         ~blocks:[ Prompt_block_id.Dynamic_context, prompt.world_state ] in
-    check (option string) "ordinary world context is still removed after tools"
-      None after_search.extra_system_context;
+    (* A later round carries the Goal layer again and drops the rest of the
+       world frame, so the carried text is that layer and nothing else. *)
+    let goals, _ordinary = Layers.partition_layer Layers.Active_goals prompt.world_partition in
+    check (option string) "after tools only the carried Goal layer remains, ordinary world context is removed"
+      (Some (Layers.text goals)) after_search.extra_system_context;
     let next_input = Agent_core.Agent_turn.prepare_messages ~messages:transcript
         ~turn_params:{ Agent_core.Hooks.default_turn_params with
           extra_system_context = after_search.extra_system_context;

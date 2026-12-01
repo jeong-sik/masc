@@ -2200,7 +2200,8 @@ let test_handle_request_tools_call_transition_claim_guidance () =
   in
   let steps = workflow_next_step_names response in
   Alcotest.(check (option string)) "claim binds current_task" (Some "task-001")
-    (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state));
+    (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state)
+       ~agent_name:"codex");
   Alcotest.(check bool) "claim guidance omits plan_set_task" false
     (List.mem "masc_plan_set_task" steps);
   cleanup_dir base_path
@@ -2747,7 +2748,8 @@ let test_execute_tool_hyphenated_generated_alias_claim_next_rejected_without_mut
        "keeper in-process task handler");
   check_task_still_todo (Mcp_server.workspace_config state) "task-001";
   Alcotest.(check (option string)) "current task remains unset after rejection" None
-    (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state));
+    (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state)
+       ~agent_name:"mu-king");
   cleanup_dir base_path
 
 let test_execute_tool_claim_next_requires_auth_before_mutation () =
@@ -2777,7 +2779,8 @@ let test_execute_tool_claim_next_requires_auth_before_mutation () =
   check_auth_preflight_result ~tool_name:"keeper_task_claim" result;
   check_task_still_todo (Mcp_server.workspace_config state) "task-001";
   Alcotest.(check (option string)) "no current task after rejected claim_next" None
-    (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state));
+    (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state)
+       ~agent_name:"uncredentialed-agent");
   cleanup_dir base_path
 
 let test_execute_tool_transition_requires_auth_before_mutation () =
@@ -2813,7 +2816,8 @@ let test_execute_tool_transition_requires_auth_before_mutation () =
   check_auth_preflight_result ~tool_name:"masc_transition" result;
   check_task_still_todo (Mcp_server.workspace_config state) "task-001";
   Alcotest.(check (option string)) "no current task after rejected transition" None
-    (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state));
+    (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state)
+       ~agent_name:"uncredentialed-agent");
   cleanup_dir base_path
 
 let test_execute_tool_add_task_with_admin_token_without_join () =

@@ -2555,8 +2555,10 @@ let handle_masc_task_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
   |> dispatch_option_to_execution ~name
 ;;
 
-let handle_masc_plan_with_outcome ~(config : Workspace.config) ~name ~args =
-  let ctx : Tool_plan.context = { config } in
+let handle_masc_plan_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta) ~name ~args =
+  let ctx : Tool_plan.context =
+    { config; agent_name = Keeper_tool_shared_runtime.keeper_agent_sender ~meta }
+  in
   Tool_plan.dispatch ctx ~name ~args |> dispatch_option_to_execution ~name
 ;;
 

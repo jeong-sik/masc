@@ -381,7 +381,7 @@ let execute_tool_eio
               | Some blocked, _ -> Some blocked
               | None, coerced_args ->
                 (match tag with
-                 | Mod_plan -> Tool_plan.dispatch { config } ~name ~args:coerced_args
+                 | Mod_plan -> Tool_plan.dispatch { config; agent_name } ~name ~args:coerced_args
                  | Mod_operator ->
                    let delegated_dispatch =
                      Keeper_tool_boundary.delegated_dispatch

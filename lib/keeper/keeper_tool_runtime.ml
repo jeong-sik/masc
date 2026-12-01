@@ -493,6 +493,7 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_tool_in_process_runtime.handle_masc_plan_with_outcome
          ~config:ctx.config
+         ~meta:ctx.meta
          ~name
          ~args)
   | Tool_masc_run_dispatch ->

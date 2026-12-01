@@ -14,13 +14,13 @@ type t = {
   effective_base_path : string;
   effective_masc_root : string;
   current_task_path : string;
-      (** Effective [current_task] path under [effective_masc_root]. *)
+      (** Effective current Task selection directory under [effective_masc_root]. *)
   current_task_shape : string;
-      (** One of [absent], [regular], or the invalid shape/error class
+      (** One of [absent], [directory], or the invalid shape/error class
           observed at startup. *)
   current_task_error : string option;
       (** Underlying filesystem error when the path exists but cannot be
-          used as the expected read/write file. *)
+          used as the expected directory. *)
   env_masc_base_path : string option;
   resolution_source : string option;
   effective_has_masc_dir : bool;
@@ -70,7 +70,7 @@ val served_paths :
   string * string
 
 (** [true] when startup must stop instead of serving with malformed runtime
-    state such as a directory-shaped or inaccessible [current_task] path. *)
+    state such as a file or inaccessible path at the selection directory. *)
 val startup_should_abort : t -> bool
 
 (** {1 Reporting} *)

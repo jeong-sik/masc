@@ -425,7 +425,6 @@ let docker_workspace_state_mounts =
   [ Task_store, Workspace_state_dir, "tasks"
   ; Task_store, Workspace_state_file, "tasks.json"
   ; Task_store, Workspace_state_file, "backlog.json"
-  ; Task_store, Workspace_state_file, "current_task"
   ; Board_store, Workspace_state_file, "board_posts.jsonl"
   ; Board_store, Workspace_state_file, "board_comments.jsonl"
   ; Board_store, Workspace_state_file, "board_votes.jsonl"

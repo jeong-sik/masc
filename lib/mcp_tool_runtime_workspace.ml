@@ -280,7 +280,7 @@ let handle_start ~tool_name ~start_time (ctx : context) : Tool_result.result opt
                     task_id
                     (Masc_domain.to_string error)))
           | Ok _claim_msg ->
-            match Planning_eio.set_current_task active_config ~task_id with
+            match Planning_eio.set_current_task active_config ~agent_name ~task_id with
             | Error msg ->
               (* [Planning_eio.set_current_task] internal store failure. *)
               Some

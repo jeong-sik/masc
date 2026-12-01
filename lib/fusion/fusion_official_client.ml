@@ -214,6 +214,37 @@ type host_tool_grant =
   | No_host_tool
   | Host_image_generation
 
+type acp_host =
+  { grok_host_use : Runtime_grok_home.host_use
+  ; permission_policy : Runtime_acp_client.permission_policy
+  }
+
+(* Grok Build names every tool in [_meta]; a host without that structured
+   name could have a model-shaped title read as the image tool's name, so
+   only Grok Build gets the grant. The tool list comes from the same arm as
+   the policy, or the host would offer only tools it is refused. *)
+let acp_host ~driver grant =
+  match grant, driver with
+  | Host_image_generation, Runtime_acp_client.Grok_build ->
+    { grok_host_use = Runtime_grok_home.Image_generation
+    ; permission_policy = Runtime_acp_client.Allow_host_image_generation
+    }
+  | ( No_host_tool
+    , ( Runtime_acp_client.Antigravity
+      | Runtime_acp_client.Kimi_code
+      | Runtime_acp_client.Mistral_vibe
+      | Runtime_acp_client.Muse_code
+      | Runtime_acp_client.Grok_build ) )
+  | ( Host_image_generation
+    , ( Runtime_acp_client.Antigravity
+      | Runtime_acp_client.Kimi_code
+      | Runtime_acp_client.Mistral_vibe
+      | Runtime_acp_client.Muse_code ) ) ->
+    { grok_host_use = Runtime_grok_home.Answer_only
+    ; permission_policy = Runtime_acp_client.Deny_all
+    }
+;;
+
 type failure =
   | Missing_reply
   | Setup_failure of string
@@ -878,6 +909,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
          ; git_author_environment = []
          }
        in
+       let host = acp_host ~driver:execution.driver host_tools in
        match
          Runtime_acp_client.start
            ~sw
@@ -886,12 +918,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
            ~fs:(Eio.Stdenv.fs env)
            ~config:acp_config
            ~native_posture:Runtime_native_tools.Native_none
-           ~grok_host_use:
-             (* The tool list must match the policy the prompt below
-                answers with, or the host offers only tools it refuses. *)
-             (match host_tools with
-              | No_host_tool -> Runtime_grok_home.Answer_only
-              | Host_image_generation -> Runtime_grok_home.Image_generation)
+           ~grok_host_use:host.grok_host_use
            ()
        with
        | Error err -> acp_failed err
@@ -952,26 +979,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
                         client
                         ~session_id:session.session_id
                         ~blocks
-                        ~permission_policy:
-                          (* Grok Build names every tool in [_meta]; a host
-                             without that structured name could have a
-                             model-shaped title read as the image tool's
-                             name, so only Grok Build gets the grant. *)
-                          (match host_tools, execution.driver with
-                           | ( No_host_tool
-                             , ( Runtime_acp_client.Antigravity
-                               | Runtime_acp_client.Kimi_code
-                               | Runtime_acp_client.Mistral_vibe
-                               | Runtime_acp_client.Muse_code
-                               | Runtime_acp_client.Grok_build ) ) -> Runtime_acp_client.Deny_all
-                           | Host_image_generation, Runtime_acp_client.Grok_build ->
-                             Runtime_acp_client.Allow_host_image_generation
-                           | ( Host_image_generation
-                             , ( Runtime_acp_client.Antigravity
-                               | Runtime_acp_client.Kimi_code
-                               | Runtime_acp_client.Mistral_vibe
-                               | Runtime_acp_client.Muse_code ) ) ->
-                             Runtime_acp_client.Deny_all)
+                        ~permission_policy:host.permission_policy
                         ()
                     with
                     | Error err -> acp_failed err

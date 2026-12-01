@@ -1611,6 +1611,59 @@ let test_sweep_retains_orphaned_antigravity_process_group () =
        check bool "fixture completed successfully" true (result = Unix.WEXITED 0))
 ;;
 
+(* Fusion takes an ACP host's tool list and its permission policy from one
+   function. The image test in test_runtime_acp_client starts its host with
+   [Image_generation] given directly, so only this pins what Fusion picks. *)
+let test_acp_host_by_grant_and_driver () =
+  let module F = Masc.Fusion_official_client in
+  let use_name = function
+    | Runtime_grok_home.Keeper_turn _ -> "keeper turn"
+    | Runtime_grok_home.Image_generation -> "image generation"
+    | Runtime_grok_home.Answer_only -> "answer only"
+  in
+  let policy_name = function
+    | Runtime_acp_client.Allow_all -> "allow all"
+    | Runtime_acp_client.Allow_masc_mcp_only _ -> "masc mcp only"
+    | Runtime_acp_client.Allow_read_and_masc_mcp _ -> "read and masc mcp"
+    | Runtime_acp_client.Allow_host_image_generation -> "host image generation"
+    | Runtime_acp_client.Deny_all -> "deny all"
+  in
+  let seen ~driver grant =
+    let host = F.acp_host ~driver grant in
+    use_name host.F.grok_host_use, policy_name host.F.permission_policy
+  in
+  List.iter
+    (fun driver ->
+       let label = Runtime_acp_client.show_driver driver in
+       check (pair string string)
+         (label ^ ": no host tool refuses every call")
+         ("answer only", "deny all")
+         (seen ~driver F.No_host_tool);
+       check (pair string string)
+         (label ^ ": an image run gets the image tool only on Grok Build")
+         (match driver with
+          | Runtime_acp_client.Grok_build -> "image generation", "host image generation"
+          | Runtime_acp_client.(Antigravity | Kimi_code | Mistral_vibe | Muse_code) ->
+            "answer only", "deny all")
+         (seen ~driver F.Host_image_generation))
+    Runtime_acp_client.all_drivers;
+  let host = F.acp_host ~driver:Runtime_acp_client.Grok_build F.Host_image_generation in
+  match Runtime_grok_home.allowed_tools host.F.grok_host_use with
+  | None -> fail "an image run's Grok profile lists its tools"
+  | Some tools ->
+    List.iter
+      (fun tool ->
+         let name = Runtime_grok_home.host_tool_name tool in
+         check bool
+           (name ^ ", offered in an image run, is admitted by its policy")
+           true
+           (Runtime_acp_client.should_allow_tool_call
+              ~policy:host.F.permission_policy
+              (Runtime_acp_client.Native_tool
+                 { name = Some name; kind = Some Runtime_acp_client.Tool_other; locations = [] })))
+      tools
+;;
+
 let () =
   run
     "fusion official-client panel"
@@ -1717,6 +1770,12 @@ let () =
             "walk stops at the first answer"
             `Quick
             test_walk_stops_at_the_first_answer
+        ] )
+    ; ( "acp host"
+      , [ test_case
+            "tool list and policy by grant and driver"
+            `Quick
+            test_acp_host_by_grant_and_driver
         ] )
     ]
 ;;

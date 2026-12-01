@@ -395,6 +395,31 @@ let keepers_json
                     in
                     let runtime_trust = runtime_trust_observation.json in
                     let attention_fields, attention_completeness = keeper_attention_observation config meta in
+                    let activity_fields, activity_completeness =
+                      let t_act = Time_compat.now () in
+                      let result =
+                        if not include_recent_activity
+                        then ["recent_activity", `List []], Dashboard_projection_read.Complete
+                        else
+                          match Keeper_status_metrics.recent_activity_lines
+                                  config ~keeper_name:meta.name ~newest_lines:newest_metrics_lines with
+                          | lines ->
+                            let parsed, _ =
+                              Fs_compat.parse_jsonl_lines
+                                ~source:"operator_recent_keeper_metrics" lines
+                            in
+                            let rows = List.filter
+                                (fun json -> Option.is_some (Keeper_metrics_record.kind_of_json json))
+                                parsed
+                            in
+                            ["recent_activity", `List rows], Complete
+                          | exception ((Sys_error _ | End_of_file | Unix.Unix_error _) as exn) ->
+                            [], Partial (Printf.sprintf "Keeper %s recent activity: %s"
+                                            meta.name (Printexc.to_string exn))
+                      in
+                      dt_activity := Time_compat.now () -. t_act;
+                      result
+                    in
                     let row =
                       `Assoc
                         ([ "runtime_class", `String "keeper"
@@ -452,35 +477,8 @@ let keepers_json
                                   if value = "" then None else Some value) )
                            ; "updated_at", `String meta.updated_at
                            ; "created_at", `String meta.created_at
-                           ; ( "recent_activity"
-                             , let t_act = Time_compat.now () in
-                               let result =
-                                 if include_recent_activity
-                                 then (
-                                   let lines =
-                                     Keeper_status_metrics.recent_activity_lines
-                                       config
-                                       ~keeper_name:meta.name
-                                       ~newest_lines:newest_metrics_lines
-                                   in
-                                   let parsed, _ =
-                                     Fs_compat.parse_jsonl_lines
-                                       ~source:"operator_recent_keeper_metrics"
-                                       lines
-                                   in
-                                   `List
-                                     (List.filter
-                                        (fun json ->
-                                           Option.is_some
-                                             (Keeper_metrics_record
-                                              .kind_of_json
-                                                json))
-                                        parsed))
-                                 else `List []
-                               in
-                               dt_activity := Time_compat.now () -. t_act;
-                               result )
                            ]
+                         @ activity_fields
                          @ context_snapshot.fields
                          @ [ ( "last_turn_usage"
                              , Keeper_context_observation_projection
@@ -501,7 +499,9 @@ let keepers_json
                           (Operator_control_snapshot_tool_audit.completeness
                             ~keeper_name:meta.name tool_audit)
                           (Dashboard_projection_read.combine_completeness
-                            runtime_trust_observation.completeness attention_completeness))})
+                            runtime_trust_observation.completeness
+                            (Dashboard_projection_read.combine_completeness
+                               attention_completeness activity_completeness)))})
               with
               | Eio.Cancel.Cancelled _ as e -> raise e
               | exn ->

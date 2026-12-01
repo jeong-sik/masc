@@ -662,24 +662,35 @@ let test_what_a_bytes_answer_means () =
         ]))
 ;;
 
-(* A body that stops short of its length is not the attachment, and a length
-   past both upload limits is refused before it is read. *)
+(* A body that stops short of its length is not the attachment. A length past
+   both upload limits is refused before the body is read, and the reason names
+   the limit: without that limit the same answer is unavailable too, because the
+   body never comes. *)
 let test_bytes_not_whole () =
   with_origin (fun ~net:_ ~clock origin ->
     with_token_file "reader-token" (fun token_file ->
       let source = source_of ~url:(Stub.url origin) ~token_file in
       let request = asked "an attachment" (S.attachment ~sha256:a_digest ~range:None) in
-      List.iter
-        (fun (label, length, body) ->
-           Stub.answers_with origin (fun (_ : string) ->
-             200, ("Content-Length", length) :: bytes_headers (), body);
-           Alcotest.(check string)
-             label
-             "unavailable"
-             (bytes_outcome (S.fetch_attachment source ~clock request)))
-        [ "a body cut short", "10", "GIF8"
-        ; "a length past both upload limits", "1000000000000", ""
-        ]))
+      let fetched ~length body =
+        Stub.answers_with origin (fun (_ : string) ->
+          200, ("Content-Length", length) :: bytes_headers (), body);
+        S.fetch_attachment source ~clock request
+      in
+      Alcotest.(check string)
+        "a body cut short"
+        "unavailable"
+        (bytes_outcome (fetched ~length:"10" "GIF8"));
+      let limit =
+        Int.max (Attachment_store.max_bytes ()) (Attachment_store.max_video_bytes ())
+      in
+      match fetched ~length:(string_of_int (limit + 1)) "" with
+      | Error (S.Unavailable reason) ->
+        Alcotest.(check string)
+          "a length past both upload limits"
+          (Printf.sprintf "HTTP 200: body exceeds %d bytes" limit)
+          reason
+      | outcome ->
+        Alcotest.failf "a length past both upload limits: %s" (bytes_outcome outcome)))
 ;;
 
 let () =

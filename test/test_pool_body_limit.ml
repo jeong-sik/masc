@@ -224,6 +224,28 @@ let test_empty_failure_ends_a_stream = with_runtime (fun env sw ->
   Pool.shutdown pool;
   Eio.Stream.take completed)
 
+(* A streaming request reads a success chunk by chunk. With an empty body it
+   ends as a stream of no chunks, not at the idle window, which is longer than
+   the fixture deadline. *)
+let test_empty_success_ends_a_stream = with_runtime (fun env sw ->
+  let url, completed, requests = start_server ~sw env (fun _ flow ->
+    Eio.Flow.copy_string "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" flow) in
+  let pool = Pool.create ~sw ~env () in
+  let chunks = ref 0 in
+  (match Pool.request_streaming pool ~retention:Pool.Keep_body ~clock:env#clock
+      ~idle_timeout_sec:30.0 ~method_:`GET ~url
+      ~on_chunk:(fun _ -> incr chunks) () with
+   | Ok (Pool.Streamed { status; headers = _; body; progress }) ->
+     Alcotest.(check int) "the status" 200 status;
+     Alcotest.(check string) "no body" "" body;
+     Alcotest.(check int) "no byte" 0 progress.Pool.bytes_received
+   | Ok (Pool.Buffered _) -> Alcotest.fail "a success status was buffered"
+   | Error error -> Alcotest.fail (Pool.request_error_to_string error));
+  Alcotest.(check int) "no chunk" 0 !chunks;
+  Alcotest.(check int) "one request" 1 !requests;
+  Pool.shutdown pool;
+  Eio.Stream.take completed)
+
 let () =
   Alcotest.run "Pool response body limit"
     [ "real HTTP", [
@@ -239,4 +261,6 @@ let () =
       ; Alcotest.test_case "answers of length 0 are read" `Quick test_empty_bodies
       ; Alcotest.test_case "an empty failure ends a stream" `Quick
           test_empty_failure_ends_a_stream
+      ; Alcotest.test_case "an empty success ends a stream" `Quick
+          test_empty_success_ends_a_stream
       ] ]

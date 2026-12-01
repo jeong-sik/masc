@@ -494,6 +494,7 @@ let serve_preview ~base_path ~store ~port github =
       in
       let router =
         Server_accounts.add_routes_of_people
+          ~shared_source:None
           routes
           ~env
           ~base_path

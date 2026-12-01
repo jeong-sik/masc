@@ -356,7 +356,11 @@ let with_installation f =
             }
           in
           f
-            { router = Server_login_http.add_routes routes (Http.Router.create ())
+            { router =
+                Server_login_http.add_routes
+                  ~reads_shared_source:false
+                  routes
+                  (Http.Router.create ())
             ; routes
             ; github
             ; base
@@ -3659,6 +3663,28 @@ let a_member_reads_what_the_installation_shares () =
             [ "Authorization", "Bearer " ^ Authz_credential_token.Service_credential.to_string token ]
           | Error error -> Alcotest.fail (Authz_service_credential.error_to_string error)
         in
+        (* The session of the account server says whether it shows the
+           records of another installation, so the dashboard can hide what
+           it does not show. *)
+        List.iter
+          (fun (shared_source, expected) ->
+             let people =
+               Server_accounts.add_routes_of_people
+                 ~shared_source
+                 t.routes
+                 ~env:t.env
+                 ~base_path:t.base
+                 (Http.Router.create ())
+             in
+             let reply = send a_member people ~meth:"GET" ~path:"/auth/session" in
+             Alcotest.(check int) "the session reads" 200 reply.status;
+             Alcotest.(check (option bool))
+               "what the server reads"
+               (Some expected)
+               (Option.bind (member "reads_shared_source" reply) (function
+                  | `Bool said -> Some said
+                  | _ -> None)))
+          [ Some source, true; None, false ];
         let asked_of_the_installation () = List.length (Shared_origin_stub.take origin) in
         let refused_with error (reply : reply) =
           Option.equal Yojson.Safe.equal (Some (`String error)) (member "error" reply)
@@ -3669,8 +3695,8 @@ let a_member_reads_what_the_installation_shares () =
         Shared_origin_stub.answers origin (fun (_ : string) -> 200, shared_answer);
         (* The member's path, and the one the installation is asked. *)
         let relayed =
-          [ ( "/api/v1/dashboard/board?hearth=open&limit=5&agent=someone&exclude_system=true"
-            , "/api/v1/shared/board/posts?hearth=open&limit=5" )
+          [ ( "/api/v1/dashboard/board?hearth=open&limit=5&agent=someone&exclude_system=true&signal_only=true"
+            , "/api/v1/shared/board/posts?hearth=open&limit=5&exclude_system=true" )
           ; ( "/api/v1/board/p-1?comment_offset=2&voter=someone"
             , "/api/v1/shared/board/posts/p-1?comment_offset=2" )
           ; "/api/v1/board/hearths", "/api/v1/shared/board/hearths"

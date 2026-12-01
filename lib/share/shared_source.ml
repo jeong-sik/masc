@@ -112,7 +112,8 @@ let board_path = "/api/v1/shared/board"
    ([Server_shared_board_http]). A name that is not listed is not asked. The
    value of one that is goes out as the member wrote it: the installation
    decides what it means, and the encoding of the URL keeps it one value. *)
-let posts_query_names = [ "hearth"; "sort_by"; "limit"; "offset"; "q" ]
+let posts_query_names =
+  [ "hearth"; "sort_by"; "limit"; "offset"; "q"; "exclude_system"; "exclude_automation" ]
 let post_query_names = [ "comment_offset"; "comment_limit" ]
 
 let asked ~query names =

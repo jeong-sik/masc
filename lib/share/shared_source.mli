@@ -49,7 +49,8 @@ type request
 
 (** [GET /api/v1/shared/board/posts]. [query name] is the value of a query
     parameter of the member's request. The names [hearth], [sort_by], [limit],
-    [offset] and [q] are asked and the others are dropped. *)
+    [offset], [q], [exclude_system] and [exclude_automation] are asked and the
+    others are dropped. *)
 val board_posts : query:(string -> string option) -> request
 
 (** [GET /api/v1/shared/board/posts/<id>], with [comment_offset] and

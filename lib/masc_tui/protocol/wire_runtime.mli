@@ -1254,7 +1254,8 @@ val encode_setup_credential :
   provider_id:string -> secret:string -> source_revision:string -> Yojson.Safe.t
 
 val encode_setup_account_login_start :
-  integration_id:string -> ?account_ref:string -> unit -> Yojson.Safe.t
+  integration_id:string -> ?account_ref:string -> ?terminal_size:(int * int) ->
+  unit -> Yojson.Safe.t
 
 (** {1 Wave 3: Fusion Detail, Config Presets, Addon Package Catalog & Connector Names} *)
 

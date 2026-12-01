@@ -3750,7 +3750,7 @@ let test_ma_own_provider_wire_and_actions () =
                 {
                   req =
                     Cmd.Post_setup_login_start
-                      { integration_id = "claude"; account_ref = None };
+                      { integration_id = "claude"; account_ref = None; _ };
                   _;
                 } ->
                 true

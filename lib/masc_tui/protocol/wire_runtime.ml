@@ -4523,14 +4523,20 @@ let encode_setup_credential ~provider_id ~secret ~source_revision =
       ("source_revision", `String source_revision);
     ]
 
-let encode_setup_account_login_start ~integration_id ?account_ref () =
-  `Assoc
-    (("integration_id", `String integration_id)
-    ::
-    (match account_ref with
+let encode_setup_account_login_start ~integration_id ?account_ref ?terminal_size () =
+  let account_fields =
+    match account_ref with
     | Some r when not (String.equal (String.trim r) "") ->
         [ ("account_ref", `String (String.trim r)) ]
-    | Some _ | None -> []))
+    | Some _ | None -> []
+  in
+  let size_fields =
+    match terminal_size with
+    | Some (rows, columns) when rows > 0 && columns > 0 ->
+        [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
+    | Some _ | None -> []
+  in
+  `Assoc (("integration_id", `String integration_id) :: (account_fields @ size_fields))
 
 type setup_login_key =
   | Login_key_enter

@@ -62,8 +62,13 @@ val extract_auth_hints : string -> auth_hint list
     hyperlink targets) and RFC 8628 / provider device user codes from raw
     output after stripping ANSI escapes. *)
 
+type terminal_size
+
+val terminal_size : rows:int -> columns:int -> terminal_size option
+(** Accept positive PTY dimensions with a total of at most 65,536 cells. *)
+
 val run : ?saved_login:(unit -> (bool, string) result) ->
-  ?on_auth_hint:(auth_hint -> unit) ->
+  ?on_auth_hint:(auth_hint -> unit) -> ?terminal_size:terminal_size ->
   t -> env:Eio_unix.Stdenv.base -> child_env:string array ->
   cwd:string -> argv:string list -> terminal:bool ->
   is_closed:(unit -> bool) -> on_ready:(unit -> unit) ->
@@ -72,8 +77,8 @@ val run : ?saved_login:(unit -> (bool, string) result) ->
 (** No session deadline: provider expiry, explicit cancel, disconnect and server
     shutdown own termination. The helper kills/reaps its complete child group.
     With [~terminal:false] the process writes to pipes and [on_output] gets
-    {!Piped}; with [~terminal:true] it runs in an 80 x 24 terminal and gets
-    {!Screen}. When [on_auth_hint] is provided, validated [https://] URLs and
+    {!Piped}; with [~terminal:true] the PTY and screen both use [terminal_size]
+    (80 x 24 by default), and [on_output] gets {!Screen}. When [on_auth_hint] is provided, validated [https://] URLs and
     device codes are extracted cleanly and delivered once per unique value for
     the session. [saved_login] is a read-only observation for clients without a
     login-only command. A saved login closes input and ends/reaps the child

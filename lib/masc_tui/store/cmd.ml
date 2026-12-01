@@ -308,6 +308,7 @@ type post_request =
   | Post_setup_login_start of {
       integration_id : string;
       account_ref : string option;
+      terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
       login_id : string;
@@ -1244,9 +1245,9 @@ let post_request_body = function
       Wire_account.encode_key_register ~integration_id ~key
   | Post_setup_account_verify { provider_account_id; model } ->
       Wire_account.encode_account_verify ~provider_account_id ~model
-  | Post_setup_login_start { integration_id; account_ref } ->
+  | Post_setup_login_start { integration_id; account_ref; terminal_size } ->
       Wire_runtime.encode_setup_account_login_start ~integration_id ?account_ref
-        ()
+        ?terminal_size ()
   | Post_setup_login_input { login_id = _; input } ->
       Wire_runtime.encode_setup_login_input input
   | Post_setup_login_cancel _ -> Wire_account.encode_login_cancel ()

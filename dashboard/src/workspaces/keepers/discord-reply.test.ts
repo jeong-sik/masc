@@ -7,7 +7,7 @@ import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DiscordReplyPanel } from './discord-reply-panel'
 import { decodeHistoryRow } from './keepers-api'
-import type { DiscordReplyTarget } from './discord-reply'
+import { discordReplyBody, type DiscordReplyTarget } from './discord-reply'
 
 const target: DiscordReplyTarget = {
   keeperName: 'keeper',
@@ -136,6 +136,53 @@ describe('Dashboard Discord reply', () => {
     expect(JSON.parse(statusInit.body as string)).toEqual({
       expected_workspace: workspace,
       operation_id: body.operation_id,
+    })
+  })
+
+  it('builds only the bodies the server takes', () => {
+    expect(discordReplyBody('  ', [], false)).toBeNull()
+    expect(discordReplyBody(' 답장\n', [], false)).toEqual({ kind: 'text', content: ' 답장\n' })
+    expect(discordReplyBody('  ', ['att_1'], false)).toEqual({ kind: 'files', content: '', attachmentIds: ['att_1'] })
+    expect(discordReplyBody('설명', ['att_1', 'att_2'], false))
+      .toEqual({ kind: 'files', content: '설명', attachmentIds: ['att_1', 'att_2'] })
+    expect(discordReplyBody('', ['att_1'], true)).toEqual({ kind: 'voice', attachmentId: 'att_1' })
+    expect(discordReplyBody('설명', ['att_1'], true)).toBeNull()
+    expect(discordReplyBody('', ['att_1', 'att_2'], true)).toBeNull()
+    expect(discordReplyBody('', [], true)).toBeNull()
+  })
+
+  it('uploads a recording and sends it as a voice message without text', async () => {
+    const id = `att_${'a'.repeat(64)}`
+    const send = vi.fn(async (path: string, init: RequestInit) => {
+      if (path.endsWith('/api/v1/attachments')) {
+        return json({ ok: true, data: {
+          id, attachment_id: id, url: `/api/v1/attachments/${id}`, mime_type: 'audio/ogg', kind: 'audio', bytes: 4,
+        } }, 201)
+      }
+      const { operation_id } = JSON.parse(init.body as string)
+      return json(receipt(operation_id, { state: 'delivered', message_id: '402' }), 200)
+    })
+    vi.stubGlobal('fetch', send)
+    await mount()
+    const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(picker, 'files', { value: [new File(['OggS'], 'note.ogg', { type: 'audio/ogg' })], configurable: true })
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await vi.waitFor(() => expect(container.querySelector('input[type="checkbox"]')).not.toBeNull())
+    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click() })
+    await act(async () => { button('Discord로 보내기').click() })
+    await vi.waitFor(() => expect(container.querySelector('a[href$="/402"]')).not.toBeNull())
+    const replies = send.mock.calls.filter(([path]) => path === '/api/v1/keepers/discord/reply')
+    expect(replies).toHaveLength(1)
+    expect(JSON.parse(replies[0]![1].body as string)).toEqual({
+      expected_workspace: workspace,
+      operation_id: expect.any(String),
+      keeper_name: target.keeperName,
+      chat_id: target.chatId,
+      content: '',
+      attachment_ids: [id],
+      as_voice_message: true,
     })
   })
 

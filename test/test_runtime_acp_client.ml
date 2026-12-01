@@ -5842,6 +5842,31 @@ let test_host_image_generation_policy () =
     (allowed (Host_session_tool Runtime_acp_client.Mcp_tool_search))
 ;;
 
+let test_image_update_keeps_distinct_media () =
+  let image mime bytes =
+    `Assoc [ "type", `String "image"; "mimeType", `String mime
+           ; "data", `String (Base64.encode_string bytes) ]
+  in
+  let mime = "image/x-example" in
+  let first = image mime "a\000b" and second = image (mime ^ "\000a") "b" in
+  let meta = `Assoc [ "version", `Int 1; "name", `String "image_gen"
+                    ; "kind", `String "image_gen"; "namespace", `String "grok_build" ] in
+  let update =
+    `Assoc [ "sessionUpdate", `String "tool_call_update"; "toolCallId", `String "tc-media"
+           ; "title", `String "image_gen"; "kind", `String "other"
+           ; "_meta", `Assoc [ "x.ai/tool", meta ]; "content", `List [ first; second; first ] ]
+  in
+  match Runtime_acp_client.For_testing.parse_session_update ~driver:Grok_build update with
+  | Some (Tool_call_updated { media_outputs; _ }) ->
+    let observed =
+      List.map (fun (m : Runtime_acp_client.media_output) -> m.mime_type, m.data_bytes, m.tool_call_id)
+        media_outputs
+    in
+    check (list (triple string string (option string))) "first observation of each exact pair"
+      [ mime, "a\000b", Some "tc-media"; (mime ^ "\000a"), "b", Some "tc-media" ] observed
+  | _ -> fail "expected a tool-call update with two media outputs"
+;;
+
 let test_host_saved_image_path () =
   let path json = Runtime_acp_client.For_testing.host_saved_image_path (Yojson.Safe.from_string json) in
   check (option string) "ImageGen rawOutput" (Some "/g/sessions/c/s/images/a.jpg")
@@ -8835,6 +8860,8 @@ let () =
             test_grok_build_use_tool_permissions_home_and_usage
         ; test_case "host image generation policy admits only the image tool" `Quick
             test_host_image_generation_policy
+        ; test_case "image update retains each distinct MIME and payload" `Quick
+            test_image_update_keeps_distinct_media
         ; test_case "host-saved image path from ImageGen rawOutput" `Quick
             test_host_saved_image_path
         ; test_case "host-saved image read only from the session's images folder" `Quick

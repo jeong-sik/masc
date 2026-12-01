@@ -9,7 +9,9 @@ time computed from that reading. For 'every day at 09:00 KST', use \
 recurrence_kind=daily, recurrence_hour=9, recurrence_minute=0, \
 recurrence_timezone=Asia/Seoul. For compact calendar rules, use \
 recurrence_kind=cron with a 5-field recurrence_cron such as '0 9 * * 1-5'. \
-The due request wakes its Keeper; it does not authorize later effects. When \
+The due request wakes its Keeper; it does not authorize later effects. \
+Delivering a one_shot wake makes its schedule succeeded, without waiting for \
+the woken turn; it does not fire again. When \
 the creating turn has a routable continuation, the runtime records that \
 exact route as the result destination; otherwise it records an explicit \
 no-delivery policy. A due time before the current second is refused with \

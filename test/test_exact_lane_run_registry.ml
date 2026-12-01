@@ -1897,6 +1897,190 @@ let test_a_rebuild_does_not_read_retained_observations_again () =
   remove_if_exists empty_path
 ;;
 
+let test_completing_run_older_than_cap_evicts_self_cleanly () =
+  let registry = R.create () in
+  R.register_running
+    registry
+    ~run_id:"older-running"
+    ~lane:R.Librarian
+    ~actor:"keeper-a"
+    ~started_at:1.0
+    ~input:(R.Exact_input `Null);
+  for index = 1 to R.max_completed_retained do
+    let run_id = Printf.sprintf "cap-run-%05d" index in
+    R.register_running
+      registry
+      ~run_id
+      ~lane:R.Librarian
+      ~actor:"keeper-a"
+      ~started_at:(float_of_int (100 + index))
+      ~input:(R.Exact_input `Null);
+    mark_completed_exn registry ~run_id ~outcome:R.Succeeded ~elapsed_s:0.1 ~output:`Null
+  done;
+  let before_page = R.recent_runs registry ~limit:5 ~before:None in
+  check int "running entry survives alongside capped completed history"
+    (R.max_completed_retained + 1)
+    before_page.total;
+  mark_completed_exn
+    registry
+    ~run_id:"older-running"
+    ~outcome:R.Succeeded
+    ~elapsed_s:0.2
+    ~output:`Null;
+  let after_page = R.recent_runs registry ~limit:5 ~before:None in
+  check int "self-evicted older completion reduces total back to cap"
+    R.max_completed_retained
+    after_page.total;
+  check bool "self-evicted run is absent from get" true
+    (Option.is_none (R.get registry ~run_id:"older-running"));
+  check bool "self-evicted run is absent from list_runs" false
+    (List.exists
+       (fun (run : R.run) -> String.equal run.run_id "older-running")
+       (R.list_runs registry));
+  check bool "newest retained run remains intact" true
+    (Option.is_some
+       (R.get registry ~run_id:(Printf.sprintf "cap-run-%05d" R.max_completed_retained)))
+;;
+
+let test_reregistering_run_with_new_timestamp_updates_projection_order () =
+  let path = fresh_log_path "exact-lane-reregister-order-" in
+  let registry = R.create ~path () in
+  let register run_id started_at text =
+    R.register_running
+      registry
+      ~run_id
+      ~lane:R.Librarian
+      ~actor:"keeper-a"
+      ~started_at
+      ~input:(R.Exact_input (`String text))
+  in
+  register "run-a" 10.0 "first";
+  register "run-b" 20.0 "second";
+  register "run-c" 30.0 "third";
+  register "run-a" 40.0 "re-registered";
+  let page = R.recent_runs registry ~limit:10 ~before:None in
+  check int "re-registration keeps exact total count" 3 page.total;
+  check (list string) "projection order reflects updated timestamp without stale key"
+    [ "run-a"; "run-c"; "run-b" ]
+    (List.map (fun (run : R.run) -> run.run_id) page.runs);
+  check (list string) "list_runs agrees with recent_runs"
+    [ "run-a"; "run-c"; "run-b" ]
+    (List.map (fun (run : R.run) -> run.run_id) (R.list_runs registry));
+  (match R.get registry ~run_id:"run-a" with
+   | Some run ->
+     check bool "re-registered payload remains available" true
+       (run.input_availability = R.Available);
+     check bool "re-registered input carries latest value" true
+       (run.input = R.Exact_input (`String "re-registered"))
+   | None -> fail "expected re-registered run to exist");
+  remove_if_exists path
+;;
+
+let test_recent_runs_cursor_pagination_and_synthetic_cursor () =
+  let registry = R.create () in
+  let entries =
+    [ "old-1", 100.0
+    ; "eq-a", 500.0
+    ; "eq-e", 500.0
+    ; "eq-c", 500.0
+    ; "eq-b", 500.0
+    ; "eq-d", 500.0
+    ; "new-1", 900.0
+    ]
+  in
+  List.iter
+    (fun (run_id, started_at) ->
+       R.register_running
+         registry
+         ~run_id
+         ~lane:R.Board_attention
+         ~actor:"keeper-a"
+         ~started_at
+         ~input:(R.Exact_input `Null))
+    entries;
+  let zero = R.recent_runs registry ~limit:0 ~before:None in
+  check int "limit=0 returns empty runs" 0 (List.length zero.runs);
+  check int "limit=0 still reports total" 7 zero.total;
+  check bool "limit=0 reports has_more=false" false zero.has_more;
+  let rec collect acc before =
+    let page = R.recent_runs registry ~limit:2 ~before in
+    check int "every page reports full total" 7 page.total;
+    let ids = List.map (fun (run : R.run) -> run.run_id) page.runs in
+    let acc = acc @ ids in
+    if not page.has_more
+    then acc
+    else (
+      let last = List.hd (List.rev page.runs) in
+      collect acc (Some (last.started_at, last.run_id)))
+  in
+  let expected = [ "new-1"; "eq-e"; "eq-d"; "eq-c"; "eq-b"; "eq-a"; "old-1" ] in
+  check (list string) "cursor pagination yields exact total order without gaps or dups"
+    expected
+    (collect [] None);
+  let synthetic = R.recent_runs registry ~limit:3 ~before:(Some (500.0, "eq-c-mid")) in
+  check (list string) "synthetic cursor resumes strictly older without skipping eq-c"
+    [ "eq-c"; "eq-b"; "eq-a" ]
+    (List.map (fun (run : R.run) -> run.run_id) synthetic.runs);
+  check bool "synthetic cursor sees remaining older run" true synthetic.has_more
+;;
+
+let test_incremental_mutation_and_page_allocations_stay_sublinear () =
+  let seed n =
+    let reg = R.create () in
+    for i = 1 to n do
+      let run_id = Printf.sprintf "seed-%05d" i in
+      R.register_running
+        reg
+        ~run_id
+        ~lane:R.Librarian
+        ~actor:"keeper-a"
+        ~started_at:(float_of_int i)
+        ~input:(R.Exact_input `Null);
+      mark_completed_exn reg ~run_id ~outcome:R.Succeeded ~elapsed_s:0.1 ~output:`Null
+    done;
+    reg
+  in
+  let measure_mutation reg tag =
+    let b0 = Gc.allocated_bytes () in
+    for i = 1 to 20 do
+      let run_id = Printf.sprintf "mut-%s-%03d" tag i in
+      R.register_running
+        reg
+        ~run_id
+        ~lane:R.Librarian
+        ~actor:"keeper-a"
+        ~started_at:(float_of_int (10_000 + i))
+        ~input:(R.Exact_input `Null);
+      mark_completed_exn reg ~run_id ~outcome:R.Succeeded ~elapsed_s:0.1 ~output:`Null
+    done;
+    Gc.allocated_bytes () -. b0
+  in
+  let measure_page reg =
+    let b0 = Gc.allocated_bytes () in
+    for _ = 1 to 50 do
+      let page = R.recent_runs reg ~limit:25 ~before:None in
+      check int "page size" 25 (List.length page.runs)
+    done;
+    Gc.allocated_bytes () -. b0
+  in
+  let small = seed 50 in
+  let large = seed 1000 in
+  let small_mut = measure_mutation small "small" in
+  let large_mut = measure_mutation large "large" in
+  check bool
+    (Printf.sprintf "20x retained runs must stay O(log N) for mutation (small=%.0fB large=%.0fB)"
+       small_mut large_mut)
+    true
+    (large_mut < small_mut *. 5.0);
+  let small_page = measure_page small in
+  let large_page = measure_page large in
+  check bool
+    (Printf.sprintf "20x retained runs must stay O(log N + limit) for recent_runs (small=%.0fB large=%.0fB)"
+       small_page large_page)
+    true
+    (large_page < small_page *. 5.0)
+;;
+
 let () =
   run
     "exact_lane_run_registry"
@@ -1997,5 +2181,13 @@ let () =
             test_projected_runs_omit_payload_in_memory
         ; test_case "the store does not hold the payloads it retains" `Quick
             test_the_store_does_not_hold_the_payloads_it_retains
+        ; test_case "completing run older than cap evicts self cleanly" `Quick
+            test_completing_run_older_than_cap_evicts_self_cleanly
+        ; test_case "re-registering run with new timestamp updates projection order" `Quick
+            test_reregistering_run_with_new_timestamp_updates_projection_order
+        ; test_case "recent_runs cursor pagination and synthetic cursor" `Quick
+            test_recent_runs_cursor_pagination_and_synthetic_cursor
+        ; test_case "incremental mutation and page allocations stay sublinear" `Quick
+            test_incremental_mutation_and_page_allocations_stay_sublinear
         ] )
     ]

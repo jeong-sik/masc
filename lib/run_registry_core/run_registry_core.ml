@@ -175,12 +175,54 @@ module Make (Payload : Payload) = struct
     }
 
   module Id_map = Map.Make (String)
+  module Group_map = Map.Make (String)
+
+  (* Total newest-first order over retained entries: newest [started_at] first,
+     breaking equal-timestamp ties by descending monotonic [seq] (matching
+     stable prepend-then-sort recency) and then descending [id]. *)
+  module Entry_order = struct
+    type t =
+      { started_at : float
+      ; seq : int
+      ; id : string
+      }
+
+    let compare left right =
+      match Float.compare right.started_at left.started_at with
+      | 0 ->
+        (match Int.compare right.seq left.seq with
+         | 0 -> String.compare right.id left.id
+         | order -> order)
+      | order -> order
+    ;;
+  end
+
+  module Ordered_map = Map.Make (Entry_order)
+
+  type stored_entry =
+    { entry : entry
+    ; key : Entry_order.t
+    ; group : string option
+    }
+
+  type snapshot =
+    { by_id : stored_entry Id_map.t
+    ; completed_groups : stored_entry Ordered_map.t Group_map.t
+    ; all_ordered : entry Ordered_map.t
+    ; next_seq : int
+    ; cached_list : entry list option Atomic.t
+    }
+
+  type mutation_delta =
+    { updated : entry option
+    ; evicted : string list
+    }
 
   type observer_index = { device:int; inode:int; boundary:int; modified:float; changed:float;
     line_no:int; rows:entry Id_map.t; retired:unit Id_map.t }
 
   type t =
-    { entries : entry list Atomic.t
+    { state : snapshot Atomic.t
     ; path : string option
     ; mutation_mutex : Cross_context_mutex.t
     ; replay_status : replay_status
@@ -217,7 +259,8 @@ module Make (Payload : Payload) = struct
     }
 
   type replay_snapshot =
-    { retained_entries : entry list
+    { retained_snapshot : snapshot
+    ; retained_entries : entry list
     ; rows : event_rows Id_map.t
     ; retired_rows : int list
     ; retired_ids : string list
@@ -250,43 +293,175 @@ module Make (Payload : Payload) = struct
     | Completed _ -> false
   ;;
 
-  module Group_map = Map.Make (String)
+  let empty_snapshot =
+    { by_id = Id_map.empty
+    ; completed_groups = Group_map.empty
+    ; all_ordered = Ordered_map.empty
+    ; next_seq = 0
+    ; cached_list = Atomic.make (Some [])
+    }
+  ;;
 
-  let prune entries =
+  let group_key_of registration =
+    match Payload.retention_group with
+    | None -> ""
+    | Some group_of -> group_of registration
+  ;;
+
+  let remove_from_completed_groups completed_groups grp key =
+    match Group_map.find_opt grp completed_groups with
+    | None -> completed_groups
+    | Some group_map ->
+      let group_map = Ordered_map.remove key group_map in
+      if Ordered_map.is_empty group_map
+      then Group_map.remove grp completed_groups
+      else Group_map.add grp group_map completed_groups
+  ;;
+
+  let remove_existing_id snap id =
+    match Id_map.find_opt id snap.by_id with
+    | None -> snap
+    | Some prev ->
+      let completed_groups =
+        match prev.group with
+        | None -> snap.completed_groups
+        | Some grp -> remove_from_completed_groups snap.completed_groups grp prev.key
+      in
+      { by_id = Id_map.remove id snap.by_id
+      ; completed_groups
+      ; all_ordered = Ordered_map.remove prev.key snap.all_ordered
+      ; next_seq = snap.next_seq
+      ; cached_list = Atomic.make None
+      }
+  ;;
+
+  let upsert_snapshot ~enforce_retention ?(preserve_seq = false) snap entry =
+    let prev_seq =
+      if preserve_seq
+      then Option.map (fun stored -> stored.key.seq) (Id_map.find_opt entry.id snap.by_id)
+      else None
+    in
+    let base = remove_existing_id snap entry.id in
+    let seq, next_seq =
+      match prev_seq with
+      | Some prev_seq -> prev_seq, base.next_seq
+      | None -> base.next_seq, base.next_seq + 1
+    in
+    let key = { Entry_order.started_at = entry.started_at; seq; id = entry.id } in
+    if is_running entry
+    then (
+      let stored = { entry; key; group = None } in
+      let next =
+        { by_id = Id_map.add entry.id stored base.by_id
+        ; completed_groups = base.completed_groups
+        ; all_ordered = Ordered_map.add key entry base.all_ordered
+        ; next_seq
+        ; cached_list = Atomic.make None
+        }
+      in
+      next, { updated = Some entry; evicted = [] })
+    else (
+      let grp = group_key_of entry.registration in
+      let stored = { entry; key; group = Some grp } in
+      let by_id = Id_map.add entry.id stored base.by_id in
+      let all_ordered = Ordered_map.add key entry base.all_ordered in
+      let group_map =
+        Group_map.find_opt grp base.completed_groups
+        |> Option.value ~default:Ordered_map.empty
+        |> Ordered_map.add key stored
+      in
+      let rec evict_excess by_id all_ordered group_map evicted =
+        match enforce_retention, Payload.completed_retention with
+        | false, _ | true, `All -> by_id, all_ordered, group_map, evicted
+        | true, `Latest limit ->
+          if Ordered_map.cardinal group_map <= limit
+          then by_id, all_ordered, group_map, evicted
+          else (
+            (* [Ordered_map] is newest-first, so [max_binding] is the oldest entry. *)
+            let oldest_key, oldest_stored = Ordered_map.max_binding group_map in
+            let group_map = Ordered_map.remove oldest_key group_map in
+            let by_id = Id_map.remove oldest_stored.entry.id by_id in
+            let all_ordered = Ordered_map.remove oldest_key all_ordered in
+            evict_excess by_id all_ordered group_map (oldest_stored.entry.id :: evicted))
+      in
+      let by_id, all_ordered, group_map, evicted_rev =
+        evict_excess by_id all_ordered group_map []
+      in
+      let evicted = List.rev evicted_rev in
+      let completed_groups =
+        if Ordered_map.is_empty group_map
+        then Group_map.remove grp base.completed_groups
+        else Group_map.add grp group_map base.completed_groups
+      in
+      let updated =
+        if Id_map.mem entry.id by_id then Some entry else None
+      in
+      let next =
+        { by_id
+        ; completed_groups
+        ; all_ordered
+        ; next_seq
+        ; cached_list = Atomic.make None
+        }
+      in
+      next, { updated; evicted })
+  ;;
+
+  let prune_all_groups snap =
     match Payload.completed_retention with
-    | `All -> entries
-    | `Latest _ ->
-      let running, completed = List.partition is_running entries in
-      let newest_first =
-        List.sort
-          (fun left right -> Float.compare right.started_at left.started_at)
-          completed
+    | `All -> snap
+    | `Latest limit ->
+      let rec evict_group by_id all_ordered group_map =
+        if Ordered_map.cardinal group_map <= limit
+        then by_id, all_ordered, group_map
+        else (
+          let oldest_key, oldest_stored = Ordered_map.max_binding group_map in
+          let group_map = Ordered_map.remove oldest_key group_map in
+          let by_id = Id_map.remove oldest_stored.entry.id by_id in
+          let all_ordered = Ordered_map.remove oldest_key all_ordered in
+          evict_group by_id all_ordered group_map)
       in
-      let recent_completed =
-        match Payload.retention_group with
-        | None ->
-          List.filteri (fun index _ -> index < max_completed_retained) newest_first
-        | Some group_of ->
-          (* Per-group bound: count within each group while preserving the
-             global newest-first order, so a busy group cannot evict a quiet
-             one's history. *)
-          let seen = ref Group_map.empty in
-          List.filter
-            (fun entry ->
-               let group = group_of entry.registration in
-               let kept = Option.value (Group_map.find_opt group !seen) ~default:0 in
-               if kept < max_completed_retained
-               then (
-                 seen := Group_map.add group (kept + 1) !seen;
-                 true)
-               else false)
-            newest_first
+      let by_id, all_ordered, completed_groups, changed =
+        Group_map.fold
+          (fun grp group_map (by_id, all_ordered, completed_groups, changed) ->
+             if Ordered_map.cardinal group_map <= limit
+             then by_id, all_ordered, Group_map.add grp group_map completed_groups, changed
+             else (
+               let by_id, all_ordered, group_map = evict_group by_id all_ordered group_map in
+               let completed_groups =
+                 if Ordered_map.is_empty group_map
+                 then completed_groups
+                 else Group_map.add grp group_map completed_groups
+               in
+               by_id, all_ordered, completed_groups, true))
+          snap.completed_groups
+          (snap.by_id, snap.all_ordered, Group_map.empty, false)
       in
-      running @ recent_completed
+      if not changed
+      then snap
+      else
+        { by_id
+        ; completed_groups
+        ; all_ordered
+        ; next_seq = snap.next_seq
+        ; cached_list = Atomic.make None
+        }
+  ;;
+
+  let entries_of_snapshot snap =
+    match Atomic.get snap.cached_list with
+    | Some entries -> entries
+    | None ->
+      let entries =
+        Ordered_map.fold (fun _key entry acc -> entry :: acc) snap.all_ordered []
+        |> List.rev
+      in
+      Atomic.set snap.cached_list (Some entries);
+      entries
   ;;
 
   let create ?path () =
-    { entries = Atomic.make []
+    { state = Atomic.make empty_snapshot
     ; path
     ; mutation_mutex = Cross_context_mutex.create ()
     ; observer_index = None
@@ -469,15 +644,13 @@ module Make (Payload : Payload) = struct
   ;;
 
   let replace_entry_locked t entry =
-    let current = Atomic.get t.entries in
-    let without_same_id =
-      List.filter (fun existing -> not (String.equal existing.id entry.id)) current
-    in
-    let next = prune (entry :: without_same_id) in
-    Atomic.set t.entries next
+    let current = Atomic.get t.state in
+    let next, delta = upsert_snapshot ~enforce_retention:true current entry in
+    Atomic.set t.state next;
+    delta
   ;;
 
-  let register t ~id ~started_at ~registration =
+  let register_with_delta t ~id ~started_at ~registration =
     (* A disk-backed store keeps the shed copy, as replay does. An in-memory
        store has no other source from which to recover a dropped payload. *)
     let entry =
@@ -510,42 +683,54 @@ module Make (Payload : Payload) = struct
       replace_entry_locked t entry)
   ;;
 
-  let complete_with t ~id ~make_completion =
+  let register t ~id ~started_at ~registration =
+    ignore (register_with_delta t ~id ~started_at ~registration)
+  ;;
+
+  let complete_with_delta_internal t ~id ~make_completion =
     Cross_context_mutex.with_durable_lock t.mutation_mutex (fun () ->
-      let current = Atomic.get t.entries in
-      match List.find_opt (fun entry -> String.equal entry.id id) current with
+      let current = Atomic.get t.state in
+      match Id_map.find_opt id current.by_id with
       | None ->
         Log.Misc.warn "%s: completion for unknown id %s" Payload.name id;
         `Unknown
-      | Some entry ->
+      | Some stored ->
+        let entry = stored.entry in
         let previous =
           match entry.status with Running -> None | Completed completion -> Some completion
         in
         let completion = make_completion previous in
-        let next =
-          current
-          |> List.map (fun entry ->
-            if String.equal entry.id id
-            then { entry with status = Completed
-                (match t.path with None -> completion | Some _ -> Payload.shed_completion completion) }
-            else entry)
-          |> prune
+        let shed_completion =
+          match t.path with
+          | None -> completion
+          | Some _ -> Payload.shed_completion completion
+        in
+        let updated_entry = { entry with status = Completed shed_completion } in
+        let next, delta =
+          upsert_snapshot ~enforce_retention:true ~preserve_seq:true current updated_entry
         in
         match append_event_result t (Complete { id; completion }) with
         | Error detail -> `Persistence_failed detail
         | Ok () ->
-          Atomic.set t.entries next;
-          `Completed)
+          Atomic.set t.state next;
+          `Completed delta)
+  ;;
+
+  let complete_with t ~id ~make_completion =
+    match complete_with_delta_internal t ~id ~make_completion with
+    | `Completed _ -> `Completed
+    | (`Unknown | `Persistence_failed _) as result -> result
+  ;;
+
+  let complete_with_delta t ~id ~completion =
+    complete_with_delta_internal t ~id ~make_completion:(fun _ -> completion)
   ;;
 
   let complete t ~id ~completion =
     complete_with t ~id ~make_completion:(fun _ -> completion)
   ;;
 
-  let list_entries t =
-    Atomic.get t.entries
-    |> List.sort (fun left right -> Float.compare right.started_at left.started_at)
-  ;;
+  let list_entries t = entries_of_snapshot (Atomic.get t.state)
 
   let parse_event_line ~path ~line_no line =
     match String.trim line with
@@ -561,62 +746,54 @@ module Make (Payload : Payload) = struct
         Printf.sprintf "%s:%d: %s" path line_no message)
   ;;
 
-  (* The store keeps the shed copy. The row it came from still has the whole
-     thing, and [get] reads it back for the one caller that wants it. *)
-  let apply_event entries = function
-    | Register { id; started_at; registration } ->
-      let entry =
-        { id
-        ; started_at
-        ; registration = Payload.shed_registration registration
-        ; status = Running
-        }
-      in
-      entry :: List.filter (fun existing -> not (String.equal existing.id id)) entries
-    | Complete { id; completion } ->
-      if List.exists (fun entry -> String.equal entry.id id) entries
-      then
-        List.map
-          (fun entry ->
-             if String.equal entry.id id
-             then { entry with status = Completed (Payload.shed_completion completion) }
-             else entry)
-          entries
-      else (
-        Log.Misc.warn "%s: replay skipped completion for unknown id %s" Payload.name id;
-        entries)
-  ;;
-
-  let settle_replayed_running entries =
-    let running, completed = List.partition is_running entries in
-    match running, Payload.replayed_running_completion with
-    | [], _ -> completed
-    | stale, None ->
-      Log.Misc.warn
-        "%s: dropped %d replayed running %s; %s"
-        Payload.name
-        (List.length stale)
-        Payload.running_noun
-        Payload.restart_reason;
-      completed
-    | stale, Some completion_of ->
-      Log.Misc.warn
-        "%s: settled %d replayed running %s as terminal; %s"
-        Payload.name
-        (List.length stale)
-        Payload.running_noun
-        Payload.restart_reason;
-      List.map
-           (fun entry ->
-              { entry with
-                status =
-                  Completed
-                    (completion_of
-                       ~started_at:entry.started_at
-                       entry.registration)
-              })
-           stale
-      @ completed
+  let settle_and_prune_snapshot snap =
+    let running_rev =
+      Ordered_map.fold
+        (fun _key entry acc -> if is_running entry then entry :: acc else acc)
+        snap.all_ordered
+        []
+    in
+    let running_count = List.length running_rev in
+    let dropped_running, settled_snap =
+      match running_rev, Payload.replayed_running_completion with
+      | [], _ -> 0, snap
+      | stale_rev, None ->
+        Log.Misc.warn
+          "%s: dropped %d replayed running %s; %s"
+          Payload.name
+          running_count
+          Payload.running_noun
+          Payload.restart_reason;
+        let next =
+          List.fold_left (fun acc entry -> remove_existing_id acc entry.id) snap stale_rev
+        in
+        running_count, next
+      | stale_rev, Some completion_of ->
+        Log.Misc.warn
+          "%s: settled %d replayed running %s as terminal; %s"
+          Payload.name
+          running_count
+          Payload.running_noun
+          Payload.restart_reason;
+        (* Fold oldest-first so newer settled running entries get higher [seq]
+           and all settled running entries precede already-completed ties. *)
+        let next =
+          List.fold_left
+            (fun acc entry ->
+               let settled =
+                 { entry with
+                   status =
+                     Completed
+                       (completion_of ~started_at:entry.started_at entry.registration)
+                 }
+               in
+               fst (upsert_snapshot ~enforce_retention:false acc settled))
+            snap
+            stale_rev
+        in
+        0, next
+    in
+    dropped_running, prune_all_groups settled_snap
   ;;
 
   let compact_replay_log path (snapshot : replay_snapshot) =
@@ -753,7 +930,7 @@ module Make (Payload : Payload) = struct
   ;;
 
   let get_metadata t ~id =
-    List.find_opt (fun entry -> String.equal entry.id id) (Atomic.get t.entries)
+    Option.map (fun stored -> stored.entry) (Id_map.find_opt id (Atomic.get t.state).by_id)
   ;;
 
   let get t ~id =
@@ -970,7 +1147,7 @@ module Make (Payload : Payload) = struct
         | Ok (entry,value) ->
           let status=match entry.status with Running -> Running
             | Completed c -> Completed (Payload.shed_completion c) in
-          replace_entry_locked t {entry with registration=Payload.shed_registration entry.registration;status};
+          ignore (replace_entry_locked t {entry with registration=Payload.shed_registration entry.registration;status});
           t.observer_index <- None;
           Ok value) with
     | result -> result
@@ -1034,7 +1211,8 @@ module Make (Payload : Payload) = struct
 
   let fold_replay_entries ?(retain_completed_history = false) path =
     let unread =
-      { retained_entries = []
+      { retained_snapshot = empty_snapshot
+      ; retained_entries = []
       ; rows = Id_map.empty
       ; retired_rows = []
       ; retired_ids = []
@@ -1051,20 +1229,20 @@ module Make (Payload : Payload) = struct
     then unread
     else (
       try
-        let (entries, rows, retired_rows, _registered, retired, malformed, retired_registrations, retired_completions, line_no), boundary =
+        let (snap, rows, retired_rows, _registered, retired, malformed, retired_registrations, retired_completions, line_no), boundary =
           Fs_compat.fold_appended_lines
             ~path
             ~from:0
-            ~init:([], Id_map.empty, [], Id_map.empty, Id_map.empty, [], 0, 0, 1)
-            ~f:(fun (entries, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no) line ->
+            ~init:(empty_snapshot, Id_map.empty, [], Id_map.empty, Id_map.empty, [], 0, 0, 1)
+            ~f:(fun (snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no) line ->
               match parse_event_line ~path ~line_no line with
               | Ok None ->
-                entries, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1
+                snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1
               | Ok (Some (Retired_register { id; _ })) ->
-                let entries = List.filter (fun existing -> not (String.equal existing.id id)) entries in
+                let snap = remove_existing_id snap id in
                 let rows = if retain_completed_history then Id_map.empty else Id_map.remove id rows in
                 let retired_rows = if retain_completed_history then [] else line_no :: retired_rows in
-                ( entries
+                ( snap
                 , rows
                 , retired_rows
                 , Id_map.remove id registered
@@ -1073,18 +1251,26 @@ module Make (Payload : Payload) = struct
                 , retired_registrations + 1
                 , retired_completions
                 , line_no + 1 )
-              | Ok (Some (Live (Register { id; _ } as event))) ->
+              | Ok (Some (Live (Register { id; started_at; registration }))) ->
                 let registered = Id_map.add id () registered in
                 let retired = Id_map.remove id retired in
-                let entries = apply_event entries event in
-                let entries = if retain_completed_history then prune entries else entries in
+                let entry =
+                  { id
+                  ; started_at
+                  ; registration = Payload.shed_registration registration
+                  ; status = Running
+                  }
+                in
+                let snap, _delta =
+                  upsert_snapshot ~enforce_retention:retain_completed_history snap entry
+                in
                 let rows =
                   if retain_completed_history
                   then Id_map.empty
                   else Id_map.add id { registration_row = line_no; completion_row = None } rows
                 in
-                entries, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1
-              | Ok (Some (Live (Complete { id; _ } as event))) ->
+                snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1
+              | Ok (Some (Live (Complete { id; completion }))) ->
                 (* Track all valid registrations, independently of projection
                    retention. Paired retired completions are preserved in-place
                    and counted separately; a true orphan prevents
@@ -1092,8 +1278,24 @@ module Make (Payload : Payload) = struct
                    conditional transaction. *)
                 if Id_map.mem id registered
                 then (
-                  let entries = apply_event entries event in
-                  let entries = if retain_completed_history then prune entries else entries in
+                  let snap =
+                    match Id_map.find_opt id snap.by_id with
+                    | Some stored ->
+                      let updated =
+                        { stored.entry with
+                          status = Completed (Payload.shed_completion completion)
+                        }
+                      in
+                      fst
+                        (upsert_snapshot
+                           ~enforce_retention:retain_completed_history
+                           ~preserve_seq:true
+                           snap
+                           updated)
+                    | None ->
+                      Log.Misc.warn "%s: replay skipped completion for unknown id %s" Payload.name id;
+                      snap
+                  in
                   let rows =
                     if retain_completed_history
                     then Id_map.empty
@@ -1103,11 +1305,11 @@ module Make (Payload : Payload) = struct
                         (Option.map (fun source -> { source with completion_row = Some line_no }))
                         rows
                   in
-                  entries, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1)
+                  snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1)
                 else if Id_map.mem id retired
                 then (
                   let retired_rows = if retain_completed_history then [] else line_no :: retired_rows in
-                  ( entries
+                  ( snap
                   , rows
                   , retired_rows
                   , registered
@@ -1121,11 +1323,10 @@ module Make (Payload : Payload) = struct
                     Printf.sprintf "%s:%d: completion has no matching registration" path line_no
                     :: malformed
                   in
-                  let entries = apply_event entries event in
-                  let entries = if retain_completed_history then prune entries else entries in
-                  entries, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1)
+                  Log.Misc.warn "%s: replay skipped completion for unknown id %s" Payload.name id;
+                  snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1)
               | Error message ->
-                ( entries
+                ( snap
                 , rows
                 , retired_rows
                 , registered
@@ -1150,14 +1351,11 @@ module Make (Payload : Payload) = struct
             Log.Misc.warn "%s: replay stat failed after streaming %s" Payload.name path;
             false
         in
-        let dropped_running =
-          match Payload.replayed_running_completion with
-          | Some _ -> 0
-          | None -> List.length (List.filter is_running entries)
-        in
-        let entries = settle_replayed_running entries |> prune in
+        let dropped_running, retained_snapshot = settle_and_prune_snapshot snap in
+        let entries = entries_of_snapshot retained_snapshot in
         let retired_ids = Id_map.fold (fun id () acc -> id :: acc) retired [] |> List.rev in
-        { retained_entries = entries
+        { retained_snapshot
+        ; retained_entries = entries
         ; rows
         ; retired_rows = List.rev retired_rows
         ; retired_ids
@@ -1202,7 +1400,7 @@ module Make (Payload : Payload) = struct
     then (
       (* See [compact_replay_log]: it reports failure; replay still publishes the parsed state. *)
       ignore (compact_replay_log path snapshot));
-    { entries = Atomic.make snapshot.retained_entries
+    { state = Atomic.make snapshot.retained_snapshot
     ; path = Some path
     ; mutation_mutex = Cross_context_mutex.create ()
     ; observer_index = None

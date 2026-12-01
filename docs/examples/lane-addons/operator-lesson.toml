@@ -12,7 +12,7 @@ manifest_path = "../../../addons/operator-lesson/lane.toml"
 [binding]
 sources = []
 language = "ko"
-# Unix time in seconds: the first lesson reads records made from then on.
+# Unix time in seconds. Each record source without a usable cursor starts here.
 # 1794441600 is 2026-11-12T00:00:00Z. Write the time you want to start from.
 since = 1794441600
 

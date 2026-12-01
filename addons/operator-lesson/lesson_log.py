@@ -384,7 +384,7 @@ class SessionOpened:
     scenes: int
     grants: tuple[Grant, ...]
     language: str
-    since: float  # where a grant no earlier session read starts (RFC §4.8)
+    since: float  # start time for record sources without a usable cursor (RFC §4.8)
     opened_at: float
 
 

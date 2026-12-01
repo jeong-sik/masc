@@ -7,12 +7,12 @@ happens while a result is consumed, and the result is answered accepted only
 after it: a package that dies first lists the request again and the host
 delivers the same retained result.
 
-A session reads its grants one request at a time, from where the last
-outlined session stopped, or from the binding's since. When everything is
-read it asks the outline output once; a refusal for size is answered with a
-smaller request until nothing is left to drop. Each entry that passes gets
-one scene request, written with the entry, carrying only the records that
-entry cites. A scene that fails is not asked for again.
+A session reads its grants one request at a time. Each source resumes from
+a usable cursor left by an earlier outlined session, or from the binding's
+since if no cursor is available. After reading, it asks the outline output
+once. A refusal for size leads to a smaller request until nothing is left to
+drop. Each entry that passes gets one scene request, written with the entry,
+carrying the records it cites. A scene that fails is not asked for again.
 
 Only a summary of each read stays in memory (records.Pages).
 """

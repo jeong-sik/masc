@@ -196,6 +196,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
     - `Session_budget_expired`: shim trailer 의 `timed_out = true`(`exec_ssh_protocol.mli:270`) 또는 `Host_timeout`(`keeper_sandbox_remote_stdio.mli:9`).
     - `Request_timed_out`: 요청 기한이 먼저 왔다.
     - `Server_exited`: 서버가 budget 전에 stdout 을 닫았다.
+  - lease 전 명령이 `#!` 줄의 interpreter 를 확인하지 못하면(D3) 세션을 연다. 도구 결과에 「interpreter 를 확인하지 못함」을 남긴다. 그 세션이 127 로 끝나면 `Server_exited` 다.
   - `Server_unavailable` 을 따로 두는 이유: 실행 파일이 없으면 셸은 127 로 끝나고 stdout 이 닫힌다. 세션 안에서 보면 `Server_exited` 와 같다. 실행 파일은 있는데 `#!/usr/bin/env node` 의 `node` 가 없어도 `env` 가 127 로 끝나 똑같이 보인다. D8 은 이미지마다 깔린 서버가 다를 수 있어서 이 경우가 흔하다.
   - 도구 결과에는 실패 종류와 걸린 시간을 남긴다. 걸린 시간은 Gate 를 기다린 시간과 세션 시간을 나눠 적는다. 「서버가 없다」, 「서버가 죽었다」, 「시간이 모자랐다」를 Keeper 와 운영자가 나눠 읽는다.
 - 그래서 `Lsp_turn_pool` 과 매 턴의 묶음(`keeper_agent_run.ml:755`)은 쓸모가 없어진다. 지운다(A3·B3).
@@ -222,11 +223,16 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
   - 같은 명령이 서버 실행 파일이 있는지(`command -v <argv0>`)도 본다. backend 명령은 세션과 같은 빈 환경으로 돈다(`~env:[||]`, `lib/keeper/keeper_sandbox_read_backend.ml:246`). 없으면 세션을 열지 않고 `Server_unavailable` 로 끝난다(D2).
   - 찾은 파일의 첫 줄이 `#!` 이면 같은 명령이 그 interpreter 도 찾는다. 커널과 `env` 가 그 줄을 읽는 순서를 따른다(coreutils `env` 문서).
     - `#!` 뒤의 첫 낱말이 interpreter 경로다. 그 이름이 `env` 가 아니면 그 경로를 `test -x` 로 본다. 그 뒤는 보지 않는다.
-    - `env` 면 줄의 나머지를 `env` 가 받는 대로 푼다. Linux 는 나머지를 인자 하나로 넘긴다. 그 인자가 `-S` 나 `--split-string=` 으로 시작하면 `env` 가 그 문자열을 낱말로 나눈다. 따옴표와 `\` 규칙은 `env` 의 것이다. 아니면 나머지 전체가 낱말 하나다.
-    - 낱말을 앞에서부터 읽는다. 먼저 옵션을 건너뛴다. 값을 받는 옵션(`-a`, `-u`, `-C`, 긴 이름의 `=값`)은 그 값까지 건너뛴다. 그다음 `NAME=value` 꼴 환경 대입을 건너뛴다. 남은 첫 낱말이 명령이다.
+    - `env` 면 줄의 나머지를 `env` 가 받는 대로 푼다. Linux 는 나머지를 인자 하나로 넘긴다. 그 인자가 `S` 가 든 짧은 옵션 묶음(`-S…`, `-vS…`)이나 `--split-string=` 으로 시작하면 `env` 가 그 문자열을 낱말로 나눈다. 따옴표와 `\` 규칙은 `env` 의 것이다. 아니면 나머지 전체가 낱말 하나다.
+    - 낱말은 coreutils `env` 의 옵션 표대로 읽는다(`src/env.c`). 짧은 옵션은 `-a`·`-C`·`-u`·`-S` 가 값을 받고, 값은 붙여 쓰거나 다음 낱말로 온다. 긴 옵션 가운데 값이 꼭 필요한 것(`--argv0`, `--chdir`, `--unset`, `--split-string`, `--env0-from`, `--quoting-style`)은 `=값` 이나 다음 낱말로 받는다. signal 옵션 셋은 `=값` 만 받는다.
+    - 옵션 다음의 `NAME=value` 꼴 환경 대입을 건너뛴다. 남은 첫 낱말이 명령이다.
       - 예: `#!/usr/bin/env -S LSP_MODE=stdio /bin/sh` 의 명령은 `LSP_MODE=stdio` 가 아니라 `/bin/sh` 다.
-    - 명령에 `/` 가 있으면 `test -x` 로, 없으면 `command -v` 로 찾는다. 환경 대입이 `PATH` 를 정하면 그 값으로 찾는다.
-    - 이 규칙으로 명령이나 그 PATH 를 정할 수 없는 줄은 추측하지 않는다. 모르는 옵션, `-S` 문자열 안의 `${NAME}` 확장, `PATH=` 대입 없는 `-i`·`-u PATH` 가 그렇다. 결과를 「interpreter 를 확인하지 못함」으로 남기고 세션을 연다. 그때 interpreter 가 없으면 `Server_exited` 로 보인다.
+    - 명령에 `/` 가 있으면 `test -x` 로, 없으면 `command -v` 로 찾는다. `PATH=` 대입이 있으면 그 값으로 찾는다.
+    - 아래 줄은 추측하지 않는다. 결과를 「interpreter 를 확인하지 못함」으로 남기고 세션을 연다(D2).
+      - 모르는 옵션이 있다.
+      - `-S` 문자열 안에 `${NAME}` 확장이 있다.
+      - PATH 를 바꾸는 옵션(`-i`, 홀로 선 `-`, `--ignore-environment`, `-u PATH`·`--unset=PATH`, `--env0-from`)이 있는데 뒤에 `PATH=` 대입이 없다.
+      - `-C`·`--chdir` 가 있고 명령이 `/` 가 든 상대 경로다. `env` 는 디렉터리를 바꾼 뒤에 그 명령을 찾는다.
     - npm 으로 까는 서버 다섯은 모두 `#!/usr/bin/env node` 로 시작한다(D8). 명령은 `node` 다.
     - interpreter 가 없으면 `Server_unavailable` 에 그 이름을 싣는다.
   - 같은 명령이 Keeper root 와 대상 파일의 `realpath` 도 돌려준다. 지금 코드가 양쪽을 `realpath` 로 맞추는 이유(`/var` 와 `/private/var`, `keeper_tool_code_query.ml:78-82`)는 endpoint 에서도 그대로다.
@@ -544,7 +550,7 @@ Stack B 의 순서는 B1 → B3 → B5 다. B2 는 B4 와 같이 클라이언트
 | 0 (끝남) | router 가 서버 요청을 응답과 나눠 읽고 답한다(#55817) | 병합됨. 그 PR 의 시험 |
 | A1 | `lsp_process` 가 호스트 프로세스 대신 「서버 stdin·stdout·끝내기」를 든다. 세션 종류와 실패 종류(D2)는 합타입이다. 동작은 그대로다 | type-check. hosted Test 의 `test_lsp_workspace_pool`·`test_lsp_message_router`·`test_lsp_process_manager`·`test_server_ide_lsp_proxy` 통과 |
 | A2 | sandbox 세션: `Stdio_request` 하나로 서버 하나를 열고 질문 하나를 묻는다(D1·D2). 상자는 Effect 로 못 박는다 | `test_keeper_sandbox_remote_stdio.ml` 처럼 실제 shim 과 로컬 carrier 로 가짜 언어 서버를 돌린다. definition 답이 온다. `workspace/configuration` 서버 요청에 답한다. 답하지 않는 가짜 서버는 budget 뒤 `Session_budget_expired` 를, 먼저 끝나는 가짜 서버는 `Server_exited` 를 받는다. Python `references` 는 가짜 서버가 그 버전의 `publishDiagnostics` 를 보낸 뒤에만 묻는다(`Versioned_diagnostics`). 돌아온 뒤 서버 프로세스가 없고 semaphore 가 풀린다 |
-| A3 | `keeper_code_query` 가 Read 의 경로 해석, lease 전 backend 읽기, endpoint 쪽 `realpath`, A2 세션, Gate(D3·D7)를 쓴다. dispatch 가 `turn_sandbox_factory` 를 받는다. Docker 는 typed 거절. `keeper_agent_run.ml:755` 의 묶음을 지운다. Python 마커에 `.git` 을 더하고, Markdown·Bash·JSON·YAML·C# 의 root 규칙을 `.git` 마커로 바꾼다(`lsp_process_manager.ml:156`, `:166`, D8). 쓰는 언어가 없어진 `Boundary_root` 를 지운다 | 선행 조건: §9 「남은 질문」 1 로 고른 설정이 들어가서, `base`·`ocaml` guest 가 모두 Effect 상자를 만든다. endpoint 쪽 절대 경로와 상대 경로가 같은 파일로 풀리는 시험. Python 마커가 없는 checkout 에서 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, 그보다 가까운 `pyproject.toml` 이 있으면 그것이 root 인 시험. 다섯 언어(Markdown·Bash·JSON·YAML·C#)마다 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, Keeper root 까지 `.git` 이 없으면 Python 과 같이 `No_project_root` 로 거절되는 시험. 마커도 `.git` 도 없는 Python 파일이 거절되는 시험. `test_a_boundary_rooted_language_is_rooted_at_the_boundary` 를 「`.git` 없는 YAML 파일은 `No_project_root`」로 뒤집는다. `rg Boundary_root lib test` 0건. `max_concurrent_sessions = 1` endpoint 에서 질문이 끝나는 시험. Gate 가 미루면 approval id 가 돌아오고, 승인 뒤 host replay 로 답이 오며, 거절로 끝나면 Keeper 가 답을 받는 시험. Docker 메타가 거절 이유를 받는 시험. 실행 파일이 없는 서버는 세션을 열지 않고 `Server_unavailable` 을 받고, 답에 언어·실행 파일·이미지 이름(microVM) 또는 endpoint 안내(remote_ssh)가 실리는 시험. `#!/usr/bin/env node` 로 시작하는 가짜 서버가 있고 `node` 가 없을 때도 세션을 열지 않고 `Server_unavailable` 에 interpreter 이름이 실리는 시험. `#!/usr/bin/env -S LSP_MODE=stdio /bin/sh` 처럼 옵션과 환경 대입이 있는 줄에서 명령 `/bin/sh` 를 찾는 시험. 명령을 정할 수 없는 줄은 「interpreter 를 확인하지 못함」으로 세션을 여는 시험. 이미지 이름이 `base` 가 아닌 서버 없는 이미지도 같은 답을 받는 시험. `rg Lsp_turn_pool lib/keeper` 0건 |
+| A3 | `keeper_code_query` 가 Read 의 경로 해석, lease 전 backend 읽기, endpoint 쪽 `realpath`, A2 세션, Gate(D3·D7)를 쓴다. dispatch 가 `turn_sandbox_factory` 를 받는다. Docker 는 typed 거절. `keeper_agent_run.ml:755` 의 묶음을 지운다. Python 마커에 `.git` 을 더하고, Markdown·Bash·JSON·YAML·C# 의 root 규칙을 `.git` 마커로 바꾼다(`lsp_process_manager.ml:156`, `:166`, D8). 쓰는 언어가 없어진 `Boundary_root` 를 지운다 | 선행 조건: §9 「남은 질문」 1 로 고른 길이 A3 전에 들어가서, `base`·`ocaml` guest 가 모두 Effect 상자를 만든다. (a)·(b) 를 고르면 A4 의 그 이미지 일을 A3 앞으로 당긴다. endpoint 쪽 절대 경로와 상대 경로가 같은 파일로 풀리는 시험. Python 마커가 없는 checkout 에서 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, 그보다 가까운 `pyproject.toml` 이 있으면 그것이 root 인 시험. 다섯 언어(Markdown·Bash·JSON·YAML·C#)마다 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, Keeper root 까지 `.git` 이 없으면 Python 과 같이 `No_project_root` 로 거절되는 시험. 마커도 `.git` 도 없는 Python 파일이 거절되는 시험. `test_a_boundary_rooted_language_is_rooted_at_the_boundary` 를 「`.git` 없는 YAML 파일은 `No_project_root`」로 뒤집는다. `rg Boundary_root lib test` 0건. `max_concurrent_sessions = 1` endpoint 에서 질문이 끝나는 시험. Gate 가 미루면 approval id 가 돌아오고, 승인 뒤 host replay 로 답이 오며, 거절로 끝나면 Keeper 가 답을 받는 시험. Docker 메타가 거절 이유를 받는 시험. 실행 파일이 없는 서버는 세션을 열지 않고 `Server_unavailable` 을 받고, 답에 언어·실행 파일·이미지 이름(microVM) 또는 endpoint 안내(remote_ssh)가 실리는 시험. `#!/usr/bin/env node` 로 시작하는 가짜 서버가 있고 `node` 가 없을 때도 세션을 열지 않고 `Server_unavailable` 에 interpreter 이름이 실리는 시험. `#!/usr/bin/env -S LSP_MODE=stdio /bin/sh` 처럼 옵션과 환경 대입이 있는 줄에서 명령 `/bin/sh` 를 찾는 시험. `PATH=` 대입이 있는 줄은 그 PATH 로 명령을 찾는 시험. 명령을 정할 수 없는 줄은 「interpreter 를 확인하지 못함」으로 세션을 열고 도구 결과에 그 표시가 남는 시험. 이미지 이름이 `base` 가 아닌 서버 없는 이미지도 같은 답을 받는 시험. `rg Lsp_turn_pool lib/keeper` 0건 |
 | A4 | D8 의 실행 파일 여덟을 언어 이미지(`ocaml`)에 넣는다. `base` 에는 넣지 않는다(§9 6) | `ocaml` 이미지의 빌드가 CI 에서 돈다. 지금 `sandbox-image.yml` 은 `base` 만 빌드한다(`.github/workflows/sandbox-image.yml:24-27`). 그래서 이 workflow 에 `ocaml` 을 더한다. 이 workflow 는 손으로만 돌고(`workflow_dispatch`, `:3-4`) amd64 와 arm64 로 빌드한다(`:13-17`). 빌드한 이미지 안에서 D8 의 실행 파일 여덟과 `node` 가 모두 찾아진다. 찾는 조건은 guest shim 과 같다: `env -i PATH="<microVM payload path>"` 로 PATH 하나만 두고, 계정 없는 uid 60123 으로 `command -v` 를 돌린다(그 uid 는 `sandbox-images/ocaml/Dockerfile:150-153` 이 쓰는 값이다). microVM payload path 는 호스트 전체의 설정 하나이고, 기본값은 `/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin` 이다(`lib/config/env_config_sandbox.ml:330-338`). 이 값이 guest shim 설정의 `path=` 가 된다(`lib/keeper/keeper_sandbox_microvm_shim.ml:154-161`). 그래서 여덟과 `node` 는 이 경로 안에 있어야 한다: marksman 은 `/usr/local/bin`, ocamllsp 는 5.5 switch 의 `bin`, npm 서버는 npm 전역 설치의 bin 디렉터리가 이 경로 안이어야 한다. 이미지 ENV 의 PATH(`:125-132`)로만 찾아지는 것은 통과가 아니다. `Dockerfile:150-153` 의 `dune` 확인은 이 조건이 아니다. 그 줄은 이미지 ENV 를 쓰는 `opam exec` 이다. 운영 확인: 새 이미지로 뜬 Keeper 가 §2-1 의 질문에 답한다. 이것이 빈 환경과 Effect 상자에서 서버가 도는지(D1)를 처음 잰다. `base` guest 에서도 D3 의 backend 명령이 실제로 돌고, 질문이 `Server_unavailable` 로 끝난다(§2-1). sandbox 실패로 끝나면 통과가 아니다 |
 | A5 (실측, PR 아님) | A3·A4 뒤, 새 `ocaml` 이미지로 뜬 Keeper 에서 언어마다 첫 질문의 걸린 시간과 서버의 가장 큰 RSS 를 잰다. 중심은 pyright 의 첫 분석이 세션 budget(`Io`) 안에 끝나는지다 | 운영자가 Keeper 에게 질문을 시킨다. Gate 가 켜진 실제 길이다. 시간은 D2 대로 Gate 를 기다린 시간과 세션 시간을 나눠 적는다. Python 은 masc checkout 의 `.py` 파일 하나에 `definition` 과 `references` 를 묻는다. A3 의 `.git` 마커 변경 전에는 root 가 잡히지 않아 잴 수 없다(D8). D8 의 언어별 호출 표에 있는 다른 언어도 파일 하나씩 `definition` 을 묻는다. 걸린 시간, 실패 종류(D2), 가장 큰 RSS 를 적는다. `Session_budget_expired` 가 나오면 budget 을 어떻게 할지 따로 정한다. 이 값이 D6 의 「질문마다 띄우는 비용」과 메모리 크기다. A5 는 remote_ssh endpoint 에 운영자가 깐 서버를 재지 않는다. 그 판은 이미지와 다를 수 있다(§5). 그 값은 첫 주 기록(§2-4)의 걸린 시간으로 본다. masc 의 `.py` 312개로 잰 값은 더 큰 저장소의 값을 말하지 않는다 |
 | B1 | proxy·`lsp/question` 권한을 `CanAdmin` 으로 올리고 쿼리 토큰으로 들어오는 길을 지운다(D5) | 헤더 없이 `?token=` 만 붙인 upgrade 가 401 을 받는다. Worker 토큰의 upgrade 가 403 을 받는다. `test_server_login_http.ml` 의 감지기 행(`request_carries_query_credential`)은 그대로 `true` 다 |
@@ -582,26 +588,29 @@ Stack B 의 순서는 B1 → B3 → B5 다. B2 는 B4 와 같이 클라이언트
 
 ### 남은 질문
 
-1. **`base`·`ocaml` 두 이미지가 함께 Effect 상자를 만들게 하려면 무엇을 바꿀까(D8, A3 의 선행 조건).** 지금 guest shim 설정은 호스트에 하나다. 기본값의 `read_roots=` 인 `/home/opam/.opam` 이 `base` 에 없어서, `base` guest 의 Effect 요청은 모두 거절된다(D8). 고를 수 있는 길은 넷이다.
+1. **`base`·`ocaml` 두 이미지가 함께 Effect 상자를 만들게 하려면 무엇을 바꿀까(D8, A3 의 선행 조건).** 지금 guest shim 설정은 호스트에 하나다. 기본값의 `read_roots=` 인 `/home/opam/.opam` 이 `base` 에 없어서, `base` guest 의 Effect 요청은 모두 거절된다(D8). 고를 수 있는 길은 다섯이다.
    - (a) `base` 이미지에 빈 `/home/opam/.opam` 을 만든다.
      - 장점: 이미지 한 줄이다. 코드와 설정은 그대로다. A4 에서 같이 한다.
      - 단점: `base` 에 `ocaml` 이미지의 배치가 들어간다. 언어 이미지가 늘면 그 이미지의 읽기 root 를 모든 이미지가 가져야 한다. 기본값을 이미지 하나에 맞춰 잰 설정(`env_config_sandbox.ml:347-350`)의 뜻과도 어긋난다.
    - (b) `ocaml` 이미지의 opam root 를 시스템 읽기 root(`/opt`) 아래로 옮기고, payload path 기본값에서 `/home/opam/.opam` 을 뺀다. `read_roots=` 는 비게 된다.
      - 장점: 공유 설정 하나로 두 이미지가 맞는다. 이미지끼리 배치를 나누지 않는다.
-     - 단점: opam switch 는 옮길 수 없어 다시 깔아야 한다. `ocaml` Keeper 의 Execute 환경, 이미지 README, `env_config_sandbox.ml` 기본값이 같이 바뀐다.
+     - 단점: 이미지 일만으로 끝나지 않는다. 기본 payload path 에서는 `guest_read_roots` 가 opam root 상수를 돌려준다(`env_config_sandbox.ml:328-331`, `:353-357`). 그래서 그 상수와 기본값 코드도 바꿔야 한다. 상수만 `/opt/…` 로 옮기면 `base` 에 그 디렉터리가 없어 같은 거절이 돌아온다. opam switch 는 옮길 수 없어 다시 깔아야 하고, `ocaml` Keeper 의 Execute 환경과 이미지 README 도 바뀐다.
    - (c) guest shim 설정을 이미지마다 쓴다. 카탈로그(`config/sandbox-images.toml`)가 이미지마다 `path=`·`read_roots=` 를 갖고, 호스트가 guest 에 그 이미지의 설정을 붙인다.
      - 장점: 「이미지가 자기 payload path 와 읽기 root 를 말한다」는 설정 주석의 뜻(`env_config_sandbox.ml:347-350`)과 맞는다. 언어 이미지가 늘어도 다른 이미지를 건드리지 않는다.
      - 단점: 하나의 공유 설정(`mcp_server.ml:1182-1186`, `keeper_microvm_shim_readiness.ml`)을 바꾸는 일이라 이 RFC 범위를 넘는다. 따로 RFC 가 필요하다.
    - (d) shim 이 없는 `read_roots=` 를 시스템 읽기 root 처럼 넘긴다.
      - 장점: 코드 몇 줄이다.
      - 단점: effect-mode RFC 가 일부러 정한 거절을 되돌린다(`exec_shim.ml:1122-1126`). toolchain 이 빠진 이미지가 「그 root 가 없다」가 아니라 「프로그램을 못 찾았다」로 보인다. 이 RFC 범위를 넘는다.
-   - 이 RFC 는 고르지 않는다. (c)·(d) 는 다른 RFC 의 일이다. (a)·(b) 는 A4 의 이미지 일로 할 수 있다.
+   - (e) 운영자가 `MASC_KEEPER_MICROVM_SHIM_READ_ROOTS=/home` 을 둔다. 적은 값이 기본값을 대신한다(`env_config_sandbox.ml:355`).
+     - 장점: 코드도 이미지도 바꾸지 않는다. `/home` 은 두 이미지에 다 있다(`sandbox-images/base/Dockerfile:77`, `sandbox-images/ocaml/Dockerfile:137-138`). `path=` 의 `/home/opam/.opam/5.5/bin` 이 그 아래라 설정 검사를 통과한다(`exec_shim.ml:537-548`). `/home` 은 `remote_root=/masc-work` 나 쓰기 root 와 겹치지 않는다(`exec_shim.ml:484-509`, `lib/keeper/keeper_sandbox_microvm_base.ml:75`).
+     - 단점: 모든 guest 의 Effect 상자가 `/home` 전체를 읽고 실행한다. 새 언어 이미지도 toolchain 을 `/home` 이나 시스템 읽기 root 아래에 둬야 한다.
+   - 이 RFC 는 고르지 않는다. (a)·(e) 는 코드를 바꾸지 않는다. (b) 는 이미지와 기본값 코드를 같이 바꾼다. (c)·(d) 는 다른 RFC 의 일이다.
    - 어느 길이든 확인은 같다. `base` guest 에서 D3 의 backend 명령이 돌고 질문이 `Server_unavailable` 로 끝난다. `ocaml` guest 에서는 실행 파일 여덟과 `node` 가 찾아진다(§2-1, A4).
 
 ## 출처
 
 - 운영자 결정(2026-11-30, 2026-12-01 두 번): 공개 링크가 없는 대화에서 받았다. 결정마다 한 줄씩 PR #55897 본문의 「운영자 결정 기록」에 적었다.
-- coreutils `env` 문서(`doc/coreutils.texi` 의 「env invocation」, GitHub `coreutils/coreutils` 기본 가지, 2026-12-01 확인). 옵션과 `NAME=VALUE` 가 명령보다 앞에 온다. `-S` 는 문자열을 따옴표·`\` 규칙으로 나누고 `${VARNAME}` 을 펼친다. 값을 받는 옵션은 `-a`, `-u`, `-C`, `-S` 다.
+- coreutils `env` 문서(`doc/coreutils.texi` 의 「env invocation」, GitHub `coreutils/coreutils` 기본 가지, 2026-12-01 확인). 옵션과 `NAME=VALUE` 가 명령보다 앞에 온다. `-S` 는 문자열을 따옴표·`\` 규칙으로 나누고 `${VARNAME}` 을 펼친다. 옵션 표는 `src/env.c` 의 `shortopts`(`+a:C:iS:u:v0`)와 `longopts` 다. 홀로 선 `-` 는 `-i` 와 같다.
 - LSP 3.17 명세, https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/ (2026-11-30 확인). Header Part(Content-Length), Cancellation Support(「A request that got canceled still needs to return from the server」), Initialize Request, Shutdown Request, Exit Notification, ErrorCodes(`RequestFailed` -32803), Implementation Considerations(stdio·pipe·socket·node-ipc).
 - RFC 6750 §2.3, https://www.rfc-editor.org/rfc/rfc6750#section-2.3 (2026-11-30 확인).
 - rust-analyzer 설정 문서, https://rust-analyzer.github.io/book/configuration.html (2026-11-30 확인).

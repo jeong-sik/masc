@@ -1483,7 +1483,7 @@ let run_fifo_case name =
       ~finally:(fun () ->
         if not !reaped then begin
           (try Unix.kill pid Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
-          (try ignore (Unix.waitpid [] pid) with Unix.Unix_error (Unix.ECHILD, _, _) -> ())
+          (try ignore (Masc_test_deps.waitpid_nointr pid) with Unix.Unix_error (Unix.ECHILD, _, _) -> ())
         end)
       (fun () ->
         let deadline = Unix.gettimeofday () +. 30.0 in

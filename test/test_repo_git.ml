@@ -32,7 +32,7 @@ let run_cmd ~cwd argv =
            (Unix.environment ())
            Unix.stdin Unix.stdout Unix.stderr
        in
-       match Unix.waitpid [] pid with
+       match Masc_test_deps.waitpid_nointr pid with
        | _, Unix.WEXITED 0 -> Ok ()
        | _, Unix.WEXITED code -> Error (Printf.sprintf "exit %d" code)
        | _, Unix.WSIGNALED s -> Error (Printf.sprintf "signal %d" s)

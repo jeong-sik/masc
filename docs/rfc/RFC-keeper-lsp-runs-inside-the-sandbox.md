@@ -100,7 +100,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 | 무엇 | 지금 | 근거 |
 |---|---|---|
-| 권한 | `CanBroadcast`. Worker 역할이 이 권한을 가진다 | `server_ide_lsp_proxy.ml:1186-1187`, `lib/types/types_auth.ml:480-481` |
+| 권한 | `CanBroadcast`. Worker 역할이 이 권한을 가진다 | `server_ide_lsp_proxy.ml:1186-1187`, `lib/types/types_auth.ml:489-490` |
 | 토큰 | 브라우저 WebSocket 이 헤더를 못 붙여서 `?token=` 을 받는다. 그 브라우저 클라이언트는 #54560 이 지웠다 | `lib/server/server_auth.ml:139-170` |
 | 프로세스 | 서버 호스트에서 띄운다 | `server_ide_lsp_proxy.ml:1205-1214`, `:792-797` |
 | 트리 | `repo_id`(호스트 checkout), `keeper`(호스트 playground), project 중 하나 | `server_ide_lsp_proxy.ml:222-254` |
@@ -340,7 +340,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
   - 열 줄을 더하면 19,648건(68.2%)이다. 남은 9,146건(31.8%)은 어떤 언어도 갖지 않는 확장자다. 가장 많은 것은 `.diff`(20.5%), `.txt`(4.8%), `.patch`(2.1%)다.
   - 그래서 깔 실행 파일은 여덟이다: `ocamllsp`, `marksman`, `pyright-langserver`, `bash-language-server`, `typescript-language-server`, `vscode-json-language-server`, `yaml-language-server`, `clangd`. A4 는 언어 이미지에서, 운영자는 remote_ssh endpoint 에서 이 여덟을 찾는다.
-  - npm 으로 까는 서버는 Node 가 필요하다. `ocaml` 이미지에는 Node 22 가 있고 `base` 이미지에는 없다(`sandbox-images/ocaml/Dockerfile:24`, `sandbox-images/base/Dockerfile:12`).
+  - npm 으로 까는 서버는 Node 가 필요하다. `ocaml` 이미지에는 Node 24 가 들어가고(nodesource `node_24.x`), `base` 이미지에는 Node 가 없다(`sandbox-images/ocaml/Dockerfile:24`, `sandbox-images/base/Dockerfile:12`).
     - 그 다섯(`pyright-langserver`, `bash-language-server`, `typescript-language-server`, `vscode-json-language-server`, `yaml-language-server`)의 실행 파일은 모두 `#!/usr/bin/env node` 로 시작한다(각 저장소의 bin 파일, 2026-12-01 확인). `env` 는 payload 의 PATH 에서 `node` 를 찾는다. 그래서 확인 목록에는 여덟과 `node` 가 같이 든다.
   - 이미지는 Keeper 마다 고른다. microVM Keeper 는 `sandbox_image` 로 카탈로그의 이름을 고르고, 없으면 부팅 전에 거절된다(`lib/keeper/keeper_sandbox_image_admission.mli:1-13`). 카탈로그에는 `base` 와 `ocaml` 이 있다(`config/sandbox-images.toml`).
     - 운영 Keeper 설정을 2026-12-01 에 읽어 셌다. microVM Keeper 18명 가운데 6명이 `base`, 12명이 `ocaml` 이다. remote_ssh 13명은 컨테이너를 띄우지 않는다.
@@ -379,18 +379,27 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
       - 이 확인은 빠른 첫 확인일 뿐이다. 설정 파일을 읽지 않아 shim 이 거절할 `path=` 도 통과한다. Effect 상자 밖에서 돌아 읽기 root 를 벗어난 파일도 찾는다. `env_file=` 의 변수도 없다.
     - 깔리지 않은 서버의 질문은 `Server_unavailable` 로 끝난다(D2). 답에는 언어, 찾지 못한 실행 파일이나 interpreter, 「운영자가 이 endpoint 에 깔아야 한다」는 문장이 실린다.
     - 첫 주 기록(§2-4)에서 endpoint 마다 `Server_unavailable` 수를 센다.
-  - **Python root: 마커에 `.git` 을 더한다(운영자 결정 2026-12-01).** 지금 Python root 는 `pyproject.toml`·`setup.py`·`setup.cfg` 마커로만 찾는다(`lsp_process_manager.ml:156`). 마커가 없으면 질문이 서버에 닿기 전에 거절된다(`lib/lsp_client/lsp_project_root.ml:46-57`, `lib/lsp_client/lsp_position.ml:88-97`).
-    - 운영 workspace 에 등록된 저장소 넷 어디에도 이 마커가 없다. masc 에는 `.py` 가 312개 있고 마커는 0개다(`git ls-files`). 지금 규칙이면 이 저장소들의 Python 질문은 모두 거절이다.
-    - 바꾼 뒤에는 Python 마커가 `pyproject.toml`·`setup.py`·`setup.cfg`·`.git` 이다. root 찾기는 파일에서 위로 올라가며 마커가 하나라도 있는 첫 디렉터리에 멈춘다(`lsp_project_root.ml:44-57`). 그래서 다른 마커가 없으면 가장 가까운 checkout 이 root 다.
-    - 마커를 요구한 이유(「workspace 에 root 를 둔 서버는 상관없는 트리까지 답한다」, `lsp_position.ml:88-97`)는 그대로 지킨다. root 는 Keeper root 가 아니라 가장 가까운 checkout 이다.
-      - 그 checkout 안에 다른 checkout(submodule, 중첩 clone)이 있으면 서버는 그것도 읽는다. `.worktrees/<branch>` 같은 숨은 디렉터리는 pyright 가 기본으로 뺀다(`**/.*`, pyright 설정 문서, 2026-12-01 확인).
-    - `.git` 은 git worktree 에서 디렉터리가 아니라 파일이다. 그래서 있는지만 본다. 지금 코드도 `Sys.file_exists` 로 본다(`lsp_project_root.ml:41-42`). D3 의 sandbox 명령도 같은 조건(`test -e`)으로 본다.
-    - 바꾸는 곳은 A3 다(§8). A5 의 pyright 실측은 A3 뒤에야 masc checkout 의 `.py` 로 할 수 있다.
-    - 같은 이유는 `Boundary_root` 언어(Markdown·Bash·JSON·YAML·C#)에도 맞는다. 이 언어들은 지금 Keeper root 를 root 로 쓴다(`lsp_process_manager.ml:166`, `lsp_project_root.ml:37`).
-      - 호스트 playground 에서 Keeper root 는 모든 clone 의 한 층 위다(`lib/lsp_client/lsp_project_root.mli:3-8`). endpoint 의 Keeper root 도 같은 모양인지는 이 RFC 가 확인하지 않았다. 같은 모양이면 이 언어들의 서버는 상관없는 clone 까지 읽는다. `lsp_process_manager.ml:141-147` 의 주석은 「서버가 checkout 전체를 본다」고 적지만, 실제로는 checkout 여럿의 위를 본다.
+  - **project root: 마커에 `.git` 을 더한다(운영자 결정 2026-12-01).** Python 과 Markdown·Bash·JSON·YAML·C# 가 같은 규칙을 쓴다.
+    - 지금 Python root 는 `pyproject.toml`·`setup.py`·`setup.cfg` 마커로만 찾는다(`lsp_process_manager.ml:156`). 마커가 없으면 질문이 서버에 닿기 전에 거절된다(`lib/lsp_client/lsp_project_root.ml:46-57`, `lib/lsp_client/lsp_position.ml:88-97`).
+      - 운영 workspace 에 등록된 저장소 넷 어디에도 이 마커가 없다. masc 에는 `.py` 가 312개 있고 마커는 0개다(`git ls-files`). 지금 규칙이면 이 저장소들의 Python 질문은 모두 거절이다.
+    - 다섯 언어는 지금 마커가 없다. `Boundary_root` 라서 Keeper root 를 그대로 root 로 쓴다(`lsp_process_manager.ml:166`, `lsp_project_root.ml:37`).
+      - 호스트 playground 에서 Keeper root 는 모든 clone 의 한 층 위다(`lib/lsp_client/lsp_project_root.mli:3-8`). 그래서 이 언어들의 서버는 상관없는 clone 까지 읽는다. endpoint 의 Keeper root 도 같은 모양인지는 확인하지 않았다.
       - Markdown 은 장부 2위다(25.6%, Keeper 24명). Marksman 은 저장소 root 가 있어야 파일을 넘어 답한다(아래).
-      - 운영자 결정(§9 8)은 Python 만 다뤘다. 이 RFC 는 이 언어들의 root 를 바꾸지 않는다. 바꾸기로 하면 같은 A3 에서 바꾼다.
-  - 질문(정의·hover·참조)이 얼마나 쓸모 있는지는 언어마다 다르다. Marksman 은 링크와 heading 으로 답하고, 저장소 root(git 저장소나 `.marksman.toml`)가 있어야 파일을 넘어 답한다(marksman README). 쓸모는 첫 주 기록(§2-4)으로 본다.
+    - 바뀌는 마커는 이렇다. 표에 없는 언어는 그대로다.
+
+      | 언어 | 지금 | 바꾼 뒤 |
+      |---|---|---|
+      | Python | `pyproject.toml`·`setup.py`·`setup.cfg` | 그 셋과 `.git` |
+      | Markdown·Bash·JSON·YAML·C# | 없음. Keeper root 를 쓴다(`Boundary_root`) | `.git` |
+
+    - root 찾기는 파일에서 위로 올라가며 마커가 하나라도 있는 첫 디렉터리에 멈춘다(`lsp_project_root.ml:44-57`). 그래서 Python 은 다른 마커가 없으면 가장 가까운 checkout 이 root 다. 다섯 언어는 가장 가까운 checkout 이 root 다.
+    - Keeper root 까지 올라가도 마커가 없으면 거절한다(`No_project_root`, `lsp_position.ml:88-97`). 다섯 언어도 Python 과 같다. 다섯 언어는 지금 checkout 밖의 파일에도 답하지만, 바꾼 뒤에는 거절한다.
+    - 마커를 요구한 이유(「workspace 에 root 를 둔 서버는 상관없는 트리까지 답한다」, `lsp_position.ml:88-97`)를 여섯 언어에 모두 적용한다. root 는 Keeper root 가 아니라 가장 가까운 checkout 이다.
+      - 그 checkout 안에 다른 checkout(submodule, 중첩 clone)이 있으면 서버는 그것도 읽는다. `.worktrees/<branch>` 같은 숨은 디렉터리는 pyright 가 기본으로 뺀다(`**/.*`, pyright 설정 문서, 2026-12-01 확인). 다른 서버가 숨은 디렉터리를 빼는지는 재지 않았다.
+    - `.git` 은 git worktree 에서 디렉터리가 아니라 파일이다. 그래서 있는지만 본다. 지금 코드도 `Sys.file_exists` 로 본다(`lsp_project_root.ml:41-42`). D3 의 sandbox 명령도 같은 조건(`test -e`)으로 본다.
+    - 다섯 언어가 옮기면 `Boundary_root` 를 쓰는 언어가 없다. A3 에서 그 생성자와 갈래를 지운다(`lsp_process_manager.ml:148-150`, `lib/lsp_client/lsp_process_manager.mli:96-97`, `lsp_project_root.ml:37`, `test/test_lsp_workspace_pool.ml:104-106`). `lsp_process_manager.ml:141-147` 주석에서 boundary root 를 설명하는 문장(「서버가 checkout 전체를 본다」)도 같이 고친다.
+    - 바꾸는 곳은 A3 다(§8). A5 의 pyright 실측은 A3 뒤에야 masc checkout 의 `.py` 로 할 수 있다.
+  - 질문(정의·hover·참조)이 얼마나 쓸모 있는지는 언어마다 다르다. Marksman 은 링크와 heading 으로 답하고, 저장소 root(git 저장소나 `.marksman.toml`)가 있어야 파일을 넘어 답한다(marksman README). A3 뒤에는 Markdown root 가 가장 가까운 git checkout 이다. 쓸모는 첫 주 기록(§2-4)으로 본다.
   - 장부는 Keeper 가 손댄 파일이지 checkout 전체가 아니다. 2주 동안 손대지 않은 언어는 빠졌을 수 있다.
 
 ### 헌법과의 관계
@@ -513,7 +522,7 @@ Stack B 의 순서는 B1 → B3 → B5 다. B2 는 B4 와 같이 클라이언트
 | 0 (끝남) | router 가 서버 요청을 응답과 나눠 읽고 답한다(#55817) | 병합됨. 그 PR 의 시험 |
 | A1 | `lsp_process` 가 호스트 프로세스 대신 「서버 stdin·stdout·끝내기」를 든다. 세션 종류와 실패 종류(D2)는 합타입이다. 동작은 그대로다 | type-check. hosted Test 의 `test_lsp_workspace_pool`·`test_lsp_message_router`·`test_lsp_process_manager`·`test_server_ide_lsp_proxy` 통과 |
 | A2 | sandbox 세션: `Stdio_request` 하나로 서버 하나를 열고 질문 하나를 묻는다(D1·D2). 상자는 Effect 로 못 박는다 | `test_keeper_sandbox_remote_stdio.ml` 처럼 실제 shim 과 로컬 carrier 로 가짜 언어 서버를 돌린다. definition 답이 온다. `workspace/configuration` 서버 요청에 답한다. 답하지 않는 가짜 서버는 budget 뒤 `Session_budget_expired` 를, 먼저 끝나는 가짜 서버는 `Server_exited` 를 받는다. Python `references` 는 가짜 서버가 그 버전의 `publishDiagnostics` 를 보낸 뒤에만 묻는다(`Versioned_diagnostics`). 돌아온 뒤 서버 프로세스가 없고 semaphore 가 풀린다 |
-| A3 | `keeper_code_query` 가 Read 의 경로 해석, lease 전 backend 읽기, endpoint 쪽 `realpath`, A2 세션, Gate(D3·D7)를 쓴다. dispatch 가 `turn_sandbox_factory` 를 받는다. Docker 는 typed 거절. `keeper_agent_run.ml:755` 의 묶음을 지운다. Python root 마커에 `.git` 을 더한다(`lsp_process_manager.ml:156`, D8) | endpoint 쪽 절대 경로와 상대 경로가 같은 파일로 풀리는 시험. Python 마커가 없는 checkout 에서 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, 그보다 가까운 `pyproject.toml` 이 있으면 그것이 root 인 시험. `max_concurrent_sessions = 1` endpoint 에서 질문이 끝나는 시험. Gate 가 미루면 approval id 가 돌아오고, 승인 뒤 host replay 로 답이 오며, 거절로 끝나면 Keeper 가 답을 받는 시험. Docker 메타가 거절 이유를 받는 시험. 실행 파일이 없는 서버는 세션을 열지 않고 `Server_unavailable` 을 받고, 답에 언어·실행 파일·이미지 이름(microVM) 또는 endpoint 안내(remote_ssh)가 실리는 시험. `#!/usr/bin/env node` 로 시작하는 가짜 서버가 있고 `node` 가 없을 때도 세션을 열지 않고 `Server_unavailable` 에 interpreter 이름이 실리는 시험. 이미지 이름이 `base` 가 아닌 서버 없는 이미지도 같은 답을 받는 시험. `rg Lsp_turn_pool lib/keeper` 0건 |
+| A3 | `keeper_code_query` 가 Read 의 경로 해석, lease 전 backend 읽기, endpoint 쪽 `realpath`, A2 세션, Gate(D3·D7)를 쓴다. dispatch 가 `turn_sandbox_factory` 를 받는다. Docker 는 typed 거절. `keeper_agent_run.ml:755` 의 묶음을 지운다. Python 마커에 `.git` 을 더하고, Markdown·Bash·JSON·YAML·C# 의 root 규칙을 `.git` 마커로 바꾼다(`lsp_process_manager.ml:156`, `:166`, D8). 쓰는 언어가 없어진 `Boundary_root` 를 지운다 | endpoint 쪽 절대 경로와 상대 경로가 같은 파일로 풀리는 시험. Python 마커가 없는 checkout 에서 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, 그보다 가까운 `pyproject.toml` 이 있으면 그것이 root 인 시험. 다섯 언어(Markdown·Bash·JSON·YAML·C#)마다 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, Keeper root 까지 `.git` 이 없으면 Python 과 같이 `No_project_root` 로 거절되는 시험. `rg Boundary_root lib test` 0건. `max_concurrent_sessions = 1` endpoint 에서 질문이 끝나는 시험. Gate 가 미루면 approval id 가 돌아오고, 승인 뒤 host replay 로 답이 오며, 거절로 끝나면 Keeper 가 답을 받는 시험. Docker 메타가 거절 이유를 받는 시험. 실행 파일이 없는 서버는 세션을 열지 않고 `Server_unavailable` 을 받고, 답에 언어·실행 파일·이미지 이름(microVM) 또는 endpoint 안내(remote_ssh)가 실리는 시험. `#!/usr/bin/env node` 로 시작하는 가짜 서버가 있고 `node` 가 없을 때도 세션을 열지 않고 `Server_unavailable` 에 interpreter 이름이 실리는 시험. 이미지 이름이 `base` 가 아닌 서버 없는 이미지도 같은 답을 받는 시험. `rg Lsp_turn_pool lib/keeper` 0건 |
 | A4 | D8 의 실행 파일 여덟을 언어 이미지(`ocaml`)에 넣는다. `base` 에는 넣지 않는다(§9 6) | `ocaml` 이미지의 빌드가 CI 에서 돈다. 지금 `sandbox-image.yml` 은 `base` 만 빌드한다(`.github/workflows/sandbox-image.yml:24-27`). 그래서 이 workflow 에 `ocaml` 을 더한다. 이 workflow 는 손으로만 돌고(`workflow_dispatch`, `:3-4`) amd64 와 arm64 로 빌드한다(`:13-17`). 빌드한 이미지 안에서 D8 의 실행 파일 여덟과 `node` 가 모두 찾아진다. 찾는 조건은 guest shim 과 같다: `env -i PATH="<microVM payload path>"` 로 PATH 하나만 두고, 계정 없는 uid 60123 으로 `command -v` 를 돌린다(그 uid 는 `sandbox-images/ocaml/Dockerfile:150-153` 이 쓰는 값이다). microVM payload path 는 호스트 전체의 설정 하나이고, 기본값은 `/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin` 이다(`lib/config/env_config_sandbox.ml:330-338`). 이 값이 guest shim 설정의 `path=` 가 된다(`lib/keeper/keeper_sandbox_microvm_shim.ml:154-161`). 그래서 여덟과 `node` 는 이 경로 안에 있어야 한다: marksman 은 `/usr/local/bin`, ocamllsp 는 5.5 switch 의 `bin`, npm 서버는 npm 전역 설치의 bin 디렉터리가 이 경로 안이어야 한다. 이미지 ENV 의 PATH(`:125-132`)로만 찾아지는 것은 통과가 아니다. `Dockerfile:150-153` 의 `dune` 확인은 이 조건이 아니다. 그 줄은 이미지 ENV 를 쓰는 `opam exec` 이다. 운영 확인: 새 이미지로 뜬 Keeper 가 §2-1 의 질문에 답한다. 이것이 빈 환경과 Effect 상자에서 서버가 도는지(D1)를 처음 잰다 |
 | A5 (실측, PR 아님) | A3·A4 뒤, 새 `ocaml` 이미지로 뜬 Keeper 에서 언어마다 첫 질문의 걸린 시간과 서버의 가장 큰 RSS 를 잰다. 중심은 pyright 의 첫 분석이 세션 budget(`Io`) 안에 끝나는지다 | 운영자가 Keeper 에게 질문을 시킨다. Gate 가 켜진 실제 길이다. 시간은 D2 대로 Gate 를 기다린 시간과 세션 시간을 나눠 적는다. Python 은 masc checkout 의 `.py` 파일 하나에 `definition` 과 `references` 를 묻는다. A3 의 `.git` 마커 변경 전에는 root 가 잡히지 않아 잴 수 없다(D8). D8 표의 다른 언어도 파일 하나씩 `definition` 을 묻는다. 걸린 시간, 실패 종류(D2), 가장 큰 RSS 를 적는다. `Session_budget_expired` 가 나오면 budget 을 어떻게 할지 따로 정한다. 이 값이 D6 의 「질문마다 띄우는 비용」과 메모리 크기다. A5 는 remote_ssh endpoint 에 운영자가 깐 서버를 재지 않는다. 그 판은 이미지와 다를 수 있다(§5). 그 값은 첫 주 기록(§2-4)의 걸린 시간으로 본다. masc 의 `.py` 312개로 잰 값은 더 큰 저장소의 값을 말하지 않는다 |
 | B1 | proxy·`lsp/question` 권한을 `CanAdmin` 으로 올리고 쿼리 토큰으로 들어오는 길을 지운다(D5) | 헤더 없이 `?token=` 만 붙인 upgrade 가 401 을 받는다. Worker 토큰의 upgrade 가 403 을 받는다. `test_server_login_http.ml` 의 감지기 행(`request_carries_query_credential`)은 그대로 `true` 다 |
@@ -543,9 +552,10 @@ Stack B 의 순서는 B1 → B3 → B5 다. B2 는 B4 와 같이 클라이언트
    - 고르지 않은 길은 `base` 에도 넣기와 언어 서버 전용 이미지 만들기다.
    - `base` Keeper(지금 microVM 6명)의 질문은 `Server_unavailable` 로 끝나고, 답에 이유가 보인다(D8).
 7. **remote_ssh endpoint: 운영자가 직접 깐다(D8).** 깔 실행 파일 여덟과 `node`, `path=`·`read_roots=` 규칙, 확인 명령은 D8 에 있다. 깔리지 않은 endpoint 의 질문은 `Server_unavailable` 이다.
-8. **Python root: 마커에 `.git` 을 더한다(D8, A3).** 다른 마커가 없으면 가장 가까운 checkout 이 root 다.
-   - 고르지 않은 길은 지금처럼 두기(등록된 저장소에서 모두 거절)와 Keeper root 쓰기(상관없는 트리까지 답함)다.
-   - 이 결정은 Python 만 다룬다. Keeper root 를 쓰는 Markdown·Bash·JSON·YAML·C# 의 root 는 이 결정 밖이다(D8).
+8. **project root: 마커에 `.git` 을 더한다(D8, A3).** Python 과 Markdown·Bash·JSON·YAML·C# 가 같은 규칙을 쓴다.
+   - Python 은 다른 마커가 없으면 가장 가까운 checkout 이 root 다.
+   - 다섯 언어는 Keeper root 대신 가장 가까운 checkout 이 root 다. `.git` 이 없으면 Python 처럼 거절한다.
+   - Python 에서 고르지 않은 길은 지금처럼 두기(등록된 저장소에서 모두 거절)와 Keeper root 쓰기(상관없는 트리까지 답함)다. 다섯 언어에서 고르지 않은 길은 지금처럼 Keeper root 를 쓰기다.
 
 ## 출처
 

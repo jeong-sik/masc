@@ -9,10 +9,10 @@ type open_turn =
   }
 
 (* A tool call a 1.0 client holds open, with the arguments text its
-   TOOL_CALL_ARGS deltas built so far. *)
+   TOOL_CALL_ARGS deltas built so far, stored newest fragment first. *)
 type open_tool_call =
   { call : Ag_ui.tool_call
-  ; arguments : string
+  ; argument_fragments : string list
   }
 
 (* The items a 1.0 client holds open: the text message of the response
@@ -112,7 +112,7 @@ let close_open_items ~timestamp state =
   let state, reasoning = close_reasoning ~timestamp state in
   let state, message = close_message ~timestamp state in
   let tool_calls =
-    List.map (fun { call; arguments = _ } ->
+    List.map (fun { call; argument_fragments = _ } ->
       Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id call)
       state.open_tool_calls
   in
@@ -121,20 +121,22 @@ let close_open_items ~timestamp state =
 let same_tool_call (a : Ag_ui.tool_call) (b : Ag_ui.tool_call) =
   String.equal (Ag_ui.tool_call_id a) (Ag_ui.tool_call_id b)
 
-let is_open_call call { call = open_call; arguments = _ } = same_tool_call call open_call
+let is_open_call call { call = open_call; argument_fragments = _ } = same_tool_call call open_call
 
 (* The arguments text this call's frames built so far: empty for a call not
    open, whose frames a client cannot hold. *)
 let arguments_sent state call =
   match List.find_opt (is_open_call call) state.open_tool_calls with
-  | Some { arguments; _ } -> arguments
+  | Some { argument_fragments; _ } -> String.concat "" (List.rev argument_fragments)
   | None -> ""
 
-let with_arguments state call arguments =
+let update_arguments state call f =
   { state with
     open_tool_calls =
       List.map (fun open_call ->
-        if is_open_call call open_call then { open_call with arguments } else open_call)
+        if is_open_call call open_call then
+          { open_call with argument_fragments = f open_call.argument_fragments }
+        else open_call)
         state.open_tool_calls }
 
 (* How a provider snapshot of the whole arguments text reaches a 1.0 client,
@@ -480,7 +482,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
          let open_tool_calls =
            if List.exists (is_open_call tool_call) state.open_tool_calls
            then state.open_tool_calls
-           else state.open_tool_calls @ [ { call = tool_call; arguments = "" } ]
+           else state.open_tool_calls @ [ { call = tool_call; argument_fragments = [] } ]
          in
          ( { state with open_tool_calls }
          , [ Ag_ui.tool_call_start ~timestamp ~thread_id:state.thread_id ~tool_call_name
@@ -497,13 +499,13 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
       (match tool_call state occurrence tool_call_id with
        | None -> state, []
        | Some tool_call ->
-         ( with_arguments state tool_call (arguments_sent state tool_call ^ delta)
+         ( update_arguments state tool_call (fun fragments -> delta :: fragments)
          , [ Ag_ui.tool_call_args ~timestamp ~thread_id:state.thread_id tool_call ~delta ] ))
   | Tool_call_args_snapshot { occurrence; tool_call_id; snapshot } ->
       (match tool_call state occurrence tool_call_id with
        | None -> state, []
        | Some tool_call ->
-         let state' = with_arguments state tool_call snapshot in
+         let state' = update_arguments state tool_call (fun _ -> [snapshot]) in
          (match snapshot_frame ~sent:(arguments_sent state tool_call) snapshot with
           | Snapshot_adds_nothing -> state', []
           | Snapshot_extends delta ->

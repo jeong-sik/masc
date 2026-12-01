@@ -1518,11 +1518,15 @@ let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
   |> Server_route.get
        dashboard_access
        published_artifacts_path
-       (own_or_closed ~own:(handle_published_artifacts ~login ~engine_state))
+       (relayed_or_own
+          ~own:(handle_published_artifacts ~login ~engine_state)
+          ~relayed:Server_account_shared_relay.artifacts)
   |> Server_route.prefix_get
        dashboard_access
        published_artifact_prefix
-       (own_or_closed ~own:(handle_published_artifact ~login ~engine_state))
+       (relayed_or_own
+          ~own:(handle_published_artifact ~login ~engine_state)
+          ~relayed:(Server_account_shared_relay.artifact ~prefix:published_artifact_prefix))
   |> Server_route.prefix_get
        dashboard_access
        Attachment_store.url_prefix

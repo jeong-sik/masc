@@ -278,6 +278,37 @@ let test_ids_that_are_not_ids () =
     ]
 ;;
 
+let an_artifact_id = "artifact-" ^ String.make 32 'a'
+
+let test_the_artifact_questions () =
+  let target request = S.target_of_request request in
+  Alcotest.(check string) "the list" "/api/v1/shared/artifacts" (target S.artifacts);
+  Alcotest.(check string)
+    "a document"
+    ("/api/v1/shared/artifacts/" ^ an_artifact_id)
+    (target (asked "a document" (S.artifact ~revision:None ~id:an_artifact_id)));
+  Alcotest.(check string)
+    "a document of a revision"
+    ("/api/v1/shared/artifacts/" ^ an_artifact_id ^ "?revision=2")
+    (target
+       (asked "a revision" (S.artifact ~revision:(Some 2) ~id:an_artifact_id)));
+  List.iter
+    (fun id ->
+       Alcotest.(check bool)
+         (Printf.sprintf "artifact %S" id)
+         true
+         (Option.is_none (S.artifact ~revision:None ~id)))
+    [ ""
+    ; ".."
+    ; "artifact-1"
+    ; "artifact-" ^ String.make 32 'A'
+    ; "artifact-" ^ String.make 31 'a'
+    ; "artifact-" ^ String.make 33 'a'
+    ; an_artifact_id ^ "/x"
+    ; an_artifact_id ^ "?revision=1"
+    ]
+;;
+
 (* The search words are [q], or [query] without a [q]; with no words nothing is
    asked. *)
 let test_the_search_words () =
@@ -435,6 +466,12 @@ let test_what_an_answer_means () =
           , "{}"
           , S.wiki_pages ~query
           , "unavailable" )
+        ; ( "an artifact that is not there"
+          , 404
+          , "{}"
+          , asked "an artifact" (S.artifact ~revision:None ~id:an_artifact_id)
+          , "no such record" )
+        ; "an artifact list with no route", 404, "{}", S.artifacts, "unavailable"
         ; ( "a broken installation"
           , 500
           , {|{"error":"installation-detail"}|}
@@ -504,6 +541,7 @@ let () =
       , [ Alcotest.test_case "only listed names" `Quick test_only_listed_names_are_asked
         ; Alcotest.test_case "ids that are not ids" `Quick test_ids_that_are_not_ids
         ; Alcotest.test_case "the search words" `Quick test_the_search_words
+        ; Alcotest.test_case "the artifact questions" `Quick test_the_artifact_questions
         ] )
     ; ( "answers"
       , [ Alcotest.test_case "what is sent" `Quick test_what_the_installation_is_sent

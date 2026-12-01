@@ -183,6 +183,23 @@ let wiki_page ~slug =
   | Ok (_ : string) | Error (_ : Wiki_page_name.page_name_error) -> None
 ;;
 
+let artifacts_path = "/api/v1/shared/artifacts"
+
+let artifacts = { shape = Listing; path = artifacts_path; query = [] }
+
+let artifact ~revision ~id =
+  if Published_artifact.valid_id id
+  then (
+    let query =
+      Option.fold
+        ~none:[]
+        ~some:(fun number -> [ "revision", [ string_of_int number ] ])
+        revision
+    in
+    Some { shape = Record; path = Printf.sprintf "%s/%s" artifacts_path id; query })
+  else None
+;;
+
 let uri_of_request t request =
   Uri.with_query (Uri.with_path t.origin request.path) request.query
 ;;

@@ -3611,11 +3611,11 @@ let cookie_diagnostic_uses_browser_origin () =
     ~bind_host:"127.0.0.1" ~base_url:(Some "https://masc.example") "https_secure_cookies"
 ;;
 
-(* With a shared source the Board and wiki of a member are those of the
-   installation: the bridge asks it with the token of the source and only its
-   own query names, and the other routes that would read this server's own base
-   path are closed. No route of either kind asks for the engine of this
-   server. *)
+(* With a shared source the Board, wiki and published artifacts of a member are
+   those of the installation: the bridge asks it with the token of the source
+   and only its own query names, and the other routes that would read this
+   server's own base path are closed. No route of either kind asks for the
+   engine of this server. *)
 let a_member_reads_what_the_installation_shares () =
   with_installation (fun t ->
     Eio.Switch.run (fun sw ->
@@ -3663,6 +3663,8 @@ let a_member_reads_what_the_installation_shares () =
         let refused_with error (reply : reply) =
           Option.equal Yojson.Safe.equal (Some (`String error)) (member "error" reply)
         in
+        let artifact = "/api/v1/published-artifacts/artifact-" ^ String.make 32 'a' in
+        let asked_artifact = "/api/v1/shared/artifacts/artifact-" ^ String.make 32 'a' in
         let shared_answer = {|{"posts":[{"id":"p-of-the-installation"}]}|} in
         Shared_origin_stub.answers origin (fun (_ : string) -> 200, shared_answer);
         (* The member's path, and the one the installation is asked. *)
@@ -3680,6 +3682,9 @@ let a_member_reads_what_the_installation_shares () =
             , "/api/v1/shared/wiki/search?q=x&limit=3" )
           ; "/api/v1/wiki/search?query=y", "/api/v1/shared/wiki/search?q=y"
           ; "/api/v1/wiki/a-page?agent=someone", "/api/v1/shared/wiki/a-page"
+          ; "/api/v1/published-artifacts?agent=someone", "/api/v1/shared/artifacts"
+          ; artifact ^ "?agent=someone", asked_artifact
+          ; artifact ^ "?revision=2", asked_artifact ^ "?revision=2"
           ]
         in
         List.iter
@@ -3725,8 +3730,22 @@ let a_member_reads_what_the_installation_shares () =
           (fun path ->
              let reply = send a_member router ~meth:"GET" ~path in
              Alcotest.(check int) ("not an id: " ^ path ^ " " ^ reply.body) 404 reply.status)
-          [ "/api/v1/board/p%2F1"; "/api/v1/wiki/a%2Fb"; "/api/v1/wiki/A-page" ];
+          [ "/api/v1/board/p%2F1"
+          ; "/api/v1/wiki/a%2Fb"
+          ; "/api/v1/wiki/A-page"
+          ; "/api/v1/published-artifacts/artifact-1"
+          ];
         Alcotest.(check int) "an id that is not one is not asked" 0 (asked_of_the_installation ());
+        let bad_revision = send a_member router ~meth:"GET" ~path:(artifact ^ "?revision=0") in
+        Alcotest.(check int) ("a revision of 0: " ^ bad_revision.body) 400 bad_revision.status;
+        Alcotest.(check bool)
+          "refused as the server's own read refuses it"
+          true
+          (Option.equal
+             Yojson.Safe.equal
+             (Some (`String "invalid_artifact_request"))
+             (member "code" bad_revision));
+        Alcotest.(check int) "a bad revision is not asked" 0 (asked_of_the_installation ());
         (* A search with no words is answered here, as the server's own search
            answers it. *)
         List.iter
@@ -3749,8 +3768,6 @@ let a_member_reads_what_the_installation_shares () =
              not_shared path (send a_member router ~meth:"GET" ~path))
           [ "/api/v1/wiki/log"
           ; "/api/v1/wiki/lint"
-          ; "/api/v1/published-artifacts"
-          ; "/api/v1/published-artifacts/artifact-1"
           ; Attachment_store.url_prefix ^ String.make 64 'a'
           ];
         (* A write needs the CSRF token of the session, and is closed with it. *)
@@ -3785,6 +3802,7 @@ let a_member_reads_what_the_installation_shares () =
           ; "a post that is not shown", "/api/v1/board/p-1", 404, 404, "not_found"
           ; "a page that is not shown", "/api/v1/wiki/a-page", 404, 404, "not_found"
           ; "no wiki route", "/api/v1/wiki", 404, 502, "shared_source_unavailable"
+          ; "an artifact that is not shown", artifact, 404, 404, "not_found"
           ])))
 ;;
 

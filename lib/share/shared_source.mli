@@ -8,7 +8,7 @@
 
     The account server sends the installation three things and no more: a path
     that this module builds from a parsed id or page name, the query names this
-    module lists, and the bearer. A cookie, a token or a path of the member never goes
+    module lists with their parsed or copied values, and the bearer. A cookie, a token or a path of the member never goes
     with it. {!fetch} reads the token file for each request, so a token issued
     after the boot is used by the next request and the server is not restarted. *)
 
@@ -77,6 +77,13 @@ val wiki_search : query:(string -> string option) -> request option
     that can be shared: lowercase letters, digits and inner dashes, not one of
     the wiki's own names, and not [search]. *)
 val wiki_page : slug:string -> request option
+
+(** [GET /api/v1/shared/artifacts]. *)
+val artifacts : request
+
+(** [GET /api/v1/shared/artifacts/<id>], with [revision] when one is asked
+    for. [None] when [id] is not an artifact id: no such artifact exists. *)
+val artifact : revision:int option -> id:string -> request option
 
 (** The path and query that {!fetch} sends for [request], percent-encoded. *)
 val target_of_request : request -> string

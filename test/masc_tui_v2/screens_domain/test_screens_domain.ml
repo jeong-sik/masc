@@ -1435,6 +1435,44 @@ let render_into ~cols ~rows fn =
 
 (* --- Test Cases --- *)
 
+let test_code_review_names_changes_without_text_rows () =
+  let path = "empty.txt" in
+  let scope = Wire_infra.Ws_project in
+  let model =
+    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:90 ~rows:12
+      ~lang:Say.Lang_en ()
+  in
+  let status : Wire_infra.git_status_snapshot =
+    { head = Some "main"; upstream = None; total = 1;
+      changes = [ { path; staged = false; unstaged = true; untracked = false;
+                    conflicted = false } ] }
+  in
+  let infra =
+    model.infra |> Infra_store.set_tab Nav.Infra_code
+    |> Infra_store.set_code_right_mode Infra_store.Code_review
+    |> Infra_store.apply_git_status ~observed_at:now_mono ~scope status
+    |> Infra_store.set_code_active_file (Some path)
+  in
+  let check_notice no_hunk_change expected =
+    let diff : Wire_infra.git_diff_snapshot = { has_changes = true; rows = []; no_hunk_change } in
+    let model =
+      { model with infra = Infra_store.apply_git_diff ~observed_at:now_mono ~scope ~path diff infra }
+    in
+    let theme = Theme.of_preset model.theme_preset in
+    let grid = Cell_grid.create ~cols:90 ~rows:12 in
+    let hdr_rect = Rect.make ~x:0 ~y:0 ~w:90 ~h:1 in
+    let vis_rect = Rect.make ~x:0 ~y:1 ~w:90 ~h:11 in
+    Screen_code_review.draw_diff ~model ~grid ~hdr_rect ~vis_rect ~theme;
+    Alcotest.(check bool) expected true
+      (contains_sub ~needle:expected ~haystack:(grid_all_text grid))
+  in
+  check_notice (Some Wire_infra.File_added) "Added file";
+  check_notice (Some Wire_infra.File_deleted) "Deleted file";
+  check_notice (Some (Wire_infra.Mode_changed { old_mode = "100644"; new_mode = "100755" }))
+    "File mode changed · 100644 → 100755";
+  check_notice (Some Wire_infra.Binary_changed) "Binary file changed";
+  check_notice None "Changed file"
+
 let test_knowledge_all_tabs_and_dives () =
   let sizes = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
@@ -5103,6 +5141,8 @@ let () =
           Alcotest.test_case
             "3 sub-tabs + 3 dives (structured & [J] Json_tree) at 140x40 & 90x28"
             `Quick test_infra_all_tabs_and_dives;
+          Alcotest.test_case "Code Review names changes without text rows" `Quick
+            test_code_review_names_changes_without_text_rows;
         ] );
       ( "observed_states"
       , [

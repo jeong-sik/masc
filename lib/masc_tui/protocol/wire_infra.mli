@@ -530,9 +530,16 @@ type git_diff_row =
   | Hunk of git_diff_hunk
   | Line of git_diff_line
 
+type git_no_hunk_change =
+  | File_added
+  | File_deleted
+  | Mode_changed of { old_mode : string; new_mode : string }
+  | Binary_changed
+
 type git_diff_snapshot = {
   has_changes : bool;
   rows : git_diff_row list;
+  no_hunk_change : git_no_hunk_change option;
 }
 
 val decode_workspace_children :

@@ -68,6 +68,31 @@ let test_json_kinds () =
   check string "section" "f"
     Yojson.Safe.Util.(member "section" (List.hd json) |> to_string)
 
+let test_file_headers_without_hunks () =
+  let header = "diff --git a/blob b/blob" in
+  let check_change name lines expected =
+    let lines = header :: lines in
+    check (list string) name [] (parse_ok lines);
+    let encoded = Option.map D.no_hunk_change_to_json (D.classify_no_hunk_change lines) in
+    check (option string) name (Option.map Yojson.Safe.to_string expected)
+      (Option.map Yojson.Safe.to_string encoded)
+  in
+  let kind value = `Assoc [ ("kind", `String value) ] in
+  check_change "empty file added" [ "new file mode 100644"; "index 0000000..e69de29" ]
+    (Some (kind "file_added"));
+  check_change "empty file deleted" [ "deleted file mode 100644"; "index e69de29..0000000" ]
+    (Some (kind "file_deleted"));
+  check_change "mode changed" [ "old mode 100644"; "new mode 100755" ]
+    (Some
+       (`Assoc
+          [ ("kind", `String "mode_changed"); ("old_mode", `String "100644");
+            ("new_mode", `String "100755") ]));
+  check_change "binary added" [ "new file mode 100644"; "Binary files /dev/null and b/blob differ" ]
+    (Some (kind "binary"));
+  check_change "binary patch" [ "GIT binary patch"; "literal 4" ] (Some (kind "binary"));
+  check_change "unrecognized mode" [ "old mode 100644"; "new mode 100999" ] None;
+  check_change "more than one file" [ "deleted file mode 100644"; "diff --git a/x b/x" ] None
+
 let () =
   run "git_unified_diff"
     [ ( "parse",
@@ -76,4 +101,5 @@ let () =
           test_case "added ++ line" `Quick test_an_added_plus_plus_line_is_an_addition;
           test_case "no newline marker" `Quick test_no_newline_marker_is_not_a_row;
           test_case "malformed input" `Quick test_malformed_input_is_an_error;
-          test_case "json kinds" `Quick test_json_kinds ] ) ]
+          test_case "json kinds" `Quick test_json_kinds;
+          test_case "file headers without hunks" `Quick test_file_headers_without_hunks ] ) ]

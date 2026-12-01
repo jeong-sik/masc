@@ -1464,9 +1464,16 @@ type git_diff_row =
   | Hunk of git_diff_hunk
   | Line of git_diff_line
 
+type git_no_hunk_change =
+  | File_added
+  | File_deleted
+  | Mode_changed of { old_mode : string; new_mode : string }
+  | Binary_changed
+
 type git_diff_snapshot = {
   has_changes : bool;
   rows : git_diff_row list;
+  no_hunk_change : git_no_hunk_change option;
 }
 
 let decode_workspace_tree_node json =
@@ -1728,12 +1735,30 @@ let decode_git_diff_row json =
   | "context" -> decode_git_diff_line ~kind:`Context json
   | other -> Error (Printf.sprintf "unknown git diff row kind %S" other)
 
+let decode_git_no_hunk_change json =
+  let* kind = required_nonblank_string json "kind" in
+  match kind with
+  | "file_added" -> Ok File_added
+  | "file_deleted" -> Ok File_deleted
+  | "mode_changed" ->
+      let* old_mode = required_nonblank_string json "old_mode" in
+      let* new_mode = required_nonblank_string json "new_mode" in
+      Ok (Mode_changed { old_mode; new_mode })
+  | "binary" -> Ok Binary_changed
+  | _ -> Error "unknown git diff no_hunk_change kind"
+
 let decode_git_diff json =
   let* _, body = unwrap_v2_or_raw json in
   let* has_changes = required_bool_field body "has_changes" in
   let* items = required_list_field body "unified" in
   let* rows = decode_list "unified" decode_git_diff_row items in
-  Ok { has_changes; rows }
+  let* metadata = optional_object_field body "no_hunk_change" in
+  let* no_hunk_change =
+    match metadata with
+    | None -> Ok None
+    | Some json -> Result.map Option.some (decode_git_no_hunk_change json)
+  in
+  Ok { has_changes; rows; no_hunk_change }
 
 (* --- Repository Open Pull Requests & Per-Repo Git Observation --- *)
 

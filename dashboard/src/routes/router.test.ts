@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AuthSession } from '../core/auth'
+import { buildPaletteCommands } from '../shell/command-palette'
 import {
   FOOTER_NAV,
   ROUTE_MANIFEST,
   TRUNK_NAV,
+  WORKSPACE_NAV_BY_ID,
   currentRoute,
   evaluateRouteAccess,
   isAdminLockedForSession,
+  isHiddenForSession,
   navigate,
   resetRouterForTests,
   resolveRoute,
@@ -99,6 +102,7 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       csrfToken: 'csrf',
       authMethods: AUTH_METHODS,
       workspaceId: 'default',
+      readsSharedSource: false,
     }
     const adminSession: AuthSession = { ...workerSession, accountId: 'u-admin', role: 'admin' }
     const signedOut: AuthSession = {
@@ -169,5 +173,31 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     navigate('/runtime/quotas')
     expect(currentRoute.value.path).toBe('/runtime/quotas')
     expect(window.location.hash).toBe('#/runtime/quotas')
+  })
+
+  it("leaves this server's own Memory out of the navigation while a shared source is read", () => {
+    const member: AuthSession = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'u-member',
+      email: null,
+      displayName: 'member',
+      role: 'admin',
+      csrfToken: 'csrf',
+      authMethods: AUTH_METHODS,
+      workspaceId: 'default',
+      readsSharedSource: false,
+    }
+    const shared: AuthSession = { ...member, readsSharedSource: true }
+    const hidden = (session: AuthSession) => WORKSPACE_NAV_BY_ID.knowledge.subtabs
+      .filter((tab) => isHiddenForSession(tab, session))
+      .map((tab) => tab.id)
+    expect(hidden(member)).toEqual([])
+    expect(hidden(shared)).toEqual(['memory'])
+
+    const offered = (session: AuthSession) => buildPaletteCommands(session).map((command) => command.id)
+    expect(offered(member)).toContain('route:knowledge-memory')
+    expect(offered(shared)).not.toContain('route:knowledge-memory')
+    expect(offered(shared)).toContain('route:knowledge-wiki')
   })
 })

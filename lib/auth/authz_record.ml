@@ -48,6 +48,7 @@ module Kind = struct
     | Provider_account
     | Runtime
     | Keeper
+    | Operator_keeper
     | Purge
     | Legacy_attribution
 
@@ -72,6 +73,7 @@ module Kind = struct
     ; Provider_account
     ; Runtime
     ; Keeper
+    ; Operator_keeper
     ; Purge
     ; Legacy_attribution
     ]
@@ -98,6 +100,7 @@ module Kind = struct
     | Provider_account -> "provider_account"
     | Runtime -> "runtime"
     | Keeper -> "keeper"
+    | Operator_keeper -> "operator_keeper"
     | Purge -> "purge"
     | Legacy_attribution -> "legacy_attribution"
   ;;
@@ -144,7 +147,8 @@ let writers : Kind.t -> writer list = function
   | Kind.Keeper -> [ Authenticated_principal ]
   | Kind.Trigger_evidence -> [ Cron ]
   | Kind.Lease_terminal_evidence | Kind.Preauthorized_expiry -> [ Maintenance ]
-  | Kind.Local_recovery | Kind.Mode_event | Kind.Internal_service_credential -> [ Host_operator ]
+  | Kind.Local_recovery | Kind.Mode_event | Kind.Internal_service_credential | Kind.Operator_keeper ->
+    [ Host_operator ]
   | Kind.Invite -> [ Host_operator; Authenticated_principal ]
   | Kind.Purge -> [ Authenticated_principal; Maintenance ]
   | Kind.Legacy_attribution -> [ Host_operator; Authenticated_principal ]

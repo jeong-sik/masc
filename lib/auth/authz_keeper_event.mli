@@ -5,6 +5,8 @@
 
 (** The body of a record of a Keeper (design 4.3, plan D1-5): a person makes a
     Keeper and is its owner, and the owner gives it one of their Runtimes.
+    The local operator can also register the engine name of an existing fleet
+    Keeper, which keeps its operator Runtime configuration.
 
     {b Keeper.} In the first stage a Keeper of a person has one owner (design
     4.3). Its turns run as the owner, on a Runtime whose Self grant the owner
@@ -21,7 +23,8 @@
 
     {b Body.}
     [{"event":"made","keeper_id":...,"user_id":...,"engine_name":...,"policy_id":...,"turn_scope":{...}}]
-    and [{"event":"assigned","keeper_id":...,"runtime_id":...}], with the
+    [{"event":"assigned","keeper_id":...,"runtime_id":...}], and
+    [{"event":"operator_registered","engine_name":...}], with the
     members in this order. [turn_scope] is a body of {!Authz_scope_body} and
     every other value a string. An assignment names no person: its
     author is the owner who gives the Runtime. The labels are on disk and
@@ -48,8 +51,10 @@ type t =
       ; runtime_id : Authz_types.Runtime_id.t
           (** The Runtime its turns run on, from now on. *)
       }
+  | Operator_registered of Authz_types.Engine_name.t
 
 val equal : t -> t -> bool
+val record_kind : t -> Authz_record.Kind.t
 
 (** The body of the record. An error comes only from {!Authz_body}. *)
 val to_body : t -> (Authz_body.t, Authz_body.error) result
@@ -61,6 +66,7 @@ type error =
   | Wrong_members
       (** An object, but not exactly the members of one event, in their order,
           each of its type. *)
+  | Wrong_record_kind
   | Invalid_keeper_id of Authz_id.error
   | Invalid_user_id of Authz_id.error
   | Invalid_engine_name of Authz_id.error

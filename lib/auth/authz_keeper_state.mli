@@ -10,17 +10,18 @@
     {b Who may write.} An active human principal makes a Keeper for
     themselves, and gives it a Runtime they own. An Admin makes none for
     another person, gives no Runtime to the Keeper of another person, and
-    gives their own Keeper no Runtime of another person. A service, the local
-    operator, and the system authors write none.
+    gives their own Keeper no Runtime of another person. Only the local
+    operator can register an operator Keeper engine name. A service and the
+    system authors write no Keeper records.
 
     {b One name per person.} A Keeper is named by its owner and its id (user
     decision 2026-11-12, issue #51073). Two persons may each make a Keeper of
     one id, and they are two Keepers: neither person reads, takes or changes
     the other's. Once made, a Keeper keeps its owner, and no record of that
     owner makes it again. An assignment names no person, so the Keeper it
-    names is its author's. A Keeper of the operator, which a TOML of the
-    installation names, is no Keeper of the log, whatever its name. A later
-    assignment replaces the Runtime of an earlier one. A Keeper
+    names is its author's. A registered operator Keeper keeps its TOML
+    assignment and reserves its engine name across the installation. A
+    later assignment replaces the Runtime of an earlier one. A Keeper
     with no assignment has no Runtime and falls back to none (user decision
     2026-11-08). A policy id names one Keeper's policy for good: no other
     Keeper record names it again. *)
@@ -38,7 +39,15 @@ type keeper =
 
 type t
 
+type engine_owner =
+  | Operator
+  | Person of Authz_types.User_id.t * Authz_types.Keeper_id.t
+
 val empty : t
+
+(** The owner registered for an installation-wide engine name. [None] means
+    the name has no Keeper record, or is invalid. *)
+val engine_owner : t -> string -> engine_owner option
 
 (** The Keeper of this id that [owner] made, if they made one. *)
 val find : t -> owner:Authz_types.User_id.t -> Authz_types.Keeper_id.t -> keeper option
@@ -53,7 +62,7 @@ val find_by_engine_name
 (** The Keepers this person owns, in the order of their ids. *)
 val owned_by : t -> Authz_types.User_id.t -> (Authz_types.Keeper_id.t * keeper) list
 
-(** All Keepers across all owners, in the order of [(owner, keeper_id)]. *)
+(** All person-owned Keepers, in the order of [(owner, keeper_id)]. *)
 val all : t -> (Authz_types.User_id.t * Authz_types.Keeper_id.t * keeper) list
 
 type refusal =
@@ -83,8 +92,7 @@ type refusal =
           or deleted. *)
   | Not_a_human of Authz_types.Principal.t
   | Not_a_keeper_author of Authz_records.Author.t
-      (** The local operator or a system author, which {!Authz_record.admits}
-          does not let write a Keeper record. *)
+      (** This author may not write this Keeper event. *)
 
 val refusal_to_string : refusal -> string
 

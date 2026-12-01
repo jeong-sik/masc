@@ -47,6 +47,7 @@ let writers_of =
     ; Provider_account, authenticated
     ; Runtime, authenticated
     ; Keeper, authenticated
+    ; Operator_keeper, [ "local operator" ]
     ; Purge, authenticated @ [ "system maintenance" ]
     ; Legacy_attribution, [ "local operator"; "authenticated human" ]
     ]
@@ -88,6 +89,7 @@ let ordinal = function
   | R.Kind.Keeper -> 19
   | R.Kind.Purge -> 20
   | R.Kind.Legacy_attribution -> 21
+  | R.Kind.Operator_keeper -> 22
 ;;
 
 let kinds_are_all_listed () =

@@ -16,6 +16,7 @@ type t =
       { keeper_id : Keeper_id.t
       ; runtime_id : Runtime_id.t
       }
+  | Operator_registered of Engine_name.t
 
 let equal a b =
   match a, b with
@@ -27,11 +28,20 @@ let equal a b =
     && Authorization_scope.equal a.turn_scope b.turn_scope
   | Assigned a, Assigned b ->
     Keeper_id.equal a.keeper_id b.keeper_id && Runtime_id.equal a.runtime_id b.runtime_id
+  | Operator_registered a, Operator_registered b -> Engine_name.equal a b
+  | (Made _ | Assigned _), Operator_registered _
+  | Operator_registered _, (Made _ | Assigned _)
   | Made _, Assigned _ | Assigned _, Made _ -> false
+;;
+
+let record_kind = function
+  | Made _ | Assigned _ -> Authz_record.Kind.Keeper
+  | Operator_registered _ -> Authz_record.Kind.Operator_keeper
 ;;
 
 let made_label = "made"
 let assigned_label = "assigned"
+let operator_registered_label = "operator_registered"
 
 let to_body = function
   | Made { keeper_id; user_id; engine_name; policy_id; turn_scope } ->
@@ -54,12 +64,17 @@ let to_body = function
     let* keeper_id = Authz_body.string (Keeper_id.to_string keeper_id) in
     let* runtime_id = Authz_body.string (Runtime_id.to_string runtime_id) in
     Authz_body.object_ [ "event", event; "keeper_id", keeper_id; "runtime_id", runtime_id ]
+  | Operator_registered engine_name ->
+    let* event = Authz_body.string operator_registered_label in
+    let* engine_name = Authz_body.string (Engine_name.to_string engine_name) in
+    Authz_body.object_ [ "event", event; "engine_name", engine_name ]
 ;;
 
 type error =
   | Not_an_object
   | Unknown_event of string
   | Wrong_members
+  | Wrong_record_kind
   | Invalid_keeper_id of Authz_id.error
   | Invalid_user_id of Authz_id.error
   | Invalid_engine_name of Authz_id.error
@@ -72,8 +87,10 @@ let error_to_string = function
   | Unknown_event label -> Printf.sprintf "%S is not an event of a Keeper" label
   | Wrong_members ->
     "the body of a Keeper record has the members event, keeper_id, user_id, engine_name, \
-     policy_id and turn_scope (made) or event, keeper_id and runtime_id (assigned), in \
+     policy_id and turn_scope (made), event, keeper_id and runtime_id (assigned), or \
+     event and engine_name (operator_registered), in \
      this order, turn_scope a scope and the others strings"
+  | Wrong_record_kind -> "the Keeper event does not match the record kind"
   | Invalid_keeper_id error -> "the Keeper id is not valid: " ^ Authz_id.error_to_string error
   | Invalid_user_id error -> "the user id is not valid: " ^ Authz_id.error_to_string error
   | Invalid_engine_name error -> "the engine name is not valid: " ^ Authz_id.error_to_string error
@@ -87,14 +104,16 @@ let keeper_id_of value =
   Result.map_error (fun error -> Invalid_keeper_id error) (Keeper_id.of_string value)
 ;;
 
+let engine_name_of value =
+  Result.map_error (fun error -> Invalid_engine_name error) (Engine_name.of_string value)
+;;
+
 let made_of ~keeper_id ~user_id ~engine_name ~policy_id ~turn_scope =
   let* keeper_id = keeper_id_of keeper_id in
   let* user_id =
     Result.map_error (fun error -> Invalid_user_id error) (User_id.of_string user_id)
   in
-  let* engine_name =
-    Result.map_error (fun error -> Invalid_engine_name error) (Engine_name.of_string engine_name)
-  in
+  let* engine_name = engine_name_of engine_name in
   let* policy_id =
     Result.map_error (fun error -> Invalid_policy_id error) (Policy_id.of_string policy_id)
   in
@@ -142,6 +161,12 @@ let of_body (body : Authz_body.t) =
         (match Authz_body.string_value keeper_id, Authz_body.string_value runtime_id with
          | Some keeper_id, Some runtime_id -> assigned_of ~keeper_id ~runtime_id
          | (None | Some _), (None | Some _) -> Error Wrong_members)
+      | _ -> Error Wrong_members)
+    else if String.equal event operator_registered_label
+    then (
+      match members with
+      | [ ("engine_name", Authz_body.String engine_name) ] ->
+        Result.map (fun name -> Operator_registered name) (engine_name_of engine_name)
       | _ -> Error Wrong_members)
     else Error (Unknown_event event)
   | Authz_body.Object _ -> Error Wrong_members

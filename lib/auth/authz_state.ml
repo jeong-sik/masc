@@ -767,6 +767,8 @@ let runtime state (record : R.t) =
 let keeper state (record : R.t) =
   match Authz_keeper_event.of_body record.R.body with
   | Error error -> Error (Keeper_unreadable error)
+  | Ok event when Authz_keeper_event.record_kind event <> record.R.kind ->
+    Error (Keeper_unreadable Authz_keeper_event.Wrong_record_kind)
   | Ok event ->
     (match
        Authz_keeper_state.apply
@@ -838,8 +840,8 @@ let read state (record : R.t) =
   | K.Provider_account, Authz_mode_state.Off _ -> Error (Accounts_off K.Provider_account)
   | K.Runtime, Authz_mode_state.Multi_account _ -> runtime state record
   | K.Runtime, Authz_mode_state.Off _ -> Error (Accounts_off K.Runtime)
-  | K.Keeper, Authz_mode_state.Multi_account _ -> keeper state record
-  | K.Keeper, Authz_mode_state.Off _ -> Error (Accounts_off K.Keeper)
+  | (K.Keeper | K.Operator_keeper), Authz_mode_state.Multi_account _ -> keeper state record
+  | ((K.Keeper | K.Operator_keeper) as kind), Authz_mode_state.Off _ -> Error (Accounts_off kind)
   | K.Purge, Authz_mode_state.Multi_account _ -> purge state record
   | K.Purge, Authz_mode_state.Off _ -> Error (Accounts_off K.Purge)
   | ( ( K.Runtime_grant
@@ -861,6 +863,7 @@ let read state (record : R.t) =
       | K.Provider_account
       | K.Runtime
       | K.Keeper
+      | K.Operator_keeper
       | K.Purge
       | K.Legacy_attribution ) as kind )
     , Authz_mode_state.Not_bootstrapped -> Error (Before_bootstrap kind)
@@ -968,6 +971,7 @@ let closed_by (record : R.t) =
   | K.Provider_account
   | K.Runtime
   | K.Keeper
+  | K.Operator_keeper
   | K.Purge
   | K.Legacy_attribution -> record.R.closes
 ;;

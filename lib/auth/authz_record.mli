@@ -98,6 +98,8 @@ module Kind : sig
       (** A person makes a Keeper and is its owner, and gives it one of
           their Runtimes (design 4.3, plan D1-5). The body is that of
           {!Authz_keeper_event}. *)
+    | Operator_keeper
+      (** The local operator registers an operator Keeper engine name. *)
     | Purge
       (** A person starts the purge of what they own, and the system
           maintenance ends it once it has deleted that, or failed to (design
@@ -132,8 +134,10 @@ end
     it. A [Session] record needs an authenticated principal too: the person
     whose session it is, and so does a [Pat] record: the person whose PAT it
     is, a [Provider_account] record: the person who links the account, and a
-    [Runtime] record: the person who makes the Runtime, and a [Keeper]
-    record: the person who makes the Keeper or gives it a Runtime. An [Internal_service_credential] record is written by the local
+    [Runtime] record: the person who makes the Runtime. A [Keeper] record
+    is written by the person who makes or assigns their Keeper. An
+    [Operator_keeper] record is written only by the local operator.
+    An [Internal_service_credential] record is written by the local
     operator: the host CLI issues and revokes the credentials of the services
     the host starts (user decision 2026-11-07). A [Purge] record is written by
     an authenticated principal, who starts the purge of what they own, and by

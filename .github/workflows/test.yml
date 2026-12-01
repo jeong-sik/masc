@@ -136,19 +136,19 @@ jobs:
       # The preceding dependency action has already refreshed the apt index.
       - name: Install native media verification tools
         if: inputs.minimal == false
-        run: sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg libreoffice-impress python3-venv
+        run: sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg imagemagick libreoffice-impress python3-venv
 
-      # This explicitly selected suite reads real MP4/PDF fixtures even when
-      # broad sandbox and presentation preparation is omitted. Resolve its
-      # source as the targeted runner does; a same-named suite elsewhere does
-      # not select these host dependencies.
-      - name: Install native media tools for selected minimal verifier checks
+      # Selected verifier and attachment suites decode real media. Resolve
+      # each source as the targeted runner does before installing its tools.
+      - name: Install native media tools for selected minimal suites
         if: inputs.minimal
         env:
           TARGET_SUITES: ${{ inputs.suite }}
         run: |
           set -euo pipefail
           IFS=',' read -r -a requested <<< "${TARGET_SUITES}"
+          verifier_selected=false
+          attachment_selected=false
           for suite in "${requested[@]}"; do
             suite="${suite// /}"
             [ -n "${suite}" ] || continue
@@ -160,10 +160,22 @@ jobs:
               continue
             fi
             if [ "${suite_source}" -ef test/test_verification_authority_tools.ml ]; then
-              sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg
-              break
+              verifier_selected=true
+            elif [ "${suite_source}" -ef test/test_attachment_store.ml ] ||
+                 [ "${suite_source}" -ef test/test_attachments_http_and_gc.ml ]; then
+              attachment_selected=true
             fi
           done
+          packages=()
+          if [ "$verifier_selected" = true ]; then
+            packages+=(poppler-utils)
+          fi
+          if [ "$attachment_selected" = true ]; then
+            packages+=(imagemagick)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            sudo apt-get install -y --no-install-recommends "${packages[@]}" ffmpeg
+          fi
 
       - name: Prepare managed presentation verification inputs
         if: inputs.minimal == false

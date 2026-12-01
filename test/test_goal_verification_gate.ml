@@ -2127,12 +2127,7 @@ let run_scenario_guarded ~flag ~label () =
   (* A signal that arrives during the wait ends it with EINTR. On macOS the
      full suite reaches this wait with a handler installed by earlier cases,
      and the wait was interrupted on every run; the case alone was not. *)
-  let rec exit_status () =
-    match Unix.waitpid [] pid with
-    | _, status -> status
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> exit_status ()
-  in
-  match exit_status () with
+  match snd (Masc_test_deps.waitpid_nointr pid) with
   | Unix.WEXITED 0 -> ()
   | Unix.WEXITED 124 -> fail (label ^ " exceeded its process hang guard")
   | Unix.WEXITED code -> fail (Printf.sprintf "%s exited %d" label code)

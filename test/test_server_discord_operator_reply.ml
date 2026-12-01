@@ -129,15 +129,15 @@ let tiny_png =
     ; "\x00\x00\x00\x01"; "\x08\x06\x00\x00\x00"; "\x72\xb6\x0d\x24"
     ]
 
-(* One durable upload, as [POST /api/v1/attachments] stores it. *)
-let upload_png ~base_path =
+(* One stored file. The default is a durable upload, as
+   [POST /api/v1/attachments] stores it. *)
+let store_png ?(retention = Attachment_store.Durable) ?(bytes = tiny_png) ~base_path () =
   match
     Attachment_store.put ~declared_mime:"image/png" ~filename:"cat.png"
-      ~origin:Attachment_store.User_upload ~created_by:"operator"
-      ~retention:Attachment_store.Durable
-      (Attachment_store.create ~base_path) ~bytes:tiny_png
+      ~origin:Attachment_store.User_upload ~created_by:"operator" ~retention
+      (Attachment_store.create ~base_path) ~bytes
   with
-  | Ok (meta : Attachment_store.meta) -> meta.id
+  | Ok (meta : Attachment_store.meta) -> meta
   | Error error -> fail (Attachment_store.put_error_to_string error)
 
 let reply_with fields =
@@ -153,7 +153,9 @@ let error_text (_, json) = Yojson.Safe.Util.(json |> member "error" |> to_string
 
 let test_files_reply () =
   with_root (fun root ->
-    let id = upload_png ~base_path:root in
+    let stored = store_png ~base_path:root () in
+    let id = stored.id in
+    let other = (store_png ~base_path:root ~bytes:(tiny_png ^ "other") ()).id in
     let sent = ref [] in
     let send ~channel_id:_ ~message_id:_ ~content ~attachments =
       let names =
@@ -171,17 +173,31 @@ let test_files_reply () =
     Eio.Switch.run (fun sw ->
       check string "the same reply is replayed" "delivered"
         (submit_json ~sw ~root ~send body |> state 200);
-      check_status 409
-        (submit_json ~sw ~root ~send
-           (reply_with [ text_field "content" "caption"; attachment_ids [ id ] ]));
-      check_status 409
-        (submit_json ~sw ~root ~send (reply_with [ text_field "content" "text only" ])));
+      let different fields =
+        check_status 409 (submit_json ~sw ~root ~send (reply_with fields))
+      in
+      different [ text_field "content" "caption"; attachment_ids [ id ] ];
+      different [ text_field "content" "text only" ];
+      (* Only the file, or only the voice flag, differs from the sent reply. *)
+      different [ text_field "content" ""; attachment_ids [ other ] ];
+      different [ text_field "content" ""; attachment_ids [ id ]; as_voice ];
+      (* A known operation is answered from its receipt. Its files are not read
+         again, so a replay still works after the file is gone. *)
+      (match
+         Attachment_store.delete_unreferenced
+           (Attachment_store.create ~base_path:root) ~sha256:stored.sha256
+       with
+       | Ok true -> ()
+       | Ok false -> fail "the stored file was already gone"
+       | Error detail -> fail detail);
+      check string "replayed without the file" "delivered"
+        (submit_json ~sw ~root ~send body |> state 200));
     check (list (pair string (list string))) "one send, with the file"
       [ "", [ "cat.png" ] ] !sent)
 
 let test_refused_files_record_nothing () =
   with_root (fun root ->
-    let id = upload_png ~base_path:root in
+    let id = (store_png ~base_path:root ()).id in
     let absent = "att_" ^ String.make 64 '0' in
     let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
       fail "a refused reply reached the send"
@@ -210,6 +226,31 @@ let test_refused_files_record_nothing () =
       check_status 202
         (submit_json ~sw ~root ~send:delivered
            (reply_with [ text_field "content" "text instead" ]))))
+
+(* The reply posts only what the answered Keeper may read. Another Keeper's
+   ephemeral file would otherwise reach this Keeper's channel. *)
+let test_ephemeral_file_of_another_keeper () =
+  with_root (fun root ->
+    let ephemeral owner bytes =
+      (store_png ~base_path:root ~bytes
+         ~retention:(Attachment_store.Ephemeral { keeper = owner }) ())
+        .id
+    in
+    let theirs = ephemeral "someone-else" (tiny_png ^ "theirs") in
+    let own = ephemeral keeper (tiny_png ^ "own") in
+    let sent = ref 0 in
+    let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
+      incr sent;
+      Ok "330"
+    in
+    let with_file id = reply_with [ text_field "content" ""; attachment_ids [ id ] ] in
+    Eio.Switch.run (fun sw ->
+      check_status 400 (submit_json ~sw ~root ~send (with_file theirs)));
+    check_status 404 (Reply.status ~root ~actor:"operator" status_json);
+    check int "nothing was sent" 0 !sent;
+    Eio.Switch.run (fun sw ->
+      check_status 202 (submit_json ~sw ~root ~send (with_file own)));
+    check int "the Keeper's own file is sent" 1 !sent)
 
 let test_stored_origin () =
   with_root (fun base_dir ->
@@ -260,6 +301,8 @@ let () =
       ; test_case "invalid text and forged route" `Quick test_invalid_payload
       ; test_case "a file reply is one send" `Quick test_files_reply
       ; test_case "a refused file records nothing" `Quick test_refused_files_record_nothing
+      ; test_case "another keeper's ephemeral file is refused" `Quick
+          test_ephemeral_file_of_another_keeper
       ; test_case "persisted external row establishes route" `Quick test_stored_origin
       ; test_case "stopped switch rejects with 503" `Quick
           test_cancelled_switch_returns_503_without_stranding_sending ] ]

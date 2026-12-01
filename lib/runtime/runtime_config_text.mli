@@ -1,19 +1,10 @@
 (** Pure runtime TOML transformations. Callers own file reads and commits. *)
 
-val update_runtime_assignment_text :
-  string -> keeper_name:string -> runtime_id:string ->
-  (string, Toml_line_editor.unclosed_value) result
-(** runtime.toml text with [keeper_name] assigned to [runtime_id] in
-    [\[runtime.assignments\]]: the row is replaced or appended, the section
-    is created when absent, every other line is kept. Keys are quoted, so a
-    dotted keeper name stays one key. Pure; the commit is the caller's.
-
-    Every writer here answers [Error] for a file with a value left open and
-    changes nothing: see {!Toml_line_editor.unclosed_value}. *)
-
-val remove_runtime_assignment_text :
-  string -> keeper_name:string -> (string, Toml_line_editor.unclosed_value) result
-(** runtime.toml text without [keeper_name]'s row. Pure. *)
+val edit_runtime_assignment_text :
+  string -> keeper_name:string -> runtime_id:string option -> (string, string) result
+(** Set or clear the assignment for one keeper, regardless of how the
+    assignments table is written. The keeper name is one TOML key segment.
+    Verifies the edited document before returning it to the caller to commit. *)
 
 val update_egress_allow_text :
   string -> keeper_name:string -> allow:string list ->

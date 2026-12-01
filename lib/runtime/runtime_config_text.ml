@@ -5,7 +5,8 @@ open Result.Syntax
 
 let runtime_table = Runtime_toml_namespace.(key Runtime)
 let egress_table = Runtime_toml_namespace.(key Egress)
-let assignments_table = Runtime_toml_namespace.(path Runtime) "assignments"
+let assignments_path = [ runtime_table; "assignments" ]
+let assignments_table = String.concat "." assignments_path
 let fusion_presets_table = Runtime_toml_namespace.(path Fusion) "presets"
 
 (* Every writer below replaces a span it located by structural lines. A value
@@ -34,16 +35,6 @@ let contains_newline s =
 ;;
 
 
-let assignment_line ~keeper_name ~runtime_id =
-  Printf.sprintf
-    "\"%s\" = \"%s\""
-    (Toml_line_editor.escape_string keeper_name)
-    (Toml_line_editor.escape_string runtime_id)
-;;
-
-
-
-let is_runtime_assignments_header = Toml_line_editor.is_table ~path:(runtime_table ^ ".assignments")
 let is_runtime_header = Toml_line_editor.is_table ~path:runtime_table
 
 let find_structural_index pred lines =
@@ -94,15 +85,6 @@ let remove_key_span section_lines ~key =
        before @ after_value ~opening rest)
 ;;
 
-let replace_or_append_assignment section_lines ~keeper_name ~runtime_id =
-  let line = assignment_line ~keeper_name ~runtime_id in
-  replace_or_append_line section_lines ~key:keeper_name ~line
-;;
-
-let remove_assignment section_lines ~keeper_name =
-  remove_key_span section_lines ~key:keeper_name
-;;
-
 let replace_or_append_runtime_scalar section_lines ~key ~runtime_id =
   let line = Toml_line_editor.scalar_line ~key ~value:runtime_id in
   replace_or_append_line section_lines ~key ~line
@@ -133,40 +115,29 @@ let append_runtime_string_array_section lines ~key ~values =
   | _ -> lines @ ("" :: section)
 ;;
 
-let append_runtime_assignments_section lines ~keeper_name ~runtime_id =
-  let section =
-    [ "[" ^ assignments_table ^ "]"; assignment_line ~keeper_name ~runtime_id ]
+let edit_runtime_assignment_text content ~keeper_name ~runtime_id =
+  let read_assignments source =
+    let* document = Otoml.Parser.from_string_result source in
+    Runtime_toml.parse_keeper_assignments document
+    |> Result.map_error (fun errors ->
+      String.concat "; "
+        (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
   in
-  match List.rev lines with
-  | [] -> section
-  | last :: _ when String.equal (String.trim last) "" -> lines @ section
-  | _ -> lines @ ("" :: section)
-;;
-
-let update_runtime_assignment_text content ~keeper_name ~runtime_id =
-  let* lines, _trailing_newline = closed_lines content in
-  let updated_lines =
-    match find_structural_index is_runtime_assignments_header lines with
-    | None -> append_runtime_assignments_section lines ~keeper_name ~runtime_id
-    | Some header_index ->
-      let before, from_header = Toml_line_editor.split_at header_index lines in
-      (match from_header with
-       | [] -> append_runtime_assignments_section lines ~keeper_name ~runtime_id
-       | header :: after_header ->
-         let section_lines, after_section =
-           match find_structural_index Toml_line_editor.is_table_header after_header with
-           | None -> after_header, []
-           | Some next_header_index -> Toml_line_editor.split_at next_header_index after_header
-         in
-         before
-         @ (header
-            :: replace_or_append_assignment
-                 section_lines
-                 ~keeper_name
-                 ~runtime_id)
-         @ after_section)
+  let edit =
+    let* text = Toml_line_editor.edit_nested_scalar content
+      ~path:assignments_path ~key:keeper_name
+      ~value:(Option.map (fun id -> Toml_line_editor.String id) runtime_id)
+      |> Result.map_error Toml_line_editor.nested_edit_error_message in
+    let* before = read_assignments content in
+    let* after = if String.equal content text then Ok before else read_assignments text in
+    let others = List.remove_assoc keeper_name before in
+    let expected = match runtime_id with
+      | None -> others
+      | Some id -> (keeper_name, id) :: others in
+    if List.sort compare after = List.sort compare expected then Ok text
+    else Error "the runtime loader reads different assignments after this edit"
   in
-  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
+  Result.map_error (Printf.sprintf "keeper %S assignment: %s" keeper_name) edit
 ;;
 
 (* [\[egress.keepers.<name>\]] as text, so a keeper's allowlist can be written
@@ -306,26 +277,6 @@ let update_runtime_string_array_text content ~key ~values =
          before
          @ (header :: replace_or_append_runtime_string_array section_lines ~key ~values)
          @ after_section)
-  in
-  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
-;;
-
-let remove_runtime_assignment_text content ~keeper_name =
-  let* lines, _trailing_newline = closed_lines content in
-  let updated_lines =
-    match find_structural_index is_runtime_assignments_header lines with
-    | None -> lines
-    | Some header_index ->
-      let before, from_header = Toml_line_editor.split_at header_index lines in
-      (match from_header with
-       | [] -> lines
-       | header :: after_header ->
-         let section_lines, after_section =
-           match find_structural_index Toml_line_editor.is_table_header after_header with
-           | None -> after_header, []
-           | Some next_header_index -> Toml_line_editor.split_at next_header_index after_header
-         in
-         before @ (header :: remove_assignment section_lines ~keeper_name) @ after_section)
   in
   Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;

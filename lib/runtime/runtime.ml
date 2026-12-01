@@ -3518,43 +3518,8 @@ let normalized_assignment = function
     else Ok (Assignment_present runtime_id)
 ;;
 
-let assignment_state_to_string = function
-  | Assignment_missing -> "unassigned"
-  | Assignment_present runtime_id -> Printf.sprintf "assigned to %S" runtime_id
-;;
-
 (* A text writer refused a file with a value left open, and changed nothing. *)
 let closed_edit result = Result.map_error Toml_line_editor.unclosed_value_message result
-
-(* The assignment writer edits the rows under a [\[runtime.assignments\]]
-   header. A file that holds the rows in an inline table or in dotted keys
-   has no such header, so a removal finds nothing to remove and returns the
-   text as it was. The edited text is read back with the loader before it
-   is offered to the commit: an edit the loader does not see is refused
-   rather than reported as "unchanged" while the keeper keeps its old route
-   (#46981). A text that does not load at all is the commit's to refuse,
-   with the loader's own message. *)
-let assignment_edit_read_back ~path ~keeper_name ~requested text =
-  match Runtime_toml.parse_string text with
-  | Error (_ : Runtime_toml.parse_error list) -> Ok text
-  | Ok config ->
-    let read_back = assignment_state_of_config config keeper_name in
-    if read_back = requested
-    then Ok text
-    else
-      Error
-        (Printf.sprintf
-           "keeper %S would still read as %s in %s after this edit, not %s. The \
-            assignment writer edits rows under a [%s] header, and this file holds the \
-            keeper's row outside one (an inline table or dotted keys). Write the \
-            assignments under a [%s] header"
-           keeper_name
-           (assignment_state_to_string read_back)
-           path
-           (assignment_state_to_string requested)
-           assignments_table
-           assignments_table)
-;;
 
 let commit_keeper_assignment_using ?egress_allow ~commit_text transaction ~runtime_id =
   let* requested = normalized_assignment runtime_id in
@@ -3572,16 +3537,12 @@ let commit_keeper_assignment_using ?egress_allow ~commit_text transaction ~runti
   let* assigned_source =
     if requested = current_assignment then Ok transaction.source_text
     else
-      let* edited =
-        (match requested with
-         | Assignment_missing -> remove_runtime_assignment_text transaction.source_text
-             ~keeper_name:transaction.keeper_name
-         | Assignment_present runtime_id -> update_runtime_assignment_text transaction.source_text
-             ~keeper_name:transaction.keeper_name ~runtime_id)
-        |> closed_edit
+      let runtime_id = match requested with
+        | Assignment_missing -> None
+        | Assignment_present runtime_id -> Some runtime_id
       in
-      assignment_edit_read_back ~path:transaction.path
-        ~keeper_name:transaction.keeper_name ~requested edited
+      edit_runtime_assignment_text transaction.source_text
+        ~keeper_name:transaction.keeper_name ~runtime_id
   in
   let* next = match egress_allow with
     | None -> Ok assigned_source
@@ -3615,12 +3576,8 @@ let commit_keeper_removal transaction =
   | Missing_runtime_config _ -> Ok (Assignment_unchanged Runtime_config_missing)
   | Present_runtime_config transaction ->
     let* unassigned =
-      remove_runtime_assignment_text transaction.source_text
-        ~keeper_name:transaction.keeper_name
-      |> closed_edit
-      |> Fun.flip Result.bind
-           (assignment_edit_read_back ~path:transaction.path
-              ~keeper_name:transaction.keeper_name ~requested:Assignment_missing)
+      edit_runtime_assignment_text transaction.source_text
+        ~keeper_name:transaction.keeper_name ~runtime_id:None
     in
     let* next =
       remove_egress_allow_text unassigned ~keeper_name:transaction.keeper_name |> closed_edit
@@ -3883,7 +3840,7 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
     in
     let* next =
       if bind_imp
-      then update_runtime_assignment_text next ~keeper_name:"imp" ~runtime_id |> closed_edit
+      then edit_runtime_assignment_text next ~keeper_name:"imp" ~runtime_id:(Some runtime_id)
       else Ok next
     in
     (* [verifier_exact] dispatches each slot as a judge, so a slot it cannot

@@ -119,16 +119,6 @@ val edit_root_bool : string -> key:string -> value:bool -> (string, unclosed_val
     bytes and the key's trailing comment are retained. The caller validates
     the document and boolean type before editing and parses the result. *)
 
-type nested_edit_error = Invalid_document | Unreachable_table
-val edit_nested_bool :
-  string -> path:string list -> key:string -> value:bool ->
-  (string, nested_edit_error) result
-(** Set a boolean on a standard, inline, dotted, or absent table. Only its
-    existing inline assignment is reprinted when necessary; every other
-    declaration stays in place. Read back the complete document to verify
-    that precisely the requested typed value changed. A file with a value
-    left open is [Invalid_document]. *)
-
 val edit_table_float :
   string -> path:string -> key:string -> value:float -> (string, unclosed_value) result
 (** Set a typed float while retaining unrelated lines and comments. The value
@@ -150,6 +140,21 @@ type value =
 val value_line : key:string -> value:value -> string
 (** Render [key = value] in TOML's spelling for the type. A [Float] always keeps
     a point or an exponent, so it does not read back as an integer. *)
+
+type nested_edit_error =
+  | Invalid_document
+  | Unclosed_nested_value of unclosed_value
+  | Unreachable_table
+
+val nested_edit_error_message : nested_edit_error -> string
+
+val edit_nested_scalar :
+  string -> path:string list -> key:string -> value:value option ->
+  (string, nested_edit_error) result
+(** Set a scalar on a standard, inline, dotted, or absent table. [None]
+    removes that exact key. Only the owning declaration is rewritten.
+    The parsed result must match the requested edit and preserve the other
+    values in the document. *)
 
 type entry_error =
   | Inline_key_at_path of string

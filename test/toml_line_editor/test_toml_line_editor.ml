@@ -1264,6 +1264,28 @@ let test_bool_edits_preserve_inline_comments () =
     ["enabled", "enabled"; "enabled#note", "\"enabled#note\"";
      "enabled#note", "'enabled#note'"]
 
+let test_inline_assignment_keeps_the_other_members_source () =
+  let sibling = {|lanes = { fast = { candidates = [
+  "p.m", # primary slot
+  "p.n",
+] } } } # runtime settings
+|} in
+  List.iter (fun declarations ->
+    let source = "runtime = { " ^ declarations ^ ", " ^ sibling in
+    let changed =
+      match Toml_line_editor.edit_nested_scalar source ~path:[ "runtime"; "assignments" ]
+        ~key:"alpha" ~value:None with
+      | Ok text -> text
+      | Error error -> Alcotest.fail (Toml_line_editor.nested_edit_error_message error)
+    in
+    Alcotest.(check bool) "the other member and its comments are retained byte for byte"
+      true (String.ends_with ~suffix:sibling changed);
+    let parsed = Otoml.Parser.from_string changed in
+    Alcotest.(check (option string)) "the assignment is removed" None
+      (Otoml.find_opt parsed Otoml.get_string [ "runtime"; "assignments"; "alpha" ]))
+    [ {|assignments = { alpha = "p.m" }|}
+    ; {|default = "p.n", assignments.alpha = "p.m"|} ]
+
 let test_bool_comment_edit_ignores_multiline_content () =
   List.iter (fun quote ->
     let prefix = "[machines.msx]\nnotes = " ^ quote ^ "\n[machines.msx]\nenabled = true # string data\n" ^ quote ^ "\n" in
@@ -1273,6 +1295,22 @@ let test_bool_comment_edit_ignores_multiline_content () =
       (prefix ^ "enabled = false\t# real operator note\n") out;
     check_loads "comment edit beside a multiline string" out)
     ["\"\"\""; "'''"]
+
+let test_a_table_array_member_does_not_own_a_root_edit () =
+  let before = {|[[other]]
+runtime = { assignments.alpha = "other.value" }
+
+[runtime]
+|} in
+  let source = before ^ {|assignments.alpha = "p.m"|} in
+  let edited =
+    match Toml_line_editor.edit_nested_scalar source ~path:[ "runtime"; "assignments" ]
+      ~key:"alpha" ~value:(Some (String "p.n")) with
+    | Ok text -> text
+    | Error error -> Alcotest.fail (Toml_line_editor.nested_edit_error_message error)
+  in
+  Alcotest.(check string) "only the document's assignment changes"
+    (before ^ {|assignments.alpha = "p.n"|}) edited
 
 let test_bool_entry_edit_preserves_inline_comment () =
   let source = "[[voice.stt.endpoints]]\nid = \"local\"\nenabled = true # operator note\n" in
@@ -1285,8 +1323,8 @@ let test_bool_entry_edit_preserves_inline_comment () =
 let test_nested_bool_preserves_binding_layouts () =
   List.iter (fun (name, declaration, path, expected_price) ->
     let source = declaration ^ "\n[unrelated]\nnotes = \"keep this\"\n" in
-    let changed = match Toml_line_editor.edit_nested_bool source ~path
-        ~key:"wizard-default" ~value:true with
+    let changed = match Toml_line_editor.edit_nested_scalar source ~path
+        ~key:"wizard-default" ~value:(Some (Bool true)) with
       | Ok changed -> changed | Error _ -> Alcotest.fail (name ^ ": edit refused") in
     let parsed = Otoml.Parser.from_string changed in
     if name = "dotted binding" then
@@ -1299,8 +1337,8 @@ let test_nested_bool_preserves_binding_layouts () =
     Option.iter (fun price -> Alcotest.(check (float 0.)) (name ^ ": float remains exact") price
       (Otoml.find parsed Otoml.get_float (path @ ["price-input"]))) expected_price;
     check_comments_unchanged source changed;
-    let repeated = match Toml_line_editor.edit_nested_bool changed ~path
-        ~key:"wizard-default" ~value:true with
+    let repeated = match Toml_line_editor.edit_nested_scalar changed ~path
+        ~key:"wizard-default" ~value:(Some (Bool true)) with
       | Ok text -> text | Error _ -> Alcotest.fail "repeat refused" in
     Alcotest.(check string) (name ^ ": repeat is idempotent") changed repeated)
     ["implicit binding in inline parent", "account = {}", ["account"; "old"], None;
@@ -1446,10 +1484,12 @@ let check_every_editor_refuses source ~line ~key =
      Alcotest.failf "renaming the table: produced:\n%s" produced
    | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict ->
      Alcotest.fail "renaming the table: refused for another reason");
-  match Toml_line_editor.edit_nested_bool source ~path:[ "t"; "deep" ] ~key:"on" ~value:true with
-  | Error Toml_line_editor.Invalid_document -> ()
-  | Error Toml_line_editor.Unreachable_table ->
-    Alcotest.fail "a nested bool: refused for another reason"
+  match Toml_line_editor.edit_nested_scalar source ~path:[ "t"; "deep" ] ~key:"on" ~value:(Some (Bool true)) with
+  | Error (Toml_line_editor.Unclosed_nested_value unclosed) ->
+    Alcotest.(check (pair int (option string))) "nested scalar edit" (line, key)
+      (unclosed.line, unclosed.key)
+  | Error (Toml_line_editor.Invalid_document | Toml_line_editor.Unreachable_table) ->
+    Alcotest.fail "nested scalar edit refused for another reason"
   | Ok produced -> Alcotest.failf "a nested bool: produced:\n%s" produced
 
 let test_an_array_left_open_refuses_every_edit () =
@@ -1586,15 +1626,20 @@ k = "caf\u00e9abcd"
      | Ok [] -> true
      | Ok (_ :: _) | Error _ -> false);
   Alcotest.(check (option bool)) "the nested bool edit reads the file" (Some true)
-    (match Toml_line_editor.edit_nested_bool value ~path:[ "t" ] ~key:"b" ~value:true with
+    (match Toml_line_editor.edit_nested_scalar value ~path:[ "t" ] ~key:"b" ~value:(Some (Bool true)) with
      | Ok out -> Keeper_toml_loader.toml_bool_opt (keeper_loaded out) "t.b"
-     | Error (Toml_line_editor.Invalid_document | Toml_line_editor.Unreachable_table) -> None)
+     | Error (Toml_line_editor.Invalid_document | Toml_line_editor.Unclosed_nested_value _
+             | Toml_line_editor.Unreachable_table) -> None)
 
 let () =
   Alcotest.run "toml_line_editor"
     [ ( "comment-preserving edits"
       , [ Alcotest.test_case "nested bool preserves inline dotted and absent bindings" `Quick
             test_nested_bool_preserves_binding_layouts
+        ; Alcotest.test_case "an inline scalar edit preserves sibling comments" `Quick
+            test_inline_assignment_keeps_the_other_members_source
+        ; Alcotest.test_case "an array member cannot shadow a root edit" `Quick
+            test_a_table_array_member_does_not_own_a_root_edit
         ; Alcotest.test_case "scalar edit preserves comments" `Quick
             test_scalar_edit_preserves_comments
         ; Alcotest.test_case "scalar remove" `Quick test_scalar_remove

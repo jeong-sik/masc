@@ -5755,20 +5755,15 @@ let prompt
          | Ok turn -> usage_of_muse_turn acp_usage turn, Usage_from_muse_journal turn
          | Error err -> without_journal, Usage_unreadable err)
     in
-    (* A Muse prompt's [used] frames are the host's estimate, so its journal
-       says whether it compacted: each [context_compaction_installed] record,
-       and the count its last request left against the session's last count. *)
-    let compacted_if fell = if fell then Compacted else Not_compacted in
+    (* Muse records completed compactions and model usage separately.
+       Its [context_compaction_installed] records decide compaction. *)
+    let compacted_if compacted = if compacted then Compacted else Not_compacted in
     let usage_compaction =
       match usage_source with
       | Usage_from_acp ->
         compacted_if (occupancy_fell ~prior_context_used (List.rev !context_readings))
       | Usage_from_muse_journal turn ->
-        compacted_if
-          (turn.Runtime_muse_session_log.compactions > 0
-           || occupancy_fell
-                ~prior_context_used
-                (List.filter (fun used -> used > 0) (Option.to_list usage.context_used)))
+        compacted_if (turn.Runtime_muse_session_log.compactions > 0)
       | Usage_unreadable err -> Compaction_unknown (Muse_journal_unreadable err)
     in
     (* Kimi Code counts the session once, after the response, so a compaction

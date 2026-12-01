@@ -8166,7 +8166,7 @@ let with_xdg_data_home dir f =
 
 (* One prompt to the mock host. Returns the prompt result and the sessions
    directory the host was told to use. *)
-let run_muse_prompt ~writes_journal ~sends_occupancy =
+let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-muse-usage-" "" in
   let mock_script = Filename.concat tmp "mock_muse.py" in
   let data_home = Filename.concat tmp "data" in
@@ -8208,6 +8208,7 @@ let run_muse_prompt ~writes_journal ~sends_occupancy =
                 client
                 ~session_id:session.session_id
                 ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+                ?prior_context_used
                 ()
             with
             | Ok result -> result, sessions_directory
@@ -8426,7 +8427,7 @@ let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
 ;;
 
 let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
-  let result, _ = run_muse_prompt ~writes_journal:true ~sends_occupancy:true in
+  let result, _ = run_muse_prompt ~writes_journal:true ~sends_occupancy:true () in
   let usage = result.Runtime_acp_client.usage in
   check string "the reply" "pong" result.Runtime_acp_client.text;
   check int "input: two requests and one review" (46670 + 12628)
@@ -8462,7 +8463,13 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
 ;;
 
 let test_muse_prompt_without_occupancy_counts_the_session_from_its_journal () =
-  let result, _ = run_muse_prompt ~writes_journal:true ~sends_occupancy:false in
+  let result, _ =
+    run_muse_prompt ~prior_context_used:30_000 ~writes_journal:true ~sends_occupancy:false ()
+  in
+  (match result.Runtime_acp_client.context_compaction with
+   | Runtime_acp_client.Not_compacted -> ()
+   | Runtime_acp_client.Compacted -> fail "a lower request count does not establish a compaction"
+   | Runtime_acp_client.Compaction_unknown _ -> fail "the Muse journal was readable");
   let usage = result.Runtime_acp_client.usage in
   check (option int)
     "the newest request's counted input plus output, not the input of the whole \
@@ -8475,7 +8482,7 @@ let test_muse_prompt_without_occupancy_counts_the_session_from_its_journal () =
 
 let test_muse_prompt_without_a_journal_keeps_the_prompt_and_says_why () =
   let result, sessions_directory =
-    run_muse_prompt ~writes_journal:false ~sends_occupancy:true
+    run_muse_prompt ~writes_journal:false ~sends_occupancy:true ()
   in
   check string "the reply" "pong" result.Runtime_acp_client.text;
   check int "no token counts are made up" 0

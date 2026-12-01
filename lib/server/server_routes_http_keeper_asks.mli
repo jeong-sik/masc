@@ -24,10 +24,11 @@ val ask_already_answered_response :
 val ask_answer_refusal_response :
   ask_id:string -> Keeper_ask_answer_wake.answer_failure -> Http.Status.t * Yojson.Safe.t
 (** [`Service_unavailable] with [state = "keeper_shutting_down"] while a
-    shutdown holds the Keeper's intake, and [`Internal_server_error] when its
-    queue is unavailable; neither recorded the answer. Store refusals keep
-    their status: [`Not_found], [`Bad_request], [`Conflict], or
-    [`Internal_server_error] for a storage or confirmation failure. Conflicts
+    shutdown holds the Keeper's intake. Queue unavailability and admission
+    failure return [`Internal_server_error]. These three refusals identify the
+    Ask and report [recorded = false]. Other store refusals keep their status:
+    [`Not_found], [`Bad_request], [`Conflict], or [`Internal_server_error]
+    for a storage or confirmation failure. Conflicts
     identify the Ask and its canonical [state], either [answered] or
     [withdrawn]. A withdrawn Ask carries [recorded = false]. *)
 

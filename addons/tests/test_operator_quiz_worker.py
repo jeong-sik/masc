@@ -96,6 +96,37 @@ class Listing(unittest.TestCase):
             worker.flow.listing = lambda: [large, small]
             self.assertEqual(worker.host_requests({}), {"requests": [small]})
 
+    def test_author_delivery_records_an_ask_that_cannot_fit_the_listing(self):
+        sys.path.insert(0, str(SERVER.parent))
+        import server
+
+        prompts = server.f.Prompts("author", "grade")
+        frame_bytes = 2048
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            worker = server.Worker(state, prompts, frame_bytes)
+            observation = {"context": CONTEXT, "binding": BINDING, "sources": []}
+            worker.observe(observation)
+            act = worker.act({"context": CONTEXT, "request_id": "compose",
+                              "action": {"kind": "compose", "questions": 1}})
+            session_id = act["result"]["session_id"]
+            host = FakeHost()
+            host.board = [post(int(time.time()) + 3600, "the ledger records facts")]
+            host.author = answering(lambda payload: first_quote(payload) | {"prompt": "질" * frame_bytes})
+
+            for kind in ("read_records", "exact_output"):
+                (request,) = worker.host_requests({})["requests"]
+                self.assertEqual(request["kind"], kind)
+                self.assertEqual(worker.host_result({"request_id": request["request_id"],
+                                                     "result": host.produce(request)}), {"accepted": True})
+
+            restarted = server.Worker(state, prompts, frame_bytes)
+            self.assertEqual(restarted.host_requests({}), {"requests": []})
+            (row,) = [row for row in restarted.observe(observation)["rows"]
+                      if row["lane_id"] == "quiz/sessions"]
+            self.assertEqual(row["fields"]["failure"],
+                             {"kind": "ask_request_exceeds_frame", "request_id": f"{session_id}-ask"})
+
 
 class WorkerCase(unittest.TestCase):
     def setUp(self):

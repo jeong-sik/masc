@@ -218,7 +218,7 @@ class Worker:
         listed: list[dict] = []
         for request in listing:
             # A request that does not fit with those before it is listed in a
-            # later reply; the author request comes first and fits alone.
+            # later reply. New author and ask requests fit alone.
             if self.listing_bytes(listed + [request]) <= self.max_reply_bytes:
                 listed.append(request)
         return {"requests": listed}

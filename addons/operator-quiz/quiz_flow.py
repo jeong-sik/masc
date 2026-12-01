@@ -28,7 +28,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import quiz_grading as g
 import quiz_log as q
@@ -358,8 +358,8 @@ class Flow:
                                  self._session_reads(session), start)
 
     @staticmethod
-    def _ask(session: q.Session) -> dict:
-        return {"kind": "ask", "request_id": session.ask_id, "questions": [posed.question for posed in session.posed]}
+    def _ask(posed: Sequence[q.Posed]) -> dict:
+        return {"kind": "ask", "request_id": posed[0].ask_id, "questions": [item.question for item in posed]}
 
     def listing(self) -> list[dict]:
         """The writing session's request first, then every open ask. An ask
@@ -377,7 +377,7 @@ class Flow:
         out += [self.requests.read(outstanding.digest) for session in sessions if session.state == "answered"
                 for posed in session.posed
                 if (outstanding := session.outstanding_grade(posed.question_id)) is not None]
-        out += [self._ask(session) for session in sessions if session.state == "asked"]
+        out += [self._ask(session.posed) for session in sessions if session.state == "asked"]
         return out
 
     # -- the author request -------------------------------------------------
@@ -663,7 +663,13 @@ class Flow:
                                                 f"the log cannot keep it: {unreadable}"))
                 continue
             posed.append(event)
-        ending: list[q.Event] = list(posed) if posed else [q.SessionFailed(session.session_id, q.NoQuestionPassed())]
+        ending: list[q.Event]
+        if not posed:
+            ending = [q.SessionFailed(session.session_id, q.NoQuestionPassed())]
+        elif not self.fits(self._ask(posed)):
+            ending = [q.SessionFailed(session.session_id, q.AskRequestExceedsFrame(ask_id))]
+        else:
+            ending = list(posed)
         self.log.append(rejected + ending)
 
     def _deliver_ask(self, session: q.Session, ask_id: str, result: dict) -> None:

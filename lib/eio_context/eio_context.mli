@@ -39,6 +39,10 @@ val get_root_switch_opt : unit -> Eio.Switch.t option
     turn-scoped binding. Use only for work that must survive a single
     keeper turn, such as queued background voice playback. *)
 
+val get_owner_root_switch_opt : unit -> Eio.Switch.t option
+(** The live server root switch when the caller is on its owner domain.
+    Ownership and liveness are evaluated on the same binding. *)
+
 val root_switch_on_current_domain : unit -> bool
 (** [true] iff a root switch is installed and the caller is running on the
     domain that installed it. Eio root-switch fork sites reachable from worker

@@ -162,6 +162,14 @@ let get_root_switch_opt () =
      | () -> Some binding.switch
      | exception _ -> None)  (* cancel-guard-ok: reports on another switch, not on the caller's fiber; every reason check raises means the same thing to someone asking for a switch to fork into *)
 
+let get_owner_root_switch_opt () =
+  match Atomic.get current_sw with
+  | Some { owner_domain; switch; _ }
+    when owner_domain = Domain.self () && Option.is_none (Eio.Switch.get_error switch) ->
+    Some switch
+  | Some _ | None -> None
+;;
+
 let root_switch_on_current_domain () =
   match Atomic.get current_sw with
   | Some binding -> binding.owner_domain = Domain.self ()

@@ -720,7 +720,7 @@ function singleUserOnlyTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sand
       return {
         title: `Prompt · ${keeperId}`,
         description:
-          'Keeper 가 마지막으로 조립한 프롬프트(/api/v1/keepers/:k/last-prompt)와 Provider 요청(/provider-input)은 싱글유저 로컬 세션 전용입니다.',
+          'Keeper 의 턴별 프롬프트 히스토리(/prompt-captures, /prompt-capture, /prompt-diff)와 Provider 요청(/provider-input)은 싱글유저 로컬 세션 전용입니다.',
         secondary: null,
       }
   }

@@ -1,9 +1,10 @@
+import './keeper-prompt-tab.css'
 import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 /**
  * On-demand Debug Companion pane (`⌘.`)
  * with 4 tabs:
  * 1. `Trace`: Turn/Tool Gantt Waterfall (`/turn-records?limit=60`), paginated `/tool-calls?limit=50`, `/raw-traces` + `/raw-trace`
- * 2. `Context`: 60-turn `uPlot` Context Fill chart + compaction epoch markers + 4-segment Prompt Cache SVG bar + `/last-prompt` & `/provider-input` + `Checkpoints / Clear / Reset`
+ * 2. `Context`: 60-turn `uPlot` Context Fill chart + compaction epoch markers + 4-segment Prompt Cache SVG bar + per-turn `/prompt-captures`, `/prompt-capture` & `/provider-input` + `Checkpoints / Clear / Reset`
  * 3. `Memory`: Quick `memory-facts` + `memory-journal` + `memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
  * 4. `Config Diff`: Quick Keeper CAS schema dry-run diff
  */
@@ -39,7 +40,6 @@ import {
 import {
   clearKeeperHistoryAction,
   fetchKeeperCheckpointsApi,
-  fetchKeeperLastPromptApi,
   fetchKeeperMemoryFactsApi,
   fetchKeeperMemoryJournalApi,
   fetchKeeperMemoryOsInternalsApi,
@@ -52,6 +52,7 @@ import {
   recordedToolOutcomeTone,
   resetKeeperAction,
 } from './keepers-api'
+import { fetchKeeperPromptCaptureApi, fetchKeeperPromptCapturesApi } from './keeper-prompt-api'
 import type {
   CheckpointInventoryData,
   DebugCompanionTab,
@@ -60,7 +61,7 @@ import type {
   KeeperToolCallsData,
   RawTraceTurnItem,
 } from './types'
-import type { PromptCapture } from './prompt-capture-wire'
+import type { PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
 import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 
 export type PromptCacheSegments = {
@@ -169,9 +170,11 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   const [rawTracePage, setRawTracePage] = useState<Record<string, unknown> | null>(null)
   const [traceError, setTraceError] = useState<string | null>(null)
 
-  // Context state
-  const [lastPrompt, setLastPrompt] = useState<PromptCapture | null>(null)
-  const [providerInput, setProviderInput] = useState<ProviderInputSnapshot | null>(null)
+  // Context state — `selectedTurnRef` holds explicit user selection only (`null` follows latest).
+  const [promptIndex, setPromptIndex] = useState<readonly PromptCaptureIndexEntry[]>([])
+  const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(null)
+  const [lastPrompt, setLastPrompt] = useState<{ readonly turnRef: string; readonly value: PromptCapture } | null>(null)
+  const [providerInput, setProviderInput] = useState<{ readonly turnRef: string; readonly value: ProviderInputSnapshot } | null>(null)
   const [checkpoints, setCheckpoints] = useState<CheckpointInventoryData | null>(null)
   const [compactionEpochs, setCompactionEpochs] = useState<number | null>(null)
   const [contextStatus, setContextStatus] = useState<string | null>(null)
@@ -201,13 +204,16 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const traceSeqRef = useRef(0)
   const contextSeqRef = useRef(0)
+  const turnArtifactSeqRef = useRef(0)
   const memorySeqRef = useRef(0)
   const cfgSeqRef = useRef(0)
   const mountedRef = useRef(true)
   const activeKeeperRef = useRef(keeperName)
   const cfgFieldKeyRef = useRef(cfgFieldKey)
+  const selectedTurnRefRef = useRef(selectedTurnRef)
   activeKeeperRef.current = keeperName
   cfgFieldKeyRef.current = cfgFieldKey
+  selectedTurnRefRef.current = selectedTurnRef
 
   useEffect(() => {
     mountedRef.current = true
@@ -219,14 +225,18 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   useEffect(() => {
     traceSeqRef.current += 1
     contextSeqRef.current += 1
+    turnArtifactSeqRef.current += 1
     memorySeqRef.current += 1
     cfgSeqRef.current += 1
     cfgFieldKeyRef.current = ''
+    selectedTurnRefRef.current = null
     setTurns(null)
     setToolCalls(null)
     setRawTraces([])
     setRawTracePage(null)
     setTraceError(null)
+    setPromptIndex([])
+    setSelectedTurnRef(null)
     setLastPrompt(null)
     setProviderInput(null)
     setCheckpoints(null)
@@ -283,6 +293,44 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     if (errs.length > 0) setTraceError(errs.join(' · '))
   }, [keeperName])
 
+  const loadTurnArtifacts = useCallback(async (targetTurnRef: string, hasCapture: boolean, artifactSeq: number, startEpoch: number) => {
+    const cur = authSession.peek()
+    if (!isSingleUserMember(cur) || isAdminLockedForSession('admin', cur)) return
+    setLastPrompt((prev) => (prev?.turnRef === targetTurnRef ? prev : null))
+    setProviderInput((prev) => (prev?.turnRef === targetTurnRef ? prev : null))
+    const [capRes, piRes] = await Promise.all([
+      hasCapture ? fetchKeeperPromptCaptureApi(keeperName, targetTurnRef) : Promise.resolve(null),
+      fetchKeeperProviderInputApi(keeperName, targetTurnRef),
+    ])
+    if (
+      !mountedRef.current
+      || artifactSeq !== turnArtifactSeqRef.current
+      || activeKeeperRef.current !== keeperName
+      || !isEpochCurrent(startEpoch)
+      || isAdminLockedForSession('admin', authSession.peek())
+    ) return
+    const errs: string[] = []
+    if (capRes === null) {
+      setLastPrompt(null)
+    } else if (capRes.ok) {
+      setLastPrompt({ turnRef: targetTurnRef, value: capRes.value })
+    } else if (capRes.error.kind === 'not_found') {
+      setLastPrompt(null)
+    } else {
+      setLastPrompt(null)
+      errs.push(`프롬프트 캡처: ${capRes.error.message}`)
+    }
+    if (piRes.ok) {
+      setProviderInput({ turnRef: targetTurnRef, value: piRes.value })
+    } else if (piRes.error.kind === 'not_found') {
+      setProviderInput(null)
+    } else {
+      setProviderInput(null)
+      errs.push(`Provider 입력: ${piRes.error.message}`)
+    }
+    if (errs.length > 0) setContextError((prev) => (prev ? `${prev} · ${errs.join(' · ')}` : errs.join(' · ')))
+  }, [keeperName])
+
   const loadContext = useCallback(async () => {
     const cur = authSession.peek()
     if (!isSingleUserMember(cur)) return
@@ -293,33 +341,30 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     const startEpoch = currentSessionEpoch()
     setContextError(null)
     const trPromise = allowTokenRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
-    const lpPromise = allowAdmin ? fetchKeeperLastPromptApi(keeperName) : Promise.resolve(null)
+    const idxPromise = allowAdmin ? fetchKeeperPromptCapturesApi(keeperName, 60) : Promise.resolve(null)
     const cpPromise = allowAdmin ? fetchKeeperCheckpointsApi(keeperName) : Promise.resolve(null)
     const osPromise = allowTokenRead ? fetchKeeperMemoryOsInternalsApi(keeperName) : Promise.resolve(null)
-    const [tr, lp, cp, os] = await Promise.all([trPromise, lpPromise, cpPromise, osPromise])
+    const [tr, idx, cp, os] = await Promise.all([trPromise, idxPromise, cpPromise, osPromise])
     if (!mountedRef.current || seq !== contextSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch)) return
     const errs: string[] = []
+    let latestRecordRef: string | null = null
     if (allowTokenRead && tr && canUseSingleUserTokenRead(authSession.peek())) {
       if (tr.ok) {
         setTurns(tr.value)
-        const latestTurnRef = tr.value.entries[0]?.record.turn_ref
-        if (allowAdmin && latestTurnRef && !isAdminLockedForSession('admin', authSession.peek())) {
-          const pi = await fetchKeeperProviderInputApi(keeperName, latestTurnRef)
-          if (!mountedRef.current || seq !== contextSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch) || isAdminLockedForSession('admin', authSession.peek())) return
-          if (pi.ok) setProviderInput(pi.value)
-          else errs.push(`Provider 입력: ${pi.error.message}`)
-        } else {
-          setProviderInput(null)
-        }
+        latestRecordRef = tr.value.entries[0]?.record.turn_ref ?? null
       } else {
         errs.push(`턴 기록: ${tr.error.message}`)
       }
-    } else {
-      setProviderInput(null)
     }
-    if (allowAdmin && lp && !isAdminLockedForSession('admin', authSession.peek())) {
-      if (lp.ok) setLastPrompt(lp.value)
-      else errs.push(`최근 프롬프트: ${lp.error.message}`)
+    let capturedEntries: readonly PromptCaptureIndexEntry[] = []
+    if (allowAdmin && idx && !isAdminLockedForSession('admin', authSession.peek())) {
+      if (idx.ok) {
+        capturedEntries = idx.value.entries
+        setPromptIndex(capturedEntries)
+      } else {
+        setPromptIndex([])
+        errs.push(`프롬프트 히스토리: ${idx.error.message}`)
+      }
     }
     if (allowAdmin && cp && !isAdminLockedForSession('admin', authSession.peek())) {
       if (cp.ok) setCheckpoints(cp.value)
@@ -330,7 +375,45 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       else errs.push(`Memory OS: ${os.error.message}`)
     }
     if (errs.length > 0) setContextError(errs.join(' · '))
-  }, [keeperName])
+
+    if (allowAdmin && !isAdminLockedForSession('admin', authSession.peek())) {
+      const requestedRef = selectedTurnRefRef.current
+      const capturedRefs = new Set(capturedEntries.map((e) => e.turn_ref))
+      const validRequested =
+        requestedRef !== null
+        && (capturedRefs.has(requestedRef) || (tr !== null && tr.ok && tr.value.entries.some((e) => e.record.turn_ref === requestedRef)))
+      if (requestedRef !== null && !validRequested) {
+        selectedTurnRefRef.current = null
+        setSelectedTurnRef(null)
+      }
+      const targetTurnRef = validRequested
+        ? requestedRef
+        : (capturedEntries[0]?.turn_ref ?? latestRecordRef)
+      const artifactSeq = ++turnArtifactSeqRef.current
+      if (targetTurnRef !== null) {
+        await loadTurnArtifacts(targetTurnRef, capturedRefs.has(targetTurnRef), artifactSeq, startEpoch)
+      } else {
+        setLastPrompt(null)
+        setProviderInput(null)
+      }
+    } else {
+      turnArtifactSeqRef.current += 1
+      setLastPrompt(null)
+      setProviderInput(null)
+    }
+  }, [keeperName, loadTurnArtifacts])
+
+  const handleSelectTurn = useCallback((turnRef: string) => {
+    selectedTurnRefRef.current = turnRef
+    setSelectedTurnRef(turnRef)
+    setContextError(null)
+    setLastPrompt(null)
+    setProviderInput(null)
+    const artifactSeq = ++turnArtifactSeqRef.current
+    const startEpoch = currentSessionEpoch()
+    const hasCapture = promptIndex.some((e) => e.turn_ref === turnRef)
+    void loadTurnArtifacts(turnRef, hasCapture, artifactSeq, startEpoch)
+  }, [loadTurnArtifacts, promptIndex])
 
   const loadMemory = useCallback(async () => {
     const cur = authSession.peek()
@@ -391,10 +474,14 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     if (!canAdminDebug) {
       traceSeqRef.current += 1
       contextSeqRef.current += 1
+      turnArtifactSeqRef.current += 1
       memorySeqRef.current += 1
+      selectedTurnRefRef.current = null
+      setSelectedTurnRef(null)
       setToolCalls(null)
       setRawTraces([])
       setRawTracePage(null)
+      setPromptIndex([])
       setLastPrompt(null)
       setProviderInput(null)
       setCheckpoints(null)
@@ -432,7 +519,40 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   )
 
   const ctxChart = useMemo(() => buildContextFillSeries(turnRecords), [turnRecords])
-  const cacheSegs = useMemo(() => computePromptCacheSegments(turnRecords[0] ?? null), [turnRecords])
+  const selectableTurns = useMemo(() => {
+    const map = new Map<string, { readonly turnRef: string; readonly absoluteTurn: number; readonly hasCapture: boolean }>()
+    for (const e of promptIndex) {
+      map.set(e.turn_ref, { turnRef: e.turn_ref, absoluteTurn: e.absolute_turn, hasCapture: true })
+    }
+    for (const r of turnRecords) {
+      if (!map.has(r.turn_ref)) {
+        map.set(r.turn_ref, { turnRef: r.turn_ref, absoluteTurn: r.absolute_turn, hasCapture: false })
+      }
+    }
+    return [...map.values()].sort((a, b) => b.absoluteTurn - a.absoluteTurn)
+  }, [promptIndex, turnRecords])
+  const effectiveTurnRef = useMemo(() => {
+    if (selectedTurnRef !== null && selectableTurns.some((t) => t.turnRef === selectedTurnRef)) {
+      return selectedTurnRef
+    }
+    return promptIndex[0]?.turn_ref ?? turnRecords[0]?.turn_ref ?? null
+  }, [selectedTurnRef, selectableTurns, promptIndex, turnRecords])
+  const selectedTurnRecord = useMemo(() => {
+    if (effectiveTurnRef !== null) {
+      const match = turnRecords.find((r) => r.turn_ref === effectiveTurnRef)
+      if (match) return match
+    }
+    return turnRecords[0] ?? null
+  }, [turnRecords, effectiveTurnRef])
+  const cacheSegs = useMemo(() => computePromptCacheSegments(selectedTurnRecord), [selectedTurnRecord])
+  const visiblePrompt =
+    lastPrompt !== null && effectiveTurnRef !== null && lastPrompt.turnRef === effectiveTurnRef
+      ? lastPrompt.value
+      : null
+  const visibleProviderInput =
+    providerInput !== null && effectiveTurnRef !== null && providerInput.turnRef === effectiveTurnRef
+      ? providerInput.value
+      : null
 
   const handleOpenRawTrace = async (file: string) => {
     const cur = authSession.peek()
@@ -470,6 +590,8 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       return
     }
     setContextStatus('컨텍스트가 초기화되었습니다.')
+    selectedTurnRefRef.current = null
+    setSelectedTurnRef(null)
     void loadContext()
     props.onMutated?.()
   }
@@ -487,6 +609,8 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       return
     }
     setContextStatus('Keeper 리셋이 완료되었습니다.')
+    selectedTurnRefRef.current = null
+    setSelectedTurnRef(null)
     void loadContext()
     props.onMutated?.()
   }
@@ -597,8 +721,17 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                 : turnRecords.slice(0, 14).map((r) => {
                   const totalPct = Math.max(2, Math.min(100, Math.round(((r.request_latency_ms ?? 0) / maxLatencyMs) * 100)))
                   const ttfrcPct = Math.max(1, Math.min(totalPct, Math.round(((r.ttfrc_ms ?? 0) / maxLatencyMs) * 100)))
+                  const isTurnSelected = effectiveTurnRef === r.turn_ref
                   return html`
-                    <div key=${r.turn_ref || r.absolute_turn} class="kp-kv-box">
+                    <button
+                      key=${r.turn_ref || r.absolute_turn}
+                      type="button"
+                      class=${`kp-kv-box kpt-companion-turn-btn ${isTurnSelected ? 'is-selected' : ''}`}
+                      onClick=${() => {
+                        handleSelectTurn(r.turn_ref)
+                        setTab('context')
+                      }}
+                    >
                       <div class="kp-card-head">
                         <span class="kp-roster-name">#${r.absolute_turn} · ${r.turn_kind}</span>
                         <span class="kp-roster-sub tnum">
@@ -610,7 +743,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                         <rect x="0" y="1" width=${totalPct} height="8" class="kp-gantt-total" />
                         <rect x="0" y="1" width=${ttfrcPct} height="8" class="kp-gantt-ttfrc" />
                       </svg>
-                    </div>
+                    </button>
                   `
                 })}
           </div>
@@ -717,12 +850,12 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                 <!-- 4-segment Prompt Cache SVG stacked bar (zero inline style) -->
                 <div class="kp-card">
                   <div class="kp-card-head">
-                    <h3>Prompt Cache (4-Segment)</h3>
+                    <h3>Prompt Cache (4-Segment)${selectedTurnRecord ? ` · #${selectedTurnRecord.absolute_turn}` : ''}</h3>
                     <span class="kp-pill" data-tone=${cacheSegs.cacheHitPct !== null ? 'ok' : 'muted'}>
                       Hit ${cacheSegs.cacheHitPct !== null ? `${cacheSegs.cacheHitPct}%` : '미상'}
                     </span>
                   </div>
-                  <div class="kp-roster-sub">사용량 범위: ${USAGE_SCOPE_LABELS[turnRecords[0]?.usage_scope ?? 'unavailable']}</div>
+                  <div class="kp-roster-sub">사용량 범위: ${USAGE_SCOPE_LABELS[selectedTurnRecord?.usage_scope ?? 'unavailable']}</div>
                   ${cacheBarKnown
                     ? html`<svg class="kp-svg-bar" viewBox="0 0 100 12" preserveAspectRatio="none" aria-label="프롬프트 캐시 4구간 막대">
                     <rect x="0" y="0" width="100" height="12" class="kp-seg-bg" />
@@ -755,33 +888,48 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
           <div class="kp-card">
             <div class="kp-card-head">
-              <h3>Last Prompt & Provider Input</h3>
+              <h3>Prompt History & Provider Input</h3>
             </div>
             ${!canAdminDebug
               ? html`<div class="kp-empty" data-testid="companion-last-prompt-admin-locked" role="status">최근 프롬프트 및 Provider 입력 조회는 관리자 전용입니다.</div>`
               : html`
-                  ${lastPrompt
+                  ${selectableTurns.length > 0 && html`
+                    <select
+                      class="kp-input"
+                      data-testid="companion-turn-select"
+                      aria-label="검사할 턴 선택"
+                      value=${effectiveTurnRef ?? selectableTurns[0]!.turnRef}
+                      onChange=${(e: Event) => handleSelectTurn((e.currentTarget as HTMLSelectElement).value)}
+                    >
+                      ${selectableTurns.map((item) => html`
+                        <option key=${item.turnRef} value=${item.turnRef}>
+                          Turn #${item.absoluteTurn} (${item.turnRef})${item.hasCapture ? '' : ' · 캡처 없음'}
+                        </option>
+                      `)}
+                    </select>
+                  `}
+                  ${visiblePrompt
                     ? html`
-                        <div class="kp-roster-sub">
-                          Turn #${lastPrompt.absolute_turn} · ${lastPrompt.assembled_bytes.toLocaleString('en-US')} bytes · ${lastPrompt.blocks.length} blocks
+                        <div class="kp-roster-sub" data-testid="companion-prompt-summary">
+                          Turn #${visiblePrompt.absolute_turn} · ${visiblePrompt.assembled_bytes.toLocaleString('en-US')} bytes · ${visiblePrompt.blocks.length} blocks
                         </div>
                         <button
                           type="button"
                           class="btn-ghost"
                           onClick=${() => props.onInspect({
-                            title: `Last Prompt #${lastPrompt.absolute_turn}`,
+                            title: `Prompt Capture #${visiblePrompt.absolute_turn}`,
                             subtitle: keeperName,
                             kind: 'last_prompt',
-                            data: lastPrompt,
+                            data: visiblePrompt,
                           })}
                         >
-                          Last Prompt 전체 검사
+                          Prompt #${visiblePrompt.absolute_turn} 전체 검사
                         </button>
                       `
-                    : html`<div class="kp-empty">캡처된 프롬프트 없음</div>`}
-                  ${providerInput && html`
-                    <div class="kp-roster-sub">
-                      Provider Input: ${providerInput.wire.provider}/${providerInput.wire.model} (${providerInput.parts.length} parts · ${providerInput.wire.bodyBytes.toLocaleString('en-US')} B)
+                    : html`<div class="kp-empty">선택한 턴의 프롬프트 캡처 없음</div>`}
+                  ${visibleProviderInput && html`
+                    <div class="kp-roster-sub" data-testid="companion-provider-summary">
+                      Provider Input: ${visibleProviderInput.wire.provider}/${visibleProviderInput.wire.model} (${visibleProviderInput.parts.length} parts · ${visibleProviderInput.wire.bodyBytes.toLocaleString('en-US')} B)
                     </div>
                   `}
                 `}

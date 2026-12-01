@@ -185,11 +185,7 @@ let append_settled_failures_once ~base_dir ~keeper_name failures =
               | Some (_, row_id) ->
                 loop added ((tag, Ok (Already_present { row_id })) :: results) additions rest
               | None ->
-                (match
-                   find_indexed_provenance
-                     index
-                     ~provenance:{ Keeper_chat_delivery_identity.delivery_key; transcript_slot }
-                 with
+                (match find_indexed_settled_failure index ~delivery_key with
                  | Error detail -> loop added ((tag, Error detail) :: results) additions rest
                  | Ok (Some row_id) ->
                    loop added ((tag, Ok (Already_present { row_id })) :: results) additions rest

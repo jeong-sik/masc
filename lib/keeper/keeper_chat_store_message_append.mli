@@ -7,7 +7,8 @@
     [terminal_row] says which: a [Reply] is an assistant row in the
     [Terminal_result] slot, a [Failed_request] is a failed-request row in the
     same slot, and a [Settled_failure] is a failed-request row in its own
-    slot. [append_assistant_message_once], [append_request_failure_once] and
+    slot unless the delivery already has a terminal failure.
+    [append_assistant_message_once], [append_request_failure_once] and
     [append_settled_failure_once] are fixed to one of the three.
     [append_settled_failures_once] appends a list of failures, each a
     [Settled_failure.t], against one read of the transcript.

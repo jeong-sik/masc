@@ -56,3 +56,11 @@ val find_indexed_provenance :
   provenance_index ->
   provenance:Keeper_chat_delivery_identity.delivery_provenance ->
   (string option, string) result
+
+val find_indexed_settled_failure :
+  provenance_index ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  (string option, string) result
+(** Find an existing settlement row or the delivery's detailed terminal
+    failure. An assistant terminal row still needs its own settlement row.
+    Uses the same quarantine and slot-owner checks as the exact lookup. *)

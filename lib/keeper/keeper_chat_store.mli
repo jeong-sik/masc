@@ -478,9 +478,9 @@ val append_settled_failure_once :
   ?failure_kind:Keeper_request_failure.Failure_kind.t ->
   ?turn_ref:Ids.Turn_ref.t ->
   route:Row_route.t Lazy.t -> unit -> (append_once_result, string) result
-(** Append the Owner's immutable failure under [Settled_failure]. This does
-    not replace an earlier assistant result: a host rejection after output
-    was delivered is a distinct fact, and cannot reuse that result's slot. *)
+(** Record the Owner's failure under [Settled_failure], or reuse an existing
+    failed [Terminal_result] for the same delivery. An earlier assistant
+    result remains visible alongside its own settlement row. *)
 
 module Settled_failure : sig
   type t =

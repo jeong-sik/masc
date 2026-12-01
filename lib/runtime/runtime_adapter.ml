@@ -540,6 +540,57 @@ let stated_capabilities_over
   }
 ;;
 
+(** Keys of a [capabilities] block for a model the catalog knows that the
+    adapter does not read for that model (#37435), TOML spellings. Catalog
+    facts live only on the catalog row, so these names are ignored in the
+    catalogued-model branch; the wire preset branches inside
+    [declared_capabilities_override_of_model_spec] read them. The sampling
+    allowances ([supports-top-k], [supports-min-p]) are excluded: the TOML
+    loader requires them when [top-k] / [min-p] is set, so they are not
+    ignored lines. [anthropic-thinking-control] is refused there instead and
+    is not named here. *)
+let dropped_capability_key_names (caps : Runtime_schema.model_capabilities) : string list =
+  let declared name = function Some _ -> Some name | None -> None in
+  [
+    declared "supports-tool-choice" caps.supports_tool_choice;
+    declared "supports-required-tool-choice" caps.supports_required_tool_choice;
+    declared "supports-named-tool-choice" caps.supports_named_tool_choice;
+    declared "supports-parallel-tool-calls" caps.supports_parallel_tool_calls;
+    declared "supports-response-format-json" caps.supports_response_format_json;
+    declared "supports-structured-output" caps.supports_structured_output;
+    declared "supports-system-prompt" caps.supports_system_prompt;
+    declared "supports-assistant-prefill" caps.supports_assistant_prefill;
+    declared "supports-prompt-caching" caps.supports_prompt_caching;
+    declared "supports-seed" caps.supports_seed;
+    declared "emits-usage-tokens" caps.emits_usage_tokens;
+  ]
+  |> List.filter_map Fun.id
+;;
+
+(* One boot warning per process per (model, dropped key set). The adapter is
+   called from provider construction paths that can run on multiple domains,
+   so the set is guarded. *)
+let dropped_capability_warn_state : (string * string, unit) Hashtbl.t = Hashtbl.create 16
+let dropped_capability_warn_mutex : Mutex.t = Mutex.create ()
+
+let warn_for_dropped_model_capabilities ~(model_name : string) (caps : Runtime_schema.model_capabilities) =
+  let dropped = dropped_capability_key_names caps in
+  if dropped <> [] then
+    let key = (model_name, String.concat "," dropped) in
+    Mutex.lock dropped_capability_warn_mutex;
+    let first_time = not (Hashtbl.mem dropped_capability_warn_state key) in
+    if first_time then Hashtbl.replace dropped_capability_warn_state key ();
+    Mutex.unlock dropped_capability_warn_mutex;
+    if first_time then
+      Log.Misc.warn
+        "[models.%s.capabilities] declares %s, but the AGENT_CORE embedded catalog \
+         row decides model facts; these lines are ignored for the catalogued \
+         model. To change this deployment, replace the catalog with \
+         AGENT_CORE_MODEL_CATALOG."
+        model_name
+        (String.concat ", " dropped)
+;;
+
 (** A runtime [api-name] is an opaque deployment string, not automatically an
     AGENT_CORE catalog model. When no model row answers for the provider/model
     pair, project the complete typed runtime declaration into the
@@ -561,6 +612,7 @@ let declared_capabilities_override_of_model_spec
     (match spec.capabilities with
      | None -> None
      | Some runtime_caps ->
+       warn_for_dropped_model_capabilities ~model_name:spec.id runtime_caps;
        let eff_image_input =
          Option.value runtime_caps.supports_image_input ~default:catalog_caps.supports_image_input
        in

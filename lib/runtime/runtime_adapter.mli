@@ -19,6 +19,10 @@ val default_http_request_path :
     next to [api_key]. Matching is case-insensitive on the trimmed key. *)
 val is_auth_header_key : string -> bool
 
+(** TOML spellings of [capabilities] keys a catalogued model does not read
+    from its deployment block (#37435), in declared order. *)
+val dropped_capability_key_names : Runtime_schema.model_capabilities -> string list
+
 val http_protocol_metadata : Runtime_schema.provider ->
   ((Llm_provider.Provider_config.provider_kind * string), string) result
 (** Resolve the actual HTTP kind and request path without a model or credential. *)

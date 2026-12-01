@@ -2141,6 +2141,345 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   ()
 
+let test_pure_multi_node_adapters () =
+  let facts : Wire_knowledge.keeper_memory_facts =
+    {
+      keeper = "alpha";
+      ordinary =
+        Wire_knowledge.Memory_store_present
+          {
+            revision = 7;
+            snapshot_sha256 = "sha7";
+            updated_at_unix = 1_700_000_700.0;
+            facts =
+              [
+                {
+                  Wire_knowledge.memory_id = "f-obs";
+                  claim = "Observed constraint";
+                  category = Wire_knowledge.Cat_constraint;
+                  origin = Wire_knowledge.Origin_authored;
+                  basis = Wire_knowledge.Basis_observed;
+                  first_seen_unix = 1_700_000_100.0;
+                  last_seen_unix = 1_700_000_200.0;
+                  merged_from = [ "f-raw-a" ];
+                  events =
+                    {
+                      retrieval = Wire_knowledge.Never_retrieved;
+                      retracted_count = 0;
+                      revised_from = [];
+                    };
+                };
+                {
+                  Wire_knowledge.memory_id = "f-drv";
+                  claim = "Derived lesson";
+                  category = Wire_knowledge.Cat_lesson;
+                  origin = Wire_knowledge.Origin_authored;
+                  basis =
+                    Wire_knowledge.Basis_derived
+                      [ { rule_id = "r-1"; premise_ids = [ "f-obs" ] } ];
+                  first_seen_unix = 1_700_000_200.0;
+                  last_seen_unix = 1_700_000_300.0;
+                  merged_from = [];
+                  events =
+                    {
+                      retrieval =
+                        Wire_knowledge.Retrieved
+                          {
+                            count = 3;
+                            distinct_days = 2;
+                            last_at_unix = 1_700_000_300.0;
+                          };
+                      retracted_count = 0;
+                      revised_from = [ "f-old" ];
+                    };
+                };
+                {
+                  Wire_knowledge.memory_id = "f-c2";
+                  claim = "Second constraint";
+                  category = Wire_knowledge.Cat_constraint;
+                  origin = Wire_knowledge.Origin_injected;
+                  basis = Wire_knowledge.Basis_observed;
+                  first_seen_unix = 1_700_000_150.0;
+                  last_seen_unix = 1_700_000_250.0;
+                  merged_from = [];
+                  events =
+                    {
+                      retrieval = Wire_knowledge.Never_retrieved;
+                      retracted_count = 0;
+                      revised_from = [];
+                    };
+                };
+              ];
+            support_invalidations =
+              [
+                {
+                  memory_id = "f-inv";
+                  claim = "Invalidated derived";
+                  basis = Wire_knowledge.Basis_observed;
+                  missing_premise_ids = [ "f-missing" ];
+                };
+              ];
+          };
+      source_bound = Wire_knowledge.Memory_store_absent;
+      events_unreadable_lines = 0;
+      events_read_error = None;
+    }
+  in
+  let internals : Wire_knowledge.memory_os_internals =
+    {
+      keeper = "alpha";
+      compaction =
+        {
+          present = false;
+          epoch_count = 0;
+          archived_turns_count = 0;
+          anchor_bytes = 0;
+          latest_epoch_id = None;
+          covers_through_turn = None;
+          archived_epochs_through = None;
+          observations_count = None;
+          read_error = None;
+        };
+      canonical_turns =
+        {
+          present = false;
+          turn_count = 0;
+          latest_turn_id = None;
+          latest_runtime_kind = None;
+          latest_runtime_id = None;
+          compaction_watermark_seq = None;
+          compaction_watermark_epoch = None;
+          history_resets_count = 0;
+          latest_reset_at_unix = None;
+          read_error = None;
+        };
+      memory_digest =
+        {
+          present = false;
+          revision = None;
+          digest_sha256 = None;
+          bytes = 0;
+          fact_count = 0;
+          derived_count = 0;
+        };
+      librarian_molt =
+        {
+          writer_kind = "idle";
+          writer_state = Some "idle";
+          pending_molt_kind = Some "molt";
+          pending_molt_categories = [ "constraint" ];
+          available_act_tokens = [];
+        };
+    }
+  in
+  (* Wrong keeper rejected *)
+  check bool "category_graph_of_facts rejects mismatched keeper" true
+    (Option.is_none
+       (Memory_diagram.category_graph_of_facts ~keeper:"beta" ~facts ()));
+  let cg =
+    Option.get
+      (Memory_diagram.category_graph_of_facts ~keeper:"alpha" ~facts ~internals
+         ~focus_id:"f-drv" ())
+  in
+  check int "2 category clusters" 2 (List.length cg.clusters);
+  check bool "constraint cluster marked pending_molt" true
+    (List.exists
+       (fun (c : Memory_lineage.category_cluster) ->
+         String.equal c.category "constraint" && c.pending_molt)
+       cg.clusters);
+  check bool "derives, revises, merges, and invalidation edges extracted" true
+    (List.length cg.edges >= 4);
+
+  (* Category buckets sorted descending by total with observed/derived split *)
+  let buckets =
+    Memory_diagram.category_buckets_of_facts ~keeper:"alpha" ~facts ~internals ()
+  in
+  (match buckets with
+  | [ b0; b1 ] ->
+      check string "top bucket is constraint" "constraint" b0.category;
+      check int "constraint observed=2" 2 b0.observed;
+      check int "constraint derived=0" 0 b0.derived;
+      check bool "constraint pending_molt=true" true b0.pending_molt;
+      check string "second bucket is lesson" "lesson" b1.category;
+      check int "lesson derived=1" 1 b1.derived;
+      check bool "lesson pending_molt=false" false b1.pending_molt
+  | [] | [ _ ] | _ :: _ :: _ :: _ -> fail "expected exactly 2 category buckets");
+
+  (* Merge activity counts and velocity ticks spanning multi-week history *)
+  let act : Wire_knowledge.keeper_memory_activity =
+    {
+      keeper = "alpha";
+      limit = 50;
+      journal_lines = 5;
+      undecodable_lines = 0;
+      events =
+        [
+          mk_ev ~id:"e1" ~rev:10 ~ts:1_700_000_100.0
+            ~kind:Wire_knowledge.Activity_created ();
+          mk_ev ~id:"e2" ~rev:11 ~ts:1_700_600_200.0
+            ~kind:Wire_knowledge.Activity_absorbed ();
+          mk_ev ~id:"e3" ~rev:11 ~ts:1_700_600_210.0
+            ~kind:Wire_knowledge.Activity_revised ();
+          mk_ev ~id:"e4" ~rev:12 ~ts:1_701_800_300.0
+            ~kind:Wire_knowledge.Activity_retracted ();
+          mk_ev ~id:"e-bad-ts" ~rev:99 ~ts:0.0
+            ~kind:Wire_knowledge.Activity_removed ();
+        ];
+      notes = [];
+    }
+  in
+  let counts = Memory_diagram.merge_counts_of_activity act in
+  check int "created=1" 1 counts.created;
+  check int "absorbed=1" 1 counts.absorbed;
+  check int "revised=1" 1 counts.revised;
+  check int "retracted=1" 1 counts.retracted;
+  check int "removed=1" 1 counts.removed;
+  let vel = Memory_diagram.merge_velocity_of_activity act in
+  check int "3 valid-timestamp revisions in velocity ticks" 3
+    (List.length vel.ticks);
+  (match vel.window with
+  | Memory_flow.Window_revs { from_rev; to_rev } ->
+      check int "velocity window from_rev=10" 10 from_rev;
+      check int "velocity window to_rev=12" 12 to_rev
+  | Memory_flow.Window_24h | Memory_flow.Window_7d | Memory_flow.Window_30d ->
+      fail "expected merge_velocity_of_activity to derive Window_revs from ticks");
+  let r11 =
+    List.find (fun (t : Memory_flow.merge_tick) -> Int.equal t.rev 11) vel.ticks
+  in
+  check int "rev 11 consolidated=2" 2 r11.consolidated;
+  check int "rev 11 removed_or_invalidated=0" 0 r11.removed_or_invalidated;
+  let r12 =
+    List.find (fun (t : Memory_flow.merge_tick) -> Int.equal t.rev 12) vel.ticks
+  in
+  check int "rev 12 removed_or_invalidated=1" 1 r12.removed_or_invalidated;
+
+  (* Merge velocity chart build, Dual_mirror_chart eligibility & exact consumed rows *)
+  let built_vel =
+    Memory_flow.build_merge_velocity ~now_unix:1_795_000_000.0 vel
+  in
+  check int "built velocity observed_count matches valid ticks" 3
+    built_vel.observed_count;
+  check (option string) "merge velocity omits unrelated [M] hotkey_hint" None
+    built_vel.spec.hotkey_hint;
+  (match built_vel.spec.kind with
+  | Chart.Spec.Dual_inverted { window; _ } ->
+      check string "Dual_inverted window label matches observed revisions"
+        "r10..r12"
+        (Chart.Time_window.label window);
+      let s_lbl, m_lbl, e_lbl = Chart.Time_window.ticks window in
+      check (triple string string string)
+        "Dual_inverted x-axis ticks match observed revisions"
+        ("r10", "r11", "r12") (s_lbl, m_lbl, e_lbl)
+  | Chart.Spec.Time_series _ | Chart.Spec.Ratio_gauge _
+  | Chart.Spec.Stacked_bar _ ->
+      fail "expected Dual_inverted chart spec for merge velocity");
+  check int "narrow width (< 36) skips velocity chart" 0
+    (Memory_flow.merge_velocity_height_for ~avail_w:35 ~avail_h:20);
+  check int "short height (< 14) skips velocity chart" 0
+    (Memory_flow.merge_velocity_height_for ~avail_w:36 ~avail_h:13);
+  check int "36x14 reserves 6 rows (minimum Dual_mirror_chart)" 6
+    (Memory_flow.merge_velocity_height_for ~avail_w:36 ~avail_h:14);
+  check int "80x15 reserves 7 rows (Dual_mirror_chart with zero hairline)" 7
+    (Memory_flow.merge_velocity_height_for ~avail_w:80 ~avail_h:15);
+  let caps = Presenter.default_capabilities in
+  List.iter
+    (fun (w, h) ->
+      match Chart.Render_mode.resolve ~avail_w:w ~avail_h:h ~caps built_vel.spec with
+      | Chart.Render_mode.Dual_mirror_chart _ -> ()
+      | Chart.Render_mode.Inline_sparkline _
+      | Chart.Render_mode.Numeric_delta_pill
+      | Chart.Render_mode.Full_area_chart _
+      | Chart.Render_mode.Half_block_gauge _ ->
+          fail
+            (Printf.sprintf
+               "expected Dual_mirror_chart at %dx%d for merge velocity" w h))
+    [ (36, 6); (80, 7) ];
+  let grid6 = Cell_grid.create ~cols:80 ~rows:10 in
+  let used6 =
+    Memory_flow.draw_merge_velocity grid6
+      ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:6)
+      ~theme:Theme.default ~caps ~lang:Say.Lang_en ~now_unix:1_795_000_000.0 vel
+  in
+  check int "draw_merge_velocity at 80x6 consumes 6 rows" 6 used6;
+  let grid7 = Cell_grid.create ~cols:80 ~rows:10 in
+  let used7 =
+    Memory_flow.draw_merge_velocity grid7
+      ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:7)
+      ~theme:Theme.default ~caps ~lang:Say.Lang_en ~now_unix:1_795_000_000.0 vel
+  in
+  check int "draw_merge_velocity at 80x7 consumes 7 rows" 7 used7;
+  let grid_narrow = Cell_grid.create ~cols:40 ~rows:10 in
+  let used_spark =
+    Memory_flow.draw_merge_velocity grid_narrow
+      ~rect:(Rect.make ~x:0 ~y:0 ~w:32 ~h:5)
+      ~theme:Theme.default ~caps ~lang:Say.Lang_en ~now_unix:1_795_000_000.0 vel
+  in
+  check int "direct draw_merge_velocity at 32x5 reports exact 2 sparkline rows" 2
+    used_spark;
+  let used_empty =
+    Memory_flow.draw_merge_velocity grid_narrow
+      ~rect:(Rect.make ~x:0 ~y:0 ~w:0 ~h:0)
+      ~theme:Theme.default ~caps ~lang:Say.Lang_en ~now_unix:1_795_000_000.0 vel
+  in
+  check int "empty rect consumes 0 rows" 0 used_empty;
+
+  (* World graph preserves legacy & unknown stages without coercing to World_working *)
+  let wm : Wire_knowledge.world_memory =
+    {
+      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_sha256 = None;
+      claims_count = 2;
+      facts_count = 2;
+      conflicts_count = 0;
+      excluded_count = 0;
+      claims =
+        [
+          {
+            claim_id = "c-cryst";
+            claim = "Legacy crystallized claim";
+            stage = "crystallized";
+            supporting_keepers = [ "alpha" ];
+            support_count = 1;
+            has_source_bound = false;
+            category = None;
+            scope = None;
+          };
+          {
+            claim_id = "c-custom";
+            claim = "Future stage claim";
+            stage = "experimental_v9";
+            supporting_keepers = [ "beta" ];
+            support_count = 1;
+            has_source_bound = false;
+            category = Some "lesson";
+            scope = Some "workspace";
+          };
+        ];
+      edges = [];
+      active_conflicts = [];
+      briefing =
+        {
+          status = Wire_knowledge.Briefing_missing;
+          text = None;
+          source_ids_count = 0;
+          error = None;
+          building_pass = None;
+        };
+      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      ordinary_absence_detail = None;
+    }
+  in
+  let wg = Option.get (Memory_diagram.world_graph_of_world_memory wm) in
+  let find_stage id =
+    (List.find (fun (c : Memory_lineage.world_claim_node) -> String.equal c.claim_id id) wg.claims).stage
+  in
+  check bool "crystallized stage preserved" true
+    (Memory_lineage.equal_world_claim_stage (find_stage "c-cryst")
+       Memory_lineage.World_crystallized);
+  check bool "unknown stage preserved as World_stage_unknown" true
+    (Memory_lineage.equal_world_claim_stage (find_stage "c-custom")
+       (Memory_lineage.World_stage_unknown "experimental_v9"))
+
 let test_dot_without_selected_event_opens_nothing () =
   (* Facts are stored but the journal holds no event to select. [.] then
      opens nothing and asks for nothing, instead of drawing the first
@@ -2264,6 +2603,9 @@ let () =
           test_case
             "Multi-diagram [t] cycle, Pele.Graph/Chart dispatch & World Memory graph"
             `Quick test_multi_diagram_cycle_and_world_graph;
+          test_case
+            "Pure multi-node category, merge velocity & world stage adapters"
+            `Quick test_pure_multi_node_adapters;
           test_case
             "'.' without a selected journal event opens no diagram"
             `Quick test_dot_without_selected_event_opens_nothing;

@@ -426,6 +426,24 @@ type merge_velocity_input = {
   window : window_kind;
 }
 
+let merge_velocity_height_for ~avail_w ~avail_h =
+  if avail_w < 36 then 0
+  else if avail_h >= 15 then 7
+  else if avail_h >= 14 then 6
+  else 0
+
+let used_rows_for_chart_mode ~rect_h = function
+  | Chart.Render_mode.Dual_mirror_chart { half_rows; _ } ->
+      let has_zero_line = (2 * half_rows) + 3 <= rect_h in
+      let plot_end = 1 + (2 * half_rows) + (if has_zero_line then 1 else 0) in
+      if plot_end < rect_h then plot_end + 1
+      else Int.min rect_h plot_end
+  | Chart.Render_mode.Inline_sparkline _ -> Int.min 2 rect_h
+  | Chart.Render_mode.Numeric_delta_pill -> Int.min 1 rect_h
+  | Chart.Render_mode.Full_area_chart _
+  | Chart.Render_mode.Half_block_gauge _ ->
+      rect_h
+
 let build_merge_velocity ~now_unix (inp : merge_velocity_input) : built =
   let mapped_revs =
     List.map
@@ -480,13 +498,13 @@ let build_merge_velocity ~now_unix (inp : merge_velocity_input) : built =
         Chart.Spec.title =
           Say.make ~ko:"병합·정리 추이 ⊕/▼" ~en:"Merge & Prune Velocity ⊕/▼";
         kind;
-        hotkey_hint = Some "[M]";
+        hotkey_hint = None;
       };
   }
 
 let draw_merge_velocity grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang
     ~now_unix inp =
-  if Rect.is_empty rect then ()
+  if Rect.is_empty rect then 0
   else
     let built = build_merge_velocity ~now_unix inp in
     let bg = Color.of_rgb theme.surface_1 in
@@ -497,22 +515,30 @@ let draw_merge_velocity grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang
              ~style:(Typography.structure ~bg ~bold:true theme)
              (Grapheme.truncate_to_width ~max_width:rect.w
                 (Say.resolve lang built.spec.title)));
-        if rect.h >= 2 then
+        if rect.h >= 2 then begin
           ignore
-            (Cell_grid.put_text ~clip:rect grid ~x:rect.x
-               ~y:(rect.y + Int.max 1 (rect.h / 2))
+            (Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:(rect.y + 1)
                ~style:(Typography.whisper ~bg theme)
                (Grapheme.truncate_to_width ~max_width:rect.w
-                  (Say.resolve lang notice)))
+                  (Say.resolve lang notice)));
+          2
+        end
+        else 1
     | 1, Some sub when rect.h >= 3 ->
         let chart_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:(rect.h - 1) in
+        let mode =
+          Chart.draw grid ~rect:chart_r ~theme ~caps ~lang ~show_title:true
+            built.spec
+        in
+        let chart_rows = used_rows_for_chart_mode ~rect_h:chart_r.h mode in
+        let sub_y = rect.y + Int.min (rect.h - 1) chart_rows in
         ignore
-          (Chart.draw grid ~rect:chart_r ~theme ~caps ~lang ~show_title:true
-             built.spec);
-        ignore
-          (Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:(Rect.bottom rect - 1)
+          (Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:sub_y
              ~style:(Typography.whisper ~bg theme)
-             (Grapheme.truncate_to_width ~max_width:rect.w (Say.resolve lang sub)))
+             (Grapheme.truncate_to_width ~max_width:rect.w (Say.resolve lang sub)));
+        sub_y - rect.y + 1
     | _ ->
-        ignore
-          (Chart.draw grid ~rect ~theme ~caps ~lang ~show_title:true built.spec)
+        let mode =
+          Chart.draw grid ~rect ~theme ~caps ~lang ~show_title:true built.spec
+        in
+        used_rows_for_chart_mode ~rect_h:rect.h mode

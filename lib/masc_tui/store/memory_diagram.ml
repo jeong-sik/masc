@@ -335,52 +335,53 @@ let merge_counts_of_activity (activity : Wire_knowledge.keeper_memory_activity)
     }
     activity.events
 
-let flow_window_of_store = function
-  | Knowledge_store.Window_24h -> Memory_flow.Window_24h
-  | Knowledge_store.Window_7d -> Memory_flow.Window_7d
-  | Knowledge_store.Window_30d -> Memory_flow.Window_30d
-  | Knowledge_store.Window_revs { from_rev; to_rev } ->
-      Memory_flow.Window_revs { from_rev; to_rev }
-
-let merge_velocity_of_activity ~window
+let merge_velocity_of_activity
     (activity : Wire_knowledge.keeper_memory_activity) :
     Memory_flow.merge_velocity_input =
   let by_rev : (int, float * int * int) Hashtbl.t = Hashtbl.create 16 in
   let min_ts = ref None in
   let max_ts = ref None in
-  let update_bounds ts =
-    if Float.is_finite ts then begin
-      (match !min_ts with
-      | None -> min_ts := Some ts
-      | Some prev -> if ts < prev then min_ts := Some ts);
-      match !max_ts with
-      | None -> max_ts := Some ts
-      | Some prev -> if ts > prev then max_ts := Some ts
-    end
+  let min_rev = ref None in
+  let max_rev = ref None in
+  let update_bounds ~rev ts =
+    (match !min_ts with
+    | None -> min_ts := Some ts
+    | Some prev -> if ts < prev then min_ts := Some ts);
+    (match !max_ts with
+    | None -> max_ts := Some ts
+    | Some prev -> if ts > prev then max_ts := Some ts);
+    (match !min_rev with
+    | None -> min_rev := Some rev
+    | Some prev -> if rev < prev then min_rev := Some rev);
+    match !max_rev with
+    | None -> max_rev := Some rev
+    | Some prev -> if rev > prev then max_rev := Some rev
   in
   List.iter
     (fun (ev : Wire_knowledge.memory_activity_event) ->
-      update_bounds ev.recorded_at_unix;
-      let prev_ts, prev_cons, prev_rem =
-        match Hashtbl.find_opt by_rev ev.revision with
-        | Some entry -> entry
-        | None -> (ev.recorded_at_unix, 0, 0)
-      in
-      let ts = Float.min prev_ts ev.recorded_at_unix in
-      let cons, rem =
-        match ev.kind with
-        | Wire_knowledge.Activity_revised | Wire_knowledge.Activity_absorbed ->
-            (prev_cons + 1, prev_rem)
-        | Wire_knowledge.Activity_retracted
-        | Wire_knowledge.Activity_removed
-        | Wire_knowledge.Activity_invalidated ->
-            (prev_cons, prev_rem + 1)
-        | Wire_knowledge.Activity_created
-        | Wire_knowledge.Activity_reobserved
-        | Wire_knowledge.Activity_relation_unavailable ->
-            (prev_cons, prev_rem)
-      in
-      Hashtbl.replace by_rev ev.revision (ts, cons, rem))
+      if Float.is_finite ev.recorded_at_unix && ev.recorded_at_unix > 0.0 then begin
+        update_bounds ~rev:ev.revision ev.recorded_at_unix;
+        let prev_ts, prev_cons, prev_rem =
+          match Hashtbl.find_opt by_rev ev.revision with
+          | Some entry -> entry
+          | None -> (ev.recorded_at_unix, 0, 0)
+        in
+        let ts = Float.min prev_ts ev.recorded_at_unix in
+        let cons, rem =
+          match ev.kind with
+          | Wire_knowledge.Activity_revised | Wire_knowledge.Activity_absorbed ->
+              (prev_cons + 1, prev_rem)
+          | Wire_knowledge.Activity_retracted
+          | Wire_knowledge.Activity_removed
+          | Wire_knowledge.Activity_invalidated ->
+              (prev_cons, prev_rem + 1)
+          | Wire_knowledge.Activity_created
+          | Wire_knowledge.Activity_reobserved
+          | Wire_knowledge.Activity_relation_unavailable ->
+              (prev_cons, prev_rem)
+        in
+        Hashtbl.replace by_rev ev.revision (ts, cons, rem)
+      end)
     activity.events;
   let ticks =
     Hashtbl.fold
@@ -392,11 +393,18 @@ let merge_velocity_of_activity ~window
            let tc = Float.compare a.at_unix b.at_unix in
            if tc <> 0 then tc else Int.compare a.rev b.rev)
   in
+  let window =
+    match (!min_rev, !max_rev) with
+    | Some from_rev, Some to_rev ->
+        Memory_flow.Window_revs { from_rev; to_rev }
+    | Some _, None | None, Some _ | None, None ->
+        Memory_flow.Window_revs { from_rev = 0; to_rev = 0 }
+  in
   {
     Memory_flow.ticks;
     from_unix = !min_ts;
     to_unix = !max_ts;
-    window = flow_window_of_store window;
+    window;
   }
 
 let event_references_fact ~memory_id (ev : Wire_knowledge.memory_activity_event)

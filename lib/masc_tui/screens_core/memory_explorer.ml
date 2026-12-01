@@ -644,6 +644,33 @@ let render_evolution_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                    empty_msg)
           end
           else begin
+            if bottom - !y >= 12 && rect.w >= 32 then begin
+              let breakdown_h = Int.min 3 (bottom - !y - 8) in
+              let breakdown_rect =
+                Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:breakdown_h
+              in
+              let used_breakdown =
+                Memory_charts.draw_merge_breakdown grid ~rect:breakdown_rect
+                  ~theme ~caps:default_caps ~lang ~bg
+                  (Memory_diagram.merge_counts_of_activity act)
+              in
+              y := !y + used_breakdown;
+              let vel_h =
+                Memory_flow.merge_velocity_height_for ~avail_w:rect.w
+                  ~avail_h:(bottom - !y)
+              in
+              if vel_h > 0 then begin
+                let vel_input = Memory_diagram.merge_velocity_of_activity act in
+                if List.length vel_input.ticks >= 2 then begin
+                  let vel_rect = Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:vel_h in
+                  let used_vel =
+                    Memory_flow.draw_merge_velocity grid ~rect:vel_rect ~theme
+                      ~caps:default_caps ~lang ~now_unix vel_input
+                  in
+                  y := !y + used_vel
+                end
+              end
+            end;
             let avail_rows = Int.max 1 (bottom - !y) in
             let rows_per_entry = if avail_rows >= 8 then 2 else 1 in
             let visible_entries = Int.max 1 (avail_rows / rows_per_entry) in
@@ -853,6 +880,27 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                    msg)
           end
           else begin
+            if bottom - !y >= 12 && rect.w >= 32 then begin
+              let internals =
+                Observed.to_option
+                  (Knowledge_store.memory_os_internals_for ~keeper k)
+              in
+              let buckets =
+                Memory_diagram.category_buckets_of_facts ~keeper ~facts:mf
+                  ?internals ()
+              in
+              if buckets <> [] then begin
+                let chart_h = Int.min 4 (bottom - !y - 8) in
+                let chart_rect =
+                  Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:chart_h
+                in
+                let used =
+                  Memory_charts.draw_category_distribution grid ~rect:chart_rect
+                    ~theme ~caps:default_caps ~lang ~bg buckets
+                in
+                y := !y + used
+              end
+            end;
             let avail_rows = Int.max 1 (bottom - !y) in
             let rows_per_entry = if avail_rows >= 8 then 2 else 1 in
             let visible_entries = Int.max 1 (avail_rows / rows_per_entry) in

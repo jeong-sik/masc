@@ -91,11 +91,13 @@ val merge_counts_of_activity :
     for {!Memory_charts.draw_merge_breakdown}. *)
 
 val merge_velocity_of_activity :
-  window:Knowledge_store.memory_diff_window ->
   Wire_knowledge.keeper_memory_activity ->
   Memory_flow.merge_velocity_input
 (** Group observed Librarian merge/revision vs retraction/invalidation events
-    by revision for {!Memory_flow.draw_merge_velocity}. *)
+    with valid positive timestamps by revision for
+    {!Memory_flow.draw_merge_velocity}, deriving
+    [Memory_flow.Window_revs { from_rev; to_rev }] directly from the observed
+    revision span. *)
 
 val find_latest_event_for_fact :
   memory_id:string ->

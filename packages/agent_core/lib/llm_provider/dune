@@ -11,6 +11,7 @@
   openai_error_envelope
   openai_stream_state
   anthropic_stream
+  synthetic_stream
   ollama_stream
   gemini_stream
   responses_stream

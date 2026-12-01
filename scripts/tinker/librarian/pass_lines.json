@@ -89,9 +89,9 @@
   "admission_result.py": "20377b19697bf29e1b1af5d4da172b6ee704875afd821d16ebe6557a2629b2ef",
   "admission_template.py": "b6a039c0f988f13cc315e8bb2a0d648dc3b8ca08319d3fb44e440968f4ca72e7",
   "admission_validator.py": "e8d495d8b67de945b5b5f374ae7d87f5769e0bcfed411ccc580204f48bae2911",
-  "audit_decisions.py": "6d09546ac7c6c88c2644565966a6928806eef660ed81670be272317dccc7ef9e",
+  "audit_decisions.py": "499f3546d1cde9e8f09209fbc33e14affe7ce3c5d84896a58ab5adb2371c0bc6",
   "e_synth_audit.py": "62de88c4046f9a54d25a4cf7a3f852a1a01e191f481ed12604d4bcc5cdf3ea4b",
-  "eval_admission.py": "357cfbfc3d6170984cd2f1a3a958ba0abaddd47c5b10a99070ac29c59801b239",
+  "eval_admission.py": "0c0a2c5e303d10bb65c69e966422835f11b048010288e8b7e7eb4159ff8baee3",
   "exact_store.py": "2b6144676b971fd01b349491a0b396541b823014c28ff83551dabd278ebcb2ec",
   "glm_chat.py": "da9c0817fba8ae57bd75116371ac9fbb2852b9afd066d23f265222a503892dd9",
   "lane_addon_checks.py": "d4f50ecd293243c9af6edb9612cb54ac6cd2771e48704ed86d1d3e22b53f1ccd",
@@ -102,11 +102,11 @@
   "merge_decisions.py": "081e3be63bf7b2af65efe2ef7ecff606931fc02ca3bbab63bebca64de470f0ac",
   "ocaml_text.py": "639f93bc85d667cdc6e95d597fa3a41413e1ed6da24309e940d6a3a41cbc057f",
   "prompt_facts.py": "3f20f4f61312b214e04e562b2be97e147f82b43952f6f64ff6c8ec33e97ed44b",
-  "synth_render.py": "6a657c0ccb1b7dec02930a3e9fa8d0f90314ef1ab255cad8a86764a62aecc357",
+  "synth_render.py": "7c30f70602e12a94ceb0853c69130bfd9a86a7875a26ace8bbc400bf6c2ffd30",
   "synth_rows.py": "acfa59661badac7b3ca4678a572a4296b63857d2c20582c0538c9dba1c584f4f",
   "synth_spec.py": "119183e0347b714b613b30b633be3efb15528e11c31085ab39c291957baffeb7",
   "tinker_oai.py": "31bd5fabab4afb8d4a43d4f1696c5d5e59f4be851885954158a64e89167bab8a",
   "yojson_wire.py": "e852563d1e82f1c98cbfc8239295a525e8a6335e3ea96db999eb124be13e7c8f",
-  "../../../config/prompts/librarian.md": "ffa870b91c6d6be84fad57e4eb01b59584ad0e7a3b574fc0567d3b38e7460f20"
+  "baseline_template.md": "ffa870b91c6d6be84fad57e4eb01b59584ad0e7a3b574fc0567d3b38e7460f20"
  }
 }

@@ -1,8 +1,8 @@
 # pyright: strict
 """Render a synthetic request as the admission prompt MASC would send.
 
-The text around the variables is `config/prompts/librarian.md`, read the way
-MASC reads it (`admission_request.template_from_markdown`). The variables come
+The text around the variables is the archived `baseline_template.md`, read
+with the original prompt parser (`admission_request.template_from_markdown`). The variables come
 from one `request` object of `synth_generate.py` output. Current facts carry
 origin `injected` and candidates `authored`, as in every answered admission
 record (6,562 of 6,571 current facts are `injected`). MASC writes first_seen and
@@ -18,7 +18,7 @@ from typing import cast
 import admission_request as R
 import synth_spec as S
 
-TEMPLATE = Path(__file__).resolve().parents[3] / "config" / "prompts" / "librarian.md"
+TEMPLATE = Path(__file__).resolve().with_name("baseline_template.md")
 # Every answered admission record shows "max=524288 bytes".
 FACTS_MAX_BYTES = 524288
 

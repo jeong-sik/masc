@@ -45,6 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import admission_request as R
 import admission_validator as V
 import exact_store as E
+from synth_render import TEMPLATE as DEFAULT_TEMPLATE
 from yojson_wire import (
     Absent,
     Json,
@@ -53,8 +54,6 @@ from yojson_wire import (
     write,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_TEMPLATE = REPO_ROOT / "config" / "prompts" / "librarian.md"
 EXECUTION_SCOPE_PREFIX = "keeper-librarian-execution-"
 ADMISSION_TOOL = "admit_memory"
 ADMISSION_OUTPUT = "admission"

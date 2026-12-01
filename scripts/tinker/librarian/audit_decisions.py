@@ -102,7 +102,7 @@ def fact_class(text: str) -> Classed[FactVerb] | None:
 
 # The folder a judge gets: the cases and the judging text, never the key.
 JUDGE_DIR = "judge"
-# The rules the judging text names, by repository path. The judge's folder holds a copy at that path.
+# The archived rules use their original name inside each judge's evidence folder.
 RULES = Path("config") / "prompts" / "librarian.md"
 # The files the judge's folder is given; the judge writes DECISIONS next to them.
 GIVEN = ("cases.jsonl", "judge.md", RULES.as_posix())

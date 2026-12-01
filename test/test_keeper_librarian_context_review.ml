@@ -279,7 +279,7 @@ let () =
   Prompt_defaults.init ();
   Prompt_registry.set_override Prompt_names.librarian_context_review "managed-preservation-policy-fixture" |> require;
   (match List.filter (fun key -> String.trim (Prompt_registry.get_prompt key) = "")
-     [ Prompt_names.librarian; Prompt_names.librarian_working_context
+     [ Prompt_names.librarian_working_context
      ; Prompt_names.librarian_working_contexts_rule ] with
    | [] -> ()
    | missing ->

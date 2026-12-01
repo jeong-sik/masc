@@ -75,8 +75,6 @@ val keeper_observation_rejected_digest_row : string
 (** Goal success-criterion viability review: is the declared
     measure reachable in principle by its procedure? *)
 
-val librarian : string
-
 (** The first part of every question a Memory writer asks. *)
 val librarian_ask : string
 
@@ -84,9 +82,8 @@ val librarian_ask : string
     alone. *)
 val librarian_working_context : string
 
-(** The [working_contexts] writing rule that [librarian] and
-    [librarian.working_context] both render into their
-    [working_contexts_rule] variable, so the rule has one text. *)
+(** The [working_contexts] writing rule rendered into the
+    [working_contexts_rule] variable of [librarian.working_context]. *)
 val librarian_working_contexts_rule : string
 
 val keeper_memory_selection : string

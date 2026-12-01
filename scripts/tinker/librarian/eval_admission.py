@@ -924,7 +924,7 @@ def main() -> int:
     s.add_argument("--base", default=None, help="MASC base path (default: MASC_BASE_PATH)")
     for p in (r, s):
         p.add_argument("--template", default=None,
-                       help="a librarian.md to draw every prompt with (default: the pinned config/prompts/librarian.md)")
+                       help="an admission template to draw every prompt with (default: the pinned baseline_template.md)")
     v = sub.add_parser("verdict")
     v.add_argument("--real", required=True)
     v.add_argument("--train", action="append", required=True, help="name=<train_sft --out>, one per candidate")

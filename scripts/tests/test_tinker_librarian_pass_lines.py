@@ -16,7 +16,7 @@ from typing import cast
 
 HERE = Path(__file__).resolve().parents[1] / "tinker" / "librarian"
 VERDICT_SCRIPTS = ("eval_admission", "e_synth_audit", "merge_cases")
-TEMPLATE = "../../../config/prompts/librarian.md"
+TEMPLATE = "baseline_template.md"
 
 
 def imported(module: str, local: frozenset[str]) -> frozenset[str]:

@@ -37,6 +37,7 @@ Synthetic Keepers, memories and candidates are invented by the model from
 | --- | --- |
 | `pass_lines.json` | Fixed request shape, evaluation sets, baseline, candidates, gates and the files whose bytes they assume: every module `eval_admission.py`, `e_synth_audit.py` and `merge_cases.py` import, and the prompt template |
 | `e_real_manifest.json` | E-real: the answered admission records, by digest and sha256 |
+| `baseline_template.md` | The retired admission prompt used for synthetic evaluation and blind judging |
 | `e_real_template.md` | The `config/prompts/librarian.md` the E-real records were drawn with (commit `7b026dc68ea0`); their prompt text is read with it |
 | `exact_store.py` | Reads answered admission records and copies them into the E-real snapshot; never writes the server's store |
 | `e_real_manifest.py` | Takes the E-real snapshot and writes its manifest |
@@ -52,7 +53,7 @@ Synthetic Keepers, memories and candidates are invented by the model from
 | `merge_decisions.py` | Checks the judge's classes for absorbs, and counts absorb precision and judged merge recall from them |
 | `merge_additions.py` | Asks a blind judge whether each claim an answer merges memories into says what its sources and cited candidates do not, and counts the classes; no gate reads them |
 | `admission_request.py` | Reads an admission prompt into typed parts and writes it back byte for byte |
-| `admission_template.py` | Splits `config/prompts/librarian.md` at its variables |
+| `admission_template.py` | Splits an archived admission prompt at its variables |
 | `prompt_facts.py` | Reads and writes the prompt's current memory and candidates as MASC's JSON |
 | `memory_variables.py` | Writes the `facts_budget` and `memory_limits` texts MASC derives from the current facts |
 | `ocaml_text.py` | The OCaml Stdlib text functions MASC applies to prompt and answer text |
@@ -285,7 +286,7 @@ its last candidate: the prompt shows a candidate's time only in epoch seconds,
 and a record's use date tells which side of it the record is on.
 `--out/judge-files.json` holds the sha256 of the three files the judge was
 given. `apply` and `verdict` read the decisions only while those files are
-unchanged and the rules copy equals this checkout's `config/prompts/librarian.md`.
+unchanged and the rules copy equals `baseline_template.md`.
 A merge case shows the claim of the call its row names, and
 `merge_cases.py` writes `--out/run-files.json`, the sha256 of the run's
 `calls.jsonl` and `rows.jsonl`: `verdict` reads the merge decisions only for
@@ -365,7 +366,7 @@ model runs again first.
 
 `prompt_lines.json` names two kinds of files, and both commands stop when one
 of them is not the present one. It names the pass lines and the template of
-the baseline. That template is `config/prompts/librarian.md` as the pass lines
+the baseline. That template is `baseline_template.md` as the pass lines
 pin it, so pass lines pinned again for a new template leave the file refused
 until it names that template. It also pins `prompt_counts.py`,
 `prompt_lines.py` and `prompt_compare.py` by sha256 (`files_sha256`). After a

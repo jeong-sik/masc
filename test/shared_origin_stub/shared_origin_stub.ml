@@ -9,8 +9,11 @@ type seen =
 
 type t =
   { port : int
-  ; mutable answer : string -> int * string
-        (** From the target, a status and a body. *)
+  ; mutable answer : string -> int * (string * string) list * string
+        (** From the target, a status, the headers and a body.
+            [Location] and [Connection] are added, and [Content-Length]
+            unless the headers name one, so an answer can promise another
+            length than it sends. *)
   ; mutable location : string option
         (** Sent as the [Location] header of every answer, when set. *)
   ; mutable received : seen list  (** Newest first. *)
@@ -44,7 +47,22 @@ let serve_one t flow =
   in
   let headers = read_headers reader in
   t.received <- { target; headers } :: t.received;
-  let status, body = t.answer target in
+  let status, answer_headers, body = t.answer target in
+  let header_lines =
+    String.concat
+      ""
+      (List.map
+         (fun (name, value) -> Printf.sprintf "%s: %s\r\n" name value)
+         answer_headers)
+  in
+  let length_header =
+    if List.exists
+         (fun (name, (_ : string)) ->
+            String.equal (String.lowercase_ascii name) "content-length")
+         answer_headers
+    then ""
+    else Printf.sprintf "Content-Length: %d\r\n" (String.length body)
+  in
   let location_header =
     match t.location with
     | Some location -> Printf.sprintf "Location: %s\r\n" location
@@ -53,16 +71,20 @@ let serve_one t flow =
   Eio.Flow.copy_string
     (Printf.sprintf
        "HTTP/1.1 %d Stub\r\n\
-        Content-Type: application/json\r\n\
-        Content-Length: %d\r\n\
+        %s%s\
         %sConnection: close\r\n\
         \r\n\
         %s"
        status
-       (String.length body)
+       header_lines
+       length_header
        location_header
        body)
     flow
+;;
+
+let json_answer (status, body) =
+  status, [ "Content-Type", "application/json" ], body
 ;;
 
 (* Listens on a free loopback port until [sw] ends. A request is answered 200
@@ -82,7 +104,11 @@ let start ~sw ~net =
     | `Unix (_ : string) -> failwith "shared origin stub: not a TCP socket"
   in
   let t =
-    { port; answer = (fun (_ : string) -> 200, "{}"); location = None; received = [] }
+    { port
+    ; answer = (fun (_ : string) -> json_answer (200, "{}"))
+    ; location = None
+    ; received = []
+    }
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec accept () =
@@ -100,8 +126,12 @@ let start ~sw ~net =
 
 let url t = Printf.sprintf "http://127.0.0.1:%d" t.port
 
-(* What every later request is answered, until the next call. *)
-let answers t answer = t.answer <- answer
+(* What every later request is answered, until the next call: a status and a
+   JSON body. *)
+let answers t answer = t.answer <- (fun target -> json_answer (answer target))
+
+(* As {!answers}, with the headers of each answer, for bytes. *)
+let answers_with t answer = t.answer <- answer
 
 (* Every later answer carries this [Location] header. *)
 let redirects t ~location = t.location <- Some location

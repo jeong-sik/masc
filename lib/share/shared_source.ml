@@ -269,26 +269,124 @@ let failure_of_status shape ~status =
     Unavailable (Printf.sprintf "the installation answered %d" status)
 ;;
 
-let fetch t ~clock request =
+(* One GET of the installation, with the token of the source read for it. *)
+let get t ~clock ~max_body_bytes ~headers uri =
   let* token = Result.map_error (fun detail -> Unauthorized detail) (read_token t.token_file) in
-  match
-    Masc_http_client.request
+  Masc_http_client.request
+    ~clock
+    ~timeout_sec:Masc_http_client.default_request_timeout_sec
+    ~max_body_bytes
+    ~method_:`GET
+    ~url:(Uri.to_string uri)
+    ~headers:(("authorization", "Bearer " ^ token) :: headers)
+    ()
+  |> Result.map_error (fun failure ->
+    Unavailable (Masc_http_client.failure_to_string failure))
+;;
+
+let fetch t ~clock request =
+  let* { Masc_http_client.status; body; headers = _ } =
+    get
+      t
       ~clock
-      ~timeout_sec:Masc_http_client.default_request_timeout_sec
       ~max_body_bytes:(answer_limit request.shape)
-      ~method_:`GET
-      ~url:(Uri.to_string (uri_of_request t request))
-      ~headers:[ "authorization", "Bearer " ^ token; "accept", "application/json" ]
-      ()
-  with
-  | Error failure -> Error (Unavailable (Masc_http_client.failure_to_string failure))
-  | Ok { Masc_http_client.status; body; headers = _ } ->
-    if is_success status
-    then (
-      match Yojson.Safe.from_string body with
-      | json -> Ok json
-      (* The parser's message quotes the body, so it is not kept. *)
-      | exception Yojson.Json_error (_ : string) ->
-        Error (Unavailable "the installation answered what is not JSON"))
-    else Error (failure_of_status request.shape ~status)
+      ~headers:[ "accept", "application/json" ]
+      (uri_of_request t request)
+  in
+  if is_success status
+  then (
+    match Yojson.Safe.from_string body with
+    | json -> Ok json
+    (* The parser's message quotes the body, so it is not kept. *)
+    | exception Yojson.Json_error (_ : string) ->
+      Error (Unavailable "the installation answered what is not JSON"))
+  else Error (failure_of_status request.shape ~status)
+;;
+
+(* ---- attachment bytes ---- *)
+
+let attachments_path = "/api/v1/shared/attachments/"
+
+type attachment_request =
+  { sha256 : string
+  ; range : Attachment_range.t option
+  }
+
+let attachment ~sha256 ~range =
+  match Attachment_store.id_of_sha256 sha256 with
+  | Ok (_ : string) -> Some { sha256; range }
+  | Error (_ : string) -> None
+;;
+
+let attachment_sha256 { sha256; _ } = sha256
+
+type attachment_part =
+  | Whole
+  | Part of { content_range : string }
+  | Range_not_satisfiable of { content_range : string }
+
+type attachment_answer =
+  { part : attachment_part
+  ; content_type : string
+  ; content_disposition : string
+  ; bytes : string
+  }
+
+(* An attachment is at most the larger of the two upload limits of the store.
+   The account server reads its own settings of them, so an installation with a
+   larger limit needs the same settings here. *)
+let max_attachment_bytes () =
+  Int.max (Attachment_store.max_bytes ()) (Attachment_store.max_video_bytes ())
+;;
+
+(* The client keeps a header name as the installation wrote it. *)
+let response_header name headers =
+  List.find_map
+    (fun (key, value) ->
+       if String.equal (String.lowercase_ascii key) name then Some value else None)
+    headers
+;;
+
+(* The attachment route of the installation sends the content type and
+   disposition with a whole answer, a part and a 416, and the content range
+   with the last two. *)
+let attachment_answer ~status ~headers bytes =
+  let required name =
+    Option.to_result
+      ~none:
+        (Unavailable (Printf.sprintf "the installation answered bytes without %s" name))
+      (response_header name headers)
+  in
+  let described part =
+    let* content_type = required "content-type" in
+    let* content_disposition = required "content-disposition" in
+    Ok { part; content_type; content_disposition; bytes }
+  in
+  let ranged part =
+    let* content_range = required "content-range" in
+    described (part content_range)
+  in
+  match status with
+  | 200 -> described Whole
+  | 206 -> ranged (fun content_range -> Part { content_range })
+  | 416 -> ranged (fun content_range -> Range_not_satisfiable { content_range })
+  | status -> Error (failure_of_status Record ~status)
+;;
+
+let fetch_attachment t ~clock { sha256; range } =
+  let range_header =
+    match range with
+    | None -> []
+    | Some range -> [ "range", Attachment_range.to_header range ]
+  in
+  let path = attachments_path ^ Attachment_store.id_prefix ^ sha256 in
+  let* { Masc_http_client.status; body; headers } =
+    get
+      t
+      ~clock
+      ~max_body_bytes:(max_attachment_bytes ())
+      ~headers:range_header
+      (Uri.with_path t.origin path)
+  in
+  attachment_answer ~status ~headers body
 ;;

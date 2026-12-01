@@ -36,6 +36,32 @@ type delivery =
   | Shared_read
   (** The shared route: [private, no-store] and no CORS header. *)
 
+val attachment_security_headers :
+  delivery ->
+  etag:string ->
+  disposition:string ->
+  Httpun.Request.t ->
+  (string * string) list
+(** The headers of a response with attachment bytes: [nosniff], the sandbox
+    content security policy, the [ETag], the cache and CORS headers of the
+    delivery and the disposition. *)
+
+(** The query of a byte read. *)
+type fetch_query =
+  { download : bool
+  ; poster : bool
+  ; target_format : Attachment_store.target_format
+  ; max_px : int option  (** Quantized. *)
+  }
+
+val parse_fetch_query : Httpun.Request.t -> (fetch_query, string) result
+(** [download], [poster], [format] and [max_px] of the request. [Error] says
+    why a [format] or a [max_px] is refused. *)
+
+val invalid_query : string -> Httpun.Status.t * Yojson.Safe.t
+(** How the byte routes answer an [Error] of {!parse_fetch_query}: 400
+    [invalid_query] with that reason. *)
+
 val serve_stored :
   delivery:delivery ->
   store:Attachment_store.t ->

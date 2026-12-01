@@ -549,6 +549,136 @@ let test_an_installation_that_is_down () =
         (outcome (S.fetch (source_of ~url ~token_file) ~clock S.board_hearths))))
 ;;
 
+(* ---- attachment bytes ---- *)
+
+let a_digest = String.make 64 'a'
+
+(* The headers an attachment route of an installation sends with bytes. *)
+let bytes_headers ?content_range () =
+  [ "Content-Type", "image/gif"
+  ; "Content-Disposition", {|inline; filename="a.gif"|}
+  ]
+  @ Option.fold
+      ~none:[]
+      ~some:(fun value -> [ "Content-Range", value ])
+      content_range
+;;
+
+let bytes_outcome = function
+  | Ok { S.part; content_type; content_disposition; bytes } ->
+    let part =
+      match part with
+      | S.Whole -> "whole"
+      | S.Part { content_range } -> "part " ^ content_range
+      | S.Range_not_satisfiable { content_range } -> "unsatisfiable " ^ content_range
+    in
+    String.concat " / " [ part; content_type; content_disposition; bytes ]
+  | Error S.No_such_record -> "no such record"
+  | Error (S.Unauthorized _) -> "unauthorized"
+  | Error (S.Unavailable _) -> "unavailable"
+;;
+
+let described = {|image/gif / inline; filename="a.gif"|}
+
+let test_attachment_digests () =
+  List.iter
+    (fun (label, sha256) ->
+       Alcotest.(check bool)
+         label
+         true
+         (Option.is_none (S.attachment ~sha256 ~range:None)))
+    [ "an id and not a digest", "att_" ^ a_digest
+    ; "upper case", String.make 64 'A'
+    ; "short", String.make 63 'a'
+    ; "a path", String.make 62 'a' ^ "/a"
+    ]
+;;
+
+let test_what_is_sent_for_bytes () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      let fetched range =
+        S.fetch_attachment
+          source
+          ~clock
+          (asked "an attachment" (S.attachment ~sha256:a_digest ~range))
+        |> bytes_outcome
+      in
+      let sent () =
+        match Stub.take origin with
+        | [ seen ] ->
+          Alcotest.(check string)
+            "target"
+            ("/api/v1/shared/attachments/att_" ^ a_digest)
+            seen.target;
+          Alcotest.(check (option string))
+            "bearer"
+            (Some "Bearer reader-token")
+            (List.assoc_opt "authorization" seen.headers);
+          Alcotest.(check (option string)) "no cookie" None (List.assoc_opt "cookie" seen.headers);
+          List.assoc_opt "range" seen.headers
+        | received -> Alcotest.failf "%d requests" (List.length received)
+      in
+      Stub.answers_with origin (fun (_ : string) -> 200, bytes_headers (), "GIF89a");
+      Alcotest.(check string)
+        "the whole attachment"
+        ("whole / " ^ described ^ " / GIF89a")
+        (fetched None);
+      Alcotest.(check (option string)) "no range asked" None (sent ());
+      Stub.answers_with origin (fun (_ : string) ->
+        206, bytes_headers ~content_range:"bytes 0-3/6" (), "GIF8");
+      Alcotest.(check string)
+        "a part"
+        ("part bytes 0-3/6 / " ^ described ^ " / GIF8")
+        (fetched (Attachment_range.of_header "bytes= 0 - 3"));
+      Alcotest.(check (option string)) "the range, written again" (Some "bytes=0-3") (sent ())))
+;;
+
+let test_what_a_bytes_answer_means () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      let request = asked "an attachment" (S.attachment ~sha256:a_digest ~range:None) in
+      List.iter
+        (fun (label, status, headers, expected) ->
+           Stub.answers_with origin (fun (_ : string) -> status, headers, "");
+           Alcotest.(check string)
+             label
+             expected
+             (bytes_outcome (S.fetch_attachment source ~clock request)))
+        [ ( "a range past the end"
+          , 416
+          , bytes_headers ~content_range:"bytes */6" ()
+          , "unsatisfiable bytes */6 / " ^ described ^ " / " )
+        ; "no disposition", 200, [ "Content-Type", "image/gif" ], "unavailable"
+        ; "a part with no range", 206, bytes_headers (), "unavailable"
+        ; "not there or not chosen", 404, [], "no such record"
+        ; "a refused token", 403, [], "unauthorized"
+        ; "a broken installation", 500, [], "unavailable"
+        ]))
+;;
+
+(* A body that stops short of its length is not the attachment, and a length
+   past both upload limits is refused before it is read. *)
+let test_bytes_not_whole () =
+  with_origin (fun ~net:_ ~clock origin ->
+    with_token_file "reader-token" (fun token_file ->
+      let source = source_of ~url:(Stub.url origin) ~token_file in
+      let request = asked "an attachment" (S.attachment ~sha256:a_digest ~range:None) in
+      List.iter
+        (fun (label, length, body) ->
+           Stub.answers_with origin (fun (_ : string) ->
+             200, ("Content-Length", length) :: bytes_headers (), body);
+           Alcotest.(check string)
+             label
+             "unavailable"
+             (bytes_outcome (S.fetch_attachment source ~clock request)))
+        [ "a body cut short", "10", "GIF8"
+        ; "a length past both upload limits", "1000000000000", ""
+        ]))
+;;
+
 let () =
   Alcotest.run
     "shared_source"
@@ -577,6 +707,12 @@ let () =
             test_a_document_longer_than_other_answers_is_read
         ; Alcotest.test_case "redirect" `Quick test_a_redirect_is_not_followed
         ; Alcotest.test_case "down" `Quick test_an_installation_that_is_down
+        ] )
+    ; ( "attachment bytes"
+      , [ Alcotest.test_case "digests" `Quick test_attachment_digests
+        ; Alcotest.test_case "what is sent" `Quick test_what_is_sent_for_bytes
+        ; Alcotest.test_case "statuses" `Quick test_what_a_bytes_answer_means
+        ; Alcotest.test_case "bytes not whole" `Quick test_bytes_not_whole
         ] )
     ]
 ;;

@@ -3611,11 +3611,11 @@ let cookie_diagnostic_uses_browser_origin () =
     ~bind_host:"127.0.0.1" ~base_url:(Some "https://masc.example") "https_secure_cookies"
 ;;
 
-(* With a shared source the Board, wiki and published artifacts of a member are
-   those of the installation: the bridge asks it with the token of the source
-   and only its own query names, and the other routes that would read this
-   server's own base path are closed. No route of either kind asks for the
-   engine of this server. *)
+(* With a shared source the Board, wiki, published artifacts and attachments of
+   a member are those of the installation: the bridge asks it with the token of
+   the source and only its own query names and byte range, and the wiki routes
+   it does not show are closed. No route of either kind asks for the engine of
+   this server. *)
 let a_member_reads_what_the_installation_shares () =
   with_installation (fun t ->
     Eio.Switch.run (fun sw ->
@@ -3734,6 +3734,9 @@ let a_member_reads_what_the_installation_shares () =
           ; "/api/v1/wiki/a%2Fb"
           ; "/api/v1/wiki/A-page"
           ; "/api/v1/published-artifacts/artifact-1"
+          ; Attachment_store.url_prefix ^ String.make 64 'a'
+          ; Attachment_store.url_prefix ^ "att_" ^ String.make 63 'a'
+          ; Masc_network_defaults.media_path_prefix ^ String.make 32 'a'
           ];
         Alcotest.(check int) "an id that is not one is not asked" 0 (asked_of_the_installation ());
         let bad_revision = send a_member router ~meth:"GET" ~path:(artifact ^ "?revision=0") in
@@ -3754,6 +3757,106 @@ let a_member_reads_what_the_installation_shares () =
              Alcotest.(check int) ("no words: " ^ path ^ " " ^ reply.body) 400 reply.status)
           [ "/api/v1/wiki/search"; "/api/v1/wiki/search?q=" ];
         Alcotest.(check int) "a search with no words is not asked" 0 (asked_of_the_installation ());
+        (* Attachment bytes carry the type and disposition of the installation
+           and the security headers of this server. *)
+        let digest = String.make 64 'b' in
+        let attachment_path = Attachment_store.url_prefix ^ "att_" ^ digest in
+        let asked_attachment = "/api/v1/shared/attachments/att_" ^ digest in
+        let disposition = {|inline; filename="a.gif"|} in
+        let bytes_headers =
+          [ "Content-Type", "image/gif"; "Content-Disposition", disposition ]
+        in
+        Shared_origin_stub.answers_with origin (fun (_ : string) ->
+          200, bytes_headers, "GIF89a");
+        let attachment_reads =
+          [ attachment_path
+          ; attachment_path ^ "?max_px=320&download=1&agent=someone"
+          ; Masc_network_defaults.media_path_prefix ^ digest
+          ]
+        in
+        List.iter
+          (fun path ->
+             Alcotest.(check int)
+               ("no session: " ^ path)
+               401
+               (send (fresh_browser ()) router ~meth:"GET" ~path).status;
+             Alcotest.(check int)
+               ("a service: " ^ path)
+               403
+               (send (fresh_browser ()) router ~meth:"GET" ~path ~headers:service_headers).status)
+          attachment_reads;
+        Alcotest.(check int) "no one else read an attachment" 0 (asked_of_the_installation ());
+        let asked_once label =
+          match Shared_origin_stub.take origin with
+          | [ seen ] ->
+            Alcotest.(check string)
+              (label ^ ": asked")
+              asked_attachment
+              seen.Shared_origin_stub.target;
+            Alcotest.(check (option string))
+              (label ^ ": the token of the source")
+              (Some "Bearer shared-reader-token")
+              (List.assoc_opt "authorization" seen.Shared_origin_stub.headers);
+            Alcotest.(check (option string))
+              (label ^ ": no cookie of the member")
+              None
+              (List.assoc_opt "cookie" seen.Shared_origin_stub.headers);
+            List.assoc_opt "range" seen.Shared_origin_stub.headers
+          | received -> Alcotest.failf "%s: %d requests" label (List.length received)
+        in
+        let secured label (reply : reply) =
+          List.iter
+            (fun (name, value) ->
+               Alcotest.(check bool)
+                 (label ^ ": " ^ name)
+                 true
+                 (List.mem value (all name reply)))
+            [ "cache-control", "private, no-store"
+            ; "x-content-type-options", "nosniff"
+            ; "content-security-policy", "default-src 'none'; sandbox"
+            ; "accept-ranges", "bytes"
+            ]
+        in
+        List.iter
+          (fun path ->
+             let reply = send a_member router ~meth:"GET" ~path in
+             Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status;
+             Alcotest.(check string) (path ^ ": the bytes") "GIF89a" reply.body;
+             Alcotest.(check string) (path ^ ": the type") "image/gif" (one "content-type" reply);
+             Alcotest.(check string)
+               (path ^ ": the disposition")
+               disposition
+               (one "content-disposition" reply);
+             secured path reply;
+             Alcotest.(check (option string)) (path ^ ": no range") None (asked_once path))
+          attachment_reads;
+        Shared_origin_stub.answers_with origin (fun (_ : string) ->
+          206, ("Content-Range", "bytes 0-3/6") :: bytes_headers, "GIF8");
+        let part =
+          send a_member router ~meth:"GET" ~path:attachment_path ~headers:[ "Range", "bytes=0-3" ]
+        in
+        Alcotest.(check int) ("a part: " ^ part.body) 206 part.status;
+        Alcotest.(check string) "the bytes of the part" "GIF8" part.body;
+        Alcotest.(check string) "its range" "bytes 0-3/6" (one "content-range" part);
+        secured "a part" part;
+        Alcotest.(check (option string)) "the range is asked" (Some "bytes=0-3") (asked_once "a part");
+        let bad_range =
+          send a_member router ~meth:"GET" ~path:attachment_path ~headers:[ "Range", "bytes=3-0" ]
+        in
+        Alcotest.(check int) ("a range that cannot be read: " ^ bad_range.body) 416 bad_range.status;
+        let bad_query = send a_member router ~meth:"GET" ~path:(attachment_path ^ "?max_px=0") in
+        Alcotest.(check int) ("max_px of 0: " ^ bad_query.body) 400 bad_query.status;
+        Alcotest.(check bool)
+          "refused as the server's own attachment route refuses it"
+          true
+          (Option.equal
+             Yojson.Safe.equal
+             (Some (`String "invalid_query"))
+             (member "code" bad_query));
+        Alcotest.(check int)
+          "neither is asked"
+          0
+          (asked_of_the_installation ());
         (* What this server would read from its own base path. *)
         let not_shared label (reply : reply) =
           Alcotest.(check int) (label ^ ": " ^ reply.body) 404 reply.status;
@@ -3768,7 +3871,9 @@ let a_member_reads_what_the_installation_shares () =
              not_shared path (send a_member router ~meth:"GET" ~path))
           [ "/api/v1/wiki/log"
           ; "/api/v1/wiki/lint"
-          ; Attachment_store.url_prefix ^ String.make 64 'a'
+          ; attachment_path ^ "/meta"
+          ; attachment_path ^ "?format=png"
+          ; attachment_path ^ "?poster=1"
           ];
         (* A write needs the CSRF token of the session, and is closed with it. *)
         Alcotest.(check int)
@@ -3803,6 +3908,8 @@ let a_member_reads_what_the_installation_shares () =
           ; "a page that is not shown", "/api/v1/wiki/a-page", 404, 404, "not_found"
           ; "no wiki route", "/api/v1/wiki", 404, 502, "shared_source_unavailable"
           ; "an artifact that is not shown", artifact, 404, 404, "not_found"
+          ; "an attachment that is not shown", attachment_path, 404, 404, "not_found"
+          ; "an attachment of a broken installation", attachment_path, 500, 502, "shared_source_unavailable"
           ])))
 ;;
 

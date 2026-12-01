@@ -1457,6 +1457,23 @@ let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
     | None -> own
     | Some (_ : Shared_source.t) -> Server_account_shared_relay.closed ~with_member
   in
+  (* Wiki pages and artifact documents of an installation name their media as
+     [/api/v1/media/<sha256>]. An account server reads no media of its own, so
+     without a [shared_source] it has no such route. *)
+  let with_shared_media router =
+    match shared_source with
+    | None -> router
+    | Some source ->
+      router
+      |> Server_route.prefix_get
+           dashboard_access
+           Masc_network_defaults.media_path_prefix
+           (Server_account_shared_relay.media
+              ~prefix:Masc_network_defaults.media_path_prefix
+              source
+              ~clock
+              ~with_member)
+  in
   router
   (* Cookie-authenticated Observer SSE *)
   |> Server_route.get
@@ -1530,7 +1547,10 @@ let add_routes ~shared_source ~sw ~clock ~login ~engine_state router =
   |> Server_route.prefix_get
        dashboard_access
        Attachment_store.url_prefix
-       (own_or_closed ~own:(handle_attachment ~login ~engine_state))
+       (relayed_or_own
+          ~own:(handle_attachment ~login ~engine_state)
+          ~relayed:(Server_account_shared_relay.attachment ~prefix:Attachment_store.url_prefix))
+  |> with_shared_media
   |> Server_route.get
        dashboard_access
        "/api/v1/dashboard/planning"

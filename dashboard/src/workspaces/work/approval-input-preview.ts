@@ -30,27 +30,121 @@ export function readApprovalPayloads(text: unknown, source: 'tool_approval' | 'c
   return raw
 }
 
-/** Mask secret literals in place so an approval displays the submitted number
+type TextSpan = { readonly start: number; readonly end: number }
+const REDACTED = '[REDACTED]'
+
+// Keep these names aligned with Secret_patterns.sensitive_header_re. These
+// values are sensitive even when they lack a recognizable credential format.
+const SENSITIVE_HEADER_RE =
+  /\b(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key|x-goog-api-key|x-auth-token)[ \t]*:[ \t]*/gi
+
+function quotedHeaderEnd(text: string, start: number, quote: string): number {
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (quote === '"') {
+      if (ch === '\\') {
+        i++
+        continue
+      }
+      // Nested shell expressions can have their own quotes. Their boundaries
+      // are unknown here, so keep the rest of the value hidden.
+      if (ch === '`' || (ch === '$' && (text[i + 1] === '(' || text[i + 1] === '{'))) {
+        return text.length
+      }
+    }
+    if (ch === quote) {
+      // An adjacent word can extend the same shell argument. Keep masking
+      // if there is no definite boundary for the credential.
+      return i + 1 === text.length || /[\s;|&<>()]/.test(text[i + 1] ?? '')
+        ? i : text.length
+    }
+  }
+  return text.length
+}
+
+function headerValueSpans(text: string): TextSpan[] {
+  const headers = new RegExp(SENSITIVE_HEADER_RE)
+  const spans: TextSpan[] = []
+  for (let match = headers.exec(text); match; match = headers.exec(text)) {
+    const start = headers.lastIndex
+    let before = match.index - 1
+    while (before >= 0 && (text[before] === ' ' || text[before] === '\t')) before--
+    const quote = text[before]
+    const quoted = quote === '"' || quote === "'"
+    // A quote immediately after whitespace or an assignment starts a shell
+    // argument. With an ambiguous quote, mask through the end of the value.
+    const knownOpening = before === 0 || /[\s=]/.test(text[before - 1] ?? '')
+    let end = text.length
+    if (quoted && knownOpening) {
+      end = quotedHeaderEnd(text, start, quote)
+    } else if (!quoted) {
+      const lineEnd = text.slice(start).search(/[\r\n]/)
+      if (lineEnd >= 0) end = start + lineEnd
+    }
+    if (end > start) spans.push({ start, end })
+    headers.lastIndex = end
+  }
+  return spans
+}
+
+function maskSpans(text: string, spans: readonly TextSpan[]): string {
+  if (spans.length === 0) return text
+  let offset = 0
+  const parts: string[] = []
+  for (const { start, end } of spans) {
+    parts.push(text.slice(offset, start), REDACTED)
+    offset = end
+  }
+  return parts.join('') + text.slice(offset)
+}
+
+// Each advance corresponds to one decoded UTF-16 unit, including a JSON
+// escape. Mapping offsets lets us keep the original spelling elsewhere.
+function encodedStringOffsets(token: string): number[] {
+  const offsets = [1]
+  for (let i = 1; i < token.length - 1;) {
+    i += token[i] === '\\' ? (token[i + 1] === 'u' ? 6 : 2) : 1
+    offsets.push(i)
+  }
+  return offsets
+}
+
+function maskedLiteral(value: string, token: string): string {
+  const spans = headerValueSpans(value)
+  if (isSecretJsonValue(maskSpans(value, spans))) return JSON.stringify(REDACTED)
+  if (spans.length === 0) return token
+  const offsets = encodedStringOffsets(token)
+  return maskSpans(token, spans.map(({ start, end }) => ({
+    start: offsets[start]!,
+    end: offsets[end]!,
+  })))
+}
+
+/** Mask secret values in place so an approval displays the submitted number
  * tokens, duplicate keys, escaping, and whitespace exactly as received. */
 function maskedApprovalInput(source: string): string {
   const first = source.trimStart()[0]
-  if (first !== '{' && first !== '[') return isSecretJsonValue(source) ? '[REDACTED]' : source
+  if (first !== '{' && first !== '[' && first !== '"') {
+    const masked = maskSpans(source, headerValueSpans(source))
+    return isSecretJsonValue(masked) ? REDACTED : masked
+  }
   const parts: string[] = []
   let start = 0
   let malformed = false
-  let sensitiveKey = false
   visit(source, {
-    onObjectProperty: (name) => { if (isSecretJsonKey(name)) sensitiveKey = true },
     onLiteralValue: (value, offset, length, _line, _column, path) => {
-      if (path().some((key) => typeof key === 'string' && isSecretJsonKey(key))
-        || (typeof value === 'string' && isSecretJsonValue(value))) {
-        parts.push(source.slice(start, offset), '"[REDACTED]"')
+      const token = source.slice(offset, offset + length)
+      const masked = path().some((key) => typeof key === 'string' && isSecretJsonKey(key))
+        ? JSON.stringify(REDACTED)
+        : (typeof value === 'string' ? maskedLiteral(value, token) : token)
+      if (masked !== token) {
+        parts.push(source.slice(start, offset), masked)
         start = offset + length
       }
     },
     onError: () => { malformed = true },
   }, { disallowComments: true })
-  if (malformed && (sensitiveKey || parts.length || isSecretJsonValue(source))) return '[REDACTED]'
+  if (malformed) return REDACTED
   return parts.length ? parts.join('') + source.slice(start) : source
 }
 

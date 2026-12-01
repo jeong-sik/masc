@@ -104,7 +104,7 @@ Ingress resolves the binding once before classifying a Discord message. The gate
 Defaults for a new server or guild-channel binding are inherited trigger and `unmentioned = Passive`. A bound DM without an explicit trigger starts a turn on each ordinary human message. An explicit DM trigger uses the same binding policy as a guild channel. DMs never inherit a server binding.
 
 **Record passive separately from wake.** `Passive` writes an idempotent chat row
-with its exact Discord message identity and a durable, typed `Passive_context`
+with its exact Discord message identity and a durable, typed `Passive_row`
 disposition. The stored disposition is the authority for later selection.
 `Wake` rows and rows without this disposition are ineligible, even after a
 binding's stance changes. At the append boundary use
@@ -112,7 +112,7 @@ binding's stance changes. At the append boundary use
 `@names` and explicit mention hints produce an empty persisted mention list.
 Record external-attention evidence without calling
 `Server_connector_attention_delivery.deliver`. A passive receipt creates no Keeper turn or pending mention. Filter out
-`Passive_context` rows before applying the limit to the owner-direct recent
+`Passive_row` rows before applying the limit to the owner-direct recent
 conversation preview. A standalone Keeper cycle may explicitly read those
 rows through `keeper_surface_read` under the same binding checks.
 

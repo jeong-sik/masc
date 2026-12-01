@@ -185,7 +185,9 @@ let has_get_health cmds =
               | Cmd.Get_keeper_provider_input_part _
               | Cmd.Get_keeper_cache_outcome _
               | Cmd.Get_keeper_next_request _
-              | Cmd.Get_keeper_last_prompt _
+              | Cmd.Get_keeper_prompt_captures _
+              | Cmd.Get_keeper_prompt_capture _
+              | Cmd.Get_keeper_prompt_diff _
               | Cmd.Get_keeper_turn_transcript _
               | Cmd.Get_keeper_tool_stats _
               | Cmd.Get_keeper_tool_calls _
@@ -20005,17 +20007,22 @@ let prompt_block_turn_page ~trace_id ~absolute_turn ~blocks_json =
    match; on the capture's own turn another digest reads as the server's
    rewritten copy, and on another turn it reads as different. *)
 let test_prompt_block_text_joins_by_digest () =
+  let hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" in
   let capture =
     match
-      Wire_keeper_context.decode_last_prompt_capture
+      Wire_keeper_context.decode_prompt_capture
         (Yojson.Safe.from_string
-           {|{"keeper":"k","captured_at":1.0,"trace_id":"t","absolute_turn":3,
-              "blocks":[{"id":"keeper_instructions","bytes":5,"text":"hello"}]}|})
+           (Printf.sprintf
+              {|{"schema":"masc.prompt-capture.v1","keeper":"k","turn_ref":"t#3",
+                 "captured_at":1.0,"trace_id":"t","absolute_turn":3,
+                 "blocks":[{"id":"keeper_instructions","bytes":5,"sha256":"%s","destination":"system_prompt","text":"hello"}],
+                 "assembled":"hello","assembled_bytes":5,
+                 "system_prompt":null,"system_prompt_partition":null}|}
+              hello))
     with
     | Ok capture -> capture
     | Error e -> Alcotest.fail e
   in
-  let hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" in
   let other = String.make 64 'a' in
   let record ~trace_id ~absolute_turn =
     match
@@ -20207,18 +20214,172 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
     (has_get is_provider_in cmds_resp);
   Alcotest.(check bool) "Ctx_response skips cache-outcome" false
     (has_get is_cache_out cmds_resp);
-  (* 4b. Ctx_prompt_blocks reads the keeper's last prompt capture and nothing per turn *)
-  let is_last_prompt = function Cmd.Get_keeper_last_prompt _ -> true | _ -> false in
-  let cmds_blocks =
-    View_fetches.fetches_for_current_view
-      (model_for_subtab Keeper_context_store.Ctx_prompt_blocks)
+  (* 4b. Ctx_prompt_blocks reads prompt-captures index + selected turn capture,
+     and requests prompt-diff only when diff mode is active with an older captured turn. *)
+  let is_prompt_captures = function
+    | Cmd.Get_keeper_prompt_captures _ -> true
+    | _ -> false
   in
-  Alcotest.(check bool) "Ctx_prompt_blocks requests last-prompt" true
-    (has_get is_last_prompt cmds_blocks);
+  let is_prompt_capture_ref expected = function
+    | Cmd.Get_keeper_prompt_capture { turn_ref; _ } ->
+        String.equal turn_ref expected
+    | _ -> false
+  in
+  let is_prompt_diff_pair ~from_ref:ef ~to_ref:et = function
+    | Cmd.Get_keeper_prompt_diff { from_ref; to_ref; _ } ->
+        String.equal from_ref ef && String.equal to_ref et
+    | _ -> false
+  in
+  let m_blocks = model_for_subtab Keeper_context_store.Ctx_prompt_blocks in
+  let cmds_blocks = View_fetches.fetches_for_current_view m_blocks in
+  Alcotest.(check bool) "Ctx_prompt_blocks requests prompt-captures index" true
+    (has_get is_prompt_captures cmds_blocks);
+  Alcotest.(check bool) "Ctx_prompt_blocks requests selected turn prompt-capture"
+    true
+    (has_get (is_prompt_capture_ref "tr-900#90") cmds_blocks);
+  Alcotest.(check bool) "Ctx_prompt_blocks skips prompt-diff in default text mode"
+    false
+    (has_get
+       (function Cmd.Get_keeper_prompt_diff _ -> true | _ -> false)
+       cmds_blocks);
   Alcotest.(check bool) "Ctx_prompt_blocks skips provider-input" false
     (has_get is_provider_in cmds_blocks);
-  Alcotest.(check bool) "Ctx_composition skips last-prompt" false
-    (has_get is_last_prompt cmds_comp);
+  Alcotest.(check bool) "Ctx_composition skips prompt-captures" false
+    (has_get is_prompt_captures cmds_comp);
+  let empty_sha =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  in
+  let idx_3 =
+    match
+      Wire_keeper_context.decode_prompt_capture_index
+        (Yojson.Safe.from_string
+           (Printf.sprintf
+              {|{"schema":"masc.prompt-capture-index.v1","keeper":"alpha","count":3,"skipped_rows":0,
+                 "entries":[
+                   {"turn_ref":"tr-900#90","trace_id":"tr-900","absolute_turn":90,"captured_at":3.0,
+                    "block_count":1,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
+                    "system_prompt_bytes":0,"has_system_prompt":false,
+                    "blocks":[{"id":"dynamic_context","bytes":0,"sha256":"%s","destination":"extra_context"}]},
+                   {"turn_ref":"tr-900#89","trace_id":"tr-900","absolute_turn":89,"captured_at":2.0,
+                    "block_count":0,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
+                    "system_prompt_bytes":0,"has_system_prompt":false,"blocks":[]},
+                   {"turn_ref":"tr-900#88","trace_id":"tr-900","absolute_turn":88,"captured_at":1.0,
+                    "block_count":0,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
+                    "system_prompt_bytes":0,"has_system_prompt":false,"blocks":[]}
+                 ]}|}
+              empty_sha))
+    with
+    | Ok p -> p
+    | Error e -> Alcotest.fail ("decode_prompt_capture_index failed: " ^ e)
+  in
+  let kc_diff =
+    m_blocks.keeper_context
+    |> Keeper_context_store.apply_prompt_captures ~observed_at:t1 ~keeper idx_3
+    |> Keeper_context_store.cycle_prompt_blocks_mode ~keeper
+  in
+  let m_diff = { m_blocks with keeper_context = kc_diff } in
+  let cmds_diff = View_fetches.fetches_for_current_view m_diff in
+  Alcotest.(check bool) "Prompt_mode_block_diff fetches diff against prev captured turn"
+    true
+    (has_get
+       (is_prompt_diff_pair ~from_ref:"tr-900#89" ~to_ref:"tr-900#90")
+       cmds_diff);
+  let kc_diff_older =
+    Keeper_context_store.cycle_compare_turn ~keeper kc_diff
+  in
+  let cmds_diff_older =
+    View_fetches.fetches_for_current_view
+      { m_blocks with keeper_context = kc_diff_older }
+  in
+  Alcotest.(check bool) "cycle_compare_turn switches diff base to older turn"
+    true
+    (has_get
+       (is_prompt_diff_pair ~from_ref:"tr-900#88" ~to_ref:"tr-900#90")
+       cmds_diff_older);
+  (* Stale turn capture reply for a non-selected turn is ignored *)
+  let stale_cap =
+    match
+      Wire_keeper_context.decode_prompt_capture
+        (Yojson.Safe.from_string
+           {|{"schema":"masc.prompt-capture.v1","keeper":"alpha","turn_ref":"tr-900#88",
+              "trace_id":"tr-900","absolute_turn":88,"captured_at":1.0,
+              "blocks":[],"assembled":null,"assembled_bytes":0,
+              "system_prompt":null,"system_prompt_partition":null}|})
+    with
+    | Ok c -> c
+    | Error e -> Alcotest.fail e
+  in
+  let kc_after_stale =
+    Keeper_context_store.apply_prompt_capture ~observed_at:t1 ~keeper
+      ~turn_ref:"tr-900#88" stale_cap kc_diff
+  in
+  Alcotest.(check bool) "stale prompt capture does not overwrite selected turn"
+    true
+    (Option.is_none
+       (Keeper_context_store.prompt_capture_for_selected_turn
+          (Keeper_context_store.get_keeper ~keeper kc_after_stale)));
+  (* 404 on /prompt-captures suppresses endless re-fetches until forced refresh *)
+  let m_idx_404, _ =
+    Update.step ~now:t1 m_blocks
+      (Msg.Http_reply
+         {
+           epoch = m_blocks.epoch;
+           reply =
+             Msg.Reply_keeper_prompt_captures
+               {
+                 keeper;
+                 result =
+                   Error
+                     (Msg.Http_error
+                        { status = 404; body = "not found"; api_error = None });
+               };
+         })
+  in
+  Alcotest.(check bool) "404 on prompt-captures suppresses repeat fetches" false
+    (has_get is_prompt_captures (View_fetches.fetches_for_current_view m_idx_404));
+  (* Non-retryable 400 on /prompt-capture and /prompt-diff suppresses repeat fetches *)
+  let m_cap_400, _ =
+    Update.step ~now:t1 m_diff
+      (Msg.Http_reply
+         {
+           epoch = m_diff.epoch;
+           reply =
+             Msg.Reply_keeper_prompt_capture
+               {
+                 keeper;
+                 turn_ref = "tr-900#90";
+                 result =
+                   Error
+                     (Msg.Http_error
+                        { status = 400; body = "bad turn_ref"; api_error = None });
+               };
+         })
+  in
+  let m_diff_400, _ =
+    Update.step ~now:t1 m_cap_400
+      (Msg.Http_reply
+         {
+           epoch = m_cap_400.epoch;
+           reply =
+             Msg.Reply_keeper_prompt_diff
+               {
+                 keeper;
+                 from_ref = "tr-900#89";
+                 to_ref = "tr-900#90";
+                 result =
+                   Error
+                     (Msg.Http_error
+                        { status = 400; body = "bad from"; api_error = None });
+               };
+         })
+  in
+  let cmds_after_400 = View_fetches.fetches_for_current_view m_diff_400 in
+  Alcotest.(check bool) "400 on prompt-capture suppresses repeat fetch" false
+    (has_get (is_prompt_capture_ref "tr-900#90") cmds_after_400);
+  Alcotest.(check bool) "400 on prompt-diff suppresses repeat fetch" false
+    (has_get
+       (is_prompt_diff_pair ~from_ref:"tr-900#89" ~to_ref:"tr-900#90")
+       cmds_after_400);
   (* 5. Ctrl+T Drawer_context still fetches next-request + cache-outcome without provider-input/transcript *)
   let m_dive, _ =
     Update_nav.jump_to_keeper ~preserve_return:false ~zoomed:true

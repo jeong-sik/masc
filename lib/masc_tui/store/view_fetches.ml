@@ -225,11 +225,14 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
           && needs_fetch ~force ks.next_request)
          (Cmd.Get_keeper_next_request { keeper = name })
     |> add_if
-         (Keeper_context_store.equal_context_subtab ks.subtab
-            Keeper_context_store.Ctx_prompt_blocks
-          && (force || not ks.last_prompt_absent)
-          && needs_fetch ~force ks.last_prompt)
-         (Cmd.Get_keeper_last_prompt { keeper = name })
+         ((not include_cache_outcome)
+          && Keeper_context_store.equal_context_subtab ks.subtab
+               Keeper_context_store.Ctx_prompt_blocks
+          && (force
+              || (not ks.prompt_capture_auth_denied
+                  && not ks.prompt_captures_absent))
+          && needs_fetch ~force ks.prompt_captures)
+         (Cmd.Get_keeper_prompt_captures { keeper = name; limit = Some 60 })
     |> add_if
          ((force || (not ks.checkpoints_auth_denied && not ks.checkpoints_absent))
           && needs_fetch ~force ks.checkpoints)
@@ -261,16 +264,40 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
         | Observed.Failed _ ->
             false
       in
-      let flow_blocked_by_failure =
+      let blocked_by_failure obs =
         (not force)
         &&
-        match ks.turn_flow with
+        match obs with
         | Observed.Failed { retryable = false; _ } -> true
         | Observed.Failed { retryable = true; _ }
         | Observed.Loading _
         | Observed.Value _
         | Observed.Absent
         | Observed.Unreported ->
+            false
+      in
+      let flow_blocked_by_failure = blocked_by_failure ks.turn_flow in
+      let want_prompt_blocks =
+        (not include_cache_outcome)
+        && Keeper_context_store.equal_context_subtab ks.subtab
+             Keeper_context_store.Ctx_prompt_blocks
+      in
+      let is_absent_pair pair opt =
+        (not force)
+        &&
+        match (pair, opt) with
+        | (f, t), Some (af, at) -> String.equal f af && String.equal t at
+        | (_, _), None -> false
+      in
+      let matches_diff_pair (f, t) obs =
+        match obs with
+        | Observed.Value { data = sf, st, _; freshness = Observed.Fresh; _ } ->
+            String.equal sf f && String.equal st t && not force
+        | Observed.Loading _
+        | Observed.Value { freshness = Observed.Stale; _ }
+        | Observed.Absent
+        | Observed.Unreported
+        | Observed.Failed _ ->
             false
       in
       let exec_ids =
@@ -330,6 +357,30 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
                 execution_ids = Some exec_ids;
                 turn_ref = Some turn_ref;
               })
+      |> add_if
+           (want_prompt_blocks
+            && (force || not ks.prompt_capture_auth_denied)
+            && (not (blocked_by_failure ks.prompt_capture))
+            && (not (is_absent_ref ks.absent_prompt_capture_ref))
+            && not (matches_ref ks.prompt_capture))
+           (Cmd.Get_keeper_prompt_capture { keeper = name; turn_ref })
+      |> fun acc ->
+      if
+        want_prompt_blocks
+        && Keeper_context_store.equal_prompt_blocks_mode ks.prompt_blocks_mode
+             Keeper_context_store.Prompt_mode_block_diff
+        && (force || not ks.prompt_capture_auth_denied)
+        && not (blocked_by_failure ks.prompt_diff)
+      then
+        match Keeper_context_store.effective_compare_turn_ref ks with
+        | Some from_ref
+          when (not (is_absent_pair (from_ref, turn_ref) ks.absent_prompt_diff_pair))
+               && not (matches_diff_pair (from_ref, turn_ref) ks.prompt_diff) ->
+            Cmd.Get_keeper_prompt_diff
+              { keeper = name; from_ref; to_ref = turn_ref }
+            :: acc
+        | Some _ | None -> acc
+      else acc
 
 let chat_status_requests ~queue_view ~keeper (m : Model.t) =
   let has_stream request_id =

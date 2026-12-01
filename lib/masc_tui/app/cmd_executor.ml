@@ -968,7 +968,9 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_keeper_provider_input_part _
   | Cmd.Get_keeper_cache_outcome _
   | Cmd.Get_keeper_next_request _
-  | Cmd.Get_keeper_last_prompt _
+  | Cmd.Get_keeper_prompt_captures _
+  | Cmd.Get_keeper_prompt_capture _
+  | Cmd.Get_keeper_prompt_diff _
   | Cmd.Get_keeper_turn_transcript _
   | Cmd.Get_keeper_tool_stats _
   | Cmd.Get_keeper_tool_result _
@@ -1619,14 +1621,39 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_keeper_last_prompt { keeper } ->
+        | Cmd.Get_keeper_prompt_captures { keeper; _ } ->
             let reply =
-              Msg.Reply_keeper_last_prompt
+              Msg.Reply_keeper_prompt_captures
                 {
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_last_prompt_capture;
+                      ~decode:Wire_keeper_context.decode_prompt_capture_index;
+                }
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_keeper_prompt_capture { keeper; turn_ref } ->
+            let reply =
+              Msg.Reply_keeper_prompt_capture
+                {
+                  keeper;
+                  turn_ref;
+                  result =
+                    fetch_and_decode_get t ~path
+                      ~decode:Wire_keeper_context.decode_prompt_capture;
+                }
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_keeper_prompt_diff { keeper; from_ref; to_ref } ->
+            let reply =
+              Msg.Reply_keeper_prompt_diff
+                {
+                  keeper;
+                  from_ref;
+                  to_ref;
+                  result =
+                    fetch_and_decode_get t ~path
+                      ~decode:Wire_keeper_context.decode_prompt_diff;
                 }
             in
             Msg.Http_reply { epoch; reply }

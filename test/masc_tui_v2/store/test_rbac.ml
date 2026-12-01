@@ -1096,7 +1096,13 @@ let test_poller_loader_and_sse_suppression () =
         Cmd.Get_chat_operation_events
           { keeper = "alpha"; operation_id = "op-1"; from = Wire_chat_journal.From_start } );
       ("Get_keeper_next_request", Cmd.Get_keeper_next_request { keeper = "alpha" });
-      ("Get_keeper_last_prompt", Cmd.Get_keeper_last_prompt { keeper = "alpha" });
+      ( "Get_keeper_prompt_captures",
+        Cmd.Get_keeper_prompt_captures { keeper = "alpha"; limit = Some 60 } );
+      ( "Get_keeper_prompt_capture",
+        Cmd.Get_keeper_prompt_capture { keeper = "alpha"; turn_ref = "tr-1#1" } );
+      ( "Get_keeper_prompt_diff",
+        Cmd.Get_keeper_prompt_diff
+          { keeper = "alpha"; from_ref = "tr-1#1"; to_ref = "tr-1#2" } );
     ];
 
   (* #28 P1-2: Worker-allowed Tool/Tool_actor routes (CanReadState / CanBroadcast / mutating_tool) *)
@@ -2674,16 +2680,58 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
                 candidates = [];
               };
           next_request_absent = true;
-          last_prompt =
+          prompt_captures =
             Observed.known ~observed_at:t0
               {
-                Wire_keeper_context.lp_keeper = "alpha";
-                lp_trace_id = "tr-1";
-                lp_absolute_turn = 1;
-                lp_captured_at_unix = 1.0;
-                lp_blocks = [];
+                Wire_keeper_context.pci_keeper = "alpha";
+                pci_count = 0;
+                pci_skipped_rows = 0;
+                pci_entries = [];
               };
-          last_prompt_absent = true;
+          prompt_captures_absent = true;
+          prompt_capture_auth_denied = true;
+          prompt_capture =
+            Observed.known ~observed_at:t0
+              ( "tr-1#1",
+                {
+                  Wire_keeper_context.pc_keeper = "alpha";
+                  pc_turn_ref = "tr-1#1";
+                  pc_trace_id = "tr-1";
+                  pc_absolute_turn = 1;
+                  pc_captured_at_unix = 1.0;
+                  pc_blocks = [];
+                  pc_assembled = None;
+                  pc_assembled_bytes = 0;
+                  pc_system_prompt = None;
+                  pc_system_prompt_partition = None;
+                } );
+          absent_prompt_capture_ref = Some "tr-1#1";
+          compare_turn_ref = Some "tr-1#0";
+          prompt_diff =
+            Observed.known ~observed_at:t0
+              ( "tr-1#0",
+                "tr-1#1",
+                {
+                  Wire_keeper_context.pd_keeper = "alpha";
+                  pd_from_turn_ref = "tr-1#0";
+                  pd_to_turn_ref = "tr-1#1";
+                  pd_from_captured_at_unix = 0.5;
+                  pd_to_captured_at_unix = 1.0;
+                  pd_summary =
+                    {
+                      pds_from_total_bytes = 0;
+                      pds_to_total_bytes = 0;
+                      pds_delta_bytes = 0;
+                      pds_blocks_added = 0;
+                      pds_blocks_removed = 0;
+                      pds_blocks_changed = 0;
+                      pds_blocks_unchanged = 0;
+                    };
+                  pd_blocks = [];
+                  pd_system_prompt = Wire_keeper_context.Carrier_both_absent;
+                  pd_assembled = Wire_keeper_context.Carrier_both_absent;
+                } );
+          absent_prompt_diff_pair = Some ("tr-1#0", "tr-1#1");
         }
       in
       {
@@ -2848,10 +2896,17 @@ let test_bootstrap_and_inplace_demotion_cleanup () =
     true
     (Option.is_none (Observed.to_option ks_demoted.next_request)
      && not ks_demoted.next_request_absent);
-  Alcotest.(check bool) "Demotion purges Keeper last_prompt & last_prompt_absent"
+  Alcotest.(check bool)
+    "Demotion purges Keeper prompt captures, turn capture, diff & compare state"
     true
-    (Option.is_none (Observed.to_option ks_demoted.last_prompt)
-     && not ks_demoted.last_prompt_absent);
+    (Option.is_none (Observed.to_option ks_demoted.prompt_captures)
+     && not ks_demoted.prompt_captures_absent
+     && Option.is_none (Observed.to_option ks_demoted.prompt_capture)
+     && Option.is_none (Observed.to_option ks_demoted.prompt_diff)
+     && Option.is_none ks_demoted.absent_prompt_capture_ref
+     && Option.is_none ks_demoted.compare_turn_ref
+     && Option.is_none ks_demoted.absent_prompt_diff_pair
+     && not ks_demoted.prompt_capture_auth_denied);
   Alcotest.(check bool) "Demotion purges Knowledge keeper_memory_activity (#28 P1-1)"
     true
     (Knowledge_store.String_map.is_empty m_demoted.knowledge.keeper_memory_activity);

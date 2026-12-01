@@ -144,22 +144,23 @@ let draw_text_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
            (Ops_common.scrub_secrets_in_text text))
   in
   if Rect.is_empty body_r then ()
-  else if not (Rbac.can_single_user_token_admin model.auth_session) then
-    say_lines ~ko:"블록 본문은 관리자 세션에서 읽어요 (/last-prompt)"
-      ~en:"Block text needs an admin session (/last-prompt)"
+  else if
+    (not (Rbac.can_single_user_token_admin model.auth_session))
+    || st.prompt_capture_auth_denied
+  then
+    say_lines ~ko:"블록 본문은 관리자 세션에서 읽어요 (/prompt-capture)"
+      ~en:"Block text needs an admin session (/prompt-capture)"
   else
-    match Observed.to_option st.last_prompt with
+    match Keeper_context_store.prompt_capture_for_selected_turn st with
     | None ->
         Ops_common.draw_observed_empty grid ~rect:body_r ~theme ~lang:model.lang
-          st.last_prompt
+          st.prompt_capture
           ~empty_msg:
             (Say.make
-               ~ko:"프롬프트 기록을 남기기 시작한 뒤로 이 Keeper 가 조립한 턴이 없어요"
-               ~en:"This keeper has not assembled a turn since prompt capture began")
+               ~ko:"이 턴의 프롬프트 캡처가 남아 있지 않아요"
+               ~en:"No prompt capture retained for this turn")
     | Some capture -> (
-        let capture_ref =
-          Printf.sprintf "%s#%d" capture.lp_trace_id capture.lp_absolute_turn
-        in
+        let capture_ref = capture.pc_turn_ref in
         let block_text =
           Keeper_context_store.block_text_in_capture capture record block
         in

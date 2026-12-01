@@ -3917,11 +3917,17 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
     String.concat "\n\n"
       (List.init 100 (fun i -> Printf.sprintf "line-%03d" (i + 1)))
   in
-  let capture_of ~trace_id ~absolute_turn =
+  let long_sha =
+    "220ba27392faf4219fe7346291125c9e99117429a000dea393e434a7820567ba"
+  in
+  let capture_of ~trace_id ~absolute_turn ~sha text =
+    let turn_ref = Printf.sprintf "%s#%d" trace_id absolute_turn in
     let json =
       `Assoc
         [
+          ("schema", `String "masc.prompt-capture.v1");
           ("keeper", `String keeper);
+          ("turn_ref", `String turn_ref);
           ("captured_at", `Float 1.0);
           ("trace_id", `String trace_id);
           ("absolute_turn", `Int absolute_turn);
@@ -3931,15 +3937,21 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
                 `Assoc
                   [
                     ("id", `String "keeper_instructions");
-                    ("bytes", `Int (String.length long_text));
-                    ("text", `String long_text);
+                    ("bytes", `Int (String.length text));
+                    ("sha256", `String sha);
+                    ("destination", `String "system_prompt");
+                    ("text", `String text);
                   ];
               ] );
+          ("assembled", `String text);
+          ("assembled_bytes", `Int (String.length text));
+          ("system_prompt", `Null);
+          ("system_prompt_partition", `Null);
         ]
     in
-    match Wire_keeper_context.decode_last_prompt_capture json with
+    match Wire_keeper_context.decode_prompt_capture json with
     | Ok c -> c
-    | Error e -> Alcotest.fail ("decode_last_prompt_capture failed: " ^ e)
+    | Error e -> Alcotest.fail ("decode_prompt_capture failed: " ^ e)
   in
   let blocks_model ~auth_session capture =
     {
@@ -3949,7 +3961,8 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
         m_ctx.keeper_context
         |> Keeper_context_store.set_subtab ~keeper
              Keeper_context_store.Ctx_prompt_blocks
-        |> Keeper_context_store.apply_last_prompt ~observed_at:t0 ~keeper capture;
+        |> Keeper_context_store.apply_prompt_capture ~observed_at:t0 ~keeper
+             ~turn_ref:capture.Wire_keeper_context.pc_turn_ref capture;
     }
   in
   let blocks_rect = Rect.make ~x:0 ~y:0 ~w:140 ~h:40 in
@@ -3962,7 +3975,7 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
   in
   let m_same =
     blocks_model ~auth_session:m_ctx.auth_session
-      (capture_of ~trace_id:"tr-900" ~absolute_turn:90)
+      (capture_of ~trace_id:"tr-900" ~absolute_turn:90 ~sha:long_sha long_text)
   in
   let txt_same = draw_blocks m_same in
   Alcotest.(check bool) "the capture's own turn shows the server's copy" true
@@ -3974,7 +3987,7 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
       match
         ( Keeper_context_store.selected_turn_entry st,
           Keeper_context_store.selected_prompt_block st,
-          Observed.to_option st.last_prompt )
+          Keeper_context_store.prompt_capture_for_selected_turn st )
       with
       | Some entry, Some block, Some capture ->
           Keeper_context_store.block_text_in_capture capture entry.record block
@@ -4011,18 +4024,22 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
   Alcotest.(check bool) "the scroll end shows the last line" true
     (contains_sub ~needle:"line-100" txt_end
      && not (contains_sub ~needle:"line-001" txt_end));
-  let txt_other =
-    draw_blocks
-      (blocks_model ~auth_session:m_ctx.auth_session
-         (capture_of ~trace_id:"tr-899" ~absolute_turn:89))
+  let m_other =
+    blocks_model ~auth_session:m_ctx.auth_session
+      (capture_of ~trace_id:"tr-899" ~absolute_turn:89 ~sha:long_sha long_text)
   in
-  Alcotest.(check bool) "a capture of another turn reads as different" true
-    (contains_sub ~needle:"This turn's text is not kept" txt_other
+  let txt_other = draw_blocks m_other in
+  Alcotest.(check bool) "a capture of another turn is never shown on this turn"
+    true
+    (Option.is_none
+       (Keeper_context_store.prompt_capture_for_selected_turn
+          (Keeper_context_store.get_keeper ~keeper m_other.keeper_context))
      && not (contains_sub ~needle:"line-001" txt_other));
   let txt_worker =
     draw_blocks
       (blocks_model ~auth_session:Rbac.single_user_local_worker
-         (capture_of ~trace_id:"tr-900" ~absolute_turn:90))
+         (capture_of ~trace_id:"tr-900" ~absolute_turn:90 ~sha:long_sha
+            long_text))
   in
   Alcotest.(check bool) "a session without admin reads no block text" true
     (contains_sub ~needle:"needs an admin session" txt_worker
@@ -4037,29 +4054,11 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
            String.concat " "
              (List.init 40 (fun j -> Printf.sprintf "w%02d-%02d" i j))))
   in
+  let wrapped_sha =
+    "d2ae02e8e5429bfca607b92b5aadb74057acfcfead60096196d040934f1bf51a"
+  in
   let wrapped_capture =
-    match
-      Wire_keeper_context.decode_last_prompt_capture
-        (`Assoc
-          [
-            ("keeper", `String keeper);
-            ("captured_at", `Float 1.0);
-            ("trace_id", `String "tr-900");
-            ("absolute_turn", `Int 90);
-            ( "blocks",
-              `List
-                [
-                  `Assoc
-                    [
-                      ("id", `String "keeper_instructions");
-                      ("bytes", `Int (String.length wrapped_text));
-                      ("text", `String wrapped_text);
-                    ];
-                ] );
-          ])
-    with
-    | Ok c -> c
-    | Error e -> Alcotest.fail ("decode_last_prompt_capture failed: " ^ e)
+    capture_of ~trace_id:"tr-900" ~absolute_turn:90 ~sha:wrapped_sha wrapped_text
   in
   let m_split =
     let m = blocks_model ~auth_session:m_ctx.auth_session wrapped_capture in
@@ -4097,7 +4096,7 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
     match
       ( Keeper_context_store.selected_turn_entry st,
         Keeper_context_store.selected_prompt_block st,
-        Observed.to_option st.last_prompt )
+        Keeper_context_store.prompt_capture_for_selected_turn st )
     with
     | Some entry, Some block, Some capture ->
         let text_r =

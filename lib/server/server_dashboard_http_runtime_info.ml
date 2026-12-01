@@ -710,7 +710,7 @@ let dashboard_runtime_probe_target ~(api_format : Runtime_schema.api_format) bas
        then base ^ "/tags"
        else base ^ "/api/tags")
   | Runtime_schema.Messages_api ->
-    let base = Uri.of_string (dashboard_runtime_trim_trailing_slashes base_url) in
+    let base = Uri.of_string (String.trim base_url) in
     Probe_url (Runtime_model_discovery.messages_model_list_uri base |> Uri.to_string)
   | Runtime_schema.Gemini_api | Runtime_schema.Chat_completions_api ->
     Probe_url (dashboard_runtime_append_probe_path base_url ~suffix:"/models")

@@ -2025,7 +2025,7 @@ let test_dashboard_runtime_probe_uses_messages_model_list () =
   let provider = List.hd fixture.providers in
   let binding = List.hd fixture.bindings in
   List.iter
-    (fun endpoint ->
+    (fun (endpoint, expected_query) ->
       let provider = { provider with transport = Runtime_schema.Http endpoint } in
       let cfg = { fixture with providers = [ provider ] } in
       let runtime =
@@ -2038,8 +2038,12 @@ let test_dashboard_runtime_probe_uses_messages_model_list () =
       let json =
         with_dashboard_probe_http_get
           (fun ~url ~headers ~timeout_sec:_ ->
+            let uri = Uri.of_string url in
             check string "provider prefix and Messages version"
-              "https://example.invalid/kimi/v1/models" url;
+              "https://example.invalid/kimi/v1/models"
+              (Uri.with_uri ~query:None uri |> Uri.to_string);
+            check (option string) "preserve endpoint query" expected_query
+              (Uri.get_query_param uri "scope");
             check (option string) "Messages credential header" (Some "test-kimi-key")
               (normalized_header_value "x-api-key" headers);
             check (option string) "Messages API version"
@@ -2053,9 +2057,10 @@ let test_dashboard_runtime_probe_uses_messages_model_list () =
       let open Yojson.Safe.Util in
       check string "model list probe status" "reachable"
         (first_provider_probe json |> member "status" |> to_string))
-    [ "https://example.invalid/kimi"
-    ; "https://example.invalid/kimi/v1/"
-    ; "https://example.invalid/kimi/v1/models"
+    [ "https://example.invalid/kimi", None
+    ; "https://example.invalid/kimi/v1/", None
+    ; "https://example.invalid/kimi/v1/models", None
+    ; "https://example.invalid/kimi/?scope=read/", Some "read/"
     ]
 
 (* Vertex authenticates with Application Default Credentials the probe cannot

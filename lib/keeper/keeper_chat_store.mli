@@ -181,6 +181,17 @@ val keeper_speaker : Keeper_identity.Keeper_id.t -> speaker
     [speaker_name] both carry the Keeper id, since a Keeper has exactly one
     name. *)
 
+(** What a persisted row is for. [Passive_row] marks conversation a Keeper
+    sits in but was not asked to answer. This type only records the mark: no
+    reader treats a passive row differently yet. Skipping it for turn input and
+    for the owner-direct preview is planned in RFC
+    discord-server-binding-and-passive-reading, section 2.2, and the writer
+    never gives it a mention. A row with no persisted disposition is
+    [Conversation]. *)
+type disposition = Keeper_chat_types.disposition =
+  | Conversation
+  | Passive_row
+
 type chat_message = Keeper_chat_types.chat_message = {
   id : string;
       (** R3: producer-assigned stable message id, minted once at append by
@@ -265,6 +276,14 @@ type chat_message = Keeper_chat_types.chat_message = {
           it would append a duplicate. So a row this field cannot decode is
           not merely cosmetic: it blocks every later append to that keeper's
           file until the row is repaired or removed. *)
+  disposition : disposition;
+      (** [Passive_row] only on a row written through the passive-context
+          path; [Conversation] on every other row, including rows written
+          before this field. A persisted value that is not a known
+          disposition drops the row on the lenient read (reported as a
+          persistence read drop) and fails the strict read with
+          [Invalid_row_contract]: reading it as [Conversation] would show a
+          passive row as ordinary conversation. *)
 }
 
 (** Append one system-owned approval lifecycle row exactly once. The delivery
@@ -546,7 +565,9 @@ val append_user_message :
 type mention_policy = Parse_mentions | Passive_context
 (** [Parse_mentions] parses persisted content and includes explicit mentions.
     [Passive_context] persists an empty mention list, even for literal @names or
-    supplied extra mentions. An already-present row keeps its original metadata. *)
+    supplied extra mentions. A row written with disposition [Passive_row] also
+    persists an empty mention list, whichever policy is given. An
+    already-present row keeps its original metadata. *)
 
 val accepted_user_row_id :
   base_dir:string ->
@@ -569,6 +590,7 @@ val append_user_message_once :
   ?workspace_id:string ->
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->
+  ?disposition:disposition ->
   ?extra_mentions:Keeper_identity.Keeper_id.t list ->
   unit ->
   (append_once_result, string) result

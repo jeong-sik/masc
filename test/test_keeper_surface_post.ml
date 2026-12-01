@@ -766,6 +766,7 @@ let roster_message ~surface ~speaker_id : Store.chat_message =
   ; stream_lifecycle = None
   ; approval_lifecycle = None
   ; delivery_provenance = None
+  ; disposition = Store.Conversation
   }
 
 let test_mentions_require_exact_resolved_target_roster () =

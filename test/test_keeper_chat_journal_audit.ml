@@ -75,6 +75,7 @@ let chat_message
   ; stream_lifecycle
   ; approval_lifecycle = None
   ; delivery_provenance
+  ; disposition = Store.Conversation
   }
 
 let ok_lifecycle =

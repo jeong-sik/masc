@@ -50,4 +50,5 @@ val encode_line :
   ?stream_lifecycle:stream_lifecycle_event list ->
   ?approval_lifecycle:approval_lifecycle ->
   ?provenance:Keeper_chat_delivery_identity.delivery_provenance ->
+  ?disposition:disposition ->
   unit -> string

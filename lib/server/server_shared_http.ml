@@ -10,11 +10,16 @@ let respond request reqd ((status, json) : response) =
 
 (* The settings are read once for each base path. When they cannot be read
    nothing is shown, and the cause goes to the log rather than the caller. *)
-let answer state request reqd ~unreadable_settings handle =
+let with_settings state request reqd ~unreadable_settings handle =
   let base_path = (Mcp_server.workspace_config state).base_path in
   match Share_config.cached ~base_path with
-  | Ok config -> respond request reqd (handle config)
+  | Ok config -> handle config
   | Error message ->
     Log.Server.warn "shared routes: %s" message;
     respond request reqd unreadable_settings
+;;
+
+let answer state request reqd ~unreadable_settings handle =
+  with_settings state request reqd ~unreadable_settings (fun config ->
+    respond request reqd (handle config))
 ;;

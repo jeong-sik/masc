@@ -30,6 +30,8 @@ let of_comment ~post (comment : Board.comment) =
   else None
 ;;
 
+let attachment_ids t = t.attachment_ids
+
 let to_yojson t : Yojson.Safe.t =
   `Assoc
     [ "id", `String t.id

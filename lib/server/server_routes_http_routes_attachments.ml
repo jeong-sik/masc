@@ -8,22 +8,37 @@ let read_permission = Masc_domain.CanReadState
 let immutable_cache_control = "private, max-age=31536000, immutable"
 let multipart_overhead_bytes = 64 * 1024
 
-let attachment_security_headers ~etag ~disposition request =
+type delivery =
+  | Dashboard
+  | Shared_read
+
+let cache_control_of = function
+  | Dashboard -> immutable_cache_control
+  | Shared_read -> "private, no-store"
+;;
+
+let cors_headers_of delivery request =
+  match delivery with
+  | Dashboard -> admitted_cors_headers request
+  | Shared_read -> []
+;;
+
+let attachment_security_headers delivery ~etag ~disposition request =
   [ "x-content-type-options", "nosniff"
   ; "content-security-policy", "default-src 'none'; sandbox"
   ; "etag", "\"" ^ etag ^ "\""
-  ; "cache-control", immutable_cache_control
+  ; "cache-control", cache_control_of delivery
   ; "content-disposition", disposition
   ]
-  @ admitted_cors_headers request
+  @ cors_headers_of delivery request
 ;;
 
-let not_modified_headers ~etag request =
+let not_modified_headers delivery ~etag request =
   [ "etag", "\"" ^ etag ^ "\""
-  ; "cache-control", immutable_cache_control
+  ; "cache-control", cache_control_of delivery
   ; "x-content-type-options", "nosniff"
   ]
-  @ admitted_cors_headers request
+  @ cors_headers_of delivery request
 ;;
 
 let has_non_ascii s =
@@ -312,12 +327,25 @@ let parse_multipart ~boundary body =
           Ok { data; filename; content_type }))
 ;;
 
+let error_body ~code ~message ~extra =
+  `Assoc ([ "ok", `Bool false; "code", `String code; "error", `String message ] @ extra)
+;;
+
 let respond_err ~status ~code ~message ?(extra = []) request reqd =
-  respond_json_value_with_cors
-    ~status
-    request
-    reqd
-    (`Assoc ([ "ok", `Bool false; "code", `String code; "error", `String message ] @ extra))
+  respond_json_value_with_cors ~status request reqd (error_body ~code ~message ~extra)
+;;
+
+(* An error of serving stored bytes goes out with the headers of [delivery]. *)
+let respond_serve_error delivery ~status ~code ~message request reqd =
+  match delivery with
+  | Dashboard -> respond_err ~status ~code ~message request reqd
+  | Shared_read ->
+    respond_no_store_json_value
+      ~cors:[]
+      ~status
+      request
+      reqd
+      (error_body ~code ~message ~extra:[])
 ;;
 
 let put_error_http = function
@@ -566,10 +594,11 @@ let parse_byte_range ~total (request : Httpun.Request.t) =
         | _ -> Unsatisfiable))
 ;;
 
-let respond_get_error request reqd err =
+let respond_get_error delivery request reqd err =
   match err with
   | Attachment_store.Invalid_id _ ->
-    respond_err
+    respond_serve_error
+      delivery
       ~status:`Bad_request
       ~code:"invalid_id"
       ~message:(Attachment_store.get_error_to_string err)
@@ -579,7 +608,8 @@ let respond_get_error request reqd err =
   | Attachment_store.Corrupt_metadata _
   | Attachment_store.Read_failed _ ->
     Log.Misc.error "attachment read failed: %s" (Attachment_store.get_error_to_string err);
-    respond_err
+    respond_serve_error
+      delivery
       ~status:`Service_unavailable
       ~code:"attachment_unreadable"
       ~message:"attachment unreadable"
@@ -605,8 +635,9 @@ let authorize_http_read_meta ~base_path ~store ~(meta : Attachment_store.meta) r
       | Error _ -> false)
 ;;
 
-let respond_forbidden_ephemeral request reqd =
-  respond_err
+let respond_forbidden_ephemeral delivery request reqd =
+  respond_serve_error
+    delivery
     ~status:`Forbidden
     ~code:"forbidden_ephemeral_scope"
     ~message:"ephemeral attachment belongs to another keeper"
@@ -619,6 +650,7 @@ let systhread_blocking : Attachment_store.blocking_runner =
 ;;
 
 let serve_loaded_meta
+      ~delivery
       ~may_read
       ~extra_headers
       ~store
@@ -628,20 +660,20 @@ let serve_loaded_meta
       reqd
   =
   if not (may_read store meta)
-  then respond_forbidden_ephemeral request reqd
+  then respond_forbidden_ephemeral delivery request reqd
   else (
     let etag = etag_for_query ~meta query in
     if Http.Response.request_holds_tag ~etag request
     then
       Http.Response.not_modified
-        ~headers:(not_modified_headers ~etag request @ extra_headers)
+        ~headers:(not_modified_headers delivery ~etag request @ extra_headers)
         reqd
     else (
       let opaque = Attachment_store.is_opaque_binary meta in
       let force_download = query.download || opaque in
       let disposition = content_disposition_of ~download:force_download ~meta in
       let headers =
-        attachment_security_headers ~etag ~disposition request @ extra_headers
+        attachment_security_headers delivery ~etag ~disposition request @ extra_headers
       in
       let is_raw_native =
         (not query.poster)
@@ -663,9 +695,10 @@ let serve_loaded_meta
               ~length:slice_len)
         in
         (match slice_res with
-         | Error err -> respond_get_error request reqd err
+         | Error err -> respond_get_error delivery request reqd err
          | Ok None ->
-           respond_err
+           respond_serve_error
+             delivery
              ~status:`Not_found
              ~code:"not_found"
              ~message:"attachment blob not found"
@@ -701,9 +734,10 @@ let serve_loaded_meta
             Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256)
         in
         (match raw_res with
-         | Error err -> respond_get_error request reqd err
+         | Error err -> respond_get_error delivery request reqd err
          | Ok None ->
-           respond_err
+           respond_serve_error
+             delivery
              ~status:`Not_found
              ~code:"not_found"
              ~message:"attachment blob not found"
@@ -715,14 +749,16 @@ let serve_loaded_meta
              | Ok (out_mime, out_bytes) ->
                Http.Response.bytes ~content_type:out_mime ~headers out_bytes reqd
              | Error (Attachment_store.Not_an_image _ as err) ->
-               respond_err
+               respond_serve_error
+                 delivery
                  ~status:(`Code 422)
                  ~code:"not_an_image"
                  ~message:(Attachment_store.derivative_error_to_string err)
                  request
                  reqd
              | Error (Attachment_store.Invalid_max_px _ as err) ->
-               respond_err
+               respond_serve_error
+                 delivery
                  ~status:`Bad_request
                  ~code:"invalid_max_px"
                  ~message:(Attachment_store.derivative_error_to_string err)
@@ -733,7 +769,8 @@ let serve_loaded_meta
                  "attachment transform failed id=%s: %s"
                  meta.id
                  (Attachment_store.derivative_error_to_string err);
-               respond_err
+               respond_serve_error
+                 delivery
                  ~status:`Internal_server_error
                  ~code:"transform_failed"
                  ~message:"image transform failed"
@@ -792,7 +829,7 @@ let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
   match meta_res with
   | Ok None -> false
   | Error err ->
-    respond_get_error request reqd err;
+    respond_get_error Dashboard request reqd err;
     true
   | Ok (Some meta) ->
     (match parse_fetch_query request with
@@ -801,7 +838,15 @@ let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
        true
      | Ok query ->
        let may_read store meta = authorize_http_read_meta ~base_path ~store ~meta request in
-       serve_loaded_meta ~may_read ~extra_headers:[] ~store ~meta ~query request reqd;
+       serve_loaded_meta
+         ~delivery:Dashboard
+         ~may_read
+         ~extra_headers:[]
+         ~store
+         ~meta
+         ~query
+         request
+         reqd;
        true)
 ;;
 
@@ -828,7 +873,7 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
               Attachment_store.get_meta_by_sha256 store ~sha256)
           in
           (match meta_res with
-           | Error err -> respond_get_error request reqd err
+           | Error err -> respond_get_error Dashboard request reqd err
            | Ok None ->
              respond_err
                ~status:`Not_found
@@ -838,7 +883,7 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
                reqd
            | Ok (Some meta) ->
              if not (may_read store meta)
-             then respond_forbidden_ephemeral request reqd
+             then respond_forbidden_ephemeral Dashboard request reqd
              else
                respond_json_value_with_cors
                  ~status:`OK
@@ -863,7 +908,7 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
                  Attachment_store.get_meta_by_sha256 store ~sha256)
              in
              (match meta_res with
-              | Error err -> respond_get_error request reqd err
+              | Error err -> respond_get_error Dashboard request reqd err
               | Ok None ->
                 respond_err
                   ~status:`Not_found
@@ -873,6 +918,7 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
                   reqd
               | Ok (Some meta) ->
                 serve_loaded_meta
+                  ~delivery:Dashboard
                   ~may_read
                   ~extra_headers
                   ~store
@@ -887,6 +933,27 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
          ~message:"unknown attachment route"
          request
          reqd)
+;;
+
+(* The stored bytes as they are: no thumbnail, poster or format change. *)
+let stored_query =
+  { download = false
+  ; poster = false
+  ; target_format = Attachment_store.Native_format
+  ; max_px = None
+  }
+;;
+
+let serve_stored ~delivery ~store ~meta request reqd =
+  serve_loaded_meta
+    ~delivery
+    ~may_read:(fun _ _ -> true)
+    ~extra_headers:[]
+    ~store
+    ~meta
+    ~query:stored_query
+    request
+    reqd
 ;;
 
 let handle_get_subpath state request reqd =

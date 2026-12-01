@@ -45,6 +45,7 @@ let title t = t.title
 let summary t = t.summary
 let tags t = t.tags
 let body t = t.body
+let media_refs t = t.media_refs
 let strings values = `List (List.map (fun value -> `String value) values)
 
 let row_fields t : (string * Yojson.Safe.t) list =

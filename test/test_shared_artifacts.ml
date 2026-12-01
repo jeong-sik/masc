@@ -316,7 +316,13 @@ let test_a_store_that_cannot_be_listed_is_not_an_empty_one () =
       "the list"
       (Server_shared_artifact_http.artifacts (config_of [ missing_id ]) ~base_path)
   in
-  check int "the list answers 503" 503 status
+  check int "the list answers 503" 503 status;
+  let status, _ =
+    read
+      "with nothing chosen"
+      (Server_shared_artifact_http.artifacts Share_config.empty ~base_path)
+  in
+  check int "with nothing chosen the store is not read" 200 status
 ;;
 
 let () =

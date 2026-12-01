@@ -5662,6 +5662,8 @@
 
 (include stanzas/test_shared_artifacts.inc)
 
+(include stanzas/test_shared_attachments.inc)
+
 (include stanzas/test_shared_board_routes.inc)
 
 (include stanzas/test_shared_source.inc)

@@ -10,4 +10,5 @@ type t
 val of_comment : post:Shared_post.t -> Board.comment -> t option
 (** [None] when the comment belongs to another post. *)
 
+val attachment_ids : t -> string list
 val to_yojson : t -> Yojson.Safe.t

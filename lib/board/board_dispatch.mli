@@ -461,6 +461,21 @@ val get_post_and_comments : reader:Board_access.reader ->
 
 val list_comments : reader:Board_access.reader -> ?limit:int -> unit -> Board.comment list
 
+type attachment_listing =
+  | On_post of Board.post
+  | On_comment of Board.post * Board.comment
+
+val find_attachment_listing :
+  reader:Board_access.reader ->
+  choose:(Board.post -> bool) ->
+  attachment_id:string ->
+  attachment_listing option
+(** A post that [reader] can read, that [choose] accepts and that lists
+    [attachment_id] in its [attachment_ids], or else a comment on such a post
+    that lists it. The Board lock is taken once and the search stops at the
+    first one found; nothing is sorted. [choose] runs under the lock and must
+    not call the Board. *)
+
 (** {1 Votes} *)
 
 val current_vote_for_post : reader:Board_access.reader ->

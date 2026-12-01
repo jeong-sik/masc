@@ -172,14 +172,31 @@ module Make (Payload : Payload) : sig
       in-memory entries bounded. Only durable exact-terminal consumers need it.
       Other registry callers retain {!replay}'s existing compaction behavior. *)
 
+  type mutation_delta =
+    { updated : entry option
+        (** [Some entry] when the mutated id remains retained in the store;
+            [None] when retention immediately evicted it. *)
+    ; evicted : string list
+        (** Ids evicted from retention by this mutation. *)
+    }
+
   val register
     :  t
     -> id:string
     -> started_at:float
     -> registration:Payload.registration
     -> unit
-(** Registry mutations and their JSONL events are serialized per [t], so a
-    concurrent completion cannot overtake its registration on disk. *)
+  (** Registry mutations and their JSONL events are serialized per [t], so a
+      concurrent completion cannot overtake its registration on disk. *)
+
+  val register_with_delta
+    :  t
+    -> id:string
+    -> started_at:float
+    -> registration:Payload.registration
+    -> mutation_delta
+  (** Same durable registration as {!register}, returning the exact retained
+      entry and any evicted ids so projection owners can update incrementally. *)
 
   val complete
     :  t
@@ -191,6 +208,14 @@ module Make (Payload : Payload) : sig
       that it was not persisted or durability remains unknown. The in-memory
       entry keeps its previous state, so the caller chooses how to expose that failed
       observation without claiming a replayable completion. *)
+
+  val complete_with_delta
+    :  t
+    -> id:string
+    -> completion:Payload.completion
+    -> [ `Completed of mutation_delta | `Persistence_failed of persistence_failure | `Unknown ]
+  (** Same durable completion as {!complete}, returning the exact retained
+      entry and any ids evicted by retention. *)
 
   val complete_with
     :  t

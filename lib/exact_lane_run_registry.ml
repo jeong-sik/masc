@@ -588,11 +588,38 @@ type startup_observation =
   ; payload_sweep : payload_sweep_status
   }
 
+module String_set = Set.Make (String)
+module String_map = Map.Make (String)
+
+(* Newest first, ties broken by run_id, so a page boundary is a total order and
+   two runs recorded in the same float second cannot straddle it. *)
+module Run_order = struct
+  type t =
+    { started_at : float
+    ; run_id : string
+    }
+
+  let compare left right =
+    match Float.compare right.started_at left.started_at with
+    | 0 -> String.compare right.run_id left.run_id
+    | order -> order
+  ;;
+end
+
+module Projected_order_map = Map.Make (Run_order)
+
+type projection_state =
+  { by_id : (Run_order.t * run) String_map.t
+  ; ordered : run Projected_order_map.t
+  ; count : int
+  ; cached_list : run list option Atomic.t
+  }
+
 type t =
   { store : Store.t
   ; path : string option
-  ; failed_completions : (string * failed_completion) list Atomic.t
-  ; projection : run list Atomic.t
+  ; failed_completions : failed_completion String_map.t Atomic.t
+  ; projection : projection_state Atomic.t
   ; observation_mutex : Cross_context_mutex.t
   ; startup_observation : startup_observation
   }
@@ -678,15 +705,26 @@ let notify_changed () =
         (Printexc.to_string exn))
 ;;
 
+let find_failed_completion failed_completions run_id =
+  if String_map.is_empty failed_completions
+  then None
+  else String_map.find_opt run_id failed_completions
+;;
+
 let remove_failed_completion t run_id =
-  Atomic.set
-    t.failed_completions
-    (List.remove_assoc run_id (Atomic.get t.failed_completions))
+  let current = Atomic.get t.failed_completions in
+  if String_map.mem run_id current
+  then Atomic.set t.failed_completions (String_map.remove run_id current)
 ;;
 
 let projected_run_of_entry failed_completions (entry : Store.entry) =
+  let failed_opt =
+    match entry.status with
+    | Store.Completed _ -> None
+    | Store.Running -> find_failed_completion failed_completions entry.id
+  in
   let status =
-    match List.assoc_opt entry.id failed_completions, entry.status with
+    match failed_opt, entry.status with
     | Some failed, Store.Running ->
       Completion_persistence_failed
         { intended_outcome = failed.intended_outcome
@@ -713,20 +751,29 @@ let projected_run_of_entry failed_completions (entry : Store.entry) =
   ; started_at = entry.started_at
   ; input = Exact_input `Null
   ; status
-  ; slot_observations = Option.map (fun stored -> stored.decoded)
-      (match entry.status,List.assoc_opt entry.id failed_completions with
-       | Store.Completed completion,_ -> completion.slot_observations
-       | Store.Running,Some failed -> failed.slot_observations
-       | Store.Running,None -> None)
+  ; slot_observations =
+      Option.map
+        (fun stored -> stored.decoded)
+        (match entry.status, failed_opt with
+         | Store.Completed completion, _ -> completion.slot_observations
+         | Store.Running, Some failed -> failed.slot_observations
+         | Store.Running, None -> None)
   ; input_availability = Not_loaded
   ; output_availability =
-      (match status with Running -> None | Completed _ | Completion_persistence_failed _ -> Some Not_loaded)
+      (match status with
+       | Running -> None
+       | Completed _ | Completion_persistence_failed _ -> Some Not_loaded)
   }
 ;;
 
 let full_run_of_entry failed_completions (entry : Store.entry) =
+  let failed_opt =
+    match entry.status with
+    | Store.Completed _ -> None
+    | Store.Running -> find_failed_completion failed_completions entry.id
+  in
   let status =
-    match List.assoc_opt entry.id failed_completions, entry.status with
+    match failed_opt, entry.status with
     | Some failed, Store.Running ->
       Completion_persistence_failed
         { intended_outcome = failed.intended_outcome
@@ -755,18 +802,20 @@ let full_run_of_entry failed_completions (entry : Store.entry) =
   ; started_at = entry.started_at
   ; input = entry.registration.input
   ; status
-  ; slot_observations = Option.map (fun stored -> stored.decoded)
-      (match entry.status,List.assoc_opt entry.id failed_completions with
-       | Store.Completed completion,_ -> completion.slot_observations
-       | Store.Running,Some failed -> failed.slot_observations
-       | Store.Running,None -> None)
+  ; slot_observations =
+      Option.map
+        (fun stored -> stored.decoded)
+        (match entry.status, failed_opt with
+         | Store.Completed completion, _ -> completion.slot_observations
+         | Store.Running, Some failed -> failed.slot_observations
+         | Store.Running, None -> None)
   ; input_availability = Available
   ; output_availability =
-      (match status with Running -> None | Completed _ | Completion_persistence_failed _ -> Some Available)
+      (match status with
+       | Running -> None
+       | Completed _ | Completion_persistence_failed _ -> Some Available)
   }
 ;;
-
-module String_set = Set.Make (String)
 
 module Payload_directory = Fs_compat.Retention_directory
 
@@ -839,25 +888,96 @@ let remove_payload_dir ~log_path ~run_id ~on_unlink ~on_directory_removed =
     Error ()
 ;;
 
-let publish_projection t =
+let empty_projection =
+  { by_id = String_map.empty
+  ; ordered = Projected_order_map.empty
+  ; count = 0
+  ; cached_list = Atomic.make (Some [])
+  }
+;;
+
+let run_order_of_run (run : run) =
+  { Run_order.started_at = run.started_at; run_id = run.run_id }
+;;
+
+let remove_run_from_projection proj run_id =
+  match String_map.find_opt run_id proj.by_id with
+  | None -> proj
+  | Some (old_key, _old_run) ->
+    { by_id = String_map.remove run_id proj.by_id
+    ; ordered = Projected_order_map.remove old_key proj.ordered
+    ; count = proj.count - 1
+    ; cached_list = Atomic.make None
+    }
+;;
+
+let upsert_run_in_projection proj (run : run) =
+  let key = run_order_of_run run in
+  match String_map.find_opt run.run_id proj.by_id with
+  | None ->
+    { by_id = String_map.add run.run_id (key, run) proj.by_id
+    ; ordered = Projected_order_map.add key run proj.ordered
+    ; count = proj.count + 1
+    ; cached_list = Atomic.make None
+    }
+  | Some (old_key, _old_run) ->
+    let ordered =
+      if Run_order.compare old_key key = 0
+      then Projected_order_map.add key run proj.ordered
+      else
+        proj.ordered
+        |> Projected_order_map.remove old_key
+        |> Projected_order_map.add key run
+    in
+    { by_id = String_map.add run.run_id (key, run) proj.by_id
+    ; ordered
+    ; count = proj.count
+    ; cached_list = Atomic.make None
+    }
+;;
+
+let initial_projection_of_store store failed_completions =
+  List.fold_left
+    (fun proj entry ->
+       upsert_run_in_projection proj (projected_run_of_entry failed_completions entry))
+    empty_projection
+    (Store.list_entries store)
+;;
+
+let apply_projection_delta t ~run_id ~(delta : Store.mutation_delta) =
   let failed_completions = Atomic.get t.failed_completions in
-  let previous = Atomic.get t.projection in
-  let next =
-    Store.list_entries t.store |> List.map (projected_run_of_entry failed_completions)
+  let proj = Atomic.get t.projection in
+  let proj = List.fold_left remove_run_from_projection proj delta.evicted in
+  let proj =
+    match delta.updated with
+    | Some entry ->
+      upsert_run_in_projection proj (projected_run_of_entry failed_completions entry)
+    | None -> remove_run_from_projection proj run_id
   in
-  Atomic.set t.projection next;
-  match t.path with
-  | None -> ()
-  | Some log_path ->
-    let retained = String_set.of_list (List.map (fun run -> run.run_id) next) in
+  Atomic.set t.projection proj;
+  match t.path, delta.evicted with
+  | None, _ | Some _, [] -> ()
+  | Some log_path, evicted ->
     List.iter
-      (fun run ->
-         if not (String_set.mem run.run_id retained)
+      (fun evicted_id ->
+         if not (String_map.mem evicted_id proj.by_id)
          then
            ignore
-             (remove_payload_dir ~log_path ~run_id:run.run_id
+             (remove_payload_dir ~log_path ~run_id:evicted_id
                 ~on_unlink:(fun () -> ()) ~on_directory_removed:(fun () -> ())))
-      previous
+      evicted
+;;
+
+let refresh_projection_entry t ~run_id =
+  let failed_completions = Atomic.get t.failed_completions in
+  let proj = Atomic.get t.projection in
+  let next =
+    match Store.get_metadata t.store ~id:run_id with
+    | Some entry ->
+      upsert_run_in_projection proj (projected_run_of_entry failed_completions entry)
+    | None -> remove_run_from_projection proj run_id
+  in
+  Atomic.set t.projection next
 ;;
 
 let referenced_leaves (entry : Store.entry) =
@@ -872,8 +992,6 @@ let referenced_leaves (entry : Store.entry) =
   in
   String_set.of_list (leaf Input_payload entry.registration.input_source @ output)
 ;;
-
-module String_map = Map.Make (String)
 
 (* Only after a replay that read every row and refused none: a replay whose
    read failed or stopped at a torn tail publishes fewer runs than the log
@@ -965,18 +1083,15 @@ let sweep_payload_dirs t ~log_path =
 ;;
 
 let make ?path store =
-  let t =
-    { store
-    ; path
-    ; failed_completions = Atomic.make []
-    ; projection = Atomic.make []
-    ; observation_mutex = Cross_context_mutex.create ()
-    ; startup_observation =
-        { replay = Store.replay_status store; payload_sweep = Not_attempted }
-    }
-  in
-  publish_projection t;
-  t
+  let failed_completions = String_map.empty in
+  { store
+  ; path
+  ; failed_completions = Atomic.make failed_completions
+  ; projection = Atomic.make (initial_projection_of_store store failed_completions)
+  ; observation_mutex = Cross_context_mutex.create ()
+  ; startup_observation =
+      { replay = Store.replay_status store; payload_sweep = Not_attempted }
+  }
 ;;
 
 let create ?path () = make ?path (Store.create ?path ())
@@ -1015,13 +1130,15 @@ let register_running t ~run_id ~lane ~actor ~started_at ~input =
        | Error detail -> raise (Sys_error detail))
   in
   Cross_context_mutex.with_durable_lock t.observation_mutex (fun () ->
-    Store.register
-      t.store
-      ~id:run_id
-      ~started_at
-      ~registration:{ Payload.lane; actor; input; input_source };
+    let delta =
+      Store.register_with_delta
+        t.store
+        ~id:run_id
+        ~started_at
+        ~registration:{ Payload.lane; actor; input; input_source }
+    in
     remove_failed_completion t run_id;
-    publish_projection t);
+    apply_projection_delta t ~run_id ~delta);
   notify_changed ()
 ;;
 
@@ -1050,14 +1167,14 @@ let mark_completed_internal t ~run_id ~outcome ~elapsed_s ~selected_slot ~usage 
         | Error _ as error -> error
         | Ok output_source ->
           let completion = { Payload.outcome; origin=Producer; elapsed_s; output; output_source; selected_slot; usage; slot_observations } in
-          (match Store.complete t.store ~id:run_id ~completion with
-           | `Completed -> Ok ()
+          (match Store.complete_with_delta t.store ~id:run_id ~completion with
+           | `Completed delta -> Ok delta
            | (`Unknown | `Persistence_failed _) as error -> Error error)
       in
       match completed with
-      | Ok () ->
+      | Ok delta ->
         remove_failed_completion t run_id;
-        publish_projection t;
+        apply_projection_delta t ~run_id ~delta;
         Ok ()
       | Error `Unknown -> Error Unknown_run
       | Error (`Persistence_failed (failure : Run_registry_core.persistence_failure)) ->
@@ -1072,8 +1189,8 @@ let mark_completed_internal t ~run_id ~outcome ~elapsed_s ~selected_slot ~usage 
         in
         Atomic.set
           t.failed_completions
-          ((run_id, failed) :: List.remove_assoc run_id (Atomic.get t.failed_completions));
-        publish_projection t;
+          (String_map.add run_id failed (Atomic.get t.failed_completions));
+        refresh_projection_entry t ~run_id;
         Error (Persistence_failed failure))
   in
   match result with
@@ -1111,37 +1228,45 @@ type run_page =
   ; has_more : bool
   }
 
-let list_runs t = Atomic.get t.projection
-
-(* Newest first, ties broken by run_id, so a page boundary is a total order and
-   two runs recorded in the same float second cannot straddle it. *)
-let newer_first left right =
-  match Float.compare right.started_at left.started_at with
-  | 0 -> String.compare right.run_id left.run_id
-  | order -> order
-;;
-
-let is_older_than ~before run =
-  match before with
-  | None -> true
-  | Some (started_at, run_id) ->
-    Float.compare run.started_at started_at < 0
-    || (Float.equal run.started_at started_at && String.compare run.run_id run_id < 0)
+let list_runs t =
+  let proj = Atomic.get t.projection in
+  match Atomic.get proj.cached_list with
+  | Some runs -> runs
+  | None ->
+    let runs =
+      Projected_order_map.fold (fun _key run acc -> run :: acc) proj.ordered []
+      |> List.rev
+    in
+    Atomic.set proj.cached_list (Some runs);
+    runs
 ;;
 
 let recent_runs t ~limit ~before =
+  let proj = Atomic.get t.projection in
   if limit <= 0
-  then { runs = []; total = List.length (Atomic.get t.projection); has_more = false }
+  then { runs = []; total = proj.count; has_more = false }
   else (
-    let all = Atomic.get t.projection in
-    let candidates = List.filter (is_older_than ~before) all |> List.sort newer_first in
-    let rec take taken index = function
-      | [] -> List.rev taken, false
-      | _ :: _ when index >= limit -> List.rev taken, true
-      | run :: rest -> take (run :: taken) (index + 1) rest
+    let seq =
+      match before with
+      | None -> Projected_order_map.to_seq proj.ordered
+      | Some (started_at, run_id) ->
+        let bound = { Run_order.started_at; run_id } in
+        let s = Projected_order_map.to_seq_from bound proj.ordered in
+        (match s () with
+         | Seq.Nil -> Seq.empty
+         | Seq.Cons ((key, _run), rest) when Run_order.compare key bound = 0 -> rest
+         | Seq.Cons (first, rest) -> fun () -> Seq.Cons (first, rest))
     in
-    let runs, has_more = take [] 0 candidates in
-    { runs; total = List.length all; has_more })
+    let rec take taken count seq =
+      match seq () with
+      | Seq.Nil -> List.rev taken, false
+      | Seq.Cons ((_key, run), rest) ->
+        if count >= limit
+        then List.rev taken, true
+        else take (run :: taken) (count + 1) rest
+    in
+    let runs, has_more = take [] 0 seq in
+    { runs; total = proj.count; has_more })
 ;;
 
 (* A detail read opens the run's payload file and checks it against the size
@@ -1219,8 +1344,9 @@ let get t ~run_id =
        in
        let unchanged =
          Option.equal ( == ) (Some entry) (selected_entry t run_id)
-         && Option.equal ( == ) (List.assoc_opt run_id failed_completions)
-              (List.assoc_opt run_id (Atomic.get t.failed_completions))
+         && Option.equal ( == )
+              (find_failed_completion failed_completions run_id)
+              (find_failed_completion (Atomic.get t.failed_completions) run_id)
        in
        let settled read = if unchanged then read else Error Snapshot_changed in
        let input = settled input in
@@ -1229,7 +1355,7 @@ let get t ~run_id =
          | Error _ -> `Null
        in
        let status, output_availability =
-         match stored_output, List.assoc_opt run_id failed_completions with
+         match stored_output, find_failed_completion failed_completions run_id with
          | Some (completion, output), _ ->
            (* A committed completion always wins over a diagnostic overlay. *)
            let output = settled output in

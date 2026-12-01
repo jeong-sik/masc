@@ -59,17 +59,8 @@ let keeper_toml instructions =
   Printf.sprintf "[keeper]\nname = \"alpha\"\ninstructions = \"%s\"\n" instructions
 ;;
 
-let runtime_fixture =
-  {|# operator note that must survive a restore
-[runtime]
-default = "runpod_mtp.qwen"
-
-[runtime.assignments]
-routingtest = "openai.gpt"
-# a second keeper the preset will drop
-budgettest = "openai.gpt"
-
-[providers.runpod_mtp]
+let runtime_provider_fixture =
+  {|[providers.runpod_mtp]
 display-name = "RunPod"
 protocol = "openai-compatible-http"
 endpoint = "https://runpod.example/v1"
@@ -105,6 +96,20 @@ slots = [
   "openai.gpt",
 ]
 |}
+;;
+
+let runtime_fixture =
+  {|# operator note that must survive a restore
+[runtime]
+default = "runpod_mtp.qwen"
+
+[runtime.assignments]
+routingtest = "openai.gpt"
+# a second keeper the preset will drop
+budgettest = "openai.gpt"
+
+|}
+  ^ runtime_provider_fixture
 ;;
 
 (* A base path with one keeper TOML, a runtime.toml, and a prompt registry
@@ -152,7 +157,7 @@ module Edited = struct
     edited (Toml_line_editor.edit_table_multiline_array text ~path ~key ~values)
 
   let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes text =
-    edited (Preset.runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes text)
+    or_fail (Preset.runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes text)
 end
 
 let set_override ~base_path value =
@@ -737,8 +742,6 @@ let test_runtime_text_transform () =
   check bool "a lane whose slots already match keeps its inner comment" true
     (has "  # judge note inside the array");
   check bool "the operator note survives" true (has "# operator note that must survive");
-  check bool "the kept keeper is reassigned, key quoted" true
-    (has "\"routingtest\" = \"runpod_mtp.qwen\"");
   check bool "the dropped keeper's row is gone" false (has "budgettest");
   check bool "the provider tables survive" true (has "[providers.openai]");
   check bool "the lane slots are rewritten" true (has "  \"runpod_mtp.qwen\",");
@@ -883,6 +886,33 @@ let with_runtime_catalog f =
     Llm_provider.Catalog_snapshot.publish previous_catalog) @@ fun () ->
   (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
   f ()
+;;
+
+let test_restore_edits_assignments_in_their_original_toml_layout () =
+  with_runtime_catalog @@ fun () ->
+  List.iter (fun rows ->
+    with_base (fun ~base_path ~keepers:_ ~config ->
+      let path = Filename.concat config "runtime.toml" in
+      write_file path
+        ("[runtime]\ndefault = \"runpod_mtp.qwen\"\n" ^ rows ^ "\n" ^ runtime_provider_fixture
+         ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n");
+      let before = or_fail (Preset.capture ~base_path ~name:"target" ~description:"") in
+      let assignments = [ "routingtest", "runpod_mtp.qwen"; "newkeeper", "openai.gpt" ] in
+      or_fail (Preset.save ~base_path { before with assignments });
+      let restored = or_fail (Preset.restore ~base_path "target") in
+      (match restored.runtime_result with
+       | Preset.Runtime_committed _ -> ()
+       | Preset.Runtime_failed detail -> Alcotest.fail detail
+       | Preset.Runtime_unchanged -> Alcotest.fail "the saved assignment changes must commit");
+      let after, _ = or_fail (Preset.runtime_of_text (Fs_compat.load_file path)) in
+      Alcotest.(check (list (pair string string))) "committed assignments"
+        (List.sort compare assignments) (List.sort compare after);
+      let autosave = or_fail (Preset.load ~base_path restored.autosave) in
+      Alcotest.(check (list (pair string string))) "autosave keeps the preceding routing"
+        (List.sort compare before.assignments) (List.sort compare autosave.assignments)))
+    [ "assignments.routingtest = \"openai.gpt\"\nassignments.budgettest = \"openai.gpt\"\n"
+    ; "assignments = { routingtest = \"openai.gpt\", budgettest = \"openai.gpt\" }\n"
+    ]
 ;;
 
 let test_restore_keeps_refused_runtime_declarations ~accepted_siblings () =
@@ -1606,6 +1636,8 @@ let () =
             test_saved_settings_read_durable_overrides_without_reloading
         ; Alcotest.test_case "restore puts the saved state back and autosaves first" `Quick
             test_restore_puts_the_saved_state_back
+        ; Alcotest.test_case "preset restores dotted and inline assignments" `Quick
+            test_restore_edits_assignments_in_their_original_toml_layout
         ; Alcotest.test_case "restore preserves manifest while journal retained" `Quick
             test_restore_preserves_manifest_while_journal_retained
         ; Alcotest.test_case "the runtime.toml text transform keeps every other line" `Quick

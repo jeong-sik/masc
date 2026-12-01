@@ -191,7 +191,7 @@ val runtime_text_with :
   assignments:(string * string) list ->
   lanes:lane list ->
   string ->
-  (string, Toml_line_editor.unclosed_value) result
+  (string, string) result
 (** The runtime.toml text with [\[runtime.assignments\]] set to
     [assignments] (rows for keepers in [current_assignments] but not in
     [assignments] are removed) and the [enabled] / [slots] / [cli_slots] /
@@ -200,8 +200,7 @@ val runtime_text_with :
     removed from the lane table; an [Unrecorded] setting is kept unchanged.
     Unavailable lanes are skipped. A setting that already holds is not rewritten. Every other line is
     kept, including comment lines inside the arrays of lanes left alone.
-    A file with a value left open is [Error] and nothing is changed: see
-    {!Toml_line_editor.unclosed_value}. Exposed for tests. *)
+    An edit that cannot be applied returns [Error]. Exposed for tests. *)
 
 val runtime_of_text : string -> ((string * string) list * lane list, string) result
 (** [\[runtime.assignments\]] and the exact-output lanes of a runtime.toml

@@ -55,12 +55,10 @@ module Edited = struct
     edited (Runtime_config_text.remove_egress_allow_text text ~keeper_name)
   ;;
 
-  let update_runtime_assignment_text text ~keeper_name ~runtime_id =
-    edited (Runtime_config_text.update_runtime_assignment_text text ~keeper_name ~runtime_id)
-  ;;
-
-  let remove_runtime_assignment_text text ~keeper_name =
-    edited (Runtime_config_text.remove_runtime_assignment_text text ~keeper_name)
+  let edit_runtime_assignment_text text ~keeper_name ~runtime_id =
+    match Runtime_config_text.edit_runtime_assignment_text text ~keeper_name ~runtime_id with
+    | Ok text -> text
+    | Error detail -> fail detail
   ;;
 
   let update_runtime_scalar_text text ~key ~runtime_id =
@@ -325,8 +323,8 @@ allow = ["spoof.example"]
   let updated =
     Edited.update_egress_allow_text base ~keeper_name:"alder"
       ~allow:[ "real.example" ]
-    |> Edited.update_runtime_assignment_text ~keeper_name:"alder"
-         ~runtime_id:"deepseek.chat"
+    |> Edited.edit_runtime_assignment_text ~keeper_name:"alder"
+         ~runtime_id:(Some "deepseek.chat")
   in
   check (list string) "real allowlist updated outside multiline string"
     [ "real.example" ] (allow_of updated ~keeper_name:"alder");
@@ -350,8 +348,8 @@ deepseek.chat
   let rewritten_runtime =
     Edited.update_runtime_scalar_text multiline_runtime
       ~key:"default" ~runtime_id:(Some "glm.flash")
-    |> Edited.update_runtime_assignment_text
-         ~keeper_name:"alder" ~runtime_id:"glm.flash"
+    |> Edited.edit_runtime_assignment_text
+         ~keeper_name:"alder" ~runtime_id:(Some "glm.flash")
   in
   let parsed_rewritten = parse rewritten_runtime in
   check (option string) "multiline default scalar replaced cleanly"
@@ -359,7 +357,7 @@ deepseek.chat
   let cleared_runtime =
     Edited.update_runtime_scalar_text multiline_runtime
       ~key:"default" ~runtime_id:None
-    |> Edited.remove_runtime_assignment_text ~keeper_name:"alder"
+    |> Edited.edit_runtime_assignment_text ~keeper_name:"alder" ~runtime_id:None
   in
   let parsed_cleared = parse cleared_runtime in
   check (option string) "multiline default scalar removed cleanly"
@@ -384,9 +382,10 @@ let test_a_value_left_open_is_refused () =
     (Runtime_config_text.update_egress_allow_text source ~keeper_name:"alpha" ~allow:[]);
   refused "removing the allowlist"
     (Runtime_config_text.remove_egress_allow_text source ~keeper_name:"alpha");
-  refused "an assignment"
-    (Runtime_config_text.update_runtime_assignment_text source ~keeper_name:"alpha"
-       ~runtime_id:"p.m");
+  (match Runtime_config_text.edit_runtime_assignment_text source ~keeper_name:"alpha"
+           ~runtime_id:(Some "p.m") with
+   | Error _ -> ()
+   | Ok _ -> fail "an assignment must not rewrite a document with a value left open");
   refused "the default"
     (Runtime_config_text.update_runtime_scalar_text source ~key:"default" ~runtime_id:None)
 ;;

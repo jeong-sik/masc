@@ -965,58 +965,57 @@ let check_no_table_is_defined_twice label path =
     Alcotest.failf "%s: %s" label (Toml_table_redefinition.unreadable_to_string unreadable)
 ;;
 
-let test_an_assignment_under_an_inline_runtime_table_is_refused_without_a_write () =
+let test_an_assignment_under_an_inline_runtime_table_is_edited_in_place () =
   with_runtime_text
     (runtime_config_with_runtime_written_as "runtime = { default = \"runpod_mtp.qwen\" }\n")
     (fun path ->
-       let before = read_file path in
        (match
           Runtime.set_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"routingtest"
             ~runtime_id:"openai.gpt" ()
         with
-        | Ok _ -> Alcotest.fail "the save appended a header under a closed inline table"
-        | Error detail ->
-          Alcotest.(check bool) ("the refusal names the inline table: " ^ detail) true
-            (string_contains detail "inline table" && string_contains detail "line 1"));
-       Alcotest.(check string) "the operator's file is byte-for-byte what it was" before
-         (read_file path);
-       Alcotest.(check (option string)) "the running process does not claim the assignment" None
-         (Runtime.runtime_id_for_keeper "routingtest");
-       (* The lane writer opens [runtime.lanes.<id>] the same way. *)
-       (match
-          Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id:"coding"
-            ~runtime_ids:[ "openai.gpt" ] ()
-        with
+        | Ok { value = Assignment_committed _; _ } -> ()
+        | Ok { value = Assignment_unchanged _; _ } -> Alcotest.fail "the assignment must commit"
+        | Error detail -> Alcotest.fail detail);
+       Alcotest.(check (option string)) "the running process reads the new assignment"
+         (Some "openai.gpt") (Runtime.runtime_id_for_keeper "routingtest");
+       let before_lane_edit = read_file path in
+       (match Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id:"coding"
+          ~runtime_ids:[ "openai.gpt" ] () with
         | Ok _ -> Alcotest.fail "the lane save appended a header under a closed inline table"
         | Error detail ->
           Alcotest.(check bool) ("the lane refusal names the inline table: " ^ detail) true
             (string_contains detail "inline table"));
-       Alcotest.(check string) "still untouched after the lane refusal" before (read_file path);
+       Alcotest.(check string) "the refused lane leaves the assignment intact"
+         before_lane_edit (read_file path);
        check_no_table_is_defined_twice "the file a strict reader gets" path)
 ;;
 
-let test_an_assignment_held_in_an_inline_table_is_not_reported_removed () =
-  with_runtime_text
-    (runtime_config_with_runtime_written_as
-       "\n[runtime]\ndefault = \"runpod_mtp.qwen\"\nassignments = { routingtest = \"openai.gpt\" }\n")
-    (fun path ->
-       let before = read_file path in
-       Alcotest.(check (option string)) "the loader reads the inline assignment"
-         (Some "openai.gpt") (Runtime.runtime_id_for_keeper "routingtest");
-       (match Runtime.clear_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"routingtest" () with
-        | Ok _ -> Alcotest.fail "a clear that removed nothing was reported as done"
-        | Error detail ->
-          Alcotest.(check bool) ("the refusal says the keeper stays assigned: " ^ detail) true
-            (string_contains detail "routingtest" && string_contains detail "openai.gpt"));
-       (match
-          Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
-            ~keeper_name:"routingtest" Runtime.commit_keeper_removal
-        with
-        | Ok { value = Ok _; _ } -> Alcotest.fail "a removal that removed nothing was reported as done"
-        | Ok { value = Error _; _ } | Error _ -> ());
-       Alcotest.(check string) "the file is byte-for-byte what it was" before (read_file path);
-       Alcotest.(check (option string)) "the keeper keeps the route the file gives it"
-         (Some "openai.gpt") (Runtime.runtime_id_for_keeper "routingtest"))
+let test_an_assignment_held_in_an_inline_table_can_be_removed () =
+  List.iter (fun remove ->
+    with_runtime_text
+      (runtime_config_with_runtime_written_as
+         "\n[runtime]\ndefault = \"runpod_mtp.qwen\"\nassignments = { routingtest = \"openai.gpt\", budgettest = \"openai.gpt\" }\n")
+      (fun path ->
+         Alcotest.(check (option string)) "the loader reads the inline assignment"
+           (Some "openai.gpt") (Runtime.runtime_id_for_keeper "routingtest");
+         (match remove path with
+          | Ok (Runtime.Assignment_committed _) -> ()
+          | Ok (Runtime.Assignment_unchanged _) -> Alcotest.fail "the removal must commit"
+          | Error detail -> Alcotest.fail detail);
+         Alcotest.(check (option string)) "the running process drops the route"
+           None (Runtime.runtime_id_for_keeper "routingtest");
+         Alcotest.(check (option string)) "the neighbour's route is preserved"
+           (Some "openai.gpt") (Runtime.runtime_id_for_keeper "budgettest");
+         check_no_table_is_defined_twice "the file a strict reader gets" path))
+    [ (fun path ->
+         Runtime.clear_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"routingtest" ()
+         |> Result.map (fun receipt -> receipt.Runtime.value))
+    ; (fun path ->
+         match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
+           ~keeper_name:"routingtest" Runtime.commit_keeper_removal with
+         | Error detail -> Error detail
+         | Ok receipt -> receipt.value)
+    ]
 ;;
 
 (* The save judges what it adds. A file that already carries the header an
@@ -1491,8 +1490,8 @@ enabled = false
 
 let test_first_run_imp_binding_is_explicit () =
   with_runtime_file (fun path ->
-    write_file path (Runtime_config_text.update_runtime_assignment_text (read_file path)
-      ~keeper_name:"imp" ~runtime_id:"runpod_mtp.qwen" |> Result.get_ok);
+    write_file path (Runtime_config_text.edit_runtime_assignment_text (read_file path)
+      ~keeper_name:"imp" ~runtime_id:(Some "runpod_mtp.qwen") |> Result.get_ok);
     let select ?(bind_imp = false) () =
       match Runtime.set_first_run_runtime ~runtime_config_path:path
         ~runtime_id:"openai.gpt" ~fallback_runtime_ids:[ "runpod_mtp.qwen" ] ~bind_imp () with
@@ -4697,10 +4696,10 @@ let () =
             test_runtime_assignment_writer_clears_assignment
         ; test_case "runtime and egress publish one final revision" `Quick
             test_runtime_and_egress_change_share_the_published_revision
-        ; test_case "an assignment under an inline runtime table is refused without a write"
-            `Quick test_an_assignment_under_an_inline_runtime_table_is_refused_without_a_write
-        ; test_case "an assignment held in an inline table is not reported removed" `Quick
-            test_an_assignment_held_in_an_inline_table_is_not_reported_removed
+        ; test_case "an assignment under an inline runtime table is edited in place"
+            `Quick test_an_assignment_under_an_inline_runtime_table_is_edited_in_place
+        ; test_case "an assignment held in an inline table can be removed" `Quick
+            test_an_assignment_held_in_an_inline_table_can_be_removed
         ; test_case "a save is not refused for what the file already has" `Quick
             test_a_save_is_not_refused_for_what_the_file_already_has
         ; test_case "deleted Keeper loses assignment and egress together" `Quick

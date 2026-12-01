@@ -441,8 +441,10 @@ type quote =
 
 type scan =
   { quote : quote option
-  ; depth : int (* open brackets of an array whose value continues *)
+  ; depth : int (* open arrays and inline tables *)
   }
+
+type inline_token = Open_inline | Close_inline | Comma | Equal | Comment
 
 let outside = { quote = None; depth = 0 }
 
@@ -482,7 +484,7 @@ let skip_literal_string line index =
 (* The state [line] leaves behind, given the state it started in. A header line
    is returned unchanged: its brackets open a table, not an array, and counting
    them as array depth would swallow the rest of the file. *)
-let scan_line state line =
+let scan_line ?(on_inline_token = fun _ _ _ -> ()) state line =
   if is_structural state && is_table_header line
   then state
   else (
@@ -526,15 +528,23 @@ let scan_line state line =
         | None ->
           (match line.[index] with
            (* A comment runs to the end of the line, inside an array too. *)
-           | '#' -> state
+           | '#' -> on_inline_token index state.depth Comment; state
            | '"' when at index {|"""|} ->
              walk (index + delimiter_length) { state with quote = Some Basic }
            | '\'' when at index "'''" ->
              walk (index + delimiter_length) { state with quote = Some Literal }
            | '"' -> walk (skip_basic_string line (index + 1)) state
            | '\'' -> walk (skip_literal_string line (index + 1)) state
+           | '{' ->
+             on_inline_token index state.depth Open_inline;
+             walk (index + 1) { state with depth = state.depth + 1 }
+           | '}' ->
+             on_inline_token index state.depth Close_inline;
+             walk (index + 1) { state with depth = max 0 (state.depth - 1) }
            | '[' -> walk (index + 1) { state with depth = state.depth + 1 }
            | ']' -> walk (index + 1) { state with depth = max 0 (state.depth - 1) }
+           | ',' -> on_inline_token index state.depth Comma; walk (index + 1) state
+           | '=' -> on_inline_token index state.depth Equal; walk (index + 1) state
            | _ -> walk (index + 1) state))
     in
     walk 0 state)
@@ -640,13 +650,14 @@ let float_text v =
   if has '.' || has 'e' || has 'E' || has 'n' || has 'i' then rendered else rendered ^ ".0"
 ;;
 
-let value_line ~key ~value =
-  match value with
-  | String v -> scalar_line ~key ~value:v
-  | Int v -> Printf.sprintf "%s = %d" (render_key key) v
-  | Float v -> Printf.sprintf "%s = %s" (render_key key) (float_text v)
-  | Bool v -> Printf.sprintf "%s = %b" (render_key key) v
+let value_text = function
+  | String v -> Printf.sprintf "\"%s\"" (escape_string v)
+  | Int v -> string_of_int v
+  | Float v -> float_text v
+  | Bool v -> string_of_bool v
 ;;
+
+let value_line ~key ~value = render_key key ^ " = " ^ value_text value
 
 (* ── section-scoped edits ───────────────────────────────────────────────── *)
 
@@ -891,142 +902,271 @@ let edit_root_bool content ~key ~value =
     Ok (join_lines (root @ rest) ~trailing_newline)
 ;;
 
-type nested_edit_error = Invalid_document | Unreachable_table
+type nested_edit_error =
+  | Invalid_document
+  | Unclosed_nested_value of unclosed_value
+  | Unreachable_table
 
-module Exact_number = struct
-  include Otoml.Base.OCamlNumber
-  let float_to_string = float_text
-end
-module Exact_toml = Otoml.Base.Make (Exact_number) (Otoml.Base.StringDate)
+let nested_edit_error_message = function
+  | Invalid_document -> "the TOML document does not parse"
+  | Unclosed_nested_value value -> unclosed_value_message value
+  | Unreachable_table -> "the TOML edit cannot reach the requested key"
+;;
 
-let edit_nested_bool content ~path ~key ~value =
-  let module T = Exact_toml in
-  let rec relative prefix path = match prefix, path with
-    | [], rest -> Some rest
-    | first :: prefix, next :: path when first = next -> relative prefix path
-    | _ -> None in
-  let rec set ~create ~inline path node =
-    let fields, rebuild, inline = match node with
-      | T.TomlTable fields -> fields, (fun fields -> T.TomlTable fields), inline
-      | T.TomlInlineTable fields -> fields, (fun fields -> T.TomlInlineTable fields), true
-      | T.TomlString _ | T.TomlInteger _ | T.TomlFloat _ | T.TomlBoolean _ | T.TomlOffsetDateTime _
-      | T.TomlLocalDateTime _ | T.TomlLocalDate _ | T.TomlLocalTime _ | T.TomlArray _
-      | T.TomlTableArray _ -> [], (fun _ -> node), inline in
+let rec relative prefix path =
+  match prefix, path with
+  | [], rest -> Some rest
+  | first :: prefix, next :: path when String.equal first next -> relative prefix path
+  | (_ :: _, [] | _ :: _, _ :: _) -> None
+;;
+
+let render_path path = String.concat "." (List.map render_key path)
+
+type inline_member =
+  { key_path : string list
+  ; first : int
+  ; value_first : int
+  ; value_end : int
+  ; previous_comma : int option
+  ; next_comma : int option
+  }
+
+(* The TOML parser confirms which document the edit describes. These spans
+   let us change one member without reprinting siblings or their comments. *)
+let edit_inline_member statement ~path ~value =
+  let length = String.length statement in
+  let slice first last = String.sub statement first (last - first) in
+  let replace text first last replacement =
+    String.sub text 0 first ^ replacement
+    ^ String.sub text last (String.length text - last)
+  in
+  let rec skip_trivia index =
+    if index >= length then index
+    else match statement.[index] with
+      | ' ' | '\t' | '\r' | '\n' -> skip_trivia (index + 1)
+      | '#' ->
+        (match String.index_from_opt statement index '\n' with
+         | None -> length
+         | Some next -> skip_trivia (next + 1))
+      | _ -> index
+  in
+  let rec trim_end first last =
+    if last <= first then first
+    else match statement.[last - 1] with
+      | ' ' | '\t' | '\r' | '\n' -> trim_end first (last - 1)
+      | _ -> last
+  in
+  let tokens = ref [] in
+  ignore (List.fold_left (fun (offset, state) line ->
+    let state = scan_line ~on_inline_token:(fun index depth token ->
+      tokens := (offset + index, depth, token) :: !tokens) state line in
+    offset + String.length line + 1, state) (0, outside) (String.split_on_char '\n' statement));
+  let tokens = List.rev !tokens in
+  let members opening depth =
+    let rec read first previous_comma equal comment found = function
+      | [] -> None
+      | (index, current_depth, token) :: rest ->
+        if index <= opening || current_depth <> depth then
+          read first previous_comma equal comment found rest
+        else match token with
+        | Equal -> read first previous_comma (Some index) comment found rest
+        | Comment ->
+          let comment = match equal, comment with
+            | Some _, None -> Some index
+            | (None, _) | (Some _, Some _) -> comment in
+          read first previous_comma equal comment found rest
+        | Open_inline -> read first previous_comma equal comment found rest
+        | Comma | Close_inline ->
+          let member = Option.bind equal (fun equal ->
+            let first = skip_trivia first in
+            let value_first = skip_trivia (equal + 1) in
+            let end_at = Option.value comment ~default:index in
+            if first >= equal || value_first >= end_at then None
+            else Option.map (fun key_path ->
+              { key_path; first; value_first; value_end = trim_end value_first end_at
+              ; previous_comma; next_comma = if token = Comma then Some index else None })
+              (parse_dotted_key (String.trim (slice first equal)))) in
+          let found = match member with Some member -> member :: found | None -> found in
+          match token with
+          | Close_inline -> Some (index, List.rev found)
+          | Comma -> read (index + 1) (Some index) None None found rest
+          | Open_inline | Equal | Comment -> None
+    in
+    read (opening + 1) None None None [] tokens
+  in
+  let rec edit opening depth path =
+    if not (List.mem (opening, depth, Open_inline) tokens) then None
+    else Option.bind (members opening (depth + 1)) (fun (closing, fields) ->
+      match List.find_map (fun field ->
+        Option.map (fun rest -> field, rest) (relative field.key_path path)) fields with
+      | Some (field, []) ->
+        (match value, field.next_comma, field.previous_comma with
+         | Some value, _, _ -> Some (replace statement field.value_first field.value_end (value_text value))
+         | None, Some comma, _ -> Some (replace statement field.first (comma + 1) "")
+         | None, None, previous_comma ->
+           let without_field = replace statement field.first field.value_end "" in
+           Some (match previous_comma with
+             | Some comma -> replace without_field comma (comma + 1) ""
+             | None -> without_field))
+      | Some (field, rest) -> edit field.value_first (depth + 1) rest
+      | None ->
+        Option.map (fun value ->
+          let rec partition prefix = function
+            | segment :: (_ :: _ as rest)
+              when List.exists (fun field ->
+                Option.is_some (relative (prefix @ [segment]) field.key_path)) fields ->
+              partition (prefix @ [segment]) rest
+            | path -> prefix, path in
+          let rec field_value prefix = function
+            | [] -> value_text value
+            | [leaf] -> render_path (prefix @ [leaf]) ^ " = " ^ value_text value
+            | name :: rest ->
+              render_path (prefix @ [name]) ^ " = { " ^ field_value [] rest ^ " }" in
+          let prefix, remaining = partition [] path in
+          let rendered = field_value prefix remaining in
+          match List.rev fields with
+          | [] -> replace statement closing closing rendered
+          | field :: _ ->
+            (match field.next_comma with
+             | Some comma -> replace statement (comma + 1) (comma + 1) (" " ^ rendered)
+             | None -> replace statement field.value_end field.value_end (", " ^ rendered))) value)
+  in
+  match key_path_of_line statement, find_assignment_eq statement with
+  | Some root, Some equal ->
+    (match relative root path with
+     | Some (_ :: _ as rest) -> edit (skip_trivia (equal + 1)) 0 rest
+     | Some [] | None -> None)
+  | None, _ | Some _, None -> None
+;;
+
+let edit_nested_scalar content ~path ~key ~value =
+  let module T = Otoml in
+  let exact_value = Option.map (function
+    | String x -> T.TomlString x
+    | Int x -> T.TomlInteger x
+    | Float x -> T.TomlFloat x
+    | Bool x -> T.TomlBoolean x) value in
+  let rec set path node =
+    let edit_fields fields =
+      match path with
+      | [] ->
+        let untouched = List.remove_assoc key fields in
+        let fields = match exact_value with
+          | Some value -> (key, value) :: untouched
+          | None -> untouched in
+        Some (T.TomlTable fields)
+      | name :: rest ->
+        let child = Option.value (List.assoc_opt name fields) ~default:(T.TomlTable []) in
+        Option.map (fun child -> T.TomlTable ((name, child) :: List.remove_assoc name fields))
+          (set rest child)
+    in
     match node with
-    | T.TomlTable _ | T.TomlInlineTable _ ->
-      (match path with
-       | [] -> Some (rebuild ((key, T.TomlBoolean value) :: List.remove_assoc key fields), inline)
-       | name :: rest ->
-         let child = match List.assoc_opt name fields with
-           | Some child -> Some child
-           (* Once an existing inline ancestor is reached, its missing
-              descendants must be created inside that same sealed value. *)
-           | None when inline -> Some (T.TomlInlineTable [])
-           | None when create -> Some (T.TomlTable [])
-           | None -> None in
-         Option.bind child (fun child ->
-           Option.map (fun (child, inline) ->
-             rebuild ((name, child) :: List.remove_assoc name fields), inline)
-             (set ~create ~inline rest child)))
+    | T.TomlTable fields | T.TomlInlineTable fields -> edit_fields fields
     | T.TomlString _ | T.TomlInteger _ | T.TomlFloat _ | T.TomlBoolean _ | T.TomlOffsetDateTime _
     | T.TomlLocalDateTime _ | T.TomlLocalDate _ | T.TomlLocalTime _ | T.TomlArray _
     | T.TomlTableArray _ -> None in
   (* Compare maps without depending on the printer's field order. *)
   let rec ordered = function
-    | T.TomlTable fields -> T.TomlTable (order_fields fields)
-    | T.TomlInlineTable fields -> T.TomlInlineTable (order_fields fields)
+    | T.TomlTable fields | T.TomlInlineTable fields -> T.TomlTable (order_fields fields)
     | T.TomlArray values -> T.TomlArray (List.map ordered values)
     | T.TomlTableArray values -> T.TomlTableArray (List.map ordered values)
     | (T.TomlString _ | T.TomlInteger _ | T.TomlFloat _ | T.TomlBoolean _ | T.TomlOffsetDateTime _ | T.TomlLocalDateTime _ | T.TomlLocalDate _ | T.TomlLocalTime _) as value -> value
   and order_fields fields = List.map (fun (key, value) -> key, ordered value) fields
     |> List.sort (fun (left, _) (right, _) -> String.compare left right) in
+  (* Deleting the final dotted key can also remove the implicit tables
+     along its path. The parser has no separate node for an implicit table. *)
+  let rec prune_empty_path path node =
+    match path, node with
+    | [], T.TomlTable [] -> None
+    | name :: rest, T.TomlTable fields ->
+      let fields = List.filter_map (fun (key, value) ->
+        if String.equal key name
+        then Option.map (fun value -> key, value) (prune_empty_path rest value)
+        else Some (key, value)) fields in
+      if fields = [] then None else Some (T.TomlTable fields)
+    | ([], T.TomlTable (_ :: _) | _, (T.TomlInlineTable _ | T.TomlString _
+       | T.TomlInteger _ | T.TomlFloat _ | T.TomlBoolean _ | T.TomlOffsetDateTime _
+       | T.TomlLocalDateTime _ | T.TomlLocalDate _ | T.TomlLocalTime _
+       | T.TomlArray _ | T.TomlTableArray _)) -> Some node in
+  let canonical node =
+    let node = ordered node in
+    match value with
+    | Some _ -> node
+    | None -> Option.value (prune_empty_path path node) ~default:(T.TomlTable []) in
   let parse text = T.Parser.from_string_result (fst (Otoml_strings.normalize text)) in
-  let path_text path = String.concat "." (List.map render_key path) in
-  match parse content with
-  | Error _ -> Error Invalid_document
-  | Ok _ when Option.is_some (find_unclosed_value (fst (split_lines content))) ->
-    (* Otoml read a file in which the scanner sees a value left open: the two
-       disagree on where values end, and no line edit of it is safe. *)
-    Error Invalid_document
-  | Ok original ->
-    match set ~create:true ~inline:false path original with
+  let lines, trailing_newline = split_lines content in
+  let keep_newline text =
+    if trailing_newline || not (String.ends_with ~suffix:"\n" text) then text
+    else String.sub text 0 (String.length text - 1) in
+  match find_unclosed_value lines, parse content with
+  | Some unclosed, _ -> Error (Unclosed_nested_value unclosed)
+  | None, Error _ -> Error Invalid_document
+  | None, Ok original
+    when compare (T.find_opt original Fun.id (path @ [key])) exact_value = 0 ->
+    Ok content
+  | None, Ok original ->
+    match set path original with
     | None -> Error Unreachable_table
-    | Some (expected, _) ->
+    | Some expected ->
+    let expected = canonical expected in
     let confirms candidate = match parse candidate with
-      | Ok actual -> compare (ordered actual) (ordered expected) = 0
+      | Ok actual -> compare (canonical actual) expected = 0
       | Error _ -> false in
-    let lines, trailing_newline = split_lines content in
-    let rec inline_ancestor path = function
-      | T.TomlInlineTable _ -> true
-      | T.TomlTable fields -> (match path with
-          | [] -> false
-          | name :: rest -> Option.fold ~none:false ~some:(inline_ancestor rest)
-              (List.assoc_opt name fields))
-      | T.TomlString _ | T.TomlInteger _ | T.TomlFloat _ | T.TomlBoolean _
-      | T.TomlOffsetDateTime _ | T.TomlLocalDateTime _ | T.TomlLocalDate _
-      | T.TomlLocalTime _ | T.TomlArray _ | T.TomlTableArray _ -> false in
-    (* Dotted keys already declare their table: Otoml accepts a later header
-       for it, but TOML does not. Only a real header or an absent path may use
-       the ordinary section editor. *)
+    let section_candidate () =
+      match edit_table_value content ~path:(render_path path) ~key ~value with
+      | Ok candidate when confirms candidate -> Some (keep_newline candidate)
+      | Ok _ | Error _ -> None in
     let header_exists = Option.is_some
-      (find_structural_index (is_table ~path:(path_text path)) lines) in
-    let simple_allowed = header_exists ||
-      (T.find_opt original Fun.id path = None && not (inline_ancestor path original)) in
-    match edit_table_bool content ~path:(path_text path) ~key ~value with
-    | Ok simple when simple_allowed && confirms simple -> Ok simple
-    | Ok _ | Error _ ->
-    let comment statement parsed =
-      let rec find from = match String.index_from_opt statement from '#' with
-        | None -> ""
-        | Some at -> (match parse (String.sub statement 0 at) with
-          | Ok prefix when compare prefix parsed = 0 ->
-              " " ^ String.sub statement at (String.length statement - at)
-          | Ok _ | Error _ -> find (at + 1)) in
-      find 0 in
-    (* Read whole assignments through the grammar, including multiline values.
-       An inline ancestor is rewritten as that one assignment, never as a
-       second header that would redefine its sealed table. *)
-    let rec assignments context state before = function
-      | [] -> None
-      | line :: rest ->
-        if not (is_structural state) then
-          assignments context (scan_line state line) (line :: before) rest
-        else match header_of_line line with
-        | Some (Table context) -> assignments context outside (line :: before) rest
-        | Some (Table_array _) -> assignments [] outside (line :: before) rest
-        | None ->
-          match skip_value ~opening:line rest with
-          | None -> None
-          | Some tail ->
-          let count = List.length rest - List.length tail in
-          let continuation, _ = split_at count rest in
-          let block = line :: continuation in
-          let statement = String.concat "\n" block in
-          let changed = match relative context path, parse statement with
-            | Some remaining, Ok document ->
-              (match set ~create:false ~inline:false remaining document with
-               | Some (updated, true) ->
-                   Some (String.trim (T.Printer.to_string ~indent_width:0 ~collapse_tables:true updated)
-                     ^ comment statement document)
-               | Some (_, false) | None ->
-                 (match T.find_opt document Fun.id (remaining @ [key]) with
-                  | Some (T.TomlBoolean _) -> Some
-                      (path_text (remaining @ [key]) ^ " = " ^ string_of_bool value
-                        ^ comment statement document)
-                  | Some (T.TomlString _) | None | Some (T.TomlInteger _) | Some (T.TomlFloat _)
-                  | Some (T.TomlOffsetDateTime _) | Some (T.TomlLocalDateTime _)
-                  | Some (T.TomlLocalDate _) | Some (T.TomlLocalTime _) | Some (T.TomlArray _)
-                  | Some (T.TomlTable _) | Some (T.TomlInlineTable _) | Some (T.TomlTableArray _) -> None))
-            | Some _, Error _ | None, _ -> None in
-          (match changed with
-           | Some replacement ->
-             let candidate = join_lines (List.rev before @ [replacement] @ tail) ~trailing_newline in
-             if confirms candidate then Some candidate
-             else assignments context outside (List.rev_append block before) tail
-           | None -> assignments context outside (List.rev_append block before) tail) in
-    match assignments [] outside [] lines with
+      (find_structural_index (is_table ~path:(render_path path)) lines) in
+    let section = if header_exists then section_candidate () else None in
+    match section with
     | Some candidate -> Ok candidate
     | None ->
+    (* A source inline declaration owns its descendants even when Otoml
+       projects dotted members into ordinary tables. Never add a header
+       beside it. *)
+    let rec assignments context before = function
+      | [] -> None
+      | line :: rest ->
+        match header_of_line line with
+        | Some (Table context) -> assignments context (line :: before) rest
+        | Some (Table_array _) -> assignments [] (line :: before) rest
+        | None ->
+          let continuation, tail = split_value ~opening:line rest in
+          let block = line :: continuation in
+          let next () = assignments context (List.rev_append block before) tail in
+          let join replacement =
+            join_lines (List.rev_append before (replacement @ tail)) ~trailing_newline in
+          match relative context path, key_path_of_line line, find_assignment_eq line with
+          | Some remaining, Some source_key, Some equal ->
+            let target = remaining @ [key] in
+            let rhs = String.sub line (equal + 1) (String.length line - equal - 1) |> String.trim in
+            (match relative source_key target with
+             | Some (_ :: _) when rhs <> "" && Char.equal rhs.[0] '{' ->
+               let statement = String.concat "\n" block in
+               let edited = edit_inline_member statement ~path:target ~value in
+               Some (match edited with
+                 | Some edited ->
+                   let candidate = join (String.split_on_char '\n' edited) in
+                   if confirms candidate then Ok candidate else Error Unreachable_table
+                 | None -> Error Unreachable_table)
+             | Some [] ->
+               let replacement = match value with
+                 | None -> []
+                 | Some value -> [ render_path target ^ " = " ^ value_text value
+                   ^ trailing_comment_of_span ~opening:line ~extra_lines:continuation ] in
+               let candidate = join replacement in
+               if confirms candidate then Some (Ok candidate) else next ()
+             | Some (_ :: _) | None -> next ())
+          | (None, _, _) | (_, None, _) | (_, _, None) -> next () in
+    match assignments [] [] lines, value with
+    | Some candidate, _ -> candidate
+    | None, None -> Error Unreachable_table
+    | None, Some _ when T.find_opt original Fun.id path = None ->
+      (match section_candidate () with
+       | Some candidate -> Ok candidate
+       | None -> Error Unreachable_table)
+    | None, Some value ->
       (* Dotted declarations extend from their existing ancestor section. *)
       let ancestor = List.fold_left2 (fun best line structural ->
         match structural, header_of_line line with
@@ -1034,13 +1174,13 @@ let edit_nested_bool content ~path ~key ~value =
             && Option.is_some (relative candidate path) -> candidate
         | (true, Some (Table_array _)) | (true, None) | (false, _) | (true, Some (Table _)) -> best) [] lines (structural_lines lines) in
       let remaining = match relative ancestor path with Some path -> path | None -> path in
-      let assignment = path_text (remaining @ [key]) ^ " = " ^ string_of_bool value in
+      let assignment = render_path (remaining @ [key]) ^ " = " ^ value_text value in
       let candidate = if ancestor = [] then
           Ok (join_lines (assignment :: lines) ~trailing_newline)
-        else with_table content ~path:(path_text ancestor) ~on_missing:Fun.id
+        else with_table content ~path:(render_path ancestor) ~on_missing:Fun.id
           ~edit:(fun body -> insert_into_section body [assignment]) in
       (match candidate with
-       | Ok candidate when confirms candidate -> Ok candidate
+       | Ok candidate when confirms candidate -> Ok (keep_newline candidate)
        | Ok _ -> Error Unreachable_table
        | Error _ -> Error Invalid_document)
 ;;

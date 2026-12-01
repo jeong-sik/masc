@@ -240,8 +240,8 @@ let prepare ~default_lane_id ~original_text ~expected_revision ~specs ~selected 
     if not (List.mem provider.id added_providers) then Ok text else
     match Runtime_wizard_inventory.binding_for_provider parsed provider with
     | Ok binding when not binding.wizard_default ->
-        Toml_line_editor.edit_nested_bool text ~path:[binding.provider_id; binding.model_id]
-          ~key:"wizard-default" ~value:true
+        Toml_line_editor.edit_nested_scalar text ~path:[binding.provider_id; binding.model_id]
+          ~key:"wizard-default" ~value:(Some (Bool true))
         |> Result.map_error (fun _ -> Invalid_configuration)
     | Ok _ | Error _ -> Ok text) (Ok original_text) parsed.providers in
   let runtime_text = preserved ^ (if added="" then "" else "\n" ^ added) in

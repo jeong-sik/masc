@@ -913,29 +913,37 @@ let lane_holds ~current_lanes lane =
   | None -> false
 ;;
 
+let remove_unsaved_runtime_assignments ~current_assignments ~assignments content =
+  List.fold_left
+    (fun content (keeper_name, _) ->
+      let* content = content in
+      if List.mem_assoc keeper_name assignments
+      then Ok content
+      else Runtime_config_text.edit_runtime_assignment_text content
+        ~keeper_name ~runtime_id:None)
+    (Ok content)
+    current_assignments
+;;
+
 (* Line-level edits of the two tables, so every other line of runtime.toml,
    comments included, survives. Assignment rows go through the runtime's own
-   row writer (quoted keys, so a dotted keeper name stays one key). Keepers
-   assigned now but absent from the preset lose their row; lanes present in
+   editor, so it can reach both dotted and inline assignments. Keepers
+   assigned now but absent from the preset lose their assignment; lanes present in
    the file but absent from the preset are left alone. A lane whose slots
    already match is not rewritten either: the array writer drops comment
    lines inside the block, and the live file keeps its lane notes there. *)
 let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes content =
   let* content =
-    List.fold_left
-      (fun content (keeper_name, _) ->
-        let* content = content in
-        if List.mem_assoc keeper_name assignments
-        then Ok content
-        else Runtime_config_text.remove_runtime_assignment_text content ~keeper_name)
-      (Ok content)
-      current_assignments
+    remove_unsaved_runtime_assignments ~current_assignments ~assignments content
   in
   let* content =
     List.fold_left
       (fun content (keeper_name, runtime_id) ->
         let* content = content in
-        Runtime_config_text.update_runtime_assignment_text content ~keeper_name ~runtime_id)
+        if List.assoc_opt keeper_name current_assignments = Some runtime_id
+        then Ok content
+        else Runtime_config_text.edit_runtime_assignment_text content ~keeper_name
+          ~runtime_id:(Some runtime_id))
       (Ok content)
       assignments
   in
@@ -987,6 +995,7 @@ let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes co
             ~values:lane.cli_slots))
     (Ok content)
     lanes
+  |> Result.map_error Toml_line_editor.unclosed_value_message
 ;;
 
 let compare_string_pair (k1, v1) (k2, v2) =
@@ -1055,9 +1064,8 @@ let restore_runtime ~commit ~base_path ~assignments ~lanes =
        then Runtime_unchanged, unavailable, skipped_lanes lanes
        else (
        let validate = Runtime.validate_config_text ~runtime_config_path:path in
-       let unclosed = Toml_line_editor.unclosed_value_message in
        match runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes content with
-       | Error value -> failed (unclosed value)
+       | Error detail -> failed detail
        | Ok text ->
        let accepted =
          match validate text with
@@ -1067,19 +1075,16 @@ let restore_runtime ~commit ~base_path ~assignments ~lanes =
               slots and CLI capabilities. A rejected saved declaration keeps
               its current value; it does not choose a substitute or discard a
               subset of a lane's ordered candidates. *)
-           let* base = List.fold_left (fun text (keeper_name, _) ->
-             let* text = text in
-             if List.mem_assoc keeper_name assignments then Ok text
-             else Runtime_config_text.remove_runtime_assignment_text text ~keeper_name)
-             (Ok content) current_assignments in
+           let* base =
+             remove_unsaved_runtime_assignments ~current_assignments ~assignments content in
            let text, skipped_assignments = List.fold_left
              (fun (text, skipped) (keeper_name, runtime_id) ->
                if List.assoc_opt keeper_name current_assignments = Some runtime_id
                then text, skipped
                else (
-               match Runtime_config_text.update_runtime_assignment_text
-                 text ~keeper_name ~runtime_id with
-               | Error value -> text, (keeper_name, unclosed value) :: skipped
+               match Runtime_config_text.edit_runtime_assignment_text
+                 text ~keeper_name ~runtime_id:(Some runtime_id) with
+               | Error detail -> text, (keeper_name, detail) :: skipped
                | Ok candidate ->
                match validate candidate with
                | Ok () -> candidate, skipped
@@ -1093,7 +1098,7 @@ let restore_runtime ~commit ~base_path ~assignments ~lanes =
                  else (
                  match runtime_text_with ~current_assignments:[]
                    ~current_lanes ~assignments:[] ~lanes:[lane] text with
-                 | Error value -> text, (lane_key lane.owner, unclosed value) :: skipped
+                 | Error detail -> text, (lane_key lane.owner, detail) :: skipped
                  | Ok candidate ->
                  match validate candidate with
                  | Ok () -> candidate, skipped
@@ -1103,7 +1108,7 @@ let restore_runtime ~commit ~base_path ~assignments ~lanes =
              skipped_lanes lanes @ List.rev skipped_runtime_lanes)
        in
        match accepted with
-       | Error value -> failed (unclosed value)
+       | Error detail -> failed detail
        | Ok (accepted_text, skipped_assignments, skipped_runtime_lanes) ->
        let result =
          if String.equal accepted_text content then Runtime_unchanged

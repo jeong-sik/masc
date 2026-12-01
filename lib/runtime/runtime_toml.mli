@@ -29,6 +29,11 @@ type parse_error =
   }
 [@@deriving show]
 
+val parse_keeper_assignments :
+  Otoml.t -> ((string * string) list, parse_error list) result
+(** The runtime loader's projection of the explicit keeper assignments.
+    Writers can compare this projection before and after a source edit. *)
+
 type editor_transport = Runtime_protocol.editor_transport =
   | Endpoint
   | Command

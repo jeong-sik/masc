@@ -181,9 +181,11 @@ let plan_rename ~content config ~lane_id ~new_lane_id =
       let references = Text.lane_references config seats ~lane_id in
       let rename_reference text = function
         | Text.Keeper_assignment keeper_name ->
-          Text.update_runtime_assignment_text text ~keeper_name ~runtime_id:new_lane_id
+          Text.edit_runtime_assignment_text text ~keeper_name ~runtime_id:(Some new_lane_id)
+          |> reference_edit
         | Text.Default_runtime ->
           Text.update_runtime_scalar_text text ~key:"default" ~runtime_id:(Some new_lane_id)
+          |> closed_edit
         | Text.Fusion_seat _ -> Ok text
       in
       let* renamed =
@@ -191,7 +193,6 @@ let plan_rename ~content config ~lane_id ~new_lane_id =
           (fun text reference -> Result.bind text (fun text -> rename_reference text reference))
           (Ok renamed)
           references
-        |> closed_edit
       in
       Text.rename_fusion_seats renamed toml references ~lane_id ~new_lane_id
       |> reference_edit

@@ -5824,12 +5824,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Toggle_tool_details ->
       let in_memory_surface =
         (not (Drafts.is_focused m.drafts))
-        && (Option.is_some (Memory_diagram.active_memory_content_rect m)
-           || (Option.is_none m.nav.overlay
-              && Option.is_none (Model.active_inspector m)
-              && Nav.equal_workspace m.nav.workspace Nav.Knowledge
-              && Nav.equal_knowledge_tab m.knowledge.active_tab
-                   Nav.Knowledge_memory))
+        && Option.is_some (Memory_diagram.active_memory_scope_rect m)
       in
       if in_memory_surface then
         Update_nav.open_memory_diagram ~now
@@ -7456,6 +7451,9 @@ and execute_action ~now (m : Model.t) action =
           Update_nav.refresh_open_memory_diagram ~now next
         else (next, cmds)
   | Keymap.Cycle_memory_view ->
+      if Option.is_some (Memory_diagram.active_diagram m) then
+        Update_nav.cycle_memory_diagram_kind ~now m
+      else
       let trace_keeper_opt =
         if
           Option.is_none m.nav.overlay

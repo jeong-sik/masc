@@ -1547,6 +1547,12 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
+    match k.memory_diagram with
+    | Some diagram
+      when Knowledge_store.memory_diagram_matches_scope ~keeper_opt:None diagram
+      ->
+        render_memory_diagram ~grid ~rect ~theme ~lang ~diagram
+    | Some _ | None -> (
     match k.memory_reading with
     | Some entry
       when Knowledge_store.memory_reading_matches_scope ~keeper_opt:None entry
@@ -1758,4 +1764,4 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
           | Observed.Absent
           | Observed.Unreported
           | Observed.Failed _ ) as obs ->
-            draw_observed_notice ~grid ~rect ~theme ~lang ~bg obs)
+            draw_observed_notice ~grid ~rect ~theme ~lang ~bg obs))

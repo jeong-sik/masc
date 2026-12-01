@@ -1766,6 +1766,381 @@ let test_all_subviews_and_orphan_fact_category_graph () =
   check bool "v re-dispatches Render_memory_diagram for Category_graph" true
     (Option.is_some (find_render_cmd cmds_v1))
 
+let test_multi_diagram_cycle_and_world_graph () =
+  (* 1. [t] cycles open Keeper diagram across all multi-node views *)
+  let m0 = model_in_keeper_memory_dive ~keeper:"alpha" in
+  let m_card, _ = Update.step ~now:now0 m0 (Msg.Key_event (key_char ".")) in
+  let expect_step label m expected_kind check_chart =
+    let m_next, cmds = Update.step ~now:now0 m (Msg.Key_event (key_char "t")) in
+    let d = Option.get m_next.knowledge.memory_diagram in
+    check bool (label ^ ": kind matches") true
+      (Knowledge_store.equal_memory_diagram_kind d.kind expected_kind);
+    (match find_render_cmd cmds with
+    | Some (Cmd.Render_memory_diagram { chart; _ }) ->
+        check bool (label ^ ": chart variant matches") true (check_chart chart)
+    | Some _ | None -> fail (label ^ ": expected Cmd.Render_memory_diagram"));
+    m_next
+  in
+  let m_tree =
+    expect_step "t #1 -> Formation Tree" m_card
+      Knowledge_store.Diagram_formation_tree
+      (function
+        | Memory_lineage.Single_lineage _ -> true
+        | Memory_lineage.(
+            Category_graph _ | Merge_pipeline _ | Merge_metrics_chart _
+            | World_graph _) ->
+            false)
+  in
+  let m_cat =
+    expect_step "t #2 -> Category Graph" m_tree
+      Knowledge_store.Diagram_category_graph
+      (function
+        | Memory_lineage.Category_graph _ -> true
+        | Memory_lineage.(
+            Single_lineage _ | Merge_pipeline _ | Merge_metrics_chart _
+            | World_graph _) ->
+            false)
+  in
+  let m_merge =
+    expect_step "t #3 -> Merge Pipeline" m_cat
+      Knowledge_store.Diagram_merge_pipeline
+      (function
+        | Memory_lineage.Merge_pipeline mg -> List.length mg.events = 3
+        | Memory_lineage.(
+            Single_lineage _ | Category_graph _ | Merge_metrics_chart _
+            | World_graph _) ->
+            false)
+  in
+  let m_mcat =
+    expect_step "t #4 -> Merge Metrics (Categories)" m_merge
+      Knowledge_store.Diagram_merge_metrics
+      (function
+        | Memory_lineage.Merge_metrics_chart { kind = Chart_categories; _ } ->
+            true
+        | Memory_lineage.Merge_metrics_chart { kind = Chart_merge_velocity; _ }
+        | Memory_lineage.(
+            Single_lineage _ | Category_graph _ | Merge_pipeline _
+            | World_graph _) ->
+            false)
+  in
+  let m_mvel =
+    expect_step "t #5 -> Merge Metrics (Velocity)" m_mcat
+      Knowledge_store.Diagram_merge_metrics
+      (function
+        | Memory_lineage.Merge_metrics_chart { kind = Chart_merge_velocity; _ }
+          ->
+            true
+        | Memory_lineage.Merge_metrics_chart { kind = Chart_categories; _ }
+        | Memory_lineage.(
+            Single_lineage _ | Category_graph _ | Merge_pipeline _
+            | World_graph _) ->
+            false)
+  in
+  let _m_wrap =
+    expect_step "t #6 -> wraps to Pele Card" m_mvel
+      Knowledge_store.Diagram_pele_card
+      (function
+        | Memory_lineage.Single_lineage _ -> true
+        | Memory_lineage.(
+            Category_graph _ | Merge_pipeline _ | Merge_metrics_chart _
+            | World_graph _) ->
+            false)
+  in
+
+  (* 2. Pele.Chart invoked for Merge_metrics_chart and Pele.Graph for Merge_pipeline *)
+  let act = sample_activity ~keeper:"alpha" in
+  let facts = sample_facts ~keeper:"alpha" in
+  let probe =
+    {
+      Probe.palette = Some (sample_palette ());
+      graphics = Some Probe.Graphics_supported;
+      cell_pixels = Some (10, 20);
+    }
+  in
+  let png = sample_png ~w:1024 ~h:512 in
+  let mg =
+    Option.get
+      (Memory_diagram.merge_pipeline_of_activity ~keeper:"alpha" ~activity:act
+         ~facts ())
+  in
+  let mc =
+    Option.get
+      (Memory_diagram.merge_metrics_of_keeper ~keeper:"alpha"
+         ~kind:Memory_lineage.Chart_merge_velocity ~facts:(Some facts)
+         ~activity:(Some act))
+  in
+  let seen_merge_fmt = ref None in
+  let _ =
+    Cmd_executor.render_memory_diagram_payload
+      ~run_pele:(fun sc ->
+        seen_merge_fmt := Some sc.format;
+        Ok png)
+      ~probe ~term_program:None ~palette:None ~keeper:"alpha"
+      ~kind:Knowledge_store.Diagram_merge_pipeline
+      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~now_unix:1_700_000_500.0 ~max_width:100
+      ~chart:(Memory_lineage.Merge_pipeline mg) ()
+  in
+  check bool "Merge_pipeline invokes Pele.Graph" true
+    (match !seen_merge_fmt with
+    | Some Pele.Graph -> true
+    | Some (Pele.Svg | Pele.Mermaid | Pele.Chart) | None -> false);
+  let seen_chart_fmt = ref None in
+  let _ =
+    Cmd_executor.render_memory_diagram_payload
+      ~run_pele:(fun sc ->
+        seen_chart_fmt := Some sc.format;
+        Ok png)
+      ~probe ~term_program:None ~palette:None ~keeper:"alpha"
+      ~kind:Knowledge_store.Diagram_merge_metrics
+      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~now_unix:1_700_000_500.0 ~max_width:100
+      ~chart:(Memory_lineage.Merge_metrics_chart mc) ()
+  in
+  check bool "Merge_metrics_chart invokes Pele.Chart" true
+    (match !seen_chart_fmt with
+    | Some Pele.Chart -> true
+    | Some (Pele.Svg | Pele.Mermaid | Pele.Graph) | None -> false);
+
+  (* 3. World Memory scope (3 Knowledge > Memory, memory_diff_keeper = None) *)
+  let wm : Wire_knowledge.world_memory =
+    {
+      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_sha256 = Some "sha-world";
+      claims_count = 2;
+      facts_count = 2;
+      conflicts_count = 1;
+      excluded_count = 0;
+      claims =
+        [
+          {
+            claim_id = "wc-1";
+            claim = "Canonical world policy";
+            stage = "canonical";
+            supporting_keepers = [ "alpha" ];
+            support_count = 1;
+            has_source_bound = false;
+            category = Some "constraint";
+            scope = Some "workspace";
+          };
+          {
+            claim_id = "wc-2";
+            claim = "Conflicting draft policy";
+            stage = "working";
+            supporting_keepers = [ "beta" ];
+            support_count = 1;
+            has_source_bound = false;
+            category = Some "constraint";
+            scope = Some "tui";
+          };
+        ];
+      edges =
+        [
+          {
+            from_fact_id = "wc-1";
+            to_fact_id = "wc-2";
+            kind = Wire_knowledge.World_edge_contradicts;
+            reason = "scope mismatch";
+          };
+        ];
+      active_conflicts = [];
+      briefing =
+        {
+          status = Wire_knowledge.Briefing_current;
+          text = Some "world summary";
+          source_ids_count = 2;
+          error = None;
+          building_pass = None;
+        };
+      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      ordinary_absence_detail = None;
+    }
+  in
+  let m_world =
+    let m_init =
+      Model.initial ~cols:140 ~rows:40 ~lang:Say.Lang_en
+        ~wall_unix:1_700_000_500.0 ()
+    in
+    let knowledge =
+      Knowledge_store.empty
+      |> Knowledge_store.set_tab Nav.Knowledge_memory
+      |> Knowledge_store.apply_world_memory ~observed_at:now0 wm
+    in
+    fst (Update_nav.switch_workspace { m_init with knowledge } Nav.Knowledge)
+  in
+  let m_w_open, w_cmds =
+    Update.step ~now:now0 m_world (Msg.Key_event (key_char "."))
+  in
+  let d_world = Option.get (Memory_diagram.active_diagram m_w_open) in
+  check bool "World '.' opens Diagram_world_graph" true
+    (Knowledge_store.equal_memory_diagram_kind d_world.kind
+       Knowledge_store.Diagram_world_graph);
+  check bool "World scope active_diagram_body_rect is Some" true
+    (Option.is_some (Memory_diagram.active_diagram_body_rect m_w_open));
+  (match find_render_cmd w_cmds with
+  | Some (Cmd.Render_memory_diagram { chart = World_graph wg; _ }) ->
+      check int "World_graph carries both claims" 2 (List.length wg.claims);
+      check int "World_graph carries conflict edge" 1 (List.length wg.edges)
+  | Some _ | None -> fail "expected World_graph render command on World '.'");
+  let m_w_tree, _ =
+    Update.step ~now:now0 m_w_open (Msg.Key_event (key_char ~ctrl:true "o"))
+  in
+  check bool "World Ctrl+O switches to Tree mode" true
+    (Knowledge_store.equal_memory_diagram_mode
+       (Option.get m_w_tree.knowledge.memory_diagram).mode
+       Knowledge_store.Diagram_mode_tree);
+  check bool "World diagram never matches a Keeper scope" false
+    (Knowledge_store.memory_diagram_matches_scope ~keeper_opt:(Some "alpha")
+       d_world);
+  let m_w_png, _ =
+    Update.step ~now:now0 m_w_open
+      (Msg.Memory_diagram_rendered
+         {
+           epoch = m_w_open.epoch;
+           request_id = d_world.request_id;
+           keeper = d_world.keeper;
+           event_identity = d_world.event_identity;
+           kind = Knowledge_store.Diagram_world_graph;
+           mode = Knowledge_store.Diagram_mode_auto;
+           result =
+             Ok
+               (Knowledge_store.Diagram_pele_png
+                  {
+                    png;
+                    pixel_size = Some (1024, 512);
+                    format_label = "Pele Graph";
+                    fallback_lines = [ "world fallback" ];
+                  });
+         })
+  in
+  let s_world_gfx =
+    App.step_memory_graphic ~active:None ~probe ~term_program:None
+      ~in_tmux:false ~model:m_w_png ~full_repaint:false
+  in
+  check bool "World diagram PNG places Kitty graphic bytes" true
+    (String.length s_world_gfx.post_present_bytes > 0);
+
+  (* 4. World Memory text diagram relayouts cleanly on Msg.Resize (P2-1) *)
+  let m_w_text, _ =
+    Update.step ~now:now0 m_w_open
+      (Msg.Memory_diagram_rendered
+         {
+           epoch = m_w_open.epoch;
+           request_id = d_world.request_id;
+           keeper = d_world.keeper;
+           event_identity = d_world.event_identity;
+           kind = Knowledge_store.Diagram_world_graph;
+           mode = Knowledge_store.Diagram_mode_auto;
+           result =
+             Ok
+               (Knowledge_store.Diagram_text
+                  { lines = [ "wide-world-tree" ]; note = None });
+         })
+  in
+  let m_w_resized, w_resize_cmds =
+    Update.step ~now:now0 m_w_text (Msg.Resize { cols = 96; rows = 40 })
+  in
+  let d_w_resized = Option.get m_w_resized.knowledge.memory_diagram in
+  check bool "World text diagram Resize increments request_id" true
+    (d_w_resized.request_id > d_world.request_id);
+  (match find_render_cmd w_resize_cmds with
+  | Some (Cmd.Render_memory_diagram { max_width; request_id; _ }) ->
+      check int "World Resize render carries new request_id"
+        d_w_resized.request_id request_id;
+      check bool "World Resize render narrows max_width (< 100)" true
+        (max_width < 100)
+  | Some _ | None ->
+      fail "expected Cmd.Render_memory_diagram on World text diagram Resize");
+
+  (* 5. [t] skips empty metrics views when only facts or only activity exist (P2-2) *)
+  let m_facts_only =
+    let knowledge =
+      { m0.knowledge with keeper_memory_subview = Knowledge_store.Kmem_facts_tree }
+      |> Knowledge_store.set_keeper_memory_activity ~keeper:"alpha" Observed.absent
+    in
+    { m0 with knowledge }
+  in
+  let m_fo_cat, _ =
+    Update.step ~now:now0 m_facts_only (Msg.Key_event (key_char "."))
+  in
+  let m_fo_mcat =
+    expect_step "facts-only t #1 -> Chart_categories" m_fo_cat
+      Knowledge_store.Diagram_merge_metrics
+      (function
+        | Memory_lineage.Merge_metrics_chart { kind = Chart_categories; _ } ->
+            true
+        | Memory_lineage.Merge_metrics_chart { kind = Chart_merge_velocity; _ }
+        | Memory_lineage.(
+            Single_lineage _ | Category_graph _ | Merge_pipeline _
+            | World_graph _) ->
+            false)
+  in
+  let _m_fo_wrap =
+    expect_step "facts-only t #2 -> wraps directly to Category_graph (skips velocity)"
+      m_fo_mcat Knowledge_store.Diagram_category_graph
+      (function
+        | Memory_lineage.Category_graph _ -> true
+        | Memory_lineage.(
+            Single_lineage _ | Merge_pipeline _ | Merge_metrics_chart _
+            | World_graph _) ->
+            false)
+  in
+  let m_act_only =
+    {
+      m0 with
+      knowledge =
+        Knowledge_store.set_keeper_memory_facts ~keeper:"alpha" Observed.absent
+          m0.knowledge;
+    }
+  in
+  let m_ao_card, _ =
+    Update.step ~now:now0 m_act_only (Msg.Key_event (key_char "."))
+  in
+  let m_ao_tree =
+    expect_step "activity-only t #1 -> Formation Tree" m_ao_card
+      Knowledge_store.Diagram_formation_tree
+      (function
+        | Memory_lineage.Single_lineage _ -> true
+        | Memory_lineage.(
+            Category_graph _ | Merge_pipeline _ | Merge_metrics_chart _
+            | World_graph _) ->
+            false)
+  in
+  let m_ao_merge =
+    expect_step "activity-only t #2 -> Merge Pipeline" m_ao_tree
+      Knowledge_store.Diagram_merge_pipeline
+      (function
+        | Memory_lineage.Merge_pipeline _ -> true
+        | Memory_lineage.(
+            Single_lineage _ | Category_graph _ | Merge_metrics_chart _
+            | World_graph _) ->
+            false)
+  in
+  let m_ao_vel =
+    expect_step "activity-only t #3 -> Chart_merge_velocity (skips categories)"
+      m_ao_merge Knowledge_store.Diagram_merge_metrics
+      (function
+        | Memory_lineage.Merge_metrics_chart { kind = Chart_merge_velocity; _ }
+          ->
+            true
+        | Memory_lineage.Merge_metrics_chart { kind = Chart_categories; _ }
+        | Memory_lineage.(
+            Single_lineage _ | Category_graph _ | Merge_pipeline _
+            | World_graph _) ->
+            false)
+  in
+  let _m_ao_wrap =
+    expect_step "activity-only t #4 -> wraps to Pele Card" m_ao_vel
+      Knowledge_store.Diagram_pele_card
+      (function
+        | Memory_lineage.Single_lineage _ -> true
+        | Memory_lineage.(
+            Category_graph _ | Merge_pipeline _ | Merge_metrics_chart _
+            | World_graph _) ->
+            false)
+  in
+  ()
+
 let test_dot_without_selected_event_opens_nothing () =
   (* Facts are stored but the journal holds no event to select. [.] then
      opens nothing and asks for nothing, instead of drawing the first
@@ -1886,6 +2261,9 @@ let () =
           test_case
             "All keeper-scoped subviews & orphan ordinary fact multi-node Category_graph"
             `Quick test_all_subviews_and_orphan_fact_category_graph;
+          test_case
+            "Multi-diagram [t] cycle, Pele.Graph/Chart dispatch & World Memory graph"
+            `Quick test_multi_diagram_cycle_and_world_graph;
           test_case
             "'.' without a selected journal event opens no diagram"
             `Quick test_dot_without_selected_event_opens_nothing;

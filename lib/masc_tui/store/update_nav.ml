@@ -3708,6 +3708,17 @@ type diagram_launch_target =
       internals : Wire_knowledge.memory_os_internals option;
       focus_id : string option;
     }
+  | Launch_merge_pipeline of {
+      activity : Wire_knowledge.keeper_memory_activity;
+      facts : Wire_knowledge.keeper_memory_facts option;
+      selected_event_id : string option;
+    }
+  | Launch_merge_metrics of {
+      chart_kind : Masc_tui_ui.Memory_lineage.merge_chart_kind;
+      facts : Wire_knowledge.keeper_memory_facts option;
+      activity : Wire_knowledge.keeper_memory_activity option;
+    }
+  | Launch_world_graph of Wire_knowledge.world_memory
 
 let effective_activity_for ~keeper (k : Knowledge_store.t) =
   Observed.to_option (Knowledge_store.keeper_memory_activity_for ~keeper k)
@@ -3797,6 +3808,25 @@ let selected_event_of_activity ~keeper (act : Wire_knowledge.keeper_memory_activ
       | evs ->
           List.nth_opt evs
             (clamp_index (List.length evs) k.selected_activity_index))
+
+let equal_merge_chart_kind a b =
+  match a, b with
+  | Masc_tui_ui.Memory_lineage.Chart_categories,
+    Masc_tui_ui.Memory_lineage.Chart_categories
+  | Masc_tui_ui.Memory_lineage.Chart_merge_velocity,
+    Masc_tui_ui.Memory_lineage.Chart_merge_velocity ->
+      true
+  | Masc_tui_ui.Memory_lineage.Chart_categories,
+    Masc_tui_ui.Memory_lineage.Chart_merge_velocity
+  | Masc_tui_ui.Memory_lineage.Chart_merge_velocity,
+    Masc_tui_ui.Memory_lineage.Chart_categories ->
+      false
+
+let max_activity_revision (act : Wire_knowledge.keeper_memory_activity) =
+  List.fold_left
+    (fun acc (ev : Wire_knowledge.memory_activity_event) ->
+      Int.max acc ev.revision)
+    0 act.events
 
 let launch_memory_diagram_chart ~keeper ~(content_rect : Rect.t) ~kind
     ~mode ~source ~event_identity ~revision ~chart (m : Model.t) =
@@ -3907,10 +3937,102 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
             ~source:(Knowledge_store.Diagram_source_category_graph focus_id)
             ~event_identity ~revision:cg.revision
             ~chart:(Masc_tui_ui.Memory_lineage.Category_graph cg) m)
+  | Launch_merge_pipeline { activity; facts; selected_event_id } -> (
+      match
+        Memory_diagram.merge_pipeline_of_activity ~keeper ~activity ?facts
+          ?selected_event_id ()
+      with
+      | None ->
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make
+                 ~ko:"기억 병합 파이프라인 그래프를 구성할 수 없습니다"
+                 ~en:"Could not build memory merge pipeline graph")
+              m
+          , [] )
+      | Some mg ->
+          let event_identity =
+            match selected_event_id with
+            | Some id -> "merge:" ^ id
+            | None -> "merge:all"
+          in
+          launch_memory_diagram_chart ~keeper ~content_rect
+            ~kind:Knowledge_store.Diagram_merge_pipeline ~mode
+            ~source:
+              (Knowledge_store.Diagram_source_merge_pipeline selected_event_id)
+            ~event_identity ~revision:(max_activity_revision activity)
+            ~chart:(Masc_tui_ui.Memory_lineage.Merge_pipeline mg) m)
+  | Launch_merge_metrics { chart_kind; facts; activity } -> (
+      match
+        Memory_diagram.merge_metrics_of_keeper ~keeper ~kind:chart_kind ~facts
+          ~activity
+      with
+      | None ->
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make
+                 ~ko:"기억 병합 지표 차트를 구성할 수 없습니다"
+                 ~en:"Could not build memory merge metrics chart")
+              m
+          , [] )
+      | Some mc ->
+          let event_identity =
+            match chart_kind with
+            | Masc_tui_ui.Memory_lineage.Chart_categories ->
+                "metrics:categories"
+            | Masc_tui_ui.Memory_lineage.Chart_merge_velocity ->
+                "metrics:velocity"
+          in
+          let revision =
+            match facts with
+            | Some { ordinary = Wire_knowledge.Memory_store_present om; _ } ->
+                om.revision
+            | Some
+                {
+                  ordinary =
+                    Wire_knowledge.Memory_store_absent
+                    | Wire_knowledge.Memory_store_read_error _;
+                  _;
+                }
+            | None -> (
+                match activity with
+                | Some act -> max_activity_revision act
+                | None -> 0)
+          in
+          launch_memory_diagram_chart ~keeper ~content_rect
+            ~kind:Knowledge_store.Diagram_merge_metrics ~mode
+            ~source:(Knowledge_store.Diagram_source_merge_metrics chart_kind)
+            ~event_identity ~revision
+            ~chart:(Masc_tui_ui.Memory_lineage.Merge_metrics_chart mc) m)
+  | Launch_world_graph wm -> (
+      match Memory_diagram.world_graph_of_world_memory wm with
+      | None ->
+          ( Model.with_toast ~now ~level:Model.Toast_info
+              (Say.make
+                 ~ko:"월드 메모리 주장이 없어 그래프를 열 수 없습니다"
+                 ~en:"No world memory claims available for graph")
+              m
+          , [] )
+      | Some wg ->
+          launch_memory_diagram_chart
+            ~keeper:Knowledge_store.world_diagram_scope_key ~content_rect
+            ~kind:Knowledge_store.Diagram_world_graph ~mode
+            ~source:Knowledge_store.Diagram_source_world_graph
+            ~event_identity:"world:graph" ~revision:(List.length wg.claims)
+            ~chart:(Masc_tui_ui.Memory_lineage.World_graph wg) m)
 
-let resolve_source_target ~keeper ~source (m : Model.t) =
-  match source with
-  | Knowledge_store.Diagram_source_event ev_id ->
+let resolve_source_target ~keeper_opt ~source (m : Model.t) =
+  match keeper_opt, source with
+  | None, Knowledge_store.Diagram_source_world_graph -> (
+      match Observed.to_option m.knowledge.world_memory with
+      | Some wm when wm.claims <> [] -> Some (Launch_world_graph wm)
+      | Some _ | None -> None)
+  | ( None
+    , ( Knowledge_store.Diagram_source_event _
+      | Knowledge_store.Diagram_source_category_graph _
+      | Knowledge_store.Diagram_source_merge_pipeline _
+      | Knowledge_store.Diagram_source_merge_metrics _ ) ) ->
+      None
+  | Some _, Knowledge_store.Diagram_source_world_graph -> None
+  | Some keeper, Knowledge_store.Diagram_source_event ev_id ->
       let act_opt = effective_activity_for ~keeper m.knowledge in
       Option.bind act_opt (fun activity ->
           List.find_opt
@@ -3918,7 +4040,7 @@ let resolve_source_target ~keeper ~source (m : Model.t) =
               String.equal ev.identity ev_id)
             activity.events
           |> Option.map (fun selected -> Launch_event { activity; selected }))
-  | Knowledge_store.Diagram_source_category_graph focus_id -> (
+  | Some keeper, Knowledge_store.Diagram_source_category_graph focus_id -> (
       match present_ordinary_facts_for ~keeper m.knowledge with
       | Some (facts, _) ->
           Some
@@ -3929,10 +4051,35 @@ let resolve_source_target ~keeper ~source (m : Model.t) =
                  focus_id;
                })
       | None -> None)
-  | Knowledge_store.Diagram_source_merge_pipeline _
-  | Knowledge_store.Diagram_source_merge_metrics _
-  | Knowledge_store.Diagram_source_world_graph ->
-      None
+  | Some keeper, Knowledge_store.Diagram_source_merge_pipeline selected_event_id
+    -> (
+      match effective_activity_for ~keeper m.knowledge with
+      | Some activity when activity.events <> [] ->
+          Some
+            (Launch_merge_pipeline
+               {
+                 activity;
+                 facts = effective_facts_for ~keeper m.knowledge;
+                 selected_event_id;
+               })
+      | Some _ | None -> None)
+  | Some keeper, Knowledge_store.Diagram_source_merge_metrics chart_kind ->
+      let facts = effective_facts_for ~keeper m.knowledge in
+      let activity = effective_activity_for ~keeper m.knowledge in
+      let has_facts =
+        Option.is_some (present_ordinary_facts_for ~keeper m.knowledge)
+      in
+      let has_act =
+        match activity with Some a -> a.events <> [] | None -> false
+      in
+      let available =
+        match chart_kind with
+        | Masc_tui_ui.Memory_lineage.Chart_categories -> has_facts
+        | Masc_tui_ui.Memory_lineage.Chart_merge_velocity -> has_act
+      in
+      if available then
+        Some (Launch_merge_metrics { chart_kind; facts; activity })
+      else None
 
 let open_memory_diagram ~now ~kind (m : Model.t) =
   let requested_mode_for_multi =
@@ -3946,24 +4093,46 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
     | Knowledge_store.Diagram_world_graph ->
         Knowledge_store.Diagram_mode_auto
   in
-  match Memory_diagram.active_memory_content_rect m with
-  | None ->
-      let on_world_memory =
-        Option.is_none m.nav.overlay
-        && Option.is_none (Model.active_inspector m)
-        && Nav.equal_workspace m.nav.workspace Nav.Knowledge
-        && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory
-        && Option.is_none m.knowledge.memory_diff_keeper
-      in
-      if on_world_memory then
-        ( Model.with_toast ~now ~level:Model.Toast_info
-            (Say.make
-               ~ko:"다이어그램을 보려면 왼쪽 목록에서 키퍼를 선택하세요"
-               ~en:"Select a keeper on the left to inspect memory diagrams")
-            m
-        , [] )
-      else (m, [])
-  | Some (keeper, content_rect) -> (
+  match Memory_diagram.active_memory_scope_rect m with
+  | None -> (m, [])
+  | Some (None, content_rect) -> (
+      match Memory_diagram.active_diagram m with
+      | Some d -> (
+          match resolve_source_target ~keeper_opt:None ~source:d.source m with
+          | Some target ->
+              launch_memory_diagram_target ~now
+                ~keeper:Knowledge_store.world_diagram_scope_key ~content_rect
+                ~kind:d.kind ~mode:requested_mode_for_multi ~target m
+          | None ->
+              ( Model.with_toast ~now ~level:Model.Toast_info
+                  (Say.make
+                     ~ko:"월드 메모리 주장이 없어 그래프를 열 수 없습니다"
+                     ~en:"No world memory claims available for graph")
+                  m
+              , [] ))
+      | None -> (
+          match Observed.to_option m.knowledge.world_memory with
+          | Some wm when wm.claims <> [] ->
+              launch_memory_diagram_target ~now
+                ~keeper:Knowledge_store.world_diagram_scope_key ~content_rect
+                ~kind:Knowledge_store.Diagram_world_graph
+                ~mode:requested_mode_for_multi
+                ~target:(Launch_world_graph wm) m
+          | Some _ ->
+              ( Model.with_toast ~now ~level:Model.Toast_info
+                  (Say.make
+                     ~ko:"월드 메모리 주장이 없어 그래프를 열 수 없습니다"
+                     ~en:"No world memory claims available for graph")
+                  m
+              , [] )
+          | None ->
+              ( Model.with_toast ~now ~level:Model.Toast_info
+                  (Say.make
+                     ~ko:"월드 메모리를 불러오는 중입니다..."
+                     ~en:"Loading world memory...")
+                  m
+              , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_world_memory } ] )))
+  | Some (Some keeper, content_rect) -> (
       let act_opt = effective_activity_for ~keeper m.knowledge in
       let facts_opt = effective_facts_for ~keeper m.knowledge in
       let facts_loaded = Option.is_some facts_opt in
@@ -4082,7 +4251,9 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
       in
       match Memory_diagram.active_diagram m with
       | Some d -> (
-          match resolve_source_target ~keeper ~source:d.source m with
+          match
+            resolve_source_target ~keeper_opt:(Some keeper) ~source:d.source m
+          with
           | Some target ->
               let next_kind, next_mode =
                 match d.source with
@@ -4145,7 +4316,11 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
               let initial_mode =
                 match target with
                 | Launch_event _ -> Knowledge_store.Diagram_mode_auto
-                | Launch_category_graph _ -> requested_mode_for_multi
+                | Launch_category_graph _
+                | Launch_merge_pipeline _
+                | Launch_merge_metrics _
+                | Launch_world_graph _ ->
+                    requested_mode_for_multi
               in
               launch_memory_diagram_target ~now ~keeper ~content_rect ~kind
                 ~mode:initial_mode ~target m
@@ -4167,24 +4342,191 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
 
 let cycle_memory_diagram_mode ~now (m : Model.t) =
   match
-    Memory_diagram.active_diagram m, Memory_diagram.active_memory_content_rect m
+    Memory_diagram.active_diagram m, Memory_diagram.active_memory_scope_rect m
   with
-  | Some d, Some (keeper, content_rect) when String.equal d.keeper keeper -> (
-      match resolve_source_target ~keeper ~source:d.source m with
+  | Some d, Some (keeper_opt, content_rect)
+    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d -> (
+      match resolve_source_target ~keeper_opt ~source:d.source m with
       | Some target ->
+          let keeper =
+            match keeper_opt with
+            | Some k -> k
+            | None -> Knowledge_store.world_diagram_scope_key
+          in
           let mode = Knowledge_store.next_memory_diagram_mode d.mode in
           launch_memory_diagram_target ~now ~keeper ~content_rect ~kind:d.kind
             ~mode ~target m
       | None -> (m, []))
   | (Some _ | None), (Some _ | None) -> (m, [])
 
+let cycle_memory_diagram_kind ~now (m : Model.t) =
+  match
+    Memory_diagram.active_diagram m, Memory_diagram.active_memory_scope_rect m
+  with
+  | Some d, Some (Some keeper, content_rect)
+    when Knowledge_store.memory_diagram_matches_scope
+           ~keeper_opt:(Some keeper) d -> (
+      let act_opt = effective_activity_for ~keeper m.knowledge in
+      let facts_opt = effective_facts_for ~keeper m.knowledge in
+      let internals = effective_internals_for ~keeper m.knowledge in
+      let selected_ev_opt =
+        match d.source, act_opt with
+        | Knowledge_store.Diagram_source_event ev_id, Some activity
+        | Knowledge_store.Diagram_source_merge_pipeline (Some ev_id), Some activity -> (
+            match
+              List.find_opt
+                (fun (ev : Wire_knowledge.memory_activity_event) ->
+                  String.equal ev.identity ev_id)
+                activity.events
+            with
+            | Some ev -> Some (activity, ev)
+            | None ->
+                selected_event_of_activity ~keeper activity m.knowledge
+                |> Option.map (fun ev -> (activity, ev)))
+        | ( ( Knowledge_store.Diagram_source_category_graph _
+            | Knowledge_store.Diagram_source_merge_pipeline None
+            | Knowledge_store.Diagram_source_merge_metrics _
+            | Knowledge_store.Diagram_source_world_graph )
+          , Some activity ) ->
+            selected_event_of_activity ~keeper activity m.knowledge
+            |> Option.map (fun ev -> (activity, ev))
+        | ( ( Knowledge_store.Diagram_source_event _
+            | Knowledge_store.Diagram_source_category_graph _
+            | Knowledge_store.Diagram_source_merge_pipeline _
+            | Knowledge_store.Diagram_source_merge_metrics _
+            | Knowledge_store.Diagram_source_world_graph )
+          , None ) ->
+            None
+      in
+      let focus_id =
+        match d.source with
+        | Knowledge_store.Diagram_source_category_graph fid -> fid
+        | Knowledge_store.Diagram_source_event _
+        | Knowledge_store.Diagram_source_merge_pipeline _
+        | Knowledge_store.Diagram_source_merge_metrics _
+        | Knowledge_store.Diagram_source_world_graph -> (
+            match Knowledge_store.selected_memory_fact_row ~keeper m.knowledge with
+            | Some (Knowledge_store.Fact_ordinary { fact; _ }) ->
+                Some fact.memory_id
+            | Some
+                ( Knowledge_store.Fact_source _
+                | Knowledge_store.Fact_source_invalidation _ )
+            | None ->
+                None)
+      in
+      let event_slots =
+        match selected_ev_opt with
+        | Some (activity, selected) ->
+            [
+              ( Knowledge_store.Diagram_pele_card
+              , None
+              , Launch_event { activity; selected } );
+              ( Knowledge_store.Diagram_formation_tree
+              , None
+              , Launch_event { activity; selected } );
+            ]
+        | None -> []
+      in
+      let category_slots =
+        match present_ordinary_facts_for ~keeper m.knowledge with
+        | Some (facts, _) ->
+            [
+              ( Knowledge_store.Diagram_category_graph
+              , None
+              , Launch_category_graph { facts; internals; focus_id } );
+            ]
+        | None -> []
+      in
+      let merge_slots =
+        match act_opt with
+        | Some activity when activity.events <> [] ->
+            let selected_event_id =
+              Option.map
+                (fun (_, (ev : Wire_knowledge.memory_activity_event)) ->
+                  ev.identity)
+                selected_ev_opt
+            in
+            [
+              ( Knowledge_store.Diagram_merge_pipeline
+              , None
+              , Launch_merge_pipeline
+                  { activity; facts = facts_opt; selected_event_id } );
+            ]
+        | Some _ | None -> []
+      in
+      let category_metrics_slots =
+        if category_slots <> [] then
+          [
+            ( Knowledge_store.Diagram_merge_metrics
+            , Some Masc_tui_ui.Memory_lineage.Chart_categories
+            , Launch_merge_metrics
+                {
+                  chart_kind = Masc_tui_ui.Memory_lineage.Chart_categories;
+                  facts = facts_opt;
+                  activity = act_opt;
+                } );
+          ]
+        else []
+      in
+      let velocity_metrics_slots =
+        if merge_slots <> [] then
+          [
+            ( Knowledge_store.Diagram_merge_metrics
+            , Some Masc_tui_ui.Memory_lineage.Chart_merge_velocity
+            , Launch_merge_metrics
+                {
+                  chart_kind = Masc_tui_ui.Memory_lineage.Chart_merge_velocity;
+                  facts = facts_opt;
+                  activity = act_opt;
+                } );
+          ]
+        else []
+      in
+      let metrics_slots = category_metrics_slots @ velocity_metrics_slots in
+      let slots = event_slots @ category_slots @ merge_slots @ metrics_slots in
+      match slots with
+      | [] | [ _ ] -> (m, [])
+      | _ :: _ :: _ ->
+          let cur_chart_kind =
+            match d.source with
+            | Knowledge_store.Diagram_source_merge_metrics ck -> Some ck
+            | Knowledge_store.Diagram_source_event _
+            | Knowledge_store.Diagram_source_category_graph _
+            | Knowledge_store.Diagram_source_merge_pipeline _
+            | Knowledge_store.Diagram_source_world_graph ->
+                None
+          in
+          let matches_current (slot_kind, slot_ck, _) =
+            Knowledge_store.equal_memory_diagram_kind slot_kind d.kind
+            && Option.equal equal_merge_chart_kind slot_ck cur_chart_kind
+          in
+          let rec find_idx i = function
+            | [] -> None
+            | hd :: tl -> if matches_current hd then Some i else find_idx (i + 1) tl
+          in
+          let next_idx =
+            match find_idx 0 slots with
+            | Some i -> (i + 1) mod List.length slots
+            | None -> 0
+          in
+          let next_kind, _, next_target = List.nth slots next_idx in
+          launch_memory_diagram_target ~now ~keeper ~content_rect
+            ~kind:next_kind ~mode:d.mode ~target:next_target m)
+  | (Some _ | None), (Some ((Some _ | None), _) | None) -> (m, [])
+
 let refresh_open_memory_diagram ~now (m : Model.t) =
   match
-    Memory_diagram.active_diagram m, Memory_diagram.active_memory_content_rect m
+    Memory_diagram.active_diagram m, Memory_diagram.active_memory_scope_rect m
   with
-  | Some d, Some (keeper, content_rect) when String.equal d.keeper keeper -> (
-      match resolve_source_target ~keeper ~source:d.source m with
+  | Some d, Some (keeper_opt, content_rect)
+    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d -> (
+      match resolve_source_target ~keeper_opt ~source:d.source m with
       | Some target ->
+          let keeper =
+            match keeper_opt with
+            | Some k -> k
+            | None -> Knowledge_store.world_diagram_scope_key
+          in
           launch_memory_diagram_target ~now ~keeper ~content_rect ~kind:d.kind
             ~mode:d.mode ~target m
       | None -> (m, []))

@@ -164,13 +164,13 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
      clearing any explicit [Micro_viewport] gate once enlarged >= 80x24. *)
   match
     Memory_diagram.active_diagram next,
-    Memory_diagram.active_memory_content_rect next
+    Memory_diagram.active_memory_scope_rect next
   with
   | Some d, Some (_, content_rect) ->
       let prev_w =
         Option.map
           (fun (_, (r : Rect.t)) -> r.w)
-          (Memory_diagram.active_memory_content_rect m)
+          (Memory_diagram.active_memory_scope_rect m)
       in
       if
         (not (Option.equal Int.equal prev_w (Some content_rect.w)))

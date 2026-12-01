@@ -790,9 +790,8 @@ let test_extract_att_ids () =
 ;;
 
 (* [Attachment_store] transforms rasters by trying sips, then magick, then
-   convert. A runner with none of them on PATH (the minimal CI image installs
-   only poppler-utils and ffmpeg) cannot produce a derivative, so the
-   tool-dependent sub-cases are skipped there instead of failing. *)
+   convert. A runner with none of them on PATH skips tool-dependent
+   sub-cases. Attachment CI installs ImageMagick for the real conversions. *)
 let image_transform_tools = [ "sips"; "magick"; "convert" ]
 
 let executable_path name =
@@ -820,14 +819,25 @@ let offset_animated_gif =
   ^ "\x21\xf9\x04\x00\x00\x00\x00\x00\x2c\x01\x00\x01\x00\x02\x00\x02\x00\x80\x00\x00\xff\x00\x00\x00\x02\x02\x84\x51\x00\x3b"
 ;;
 
-let test_gif_still_frame_fallback () =
+(* Two distinct 2x2 lossless WebP frames at (2,2) and (4,0) in a 6x4 canvas. *)
+let offset_animated_webp =
+  "RIFF\x84\x00\x00\x00WEBP"
+  ^ "VP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x05\x00\x00\x03\x00\x00"
+  ^ "ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+  ^ "ANMF(\x00\x00\x00\x01\x00\x00\x01\x00\x00\x01\x00\x00\x01\x00\x00d\x00\x00\x00VP8L"
+  ^ "\x0f\x00\x00\x00/\x01@\x00\x00\x07\x10\xfd\x8f\xfe\x07\x22\xa2\xff\x01\x00"
+  ^ "ANMF(\x00\x00\x00\x02\x00\x00\x00\x00\x00\x01\x00\x00\x01\x00\x00d\x00\x00\x00VP8L"
+  ^ "\x0f\x00\x00\x00/\x01@\x00\x00\x07\x10\xd1\xff\xfe\x07\x22\xa2\xff\x01\x00"
+;;
+
+let test_still_frame_fallback ~label ~tools ~dimensions ~raw_bytes =
   let decoder_paths =
     List.filter_map
       (fun tool -> Option.map (fun path -> tool, path) (executable_path tool))
-      [ "magick"; "convert"; "ffmpeg" ]
+      tools
   in
   if decoder_paths = []
-  then Printf.printf "SKIP GIF fallback: no ImageMagick or ffmpeg executable on PATH\n%!";
+  then Printf.printf "SKIP %s fallback: no decoder executable on PATH\n%!" label;
   List.iter
     (fun (tool, executable) ->
       with_temp_base_path (fun base_path ->
@@ -837,7 +847,7 @@ let test_gif_still_frame_fallback () =
         let store = A.create ~base_path in
         let meta =
           A.put ~origin:A.User_upload ~created_by:"u" ~retention:A.Durable
-            store ~bytes:offset_animated_gif
+            store ~bytes:raw_bytes
           |> Result.get_ok
         in
         let previous_path = Sys.getenv_opt "PATH" in
@@ -848,14 +858,23 @@ let test_gif_still_frame_fallback () =
             | Some value -> Unix.putenv "PATH" value
             | None -> Unix.unsetenv "PATH")
           (fun () ->
-            match A.get_image_derivative ~target_format:A.Force_png store ~meta
-                    ~raw_bytes:offset_animated_gif with
+            match A.get_image_derivative ~target_format:A.Force_png store ~meta ~raw_bytes with
             | Error err -> Alcotest.fail (tool ^ ": " ^ A.derivative_error_to_string err)
             | Ok (mime, bytes) ->
               Alcotest.(check string) (tool ^ " emits PNG") "image/png" mime;
               Alcotest.(check (option (pair int int))) (tool ^ " preserves canvas")
-                (Some (4, 4)) (A.detect_image_dimensions bytes))))
+                (Some dimensions) (A.detect_image_dimensions bytes))))
     decoder_paths
+;;
+
+let test_gif_still_frame_fallback () =
+  test_still_frame_fallback ~label:"GIF" ~tools:[ "magick"; "convert"; "ffmpeg" ]
+    ~dimensions:(4, 4) ~raw_bytes:offset_animated_gif
+;;
+
+let test_webp_still_frame_fallback () =
+  test_still_frame_fallback ~label:"WebP" ~tools:[ "magick"; "convert" ]
+    ~dimensions:(6, 4) ~raw_bytes:offset_animated_webp
 ;;
 
 let test_derivatives () =
@@ -1233,6 +1252,7 @@ let () =
         ; Alcotest.test_case "extract_att_ids boundary scanning" `Quick test_extract_att_ids
         ; Alcotest.test_case "image derivatives and non-image refusal" `Quick test_derivatives
         ; Alcotest.test_case "GIF still preview fallback preserves its canvas" `Quick test_gif_still_frame_fallback
+        ; Alcotest.test_case "WebP still preview fallback preserves its canvas" `Quick test_webp_still_frame_fallback
         ; Alcotest.test_case "video MIME aliases, 50MiB limit, and ffmpeg poster frame" `Quick test_video_aliases_limits_and_poster
         ; Alcotest.test_case "byte range grammar and the bytes it names" `Quick test_byte_ranges
         ] )

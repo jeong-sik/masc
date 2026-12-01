@@ -1939,6 +1939,9 @@ let run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_ras
   let magick_in =
     match src_raster with
     | R_gif -> in_file ^ "[0]"
+    (* WebP's first frame is already placed on the logical canvas by the
+       decoder. Select it before writing a single PNG. *)
+    | R_webp when out_raster = R_png -> in_file ^ "[0]"
     | R_png | R_jpeg | R_webp -> in_file
   in
   let gif_to_png = src_raster = R_gif && out_raster = R_png in

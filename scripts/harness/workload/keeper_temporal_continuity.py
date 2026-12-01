@@ -24,8 +24,8 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from keeper_multi_collaboration_acceptance import AcceptanceError, McpClient  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "lib"))
+from mcp_http_client import AcceptanceError, McpClient  # noqa: E402
 
 Json = dict[str, Any]
 SCHEMA = "masc.keeper-temporal-continuity.v1"

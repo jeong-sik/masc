@@ -1075,10 +1075,68 @@ let owner_command_error_result error =
   tool_result_error_data ~class_ data
 ;;
 
-let operation_is_owned_by ~caller (operation : Keeper_owner.Chat_operation.t) =
-  match Keeper_chat_operation_payload.source_of_json operation.source with
-  | Ok source -> Ok (String.equal caller source.submitted_by)
-  | Error detail -> Error detail
+let own_operation_error_data = function
+  | Keeper_delegate_own_operation.Owner_command_failed error ->
+    owner_command_error_data error
+  | Keeper_delegate_own_operation.Source_unreadable detail ->
+    ( Tool_result.Dependency_unavailable
+    , `Assoc
+        [ "error", `String Keeper_chat_public_error.(code Store_unreadable)
+        ; "message", `String detail
+        ] )
+;;
+
+(* The refusal of a reference that names no operation its caller submitted to
+   the target. [beginning] counts the caller's operations only, so no field
+   here depends on another caller's. The full id goes under [operation_id], the
+   argument name the next call takes. *)
+let not_own_operation_data
+      ~keeper_name
+      ~given
+      (beginning : Keeper_chat_operation_store.id_prefix_match)
+  =
+  let given = Keeper_owner.Chat_operation.Operation_id.to_string given in
+  let missed =
+    Printf.sprintf "No operation you submitted to %s has the id %s." keeper_name given
+  in
+  let explanation, named_operation =
+    match beginning with
+    | Keeper_chat_operation_store.No_counted_operation ->
+      ( "Only operations you submitted to that Keeper are found, each by its whole \
+         operation_id as returned when it was submitted."
+      , [] )
+    | Keeper_chat_operation_store.One_counted_operation operation_id ->
+      let operation_id =
+        Keeper_owner.Chat_operation.Operation_id.to_string operation_id
+      in
+      ( Printf.sprintf
+          "One operation you submitted to %s has an id that begins with it: %s. If \
+           that is the operation you meant, send %s as operation_id."
+          keeper_name
+          operation_id
+          operation_id
+      , [ "operation_id", `String operation_id ] )
+    | Keeper_chat_operation_store.Several_counted_operations ->
+      ( Printf.sprintf
+          "More than one operation you submitted to %s has an id that begins with it, \
+           so it names no single operation. operation_id is read whole."
+          keeper_name
+      , [] )
+  in
+  let beginning_fields =
+    match Keeper_delegate_own_operation.error_kind beginning with
+    | None -> []
+    | Some error_kind ->
+      [ "error_kind", `String error_kind; "given", `String given ]
+      @ named_operation
+      @ [ "target", `String keeper_name ]
+  in
+  ( Tool_result.Workflow_rejection
+  , `Assoc
+      ([ "error", `String Keeper_chat_public_error.(code Unknown_operation)
+       ; "message", `String (missed ^ " " ^ explanation)
+       ]
+       @ beginning_fields) )
 ;;
 
 let completed_delegate_reply ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
@@ -1188,33 +1246,17 @@ let completion_wake_fields (operation : Keeper_owner.Chat_operation.t) =
    failure is the class and the error object the single-operation tool
    returns. *)
 let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, operation_id) =
-  let unknown_operation () =
-    Error
-      ( Tool_result.Workflow_rejection
-      , `Assoc
-          [ "error", `String Keeper_chat_public_error.(code Unknown_operation)
-          ; "message", `String "Keeper chat operation was not found"
-          ] )
-  in
   match
-    Keeper_owner_registry.exact_operation
+    Keeper_delegate_own_operation.find
       ~base_path:config.base_path
+      ~caller
       ~keeper_name
       operation_id
   with
-  | Error error -> Error (owner_command_error_data error)
-  | Ok None -> unknown_operation ()
-  | Ok (Some operation) ->
-    (match operation_is_owned_by ~caller operation with
-     | Error detail ->
-       Error
-         ( Tool_result.Dependency_unavailable
-         , `Assoc
-             [ "error", `String Keeper_chat_public_error.(code Store_unreadable)
-             ; "message", `String detail
-             ] )
-     | Ok false -> unknown_operation ()
-     | Ok true ->
+  | Error error -> Error (own_operation_error_data error)
+  | Ok (Keeper_delegate_own_operation.Not_own beginning) ->
+    Error (not_own_operation_data ~keeper_name ~given:operation_id beginning)
+  | Ok (Keeper_delegate_own_operation.Own operation) ->
        let operation_json = Keeper_owner.Chat_operation.to_status_json operation in
        let data =
          match operation.state, operation_json with
@@ -1254,7 +1296,7 @@ let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, oper
            ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
            | `List _ ) -> operation_json
        in
-       Ok data)
+       Ok data
 ;;
 
 let keeper_delegate_status_body ~(config : Workspace.config) ~caller args =
@@ -1303,43 +1345,30 @@ let keeper_delegate_cancel_body ~(config : Workspace.config) ~caller args =
   | Error json -> tool_result_error_data ~class_:Tool_result.Policy_rejection json
   | Ok (keeper_name, operation_id) ->
     (match
-       Keeper_owner_registry.exact_operation
+       Keeper_delegate_own_operation.find
          ~base_path:config.base_path
+         ~caller
          ~keeper_name
          operation_id
      with
-     | Error error -> owner_command_error_result error
-     | Ok None ->
-       tool_result_error_data ~class_:Tool_result.Workflow_rejection
-         (`Assoc
-            [ "error", `String Keeper_chat_public_error.(code Unknown_operation)
-            ; "message", `String "Keeper chat operation was not found"
-            ])
-     | Ok (Some operation) ->
-       (match operation_is_owned_by ~caller operation with
-        | Error detail ->
-          tool_result_error_data ~class_:Tool_result.Dependency_unavailable
-            (`Assoc
-               [ "error", `String Keeper_chat_public_error.(code Store_unreadable)
-               ; "message", `String detail
-               ])
-        | Ok false ->
-          tool_result_error_data ~class_:Tool_result.Workflow_rejection
-            (`Assoc
-               [ "error", `String Keeper_chat_public_error.(code Unknown_operation)
-               ; "message", `String "Keeper chat operation was not found"
-               ])
-        | Ok true ->
-          (match
-             Keeper_owner_registry.cancel_queued_operation
-               ~base_path:config.base_path
-               ~keeper_name
-               operation_id
-           with
-           | Error error -> owner_command_error_result error
-           | Ok operation ->
-             tool_result_ok_data
-               (Keeper_owner.Chat_operation.to_json operation))))
+     | Error error ->
+       let class_, data = own_operation_error_data error in
+       tool_result_error_data ~class_ data
+     | Ok (Keeper_delegate_own_operation.Not_own beginning) ->
+       let class_, data =
+         not_own_operation_data ~keeper_name ~given:operation_id beginning
+       in
+       tool_result_error_data ~class_ data
+     | Ok (Keeper_delegate_own_operation.Own _) ->
+       (match
+          Keeper_owner_registry.cancel_queued_operation
+            ~base_path:config.base_path
+            ~keeper_name
+            operation_id
+        with
+        | Error error -> owner_command_error_result error
+        | Ok operation ->
+          tool_result_ok_data (Keeper_owner.Chat_operation.to_json operation)))
 ;;
 
 (* The list keeps each operation's input because it is how the caller tells its
@@ -1361,7 +1390,7 @@ let keeper_delegate_list_body ~(config : Workspace.config) ~caller args =
        let rec owned acc = function
          | [] -> Ok (List.rev acc)
          | operation :: rest ->
-           (match operation_is_owned_by ~caller operation with
+           (match Keeper_delegate_own_operation.is_submitted_by ~caller operation with
             | Error detail -> Error detail
             | Ok false -> owned acc rest
             | Ok true ->

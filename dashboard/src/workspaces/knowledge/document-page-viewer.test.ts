@@ -10,7 +10,7 @@ import {
   type AttachmentRef,
 } from '../../api/attachments'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
-import { currentSessionEpoch, resolveWorkspaceUrl } from '../../core/auth'
+import { bumpSessionEpoch, currentSessionEpoch, resolveWorkspaceUrl } from '../../core/auth'
 import {
   DocumentPageViewerHost,
   DocumentPageViewerModal,
@@ -326,7 +326,7 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
       expect(document.activeElement).toBe(dialog)
     })
 
-    closeDocumentPageViewer()
+    bumpSessionEpoch()
     await waitFor(() => {
       expect(view.queryByTestId('document-page-viewer-dialog')).toBeNull()
     })
@@ -570,6 +570,7 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
     const card = await view.findByTestId('document-preview-card')
     expect(card.textContent).toContain('PDF')
     expect(card.textContent).toContain('quarterly-report.pdf')
+    expect(card.textContent).toContain('application/pdf')
     expect(card.textContent).toContain('모델 생성')
 
     fireEvent.click(view.getByRole('button', { name: 'ID 복사' }))

@@ -31,10 +31,9 @@ import {
 import {
   documentFormatBadge,
   formatAttachmentBytes,
-  formatAttachmentOrigin,
 } from '../../components/attachments/validation'
-import { copyToClipboard } from '../../components/common/copyable-code'
-import { resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { DocumentAttachmentCopyButtons, documentAttachmentMeta } from '../../components/attachments/document-attachment-controls'
+import { sessionEpoch } from '../../core/auth'
 import {
   DocumentPageViewerHost,
   activeDocumentViewer,
@@ -281,21 +280,9 @@ export function DocumentPreviewCard({
   const [reloadSeq, setReloadSeq] = useState(0)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [downloadingOrig, setDownloadingOrig] = useState(false)
-  const [copiedKey, setCopiedKey] = useState<'id' | 'url' | null>(null)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [epoch, setEpoch] = useState(() => sessionEpoch.peek())
 
   useEffect(() => sessionEpoch.subscribe((next) => setEpoch(next)), [])
-  useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
-    },
-    [],
-  )
-
   useEffect(() => {
     if (!inView) {
       setState({ kind: 'idle' })
@@ -348,7 +335,6 @@ export function DocumentPreviewCard({
 
   const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
   const displayName = attachment.filename?.trim() || attachment.attachment_id
-  const originLabel = formatAttachmentOrigin(attachment.origin)
 
   const handleOpen = useCallback(() => {
     if (onOpenViewer) onOpenViewer(attachment)
@@ -363,21 +349,6 @@ export function DocumentPreviewCard({
       if (!res.ok) setDownloadError(res.error.message)
     })
   }, [attachment, fetchImpl])
-
-  const handleCopy = useCallback(
-    async (kind: 'id' | 'url') => {
-      const value = kind === 'id' ? attachment.attachment_id : resolveWorkspaceUrl(attachment.url)
-      if (await copyToClipboard(value)) {
-        setCopiedKey(kind)
-        if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = setTimeout(() => {
-          copyTimerRef.current = null
-          setCopiedKey((cur) => (cur === kind ? null : cur))
-        }, 1500)
-      }
-    },
-    [attachment.attachment_id, attachment.url],
-  )
 
   const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
     ? state.outcome.rendition
@@ -417,8 +388,7 @@ export function DocumentPreviewCard({
           </div>
 
           <div class="dpv-card-meta">
-            <span>${formatAttachmentBytes(attachment.bytes)}</span>
-            ${originLabel && html`<span>${originLabel}</span>`}
+            <span>${documentAttachmentMeta(attachment)}</span>
             ${rendered && html`<span>${rendered.page_count}쪽</span>`}
             ${state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
             ${state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
@@ -438,20 +408,7 @@ export function DocumentPreviewCard({
             >
               ${downloadingOrig ? '다운로드 중…' : '원본 다운로드'}
             </button>
-            <button
-              type="button"
-              class="dpv-btn"
-              onClick=${() => void handleCopy('id')}
-            >
-              ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
-            </button>
-            <button
-              type="button"
-              class="dpv-btn"
-              onClick=${() => void handleCopy('url')}
-            >
-              ${copiedKey === 'url' ? 'URL 복사됨' : 'URL 복사'}
-            </button>
+            <${DocumentAttachmentCopyButtons} attachment=${attachment} buttonClass="dpv-btn" />
             ${(state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
               <button
                 type="button"

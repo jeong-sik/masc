@@ -28,7 +28,7 @@ import {
   fetchAttachmentBlob,
   type AttachmentRef,
 } from '../../api/attachments'
-import { currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
 import { copyToClipboard } from '../common/copyable-code'
 import { MediaLightbox } from '../common/media-lightbox'
@@ -37,6 +37,7 @@ import {
   WAVEFORM_MAX_FILE_BYTES,
   decodeAudioWaveformPeaks,
 } from './audio-waveform'
+import { DocumentAttachmentCopyButtons, documentAttachmentMeta } from './document-attachment-controls'
 import {
   audioFormatBadge,
   fileExtensionOf,
@@ -692,12 +693,9 @@ export function DocumentAttachmentCard({
   renderPreview,
 }: DocumentAttachmentCardProps) {
   const [downloading, setDownloading] = useState(false)
-  const [copiedKey, triggerCopy] = useCopyFeedback<'id' | 'url'>()
   const [downloadError, setDownloadError] = useState<string | null>(null)
 
   const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
-  const origin = formatAttachmentOrigin(attachment.origin)
-  const meta = [attachment.mime_type, formatAttachmentBytes(attachment.bytes), origin].filter(Boolean).join(' · ')
 
   const handleDownload = async () => {
     if (downloading) return
@@ -711,18 +709,13 @@ export function DocumentAttachmentCard({
     }
   }
 
-  const handleCopy = async (kind: 'id' | 'url') => {
-    const val = kind === 'id' ? attachment.attachment_id : resolveWorkspaceUrl(attachment.url)
-    await triggerCopy(kind, val)
-  }
-
   return html`
     <div class="att-card att-doc-card" data-testid="attachment-document-card" data-attachment-id=${attachment.attachment_id}>
       <div class="att-card-head">
         <span class="att-card-badge mono">${badge}</span>
         <div class="att-card-info">
           <div class="att-card-title">${attachment.filename || attachment.caption || attachment.attachment_id}</div>
-          <div class="att-card-meta mono">${meta}</div>
+          <div class="att-card-meta mono">${documentAttachmentMeta(attachment)}</div>
         </div>
         <div class="att-card-actions">
           <button
@@ -733,20 +726,7 @@ export function DocumentAttachmentCard({
           >
             ${downloading ? '다운로드 중…' : '다운로드'}
           </button>
-          <button
-            type="button"
-            class="btn-ghost btn-compact"
-            onClick=${() => void handleCopy('id')}
-          >
-            ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
-          </button>
-          <button
-            type="button"
-            class="btn-ghost btn-compact"
-            onClick=${() => void handleCopy('url')}
-          >
-            ${copiedKey === 'url' ? 'URL 복사됨' : 'URL 복사'}
-          </button>
+          <${DocumentAttachmentCopyButtons} attachment=${attachment} buttonClass="btn-ghost btn-compact" />
         </div>
       </div>
       ${renderPreview?.(attachment)}

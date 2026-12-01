@@ -69,6 +69,11 @@ val note_failed_attempt :
     last is the one whose next cycle tries it again. The rate limit, if any,
     is kept. *)
 
+val clear_before_answered_attempt :
+  started_at:float -> candidate_backpressure -> candidate_backpressure
+(** Clear evidence observed before the answering attempt began. Evidence at
+    the same instant or later remains in force. *)
+
 val observe : now:float -> candidate_backpressure -> candidate_backpressure
 (** A usable provider hint ends the rate limit after that delay. Without one,
     only an observed success clears it; no timer supplies a duration. A failed

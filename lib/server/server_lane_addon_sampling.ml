@@ -46,11 +46,11 @@ let route_candidates route =
   | Ok {order;_} -> Ok order
   | Error refusal -> Error (Keeper_turn_driver.assignment_refusal_to_string refusal)
 
-let note_answered (runtime : Runtime_instance.t option) = Option.iter (fun (runtime : Runtime_instance.t) ->
-  Runtime_candidate_backpressure.note_candidate_success ~candidate:runtime.candidate_backpressure;
+let note_answered ~started_at (runtime : Runtime_instance.t option) = Option.iter (fun (runtime : Runtime_instance.t) ->
+  Runtime_candidate_backpressure.note_candidate_success ~candidate:runtime.candidate_backpressure ~started_at;
   Runtime_quota_window.note_succeeded ~scope:(Runtime_instance.quota_scope_of_runtime runtime)) runtime
 
-let note_provider_failure runtime error =
+let note_provider_failure ~started_at runtime error =
   let module Route = Keeper_runtime_failure_route in
   let cause = Agent_core.Error.Provider (Llm_provider.Error.of_http_error error) in
   match Route.route_of_error ~boundary:Route.Agent_core_execution cause with
@@ -63,7 +63,7 @@ let note_provider_failure runtime error =
         match Route.usable_retry_after retry_after with
         | Some seconds -> Runtime_quota_window.note_exhausted ~scope ~source ~resets_at:(Time_compat.now () +. seconds)
         | None -> Runtime_quota_window.note_observed_exhausted ~scope ~source) runtime
-  | Retry_after_observed {retry_class=Empty_completion _;_} -> note_answered runtime
+  | Retry_after_observed {retry_class=Empty_completion _;_} -> note_answered ~started_at runtime
   | Retry_after_observed {retry_class=(Server_error | Network_transient | Connection_not_opened
                                        | Provider_timeout | Local_admission_timeout
                                        | Provider_capacity);_}
@@ -178,11 +178,12 @@ let invoke ~sw ~net ~store ~route ~request params =
         "attempts",`List (List.rev failures)]))
     | runtime_id :: rest ->
         let runtime = Runtime.get_runtime_by_id runtime_id in
+        let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
         match attempt ~sw ~net ~runtime_id ~runtime params with
         | Error failure ->
             (match failure with
-             | Provider_error error -> note_provider_failure runtime error
-             | Invalid_response _ -> note_answered runtime
+             | Provider_error error -> note_provider_failure ~started_at runtime error
+             | Invalid_response _ -> note_answered ~started_at runtime
              | Runtime_unavailable _ | Unsupported_controls _ | Invalid_request _ -> ());
             let stop = match failure with
               | Provider_error (Llm_provider.Http_client.ProviderFailure
@@ -217,7 +218,7 @@ let invoke ~sw ~net ~store ~route ~request params =
               | Error detail -> ["diagnostic_retention_error",`String detail] in
             walk (`Assoc (["runtime_id",`String runtime_id] @ retained @ stop) :: failures) rest
         | Ok answer ->
-            note_answered runtime;
+            note_answered ~started_at runtime;
             let metadata = match answer.S._meta with
               | Some (`Assoc fields) -> fields
               | Some _ | None -> [] in

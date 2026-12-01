@@ -70,7 +70,7 @@ let with_lane_config ?(runtime_text = runtime_toml) f =
      (Runtime.preserve_candidate), so a rest one test left would leak into
      the next. Every test starts from empty cells. *)
   List.iter
-    (fun runtime_id -> Backpressure.note_candidate_success ~candidate:(candidate runtime_id))
+    (fun runtime_id -> Backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:(candidate runtime_id))
     [ primary; secondary ];
   f ~path resolved
 
@@ -152,7 +152,7 @@ let test_provider_hint_outlives_the_fallback_cap () =
 let test_answer_clears_the_rest () =
   with_lane @@ fun resolved ->
   let noted_at = note_rate_limit primary ~retry_after:(Some 30.0) in
-  Backpressure.note_candidate_success ~candidate:(candidate primary);
+  Backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:(candidate primary);
   let ordered = Lane.order_at ~now:(noted_at +. 1.0) resolved in
   check (list string) "an answer clears the rest at once" declared (walked ordered);
   check (list string) "and holds nothing" [] (held_ids ordered)
@@ -206,7 +206,7 @@ let test_stated_account_reset_holds_every_slot_on_it () =
     "each slot waits for the later of the reset and its own Retry-After"
     [ primary, noted_at +. 7200.0; secondary, resets_at ]
     (held stated);
-  Backpressure.note_candidate_success ~candidate:(candidate primary);
+  Backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:(candidate primary);
   Runtime_quota_window.note_succeeded ~scope;
   check (list string) "a success leaves the stated reset holding every slot" declared
     (held_ids (Lane.order_at ~now resolved));

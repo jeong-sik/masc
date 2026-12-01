@@ -4455,7 +4455,7 @@ let reset_quota_lane_rests () =
   Runtime_quota_window.reset_for_testing ();
   List.iter
     (fun id ->
-       Runtime_candidate_backpressure.note_candidate_success ~candidate:(quota_lane_candidate id))
+       Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:(quota_lane_candidate id))
     [ "shared_a.test_model"; "shared_b.test_model"; "other.test_model" ]
 ;;
 
@@ -5647,7 +5647,7 @@ let test_a_refused_credential_is_shown_until_the_scope_answers () =
       Alcotest.(check bool) "a refused credential rests nothing" false
         (Runtime_quota_window.is_exhausted ~scope ~now:(Unix.gettimeofday ()));
       Runtime_candidate_standing.observe ~candidate:None ~quota_scope:(Some scope)
-        Runtime_candidate_standing.Answered;
+        (Runtime_candidate_standing.Answered { started_at = None });
       Alcotest.(check (option (float 0.))) "an answer clears it" None
         (Runtime_credential_refusal.refused_at ~scope)))
 ;;
@@ -5747,7 +5747,7 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
       (* An unstated rest ends at the throttle floor, and the walk promotes the
          path then (RFC-provider-path-rest §3.3, 2026-11-06): its release
          shortens the wait as a stated one does. *)
-      Runtime_candidate_backpressure.note_candidate_success
+      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate "shared_b.test_model");
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate "shared_b.test_model") ~retry_after:None;
@@ -5958,7 +5958,7 @@ let test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves () =
         (describe_dispatch ~now
           (Driver.next_dispatch_after_failure ~now ~route:last_quota
             ~assignment_id:"quota_lane" None));
-      Runtime_candidate_backpressure.note_candidate_success
+      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate "shared_a.test_model");
       Alcotest.(check string) "an available sibling is not held by the last quota response"
         "no provider wait"
@@ -6346,7 +6346,7 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         Alcotest.(check bool) "unchanged dispatch does not extend rest on every tick" true
           (Owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced));
       ready := true;
-      Runtime_candidate_backpressure.note_candidate_success
+      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate (if reassign then "other.test_model" else "shared_a.test_model"));
       let actual = Eio.Time.with_timeout_exn env#clock 2.0 (fun () -> Eio.Promise.await resumed) in
       Alcotest.(check bool) "owner automatically resumes original operation before old reset" true
@@ -6442,7 +6442,7 @@ let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
       Alcotest.(check bool) "the same refusal keeps its wait" false (interrupt ~now);
       reload_runtime_config (config "shared_a.test_model");
       Alcotest.(check bool) "an unchanged reload keeps its wait" false (interrupt ~now);
-      Runtime_candidate_backpressure.note_candidate_success
+      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate "shared_a.test_model");
       Alcotest.(check bool) "an observed recovery ends the old wait" true (interrupt ~now);
       let prepared_after_recovery =

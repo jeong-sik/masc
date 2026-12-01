@@ -52,6 +52,21 @@ let note_failed_attempt ~noted_at ~failure ~recorded_by current =
   | Some (Failed_attempt _) | None ->
       { current with failed_attempt = Some (Failed_attempt { noted_at; failure; recorded_by }) }
 
+let clear_before_answered_attempt ~started_at current =
+  let rate_limit =
+    match current.rate_limit with
+    | Some (Unknown_scope_rate_limit { noted_at; _ }) as limit ->
+      if noted_at < started_at then None else limit
+    | None -> None
+  in
+  let failed_attempt =
+    match current.failed_attempt with
+    | Some (Failed_attempt { noted_at; _ }) as failure ->
+      if noted_at < started_at then None else failure
+    | None -> None
+  in
+  { rate_limit; failed_attempt }
+
 let observe ~now current =
   match current.rate_limit with
   | None -> current

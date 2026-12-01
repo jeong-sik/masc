@@ -625,8 +625,9 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
       ~candidate:(Some runtime.candidate_backpressure)
       ~quota_scope:(Some quota_scope) observation
   in
+  let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
   let succeeded (text : response) =
-    observe Runtime_candidate_standing.Answered;
+    observe (Runtime_candidate_standing.Answered { started_at = Some started_at });
     on_usage text.usage;
     Ok text
   in

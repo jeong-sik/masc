@@ -81,8 +81,10 @@ let note_failed_attempt ~candidate ~failure ~recorded_by =
   ignore (update_candidate candidate (State.note_failed_attempt ~noted_at ~failure ~recorded_by));
   notify_rest_recorded ()
 
-let note_candidate_success ~candidate =
-  Atomic.set candidate.backpressure State.empty;
+let mark_attempt_started = now
+
+let note_candidate_success ~candidate ~started_at =
+  ignore (update_candidate candidate (State.clear_before_answered_attempt ~started_at));
   notify_rest_recorded ()
 
 let candidate_backpressure ~now ~candidate =

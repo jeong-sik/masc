@@ -847,7 +847,7 @@ let test_real_rate_is_candidate_only_across_walks () =
       (Runtime_quota_window.is_exhausted ~scope:(scope c) ~now:(Time_compat.now ()));
     walk_real ~dir [c; b] |> require_b;
     check (list string) "a separate walk sees actual adapter refusal" ["C"; "B"; "B"] (calls marker);
-    Runtime_candidate_backpressure.note_candidate_success ~candidate:runtime.candidate_backpressure;
+    Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:runtime.candidate_backpressure;
     write_file ~path:codex_cli ~perm:0o700
       (codex_script ~marker ~terminal:(codex_error_terminal "serverOverloaded"));
     ignore (walk_real ~dir [c]);

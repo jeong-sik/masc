@@ -117,6 +117,28 @@ let test_a_rate_limit_and_a_failed_attempt_are_held_independently () =
     (State.is_empty after_hint)
 ;;
 
+let test_late_answer_preserves_newer_retry_after () =
+  let module Backpressure = Runtime_candidate_backpressure in
+  let candidate =
+    Backpressure.create_candidate ~binding:(Backpressure.Http_binding_unavailable "fixture")
+  in
+  let started_at = Backpressure.mark_attempt_started () in
+  Backpressure.note_rate_limit ~candidate ~retry_after:(Some 60.);
+  Backpressure.note_candidate_success ~candidate ~started_at;
+  let observed = Backpressure.candidate_backpressure ~now:started_at ~candidate in
+  (match observed with
+   | Some { rate_limit = Some (Backpressure.Unknown_scope_rate_limit { noted_at; retry_after }); _ } ->
+     Alcotest.(check (option (float 0.))) "the concurrent hint remains" (Some 60.) retry_after;
+     Backpressure.note_candidate_success ~candidate ~started_at:noted_at;
+     Alcotest.(check bool) "an equal start cannot prove it came after the refusal" true
+       (Option.is_some (Backpressure.candidate_backpressure ~now:started_at ~candidate));
+     Backpressure.note_candidate_success ~candidate ~started_at:(noted_at +. 1.);
+     Alcotest.(check bool) "a later attempt can clear the hint" true
+       (Option.is_none (Backpressure.candidate_backpressure ~now:started_at ~candidate))
+   | Some { rate_limit = None; _ } | None ->
+     Alcotest.fail "the older answer erased the provider's Retry-After")
+;;
+
 (* The cell on a materialized candidate: each observation is held until its
    hint elapses or a success clears it; a success clears both. *)
 let test_a_candidate_cell_holds_the_observation_until_success () =
@@ -131,7 +153,7 @@ let test_a_candidate_cell_holds_the_observation_until_success () =
   Alcotest.(check bool) "a no-hint rate limit is held" true
     (Option.is_some
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate));
-  Runtime_candidate_backpressure.note_candidate_success ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
   Alcotest.(check bool) "a success clears it" true
     (Option.is_none
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate));
@@ -142,7 +164,7 @@ let test_a_candidate_cell_holds_the_observation_until_success () =
   Alcotest.(check bool) "a timeout is held after the rate-limit hint elapses" true
     (Option.is_some
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate));
-  Runtime_candidate_backpressure.note_candidate_success ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
   Alcotest.(check bool) "a success clears both" true
     (Option.is_none
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate))
@@ -160,7 +182,7 @@ let test_a_zero_second_hint_holds_the_rate_limit_until_success () =
   Alcotest.(check bool) "a zero-second hint is held like an unstated one" true
     (Option.is_some
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate));
-  Runtime_candidate_backpressure.note_candidate_success ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
   Alcotest.(check bool) "a success clears it" true
     (Option.is_none
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate))
@@ -185,6 +207,8 @@ let () =
             test_a_newer_failure_names_its_own_recorder
         ; Alcotest.test_case "rate limit and failed attempt are independent" `Quick
             test_a_rate_limit_and_a_failed_attempt_are_held_independently
+        ; Alcotest.test_case "late answer preserves newer Retry-After" `Quick
+            test_late_answer_preserves_newer_retry_after
         ; Alcotest.test_case "a candidate cell holds the observation until success" `Quick
             test_a_candidate_cell_holds_the_observation_until_success
         ; Alcotest.test_case "a zero-second hint holds until success" `Quick

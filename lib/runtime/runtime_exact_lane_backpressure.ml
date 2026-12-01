@@ -110,7 +110,12 @@ let note_cause ~resolved ~slot_id (cause : Exact.execution_error_cause) =
 
 let note_answered ~resolved (success : Exact.flow_success) =
   let answered = Exact.flow_success_candidate success in
-  observe_slot ~resolved ~slot_id:answered.visit.identity.candidate_id Standing.Answered
+  let started_at =
+    Exact.receipt_snapshot answered.receipt
+    |> Exact.generation_receipt_snapshot_execution_started_at
+  in
+  observe_slot ~resolved ~slot_id:answered.visit.identity.candidate_id
+    (Standing.Answered { started_at })
 ;;
 
 (* A refusal that advanced the flow is kept in its evidence; the one that

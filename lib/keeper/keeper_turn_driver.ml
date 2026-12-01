@@ -1285,14 +1285,15 @@ let attempt_runtime_candidates
     let observe_standing observation =
       Runtime_candidate_standing.observe ~candidate:attempt_candidate_backpressure
         ~quota_scope:attempt_quota_scope observation in
-    let clear_answered_candidate_evidence () =
-      observe_standing Runtime_candidate_standing.Answered
-    in
     emit_runtime_manifest
       ~status:"attempt"
       ~decision:(runtime_attempt_decision ~idx ~runtime_id:attempt_runtime_id)
       Keeper_runtime_manifest.Runtime_routed;
+    let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
     let attempt = run_attempt ~idx ~runtime_id:attempt_runtime_id candidate in
+    let clear_answered_candidate_evidence () =
+      observe_standing (Runtime_candidate_standing.Answered { started_at = Some started_at })
+    in
     let _, _, _, dispatch = attempt in
     (match dispatch with
      | Keeper_attempt_dispatch.Dispatched -> dispatched_seen := true

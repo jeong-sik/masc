@@ -50,6 +50,7 @@ val run :
   host:Runtime_account_access.host_account ->
   configured_reasoning_effort:Llm_provider.Reasoning_effort.t option ->
   keeper_name:string ->
+  ?keeper_turn_id:int ->
   pre_tool_rejects:Keeper_official_client_host.rejected_tool_call list ref ->
   base_path:string ->
   outbox_viewer:Keeper_client_tool_outbox.viewer ->

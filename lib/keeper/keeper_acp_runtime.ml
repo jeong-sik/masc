@@ -2453,6 +2453,7 @@ let run_without_lifecycle
       ~host:_
       ~configured_reasoning_effort
       ~keeper_name
+      ~keeper_turn_id
       ~on_model_input_window_observation
       ~carried_front_seed
       ~librarian_front
@@ -3726,6 +3727,7 @@ let run_without_lifecycle
         let projected =
           Host.host_stop_result
             ~keeper_name
+            ?keeper_turn_id
             ~runtime_id
             ~model:effective_model
             ~session_id
@@ -3998,7 +4000,8 @@ let run_without_lifecycle
           if planned_fresh_rollover || force_fresh_retry
           then clear_rollover_marker ~base_path ~keeper_id:keeper_name);
         let capture =
-          Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name ()
+          Runtime_observation.create_attempt_capture
+            ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
         in
         Runtime_observation.record_attempt_terminal
           capture
@@ -4171,6 +4174,7 @@ let run
       ~host
       ~configured_reasoning_effort
       ~keeper_name
+      ?keeper_turn_id
       ~pre_tool_rejects
       ~base_path
       ~outbox_viewer
@@ -4305,6 +4309,7 @@ let run
              ~host
              ~configured_reasoning_effort
              ~keeper_name
+             ~keeper_turn_id
              ~on_model_input_window_observation
              ~carried_front_seed
              ~librarian_front

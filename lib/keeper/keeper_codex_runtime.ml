@@ -1057,7 +1057,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name
+let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1649,6 +1649,7 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
         let projected =
           Host.host_stop_result
             ~keeper_name
+            ?keeper_turn_id
             ~runtime_id
             ~model:(Option.value client_config.model ~default:runtime_id)
             ~session_id
@@ -1969,7 +1970,8 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
               Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6)
             in
             let capture =
-              Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name ()
+              Runtime_observation.create_attempt_capture
+                ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
             in
             Runtime_observation.record_attempt_terminal capture
               ~model_id:(Option.value config.model ~default:runtime_id)
@@ -2087,7 +2089,8 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
        on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption
          (tool_outbox :: Option.to_list !produced_results)));
        let capture =
-         Runtime_observation.create_attempt_capture ~runtime_id ~keeper_name ()
+         Runtime_observation.create_attempt_capture
+           ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
        in
        Runtime_observation.record_attempt_terminal
          capture
@@ -2231,7 +2234,7 @@ let resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id
 ;;
 (* Uncertainty cannot erase stronger evidence from an earlier attempt. The
    compare-and-set also preserves an effect observed concurrently. *)
-let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~keeper_name ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks
+let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks
     ~system_prompt ~tools ?(loading_plan = Keeper_official_client_host.All_on_demand) ~initial_messages ~model_input_projection
     ~on_transmitted_model_input ~hooks
     ~context_injector ~context
@@ -2373,6 +2376,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
           ~runtime_id
           ~quota_scope
           ~keeper_name
+          ~keeper_turn_id
     ~pre_tool_rejects
           ~base_path
           ~goal

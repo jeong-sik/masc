@@ -2735,11 +2735,14 @@ let run_named
         on_runtime_attempt;
       let error_runtime_id = attempt_runtime_id in
       let official_prompt_sent_at = ref None in
+      let keeper_turn_id =
+        Option.bind runtime_manifest_context (fun context ->
+          context.Keeper_runtime_manifest.manifest_keeper_turn_id)
+      in
       let observe_official_result (attempt : Keeper_official_client_attempt.outcome) result =
         let observation = official_client_observation
           ~keeper_name
-          ?turn_id:(Option.bind runtime_manifest_context (fun context ->
-            context.Keeper_runtime_manifest.manifest_keeper_turn_id))
+          ?turn_id:keeper_turn_id
           ~runtime_id:attempt_runtime_id
           ~prompt_sent_at:!official_prompt_sent_at ?failed_execution:attempt.failed_execution
           ~execution_result:attempt.result result in
@@ -2943,6 +2946,7 @@ let run_named
             ?required_native_posture
             ~runtime_id:attempt_runtime_id
             ~keeper_name
+            ?keeper_turn_id
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
             ~on_carried_front:record_official_client_start
@@ -3115,6 +3119,7 @@ let run_named
             ?required_native_posture
             ~runtime_id:attempt_runtime_id
             ~keeper_name
+            ?keeper_turn_id
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
             ~on_carried_front:record_official_client_start
@@ -3260,6 +3265,7 @@ let run_named
               ?required_native_posture
               ~runtime_id:attempt_runtime_id
               ~keeper_name
+              ?keeper_turn_id
               ~carried_front_seed:official_client_carried_front_seed
               ~librarian_front:(official_client_continuity ())
               ~on_carried_front:record_official_client_start
@@ -3416,6 +3422,7 @@ let run_named
             ?required_native_posture
             ~runtime_id:attempt_runtime_id
             ~keeper_name
+            ?keeper_turn_id
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
             ~on_carried_front:record_official_client_start

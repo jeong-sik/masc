@@ -1530,7 +1530,9 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
               Card.Cache.clear card_cache;
               apply_msg ~now (Msg.Resize { cols; rows })
             end
-            else if resumed then begin
+            else begin
+              (* A reattach or a resize away and back can erase cells while
+                 the measured geometry stays the same. *)
               presented_run_next := None;
               Presenter.invalidate presenter;
               scheduler :=

@@ -89,8 +89,7 @@ val resize_generation : t -> int
 
 val resume_generation : t -> int
 (** Monotonic counter incremented on every [SIGCONT] resume event so the main
-    loop can force a full screen repaint on resume without repainting on
-    duplicate same-size [SIGWINCH] notifications. *)
+    loop can force a full screen repaint on resume even when the viewport dimensions are unchanged. *)
 
 val terminate_signal : t -> string option
 (** [Some name] once a termination signal has been recorded, else [None]. *)

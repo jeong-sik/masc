@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from protocol import InvalidInput, Source, object_value, row, serve, string
+from protocol import InvalidInput, Source, evidence, object_value, row, serve, string
 
 STATES = frozenset(("rendering", "rendered", "failed", "player_started", "player_finished",
                     "player_ended", "stop_requested", "pause_requested", "resume_requested",
@@ -48,8 +48,14 @@ def observe(binding: dict, sources: tuple[Source, ...]) -> dict:
                 destination = string(fields.get("export_path"), "export destination")
                 if state == "exported" and render.get("output_path") != destination:
                     raise InvalidInput("Export render must reference its destination")
-                if state == "export_failed" and (render is not None or observation.get("evidence")):
-                    raise InvalidInput("Failed export cannot claim published render evidence")
+                if state == "export_failed":
+                    references = evidence(observation.get("evidence"))
+                    snapshot_reference = (
+                        evidence([source.snapshot_evidence])
+                        if source.snapshot_evidence is not None else []
+                    )
+                    if render is not None or (references and references != snapshot_reference):
+                        raise InvalidInput("Failed export cannot claim published render evidence")
             event_id = string(observation.get("id"), "observation.id")
             name = selection["name"] if selection is not None else "SoundFont"
             rows.append(row(source, observation, lane="phrase",

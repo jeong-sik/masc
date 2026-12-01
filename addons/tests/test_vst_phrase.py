@@ -122,5 +122,30 @@ class VstPhrase(unittest.TestCase):
         self.assertTrue(self.exchange([failed])["isError"])
 
 
+    def test_export_failure_keeps_the_hosts_snapshot_reference(self):
+        failed = snapshot("export_failed")
+        observation = failed["observations"][0]
+        snapshot_ref = {"uri": "masc-lane-blob://" + "c" * 64, "sha256": "c" * 64}
+        failed["snapshot_evidence"] = snapshot_ref
+        observation["evidence"] = [snapshot_ref]
+        observation["fields"].update({
+            "render": None, "export_path": "/existing.wav", "error": "EEXIST",
+        })
+
+        reply = self.exchange([failed])
+        self.assertFalse(reply["isError"])
+        row = reply["structuredContent"]["rows"][0]
+        self.assertEqual(row["evidence"], [snapshot_ref])
+        self.assertEqual(row["fields"]["state"], "export_failed")
+        self.assertEqual(row["fields"]["error"], "EEXIST")
+        self.assertTrue(reply["structuredContent"]["coverage"][0]["complete"])
+
+        observation["evidence"].append(snapshot()["observations"][0]["evidence"][0])
+        self.assertTrue(self.exchange([failed])["isError"])
+        observation["evidence"] = [snapshot_ref]
+        observation["fields"]["render"] = snapshot()["observations"][0]["fields"]["render"]
+        self.assertTrue(self.exchange([failed])["isError"])
+
+
 if __name__ == "__main__":
     unittest.main()

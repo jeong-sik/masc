@@ -137,6 +137,8 @@ class Source:
     complete: bool
     detail: str | None
     observations: tuple[dict, ...]
+    # The host can retain a copy of the input independently of result evidence.
+    snapshot_evidence: object = None
 
     def coverage(self, skipped: set[str]) -> dict:
         details = [self.detail] if self.detail is not None else []
@@ -162,7 +164,8 @@ def sources_from_json(value: Any) -> tuple[Source, ...]:
             optional_string(item.get("cursor"), "cursor"),
             boolean(item.get("complete"), "complete"),
             optional_string(item.get("detail"), "detail"),
-            tuple(object_value(obs, "observation") for obs in observations)))
+            tuple(object_value(obs, "observation") for obs in observations),
+            snapshot_evidence=item.get("snapshot_evidence")))
     return tuple(sources)
 
 

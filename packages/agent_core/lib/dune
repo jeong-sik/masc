@@ -66,6 +66,6 @@
   (:standard -open Agent_core_base -open Agent_core_protocol))
  (inline_tests)
  (preprocess
-  (pps ppx_deriving_yojson ppx_deriving.show ppx_inline_test ppx_let))
+  (pps ppx_deriving_yojson ppx_deriving.show ppx_inline_test))
  (instrumentation
   (backend bisect_ppx)))

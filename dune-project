@@ -97,6 +97,8 @@
   (graphql (>= 0.14.0))
   (graphql_parser (>= 0.14.0))
   (cmdliner (>= 1.1))
+  (base64 (>= 3.1.0))
+  (http (>= 6.0.0))
   (cohttp (>= 5.0))
   (cohttp-eio (>= 6.0))
   ; Pooled keep-alive HTTP transport. piaf provides
@@ -124,7 +126,6 @@
   (ca-certs (>= 0.2))
   (ppx_deriving_yojson (>= 3.6))
   (ppx_enumerate (>= v0.17.0))
-  (ppx_let (>= v0.17.0))
   (ppx_inline_test (>= v0.17.0))
   (ppx_deriving (>= 5.2))
   (ppxlib (>= 0.30))

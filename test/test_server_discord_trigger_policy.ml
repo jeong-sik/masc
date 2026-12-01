@@ -481,6 +481,85 @@ let with_bound_luna ?thread_id ?rows f =
   after_drain ()
 ;;
 
+(* With no bot token the reaction and the post both stop before the network.
+   The counted outcome shows which of the two the delivery chose. *)
+let delivery_outcome_labels =
+  [ "receipt_reaction_error"; "receipt_reacted"; "reply_send_error"; "reply_sent"
+  ; "empty_reply" ]
+;;
+
+let delivery_outcome_counts () =
+  List.map
+    (fun outcome ->
+      Otel_metric_store_core.metric_value_or_zero
+        Otel_transport_metric_names.metric_discord_inbound_dispatch
+        ~labels:[ "outcome", outcome ] ())
+    delivery_outcome_labels
+;;
+
+let check_delivery_outcome ~content ~message_request ~expected =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  let before = delivery_outcome_counts () in
+  with_bound_luna @@ fun ~base_dir ingress ->
+  (* A reaction names numeric ids; the shared fixture's channel is not one. *)
+  (match State.bind ~channel_id:"123" ~keeper_name:"luna" ~actor_name:"test" with
+   | Error detail -> fail detail
+   | Ok _ -> ());
+  let message =
+    match discord_message ~message_id:"456" with
+    | Discord_gateway_client.Message_create created ->
+      Discord_gateway_client.Message_create { created with channel_id = "123" }
+    | _ -> fail "expected a message event"
+  in
+  let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_
+      ~content:_ =
+    Gate_protocol.Reply
+      { content; structured = None; stats = None; message_request }
+  in
+  G.For_testing.submit_triggered_event ingress ~base_dir
+    ~dispatch_for_delivery:(fun _ -> dispatch)
+    message;
+  fun () ->
+    check (list (pair string (float 0.))) "counted delivery outcome"
+      (List.map
+         (fun label -> label, if String.equal label expected then 1. else 0.)
+         delivery_outcome_labels)
+      (List.combine delivery_outcome_labels
+         (List.map2 ( -. ) (delivery_outcome_counts ()) before))
+;;
+
+let test_a_taken_message_is_marked_not_answered_with_a_receipt () =
+  check_delivery_outcome
+    ~content:"luna accepted operation discord-msg-456 (queued)"
+    ~message_request:
+      (Some
+         { Gate_protocol.request_id = "discord-msg-456"
+         ; destination_type = "keeper"
+         ; destination_id = "luna"
+         ; channel = State.channel
+         ; actor_id = Some "U123"
+         ; status = Gate_protocol.Queued
+         ; modalities = [ "text" ]
+         ; transport = Some State.channel
+         ; metadata = []
+         })
+    ~expected:"receipt_reaction_error"
+;;
+
+let test_a_reply_that_is_the_answer_is_posted () =
+  check_delivery_outcome ~content:"the answer" ~message_request:None
+    ~expected:"reply_send_error"
+;;
+
+let test_the_receipt_mark_is_the_eyes_emoji () =
+  match G.For_testing.receipt_emoji with
+  | Error detail -> fail detail
+  | Ok emoji ->
+    check string "receipt mark" "👀"
+      (Discord_rest_client.reaction_emoji_to_string emoji)
+;;
+
 let test_own_bot_mention_reads_as_the_bound_keeper () =
   with_bound_luna @@ fun ~base_dir ingress ->
   let delivered = ref [] in
@@ -1191,6 +1270,14 @@ let () =
             test_discord_image_admission_and_read
         ; test_case "gateway submits exact image IDs with the original" `Quick
             test_gateway_admits_image_ids_with_the_origin ] )
+    ; ( "delivery receipt"
+      , [ test_case "a taken message is marked, not answered with a receipt" `Quick
+            test_a_taken_message_is_marked_not_answered_with_a_receipt
+        ; test_case "a reply that is the answer is posted" `Quick
+            test_a_reply_that_is_the_answer_is_posted
+        ; test_case "the receipt mark is the eyes emoji" `Quick
+            test_the_receipt_mark_is_the_eyes_emoji
+        ] )
     ; ( "directory projection"
       , [ test_case "named channels" `Quick
             test_channel_directory_reads_named_channel

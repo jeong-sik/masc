@@ -26,6 +26,9 @@ type inbound_outcome =
   | Empty_reply
   | Reply_sent
   | Reply_send_error
+  | Receipt_reacted
+      (** A message the Keeper's queue took was marked with a reaction. *)
+  | Receipt_reaction_error  (** The reaction on a taken message failed. *)
 
 type ambient_outcome =
   | Ambient_recorded

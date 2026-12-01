@@ -78,6 +78,9 @@ module For_testing : sig
   val discord_message_people_entries :
     Yojson.Safe.t -> ((string * string) list, string) result
 
+  val receipt_emoji : (Discord_rest_client.reaction_emoji, string) result
+  (** The reaction a message gets when its Keeper's queue takes it. *)
+
   val submit_triggered_event :
     ?deliver:(unit -> unit) ->
     Connector_ingress_lane.t ->

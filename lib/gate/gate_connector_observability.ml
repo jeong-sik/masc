@@ -22,6 +22,8 @@ type inbound_outcome =
   | Empty_reply
   | Reply_sent
   | Reply_send_error
+  | Receipt_reacted
+  | Receipt_reaction_error
 
 type ambient_outcome =
   | Ambient_recorded
@@ -50,6 +52,8 @@ let inbound_outcome_label = function
   | Empty_reply -> "empty_reply"
   | Reply_sent -> "reply_sent"
   | Reply_send_error -> "reply_send_error"
+  | Receipt_reacted -> "receipt_reacted"
+  | Receipt_reaction_error -> "receipt_reaction_error"
 
 let ambient_outcome_label = function
   | Ambient_recorded -> "recorded"

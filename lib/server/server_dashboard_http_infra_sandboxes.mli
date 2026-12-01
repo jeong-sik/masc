@@ -10,7 +10,7 @@
     - 24h tool failure breakdown from [tool-metrics.sqlite3].
 
     HTTP handlers never run blocking subprocess or network probes inline: cold
-    or stale reads return immediately from the fast in-memory/stat projection
+    or stale reads return immediately with a pending observation or the cached snapshot
     and trigger a single-flight background refresh fiber. *)
 
 type probe_state =
@@ -45,7 +45,7 @@ val build_snapshot_json :
   base_path:string ->
   unit ->
   Yojson.Safe.t
-(** Pure/non-blocking projection builder joining declared Keepers, microVM
+(** Local filesystem projection builder joining declared Keepers, microVM
     sockets & shim parity, volume GC report, configured SSH pools & in-memory
     lane reports, and optional pre-fetched Apple inventory / SSH RTT / 24h tool
     metrics. Never spawns subprocesses or network sockets. *)
@@ -56,9 +56,11 @@ val get_fleet_json :
   ?now:float ->
   base_path:string ->
   unit ->
-  Yojson.Safe.t
+  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
 (** Non-blocking handler projection for [GET /api/v1/infra/sandboxes]. Returns
-    the cached snapshot if fresh, or returns immediately and schedules a
+    the latest snapshot, or data.observation = "pending" before the first
+    scheduled probe. A caller without a scheduler can read local declarations
+    synchronously. With a scheduler the read triggers a
     single-flight background refresh when [sw] and [clock] are provided. *)
 
 val get_keeper_json :
@@ -71,7 +73,8 @@ val get_keeper_json :
   (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
 (** Deep sandbox telemetry for [GET /api/v1/infra/sandboxes/:keeper].
     A valid lookup with no matching row in the served snapshot returns HTTP
-    404 with [sandbox_telemetry_missing]. *)
+    404 with [sandbox_telemetry_missing]. While the first probe is pending the
+    response is 503 with [sandbox_probe_pending]. *)
 
 val trigger_probe :
   sw:Eio.Switch.t ->

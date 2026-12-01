@@ -12,6 +12,7 @@ import { html } from 'htm/preact'
 import { Fragment } from 'preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { InlineSpinner } from '../../components/common/inline-spinner'
+import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isAdminLockedForSession } from '../../routes/router'
@@ -72,7 +73,16 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     (signal: AbortSignal) => fetchKeeperSandboxApi(keeperName, signal), [keeperName],
   ))
   const { data: tasks } = tasksRead
-  const { data: sandbox } = sandboxRead
+  const { data: sandbox, refresh: refreshSandbox } = sandboxRead
+  useEffect(() => {
+    const refresh = () => { void refreshSandbox() }
+    const frames = subscribeObserverFrames(frame => {
+      if (extractObserverTopics(frame).includes('infra_sandboxes')) refresh()
+    })
+    const reconnect = subscribeObserverReconnect(refresh)
+    const resync = subscribeObserverResync(refresh)
+    return () => { frames(); reconnect(); resync() }
+  }, [refreshSandbox])
   const scope = tasks?.workspaceScope
   const sampled = scope != null && scope.shown < scope.total
   const limited = sampled || tasks?.retained != null
@@ -134,8 +144,9 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
             `}
           </div>
           <${KeeperReadNotice} label="샌드박스" read=${sandboxRead} />
-          ${sandbox
-            ? html`
+          ${sandbox === 'pending'
+            ? html`<p role="status">샌드박스 관측 대기 중</p>`
+            : sandbox ? html`
                 <div class="kp-grid-2">
                   <div class="kp-kv-box">
                     <span class="kp-kv-k">Backend</span>
@@ -181,7 +192,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
       </div>
 
       ${authSession.value.kind === 'single_user_local'
-        ? html`<${KeeperLocalWork} keeperName=${keeperName} sandboxBackend=${sandbox?.backend ?? null} onInspect=${props.onInspect} />`
+        ? html`<${KeeperLocalWork} keeperName=${keeperName} sandboxBackend=${sandbox && sandbox !== 'pending' ? sandbox.backend : null} onInspect=${props.onInspect} />`
         : html`<p class="kp-card">운영자 노트와 도구 호출 통계·내역은 단일 계정 모드에서 사용할 수 있습니다.</p>`}
     </div>
   `

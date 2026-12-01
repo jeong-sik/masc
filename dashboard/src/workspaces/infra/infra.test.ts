@@ -13,6 +13,7 @@ import {
   selectWorkspace,
   setObserverSseInstanceId,
 } from '../../core'
+import { startObserverStream } from '../../core/observer'
 import { OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { InfraWorkspace, type WorkspaceInspectPayload } from './index'
@@ -88,6 +89,40 @@ describe('workspaces/infra', () => {
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
+  })
+
+  it.each(['pending', 'failed'] as const)('reads the measured inventory on a completion event after %s', async initial => {
+    let inventoryReady = false
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = startObserverStream({ fetchImpl: async () =>
+      new Response(new ReadableStream<Uint8Array>({ start: c => { controller = c } }),
+        { headers: { 'Content-Type': 'text/event-stream' } }) })
+    globalThis.fetch = vi.fn(async () => !inventoryReady && initial === 'failed'
+      ? jsonResponse({ error: { code: 'store_unavailable', message: 'probe failed' } }, 503)
+      : jsonResponse({
+      schema_version: 1, instance_id: 'cold', generated_at_unix: 1700000000,
+      data: inventoryReady
+        ? { probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
+            summary: { microvm_declared: 0, microvm_running: 0, microvm_sockets_present: 0,
+              microvm_shim_mismatch: 0, ssh_pools: 0, ssh_keepers: 0, ssh_unbound_keepers: 0,
+              ssh_active_sessions: null, ssh_max_sessions: 0, docker_keepers: 0 },
+            shim_parity: { status: 'undeclared' } }
+        : { observation: 'pending' },
+    })) as typeof fetch
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(40)
+    try {
+      if (initial === 'failed') expect(container.querySelector('[role="alert"]')).not.toBeNull()
+      else expect(container.textContent).toContain('샌드박스 관측 대기 중')
+      expect(container.querySelector('.ov-kpis')).toBeNull()
+      inventoryReady = true
+      controller.enqueue(new TextEncoder().encode('data: {"type":"tui_v2_dataset_changed","dataset":"infra_sandboxes"}\n\n'))
+      await flushUi(40)
+      expect(container.querySelector('[data-testid="sandbox-probe-state"]')?.textContent).toContain('fresh')
+    } finally {
+      controller.close()
+      await stream
+    }
   })
 
   it('unwraps V2Envelope on Sandboxes, renders shim_parity, unobserved_reasons, null ssh_active_sessions as "미보고", and triggers probe POST', async () => {

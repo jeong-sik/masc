@@ -7,6 +7,7 @@
  *   Volume GC / Host storage, unobserved_reasons, and POST /api/v1/infra/sandboxes/probe trigger.
  */
 
+import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
@@ -252,9 +253,12 @@ export function summarizeJsonMetrics(raw: Record<string, unknown> | null): strin
   return pairs.length > 3 ? `${head} (+${pairs.length - 3})` : head
 }
 
-function decodeInfraSandboxesData(raw: unknown): InfraSandboxesData {
+type SandboxFleetRead = InfraSandboxesData | { readonly observation: 'pending' }
+
+function decodeInfraSandboxesData(raw: unknown): SandboxFleetRead {
   const ctx = 'GET /api/v1/infra/sandboxes'
   const rec = expectWireRecord(raw, ctx)
+  if (rec.observation === 'pending' && Object.keys(rec).length === 1) return { observation: 'pending' }
   expectRequiredRecordField(rec, 'probe_state', ctx)
   expectRequiredRecordField(rec, 'summary', ctx)
   expectRequiredRecordField(rec, 'shim_parity', ctx)
@@ -298,7 +302,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const canReadSandboxes = canReadSuOrMaAdmin(session)
   const canTriggerProbe = canAccessTokenAdmin(session)
-  const obs = resourceCache.observe<InfraSandboxesData>('infra:sandboxes').value
+  const obs = resourceCache.observe<SandboxFleetRead>('infra:sandboxes').value
   const [probing, setProbing] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const [shimParityPref, setShimParityPref] = useState<boolean | null>(null)
@@ -318,9 +322,9 @@ export function SandboxesTab(props: WorkspaceViewProps) {
 
   const loadSandboxes = (reason: 'mount' | 'manual' = 'mount') => {
     if (!canReadSuOrMaAdmin(authSession.peek())) return Promise.resolve()
-    return resourceCache.fetch<InfraSandboxesData>(
+    return resourceCache.fetch<SandboxFleetRead>(
       'infra:sandboxes',
-      (signal) => apiGetV2<InfraSandboxesData>('/api/v1/infra/sandboxes', {
+      (signal) => apiGetV2<SandboxFleetRead>('/api/v1/infra/sandboxes', {
         signal,
         decode: decodeInfraSandboxesData,
       }),
@@ -330,6 +334,17 @@ export function SandboxesTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     if (canReadSandboxes) void loadSandboxes('mount')
+  }, [epoch, canReadSandboxes])
+
+  useEffect(() => {
+    if (!canReadSandboxes) return
+    const frames = subscribeObserverFrames(frame => {
+      if (extractObserverTopics(frame).includes('infra_sandboxes')) void loadSandboxes()
+    })
+    const refresh = () => { void loadSandboxes('manual') }
+    const reconnect = subscribeObserverReconnect(refresh)
+    const resync = subscribeObserverResync(refresh)
+    return () => { frames(); reconnect(); resync() }
   }, [epoch, canReadSandboxes])
 
   const handleTriggerProbe = async () => {
@@ -613,7 +628,8 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     },
   ], [openKeeperSandboxConfig])
 
-  const data = obs.kind === 'value' ? obs.data : null
+  const read = obs.kind === 'value' ? obs.data : null
+  const data = read && !('observation' in read) ? read : null
   const unobservedReasons = data ? data.unobserved_reasons : []
   const microvmGuests = data ? data.microvm_guests : []
   const sshPools = data ? data.ssh_pools : []
@@ -634,7 +650,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
           <span class="ov-eyebrow">6 INFRA · SANDBOXES</span>
           <h1>MicroVM · SSH 풀 · Docker · 볼륨 스토리지</h1>
           <p class="ov-sub">
-            ${data ? `마지막 측정: ${formatUnixTs(data.probe_state.measured_at_unix)}` : 'V2 스냅샷 대기 중'}
+            ${data ? `마지막 측정: ${formatUnixTs(data.probe_state.measured_at_unix)}` : '샌드박스 관측 대기 중'}
           </p>
         </div>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>

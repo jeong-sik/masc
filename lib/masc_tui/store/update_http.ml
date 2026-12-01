@@ -708,7 +708,7 @@ let api_error_other_code = function
       | Wire_common.Conflict_cas
       | Wire_common.Workspace_mismatch
       | Wire_common.Validation_failed
-      | Wire_common.Store_unavailable ->
+      | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable ->
           None)
   | Msg.Http_error { api_error = None; _ }
   | Msg.Transport _
@@ -1005,6 +1005,12 @@ let apply_operator_note_save ~now ~keeper ~modal_submission_id result (m : Model
       in
       let m, read_cmds = followup m in
       m, read_cmds @ cmds
+
+let sandbox_error_matches ~status ~code = function
+  | Msg.Http_error response ->
+      response.status = status
+      && Option.exists (fun (error : Wire_common.api_error) -> error.code = code) response.api_error
+  | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
 
 let sandbox_read_can_retain = function
   | Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _ ->
@@ -6733,7 +6739,10 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with mcp_clients = failed_slot err x.mcp_clients }))
         ~source:(Health.Source_runtime "clients") ~ko:"클라이언트 조회"
         ~en:"MCP clients fetch" err
-  | Msg.Reply_sandboxes (Ok sb) ->
+  | Msg.Reply_sandboxes (Ok None) ->
+      let sandboxes = Observed.settle Observed.answer_not_ready m.infra.sandboxes in
+      { m with infra = { m.infra with sandboxes } }, []
+  | Msg.Reply_sandboxes (Ok (Some sb)) ->
       finish_fleet_sandboxes (Infra_store.apply_sandboxes ~observed_at:now sb m.infra) m
   | Msg.Reply_sandboxes (Error err) -> (
       match err with
@@ -6764,19 +6773,11 @@ let apply_http_reply ~now (m : Model.t) reply =
                 m.infra
             in
             ({ m with infra }, [])
+        | Error err when sandbox_error_matches ~status:503 ~code:Wire_common.Sandbox_probe_pending err ->
+            let pending = Observed.settle Observed.answer_not_ready read.observation in
+            { m with infra = Infra_store.set_keeper_sandbox ~keeper ~retain_detail:true pending m.infra }, []
         | Error err ->
-            let missing =
-              match err with
-              | Msg.Http_error { status = 404; api_error; _ } ->
-                  Option.exists
-                    (fun (api : Wire_common.api_error) ->
-                      api.code = Wire_common.Sandbox_telemetry_missing)
-                    api_error
-              | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-              | Msg.Decode_error _ ->
-                  false
-            in
-            if missing then
+            if sandbox_error_matches ~status:404 ~code:Wire_common.Sandbox_telemetry_missing err then
               let infra = Infra_store.set_keeper_sandbox ~keeper Observed.absent m.infra in
               ({ m with infra }, [])
             else

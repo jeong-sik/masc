@@ -1838,7 +1838,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_sandboxes
                 (fetch_and_decode_get t ~path
-                   ~decode:(Wire_infra.decode_sandboxes_snapshot ~observed_at))
+                   ~decode:(Wire_infra.decode_sandboxes_read ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keeper_sandbox { keeper } ->

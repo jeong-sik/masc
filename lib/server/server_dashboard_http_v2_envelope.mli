@@ -13,6 +13,7 @@ type error_code =
   | Unauthorized
   | Not_found
   | Sandbox_telemetry_missing
+  | Sandbox_probe_pending
   | Conflict_cas
   | Workspace_mismatch
   | Validation_failed

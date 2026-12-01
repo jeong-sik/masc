@@ -583,8 +583,7 @@ let build_snapshot_json
 
 (* Process-local non-blocking cache per base_path *)
 type cache_entry =
-  { mutable snapshot : Yojson.Safe.t
-  ; mutable measured_at : float
+  { mutable snapshot : (float * (Yojson.Safe.t, string) result) option
   ; mutable refreshing : bool
   }
 
@@ -749,40 +748,41 @@ let run_background_probe ~base_path =
   in
   Stdlib.Mutex.protect cache_mu (fun () ->
     match Hashtbl.find_opt cache_tbl base_path with
-    | Some entry ->
-      entry.snapshot <- snap;
-      entry.measured_at <- finished_at;
-      entry.refreshing <- false
-    | None ->
-      Hashtbl.replace
-        cache_tbl
-        base_path
-        { snapshot = snap
-        ; measured_at = finished_at
-        ; refreshing = false
-        });
+    | Some entry -> entry.snapshot <- Some (finished_at, Ok snap)
+    | None -> ());
   Env.announce_v2_dataset ~dataset:"infra_sandboxes" ()
 ;;
 
+let record_probe_failure ~base_path exn =
+  Llm_provider.Reserved_exn.reraise_if_reserved exn;
+  let detail = Printexc.to_string exn in
+  Log.Server.warn "Sandbox inventory probe failed: %s" detail;
+  let now = Time_compat.now () in
+  Stdlib.Mutex.protect cache_mu (fun () ->
+    Option.iter (fun entry ->
+      let snapshot =
+        match entry.snapshot with
+        | Some (_, Ok (`Assoc fields)) ->
+          let mark_data = function
+            | "data", `Assoc data ->
+              let last_measurement = Option.bind (List.assoc_opt "probe_state" data)
+                  (Json_util.assoc_member_opt "measured_at_unix")
+                |> Option.value ~default:`Null in
+              let probe = `Assoc [ "kind", `String "error"; "error", `String detail;
+                                    "measured_at_unix", last_measurement ] in
+              "data", `Assoc (("probe_state", probe) :: List.remove_assoc "probe_state" data)
+            | field -> field
+          in
+          Ok (`Assoc (List.map mark_data fields))
+        | _ -> Error detail
+      in
+      entry.snapshot <- Some (now, snapshot))
+      (Hashtbl.find_opt cache_tbl base_path));
+  Env.announce_v2_dataset ~dataset:"infra_sandboxes" ()
+  [@@warning "-4"]
+;;
+
 let trigger_probe ~sw ~clock:_ ~base_path () =
-  (* Never perform filesystem I/O while holding [cache_mu]. *)
-  let has_entry =
-    Stdlib.Mutex.protect cache_mu (fun () -> Hashtbl.mem cache_tbl base_path)
-  in
-  let initial_opt =
-    if has_entry
-    then None
-    else
-      Some
-        (build_snapshot_json
-           ~now:(Time_compat.now ())
-           ~probe_state:Probe_warming
-           ~base_path
-           ())
-  in
-  (* Re-check switch liveness AFTER yielding filesystem I/O and immediately
-     before claiming the single-flight slot so a cancelled switch cannot leave
-     [refreshing = true] stuck. *)
   Eio.Switch.check sw;
   let clear_refreshing () =
     Stdlib.Mutex.protect cache_mu (fun () ->
@@ -798,18 +798,7 @@ let trigger_probe ~sw ~clock:_ ~base_path () =
         entry.refreshing <- true;
         true
       | None ->
-        let initial =
-          match initial_opt with
-          | Some snap -> snap
-          | None -> Env.ok ~now:(Time_compat.now ()) (`Assoc [])
-        in
-        Hashtbl.replace
-          cache_tbl
-          base_path
-          { snapshot = initial
-          ; measured_at = 0.0
-          ; refreshing = true
-          };
+        Hashtbl.replace cache_tbl base_path { snapshot = None; refreshing = true };
         true)
   in
   if should_fork
@@ -822,8 +811,9 @@ let trigger_probe ~sw ~clock:_ ~base_path () =
            work starts still releases the single-flight reservation. *)
         Fun.protect ~finally:clear_refreshing (fun () ->
           Eio.Fiber.yield ();
-          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            run_background_probe ~base_path)));
+          try Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            run_background_probe ~base_path)
+          with exn -> record_probe_failure ~base_path exn));
       if not (Atomic.get started) && Option.is_some (Eio.Switch.get_error sw)
       then clear_refreshing ()
     with
@@ -833,44 +823,29 @@ let trigger_probe ~sw ~clock:_ ~base_path () =
   should_fork
 ;;
 
+let fleet_observation ?sw ?clock ~now ~base_path () =
+  let cached = Stdlib.Mutex.protect cache_mu (fun () ->
+    Option.bind (Hashtbl.find_opt cache_tbl base_path) (fun entry -> entry.snapshot))
+  in
+  match cached with
+  | Some (at, snapshot) when now -. at <= cache_ttl_sec -> Some snapshot
+  | None | Some _ ->
+    (match sw, clock with
+     | Some sw, Some clock ->
+       ignore (trigger_probe ~sw ~clock ~base_path () : bool);
+       Option.map snd cached
+     | _ ->
+       match cached with
+       | Some (_, snapshot) -> Some snapshot
+       | None -> Some (Ok (build_snapshot_json ~now ~probe_state:Probe_warming ~base_path ())))
+;;
+
 let get_fleet_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path () =
-  let cached, needs_refresh =
-    Stdlib.Mutex.protect cache_mu (fun () ->
-      match Hashtbl.find_opt cache_tbl base_path with
-      | Some entry ->
-        let age = now -. entry.measured_at in
-        let stale = Float.compare age cache_ttl_sec > 0 in
-        Some (entry.snapshot, stale), stale && not entry.refreshing
-      | None -> None, true)
-  in
-  let response =
-    match cached with
-    | Some (snap, false) -> snap
-    | Some (snap, true) ->
-      (* Return cached snapshot immediately without blocking *)
-      snap
-    | None ->
-      let fast =
-        build_snapshot_json ~now ~probe_state:Probe_warming ~base_path ()
-      in
-      Stdlib.Mutex.protect cache_mu (fun () ->
-        if not (Hashtbl.mem cache_tbl base_path)
-        then
-          Hashtbl.replace
-            cache_tbl
-            base_path
-            { snapshot = fast
-            ; measured_at = 0.0
-            ; refreshing = false
-            });
-      fast
-  in
-  (if needs_refresh
-   then
-     match sw, clock with
-     | Some sw, Some clock -> ignore (trigger_probe ~sw ~clock ~base_path () : bool)
-     | _ -> ());
-  response
+  match fleet_observation ?sw ?clock ~now ~base_path () with
+  | Some (Ok snapshot) -> Ok snapshot
+  | Some (Error detail) -> Error (Env.error_status Env.Store_unavailable,
+      Env.error_json ~code:Env.Store_unavailable detail)
+  | None -> Ok (Env.ok ~now (`Assoc [ "observation", `String "pending" ]))
 ;;
 
 let get_keeper_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path ~keeper () =
@@ -881,7 +856,13 @@ let get_keeper_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path ~keeper ()
       ( Env.error_status Env.Invalid_param
       , Env.error_json ~field:"keeper" ~code:Env.Invalid_param "invalid keeper name" )
   else (
-    let fleet = get_fleet_json ?sw ?clock ~now ~base_path () in
+    match fleet_observation ?sw ?clock ~now ~base_path () with
+    | None ->
+      Error (Env.error_status Env.Sandbox_probe_pending,
+             Env.error_json ~code:Env.Sandbox_probe_pending "Sandbox inventory has not been observed yet")
+    | Some (Error detail) ->
+      Error (Env.error_status Env.Store_unavailable, Env.error_json ~code:Env.Store_unavailable detail)
+    | Some (Ok fleet) ->
     let data =
       match Json_util.assoc_member_opt "data" fleet with
       | Some d -> d
@@ -958,8 +939,9 @@ let add_routes ~sw ~clock router =
        "/api/v1/infra/sandboxes"
        (fun state req reqd ->
           let base_path = (Mcp_server.workspace_config state).base_path in
-          let json = get_fleet_json ~sw ~clock ~base_path () in
-          Http.Response.json_value ~compress:true ~request:req json reqd)
+          match get_fleet_json ~sw ~clock ~base_path () with
+          | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
+          | Error (status, json) -> Http.Response.json_value ~status ~request:req json reqd)
   |> Server_route.post
        (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/infra/sandboxes/probe"

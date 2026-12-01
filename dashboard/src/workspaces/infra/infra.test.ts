@@ -12,6 +12,7 @@ import {
   selectWorkspace,
   setObserverSseInstanceId,
 } from '../../core'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { startObserverStream } from '../../core/observer'
 import { OBSERVER_INSTANCE_HEADER, OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
@@ -95,7 +96,7 @@ describe('workspaces/infra', () => {
     let controller!: ReadableStreamDefaultController<Uint8Array>
     const stream = startObserverStream({ fetchImpl: async () =>
       new Response(new ReadableStream<Uint8Array>({ start: c => { controller = c } }),
-        { headers: { 'Content-Type': 'text/event-stream', [OBSERVER_INSTANCE_HEADER]: TEST_LOG_INSTANCE, [OBSERVER_IDLE_TIMEOUT_HEADER]: '30000', 'x-masc-sse-replay': 'fresh' } }) })
+        { headers: observerHeaders }) })
     globalThis.fetch = vi.fn(async () => !inventoryReady && initial === 'failed'
       ? jsonResponse({ error: { code: 'store_unavailable', message: 'probe failed' } }, 503)
       : jsonResponse({
@@ -119,7 +120,7 @@ describe('workspaces/infra', () => {
       await flushUi(40)
       expect(container.querySelector('[data-testid="sandbox-probe-state"]')?.textContent).toContain('fresh')
     } finally {
-      try { controller.close() } catch { /* observer may have cancelled the body on an invalid handshake */ }
+      controller.close()
       await stream
     }
   })

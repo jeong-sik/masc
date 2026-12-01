@@ -134,8 +134,7 @@
 - `GET /ag-ui/events` sends its `MASC_EVENT` CUSTOM frames with `threadId` in `metadata.masc`; its `RUN_STARTED` keeps `threadId` and `runId` at the top (#55777).
 - `TOOL_CALL_START`, `TOOL_CALL_ARGS` and `TOOL_CALL_END` frames on the Keeper chat stream always carry a server `toolCallId` of the form `keeper-tool-<runId>-<turn>-<toolStreamScope>-<toolCallBlockIndex>`. The provider's tool call id moves to `metadata.masc.providerToolCallId` and is left out when the provider gave none. Code outside masc that matched tool rows, approvals or results by the frame's `toolCallId` must read `metadata.masc.providerToolCallId` instead; `CUSTOM` values keep the provider id in `toolCallId` and `tool_call_id` (#55804).
 - Every `CUSTOM` frame name on the Keeper chat stream and on `GET /ag-ui/events` now carries the `masc.` prefix, for example `masc.KEEPER_CONNECTED` and `masc.MASC_EVENT`. Code outside masc that selects `CUSTOM` frames by name must use the prefixed names; the server, TUI and Dashboard change together and each refuses the other's old names (#55822).
-- `MASC_WS_CLIENT_BUFFER_LIMIT_BYTES`, `MASC_WS_ACK_STALE_THRESHOLD_SEC` and `MASC_WS_SLICE_INDEX_ENABLED` are no longer read, and `masc_config` no longer lists them. Values left in the environment or config can be deleted (#55827).
-- `MASC_WS_ENABLED`, `MASC_WS_MISSED_PONG_THRESHOLD` and `MASC_WS_MAX_INBOUND_DISPATCHES_PER_SESSION` are no longer read, and `masc_config` no longer lists them. Values left in the environment or config can be deleted. `MASC_WS_MAX_INBOUND_FRAME_BYTES` and `MASC_WS_MAX_INBOUND_MESSAGE_BYTES` stay: the IDE LSP upgrade reads them (#55834).
+- The IDE LSP upgrade reads `MASC_WS_MAX_INBOUND_FRAME_BYTES` and `MASC_WS_MAX_INBOUND_MESSAGE_BYTES` (#55834).
 - Keeper chat frames carry a position, the journal seq of the event that produced the frame and its index among that event's frames. On `POST /api/v1/keepers/chat/stream` the SSE `id:` is now `<seq>:<index>` instead of the bare seq; `GET /ag-ui/events` keeps its integer id. The observer's `keeper_chat_operation_event` sends `frame_index` with `seq`, both or neither, and a frame with one of them alone is refused (#55857).
 - Resuming with `since_seq` is now inclusive: the server resends the frames of the event at that seq, and the client drops the frames it already holds by position. Send the seq of the last position held. Journal page cursors (`/chat/events`) stay exclusive. The server, TUI and Dashboard change together: an old TUI on a new server reads `1:0` as an integer and cannot resume without duplicating the turn, and a new TUI on an old server warns and drops frameless chat frames, so the answer stops streaming (#55857).
 - Keeper chat text frames carry one `messageId` per provider response, `keeper-message-<runId>-<turn>-<scope>`, instead of one per turn, and `TEXT_MESSAGE_CONTENT` and `TEXT_MESSAGE_END` always carry it. The journal's per-turn message start sends no frame (#55877).
@@ -235,12 +234,9 @@
 - Keeper chat AG-UI frames carry `timestamp` as whole milliseconds since the Unix epoch, and `TEXT_MESSAGE_START` roles are AG-UI 1.0's `developer`, `system`, `assistant` and `user` (#55709).
 - TUI: a slot shows loading only while a read for it is out. The config schema now shows loading during its first read, and the shell, Keeper roster, chat history and repository changes read as unreported until their first GET is sent (#55772).
 - Keeper chat AG-UI frames other than `RUN_STARTED` and `RUN_FINISHED` carry `threadId`, `runId` and masc's stream fields (`textStreamScope`, `textResponse`, `toolStreamScope`, `providerMessageId`, `toolCallBlockIndex`) in `metadata.masc`, and `RUN_ERROR` carries neither `threadId` nor `runId`. The TUI, the Dashboard, the native wire types and `scripts/keeper-first-turn-smoke.py` read them from `metadata.masc` only, so a copy left at the top of a frame is not read (#55777).
-- `scripts/run-local.sh` no longer sets `MASC_GRPC_ENABLED`, and its startup line reads `Transports: http=on ws=…` without `grpc=` (#55791).
 - The server, TUI and Dashboard change together: a Dashboard from before this change reads the server id as the provider id and refuses tool admission, and this Dashboard refuses a `TOOL_CALL_*` frame without `toolCallId` from an older server (#55804).
 - `masc_board_post_get`, `masc_board_search`, `masc_schedule_get`, `masc_schedule_list` and `masc_ask_status` are sent with every Keeper request instead of waiting for `keeper_tool_search`. A Keeper can call them without loading them first. Over two windows of HTTP-lane requests (2026-11-22..25 and 2026-11-26..29), the five tools add 6.95 MB and 6.37 MB of schema (0.126% and 0.171% of the bytes sent), and 61 and 63 of 420 and 409 `keeper_tool_search` calls (14.5% and 15.4%) asked only for these five names, so those calls are no longer needed. The same declaration reaches the Claude Code and Codex lanes as `alwaysLoad` and `deferLoading = false`, which those windows did not measure. In the later window these five are the names `keeper_tool_search` loaded most often (the sixth, `masc_keeper_delegate`, ties the fifth at 35 calls). In both windows the schema they add (6.95 MB and 6.37 MB) is smaller than the request bytes of the round trips they remove (39.6 MB and 12.9 MB, at the median body size), and adding `masc_keeper_delegate`, the sixth in that ranking, in the later window reverses that (14.85 MB added against 14.0 MB removed). Deferred tools whose cost ratio is also below 1 but that sit lower in that ranking, such as `masc_board_list`, are not part of this change; `masc_board_list` was not measured as a set with the five (#55808).
 - `keeper_receipt_wait` refused in a run that serves no conversation now says what happens instead: the receipt of a background `Execute` run, or of a schedule created with delivery receipt, joins the Keeper's queue when it arrives and a later run reads it, so there is nothing to wait for. The tool description says the same. From 2026-11-16 to 2026-11-30 all 28 calls made from such runs were refused. The `comment_offset` description of `masc_board_post_get` now names `comment_tail` as the way to read from the end; a negative offset was rejected 7 times from 2026-11-24 to 2026-11-30 (#55813).
-- Shutdown phase logs and the scheduler EINTR report no longer carry a WebSocket session count (#55831).
-- `start-masc.sh` no longer defaults or preserves `MASC_WS_ENABLED`, and `run-local.sh` no longer prints `ws=` in its transport line (#55835).
 - A remote MCP tool attached through an identity passes only the Agent-Core loop validator, so its `minItems` is left to the remote server again, as it was before #54384 (#55842).
 - A bound that a Managed_agent projection declares in its own schema is refused at translation, as a JSON-RPC invalid-params error. `masc_add_task` uses the canonical schema as its projection, so its bound refusals (`minLength`, `maxLength`) move from the canonical tool's pre-dispatch check to translation. A bound only the canonical schema declares, such as the 20-task `maxItems` of `masc_batch_add_tasks`, is still refused by that check (#55842).
 - The account console's Content-Security-Policy lets images and media come from `blob:` URLs, so a page can draw an attachment it fetched with the session cookie (#55843).
@@ -251,18 +247,11 @@
 ### Removed
 
 - The unused blocking `ocaml_shim_user_notif_drain` stub and its test; the shim's supervisor uses `drain_one` (#55656).
-- The gRPC listener on port 8936 is gone, with its `masc.workspace.v1.MascWorkspace` service (Heartbeat, Subscribe, ToolCall, Broadcast, GetStatus), the gRPC client and `proto/`. `MASC_GRPC_ENABLED=1` no longer starts a listener, and the transport harness no longer runs a gRPC subscribe check (#55787).
-- Building masc no longer needs `grpc-direct`, `ocaml-protoc-plugin` or `protoc`. The lock file drops them with `conf-protoc`, `ppx_expect` and `omd`, and the Linux release build no longer downloads `protoc` or installs `unzip`. `ppx_inline_test` and `dune-build-info`, which the removed packages used to pull in, are now declared directly (#55788).
-- `MASC_AGENT_TRANSPORT` and `MASC_KEEPER_GRPC_RECONNECT_BACKOFF_SEC` are no longer read, and Keepers no longer run a gRPC heartbeat. The transport value never changed how an agent reached the server; `grpc` only started that heartbeat (#55789).
-- `MASC_GRPC_ENABLED`, `MASC_GRPC_PORT`, `MASC_GRPC_TARGET` and `MASC_GRPC_STREAM_MAX_BUFFER` are no longer read. The `transport` section of `/health`, `/api/v1/dashboard/transport-health` and `masc_transport_status` no longer carry a `grpc` object, and `primary_path` is one of `websocket`, `sse` or `streamable_http`. The metrics `masc_grpc_active_streams_total`, `masc_grpc_heartbeat_latency_seconds`, `masc_grpc_subscribers_total`, `masc_grpc_events_delivered_total`, `masc_grpc_events_dropped_total` and `masc_grpc_bytes_sent_total` are no longer exported (#55790).
+- Building masc no longer needs `ocaml-protoc-plugin` or `protoc`. The lock file drops `conf-protoc`, `ppx_expect` and `omd`, and the Linux release build no longer downloads `protoc` or installs `unzip`. `ppx_inline_test` and `dune-build-info` are now declared directly (#55788).
 - The runtime parameter `keeper.tool_search.carry_window` is removed. Since #54350 it changed nothing: a deferred tool the conversation has called stays in the tool array until the next compaction anchor. A `runtime_params.json` that still lists the key loads without an error and the key is skipped; the next write of that file leaves it out (#55806).
-- The `dashboard-ws.v1` JSON-RPC methods `dashboard/hello`, `dashboard/subscribe`, `dashboard/unsubscribe` and `dashboard/ping` now answer Method not found (-32601) on `/mcp` and on a `/ws` session. Before, they needed no credential and answered Invalid Request (-32600) on `/mcp`: "requires a WebSocket session", or "WebSocket session not found" when the request named a session. A `dashboard/ack` notification gets no answer like any other notification. The dashboard stopped opening this socket in #50832 (#55826).
-- A `/ws` session no longer receives server broadcasts as `dashboard-ws.v1` delta frames. The forwarder sent them only to sessions that had completed `dashboard/hello`, which #55826 removed (#55827).
-- `GET /ws` is gone, so MCP is no longer served over WebSocket. The path now answers 404 like any unknown path, and the agent card drops `endpoints.websocket`. MCP clients use `POST /mcp` (Streamable HTTP) (#55829).
-- The agent card's `transport.active_transports` and the `enabled_protocols` lists no longer name `ws`, `/health` `auxiliary_startup` drops `websocket_handler`, and the startup banner drops its `GET /ws` line (#55830).
-- `/api/v1/dashboard/transport-health` drops its `websocket` section and its `summary.primary_path` is never `websocket`; the `transport` block of a full `/health` body drops its `websocket` entry. The `masc_ws_*` metrics are no longer exported (#55833).
+- MCP clients use `POST /mcp` (Streamable HTTP) (#55829).
 - `Agent_core.Tool_input_validation.format_errors` and the `Expected_min_items` constructor (#55842).
-- The `Assign_task` Keeper directive is removed. No transport built it once the gRPC service was deleted, and `/api/v1/keepers/<name>/directive` sends `pause` and `wakeup` only. A Keeper's `current_task_id` is still filled from its backlog (#55846).
+- The `Assign_task` Keeper directive is removed. `/api/v1/keepers/<name>/directive` sends `pause` and `wakeup` only. A Keeper's `current_task_id` is still filled from its backlog (#55846).
 - Tool-call route evidence and the policy object in capability search results no longer carry `polling_read`. Its only reader, the duplicate read-only observation gate, was removed in #24332 (#55883).
 
 ### Fixed
@@ -326,7 +315,7 @@
 - A quoted runtime.toml key written with `\b` or `\f` is found again when it is edited, instead of a second line being appended under the same key; a key with an escape the loader refuses is no longer read as some other key (#55756).
 - MCP HTTP sessions now survive pauses up to an hour (SSE grace default 300s -> 3600s), instead of being reaped mid-run and surfacing as `MCP HTTP session expired` on the next call. The session max-age default and cleanup cadence are unchanged. (#55781).
 - Native Add-on lease stubs release the runtime lock around `open`, `openat`, `fcntl(F_GETLK)`, `write`, `fsync` and `renameat`. While one of those calls waited, the other threads of the same domain could not run. The stubs return the same descriptors, values and errors as before. They now copy their strings and payload to the C heap first, and a copy that cannot be allocated is raised as `Unix_error(ENOMEM)`, which the module returns as an error value (#55784).
-- `start-masc.sh --http` no longer refuses to start when the port after the HTTP port is in use. It derived `MASC_GRPC_PORT` from that port and checked it, although nothing listens there (#55791).
+- `start-masc.sh --http` no longer refuses to start when the port after the HTTP port is in use (#55791).
 - SSE idle cleanup and client-cap eviction close only the connection they removed. The server no longer stops the removed session id a second time, which could close a client that had reconnected under the same id. A registration now requires `on_disconnect`, which receives the removal reason; evicted and idle sessions still reconnect without a cooldown (#55800).
 - The runtime.toml line editor reads a table header, an array-of-tables entry id, a value and a root key the way the keeper loader reads them when a `\u` escape is followed by more hex characters. Before, such a header was no table to the editor, so editing a key in it appended a second table the loader refuses; an entry id spelled that way was not found; a comment after such a value was dropped on edit; and a root key spelled that way was written a second time. The string normalizer the loader used moved to `masc.otoml_strings`, and the loader and the editor both call it (#55802).
 - The terminal client re-reads run data when the server says a run registry changed. Its Runtime run screens were never connected to `internal_agent_runs_changed`, so the Failover tab's run list, lane table and `Verif` counts, the Fusion tab's exact-lane count and an open run detail kept the values of their last read until a manual refresh (#55807).
@@ -405,7 +394,7 @@
 - The PR type-check dashboard job now selects `dashboard/design-system/tokens/source.test.ts` for CSS-only changes: the test imports the five stylesheets as side effects so `vitest related` sees them in its module graph (#55607).
 - The approval auto-merge worker reads every scope member's changed files before any mutation: a pull request that changes a file under `.github/workflows/` is never armed or submitted, a reservation made earlier is dropped, and an approved scope ends green with `workflow_merge_needs_human` in the run summary. Only the human merge path lands workflow files (#55517, run 46136403859) (#55613).
 - TUI: the wiki artifact embed title is read through `Knowledge_store.artifact_by_id` instead of a second copy of the same lookup, and the embed test covers an artifact the store could not check (#55640).
-- SSE delivery no longer carries a per-base-path runtime authority: the `Runtime_observers`, `Scoped_runtime_observers` and `Runtime_presence` targets and their helpers are gone, `Instance_observers` keeps the observer-instance scope, and `dashboard/hello` no longer refuses a WebSocket session of another runtime, which a server serving one base path cannot hold (#55692).
+- SSE delivery no longer carries a per-base-path runtime authority: the `Runtime_observers`, `Scoped_runtime_observers` and `Runtime_presence` targets and their helpers are gone and `Instance_observers` keeps the observer-instance scope (#55692).
 - `Mcp_client.model_text` is removed. Nothing in `lib` or `bin` called it; a Keeper's model reads the projection `Keeper_mcp_content.project` builds (#55716).
 - `Keeper_event_queue` no longer has `immediate_burst_policy`, `alternation_state`, `dequeue_fair`, `sort_by_selection_policy` and their helpers. Nothing in `lib`, `bin` or `test` called them since #53573 added them. The selection rule is unchanged and is `compare_selection_urgency`: `Immediate` first, then `Normal` and `Low` in alternation. `selection_urgency_rank` and `preferred_non_immediate_urgency` are no longer exported; only that function used them (#55719).
 - `Tool_bridge.agent_core_tool_of_embedded_name` is removed. Nothing in `lib`, `bin` or `test` called it; Keeper tool bundles build from a validated schema through `agent_core_tool_of_schema_with_execution_env` (#55722).
@@ -434,14 +423,14 @@
 - Remove the `?dos_admission` argument of `Tool_misc.dispatch`. Nothing passed it and nothing read it since #41615 added it, and the interface sentence telling callers to pass their credential admission through it described a wiring that does not exist. Host admission happens in `Machine_addon_host.mediation`, and the DOS worker refuses controller calls that arrive without it. (#55780)
 - `masc voice-verify` no longer writes the `--base-path` workspace into the process environment for a command line it rejects. The term that publishes the workspace ran before the command's own options, so a repeated option, a flag given a value or an option missing its value was refused after the write. It now runs after the options have parsed. (#55805)
 - `Internal_agent_runs_event` moves into `Sse_event.Internal_agent_runs`, in the library the server and the terminal client both link. `registry_of_wire` returns there, and the client's decoder calls it (#55807).
-- `Server_mcp_transport_ws` keeps only the RFC 6455 upgrade helpers the IDE LSP route calls; the MCP session registry, heartbeat, outbound mailbox and inbound dispatch admission are gone (#55832).
-- `Transport_bridge.provider_by_name` and `record_mcp_auth_reject_metric` lost their last callers with `/ws` and are removed; a rejected MCP bearer still logs once and counts once (#55839).
-- `Sse.external_event` drops `ext_emitted_at`, which only the `/ws` dashboard forwarder read (#55839).
+- The IDE LSP route uses the RFC 6455 upgrade helpers (#55832).
+- `record_mcp_auth_reject_metric` is removed. A rejected MCP bearer still logs once and counts once (#55839).
+- `Sse.external_event` drops `ext_emitted_at` (#55839).
 - `Tool_schedule`: a schedule write now carries its target (a new row, or the row an update read, with its id) as one value, so the update path no longer has branches for a missing id or a missing row; behaviour and refusals are unchanged. (#55870)
 - `.githooks/pre-push` refuses a push to a branch that has a merged or closed same-repository pull request and no open one, naming the pull requests and their states. It asks GitHub once per push through `gh api graphql`, for every pushed branch at once, so a `gh stack push` costs one call. A missing `gh`, a failed call or an answer the hook cannot read refuses the push and names `git push --no-verify`; a remote whose host is not github.com (after resolving an ssh Host alias) is not checked. The merge-commit check is unchanged (#55871).
 - Move the `masc runtime-model-list` and `masc runtime-model-info` commands, with the one type and five helpers only they use, from `bin/main_eio.ml` into `bin/masc_cli_model_catalog.ml` behind a two-value interface. `main_eio.ml` goes from 4,008 to 3,843 lines. The moved text is unchanged, so the commands, their options and their output are the same (#55875).
 - Tests for the schedule update tool: an edit to a schedule with receipt delivery, with or without a run watch, is refused when another edit lands between the read and the write (#55878).
-- `Auth.find_static_token_credential` and `Server_auth.verify_mcp_auth_for_authority` lost their last callers with `/ws` and are removed. Its callers in two auth test files now call `verify_mcp_auth` under `Server_request_authority.with_current`, the check `/mcp` runs (#55885).
+- `Auth.find_static_token_credential` and `Server_auth.verify_mcp_auth_for_authority` are removed. The two auth tests now call `verify_mcp_auth` under `Server_request_authority.with_current`, the check `/mcp` runs (#55885).
 - Four values that lost their last callers in earlier removals are deleted: `Sse.rewrite_event_buffer_for_test`, `Telemetry_eio.parse_event_records`, `Eval_harness.scenario_of_json` and `Keeper_official_client_text_stream.complete_message` (#55894).
 - `Keeper_owned_job_invocation.replay_of_source` is deleted. Its only caller went with the tool plan executor in #54361, and no call passes `owned_job_replay` since (#55895).
 - test_keeper_tool_matrix가 keeper_generate_image·keeper_music_render의 keeper arguments 계약을 읽어요 (#55912). #55861 CI의 인자 계약 누락 failwith 2건을 해소합니다.
@@ -556,7 +545,6 @@
 - A Pele helper installed before #55344 no longer passes the TUI's protocol check and then fails with `format must be mermaid, svg, or graph`. The TUI asks for protocol 2 and the old helper refuses it without a receipt, so the render error names `scripts/install-pele.sh`. Memory Explorer shows that error; chat and Markdown previews still drop it and show only the code block (#55551).
 - `kimi-for-coding-highspeed` (K2.7 Code Highspeed) no longer reads as a 1M-token model. The catalog rows for both Kimi Coding wires, the shipped `config/runtime.toml` HTTP and ACP models, and the setup wizard's Kimi ACP list now say 262144, so Keeper turns are budgeted against the window the endpoint serves (#55555).
 - **Keeper**: the shared Keeper prompt now says when the TUI draws `mermaid` and `chart` blocks: both with the `masc-pele` runner, otherwise only `graph`/`flowchart`, `sequenceDiagram` and `stateDiagram` as text, with the rest shown as source (#55574).
-- gRPC `GetStatus`가 실제 워크스페이스 상태와 일치하도록 연결했습니다. 에이전트의 `last_seen`/`session_bound_at`을 파싱해 응답에 싣고, `message_count`는 실제 메시지 수로 채웁니다. 기존 가짜 값(읽기 시점 시각, 0)이 사라집니다 (#55579).
 - An operator who runs a Keeper message next, or sends a message that interrupts the running chat turn, gives the chat line the next turn even when an autonomous turn is parked behind the chat turn; the chat line still claims in queue order, and the free slot alternates again after that one chat turn (#55580, #46120).
 - A dashboard Steer (⌘↵) submission targets the currently running turn's operation id — the batch execution id once bound, `null` when nothing is running — instead of the new message's own id, so ⌘↵ actually interrupts the running turn instead of behaving like Queue (#55584).
 
@@ -1053,7 +1041,7 @@
 - A Keeper's runtime line now names the account it runs on. The TUI Keeper detail and the preview beside the Keeper list, and the dashboard Keeper list row and header Runtime row, append the login email the setup inventory read for that runtime's provider, so runtimes on one login no longer read as different accounts by their hash. Without a read email the line is unchanged. The email needs a single-user admin session, like the setup inventory (#55212).
 - An Antigravity message that `agy` would cut is no longer sent. `agy` keeps only the first 192,000 bytes of one message and drops the rest while the turn still succeeds; on 11-19..27 it cut 1,492 of 1,557 Keeper CLI turns. The CLI driver now refuses a prompt over 191,579 bytes before it starts the process, and `agy acp` refuses before `session/prompt`. The lane moves to its next candidate, and the account is not rested. A Keeper whose message is that large skips its Antigravity candidates, and a lane with no other candidate ends the turn as a failure (#55219).
 - Preserve case on TUI slash command arguments, reset stale per-turn context and absent waiting-inventory slots, nonce addon request IDs per process, fix batch size badges, and prefer `sox`/`ffmpeg` when a voice input device is configured (#55223).
-- Respect `should_reraise_cancel` in `Proactive_refresh`, JSON-encode gRPC init payloads and reconcile subscriber accounting/metrics in `Masc_grpc_service`, roll back interrupted restores and prune orphan profiles in `Server_mcp_transport_http_session`, drain SSE connections with `Atomic.exchange` in `Server_mcp_transport_http_conn`, switch `Server_upgrade_preparation` to non-poisoning cancel-safe locks, and publish missing config seeds atomically via `rename_noreplace` in `Server_runtime_config_root_bootstrap` (#55252)
+- Respect `should_reraise_cancel` in `Proactive_refresh`, roll back interrupted restores and prune orphan profiles in `Server_mcp_transport_http_session`, drain SSE connections with `Atomic.exchange` in `Server_mcp_transport_http_conn`, switch `Server_upgrade_preparation` to non-poisoning cancel-safe locks, and publish missing config seeds atomically via `rename_noreplace` in `Server_runtime_config_root_bootstrap` (#55252)
 - **Dashboard keeper panels, error states, logs, and portrait cache** — guard async keeper panel mutations against keeper switches and re-entrancy, pass `message` to `ErrorState` and `label` to `SectionCard`, eliminate redundant log signal subscriptions, surface model activation failures, and cache only terminal portrait fetch misses (#55255).
 - Pausing, resuming or seeking an imported MIDI performance on an external MIDI output, and rendering a VST region, no longer fail when a note that began before a Program Change is still sounding: the note is re-sent under the bank and program of its attack, then the channel's current patch returns. Only a note whose patch is unknown (attacked before the channel's first Program Change, or chosen under an initial bank the source later changed) still reports an error (#55269).
 - **HTTP/Ollama SSRF, OOXML preflight, and Bearer redaction** — restrict curl helpers to `http`/`https` with post-decompression size rejection, validate `masc_runtime_ollama_probe` `server_url` inputs (blocking link-local/IMDS/unspecified and non-canonical numeric/hex/octal/shorthand hosts, plus pinning resolved DNS addresses via `--resolve`), make OOXML preflight checks case-insensitive with streaming zip-bomb bounds, and scrub full `Authorization: Bearer` header tails including `~` and `:` (#55275).
@@ -1067,7 +1055,7 @@
 - A request one Keeper sends another (`masc_keeper_msg`, delegate) no longer waits 180 s for a tool approval nobody can give. Before, every tool call the approval policy asks about inside such a request waited out `keeper_tool_approval_timeout_sec` and was then denied; now it runs as it does in the Keeper's own autonomous cycle. Requests the operator sends from the dashboard, the TUI or MCP, and requests from a person on a connector, still ask for approval (#55029).
 - Only a Keeper's own turn counts as a Keeper sending a request. A caller over MCP or HTTP that gives a registered Keeper's name as `_agent_name` or `agent_name`, or a lane add-on delivery made under such a name, is recorded with no sender Keeper and its request still asks for approval. Before, a name that matched the Keeper registry was enough to record the request as that Keeper's (#55029).
 - A Keeper chat message that was waiting on a provider call when the server ended without its shutdown procedure now continues after the restart. Before, the message failed with `restored checkpoint turn counter differs from the owning durable turn` and the sender had to send it again. The claim that takes the requeued message closes the cut call and opens a new call from the checkpoint saved before the request, so that one provider request is sent again. MASC has no usage record for the cut request (#55224).
-- Retain ephemeron lock owner key across `Keeper_event_queue_owner_lock.with_durable_lock`, enforce strict token auth and transient-accept/cancellation isolation on gRPC server, close secret `.env`/temp-dir/FD leaks across Keeper sandbox/GitHub/vision/poller/takeover paths, serialize supervisor `Pulse` startup against TOCTOU races and wedges, guard SQLite cleanup in `Server_msx_checkpoint_receipt`, and remove the leaked non-daemon mapper fiber in `Masc_grpc_client.heartbeat_stream` (#55321).
+- Retain ephemeron lock owner key across `Keeper_event_queue_owner_lock.with_durable_lock`, close secret `.env`/temp-dir/FD leaks across Keeper sandbox/GitHub/vision/poller/takeover paths, serialize supervisor `Pulse` startup against TOCTOU races and wedges, and guard SQLite cleanup in `Server_msx_checkpoint_receipt` (#55321).
 - The Keeper turn store no longer keeps each tool call's route evidence, so a
   turn restored from it stops sending that descriptor data to the model. Over
   seven days it was 72% of the bytes of the start prompts that carried stored
@@ -1213,7 +1201,7 @@
 - Each release now publishes `masc-exec-shim-licenses-linux-amd64.tar.gz` and `masc-exec-shim-licenses-linux-arm64.tar.gz` beside the exec shim binaries. Each holds the notices of the OCaml packages and the musl that shim links statically, and names the sha256 of the shim it belongs to. The release stops when a notice is missing. The shim binaries keep their names, so installing and downloading the shim works as before (#55184).
 - **lsp_client**: Drain server stderr with bounded chunked reads, enforce LSP header/message bounds, close spawn pipe FDs on partial startup failure, wrap router/pool teardown in `Eio.Cancel.protect`, and remove timed-out/cancelled entries from `router.pending` (#55205).
 - Preserve wrapped operator/runtime cancellations in keeper async submit and guest sockets, prevent phantom approval waiters/prompts, protect transition audit rings with `Stdlib.Mutex`, and finalize keeper chat SQLite statements on all exceptions (#55213).
-- Harden browser/machine spectator fibers, atomically pair WebSocket dashboard delta frames and guard subscribe races, prevent iMessage gateway head-of-line blocks and SQLite leaks, recover stuck operator snapshot cache slots, and guard single-flight refresh forks plus TCP RTT probes (#55216).
+- Harden browser/machine spectator fibers, prevent iMessage gateway head-of-line blocks and SQLite leaks, recover stuck operator snapshot cache slots, and guard single-flight refresh forks plus TCP RTT probes (#55216).
 - Preserve Anthropic deferred tools under prompt caching, remap lowered prefix-reasoning indices, verify Responses stream `item_id`s, fold consecutive tool-result followups, validate provider file upload/delete inputs, and harden Agent Core I/O, lock cleanup, and OTel span teardown (#55221).
 - Render `FreshnessLine` coverage gaps properly, isolate keeper-switch async state across turn inspector/tool telemetry/sandbox/note panels, scope ask submissions by `askId`, fix schedule fresh-load queueing, and bump `AsyncResource` generation in `applyKeeperConfigUpdate` (#55227).
 - Discord, iMessage, Slack and Telegram bindings, binding audits and poll
@@ -1229,7 +1217,7 @@
 - **Session actor, metrics/tool-call flush, rate limiter, telemetry cache, and metric hooks** — eliminate shutdown TOCTOU hangs and stale-state overwrites in `Session`, reset `queue_active`/`async_append_active` on switch exit, guard `Rate_limit` against backward clock steps and unbounded bucket growth, key and clone `Telemetry_eio.tool_usage_cache` per workspace, and make `Workspace_metric_hooks` temp dirs atomic and hook registration idempotent (#55277).
 - Harden runtime account revocation checks, Antigravity home 0600 staging and locking, Muse plugin inspection bounds, lane-addon record write serialization, HTTPS URL validation, and Discord/Slack gateway state handling (#55281).
 - Prevent microVM shim readiness `config_lock` mutex poisoning by replacing `Eio.Mutex.use_rw` with a non-poisoning, cancel-protected `lock`/`Fun.protect ~finally:unlock` critical section, and fix cancellation-induced lifecycle reservation leaks, registry gauge/observer drift on SSE broadcast cancellation, memory-writer global hook teardown races, and premature turn-switch clearing on interrupt failure (#55283).
-- Scope Keeper gRPC heartbeat attempts to per-attempt switches with reconnect on stream errors and interruptible backoff, release dashboard runtime probe cache in-flight entries on cancellation without misclassifying finished switches as wrong-domain, re-raise cancellation in skill publish receipts, and guard connection socket close against closed-FD races (#55284).
+- Release dashboard runtime probe cache in-flight entries on cancellation without misclassifying finished switches as wrong-domain, re-raise cancellation in skill publish receipts, and guard connection socket close against closed-FD races (#55284).
 - Preserve fiber-bound Server_request_authority across deferred Http_reqd.read_body callbacks on HTTP/1.1, HTTP/2, and relayed domains so async POST routes keep admitted CORS headers and authority context (#55285).
 - Bracket IPv6 hosts in TUI HTTP URLs, clear stale SSE observer instance IDs across reconnects, clamp UTF-8 browser receipt summaries, unstage no-op config edits and reset the edit cursor, validate OSC 4 palette indices, and clamp memory tree scroll bounds (#55287).
 - Fix blank StatusChip pills and error-masking empty states in runtime, gate, and verification specs monitors, eliminate Rules of Hooks violations in agent detail, attribution, task detail, and tool quality panels, fix ToolMonitorReactivityBoard cold-load and async races, add mutation re-entrancy guards across approvals, connectors, board comments, GC, and broadcast composer, and delegate FetchScheduler.requestNowAndWait to requestNow (#55288).
@@ -1376,8 +1364,8 @@
 ### Upgrade notes
 
 - Vibe Keepers at `none` or `read` lose Vibe's `cron`, scratchpad and web-search connector; MASC `WebSearch`, `WebFetch` and `Grep` cover search. A `VIBE_ENABLED_TOOLS` in the server's own environment no longer reaches the host (#54945).
-- Building from source needs `mirage-crypto`, `-ec`, `-pk` and `-rng` 2.4.1,
-  `cstruct` 6.3.0, and grpc-direct at `9ec21f9`, which no longer needs
+- Building from source needs `mirage-crypto`, `-ec`, `-pk` and `-rng` 2.4.1 and
+  `cstruct` 6.3.0. The build no longer needs
   `mirage-crypto-rng-eio`. Bring an existing opam switch up with
   `scripts/opam-pin-external-deps.sh --install` and
   `opam install ./masc.opam --deps-only --locked`; opam removes
@@ -3461,7 +3449,7 @@
   secret value, so `github.com:` in an SSH remote is left as it is. The
   file's whole text and the values of its credential keys are still masked
   (#53703).
-- `masc_config` lists every runtime setting registry row once, grouped by its registry category: the three `MASC_H2_*` rows now appear under `transport`, the HTTPS, TLS and OTel rows show the registry's description and default, and `MASC_KEEPER_GRPC_RECONNECT_BACKOFF_SEC` moves from `keeper` to `transport`. (#53705)
+- `masc_config` lists every runtime setting registry row once, grouped by its registry category: the three `MASC_H2_*` rows now appear under `transport`, the HTTPS, TLS and OTel rows show the registry's description and default. (#53705)
 - A schedule occurrence whose evidence does not settle its stage no longer
   reads `미확인` / `unknown` in the Keeper Story status column or a Korean
   sentence in the chat schedule line in either language. The status column
@@ -3518,7 +3506,7 @@
   `unavailable` for a source not read yet and `관측 전` / `not observed`
   for a Keeper the read found with no task (RFC tui-one-screen-grammar
   6.4) (#53747).
-- The account server of a multi-account installation starts the engine once it has published its access: the owner state, its activation, readiness and the lanes after readiness, in a fiber, with the startup watchdog. A failure before readiness, or no readiness in time, ends the process. No server state is published, and no gateway, gRPC, WebSocket or Dashboard refresh loop starts; background maintenance starts the Dashboard snapshot worker. Logins do not wait for the engine (#53748).
+- The account server of a multi-account installation starts the engine once it has published its access: the owner state, its activation, readiness and the lanes after readiness, in a fiber, with the startup watchdog. A failure before readiness, or no readiness in time, ends the process. No server state is published, and no gateway or Dashboard refresh loop starts; background maintenance starts the Dashboard snapshot worker. Logins do not wait for the engine (#53748).
 - The footer's action notice draws why the server's action reasons are
   not there: `조치 원인 ?` / `Action reasons ?` when the server identity
   did not carry them, `조치 원인 ✕` / `Action reasons ✕` when it carried a
@@ -3741,8 +3729,7 @@
   `xai` and `mistral`, and any label written in another case or with
   surrounding whitespace, are refused in `base`, `capabilities_base` and
   `capabilities_base_by_identity_kind` (#53695).
-- `MASC_WS_PORT` is gone: the server serves WebSocket on the HTTP port at `/ws` and never read it. `start-masc.sh` no longer exports it or refuses to start when port 8937 is taken. (#53705)
-- The `masc_config` rows for `MASC_WS_PORT` and `MASC_KEEPER_AUTONOMOUS_MAX_TOKENS`, which nothing read, and the empty `autonomy` category are gone. (#53705)
+- The unused `MASC_KEEPER_AUTONOMOUS_MAX_TOKENS` setting and the empty `autonomy` category are gone. (#53705)
 - `MASC_LABEL_QUIET_THRESHOLD_SEC`, `MASC_LABEL_STUCK_THRESHOLD_SEC`, `MASC_BRIEFING_CACHE_TTL_SEC`, `MASC_SSE_BUFFER_TTL_SEC` and `MASC_AGENT_CORE_SSE_DRAIN_INTERVAL_SEC` are no longer read; their former defaults are now fixed values. (#53705)
 - Keeper requests no longer carry the Librarian unread observation.
   `Keeper_librarian_request_unread`, the `keeper.context.librarian_unread`
@@ -4029,7 +4016,7 @@
 - RFC a-persons-keeper-runs-on-the-engine takes back the assembly order of #53696, which was decided over code that was not read. The engine starts as the single-user server starts it, in a fiber once the access is published, and what it starts is left open (#53708).
 - say the Librarian lane compares nothing against the input limit in masc (#53719).
 - the turn log and the commit log have no lock file beside them (#53728).
-- RFC a-persons-keeper-runs-on-the-engine sets what a multi-account boot starts in S1: the four steps the stdio server starts, with no gateway, gRPC, WebSocket or Dashboard loop. It adds that a multi-account boot makes no Keeper definition of its own, and research section 21 records what the engine does on a multi-account installation that has no Keeper, marking which lines were read directly (#53731).
+- RFC a-persons-keeper-runs-on-the-engine sets what a multi-account boot starts in S1: the four steps the stdio server starts, with no gateway or Dashboard loop. It adds that a multi-account boot makes no Keeper definition of its own, and research section 21 records what the engine does on a multi-account installation that has no Keeper, marking which lines were read directly (#53731).
 - 입력 한도 RFC 에 턴 쪽 조사와 넘칠 때 run 안에서 다시 투영하는 규칙을 적어요 (#53504) (#53743).
 - TUI 작업자 heap 주석에, 새로고침이 바뀐 task 만 다시 풀게 된 뒤(#53618) 다시 잰 값을 적었어요. 4M 이 256k 보다 `r` 뒤 키 지연 p99 를 절반으로 지켜서(24.6 대 47.3 ms) 4M 을 그대로 써요 (#53755).
 - run 안 후보는 보내기 전 거절에만 써요 — 실행 기록은 턴마다 provider 시도 하나 (#53504) (#53758).
@@ -6352,7 +6339,6 @@
 - The console of a signed-in person reads the session again when the server refuses a sign-out, and sends it once more with the token of now when the same person signed in again in another tab. When another person signed in, or when the session and whoami name two people, the console stays on the page, says that the account changed and sends nothing more; it does not end the session of that person. A sign-out with no answer, or with an answer it cannot read, keeps the session and says so. Each failure gets a new note with the count of tries, and the header keeps one height on the column of the page while the account is read, with larger letters too (#51732).
 - A Keeper wake with delivery `receipt` names its receipt by a `receipt_key` held in the schedule body instead of by the schedule id. The schedule id is the Keeper's to pick, so a schedule created again under the id of a pruned one took the pruned one's unread receipt, and an id equal to an Execute request id took that run's receipt. The key is issued when the schedule is written, kept by an edit of a schedule that has not ended and by a run watch that settles, and holds a colon so that a request id can never equal it. `keeper_receipt_wait` still takes the `schedule_id` and records the wait under the key. A `receipt` schedule written before this change holds no key and is refused when it comes due (#51737).
 - The invitation page of the account server turns its button off, hides its form and says that it loads the new link when an invitation link is opened in a tab that already shows the page. Until the server answered, the form of the link opened before stayed on the page, so a press by the mouse or by a key sent the invitation that was opened first (#51740).
-- A WebSocket upgrade on `/ws` now passes the same two checks as a POST to `/mcp`, in the same order. An `Origin` naming another site is refused even with a valid bearer, and a same-origin `Origin` no longer stands in for a bearer. The transport harness scripts send the bearer on the upgrade (#51746).
 - Ctrl-O on a Normal Skill in the TUI Tools screen says, in the screen's language, that only Composition Skills have a Skill graph and that `f` selects one. It used to answer with one English line that named no way to a graph (#51756).
 - A person's list of subscriptions to connect (`GET /api/v1/auth/integrations`) leaves out a model whose runtime.toml row declares no tool calling. Its verification ended with `tools_not_declared` before any client started, so no Runtime could come from it (#51768).
 - The terminal UI now re-reads the waiting inventory and the agenda once after its observer stream reopens with a complete replay, when the closed stream had carried readings. The reopen owed that read (#51294) but the branch that handles an owned stream never took the debt, so a clean resume left both lists stale (#51776).
@@ -6517,7 +6503,7 @@
   base URL and the MCP URL it writes put the address in brackets
   (`http://[::1]:8935`), where `http://::1:8935` was refused as its own
   trusted identity and the boot ended with exit 1. The `servers` URL of
-  `/api/v1/openapi.json`, the gRPC URL of the transport status, the base URL
+  `/api/v1/openapi.json`, the base URL
   derived from `MASC_HOST` and the URL `masc keeper up --host` posts to
   bracket an IPv6 host the same way (#51894).
 - A Slack mention of the bot itself reaches the Keeper as `@<keeper name>`
@@ -6800,13 +6786,6 @@
 - A standalone executable given an `AGENT_CORE_MODEL_CATALOG` file that does
   not load stops with an error that names the file, before it reads
   runtime.toml (#49351, #52029).
-- The gRPC listener gives an accepted connection the bounds the HTTP
-  listeners have (RFC-0518 D4, D6), through the same
-  `Server_connection_socket`. A peer that sends no byte within 30 seconds is
-  closed, and a peer that takes no piece of what the server writes for 90
-  seconds is cut with a `[grpc]` warn line. Such a peer used to hold its
-  connection and the server's writer for as long as it stayed
-  (#50487, #52030).
 - The merge worker's linked-issue check read a reopening history that was not
   a list — GitHub's null — as "never reopened" and closed the issue. It now
   refuses every issue of that call with the failure recorded, like the other
@@ -7679,7 +7658,7 @@
   sentence now appears only when the row the operator saw has left the list
   (#52172, #52388).
 - Auth: a bearer on `/mcp`, the observer stream, the operator MCP
-  endpoint, HTTP permission and tool requests, and the dashboard WebSocket
+  endpoint, or HTTP permission and tool requests
   is read from the auth store once. The role check used to resolve the same
   bearer again, re-reading the auth settings, the internal Keeper hash and
   the credential file; on a congested owner domain each of those reads
@@ -7705,10 +7684,7 @@
   and the credential file each time; on a congested owner domain each read
   cost seconds. Which tools a caller sees is unchanged, and a listing with
   no Add-on tools reads nothing (#52404).
-- Auth: the dashboard WebSocket answers a static credential that also holds
-  the internal Keeper token as the internal Keeper again, as before #52390,
-  instead of taking that credential's own role. The resolved-bearer types
-  are private, so only the token lookups can make one (#52404).
+- Auth: the resolved-bearer types are private, so only the token lookups can make one (#52404).
 - A Lane Add-on declaration whose `binding.records` holds a wrong grant is refused when it
   is saved, with a message that starts `binding.records:`. A grant is wrong when it lacks a
   field its kind needs, holds a field its kind does not have, repeats a `source_id`, names
@@ -7799,7 +7775,7 @@
 - Close `Execute_script_paths` dynamic/chained `cd`/`sh -c` destination escapes, strip `curl`/`wget` write flags from `Keeper_gate_readonly`, fix `Exec_shim` non-blocking pipe drain and `Masc_exec_ssh_bootstrap` `argv.(0)` forwarding, and block symlink escapes in `Msx_machine_tools` (#52518).
 - Restrict credentialed CORS `Origin` reflection to admitted origins across HTTP/SSE/GraphQL routes and check same-origin authority for anonymous `Permission` mutations. Reject option-shaped repository URLs and refs at HTTP/catalog/Git boundaries, delimit clone/merge arguments, contain repository paths against symlink escapes, and return 404 when a workspace scope is unavailable (#52519).
 - Cover admitted CORS headers and anonymous permission requests with regression cases for foreign origins, POST/PUT/DELETE 401 refusals, GET/HEAD reads, and the explicit anonymous-mutation policy (#52519).
-- Forward WebSocket and unary H2 gRPC bearer identities into MCP execution, enforce MCP SSE and DELETE session ownership, close overloaded WebSocket outbound queues, and show dashboard shell 401/403 responses as an unauthorized state (#52520).
+- Enforce MCP SSE and DELETE session ownership and show dashboard shell 401/403 responses as an unauthorized state (#52520).
 - Expand workspace `~/` paths against process `HOME` before resolving relative paths, expand account homes through `Runtime_account_home.of_string_under` against the caller's explicit `home`, normalize `..` before `under_persons` containment checks, retry refused browser session issuance and ended-session replacement, and render Google OIDC sign-in forms on `/` and `/accounts/invite` (#52521).
 - Keeper 답변 API 테스트의 공통 요청에 필수 이름을 넣어 Dashboard 타입 검사를 통과시킵니다 (#52526).
 - Compute captured workspace-memory inventory fingerprints only when requested, avoiding unused snapshot serialization and hashing during observation (#52527).
@@ -8771,7 +8747,7 @@
 - MCP: the dispatcher's auth gate takes the request's sender, the
   principal a door admitted or `Unadmitted`, instead of looking the bearer
   up again for every method that requires auth. Stdio admits through
-  `Auth.admit_request` like HTTP; a WebSocket message is `Unadmitted`. The
+  `Auth.admit_request` like HTTP. The
   internal Keeper bearer still asks the credential store, so its answer is
   unchanged. Step 2 of RFC `a-request-reads-its-bearer-once-at-the-door`
   (#52452).
@@ -8780,7 +8756,7 @@
   the role the door gave it, and caller identity, Lane, browser and Board
   lookups use the door's credential, so none of them reads the auth store
   again. A call under another name, and a token no door read (auth off,
-  gRPC, the internal Keeper token), are checked as before. Step 3a of RFC
+  the internal Keeper token), are checked as before. Step 3a of RFC
   `a-request-reads-its-bearer-once-at-the-door` (#52459).
 - MCP: the Add-on tools `tools/list` shows and `tools/call` may run are
   chosen from the bearer the door resolved. A bearer with a credential no
@@ -9421,13 +9397,6 @@
   log of the server once, where it was not written at all before. The
   operator commands and the boot refusal of the account server keep the
   full reason (#51196).
-- With the HTTP serving domain on, a `/ws` connection no longer ends at its
-  first message. An inbound request is handled on the main domain through
-  the owner's queue, and every frame for the client (a response, a
-  broadcast, a ping, the close) is queued on the session and written by one
-  fiber under the connection's own switch, so the connection's writer is
-  touched from its own domain only. A session is cleaned up when its
-  connection's scope ends (#51214, #51139).
 - Retain owner-scoped typed slot observations beside original run output without replacing its completion proof. (#51237)
 - Retain Add-on slot observations beside their original execution proofs and retire companions with the same original owner. (#51238)
 - Show current bindings and retained slot observations under the Add-on installation and output that actually own them. (#51240)
@@ -10705,9 +10674,7 @@
 - The multi-account log reads `keeper` records: a person makes a Keeper and is its owner (`made`), and the owner gives it one of their Runtimes (`assigned`); a later assignment replaces the Runtime. In multi-account mode the assignment of a Keeper lives in the log, not in `[runtime.assignments]` of `runtime.toml`. A Keeper made twice (by anyone), one made for another person (an Admin's included), an assignment to a Keeper no record made or of another person, a Runtime no record made or of another person (an Admin's included), and a record by an inactive person, a service, the local operator or a system author are refused. A Keeper with no assignment has no Runtime (#50177).
 - The localhost multi-account preview lets a person make a Keeper (`POST /api/v1/auth/keepers`), give it one of their Runtimes (`POST /api/v1/auth/keepers/assign`) and list their Keepers (`GET /api/v1/auth/keepers`), under the new route kind `Manage_own_keeper`: open to every active person, a PAT needs `manage_own_keeper` in its scope, and a service is refused. A Keeper or a Runtime of another person is answered as not there (404), and a name another person took is a 409. The home page shows My Keepers. No Keeper TOML is written and no turn runs (#50178).
 - The server pull request snapshot reads the title, the head commit and the last review of each account (account, state, commit) of every open pull request. `GET /api/v1/repositories/pulls` rows carry `title`, `head_oid`, `head_review` (`reviewed_on_head`, `not_reviewed_on_head`, `review_history_incomplete` or `unknown`) and `reviews`. A column the reader cannot read stays on its own row as `null` or `not_read` and does not drop the row (#50214).
-- Add a manual auth-route transport parity workflow that distinguishes ordinary
-  WebSocket discovery requests from WebSocket-only endpoints and reports
-  incomplete runs and missing responses (#50242).
+- Add a manual auth-route transport parity workflow that reports incomplete runs and missing responses (#50242).
 - The Keeper tool `keeper_pull_requests_list` lists the open pull requests of the registered repositories from the server's last reading and does not call GitHub. A row carries the placement of the pull request (checks failing, changes requested, conflicting, not reviewed on the head commit, reviewed on the head commit while the review decision still waits for an approval, and the placements that need no work), its checks, review and mergeable state, whether an account's last review is on the head commit, and the last review of each account. The default rows are the five placements that need work; the other placements are counted. The tool declares `defer_loading = true`, so a Keeper finds it through tool search. (#50259).
 - Enable GitHub Auto-merge by default for ordinary Ready PRs targeting main, requiring two distinct account approvals, and merge Native Stacks whole through their top PR. Review events run metadata-only workers from trusted default-branch code; see docs/guides/NATIVE-GITHUB-STACKS.md#operator-requested-automatic-merge (#50267).
 - RFC-0516: 반복 예약(`masc.keeper_wake`)과 Task가 이어 쓸 게시 아티팩트 id를 `continues_artifact` 타입 필드로 가리키는 설계를 문서화했다. 필드가 있으면 wake가 대상 id를 구조화로 전달·기록하고(발행 강제는 없음), 없으면 오늘 동작 그대로, 대상 문서가 지워졌으면 발행이 저장소 `Missing`으로 거절되어 새 문서가 만들어지지 않는다. 11-06 운영자 임시 조치(예약 문구에 고정 문서 id)의 이행 순서와 운영자 재검토 세 반론에 대한 답을 본문 §4·§5에 적었다 (#50299)
@@ -11019,7 +10986,6 @@
   address form and the current turn's demoted tool results stay markers, so
   the continuation no longer resends the refused size (#50238).
 - The remote_ssh workspace sweep no longer waits for the Keeper to be idle. Review Keepers run turns back to back, so the first pass after #50013 found almost every one of them mid-turn and removed nothing. Guest build cleanup still waits for the idle Maintenance slot (#50239).
-- Allow ordinary Dashboard WebSocket discovery over HTTP/2 while retaining explicit rejection of unsupported upgrades. (#50251)
 - Preserve meaningful whitespace and literal newlines in the Grep regular expression through descriptor and backend dispatch. (#50252)
 - Refuse a GitHub run-watch update when its validated schedule instance changed concurrently; record the feature audit and remaining product gaps. (#50253)
 - The Memory fact browser no longer names `j/k`, `Enter`, `n / N` and `Home/End` in its footer when it holds no fact, and `Enter` there no longer opens a reading that holds one line saying so (#50278)
@@ -11340,7 +11306,7 @@
 - Replace `provider_runtime_failure` wildcard boolean guards in `Keeper_execution_receipt`, replace intermediate result-list partitioning in `Slack_rest_client` with a short-circuiting tail-recursive fold, and narrow `Keeper_late_approval.journal_stats` exception handlers (#49971).
 - Audit 7/8 anti-pattern repairs: validate_tool_result_shape takes one closed `tool_result_shape` variant instead of two booleans (both-true no longer passes a scalar like `` `Int 42 ``); two masc_tui fork_daemon catch-alls re-raise Eio.Cancel.Cancelled or treat spawn cancellation as shutdown instead of an error; slack_rest_client decodes conversations.history through List.partition (the arm the type checker demanded becomes one explicit or-pattern) with no Result.get_ok; five identity matches, four bool-match idioms, keeper_owner's five-step continuation staircase and six-guard chain, and two partial functions (`List.hd (List.rev …)`, wizard `List.hd`) collapse to direct expressions (#49973)
 - Four producers no longer emit alias keys for the same value in one JSON object: the runtime trust snapshot drops `raw_phase` and `selected_model`, the dashboard execution row writes `runtime_trust` only (the `trust` alias and its four TypeScript fallbacks go with it; the separate execution-trust endpoint keeps its own single `trust` member), the keeper card drops `recent_event` (renders read `recent_output_preview`), and the compact trust projections emit the snapshot's canonical `approval`/`execution` names instead of re-aliasing them as `approval_state`/`execution_summary` (#49974)
-- Log.Ring entries carry a closed in-memory diagnostic_kind (External_signal of string / Agent_decode_failure) set at the five emission sites — the server signal handler tags External_signal, workspace_lifecycle (rebound/end), workspace_gc and Masc_grpc_service tag Agent_decode_failure — and runtime_diagnostics_json classifies dashboard diagnostics from that typed kind instead of substring-matching log wording; rows restored from the JSONL sink are classified once at the load boundary (the only place a legacy string is all that remains), the wire schema (LogEntryRawSchema) and JSONL sink stay untouched, and the diagnostics output shape (ts/kind/signal/message) is unchanged (#49975)
+- Log.Ring entries carry a closed in-memory diagnostic_kind (External_signal of string / Agent_decode_failure) set at the five emission sites — the server signal handler tags External_signal, workspace_lifecycle (rebound/end), and workspace_gc tag Agent_decode_failure — and runtime_diagnostics_json classifies dashboard diagnostics from that typed kind instead of substring-matching log wording; rows restored from the JSONL sink are classified once at the load boundary (the only place a legacy string is all that remains), the wire schema (LogEntryRawSchema) and JSONL sink stay untouched, and the diagnostics output shape (ts/kind/signal/message) is unchanged (#49975)
 - board_tool_post's handle_post_create no longer recomputes an empty-title check its own earlier match already rejected — the unreachable "title is required" branch and its `title_is_empty` binding are gone (#49976)
 - Two include diamonds are cut: keeper_types_profile includes Keeper_config once instead of twice, and the Otel_metric_store facade stops re-receiving the seven metric-name modules through a direct include beside the Otel_builtin_metric_names path (four alias `let`s that duplicated already-included Otel_metric_names members go with them). Scope docs pin four single-constructor seams: tool_info's call_stats is a process-lifetime counter distinct from summary_report percentiles, tool_catalog.lifecycle and review_kind ride wire/JSONL rows, and Tool_capability.kind restates the registration-time policy axis by layering necessity (#49977)
 - board_tool_post's author checks (post create and comment add) are one exhaustive match each (`None | Some "" | Some "anonymous"` rejected in a single arm) instead of an `Option.is_none` guard followed by a match whose `None` arm the guard had made unreachable (#49982)
@@ -11348,7 +11314,7 @@
 - The six gemini_url inline tests build their config with Provider_config.make instead of a 37-line record literal each (#49990).
 - Drop the ambient-context-eio entry from the library lists of masc_dashboard, masc_operator and masc_server; eio, which it re-exports, is listed next to it (#49991)
 - json_util builds the shared missing and null errors of its require_* functions once; messages are unchanged (#49992).
-- Drop ocaml-protoc-plugin, grpc-direct and ambient-context-eio from the masc library list in lib/dune; the comment above grpc-direct moves to lib/server/dune, which calls it (#49994)
+- Drop ocaml-protoc-plugin and ambient-context-eio from the masc library list in lib/dune (#49994).
 - Harness.Model_grader asks the grader for a `Score: <number>` line and reads that marker first, then the first line's number, then the first float anywhere in the response (the previous sole behavior), so a decimal in the explanation that precedes the score no longer becomes the score; four `model_grader` test cases cover the marker precedence and the fallbacks (#49997)
 - tool_misc_web_search settles the HTTP outcome and builds the hit response of its six provider fetches in one place, and the Z.ai error mapping shares the transport and status errors; requests and error messages are unchanged (#50000).
 - Drop 21 unused ppx entries (ppx_deriving.eq x4, ppx_deriving.show x5, ppx_deriving_yojson x3, ppx_let x4, ppx_tla x5) from 6 dune files (#50005)
@@ -11475,7 +11441,7 @@
 - Remove 8 files of the unused viewer app, part 12 of 14 of removing viewer/ (viewer) (#50246)
 - Remove 8 files of the unused viewer app, part 13 of 14 of removing viewer/ (viewer) (#50247)
 - Remove 6 files of the unused viewer app, part 14 of 14 of removing viewer/ (viewer) (#50248)
-- Remove five hand-run scripts that no workflow, script or document calls: version-truth sync, TLA drift baseline, agent-core payload audit, gRPC descriptor generator and Ollama context check (scripts) (#50256)
+- Remove hand-run scripts that no workflow, script or document calls: version-truth sync, TLA drift baseline, agent-core payload audit and Ollama context check (scripts) (#50256)
 - Remove three self-tests of the approved-selection verifier and the review and CI integration under `scripts/review`, as `docs/spec/15-testing.md` asks (ci) (#50257)
 - The TUI key handler steps a scroll through one function, `Masc_tui_scroll.step_uncounted`, at 17 page-key and signed-step sites and in the Metrics card rebase. It stops at `max_int` instead of wrapping negative, and two page-key arms that repeated another arm or never ran are removed (tui) (#50269)
 - Remove five hand-run verify and probe scripts for the play page, report artifacts and the browser ego tool that no workflow, script or document calls (scripts) (#50270)
@@ -13019,7 +12985,7 @@ test_a_board_write_about_the_open_post_is_read·test_a_board_write_reads_the_lis
 - The TUI workbench RFC lists the six operator questions of the stats Goal with the server reads that already answer them, and cuts the planned `usage/series` read to tokens and cost because `tool-metrics/series` already gives tool calls, failures and p95 per hour or day (#49501)
 - RFC-0486 states the shipped MSX·DOS observe-vs-control split — spectators only read frames `since` their last read and only the control screen advances the machine — and RFC-0480 points the closed stack PR numbers at their restacked landings in #48677 and #48678 (#49543).
 - RFC-0493 is Implemented: every layer is merged, and after the 5d deploy a client reading the Observer stream stays connected for the full 120 s where it was dropped after 5 s (#49546)
-- The multi-account plan sets the C3 scope: browser sessions are authorization records that end seven days after issue, a session is revoked through an intent, the session cookie and request checks, the login, logout, session, and Admin allowlist routes, and nine layers; WS/SSE session binding moves to C4 and route registration with the HTTP/2 arms to S1 (#49547).
+- The multi-account plan sets the C3 scope: browser sessions are authorization records that end seven days after issue, a session is revoked through an intent, the session cookie and request checks, the login, logout, session, and Admin allowlist routes, and nine layers; SSE session binding moves to C4 and route registration with the HTTP/2 arms to S1 (#49547).
 - The TUI workbench RFC puts a 24 hour tool call line on the Dashboard first, because the turn series it asked for has no read yet and `tool-metrics/series` already holds the hourly calls and failures; the turn sparkline and the completed Task bars wait for `usage/series` (#49578)
 - RFC-0510 proposes sending the second and later tool results of one turn whose text equals the first as a short stub that names the first result, switched per tool in TOML. `docs/evidence/repeated-tool-results-2026-11` holds the read-only script that measures those repeats in stored requests and in the tool-call ledger, its tests, and the results. It changes no server code (#49591).
 - Research note for a Mistral Vibe official-client lane: the separate-pool reading of the Vibe Code console is a hypothesis requiring API/Vibe consumption-curve measurement against the official shared-usage documentation, the CLI's programmatic mode (`-p`, `--output json|streaming`, `export.json`, exit codes 0-3) is documented, and the first draft's "no headless" claim is corrected with the reason the sweep missed it (#49621).
@@ -13145,7 +13111,7 @@ test_a_board_write_about_the_open_post_is_read·test_a_board_write_reads_the_lis
   `Dated_jsonl.Layout.compare_month_entries`, which the event readers share
   instead of each carrying a copy (#48471).
 - The dashboard runtime diagnostics report an `agent_state` entry only for the
-  log phrase that the workspace and gRPC heartbeat code write when an agent
+  log phrase that the workspace code writes when an agent
   record fails to decode (#48473).
 - `Authz_bootstrap` writes the first authorization record through
   `Authz_zone.install`, the same steps as a zone commit: it runs
@@ -14313,7 +14279,7 @@ test_a_board_write_about_the_open_post_is_read·test_a_board_write_reads_the_lis
 - custom action이 있는 OCaml 테스트의 실행파일을 alias 실행 전에 빌드해요. (#47688)
 - Owner 입력 대기 테스트에서 Timeout 메시지의 출처를 Agent Core의 `Recovery_instruction`과 맞춰요. (#47688)
 - Keep tool result text when malformed media is refused, and append the media diagnostic. (#47689)
-- Refresh dashboard waiting inventories after WebSocket readiness and workspace invalidations. (#47690)
+- Refresh dashboard waiting inventories after workspace invalidations (#47690).
 - Keeper chat rows are announced by the chat store that appends them, so queued HTTP user rows reach open transcripts and retries that append nothing are not announced; the chat-appended event no longer carries unused `blocks` (#47692).
 - A Keeper memory journal row is announced as `keeper_memory_journal_appended` once it is durable, so readers of the memory journal no longer wait for polling (#47699).
 - Keep missing, zero and invalid input observations distinct in the Context
@@ -16447,7 +16413,7 @@ test_a_board_write_about_the_open_post_is_read·test_a_board_write_reads_the_lis
 - Moved the two prompt block ids of the Keeper recall design into the layer that renders them, because `prompt_block_id.mli` leaves out constructors without a producer (#46582).
 - Add the route auth typing layers A4a to A4d (tool-first conversion) to the multi-account plan, make C4 depend on A4d, and change the layer count and the Goal target from 27 to 31 (#46586).
 - Wrote the candidate line, the piece rule, the halving rule for every half of a refused request, the status reasons of a judgment and the answer decoder's label check into the Keeper recall RFC (#46608).
-- RFC-0477 describes how the Keepers screen reads typed fleet changes instead of polling `/health?full=1`, with the SSE and gRPC propagation-time measurements (#46659).
+- RFC-0477 describes how the Keepers screen reads typed fleet changes instead of polling `/health?full=1`, with SSE propagation-time measurements (#46659).
 - Document Sandbox backend maturity, open safety limits, real-time terminal streaming, and focused verification evidence (#46667).
 - Wrote into the Keeper recall RFC what a lone candidate refused for size comes to when question (b) was taken, refused for size or failed another way, how a refused piece is cut, how question (c) is sent, and the call count and worst-case time of a judgment (#46723).
 
@@ -16493,7 +16459,7 @@ test_a_board_write_about_the_open_post_is_read·test_a_board_write_reads_the_lis
 - `Keeper_librarian_floor_chain.run` drives the durable message floor's machine with a chain of retained steps: each question runs at most once, its answer is judged by the absorb gate's journal (`Keeper_librarian_floor_step_judgment`), a message every slot refuses as too large becomes an unread hole, and any other refusal stops the chain. A restart is the same call: it takes the transaction, starting facts and carried state from the first step and replays every step and judgment without asking the provider again. `Memory_plan.create_over` starts a plan from facts, the served slot of `Machine.answered` is optional, and every step carries its chain's transaction. Nothing calls the chain yet, so no behavior changes (#46607).
 - Added `keeper_memory_recall_judgment`, `keeper_memory_recall_candidates` and `keeper_memory_recall_jev_codec`: the closed vocabulary and the status reduction of Keeper memory recall judgment, the candidate line of a current fact and its cut into pieces, and the Jev request and answer codec. Nothing calls them yet and no switch exists, so behavior does not change (#46608).
 - `Fleet_stream` defines the fleet events (`Snapshot`, `Changed`, `Degraded`) and a strict codec that the server and the TUI share. `Fleet_stream_hub` numbers the events and fans them out, and `Masc_tui_fleet_stream` turns the bytes of one connection into the state the Keepers screen draws. The TUI does not read the stream yet (#46659).
-- `test_fleet_stream_loopback` follows the stream over a real loopback socket, and `bench_fleet_stream` measures the time from a hub change to the reader seeing it, over SSE and over gRPC (#46659).
+- `test_fleet_stream_loopback` follows the stream over a real loopback socket, and `bench_fleet_stream` measures the time from a hub change to the reader seeing it, over SSE (#46659).
 - Register every route in `lib/server` with `Server_route.*`, so each of the 386 routes in the route table has an authentication kind. 383 `Http.Router.get/post/add/prefix_*/ws_get` calls were converted (306 by `tools/route_auth_codemod`, 75 by hand, 2 `ws_get`). `Route_access` gains the reasons `Browser_lane`, `Loopback_dev_token` and `Subpath_dispatch`, and `Server_route` gains `Public_read_on_canonical_host`, which keeps the canonical-host redirect of the three `/dashboard` pages ahead of the public read. Answers do not change. `scripts/auth-route-baseline` can send Worker and Admin tokens and compare two runs, response headers and bodies included (#46671).
 - `Keeper_librarian_floor_descent.candidate` decides whether a refused history original may be read again message by message: the host kept a typed size refusal for the one turn it read, no Memory receipt covers the turn, and the read position has not moved. `descend` runs the floor's chain over that turn, reading an official turn from its retained messages and an atom range from the checkpoint as the source lock sees it now, with a source lock variant (`with_original_snapshot`) that does not require the external cursor to be as the original captured it. Nothing calls the descent yet, so no behavior changes (#46674).
 - `Keeper_librarian_floor_publish.publish` commits the program of a finished message-floor chain to Memory as one commit over the range the refused original read, with the messages the chain could not read in the receipt and the external cursor prepared for that receipt. A Memory that changed since the chain began supersedes the program and nothing is written. When the lock or the commit reports an error, the receipt of the range in the store decides whether it was published. The receipt check, the cursor acknowledgement and the move of the read positions stay with the consumer's own tail. `Commit.receipt_state` no longer counts unread messages in the range identity, so a range published with holes reads as published. Nothing calls the publication yet, so no behavior changes for a pass that does not descend (#46677).
@@ -17693,7 +17659,7 @@ The full regression Test run [39907019462](https://github.com/jeong-sik/masc/act
 - Keep attachment save success and failure reports under their original workspace
   operation authority after the reader closes or its read epoch retires. Saving
   is classified as an effect outcome throughout the async protocol. (#44805)
-- A read-only probe of an existing server verifies authenticated HTTP MCP, Dashboard WebSocket replies and observer SSE delivery, recording runtime identity and cleaning up temporary sessions without synthetic Keeper traffic (#44816).
+- A read-only probe of an existing server verifies authenticated HTTP MCP and observer SSE delivery, recording runtime identity and cleaning up temporary sessions without synthetic Keeper traffic (#44816).
 - Compare original Ask follow-up source receipt and UI-processing intervals
   separately for wake/turn, Tool results and the original Task, preserving
   missing, ambiguous, invalid and failed-attempt coverage in JSON and Markdown.
@@ -18273,7 +18239,7 @@ The full regression Test run [39907019462](https://github.com/jeong-sik/masc/act
   `native/UmpTransport.swift`). The `paired` block now names the playback
   first, and both blocks note that quoted strings are snapshots to re-check
   with `git grep -F`. Document only; no code change. (#44996)
-- Record same-binary HTTP JSON, finite SSE and WS measurements, raw samples and the authenticated live WS boundary. (#45006)
+- Record same-binary HTTP JSON and finite SSE measurements and raw samples. (#45006)
 - Recorded the exact 226-case original-delivery and Store-concurrency execution, preserved its prior failure, documented installation-specific Curator model routes, and distinguished Candle-branch integration from main and installed-runtime evidence. (#45007)
 - Separate live Dashboard loading and idle-frame observations from isolated transport timing, retaining the served bundle mismatch and measurement limits. (#45008)
 - Clarify artifact revision check retention, manual recovery that preserves stable locks, listing cost and the coordination required by future publication deletion (#45012).
@@ -18306,7 +18272,7 @@ The full regression Test run [39907019462](https://github.com/jeong-sik/masc/act
 - Bind direct and autonomous input checkpoint publication to the original Owner child, trace, lane and exact predecessor; preserve consumed-answer history across refused canonical writes. Offline journal preparation and complete response/reconnect reconciliation remain required before rollout. (#44909)
 - Add a strict current-disk registry observation port that distinguishes absence, full registration and actual terminal state, refuses incomplete or changing history, and streams through a checked shared-lock file descriptor. This prerequisite does not acknowledge original receipts or authorize model/domain replay. (#44989)
 - Preserve the original Curator host instance, strict retained Exact attempt, HTTP requests and provider callback exception when the production owner's terminal-wait fixture fails. Keep the wait, admission and Off-settlement behavior unchanged, and publish the exact earlier observation foundation's 123-case execution receipt. (#44993)
-- Compare identical read-only MCP requests over HTTP JSON, finite POST SSE and WS, retaining runtime identity, warmup, equivalent-result checks, client timing, failures and session cleanup separately. #45000
+- Compare identical read-only MCP requests over HTTP JSON and finite POST SSE, retaining runtime identity, warmup, equivalent-result checks, client timing, failures and session cleanup separately. #45000
 - Copy captured JSONL rows by newline spans, preserving incremental read boundaries and malformed-row handling. ([#45052](https://github.com/jeong-sik/masc/pull/45052))
 - Name the native Add-on host programs (the launcher and the browser process owner) and the worker command check in one module, `Native_addon_program`, which the server and `masc browser-lane-setup` share (#45096).
 - `test_repo_skills_readable` publishes the repository's `.agents/skills` through the server's Skill publisher and requires that the Keeper catalog offers every Skill directory without a refusal, so a Skill body that outgrows the inline tool-result boundary fails a test instead of disappearing for every Keeper (#45128).
@@ -19739,7 +19705,6 @@ The full regression Test run [39907019462](https://github.com/jeong-sik/masc/act
 - Show the pending TUI refresh reader and retained read failures, and log logical reader durations for before/after observations. (#43381)
 - Verify Keeper empty-terminal completion against real saved, stale and failed tool checkpoints without repeating tool execution. (#43383)
 - Exercise Keeper detail and Fusion asynchronous mount, keeper selection and unmount behavior in controlled component fixtures. (#43397)
-- Exercise malformed HTTP/2 connection isolation followed by a successful health request on the same gRPC listener. (#43398)
 - Verify admitted Keeper messages settle saved-tool empty terminals with durable success and no repeated tool effects or duplicate message execution. (#43402)
 - Apply a verified Keeper roster before unrelated refresh readers finish, without reapplying terminal copies or replaying their dependent Item refresh. (#43409)
 
@@ -19894,7 +19859,6 @@ The full regression Test run [39907019462](https://github.com/jeong-sik/masc/act
 - Preserve typed owned-job reconciliation holds in replies so a missing created backend reports unconfirmed instead of ready, with explicit result readiness. (#43358)
 - Reapproving an exact remembered Keeper rule persists its requested expiry and current-actor renewal audit. Durable resolution order and atomic application receipts keep retries, delayed writes and deletion from reviving older permissions; dashboard receipts expose the committed expiry. Pending format 12 and the canonical rule/application store explicitly refuse prior formats without rewriting retained data. (#43361)
 - Preserve original backtraces from owned resource-release callbacks and close-capable files in Recovery Obligation and Reconciler while retaining callback values, cancellation and multiple cleanup failures. Automatic POSIX directory cleanup remains outside this partial repair. (#43369)
-- Publish gRPC readiness only after the actual loopback socket bind, with typed listener failures isolated from HTTP readiness. (#43371)
 - Order exact-lane and Keeper candidates behind a provider whose complete usage read says its quota is spent (Antigravity, Ollama, Z.AI, Kimi, OpenRouter, Muse), so a quota that resets in days no longer sends every call to it first (#43375).
 - Retain accepted trajectory rows and final summaries until durable append acknowledgment, and block blind retries after uncertain writes. (#43376)
 - Keep structured refusals, truncation and tool-result waits distinct from terminal JSON, including Keeper vision outcome handling. (#43384)
@@ -24712,7 +24676,7 @@ The [unabridged v0.49.0 release notes](https://github.com/jeong-sik/masc/blob/v0
   reloads the VGA palette and ROM-font letters are no longer mirrored (#38374).
 - The TUI Overview no longer draws the cluster/project and transport row.
   Metrics requests transport health itself, and its Transport delivery block
-  adds the primary path, the gRPC port and the runtime event feed; Overview
+  adds the primary path and the runtime event feed; Overview
   shows one Attention item while the outbound queue's pressure is watch or
   high (#38376).
 - The Librarian is told which Keeper it curates for. `Keeper_librarian.input` carries a required `keeper_id`, and the `librarian`, `librarian.continuity` and `librarian.working_context` prompts show it as host data next to `keeper_instructions`, which is written to that Keeper. The durable and continuity passes take the id from `Keeper_meta_store.read_effective_meta_presence_named`, the store read that already refuses a blank name; the queue pass parses the name its signal hands over once, and a blank one fails the lane unit (RFC-0468 §3.1) (#38378).
@@ -26875,7 +26839,7 @@ The [unabridged v0.49.0 release notes](https://github.com/jeong-sik/masc/blob/v0
 - Dummy `Relation_materializer`, dead callbacks, and a fake portal spec removed (#35299).
 - Phantom graphql route removed and spec typos fixed (#35329).
 - Stale fictions purged from keeper specs, snapshot defaults, and invariants (#35328).
-- gRPC default-off truth aligned and the obsolete workspace pause spec retired (#35323).
+- Retired the obsolete workspace pause spec (#35323).
 - Rubric taxonomy and spec inventory drift reconciled (#35330).
 - Rejection constructors named in the llm_provider preflight inline tests (#35284).
 
@@ -27787,8 +27751,6 @@ every stop.
   read `Agent (Self)`, which held while that surface carried only the viewed
   Keeper's traffic. Projected broadcasts share the surface, so the badge named
   the wrong Keeper; the speaker chip beside it already identifies the author.
-- **`LspCall` rpc and the inline LSP dispatcher are removed** from the gRPC
-  surface.
 - **Build**: the commit-stamp rule moved to a `lib/build_commit` leaf, dead
   dune descriptions were removed, and the health snapshot no longer archives
   the purged `examples/` root — that pathspec made `git archive` exit 128 and
@@ -27815,9 +27777,9 @@ every stop.
   message text, so a second `@name` in one message reaches that Keeper as a
   transcript mention without a queue entry (masc#28795).
 - `Workspace_broadcast.audience` is a **required** argument, so the compiler
-  makes all 14 library producers state their answer. Five are speech —
-  `masc_broadcast`, `keeper_broadcast`, the gRPC `Broadcast` RPC, the operator
-  dashboard route, the operator control action — and nine are records: task
+  makes library producers state their answer. Speech producers include
+  `masc_broadcast`, `keeper_broadcast`, the operator
+  dashboard route and the operator control action. Nine are records: task
   claim, task create (2), task transition, session lifecycle (3) and workspace
   init (2). Records reach no conversation window. It was optional at first,
   and that silently classified `keeper_broadcast` — the only broadcast tool
@@ -27888,8 +27850,8 @@ every stop.
   no migration or compatibility path was added.
 - **Breaking (workspace root state)**: removed the pre-rename
   `.masc/state.json` fallback from the cluster-root initialization check and
-  removed its public path helper. Workspace, dashboard, keeper-directive, and
-  gRPC root gates now recognize only the current `.masc/root-state.json`
+  removed its public path helper. Workspace, dashboard and
+  keeper-directive root gates now recognize only the current `.masc/root-state.json`
   marker already written by init/bootstrap. No migration or repair path was
   added.
 - **Breaking (Memory OS retention)**: removed the periodic full-store LLM
@@ -28568,7 +28530,7 @@ every stop.
 - Routed CDAL proof-store health path checks through the `Proof_store` owner API.
 - Removed the backend mutex metrics log suffix that tripped the OCaml comment terminator lint.
 - Split keeper shell-op resource classification parsing from the explicit shell fallback, and added the `Types_core` interface required by the OCaml structure ratchet.
-- Replaced raw `error_kind:string` signatures in keeper memory validation and WebSocket parse metrics with closed typed variants.
+- Replaced raw `error_kind:string` signatures in keeper memory validation with closed typed variants.
 - Kept keeper compaction observe sequencing in the correct branch and closed the snapshot-eviction match-arm regression that broke the main binary build.
 - Parallelized safe lazy startup tasks and added tool/cache flusher outcome counters for clearer startup and dispatch diagnostics.
 - Added the auto-upgrade dispatch and `Mcp-Session-Id` 404 handling path for the RFC-0100 server session lane.
@@ -28646,7 +28608,6 @@ every stop.
 
 ### Fixed
 - `lib/keeper/keeper_agent_run.ml`: captured CDAL proof files are persisted into keeper run outputs.
-- `lib/server/server_mcp_transport_ws.ml`: silent websocket JSON parse drops now increment metrics and emit warnings.
 - Runtime base-path handling no longer falls back to `ME_ROOT`.
 - Release notes now cover the completed world-reactivity closeout wave, including Runtime Lens proof surfacing, required-tool route failure splitting, Reaction Ledger health, and CDAL proof persistence.
 
@@ -29188,7 +29149,7 @@ This is a release-truth catch-up for the 0.18.10-0.18.13 stabilization train. Th
 
 - agent_core provider error variant contract, metric export, and dashboard telemetry samples for provider/runtime diagnosis.
 - Resolved-goal verification evidence and expanded dashboard/runtime surfaces for operator truth.
-- Performance and reliability instrumentation, including dashboard WS load harness, cache hit/miss counters, GC quick-stat sampling, and cold/warm tool-call labels.
+- Performance and reliability instrumentation, including cache hit/miss counters, GC quick-stat sampling, and cold/warm tool-call labels.
 
 ### Fixed
 
@@ -29521,7 +29482,6 @@ Follow-up to v0.18.1 ProviderTerminal rescue. This release collects a wave of ke
 - `dashboard`: update test expectations for i18n-localized flag tooltips (#10929).
 - `workspace/backend`: demote per-call backend init logs to DEBUG (1745 events / 2d, #10919, #10928).
 - `keeper/watchdog`: demote all-default tick log to DEBUG (1638 events / 2d, 92% all-healthy, #10908, #10910).
-- `ws-transport`: downgrade per-session lifecycle log to DEBUG (4029 events / 31min, #10875, #10881).
 
 ### Added (feat — additive, env-gated where applicable)
 - `dashboard`: extract mission/shell/render timeouts to env (SSOT, #10880).
@@ -29591,7 +29551,7 @@ The v0.18.0 tag exists but its GitHub release workflow failed: the agent_core pi
 Aggregate of 50 commits since v0.17.0 (18 feat / 11 fix / 9 refactor / 5 perf / 3 docs / 3 chore / 1 diag). No breaking API changes. Headline: dashboard localisation continues (rounds 24–28, 50+ chips/labels), keeper stability gains noop-cycle classifier fix unblocking 8x cooldown trap (#10672) and `/workspace` LLM hallucination negative anchor (#10647), RFC-0008 PR-1 introduces `Credential_provider` property + `Host_config_provider` (#10660).
 
 ### Added (feat)
-- Dashboard localisation rounds 24–28: 50+ chips/labels/headings across multiple components (#10644 round-24, #10651 round-25, #10653 round-26, #10655 round-27, #10666 round-28); WS-only cutover dev default + transport beacon (#10657).
+- Dashboard localisation rounds 24–28: 50+ chips/labels/headings across multiple components (#10644 round-24, #10651 round-25, #10653 round-26, #10655 round-27, #10666 round-28).
 - Keeper architecture: RFC-0008 PR-1 — `Credential_provider` property + `Host_config_provider` (#10660).
 - Config SSOT: `Pr_review_post` caller (30s) + migrate `gh pr review` write site (#10626); `Git_meta` + `Shell_probe` callers added to `exec_timeout` SSOT (#10603).
 
@@ -29640,7 +29600,7 @@ Aggregate of 103 commits since v0.16.0 (42 feat / 24 fix / 15 perf / 15 refactor
 - Dashboard: cb-group-a.jsx de-duplication after squash union (#10437 + #10451 → #10467).
 
 ### Performance
-- String hot paths: `String.sub` equality replaced with `String.starts_with` across 8 hot paths (#10532), sweep 2 across 7 files (#10543), gh-validation 5 hunks (#10548); WS SSE data payload single `String.sub` (#10560); `String_util.equals_ci` SSOT applied to HTTP header lookup (#10612).
+- String hot paths: `String.sub` equality replaced with `String.starts_with` across 8 hot paths (#10532), sweep 2 across 7 files (#10543), gh-validation 5 hunks (#10548); `String_util.equals_ci` SSOT applied to HTTP header lookup (#10612).
 - List hot paths: `List.length` emptiness check replaced with `[] =` (13 hunks, O(N)→O(1), #10568); `List_util.count_if` SSOT introduced + sweep 16 sites across 14 files (#10609); single-pass `count_if` for 7 `List.length(List.filter)` sites in model_inference_metrics (#10607); file-private `take` helper for top-N truncation (#10619).
 - Lookup: `try Hashtbl.find/Unix.getenv` replaced with `_opt` variants in 2 hot paths (#10575).
 - Server auth: 2 allocations dropped from Bearer header check (#10483).
@@ -29679,7 +29639,7 @@ Aggregate of 206 commits since v0.15.0 (95 fix / 38 perf / 21 feat / 13 chore / 
 - agent_core bridge: route Governance/Operator judges through agent_core bridge SSOT (#9629 / #10400).
 
 ### Performance
-- String hot paths: per-request `String.sub` allocations dropped on h2-gateway route prefix match (#10455), keeper-api-route per-suffix (#10444), ws-transport SSE/route (#10434), transport-read-model `trim_trailing_slashes` single-pass (#10438); 13 forked `starts_with`/`has_prefix`/`has_suffix` helpers routed through `Stdlib` (#10393); 7 forked `contains_substring` helpers routed through `String_util` SSOT (#10386); gh-cmd-validation routed through SSOT (#10384); `Json_util` SSOT applied to `json-string-field` 2 forks (#10410) + 2 more delegates (#10422); `Dashboard_http_helpers` `normalize_text` SSOT (#10402).
+- String hot paths: per-request `String.sub` allocations dropped on h2-gateway route prefix match (#10455), keeper-api-route per-suffix (#10444), transport-read-model `trim_trailing_slashes` single-pass (#10438); 13 forked `starts_with`/`has_prefix`/`has_suffix` helpers routed through `Stdlib` (#10393); 7 forked `contains_substring` helpers routed through `String_util` SSOT (#10386); gh-cmd-validation routed through SSOT (#10384); `Json_util` SSOT applied to `json-string-field` 2 forks (#10410) + 2 more delegates (#10422); `Dashboard_http_helpers` `normalize_text` SSOT (#10402).
 - PCRE caching: `Re.compile` hoisted in 4 hot paths + `String_util.find_substring` added (#10371); 2 more per-call `Re.compile` hoisted in drift-guard / board-votes (#10375); output-parse / memory-bank / consensus paths (#10367); tool-board / notify / inline-dispatch (#10361); link-preview compiled PCREs cached in `first_match` (#10381).
 
 ### Diagnostics
@@ -29693,7 +29653,7 @@ Aggregate of 185 commits since v0.14.0 (26 feat / 93 fix / 30 perf-refactor-obs-
 - Keeper observability counters: per-keeper turn-latency buckets (#10124), livelock observer (#10123), context_max drift (#10122), require_tool_use violations (#10099), proactive skip-reason (#10060), compaction outcome (#10011), usage-trust retired scrape backend (#10021), Hebbian per-outcome edge (#10048), metric-emit drops (#10053).
 - Keeper runtime: affordance-tool intersection at `Require_tool_use` gate (#10141), Ollama `keep_alive`/`num_ctx` forwarding from keeper_runtime.toml (#9985), wire `Gh_exit_class` into docker sandbox (#9974), keeper authoring wizard (#9940).
 - Workspace/FSM: per-agent FSM drift counter (#10152), retired scrape backend task FSM drift (#10082).
-- Dashboard: gRPC `events_dropped` strip (#10114), WS delivery counters (#10106, #10107), WS-only cutover flag (#10102), websocket route slice expansion (#9963), a11y high-contrast + forced-colors support (#10080).
+- Dashboard: a11y high-contrast + forced-colors support (#10080).
 - agent_core/runtime: per-kind `masc_oas_error` counter (#10039), resolved_model_id metric label (#9962), context_overflow_imminent action signal (#9954).
 - Keeper CLI: auto-construct Claude Code / Kimi CLI MCP config behind flag (#10059).
 
@@ -29701,7 +29661,7 @@ Aggregate of 185 commits since v0.14.0 (26 feat / 93 fix / 30 perf-refactor-obs-
 - Keeper: backlog gating on claimable tasks (#10159), supervisor sweep startup (#10161), max_restart loud alert (#10147), Ollama saturation skip (#10150), runtime MCP trajectory record (#10154), failed-turn episode persist (#10144), Hebbian first consolidation on fork (#10137), per-model telemetry empty-response defense (#10090), `keeper_msg` merged-CAS retry (#10135), Anthropic cache silent-disable flag (#10128), smart-heartbeat starvation (#10078), per_turn multiplier removed in favor of wall-clock cap (#10074), unified turn write_meta CAS retry (#10145).
 - agent_core: API fingerprint metadata drift detection (#10156), agent-core bridge timeout SSOT (#10108), agent-core bridge typed contract (#10153), `codex_cli` MCP omission WARN dedup (#10100), suppress repeated omission warnings (#10109).
 - Runtime: declarative `fallback_runtime` for single-provider profiles (life-support escalation) (#10157).
-- Telemetry: dedupe websocket delivery schema (#10151), legacy degenerate row scrub at init (#10095), heuristic-theatre retired scrape backend migration follow-up (#10044).
+- Telemetry: legacy degenerate row scrub at init (#10095), heuristic-theatre retired scrape backend migration follow-up (#10044).
 - Governance: auto-approve `masc_transition` + `masc_board_post` for autonomous flow (#10148), default judge timeout raised to 180s (#10132), anti-rationalization gate-2 demoted to LLM advisory (#10116).
 - Filesystem: `save_file_atomic` orphan boot sweep (#10131), test-executable HOME guard (#10085).
 - Board/workspace: keeper actor identity unified (#10133), original vote timestamp persisted across flush (#10093), fixture-vote quarantine (#10079).
@@ -29711,7 +29671,6 @@ Aggregate of 185 commits since v0.14.0 (26 feat / 93 fix / 30 perf-refactor-obs-
 - Dashboard SSOT: keeper display source unified (#10084).
 - PR automation: draft guard skip for owner-authored PRs (#10143).
 - CDAL gate: dormancy diagnostics + ledger health surface (#10118).
-- WS perf: dashboard delta gating on client `bufferedAmount` (#10104).
 
 ### Performance
 - Slice-aware fanout: Phase 1 slice index bookkeeping (#10155), Phase 2 fanout gate (#10160). Keeper supervisor sweep liveness counter + age gauge (#10126), dashboard delta gating on client `bufferedAmount` (#10104).
@@ -29723,7 +29682,6 @@ Aggregate of 185 commits since v0.14.0 (26 feat / 93 fix / 30 perf-refactor-obs-
 ### Chore
 - agent_core-pin refresh to `main@bbe5e6b0` (`v0.174.0`) for agent_core usage accounting (#1186); dependency floor remains `agent_sdk >= 0.174.0`.
 - agent_core-pin bump to agent_sdk v0.173.0 (#10149) with version-floor synchronisation.
-- RFC documentation: WS slice-indexed fanout design (#10119).
 
 ## [0.14.0] - 2026-04-24
 
@@ -30462,7 +30420,7 @@ belong to this release.
   - Dead `mission-cards` barrel removed (no importers, `SummaryStat` unreferenced) (#7991).
 
 - **Spec / docs / tooling.**
-  - RFC-0004: OCaml ↔ TS shared contract (SSE + gRPC-web) (#7999).
+  - RFC-0004: OCaml ↔ TS shared SSE contract (#7999).
   - Spec §7/§8/§10 type sections retired (checkpoint / context_budget / message_schema purged) (#7997).
   - Capsule Execution Plan Slices A–C marked historical (team_session retired) (#7984).
   - agent_core pin bumped to `0.155.1` + compat fixes (#7993).
@@ -30942,8 +30900,7 @@ had the full Phase 2 release to migrate.
 - Clickable links from retired scrape backend labels: `keeper=` labels navigate to
   keeper detail, `tool_name=` labels navigate to tool-quality with
   highlight-and-scroll of the matching row (#7017).
-- Agent + Transport metric categories — recategorize `masc_agent_*`,
-  `masc_grpc_*`, `masc_ws_*` that previously fell into Other (#7017).
+- Recategorize `masc_agent_*` metrics that previously fell into Other (#7017).
 - RFC-0003 Keeper Composite Lifecycle docs + TLA+ spec with buggy variants
   (runtime, compaction, recovery) for regression-style verification (#7020).
 
@@ -31141,8 +31098,6 @@ had the full Phase 2 release to migrate.
 - Keeper: enforce base path SSOT for playgrounds (#6548)
 - Keeper: fix startup base path and cwd defaults (#6546)
 - Keeper: fix channel gate ack leak (#6545)
-- gRPC: guarantee cleanup on heartbeat fiber exit paths (#6524)
-- gRPC: guarantee typed_stream close on subscribe fiber exit paths (#6529)
 - Worktree: remove server-root fallback from worktree_create_r (#6542)
 - Config: align config truth with runtime paths (#6503)
 - CI: clean log noise and TLA workflow (#6505)
@@ -31173,7 +31128,7 @@ had the full Phase 2 release to migrate.
 - Goal-janitor: surface write_meta Error instead of ignoring (#6513)
 - Board: log vote/vote_comment errors instead of silent drop (#6463)
 - Backend: detect partial writes in atomic_increment and atomic_update (#6480)
-- Transport: surface WS and WebRTC send failures in server bootstrap (#6517)
+- Transport: surface WebRTC send failures in server bootstrap (#6517)
 - Eio: wrap oas_sse_bridge + rate_limit cleanup fibers with exception loggers (#6519)
 - Dashboard: restore control surface routing (#6490, #6523)
 - Dashboard: standardize error display to CSS variable color scheme (#6494)

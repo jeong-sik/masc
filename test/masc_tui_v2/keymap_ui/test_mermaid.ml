@@ -501,6 +501,128 @@ let test_box_labels_draw_line_breaks () =
    | Error (Mermaid.Parse_error { line; what }) -> Alcotest.failf "line %d: %s" line what
    | Error (Mermaid.Too_wide { cells; cols; _ }) -> Alcotest.failf "%d cells in %d cols" cells cols)
 
+let find_col needle row =
+  let n = String.length needle and h = String.length row in
+  let rec go i =
+    if i + n > h then None
+    else if String.sub row i n = needle then
+      Some (Grapheme.display_width (String.sub row 0 i))
+    else go (i + 1)
+  in
+  go 0
+
+let find_pos needle rows =
+  let rec go r = function
+    | [] -> None
+    | row :: rest -> (
+        match find_col needle row with
+        | Some c -> Some (r, c)
+        | None -> go (r + 1) rest)
+  in
+  go 0 rows
+
+let test_fan_out_edge_labels () =
+  (* Top-down fan-out with narrow target boxes and long branch labels:
+     each label pairs unambiguously with its own exclusive destination branch *)
+  let td_fanout =
+    "flowchart TD\n\
+     A[Root] -->|first_branch| B[Left]\n\
+     A -->|second_branch| C[Right]"
+  in
+  let td_rows = render ~cols:80 td_fanout in
+  Alcotest.(check bool) "TD fan-out fits 80 cols" true (rows_fit 80 td_rows);
+  (match
+     ( find_pos "first_branch" td_rows,
+       find_pos "second_branch" td_rows,
+       find_pos "Left" td_rows,
+       find_pos "Right" td_rows )
+   with
+   | Some (r1, c1), Some (r2, c2), Some (rl, cl), Some (rr, cr) ->
+       Alcotest.(check int) "TD fan-out labels sit on the same dest label row" r1 r2;
+       Alcotest.(check bool) "TD labels sit directly above their target boxes" true
+         (r1 < rl && rl = rr);
+       Alcotest.(check bool) "first_branch pairs with Left and second_branch with Right" true
+         (cl < c1 && c1 < cr && cr < c2)
+   | _ -> Alcotest.fail "expected both fan-out labels and target boxes in TD rows");
+  check_traced_rows td_fanout 80;
+  (* Left-right fan-out preserves branch-to-label pairing *)
+  let lr_fanout =
+    "flowchart LR\n\
+     A[Root] -->|alpha| B[Top]\n\
+     A -->|beta| C[Bottom]"
+  in
+  let lr_rows = render ~cols:80 lr_fanout in
+  Alcotest.(check bool) "LR fan-out fits 80 cols" true (rows_fit 80 lr_rows);
+  (match
+     ( find_pos "alpha" lr_rows,
+       find_pos "Top" lr_rows,
+       find_pos "beta" lr_rows,
+       find_pos "Bottom" lr_rows )
+   with
+   | Some (ra, _), Some (rt, _), Some (rb, _), Some (rbot, _) ->
+       Alcotest.(check bool) "alpha pairs with Top and beta with Bottom" true
+         (ra < rt && rt < rb && rb < rbot)
+   | _ -> Alcotest.fail "expected both LR fan-out labels and target boxes");
+  check_traced_rows lr_fanout 80;
+  (* Diamond fan-out + fan-in: top fan-out targets have exclusive in_degree=1,
+     bottom fan-in sources have single outgoing labels -> all 4 unambiguous *)
+  let diamond =
+    "flowchart TD\n\
+     A[Start] -->|left_leg| B[MidL]\n\
+     A -->|right_leg| C[MidR]\n\
+     B -->|merge_l| D[End]\n\
+     C -->|merge_r| D"
+  in
+  let d_rows = render ~cols:100 diamond in
+  let d_joined = String.concat "\n" d_rows in
+  Alcotest.(check bool) "diamond renders all 4 edge labels" true
+    (contains "left_leg" d_joined && contains "right_leg" d_joined
+    && contains "merge_l" d_joined && contains "merge_r" d_joined);
+  check_traced_rows diamond 100;
+  (* Ambiguous fan-out targeting a shared in_degree > 1 destination MUST be
+     refused identically in traced and plain modes so callers show raw Mermaid *)
+  let shared_target_cases =
+    [
+      "flowchart TD\n\
+       A[Src1] -->|from_a1| T[Shared]\n\
+       A -->|from_a2| U[OnlyA]\n\
+       B[Src2] -->|from_b1| T\n\
+       B -->|from_b2| V[OnlyB]";
+      "flowchart TD\n\
+       A[Src1] -->|yes| T[Shared]\n\
+       A -->|no| U[OnlyA]\n\
+       B[Src2] --> T";
+    ]
+  in
+  List.iter
+    (fun src ->
+      match
+        ( Mermaid.render_with_source_labels ~cols:120 src,
+          Mermaid.render ~cols:120 src )
+      with
+      | Error (Mermaid.Unsupported _ as traced), Error (Mermaid.Unsupported _ as plain) ->
+          Alcotest.(check bool) "shared-target fan-out refusal agrees in traced and plain"
+            true (traced = plain)
+      | _ ->
+          Alcotest.failf
+            "expected Unsupported refusal for ambiguous shared-target fan-out:\n%s" src)
+    shared_target_cases;
+  (* Regression guard: non-overlapping single-labeled-edge TD graph with an
+     uninvolved leaf sibling MUST NOT widen beyond its original 37-col width *)
+  let leaf_sibling_src =
+    "flowchart TD\n\
+     R[Start] --> A[Check]\n\
+     R --> B[Done]\n\
+     A -->|retry with a longer explanation| C[Next]"
+  in
+  let leaf_rows = render ~cols:40 leaf_sibling_src in
+  Alcotest.(check bool) "leaf-sibling TD graph fits cols=40 without needless widening" true
+    (rows_fit 40 leaf_rows);
+  let leaf_joined = String.concat "\n" leaf_rows in
+  Alcotest.(check bool) "leaf-sibling TD graph preserves full edge label" true
+    (contains "retry with a longer explanation" leaf_joined);
+  check_traced_rows leaf_sibling_src 40
+
 let () =
   Alcotest.run "masc_tui_v2_mermaid"
     [
@@ -524,5 +646,7 @@ let () =
             `Quick test_render_adaptive_lr_to_td_fallback;
           Alcotest.test_case "a box label draws each <br/> line on its own row" `Quick
             test_box_labels_draw_line_breaks;
+          Alcotest.test_case "fan-out edge labels route to destination branches without overlap"
+            `Quick test_fan_out_edge_labels;
         ] );
     ]

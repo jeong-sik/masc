@@ -225,7 +225,9 @@ type snapshot_message =
 
 val messages_snapshot : ?timestamp:float -> snapshot_message list -> event
 (** [MESSAGES_SNAPSHOT]: the whole conversation, in order. A 1.0 client
-    replaces its messages with it, so a message left out is removed. *)
+    replaces its messages with it and drops the ones it lacks;
+    [@ag-ui/client] 1.0.5 keeps its reasoning messages, which a snapshot
+    never carries (RFC-agui-1-0-conformance D3 「reasoning」). *)
 
 val tool_call_args_replaced :
   ?timestamp:float -> thread_id:string -> tool_call -> snapshot:string -> event

@@ -35,7 +35,9 @@ let describe : Ag_ui.snapshot_message -> string * string * string = function
 
 let described = Alcotest.(list (triple string string string))
 
-let row ~id ~role ?tool_call_name ?delivery_provenance content : Store.chat_message =
+let row ~id ~role ?tool_call_name ?delivery_provenance ?approval_lifecycle content
+  : Store.chat_message
+  =
   { id
   ; role
   ; content
@@ -55,8 +57,10 @@ let row ~id ~role ?tool_call_name ?delivery_provenance content : Store.chat_mess
   ; turn_ref = None
   ; failure_kind = None
   ; stream_lifecycle = None
-  ; approval_lifecycle = None
+  ; approval_lifecycle
   ; delivery_provenance
+  ; disposition = Conversation
+  ; passive_quote = None
   }
 ;;
 
@@ -111,17 +115,26 @@ let test_rows_without_a_message_are_left_out () =
     in
     { delivery_key = Operation key; transcript_slot = Autonomous_input_binding [] }
   in
+  let approval : Store.approval_lifecycle =
+    { approval_id = "approval-1"
+    ; tool_name = Some "masc_exec"
+    ; phase = Approval_requested
+    ; artifact_ref = None
+    ; call_summary = None
+    }
+  in
   [ row ~id:"r1" ~role:User "hi"
   ; row ~id:"r2" ~role:Request_failure "The provider refused."
   ; row ~id:"r3" ~role:Assistant ~delivery_provenance:internal "bookkeeping"
   ; row ~id:"r4" ~role:Tool "{}"
   ; row ~id:"r5" ~role:System "Keeper resumed."
   ; row ~id:"r6" ~role:Assistant ""
+  ; row ~id:"r7" ~role:System ~approval_lifecycle:approval ""
+  ; row ~id:"r8" ~role:User ""
   ]
   |> Snapshot.messages_of_rows
   |> List.map describe
-  |> Alcotest.check described "messages"
-       [ "user", "r1", "hi"; "system", "r5", "Keeper resumed."; "assistant", "r6", "" ]
+  |> Alcotest.check described "messages" [ "user", "r1", "hi"; "system", "r5", "Keeper resumed." ]
 ;;
 
 let () =

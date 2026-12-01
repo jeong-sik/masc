@@ -457,10 +457,10 @@ related: []
 
 | 행 | 메시지 |
 |---|---|
-| `User` | user. content 는 글이다. 첨부는 첫 버전에서 넣지 않는다 |
-| `Assistant` | assistant. content 는 행의 글이다 |
+| `User` | user. content 는 글이다. 첨부는 첫 버전에서 넣지 않는다. 글이 빈 행(첨부만 보낸 메시지)은 넣지 않는다 |
+| `Assistant` | assistant. content 는 행의 글이다. 글이 빈 행은 넣지 않는다 |
 | `Tool` | assistant 의 `toolCalls` 하나. 메시지 id 와 tool call id 는 모두 행 id 다(provider id 는 D2 처럼 id 로 쓰지 않는다). 함수 이름은 행의 `tool_call_name`(읽을 때 빈 값을 거절함), 인자는 행의 content 다. 결과(`ToolMessage`)는 Q2 전까지 넣지 않는다 |
-| `System` | system |
+| `System` | system. 승인 단계 행(`approval_lifecycle` 이 있는 행)은 넣지 않는다. 글이 비어 있고 승인 내용은 typed field 로만 있으며, 1.0 클라이언트는 승인하지 않는다(「못 하는 것」) |
 | `Request_failure` | 넣지 않는다. 1.0 메시지에 실패 자리가 없고, 지금 run 의 실패는 `RUN_ERROR` 가 알린다 |
 
 - snapshot 의 id 는 모두 masc 가 정한다(정함 2026-12-01 운영자). 행 id 를 쓰고, 행이 아직 없는 이 operation 의 user 메시지는 operation id 를 쓴다. 클라이언트 id 와 live id 는 쓰지 않는다.

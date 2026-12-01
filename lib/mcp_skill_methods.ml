@@ -66,7 +66,7 @@ let refusal ~id ~reason ?(data = []) message =
     ]
 
 type availability =
-  | Ready of SS.t
+  | Ready of { base_path : string; snapshot : SS.t }
   | Not_registered
   | Uninitialized
   | Invalid_base_path
@@ -78,46 +78,37 @@ let published_snapshot ~base_path =
   | Ok Some workspace -> (
       match Svc.current_published ~workspace with
       | None -> Uninitialized
-      | Some published -> Ready published.snapshot)
+      | Some { snapshot; config_path = _ } ->
+        Ready { base_path = Svc.workspace_base_path workspace; snapshot })
 
-(* The file address is exposed relative to the workspace. A package that
-   lives outside the workspace gets no address rather than a host path —
-   the same boundary the snapshot's public projection draws. *)
-let relative_skill_file ~base_path directory =
-  let prefix = base_path ^ "/" in
-  let prefix_length = String.length prefix in
-  if
-    String.length directory >= prefix_length
-    && String.equal (String.sub directory 0 prefix_length) prefix
-  then
-    Some
-      (String.sub directory prefix_length (String.length directory - prefix_length)
-      ^ "/SKILL.md")
-  else None
+let public_file_path ~base_path path =
+  match Fpath.of_string base_path, Fpath.of_string path with
+  | Ok base, Ok path ->
+    let base = Fpath.rem_empty_seg (Fpath.normalize base) in
+    let path = Fpath.normalize path in
+    (match Fpath.rem_prefix base path with
+     | Some path -> `String (Fpath.to_string path)
+     | None -> `Null)
+  | Error _, (Ok _ | Error _) | Ok _, Error _ -> `Null
 
-(* A scan records each package directory relative to its source root, so both
-   the workspace-relative address and the on-disk file need the resolved
-   source root from the snapshot's own source list. An unresolved source, or
-   one resolved outside the workspace, yields no address — the same boundary
-   the snapshot's public projection draws. *)
-let resolved_entry_directory ~snapshot (entry : SS.entry) =
+(* Use the selected source of this entry in this snapshot. Both the list
+   address and the get read name the same file. *)
+let resolved_entry_file ~snapshot (entry : SS.entry) =
   match List.nth_opt (SS.sources snapshot) entry.source_index with
   | None -> None
   | Some scan -> (
       match scan.source.resolution with
-      | Skill_source_config.Resolved resolved_path ->
-        Some (Filename.concat resolved_path entry.directory)
-      | Skill_source_config.Anchor_unavailable _ -> None
-      | Skill_source_config.Anchor_invalid _ -> None
+      | Skill_source_config.Resolved root ->
+        let directory = Filename.concat root entry.directory in
+        Some (root, Filename.concat directory "SKILL.md")
+      | Skill_source_config.Anchor_unavailable _
+      | Skill_source_config.Anchor_invalid _
       | Skill_source_config.Path_rejected _ -> None)
 
 let entry_metadata_json ~snapshot ~base_path (entry : SS.entry) =
   let path =
-    match
-      Option.bind (resolved_entry_directory ~snapshot entry)
-        (relative_skill_file ~base_path)
-    with
-    | Some relative -> `String relative
+    match resolved_entry_file ~snapshot entry with
+    | Some (_, file) -> public_file_path ~base_path file
     | None -> `Null
   in
   `Assoc
@@ -146,29 +137,6 @@ let handle_list ~base_path ~id snapshot =
         , `String (SS.catalog_revision_to_string (SS.catalog_revision snapshot)) )
       ])
 
-(* Sys_error text embeds the host path (pangyo CR 6119044116), so a rejection
-   message may only keep the errno phrase after the last ": ". Detail without
-   a ": " (the fixed End_of_file phrase) carries no path and is returned as is. *)
-let path_free_reason detail =
-  match String.rindex_opt detail ':' with
-  | Some i when i + 2 <= String.length detail ->
-    String.sub detail (i + 2) (String.length detail - i - 2)
-  | _ -> detail
-
-let read_file_bytes path =
-  try
-    let ic = open_in_bin path in
-    Fun.protect
-      ~finally:(fun () -> close_in_noerr ic)
-      (fun () -> Ok (really_input_string ic (in_channel_length ic)))
-  with
-  | Sys_error message -> Error (path_free_reason message)
-  | End_of_file -> Error "the file ended before its declared length could be read"
-
-let observed_sha256 bytes =
-  Skill_reference.content_revision_to_string
-    (Skill_reference.content_revision_of_source_text bytes)
-
 let string_param fields key =
   match List.assoc_opt key fields with
   | None | Some `Null -> Ok None
@@ -192,116 +160,97 @@ let get_params params =
      | Some _ | None -> Error "params.name must be a non-empty string")
   | Some _ | None -> Error "params must be an object with name"
 
+let serve_verified_entry ~id ~path ~expected_sha256 ~expected_size
+      (entry : SS.entry) (source : Fs_compat.owned_regular_file_prefix) =
+  let observed_size = source.file_size in
+  let pinned_sha256 =
+    Skill_reference.content_revision_to_string entry.content_revision
+  in
+  let stale data =
+    refusal ~id ~reason:Snapshot_stale
+      ~data:
+        ([ "name", `String entry.document.name
+         ; "expectedSha256", `String pinned_sha256
+         ] @ data)
+      (Printf.sprintf
+         "Skill '%s' no longer matches the published snapshot; re-run skills/list after the server refreshes its snapshot"
+         entry.document.name)
+  in
+  if observed_size <> entry.byte_size then
+    stale
+      [ "expectedSize", `Int entry.byte_size
+      ; "observedSize", `Int observed_size
+      ]
+  else
+    let observed = Skill_reference.content_revision_of_source_text source.content in
+    let observed_sha256 = Skill_reference.content_revision_to_string observed in
+    if not (Skill_reference.equal_content_revision entry.content_revision observed) then
+      stale [ "observedSha256", `String observed_sha256 ]
+    else
+      let invalidated data =
+        refusal ~id ~reason:Approval_invalidated
+          ~data:(("name", `String entry.document.name) :: data)
+          (Printf.sprintf
+             "Skill '%s' no longer matches this client's pin; re-run skills/list and re-approve"
+             entry.document.name)
+      in
+      match expected_sha256, expected_size with
+      | Some expected, _ when not (String.equal expected observed_sha256) ->
+        invalidated
+          [ "expectedSha256", `String expected
+          ; "observedSha256", `String observed_sha256
+          ]
+      | _, Some expected when expected <> observed_size ->
+        invalidated [ "expectedSize", `Int expected; "observedSize", `Int observed_size ]
+      | (Some _ | None), (Some _ | None) ->
+        response ~id
+          (`Assoc
+             [ "name", `String entry.document.name
+             ; "packageId",
+               `String (Skill_reference.package_id_to_string entry.identity.package_id)
+             ; "sourceId",
+               `String (Skill_source_config.source_id_to_string entry.identity.source_id)
+             ; "path", path
+             ; "size", `Int observed_size
+             ; "sha256", `String observed_sha256
+             ; "body", `String entry.document.body
+             ])
+
 let handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot =
   match SS.find_effective_by_name snapshot name with
   | None ->
-    refusal ~id ~reason:Unknown_skill ~data:[ ("name", `String name) ]
+    refusal ~id ~reason:Unknown_skill ~data:[ "name", `String name ]
       (Printf.sprintf "Skill '%s' is not in the published skill catalog" name)
-  | Some entry -> (
-      match resolved_entry_directory ~snapshot entry with
-      | None ->
-        refusal ~id ~reason:File_unreadable
-          ~data:[ ("name", `String name) ]
-          (Printf.sprintf
-             "Skill '%s' is published but its source root is no longer resolved"
-             name)
-      | Some directory -> (
-          let file = Filename.concat directory "SKILL.md" in
-          match read_file_bytes file with
-      | Error detail ->
-        let path =
-          match relative_skill_file ~base_path directory with
-          | Some relative -> `String relative
-          | None -> `Null
-        in
-        refusal ~id ~reason:File_unreadable
-          ~data:[ ("name", `String name); ("path", path) ]
-          (Printf.sprintf
-             "Skill '%s' is published but its SKILL.md could not be read: %s"
-             name detail)
-      | Ok bytes -> (
-          let observed_sha256 = observed_sha256 bytes in
-          let observed_size = String.length bytes in
-          let pinned_sha256 =
-            Skill_reference.content_revision_to_string entry.content_revision
-          in
-          (* The published pin decides first: a snapshot whose bytes moved
-             under it serves nothing, whoever pinned what. *)
-          if not (String.equal pinned_sha256 observed_sha256) then
-            refusal ~id ~reason:Snapshot_stale
-              ~data:
-                [ ("name", `String name)
-                ; ("expectedSha256", `String pinned_sha256)
-                ; ("observedSha256", `String observed_sha256)
-                ]
-              (Printf.sprintf
-                 "Skill '%s' file bytes no longer match the published snapshot revision; re-run skills/list after the server refreshes its snapshot"
-                 name)
-          else
-            let sha_matches =
-              match expected_sha256 with
-              | Some pinned -> String.equal pinned observed_sha256
-              | None -> true
-            in
-            let size_matches =
-              match expected_size with
-              | Some pinned -> pinned = observed_size
-              | None -> true
-            in
-            if not sha_matches then
-              refusal ~id ~reason:Approval_invalidated
-                ~data:
-                  [ ("name", `String name)
-                  ; ( "expectedSha256"
-                    , `String (Option.value ~default:"" expected_sha256) )
-                  ; ("observedSha256", `String observed_sha256)
-                  ]
-                (Printf.sprintf
-                   "Skill '%s' no longer matches the revision this client pinned; the existing approval is invalidated — re-run skills/list and re-approve"
-                   name)
-            else if not size_matches then
-              refusal ~id ~reason:Approval_invalidated
-                ~data:
-                  [ ("name", `String name)
-                  ; ("expectedSize", `Int (Option.value ~default:0 expected_size))
-                  ; ("observedSize", `Int observed_size)
-                  ]
-                (Printf.sprintf
-                   "Skill '%s' byte size no longer matches what this client pinned; the existing approval is invalidated — re-run skills/list and re-approve"
-                   name)
-            else
-              let path =
-                match relative_skill_file ~base_path directory with
-                | Some relative -> `String relative
-                | None -> `Null
-              in
-              response ~id
-                (`Assoc
-                  [ ("name", `String entry.document.name)
-                  ; ( "packageId"
-                    , `String
-                        (Skill_reference.package_id_to_string entry.identity.package_id) )
-                  ; ( "sourceId"
-                    , `String
-                        (Skill_source_config.source_id_to_string
-                           entry.identity.source_id) )
-                  ; ("path", path)
-                  ; ("size", `Int observed_size)
-                  ; ("sha256", `String observed_sha256)
-                  ; ("body", `String entry.document.body) ]))))
+  | Some entry ->
+    match resolved_entry_file ~snapshot entry with
+    | None ->
+      refusal ~id ~reason:File_unreadable ~data:[ "name", `String name ]
+        (Printf.sprintf "Skill '%s' has no resolved source in this snapshot" name)
+    | Some (root, file) ->
+      let path = public_file_path ~base_path file in
+      (match
+         Fs_compat.load_owned_regular_file_prefix
+           ~ownership_root:root ~max_bytes:entry.byte_size file
+       with
+       | Error _ | Ok None ->
+         refusal ~id ~reason:File_unreadable
+           ~data:[ "name", `String name; "path", path ]
+           (Printf.sprintf "Skill '%s' is published but its SKILL.md could not be read" name)
+       | Ok (Some source) ->
+         serve_verified_entry ~id ~path ~expected_sha256 ~expected_size entry source)
 
 let handle ~base_path ~id method_ params =
   match published_snapshot ~base_path with
   | Invalid_base_path ->
     refusal ~id ~reason:Snapshot_unavailable
-      (Printf.sprintf "No skill snapshot workspace exists for base path '%s'" base_path)
+      "The skill snapshot workspace could not be resolved"
   | Not_registered ->
     refusal ~id ~reason:Snapshot_unavailable
-      (Printf.sprintf "No skill snapshot has been registered for base path '%s'" base_path)
+      "No skill snapshot has been registered for this workspace"
   | Uninitialized ->
     refusal ~id ~reason:Snapshot_unavailable
-      (Printf.sprintf "The skill snapshot for base path '%s' has not been published yet" base_path)
-  | Ready snapshot -> (
+      "The skill snapshot for this workspace has not been published yet"
+  | Ready { base_path; snapshot } -> (
       match method_ with
       | List -> handle_list ~base_path ~id snapshot
       | Get -> (

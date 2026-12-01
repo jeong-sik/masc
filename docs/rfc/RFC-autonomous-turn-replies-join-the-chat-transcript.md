@@ -22,7 +22,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 - 자율 턴의 답은 게시 도구를 쓰지 않으면 어느 화면에도 나오지 않는다. 대시보드·TUI·네이티브 앱 RFC 가 모두 페이지 API 만 읽는데, 페이지 API 는 자율 턴을 싣지 않는다.
 - 자율 턴의 최종 판정이 나면 대화 저장소에 답 행이나 실패 행 하나를 쓴다. 쓰는 자리는 판정 한 곳이고, 갈래마다 쓸지 말지를 표로 정한다(D1, D2). 배달 키는 이미 있는 `Autonomous_turn turn_ref`, 자리는 `Terminal_result`·`Settled_failure` 다. 그러면 저장소 하나가 직접 대화와 자율 턴을 일어난 순서대로 담고, 페이지 API·커서·캐시·신호는 그대로 둔 채 자율 턴을 싣는다.
-- 대화 저장소는 모델 입력이기도 하다. 새 답 행은 대화 창과 Librarian 수집에서 뺀다. 모델이 보는 내용은 바뀌지 않는다.
+- 대화 저장소는 모델 입력이기도 하다. 새 행은 대화 창과 Librarian 수집에서 뺀다. 모델이 보는 행의 종류는 바뀌지 않는다. 새 행이 4 MiB 창의 바이트를 차지하므로 창이 덮는 기간은 줄어든다(D4).
 - 읽을 때 두 저장소를 섞던 길(전체 기록 API, `Keeper_autonomous_turn_source`)은 부르는 곳이 없으므로 지운다.
 
 ## 1. 운영자 결정 (2026-12-01)
@@ -66,7 +66,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 ### 2.4 대화 저장소는 모델 입력이기도 하다
 
 - 직접 턴 프롬프트의 "최근 대화"는 대화 창의 assistant 행을 배달 키와 상관없이 담는다(`keeper_world_observation_message_scope.ml:122`).
-- 대화 창은 user·assistant·request_failure 100행이다(`keeper_chat_store_history_window.ml:18`). 5분마다 도는 Keeper 의 답 행이 들어가면 약 8시간 만에 사람과의 대화가 창 밖으로 밀린다.
+- 대화 창은 user·assistant·request_failure 100행이다(`keeper_chat_store_history_window.ml:18`). code-reviewer 처럼 하루 572번 답하는 Keeper 의 답 행이 그대로 들어가면 약 4시간 만에 사람과의 대화가 창 밖으로 밀린다.
 - `Keeper_chat_store.load` 를 부르는 제품 코드는 6곳이다. `keeper_world_observation_message_scope.ml`, `keeper_tool_in_process_runtime.ml`(3곳), `keeper_tool_surface_ops.ml`, `keeper_chat_timeline_source.ml` 다. 7번째인 `server_keeper_chat_history_read.ml` 은 D7 에서 지운다.
 - Librarian 은 `Autonomous_turn` 키 행을 대화 거울로 보지 않고 모두 받는다(`librarian_unit_content.ml` `is_chat_only_provenance`). 자율 턴 답은 이미 내부 기록 조각으로 Librarian 에 들어간다.
 
@@ -74,14 +74,17 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 | 항목 | 값 | 출처 |
 |---|---|---|
-| 11-30(KST) 자율 턴 수 | 258 | `code-reviewer.decisions.jsonl`, `channel=scheduled_autonomous` |
-| 11-30 `history.jsonl` 행 | 18 (모두 직접 대화) | 같은 날 `history.internal.jsonl` 의 `internal_assistant` 는 572 |
-| 11-30 `internal_assistant` 본문 | 평균 756자, 합계 422 KB | 턴 중간 메시지 포함, 최종 답의 상한 |
+| 11-30(KST) 예약 채널 자율 턴 수 | 258 | `code-reviewer.decisions.jsonl`, `channel=scheduled_autonomous` |
+| 11-30 글을 남긴 자율 턴 수 | 572 | `history.internal.jsonl` 의 `internal_assistant`, `turn_ref` 마다 정확히 하나 |
+| 11-30 `history.jsonl` 행 | 18 (모두 직접 대화) | 같은 파일 묶음 |
+| 11-30 `internal_assistant` 본문 | 평균 756자, 합계 약 43만 자. JSON 문자열로 적으면 710 KB | 답 행 본문의 상한 |
+| 대화 저장소 `terminal_result` 행의 본문 밖 바이트 | 중앙값 351 B (203행) | 끝 4 MiB, `blocks` 를 뺀 값 |
+| 답 행 바이트 상한(하루) | 약 0.93 MB | 710 KB + 572행 × 351 B. 게시로 끝난 턴(행 없음)까지 센 상한 |
 | 첫 페이지(직접 대화 40행)의 시간 폭 | 11-30 09:40 ~ 12-01 09:06 (약 23시간) | 대화 저장소 끝 400줄 |
 | 보관 중인 raw trace | 200개, 11.9 MB, 평균 61.1 KB | `keepers/code-reviewer/raw-traces/` |
 | 대화 저장소 끝 400줄의 user 행 | 129, 그중 `turn_ref` 있는 행 0, `request_id` 키 98 | 같은 파일 |
 
-대화 창이 읽는 파일 끝 4 MiB 의 내용이다(12-01 측정, 측정 스크립트는 PR 본문). "대화 행"은 본문이 있는 user·assistant 행이다.
+대화 창이 읽는 파일 끝 4 MiB 의 내용이다(12-01 측정, 두 측정 스크립트는 PR 본문). "대화 행"은 본문이 있는 user·assistant 행이다.
 
 | Keeper | 파일 크기 | 끝 4 MiB 가 덮는 기간 | 그 안의 대화 행 | 최근 대화 100행의 바이트·기간 |
 |---|---|---|---|---|
@@ -94,16 +97,33 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 ### D1. 자율 턴은 최종 판정에 따라 답 행을 쓰거나 쓰지 않는다
 
-행은 provider 까지 간 턴만 쓴다. 판별은 `turn_state.degraded_retry_settled` 가 `Some _` 인지로 한다(`keeper_unified_turn.ml:907`). phase gate 에서 끝난 턴(`Turn_cancelled`·`Turn_skipped`, `:1397`)과 권한 검사에서 막힌 턴(`not_dispatched`)은 아무 말도 하지 않았으므로 쓰지 않는다.
+행은 provider 까지 간 턴만 쓴다. "provider 까지 갔다"는 그 턴이 receipt 를 썼다(`Keeper_agent_run_receipt.finalize` 를 지났다)는 뜻으로 정한다.
 
-provider 까지 간 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 모든 갈래를 적고 `_` 로 묶지 않는다.
+- 지금 `turn_state.degraded_retry_settled` 는 이 판별에 쓸 수 없다. provider 전에 끝나는 여섯 출구(context 준비, tool 설정, checkpoint admission, gate evidence, 권한 gate, 소비하지 못한 continuation)도 `not_dispatched` settlement 를 만들고, 그 값도 `Some` 으로 올라간다(`keeper_unified_turn_execution.ml:328-339`, `keeper_agent_result.ml:141`).
+- 그래서 `Keeper_agent_result.turn_settlement` 를 닫힌 합타입으로 바꾼다. `not_dispatched` 의 lane·spend 칸은 늘 빈 값이므로 생성자에서 뺀다.
+
+  ```ocaml
+  type turn_settlement =
+    | Not_dispatched of Agent_core.Error.t
+    | Dispatched of
+        { result : (run_result, Agent_core.Error.t) result
+        ; degraded_retry_applied : Keeper_error_classify.degraded_retry option
+        ; degraded_retry_deferred : Keeper_error_classify.degraded_retry option
+        ; spend : Keeper_turn_spend.attempt list
+        ; settled_start : Keeper_unsettled_spend.settled_start option
+        }
+  ```
+
+- `Not_dispatched` 는 행을 쓰지 않는다. 깨어날 때마다 같은 provider 전 실패가 반복되면 대화가 실패 행으로 찬다. 이 실패는 지금처럼 Keeper 상태와 결정 기록에 남는다. phase gate 에서 끝난 턴(`Turn_cancelled`·`Turn_skipped`, `keeper_unified_turn.ml:1397`)은 settlement 가 없으므로 쓰지 않는다.
+- 이 타입을 읽는 곳은 정의 밖의 `lib/keeper/` 7개 파일이다(`keeper_agent_run`·`keeper_agent_run_receipt`·`keeper_memory_os_recall`·`keeper_turn`·`keeper_unified_turn`·`keeper_unified_turn_execution`·`keeper_unified_turn_types`). 모두 2층에서 같이 고친다.
+
+`Dispatched` 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 모든 갈래를 적고 `_` 로 묶지 않는다.
 
 | 최종 판정 | 대화 저장소 | 이유 |
 |---|---|---|
-| `Ok`, `Visible_reply` | 답 행. 본문은 최종 답 | 지금 어디에도 보이지 않는 경우다. stop reason 이 `InputRequired` 인 턴도 여기로 온다(`keeper_turn_outcome.ml:46`) |
+| `Ok`, `Visible_reply` | 답 행. 본문은 최종 답, 저장하는 `blocks` 는 없다 | 지금 어디에도 보이지 않는 경우다. stop reason 이 `InputRequired` 인 턴도 여기로 온다(`keeper_turn_outcome.ml:46`) |
 | `Ok`, `Terminal_effect_settled` | 쓰지 않는다 | 게시 대상 넷이 모두 그 턴의 `turn_ref` 를 단 행을 이미 썼다(2.2) |
-| `Ok`, `No_visible_reply`, 도구 호출 있음, 승인으로 이어진 턴 아님 | 답 행. 본문은 빈 문자열이고 도구 요약을 `blocks` 로 담는다 | 빈 본문 행은 `blocks` 가 있어야 읽힌다(`keeper_chat_store_line_decode.ml:346`) |
-| `Ok`, `No_visible_reply`, 도구 호출 있음, 승인으로 이어진 턴 | 쓰지 않는다 | 도구 투사가 입력 연결·도구 행을 이미 쓴다(D2). 답 행에 `blocks` 를 또 담으면 도구가 두 번 그려진다 |
+| `Ok`, `No_visible_reply`, 도구 호출 있음 | 상태 행. 본문은 빈 문자열이고 `blocks` 는 `[Status { kind = No_visible_reply }]` 하나다 | 일은 했지만 말은 없던 턴이다. 빈 본문 행은 `blocks` 가 있어야 읽힌다(`keeper_chat_store_line_decode.ml:346`). 도구 기록은 저장하지 않는다(D5). 승인으로 이어진 턴도 같다. 도구 투사가 버려져도 이 행은 남는다 |
 | `Ok`, `No_visible_reply`, 도구 호출 없음 | 쓰지 않는다 | 보일 말도 일도 없다. 본문과 구조 데이터가 모두 빈 행은 그 행이 든 페이지 전체를 `Invalid_row` 로 깨뜨린다 |
 | `Ok`, `Continuation_checkpoint`·`Awaiting_gate_approval` | 쓰지 않는다 | 턴이 이어진다. 이어진 턴이 끝날 때 이 표대로 쓴다 |
 | `Error`, input_required(`EC.is_input_required_error`, `keeper_unified_turn.ml:916`) | 답 행. 본문은 그 질문 | 운영자가 답해야 할 질문이다. 이벤트 버스의 `agent_input_required`(`keeper_event_bridge.ml:314`)는 실시간 신호뿐이고 저장되지 않는다 |
@@ -116,17 +136,19 @@ provider 까지 간 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 
 - 답 행의 출처는 `{ delivery_key = Autonomous_turn turn_ref; transcript_slot = Terminal_result }`, 실패 행은 `transcript_slot = Settled_failure` 다. 출처 색인은 같은 출처의 행을 둘 받지 않으므로 같은 턴을 다시 쓰면 `Already_present` 다.
 - 행의 `ts` 는 판정 시각이다. 그래야 파일 순서와 `ts` 순서가 같다.
 - 행의 `surface` 는 비운다. 어느 채널에도 게시한 말이 아니다.
+- "도구 호출 있음"은 `run_result.tool_calls` 가 비어 있지 않다는 뜻이다(`Keeper_agent_result.tool_call_count`).
 
 ### D2. 쓰는 자리는 최종 판정 한 곳이고, 도구 투사와 따로 쓴다
 
-- 쓰는 자리는 `Keeper_unified_turn` 의 최종 판정(`keeper_unified_turn.ml:915` `match run_result with`) 하나다. 모든 자율 턴의 판정이 여기서 정해진다. 답 본문과 `turn_outcome` 은 이미 `turn_state.degraded_retry_settled` 로 올라온다(`keeper_unified_turn_execution.ml:339`).
+- 쓰는 자리는 `Keeper_unified_turn` 의 최종 판정(`keeper_unified_turn.ml:915` `match run_result with`) 하나다. 모든 자율 턴의 판정이 여기서 정해진다. 답 본문, `turn_outcome`, 도구 호출 목록은 이미 `turn_state.degraded_retry_settled` 의 settlement 로 올라온다(`keeper_unified_turn_execution.ml:339`). D1 의 합타입으로 바꾼 뒤에는 `Dispatched` 일 때만 쓴다.
 - 판정을 행으로 바꾸는 함수는 D1 표를 그대로 옮긴 전체 함수다. 결과는 닫힌 합타입이다.
 
   ```ocaml
   type autonomous_reply =
-    | Reply of { text : string }            (* Terminal_result, assistant *)
-    | Tools_only of { blocks : block list } (* Terminal_result, assistant, 본문 "" *)
-    | Failure of { summary : string }       (* Settled_failure, request_failure *)
+    | Reply of { text : string }  (* Terminal_result, assistant, blocks 없음 *)
+    | No_reply_after_tools         (* Terminal_result, assistant, 본문 "",
+                                      blocks = [Status { kind = No_visible_reply }] *)
+    | Failure of { summary : string } (* Settled_failure, request_failure *)
 
   (* verdict 는 D1 표의 왼쪽 열을 담는 1층의 닫힌 타입이다 *)
   val reply_of_verdict : verdict -> autonomous_reply option
@@ -134,7 +156,7 @@ provider 까지 간 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 
 
 - 쓰기는 한 줄 쓰기 `append_line_once` 로 한다(D3). 새로 붙은 행(`Appended`)이면 `announce_if_appended` 가 `keeper_chat_appended` 를 한 번 낸다. 이미 있던 행(`Already_present`)이면 내지 않는다. TurnRecord 를 쓸 때 내던 자율 턴용 신호(`keeper_turn_record_writer.ml:76`)는 지운다. 남겨 두면 행이 생기기 전에 신호가 가고, 답 행이 있는 턴은 신호가 두 번 간다.
 - 도구 투사는 지금처럼 승인으로 이어진 턴에서만 돈다(`Hitl_approved` 가 있을 때만 `tool_projection = Some _`, `keeper_unified_turn_execution.ml:171-178`). 답 행 쓰기는 투사 결과와 상관없다. 투사가 `Mapping_rejected`·`Input_binding_unavailable`·`Append_failed` 로 버려져도 잃는 것은 도구 행뿐이다. 그 경고 로그(`:578`)는 지금 그대로다.
-- 승인 없이 도는 보통 턴은 도구 행을 따로 쓰지 않는다. 도구 요약은 답 행의 `blocks` 에 담는다(D1). 입력 연결 행은 gate 가 준비한 입력이 있어야 만들 수 있는데, 보통 턴에는 그 입력이 없다. 턴 하나에 행 하나면 대화 창 계산(D4)도 단순하다.
+- 승인 없이 도는 보통 턴은 도구 행을 따로 쓰지 않는다. 입력 연결 행은 gate 가 준비한 입력이 있어야 만들 수 있는데, 보통 턴에는 그 입력이 없다. 도구 기록은 D5 대로 페이지 렌더가 붙인다. 턴 하나에 행 하나면 대화 창 계산(D4)도 단순하다.
 - 쓰기가 실패하면 저장소가 `report_store_failure` 로 실패를 남긴다(이미 있는 경로). 턴의 판정은 바꾸지 않는다. 턴은 이미 일어났고 TurnRecord 와 내부 기록에 남아 있다. 화면에서는 그 턴이 빠진다.
 - TurnRecord 를 쓴 뒤 판정에 닿기 전에 서버가 죽으면 그 턴의 답 행은 영영 없다. 되살리는 읽기 경로는 D7 에서 지운다. 이 빈칸은 서버가 죽은 시점에만 생기므로 받아들인다.
 
@@ -173,23 +195,29 @@ provider 까지 간 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 
   | code-reviewer-brother | 약 3.3 MB |
   | context-reviewer | 약 5.6 MB |
 
-- code-reviewer 의 자율 답은 11-30 기준 하루 422 KB 이하다(3장, 턴 중간 메시지까지 센 상한). 한계까지 약 3배 여유가 있다.
+- code-reviewer 의 답 행은 11-30 기준 하루 약 0.93 MB 이하다(3장, 본문과 행 메타데이터를 합친 행 바이트). 답 행은 도구 기록을 저장하지 않으므로(D5) 이 값이 행 바이트의 상한이다. 한계 1.24 MB 까지 약 1.3배 여유다. 다른 세 Keeper 의 자율 답 양은 재지 않았다.
+- 한계를 넘으면 최근 대화 100행 가운데 오래된 쪽이 창 밖으로 밀려 모델 입력에서 빠진다. 지금 도구 행이 창을 차지해 생기는 일과 같은 종류다. 여유가 얇으므로 8장에 열린 질문으로 둔다.
 - 4 MiB 를 넘어 직접 대화 행이 빠지면 `has_more` 가 이미 `true` 다(`from > 0 || evicted`). 지금도 파일이 17~55 MB 라 이 표시는 늘 켜져 있다.
 - 행 수를 셀 때까지 파일을 거슬러 읽는 방식은 고르지 않는다. 턴마다 최대 55 MB 를 읽게 된다.
 
 **`keeper_surface_read`.** 이 도구는 대화 저장소 페이지를 행 수 한도(최대 100, `Keeper_surface_read.max_limit`)로 자른 뒤 lane 으로 거른다(`keeper_surface_read.ml:166`). 답 행은 `surface` 가 비어 있으므로 어느 lane 으로 읽어도 나오지 않는다(`:171`). 일부러 빼는 것이고, 코드는 바꾸지 않는다.
 
-- 대가: 답 행도 도구 행처럼 페이지 자리를 차지한다. code-reviewer 의 끝 4 MiB 는 하루 약 356행이다. 답 행이 하루 최대 258행 붙으면 100행 페이지가 덮는 기간은 약 0.28일에서 약 0.16일로 준다. 모델은 `has_more`·`next_cursor` 로 더 읽는다.
+- 대가: 답 행도 도구 행처럼 페이지 자리를 차지한다. code-reviewer 의 끝 4 MiB 는 하루 약 356행이다. 답 행이 하루 최대 572행 붙으면 100행 페이지가 덮는 기간은 약 6.7시간에서 약 2.6시간으로 준다. 모델은 `has_more`·`next_cursor` 로 더 읽는다.
 - lane 으로 먼저 거른 뒤 한도를 적용하는 변경은 도구 행에도 걸린 지금 동작이라 이 RFC 에 넣지 않는다(6장).
+
+**대기 메시지.** `load_observation` 색인은 말이 있는 assistant 행의 `turn_ref` 와 배달 키를 "답함"으로 센다(`keeper_chat_observation_index.ml:75-122`). 대기 목록은 user 행만 보고, 같은 `turn_ref` 나 같은 배달 키의 user 행이 있을 때만 지워진다. 자율 턴 답 행은 `Autonomous_turn` 키이고 그 `turn_ref` 를 가진 user 행이 없으므로 사람의 대기 메시지를 지우지 않는다. 1층 시험으로 고정한다.
 
 **Librarian.** `(Autonomous_turn _, Terminal_result | Settled_failure)` 행을 받지 않는다(`librarian_unit_content.ml` `is_chat_only_provenance`). 같은 답이 내부 기록 조각으로 이미 들어온다.
 
-이 셋은 답 행을 쓰기 전에 들어가야 한다. 그래서 1층에 둔다.
+대화 창·Librarian 의 제외는 답 행을 쓰기 전에 들어가야 한다. 그래서 1층에 둔다.
 
-### D5. 도구 기록
+### D5. 도구 기록의 출처는 페이지 렌더 하나다
 
-- 본문이 있는 답 행에는 페이지 렌더가 `turn_ref` 로 도구 기록을 붙인다(`keeper_chat_store_turn_transcript.ml:9`). 출처는 trace id 마다 최근 500줄의 trajectory 다(`Server_dashboard_http_keeper_read_limits`). 그보다 오래된 턴은 답 본문만 보인다.
-- 도구만 쓴 턴의 행은 D1 대로 도구 기록을 `blocks` 로 들고 있다.
+- 자율 턴 행은 도구 기록(`Trace` 블록)을 저장하지 않는다. 페이지 렌더가 `turn_ref` 로 trajectory 에서 `Trace` 블록을 붙인다(`keeper_chat_store_turn_transcript.ml:9`, `keeper_chat_projection.ml:81-90`). 렌더는 본문을 보지 않고 모든 `Assistant`·`Request_failure` 행에 붙이므로, 저장까지 하면 같은 도구가 두 번 실린다.
+- 직접 대화의 답 행도 같다. 저장하는 `blocks` 는 본문 블록·미디어·`Status` 뿐이고(`server_routes_http_keeper_stream.ml:1277` `persisted_reply_blocks`), 도구 기록은 렌더가 붙인다.
+- trajectory 출처는 trace id 마다 최근 500줄이다(`Server_dashboard_http_keeper_read_limits`). 그보다 오래된 턴은 답 행이면 본문만, 상태 행이면 "답 없이 끝남" 상태만 보인다.
+- 상태 행의 `Status` 블록에 쓸 `Keeper_chat_blocks.status_kind` 생성자 `No_visible_reply` 를 더한다. 지금은 `Continuation_checkpoint`·`Awaiting_gate_approval` 둘뿐이다. 이 값은 대화 저장소와 이벤트 기록이 같이 쓰는 저장 이름(`status_kind_to_label`)이므로, 읽는 쪽(디코드)은 1층에서 먼저 더한다. 그래야 2층 행을 1층 서버가 읽는다.
+- 승인으로 이어진 턴은 도구 행(투사)과 상태 행의 `Trace` 를 같이 갖는다. 직접 대화의 operation 답도 도구 행과 답 행을 같이 쓴다(`server_keeper_operation_transcript.ml` `persist`). 대시보드가 이 조합을 한 번만 그리는지는 3층에서 확인한다.
 
 ### D6. 화면은 자율 턴 답을 직접 대화의 답과 같은 자리, 같은 모양으로 그린다
 
@@ -236,10 +264,12 @@ provider 까지 간 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 
 - 대화 저장소는 보관 한도가 없으므로 자율 턴 답이 오래 남는다.
 - 대가:
   - 주인 규칙을 지키는 네 곳을 고친다(D3).
+  - `turn_settlement` 를 합타입으로 바꾸고 읽는 7개 파일을 고친다(D1).
+  - `status_kind` 에 생성자 하나를 더한다(D5).
   - 모델 입력에서 새 행을 빼는 자리 둘(대화 창, Librarian)을 더한다(D4).
   - 답 행도 4 MiB 창과 `keeper_surface_read` 페이지의 자리를 차지한다. 여유와 줄어드는 폭은 D4 에 셌다.
   - 답 본문이 모델 대화 기록과 대화 저장소 두 곳에 있게 된다. 직접 대화의 답도 이미 두 곳에 있다.
-  - 대화 저장소가 커진다. code-reviewer 는 11-30 기준 하루 258행 이하, 본문 422 KB 이하다.
+  - 대화 저장소가 커진다. code-reviewer 는 11-30 기준 하루 572행 이하, 약 0.93 MB 이하다.
 - #27014(08-05)의 "자율 턴 교환은 대화 저장소에 중복해 쓰지 않는다"는 모델 대화의 연속성에 대한 결정이다. D4 가 모델 입력을 지키므로 그 결정과 부딪히지 않는다.
 
 ## 6. 하지 않는 것
@@ -249,7 +279,8 @@ provider 까지 간 턴은 `run_turn` 의 최종 판정마다 행을 정한다. 
 - 진행 중 카드가 비어 있던 일(11-30 17:57, 미리보기 없이 「자율 턴」 표시만 남음)은 다루지 않는다. 원인을 아직 모른다. 1층 PR 본문의 "남은 것"에 적는다.
 - 대시보드 `mergeLatestHistoryPage` 는 새로 읽은 첫 페이지와 가진 행이 겹치지 않으면 그 사이를 비워 둔다. 지금도 있는 동작이다. 행이 자주 붙는 Keeper 에서 더 자주 생길 수 있으므로 3층 PR 본문의 "남은 것"에 적는다.
 - 직접 대화의 행 모양은 바꾸지 않는다.
-- 취소된 자율 턴과 판정에 닿지 못한 자율 턴은 행을 남기지 않는다(D1). 그 턴은 TurnRecord·receipt 에 남는다.
+- 취소된 자율 턴, provider 전에 끝난 자율 턴(`Not_dispatched`), 판정에 닿지 못한 자율 턴은 행을 남기지 않는다(D1). 앞의 둘은 결정 기록과 Keeper 상태에, 마지막은 TurnRecord 에 남는다.
+- 말도 도구도 없이 끝난 자율 턴은 행을 남기지 않는다(D1).
 - `keeper_surface_read` 가 lane 으로 먼저 거른 뒤 한도를 적용하게 바꾸지 않는다. 도구 행에도 걸린 지금 동작이고, 바꾸려면 페이지 읽기가 행을 해석하며 세어야 한다.
 - 대화 창이 행 수를 채울 때까지 파일을 거슬러 읽게 바꾸지 않는다(D4).
 
@@ -263,14 +294,18 @@ native stack 다섯 층이다. 층마다 자기 changelog 조각을 둔다.
    - 직접 대화 100행 뒤에 답 행 N개를 붙여도 `load` 가 그 100행을 모두 돌려준다. 답 행이 한도에 세어지지 않는다.
    - 답 행이 섞인 페이지를 `keeper_surface_read` 로 읽으면 어느 lane 이든 답 행이 0개이고 `next_cursor` 는 그대로 나온다.
    - `append_line_once` 가 `(Autonomous_turn, Terminal_result)` 를 받고, `(Autonomous_turn, Tool_call _)` 는 지금처럼 거절한다.
+   - `Status { kind = No_visible_reply }` 블록을 가진 행이 엄격 디코드를 지난다.
+   - 사람의 대기 메시지가 있을 때 같은 Keeper 의 자율 답 행을 붙여도 대기 목록이 그대로다.
 2. **쓰기**: D1, D2.
    → 확인:
    - 승인 없이 도구도 안 쓴 `Visible_reply` 턴 하나가 답 행 하나를 쓰고, `keeper_chat_appended` 를 한 번 내고, 페이지에 나온다.
    - D1 표의 갈래마다 행이 표대로 생기거나 생기지 않는다. input_required·rest·deferred lane·lane 없는 실패를 각각 하나씩 시험한다.
-   - 승인으로 이어진 턴에서 도구 투사가 `Projection_dropped` 여도 답 행은 생긴다.
+   - provider 전에 끝난 턴(`Not_dispatched`)은 행을 쓰지 않는다. 권한 gate 거절과 context 준비 실패를 하나씩 시험한다.
+   - 승인으로 이어진 턴에서 도구 투사가 `Projection_dropped` 여도 답 행이나 상태 행은 생긴다.
+   - 도구를 쓴 `Reply` 행과 상태 행의 페이지 응답에 `Trace` 블록이 정확히 하나다.
    - 같은 턴을 두 번 쓰면 `Already_present` 이고 신호는 더 가지 않는다.
 3. **대시보드**: D6 의 대시보드 부분.
-   → 확인(vitest): 도구 없는 자율 턴 답이 기본 보기 설정에서 보이고, 페이지의 행 순서가 그대로 그려진다.
+   → 확인(vitest): 도구 없는 자율 턴 답이 기본 보기 설정에서 보이고, 페이지의 행 순서가 그대로 그려진다. 상태 행이 "답 없이 끝남"으로 그려진다. 도구 행과 `Trace` 를 같이 가진 승인 턴이 도구를 한 번만 그린다.
 4. **TUI**: D6 의 TUI 부분.
    → 확인: 답 행을 받은 저장 상태가 assistant 답을 담는다. 화면 문구는 시험하지 않는다(헌장 `build_and_ci`).
 5. **지우기**: D7.
@@ -278,6 +313,7 @@ native stack 다섯 층이다. 층마다 자기 changelog 조각을 둔다.
 
 ## 8. 열린 질문
 
+- code-reviewer 의 4 MiB 창 여유는 약 1.3배다(D4). 창을 넓히면 턴마다 읽는 양이 는다. 2층을 배포하고 한 주 뒤 같은 스크립트로 실제 행 바이트를 다시 재고, 여유가 1배 밑이면 창을 넓힐지 다시 묻는다.
 - 5분마다 도는 Keeper 는 첫 페이지 40행이 거의 자율 턴으로 찬다. 운영자 결정(1장)대로 그대로 둔다. 배포 뒤 한 주 동안 화면을 보고 다시 묻는다.
 
 ## 부록 A. 독립 검토 (2026-12-01)
@@ -306,3 +342,15 @@ head `29bd4f2` 리뷰의 지적과 반영한 자리다. 지적마다 코드를 �
 | P3 | 게시한 답은 출처가 없어 「자율 턴」 표시가 없다. Slack 을 읽지 않았다 | 맞다. 게시 대상 넷이 모두 출처 없이 쓴다 | 2.2, D6 |
 | P3 | 되돌리기 문장이 두 뜻으로 읽힌다 | 맞다 | D3 끝 문단 |
 | 메모 | #55944 passive 행과의 관계, "대화 창은 직접 대화만 담는다"가 틀렸다 | 맞다. 창에는 연결 채널 user 행과 passive 행도 들어간다 | 1.1, 말의 뜻, D4 |
+
+## 부록 C. PR 리뷰 2회차 (context-reviewer, 2026-12-01)
+
+head `5bd8a06` 리뷰의 지적과 반영한 자리다. 지적마다 코드를 다시 읽어 확인했다.
+
+| 등급 | 지적 | 확인 | 반영 |
+|---|---|---|---|
+| P2 | `degraded_retry_settled = Some _` 는 provider 까지 갔다는 뜻이 아니다. provider 전 출구도 `not_dispatched` 로 `Some` 이 된다 | 맞다(`keeper_unified_turn_execution.ml:328-339`, `keeper_agent_result.ml:141`) | D1 에 `turn_settlement` 합타입(`Not_dispatched` · `Dispatched`), §7 2층 확인 |
+| P2 | `blocks` 규칙이 D1·D2·D5 에서 어긋나고, 렌더가 `Trace` 를 무조건 붙여 저장한 도구가 두 번 실린다 | 맞다(`keeper_chat_projection.ml:81-90`) | D5 에서 도구 기록의 출처를 렌더 하나로 정했다. 도구만 쓴 턴은 `Status { kind = No_visible_reply }` 상태 행이 된다. D1·D2 타입을 맞췄다. §7 2·3층 확인 |
+| P3 | 4 MiB 여유의 단위가 다르다. 422 KB 는 본문 값이다 | 맞다. 422 KB 는 글자 수였고, JSON 문자열 바이트는 710 KB 다. 하루 글을 남긴 자율 턴도 258 이 아니라 572 였다(258 은 예약 채널만) | §3 표에 행 바이트(약 0.93 MB/일)를 더하고 D4 여유를 약 1.3배로 고쳤다. §8 열린 질문 |
+| P3 | 승인으로 이어진 `No_visible_reply` 턴은 투사가 버려지면 흔적이 없다 | 맞다 | 그 턴도 상태 행을 쓰도록 D1 표를 합쳤다 |
+| 권고 | 자율 답 행이 사람의 대기 메시지를 지우지 않는다는 읽기를 남긴다 | 맞다(`keeper_chat_observation_index.ml:75-122`) | D4 「대기 메시지」, §7 1층 확인 |

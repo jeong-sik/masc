@@ -1,0 +1,17 @@
+; The rows a MESSAGES_SNAPSHOT declares (RFC-agui-1-0-conformance D3
+; 「행 → 메시지」): rows the store wrote, read back, and the frame checked
+; against the AG-UI 1.0 schema copy.
+
+(test
+ (name test_keeper_chat_snapshot)
+ (modules test_keeper_chat_snapshot)
+ (deps %{workspace_root}/apps/fixtures/agui-1.0/schema.json)
+ (libraries
+  masc
+  masc.ag_ui
+  masc.server
+  masc.keeper_chat_delivery_identity
+  agui_json_schema
+  alcotest
+  unix
+  yojson))

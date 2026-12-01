@@ -90,7 +90,34 @@ let reactions_of (posts : Board.post list) =
        Error unavailable)
 ;;
 
-let posts config request : response =
+(* The metadata of the attachments in [ids], read together in one system
+   thread. An id that the store does not hold or cannot read has no metadata,
+   so it gets no [attachments] entry, and it goes to the log. *)
+let read_attachment_meta ~base_path ids =
+  let found =
+    match List.sort_uniq String.compare ids with
+    | [] -> []
+    | _ :: _ as ids ->
+      let store = Attachment_store.create ~base_path in
+      Eio_unix.run_in_systhread (fun () ->
+        List.map (fun id -> id, Attachment_store.get_meta store ~id) ids)
+      |> List.filter_map (fun (id, read) ->
+        match read with
+        | Ok (Some meta) -> Some (id, meta)
+        | Ok None ->
+          Log.Server.warn "shared board: attachment %s is not in the store" id;
+          None
+        | Error error ->
+          Log.Server.warn
+            "shared board: attachment %s cannot be read: %s"
+            id
+            (Attachment_store.get_error_to_string error);
+          None)
+  in
+  fun id -> List.assoc_opt id found
+;;
+
+let posts config ~base_path request : response =
   let hearth = trimmed_param request "hearth" in
   let text_query = trimmed_param request "q" in
   let sort_by = board_sort_order_of_request request in
@@ -113,9 +140,12 @@ let posts config request : response =
          Shared_post.of_post config ~reactions:(reactions_for post) post)
       page
   in
+  let attachment_meta =
+    read_attachment_meta ~base_path (List.concat_map Shared_post.attachment_ids shown)
+  in
   ( `OK
   , `Assoc
-      [ "posts", `List (List.map Shared_post.to_yojson shown)
+      [ "posts", `List (List.map (Shared_post.to_yojson ~attachment_meta) shown)
       ; "count", `Int (List.length shown)
       ; "limit", `Int limit
       ; "offset", `Int offset
@@ -155,7 +185,7 @@ let chosen_post config ~post_id =
   | Ok _ -> Error not_found
 ;;
 
-let comments_answer ~shared ~page_request comments : response =
+let comments_answer ~base_path ~shared ~page_request comments : response =
   match
     Board.Comment_page.select
       ~comment_id_of:(fun (comment : Board.comment) ->
@@ -165,10 +195,16 @@ let comments_answer ~shared ~page_request comments : response =
   with
   | Board.Comment_page.Page page ->
     let shown = List.filter_map (Shared_comment.of_comment ~post:shared) page.items in
+    let attachment_meta =
+      read_attachment_meta
+        ~base_path
+        (Shared_post.attachment_ids shared
+         @ List.concat_map Shared_comment.attachment_ids shown)
+    in
     ( `OK
     , `Assoc
-        [ "post", Shared_post.to_yojson shared
-        ; "comments", `List (List.map Shared_comment.to_yojson shown)
+        [ "post", Shared_post.to_yojson ~attachment_meta shared
+        ; "comments", `List (List.map (Shared_comment.to_yojson ~attachment_meta) shown)
         ; ( "comment_page"
           , Board.Comment_page.Position.to_yojson (Board.Comment_page.Position.of_page page) )
         ] )
@@ -182,7 +218,7 @@ let comments_answer ~shared ~page_request comments : response =
     invalid_comment_page "The comment is not in this thread."
 ;;
 
-let post config request ~post_id : response =
+let post config ~base_path request ~post_id : response =
   let* post = chosen_post config ~post_id in
   let* page_request = comment_page_request request in
   let* reactions_for = reactions_of [ post ] in
@@ -194,7 +230,7 @@ let post config request ~post_id : response =
   let* comments =
     Result.map_error of_read_error (Board_dispatch.read_comments ~reader ~post_id)
   in
-  comments_answer ~shared ~page_request comments
+  comments_answer ~base_path ~shared ~page_request comments
 ;;
 
 let hearths config : response =
@@ -262,6 +298,7 @@ let answer state request reqd handle =
 ;;
 
 let id_after ~prefix request = extract_path_param ~prefix (Http.Request.path request)
+let base_path_of state = (Mcp_server.workspace_config state).base_path
 
 let add_routes routes =
   routes
@@ -269,11 +306,12 @@ let add_routes routes =
        permission
        "/api/v1/shared/board/posts"
        (fun state _token_id request reqd ->
-          answer state request reqd (fun config -> posts config request))
+          answer state request reqd (fun config ->
+            posts config ~base_path:(base_path_of state) request))
   |> Server_route.prefix_get permission posts_prefix (fun state _token_id request reqd ->
     answer state request reqd (fun config ->
       match id_after ~prefix:posts_prefix request with
-      | Some post_id -> post config request ~post_id
+      | Some post_id -> post config ~base_path:(base_path_of state) request ~post_id
       | None -> not_found))
   |> Server_route.get
        permission

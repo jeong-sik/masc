@@ -103,12 +103,14 @@ flowchart LR
 - 응답 encoder 는 `Shared_post`, `Shared_page`, `Shared_artifact`, `Shared_attachment` 만 받는다. 이 타입은 고른 것과 원본 값을 받는 함수만 만든다. 거르지 않은 값은 응답에 실을 수 없다.
 - 글의 판정은 visibility 를 하나씩 적는다. `Public`, `Unlisted`, `Internal` 은 hearth 가 목록에 있으면 받고, `Direct` 는 받지 않는다. 목록은 `Anonymous` 읽는 이로도 읽어 `Direct` 를 두 번 막는다.
 - 첨부는 받은 글·댓글의 `attachment_ids` 와 받은 wiki 쪽의 `media_refs` 에 있는 id 만 받는다. 본문을 글자로 뒤지지 않는다.
+- 글·댓글의 `attachments` 는 그 기록의 `attachment_ids` 순서대로, 저장소에서 읽은 `Durable` 첨부의 metadata 다. dashboard 는 `attachment_ids` 만으로는 첨부를 그리지 않아 이 항목이 필요하다. `url` 은 dashboard 안의 상대 경로 `/api/v1/attachments/<id>` 다. `Ephemeral` 첨부는 bytes 경로가 주지 않으므로 항목이 없다. 저장소에 없거나 metadata 를 읽지 못한 id 도 항목이 없고 log 에 남는다. 이런 id 는 `attachment_ids` 에만 남는다.
 - 목록, 검색, 개수는 받은 것만으로 계산한다. 설치 전체를 센 값을 거르지 않고 싣는 칸은 없다.
 
 | 종류 | 싣는 칸 | 싣지 않는 것 |
 |---|---|---|
-| 글 | id, title, body, author, hearth, post_kind, created_at, updated_at, votes_up, votes_down, comment_count, pinned, closed 의 누가·언제, 반응 emoji 와 수, attachment_ids | meta, origin, thread_id, audience, classification_reason, closed 의 successor 와 summary, 반응한 사람 |
-| 댓글 | id, post_id, parent_id, author, body, created_at, 투표 수, attachment_ids | meta, origin |
+| 글 | id, title, body, author, hearth, post_kind, created_at, updated_at, votes_up, votes_down, comment_count, pinned, closed 의 누가·언제, 반응 emoji 와 수, attachment_ids, attachments | meta, origin, thread_id, audience, classification_reason, closed 의 successor 와 summary, 반응한 사람 |
+| 댓글 | id, post_id, parent_id, author, body, created_at, 투표 수, attachment_ids, attachments | meta, origin |
+| 글·댓글의 attachments 항목 | id, url, mime_type, kind, bytes, width, height, filename(basename) | origin, created_by, created_at_unix, retention |
 | sub-board | id, slug, name, description, post_count | owner, members, access |
 | wiki 쪽 | slug, sha256, body_markdown, frontmatter 의 title·revision·tags, media_refs | backlinks, 링크 목록, lint |
 | wiki 목록·검색 | 고른 쪽의 slug·title·summary·revision·tags 와 그 쪽들의 tag 수. 검색 결과는 score·match_tier·snippets 를 더한다 | 읽지 못한 파일, lint, 전체 개수, source·author·created·updated, backlink 수 |
@@ -197,6 +199,7 @@ artifacts = []       # artifact id
 | `CanReadShared` 가 아닌 권한을 요구하는 기존 경로는 모두 `Reader` 를 거절한다 | 등록 경로를 모두 돈다 |
 | 고르지 않은 hearth, sub-board, wiki, artifact 의 내용이 응답에 없다 | 고른 것과 안 고른 것을 함께 둔 fixture 에서 shared 응답 전체를 본다. 고른 본문이 직접 적은 이름은 빼고 센다 |
 | 정한 칸 밖의 값이 없다 | 응답의 칸 이름이 §3.3 표와 같다 |
+| attachments 항목은 그 기록의 Durable 첨부만이다 | Durable·Ephemeral·없는 id 를 함께 단 글·댓글을 읽는다 |
 | `Direct` 는 고른 hearth 에서도 안 보인다 | 같은 fixture |
 | 가리키지 않는 첨부, `/meta`, Ephemeral 은 404 다 | 같은 fixture |
 | 찾지 못했는데 읽지 못한 것이 있으면 503 이고, 고른 것이 없으면 첨부를 읽지 않는다 | Board 원본과 고른 쪽을 각각 깨뜨리고, 깨진 metadata 를 빈 설정으로 묻는다 |
@@ -237,3 +240,4 @@ artifacts = []       # artifact id
 - 2026-12-01: 계정 서버의 wiki relay 를 구현하며 3.5 에 wiki 질문의 query 이름과 검색어·slug 판정을 적었다.
 - 2026-12-01: 원본 첨부 route 의 답을 정리했다. 가리키는 기록을 다 찾아보지 못했으면 404 대신 503 이고, 고른 hearth 와 wiki 쪽이 없으면 첨부를 읽지 않는다. wiki 쪽을 고칠 수 있는 이의 digest 위험을 5 에 더했다.
 - 2026-12-01: 계정 서버의 artifact relay 를 구현하며 3.5 에 revision 과 id 판정, 원본 답의 크기 상한을 적었다.
+- 2026-12-01: shared 글·댓글에 `attachments` 항목을 더했다. dashboard 는 `attachment_ids` 만으로는 첨부를 그리지 않는다.

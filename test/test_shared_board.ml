@@ -56,7 +56,7 @@ let config_of text =
 (* The operator chose the hearth [open]. *)
 let chosen = config_of "[share]\nboard_hearths = [\"open\"]\n"
 
-let create_post ?hearth ?meta_json ~visibility ~title content =
+let create_post ?hearth ?meta_json ?attachment_ids ~visibility ~title content =
   match
     Board_dispatch.create_post
       ~author:"alice"
@@ -66,6 +66,7 @@ let create_post ?hearth ?meta_json ~visibility ~title content =
       ?meta_json
       ~visibility
       ?hearth
+      ?attachment_ids
       ()
   with
   | Ok post -> post
@@ -140,10 +141,34 @@ let id_of (post : Board.post) = Board.Post_id.to_string post.id
 
 let sorted_ids posts = List.sort String.compare (List.map id_of posts)
 
-let add_comment ?parent_id ~post_id ~author content =
-  match Board_dispatch.add_comment ~reader:operator ~post_id ~author ~content ?parent_id () with
+let add_comment ?parent_id ?attachment_ids ~post_id ~author content =
+  match
+    Board_dispatch.add_comment
+      ~reader:operator
+      ~post_id
+      ~author
+      ~content
+      ?parent_id
+      ?attachment_ids
+      ()
+  with
   | Ok comment -> comment
   | Error error -> fail (Board.show_board_error error)
+;;
+
+(* A GIF whose bytes, and so its digest, differ by [marker]. *)
+let put_attachment ?filename ~retention marker =
+  match
+    Attachment_store.put
+      ?filename
+      ~origin:Attachment_store.User_upload
+      ~created_by:"UPLOADER-MARKER"
+      ~retention
+      (Attachment_store.create ~base_path:(Env_config_core.base_path ()))
+      ~bytes:("GIF89a\001\000\001\000\000\000\000;" ^ marker)
+  with
+  | Ok meta -> meta.Attachment_store.id
+  | Error error -> fail (Attachment_store.put_error_to_string error)
 ;;
 
 let comment_id (comment : Board.comment) = Board.Comment_id.to_string comment.id
@@ -180,12 +205,16 @@ let keys json = List.sort String.compare (Yojson.Safe.Util.keys json)
 let list_of name json = to_list (member name json)
 
 let posts_answer ?(query = "") config =
-  Server_shared_board_http.posts config (get ("/api/v1/shared/board/posts" ^ query))
+  Server_shared_board_http.posts
+    config
+    ~base_path:(Env_config_core.base_path ())
+    (get ("/api/v1/shared/board/posts" ^ query))
 ;;
 
 let post_answer ?(query = "") config ~post_id =
   Server_shared_board_http.post
     config
+    ~base_path:(Env_config_core.base_path ())
     (get ("/api/v1/shared/board/posts/" ^ post_id ^ query))
     ~post_id
 ;;
@@ -223,6 +252,7 @@ let post_columns =
     ; "closed"
     ; "reactions"
     ; "attachment_ids"
+    ; "attachments"
     ]
 ;;
 
@@ -237,7 +267,12 @@ let comment_columns =
     ; "votes_up"
     ; "votes_down"
     ; "attachment_ids"
+    ; "attachments"
     ]
+;;
+
+let attachment_columns =
+  sorted [ "id"; "url"; "mime_type"; "kind"; "bytes"; "width"; "height"; "filename" ]
 ;;
 
 let sub_board_columns = sorted [ "id"; "slug"; "name"; "description"; "post_count" ]
@@ -422,6 +457,57 @@ let test_comments_carry_only_the_listed_columns_and_page () =
     (status_of (post_answer ~query:"?comment_offset=x" chosen ~post_id))
 ;;
 
+let entry_ids record =
+  List.map (fun entry -> to_string (member "id" entry)) (list_of "attachments" record)
+;;
+
+let test_a_record_lists_only_the_attachments_the_bytes_route_serves () =
+  let on_post =
+    put_attachment ~filename:"diagram.gif" ~retention:Attachment_store.Durable "post"
+  in
+  let on_comment = put_attachment ~retention:Attachment_store.Durable "comment" in
+  let frame =
+    put_attachment
+      ~retention:(Attachment_store.Ephemeral { keeper = "kp-someone" })
+      "frame"
+  in
+  let missing = "att_" ^ String.make 64 'a' in
+  let post_id =
+    id_of
+      (create_post
+         ~hearth:"open"
+         ~attachment_ids:[ frame; on_post; missing ]
+         ~visibility:Board.Public
+         ~title:"With files"
+         "files")
+  in
+  let (_ : Board.comment) =
+    add_comment ~attachment_ids:[ on_comment ] ~post_id ~author:"bob" "a file"
+  in
+  let json = json_of (post_answer chosen ~post_id) in
+  let post = member "post" json in
+  check
+    (list string)
+    "every id stays"
+    [ frame; on_post; missing ]
+    (List.map to_string (list_of "attachment_ids" post));
+  check (list string) "only the durable one in the store is listed" [ on_post ]
+    (entry_ids post);
+  let entry = List.hd (list_of "attachments" post) in
+  check (list string) "the columns of an attachment" attachment_columns (keys entry);
+  check string "its url on the reader's dashboard" ("/api/v1/attachments/" ^ on_post)
+    (to_string (member "url" entry));
+  check string "its type" "image/gif" (to_string (member "mime_type" entry));
+  check string "its kind" "image" (to_string (member "kind" entry));
+  check string "its name" "diagram.gif" (to_string (member "filename" entry));
+  check (list string) "a comment lists its own" [ on_comment ]
+    (entry_ids (List.hd (list_of "comments" json)));
+  let listed = List.hd (list_of "posts" (json_of (posts_answer chosen))) in
+  check (list string) "the list lists the same" [ on_post ] (entry_ids listed);
+  check bool "who stored them is in no answer" false
+    (contains (Yojson.Safe.to_string json) "UPLOADER-MARKER")
+;;
+
 (* ---- hearths and sub-boards ---- *)
 
 let test_hearths_count_chosen_posts_only () =
@@ -512,6 +598,8 @@ let () =
             (with_board test_a_post_that_is_not_chosen_is_not_found)
         ; test_case "comments carry only the listed columns and page" `Quick
             (with_board test_comments_carry_only_the_listed_columns_and_page)
+        ; test_case "a record lists the attachments the bytes route serves" `Quick
+            (with_board test_a_record_lists_only_the_attachments_the_bytes_route_serves)
         ] )
     ; ( "aggregates"
       , [ test_case "hearths count the chosen posts only" `Quick

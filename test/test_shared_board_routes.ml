@@ -607,6 +607,19 @@ let test_the_answer_holds_the_chosen_hearth_only () =
     "the list shows the chosen post only"
     [ chosen_marker ]
     (titles_of (answer "/api/v1/shared/board/posts").body);
+  let listed_post =
+    (answer "/api/v1/shared/board/posts").body
+    |> Yojson.Safe.from_string
+    |> U.member "posts"
+    |> U.index 0
+  in
+  check
+    (list string)
+    "and its attachment, read from this installation's store"
+    [ installation.chosen_attachment_id ]
+    (U.member "attachments" listed_post
+     |> U.to_list
+     |> List.map (fun entry -> U.to_string (U.member "id" entry)));
   check
     (list string)
     "the hearths name the chosen one only"

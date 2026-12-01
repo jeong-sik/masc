@@ -24,3 +24,24 @@ val lang_of_code : string -> lang option
 
 val equal_lang : lang -> lang -> bool
 val equal : t -> t -> bool
+
+module Common : sig
+  (** Shared bilingual UI terms synchronized with [SPEC.md] §7 and
+      [dashboard/src/lib/copy.ts]. *)
+
+  val working : t
+  val loading : t
+  val empty : t
+  val no_data : t
+  val nothing_to_display : t
+  val select_item : t
+  val retry : t
+  val reload : t
+  val apply : t
+  val cancel : t
+  val close : t
+  val reset_default : t
+  val removed : t
+  val keys_summary : int -> t
+  val items_summary : int -> t
+end

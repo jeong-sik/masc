@@ -325,56 +325,133 @@ let render_top_rail grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         in
         let anchor_pill_st = Typography.anchor ~bg:pill_bg theme in
         let struct_st = Typography.structure ~bg theme in
-        List.iter
-          (fun ws ->
-            let idx = Nav.workspace_index ws in
-            let lbl =
-              short_workspace_label ~lang:model.lang ~compact:use_compact_tabs
-                ws
+        let whisper_st = Typography.whisper ~bg theme in
+        let left_rail_w = Grapheme.display_width left_rail_prefixed in
+        let entries =
+          Array.of_list
+            (List.map
+               (fun ws ->
+                 let idx = Nav.workspace_index ws in
+                 let base_lbl =
+                   short_workspace_label ~lang:model.lang
+                     ~compact:use_compact_tabs ws
+                 in
+                 let ws_locked =
+                   not (Rbac_policy.can_access_workspace model.auth_session ws)
+                 in
+                 let lbl =
+                   if ws_locked then Glyph.to_utf8 Glyph.Locked ^ base_lbl
+                   else base_lbl
+                 in
+                 let active = Nav.equal_workspace ws model.nav.workspace in
+                 let idx_s = ws_idx_label idx in
+                 let w =
+                   if active then
+                     left_rail_w + Grapheme.display_width idx_s
+                     + Grapheme.display_width lbl + 1
+                   else
+                     Grapheme.display_width idx_s + Grapheme.display_width lbl
+                 in
+                 (idx_s, lbl, active, w))
+               Nav.all_workspaces)
+        in
+        let n = Array.length entries in
+        let span_width lo hi =
+          let acc = ref 0 in
+          for i = lo to hi do
+            if i > lo then acc := !acc + tab_gap;
+            let _, _, _, w = entries.(i) in
+            acc := !acc + w
+          done;
+          !acc
+        in
+        let avail = Int.max 0 (Rect.right rect - 1 - !x) in
+        let lo, hi =
+          if n = 0 then (0, -1)
+          else if span_width 0 (n - 1) <= avail then (0, n - 1)
+          else
+            let active_idx =
+              let rec find i =
+                if i >= n then 0
+                else
+                  let _, _, is_act, _ = entries.(i) in
+                  if is_act then i else find (i + 1)
+              in
+              find 0
             in
-            let ws_locked =
-              not (Rbac_policy.can_access_workspace model.auth_session ws)
+            let lo = ref active_idx and hi = ref active_idx in
+            let fits l h =
+              let left_ind = if l > 0 then 2 else 0 in
+              let right_ind = if h < n - 1 then 2 else 0 in
+              left_ind + span_width l h + right_ind <= avail
             in
-            let lbl =
-              if ws_locked then Glyph.to_utf8 Glyph.Locked ^ lbl else lbl
+            let progress = ref true in
+            while !progress do
+              progress := false;
+              if !hi + 1 < n && fits !lo (!hi + 1) then begin
+                incr hi;
+                progress := true
+              end;
+              if !lo - 1 >= 0 && fits (!lo - 1) !hi then begin
+                decr lo;
+                progress := true
+              end
+            done;
+            (!lo, !hi)
+        in
+        if lo > 0 then begin
+          let a =
+            Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style:whisper_st
+              "‹ "
+          in
+          x := !x + a
+        end;
+        for i = lo to hi do
+          let idx_s, lbl, active, _ = entries.(i) in
+          if i > lo then x := !x + tab_gap;
+          if active then begin
+            (* Elevated surface_2 pill + Left_rail accent bar + Bold text_bright
+               with 1-cell inner padding each side — ZERO solid cobalt slab! *)
+            let p0 =
+              Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
+                ~style:accent_pill_st left_rail_prefixed
             in
-            let active = Nav.equal_workspace ws model.nav.workspace in
-            if active then begin
-              (* Elevated surface_2 pill + Left_rail accent bar + Bold text_bright
-                 with 1-cell inner padding each side — ZERO solid cobalt slab! *)
-              let p0 =
-                Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
-                  ~style:accent_pill_st left_rail_prefixed
-              in
-              x := !x + p0;
-              let p1 =
-                Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
-                  ~style:accent_pill_st (ws_idx_label idx)
-              in
-              x := !x + p1;
-              let p2 =
-                Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
-                  ~style:anchor_pill_u_st lbl
-              in
-              x := !x + p2;
-              Cell_grid.put_ascii ~clip:rect grid ~x:!x ~y:rect.y
-                ~style:anchor_pill_st ' ';
-              x := !x + 1 + tab_gap
-            end
-            else begin
-              let d_adv =
-                Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
-                  ~style:sep_style (ws_idx_label idx)
-              in
-              x := !x + d_adv;
-              let l_adv =
-                Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
-                  ~style:struct_st lbl
-              in
-              x := !x + l_adv + tab_gap
-            end)
-          Nav.all_workspaces;
-        !x
+            x := !x + p0;
+            let p1 =
+              Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
+                ~style:accent_pill_st idx_s
+            in
+            x := !x + p1;
+            let p2 =
+              Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
+                ~style:anchor_pill_u_st lbl
+            in
+            x := !x + p2;
+            Cell_grid.put_ascii ~clip:rect grid ~x:!x ~y:rect.y
+              ~style:anchor_pill_st ' ';
+            x := !x + 1
+          end
+          else begin
+            let d_adv =
+              Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
+                ~style:sep_style idx_s
+            in
+            x := !x + d_adv;
+            let l_adv =
+              Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y
+                ~style:struct_st lbl
+            in
+            x := !x + l_adv
+          end
+        done;
+        if hi >= 0 && hi < n - 1 then begin
+          let a =
+            Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style:whisper_st
+              " ›"
+          in
+          x := !x + a
+        end;
+        !x + tab_gap
       end
     in
     (* Build right-aligned telemetry items in display order (left-to-right),

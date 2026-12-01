@@ -502,9 +502,9 @@ let reload_token_of_form = function
   | Form.Next_turn -> Theme.Status_active
   | Form.Restart_required -> Theme.Status_attention
 
-let summarize_structured_json : Yojson.Safe.t -> string = function
-  | `Assoc kvs -> Printf.sprintf "{%d keys}" (List.length kvs)
-  | `List xs -> Printf.sprintf "[%d items]" (List.length xs)
+let summarize_structured_json ~lang : Yojson.Safe.t -> string = function
+  | `Assoc kvs -> Say.resolve lang (Say.Common.keys_summary (List.length kvs))
+  | `List xs -> Say.resolve lang (Say.Common.items_summary (List.length xs))
   | `Bool b -> if b then "true" else "false"
   | `Int n -> Int.to_string n
   | `Intlit s -> s
@@ -512,7 +512,7 @@ let summarize_structured_json : Yojson.Safe.t -> string = function
   | `String s -> Grapheme.truncate_to_width ~max_width:24 s
   | `Null -> "null"
 
-let form_value_of_wire_field (f : Wire_config.schema_field) =
+let form_value_of_wire_field ~lang (f : Wire_config.schema_field) =
   match f.kind with
   | Wire_config.Field_bool -> (
       match f.value with
@@ -600,7 +600,7 @@ let form_value_of_wire_field (f : Wire_config.schema_field) =
       | Wire_config.Val_float x -> Form.Text_val (Printf.sprintf "%g" x)
       | Wire_config.Val_string_list xs -> Form.Text_val (String.concat ", " xs)
       | Wire_config.Val_structured j ->
-          Form.Text_val (summarize_structured_json j)
+          Form.Text_val (summarize_structured_json ~lang j)
       | Wire_config.Val_secret _ -> Form.secret_val ~revealed:false "redacted")
   | Wire_config.Field_string_list -> (
       match f.value with
@@ -616,7 +616,7 @@ let form_value_of_wire_field (f : Wire_config.schema_field) =
   | Wire_config.Field_structured -> (
       match f.value with
       | Wire_config.Val_structured j ->
-          Form.Text_val (summarize_structured_json j)
+          Form.Text_val (summarize_structured_json ~lang j)
       | Wire_config.Val_bool _
       | Wire_config.Val_int _
       | Wire_config.Val_float _
@@ -678,7 +678,7 @@ let tui_board_sort_enum_val (selected_sort : string) =
          (label, Say.literal label))
        Wire_knowledge.all_board_sorts)
 
-let apply_staged_op_to_value ~full_key ~(kind : Wire_config.field_kind)
+let apply_staged_op_to_value ~lang ~full_key ~(kind : Wire_config.field_kind)
     (op : Wire_config.patch_op) =
   match op with
   | Wire_config.Set_bool { value; _ } -> Form.Bool_val value
@@ -686,7 +686,8 @@ let apply_staged_op_to_value ~full_key ~(kind : Wire_config.field_kind)
   | Wire_config.Set_float { value; _ } -> Form.float_val value
   | Wire_config.Set_string_array { values; _ } ->
       Form.Text_val (String.concat ", " values)
-  | Wire_config.Remove_key _ -> Form.Text_val "(removed)"
+  | Wire_config.Remove_key _ ->
+      Form.Text_val ("(" ^ Say.resolve lang Say.Common.removed ^ ")")
   | Wire_config.Set_scalar { value; _ } ->
       if String.equal full_key "tui.theme" then tui_theme_enum_val value
       else if String.equal full_key "tui.language" then
@@ -726,7 +727,7 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
     else if String.equal f.full_key "tui.board_sort" then
       tui_board_sort_enum_val
         (Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by)
-    else form_value_of_wire_field f
+    else form_value_of_wire_field ~lang:m.lang f
   in
   let value =
     match m.config.editing_field_key with
@@ -750,7 +751,9 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
         match
           Config_store.String_map.find_opt f.full_key m.config.dirty_fields
         with
-        | Some op -> apply_staged_op_to_value ~full_key:f.full_key ~kind:f.kind op
+        | Some op ->
+            apply_staged_op_to_value ~lang:m.lang ~full_key:f.full_key
+              ~kind:f.kind op
         | None -> initial)
   in
   let validators =
@@ -933,7 +936,7 @@ let format_inspector_value ~lang = function
           (Say.resolve lang (snd options.(selected)))
       else "\xe2\x80\xb9\xe2\x80\xba"
   | Form.Secret_val { raw; revealed } ->
-      if revealed then raw else Form.masked_display raw
+      if revealed then raw else Form.masked_display_localized ~lang raw
 
 let format_footer_diff_val ~after = function
   | Form.Text_val s -> Printf.sprintf "\"%s\"" s

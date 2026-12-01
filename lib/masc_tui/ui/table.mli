@@ -90,6 +90,7 @@ val draw_virtual :
   ?zebra:bool ->
   ?col_gap:int ->
   ?header_separator:bool ->
+  ?empty_label:Say.t ->
   columns:column list ->
   total_rows:int ->
   (int -> row) ->
@@ -109,6 +110,7 @@ val draw :
   ?zebra:bool ->
   ?col_gap:int ->
   ?header_separator:bool ->
+  ?empty_label:Say.t ->
   columns:column list ->
   row list ->
   layout_result

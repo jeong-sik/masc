@@ -184,6 +184,11 @@ let masked_display raw =
     in
     Printf.sprintf "%s (%d)" mask n
 
+let masked_display_localized ~lang raw =
+  if String.length raw = 0 then
+    "(" ^ Say.resolve lang Say.Common.empty ^ ")"
+  else masked_display raw
+
 let provenance_label = function
   | Prov_default -> Say.make ~ko:"기본값" ~en:"Default"
   | Prov_global_toml -> Say.make ~ko:"전역 TOML" ~en:"Global TOML"
@@ -615,7 +620,7 @@ let format_display_value ~lang = function
         Printf.sprintf "\xe2\x80\xb9 %s \xe2\x80\xba" (Say.resolve lang lbl)
       else "\xe2\x80\xb9\xe2\x80\xba"
   | Secret_val { raw; revealed } ->
-      if revealed then raw else masked_display raw
+      if revealed then raw else masked_display_localized ~lang raw
 
 let field_row_height ~inline_help ~is_focused (f : field) =
   match (f.error, inline_help && is_focused, f.help) with
@@ -683,8 +688,8 @@ let exception_chip ~lang ~(theme : Theme.t) ~bg ~(hdr : section_header option)
                       Typography.status ~bg theme (reload_scope_token f.reload_scope) )
                 else None))
 
-let draw_section_header_band ~pad_x grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~lang (hdr : section_header) =
+let draw_section_header_band ~pad_x ~error_count grid ~(rect : Rect.t)
+    ~(theme : Theme.t) ~lang (hdr : section_header) =
   let bg = Color.of_rgb theme.surface_2 in
   let band_h = if rect.h >= 2 then 2 else 1 in
   let band_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:band_h in
@@ -736,21 +741,93 @@ let draw_section_header_band ~pad_x grid ~(rect : Rect.t) ~(theme : Theme.t)
           ~style:(Typography.whisper ~bg ~italic:false theme) apply_lbl
       in
       cx := !cx + adv2;
-      ignore
-        (Cell_grid.put_text ~clip:row1 grid ~x:!cx ~y:py
-           ~style:(Typography.status ~bg theme (reload_scope_token hdr.reload_scope))
-           scope_str)
+      let adv3 =
+        Cell_grid.put_text ~clip:row1 grid ~x:!cx ~y:py
+          ~style:(Typography.status ~bg theme (reload_scope_token hdr.reload_scope))
+          scope_str
+      in
+      cx := !cx + adv3;
+      if error_count > 0 then begin
+        let err_badge =
+          Printf.sprintf "%s %d" (Glyph.to_utf8 Glyph.Live_failing) error_count
+        in
+        let ew = Grapheme.display_width err_badge in
+        let ex = ix + iw - ew in
+        if ex >= !cx + 2 then
+          ignore
+            (Cell_grid.put_text ~clip:row1 grid ~x:ex ~y:py
+               ~style:(Typography.status ~bg ~bold:true theme Theme.Status_critical)
+               err_badge)
+      end
     end
   end;
   band_h
 
-let draw_focused_help_footer ~pad_x grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~lang (focused_field : field option) =
+let draw_segmented_enum ~lang ~(theme : Theme.t) ~bg ~is_focused ~read_only grid
+    ~(row : Rect.t) ~x ~max_w ~selected options =
+  let n = Array.length options in
+  if n < 2 || n > 3 || max_w <= 0 then false
+  else
+    let labels =
+      Array.init n (fun i -> Say.resolve lang (snd options.(i)))
+    in
+    let total_w = ref 0 in
+    for i = 0 to n - 1 do
+      if i > 0 then total_w := !total_w + 2;
+      let lw = Grapheme.display_width labels.(i) in
+      total_w := !total_w + lw + (if Int.equal i selected then 4 else 0)
+    done;
+    if !total_w > max_w then false
+    else begin
+      let active_style =
+        if read_only then Typography.structure ~bg theme
+        else if is_focused then Typography.anchor ~bg theme
+        else Typography.accent ~bg ~bold:true theme
+      in
+      let inactive_style = Typography.whisper ~bg ~italic:false theme in
+      let cx = ref x in
+      for i = 0 to n - 1 do
+        if i > 0 then cx := !cx + 2;
+        if Int.equal i selected then begin
+          let adv =
+            Cell_grid.put_text ~clip:row grid ~x:!cx ~y:row.y
+              ~style:active_style ("[ " ^ labels.(i) ^ " ]")
+          in
+          cx := !cx + adv
+        end
+        else begin
+          let adv =
+            Cell_grid.put_text ~clip:row grid ~x:!cx ~y:row.y
+              ~style:inactive_style labels.(i)
+          in
+          cx := !cx + adv
+        end
+      done;
+      true
+    end
+
+let draw_focused_help_footer ~pad_x ~above ~below grid ~(rect : Rect.t)
+    ~(theme : Theme.t) ~lang (focused_field : field option) =
   if rect.h < 2 then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
     Cell_grid.fill_rect ~clip:rect grid ~rect ~style:(Typography.primary ~bg theme) ();
     Card.draw_hairline ~pad_x ~bg grid ~rect ~y:rect.y ~theme;
+    if (above > 0 || below > 0) && rect.w >= 24 then begin
+      let cue =
+        match (above > 0, below > 0) with
+        | true, true -> Printf.sprintf " ▲%d ▼%d " above below
+        | true, false -> Printf.sprintf " ▲+%d " above
+        | false, true -> Printf.sprintf " ▼+%d " below
+        | false, false -> ""
+      in
+      let cue_w = Grapheme.display_width cue in
+      let cue_x = Rect.right rect - pad_x - cue_w in
+      if cue_w > 0 && cue_x >= rect.x + pad_x + 2 then
+        ignore
+          (Cell_grid.put_text ~clip:rect grid ~x:cue_x ~y:rect.y
+             ~style:(Typography.whisper ~bg theme) cue)
+    end;
     let px = Int.max 0 (Int.min pad_x ((rect.w - 1) / 2)) in
     let ix = rect.x + px in
     let iw = Int.max 0 (rect.w - (2 * px)) in
@@ -965,10 +1042,18 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
       | Some b -> b
       | None -> Option.is_some section_header && rect.h >= 10
     in
+    let error_count =
+      Array.fold_left
+        (fun acc (f : field) -> if Option.is_some f.error then acc + 1 else acc)
+        0 st.fields
+    in
     let header_h =
       match section_header with
       | Some hdr when rect.h >= 5 ->
-          let bh = draw_section_header_band ~pad_x:eff_pad_x grid ~rect ~theme ~lang hdr in
+          let bh =
+            draw_section_header_band ~pad_x:eff_pad_x ~error_count grid ~rect
+              ~theme ~lang hdr
+          in
           if rect.h >= 8 then bh + 1 else bh
       | Some _ | None -> 0
     in
@@ -1185,10 +1270,25 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
                   ~style:val_style ~cursor_style ~cursor_byte val_str
               end
               else
-                ignore
-                  (Cell_grid.put_text ~clip:row_rect grid ~x:val_x ~y:!y
-                     ~style:val_style
-                     (Grapheme.truncate_to_width ~max_width:val_w val_str))
+                let drew_segmented =
+                  match f.value with
+                  | Enum_val { selected; options } ->
+                      draw_segmented_enum ~lang ~theme ~bg ~is_focused
+                        ~read_only:f.read_only grid ~row:row_rect ~x:val_x
+                        ~max_w:val_w ~selected options
+                  | Text_val _
+                  | Multiline_val _
+                  | Int_val _
+                  | Float_val _
+                  | Bool_val _
+                  | Secret_val _ ->
+                      false
+                in
+                if not drew_segmented then
+                  ignore
+                    (Cell_grid.put_text ~clip:row_rect grid ~x:val_x ~y:!y
+                       ~style:val_style
+                       (Grapheme.truncate_to_width ~max_width:val_w val_str))
         end;
         (match chip with
          | Some (chip_str, chip_style) when show_chip ->
@@ -1256,7 +1356,10 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
       in
       ignore (Diff.draw grid ~rect:body_rect ~theme ~language:Code_lexer.Toml preview)
     end;
-    if help_footer_h >= 2 then
-      draw_focused_help_footer ~pad_x:eff_pad_x grid ~rect:footer_rect ~theme
-        ~lang focused_field;
+    if help_footer_h >= 2 then begin
+      let above = Int.max 0 start_pos in
+      let below = Int.max 0 (vis_count - start_pos - !drawn) in
+      draw_focused_help_footer ~pad_x:eff_pad_x ~above ~below grid
+        ~rect:footer_rect ~theme ~lang focused_field
+    end;
     !drawn

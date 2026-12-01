@@ -161,6 +161,19 @@ let pending_tx_label = function
 
 let activity_spinner = [| "⠋"; "⠙"; "⠚"; "⠒"; "⠲"; "⠴"; "⠦"; "⠇" |]
 
+(* Collect UTF-8 scalar boundary offsets [0; b1; ...; String.length s] so
+   animated highlight slicing never splits multi-byte Hangul/UTF-8 scalars. *)
+let utf8_scalar_offsets s =
+  let len = String.length s in
+  let rec loop i acc =
+    if i >= len then Array.of_list (List.rev (len :: acc))
+    else
+      let d = String.get_utf_8_uchar s i in
+      let step = Int.max 1 (Uchar.utf_decode_length d) in
+      loop (Int.min len (i + step)) (i :: acc)
+  in
+  loop 0 []
+
 let activity_runs ~theme ~bg ~lang ~animate (glyph, tone, detail) =
   let emphasis = Typography.status ~bg ~bold:true theme tone in
   let marker = emphasis, Glyph.to_utf8 glyph ^ " " in
@@ -169,14 +182,21 @@ let activity_runs ~theme ~bg ~lang ~animate (glyph, tone, detail) =
    | Glyph.Live_working_frame frame ->
        let frame = Int.max 0 frame mod Array.length activity_spinner in
        let marker = emphasis, activity_spinner.(frame) ^ " " in
-       let label = "Working" in
+       let label = Say.resolve lang Say.Common.working in
        let name =
          if animate then
-           let length = String.length label in
-           let cursor = Int.max 0 (Int.min frame (length - 1)) in
-           [ emphasis, String.sub label 0 cursor;
-             Typography.anchor ~bg ~underline:true theme, String.sub label cursor 1;
-             emphasis, String.sub label (cursor + 1) (length - cursor - 1) ]
+           let offsets = utf8_scalar_offsets label in
+           let n_scalars = Array.length offsets - 1 in
+           if n_scalars <= 0 then [ emphasis, label ]
+           else
+             let cursor = frame mod n_scalars in
+             let b0 = offsets.(cursor) in
+             let b1 = offsets.(cursor + 1) in
+             let total = String.length label in
+             [ emphasis, String.sub label 0 b0;
+               Typography.anchor ~bg ~underline:true theme,
+               String.sub label b0 (b1 - b0);
+               emphasis, String.sub label b1 (total - b1) ]
          else [ emphasis, label ]
        in
        marker :: (name @ [ Typography.status ~bg theme tone, Typography.sep_dot ^ detail ])

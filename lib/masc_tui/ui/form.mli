@@ -1,5 +1,5 @@
-(** Generalized typed in-TUI form engine powering the v2.5 2-Pane Settings
-    Property Inspector and replacing all legacy [$EDITOR] workflows.
+(** Generalized typed in-TUI form engine powering the 2-Pane Settings
+    Property Inspector and inline configuration editing.
 
     Features:
     - Typed field values: text, multiline, int, float, bool toggle, enum
@@ -106,6 +106,9 @@ val create : field list -> state
 
 val masked_display : string -> string
 (** Render a secret string safely without leaking any character of its contents. *)
+
+val masked_display_localized : lang:Say.lang -> string -> string
+(** Like {!masked_display}, localizing empty secrets via {!Say.Common.empty}. *)
 
 val provenance_label : provenance -> Say.t
 val reload_scope_label : reload_scope -> Say.t

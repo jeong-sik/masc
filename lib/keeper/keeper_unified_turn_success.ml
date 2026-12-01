@@ -541,7 +541,7 @@ let handle
       (* The attempt the result came from counted nothing. *)
       fst
         (Keeper_usage_resolution.resolve
-           ~cursor:usage_cursor
+           ~cursor:None
            ~basis:Keeper_usage_resolution.Unavailable
            ~observation:None
            ~observed_at)

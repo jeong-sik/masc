@@ -1750,7 +1750,7 @@ max-concurrent = 1
         usage_basis
     in
     let usage_resolution, usage_cursor =
-      Masc.Keeper_usage_resolution.resolve
+      Masc.Keeper_usage_resolution.resolve_in
         ~cursor:prior.runtime.usage_cursor
         ~basis
         ~observation:(Some (reported_sample usage))
@@ -1943,7 +1943,7 @@ max-concurrent = 1
      && Option.is_some established_cursor);
   let regressed_usage = { cumulative_usage with input_tokens = 8_999 } in
   let regressed, retained_cursor =
-    Masc.Keeper_usage_resolution.resolve
+    Masc.Keeper_usage_resolution.resolve_in
       ~cursor:cumulative.runtime.usage_cursor
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
@@ -1960,7 +1960,8 @@ max-concurrent = 1
      && Option.is_none regressed.delta);
   check
     "a counter regression re-baselines the cursor on the observed value"
-    (retained_cursor
+    (Masc.Keeper_usage_resolution.find_cursor retained_cursor
+       ~runtime_id:"antigravity" ~conversation_id:"conversation-1"
      = Some
          { Masc.Keeper_usage_resolution.runtime_id = "antigravity"
          ; conversation_id = "conversation-1"
@@ -2009,7 +2010,7 @@ max-concurrent = 1
     }
   in
   let stalled, _ =
-    Masc.Keeper_usage_resolution.resolve
+    Masc.Keeper_usage_resolution.resolve_in
       ~cursor:cumulative.runtime.usage_cursor
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
@@ -2080,7 +2081,7 @@ max-concurrent = 1
      && past_peak.runtime.usage.total_output_tokens = 1_470);
   let cost_regressed_usage = { resumed_usage with cost_usd = Some 11.0 } in
   let cost_regressed, _ =
-    Masc.Keeper_usage_resolution.resolve
+    Masc.Keeper_usage_resolution.resolve_in
       ~cursor:cumulative.runtime.usage_cursor
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
@@ -2096,7 +2097,7 @@ max-concurrent = 1
     (cost_regressed.status = Masc.Keeper_usage_resolution.Counter_regressed
      && Option.is_none cost_regressed.delta);
   let switched, switched_cursor =
-    Masc.Keeper_usage_resolution.resolve
+    Masc.Keeper_usage_resolution.resolve_in
       ~cursor:cumulative.runtime.usage_cursor
       ~basis:
         (Masc.Keeper_usage_resolution.Conversation_counter
@@ -2108,15 +2109,14 @@ max-concurrent = 1
       ~observed_at:45.0
   in
   check
-    "runtime and conversation switch with Fresh replaces the cursor"
-    ( switched.delta
-      = Some (reported_sample cumulative_usage)
-      && Option.fold
-           ~none:false
-           ~some:(fun cursor ->
-             String.equal cursor.Masc.Keeper_usage_resolution.runtime_id "antigravity-next"
-             && String.equal cursor.conversation_id "conversation-2")
-           switched_cursor );
+    "runtime and conversation switch with Fresh leaves the earlier cursor"
+    ( switched.delta = Some (reported_sample cumulative_usage)
+      && Option.is_some
+           (Masc.Keeper_usage_resolution.find_cursor switched_cursor
+              ~runtime_id:"antigravity-next" ~conversation_id:"conversation-2")
+      && Option.is_some
+           (Masc.Keeper_usage_resolution.find_cursor switched_cursor
+              ~runtime_id:"antigravity" ~conversation_id:"conversation-1") );
   let per_request_usage =
     { Masc.Inference_utils.zero_usage with
       input_tokens = 40

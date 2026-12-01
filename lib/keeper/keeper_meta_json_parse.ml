@@ -158,12 +158,9 @@ let decode_current_meta fields =
   let* last_total_tokens = int_field fields "last_total_tokens" in
   let* usage_cursor =
     let* json = required_field fields "usage_cursor" in
-    match json with
-    | `Null -> Ok None
-    | json ->
-      (match Keeper_usage_resolution.cursor_of_json json with
-       | Ok value -> Ok (Some value)
-       | Error detail -> invalidf "usage_cursor: %s" detail)
+    match Keeper_usage_resolution.cursors_of_json json with
+    | Ok value -> Ok value
+    | Error detail -> invalidf "usage_cursor: %s" detail
   in
   let* last_usage_resolution =
     let* json = required_field fields "last_usage_resolution" in

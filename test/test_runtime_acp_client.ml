@@ -6922,15 +6922,36 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   let first = vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ] in
   check bool "every Vibe report is the session's running total" true
     (all_scoped Runtime_usage_scope.Conversation_cumulative first);
-  let first_spent, cursor = vibe_spend ~cursor:None first in
+  let first_spent, cursor =
+    vibe_spend ~cursor:Keeper_usage_resolution.empty_cursors first
+  in
   check (list (option int)) "the session's first prompt spends its count" [ Some 1000 ]
     (input_deltas first_spent);
   let second =
     vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 1300, 60; 1600, 80 ]
   in
-  let second_spent, _ = vibe_spend ~cursor second in
-  check (list (option int)) "the next prompt spends only what it added" [ Some 600 ]
-    (input_deltas second_spent);
+  let alternate_spend = spend ~runtime_id:"alternate-vibe" in
+  let alternate_first =
+    vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 500, 25 ]
+  in
+  let _, cursor = alternate_spend ~cursor alternate_first in
+  let cursor =
+    match Keeper_usage_resolution.cursors_of_json
+      (Keeper_usage_resolution.cursors_to_json cursor)
+    with
+    | Ok cursor -> cursor
+    | Error message -> fail message
+  in
+  let second_spent, cursor = vibe_spend ~cursor second in
+  check (list (option int))
+    "the original session keeps its baseline across runtime switches and reload"
+    [ Some 600 ] (input_deltas second_spent);
+  let alternate_second =
+    vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 800, 40 ]
+  in
+  let alternate_spent, _ = alternate_spend ~cursor alternate_second in
+  check (list (option int)) "the alternate session keeps its own baseline"
+    [ Some 300 ] (input_deltas alternate_spent);
   (* Antigravity starts each prompt's counts from zero: a resumed prompt spends
      its own count, even one below the prompt before it. *)
   let agy = prompt ~driver:Runtime_acp_client.Antigravity ~model:"gemini-4-neon-medium" in
@@ -6940,7 +6961,9 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   in
   check bool "every Antigravity report is the prompt's total" true
     (all_scoped Runtime_usage_scope.Turn_total agy_first);
-  let _, agy_cursor = agy_spend ~cursor:None agy_first in
+  let _, agy_cursor =
+    agy_spend ~cursor:Keeper_usage_resolution.empty_cursors agy_first
+  in
   let agy_second = agy ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 300, 10 ] in
   let agy_second_spent, _ = agy_spend ~cursor:agy_cursor agy_second in
   check (list (option int)) "a per-prompt host's next prompt spends its own count" [ Some 300 ]

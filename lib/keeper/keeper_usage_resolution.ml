@@ -33,6 +33,25 @@ type cursor =
   ; cumulative : sample
   }
 
+module Cursor_map = Map.Make (struct
+  type t = string * string
+
+  let compare (left_runtime, left_conversation) (right_runtime, right_conversation) =
+    match String.compare left_runtime right_runtime with
+    | 0 -> String.compare left_conversation right_conversation
+    | order -> order
+end)
+
+type cursors = cursor Cursor_map.t
+
+let empty_cursors = Cursor_map.empty
+let find_cursor cursors ~runtime_id ~conversation_id =
+  Cursor_map.find_opt (runtime_id, conversation_id) cursors
+;;
+let set_cursor cursors (cursor : cursor) =
+  Cursor_map.add (cursor.runtime_id, cursor.conversation_id) cursor cursors
+;;
+
 type status =
   | Exact
   | Usage_missing
@@ -225,6 +244,29 @@ let cursor_of_json = function
     then Error "usage cursor cumulative sample must be non-negative and finite"
     else Ok { runtime_id; conversation_id; cumulative }
   | _ -> Error "usage cursor fields are not exact"
+;;
+
+let cursors_to_json cursors =
+  match Cursor_map.bindings cursors with
+  | [] -> `Null
+  | [_, cursor] -> cursor_to_json cursor
+  | bindings -> `List (List.map (fun (_, cursor) -> cursor_to_json cursor) bindings)
+;;
+
+let cursors_of_json = function
+  | `Null -> Ok empty_cursors
+  | `List entries ->
+    List.fold_left
+      (fun result entry ->
+         let* cursors = result in
+         let* cursor = cursor_of_json entry in
+         let key = cursor.runtime_id, cursor.conversation_id in
+         if Cursor_map.mem key cursors
+         then Error "duplicate usage cursor identity"
+         else Ok (set_cursor cursors cursor))
+      (Ok empty_cursors)
+      entries
+  | json -> Result.map (set_cursor empty_cursors) (cursor_of_json json)
 ;;
 
 let status_of_string value =
@@ -453,4 +495,20 @@ let resolve ~cursor ~basis ~observation ~observed_at =
      | Some _ | None ->
        ( { observation; basis; delta = None; status = Baseline_missing; observed_at }
        , next_cursor ))
+;;
+
+let resolve_in ~cursor ~basis ~observation ~observed_at =
+  let prior =
+    match basis with
+    | Conversation_counter { runtime_id; conversation_id; _ } ->
+      find_cursor cursor ~runtime_id ~conversation_id
+    | Per_request | Turn_total | Unavailable -> None
+  in
+  let resolution, next = resolve ~cursor:prior ~basis ~observation ~observed_at in
+  let cursors =
+    match next with
+    | Some next -> set_cursor cursor next
+    | None -> cursor
+  in
+  resolution, cursors
 ;;

@@ -166,9 +166,9 @@ let settle_rows ~masc_root ~agent_name ~observed_at rows =
     List.fold_left
       (fun (settled, unwritten) ((trace_id, keeper_turn_id), turn_rows) ->
          let attempts = group_in_order (fun placed -> placed.attempt) turn_rows in
-         let resolved, (_ : Keeper_usage_resolution.cursor option) =
+         let resolved, (_ : Keeper_usage_resolution.cursors) =
            Keeper_turn_spend.resolve
-             ~cursor:None
+             ~cursor:Keeper_usage_resolution.empty_cursors
              ~observed_at
              (Keeper_turn_spend.attempts (spend_of_attempts attempts))
          in

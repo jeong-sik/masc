@@ -15,7 +15,7 @@ include Keeper_unified_metrics_json_support
 let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
     ~(observation : Keeper_world_observation.world_observation)
     ~(usage_resolution : Keeper_usage_resolution.t)
-    ~(usage_cursor : Keeper_usage_resolution.cursor option)
+    ~(usage_cursor : Keeper_usage_resolution.cursors)
     ?(is_autonomous_turn = true)
     (result : Keeper_agent_run.run_result) : keeper_meta =
   let now_ts = Time_compat.now () in

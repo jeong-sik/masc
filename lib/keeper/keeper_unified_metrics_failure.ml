@@ -116,7 +116,7 @@ let update_metrics_from_failure (meta : keeper_meta) ~(latency_ms : int)
    turn resolves from there rather than counting this turn's spend again. *)
 let with_attempt_spend (meta : keeper_meta)
     ~(resolved : Keeper_turn_spend.resolved list)
-    ~(usage_cursor : Keeper_usage_resolution.cursor option) : keeper_meta =
+    ~(usage_cursor : Keeper_usage_resolution.cursors) : keeper_meta =
   let input_tokens, output_tokens, total_tokens =
     List.fold_left
       (fun (input, output, total) (resolved : Keeper_turn_spend.resolved) ->

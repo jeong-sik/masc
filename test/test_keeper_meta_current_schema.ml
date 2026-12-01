@@ -246,7 +246,13 @@ let test_v1_requires_reset_and_v2_usage_state_roundtrips () =
   match Keeper_meta_json_parse.meta_of_json json with
   | Error detail -> failf "v2 usage state rejected: %s" detail
   | Ok meta ->
-    check bool "cursor roundtrips" true (meta.runtime.usage_cursor = cursor);
+    let expected =
+      Option.fold
+        ~none:Keeper_usage_resolution.empty_cursors
+        ~some:(Keeper_usage_resolution.set_cursor Keeper_usage_resolution.empty_cursors)
+        cursor
+    in
+    check bool "cursor roundtrips" true (meta.runtime.usage_cursor = expected);
     check bool
       "last resolution roundtrips"
       true
@@ -296,7 +302,8 @@ let test_client_turn_totals_do_not_use_the_conversation_cursor () =
      check bool "typed client-turn resolution roundtrips" true
        (meta.runtime.last_usage_resolution = Some second);
      check bool "conversation cursor roundtrips unchanged" true
-       (meta.runtime.usage_cursor = prior));
+       (Usage.find_cursor meta.runtime.usage_cursor
+          ~runtime_id:"cumulative-runtime" ~conversation_id:"conversation-1" = prior));
   let inconsistent = { second with delta = Some sample } in
   (match Usage.of_json (Usage.to_json inconsistent) with
    | Error _ -> ()

@@ -254,14 +254,19 @@ let delta_inputs (resolved : Keeper_turn_spend.resolved list) =
     resolved
 ;;
 
-let cursor_input (cursor : Keeper_usage_resolution.cursor option) =
-  Option.map
-    (fun (cursor : Keeper_usage_resolution.cursor) ->
-       cursor.conversation_id, cursor.cumulative.input_tokens)
-    cursor
+let cursor_input cursors =
+  Keeper_usage_resolution.find_cursor cursors ~runtime_id:"codex" ~conversation_id:"thread-1"
+  |> Option.map (fun (cursor : Keeper_usage_resolution.cursor) ->
+    cursor.conversation_id, cursor.cumulative.input_tokens)
 ;;
 
 let resolve ?cursor t =
+  let cursor =
+    Option.fold
+      ~none:Keeper_usage_resolution.empty_cursors
+      ~some:(Keeper_usage_resolution.set_cursor Keeper_usage_resolution.empty_cursors)
+      cursor
+  in
   Keeper_turn_spend.resolve ~cursor ~observed_at:0.0 (Keeper_turn_spend.attempts t)
 ;;
 
@@ -856,7 +861,8 @@ let test_a_refused_commit_keeps_the_start () =
 ;;
 
 let resolve_turn t =
-  Keeper_turn_spend.resolve_turn ~cursor:None ~observed_at:0.0 (Keeper_turn_spend.attempts t)
+  Keeper_turn_spend.resolve_turn ~cursor:Keeper_usage_resolution.empty_cursors
+    ~observed_at:0.0 (Keeper_turn_spend.attempts t)
 ;;
 
 let reading_name (resolved : Keeper_turn_spend.resolved) =

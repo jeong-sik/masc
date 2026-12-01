@@ -193,7 +193,7 @@
 .up-header-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-0);
   min-width: 0;
 }
 
@@ -265,7 +265,7 @@
   height: 36px;
   border-radius: var(--radius-sm);
   border: 1px solid oklch(0.5 0 0 / 0.25);
-  padding: 5px 6px;
+  padding: var(--sp-1) var(--sp-2);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -306,8 +306,9 @@
 .up-accent-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: var(--sp-2);
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-3);
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
@@ -464,9 +465,9 @@
 .up-preview-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-1);
   align-self: flex-start;
-  padding: 2px 8px;
+  padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-pill);
   border: 1px solid var(--brass-border);
   background: var(--brass-soft);
@@ -475,7 +476,7 @@
 }
 
 .up-preview-code {
-  margin: 2px 0 0;
+  margin: var(--sp-0) 0 0;
   padding: var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
@@ -508,7 +509,7 @@
 .up-toggle-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-0);
   min-width: 0;
 }
 
@@ -545,15 +546,23 @@
   transition: width 60ms linear;
 }
 
+.up-vu-pct {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  min-width: 3ch;
+  text-align: right;
+}
+
 .up-device-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 
 .up-select {
   width: 100%;
-  padding: 6px 10px;
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--input-border);
   background: var(--input-bg);
@@ -563,15 +572,16 @@
 
 .up-tabs {
   display: inline-flex;
-  gap: 4px;
-  padding: 3px;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
 }
 
 .up-tab {
-  padding: 5px 12px;
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: var(--sp-1) var(--sp-3);
   border-radius: var(--radius-sm);
   border: none;
   background: transparent;

@@ -12,7 +12,6 @@
  *
  * Run `pnpm --dir dashboard tokens:build` after editing to emit:
  *   - dashboard/src/styles/tokens.generated.css
- *   - dashboard/design-system/source_styles/tokens.generated.css
  *   - dashboard/design-system/tokens/build/tokens.json
  */
 
@@ -146,6 +145,7 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
   out.push(t('lh-tight', '1.25', 'raw', 'number'))
   out.push(t('lh-body', '1.5', 'raw', 'number', 'Hangul-safe body leading'))
   out.push(t('lh-loose', '1.65', 'raw', 'number'))
+  out.push(t('track-caps', '0.06em', 'raw', 'dimension', 'uppercase mono label letter-spacing'))
 
   // 4px spacing scale (+ --sp-0 hairline 2px)
   out.push(t('sp-0', '2px', 'raw', 'dimension'))
@@ -156,6 +156,14 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
   out.push(t('sp-5', '24px', 'raw', 'dimension'))
   out.push(t('sp-6', '32px', 'raw', 'dimension'))
   out.push(t('grid-unit', '8px', 'raw', 'dimension'))
+
+  // Control heights (density-scalable desktop floors)
+  out.push(t('ctrl-h-sm', '26px', 'raw', 'dimension', 'compact control height'))
+  out.push(t('ctrl-h-md', '32px', 'raw', 'dimension', 'default control height'))
+  out.push(t('ctrl-h-lg', '40px', 'raw', 'dimension', 'prominent control height'))
+
+  // Scroll overflow edge shadow tint
+  out.push(t('scroll-shadow', 'oklch(0 0 0 / 0.36)', 'raw', 'color', 'scroll-shadows edge gradient tint'))
 
   // Radius
   out.push(t('r-0', '2px', 'raw', 'dimension'))
@@ -229,15 +237,19 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('color-fg-muted', 'var(--fg-3)', 'role', 'color'))
   out.push(t('color-fg-disabled', 'var(--fg-4)', 'role', 'color'))
 
+  out.push(t('color-border-subtle', 'var(--line-1)', 'role', 'color'))
   out.push(t('color-border-default', 'var(--line-1)', 'role', 'color'))
   out.push(t('color-border-strong', 'var(--line-2)', 'role', 'color'))
   out.push(t('color-border-divider', 'var(--line-3)', 'role', 'color'))
 
   out.push(t('color-accent-fg', 'var(--brass-1)', 'role', 'color'))
+  out.push(t('color-fg-accent', 'var(--brass-1)', 'role', 'color'))
   out.push(t('color-accent-fg-dim', 'var(--brass-3)', 'role', 'color'))
   out.push(t('color-accent-brass', 'var(--brass-1)', 'role', 'color'))
   out.push(t('color-accent-soft', 'var(--brass-soft)', 'role', 'color'))
   out.push(t('color-focus-ring', 'var(--focus)', 'role', 'color'))
+  out.push(t('enter-duration', 'var(--t-fast)', 'semantic', 'duration', 'overlay & dialog enter transition duration'))
+  out.push(t('enter-easing', 'var(--ease-out)', 'semantic', 'easing', 'overlay & dialog enter transition curve'))
 
   out.push(t('color-status-ok', 'var(--ok)', 'role', 'color'))
   out.push(t('color-status-warn', 'var(--warn)', 'role', 'color'))
@@ -385,6 +397,7 @@ const lightTokens: ReadonlyArray<TokenBase> = (() => {
     t('stalled-fg', 'oklch(0.415 0.135 310)', 'raw', 'color'),
     t('idle', 'oklch(0.455 0.008 72)', 'raw', 'color'),
     t('idle-fg', 'oklch(0.420 0.008 72)', 'raw', 'color'),
+    t('scroll-shadow', 'oklch(0.200 0.010 70 / 0.14)', 'raw', 'color'),
   ]
   for (let i = 1; i <= 12; i++) {
     const hue = (i - 1) * 30
@@ -420,6 +433,7 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('info-fg', 'oklch(0.880 0.125 238)', 'raw', 'color'),
   t('stalled', 'oklch(0.820 0.140 310)', 'raw', 'color'),
   t('stalled-fg', 'oklch(0.880 0.130 310)', 'raw', 'color'),
+  t('scroll-shadow', 'oklch(0 0 0 / 0.55)', 'raw', 'color'),
 ])
 
 const highContrastLightTokens: ReadonlyArray<TokenBase> = Object.freeze([
@@ -449,6 +463,7 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('info-fg', 'oklch(0.330 0.150 238)', 'raw', 'color'),
   t('stalled', 'oklch(0.390 0.145 310)', 'raw', 'color'),
   t('stalled-fg', 'oklch(0.330 0.150 310)', 'raw', 'color'),
+  t('scroll-shadow', 'oklch(0.100 0.000 0 / 0.24)', 'raw', 'color'),
 ])
 
 export const themes: ReadonlyArray<Theme> = Object.freeze([

@@ -1,22 +1,23 @@
-# MASC Cockpit — Design System Specification
+# MASC Design System Specification
 
-**Status**: canonical (Phase 0)
-**Scope**: `dashboard/` (Preact)
-**Audience**: agents, contributors, reviewers adding new tokens or components
+**Status**: canonical (Single OKLCH SSOT)
+**Scope**: `dashboard/` (Preact + Tailwind v4) & cross-surface TUI parity (`lib/masc_tui/core/{theme,say,glyph}.ml*`)
+**Audience**: agents, contributors, reviewers adding tokens, primitives, or UI copy
 
 ---
 
 ## 1. Why this exists
 
-이 spec은 `dashboard/` surface의 canonical vocabulary와 design rule을 정의한다.
+이 spec은 MASC Dashboard(`dashboard/`)의 단일 OKLCH 토큰 체계, 컴포넌트·접근성 계약, Pattern Atlas 프리미티브, 그리고 TUI(`Say.t` / `Theme.t`)와의 교차 표면 정합 규칙을 정의한다.
 
 | Surface | 경로 | 스타일 시스템 | Active 테마 |
 |---------|------|----------------|------|
-| `dashboard/` | `/dashboard/*` | Preact, 생성 토큰, 사용자 설정 스타일 | dark (기본) · midnight · ash · light · paper-sepia · system |
+| `dashboard/` | `/dashboard/*` | Preact + Tailwind v4 (`src/styles/tokens.generated.css`) + 7개 lean CSS (`base`, `primitives`, `shell`, `charts`, `chat`, `surfaces`, `user-prefs`) | `dark` (기본), `light`, `high-contrast-dark`, `high-contrast-light` (+ `userPrefs` 프리셋 `midnight` / `ash` / `paper-sepia`) |
+| `lib/masc_tui/` | OCaml 5.5 + Eio TUI | `Theme.t` (Oklab 대비 보정 ≥ 4.5:1) + `Typography` 4-tier + `Say.t` | 14개 프리셋 (`config/themes/*.toml`) |
 
-디자인 시스템 토큰 정의는 `dashboard/design-system/tokens/source.ts` SSOT 에서 codegen 으로 3 개 artifact 가 emit 된다 (§6.1). 대시보드는 생성된 토큰과 사용자 설정 스타일을 `src/main.ts`에서 읽는다. [CSS 구조](../CSS-ARCHITECTURE.md)를 참고한다.
+디자인 시스템 토큰 정의는 `dashboard/design-system/tokens/source.ts` SSOT에서 codegen(`pnpm --dir dashboard tokens:build`)으로 2개 artifact를 emit한다 (§6.1). 대시보드는 생성된 토큰과 사용자 설정 스타일을 `src/main.ts`에서 읽는다. [CSS 구조](../CSS-ARCHITECTURE.md)를 참고한다.
 
-이 spec이 **변경되기 전에 코드가 변경되어선 안 된다.** 새 token, 새 컴포넌트 패턴, 테마 추가는 모두 SPEC PR이 선행해야 한다.
+**Governance Rule**: 이 spec이 변경되기 전에 새 token, 새 테마, 또는 새 공용 컴포넌트 계약을 코드에 도입해서는 안 된다.
 
 ---
 
@@ -24,276 +25,167 @@
 
 | Tier | 이름 패턴 | 역할 | 변경 빈도 | 예시 |
 |------|-----------|------|-----------|------|
-| **Raw** | `--bg-0`, `--brass-1`, `--ok` | 원시 색·치수값. 테마별 다른 값을 가질 수 있는 가장 낮은 layer. | 테마 추가/조정 시 | `--bg-0: #0c0b08;` |
-| **Semantic** | `--color-bg-page`, `--color-status-added` | "페이지 배경", "추가된 라인"처럼 **의도**를 표현. raw에 alias로 매핑되며, 테마 override 시 의미는 유지하고 raw만 바뀐다. | spec 갱신 시 | `--color-bg-page: var(--bg-0);` |
-| **Role** | `--type-body`, `--elev-3` | 컴포넌트 사용처. semantic을 조합하여 "본문 텍스트", "elevation 3단계 카드"처럼 컴포넌트 contract을 표현. | 컴포넌트 패턴 추가 시 | `--type-body: var(--fs-14)/var(--lh-body) var(--font-body);` |
+| **Raw** | `--bg-0`, `--cta-bg`, `--focus`, `--brass-1`, `--ok` | 원시 OKLCH 색·치수·모션 값. 테마별 다른 값을 가질 수 있는 가장 낮은 layer. | 테마 추가/조정 시 | `--bg-0: oklch(0.145 0.005 70);` |
+| **Semantic** | `--ok-soft`, `--brass-border`, `--color-bg-page`, `--enter-duration` | 의도를 표현하는 alias 또는 `color-mix(in oklch, ...)` 파생 토큰. 테마 override 시 의미는 유지하고 raw만 바뀐다. | spec 갱신 시 | `--color-bg-page: var(--bg-0);` |
+| **Role** | `--button-primary-bg`, `--input-border-focus`, `--mobile-touch-target-min`, `--focus-ring` | 컴포넌트 contract을 표현하는 역할 토큰. | 컴포넌트 패턴 추가 시 | `--mobile-touch-target-min: 44px;` |
 
-**Tier 간 참조 방향**: Role → Semantic → Raw (반대 방향 금지). 컴포넌트 CSS는 가능하면 Role 또는 Semantic만 참조하고, Raw 직접 참조는 Semantic이 표현 못 하는 경우(예: trace frame)에만 escape hatch로 허용한다.
+**Tier 간 참조 방향**: Role → Semantic → Raw (반대 방향 금지). 모든 색상은 perceptual OKLCH(`oklch(...)` 또는 `color-mix(in oklch, ...)`)만 사용하며 **raw hex 리터럴은 0건**을 유지한다.
 
 ---
 
-## 3. Canonical vocabulary
+## 3. Canonical vocabulary ("Tempered Slate + Surgical Hearth")
 
 ### 3.1 Surface stack (background)
 
-| Canonical (Semantic) | dashboard raw | dark-fantasy raw | 의미 |
-|---------------------|---------------|------------|------|
-| `--color-bg-page` | `--bg-0` | `--bg-deep` | 페이지 배경 (가장 낮음) |
-| `--color-bg-surface` | `--bg-1` | `--bg-panel` | 패널/topbar 베이스 |
-| `--color-bg-panel-alt` | `--bg-2` | `--bg-panel-alt` | 패널 변형 |
-| `--color-bg-elevated` | `--bg-3` | `--bg-card` | 떠있는 카드 |
-| `--color-bg-hover` | `--bg-4` | `--bg-card-hover` | hover/active row |
+| Canonical (Role) | Raw | Dark default (OKLCH) | Light (`Warm Archival Paper`) | 의미 |
+|------------------|-----|----------------------|-------------------------------|------|
+| `--color-bg-page` | `--bg-0` | `oklch(0.145 0.005 70)` | `oklch(0.975 0.005 75)` | 페이지 캔버스 |
+| `--color-bg-surface` | `--bg-1` | `oklch(0.175 0.005 70)` | `oklch(0.955 0.006 75)` | topbar / nav rail / 기본 카드 |
+| `--color-bg-panel-alt` | `--bg-2` | `oklch(0.205 0.005 70)` | `oklch(0.930 0.007 75)` | 패널 표면 / 툴바 |
+| `--color-bg-elevated` | `--bg-3` | `oklch(0.238 0.005 70)` | `oklch(0.900 0.008 75)` | 떠있는 카드 / 팝오버 / 활성 탭 |
+| `--color-bg-hover` | `--bg-4` | `oklch(0.270 0.005 70)` | `oklch(0.865 0.009 75)` | hover / 선택 행 |
 
-**Raw 보존 규칙**: dashboard의 `--bg-0~4`와 dark-fantasy의 `--bg-deep/panel/...`는 **양쪽 다 raw tier에 보존**한다. 컴포넌트는 가능하면 Semantic을 쓰되, surface별 고유 emotional palette(dark-fantasy의 "rotted wood / bruised meat" 같은 brand voice)를 잃지 않도록 raw 직접 참조도 허용.
+### 3.2 Text (4-step ink, APCA Lc >= 75 primary / >= 60 secondary)
 
-### 3.2 Text
-
-| Canonical (Semantic) | dashboard raw | dark-fantasy raw | 의미 |
-|---------------------|---------------|------------|------|
-| `--color-fg-primary` | `--fg-1` | `--text-primary` | 본문 텍스트 (기본) |
-| `--color-fg-secondary` | `--fg-2` | (분리: `--text-bright`/`--text-dim` 사이) | 보조 정보 |
-| `--color-fg-muted` | `--fg-3` | `--text-dim` | 라벨, 메타데이터 |
-| `--color-fg-disabled` | `--fg-4` | (없음, `--text-dim` 사용) | 비활성/placeholder |
-| (없음, raw로) | (없음) | `--text-bright` | 헤드라인/강조 (dark-fantasy 고유) |
+| Canonical (Role) | Raw | 의미 |
+|------------------|-----|------|
+| `--color-fg-primary` | `--fg-1` | 기본 본문 텍스트 (Dark `Lc >= 85`) |
+| `--color-fg-secondary` | `--fg-2` | 보조 본문 / 설명 (`Lc >= 60`) |
+| `--color-fg-muted` | `--fg-3` | 라벨, 캡션, 메타데이터, 빈 상태 문구 |
+| `--color-fg-disabled` | `--fg-4` | 비활성 컨트롤, 구분자 (읽어야 하는 안내 문구에는 `--fg-3` 사용) |
 
 ### 3.3 Border
 
-| Canonical (Semantic) | dashboard raw | dark-fantasy raw | 의미 |
-|---------------------|---------------|------------|------|
-| `--color-border-default` | `--line-1` | `--border-main` | 기본 경계 |
-| `--color-border-strong` | `--line-2` | `--border-highlight` | 강조 경계 |
-| `--color-border-divider` | `--line-3` | (없음, `--border-highlight` 사용) | 영역 구분 |
+| Canonical (Role) | Raw | 의미 |
+|------------------|-----|------|
+| `--color-border-subtle` / `--color-border-default` | `--line-1` | 기본 1px hairline 경계 |
+| `--color-border-strong` | `--line-2` | 강조 경계 (팝오버, 입력창, 활성 탭) |
+| `--color-border-divider` | `--line-3` | 영역 구분 divider |
 
-### 3.4 Accent (the ONE accent)
+### 3.4 Primary CTA vs Domain Accent (Strict separation)
 
-| Canonical (Semantic) | dashboard raw | dark-fantasy raw | 의미 |
-|---------------------|---------------|------------|------|
-| `--color-accent-fg` | `--brass-1` | `--accent-brass` | running/active 상태 강조 (active tab, 실행 중 keeper, primary button) |
-| `--color-accent-fg-dim` | `--brass-3` | `--accent-brass-dim` | dim 동반색 |
-| `--color-accent-glow` | `--brass-glow` (rgb triplet) | `--accent-glow` | box-shadow alpha용 |
+| 역할 | Canonical / Raw | 의미 |
+|------|-----------------|------|
+| **Bone Primary CTA** | `--button-primary-bg` (`--cta-bg`), `--button-primary-fg` (`--cta-fg`), `--button-primary-bg-hover` (`--cta-bg-hover`) | 중립 고대비 주요 실행 버튼. Candle Brass와 분리해 CTA와 도메인 활성 상태가 충돌하지 않게 한다. |
+| **Candle Brass (the ONE domain accent)** | `--color-accent-fg` / `--color-fg-accent` (`--brass-1`), `--brass-2`, `--color-accent-fg-dim` (`--brass-3`), `--color-accent-soft` (`--brass-soft`), `--color-brass-border` (`--brass-border`) | Candle economy, live Hearth, active run / modified stage 표시 전용. |
+| **Steel-Ice Focus Ring** | `--color-focus-ring` (`--focus`), `--focus-ring`, `--focus-ring-err` | `:focus-visible` 키보드 포커스 전용 (245° Steel-Ice). Brass·Status 색상과 완전히 분리된다. |
 
-**Discipline**: accent는 **한 가지만**. 색을 늘리고 싶을 때마다 "이 자리는 정말 active running 상태인가? 아니면 다른 의도인가?"를 먼저 묻는다. 다른 의도면 status 또는 attribution 토큰을 쓴다.
+### 3.5 Status (data, not chrome — 5 disjoint hues + idle)
 
-### 3.5 Status (data, not chrome)
+| Canonical (Role) | Raw | Hue | 의미 |
+|------------------|-----|-----|------|
+| `--color-status-ok` | `--ok`, `--ok-fg`, `--ok-soft`, `--ok-border` | 152° | 정상, 완료, hot-reload |
+| `--color-status-warn` | `--warn`, `--warn-fg`, `--warn-soft`, `--warn-border` | 95° | 경고, 주의, 재시작 필요 |
+| `--color-status-err` | `--err`, `--err-fg`, `--err-soft`, `--err-border` | 24° | 실패, 오류, 차단, 치명적 |
+| `--color-status-info` | `--info`, `--info-fg`, `--info-soft`, `--info-border` | 238° | 진행 중, 대기, 동기화 |
+| `--color-status-stalled` | `--stalled`, `--stalled-fg`, `--stalled-soft`, `--stalled-border` | 310° | 정체, drift |
+| `--color-status-idle` | `--idle`, `--idle-fg`, `--idle-soft`, `--idle-border` | neutral | 유휴, 기본값, 미보고 |
+| `--color-status-added` / `-modified` / `-deleted` | `--ok` / `--warn` / `--err-fg` | — | Diff 상태 |
 
-| Canonical (Semantic) | dashboard raw | dark-fantasy raw | 의미 |
-|---------------------|---------------|------------|------|
-| `--color-status-ok` | `--ok` | `--status-ok` | 성공, 완료 |
-| `--color-status-warn` | `--warn` | `--status-warn` | 경고, at-risk |
-| `--color-status-err` | `--err` | `--status-bad` | 실패, blocker |
-| `--color-status-info` | `--info` | (없음, `--accent-ink` 가까움) | pending, queued |
-| `--color-status-idle` | `--idle` | `--status-idle` | 유휴, noop |
-| `--color-status-stalled` | `--stalled` | (없음, `--accent-mold` 가까움) | drift, stall |
-| `--color-status-added` | `--ok` | `--status-ok` | diff: 추가된 라인 |
-| `--color-status-modified` | `--warn` | `--status-warn` | diff: 변경된 라인 |
-| `--color-status-deleted` | `--err` | `--status-bad` | diff: 삭제된 라인 |
+### 3.6 Attribution — 12-slot OKLCH Keeper spectrum
 
-**4-slot 패턴**: dashboard는 status마다 4 slot(`--ok-soft`, `--ok-fg`, `--ok-border`, `--ok-ring`)을 정의한다. SPEC v0.1에서는 **dashboard 4-slot이 canonical**.
+| Canonical | Raw | Hue stride 30° |
+|-----------|-----|----------------|
+| `--color-keeper-1` .. `--color-keeper-12` | `--k-1` .. `--k-12` (`-soft` 16%, `-border` 35%) | rose(0°), clay(30°), amber(60°), olive(90°), moss(120°), jade(150°), teal(180°), cyan(210°), sky(240°), iris(270°), violet(300°), mauve(330°) |
 
-### 3.6 Attribution (dashboard only — Phase 0, **v0.3 revised**)
+- **Mapping**: `kSlot(id)` (FNV-1a mod 12). 로스터가 늘어나도 색상이 재할당되지 않는다.
+- **Color is not enough**: 색상만으로 Keeper를 구분하지 않는다. 항상 2글자 sigil(`kSigil(id)`)과 함께 `<KeeperBadge>`로 표시한다.
+- **Status × Keeper non-collision**: Status는 고채도 pill, Keeper는 저채도(`C=0.105`) sigil-chip으로 분리한다.
 
-#### 3.6.1 Palette — 12-slot OkLCH spectrum
+### 3.7 Spacing, Control Heights & Motion
 
-| Canonical | dashboard raw | 의미 |
-|-----------|---------------|------|
-| `--color-keeper-1`  | `--k-1`  | slot 01 · H=000° · rose |
-| `--color-keeper-2`  | `--k-2`  | slot 02 · H=030° · clay |
-| `--color-keeper-3`  | `--k-3`  | slot 03 · H=060° · amber |
-| `--color-keeper-4`  | `--k-4`  | slot 04 · H=090° · olive |
-| `--color-keeper-5`  | `--k-5`  | slot 05 · H=120° · moss |
-| `--color-keeper-6`  | `--k-6`  | slot 06 · H=150° · jade |
-| `--color-keeper-7`  | `--k-7`  | slot 07 · H=180° · teal |
-| `--color-keeper-8`  | `--k-8`  | slot 08 · H=210° · cyan |
-| `--color-keeper-9`  | `--k-9`  | slot 09 · H=240° · azure |
-| `--color-keeper-10` | `--k-10` | slot 10 · H=270° · iris |
-| `--color-keeper-11` | `--k-11` | slot 11 · H=300° · violet |
-| `--color-keeper-12` | `--k-12` | slot 12 · H=330° · magenta |
-
-OkLCH parameters fixed at L=68%, C=0.09, hue stride 30° — all slots ≥4.5:1
-contrast on `--bg-0`, all adjacent ΔE ≥ 25. Each slot also exposes
-`-soft`, `-border`, `-ring`, `-glow` companions (4-slot semantics).
-
-Old named tokens (`--k-nick`, `--k-masc`, `--k-sangsu`, `--k-qa`, `--k-rama`)
-were removed in v0.4. New code MUST use `--k-N` (1..12) or, preferably,
-the canonical façade `--color-keeper-N`. Or — best — the `<KeeperBadge>`
-primitive, which resolves slot + sigil from a keeper id automatically.
-
-#### 3.6.2 Mapping — keeper id → slot
-
-`kSlot(id)` is canonical: every id is FNV-1a hashed mod 12. This avoids
-re-mapping when the roster grows.
-
-#### 3.6.3 Attribution rule — color is not enough
-
-Color alone MUST NOT identify a keeper. Every attribution carries a
-**second channel**: a 2-letter sigil (`kSigil(id)`). Concretely:
-
-- ✅ `<KeeperBadge id="...">` — the canonical primitive (sigil + colored name)
-- ✅ Code-gutter sigil column ≥ 22px wide
-- ✅ Activity blocks containing the sigil glyph
-- ❌ Bare colored stripe / dot as the *only* attribution carrier
-- ❌ Stacked >4 raw sigils — collapse to `+N` via `<KeeperStack cap={4}>`
-
-Rationale: a 12-hue ring at C=0.09 cannot remain pairwise distinguishable
-under (a) ≥7 simultaneously-active keepers, (b) deuteranopia/protanopia,
-(c) low-gamut external displays. The sigil is the recovery channel.
-
-#### 3.6.4 Status × keeper non-collision
-
-Keeper hues sit at C=0.09 (muted ring). Status hues use higher chroma
-(C ≥ 0.13) and a different shape vocabulary (pill vs sigil-square). No
-keeper hex coincides with any status hex. Components MUST NOT reuse
-`--color-status-*` tokens for attribution, and vice-versa.
-
-### 3.7 Trace frame
-
-| Canonical | dark-fantasy raw | dashboard | 의미 |
-|-----------|------------------|-----------|------|
-| (없음, raw로) | `--t-llm` | (없음) | trace frame: inference |
-| (없음, raw로) | `--t-tool` | (없음) | trace frame: tool call |
-| (없음, raw로) | `--t-think` | (없음) | trace frame: reasoning |
-| (없음, raw로) | `--t-wait` | (없음) | trace frame: idle |
-| (없음, raw로) | `--t-err` | (없음) | trace frame: error |
-
-timeline view 전용. dashboard에서 timeline 도입 시 동일 vocabulary로 canonical 화 검토.
+| 카테고리 | 토큰 | 값 | 규칙 |
+|----------|------|----|------|
+| **4px Spacing Scale** | `--sp-0` .. `--sp-6`, `--grid-unit` | `2px, 4px, 8px, 12px, 16px, 24px, 32px`, `8px` | 레이아웃 CSS에서 오프그리드 px 리터럴(`1,2,3,5,6,10px`) 금지 (`source.test.ts` 강제) |
+| **Control Heights** | `--ctrl-h-sm`, `--ctrl-h-md`, `--ctrl-h-lg` | `26px`, `32px`, `40px` | density 배율(`--density-scale`) 적용 시에도 최소 `26px` 이상 유지 |
+| **Motion** | `--t-fast`, `--t-med`, `--t-slow`, `--enter-duration`, `--enter-easing`, `--ease`, `--ease-out`, `--ease-in`, `--ease-inout` | `120ms`, `200ms`, `320ms`, `var(--t-fast)`, `var(--ease-out)` | `prefers-reduced-motion: reduce` 및 `:root[data-reduce-motion="on"]` 시 즉시 해제 |
+| **Scroll Shadows** | `--scroll-shadow` | Dark `oklch(0 0 0 / 0.36)`, Light `oklch(0.200 0.010 70 / 0.14)` | `.ap-scroll-shadow` / `.ap-scroll-shadow-x` 에지 오버플로 암시 |
+| **Typography Tracking** | `--track-caps` | `0.06em` | 대문자 모노 라벨·배지 자간 |
 
 ### 3.8 Focus
 
-| Canonical | dashboard raw | dark-fantasy | 의미 |
-|-----------|---------------|--------------|------|
-| `--color-focus-ring` | `--brass-1` (color value) | `--accent-brass` (대응) | `:focus-visible` outline color |
-
-**주의**: dashboard 기존에 `--focus-ring` (box-shadow recipe) 존재. `--color-focus-ring`은 **color 값**만, `--focus-ring`은 box-shadow 전체 recipe. 둘은 다른 tier.
+| Canonical (Role) | Backing Raw | 의미 |
+|------------------|-------------|------|
+| `--color-focus-ring` | `--focus` (Steel-Ice 245°) | `:focus-visible` outline color |
+| `--focus-ring` | `0 0 0 2px color-mix(in oklch, var(--focus) 55%, transparent)` | 입력·선택 컨트롤 focus box-shadow |
+| `--focus-ring-err` | `0 0 0 2px color-mix(in oklch, var(--err-fg) 60%, transparent)` | `[aria-invalid="true"]` 유효성 오류 포커스 링 |
 
 ### 3.9 Mobile operator touch target
 
-| Canonical (Role) | backing raw | density | 적용 범위 | 의미 |
-|------------------|-------------|---------|-----------|------|
-| `--mobile-touch-target-min` | `--grid-unit × 5` (`40px`) | invariant | dashboard mobile operator controls | pointer 입력이 필요한 control의 최소 hit area |
+| Canonical (Role) | Value | Density | Runtime Scope | 의미 |
+|------------------|-------|---------|---------------|------|
+| `--mobile-touch-target-min` | `44px` | invariant | `.ap-shell[data-mobile="true"]` | 모바일 운영자 컨트롤의 최소 포인터 hit area |
 
-이 값은 일반 row/control density와 분리한다. compact density에서도 물리적 hit
-area가 줄어들면 안 되므로 `--row-h-tall`이나 `--ctrl-h-*`를 대신 사용하지 않는다.
-`--sp-8`은 v2 skin의 compact spacing scale과 이름이 겹쳐 live cascade에서 `20px`로
-재정의되므로 backing raw로 사용하지 않는다.
-Mobile scope의 runtime SSOT는 `DEFAULT_MOBILE_BREAKPOINT`가 부여하는
-`.v2-app[data-mobile="1"]`이다. surface별 `max-width: 640px` 같은 phone-only
-breakpoint는 이 contract를 대신할 수 없다. button/input/select/summary 같은
-일반 control은 이 runtime scope에서 공통 contract를 상속하고, 독립 anchor나
-label wrapper는 semantic class로 명시한다.
-컴포넌트는 보이는 control에 `min-width`/`min-height`로 적용하고, 작은 checkbox처럼
-실제 input이 더 작아야 하는 경우에는 클릭 가능한 `label` wrapper의 `width`/`height`에
-적용한다. button이 아닌 wrapper도 touch target이면 `touch-action: manipulation`을
-명시한다.
-문단이나 Markdown 본문 흐름 안의 inline link는 이 role의 적용 대상이 아니다.
-inline link는 본문 행 높이를 강제로 늘리지 않고 underline과 주변 텍스트 간격으로
-식별성을 유지한다. 작성자 chip, 공유 icon, drill-down link처럼 독립된 action은
-inline exception이 아니며 이 role을 적용한다.
+- `--mobile-touch-target-min`은 일반 밀도(`--density-scale`)와 분리한다. compact 밀도에서도 물리적 터치 영역이 `44px` 미만으로 줄어들지 않는다.
+- 모바일 스코프의 단일 런타임 SSOT는 `.ap-shell[data-mobile="true"]`이다. 버튼(`.btn-*`), 입력/선택(`.ap-input`, `.ap-select`, `.up-select`), 세그먼트/탭(`.ap-seg-btn`, `.ap-viewbtn`, `.ap-otab`, `.ap-otabs-btn`, `.md-switch-btn`, `.up-tab`), 메뉴 항목(`.pm-item`, `.ap-disclosure-trigger`, `.set-nav-btn`), 상태/칩 액션(`.ap-pill`, `.ap-win-btn`, `.up-accent-chip`, `.ap-toast-close`, `.att-chip-remove`) 모두 이 스코프에서 `min-height: var(--mobile-touch-target-min)`과 `touch-action: manipulation`을 적용한다.
+- 작은 checkbox/radio는 클릭 가능한 `<label class="ap-touch-label">` 래퍼에 44px hit area를 부여한다.
+- 본문/Markdown 흐름 내부의 inline 링크는 행 높이를 강제로 늘리지 않는다.
+
+### 3.10 Cross-surface TUI `Theme.t` crosswalk
+
+| Dashboard OKLCH Token | TUI `Theme.t` (`lib/masc_tui/core/theme.mli`) | 의미 |
+|-----------------------|-----------------------------------------------|------|
+| `--bg-0` / `--bg-1` / `--bg-2` / `--bg-4` | `surface_0` / `surface_1` / `surface_2` / `selection_bg` | 4단계 표면 고도 |
+| `--line-1` / `--line-2` / `--focus` | `border_subtle` / `border_inactive` / `border_focused` | 3단계 구조 경계 및 포커스 |
+| `--fg-1` (bold) / `--fg-1` / `--fg-2` / `--fg-3` | `Tier_anchor` (`text_bright`) / `Tier_primary` / `Tier_structure` / `Tier_whisper` (`text_muted` + italic) | 4단계 타이포그래피 위계 (SGR dim 금지) |
+| `--ok` / `--info` / `--warn` / `--err` / `--brass-1` / `--idle` | `Status_ok` / `Status_active` / `Status_attention` / `Status_critical` / `Status_ai` / `Status_historical` | 6종 시맨틱 상태 (모든 표면 대비 ≥ 4.5:1) |
 
 ---
 
-## 4. Theme matrix
+## 4. Theme matrix & Appearance ownership
 
-### 4.1 기본 테마
+### 4.1 Canonical themes (`tokens/source.ts`)
 
-`dark`는 기본값으로 문서 루트의 `data-theme` 속성을 지운다. `light`는
-`data-theme="light"`를 설정한다. 두 기본 팔레트와 고대비 토큰은
-[토큰 소스](tokens/source.ts)에서 생성한다.
+| Theme ID | Selector | Mode | 의도 |
+|----------|----------|------|------|
+| `dark` | `:root` (default) | dark | Tempered Slate + Surgical Hearth (기본 다크) |
+| `light` | `[data-theme="light"]` | light | Warm Archival Paper (고대비 아카이벌 라이트) |
+| `high-contrast-dark` | `:root[data-contrast="high"]` & `@media (prefers-contrast: more)` | dark | 정적 고대비 다크 (APCA Lc ≥ 90) |
+| `high-contrast-light` | `[data-theme="light"][data-contrast="high"]` & `@media (prefers-contrast: more)` | light | 정적 고대비 라이트 (APCA Lc ≥ 90) |
 
-### 4.2 테마 프리셋
+### 4.2 User preference presets & accents (`user-prefs.css` / `userPrefs`)
 
-| 프리셋 | 기본 테마 |
-|--------|-----------|
-| `dark`, `midnight`, `ash` | dark |
-| `light`, `paper-sepia` | light |
-| `system` | OS의 `prefers-color-scheme` 설정에 따라 dark 또는 light |
-
-OS 테마가 바뀌어도 저장된 `system` 값은 유지된다. 문서의
-`data-theme-preset`에는 현재 적용된 프리셋이 들어간다.
-
-### 4.3 프리셋 스타일
-
-[`user-prefs.css`](../src/styles/user-prefs.css)는 `data-theme-preset`을 읽어
-`midnight`, `ash`, `paper-sepia`의 색상을 기본 팔레트 위에 적용한다.
-고대비를 직접 선택하면 기본 테마의 고대비 색상을 사용한다.
-
-### 4.4 Theme switching mechanism
-
-| Surface | 메커니즘 | localStorage key | URL | Default |
-|---------|----------|------------------|----------|---------|
-| dashboard/ | `src/lib/user-prefs.ts`, boot 시 `src/main.ts` | `masc:user-prefs:v1` | `?theme=`·`?contrast=` query 사용 | dark (data-theme 없음) |
+- `system` 프리셋은 OS의 `prefers-color-scheme`을 따른다. OS 설정이 바뀌어도 저장된 프리셋은 `system`으로 유지되며, `data-theme-preset`에 실제 적용한 프리셋이 들어간다.
+- 추가 테마 프리셋: `midnight` (OLED), `ash` (Cool Slate), `paper-sepia` (Sepia Paper) — `:root[data-theme-preset="..."]:not([data-contrast="high"])`.
+- 강조색 프리셋: `brass` (기본), `steel`, `jade`, `rose`, `iris` — `:root[data-accent="..."]`.
+- **Single Appearance Owner**: `src/lib/user-prefs.ts` (`localStorage` key `masc:user-prefs:v1`)가 테마·대비·강조색·언어(`ko`/`en`)·글꼴·배율·밀도·모션 감소 설정의 단일 소유자다 (`?theme=`, `?contrast=`, `?lang=` 쿼리 지원).
+- 새 테마 추가 시 모든 필수 raw 카테고리(Surface, Text, Border, Accent, Status)를 빠짐없이 override해야 한다.
 
 ---
 
-## 5. ARIA pattern catalog (요약)
+## 5. ARIA & UI Pattern Atlas catalog
 
-본 spec은 6개 패턴의 contract를 정의한다.
+### 5.1–5.6 Core ARIA contracts
 
-### 5.1 region
-
-| 항목 | 값 |
-|------|-----|
-| 사용 시점 | mock 시각화, 데이터 시각화 박스, 명명된 영역 |
-| 필수 attr | `role="region"` + `aria-label` (또는 `aria-labelledby`) |
-| 키보드 | 별도 동작 없음 (일반 콘텐츠) |
-| SR 기대값 | "<label>, region" announcement |
-
-### 5.2 list / listitem
-
-| 항목 | 값 |
-|------|-----|
-| 사용 시점 | 동질적 항목의 컬렉션 (keeper 리스트, 로그 라인, swimlane row) |
-| 필수 attr | 부모 `role="list"` + `aria-label`, 자식 `role="listitem"` |
-| 키보드 | 별도 동작 없음 (탐색용) |
-| SR 기대값 | "list, N items, <itemlabel>" |
-
-### 5.3 tablist / tab
-
-| 항목 | 값 |
-|------|-----|
-| 사용 시점 | 콘텐츠 전환 (keeper inspector tab, deck mode tab) |
-| 필수 attr | 부모 `role="tablist"` + `aria-label`, 자식 `role="tab"` + `aria-selected` + `aria-controls` (해당 panel id) |
-| 키보드 | Arrow Left/Right로 tab 이동, Enter/Space로 활성화, Home/End로 처음/끝 |
-| SR 기대값 | "tab, <label>, selected, N of M" |
-
-### 5.4 radiogroup / radio
-
-| 항목 | 값 |
-|------|-----|
-| 사용 시점 | 단일 선택 (branch selector, channel chooser) |
-| 필수 attr | 부모 `role="radiogroup"` + `aria-label`, 자식 `role="radio"` + `aria-checked` |
-| 키보드 | Arrow Up/Down으로 이동 + 자동 선택, Enter/Space로 명시 활성화 |
-| SR 기대값 | "<label>, radio button, checked/not checked, N of M" |
-
-### 5.5 log
-
-| 항목 | 값 |
-|------|-----|
-| 사용 시점 | 시간순 추가 콘텐츠 (operator nudge log, activity feed, 로그 뷰어) |
-| 필수 attr | `role="log"` + `aria-live="polite"` + `aria-label` |
-| 키보드 | 별도 동작 없음 (탐색용) |
-| SR 기대값 | 새 항목 추가 시 자동 announce |
-
-### 5.6 dialog
-
-| 항목 | 값 |
-|------|-----|
-| 사용 시점 | 모달, drawer, confirm prompt |
-| 필수 attr | `role="dialog"` + `aria-modal="true"` + `aria-labelledby` (제목 id) + `aria-describedby` (선택) |
-| 키보드 | Escape로 닫기, Tab은 dialog 내부 trap, 첫 focus는 의미있는 요소로 |
-| SR 기대값 | "dialog, <title>, <description>" |
+| 패턴 | 필수 attr | 키보드 규약 |
+|------|-----------|-------------|
+| **region** | `role="region"` + `aria-label` / `aria-labelledby` | 일반 탐색 |
+| **list / listitem** | 부모 `role="list"` + `aria-label`, 자식 `role="listitem"` | 일반 탐색 |
+| **tablist / tab** | 부모 `role="tablist"` + `aria-label`, 자식 `role="tab"` + `aria-selected` + `aria-controls` | `ArrowLeft/Right`, `Home/End`, `Enter/Space` |
+| **radiogroup / radio** | 부모 `role="radiogroup"` + `aria-label`, 자식 `role="radio"` + `aria-checked` | `ArrowLeft/Right` 또는 `ArrowUp/Down`, `Home/End` |
+| **log** | `role="log"` + `aria-live="polite"` + `aria-label` | 자동 announce |
+| **dialog** | `role="dialog"` + `aria-modal="true"` + `aria-labelledby` | `Escape` 닫기, `useFocusScope` focus trap + 복원 |
 
 ### 5.7 보조 attribute 규약
 
-| Attribute | 사용 패턴 |
-|-----------|-----------|
-| `aria-pressed` | 토글 버튼 (filter chip 등). `aria-checked`와 혼용 금지 |
-| `aria-checked` | 체크박스, 라디오, switch |
-| `aria-selected` | tablist의 tab, listbox의 option (checked와 다름 — selected는 "현재 보여지는 것") |
-| `aria-current` | 현재 위치 표시 (현재 페이지, 현재 단계). `selected`와 다름 — current는 "지금 여기" |
-| `aria-hidden="true"` | 시각 장식 (아이콘, 구분자). 부모의 aria-label에 의미가 흡수되어야 함 |
-| `aria-live="polite"` | 비방해 announcement (status, log) |
-| `aria-live="assertive"` | 즉시 announcement (error, alert) — 신중히 사용 |
-| `tabIndex={0}` | 키보드 focus 가능. `onKeyDown`으로 Enter/Space 처리 필수 |
+- `aria-pressed`: 토글 버튼 전용 (`aria-checked`와 혼용 금지).
+- `aria-checked`: checkbox / radio / switch 전용.
+- `aria-selected`: tab / listbox option 전용.
+- `aria-current`: 현재 페이지/카테고리 위치.
+- `aria-invalid="true"` + `aria-describedby`: 인라인 유효성 오류 연결.
+- `aria-hidden="true"`: 장식 아이콘/구분자 전용.
+
+### 5.8 Pattern Atlas primitives (`ui-pattern-atlas.pages.dev`)
+
+| Pattern | Dashboard 구현 | TUI 대응 | 계약 |
+|---------|----------------|----------|------|
+| `scroll-shadows` | `.ap-scroll-shadow`, `.ap-scroll-shadow-x` (`primitives.css`) | `Table.draw_virtual` / `Form.draw` 상·하단 `▲ +N` / `▼ +N` 표시 | 추가 레이아웃 높이 없이 오버플로 방향 시각화 |
+| `overflow-tabs` | `<OverflowTabs>` (`components/primitives/overflow-tabs.ts`, `.ap-otabs`) | `chrome.ml` `‹`/`›` 오버플로 탭 윈도우 | 수평 스크롤 그림자, 좌우 스텝 버튼, dirty dot, 선택적 닫기, `tablist` 키보드 내비게이션 |
+| `segmented-control` | `<SegmentedControl>` (`components/primitives/segmented-control.ts`, `.ap-seg`) | `Form.draw` 2–3개 짧은 enum 인라인 세그먼트 | `role="radiogroup"` + roving tabindex, 44px 모바일 터치 타깃 |
+| `inline-validation` | `.ap-field-error`, `.ap-field-hint`, `[aria-invalid="true"]` + `--focus-ring-err` | `Form.validate_field` 실시간 행 오류 + 헤더 오류 카운트(`✕ N`) | 제출 전 실시간 인라인 피드백, 스크린리더 `role="alert"` |
+| `empty-state` / `error-state` | `<EmptyState>`, `<LoadingState>`, `<ErrorState>`, `<ErrorRecoverable>`, `<ErrorFatal>` (`common/feedback-state.ts`) | `Render_util.draw_empty_state`, `Render_util.draw_error_state`, `Table` `?empty_label` | OKLCH 시맨틱 토큰 + 복구 액션 슬롯 |
+| `slash-command-menu` | `<SlashCommandMenu>` (`components/primitives/slash-command-menu.ts`, `.ap-slash-menu`) | `Composer.draw_popup` (`/`·`@` 팝업) | `createCommandSearcher` 하이라이트, 카테고리 그룹, `ArrowUp/Down/Enter/Tab/Esc` |
+| `reduced-motion` | `@media (prefers-reduced-motion: reduce)` + `:root[data-reduce-motion="on"]` | `tui.reduce_motion` | 모든 전환·애니메이션 즉시 비활성화 |
 
 ---
 
@@ -301,53 +193,92 @@ OS 테마가 바뀌어도 저장된 `system` 값은 유지된다. 문서의
 
 ### 6.1 새 token 추가 절차
 
-1. 본 SPEC.md 에 token 항목 추가 PR 선행
-2. SPEC PR 머지 후 `dashboard/design-system/tokens/source.ts` 에 정의 (raw 또는 semantic 배열)
-3. `pnpm tokens:build` (`dashboard/` 에서) 실행 → 3 generated artifact emit:
-   - `dashboard/design-system/source_styles/tokens.generated.css` (`:root` + theme override)
-   - `dashboard/src/styles/tokens.generated.css` (Tailwind v4 `@theme`)
+1. 본 `SPEC.md`에 token 항목과 용도를 먼저 문서화한다.
+2. `dashboard/design-system/tokens/source.ts`의 `raw` / `semantic` / `themes`에 OKLCH 값 또는 `var()` / `color-mix(in oklch, ...)` 식으로 정의한다.
+3. `pnpm --dir dashboard tokens:build`를 실행해 2개 artifact를 생성한다:
+   - `dashboard/src/styles/tokens.generated.css` (`:root` + theme override + Tailwind v4 `@theme inline`)
    - `dashboard/design-system/tokens/build/tokens.json` (DTCG 2025.10)
-4. tier 결정: 같은 의미를 가진 raw 가 이미 있으면 Semantic 만 추가. 새 raw 추가는 active 테마 모두에서 override 가능해야 함
-5. 생성물이 `source.ts` 와 맞는지는 `pnpm tokens:build` 를 돌린 뒤 `git diff` 가 비는지로 직접 확인 (PR 단계 자동 검사는 없음)
+4. `pnpm --dir dashboard exec vitest run design-system/tokens/source.test.ts`로 raw hex 0건, 중복 0건, 오프그리드 spacing 0건을 검증한다.
 
-### 6.2 Hardcoded color/spacing 금지
+### 6.2 Hardcoded color / off-grid spacing 금지
 
-`*.jsx`, `*.css`, `*.ml` 어디에서도 `#abc123`, `rgb(...)`, 픽셀 직접값 사용 금지. 예외:
-
-| 예외 | 위치 | 사유 |
-|------|------|------|
-| `rgba(... / .NN)` alpha 조합 | 어느 곳이든 | `rgb(var(--token-glow) / .12)` 형태로 raw token alpha 조합은 허용 |
-| 폰트 fallback chain | `--font-*` 정의 내 | system font name (e.g., `Inter`, `JetBrains Mono`) |
-| 4-slot status pattern | `source.ts` 의 `--{ok\|warn\|err\|info\|idle\|stalled}-{soft\|fg\|border\|ring}` | 컴포넌트별 정교한 surface/text/border/ring 4 slot 조합. single-slot semantic alias 로 환원 불가. 컴포넌트는 raw 참조 허용. |
-| `--brass-2` mid tone | accent palette mid-tone 사용처 | §3.4 는 accent 를 fg/fg-dim 2 slot 만 정의. 사용 빈도 증가 시 `--color-accent-fg-mid` 추가 검토. |
-
-### 6.3 Surface 적용 의무
-
-| 변경 종류 | dashboard 적용 | SPEC 갱신 |
-|----------|----------------|-----------|
-| 새 raw token | 필수 | 필수 |
-| 새 semantic token | 필수 | 필수 |
-| 새 role token | 사용처에만 | 필수 |
-| 새 theme | 필수 | 필수 |
-| 새 ARIA 패턴 | catalog에 추가 | 필수 |
-
-### 6.4 Out of scope (이 SPEC v0.1에서 다루지 않는 것)
-
-- 컴포넌트 컨트랙트 SSOT (button/card/input 등의 시각·동작 규약 — 향후 v0.2)
-- Motion timing curves의 의미적 표준화 (현재 dashboard 5 curve — 향후 v0.2)
-- iconography (현재 거의 없음 — 도입 시 spec 갱신)
+`dashboard/src/styles/*.css`와 `tokens/source.ts`에서 raw hex(`#...`)와 오프그리드 spacing px 리터럴(`1,2,3,5,6,10px`)을 금지한다. Canvas/Mermaid/SVG처럼 CSS var를 해석할 수 없는 JS 컨텍스트의 예외 규약은 `dashboard/CSS-ARCHITECTURE.md`를 따른다.
 
 ---
 
-## 7. Migration map (현재 코드 → canonical)
+## 7. Cross-surface Copy & Language Glossary (`Say.t` ↔ `dashboard/src/lib/copy.ts`)
 
-component CSS 의 raw token 직접 참조는 Semantic 으로 점진 치환한다.
+TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동일한 닫힌 언어 집합(`ko | en`)과 용어 대역을 공유한다. 파서는 알 수 없는 언어 코드에 `None`/`null`을 반환한다(`strict_parse_no_default`).
+
+### 7.1 Workspaces & Settings Categories
+
+| Key | Korean (`ko`) | English (`en`) |
+|-----|---------------|----------------|
+| `pulse` | 펄스 | Pulse |
+| `work` | 작업 | Work |
+| `knowledge` | 지식 | Knowledge |
+| `keepers` | 키퍼 | Keepers |
+| `runtime` | 런타임 | Runtime |
+| `infra` | 인프라 | Infra |
+| `settings` | 설정 | Settings |
+| `account` | 계정 | Account |
+| `settings.general` | 일반 · UI | General & UI |
+| `settings.providers` | 프로바이더 · 모델 | Providers & Models |
+| `settings.routing` | 라우팅 · 페일오버 | Routing & Failover |
+| `settings.keepers` | 키퍼 · 회사 | Keepers & Companies |
+| `settings.sandbox` | 샌드박스 · SSH | Sandbox & SSH |
+| `settings.voice` | 음성 · 연동 | Voice & Integrations |
+| `settings.board_memory_candle` | 보드 · 기억 · 캔들 | Board, Memory & Candle |
+
+### 7.2 Common Actions, States & Diff Vocabulary
+
+| Key | Korean (`ko`) | English (`en`) |
+|-----|---------------|----------------|
+| `working` | 작업 중 | Working |
+| `loading` | 불러오는 중… | Loading… |
+| `empty` | 없음 | Empty |
+| `no_data` | 표시할 내용이 없습니다. | Nothing to display. |
+| `select_item` | 항목을 선택하세요. | Select an item. |
+| `retry` | 다시 시도 | Retry |
+| `reload` | 다시 불러오기 | Reload |
+| `apply` | 적용 | Apply |
+| `cancel` | 취소 | Cancel |
+| `close` | 닫기 | Close |
+| `reset_default` | 기본값 복원 | Reset to default |
+| `removed` | 제거 예정 | Removed |
+| `recoverable` | 복구 가능 | Recoverable |
+| `fatal` | 치명적 | Fatal |
+| `diff.added` | 추가됨 | Added |
+| `diff.removed` | 제거됨 | Removed |
+| `diff.changed` | 변경됨 | Changed |
+| `diff.unchanged` | 동일 | Unchanged |
+
+### 7.3 Prompt Block IDs (15 closed `Prompt_block_id` labels)
+
+| Block ID | Korean (`ko`) | English (`en`) |
+|----------|---------------|----------------|
+| `keeper_instructions` | 키퍼 지침 | Keeper Instructions |
+| `dynamic_context` | 동적 컨텍스트 | Dynamic Context |
+| `active_goals` | 활성 목표 | Active Goals |
+| `direct_input_source` | 직접 입력 출처 | Direct Input Source |
+| `completion_authority` | 완료 판정 권한 | Completion Authority |
+| `goals_awaiting_proof` | 증명 대기 목표 | Goals Awaiting Proof |
+| `constitution_amendments` | 헌법 개정 사항 | Constitution Amendments |
+| `temporal_summary` | 시간 경과 요약 | Temporal Summary |
+| `memory_os_recall` | 메모리 OS 회상 | Memory OS Recall |
+| `librarian_working_context` | 사서 작업 컨텍스트 | Librarian Working Context |
+| `recalled_memory` | 회상된 기억 | Recalled Memory |
+| `recalled_memory_status` | 기억 회상 상태 | Recalled Memory Status |
+| `operator_note` | 운영자 메모 | Operator Note |
+| `skill_compositions` | 스킬 조합 | Skill Compositions |
+| `arrived_stimuli` | 도착한 자극 | Arrived Stimuli |
 
 ---
 
 ## 8. References
 
-- 본 spec이 다루는 surface의 README:
-  - `dashboard/design-system/README.md` (dashboard design intent + token tier 다이어그램)
+- Overview: `dashboard/design-system/README.md`
 - Token SSOT: `dashboard/design-system/tokens/source.ts`
 - Codegen driver: `dashboard/design-system/tokens/build.ts`
+- Dashboard Copy SSOT: `dashboard/src/lib/copy.ts`
+- TUI Copy / Theme SSOT: `lib/masc_tui/core/say.mli`, `lib/masc_tui/core/theme.mli`

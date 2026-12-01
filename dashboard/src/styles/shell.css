@@ -4,7 +4,7 @@
 :root {
   --topbar-h: 50px;
   --ws-pad: var(--sp-4);
-  --btn-h: 32px;
+  --btn-h: clamp(var(--ctrl-h-sm, 26px), calc(var(--ctrl-h-md, 32px) * var(--density-scale, 1)), var(--ctrl-h-lg, 40px));
 }
 
 @media (max-width: 767px) {
@@ -955,6 +955,45 @@
 .btn-primary.ap-touch-target {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+/* Mobile operator touch-target SSOT (SPEC §3.9): 44px hit floor invariant across density */
+.ap-shell[data-mobile="true"] :where(
+  .btn-primary,
+  .btn-ghost,
+  .btn-danger,
+  .btn-subtle,
+  .btn-ok,
+  .btn-warn,
+  .btn-compact,
+  .ap-input,
+  .ap-select,
+  .up-select,
+  .ap-viewbtn,
+  .ap-seg-btn,
+  .ap-otab,
+  .ap-otabs-btn,
+  .md-switch-btn,
+  .pm-item,
+  .ap-disclosure-trigger,
+  .ap-pill,
+  .ap-win-btn,
+  .ap-switcher-trigger,
+  .ap-acct-tab,
+  .up-accent-chip,
+  .up-tab,
+  .set-nav-btn,
+  .ap-touch-label
+) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn) {
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
 }
 
 .ap-mobile-tab {

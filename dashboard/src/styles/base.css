@@ -71,6 +71,15 @@
     box-shadow: var(--focus-ring);
   }
 
+  :where(input, select, textarea)[aria-invalid="true"] {
+    border-color: var(--err-border);
+  }
+
+  :where(input, select, textarea)[aria-invalid="true"]:focus-visible {
+    border-color: var(--err-fg);
+    box-shadow: var(--focus-ring-err);
+  }
+
   input:is([type="checkbox"], [type="radio"]):focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
@@ -142,11 +151,21 @@
 }
 
 .kp-pill,
-.kb-chip,
-.sigil-chip {
+.kb-chip {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+@keyframes masc-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(var(--sp-3));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .sr-only {

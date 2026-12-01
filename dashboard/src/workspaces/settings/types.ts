@@ -4,6 +4,13 @@ import {
   type ConfigFieldSpec as ConfigField,
   type ConfigReloadScope as ReloadScope,
 } from '../../api/config-schema'
+import {
+  RELOAD_SCOPE_COPY,
+  SETTINGS_CATEGORY_COPY,
+  resolveCopy,
+  type SettingsCategoryKey,
+  type UiLang,
+} from '../../lib/copy'
 
 export { patchOpForField }
 
@@ -20,17 +27,24 @@ export interface WorldConfigExportResponse {
  * Server categories matching by id or title are merged cleanly; any extra server
  * category is preserved rather than dropped.
  */
-export const CANONICAL_SETTINGS_CATEGORIES: readonly { readonly id: string; readonly title: string }[] = [
-  { id: 'general', title: 'General & UI' },
-  { id: 'providers', title: 'Providers & Models' },
-  { id: 'routing', title: 'Routing & Failover' },
-  { id: 'keepers', title: 'Keepers & Companies' },
-  { id: 'sandbox', title: 'Sandbox & SSH' },
-  { id: 'voice', title: 'Voice & Integrations' },
-  { id: 'board_memory_candle', title: 'Board, Memory & Candle' },
+export const CANONICAL_SETTINGS_CATEGORIES: readonly { readonly id: SettingsCategoryKey; readonly title: string }[] = [
+  { id: 'general', title: SETTINGS_CATEGORY_COPY.general.en },
+  { id: 'providers', title: SETTINGS_CATEGORY_COPY.providers.en },
+  { id: 'routing', title: SETTINGS_CATEGORY_COPY.routing.en },
+  { id: 'keepers', title: SETTINGS_CATEGORY_COPY.keepers.en },
+  { id: 'sandbox', title: SETTINGS_CATEGORY_COPY.sandbox.en },
+  { id: 'voice', title: SETTINGS_CATEGORY_COPY.voice.en },
+  { id: 'board_memory_candle', title: SETTINGS_CATEGORY_COPY.board_memory_candle.en },
 ]
 
-const CANONICAL_CATEGORY_IDS = new Set(CANONICAL_SETTINGS_CATEGORIES.map((c) => c.id))
+export function settingsCategoryLabel(id: string, fallbackTitle: string, lang?: UiLang): string {
+  if (id in SETTINGS_CATEGORY_COPY) {
+    return resolveCopy(SETTINGS_CATEGORY_COPY[id as SettingsCategoryKey], lang)
+  }
+  return fallbackTitle
+}
+
+const CANONICAL_CATEGORY_IDS: ReadonlySet<string> = new Set(CANONICAL_SETTINGS_CATEGORIES.map((c) => c.id))
 
 /**
  * Closed server category ID map matching `server_dashboard_http_candle_config.ml`
@@ -105,25 +119,14 @@ export function organizeCategoriesIntoSeven(
   }))
 }
 
-export function reloadScopeNotice(scope: ReloadScope): { label: string; detail: string; tone: 'ok' | 'info' | 'warn' } {
-  switch (scope) {
-    case 'hot_reload':
-      return {
-        label: 'hot_reload (즉시 반영)',
-        detail: '적용 즉시 실행 중인 서버에 반영됩니다. 재시작이 필요하지 않습니다.',
-        tone: 'ok',
-      }
-    case 'next_turn':
-      return {
-        label: 'next_turn (다음 턴 반영)',
-        detail: '이미 진행 중인 턴은 유지되며 다음 턴부터 새 설정이 적용됩니다.',
-        tone: 'info',
-      }
-    case 'restart_required':
-      return {
-        label: 'restart_required (서버 재시작 필요)',
-        detail: '이 변경은 TOML에 저장되지만 MASC 서버를 재시작해야 완전히 반영됩니다.',
-        tone: 'warn',
-      }
+export function reloadScopeNotice(
+  scope: ReloadScope,
+  lang?: UiLang,
+): { label: string; detail: string; tone: 'ok' | 'info' | 'warn' } {
+  const entry = RELOAD_SCOPE_COPY[scope]
+  return {
+    label: resolveCopy(entry.label, lang),
+    detail: resolveCopy(entry.detail, lang),
+    tone: entry.tone,
   }
 }

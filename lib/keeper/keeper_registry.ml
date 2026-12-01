@@ -434,13 +434,13 @@ type exact_wakeup_outcome =
   | Exact_wake_lifecycle_reserved of Keeper_lifecycle_reservation.snapshot
 
 let wakeup_running_exact ~intent (expected : registry_entry) =
-  let base_path = expected.base_path in
+  let base_path = Registry_base_path.of_entry expected in
   let name = expected.name in
-  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
-    match Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name:name () with
+  Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
+    match Keeper_lifecycle_reservation.authorize_for_base_path ~base_path ~keeper_name:name () with
     | Error owner -> Exact_wake_lifecycle_reserved owner
     | Ok () ->
-      let key = registry_key ~base_path name in
+      let key = registry_key_for_base_path ~base_path name in
       (match StringMap.find_opt key (Atomic.get registry) with
        | None -> Exact_wake_missing
        | Some current
@@ -470,13 +470,13 @@ type cadence_sleeper_wakeup_outcome =
       Keeper_lifecycle_reservation.snapshot
 
 let wakeup_cadence_sleeper_exact (expected : registry_entry) =
-  let base_path = expected.base_path in
+  let base_path = Registry_base_path.of_entry expected in
   let name = expected.name in
-  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name:name (fun () ->
-    match Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name:name () with
+  Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
+    match Keeper_lifecycle_reservation.authorize_for_base_path ~base_path ~keeper_name:name () with
     | Error owner -> Cadence_sleeper_lifecycle_reserved owner
     | Ok () ->
-      let key = registry_key ~base_path name in
+      let key = registry_key_for_base_path ~base_path name in
       (match StringMap.find_opt key (Atomic.get registry) with
        | None -> Cadence_sleeper_missing
        | Some current
@@ -682,7 +682,7 @@ let rec dispatch_event_with_audit_internal
           name
           (event : Keeper_state_machine.event)
   =
-  let key = registry_key ~base_path name in
+  let key = registry_key_for_base_path ~base_path name in
   match StringMap.find_opt key (Atomic.get registry) with
   | None ->
     Error
@@ -874,7 +874,7 @@ let rec dispatch_event_with_audit_internal
           then
             Keeper_trace_emit.emit_transition
               ~keeper_name:name
-              ~base_path
+              ~base_path:entry.base_path
               ~seq:new_seq
               ~event
               ~prev_phase:tr.prev_phase
@@ -939,7 +939,7 @@ let rec dispatch_event_with_audit_internal
           then
             Keeper_trace_emit.emit_transition
               ~keeper_name:name
-              ~base_path
+              ~base_path:entry.base_path
               ~seq:new_seq
               ~event
               ~prev_phase:tr.prev_phase
@@ -959,7 +959,7 @@ let dispatch_event_with_audit
       event
   =
   dispatch_event_with_audit_internal
-    ~base_path
+    ~base_path:(Registry_base_path.of_input_exn base_path)
     ?events_fired
     ?selected_event
     name
@@ -968,7 +968,7 @@ let dispatch_event_with_audit
 
 let dispatch_event_exact (entry : registry_entry) event =
   dispatch_event_with_audit_internal
-    ~base_path:entry.base_path
+    ~base_path:(Registry_base_path.of_entry entry)
     ~expected_lane:(Keeper_lane.id entry.lane)
     entry.name
     event
@@ -976,7 +976,7 @@ let dispatch_event_exact (entry : registry_entry) event =
 
 let dispatch_event_exact_for_lifecycle token (entry : registry_entry) event =
   dispatch_event_with_audit_internal
-    ~base_path:entry.base_path
+    ~base_path:(Registry_base_path.of_entry entry)
     ~lifecycle_token:token
     ~expected_lane:(Keeper_lane.id entry.lane)
     entry.name

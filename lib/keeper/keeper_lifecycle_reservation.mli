@@ -44,7 +44,15 @@ val authorize :
   unit ->
   (unit, snapshot) result
 
+val authorize_for_base_path :
+  ?token:token ->
+  base_path:Keeper_registry_types.Registry_base_path.t ->
+  keeper_name:string ->
+  unit ->
+  (unit, snapshot) result
+
 val owner_id : token -> string
+val base_path : token -> Keeper_registry_types.Registry_base_path.t
 val release : token -> release_outcome
 
 (** Serialize one ownership check plus authority mutation for this keeper key
@@ -52,6 +60,12 @@ val release : token -> release_outcome
     mutex, never a fleet-wide lock. *)
 val with_key_lock :
   base_path:string ->
+  keeper_name:string ->
+  (unit -> 'a) ->
+  'a
+
+val with_key_lock_for_base_path :
+  base_path:Keeper_registry_types.Registry_base_path.t ->
   keeper_name:string ->
   (unit -> 'a) ->
   'a

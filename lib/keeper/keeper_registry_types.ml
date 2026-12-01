@@ -193,11 +193,22 @@ let canonical_base_path_exn raw =
          (Config_dir_resolver.canonical_base_path_error_to_string error))
 ;;
 
-let registry_key ~base_path name =
+module Registry_base_path = struct
+  type t = string
+
+  let of_input_exn = canonical_base_path_exn
+  let of_entry (entry : registry_entry) = entry.base_path
+  let to_string path = path
+end
+
+let registry_key_for_base_path ~base_path name =
   if String.contains name '\x1f'
   then invalid_arg (Printf.sprintf "keeper name contains unit separator: %s" name);
-  let base_path = canonical_base_path_exn base_path in
   base_path ^ "\x1f" ^ name
+;;
+
+let registry_key ~base_path name =
+  registry_key_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
 ;;
 
 let registry_key_parts key =

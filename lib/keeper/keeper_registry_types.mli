@@ -490,16 +490,29 @@ val lane_has_exited : registry_entry -> bool
     [Invalid_argument]; registry APIs require a valid workspace identity. *)
 val canonical_base_path_exn : string -> string
 
+module Registry_base_path : sig
+  (** A resolved workspace identity. Feeding its string back into
+      [of_input_exn] can change the identity. *)
+  type t
+
+  val of_input_exn : string -> t
+  val of_entry : registry_entry -> t
+  val to_string : t -> string
+end
+
 (** Internal: keeper registry key composition
     (canonical_base_path ^ \\x1f ^ name). Exposed via mli so
     keeper_registry.ml's state functions can use it after the intra-library
     split; not intended for external callers. *)
 val registry_key : base_path:string -> string -> string
 
+val registry_key_for_base_path : base_path:Registry_base_path.t -> string -> string
+(** Compose the key from a path that has already been resolved. *)
+
 (** Internal: inverse of [registry_key]. Returns the [base_path] and
     keeper [name] embedded in a registry key, or an error if the key
     contains no unit separator. *)
-val registry_key_parts : string -> (string * string, string) result
+val registry_key_parts : string -> (Registry_base_path.t * string, string) result
 
 (** Classify a live turn_observation into a completed_turn_outcome
     using exhaustive pattern matching on (decision_stage, turn_phase).

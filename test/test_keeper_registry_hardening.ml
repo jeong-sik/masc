@@ -781,6 +781,77 @@ let cleanup_dir path =
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 ;;
 
+let test_registry_nested_masc_path () =
+  let workspace = temp_dir "registry_nested_masc_path" in
+  let child = Filename.concat workspace ".masc" in
+  let config_dir = Filename.concat child ".masc" in
+  let supplied_path = Filename.concat config_dir ".masc" in
+  KR.For_testing.clear ();
+  Fun.protect
+    ~finally:(fun () -> KR.For_testing.clear (); cleanup_dir workspace)
+    (fun () ->
+      List.iter (fun dir -> Unix.mkdir dir 0o755) [ child; config_dir; supplied_path ];
+      let name = "alice" in
+      let meta = make_meta name in
+      let parent = KR.register_offline ~base_path:workspace name meta in
+      let nested =
+        match KR.register_offline_if_admitted ~base_path:supplied_path name meta with
+        | Ok entry -> entry
+        | Error _ -> fail "ordinary registration rejected the nested workspace"
+      in
+      let check_nested label entry =
+        check string "resolved nested workspace" child entry.KR.base_path;
+        (match KR.get ~base_path:supplied_path name with
+         | Some found -> check bool label true (found.lane == entry.lane)
+         | None -> fail "registered nested Keeper missing from lookup");
+        (match KR.message_sizes ~base_path:supplied_path name with
+         | Some sizes -> check bool "same measurement owner" true (sizes == entry.message_sizes)
+         | None -> fail "registered nested Keeper missing its measurement owner");
+        check (list string) "listed only under the nested workspace" [ child ]
+          (List.map (fun entry -> entry.KR.base_path) (KR.all ~base_path:supplied_path ()))
+      in
+      check_nested "ordinary registration is visible" nested;
+      (match KR.unregister_exact nested with
+       | KR.Exact_unregistered -> ()
+       | _ -> fail "ordinary registration could not be removed exactly");
+      check bool "lookup removed" true (Option.is_none (KR.get ~base_path:supplied_path name));
+      check bool "measurement owner removed" true
+        (Option.is_none (KR.message_sizes ~base_path:supplied_path name));
+      let restarted =
+        match KR.register_restarting ~base_path:supplied_path name meta with
+        | Ok entry -> entry
+        | Error _ -> fail "restart registration rejected the nested workspace"
+      in
+      check_nested "restart registration is visible" restarted;
+      let token =
+        match Reservation.acquire ~base_path:supplied_path ~keeper_name:name
+            ~purpose:Reservation.Keepalive_launch with
+        | Ok token -> token
+        | Error _ -> fail "could not reserve the nested workspace"
+      in
+      Fun.protect
+        ~finally:(fun () -> ignore (Reservation.release token : Reservation.release_outcome))
+        (fun () ->
+          (match KR.unregister_exact restarted with
+           | KR.Exact_unregister_lifecycle_reserved _ -> ()
+           | _ -> fail "exact removal bypassed the nested lifecycle reservation");
+          (match KR.unregister_exact_for_lifecycle token restarted with
+           | KR.Exact_unregistered -> ()
+           | _ -> fail "reservation owner could not remove the nested entry");
+          (match KR.restore_entry_if_absent_for_lifecycle token restarted with
+           | KR.Entry_restored -> ()
+           | _ -> fail "reservation owner could not restore the nested entry"));
+      (match KR.get ~base_path:supplied_path name with
+       | Some restored ->
+         check_nested "restored entry is visible" restored;
+         check bool "restored entry has a fresh measurement owner" true
+           (restored.message_sizes != restarted.message_sizes)
+       | None -> fail "restored nested Keeper missing from lookup");
+      match KR.get ~base_path:workspace name with
+      | Some found -> check bool "parent workspace still owns its lane" true (found.lane == parent.lane)
+      | None -> fail "nested registration displaced the parent Keeper")
+;;
+
 let test_tool_usage_restore_uses_lifecycle_authority () =
   let dir = temp_dir "registry_tool_usage_restore" in
   Fun.protect
@@ -1312,7 +1383,10 @@ let test_the_registry_heap_root_leaves_the_size_tables_out () =
 let () =
   run
     "keeper_registry_hardening"
-    [ ( "put_entry"
+    [ ( "workspace_identity"
+      , [ test_case "nested .masc path keeps one registry identity" `Quick
+            test_registry_nested_masc_path ] )
+    ; ( "put_entry"
       , [ test_case "rejects meta name mismatch" `Quick test_put_entry_rejects_meta_name_mismatch ]
       )
     ; ( "update_entry"

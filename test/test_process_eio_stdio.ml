@@ -50,7 +50,9 @@ let running pid =
         (fun () -> In_channel.input_all channel) in
     let state = text.[String.rindex text ')' + 2] in
     state <> 'Z'
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+  (* A task exiting under us can make the open fail with ESRCH, which is the
+     same "no longer running" answer as ENOENT here. *)
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ESRCH), _, _) -> false
 
 let with_group f =
   let pids = ref [] in

@@ -1300,7 +1300,7 @@ let test_visibility_enter_refresh_and_resize () =
           window = Some "24h";
         };
       retrieval_heat =
-        {
+        Some {
           hot = 0;
           warm = 0;
           cold = 0;

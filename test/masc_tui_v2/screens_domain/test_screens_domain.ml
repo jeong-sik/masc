@@ -582,9 +582,7 @@ let make_rich_model ~lang ~cols ~rows =
       text = "Check full stack approval before ready transition";
       first_seen_unix = now_unix -. 7200.0;
       last_seen_unix = Some (now_unix -. 600.0);
-      retrieval_count = 12;
-      last_retrieved_at_unix = Some (now_unix -. 120.0);
-      heat = Wire_knowledge.Heat_hot;
+      retrieval = Some { retrieval_count = 12; last_retrieved_at_unix = Some (now_unix -. 120.0); heat = Wire_knowledge.Heat_hot };
     }
   in
   let fact_before : Wire_knowledge.memory_fact_entry =
@@ -593,8 +591,9 @@ let make_rich_model ~lang ~cols ~rows =
       memory_id = "mem-102";
       category = "lesson";
       text = "Run full dune build before push";
-      retrieval_count = 4;
-      heat = Wire_knowledge.Heat_warm;
+      retrieval = Some { retrieval_count = 4;
+                         last_retrieved_at_unix = Some (now_unix -. 120.0);
+                         heat = Wire_knowledge.Heat_warm };
     }
   in
   let fact_after : Wire_knowledge.memory_fact_entry =
@@ -615,7 +614,7 @@ let make_rich_model ~lang ~cols ~rows =
           to_unix = Some now_unix;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 14;
           warm = 28;
           cold = 90;
@@ -1590,7 +1589,7 @@ let test_knowledge_all_tabs_and_dives () =
                            to_unix = None;
                          };
                        retrieval_heat =
-                         {
+                         Some {
                            hot = 3;
                            warm = 5;
                            cold = 2;

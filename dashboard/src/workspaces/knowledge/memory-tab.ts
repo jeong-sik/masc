@@ -502,7 +502,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           <div class="ov-kpi">
             <div class="ov-kpi-k">Retrieval Heat (H/W/C/0x)</div>
             <div class="ov-kpi-v kn-kpi-compact">
-              ${formatObserved(diffObs, ({ retrievalHeat }) => `${retrievalHeat.hot}/${retrievalHeat.warm}/${retrievalHeat.cold}/${retrievalHeat.neverRetrieved}`)}
+              ${formatObserved(diffObs, ({ retrievalHeat }) => retrievalHeat
+                ? `${retrievalHeat.hot}/${retrievalHeat.warm}/${retrievalHeat.cold}/${retrievalHeat.neverRetrieved}`
+                : 'Retrieval history unavailable')}
             </div>
           </div>
           ${world?.worldMvcc && html`

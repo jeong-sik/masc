@@ -30,6 +30,22 @@ let parse path content =
 type file_stamp =
   (Unix.file_kind * int * int * int * float * float) option
 
+let confirm_snapshot_absence path =
+  match Unix.lstat path with
+  | _ -> Error (path ^ ": current snapshot entry has no readable target")
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
+;;
+
+let read_snapshot_bytes_locked path =
+  File_lock_eio.with_lock path (fun () ->
+    match Fs_compat.load_file_opt path with
+    | Some _ as bytes -> Ok bytes
+    | None ->
+      let+ () = confirm_snapshot_absence path in
+      None)
+;;
+
 let stat_identity_result path : (file_stamp, string) result =
   match Unix.stat path with
   | st ->
@@ -41,7 +57,9 @@ let stat_identity_result path : (file_stamp, string) result =
          , st.Unix.st_size
          , st.Unix.st_mtime
          , st.Unix.st_ctime ))
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+    let+ () = confirm_snapshot_absence path in
+    None
   | exception Unix.Unix_error (code, fn, arg) ->
     Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
 ;;
@@ -114,24 +132,23 @@ let read_classified_with ~from_content ~keepers_dir ~keeper_id =
   and locked_fallback () =
     let copied =
       try
-        File_lock_eio.with_lock snapshot_path (fun () ->
-          `Bytes (Fs_compat.load_file_opt snapshot_path))
+        read_snapshot_bytes_locked snapshot_path
       with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | Sys_error message ->
-        `Error
+        Error
           (Printf.sprintf
              "current Memory OS read failed path=%s: %s"
              snapshot_path
              message)
       | Unix.Unix_error (code, fn, arg) ->
-        `Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
+        Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
     in
     match copied with
-    | `Bytes bytes ->
+    | Ok bytes ->
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         classify_bytes bytes)
-    | `Error detail -> Io_unreadable { detail }, None
+    | Error detail -> Io_unreadable { detail }, None
   in
   optimistic 0
 ;;
@@ -174,10 +191,7 @@ let read_with_content ~keepers_dir ~keeper_id =
     | Ok `Changed -> locked_fallback ()
     | Error _ as err -> err
   and locked_fallback () =
-    let bytes =
-      File_lock_eio.with_lock snapshot_path (fun () ->
-        Fs_compat.load_file_opt snapshot_path)
-    in
+    let* bytes = read_snapshot_bytes_locked snapshot_path in
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       decode_bytes bytes)
   in

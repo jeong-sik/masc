@@ -1735,11 +1735,15 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
       in
       match item with
       | Keeper_added f ->
-          let h_lbl = reading_heat_label f.heat in
+          let retrieval =
+            match f.retrieval with
+            | Some r -> Printf.sprintf "%s %dx" (reading_heat_label r.heat) r.retrieval_count
+            | None -> reading_say lang ~ko:"조회 기록을 확인할 수 없음" ~en:"Retrieval history unavailable"
+          in
           push_wrapped ~rail:Theme.Status_ok
             ~tone:(Reading_status { tone = Theme.Status_ok; bold = true })
-            (Printf.sprintf "+ %s  ·  [%s] %s  ·  %s %dx" scope_s f.category
-               f.origin h_lbl f.retrieval_count);
+            (Printf.sprintf "+ %s  ·  [%s] %s  ·  %s" scope_s f.category
+               f.origin retrieval);
           push_wrapped ~tone:(Reading_whisper { italic = true })
             ("ID: " ^ f.memory_id);
           push_blank ();

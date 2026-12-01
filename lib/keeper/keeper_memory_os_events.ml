@@ -200,7 +200,11 @@ let fold_with_tail ~keepers_dir ~keeper_id ~init ~f =
      | Snapshot_changed -> error "retrieval sidecar changed during observation")
   | Private_file_succeeded r | Private_file_succeeded_with_cleanup_failure { value = r; _ } ->
     (match r with
-     | Fs_compat.Private_jsonl_fold.Missing -> Ok (init, Complete_rows)
+     | Fs_compat.Private_jsonl_fold.Missing ->
+       (match Unix.lstat path with
+        | _ -> error "retrieval sidecar entry has no readable target"
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok (init, Complete_rows)
+        | exception (Unix.Unix_error _ as exn) -> error (Printexc.to_string exn))
      | Present { value; rows_end; end_offset } when rows_end = end_offset ->
        Ok (value, Complete_rows)
      | Present { value; rows_end; end_offset } ->

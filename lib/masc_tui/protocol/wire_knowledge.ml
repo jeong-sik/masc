@@ -2104,6 +2104,12 @@ type memory_heat =
   | Heat_cold
   | Heat_never_retrieved
 
+type fact_retrieval = {
+  retrieval_count : int;
+  last_retrieved_at_unix : float option;
+  heat : memory_heat;
+}
+
 type modification_relation =
   | Revision
   | Program_revision
@@ -2127,9 +2133,7 @@ type memory_fact_entry = {
   text : string;
   first_seen_unix : float;
   last_seen_unix : float option;
-  retrieval_count : int;
-  last_retrieved_at_unix : float option;
-  heat : memory_heat;
+  retrieval : fact_retrieval option;
 }
 
 type successor_body_source = Same_commit | Held_before | Current_snapshot | Archived_fact
@@ -2289,7 +2293,7 @@ type memory_diff_body =
 type memory_diff = {
   scope : memory_scope;
   range : memory_diff_range;
-  retrieval_heat : retrieval_heat_summary;
+  retrieval_heat : retrieval_heat_summary option;
   body : memory_diff_body;
 }
 
@@ -2595,7 +2599,7 @@ let decode_diff_range json =
   let* to_unix = optional_finite_float json "to_unix" in
   Ok { window; from_rev; to_rev; from_unix; to_unix }
 
-let decode_retrieval_heat json =
+let decode_complete_retrieval_heat json =
   let* hot = required_nonnegative_int_field json "hot" in
   let* warm = required_nonnegative_int_field json "warm" in
   let* cold = required_nonnegative_int_field json "cold" in
@@ -2607,6 +2611,13 @@ let decode_retrieval_heat json =
     required_nonnegative_int_field json "unreadable_event_lines"
   in
   Ok { hot; warm; cold; never_retrieved; total_events; unreadable_event_lines }
+
+let decode_retrieval_heat json =
+  let* status = required_nonblank_string json "status" in
+  match status with
+  | "complete" -> Result.map Option.some (decode_complete_retrieval_heat json)
+  | "incomplete" -> Ok None
+  | other -> Error (Printf.sprintf "unknown retrieval heat status %S" other)
 
 let decode_revision_tick json =
   let* rev = required_nonnegative_int_field json "rev" in
@@ -2626,13 +2637,21 @@ let decode_fact_entry json =
   let* text = required_string_field json "text" in
   let* first_seen_unix = required_finite_float json "first_seen_unix" in
   let* last_seen_unix = optional_finite_float json "last_seen_unix" in
-  let* retrieval_count =
-    required_nonnegative_int_field json "retrieval_count"
-  in
+  let* retrieval_count = required_nullable_int_field json "retrieval_count" in
   let* last_retrieved_at_unix =
-    optional_finite_float json "last_retrieved_at_unix"
+    required_nullable_float_field json "last_retrieved_at_unix"
   in
-  let* heat = decode_enum ~field:"heat" memory_heat_of_string json in
+  let* raw_heat = required_nullable_nonblank_string_field json "heat" in
+  let* retrieval =
+    match retrieval_count, last_retrieved_at_unix, raw_heat with
+    | None, None, None -> Ok None
+    | Some retrieval_count, last_retrieved_at_unix, Some raw_heat
+      when retrieval_count >= 0 ->
+        (match memory_heat_of_string raw_heat with
+         | Some heat -> Ok (Some { retrieval_count; last_retrieved_at_unix; heat })
+         | None -> Error (Printf.sprintf "unknown memory heat %S" raw_heat))
+    | _ -> Error "inconsistent fact retrieval observation"
+  in
   Ok
     {
       event_order;
@@ -2643,9 +2662,7 @@ let decode_fact_entry json =
       text;
       first_seen_unix;
       last_seen_unix;
-      retrieval_count;
-      last_retrieved_at_unix;
-      heat;
+      retrieval;
     }
 
 let event_coordinates json key =

@@ -160,6 +160,15 @@ let heat_badge = function
   | Wire_knowledge.Heat_cold -> ("COLD", Theme.Status_historical)
   | Wire_knowledge.Heat_never_retrieved -> ("0x", Theme.Status_historical)
 
+let retrieval_unavailable lang =
+  say lang ~ko:"조회 기록 확인 불가" ~en:"Retrieval unavailable"
+
+let retrieval_badge ~lang = function
+  | None -> say lang ~ko:"조회 불가" ~en:"Unavailable", Theme.Status_attention
+  | Some ({ heat; retrieval_count; _ } : Wire_knowledge.fact_retrieval) ->
+      let label, tone = heat_badge heat in
+      Printf.sprintf "%s %dx" label retrieval_count, tone
+
 let json_kv_summary = function
   | `Assoc fields ->
       List.filter_map
@@ -1011,7 +1020,7 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
       let selected = Int.equal idx selected_idx in
       match item with
       | Knowledge_store.Keeper_added f ->
-          let heat_lbl, heat_tone = heat_badge f.heat in
+          let heat_lbl, heat_tone = retrieval_badge ~lang f.retrieval in
           let age = format_age ~now_unix f.first_seen_unix in
           let left_txt = Printf.sprintf "+ [%s] %s" f.category f.origin in
           push
@@ -1020,7 +1029,7 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
                  rail = Theme.Status_ok;
                  style = Typography.status ~bg ~bold:true theme Theme.Status_ok;
                  left_txt;
-                 heat_lbl = Printf.sprintf "%s %dx" heat_lbl f.retrieval_count;
+                 heat_lbl;
                  heat_tone;
                  age;
                  selected;
@@ -1028,7 +1037,7 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
           push_wrapped ~rail:Theme.Status_ok
             ~style:(Typography.primary ~bg theme) ~selected ~prefix:"" f.text
       | Knowledge_store.Keeper_updated u ->
-          let heat_lbl, heat_tone = heat_badge u.after.heat in
+          let heat_lbl, heat_tone = retrieval_badge ~lang u.after.retrieval in
           let hdr =
             Printf.sprintf "~ [%s] %s %s" u.after.category
               (relation_label ~lang u.relation)
@@ -1041,8 +1050,7 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
                  style =
                    Typography.status ~bg ~bold:true theme Theme.Status_active;
                  left_txt = hdr;
-                 right_txt =
-                   Printf.sprintf "%s %dx" heat_lbl u.after.retrieval_count;
+                 right_txt = heat_lbl;
                  right_style = Typography.status ~bg theme heat_tone;
                  selected;
                });
@@ -1324,18 +1332,30 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
               | None, None -> win_str
             in
             if !y < bottom then begin
-              let h = diff.retrieval_heat in
               let summary =
-                Printf.sprintf "%s · %d %s · +%d ~%d -%d !%d · HOT:%d WARM:%d COLD:%d"
+                Printf.sprintf "%s · %d %s · +%d ~%d -%d !%d"
                   rev_range counts.total_facts_now
                   (say lang ~ko:"사실" ~en:"facts")
                   counts.added counts.updated counts.retracted counts.invalidated
-                  h.hot h.warm h.cold
+              in
+              let summary =
+                match diff.retrieval_heat with
+                | Some h ->
+                    Printf.sprintf "%s · HOT:%d WARM:%d COLD:%d 0x:%d"
+                      summary h.hot h.warm h.cold h.never_retrieved
+                | None -> summary
               in
               ignore
                 (put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y ~max_w:rect.w
                    ~style:(Typography.structure ~bg ~bold:true theme)
                    summary);
+              incr y
+            end;
+            if Option.is_none diff.retrieval_heat && !y < bottom then begin
+              ignore
+                (put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y ~max_w:rect.w
+                   ~style:(Typography.status ~bg theme Theme.Status_attention)
+                   (retrieval_unavailable lang));
               incr y
             end;
             (match counts.history_coverage with
@@ -1373,17 +1393,17 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                          (String.concat " · " (say lang ~ko:"부분 이력" ~en:"Partial history" :: details)));
                incr y
              | Some (Partial_history _ | Complete_history | Complete_with_retention _) | None -> ());
-            let h = diff.retrieval_heat in
-            let heat_total = h.hot + h.warm + h.cold + h.never_retrieved in
-            if heat_total > 0 && bottom - !y >= 4 then begin
+            (match diff.retrieval_heat with
+            | None -> ()
+            | Some h when h.hot + h.warm + h.cold + h.never_retrieved > 0
+                          && bottom - !y >= 4 ->
               let bar_r = Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:2 in
               let segments =
                 [
                   (Say.literal "HOT", float_of_int h.hot, Theme.Status_attention);
                   (Say.literal "WARM", float_of_int h.warm, Theme.Status_active);
-                  ( Say.literal "COLD"
-                  , float_of_int (h.cold + h.never_retrieved)
-                  , Theme.Status_historical );
+                  (Say.literal "COLD", float_of_int h.cold, Theme.Status_historical);
+                  (Say.literal "0x", float_of_int h.never_retrieved, Theme.Status_historical);
                 ]
                 |> List.filter (fun (_, v, _) -> v > 0.0)
               in
@@ -1407,7 +1427,7 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 Card.draw_hairline ~pad_x:0 ~bg grid ~rect ~y:!y ~theme;
                 incr y
               end
-            end;
+            | Some _ -> ());
             (* Observed Memory Flow Braille chart (Flow ▲/▼ or [M] Net Total) *)
             let flow_h = Memory_flow.chart_height_for ~avail_h:(bottom - !y) in
             if flow_h > 0 then begin
@@ -1592,8 +1612,8 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                       incr y
                     end
                 | Some _ | None -> ());
-                if !y + 1 < bottom then begin
-                  let h = diff.retrieval_heat in
+                (match diff.retrieval_heat with
+                | Some h when !y + 1 < bottom ->
                   let bar_rect = Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:2 in
                   let heat_spec : Chart.Spec.t =
                     {
@@ -1610,9 +1630,8 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                                 ( Say.literal "WARM"
                                 , float_of_int h.warm
                                 , Theme.Status_active );
-                                ( Say.literal "COLD"
-                                , float_of_int (h.cold + h.never_retrieved)
-                                , Theme.Status_historical );
+                                (Say.literal "COLD", float_of_int h.cold, Theme.Status_historical);
+                                (Say.literal "0x", float_of_int h.never_retrieved, Theme.Status_historical);
                               ];
                             total_label =
                               Say.literal
@@ -1625,7 +1644,13 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                     (Chart.draw grid ~rect:bar_rect ~theme ~caps:default_caps
                        ~lang ~show_title:false heat_spec);
                   y := !y + 2
-                end;
+                | None when !y < bottom ->
+                    ignore
+                      (put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y ~max_w:rect.w
+                         ~style:(Typography.status ~bg theme Theme.Status_attention)
+                         (retrieval_unavailable lang));
+                    incr y
+                | Some _ | None -> ());
                 (* Fleet-aggregated 24-bin Age Ladder when fleet health is loaded *)
                 (match Observed.to_option k.keeper_memory_health with
                 | Some fleet when bottom - !y >= 10 ->

@@ -599,7 +599,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           to_unix = None;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 3;
           warm = 2;
           cold = 1;
@@ -4239,9 +4239,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           text = Printf.sprintf "Detail fact line %03d" i;
           first_seen_unix = 1700000000.0 +. float_of_int i;
           last_seen_unix = Some (1700000010.0 +. float_of_int i);
-          retrieval_count = 1;
-          last_retrieved_at_unix = None;
-          heat = Wire_knowledge.Heat_hot;
+          retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = None; heat = Wire_knowledge.Heat_hot };
         })
   in
   let big_diff : Wire_knowledge.memory_diff =
@@ -4256,7 +4254,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           to_unix = None;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 220;
           warm = 0;
           cold = 0;
@@ -5179,7 +5177,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           to_unix = None;
         };
       retrieval_heat =
-        {
+        Some {
           hot = 0;
           warm = 0;
           cold = 0;

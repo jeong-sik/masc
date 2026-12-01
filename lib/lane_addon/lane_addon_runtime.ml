@@ -1524,9 +1524,11 @@ let run_host_cycle m e (port : host_port) =
   let in_order = List.sort (fun (left, _) (right, _) -> Int.compare left right) !ends |> List.map snd in
   let resolved_asks = Option.value e.host_cycle_resolved_asks ~default:String_set.empty in
   let waiting = List.filter_map (function
-    | Request_waiting {request_id; reason = Awaiting_operator}
-      when String_set.mem request_id resolved_asks -> None
-    | Request_waiting {request_id; reason} -> Some (request_id, reason)
+    | Request_waiting {request_id; reason} ->
+      (match reason with
+       | Awaiting_operator when String_set.mem request_id resolved_asks -> None
+       | Awaiting_operator | Source_unavailable _ | Exact_waiting _ ->
+         Some (request_id, reason))
     | Request_delivered | Request_failed _ -> None) in_order in
   let exact_waiting = List.filter_map (function
     | _, Exact_waiting exact -> Some exact

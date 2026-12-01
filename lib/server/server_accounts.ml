@@ -51,8 +51,8 @@ let refusal_to_string = function
       (Authz_mode_state.to_string mode)
   | Keeper_definitions_not_named { folder; files = first, rest } ->
     Printf.sprintf
-      "%s holds Keeper definitions the authorization log does not name: %s. A multi-account \
-       installation runs only the Keepers of its log, and its boot stops while these files \
+      "%s holds definitions the authorization log does not name as person Keepers: %s. A multi-account \
+       installation currently runs person Keepers, and its boot stops while these files \
        are in the folder"
       folder
       (String.concat ", " (first :: rest))
@@ -226,49 +226,34 @@ let judged_again zone =
        as mode -> Error (Zone_not_multi_account mode))
 ;;
 
-(* A multi-account installation runs only the Keepers its authorization log
-   names (RFC a-persons-keeper-runs-on-the-engine). Every <.toml> definition in
-   the folder the engine reads must be named as an <engine_name> in
-   [Authz_keeper_state]; any unnamed definition stops the boot.
-   The listing is the engine's own ([Keeper_types_profile_toml_io]). It reads
-   a path that is absent or not a folder as holding none, as the engine reads
-   it, and a path it cannot stat too: so the stat comes first, and a path in
-   an unknown state stops the boot. *)
-let allowed_engine_names_of_authz (state : Authz_state.t) =
-  Authz_keeper_state.all state.Authz_state.keepers
-  |> List.map
-       (fun
-         ( (_owner : Authz_types.User_id.t)
-         , (_keeper_id : Authz_types.Keeper_id.t)
-         , (keeper : Authz_keeper_state.keeper) ) ->
-         Authz_types.Engine_name.to_string keeper.engine_name)
-;;
-
-let is_named_keeper_definition ~allowed_engine_names path =
-  match Filename.chop_suffix_opt ~suffix:".toml" (Filename.basename path) with
-  | None -> false
-  | Some name -> List.mem name allowed_engine_names
-;;
-
-let no_keeper_definition ~base_path ~authz_state =
-  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+let keeper_definition_paths folder =
   let not_read detail = Error (Keeper_definitions_not_read { folder; detail }) in
-  let allowed_engine_names = allowed_engine_names_of_authz authz_state in
   match Unix.stat folder with
-  | exception Unix.Unix_error (Unix.ENOENT, (_ : string), (_ : string)) -> Ok ()
+  | exception Unix.Unix_error (Unix.ENOENT, (_ : string), (_ : string)) -> Ok []
   | exception Unix.Unix_error (error, (_ : string), (_ : string)) ->
     not_read (Unix.error_message error)
   | (_ : Unix.stats) ->
     (match Keeper_types_profile_toml_io.keeper_toml_files folder with
      | exception Sys_error detail -> not_read detail
-     | None | Some [] -> Ok ()
-     | Some files ->
-       (match List.filter (fun path -> not (is_named_keeper_definition ~allowed_engine_names path)) files with
-        | [] -> Ok ()
-        | first :: rest ->
-          Error
-            (Keeper_definitions_not_named
-               { folder; files = Filename.basename first, List.map Filename.basename rest })))
+     | files -> Ok (Option.value ~default:[] files))
+;;
+
+(* The account engine currently runs only person Keepers. The migration
+   inventory is a separate preflight and grants no startup authority. *)
+let no_keeper_definition ~base_path ~(authz_state : Authz_state.t) =
+  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let* paths = keeper_definition_paths folder in
+  let named path =
+    match Filename.chop_suffix_opt ~suffix:".toml" (Filename.basename path) with
+    | None -> false
+    | Some name ->
+      (match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers name with
+       | Some (Authz_keeper_state.Person _) -> true
+       | Some Authz_keeper_state.Operator | None -> false)
+  in
+  match List.filter (fun path -> not (named path)) paths |> List.map Filename.basename with
+  | [] -> Ok ()
+  | first :: rest -> Error (Keeper_definitions_not_named { folder; files = first, rest })
 ;;
 
 (* The journal of a change of a Keeper configuration that did not finish.
@@ -285,6 +270,45 @@ let no_keeper_configuration_change ~base_path =
   | exception Unix.Unix_error (error, (_ : string), (_ : string)) ->
     Error (Keeper_configuration_journal_not_read { journal; detail = Unix.error_message error })
   | (_ : Unix.stats) -> Error (Keeper_configuration_change_left { journal })
+;;
+
+type keeper_migration_refusal =
+  | Boot_check_refused of refusal
+  | Invalid_definition of { path : string; detail : string }
+
+let keeper_migration_refusal_to_string = function
+  | Boot_check_refused refusal -> refusal_to_string refusal
+  | Invalid_definition { path; detail } -> Printf.sprintf "%s: %s" path detail
+;;
+
+let preflight_operator_keepers ~base_path =
+  let boot_check result = Result.map_error (fun refusal -> Boot_check_refused refusal) result in
+  let* () = boot_check (no_keeper_configuration_change ~base_path) in
+  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let* paths = boot_check (keeper_definition_paths folder) in
+  let read names path =
+    let* names = names in
+    let invalid detail = Error (Invalid_definition { path; detail }) in
+    let* () =
+      match Unix.stat path with
+      | exception Unix.Unix_error (error, (_ : string), (_ : string)) ->
+        invalid (Unix.error_message error)
+      | stats ->
+        if stats.Unix.st_kind = Unix.S_REG then Ok () else invalid "expected a regular TOML file"
+    in
+    match Keeper_types_profile_toml_io.inspect_keeper_toml path with
+    | Error error ->
+      invalid (Keeper_types_profile_toml_io.keeper_toml_load_error_to_string error)
+    | Ok (name, _) ->
+      let file_name = Filename.remove_extension (Filename.basename path) in
+      if not (String.equal file_name name)
+      then invalid (Printf.sprintf "Keeper name %S differs from file name %S" name file_name)
+      else (
+        match Authz_types.Engine_name.of_string name with
+        | Ok engine_name -> Ok (engine_name :: names)
+        | Error error -> invalid (Authz_id.error_to_string error))
+  in
+  Result.map List.rev (List.fold_left read (Ok []) paths)
 ;;
 
 (* The port the CLI of the workspace reads when none is given

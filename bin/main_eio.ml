@@ -1500,6 +1500,18 @@ let auth_cmd =
           Masc_cli_auth.off ~base_path:(Env_config.normalize_masc_base_path_input base_path))
         $ base_path)
   in
+  let preflight_operator_keepers_cmd =
+    let doc =
+      "Validate existing Keeper definitions before a multi-account migration. Stop the server first."
+    in
+    Cmd.v
+      (Cmd.info "preflight-operator-keepers" ~doc)
+      Term.(
+        const (fun base_path ->
+          Masc_cli_auth.preflight_operator_keepers
+            ~base_path:(Env_config.normalize_masc_base_path_input base_path))
+        $ base_path)
+  in
   let preview_cmd =
     let doc =
       "Serve a localhost preview of multi-account login on 127.0.0.1, while no \
@@ -1598,7 +1610,13 @@ let auth_cmd =
   in
   Cmd.group
     (Cmd.info "auth" ~doc)
-    [ bootstrap_cmd; invite_cmd; off_cmd; preview_cmd; service_credential_cmd ]
+    [ bootstrap_cmd
+    ; invite_cmd
+    ; off_cmd
+    ; preview_cmd
+    ; service_credential_cmd
+    ; preflight_operator_keepers_cmd
+    ]
 
 let login_cmd =
   let doc =

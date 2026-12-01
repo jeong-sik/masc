@@ -652,6 +652,34 @@ let test_stops_on_a_keeper_configuration_journal () =
       (boot_outcome env ~port:(free_port ()) multi_account))
 ;;
 
+let test_operator_keeper_migration_preflight () =
+  with_installation (fun _env { base; config = _; store = _; multi_account = _ } ->
+    let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
+    let definition name = Filename.concat folder (name ^ ".toml") in
+    let preflight () = Server_accounts.preflight_operator_keepers ~base_path:base in
+    write_file (definition "fleet-b") "[keeper]\n";
+    write_file (definition "fleet-a") "[keeper]\nname = \"fleet-a\"\n";
+    (match preflight () with
+     | Error error -> Alcotest.fail (Server_accounts.keeper_migration_refusal_to_string error)
+     | Ok names ->
+       Alcotest.(check (list string))
+         "the existing definitions are listed in a stable order"
+         [ "fleet-a"; "fleet-b" ]
+         (List.map Authz_types.Engine_name.to_string names));
+    let wrong_name = definition "fleet-c" in
+    write_file wrong_name "[keeper]\nname = \"fleet-b\"\n";
+    (match preflight () with
+     | Error (Server_accounts.Invalid_definition { path; detail = _ }) ->
+       Alcotest.(check string) "the filename and engine name must agree" wrong_name path
+     | Error (Server_accounts.Boot_check_refused _) | Ok _ ->
+       Alcotest.fail "a misnamed definition was not refused");
+    let journal = Keeper_config_journal.journal_path_for_base_path ~base_path:base in
+    write_file journal "unfinished";
+    match preflight () with
+    | Error (Server_accounts.Boot_check_refused (Server_accounts.Keeper_configuration_change_left _)) -> ()
+    | Error _ | Ok _ -> Alcotest.fail "a pending config change must prevent preflight")
+;;
+
 let recorded_port ~base =
   match Workspace_connection.read ~base_path:base with
   | Ok recorded -> Option.map Workspace_connection.to_int recorded
@@ -1822,6 +1850,10 @@ let () =
             "the boot stops on a Keeper configuration journal"
             `Quick
             test_stops_on_a_keeper_configuration_journal
+        ; Alcotest.test_case
+            "operator Keeper migration validates the existing definitions"
+            `Quick
+            test_operator_keeper_migration_preflight
         ; Alcotest.test_case
             "the boot stops when a login client is refused"
             `Quick

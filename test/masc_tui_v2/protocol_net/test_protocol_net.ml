@@ -5855,6 +5855,31 @@ let test_wave2_live_wire_codecs () =
     "/api/v1/gate/connector/unbind?name=slack"
     (Wire_runtime.connector_unbind_path ~connector:"slack");
 
+  (* A bind with no stance keeps the channel_id body every connector reads; a
+     server or a stance names the target kind, which only Discord accepts. *)
+  Alcotest.(check string) "a plain channel bind sends channel_id"
+    {|{"channel_id":"C1","keeper_name":"alpha"}|}
+    (Yojson.Safe.to_string
+       (Wire_runtime.encode_connector_bind
+          ~target:(Wire_runtime.Channel_target "C1") ~keeper_name:"alpha"
+          ~stance:Wire_runtime.no_bind_stance));
+  Alcotest.(check string) "a server bind sends target_kind, target_id and stance"
+    {|{"target_kind":"server","target_id":"S1","keeper_name":"alpha","trigger":"all","unmentioned":"ignore"}|}
+    (Yojson.Safe.to_string
+       (Wire_runtime.encode_connector_bind
+          ~target:(Wire_runtime.Server_target "S1") ~keeper_name:"alpha"
+          ~stance:
+            {
+              Wire_runtime.requested_trigger = Some "all";
+              requested_unmentioned = Some Wire_runtime.Unmentioned_ignore;
+            }));
+  Alcotest.(check string) "a server bind without a stance leaves the defaults"
+    {|{"target_kind":"server","target_id":"S1","keeper_name":"alpha"}|}
+    (Yojson.Safe.to_string
+       (Wire_runtime.encode_connector_bind
+          ~target:(Wire_runtime.Server_target "S1") ~keeper_name:"alpha"
+          ~stance:Wire_runtime.no_bind_stance));
+
   (* An unbind names the row by channel_id, or by target_kind and target_id for
      a server, and always the Keeper that must still own it. *)
   Alcotest.(check string) "a channel unbind sends channel_id"

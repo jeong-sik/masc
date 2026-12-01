@@ -1136,7 +1136,13 @@ let test_poller_loader_and_sse_suppression () =
       ( "Post_keeper_turn_interrupt",
         Cmd.Post_keeper_turn_interrupt { keeper = "alpha"; target = `Operation_id "op-1" } );
       ( "Post_connector_bind",
-        Cmd.Post_connector_bind { connector = "discord"; channel_id = "c1"; keeper_name = "alpha" } );
+        Cmd.Post_connector_bind
+          {
+            connector = "discord";
+            target = Wire_runtime.Channel_target "c1";
+            keeper_name = "alpha";
+            stance = Wire_runtime.no_bind_stance;
+          } );
       ( "Post_connector_unbind",
         Cmd.Post_connector_unbind
           {

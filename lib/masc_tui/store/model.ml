@@ -2732,7 +2732,7 @@ let inline_modal_for kind =
           };
           {
             key = "channel";
-            label = Say.make ~ko:"채널 ID" ~en:"Channel ID";
+            label = Say.make ~ko:"채널/서버 ID" ~en:"Channel or server ID";
             value = "";
             required = true;
             secret = false;
@@ -2742,6 +2742,33 @@ let inline_modal_for kind =
             label = Say.make ~ko:"연결할 키퍼" ~en:"Keeper to bind";
             value = "";
             required = true;
+            secret = false;
+          };
+          {
+            key = "kind";
+            label =
+              Say.make ~ko:"대상 종류 (channel 또는 server, 비우면 channel)"
+                ~en:"Target kind (channel or server, blank is channel)";
+            value = "";
+            required = false;
+            secret = false;
+          };
+          {
+            key = "trigger";
+            label =
+              Say.make ~ko:"트리거 (Discord, 비우면 커넥터 정책)"
+                ~en:"Trigger (Discord, blank follows the connector)";
+            value = "";
+            required = false;
+            secret = false;
+          };
+          {
+            key = "unmentioned";
+            label =
+              Say.make ~ko:"안 부른 글 (Discord, wake 또는 ignore)"
+                ~en:"Unmentioned messages (Discord, wake or ignore)";
+            value = "";
+            required = false;
             secret = false;
           };
         ]

@@ -866,10 +866,28 @@ val decode_connectors : Yojson.Safe.t -> (connector_row list, string) result
     A connector that sends [configured_targets] (Discord) is read from it,
     server rows and stances included; any other from [configured_bindings]. *)
 
+val unmentioned_to_wire : unmentioned_stance -> string
+(** The word the server reads for [unmentioned]: [wake] or [ignore]. *)
+
+(** What the operator asked a bind to set. A field left [None] is not sent, so
+    the server applies its default: the connector's trigger policy, and
+    [wake]. *)
+type bind_stance = {
+  requested_trigger : string option;
+  requested_unmentioned : unmentioned_stance option;
+}
+
+val no_bind_stance : bind_stance
+
 val encode_connector_bind :
-  channel_id:string -> keeper_name:string -> Yojson.Safe.t
-(** Body for {!connector_bind_path}: the channel to bind and the Keeper that
-    answers it. *)
+  target:binding_target ->
+  keeper_name:string ->
+  stance:bind_stance ->
+  Yojson.Safe.t
+(** Body for {!connector_bind_path}: the row to bind and the Keeper that
+    answers it. A channel with no stance sends [channel_id], which every
+    connector reads; anything else sends [target_kind] and [target_id], which
+    only Discord accepts. *)
 
 val encode_connector_unbind :
   target:binding_target -> keeper_name:string -> Yojson.Safe.t

@@ -20,6 +20,15 @@ let project_root_of_base_path base_path =
   else
     base_path
 
+let producer_host_root ~base_path ~producer =
+  let base_path = project_root_of_base_path base_path in
+  let declaration_path =
+    Config_dir_resolver.keeper_toml_path_for_base_path ~base_path
+      (Playground_paths.sanitize_keeper_name producer)
+  in
+  Keeper_sandbox_config.host_root_abs_of_producer
+    ~base_path ~agent_name:producer ~declaration_path
+
 (* The two directories under the masc directory this store writes. The sweep
    scope names them: a request record is scanned for the content addresses it
    holds, and the evidence bodies are files that reference no blob. *)
@@ -428,11 +437,8 @@ let inspect_producer_relative_artifact ?artifact_read ?request_id ?index ~base_p
            | Utf8_incomplete_at _ | Utf8_invalid ->
              Evidence_artifact_unreadable { reference; reason = Evidence_invalid_utf8 }))
     | None -> (
-    let project_root = project_root_of_base_path base_path in
     let ownership_root =
-      Keeper_sandbox_config.host_root_abs_of_producer
-        ~base_path:project_root
-        ~agent_name:worker
+      producer_host_root ~base_path ~producer:worker
       |> Env_config_core.strip_trailing_slashes
     in
     let target = Filename.concat ownership_root relative_path in

@@ -263,13 +263,9 @@ let create ~config ~producer ~submitted_evidence =
        ([Workspace_verification_store.snapshot_submitted_evidence_json]), so
        the judge reads where the submitter's artifacts were captured. *)
     | Workspace_producer ->
-      let project_root =
-        Workspace_verification_store.project_root_of_base_path config.base_path
-      in
       Ok
-        (Keeper_sandbox_config.host_root_abs_of_producer
-           ~base_path:project_root
-           ~agent_name:producer)
+        (Workspace_verification_store.producer_host_root
+           ~base_path:config.base_path ~producer)
   in
   let ownership_root =
     Env_config_core.strip_trailing_slashes ownership_root

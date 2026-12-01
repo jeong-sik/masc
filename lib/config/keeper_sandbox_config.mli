@@ -45,13 +45,12 @@ val host_root_abs_of_agent :
 val host_root_abs_of_producer :
   base_path:string ->
   agent_name:string ->
+  declaration_path:string ->
   string
-(** The host directory a producer's producer-relative evidence paths resolve
-    under. A producer with a Keeper TOML resolves through
-    {!host_root_abs_of_agent}; one without (a workspace agent joining over
-    MCP) owns {!Playground_paths.bundle_root}, whether or not that directory
-    exists yet. Both readers of a producer's tree, the submit-time snapshot
-    and the review-time judge, resolve through this function. *)
+(** The host directory a producer's evidence paths resolve under. The caller
+    supplies the Keeper TOML path from its selected config root. An absent
+    declaration selects {!Playground_paths.bundle_root}; an invalid declared
+    profile raises {!Invalid_keeper_sandbox_config}. *)
 
 (** [container_root_of_agent ~agent_name] returns the sandbox-visible
     root used by Docker-backed keepers. This is a path projection only;

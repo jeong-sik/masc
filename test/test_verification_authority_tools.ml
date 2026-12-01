@@ -569,6 +569,67 @@ let test_workspace_producer_gets_owned_read_surface () =
          (Astring.String.is_infix ~affix:"this review offers tool_search_files" detail))
 ;;
 
+let test_producer_evidence_uses_the_selected_keeper_declaration () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let dir = temp_dir () in
+  Eio.Switch.run
+  @@ fun sw ->
+  Eio.Switch.on_release sw (fun () -> rm_rf dir);
+  let config = Workspace_core.default_config dir in
+  ignore (Workspace_core.init config ~agent_name:(Some "test"));
+  let producer = "workspace-producer" in
+  let override_root = Filename.concat dir "selected-config" in
+  let selected = Filename.concat override_root "keepers/workspace-producer.toml" in
+  let decoy =
+    Keeper_sandbox_config.keeper_toml_path
+      ~base_path:config.base_path ~agent_name:producer
+  in
+  let write path contents =
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_text path (fun channel -> output_string channel contents)
+  in
+  let declaration profile = Printf.sprintf "[keeper]\nsandbox_profile = %S\n" profile in
+  let evidence profile =
+    Filename.concat config.base_path
+      (Filename.concat
+         (Keeper_sandbox_config.host_root_rel_of_profile profile producer)
+         "evidence.txt")
+  in
+  write (evidence Keeper_sandbox_config.Docker) "docker evidence\n";
+  write (evidence Keeper_sandbox_config.Remote_ssh) "bundle evidence\n";
+  let check_read label expected =
+    let open Yojson.Safe.Util in
+    let snapshot =
+      Workspace_verification_store.snapshot_submitted_evidence_json
+        ~base_path:config.base_path ~worker:producer [ "artifact:evidence.txt" ]
+      |> to_list
+    in
+    (match snapshot with
+     | [ item ] ->
+       Alcotest.(check string) (label ^ " submission") expected
+         (item |> member "content" |> to_string)
+     | _ -> Alcotest.fail "expected one captured artifact");
+    match VAT.create ~submitted_evidence:[] ~config ~producer with
+    | Error detail -> Alcotest.failf "workspace surface creation failed: %s" detail
+    | Ok surface ->
+      match dispatch_text surface ~name:"tool_read_file"
+              ~args:(`Assoc [ "file_path", `String "evidence.txt" ]) with
+      | Error detail -> Alcotest.failf "owned read failed: %s" detail
+      | Ok payload ->
+        Alcotest.(check string) (label ^ " review") expected
+          (Yojson.Safe.from_string payload |> member "content" |> to_string)
+  in
+  with_env "MASC_CONFIG_DIR" override_root (fun () ->
+    write selected (declaration "docker");
+    write decoy (declaration "remote_ssh");
+    check_read "selected declaration" "docker evidence\n";
+    Sys.remove selected;
+    write decoy (declaration "docker");
+    check_read "absent declaration" "bundle evidence\n")
+;;
+
 (* Nothing creates a workspace producer's playground: no boot, no sandbox.
    Its absence is a fact about the producer, not an unavailable surface, and
    deferring on it left every Task submitted over MCP awaiting a verdict that
@@ -1814,6 +1875,8 @@ let () =
             `Quick test_search_refuses_a_call_without_its_required_pattern
         ; Alcotest.test_case "workspace producer gets owned read surface" `Quick
             test_workspace_producer_gets_owned_read_surface
+        ; Alcotest.test_case "producer evidence follows the selected Keeper declaration" `Quick
+            test_producer_evidence_uses_the_selected_keeper_declaration
         ; Alcotest.test_case "binary lookup failure persists as valid UTF-8" `Quick
             test_binary_lookup_failures_survive_observation_replay
         ; Alcotest.test_case "keeper surface uses effective sandbox root" `Quick

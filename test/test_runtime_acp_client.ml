@@ -5248,7 +5248,10 @@ let test_grok_home_files () =
   let tmp = Filename.temp_dir "acp-grok-home-" "" in
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     let profile_path =
-      match Runtime_grok_home.prepare ~home:tmp ~web_search:Runtime_grok_home.Web_search_removed with
+      match
+        Runtime_grok_home.prepare ~home:tmp
+          ~native_posture:(Some Runtime_native_tools.Native_none)
+      with
       | Ok path -> path
       | Error detail -> failf "prepare failed: %s" detail
     in
@@ -5267,18 +5270,61 @@ let test_grok_home_files () =
       (In_channel.with_open_text (Filename.concat tmp Runtime_grok_home.config_relative_path)
          In_channel.input_all);
     check string "web search is kept at full" "disable_web_search = false\n"
-      (Runtime_grok_home.config ~web_search:Runtime_grok_home.Web_search_kept);
+      (Runtime_grok_home.config (Some Runtime_native_tools.Native_full));
+    check string "web search is removed at read" "disable_web_search = true\n"
+      (Runtime_grok_home.config (Some Runtime_native_tools.Native_read));
+    check string "web search is removed when no posture is given" "disable_web_search = true\n"
+      (Runtime_grok_home.config None);
     check int "the host's Grok home is 0700" 0o700 ((Unix.stat grok_home).Unix.st_perm land 0o777);
     let profile = In_channel.with_open_text profile_path In_channel.input_all in
     check bool "skill discovery is off" true
       (List.mem "discoverSkills: false" (String.split_on_char '\n' profile));
+    check string "the written profile is the none profile"
+      (Runtime_grok_home.agent_profile (Some Runtime_native_tools.Native_none)) profile;
     List.iter
       (fun path ->
          check int (Filename.basename path ^ " is 0600") 0o600 ((Unix.stat path).Unix.st_perm land 0o777))
       [ settings_path; profile_path; Filename.concat tmp Runtime_grok_home.config_relative_path ];
     check bool "a HOME with anything in it is refused" true
       (Result.is_error
-         (Runtime_grok_home.prepare ~home:tmp ~web_search:Runtime_grok_home.Web_search_removed)))
+         (Runtime_grok_home.prepare ~home:tmp
+            ~native_posture:(Some Runtime_native_tools.Native_none))))
+;;
+
+(* The profile's [tools] list by posture. A refused permission request ends a
+   Grok turn, so the list keeps out what MASC would refuse; a name the host
+   does not map makes it keep every tool (grok 1.0.92, 2026-12-01). *)
+let test_grok_profile_tools_by_posture () =
+  let profile tools =
+    String.concat
+      "\n"
+      ([ "---"
+       ; "name: masc-keeper"
+       ; "description: MASC Keeper host without skill discovery"
+       ; "discoverSkills: false"
+       ]
+       @ tools
+       @ [ "---"; "" ])
+  in
+  let none = [ "tools:"; "  - search_tool"; "  - use_tool"; "  - todo_write" ] in
+  check string "none keeps MASC's tools and the plan list" (profile none)
+    (Runtime_grok_home.agent_profile (Some Runtime_native_tools.Native_none));
+  check string "no posture is none" (profile none) (Runtime_grok_home.agent_profile None);
+  check string "read adds read_file and grep"
+    (profile (none @ [ "  - read_file"; "  - grep" ]))
+    (Runtime_grok_home.agent_profile (Some Runtime_native_tools.Native_read));
+  check string "full lists no tools" (profile [])
+    (Runtime_grok_home.agent_profile (Some Runtime_native_tools.Native_full));
+  List.iter
+    (fun tool ->
+       let name = Runtime_grok_home.host_tool_name tool in
+       check bool (name ^ " reads back as itself") true
+         (Runtime_grok_home.host_tool_of_name name = Some tool))
+    Runtime_grok_home.[ Search_tool; Use_tool; Todo_write; Read_file; Grep ];
+  check bool "the docs' grep_search is not the host's name" true
+    (Option.is_none (Runtime_grok_home.host_tool_of_name "grep_search"));
+  check bool "list_dir is not kept below full" true
+    (Option.is_none (Runtime_grok_home.host_tool_of_name "list_dir"))
 ;;
 
 let test_grok_agent_args () =
@@ -8555,6 +8601,7 @@ let () =
         ; test_case "Grok Build profile" `Quick test_grok_build_profile
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
         ; test_case "Grok Build HOME files" `Quick test_grok_home_files
+        ; test_case "Grok Build profile tools by posture" `Quick test_grok_profile_tools_by_posture
         ; test_case "Grok Build refuses a credential file" `Quick test_grok_refuses_a_credential_file
         ; test_case "Grok Build unread use_tool" `Quick test_grok_unread_use_tool_stays_unknown
         ; test_case "Grok Build agent argv" `Quick test_grok_agent_args

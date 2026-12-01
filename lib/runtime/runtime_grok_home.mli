@@ -13,6 +13,21 @@
     [config.toml] removes it unless the Keeper's posture is [full]: with it
     removed, a turn told to search answered that it had no search tool.
 
+    Answering a permission request with a refusal ends the whole turn
+    ([stopReason: "cancelled"]), so a [none] Keeper whose model tried
+    [read_file] lost the turn and the MCP call it had planned after it. Below
+    [full] the agent profile therefore lists the tools the host offers the
+    model ({!allowed_tools}). Measured on grok 1.0.92 (2026-12-01) with the
+    same prompt: without the list the read was refused and the turn ended
+    [cancelled]; with the [none] list the model said it had no file or shell
+    tool, called the MCP tool through [use_tool] and ended [end_turn]. With
+    the [read] list it searched with [grep], read the file, said it could not
+    list the folder or run a command, and ended [end_turn]. A name the host
+    does not know makes it ignore the whole list and keep every tool (its log:
+    "tools allowlist had unmappable entries; keeping full grok toolset"); the
+    [ask] rule [*] still holds then, and a refused call ends the turn as
+    before.
+
     Grok reads a bundled skill file before it draws ([imagine/SKILL.md]), and
     a refused call ends the whole turn ([stopReason: "cancelled"]). The agent
     profile turns skill discovery off, so the host calls [image_gen] without
@@ -45,18 +60,39 @@ val agent_profile_file : string
 val config_relative_path : string
 (** [.grok/config.toml], under the host's [HOME]. *)
 
-type web_search =
-  | Web_search_kept  (** The Keeper may use native tools ([full]). *)
-  | Web_search_removed  (** Any other posture, or none given. *)
+(** A host tool a restricted posture keeps. *)
+type host_tool =
+  | Search_tool  (** Searches the session's MCP tools. *)
+  | Use_tool  (** Calls an MCP tool as [<server>__<tool>]. *)
+  | Todo_write  (** The session's plan list. *)
+  | Read_file  (** Reads a file; the host's permission kind is [read]. *)
+  | Grep  (** Searches file contents; the host's permission kind is [search]. *)
 
-val config : web_search:web_search -> string
-(** The host's [config.toml]: [disable_web_search] set by [web_search]. *)
+val host_tool_name : host_tool -> string
+(** The host's own name for the tool, as its tool calls carry it in
+    [_meta."x.ai/tool".name]. *)
 
-val agent_profile : string
-(** An agent profile with [discoverSkills: false] and no body, so the host
-    keeps its default system prompt. *)
+val host_tool_of_name : string -> host_tool option
+(** The inverse of {!host_tool_name}; any other name is [None]. *)
 
-val prepare : home:string -> web_search:web_search -> (string, string) result
+val allowed_tools : Runtime_native_tools.posture option -> host_tool list option
+(** The profile's [tools] list. [none], or no posture given:
+    {!Search_tool}, {!Use_tool} and {!Todo_write}. [read]: those and
+    {!Read_file} and {!Grep}. [full]: [None], every tool the host has. *)
+
+val config : Runtime_native_tools.posture option -> string
+(** The host's [config.toml]: [disable_web_search] is [false] only at
+    [full]. *)
+
+val agent_profile : Runtime_native_tools.posture option -> string
+(** An agent profile with [discoverSkills: false], the {!allowed_tools} list
+    when there is one, and no body, so the host keeps its default system
+    prompt. *)
+
+val prepare
+  :  home:string
+  -> native_posture:Runtime_native_tools.posture option
+  -> (string, string) result
 (** Make the folder {!grok_home_directory} holding {!config}, write {!settings} at
     {!settings_relative_path} and {!agent_profile} at
     {!agent_profile_file} under [home], and return the profile's path for

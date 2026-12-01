@@ -881,8 +881,8 @@ type host_session_tool =
   | Mcp_tool_search
 
 let host_session_tool_name = function
-  | Plan_list -> "todo_write"
-  | Mcp_tool_search -> "search_tool"
+  | Plan_list -> Runtime_grok_home.host_tool_name Runtime_grok_home.Todo_write
+  | Mcp_tool_search -> Runtime_grok_home.host_tool_name Runtime_grok_home.Search_tool
 ;;
 
 type tool_call_identity =
@@ -1553,7 +1553,7 @@ type tool_call_wire =
 let grok_tool_meta_key = "x.ai/tool"
 
 (* The native tool through which Grok Build calls an MCP tool. *)
-let grok_use_tool_name = "use_tool"
+let grok_use_tool_name = Runtime_grok_home.host_tool_name Runtime_grok_home.Use_tool
 
 (* The kind a Grok [use_tool] keeps when MASC cannot read it as an MCP
    call, so no kind the host sent can make it pass as a read. *)
@@ -2025,10 +2025,10 @@ let kind_admits_mcp_identifier ~kind = function
 let host_session_tool_of_wire ~driver (wire : tool_call_wire) =
   match driver, wire.kind with
   | Grok_build, (None | Some (Tool_think | Tool_other)) ->
-    (match wire.meta_tool_name with
-     | Some "todo_write" -> Some Plan_list
-     | Some "search_tool" -> Some Mcp_tool_search
-     | Some _ | None -> None)
+    (match Option.bind wire.meta_tool_name Runtime_grok_home.host_tool_of_name with
+     | Some Runtime_grok_home.Todo_write -> Some Plan_list
+     | Some Runtime_grok_home.Search_tool -> Some Mcp_tool_search
+     | Some Runtime_grok_home.(Use_tool | Read_file | Grep) | None -> None)
   | ( Grok_build
     , Some
         ( Tool_read
@@ -3093,14 +3093,6 @@ let operator_grok_auth_path ~env =
   | None, None, None ->
     Error
       "ACP driver grok_build needs GROK_AUTH_PATH, GROK_HOME or HOME to find the operator's sign-in"
-;;
-
-(* Web search stays only where the Keeper may use native tools; a start
-   that names no posture removes it too. *)
-let grok_web_search = function
-  | Some Runtime_native_tools.Native_full -> Runtime_grok_home.Web_search_kept
-  | Some (Runtime_native_tools.Native_none | Runtime_native_tools.Native_read) | None ->
-    Runtime_grok_home.Web_search_removed
 ;;
 
 (* Grok Build keeps each session under [$GROK_HOME/sessions/<cwd>/<id>]. *)
@@ -4454,7 +4446,7 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
       | Grok_build ->
         let* isolated_home = create_isolated_workspace ~sw ~prefix:"grok-home" () in
         (match
-           ( Runtime_grok_home.prepare ~home:isolated_home ~web_search:(grok_web_search native_posture)
+           ( Runtime_grok_home.prepare ~home:isolated_home ~native_posture
            , grok_home_environment ~env:server_env ~isolated_home )
          with
          | Ok profile_path, Ok entries ->

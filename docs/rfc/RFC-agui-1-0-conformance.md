@@ -400,6 +400,7 @@ related: []
      - 이 Keeper 의 operation id 면 그 operation 이다. 행이 아직 없는 user 메시지는 snapshot 에서 operation id 를 받는다(「이벤트 순서」).
      - user 행 id 면 그 행의 delivery key `Operation <id>` 가 가리키는 operation 이다. 다른 key 의 행(connector 입력 등)이면 턴을 만들지 않고 `RUN_STARTED` → `MESSAGES_SNAPSHOT` → `RUN_FINISHED` 로 닫는다.
      - id 의 문자열 모양으로 가르지 않는다. `Keeper_operation_id.of_string` 으로 읽은 값으로 operation 을 찾고, 없으면 행을 찾는다.
+     - 붙기 전에 U 의 글을 snapshot 이 그 id 로 보낸 글과 비교한다. operation id 면 operation 입력의 글, user 행 id 면 그 행의 content 다. 다르면 붙지 않고 `RUN_ERROR` 하나로 끝낸다. code 는 `idempotency_conflict` 다(정함 2026-12-01 운영자, 아래 표 「고쳐 보냄」). 클라이언트가 snapshot 으로 받은 메시지를 고쳐 다시 보낸 경우다.
   3. 둘 다 아니면 U 로 새 operation 을 만든다.
 - operation 저장소는 같은 id 를 다시 받으면 있는 operation 을 돌려준다. 같은 id 에 다른 입력이면 `Idempotency_conflict` 를 낸다(`lib/keeper_chat_operations/keeper_chat_operation_store.mli:14`). 판정은 Keeper 의 Owner 안에서 하므로, 동시에 온 요청 둘이 operation 둘을 만들지 않는다.
 
@@ -409,7 +410,7 @@ related: []
 | 큐에서 기다리는 중 다시 보냄 | 같은 operation 에 붙는다. 턴은 한 번만 돈다 |
 | 앞 메시지가 operation 이 되기 전에 거절됨(400, `keeper_not_started`) | 그 메시지에는 operation 이 없다. 새 마지막 user 메시지가 입력이 된다. 거절된 메시지는 쓰지 않고, snapshot 이 화면에서 지운다 |
 | 끝난 operation 의 메시지를 다시 보냄 | 붙어서 기록 행으로 만든 snapshot 과 끝을 받는다. 같은 말을 다시 시도하려면 클라이언트가 새 메시지로 보내야 한다 |
-| 같은 id 의 메시지를 고쳐 보냄 | `Idempotency_conflict`. 응답은 `RUN_ERROR` 하나다. code 는 `chat/stream` 과 같은 공개 코드 `idempotency_conflict` 다(`Keeper_chat_public_error`). 스트림은 `RUN_ERROR` 로 시작해도 된다(`lifecycle.md`) |
+| 같은 id 의 메시지를 고쳐 보냄 | `Idempotency_conflict`. 응답은 `RUN_ERROR` 하나다. code 는 `chat/stream` 과 같은 공개 코드 `idempotency_conflict` 다(`Keeper_chat_public_error`). 스트림은 `RUN_ERROR` 로 시작해도 된다(`lifecycle.md`). 클라이언트 id 면 operation 저장소가(1번), snapshot 이 준 masc id 면 위의 글 비교가(2번) 판정한다 |
 
 - paused Keeper 는 거절하지 않는다. operation 은 큐에 들어가고, 응답은 큐 대기와 같다.
 - 클라이언트 메시지 id 는 저장하지 않는다(정함 2026-12-01 운영자). operation id 를 만드는 데만 쓴다. snapshot 은 그 메시지를 masc 의 id 로 보낸다(「snapshot 의 id」).
@@ -422,18 +423,18 @@ related: []
     - journal 쓰기는 실패해도 턴을 멈추지 않는다(`keeper_chat_event_log.mli` `append`). 보존 기간이 지나면 지워진다(`server_runtime_startup_maintenance.ml`).
     - continuation 턴 하나의 쓰기가 통째로 빠지면 seq 는 이어지고 마지막 이벤트도 앞 턴의 경계라, journal 만 봐서는 빠진 것을 알 수 없다.
   - 각 요청의 user 행은 그 요청의 operation id로 찾는다. 답·tool 행은 `batch_membership.execution_id`의 delivery key로 찾고, 묶음이 없으면 요청의 operation id를 쓴다(`Server_keeper_operation_transcript.persist`). 미뤄진 runtime 시도(`Runtime_deferred`)는 tool 행만 쓴다(`tools_only`).
-  - 행에는 thinking 이 없다. reasoning 은 Dashboard 기록처럼 trace 에서 행의 `turn_ref` 로 읽는다(`chat_trace_block_by_turn_ref`).
+  - 행에도 trace 에도 thinking 글이 없다. trace 의 thinking 줄은 metadata 만 남긴다(`trajectory.mli` `withheld_thinking_entry`: "cannot carry hidden content"). 그래서 이 길은 reasoning 을 보내지 않는다(아래 「reasoning」).
 - 응답은 live를 먼저 등록하고 operation 을 만들거나 찾은 뒤, 그 결과와 기록 상태로 갈린다.
-- 이 요청이 operation 을 새로 만들었으면(submit 의 `existing = false`) live frame 을 보낸다. live 를 먼저 등록했으므로 이 operation 의 이벤트는 모두 live 로 온다. 저장 사실 없이 submit 결과로 안다.
+- 이 요청이 operation 을 새로 만들었으면(submit 의 `existing = false`) live frame 을 보낸다. live 를 먼저 등록했으므로 이 operation 의 이벤트는 모두 live 로 온다. 저장 사실 없이 submit 결과로 안다. `REASONING_*` 는 빼고 보낸다(아래 「reasoning」).
 - 이미 있던 operation 에 붙으면 첫 claim 사실을 보지 않는다. 그 사실은 저장하지 않는다(정함 2026-12-01 운영자). `Queued` 는 claim 여부와 상관없이 하나로 다룬다.
   - 이 목적으로 저장한 사실은 없다. `claim_next` 는 native call 행을 쓰지 않고, journal 은 fail-open 이고 보존 기간이 지나면 지워진다.
-  - 「`Queued` 이고 direct semantic execution 행이 없으면 claim 된 적 없다」는 지금 코드에서 읽어 낼 수 있다. running → queued 는 `requeue_continuation_with_db` 하나뿐이고(`keeper_chat_operation_store.ml:2283`), 그 호출 10곳이 같은 transaction 에서 그 행을 쓰거나 그 행이 있어야 들어간다(#55982 리뷰).
-  - 이 판정은 쓰지 않는다(정함 2026-12-01 운영자, 위 사실을 알린 뒤 다시 물음). 이 목적으로 둔 필드가 아니라 호출 10곳의 관례다. 새 requeue 길이 그 행을 쓰지 않으면 판정이 조용히 틀리고, client 는 앞 턴의 글을 놓친다.
+  - 「`Queued` 이고 direct semantic execution 행이 없으면 claim 된 적 없다」는 지금 코드에서 읽어 낼 수 있다. running → queued 는 `requeue_continuation_with_db` 하나뿐이고(`keeper_chat_operation_store.ml:2276`), 그 호출 9곳이 같은 transaction 에서 그 행을 쓰거나 그 행이 있어야 들어간다(#55982 리뷰).
+  - 이 판정은 쓰지 않는다(정함 2026-12-01 운영자, 위 사실을 알린 뒤 다시 물음). 이 목적으로 둔 필드가 아니라 호출 9곳의 관례다. 새 requeue 길이 그 행을 쓰지 않으면 판정이 조용히 틀리고, client 는 앞 턴의 글을 놓친다.
   - 새 필드는 durable truth 를 지키는 데 필요하지 않다. 없어도 답이 틀리지 않고, 큐에 있는 operation 에 다시 붙은 client 가 live frame 대신 끝에서 한 번에 받을 뿐이다.
 
 | 경우 | 응답 |
 |---|---|
-| 새로 만든 operation | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame → 기록으로 만든 끝 |
+| 새로 만든 operation | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 U) → live frame(`REASONING_*` 제외) → 기록으로 만든 끝 |
 | 이미 있던 `Queued` | `RUN_STARTED` → SSE comment → operation 이 끝나면 `MESSAGES_SNAPSHOT`(끝난 상태의 행) → 끝. live frame 은 보내지 않는다 |
 | 이미 있던 `Running` | 위와 같다 |
 | `Succeeded`·`Failed`·`Cancelled` | `RUN_STARTED` → `MESSAGES_SNAPSHOT`(기록과 이 operation 의 행) → 기록으로 만든 끝(D2 「run 의 끝」) |
@@ -446,18 +447,22 @@ related: []
 - snapshot 은 masc 기록과 같다. 기록에 없는 것은 1.0 클라이언트 화면에서도 없어진다.
 - snapshot 범위: masc 기록의 마지막 N 행과 이 operation 의 행이다. user 행이 아직 없으면 operation source 의 메시지로 채운다.
   - N 은 단계 3 에서 응답 크기를 재고 정한다. 잘라 보내면 클라이언트 화면에서 그보다 앞 메시지가 지워진다. 다른 connector 에서 온 메시지도 masc 기록이라 들어간다.
-  - reasoning: 그 턴의 trace 에서 `Trace_think` 를 reasoning 메시지로 넣는다(정함 2026-12-01 운영자). 내용을 싣지 않은 단계(`content_withheld`)는 넣지 않는다. snapshot 에 reasoning 이 하나라도 있으면 클라이언트는 snapshot 에 없는 reasoning 을 버린다(`state.md`, `@ag-ui/client` 1.0.5 `apply/default.ts`). 그래서 trace 가 없는 턴은 reasoning 이 없고, 클라이언트가 그 턴에 받은 reasoning 도 지워진다.
+- reasoning: 이 길은 snapshot 에도 live 에도 reasoning 을 넣지 않는다(정함 2026-12-01 운영자, 아래 사실을 알린 뒤 다시 물음). masc 앱·Dashboard 의 live thinking 은 그대로다.
+  - masc 는 thinking 글을 저장하지 않는다. 그래서 snapshot 은 reasoning 글을 다시 줄 수 없다.
+  - `@ag-ui/client` 1.0.5 는 snapshot 에 reasoning 이 없으면 클라이언트의 reasoning 을 그 자리에 남기고, 바뀐 메시지는 뒤에 붙인다(`apply/default.ts:1327-1346`). live 로 reasoning 을 받은 클라이언트는 다음 snapshot 에서 그 reasoning 이 자기 질문 위로 올라가고, 턴마다 맨 위에 쌓인다. SDK 를 실제로 돌려 확인했다(두 턴, 결과 `[reasoning(1턴), user 1, assistant 1, user 2, ...]`).
+  - 글 없는 reasoning 자리를 snapshot 에 넣으면 순서는 맞지만 live 로 본 글이 다음 턴에 비고, 창 안 어느 턴에도 trace 가 없으면 다시 위로 올라간다.
+  - 보이게 하려면 thinking 글을 저장해야 한다. 지금의 withheld 계약을 바꾸는 일이라 따로 정한다.
 - 행 → 메시지:
 
 | 행 | 메시지 |
 |---|---|
 | `User` | user. content 는 글이다. 첨부는 첫 버전에서 넣지 않는다 |
-| `Assistant` | assistant. 그 턴의 reasoning 메시지가 바로 앞에 온다 |
-| `Tool` | assistant 의 `toolCalls` 하나. 인자는 행의 content 다. 결과(`ToolMessage`)는 Q2 전까지 넣지 않는다 |
+| `Assistant` | assistant. content 는 행의 글이다 |
+| `Tool` | assistant 의 `toolCalls` 하나. 메시지 id 와 tool call id 는 모두 행 id 다(provider id 는 D2 처럼 id 로 쓰지 않는다). 함수 이름은 행의 `tool_call_name`(읽을 때 빈 값을 거절함), 인자는 행의 content 다. 결과(`ToolMessage`)는 Q2 전까지 넣지 않는다 |
 | `System` | system |
 | `Request_failure` | 넣지 않는다. 1.0 메시지에 실패 자리가 없고, 지금 run 의 실패는 `RUN_ERROR` 가 알린다 |
 
-- snapshot 의 id 는 모두 masc 가 정한다(정함 2026-12-01 운영자). 행 id 를 쓰고, 행이 아직 없는 이 operation 의 user 메시지는 operation id 를 쓴다. reasoning 은 `<행 id>-reasoning-<순번>` 이다. 클라이언트 id 와 live id 는 쓰지 않는다.
+- snapshot 의 id 는 모두 masc 가 정한다(정함 2026-12-01 운영자). 행 id 를 쓰고, 행이 아직 없는 이 operation 의 user 메시지는 operation id 를 쓴다. 클라이언트 id 와 live id 는 쓰지 않는다.
   - 이유: `@ag-ui/client` 1.0.5 는 id 가 같은 메시지를 그 자리에서 바꾸고, 새 id 는 뒤에 붙이고, snapshot 에 없는 메시지는 버린다. id 가 일부만 맞으면 순서가 깨진다. 예: 클라이언트 `[U1, A1(live id), U2]` 에 user 만 같은 id 인 snapshot 이 오면 `[U1, U2, A1]` 이 된다.
   - masc id 만 쓰면 맞는 것은 앞선 snapshot 으로 받은 오래된 메시지뿐이다. 나머지는 모두 바뀌어 snapshot 순서대로 뒤에 붙으므로 순서가 맞다.
   - 행으로는 live id 를 다시 만들 수 없다. live id 는 턴 seq·stream scope·block index 로 만드는데(D2) 행에는 그 값이 없다. 그래서 클라이언트는 live 로 받은 메시지를 snapshot 때 한 번 바꿔 그린다.
@@ -526,9 +531,9 @@ related: []
      - TUI `fleet_store` 는 run 끝(`Chunk_turn_done`·`Chunk_run_cancelled`·`Chunk_error`)에서 stream 을 닫는다. 응답 머리의 끝 상태(`Succeeded`·`Failed`·`Cancelled`)로는 닫지 않으므로, 끝난 operation 에 붙어도 재생 frame 과 실패 메시지를 받는다. 이 RFC 전에는 머리로 닫았다.
    - 확인: 두 시험 통과, `toolCallId` 가 live·재생·observer 에서 같고 runtime attempt 재시도·provider 요청 재시도(`masc.KEEPER_PROVIDER_RETRY`)·continuation 턴·묶인 member 사이에서 겹치지 않는 시험, 닫힌 턴 뒤의 tool 이벤트를 거절하는 시험, 끝을 보내는 세 길마다 시험(성공 직후 heartbeat, 큐 취소 live, 끝난 뒤 다시 붙기), observer 가 성공·취소 끝을 받는 시험, frame 여럿을 내는 이벤트 중간에서 끊고 이어 받아 빠짐·겹침이 없는 시험, continuation 이 남은 operation 에서 턴 `Event_error` 뒤에 다음 턴이 와도 live·재생·observer 가 run 을 닫지 않고 끝을 기록에서 한 번 받는 시험, settle 의 `Event_error` 까지 재생한 `Failed` 에 `RUN_ERROR` 가 한 번 오는 시험, failure projection 이나 journal 쓰기가 실패해도 live·observer 가 `Failed` 끝을 받는 시험, settle 이 새로 쓴 `Event_error` 가 live 와 재생에 같은 위치로 오는 시험(heartbeat 가 settle hook 보다 먼저 닫는 순서에서는 live 에 없고 재생에만 있는 것까지), Dashboard·TUI 기존 시험 통과, 네이티브 생성물 decode 시험 통과, smoke 스크립트 로컬 실행.
 3. **`RunAgentInput` 길**
-   - 정함(2026-12-01): 첫 claim 사실은 저장하지 않는다. snapshot id 는 masc 가 정한 것만 쓰고, reasoning 은 trace 에서 넣는다(「이벤트 순서」). CopilotKit 이 보내는 값은 Q6 에서 쟀다.
+   - 정함(2026-12-01): 첫 claim 사실은 저장하지 않는다. snapshot id 는 masc 가 정한 것만 쓰고, 이 길은 reasoning 을 보내지 않는다. 고쳐 다시 보낸 masc id 메시지는 conflict 다(「이벤트 순서」「operation 찾기」). CopilotKit 이 보내는 값은 Q6 에서 쟀다.
    - 확인: 새로 만든 operation 의 응답이 끝 전에 live frame 을 받는 시험, 입력 해석 표의 행마다 시험, 중복 전송 표의 행마다 시험(붙은 응답의 최종 글이 한 번인지 포함), `MESSAGES_SNAPSHOT` 을 포함한 응답이 순서 시험을 통과, snapshot frame 이 스키마 사본의 `MessagesSnapshotEvent` 를 통과.
-   - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때 기존 live id와 답·tool·reasoning id가 일치하는지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
+   - 이벤트 순서의 상태 표 행마다 시험: 첫 턴 전 큐, continuation 대기, active native call 중 재시작해 다시 대기하는 경우, 실행 중, 성공, 실패, 첫 턴 전 취소와 continuation 뒤 취소, 행 읽기 `Error`. 묶음의 실행 head가 아닌 member로 다시 붙었을 때와 같은 operation 에 여러 번 다시 붙었을 때 snapshot 의 메시지 id 가 매번 같은지도 본다. 새로 만든 operation 의 live 에 `REASONING_*` 가 없는지, 고쳐 다시 보낸 masc id 메시지가 `idempotency_conflict` 인지도 본다. journal 을 지운 끝난 operation 에 붙어도 답이 기록 행과 같은지도 본다.
 4. **외부 클라이언트 확인**(D4)
 
 ## 5. 열린 질문

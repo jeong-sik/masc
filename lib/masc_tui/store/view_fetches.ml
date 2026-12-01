@@ -945,15 +945,15 @@ let fetches_for_workspace ~force (m : Model.t) =
             | Some a ->
                 let detail_matches =
                   match m.knowledge.active_artifact_detail with
-                  | Observed.Value { freshness = Observed.Fresh; _ }
-                    when not force ->
-                      Option.is_some
+                  | Observed.Value { freshness = Observed.Fresh; _ } ->
+                      not force
+                      && Option.is_some
                         (Knowledge_store.artifact_detail_for_entry a m.knowledge)
                   | Observed.Failed { retryable = false; _ } when not force ->
                       Option.is_some
                         (Knowledge_store.artifact_detail_failure_for_entry a m.knowledge)
                   | Observed.Loading _
-                  | Observed.Value _
+                  | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent
                   | Observed.Unreported
                   | Observed.Failed _ ->

@@ -21,7 +21,7 @@ generated tokens. Run `pnpm tokens:build` from `dashboard/` to regenerate them.
 and set the document attributes and custom properties consumed by the stylesheets.
 The Appearance panel, command palette and shell shortcuts update the same
 preferences in `masc:user-prefs:v1`. The system preset follows
-`prefers-color-scheme`. On startup, `?theme=` and `?contrast=` accept the values
+`prefers-color-scheme`. On startup, `?theme=`, `?contrast=`, and `?lang=` accept the values
 listed in the preferences module and override the corresponding saved value.
 
 The paper-sepia preset uses the light base theme (`data-theme="light"`) and

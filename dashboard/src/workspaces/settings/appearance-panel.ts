@@ -12,6 +12,7 @@
 
 import { html } from 'htm/preact'
 import type { VNode } from 'preact'
+import { SegmentedControl } from '../../components/primitives/segmented-control'
 import {
   CHAT_MEASURE_MAP,
   DENSITY_SCALE_MAP,
@@ -26,6 +27,7 @@ import {
   type CodeFontPref,
   type ContrastPref,
   type DensityPref,
+  type LanguagePref,
   type ReduceMotionPref,
   type ThemePreset,
   type UiFontPref,
@@ -124,6 +126,7 @@ export function AppearancePanel(): VNode {
             preset=${prefs.theme === 'system' ? `system→${effectivePreset}` : prefs.theme}
             · accent=${prefs.accent}
             · contrast=${prefs.contrast}
+            · lang=${prefs.language}
             · scale=${Math.round(prefs.uiScale * 100)}%
             · density=${prefs.density}
           </p>
@@ -163,7 +166,7 @@ export function AppearancePanel(): VNode {
             <div class="up-preview-body">
               <div class="up-preview-author">
                 <span>keeper-atlas</span>
-                <span class="mono" style=${{ fontSize: 'var(--fs-10)', color: 'var(--fg-3)' }}>방금 전</span>
+                <span class="mono up-preview-ts">방금 전</span>
               </div>
               <p class="up-preview-text">
                 테마 팔레트·글꼴 크기·밀도 변경이 채팅과 코드 블록에 즉시 반영됩니다.
@@ -179,7 +182,7 @@ export function AppearancePanel(): VNode {
       <div class="up-section">
         <div class="up-section-title">
           <span>색상 테마 팔레트</span>
-          <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>5 OKLCH + System</span>
+          <span class="mono up-section-meta">5 OKLCH + System</span>
         </div>
         <div class="up-theme-grid" role="group" aria-label="색상 테마 선택">
           ${THEME_SWATCHES.map((swatch) => {
@@ -356,7 +359,7 @@ export function AppearancePanel(): VNode {
 
         <div class="up-section">
           <div class="up-section-title"><span>채팅 레이아웃 & 읽기 폭</span></div>
-          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
+          <div class="up-inline-segs">
             <div class="ap-viewseg" role="group" aria-label="채팅 레이아웃 선택">
               ${(['cozy', 'compact'] as readonly ChatLayoutPref[]).map((layout) => html`
                 <button
@@ -434,6 +437,20 @@ export function AppearancePanel(): VNode {
               </button>
             `)}
           </div>
+        </div>
+
+        <div class="up-section">
+          <div class="up-section-title"><span>UI 언어 (Language)</span></div>
+          <${SegmentedControl}
+            ariaLabel="UI 언어 선택"
+            testId="appearance-language-control"
+            value=${prefs.language}
+            onChange=${(language: LanguagePref) => updateUserPrefs({ language })}
+            options=${[
+              { value: 'ko', label: '한국어', testId: 'language-option-ko' },
+              { value: 'en', label: 'English', testId: 'language-option-en' },
+            ]}
+          />
         </div>
       </div>
     </section>

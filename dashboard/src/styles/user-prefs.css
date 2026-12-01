@@ -596,3 +596,19 @@
   color: var(--fg-1);
   font-weight: 600;
 }
+
+.up-preview-ts {
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+}
+
+.up-section-meta {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.up-inline-segs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}

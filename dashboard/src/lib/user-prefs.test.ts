@@ -34,6 +34,8 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     document.documentElement.removeAttribute('data-reduce-motion')
     document.documentElement.removeAttribute('data-ui-font')
     document.documentElement.removeAttribute('data-code-font')
+    document.documentElement.removeAttribute('data-lang')
+    document.documentElement.removeAttribute('lang')
     resetUserPrefs()
   })
 
@@ -50,6 +52,7 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
       theme: 'invalid-theme',
       accent: 'neon-pink',
       contrast: 'extreme',
+      language: 'fr-FR',
       uiScale: 9.9,
       chatFontSize: 2,
       codeFontSize: 99,
@@ -67,6 +70,8 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     expect(sanitized.theme).toBe('dark')
     expect(sanitized.accent).toBe('brass')
     expect(sanitized.contrast).toBe('auto')
+    expect(sanitized.language).toBe('ko')
+    expect(sanitizeUserPrefs({ language: 'en-US' }).language).toBe('en')
     expect(sanitized.uiScale).toBe(1.35)
     expect(sanitized.chatFontSize).toBe(12)
     expect(sanitized.codeFontSize).toBe(18)
@@ -88,6 +93,7 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
         theme: 'paper-sepia',
         accent: 'jade',
         contrast: 'high',
+        language: 'en',
         uiScale: 1.15,
         chatFontSize: 16,
         codeFontSize: 14,
@@ -104,6 +110,8 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
       expect(root.dataset.themePreset).toBe('paper-sepia')
       expect(root.dataset.accent).toBe('jade')
       expect(root.dataset.contrast).toBe('high')
+      expect(root.dataset.lang).toBe('en')
+      expect(root.lang).toBe('en')
       expect(root.dataset.density).toBe('compact')
       expect(root.dataset.chatLayout).toBe('compact')
       expect(root.dataset.chatMeasure).toBe('wide')
@@ -203,15 +211,18 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     }
   })
 
-  it('honors ?theme=light and ?contrast=high URL parameters over stored defaults and syncs activeTheme', () => {
-    updateUserPrefs({ theme: 'dark', contrast: 'normal' })
+  it('honors ?theme=light, ?contrast=high, and ?lang=en URL parameters over stored defaults and syncs activeTheme', () => {
+    updateUserPrefs({ theme: 'dark', contrast: 'normal', language: 'ko' })
     const prevUrl = window.location.href
-    window.history.replaceState(null, '', '/?theme=light&contrast=high')
+    window.history.replaceState(null, '', '/?theme=light&contrast=high&lang=en')
     const dispose = initUserPrefs()
     try {
       expect(document.documentElement.dataset.theme).toBe('light')
       expect(document.documentElement.dataset.themePreset).toBe('light')
       expect(document.documentElement.dataset.contrast).toBe('high')
+      expect(document.documentElement.dataset.lang).toBe('en')
+      expect(document.documentElement.lang).toBe('en')
+      expect(userPrefs.value.language).toBe('en')
       expect(activeTheme.value).toBe('light')
       expect(activeContrast.value).toBe('high')
     } finally {

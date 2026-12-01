@@ -9,6 +9,7 @@
  */
 
 import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals'
+import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { persistentSignal } from './persisted-ui-signal'
 
 export const USER_PREFS_STORAGE_KEY = 'masc:user-prefs:v1'
@@ -25,12 +26,14 @@ export type ChatMeasurePref = 'standard' | 'wide'
 export type ReduceMotionPref = 'system' | 'on' | 'off'
 export type UiFontPref = 'system' | 'mono' | 'serif'
 export type CodeFontPref = 'mono' | 'sans'
+export type LanguagePref = UiLang
 
 export interface UserPrefs {
   // Appearance
   readonly theme: ThemePreset
   readonly accent: AccentId
   readonly contrast: ContrastPref
+  readonly language: LanguagePref
   readonly uiScale: number
   readonly chatFontSize: number
   readonly codeFontSize: number
@@ -72,6 +75,7 @@ export const CHAT_MEASURE_PREFS: readonly ChatMeasurePref[] = ['standard', 'wide
 export const REDUCE_MOTION_PREFS: readonly ReduceMotionPref[] = ['system', 'on', 'off'] as const
 export const UI_FONT_PREFS: readonly UiFontPref[] = ['system', 'mono', 'serif'] as const
 export const CODE_FONT_PREFS: readonly CodeFontPref[] = ['mono', 'sans'] as const
+export const LANGUAGE_PREFS: readonly LanguagePref[] = ['ko', 'en'] as const
 
 export const DENSITY_SCALE_MAP: Readonly<Record<DensityPref, number>> = {
   compact: 0.82,
@@ -105,6 +109,7 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
   theme: 'dark',
   accent: 'brass',
   contrast: 'auto',
+  language: DEFAULT_UI_LANG,
   uiScale: 1,
   chatFontSize: 14,
   codeFontSize: 12,
@@ -157,6 +162,11 @@ function pickDeviceId(raw: unknown): string {
   return typeof raw === 'string' ? raw.slice(0, 256) : ''
 }
 
+function pickLanguage(raw: unknown, fallback: LanguagePref): LanguagePref {
+  if (typeof raw !== 'string') return fallback
+  return parseUiLang(raw) ?? fallback
+}
+
 export function sanitizeUserPrefs(raw: unknown): UserPrefs {
   if (!isRecord(raw)) return DEFAULT_USER_PREFS
 
@@ -164,6 +174,7 @@ export function sanitizeUserPrefs(raw: unknown): UserPrefs {
     theme: pickEnum(raw.theme, THEME_PRESETS, DEFAULT_USER_PREFS.theme),
     accent: pickEnum(raw.accent, ACCENT_IDS, DEFAULT_USER_PREFS.accent),
     contrast: pickEnum(raw.contrast, CONTRAST_PREFS, DEFAULT_USER_PREFS.contrast),
+    language: pickLanguage(raw.language, DEFAULT_USER_PREFS.language),
     uiScale: clampNumber(
       raw.uiScale,
       USER_PREFS_LIMITS.uiScale.min,
@@ -237,6 +248,9 @@ function applyDocumentPrefs(): void {
 
   root.dataset.themePreset = concreteTheme.value
   root.dataset.accent = prefs.accent
+  root.dataset.lang = prefs.language
+  root.lang = prefs.language
+  setUiLang(prefs.language)
   root.dataset.density = prefs.density
   root.dataset.chatLayout = prefs.chatLayout
   root.dataset.chatMeasure = prefs.chatMeasure
@@ -264,6 +278,7 @@ export function resetAppearancePrefs(): UserPrefs {
     theme: DEFAULT_USER_PREFS.theme,
     accent: DEFAULT_USER_PREFS.accent,
     contrast: DEFAULT_USER_PREFS.contrast,
+    language: DEFAULT_USER_PREFS.language,
     uiScale: DEFAULT_USER_PREFS.uiScale,
     chatFontSize: DEFAULT_USER_PREFS.chatFontSize,
     codeFontSize: DEFAULT_USER_PREFS.codeFontSize,
@@ -310,12 +325,13 @@ export function initUserPrefs(): () => void {
   const prefs = userPrefs.peek()
   const theme = pickEnum(params.get('theme'), THEME_PRESETS, prefs.theme)
   const contrast = pickEnum(params.get('contrast'), CONTRAST_PREFS, prefs.contrast)
+  const language = pickLanguage(params.get('lang'), prefs.language)
   const scheme = window.matchMedia?.('(prefers-color-scheme: light)')
 
   batch(() => {
     systemLight.value = scheme?.matches ?? false
-    if (theme !== prefs.theme || contrast !== prefs.contrast) {
-      updateUserPrefs({ theme, contrast })
+    if (theme !== prefs.theme || contrast !== prefs.contrast || language !== prefs.language) {
+      updateUserPrefs({ theme, contrast, language })
     }
   })
 

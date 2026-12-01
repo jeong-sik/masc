@@ -196,17 +196,6 @@ export function someRestIsOver(restEndsUnix: readonly number[], nowMs: number): 
   return restEndsUnix.some((endUnix) => endUnix * 1000 <= nowMs)
 }
 
-const PREFIX_SEPARATORS = new Set([':', '/', '.', '-', '_'])
-
-export function stripProviderPrefix(runtimeId: string, providerId: string): string {
-  if (!providerId || !runtimeId.startsWith(providerId)) return runtimeId
-  const rest = runtimeId.slice(providerId.length)
-  if (rest.length > 1 && PREFIX_SEPARATORS.has(rest[0]!)) {
-    return rest.slice(1)
-  }
-  return runtimeId
-}
-
 function lookupRecordOrMap<V>(
   source: ReadonlyMap<string, V> | Readonly<Record<string, V>> | undefined,
   key: string,

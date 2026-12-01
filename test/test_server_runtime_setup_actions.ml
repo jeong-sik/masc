@@ -571,6 +571,44 @@ let test_declared_provider_variants () = fixture (fun base runtime binary net ->
     Alcotest.check Alcotest.bool "messages-cli is refused by its typed variant" true
       (Actions.discover ~binary ~sw ~net ~base_path:base (`Assoc ["integration_id",`String "messages-cli"])
        = Error Actions.Unsupported_connection)))
+let test_declared_http_account_catalog_context () = fixture (fun base runtime binary net ->
+  let append text =
+    Out_channel.with_open_gen [Open_append; Open_binary] 0o600 runtime
+      (fun channel -> output_string channel text)
+  in
+  let model = "deepseek-v4-pro" in
+  append {|
+[providers.fixture_messages]
+protocol = "messages-http"
+endpoint = "http://127.0.0.1:19002"
+catalog-provider = "deepseek-anthropic"
+
+[providers.fixture_without_catalog]
+protocol = "messages-http"
+endpoint = "http://127.0.0.1:19002"
+|};
+  let expected =
+    let catalog = Llm_provider.Model_catalog.load_default () |> Result.get_ok in
+    match Runtime_model_context_metadata.find ~provider_id:"deepseek-anthropic" ~model
+        (Llm_provider.Model_catalog.model_entries catalog) with
+    | Some context -> context
+    | None -> Alcotest.fail "the installed DeepSeek Messages row must supply a context"
+  in
+  let context integration_id =
+    Actions.context ~binary ~net ~base_path:base
+      (`Assoc ["source", `Assoc ["integration_id", `String integration_id];
+               "model", `String model; "load", `Bool false])
+  in
+  let response = get (context "fixture_messages") in
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "response names the requested model" model
+    (response |> member "model" |> to_string);
+  Alcotest.(check int) "declared account uses its installed catalog context" expected
+    (response |> member "context" |> to_int);
+  Alcotest.(check string) "a catalog value is identified as catalog metadata"
+    "installed_provider_catalog" (response |> member "context_source" |> to_string);
+  Alcotest.(check bool) "a separate account cannot inherit an undeclared catalog" true
+    (Result.is_error (context "fixture_without_catalog")))
 (* Proves the route status is a function of the error sum rather than a
    blanket 400: a server whose Eio context has no net answers 503 through
    [Network_unavailable], a moved setup revision 409, an upstream discovery
@@ -880,6 +918,8 @@ let () = Alcotest.run "web setup actions" ["request boundary",[
   Alcotest.test_case "configured Codex account survives discovery, verification and save" `Quick test_configured_codex_account_save;
   Alcotest.test_case "imported opaque account joins native save" `Quick test_account_reference;
   Alcotest.test_case "declared provider variants refuse before discovery" `Quick test_declared_provider_variants;
+  Alcotest.test_case "HTTP context uses the account's declared catalog" `Quick
+    test_declared_http_account_catalog_context;
   Alcotest.test_case "selected native accounts survive verified save" `Quick test_selected_native_account;
   Alcotest.test_case "bound models follow account home across provider IDs" `Quick test_bound_models_follow_account_home;
   Alcotest.test_case "native save rechecks image capability" `Quick test_native_save_rechecks_image_capabilities;

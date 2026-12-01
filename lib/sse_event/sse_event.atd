@@ -27,6 +27,7 @@ type dashboard_observation_topic = [
   | Telemetry <json name="telemetry">
   | Published_artifacts <json name="published_artifacts">
   | Artifact_checks <json name="artifact_checks">
+  | Artifact_draft <json name="artifact_draft">
   | Verification_requests <json name="verification_requests">
   | Verification_specs <json name="verification_specs">
   | Tlc_results <json name="tlc_results">
@@ -47,6 +48,7 @@ type dashboard_observation_scope = [
   | Workspace <json name="workspace">
   | Keeper <json name="keeper"> of string
   | Operation <json name="operation"> of dashboard_observation_operation
+  | Artifact <json name="artifact"> of string
 ]
 
 type dashboard_observation_changed_payload = {

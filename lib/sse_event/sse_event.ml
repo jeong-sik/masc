@@ -18,6 +18,7 @@ let dashboard_observation_changed_payload_of_json json =
         | `Keeper keeper -> nonempty keeper
         | `Operation { keeper_name; operation_id } ->
             nonempty keeper_name && nonempty operation_id
+        | `Artifact artifact_id -> nonempty artifact_id
       in
       if valid_scope
       then Ok payload

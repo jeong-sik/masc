@@ -12,7 +12,7 @@ let components_of_topic : Sse_event.Types.dashboard_observation_topic -> compone
   | `Logs | `Health | `Attribution | `Keeper_composite | `Keeper_runtime_trace
   | `Keeper_sandbox | `Keeper_turns | `Keeper_memory_health
   | `Runtime_observables | `Scheduled_automation | `Skills | `Async_requests
-  | `Skill_activations | `Published_artifacts | `Artifact_checks
+  | `Skill_activations | `Published_artifacts | `Artifact_checks | `Artifact_draft
   | `Verification_requests | `Verification_specs | `Tlc_results | `Activity
   | `Ide_events | `Gate | `Gate_tool_events | `Chat_operation -> []
 ;;

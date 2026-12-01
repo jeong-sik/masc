@@ -63,11 +63,17 @@ let test_dashboard_observation_roundtrip () =
   let scopes : Sse_event.Types.dashboard_observation_scope list =
     [ `Workspace; `Keeper "piano"
     ; `Operation { keeper_name = "piano"; operation_id = "original-operation" }
+    ; `Artifact "artifact-0123456789abcdef0123456789abcdef"
     ]
   in
   List.iter (fun scope ->
+    let topic : Sse_event.Types.dashboard_observation_topic =
+      match scope with
+      | `Artifact _ -> `Artifact_draft
+      | `Workspace | `Keeper _ | `Operation _ -> `Chat_operation
+    in
     let payload : Sse_event.Types.dashboard_observation_changed_payload =
-      { topic = `Chat_operation; scope }
+      { topic; scope }
     in
     let wire = Sse_event.dashboard_observation_changed_payload_to_json payload in
     match Sse_event.dashboard_observation_changed_payload_of_json wire with
@@ -83,6 +89,7 @@ let test_dashboard_observation_rejects_invalid_authority () =
     ; {|{"topic":"chat_operation","scope":["operation",{"keeper_name":"piano","operation_id":" "}]}|}
     ; {|{"topic":"chat_operation","scope":["operation",{"operation_id":"original-operation"}]}|}
     ; {|{"topic":"chat_operation","scope":"future_scope"}|}
+    ; {|{"topic":"artifact_draft","scope":["artifact",""]}|}
     ]
   in
   List.iter (fun wire ->

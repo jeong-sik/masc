@@ -176,10 +176,10 @@ let fail class_ message =
 let fail_data ~class_ ~effect_disposition ~message data =
   Keeper_tool_execution.failure_data ~class_ ~effect_disposition ~message data
 
-let thread_view_to_json (tv : Store.thread_view) =
-  Discussion.thread_to_json ~anchor_state:tv.anchor_state tv.thread
+let thread_view_to_json ?(mention_statuses = []) (tv : Store.thread_view) =
+  Discussion.thread_to_json ~anchor_state:tv.anchor_state ~mention_statuses tv.thread
 
-let full_view_json (view : Store.full_view) =
+let full_view_json ?(mention_statuses = []) (view : Store.full_view) =
   `Assoc
     [ "mode", `String "full"
     ; "target", Draft.target_to_json view.draft.target
@@ -188,11 +188,11 @@ let full_view_json (view : Store.full_view) =
     ; "rev", `Int view.draft.rev
     ; "blocks", `List (List.map Draft.block_to_json view.blocks)
     ; "content", `String view.content
-    ; "threads", `List (List.map thread_view_to_json view.threads)
+    ; "threads", `List (List.map (thread_view_to_json ~mention_statuses) view.threads)
     ; "next_request_id", `String (Random_id.uuid_v7 ())
     ]
 
-let delta_view_json (view : Store.delta_view) =
+let delta_view_json ?(mention_statuses = []) (view : Store.delta_view) =
   `Assoc
     [ "mode", `String "delta"
     ; "target", Draft.target_to_json view.target
@@ -211,7 +211,7 @@ let delta_view_json (view : Store.delta_view) =
         (List.map
            (fun id -> `String (Draft_block.Block_id.to_string id))
            view.delta.block_order)
-    ; "threads", `List (List.map thread_view_to_json view.threads)
+    ; "threads", `List (List.map (thread_view_to_json ~mention_statuses) view.threads)
     ; "next_request_id", `String (Random_id.uuid_v7 ())
     ]
 
@@ -405,12 +405,42 @@ let handle ?is_keeper ~base_path ~keeper ~args () =
         | Error err -> refused_discuss err
         | Ok { view; event; replayed } ->
           Eio.Cancel.protect (fun () ->
+            let config = Workspace.default_config base_path in
+            let deliveries =
+              try
+                Store.dispatch_discussion_mentions ~config
+                  ~artifact_id:target.artifact_id ~threads:view.threads ~event
+              with
+              | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | exn ->
+                Log.Misc.warn
+                  "keeper_artifact_draft mention dispatch failed artifact=%s: %s"
+                  target.artifact_id (Printexc.to_string exn);
+                []
+            in
+            let delivery_json =
+              List.map
+                (fun ((m : Discussion.mention_receipt), status) ->
+                   `Assoc
+                     [ "keeper", `String (Keeper_id.Keeper_name.to_string m.keeper)
+                     ; "request_id", `String m.request_id
+                     ; "delivery", Store.mention_delivery_status_to_json status
+                     ])
+                deliveries
+            in
+            let mention_statuses =
+              List.map
+                (fun ((m : Discussion.mention_receipt), status) ->
+                   m.request_id, Store.mention_delivery_status_to_json status)
+                deliveries
+            in
             let payload =
-              match full_view_json view with
+              match full_view_json ~mention_statuses view with
               | `Assoc fields ->
                 `Assoc
                   (("event", Discussion.event_to_json event)
                    :: ("replayed", `Bool replayed)
+                   :: ("mention_deliveries", `List delivery_json)
                    :: fields)
               | other -> other
             in

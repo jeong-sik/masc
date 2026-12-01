@@ -114,7 +114,7 @@ let install ~state ~sw ~mono_clock =
            | `Workspace ->
                if payload.topic = `Keeper_composite then
                  Server_dashboard_http_keeper_api_types.invalidate_workspace_keeper_composites ~base_path
-           | `Operation _ -> ());
+           | `Operation _ | `Artifact _ -> ());
           if is_current () then
             Workspace_dataset_event.announce_dashboard_observation
               ~scope:payload.scope payload.topic)

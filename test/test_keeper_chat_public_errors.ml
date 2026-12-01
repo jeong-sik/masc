@@ -18,7 +18,7 @@ let turn_failure_of (event : Ag_ui.event) =
   | Custom _ | Run_started _ | Run_finished _ | Run_error _ | Text_message_start _
   | Text_message_content _ | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _
   | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
-  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ -> None
+  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Messages_snapshot _ -> None
 
 let private_secret = "orchid river seventy nine"
 let private_path = "/private/example/.masc/keepers/alpha/events"

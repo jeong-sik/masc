@@ -50,6 +50,7 @@ private func kind(_ frame: Frame) -> String? {
     case .toolCallStart: "TOOL_CALL_START"
     case .toolCallArgs: "TOOL_CALL_ARGS"
     case .toolCallEnd: "TOOL_CALL_END"
+    case .messagesSnapshot: "MESSAGES_SNAPSHOT"
     case .custom: "CUSTOM"
     case .unrecognized: nil
     }

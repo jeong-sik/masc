@@ -17,6 +17,9 @@
     [Keeper_chat_store] includes this module. *)
 open Keeper_chat_types
 
+val conversation_rows : chat_message list -> chat_message list
+(** Every row but those in an internal transcript slot, in order. *)
+
 val to_json_array :
   ?base_dir:string ->
   ?trace_block_by_turn_ref:(Ids.Turn_ref.t -> chat_block option) ->

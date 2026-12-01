@@ -209,6 +209,51 @@ let custom ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~name value : ev
   let timestamp = timestamp_ms timestamp in
   Custom { timestamp; name; value; metadata = frame_metadata ~thread_id ?run_id () }
 
+type snapshot_message =
+  | User_message of {
+      id : string;
+      content : string;
+    }
+  | Assistant_message of {
+      id : string;
+      content : string;
+    }
+  | Assistant_tool_call of {
+      id : string;
+      tool_call_id : string;
+      name : string;
+      arguments : string;
+    }
+  | System_message of {
+      id : string;
+      content : string;
+    }
+
+let snapshot_message_json = function
+  | User_message { id; content } ->
+    `Assoc [ "id", `String id; "role", `String "user"; "content", `String content ]
+  | Assistant_message { id; content } ->
+    `Assoc [ "id", `String id; "role", `String "assistant"; "content", `String content ]
+  | Assistant_tool_call { id; tool_call_id; name; arguments } ->
+    `Assoc
+      [ "id", `String id
+      ; "role", `String "assistant"
+      ; ( "toolCalls"
+        , `List
+            [ `Assoc
+                [ "id", `String tool_call_id
+                ; "type", `String "function"
+                ; "function", `Assoc [ "name", `String name; "arguments", `String arguments ]
+                ]
+            ] )
+      ]
+  | System_message { id; content } ->
+    `Assoc [ "id", `String id; "role", `String "system"; "content", `String content ]
+
+let messages_snapshot ?(timestamp = Time_compat.now ()) messages : event =
+  let timestamp = timestamp_ms timestamp in
+  Messages_snapshot { timestamp; messages = List.map snapshot_message_json messages }
+
 let tool_call_args_replaced ?timestamp ~thread_id call ~snapshot : event =
   let ({ masc = occurrence } : Wire.tool_metadata) = tool_metadata ~thread_id call in
   let value : Wire.tool_call_args_replaced =

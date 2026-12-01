@@ -13,6 +13,8 @@
       open id, no content or end for an id that is not open, every item
       closed before [RUN_FINISHED]. [reasoning.md] applies the same to
       reasoning spans.
+    - [CUSTOM] and [MESSAGES_SNAPSHOT] belong to an active run: the first
+      rule refuses them before [RUN_STARTED], the second after its end.
 
     Two rules are masc's, stricter than 1.0:
     - An id opens once per stream. 1.0 lets a closed message reopen and

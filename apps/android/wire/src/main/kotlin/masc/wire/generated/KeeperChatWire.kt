@@ -448,6 +448,12 @@ data class Custom(
     @SerialName("metadata") val metadata: FrameMetadata,
 )
 
+@Serializable
+data class MessagesSnapshot(
+    @SerialName("timestamp") val timestamp: Long,
+    @SerialName("messages") val messages: List<JsonElement>,
+)
+
 sealed interface Frame {
     data class RunStarted(val value: masc.wire.generated.RunStarted) : Frame
     data class RunFinished(val value: masc.wire.generated.RunFinished) : Frame
@@ -463,6 +469,7 @@ sealed interface Frame {
     data class ToolCallStart(val value: masc.wire.generated.ToolCallStart) : Frame
     data class ToolCallArgs(val value: masc.wire.generated.ToolCallArgs) : Frame
     data class ToolCallEnd(val value: masc.wire.generated.ToolCallEnd) : Frame
+    data class MessagesSnapshot(val value: masc.wire.generated.MessagesSnapshot) : Frame
     data class Custom(val value: masc.wire.generated.Custom) : Frame
 
     /** A kind this client does not know yet, with the whole frame. */
@@ -495,6 +502,7 @@ object FrameDeserializer : DeserializationStrategy<Frame> {
             "TOOL_CALL_START" -> Frame.ToolCallStart(WireJson.decodeFromJsonElement(ToolCallStart.serializer(), element))
             "TOOL_CALL_ARGS" -> Frame.ToolCallArgs(WireJson.decodeFromJsonElement(ToolCallArgs.serializer(), element))
             "TOOL_CALL_END" -> Frame.ToolCallEnd(WireJson.decodeFromJsonElement(ToolCallEnd.serializer(), element))
+            "MESSAGES_SNAPSHOT" -> Frame.MessagesSnapshot(WireJson.decodeFromJsonElement(MessagesSnapshot.serializer(), element))
             "CUSTOM" -> Frame.Custom(WireJson.decodeFromJsonElement(Custom.serializer(), element))
             else -> Frame.Unrecognized(tag, element)
         }

@@ -28,7 +28,7 @@ let ag_ui_terminal_event (event : Ag_ui.event) =
   | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _
   | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
   | Tool_call_start _ | Tool_call_args _ | Tool_call_end _
-  | Custom _ -> false
+  | Messages_snapshot _ | Custom _ -> false
 
 type operation_live_sink = position:Chat_frame_position.t option -> Ag_ui.event -> unit
 

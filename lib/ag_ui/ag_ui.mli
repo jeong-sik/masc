@@ -197,6 +197,38 @@ val custom :
   event
 (** A [CUSTOM] frame. [name] says what the value holds. *)
 
+(** One message of a {!messages_snapshot}, in a shape the AG-UI 1.0 [Message]
+    schema accepts. Every id is one masc chose (RFC-agui-1-0-conformance D3
+    「snapshot 메시지」). *)
+type snapshot_message =
+  | User_message of {
+      id : string;
+      content : string;
+    }
+  | Assistant_message of {
+      id : string;
+      content : string;
+    }
+  | Assistant_tool_call of {
+      id : string;
+      tool_call_id : string;
+      name : string;
+      arguments : string;  (** The call's arguments text, as the provider wrote it. *)
+    }  (** An assistant message holding one tool call and no text. *)
+  | System_message of {
+      id : string;
+      content : string;
+    }
+(* No reasoning: masc stores no thinking text to give back, and the path that
+   sends snapshots sends no live reasoning either (RFC-agui-1-0-conformance
+   D3 「reasoning」). *)
+
+val messages_snapshot : ?timestamp:float -> snapshot_message list -> event
+(** [MESSAGES_SNAPSHOT]: the whole conversation, in order. A 1.0 client
+    replaces its messages with it and drops the ones it lacks;
+    [@ag-ui/client] 1.0.5 keeps its reasoning messages, which a snapshot
+    never carries (RFC-agui-1-0-conformance D3 「reasoning」). *)
+
 val tool_call_args_replaced :
   ?timestamp:float -> thread_id:string -> tool_call -> snapshot:string -> event
 (** [masc.KEEPER_TOOL_CALL_ARGS_REPLACED]: a provider snapshot that rewrites

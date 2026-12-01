@@ -43,7 +43,8 @@ let run_error_of (event : Ag_ui.event) : Keeper_chat_wire.Keeper_chat_wire_t.run
   | Run_started _ | Run_finished _ | Text_message_start _ | Text_message_content _
   | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _
   | Reasoning_message_content _ | Reasoning_message_end _ | Reasoning_end _
-  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
+  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Messages_snapshot _ | Custom _ ->
+    None
 
 (* What a client dispatches on: the frame's type, or a CUSTOM's name. *)
 let kind_of_json json =

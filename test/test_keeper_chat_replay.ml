@@ -458,7 +458,8 @@ let live_kind (event : Ag_ui.event) =
   | Run_started _ | Run_finished _ | Run_error _ | Text_message_start _ | Text_message_end _
   | Reasoning_start _ | Reasoning_message_start _ | Reasoning_message_content _
   | Reasoning_message_end _ | Reasoning_end _
-  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Custom _ -> None
+  | Tool_call_start _ | Tool_call_args _ | Tool_call_end _ | Messages_snapshot _ | Custom _ ->
+    None
 
 let live_event_of_kind kind =
   match List.find_opt (fun (_, event) -> live_kind event = Some kind) (live_events ()) with

@@ -303,6 +303,16 @@ type custom = {
   metadata : frame_metadata;
 }
 
+(* MESSAGES_SNAPSHOT: the conversation as masc declares it, in order, for the
+   RunAgentInput path (RFC-agui-1-0-conformance D3). Each item is an AG-UI 1.0
+   Message. A Message is tagged by "role", which atd-native-gen does not read,
+   so native types carry the items as JSON; masc's own apps use the chat stream
+   path, which never sends this frame. *)
+type messages_snapshot = {
+  inherit frame_base;
+  messages : json list;
+}
+
 type frame = [
   | Run_started <json name="RUN_STARTED"> of run_started
   | Run_finished <json name="RUN_FINISHED"> of run_finished
@@ -318,5 +328,6 @@ type frame = [
   | Tool_call_start <json name="TOOL_CALL_START"> of tool_call_start
   | Tool_call_args <json name="TOOL_CALL_ARGS"> of tool_call_args
   | Tool_call_end <json name="TOOL_CALL_END"> of tool_call_end
+  | Messages_snapshot <json name="MESSAGES_SNAPSHOT"> of messages_snapshot
   | Custom <json name="CUSTOM"> of custom
 ] <ocaml repr="classic"> <json adapter.ocaml="Atdgen_runtime.Json_adapter.Type_field"> <native open>

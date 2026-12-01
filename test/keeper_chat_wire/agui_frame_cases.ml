@@ -102,6 +102,20 @@ let cases : (string * Ag_ui.event) list =
       tool_call_args_replaced ~timestamp ~thread_id:thread call ~snapshot:"{\"cmd\":\"ls\"}" )
   ; ( "tool_call_end",
       tool_call_end ~timestamp ~thread_id:thread call )
+  ; ( "messages_snapshot with each message kind",
+      messages_snapshot ~timestamp
+        [ User_message { id = "msg-1795821563000000-1"; content = "Hello" }
+        ; Assistant_tool_call
+            { id = "msg-1795821563000000-2"
+            ; tool_call_id = "msg-1795821563000000-2"
+            ; name = "shell"
+            ; arguments = "{\"cmd\":\"ls\"}"
+            }
+        ; Assistant_message { id = "msg-1795821563000000-3"; content = "Done." }
+        ; System_message { id = "msg-1795821563000000-4"; content = "Keeper resumed." }
+        ; User_message { id = "agui-3980faf1614c11842a40c24a35c9f1ca"; content = "Next" }
+        ] )
+  ; ( "messages_snapshot empty", messages_snapshot ~timestamp [] )
   ]
 
 (* JSON values with object keys compared as a set. *)

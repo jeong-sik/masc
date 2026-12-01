@@ -771,6 +771,11 @@ val load_history_page_result :
     endpoint marks audio clips as [expired] when the underlying MP3 file is
     gone. [omit_stream_contract] drops the per-row [stream_contract] object
     compact page readers do not require. *)
+val conversation_rows : chat_message list -> chat_message list
+(** The rows a reader of the conversation sees, in order: every row but those
+    in an internal transcript slot. {!to_json_array} and the AG-UI
+    [MESSAGES_SNAPSHOT] both read these. *)
+
 val to_json_array :
   ?base_dir:string ->
   ?trace_block_by_turn_ref:(Ids.Turn_ref.t -> chat_block option) ->

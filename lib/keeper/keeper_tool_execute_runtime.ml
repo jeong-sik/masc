@@ -1370,12 +1370,9 @@ let handle_tool_execute_typed
                   signal) is an observed tool result the model reads and
                   reacts to — the payload carries ok:false, the exit
                   status, and stderr exactly once: inside [output], or as
-                  [stderr_artifact] once the output is externalized. Routing it through the failure
-                  disposition marked the whole turn
-                  Terminal_effect_failed (sticky), so a keeper probing a
-                  missing path with `ls` died mid-mission — four turn
-                  deaths across the E0 campaign and a pilot Keeper
-                  (masc#28983). Only infra failures — sandbox dispatch,
+                  [stderr_artifact] once the output is externalized. A
+                  nonzero child exit leaves the turn able to react to the
+                  result (masc#28983). Only infra failures — sandbox dispatch,
                   secret projection, output/manifest persistence — keep
                   the failure disposition. *)
                (* An output too large to return inline leaves the payload

@@ -113,10 +113,9 @@ let on_refusal = function
      a slot observation it cannot read, or at an entry of an Exact directory that \
      is not a regular <name>.json file, and removes nothing"
   | Tool_request_owners ->
-    "discovering the original requests of that scope fails as a whole, and so \
-     does reading that request; an original refused on its consumer's Exact \
-     reads stops that consumer at every pass, or keeps an admission part waiting \
-     for size evidence and every later candidate behind it"
+    "an unreadable owner record can prevent listing the scope, and an \
+     unreadable original prevents restoring that request. Preflight also \
+     refuses an original whose payload its active consumer cannot decode"
 
 let fresh_state_step refusal =
   Printf.sprintf "stop the server, delete %s, start the new build"

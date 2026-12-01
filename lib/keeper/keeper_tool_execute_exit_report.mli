@@ -4,13 +4,10 @@
     a synthesized {!Unix.process_status} is enough to ask what an exit means;
     no test has to run a real child.
 
-    The contract itself is masc#28983: a process that ran and exited nonzero,
-    or died to a signal, is an observed tool result the model reads and reacts
-    to, not a tool failure. Routing it through the failure disposition marked
-    the whole turn terminally failed, and a keeper probing a missing path with
-    [ls] died mid-mission -- four turn deaths across the E0 campaign. Only
-    infra failures keep the failure disposition, and none of them are in this
-    module. *)
+    A nonzero exit or signal is an observed tool result. Treating a failed
+    [ls] as a tool failure ended the turn before the Keeper could respond to
+    the result (masc#28983). Infrastructure failures keep the failure
+    disposition and are handled outside this module. *)
 
 type t = {
   ok : bool;

@@ -1,0 +1,38 @@
+(** The shared wiki routes (RFC accounts-read-a-running-installation 3.2).
+
+    Read-only GETs at [/api/v1/shared/wiki], [/api/v1/shared/wiki/search] and
+    [/api/v1/shared/wiki/<slug>], registered with
+    {!Server_shared_http.permission}. They show the pages the operator chose in
+    the [share] table of runtime.toml, with only the columns {!Shared_page}
+    holds. Only the files of chosen names are read, and the list, the search
+    ranking and the tag counts are computed from those pages alone, so no
+    answer measures a page that was not chosen. Answers use the envelope of
+    [/api/v1/wiki] ({!Server_dashboard_http_v2_envelope}).
+
+    A chosen page that cannot be read is left out of the list and the search,
+    and asked by name it answers 503. A name that was not chosen answers 404,
+    the same as a page that does not exist. When no page is chosen every list
+    is empty. *)
+
+type response = Server_shared_http.response
+
+val pages :
+  ?now:float -> Share_config.t -> base_path:string -> tag:string option -> response
+(** [GET /api/v1/shared/wiki]: [pages] in title order, only those carrying
+    [tag] (ignoring ASCII case) when one is asked, and [tags], which counts the
+    tags of every chosen page. *)
+
+val search :
+  ?now:float ->
+  Share_config.t ->
+  base_path:string ->
+  query:string ->
+  limit:int ->
+  response
+(** [GET /api/v1/shared/wiki/search]. Query: [q] (required) and [limit] (1 to
+    100, default 30), as [/api/v1/wiki/search] ranks them. *)
+
+val page : ?now:float -> Share_config.t -> base_path:string -> slug:string -> response
+(** [GET /api/v1/shared/wiki/<slug>]. *)
+
+val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

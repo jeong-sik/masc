@@ -19,7 +19,8 @@ val board_hearths : t -> string list
 (** Trimmed and lowercased, as the Board stores a hearth, without duplicates. *)
 
 val wiki_pages : t -> string list
-(** Trimmed wiki slugs, without duplicates. *)
+(** Trimmed names that pass {!Wiki_page_name.validate_page_name}, without
+    duplicates. *)
 
 val artifacts : t -> string list
 (** Artifact ids that pass {!Published_artifact.valid_id}, without duplicates. *)
@@ -28,13 +29,15 @@ val mem_hearth : t -> string -> bool
 (** [mem_hearth t name] ignores case and surrounding blanks in [name]. *)
 
 val mem_wiki_page : t -> string -> bool
+(** [mem_wiki_page t slug] is [true] only for a chosen name exactly. *)
+
 val mem_artifact : t -> string -> bool
 
 val of_toml : Otoml.t -> (t, string) result
 (** Reads the [share] table of a parsed runtime.toml. An unknown key, a value
-    that is not an array of strings, an empty entry and an artifact id of the
-    wrong shape are errors: a typo must not quietly share less than the
-    operator wrote. *)
+    that is not an array of strings, an empty entry, a wiki slug that no page
+    can have and an artifact id of the wrong shape are errors: a typo must not
+    quietly share less than the operator wrote. *)
 
 val load : base_path:string -> (t, string) result
 (** {!of_toml} on the runtime.toml of [base_path]. A missing file is {!empty};

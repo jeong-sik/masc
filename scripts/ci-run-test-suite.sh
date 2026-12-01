@@ -352,20 +352,38 @@ run_suite_under_deadline() {
 # no stanza defines would make dune refuse the alias target ("Alias ... is
 # empty"), so this has to stay exact rather than approximate.
 extract_test_names() {
+  # Both `(test (name X))` and `(tests (names A B C))` stanzas: dune gives each
+  # test in either one the `runtest-<name>` alias, and the bare `@runtest`
+  # reaches both. The whole stanza is gathered first (paren depth ends it), so a
+  # `(names ...)` list spread over several lines is read in full.
   awk '
-    { line = $0 }
-    line ~ /^[[:space:]]*\(test([[:space:]]|$)/ { intest = 1; depth = 0 }
-    intest {
-      l = line
+    function emit(s,   t, n, i, parts) {
+      if (match(s, /\(name[[:space:]]+[A-Za-z0-9_]+\)/)) {
+        t = substr(s, RSTART, RLENGTH)
+        sub(/\(name[[:space:]]+/, "", t)
+        sub(/\)$/, "", t)
+        print t
+      }
+      if (match(s, /\(names[[:space:]]+[^()]*\)/)) {
+        t = substr(s, RSTART, RLENGTH)
+        sub(/\(names[[:space:]]+/, "", t)
+        sub(/\)$/, "", t)
+        n = split(t, parts, /[[:space:]]+/)
+        for (i = 1; i <= n; i++) {
+          if (parts[i] ~ /^[A-Za-z0-9_]+$/) print parts[i]
+        }
+      }
+    }
+    {
+      l = $0
       sub(/;.*/, "", l)
+    }
+    !intest && l ~ /^[[:space:]]*\(tests?([[:space:]]|$)/ { intest = 1; depth = 0; buf = "" }
+    intest {
+      buf = buf " " l
       depth += gsub(/\(/, "(", l) - gsub(/\)/, ")", l)
-      if (match(line, /\(name[[:space:]]+[A-Za-z0-9_]+\)/)) {
-        s = substr(line, RSTART, RLENGTH)
-        sub(/\(name[[:space:]]+/, "", s)
-        sub(/\)$/, "", s)
-        print s
-        if (depth <= 0) intest = 0
-      } else if (depth <= 0) {
+      if (depth <= 0) {
+        emit(buf)
         intest = 0
       }
     }
@@ -398,7 +416,7 @@ shard_target_list() {
     fi
     printf '@%s/runtest\n' "$dir"
   done < <(
-    grep -rlE 'alias runtest-|^\(test([[:space:]]|$)|alias runtest\)' \
+    grep -rlE 'alias runtest-|^\(tests?([[:space:]]|$)|\(inline_tests|alias runtest\)' \
       --include=dune "$repo_root" 2>/dev/null \
       | grep -v '/_build/' | grep -v '/vendor/'
   )

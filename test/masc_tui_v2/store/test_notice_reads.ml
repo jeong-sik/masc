@@ -3,6 +3,7 @@
     after the notice, by workspace. *)
 
 open Masc_tui_core
+open Masc_tui_keymap
 open Masc_tui_protocol
 open Masc_tui_store
 
@@ -70,6 +71,39 @@ let test_the_pulse_plan_does_not_read_runtime_resolved () =
        (View_fetches.fetches_for_current_view ~force:true
           (on_workspace Nav.Pulse)))
 
+(* The TUI opens on Pulse, so the Pulse plan used to be the start-up read that
+   filled runtime/resolved for other views. Keepers draws the runtime options
+   in the dive header's runtime label, the chat and the image pills, so it
+   reads them itself when it has none. *)
+let test_keepers_reads_runtime_resolved_when_it_has_none () =
+  let _, cmds =
+    Update.execute_action ~now:t0 (on_workspace Nav.Pulse)
+      (Keymap.Switch_workspace Nav.Keepers)
+  in
+  Alcotest.(check bool)
+    "switching to Keepers reads runtime/resolved" true
+    (reads_runtime_resolved cmds)
+
+let workspace_name = function
+  | Nav.Pulse -> "Pulse"
+  | Nav.Work -> "Work"
+  | Nav.Knowledge -> "Knowledge"
+  | Nav.Keepers -> "Keepers"
+  | Nav.Runtime -> "Runtime"
+  | Nav.Infra -> "Infra"
+
+(* The composer completes /model from the runtime options on every workspace,
+   so the start-up reads include runtime/resolved whatever view comes first. *)
+let test_start_up_reads_runtime_resolved_on_every_workspace () =
+  List.iter
+    (fun ws ->
+      Alcotest.(check bool)
+        ("start-up on " ^ workspace_name ws ^ " reads runtime/resolved")
+        true
+        (reads_runtime_resolved
+           (View_fetches.bootstrap_fetches (on_workspace ws))))
+    Nav.all_workspaces
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -80,5 +114,10 @@ let () =
             test_a_provider_notice_on_pulse_does_not_read_runtime_resolved;
           Alcotest.test_case "the Pulse plan does not read runtime/resolved"
             `Quick test_the_pulse_plan_does_not_read_runtime_resolved;
+          Alcotest.test_case "Keepers reads runtime/resolved when it has none"
+            `Quick test_keepers_reads_runtime_resolved_when_it_has_none;
+          Alcotest.test_case
+            "start-up reads runtime/resolved on every workspace" `Quick
+            test_start_up_reads_runtime_resolved_on_every_workspace;
         ] );
     ]

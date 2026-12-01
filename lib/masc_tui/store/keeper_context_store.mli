@@ -226,13 +226,12 @@ val block_text_in_capture :
   block_text
 (** [block_text_in_capture capture record block] reads [block] of [record]. *)
 
-val format_prompt_diff_rows :
+val prompt_diff_lines :
   lang:Say.lang ->
   selected_block:Prompt_block_id.t option ->
   Wire_keeper_context.prompt_diff ->
-  (prompt_diff_line_tone * string) list
-(** Deterministic line projection shared by [Keeper_prompt_blocks_view] and
-    [Update_nav] scroll clamping for [Prompt_mode_block_diff]. *)
+  (prompt_diff_line_tone * string * string) list
+(** Logical diff lines as [(tone, line_number_gutter, text)]. *)
 
 type prompt_blocks_layout = {
   pb_header : Rect.t;

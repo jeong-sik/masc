@@ -45,6 +45,11 @@ val iter_clusters :
     The callback receives [~text], the sanitized string indexed by
     [start_offset]..[end_offset], preventing accidental slicing of raw input. *)
 
+val wrap_line : width:int -> string -> string list
+(** Wrap one sanitized display line at grapheme boundaries, preserving spaces.
+    An empty line yields one row. A cluster wider than the available cells
+    occupies a row by itself. *)
+
 val segment : string -> string * cluster list
 (** Return [(sanitized_text, clusters)] where every {!cluster}'s offsets index
     [sanitized_text]. *)

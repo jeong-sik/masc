@@ -519,18 +519,18 @@ let append_hunk_rows acc (hunks : Wire_keeper_context.prompt_diff_hunk list) =
         Printf.sprintf "@@ -%d,%d +%d,%d @@" h.pdh_old_start h.pdh_old_count
           h.pdh_new_start h.pdh_new_count
       in
-      let acc = (Diff_tone_hunk, hdr) :: acc in
+      let acc = (Diff_tone_hunk, "", hdr) :: acc in
       List.fold_left
         (fun acc -> function
           | Wire_keeper_context.Diff_context { old_line; new_line; text } ->
               ( Diff_tone_context
-              , Printf.sprintf "%4d %4d   %s" old_line new_line text )
+              , Printf.sprintf "%4d %4d   " old_line new_line, text )
               :: acc
           | Wire_keeper_context.Diff_removed { old_line; text } ->
-              (Diff_tone_removed, Printf.sprintf "%4d      - %s" old_line text)
+              (Diff_tone_removed, Printf.sprintf "%4d      - " old_line, text)
               :: acc
           | Wire_keeper_context.Diff_added { new_line; text } ->
-              (Diff_tone_added, Printf.sprintf "     %4d + %s" new_line text)
+              (Diff_tone_added, Printf.sprintf "     %4d + " new_line, text)
               :: acc)
         acc h.pdh_lines)
     acc hunks
@@ -582,13 +582,13 @@ let block_diff_id = function
   | Wire_keeper_context.Block_diff_unchanged { id; _ } ->
       id
 
-let format_prompt_diff_rows ~lang ~selected_block
+let prompt_diff_lines ~lang ~selected_block
     (diff : Wire_keeper_context.prompt_diff) =
   let s = diff.pd_summary in
   let acc =
     [
       ( Diff_tone_header
-      , Printf.sprintf "%s -> %s · %s (+%d -%d ~%d =%d)" diff.pd_from_turn_ref
+      , "", Printf.sprintf "%s -> %s · %s (+%d -%d ~%d =%d)" diff.pd_from_turn_ref
           diff.pd_to_turn_ref
           (format_signed_bytes s.pds_delta_bytes)
           s.pds_blocks_added s.pds_blocks_removed s.pds_blocks_changed
@@ -607,14 +607,14 @@ let format_prompt_diff_rows ~lang ~selected_block
         match found with
         | None ->
             ( Diff_tone_meta
-            , Say.resolve lang
+            , "", Say.resolve lang
                 (Say.make ~ko:"선택한 블록은 이 비교 결과에 없어요."
                    ~en:"Selected block is not present in this diff.") )
             :: acc
         | Some (Wire_keeper_context.Block_diff_unchanged { bytes; destination; _ })
           ->
             ( Diff_tone_meta
-            , Say.resolve lang
+            , "", Say.resolve lang
                 (Say.make
                    ~ko:
                      (Printf.sprintf "변경 없음 · %s · %s (SHA-256 동일)"
@@ -630,7 +630,7 @@ let format_prompt_diff_rows ~lang ~selected_block
                { to_bytes; to_destination; added_lines; hunks; _ }) ->
             let acc =
               ( Diff_tone_added
-              , Say.resolve lang
+              , "", Say.resolve lang
                   (Say.make
                      ~ko:
                        (Printf.sprintf "추가됨 · +%s · %s · +%d줄"
@@ -648,7 +648,7 @@ let format_prompt_diff_rows ~lang ~selected_block
                { from_bytes; from_destination; removed_lines; hunks; _ }) ->
             let acc =
               ( Diff_tone_removed
-              , Say.resolve lang
+              , "", Say.resolve lang
                   (Say.make
                      ~ko:
                        (Printf.sprintf "삭제됨 · -%s · %s · -%d줄"
@@ -686,7 +686,7 @@ let format_prompt_diff_rows ~lang ~selected_block
             in
             let acc =
               ( Diff_tone_meta
-              , Say.resolve lang
+              , "", Say.resolve lang
                   (Say.make
                      ~ko:
                        (Printf.sprintf "변경됨 · %s -> %s (%s) · %s · +%d/-%d줄"
@@ -705,7 +705,7 @@ let format_prompt_diff_rows ~lang ~selected_block
             in
             if hunks = [] then
               ( Diff_tone_meta
-              , Say.resolve lang
+              , "", Say.resolve lang
                   (Say.make ~ko:"본문은 동일하며 배치 위치만 바뀌었어요."
                      ~en:"Text identical; only destination partition changed.") )
               :: acc
@@ -734,17 +734,17 @@ let format_prompt_diff_rows ~lang ~selected_block
     else
       let acc =
         ( Diff_tone_header
-        , Say.resolve lang
+        , "", Say.resolve lang
             (Say.make ~ko:"── 이 턴 비교의 다른 변경 블록 ──"
                ~en:"── Other changed blocks in this diff ──") )
-        :: (Diff_tone_meta, "") :: acc
+        :: (Diff_tone_meta, "", "") :: acc
       in
       List.fold_left
         (fun acc -> function
           | Wire_keeper_context.Block_diff_added { id; to_bytes; added_lines; _ }
             ->
               ( Diff_tone_added
-              , Printf.sprintf "+ %s (+%s, +%d)"
+              , "", Printf.sprintf "+ %s (+%s, +%d)"
                   (Prompt_block_id.to_string id)
                   (format_bytes_short to_bytes)
                   added_lines )
@@ -752,7 +752,7 @@ let format_prompt_diff_rows ~lang ~selected_block
           | Wire_keeper_context.Block_diff_removed
               { id; from_bytes; removed_lines; _ } ->
               ( Diff_tone_removed
-              , Printf.sprintf "- %s (-%s, -%d)"
+              , "", Printf.sprintf "- %s (-%s, -%d)"
                   (Prompt_block_id.to_string id)
                   (format_bytes_short from_bytes)
                   removed_lines )
@@ -760,7 +760,7 @@ let format_prompt_diff_rows ~lang ~selected_block
           | Wire_keeper_context.Block_diff_changed
               { id; delta_bytes; added_lines; removed_lines; _ } ->
               ( Diff_tone_meta
-              , Printf.sprintf "~ %s (%s, +%d/-%d)"
+              , "", Printf.sprintf "~ %s (%s, +%d/-%d)"
                   (Prompt_block_id.to_string id)
                   (format_signed_bytes delta_bytes)
                   added_lines removed_lines )
@@ -770,11 +770,11 @@ let format_prompt_diff_rows ~lang ~selected_block
   in
   let acc =
     ( Diff_tone_meta
-    , carrier_status_summary ~lang ~name:"extra_context" diff.pd_assembled )
+    , "", carrier_status_summary ~lang ~name:"extra_context" diff.pd_assembled )
     :: ( Diff_tone_meta
-       , carrier_status_summary ~lang ~name:"system_prompt"
+       , "", carrier_status_summary ~lang ~name:"system_prompt"
            diff.pd_system_prompt )
-    :: (Diff_tone_meta, "") :: acc
+    :: (Diff_tone_meta, "", "") :: acc
   in
   List.rev acc
 

@@ -394,7 +394,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                     block_opt
                 in
                 let rows =
-                  Keeper_context_store.format_prompt_diff_rows ~lang:model.lang
+                  Chat_transcript.prompt_diff_rows ~width:body_r.w ~lang:model.lang
                     ~selected_block diff
                 in
                 let vis_h = Int.max 1 body_r.h in
@@ -406,9 +406,8 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                     if !y < bot then begin
                       let style = diff_tone_style ~bg ~theme tone in
                       ignore
-                        (Ops_common.put_line ~clip:body_r grid ~x:body_r.x ~y:!y
-                           ~max_w:body_r.w ~style
-                           (Ops_common.scrub_secrets_in_text line));
+                        (Cell_grid.put_text ~clip:body_r grid ~x:body_r.x ~y:!y
+                           ~style line);
                       incr y
                     end)
                   (Store_scroll.drop skip rows)))

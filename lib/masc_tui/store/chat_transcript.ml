@@ -408,6 +408,23 @@ let scrub_secrets_in_text_with ~replacement raw =
 let scrub_secrets_in_text raw =
   scrub_secrets_in_text_with ~replacement:"[redacted]" raw
 
+let prompt_diff_rows ~width ~lang ~selected_block diff =
+  if width <= 0 then []
+  else
+    Keeper_context_store.prompt_diff_lines ~lang ~selected_block diff
+    |> List.concat_map (fun (tone, gutter, text) ->
+           let text = scrub_secrets_in_text text in
+           let text = String.map (function '\t' | '\r' | '\n' -> ' ' | c -> c) text in
+           let indent = String.length gutter in
+           if indent = 0 || indent + 2 > width then
+             Grapheme.wrap_line ~width (gutter ^ text)
+             |> List.map (fun row -> (tone, row))
+           else
+             let continuation = String.make indent ' ' in
+             Grapheme.wrap_line ~width:(width - indent) text
+             |> List.mapi (fun i row ->
+                    (tone, (if i = 0 then gutter else continuation) ^ row)))
+
 let rec scrub_json_secrets (j : Yojson.Safe.t) : Yojson.Safe.t =
   match j with
   | `String s -> `String (scrub_secrets_in_text s)

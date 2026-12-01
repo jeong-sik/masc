@@ -13,6 +13,14 @@ val scrub_secrets_in_text : string -> string
 val scrub_json_secrets : Yojson.Safe.t -> Yojson.Safe.t
 val rewrite_masc_links_for_markdown : string -> string
 
+val prompt_diff_rows :
+  width:int ->
+  lang:Say.lang ->
+  selected_block:Prompt_block_id.t option ->
+  Wire_keeper_context.prompt_diff ->
+  (Keeper_context_store.prompt_diff_line_tone * string) list
+(** Redact each whole logical line before wrapping it for display and scrolling. *)
+
 val wrap_plain_lines : width:int -> string -> string list
 (** Word-boundary wrapping for literal diagnostics and payloads. *)
 

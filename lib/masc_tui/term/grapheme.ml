@@ -360,6 +360,19 @@ let iter_clusters text f =
   iter_sanitized_clusters clean (fun ~start_offset ~end_offset ~cell_width ->
       f ~text:clean ~start_offset ~end_offset ~cell_width)
 
+let wrap_line ~width text =
+  let width = Int.max 1 width in
+  let clean = sanitize_controls text in
+  let rows = ref [] and start = ref 0 and cells = ref 0 in
+  iter_sanitized_clusters clean (fun ~start_offset ~end_offset:_ ~cell_width ->
+      if !cells > 0 && !cells + cell_width > width then begin
+        rows := String.sub clean !start (start_offset - !start) :: !rows;
+        start := start_offset;
+        cells := 0
+      end;
+      cells := !cells + cell_width);
+  List.rev (String.sub clean !start (String.length clean - !start) :: !rows)
+
 let segment text =
   let clean = sanitize_controls text in
   let acc = ref [] in

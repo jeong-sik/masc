@@ -13085,7 +13085,7 @@ let apply_move (m : Model.t) dir =
                                        ks)
                                 in
                                 let rows =
-                                  Keeper_context_store.format_prompt_diff_rows
+                                  Chat_transcript.prompt_diff_rows ~width:pane.w
                                     ~lang:m.lang ~selected_block diff
                                 in
                                 max 0 (List.length rows - body_pane_h))

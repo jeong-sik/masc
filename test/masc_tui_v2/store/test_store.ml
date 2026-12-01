@@ -20381,7 +20381,7 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
        (is_prompt_diff_pair ~from_ref:"tr-900#89" ~to_ref:"tr-900#90")
        cmds_after_400);
   (* 4c. Keymap Space cycles prompt_blocks_mode; w enters diff mode and cycles
-     compare_turn_ref; format_prompt_diff_rows emits typed tone rows. *)
+     compare_turn_ref; the diff projection emits typed, width-bounded rows. *)
   let m_with_idx =
     {
       m_blocks with
@@ -20426,6 +20426,7 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
     (has_get
        (is_prompt_diff_pair ~from_ref:"tr-900#88" ~to_ref:"tr-900#90")
        cmds_base);
+  let common = String.make 11 'x' ^ "👩‍💻  é · 한글  " ^ String.make 75 'x' in
   let sample_diff =
     let sha_a =
       "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
@@ -20447,22 +20448,58 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
                     "from_sha256":"%s","to_sha256":"%s","from_destination":"extra_context","to_destination":"extra_context",
                     "added_lines":1,"removed_lines":1,
                     "hunks":[{"old_start":1,"old_count":1,"new_start":1,"new_count":1,
-                              "lines":[{"kind":"removed","old_line":1,"text":"hello"},
-                                       {"kind":"added","new_line":1,"text":"world"}]}]},
+                              "lines":[{"kind":"removed","old_line":1,"text":%s},
+                                       {"kind":"added","new_line":1,"text":%s}]}]},
                    {"status":"removed","id":"operator_note","from_bytes":5,"from_sha256":"%s",
                     "from_destination":"extra_context","removed_lines":1,"hunks":[]}
                  ],
                  "system_prompt":{"status":"both_absent"},
                  "assembled":{"status":"same","bytes":5,"sha256":"%s"}}|}
-              sha_a sha_b sha_a sha_b))
+              sha_a sha_b
+              (Yojson.Safe.to_string (`String (common ^ " api_key=fixture_secret OLD")))
+              (Yojson.Safe.to_string (`String (common ^ " api_key=fixture_secret NEW")))
+              sha_a sha_b))
     with
     | Ok d -> d
     | Error e -> Alcotest.fail ("decode_prompt_diff failed: " ^ e)
   in
-  let diff_rows =
-    Keeper_context_store.format_prompt_diff_rows ~lang:Say.Lang_en
+  let rows_at width =
+    Chat_transcript.prompt_diff_rows ~width ~lang:Say.Lang_en
       ~selected_block:(Some Prompt_block_id.Dynamic_context) sample_diff
   in
+  let diff_rows = rows_at 24 in
+  let gutter_width = 12 in
+  let check_hunk ~gutter ~suffix want_tone =
+    let rows =
+      diff_rows
+      |> List.filter_map (fun (tone, line) ->
+             if tone = want_tone then Some line else None)
+    in
+    let rec continuations acc = function
+      | row :: rest when String.starts_with ~prefix:(String.make gutter_width ' ') row ->
+          continuations (row :: acc) rest
+      | _ -> List.rev acc
+    in
+    match List.drop_while (fun row -> not (String.starts_with ~prefix:gutter row)) rows with
+    | first :: rest ->
+        let physical = first :: continuations [] rest in
+        let payload = List.map (fun row ->
+            String.sub row gutter_width (String.length row - gutter_width)) physical in
+        Alcotest.(check string) "complete hunk including redaction and changed tail"
+          (common ^ " api_key=[redacted] " ^ suffix) (String.concat "" payload);
+        Alcotest.(check bool) "emoji wraps intact onto the second row" true
+          (match payload with _ :: line :: _ -> String.starts_with ~prefix:"👩‍💻" line | _ -> false)
+    | [] -> Alcotest.fail ("missing diff gutter " ^ gutter)
+  in
+  check_hunk ~gutter:"   1      - " ~suffix:"OLD" Keeper_context_store.Diff_tone_removed;
+  check_hunk ~gutter:"        1 + " ~suffix:"NEW" Keeper_context_store.Diff_tone_added;
+  List.iter (fun width ->
+      let rows = rows_at width in
+      Alcotest.(check bool) "rows fit their pane width" true
+        (List.for_all (fun (_, row) -> Masc_tui_term.Grapheme.display_width row <= width) rows))
+    [8; 14; 24; 80];
+  Alcotest.(check bool) "narrow scrolling counts the extra physical rows" true
+    (List.length diff_rows > List.length (rows_at 80));
   let has_tone expected =
     List.exists
       (fun (tone, _) ->

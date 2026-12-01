@@ -1563,7 +1563,7 @@
   padding: 0 var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-2);
-  background: var(--bg-0);
+  background-color: var(--bg-0);
   color: var(--fg-1);
   font-size: var(--fs-13);
   min-width: 0;
@@ -1572,7 +1572,7 @@
 .ap-input:focus-visible {
   outline: none;
   border-color: var(--input-border-focus);
-  background: var(--input-bg-focus);
+  background-color: var(--input-bg-focus);
   box-shadow: var(--focus-ring);
 }
 

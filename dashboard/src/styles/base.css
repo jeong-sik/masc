@@ -67,7 +67,7 @@
   :where(input, select, textarea):not(.ap-cmdk-input):focus-visible {
     outline: none;
     border-color: var(--input-border-focus);
-    background: var(--input-bg-focus);
+    background-color: var(--input-bg-focus);
     box-shadow: var(--focus-ring);
   }
 
@@ -104,6 +104,24 @@
     background: var(--line-3);
     background-clip: content-box;
   }
+}
+
+:root {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23a8a29e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5'/%3E%3C/svg%3E");
+}
+
+[data-theme="light"] {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2357534e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5'/%3E%3C/svg%3E");
+}
+
+select:not([multiple]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+  padding-right: 30px;
 }
 
 .tnum {

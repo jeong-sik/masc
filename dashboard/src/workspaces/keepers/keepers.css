@@ -106,7 +106,7 @@
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--input-border);
-  background: var(--input-bg);
+  background-color: var(--input-bg);
   color: var(--input-fg);
   font-size: var(--fs-12);
 }
@@ -114,7 +114,7 @@
 .kp-input:focus {
   outline: none;
   border-color: var(--input-border-focus);
-  background: var(--input-bg-focus);
+  background-color: var(--input-bg-focus);
   box-shadow: var(--focus-ring);
 }
 

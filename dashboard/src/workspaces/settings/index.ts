@@ -471,7 +471,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                     disabled=${!field.writable || busy === 'apply'}
                     value=${currentDisplay}
                     onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
-                    style=${{ minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                    style=${{ minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) 30px var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-12)', backgroundColor: 'var(--input-bg)', color: 'var(--input-fg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   >
                     ${field.enum_values!.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
                   </select>

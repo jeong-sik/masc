@@ -79,9 +79,15 @@ export function stanceLabel(row: Pick<GateConnectorTarget, 'trigger' | 'unmentio
 
 const INPUT_STYLE = {
   padding: 'var(--sp-1) var(--sp-2)',
-  background: 'var(--input-bg)',
+  backgroundColor: 'var(--input-bg)',
+  color: 'var(--input-fg)',
   border: '1px solid var(--input-border)',
   borderRadius: 'var(--radius-sm)',
+}
+
+const SELECT_STYLE = {
+  ...INPUT_STYLE,
+  padding: 'var(--sp-1) 30px var(--sp-1) var(--sp-2)',
 }
 
 export function ConnectorBindForm(
@@ -110,7 +116,7 @@ export function ConnectorBindForm(
           aria-label="바인딩 대상 종류"
           value=${form.targetKind}
           onChange=${(e: Event) => onChange({ ...form, targetKind: (e.target as HTMLSelectElement).value as TargetKind })}
-          style=${INPUT_STYLE}
+          style=${SELECT_STYLE}
         >
           <option value="channel">채널</option>
           <option value="server">서버 전체</option>
@@ -123,7 +129,7 @@ export function ConnectorBindForm(
           aria-label="트리거"
           value=${form.trigger}
           onChange=${(e: Event) => onChange({ ...form, trigger: (e.target as HTMLSelectElement).value })}
-          style=${INPUT_STYLE}
+          style=${SELECT_STYLE}
         >
           ${TRIGGER_CHOICES.map((choice) => html`<option key=${choice.value} value=${choice.value}>${choice.label}</option>`)}
         </select>
@@ -131,7 +137,7 @@ export function ConnectorBindForm(
           aria-label="멘션 없는 글"
           value=${form.unmentioned}
           onChange=${(e: Event) => onChange({ ...form, unmentioned: (e.target as HTMLSelectElement).value as Unmentioned })}
-          style=${INPUT_STYLE}
+          style=${SELECT_STYLE}
         >
           <option value="wake">Keeper에게 알림</option>
           <option value="ignore">버림</option>

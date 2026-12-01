@@ -1273,7 +1273,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                       selectOAuthKeeper(next)
                       void loadKeeperOAuth(next)
                     }}
-                    style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                    style=${{ padding: 'var(--sp-1) 30px var(--sp-1) var(--sp-2)', backgroundColor: 'var(--input-bg)', color: 'var(--input-fg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   >
                     ${keeperOptions.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
                   </select>

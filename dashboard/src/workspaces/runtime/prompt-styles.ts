@@ -3,7 +3,8 @@
 /** A text input or select. */
 export const fieldStyle = {
   padding: 'var(--sp-1) var(--sp-2)',
-  background: 'var(--input-bg)',
+  backgroundColor: 'var(--input-bg)',
+  color: 'var(--input-fg)',
   border: '1px solid var(--input-border)',
   borderRadius: 'var(--radius-sm)',
 } as const

@@ -2037,9 +2037,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 value=${scopeSort}
                 onChange=${(e: Event) => setScopeSort((e.target as HTMLSelectElement).value as QuotaScopeSort)}
                 style=${{
-                  padding: '4px 8px',
+                  padding: '4px 30px 4px 8px',
                   fontSize: 'var(--fs-11)',
-                  background: 'var(--input-bg)',
+                  backgroundColor: 'var(--input-bg)',
                   border: '1px solid var(--input-border)',
                   borderRadius: 'var(--radius-sm)',
                   color: 'var(--fg-1)',
@@ -2150,7 +2150,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                         const val = (e.target as HTMLSelectElement).value
                         setCredForm((prev) => (prev ? { ...prev, providerId: val } : prev))
                       }}
-                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                      style=${{ padding: 'var(--sp-1) 30px var(--sp-1) var(--sp-2)', backgroundColor: 'var(--input-bg)', color: 'var(--input-fg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       required
                     >
                       <option value="" disabled>${personKeyRows.length === 0 ? 'API 키로 연결할 수 있는 제공자가 없어요' : '제공자를 골라요'}</option>

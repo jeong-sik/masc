@@ -102,24 +102,8 @@ let cases : (string * Ag_ui.event) list =
       tool_call_args_replaced ~timestamp ~thread_id:thread call ~snapshot:"{\"cmd\":\"ls\"}" )
   ; ( "tool_call_end",
       tool_call_end ~timestamp ~thread_id:thread call )
-  ; ( "custom KEEPER_TURN_STARTED",
-      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_turn_started (`Assoc []) )
-  ; ( "custom KEEPER_TURN_FINISHED",
-      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_turn_finished (`Assoc []) )
-  ; ( "custom KEEPER_TURN_FAILED",
-      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_turn_failed
-        (`Assoc [ "message", `String "The Keeper turn failed."; "code", `String "event_error" ]) )
   ; ( "custom with run_id and null value",
       custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_connected `Null )
-  (* scripts/keeper-first-turn-smoke.py reads this frame between the turn
-     CUSTOMs, inside run_started and run_finished; its test takes them all
-     from the fixture. *)
-  ; ( "custom KEEPER_REPLY_DETAILS",
-      custom ~timestamp ~thread_id:thread ~run_id:run ~name:Keeper_reply_details
-        (`Assoc [ "reply", `String "final"; "turn_outcome", `String "visible_reply" ]) )
-  ; ( "custom before RUN_STARTED (no run_id)",
-      custom ~timestamp ~thread_id:default_thread_id ~name:Keeper_attachment
-        (`Assoc [ "attachment_id", `String "att_1"; "role", `String "assistant" ]) )
   ; ( "of_custom MASC_EVENT",
       of_custom ~timestamp ~name:Masc_event (`Assoc [ "type", `String "task_updated" ]) )
   ]

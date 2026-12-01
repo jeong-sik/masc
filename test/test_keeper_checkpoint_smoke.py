@@ -174,8 +174,9 @@ class CheckpointProofTest(unittest.TestCase):
         stream = self.base / 'chat.sse'
         frames = {case['case']: case['frame'] for case in json.loads(FRAMES.read_text(encoding='utf-8'))}
         started, turn_started, details, turn_finished, finished, failed = (copy.deepcopy(frames[name]) for name in (
-            'run_started, queued', 'custom KEEPER_TURN_STARTED', 'custom KEEPER_REPLY_DETAILS',
-            'custom KEEPER_TURN_FINISHED', 'run_finished', 'run_error with code'))
+            'run_started, queued', 'projected masc.KEEPER_TURN_STARTED',
+            'projected masc.KEEPER_REPLY_DETAILS', 'projected masc.KEEPER_TURN_FINISHED',
+            'run_finished', 'run_error with code'))
         events = [started, turn_started, details, turn_finished, finished]
         def write(items):
             stream.write_text(''.join('data: ' + json.dumps(item) + '\n\n' for item in items))

@@ -122,7 +122,8 @@ Discord-specific setup (cannot be driven from dashboard — operator must do):
 1. https://discord.com/developers/applications → New Application.
 2. Bot tab → Reset Token → paste into shell env as `DISCORD_BOT_TOKEN`.
 3. Bot tab → enable **Message Content Intent** (required for `GUILD_MESSAGES`/`MESSAGE_CONTENT` intents).
-4. OAuth2 URL Generator → `bot` scope, permissions: Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History → invite. Without Attach Files, a post that carries files is refused by Discord.
+4. OAuth2 URL Generator → `bot` scope, permissions: Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Add Reactions → invite. Without Attach Files, a post that carries files is refused by Discord.
+   When a Keeper's queue takes a message, MASC marks that message with 👀 and posts no receipt text. The mark needs Read Message History and Add Reactions. If Discord refuses it, the message gets no mark: the server logs the refusal and counts it as `receipt_reaction_error`. The Keeper's turn is queued either way.
 5. Restart the server so the new token is picked up at the next gateway connect.
 
 ### Discord image input

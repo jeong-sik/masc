@@ -2139,11 +2139,8 @@ let runtime_verification_timeout_s = 120.0
    alike. On a base path set up for accounts the judgment refuses, so an
    operator call stays closed there (plan D2-4). The error is the reasons of
    the judgment. *)
-let verify_runtime_execution ~base_path runtime timeout_s =
-  match
-    Runtime_account_access.publish_host_tool ~base_path
-      ~config_dir:(Env_config_core.masc_config_dir_opt ())
-  with
+let verify_runtime_execution ~base_path ~config_dir runtime timeout_s =
+  match Runtime_account_access.publish_host_tool ~base_path ~config_dir with
   | Error (first, rest) -> Error (first :: rest)
   | Ok () ->
     Ok (Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
@@ -2181,7 +2178,10 @@ let runtime_verify_cmd_exit base_path runtime_id timeout_s =
       | None -> unavailable "runtime_not_configured" "The requested runtime is not an enabled configured binding."
       | Some runtime ->
         (try
-          match verify_runtime_execution ~base_path runtime timeout_s with
+          match
+            verify_runtime_execution ~base_path ~config_dir:(Env_config_core.masc_config_dir_opt ())
+              runtime timeout_s
+          with
           | Error reasons ->
             unavailable ~detail:(String.concat "; " reasons) "account_access_refused"
               account_access_refused
@@ -3486,8 +3486,8 @@ let runtime_serving_context_cmd =
   Cmd.v (Cmd.info "runtime-serving-context" ~doc:"Observe a selected Ollama or llama.cpp serving window with its protected credential.")
     Term.(const run $ spec $ model $ load)
 
-let setup_validate_runtime base_path =
-  let config_path = runtime_config_path_for_base_path base_path in
+let setup_validate_runtime ~base_path ~config_root =
+  let config_path = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
   let loaded = Runtime_model_catalog_boot.load_standalone_list ~config_path in
   match loaded with
   | Error message ->
@@ -3506,7 +3506,10 @@ let setup_validate_runtime base_path =
       if not (Runtime_tool_support.declares_tools runtime) then (
         prerr_endline "This model has tool calling disabled. Select a tool-capable model in the installation wizard before starting imp."; 1)
       else
-        match verify_runtime_execution ~base_path runtime runtime_verification_timeout_s with
+        match
+          verify_runtime_execution ~base_path ~config_dir:(Some config_root)
+            runtime runtime_verification_timeout_s
+        with
         | Error reasons ->
           Printf.eprintf "%s %s\n%!" account_access_refused (String.concat "; " reasons);
           1
@@ -3564,7 +3567,7 @@ let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network
        default. *)
     ~initialize:(fun () ->
       Masc_cli_init.init_for_setup ~base_path ~record_default:(stdio_is_a_terminal ()))
-    ~validate_runtime:(fun () -> setup_validate_runtime base_path)
+    ~validate_runtime:setup_validate_runtime
     ~prepare_image:(fun ~selection ->
       let runtime = Masc.Sandbox_readiness.microvm_backend selection.Masc.Sandbox_readiness.backend in
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~base_path runtime)

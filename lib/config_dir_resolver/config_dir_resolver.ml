@@ -402,8 +402,11 @@ let config_root_path_for_base_path ~base_path =
   | Some raw -> absolute_path_from ~cwd:base_path raw
   | None -> base_path_config_root ~cwd:base_path base_path
 
+let keepers_dir_in_config_root config_root =
+  Filename.concat config_root Common.keepers_runtime_dirname
+
 let keepers_dir_for_base_path ~base_path =
-  Filename.concat (config_root_path_for_base_path ~base_path) "keepers"
+  keepers_dir_in_config_root (config_root_path_for_base_path ~base_path)
 
 let prompts_dir_for_base_path ~base_path =
   Filename.concat (config_root_path_for_base_path ~base_path) "prompts"
@@ -421,10 +424,12 @@ let candle_toml_path_for_base_path ~base_path =
 let keeper_toml_suffix = ".toml"
 let keeper_toml_filename name = name ^ keeper_toml_suffix
 
+let keeper_toml_path_in_config_root ~config_root name =
+  Filename.concat (keepers_dir_in_config_root config_root) (keeper_toml_filename name)
+
 let keeper_toml_path_for_base_path ~base_path name =
-  Filename.concat
-    (keepers_dir_for_base_path ~base_path)
-    (keeper_toml_filename name)
+  keeper_toml_path_in_config_root
+    ~config_root:(config_root_path_for_base_path ~base_path) name
 
 let keeper_toml_path_opt_for_base_path ~base_path name =
   let path = keeper_toml_path_for_base_path ~base_path name in

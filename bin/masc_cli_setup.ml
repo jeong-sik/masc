@@ -400,7 +400,11 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
         let base_path = Unix.realpath base_path in
         print_endline (start_line (Printf.sprintf "Preparing imp in %s" base_path));
         let module Sandbox = Masc.Sandbox_readiness in
-        let path = Keeper_sandbox_config.keeper_toml_path ~base_path ~agent_name:"imp" in
+        let config_root =
+          Config_dir_resolver.base_path_config_root
+            ~cwd:(Config_dir_resolver.current_working_dir ()) base_path
+        in
+        let path = Config_dir_resolver.keeper_toml_path_in_config_root ~config_root "imp" in
         let original = In_channel.with_open_text path In_channel.input_all in
         let host = Sandbox.detect_host ~run:Sandbox.system_runner in
         (* imp.toml is checked before the model is called: a keeper file the
@@ -414,7 +418,7 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
           | None, None, None -> original
           | _ -> (match Sandbox.stage_contents ~path ~contents:original selection with
             | Ok staged -> staged | Error reason -> fail reason) in
-        require_ok "Model validation" validate_runtime;
+        require_ok "Model validation" (fun () -> validate_runtime ~base_path ~config_root);
         let readiness = Sandbox.probe ~host ~run:Sandbox.system_runner
           ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
           ~require_userns:(Env_config_sandbox.Hardening.require_userns ()) selection.backend in

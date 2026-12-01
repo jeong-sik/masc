@@ -719,7 +719,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
 
     def scenario(self, foreign=False, missing_key=False, stale_token=False, linked_root=False, unsupported_sandbox=False, reject_resume=False, imp_without_image=False,
                  holder_kind='single-user', withdraw_at=None, while_waiting=None, own_server=False,
-                 keeper_directory='workspace', stall_resume=False):
+                 keeper_directory='workspace', stall_resume=False, ambient_config_override=False):
         # holder_kind: what the lease holder behind the stand-in announces.
         # withdraw_at: 'ready' or 'resume', the answer before which that
         # holder withdraws its announcement, as a server that shuts down does.
@@ -938,6 +938,15 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                     sandbox_args = ['--sandbox-profile','microvm','--microvm-backend','microsandbox'] if unsupported_sandbox else []
                     if keeper_directory != 'workspace':
                         sandbox_args.extend(['--network-mode', 'none'])
+                    if ambient_config_override:
+                        # Standalone commands honor this terminal setting for
+                        # account access. Setup selected the workspace config
+                        # for both the model check and the server it prepares.
+                        env['MASC_CONFIG_DIR'] = 'other-terminal-config'
+                        standalone = run('runtime-verify', 'setup_fixture.setup-fixture-owned-model')
+                        self.assertEqual(standalone.returncode, 2, standalone.stderr)
+                        standalone_failure = json.loads(standalone.stdout)['failure']
+                        self.assertEqual(standalone_failure['code'], 'account_access_refused')
                     if own_server:
                         # A real boot: bounded by the 60 s setup gives its
                         # server, and the steps after it.
@@ -1119,6 +1128,9 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
 
     def test_preserves_default_imp_and_starts_by_name(self):
         self.scenario()
+
+    def test_native_setup_validates_with_the_selected_workspace_config(self):
+        self.scenario(ambient_config_override=True)
 
     def test_refuses_another_workspace_before_minting_or_starting(self):
         self.scenario(foreign=True)

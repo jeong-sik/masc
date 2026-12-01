@@ -141,6 +141,9 @@ val candle_toml_path_for_base_path : base_path:string -> string
     config root as {!runtime_toml_path_for_base_path}. The file need not exist:
     no file means the Candle reward currency is off. *)
 
+val keeper_toml_path_in_config_root : config_root:string -> string -> string
+(** Declaration path under an already selected config root. *)
+
 val keeper_toml_path_for_base_path : base_path:string -> string -> string
 (** [keeper_toml_path_for_base_path ~base_path name] is [keepers/<name>.toml]
     under the base path's keepers directory whether or not the file exists:

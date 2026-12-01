@@ -91,3 +91,49 @@ val load :
   Keeper_chat_operation_payload.decoded_source ->
   t option
 (** [None] for a source that is not a Discord message. *)
+
+(** What a turn quotes from the passive rows of its conversation
+    ({!Keeper_passive_context}). *)
+type passive =
+  | No_passive_rows
+      (** The source is not a Discord message in a conversation, or there is
+          nothing unread older than it. *)
+  | Passive_rows of
+      { quote : Keeper_chat_store.passive_quote
+      ; lines : Keeper_passive_context.line list
+      }
+  | Passive_unread of string
+      (** The interval could not be read, and this call yields no quote to
+          record. A user row this delivery wrote earlier keeps the quote it
+          recorded: if this run succeeds, that quote counts as read although
+          this prompt did not carry it. A first run that ends here writes a
+          user row with no quote, so a later run of the same delivery quotes
+          nothing and does not repeat the notice. *)
+
+val counts_as_read : Keeper_chat_operation.state -> bool
+(** Whether the quote an operation in this state recorded counts as read. Only
+    a succeeded operation's does. *)
+
+val passive :
+  base_path:string ->
+  keeper_name:string ->
+  succeeded:(Keeper_chat_delivery_identity.Request_id.t -> (bool, string) result) ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  Keeper_chat_operation_payload.decoded_source ->
+  passive
+(** For a Discord message it first writes the passive rows the gateway still
+    holds ({!Server_discord_passive_writes.write_pending}). The transcript is
+    then read as other conversation readers read it: a row that does not decode
+    is left out, and [Passive_unread] answers when the file itself cannot be
+    read. A delivery whose user row is already
+    written quotes what that row recorded, even when that is nothing, so a
+    retry or a resumed turn sees the rows its first execution saw. *)
+
+val passive_quote : passive -> Keeper_chat_store.passive_quote option
+(** What the turn's user row records. *)
+
+val passive_lines : passive -> string list
+(** The quote rendered for the invocation prompt, one line each. Every quoted
+    row starts with ["> "], then the author's account id when the row has one,
+    and carries no line break, so it cannot be read as a header of the
+    envelope. *)

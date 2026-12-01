@@ -107,13 +107,21 @@ conversation preview. A standalone Keeper cycle may explicitly read those
 rows through `keeper_surface_read` under the same binding checks.
 
 **Read interval and budget.** Select only rows from the exact Discord
-conversation and Keeper resolved for the trigger. At ingress acceptance,
-record the conversation's durable passive-row upper bound on the submitted
-operation. Capture it in the same ingress ordering that persists passive
-rows. Read in durable transcript order after that conversation's last consumed
-position and through the recorded upper bound. Rows recorded after acceptance
-are ineligible for this trigger, even if its user row is written when execution
-starts. Parent channels and sibling threads stay separate.
+conversation and Keeper resolved for the trigger. The trigger's own Discord
+message id is the upper bound: a passive row is eligible when its message is
+older than the trigger's. Message ids order by creation time. The gateway loop
+is shared by every Keeper and appending to a long transcript reads the whole
+file, so the loop only lists a passive write before it takes its next event. A
+job on the Keeper's ingress lane runs the listed writes, and a triggered turn
+runs them before it reads the transcript, so the rows of messages handled
+before a trigger are in the transcript that turn reads even while the lane is
+held by an earlier reply. The list is in memory, as the lane queue is. A
+listed write makes no REST call; the lane looks a missing channel name up
+before it runs the list. The accepted operation already carries the id, so
+acceptance stores nothing new. Read in durable transcript order after that
+conversation's last consumed position. A row of an older message that is
+written after a turn selected is appended after that position and the next
+trigger quotes it. Parent channels and sibling threads stay separate.
 On the first trigger, start at the beginning of the eligible passive rows.
 Reuse the transcript preview limits already applied by
 `Keeper_world_observation_message_scope` (`default_recent_direct_limit`, eight
@@ -123,15 +131,20 @@ copying constants. Keep the newest eligible lines that fit, then restore source
 order. Mark omitted older lines and truncated individual previews. Quote
 external authors and message bodies as conversation data.
 
-**Consumption.** Save the selected row identities and the high-water position
-with the triggered turn. Advance the durable cursor for this Keeper and exact
-conversation only after the turn commits its response, in the same durable
-commit. The cursor covers the input interval through its newest eligible
-passive row, including any older rows omitted by the preview limit. Omission
-only affects the automatic preview. Those rows remain available through
-`keeper_surface_read`. Retry of the same accepted trigger reuses its selected
-rows. A failed turn or unreadable interval does not advance the cursor, and a
-late commit cannot move it backwards.
+**Consumption.** Save the selected row identities and the count of omitted
+rows on the triggered turn's user row. No cursor is stored. That quote counts
+as read once the Keeper chat operation ledger holds the turn's operation as
+succeeded, so the commit that settles the operation is what moves the
+position. A turn that answered through a tool post counts like one that
+answered in reply text. A failed or cancelled operation counts for nothing,
+including one whose reply was written but could not be delivered, and so does
+one that has not settled. The position is the newest row any succeeded quote
+reaches. It covers the input interval through that row, including any older
+rows omitted by the preview limit. Omission only affects the automatic
+preview. Those rows remain available through `keeper_surface_read`. Retry of
+the same accepted trigger reuses its selected rows. A failed turn or
+unreadable interval does not advance the position, and a late success cannot
+move it backwards.
 
 `handle_ambient` today states that no flag may suppress the stimulus. That
 sentence is rewritten, not worked around: the stance is the operator's
@@ -218,7 +231,7 @@ Each layer stays within the constitution's work unit.
    their own earlier passive rows as quoted context, without parent or sibling
    rows. Check that the owner-direct recent conversation preview excludes passive
    rows. Queue two triggers with passive messages arriving before and between
-   their acceptance points. Check that the first trigger reads and consumes
+   their messages. Check that the first trigger reads and consumes
    only rows through its own upper bound and the second gets the remaining
    eligible rows. Check that a failed first turn leaves its rows eligible and
    that caps are visible as omissions

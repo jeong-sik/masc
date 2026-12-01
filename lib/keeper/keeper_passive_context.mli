@@ -1,0 +1,79 @@
+(** Which passive rows a triggered turn quotes, and how far succeeded turns
+    have read (RFC discord-server-binding-and-passive-reading, section 2.2).
+
+    No read position is stored. A triggered turn records what it quoted on its
+    own user row, and that quote counts as read once the Keeper chat operation
+    ledger holds the turn's operation as succeeded. A turn that answered
+    through a tool counts like one that answered in reply text. A failed or
+    cancelled operation counts for nothing, including one whose reply was
+    written but could not be delivered, and so does one that has not settled.
+    The position is the furthest row any succeeded quote reaches, so a turn
+    that settles late never moves it back.
+
+    Every function takes the whole transcript in file order, as
+    {!Keeper_chat_store.load_all_or_read_error} returns it, and looks only at
+    rows of [conversation_id]. A parent channel and each of its threads are separate
+    conversations. *)
+
+type error =
+  | Trigger_id_not_a_message_id of { message_id : string }
+      (** The trigger's id is not a Discord message id, so no row can be
+          ordered against it. *)
+  | Quoted_row_not_found of { row_id : string }
+      (** A recorded quote names a row that is not a passive row of the
+          conversation. *)
+  | Operation_unread of
+      { operation_id : string
+      ; detail : string
+      }
+      (** The ledger could not say whether a quoting operation succeeded, so
+          the read position is unknown. *)
+
+val error_to_string : error -> string
+
+val select :
+  succeeded:(Keeper_chat_delivery_identity.Request_id.t -> (bool, string) result) ->
+  conversation_id:string ->
+  trigger_message_id:string ->
+  Keeper_chat_store.chat_message list ->
+  (Keeper_chat_store.passive_quote option, error) result
+(** [succeeded] answers from the operation ledger: [Ok true] only for an
+    operation it holds as succeeded. It is asked about quoting operations from
+    the furthest quote down, until one succeeded.
+
+    The result is the passive rows after the read position whose Discord
+    message is older than [trigger_message_id], keeping the newest
+    {!Keeper_world_observation_message_scope.default_recent_direct_limit} and
+    counting the older ones as omitted. [Ok None] when there is none.
+
+    The trigger's own id is the upper bound. Discord message ids order by
+    creation time and the id is already part of the accepted operation. The
+    Discord server layer lists a passive write before it takes the next gateway
+    event and a triggered turn runs the listed writes before it reads, so the
+    rows of messages handled before a trigger are in the transcript the turn
+    selects from. A
+    passive row of an older message that is written after a turn selected is
+    appended after the read position, so the next trigger quotes it. The one
+    row this never quotes is a newer message that sits before an older,
+    later-written row in the transcript when a trigger between the two is
+    answered; it stays readable through [keeper_surface_read]. A row without a
+    Discord message id cannot be ordered and is never quoted. *)
+
+type line =
+  { speaker_id : string option
+        (** The account that wrote the row, as the connector recorded it. A
+            display name does not tell two accounts apart. *)
+  ; speaker : string
+  ; text : string
+  }
+(** One quoted row, every part already cut and collapsed to one line by
+    {!Keeper_world_observation_message_scope.preview_text}. They are other
+    people's words. *)
+
+val quoted_lines :
+  conversation_id:string ->
+  Keeper_chat_store.passive_quote ->
+  Keeper_chat_store.chat_message list ->
+  (line list, error) result
+(** The rows a quote names, oldest first. A retry of the same trigger reads its
+    recorded quote through this instead of selecting again. *)

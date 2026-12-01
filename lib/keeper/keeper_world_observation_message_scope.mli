@@ -73,6 +73,17 @@ type recent_direct_line = {
     synthesized voice audio are also omitted from this prompt context so the
     keeper does not quote its own spoken output back into the next turn. *)
 
+(** How many lines a transcript preview keeps. *)
+val default_recent_direct_limit : int
+
+(** One preview line of [text]: sanitized UTF-8, line breaks collapsed to
+    spaces, cut at the preview byte limit with ["..."] marking the cut. *)
+val preview_text : string -> string
+
+(** What a preview calls the speaker of a line: the recorded speaker name,
+    else the surface's lane label, else ["someone"]. *)
+val speaker_display : Keeper_chat_store.chat_message -> string
+
 (** The newest [limit] lines of the transcript, oldest first. A passive row is
     left out before the limit applies, so passive chatter never pushes a direct
     line out. *)

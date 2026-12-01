@@ -215,6 +215,9 @@ type turn_submission =
       ; external_message_id : string option
       ; workspace_id : string option
       ; extra_mentions : Keeper_identity.Keeper_id.t list
+      ; passive_quote : Keeper_chat_store.passive_quote option
+          (** What the turn quoted from its conversation's passive rows; its
+              user row records it. *)
       }
 
 val process_single_turn :
@@ -301,6 +304,17 @@ type operation_wire_stream = Wire_started | Wire_terminal_sent
     settle hook after the child switch unwinds (#28811). *)
 
 module For_testing : sig
+  (** The prompt a connector operation runs with and the passive quote its user
+      row records, built as the executor builds them. *)
+  val connector_turn_input :
+    base_path:string ->
+    clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+    keeper_name:string ->
+    operation_id:Keeper_chat_operation.Operation_id.t ->
+    source:Yojson.Safe.t ->
+    input:Yojson.Safe.t ->
+    (string * Keeper_chat_store.passive_quote option, string) result
+
   val persist_batch_user_rows : base_dir:string -> keeper_name:string ->
     Keeper_chat_operation.t list -> (unit, string) result
   val operation_execution_of_outcome :

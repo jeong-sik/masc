@@ -18,6 +18,8 @@
     [Passive_row] never carries a mention, whatever [mention_policy] and
     [extra_mentions] say. The two are kept apart because a workspace message is
     passive context for mentions yet is read as conversation.
+    [passive_quote] records on the row what the turn quoted. A [Passive_row]
+    given one is refused with [Error] and nothing is written.
     [append_assistant_message] and [append_user_message] write one row with no
     delivery key, and count and log a write failure instead of returning it.
     [Keeper_chat_store] includes this module. *)
@@ -128,6 +130,7 @@ val append_user_message_once :
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->
   ?disposition:disposition ->
+  ?passive_quote:passive_quote ->
   ?extra_mentions:Keeper_identity.Keeper_id.t list ->
   unit ->
   (append_once_result, string) result

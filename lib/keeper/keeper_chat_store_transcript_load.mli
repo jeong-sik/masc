@@ -26,6 +26,11 @@ val purge_transcript : string -> remove:(string -> 'a) -> 'a
 val load_all :
   base_dir:string -> keeper_name:string -> chat_message list
 
+val load_all_or_read_error :
+  base_dir:string -> keeper_name:string -> (chat_message list, string) result
+(** The rows [load_all] returns, or [Error] when the file is there and could not
+    be read, which [load_all] shows as an empty transcript. *)
+
 val load_observation :
   base_dir:string -> keeper_name:string -> Keeper_chat_observation_index.t
 (** Shares [load_all]'s parsed prefix and invalidation rules, updating the

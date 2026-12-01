@@ -191,6 +191,13 @@ type disposition = Keeper_chat_types.disposition =
   | Conversation
   | Passive_row
 
+(** See {!Keeper_chat_types.passive_quote}. *)
+type passive_quote = Keeper_chat_types.passive_quote =
+  { earlier_row_ids : string list
+  ; through_row_id : string
+  ; omitted_older : int
+  }
+
 type chat_message = Keeper_chat_types.chat_message = {
   id : string;
       (** R3: producer-assigned stable message id, minted once at append by
@@ -283,6 +290,8 @@ type chat_message = Keeper_chat_types.chat_message = {
           persistence read drop) and fails the strict read with
           [Invalid_row_contract]: reading it as [Conversation] would show a
           passive row as ordinary conversation. *)
+  passive_quote : passive_quote option;
+      (** See {!Keeper_chat_types.chat_message}. *)
 }
 
 (** Append one system-owned approval lifecycle row exactly once. The delivery
@@ -590,6 +599,7 @@ val append_user_message_once :
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->
   ?disposition:disposition ->
+  ?passive_quote:passive_quote ->
   ?extra_mentions:Keeper_identity.Keeper_id.t list ->
   unit ->
   (append_once_result, string) result
@@ -645,6 +655,12 @@ val load_result :
     scans, and a preview that leaves rows out before applying its own limit. *)
 val load_all :
   base_dir:string -> keeper_name:string -> chat_message list
+
+val load_all_or_read_error :
+  base_dir:string -> keeper_name:string -> (chat_message list, string) result
+(** The rows [load_all] returns, or [Error] when the file is there and could not
+    be read, which [load_all] shows as an empty transcript. A row that does not
+    decode is left out of both. *)
 
 val load_observation :
   base_dir:string -> keeper_name:string -> Keeper_chat_observation_index.t

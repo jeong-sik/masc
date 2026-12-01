@@ -1,0 +1,177 @@
+module Scope = Keeper_world_observation_message_scope
+module Request_id = Keeper_chat_delivery_identity.Request_id
+
+type error =
+  | Trigger_id_not_a_message_id of { message_id : string }
+  | Quoted_row_not_found of { row_id : string }
+  | Operation_unread of
+      { operation_id : string
+      ; detail : string
+      }
+
+let error_to_string = function
+  | Trigger_id_not_a_message_id { message_id } ->
+    Printf.sprintf "trigger id %S is not a Discord message id" message_id
+  | Quoted_row_not_found { row_id } ->
+    Printf.sprintf "quoted row %s is not a passive row of this conversation" row_id
+  | Operation_unread { operation_id; detail } ->
+    Printf.sprintf "operation %s could not be read: %s" operation_id detail
+;;
+
+let in_conversation ~conversation_id (message : Keeper_chat_store.chat_message) =
+  Option.equal String.equal message.conversation_id (Some conversation_id)
+;;
+
+(* The conversation's passive rows, oldest first. A row's index in this list is
+   its position. *)
+let passive_rows ~conversation_id messages =
+  List.filter
+    (fun (message : Keeper_chat_store.chat_message) ->
+      match message.disposition with
+      | Keeper_chat_store.Passive_row -> in_conversation ~conversation_id message
+      | Keeper_chat_store.Conversation -> false)
+    messages
+;;
+
+(* The operation whose user row recorded a quote. *)
+let quoting_operation (message : Keeper_chat_store.chat_message) =
+  match message.delivery_provenance with
+  | Some { Keeper_chat_delivery_identity.delivery_key; _ } ->
+    (match delivery_key with
+     | Keeper_chat_delivery_identity.Operation operation_id -> Some operation_id
+     | Keeper_chat_delivery_identity.Operation_checkpoint _
+     | Keeper_chat_delivery_identity.Operation_native _
+     | Keeper_chat_delivery_identity.Fusion_run _
+     | Keeper_chat_delivery_identity.Workspace_message _
+     | Keeper_chat_delivery_identity.Connector_message _
+     | Keeper_chat_delivery_identity.Approval_lifecycle _
+     | Keeper_chat_delivery_identity.Autonomous_turn _ -> None)
+  | None -> None
+;;
+
+(* Each quote of this conversation as the position it reaches and the operation
+   that made it. A quote names rows of its own conversation only, so another
+   conversation's quote has no position here. *)
+let recorded_quotes ~rows messages =
+  let positions = Hashtbl.create (List.length rows) in
+  List.iteri
+    (fun index (row : Keeper_chat_store.chat_message) ->
+      Hashtbl.replace positions row.id index)
+    rows;
+  List.filter_map
+    (fun (message : Keeper_chat_store.chat_message) ->
+      match message.passive_quote, quoting_operation message with
+      | Some quote, Some operation_id ->
+        Option.map
+          (fun reached -> reached, operation_id)
+          (Hashtbl.find_opt positions quote.through_row_id)
+      | Some _, None | None, (Some _ | None) -> None)
+    messages
+;;
+
+(* Position of the newest passive row a succeeded operation quoted; [-1] before
+   the first. The furthest quote is asked about first, so the first success
+   answers. *)
+let read_position ~succeeded ~rows messages =
+  let rec first_succeeded = function
+    | [] -> Ok (-1)
+    | (reached, operation_id) :: nearer ->
+      (match succeeded operation_id with
+       | Ok true -> Ok reached
+       | Ok false -> first_succeeded nearer
+       | Error detail ->
+         Error
+           (Operation_unread
+              { operation_id = Request_id.to_string operation_id; detail }))
+  in
+  recorded_quotes ~rows messages
+  |> List.stable_sort (fun (left, _) (right, _) -> Int.compare right left)
+  |> first_succeeded
+;;
+
+(* A Discord message id is a snowflake: decimal digits without a leading zero,
+   larger for a later message. *)
+let is_message_id value =
+  String.length value > 0
+  && value.[0] <> '0'
+  && String.for_all Char.Ascii.is_digit value
+;;
+
+(* Without leading zeros a shorter decimal is the smaller number. *)
+let older_message ~than message_id =
+  match Int.compare (String.length message_id) (String.length than) with
+  | 0 -> String.compare message_id than < 0
+  | by_length -> by_length < 0
+;;
+
+let before_trigger ~trigger_message_id (row : Keeper_chat_store.chat_message) =
+  match row.external_message_id with
+  | Some message_id ->
+    is_message_id message_id && older_message ~than:trigger_message_id message_id
+  | None -> false
+;;
+
+let quote_after ~read ~trigger_message_id rows =
+  let eligible =
+    List.filteri
+      (fun index row -> index > read && before_trigger ~trigger_message_id row)
+      rows
+  in
+  let quoted = List_util.take_last Scope.default_recent_direct_limit eligible in
+  (* Newest first, so the head is the position the quote reaches. *)
+  match List.rev_map (fun (row : Keeper_chat_store.chat_message) -> row.id) quoted with
+  | [] -> None
+  | through_row_id :: older ->
+    Some
+      { Keeper_chat_store.through_row_id
+      ; earlier_row_ids = List.rev older
+      ; omitted_older = List.length eligible - List.length quoted
+      }
+;;
+
+let select ~succeeded ~conversation_id ~trigger_message_id messages =
+  if is_message_id trigger_message_id
+  then (
+    let rows = passive_rows ~conversation_id messages in
+    Result.map
+      (fun read -> quote_after ~read ~trigger_message_id rows)
+      (read_position ~succeeded ~rows messages))
+  else Error (Trigger_id_not_a_message_id { message_id = trigger_message_id })
+;;
+
+type line =
+  { speaker_id : string option
+  ; speaker : string
+  ; text : string
+  }
+
+let quoted_lines ~conversation_id (quote : Keeper_chat_store.passive_quote) messages =
+  let rows = passive_rows ~conversation_id messages in
+  let line_of row_id =
+    match
+      List.find_opt
+        (fun (row : Keeper_chat_store.chat_message) -> String.equal row.id row_id)
+        rows
+    with
+    | None -> Error (Quoted_row_not_found { row_id })
+    | Some row ->
+      let speaker_id =
+        Option.bind row.speaker (fun (speaker : Keeper_chat_store.speaker) ->
+          speaker.speaker_id)
+      in
+      Ok
+        { speaker_id = Option.map Scope.preview_text speaker_id
+        ; speaker = Scope.preview_text (Scope.speaker_display row)
+        ; text = Scope.preview_text row.content
+        }
+  in
+  let open Result.Syntax in
+  let rec read = function
+    | [] -> Ok []
+    | row_id :: rest ->
+      let* line = line_of row_id in
+      let* lines = read rest in
+      Ok (line :: lines)
+  in
+  read (quote.earlier_row_ids @ [ quote.through_row_id ])
+;;

@@ -594,6 +594,9 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
 type operation_payload =
   { payload : keeper_chat_stream_request
   ; source : Keeper_chat_operation_payload.decoded_source
+  ; passive_quote : Keeper_chat_store.passive_quote option
+      (* What the prompt quotes from the conversation's passive rows; the
+         turn's user row records it. *)
   }
 
 let operation_input_of_payload payload =
@@ -740,6 +743,23 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          Ok (with_images ~message:row.content images, true)))
 ;;
 
+(* A passive quote counts as read once the ledger holds its operation as
+   succeeded. An operation the ledger does not hold has not succeeded. *)
+let operation_succeeded ~base_path ~keeper_name request_id =
+  let open Result.Syntax in
+  let* operation_id =
+    Keeper_chat_operation.Operation_id.of_string
+      (Keeper_chat_delivery_identity.Request_id.to_string request_id)
+  in
+  match Keeper_owner_registry.exact_operation ~base_path ~keeper_name operation_id with
+  | Error error -> Error (Keeper_owner_registry.command_error_to_string error)
+  | Ok None -> Ok false
+  | Ok (Some operation) ->
+    Ok
+      (Server_discord_turn_context.counts_as_read
+         operation.Keeper_chat_operation.state)
+;;
+
 let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_name ~operation_id ~source ~input () =
   let open Result.Syntax in
   let resolved_base_path =
@@ -773,6 +793,31 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
         input.user_blocks
     else raw_message
   in
+  let* passive =
+    match connector_source with
+    | Some (base_path, _) when String.trim source.channel_user_id <> "" ->
+      let* request_id =
+        invalid
+          (Keeper_chat_delivery_identity.Request_id.of_string
+             (Keeper_chat_operation.Operation_id.to_string operation_id))
+      in
+      Ok
+        (Server_discord_turn_context.passive
+           ~base_path
+           ~keeper_name
+           ~succeeded:(operation_succeeded ~base_path ~keeper_name)
+           ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
+           source)
+    | Some _ | None -> Ok Server_discord_turn_context.No_passive_rows
+  in
+  (match passive with
+   | Server_discord_turn_context.Passive_unread detail ->
+     Log.Server.warn
+       "discord passive rows were not quoted (keeper=%s): %s"
+       keeper_name
+       detail
+   | Server_discord_turn_context.No_passive_rows
+   | Server_discord_turn_context.Passive_rows _ -> ());
   let invocation_prompt =
     if String.trim source.channel_user_id = ""
     then message
@@ -799,7 +844,7 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
         ~channel_user_name:source.channel_user_name
         ~channel_workspace_id:source.channel_workspace_id
         ~metadata
-        ~quoted
+        ~quoted:(quoted @ Server_discord_turn_context.passive_lines passive)
         ~content:message
   in
   let turn_instructions =
@@ -852,7 +897,11 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
     ; since_seq = Server_keeper_chat_replay.Whole_turn
     }
   in
-  Ok { payload; source }
+  Ok
+    { payload
+    ; source
+    ; passive_quote = Server_discord_turn_context.passive_quote passive
+    }
 ;;
 
 let split_keeper_reply_chunks (text : string) : string list =
@@ -1377,6 +1426,7 @@ type turn_submission =
       ; external_message_id : string option
       ; workspace_id : string option
       ; extra_mentions : Keeper_identity.Keeper_id.t list
+      ; passive_quote : Keeper_chat_store.passive_quote option
       }
 
 let queued_turn_failure_kind_to_string = function
@@ -1693,6 +1743,10 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
     match submission with
     | Owner_operation { extra_mentions; _ } -> extra_mentions
   in
+  let operation_passive_quote =
+    match submission with
+    | Owner_operation { passive_quote; _ } -> passive_quote
+  in
   let queue_operation_id () =
     match submission with
     | Owner_operation { operation_id; _ } ->
@@ -1749,6 +1803,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ?conversation_id
         ?external_message_id
         ?workspace_id
+        ?passive_quote:operation_passive_quote
         ~extra_mentions:operation_extra_mentions
         ()
       |> Result.map (fun _ -> ())
@@ -3360,6 +3415,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                      ; external_message_id = operation_payload.source.external_message_id
                      ; workspace_id = operation_payload.source.workspace_id
                      ; extra_mentions = operation_payload.source.extra_mentions
+                     ; passive_quote = operation_payload.passive_quote
                      })
                 ~state
                 ~clock
@@ -3956,6 +4012,21 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
 (** Build routes for MCP server *)
 
 module For_testing = struct
+  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~source ~input =
+    operation_payload_of_json
+      ~connector_source:(base_path, clock)
+      ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+      ~keeper_name
+      ~operation_id
+      ~source
+      ~input
+      ()
+    |> Result.map (fun built ->
+      ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
+      , built.passive_quote ))
+    |> Result.map_error operation_payload_error_to_string
+  ;;
+
   let persist_batch_user_rows = persist_batch_user_rows
   let operation_execution_of_outcome = operation_execution_of_outcome
   let parse_request = parse_keeper_chat_stream_request

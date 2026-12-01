@@ -117,7 +117,7 @@ let is_conversation_row (m : Keeper_chat_store.chat_message) : bool =
 let default_recent_direct_limit = 8
 let recent_direct_content_max_len = 600
 
-let collapse_line_breaks text =
+let preview_text text =
   text
   |> Inference_utils.sanitize_text_utf8
   |> String.split_on_char '\n'
@@ -135,7 +135,7 @@ let recent_direct_conversation_of_messages
   messages
   |> List.filter is_conversation_row
   |> List.filter_map (fun (m : Keeper_chat_store.chat_message) ->
-    let content = collapse_line_breaks m.content in
+    let content = preview_text m.content in
     if content = "" then None
     else
       match m.role with
@@ -153,7 +153,7 @@ let recent_direct_conversation_of_messages
         (match m.tool_call_name with
          | None -> None
          | Some name ->
-           let name = collapse_line_breaks name in
+           let name = preview_text name in
            if name = "" then None
            else
              Some

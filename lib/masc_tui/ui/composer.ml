@@ -50,8 +50,8 @@ type popup_item = {
 
 type popup =
   | Popup_none
-  | Popup_slash of { query : string; items : popup_item list; selected : int }
-  | Popup_mention of { query : string; items : popup_item list; selected : int }
+  | Popup_slash of { query : string; items : popup_item list; selected : int option }
+  | Popup_mention of { query : string; items : popup_item list; selected : int option }
 
 type mode =
   | Auto_folded_pill
@@ -374,7 +374,7 @@ let draw_popup grid ~(anchor : Rect.t) ~(theme : Theme.t) ~lang (popup : popup) 
         let max_rows = Int.min 8 (Int.min count (anchor.y - 2)) in
         if max_rows <= 0 then None
         else
-          let selected = Int.max 0 (Int.min (count - 1) selected) in
+          let selected = Option.map (fun i -> Int.max 0 (Int.min (count - 1) i)) selected in
           let pop_h = max_rows + 2 in
           let pop_w = Int.min anchor.w (Int.max 44 (anchor.w * 3 / 4)) in
           let pop_rect =
@@ -394,12 +394,12 @@ let draw_popup grid ~(anchor : Rect.t) ~(theme : Theme.t) ~lang (popup : popup) 
                      ~en:(Printf.sprintf "Mention @%s" query))
             | Popup_none -> ""
           in
-          let counter_badge : Card.badge =
-            {
-              glyph = None;
-              text = Printf.sprintf "%d/%d" (selected + 1) count;
-              tone = Some Theme.Status_active;
-            }
+          let counter_badge =
+            Option.map
+              (fun index : Card.badge ->
+                { glyph = None; text = Printf.sprintf "%d/%d" (index + 1) count;
+                  tone = Some Theme.Status_active })
+              selected
           in
           let footer_hint =
             Say.resolve lang
@@ -410,7 +410,7 @@ let draw_popup grid ~(anchor : Rect.t) ~(theme : Theme.t) ~lang (popup : popup) 
             Card.draw grid ~rect:pop_rect ~theme
               {
                 (Card.default_spec ~title) with
-                badge = Some counter_badge;
+                badge = counter_badge;
                 footer_hint = Some footer_hint;
                 focused = true;
                 elevated = true;
@@ -418,15 +418,16 @@ let draw_popup grid ~(anchor : Rect.t) ~(theme : Theme.t) ~lang (popup : popup) 
           in
           let items_arr = Array.of_list items in
           let start =
-            if selected >= max_rows then Int.min (count - max_rows) (selected - max_rows + 1)
-            else 0
+            match selected with
+            | Some index when index >= max_rows -> Int.min (count - max_rows) (index - max_rows + 1)
+            | Some _ | None -> 0
           in
           for i = 0 to max_rows - 1 do
             let idx = start + i in
             if idx < count then begin
               let item = items_arr.(idx) in
               let py = inner.y + i in
-              let is_sel = Int.equal idx selected in
+              let is_sel = Option.equal Int.equal (Some idx) selected in
               let bg =
                 Color.of_rgb (if is_sel then theme.selection_bg else theme.surface_2)
               in

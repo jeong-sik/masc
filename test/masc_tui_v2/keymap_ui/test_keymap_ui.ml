@@ -1292,7 +1292,7 @@ let test_composer_modes_and_voice () =
       {
         query = "pu";
         items = [ { trigger = "/pulse"; label = "Jump to Pulse"; detail = None } ];
-        selected = 0;
+        selected = Some 0;
       }
   in
   let pop_rect =

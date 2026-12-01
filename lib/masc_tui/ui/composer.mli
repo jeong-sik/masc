@@ -48,8 +48,8 @@ type popup_item = {
 
 type popup =
   | Popup_none
-  | Popup_slash of { query : string; items : popup_item list; selected : int }
-  | Popup_mention of { query : string; items : popup_item list; selected : int }
+  | Popup_slash of { query : string; items : popup_item list; selected : int option }
+  | Popup_mention of { query : string; items : popup_item list; selected : int option }
 
 type mode =
   | Auto_folded_pill    (** Compact 80..99 idle empty draft & voice off: folded into footer *)

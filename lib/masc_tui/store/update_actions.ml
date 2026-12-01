@@ -2067,6 +2067,11 @@ let apply_toggle_turn_details ~now (m : Model.t) =
   let fleet = Fleet_store.toggle_turn_details m.fleet in
   finalize_tools_mode_change ~now ~prev_mode { m with fleet }
 
+let missing_composer_choice ~now m =
+  Model.with_toast ~now ~level:Model.Toast_warning
+    (Say.make ~ko:"선택한 추천 항목이 없어졌어요. 다시 선택하거나 초안을 수정하세요."
+       ~en:"The selected suggestion is unavailable. Choose again or edit the draft.") m
+
 let rec execute_slash ~now (m : Model.t) cmd =
   let allow_locked_workspace_nav =
     match cmd with
@@ -4097,12 +4102,15 @@ and submit_composer ~now ~mode (m : Model.t) =
   let draft = Drafts.current_draft m.drafts in
   let trimmed = String.trim draft.text in
   match Update_nav.resolve_composer_popup m with
-  | Update_nav.Composer_popup_slash { query; items; selected } -> (
+  | Update_nav.Composer_popup_slash { selected = None; _ }
+  | Update_nav.Composer_popup_mention { selected = None; _ } ->
+      (missing_composer_choice ~now m, [])
+  | Update_nav.Composer_popup_slash { query; items; selected = Some selected; navigated; _ } -> (
       match List.nth_opt items selected with
       | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> (
           match
             Update_nav.command_popup_enter
-              ~navigated:m.drafts.popup_navigated trimmed
+              ~navigated trimmed
           with
           | Update_nav.Submit_draft -> submit_slash_text ~now m trimmed
           | Update_nav.Complete_word args ->
@@ -4123,7 +4131,7 @@ and submit_composer ~now ~mode (m : Model.t) =
       | Some { kind = Update_nav.Popup_slash_arg { spec; full_text; _ }; _ } ->
           let keep_bare_optional_arg =
             String.equal (String.trim query) ""
-            && (not m.drafts.popup_navigated)
+            && (not navigated)
             &&
             match spec.id with
             | Slash.Cmd_wake
@@ -4176,7 +4184,7 @@ and submit_composer ~now ~mode (m : Model.t) =
           let target_text =
             if keep_bare_optional_arg then trimmed
             else if
-              m.drafts.popup_selected = 0
+              not navigated && selected = 0
               && List.exists
                    (fun (cand : Update_nav.popup_candidate) ->
                      String.equal
@@ -4188,7 +4196,7 @@ and submit_composer ~now ~mode (m : Model.t) =
           in
           submit_slash_text ~now m target_text
       | Some { kind = Update_nav.Popup_mention _; _ } | None -> (m, []))
-  | Update_nav.Composer_popup_mention { items; selected; _ } -> (
+  | Update_nav.Composer_popup_mention { items; selected = Some selected; _ } -> (
       match List.nth_opt items selected with
       | Some cand -> (Update_nav.apply_popup_completion cand m, [])
       | None -> (m, []))

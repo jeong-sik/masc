@@ -1809,14 +1809,17 @@ let apply_http_reply ~now (m : Model.t) reply =
         Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let should_reload_conv =
-        match err with
-        | Msg.Decode_error _ | Msg.Transport _ -> true
-        | Msg.Http_error { status; _ }
-          when status >= 500 || status = 409 || status = 429
-               || Option.equal String.equal (api_error_other_code err)
-                    (Some "answer_unrecorded") ->
-            true
-        | Msg.Http_error _ | Msg.Workspace_mismatch _ -> false
+        Option.equal String.equal
+          (Personal_keepers_store.selected_keeper_id m.personal_keepers)
+          (Some keeper_id)
+        && (match err with
+           | Msg.Decode_error _ | Msg.Transport _ -> true
+           | Msg.Http_error { status; _ }
+             when status >= 500 || status = 409 || status = 429
+                  || Option.equal String.equal (api_error_other_code err)
+                       (Some "answer_unrecorded") ->
+               true
+           | Msg.Http_error _ | Msg.Workspace_mismatch _ -> false)
       in
       let personal_keepers =
         let pk0 =
@@ -1991,9 +1994,12 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_auth_keeper_conversation_delete
       { keeper_id; conversation_id; result = Error err } ->
       let should_reload_conv =
-        match err with
-        | Msg.Decode_error _ | Msg.Transport _ -> true
-        | Msg.Workspace_mismatch _ | Msg.Http_error _ -> false
+        Option.equal String.equal
+          (Personal_keepers_store.selected_keeper_id m.personal_keepers)
+          (Some keeper_id)
+        && (match err with
+           | Msg.Decode_error _ | Msg.Transport _ -> true
+           | Msg.Workspace_mismatch _ | Msg.Http_error _ -> false)
       in
       let personal_keepers =
         let pk0 =

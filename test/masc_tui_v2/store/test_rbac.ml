@@ -4894,6 +4894,39 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
      && Option.is_none m_turn_tr_err.personal_keepers.requested_conversation_id
      && has_conv_reload ~keeper_id:"k2" cmds_turn_tr_err);
 
+  (* A pending mutation can finish after the operator selects another Keeper. *)
+  let m_viewing_other_keeper =
+    { m_k2_hist with
+      personal_keepers =
+        m_k2_hist.personal_keepers
+        |> Personal_keepers_store.start_delete_in_flight ~conversation_id:"conv-k1"
+        |> Personal_keepers_store.start_turn_in_flight ~keeper_id:"k1" ~preview:"pending" }
+  in
+  let finish_mutation reply =
+    Update.step ~now:t1 m_viewing_other_keeper
+      (Msg.Http_reply { epoch = m_viewing_other_keeper.epoch; reply })
+  in
+  let m_late_delete, cmds_late_delete =
+    finish_mutation
+      (Msg.Reply_auth_keeper_conversation_delete
+         { keeper_id = "k1"; conversation_id = "conv-k1";
+           result = Error (Msg.Transport Health.Timeout) })
+  in
+  let m_late_turn, cmds_late_turn =
+    finish_mutation
+      (Msg.Reply_auth_keeper_turn
+         { keeper_id = "k1"; message = "pending";
+           result = Error (Msg.Transport Health.Timeout) })
+  in
+  Alcotest.(check bool) "late delete preserves the selected Keeper's history" true
+    (Option.is_none m_late_delete.personal_keepers.delete_in_flight
+     && m_late_delete.personal_keepers.requested_conversation_id = Some "conv-k2-old"
+     && not (has_conv_reload ~keeper_id:"k1" cmds_late_delete));
+  Alcotest.(check bool) "late turn preserves the selected Keeper's history" true
+    (Option.is_none m_late_turn.personal_keepers.turn_in_flight
+     && m_late_turn.personal_keepers.requested_conversation_id = Some "conv-k2-old"
+     && not (has_conv_reload ~keeper_id:"k1" cmds_late_turn));
+
   (* task-4237 (3): delete_in_flight blocks duplicate [d] presses with warning toast
      and clears on all Reply_auth_keeper_conversation_delete arms + purge + mark_own_keeper_forbidden. *)
   let m_del_arm, _ = Update.step ~now:t1 m_k2_loaded (Msg.Key_event (char_key "d")) in

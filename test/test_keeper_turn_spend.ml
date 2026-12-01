@@ -541,16 +541,17 @@ let test_attempt_rows_decode_under_distinct_keys () =
    zero is 0. A resumed thread's delta is a count only when the cursor
    reported it too: the cursor's cache write was reported, so the write
    delta is a count, and its cache read was not, so the read delta is null.
-   The input deltas show spend reads the same counts. *)
+   On the next reading the client omits the earlier cache counts. The
+   observed input and cost still reach the ledger. *)
 let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
   with_temp_dir (fun masc_root ->
-    let cache_counted ~input ~creation ~read =
+    let cache_counted ~input ~creation ~read ~cost =
       Keeper_client_usage_report.Running_count
         { input_tokens = input
         ; output_tokens = 1
         ; cache_creation_input_tokens = creation
         ; cache_read_input_tokens = read
-        ; cost_usd = None
+        ; cost_usd = cost
         }
     in
     let cursor : Keeper_usage_resolution.cursor =
@@ -561,7 +562,7 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
           ; output_tokens = 1
           ; cache_creation_input_tokens = Some 5
           ; cache_read_input_tokens = None
-          ; cost_usd = None
+          ; cost_usd = Some 1.0
           }
       }
     in
@@ -571,14 +572,19 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
         started
         [ report
             ~conversation_id:"thread-unreported"
-            (cache_counted ~input:100 ~creation:None ~read:(Some 30))
+            (cache_counted ~input:100 ~creation:None ~read:(Some 30) ~cost:None)
         ; report
             ~conversation_id:"thread-zero"
-            (cache_counted ~input:20 ~creation:(Some 0) ~read:(Some 0))
+            (cache_counted ~input:20 ~creation:(Some 0) ~read:(Some 0) ~cost:None)
         ; report
             ~conversation_id:"thread-resumed"
             ~position:Keeper_usage_resolution.Resumed
-            (cache_counted ~input:100 ~creation:(Some 12) ~read:(Some 9))
+            (cache_counted ~input:100 ~creation:(Some 12) ~read:(Some 9) ~cost:(Some 1.5))
+        ; report
+            ~conversation_id:"thread-resumed"
+            ~position:Keeper_usage_resolution.Resumed
+            ~response_id:"turn-2" ~official_turn:2
+            (cache_counted ~input:140 ~creation:None ~read:None ~cost:(Some 2.0))
         ]
     in
     let resolved, _ = resolve ~cursor t in
@@ -598,10 +604,11 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
       match Cost_ledger.of_json json with
       | Ok
           { usage_projection = Cost_ledger.Resolved_attempt_delta { reading_index; _ }
-          ; usage = Cost_ledger.Usage_reported { input_tokens; _ }
+          ; usage = Cost_ledger.Usage_reported { input_tokens; cost_usd; _ }
           ; _
           } ->
-        reading_index, input_tokens, field "cache_creation_tokens", field "cache_read_tokens"
+        ( reading_index, input_tokens
+        , field "cache_creation_tokens", field "cache_read_tokens", cost_usd )
       | Ok _ -> fail "a reading was not written as its resolved, reported delta"
       | Error error -> failf "cost row: %s" (Cost_ledger.decode_error_to_string error)
     in
@@ -613,8 +620,12 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
     check
       (list (pair (pair int int) (pair string string)))
       "each row's input, cache write and cache read"
-      [ (0, 100), ("null", "30"); (1, 20), ("0", "0"); (2, 60), ("7", "null") ]
-      (List.map (fun (index, input, creation, read) -> (index, input), (creation, read)) rows))
+      [ (0, 100), ("null", "30"); (1, 20), ("0", "0"); (2, 60), ("7", "null");
+        (3, 40), ("null", "null") ]
+      (List.map (fun (index, input, creation, read, _) -> (index, input), (creation, read)) rows);
+    check (list (float 1e-9)) "resolved cost remains chargeable when cache counts disappear"
+      [ 0.0; 0.0; 0.5; 0.5 ]
+      (List.map (fun (_, _, _, _, cost_usd) -> cost_usd) rows))
 ;;
 
 let with_owned_keeper f =

@@ -2439,14 +2439,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       (next, View_fetches.cut_reply_fetches ~keeper next @ tool_cmds)
   | Msg.Reply_chat_history { keeper; result = Error err } ->
-      let fleet =
-        Fleet_store.mark_chat_history_failed ~at:now ~keeper
-          ~reason:(Msg.http_error_detail err)
-          ~retryable:(Msg.http_error_retryable err) m.fleet
-      in
+      let request = Say.make ~ko:"대화 이력 조회" ~en:"Chat history fetch" in
+      let failure = Msg.read_failure ~request ~at:now err in
+      let fleet = Fleet_store.mark_chat_history_failed ~keeper ~failure m.fleet in
       record_http_incident ~now ~source:(Health.Source_keeper keeper)
-        ~context:(Say.make ~ko:"대화 이력 조회" ~en:"Chat history fetch")
-        err { m with fleet }
+        ~context:request err { m with fleet }
   | Msg.Reply_chat_operation_events { keeper; operation_id; from; result } -> (
       let slot = Fleet_store.cut_reply_for ~keeper ~operation_id m.fleet in
       (* A page counts only as the answer to the page the slot waits for. A

@@ -3359,7 +3359,7 @@ let cut_replies_by_row ~keeper t =
 (* A history with an answer keeps it, and the read it holds, as before: a
    failure settled into it would turn it stale, and the planner reads only
    freshness until RFC #55665 stage 2, so it would ask again on every plan. *)
-let mark_chat_history_failed ~at ~keeper ~reason ~retryable t =
+let mark_chat_history_failed ~keeper ~failure t =
   match String_map.find_opt keeper t.chat_histories with
   | (None | Some (Observed.Loading _ | Observed.Unreported | Observed.Failed _)) as
     held ->
@@ -3368,7 +3368,7 @@ let mark_chat_history_failed ~at ~keeper ~reason ~retryable t =
         chat_histories =
           String_map.add keeper
             (Observed.settle
-               (Observed.answer_failed (Observed.failure ~reason ~retryable ~at))
+               (Observed.answer_failed failure)
                (Option.value held ~default:Observed.unreported))
             t.chat_histories;
       }

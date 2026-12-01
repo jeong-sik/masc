@@ -12696,6 +12696,57 @@ let test_a_first_chat_history_failure_after_a_notice_is_retried () =
     (failed_with ~retryable:true after_notice);
   Alcotest.(check bool) "the history is read again" true (asks_again after_notice)
 
+let test_first_chat_history_keeps_server_refusal () =
+  let keeper = "alpha" in
+  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let receive (m : Model.t) err =
+    Update.step ~now:t2 m
+      (Msg.Http_reply
+         { epoch = m.epoch;
+           reply = Msg.Reply_chat_history { keeper; result = Error err } })
+    |> fst
+  in
+  let history (m : Model.t) = Fleet_store.String_map.find_opt keeper m.fleet.chat_histories in
+  let check_refusal ~status ~code ~cause ~retryable ~notice_en ~notice_ko =
+    let json = `Assoc [ "error", `String "declined"; "code", `String code ] in
+    let api_error =
+      match Wire_common.decode_api_error json with
+      | Ok api_error -> api_error
+      | Error detail -> Alcotest.fail detail
+    in
+    let err = Msg.Http_error { status; body = Yojson.Safe.to_string json; api_error = Some api_error } in
+    (match history (receive model err) with
+     | Some (Observed.Failed failure) ->
+         Alcotest.(check bool) "the history keeps its retry policy" retryable failure.retryable;
+         Alcotest.(check bool) "the history keeps the typed cause" true
+           (match failure.server_refusal with
+            | Some (held, _) -> held = cause
+            | None -> false);
+         let notice = Observed.refusal_notice failure in
+         Alcotest.(check (option string)) "localized English history notice"
+           (Some notice_en) (Option.map (Say.resolve Say.Lang_en) notice);
+         Alcotest.(check (option string)) "localized Korean history notice"
+           (Some notice_ko) (Option.map (Say.resolve Say.Lang_ko) notice)
+     | Some (Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Unreported)
+     | None -> Alcotest.fail "expected an initial history refusal");
+    let page : Wire_fleet.chat_history_page =
+      { messages = []; has_more = false; next_cursor = None }
+    in
+    let retained =
+      { model with fleet = Fleet_store.apply_chat_history ~observed_at:t1 ~keeper page model.fleet }
+    in
+    Alcotest.(check bool) "refresh refusal leaves the retained page and freshness intact" true
+      (history retained = history (receive retained err))
+  in
+  check_refusal ~status:409 ~code:"workspace_precondition_failed"
+    ~cause:Observed.Workspace_precondition ~retryable:false
+    ~notice_en:"Workspace condition did not match · Chat history fetch declined by server"
+    ~notice_ko:"워크스페이스 조건 불일치 · 대화 이력 조회 서버가 받지 않음";
+  check_refusal ~status:503 ~code:"server_booting"
+    ~cause:Observed.Server_starting ~retryable:true
+    ~notice_en:"Server is starting · Chat history fetch declined by server"
+    ~notice_ko:"서버 시작 중 · 대화 이력 조회 서버가 받지 않음"
+
 (* Two queue reads overlap after a notice. The newer read's first page takes
    the queue and keeps the notice, since the store cannot tell whether it came
    before the newer read went out. The older read's later page is dropped, and
@@ -28266,6 +28317,8 @@ let () =
             `Quick test_a_board_thread_failure_after_a_notice_is_retried;
           Alcotest.test_case "A first chat history failure after a notice is retried"
             `Quick test_a_first_chat_history_failure_after_a_notice_is_retried;
+          Alcotest.test_case "First chat history keeps a typed server refusal"
+            `Quick test_first_chat_history_keeps_server_refusal;
           Alcotest.test_case "Run-next overtakes the queue read out"
             `Quick test_run_next_overtakes_the_queue_read_out;
           Alcotest.test_case "A newer queue read takes the queue between pages"

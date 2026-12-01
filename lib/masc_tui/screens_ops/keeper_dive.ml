@@ -1783,19 +1783,23 @@ let render_empty_chat_context grid ~(rect : Rect.t) ~(theme : Theme.t)
           end;
           if !y < bot then begin
             (match hist_obs with
-            | Observed.Failed { reason; _ } ->
-                Card.draw_left_rail ~bg ~tone:Theme.Status_critical grid
-                  ~x:spec_r.x ~y:!y ~h:1 ~theme;
+            | Observed.Failed failure ->
+                let tone, label =
+                  match Observed.refusal_notice failure with
+                  | Some notice -> Theme.Status_attention, Say.resolve model.lang notice
+                  | None ->
+                      Theme.Status_critical,
+                      (Glyph.to_utf8 Glyph.Live_failing ^ " "
+                       ^ Ops_common.say model
+                           ~ko:("대화 이력 조회 실패: " ^ failure.reason)
+                           ~en:("Chat history fetch failed: " ^ failure.reason))
+                in
+                Card.draw_left_rail ~bg ~tone grid ~x:spec_r.x ~y:!y ~h:1 ~theme;
                 ignore
                   (Ops_common.put_line ~clip:spec_r grid ~x:(spec_r.x + 2) ~y:!y
                      ~max_w:(Int.max 0 (spec_r.w - 2))
-                     ~style:
-                       (Typography.status ~bg ~bold:true theme
-                          Theme.Status_critical)
-                     (Glyph.to_utf8 Glyph.Live_failing ^ " "
-                      ^ Ops_common.say model
-                          ~ko:("대화 이력 조회 실패: " ^ reason)
-                          ~en:("Chat history fetch failed: " ^ reason)))
+                     ~style:(Typography.status ~bg ~bold:true theme tone)
+                     label)
             | Observed.Loading _ -> ()
             | Observed.Value _ | Observed.Absent | Observed.Unreported ->
                 ignore

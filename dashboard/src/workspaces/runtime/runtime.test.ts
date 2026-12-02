@@ -1307,7 +1307,7 @@ describe('workspaces/runtime', () => {
       if (url === '/api/v1/lane-addons') return jsonResponse({
         configuration: null, rows: [], coverage: [], instances: [{
           instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio',
-          title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1,
+          title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
           runtime_presence: detached ? 'retained' : 'live', phase: { kind: detached ? 'detached' : 'attached' },
         }],
       })
@@ -1318,11 +1318,27 @@ describe('workspaces/runtime', () => {
       (entry) => entry.textContent?.trim() === label,
     )
     await vi.waitFor(() => expect(button('Music Studio 열기')).toBeDefined())
+    expect(button('액션 실행')).toBeUndefined()
     await act(() => button('Music Studio 열기')!.click())
     expect(navigate).toHaveBeenCalledWith('/work/music')
     await act(() => button('Detach')!.click())
     await vi.waitFor(() => expect(button('Music Studio 열기')).toBeUndefined())
     expect(detached).toBe(true)
+  })
+
+  it('keeps the public action control on a live Add-on that declares a schema', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/lane-addons') return jsonResponse({
+        configuration: null, rows: [], coverage: [], instances: [{
+          instance_id: 'test-worker', incarnation: 'test-worker', addon_id: 'action-test',
+          title: 'Action test', run_id: 'test', revision: '1', observation_seq: 1, rows_count: 1,
+          runtime_presence: 'live', phase: { kind: 'attached' }, action_schema: { type: 'object' },
+        }],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.textContent).toContain('액션 실행'))
   })
 
   it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('handles the key registration result (%s) and requires a real host config revision', async outcome => {

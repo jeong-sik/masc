@@ -13,7 +13,7 @@
  */
 
 import { html } from 'htm/preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
   apiGet,
@@ -756,13 +756,21 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const loginAbortRef = useRef<AbortController | null>(null)
+  const loginReceiptReadRef = useRef<AbortController | null>(null)
   const openedLoginUrlRef = useRef<string | null>(null)
   const [loginInputText, setLoginInputText] = useState('')
   const [copiedDeviceCode, setCopiedDeviceCode] = useState(false)
 
+  const cancelLoginReceiptRead = useCallback(() => {
+    const pending = loginReceiptReadRef.current
+    loginReceiptReadRef.current = null
+    pending?.abort()
+  }, [])
+
   useEffect(() => () => {
     loginAbortRef.current?.abort('unmount')
-  }, [])
+    cancelLoginReceiptRead()
+  }, [cancelLoginReceiptRead])
 
   // Abort active CLI OAuth streams and wipe transient credential state whenever
   // the session epoch advances (sign-out, account switch, workspace change) or
@@ -771,6 +779,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   useEffect(() => {
     loginAbortRef.current?.abort('session_changed')
     loginAbortRef.current = null
+    cancelLoginReceiptRead()
     rawConfigAbortRef.current?.abort('session_changed')
     rawConfigAbortRef.current = null
     openedLoginUrlRef.current = null
@@ -780,7 +789,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     setCopiedDeviceCode(false)
     setSourceRevision(null)
     setActionBusy(null)
-  }, [epoch, session.kind, canManageProviders])
+  }, [epoch, session.kind, canManageProviders, cancelLoginReceiptRead])
 
   const handleStartOAuthLogin = async (integrationId: string) => {
     const curSession = authSession.peek()
@@ -789,6 +798,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
     const startEpoch = currentSessionEpoch()
     loginAbortRef.current?.abort('superseded')
+    cancelLoginReceiptRead()
     const ctrl = new AbortController()
     loginAbortRef.current = ctrl
     openedLoginUrlRef.current = null
@@ -864,6 +874,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         },
         onComplete: (receipt) => {
           if (!isStreamActive()) return
+          cancelLoginReceiptRead()
           setLoginReceipt((cur) => ({
             ...(cur ?? { loginId: receipt.loginId, integrationId }),
             loginId: receipt.loginId || cur?.loginId || '',
@@ -885,6 +896,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         },
         onError: (message, receipt) => {
           if (!isStreamActive()) return
+          cancelLoginReceiptRead()
           setLoginReceipt((cur) => (cur
             ? {
                 ...cur,
@@ -949,6 +961,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     }
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || loginAbortRef.current !== owner) return
     owner?.abort('cancelled')
+    cancelLoginReceiptRead()
     setLoginReceipt((cur) => (cur ? { ...cur, status: 'cancelled', streaming: false, inputReady: false } : cur))
   }
 
@@ -957,12 +970,15 @@ export function QuotasTab(props: WorkspaceViewProps) {
     const loginId = loginReceipt?.loginId?.trim()
     if (!loginId) return
     const startEpoch = currentSessionEpoch()
-    setActionBusy('receipt')
+    cancelLoginReceiptRead()
+    const read = new AbortController()
+    loginReceiptReadRef.current = read
     const res = await apiGet<Record<string, unknown>>(
       `/api/v1/setup/accounts/login/${encodeURIComponent(loginId)}`,
+      { signal: read.signal },
     )
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setActionBusy((cur) => (cur === 'receipt' ? null : cur))
+    if (!mountedRef.current || !isEpochCurrent(startEpoch) || loginReceiptReadRef.current !== read) return
+    loginReceiptReadRef.current = null
     if (!res.ok) {
       setActionBanner({ kind: 'err', text: `로그인 영수증 조회 실패: ${res.error.message}` })
       return

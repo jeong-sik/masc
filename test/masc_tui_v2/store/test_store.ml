@@ -18506,7 +18506,19 @@ let test_ux_sweep_12_fixes () =
   let many_reqs = List.init 30 (fun i -> Printf.sprintf "required-artifact-%02d" i) in
   let v1_big = { v1 with required_artifacts = many_reqs } in
   let tk_nodesc : Wire_work.task =
-    { tk1 with id = "tk-nodesc"; description = None }
+    {
+      tk1 with
+      id = "tk-nodesc";
+      description = None;
+      status =
+        Wire_work.AwaitingVerification
+          {
+            assignee = "alpha";
+            started_at = "2026-01-01T00:00:00Z";
+            submitted_at = "2026-01-01T01:00:00Z";
+            verification_id = "ver-nodesc";
+          };
+    }
   in
   let v_nodesc = { v1_big with request_id = "ver-nodesc"; task_id = "tk-nodesc" } in
   let m_td_big =

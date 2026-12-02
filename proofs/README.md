@@ -1,0 +1,36 @@
+# MASC Core Rocq Proofs
+
+Pure domain state machines and invariants proved in Rocq (Coq) and extracted to
+OCaml via `ExtrOcamlBasic`.
+
+## Layout and Integration Model
+
+- Proof sources live under `proofs/<suite>/` (`*.v`). Root `dune` excludes
+  `proofs` from OCaml source discovery so ordinary `opam` / `dune` / release
+  builds never require a Coq/Rocq toolchain.
+- Extracted zero-dependency OCaml modules are committed beside their callers
+  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`).
+- `bash proofs/verify.sh` enforces five gates on every suite using a pinned
+  Debian trixie container (`Coq 8.20.1` + `OCaml 5.3.0`) so local runs and CI
+  produce identical extraction bytes:
+  1. Zero `Admitted`, `admit`, `Axiom`, `Parameter`, or `Conjecture` tokens in
+     proof sources (outside comments).
+  2. Every theorem listed in `Assumptions.v` reports
+     `Closed under the global context`.
+  3. Zero occurrences of `Obj.magic` in extracted `.ml` / `.mli`.
+  4. Extracted `.mli` and `.ml` compile cleanly under MASC's root `dune`
+     warning flags (`-w +4+32+69 -w +33+37 -warn-error +a`).
+  5. Fresh extraction matches the committed `lib/...` files byte for byte.
+
+## Suites
+
+| Suite | Proof source | Committed extraction | Wired consumer | Theorems |
+| --- | --- | --- | --- | --- |
+| `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 12 |
+
+## Regenerating After a Proof Edit
+
+```sh
+bash proofs/verify.sh --bless
+bash proofs/verify.sh
+```

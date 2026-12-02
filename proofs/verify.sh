@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Verify every Rocq proof suite under proofs/ and check byte-for-byte parity
+# with the committed OCaml extractions under lib/.
+#
+# Usage:
+#   bash proofs/verify.sh          # check proofs, axioms, Obj.magic, warnings, and diff
+#   bash proofs/verify.sh --bless  # re-verify and overwrite committed lib/ extractions
+#
+# Execution environment:
+# - Uses the pinned Debian trixie Coq 8.20.1 + OCaml 5.3.0 container when
+#   docker is available (and not already inside the verifier container), so
+#   local runs and GitHub Actions CI run the identical coqc version and emit
+#   identical bytes.
+# - Set MASC_ROCQ_DIRECT=1 (used inside the container or when coqc 8.20.1 and
+#   ocamlopt are already installed on PATH) to run directly without Docker.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BLESS=0
+for arg in "$@"; do
+  case "$arg" in
+    --bless) BLESS=1 ;;
+    -h|--help)
+      sed -n '2,15p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "verify.sh: unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+BASE_IMAGE="python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
+VERIFIER_IMAGE="masc-rocq-verifier:debian-trixie-coq-8.20"
+
+if [[ "${MASC_ROCQ_DIRECT:-0}" != "1" ]]; then
+  if command -v docker >/dev/null 2>&1; then
+    if ! docker image inspect "$VERIFIER_IMAGE" >/dev/null 2>&1; then
+      echo "Building pinned Rocq verifier image ($VERIFIER_IMAGE)..." >&2
+      docker build -q -t "$VERIFIER_IMAGE" - <<EOF
+FROM ${BASE_IMAGE}
+RUN apt-get update && apt-get install -y --no-install-recommends coq ocaml-nox diffutils grep \\
+    && rm -rf /var/lib/apt/lists/*
+EOF
+    fi
+    docker_args=(--rm --network none -e MASC_ROCQ_DIRECT=1 -v "${ROOT}:/repo")
+    if [[ "$BLESS" -eq 0 ]]; then
+      docker_args=(--rm --network none -e MASC_ROCQ_DIRECT=1 -v "${ROOT}:/repo:ro")
+    fi
+    exec docker run "${docker_args[@]}" -w /repo "$VERIFIER_IMAGE" bash proofs/verify.sh "$@"
+  elif command -v coqc >/dev/null 2>&1 && command -v ocamlopt >/dev/null 2>&1; then
+    MASC_ROCQ_DIRECT=1
+  else
+    echo "verify.sh: neither docker nor (coqc + ocamlopt) found on PATH" >&2
+    exit 1
+  fi
+fi
+
+# Suite registry: "<proof_dir>|<coq_logical_name>|<main_v>|<extracted_base>|<target_dir>|<expected_theorems>"
+SUITES=(
+  "proofs/goal_phase|MascGoalPhase|GoalPhaseLaws.v|goal_phase_laws|lib/goal|12"
+)
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+coqc --version
+ocamlopt -version
+
+verify_suite() {
+  local spec="$1"
+  local proof_dir logical main_v base target_dir expected_theorems
+  IFS='|' read -r proof_dir logical main_v base target_dir expected_theorems <<< "$spec"
+
+  echo "=== Verifying ${proof_dir} (${logical}) ==="
+
+  # 1. Forbid Admitted, admit, or Axiom in proof sources (stripping (* ... *) comments).
+  python3 - "$ROOT/$proof_dir" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+def strip_comments(s: str) -> str:
+    out, depth, i, n = [], 0, 0, len(s)
+    while i < n:
+        if i + 1 < n and s[i] == '(' and s[i+1] == '*':
+            depth += 1
+            i += 2
+        elif depth > 0 and i + 1 < n and s[i] == '*' and s[i+1] == ')':
+            depth -= 1
+            i += 2
+        elif depth == 0:
+            out.append(s[i])
+            i += 1
+        else:
+            i += 1
+    return ''.join(out)
+
+for vfile in sorted(root.glob("*.v")):
+    code = strip_comments(vfile.read_text(encoding="utf-8"))
+    for tok in (r"\bAdmitted\b", r"\badmit\b", r"\bAxiom\b", r"\bAxioms\b", r"\bParameter\b", r"\bParameters\b", r"\bConjecture\b"):
+        m = re.search(tok, code)
+        if m:
+            print(f"ERROR: forbidden token {m.group(0)!r} found in {vfile}", file=sys.stderr)
+            sys.exit(1)
+PY
+
+  local stage="$WORK/$base"
+  mkdir -p "$stage"
+  cp "$ROOT/$proof_dir"/*.v "$stage/"
+
+  (
+    cd "$stage"
+    # 2. Prove main module and verify zero axioms on every listed theorem.
+    coqc -Q . "$logical" "$main_v"
+    coqc -Q . "$logical" Assumptions.v > assumptions.txt
+    cat assumptions.txt
+    local closed_count
+    closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
+    if [[ "$closed_count" != "$expected_theorems" ]]; then
+      echo "ERROR: expected ${expected_theorems} 'Closed under the global context' lines, got ${closed_count}" >&2
+      exit 1
+    fi
+    if grep -q '^Axioms:' assumptions.txt; then
+      echo "ERROR: at least one theorem depends on an axiom" >&2
+      exit 1
+    fi
+
+    # 3. Extract OCaml code and forbid Obj.magic.
+    coqc -Q . "$logical" Extract.v
+    if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then
+      echo "ERROR: Obj.magic found in extracted OCaml for ${base}" >&2
+      exit 1
+    fi
+
+    # 4. Compile extracted OCaml under MASC's root dune strict warning flags.
+    ocamlopt -w +4+32+69 -w +33+37 -warn-error +a -c "${base}.mli" "${base}.ml"
+  )
+
+  # 5. Either bless or verify byte-for-byte parity with committed lib/ files.
+  for ext in mli ml; do
+    local gen="${stage}/${base}.${ext}"
+    local committed="${ROOT}/${target_dir}/${base}.${ext}"
+    if [[ "$BLESS" -eq 1 ]]; then
+      cp "$gen" "$committed"
+      echo "Blessed ${target_dir}/${base}.${ext}"
+    else
+      if [[ ! -f "$committed" ]]; then
+        echo "ERROR: missing committed extraction ${target_dir}/${base}.${ext} (run bash proofs/verify.sh --bless)" >&2
+        exit 1
+      fi
+      diff -u "$committed" "$gen"
+    fi
+  done
+
+  echo "OK: ${proof_dir} (${expected_theorems}/${expected_theorems} theorems closed, 0 Obj.magic, warnings clean, byte-identical)"
+}
+
+for spec in "${SUITES[@]}"; do
+  verify_suite "$spec"
+done

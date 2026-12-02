@@ -40,11 +40,7 @@ type recovery_rejection =
   | Recovery_submission_invalid
   | Recovery_projection_rejected
 
-type t =
-  | Tool_failed of
-      { internal_tool_name : string
-      ; message : string
-      }
+type recorded_composition =
   | Composition_failed of
       { composition_tool : string
       ; cause : composition_cause
@@ -58,8 +54,15 @@ type t =
       { composition_tool : string
       ; detail : string
       }
-  | Terminal_tool_receipt_missing of { internal_tool_name : string }
   | Terminal_composition_receipt_missing of { composition_tool : string }
+
+type t =
+  | Recorded_composition of recorded_composition
+  | Tool_failed of
+      { internal_tool_name : string
+      ; message : string
+      }
+  | Terminal_tool_receipt_missing of { internal_tool_name : string }
   | Output_artifact_unstored of { message : string }
   | Output_over_inline_budget of { message : string }
   | Result_delivery_failed of
@@ -130,13 +133,11 @@ let recovery_rejection_of_string = function
    is one line. *)
 let one_line text = String.map (function '\n' | '\r' -> ' ' | c -> c) text
 
-let summary = function
+let recorded_composition_summary = function
   | Composition_failed
       { composition_tool; cause = Run_journal_rejected { detail }; payload = _ } ->
     Printf.sprintf "%s: original run journal refused continuation: %s"
       composition_tool (one_line detail)
-  | Tool_failed { internal_tool_name; message } ->
-    Printf.sprintf "%s failed: %s" internal_tool_name (one_line message)
   | Composition_failed
       { composition_tool
       ; cause = Node_failed { node_id; model_tool_name; message }
@@ -188,10 +189,16 @@ let summary = function
       "%s: recovery evidence was not published: %s"
       composition_tool
       (one_line detail)
-  | Terminal_tool_receipt_missing { internal_tool_name } ->
-    Printf.sprintf "%s completed without a typed effect receipt" internal_tool_name
   | Terminal_composition_receipt_missing { composition_tool } ->
     Printf.sprintf "%s completed without a typed target receipt" composition_tool
+;;
+
+let summary = function
+  | Recorded_composition detail -> recorded_composition_summary detail
+  | Tool_failed { internal_tool_name; message } ->
+    Printf.sprintf "%s failed: %s" internal_tool_name (one_line message)
+  | Terminal_tool_receipt_missing { internal_tool_name } ->
+    Printf.sprintf "%s completed without a typed effect receipt" internal_tool_name
   | Output_artifact_unstored { message } ->
     Printf.sprintf "tool output artifact storage failed: %s" (one_line message)
   | Output_over_inline_budget { message } ->
@@ -246,13 +253,7 @@ let composition_cause_to_yojson = function
       ]
 ;;
 
-let to_yojson = function
-  | Tool_failed { internal_tool_name; message } ->
-    `Assoc
-      [ "kind", `String "tool_failed"
-      ; "internal_tool_name", `String internal_tool_name
-      ; "message", `String message
-      ]
+let recorded_composition_to_yojson = function
   | Composition_failed { composition_tool; cause; payload } ->
     `Assoc
       [ "kind", `String "composition_failed"
@@ -272,15 +273,25 @@ let to_yojson = function
       ; "composition_tool", `String composition_tool
       ; "detail", `String detail
       ]
-  | Terminal_tool_receipt_missing { internal_tool_name } ->
-    `Assoc
-      [ "kind", `String "terminal_tool_receipt_missing"
-      ; "internal_tool_name", `String internal_tool_name
-      ]
   | Terminal_composition_receipt_missing { composition_tool } ->
     `Assoc
       [ "kind", `String "terminal_composition_receipt_missing"
       ; "composition_tool", `String composition_tool
+      ]
+;;
+
+let to_yojson = function
+  | Recorded_composition detail -> recorded_composition_to_yojson detail
+  | Tool_failed { internal_tool_name; message } ->
+    `Assoc
+      [ "kind", `String "tool_failed"
+      ; "internal_tool_name", `String internal_tool_name
+      ; "message", `String message
+      ]
+  | Terminal_tool_receipt_missing { internal_tool_name } ->
+    `Assoc
+      [ "kind", `String "terminal_tool_receipt_missing"
+      ; "internal_tool_name", `String internal_tool_name
       ]
   | Output_artifact_unstored { message } ->
     `Assoc [ "kind", `String "output_artifact_unstored"; "message", `String message ]
@@ -428,17 +439,17 @@ let of_yojson json =
     let* cause = field ~context fields "cause" in
     let* cause = composition_cause_of_yojson cause in
     let* payload = field ~context fields "payload" in
-    Ok (Composition_failed { composition_tool; cause; payload })
+    Ok (Recorded_composition (Composition_failed { composition_tool; cause; payload }))
   | "composition_result_manifest_unpersisted" ->
     let* fields = with_fields [ "composition_tool"; "detail" ] in
     let* composition_tool = string_field ~context fields "composition_tool" in
     let* detail = string_field ~context fields "detail" in
-    Ok (Composition_result_manifest_unpersisted { composition_tool; detail })
+    Ok (Recorded_composition (Composition_result_manifest_unpersisted { composition_tool; detail }))
   | "composition_evidence_unpublished" ->
     let* fields = with_fields [ "composition_tool"; "detail" ] in
     let* composition_tool = string_field ~context fields "composition_tool" in
     let* detail = string_field ~context fields "detail" in
-    Ok (Composition_evidence_unpublished { composition_tool; detail })
+    Ok (Recorded_composition (Composition_evidence_unpublished { composition_tool; detail }))
   | "terminal_tool_receipt_missing" ->
     let* fields = with_fields [ "internal_tool_name" ] in
     let* internal_tool_name = string_field ~context fields "internal_tool_name" in
@@ -446,7 +457,7 @@ let of_yojson json =
   | "terminal_composition_receipt_missing" ->
     let* fields = with_fields [ "composition_tool" ] in
     let* composition_tool = string_field ~context fields "composition_tool" in
-    Ok (Terminal_composition_receipt_missing { composition_tool })
+    Ok (Recorded_composition (Terminal_composition_receipt_missing { composition_tool }))
   | "output_artifact_unstored" ->
     let* fields = with_fields [ "message" ] in
     let* message = string_field ~context fields "message" in

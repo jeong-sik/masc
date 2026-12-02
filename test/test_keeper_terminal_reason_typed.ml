@@ -2678,6 +2678,113 @@ let () =
     (R.needs_operator_broadcast (fst disposition))
 ;;
 
+(* These are the wire objects written by the retired composition producers. *)
+let recorded_composition_details =
+  List.map Yojson.Safe.from_string
+    [ {|{"kind":"composition_failed","composition_tool":"compose","cause":{"kind":"run_journal_rejected","detail":"journal closed"},"payload":{"rows":[1,null]}}|}
+    ; {|{"kind":"composition_result_manifest_unpersisted","composition_tool":"compose","detail":"manifest missing"}|}
+    ; {|{"kind":"composition_evidence_unpublished","composition_tool":"compose","detail":"publication declined"}|}
+    ; {|{"kind":"terminal_composition_receipt_missing","composition_tool":"compose"}|}
+    ]
+;;
+
+let () =
+  let module Evidence = Keeper_runtime_walk_evidence in
+  let module Lane = Masc.Keeper_deferred_runtime_lane_store in
+  with_temp_dir "keeper-recorded-composition" @@ fun base_path ->
+  let keeper_name = "recorded-composition" in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let config = Masc.Workspace.default_config base_path in
+  ignore (Masc.Workspace.init config ~agent_name:(Some "test"));
+  let store = Masc.Keeper_types_support.keeper_execution_receipt_store config keeper_name in
+  let replace key value = function
+    | `Assoc fields when List.mem_assoc key fields ->
+      `Assoc (List.map (fun (name, old) -> name, if String.equal name key then value else old) fields)
+    | _ -> failwith ("missing fixture field " ^ key)
+  in
+  let internal detail =
+    `Assoc
+      [ "kind", `String "terminal_effect_failed"
+      ; "failure_class", `String (Tool_result.tool_failure_class_to_string Runtime_failure)
+      ; "effect_disposition", `String (Tool_result.failure_effect_disposition_to_string Effect_outcome_unknown)
+      ; "detail", detail
+      ]
+  in
+  let request_failure detail =
+    `Assoc ["cause", `Assoc ["kind", `String "masc"; "error", internal detail]]
+  in
+  let sibling = Evidence.observe_failure ~runtime_id:"first.runtime" ~attempt:0
+      ~dispatch:Runtime_attempt_dispatch.Dispatched
+      (Agent_core.Error.Api (Agent_core.Retry.RateLimited {message="quota"; retry_after=None})) in
+  let write_receipt detail =
+    let prior_json = Evidence.to_yojson {failures=[sibling]; terminal=Terminal_not_observed} in
+    let sibling_row = Yojson.Safe.Util.(prior_json |> member "failures" |> index 0) in
+    let failed_row = sibling_row
+      |> replace "runtime_id" (`String "second.runtime") |> replace "attempt" (`Int 1)
+      |> replace "api_candidate_fault" `Null |> replace "failure" (request_failure detail) in
+    let terminal = `Assoc ["kind", `String "candidate"; "runtime_id", `String "second.runtime";
+                           "attempt", `Int 1; "failure", request_failure detail] in
+    let evidence = `Assoc ["failures", `List [sibling_row; failed_row]; "terminal", terminal] in
+    let receipt = R.to_json {base_receipt with keeper_name} in
+    let runtime = Yojson.Safe.Util.member "runtime" receipt |> replace "lane_evidence" evidence in
+    Dated_jsonl.append store (replace "runtime" runtime receipt);
+    match R.latest_json config keeper_name with
+    | Some row -> R.runtime_lane_observation_of_receipt_json row
+    | None -> failwith "recorded composition receipt is missing"
+  in
+  let lane_path = Lane.path_for ~keepers_dir:base_path ~keeper_name in
+  Unix.mkdir (Filename.dirname lane_path) 0o700;
+  let load_lane detail =
+    Yojson.Safe.to_file lane_path
+      (`Assoc ["schema", `String "keeper.deferred_runtime_lane.v1";
+               "assignment_id", `String "assignment"; "failed_runtime_id", `String "second.runtime";
+               "next_runtime_id", `String "third.runtime"; "later_runtime_ids", `List [`String "last.runtime"];
+               "failure", `Assoc ["kind", `String "masc_internal"; "value", internal detail]]);
+    Lane.load ~keepers_dir:base_path ~keeper_name
+  in
+  List.iter (fun detail ->
+    let kind = Yojson.Safe.Util.(detail |> member "kind" |> to_string) in
+    (match write_receipt detail with
+     | R.Runtime_lane_observed
+         {turn; evidence = {failures = [first; second]; terminal = Candidate_terminal terminal}} ->
+       check ("receipt preserves the source turn and unaffected sibling for " ^ kind)
+         (turn.receipt_trace_id = base_receipt.trace_id && first = sibling);
+       check ("receipt preserves the recorded failure and terminal candidate for " ^ kind)
+         (second.runtime_id = "second.runtime" && second.attempt = 1
+          && terminal.runtime_id = second.runtime_id && terminal.attempt = second.attempt
+          && Keeper_request_failure.to_yojson second.failure = request_failure detail
+          && terminal.failure = second.failure)
+     | R.Runtime_lane_observed
+         {evidence = {terminal = (Candidate_terminal _ | Terminal_not_observed); _}; _}
+     | R.Runtime_lane_not_observed _
+     | R.Runtime_lane_unreadable _ ->
+       check ("receipt decodes the complete walk containing " ^ kind) false);
+    check ("deferred runtime lane restores its failure and remaining candidates for " ^ kind)
+      (match load_lane detail with
+       | Ok (Some lane) ->
+         lane.assignment_id = "assignment" && lane.failed_runtime_id = "second.runtime"
+         && lane.next_runtime_id = "third.runtime" && lane.later_runtime_ids = ["last.runtime"]
+         && Option.map KIE.masc_internal_error_to_json (KIE.classify_masc_internal_error lane.failure)
+            = Some (internal detail)
+       | Ok None | Error _ -> false))
+    recorded_composition_details;
+  List.iter (fun (label, detail) ->
+    check ("receipt rejects " ^ label)
+      (match write_receipt detail with
+       | R.Runtime_lane_unreadable {turn = Some _; field = "runtime.lane_evidence"} -> true
+       | R.Runtime_lane_observed _ | R.Runtime_lane_not_observed _ | R.Runtime_lane_unreadable _ -> false);
+    check ("deferred runtime lane rejects " ^ label)
+      (match load_lane detail with
+       | Error (Lane.Malformed _) -> true
+       | Ok _ | Error (Lane.Invalid_keeper_name _ | Lane.Io_error _) -> false))
+    [ "an unknown composition kind", `Assoc ["kind", `String "composition_abandoned"]
+    ; "an invalid composition cause",
+      replace "cause" (`Assoc ["kind", `String "run_journal_rejected"; "detail", `Int 1])
+        (List.hd recorded_composition_details)
+    ]
+;;
+
 (* A terminal effect failure says what failed as a typed value,
    and its JSON is objects all the way down. Every constructor survives the
    strict codec, and the codec refuses what it does not know instead of
@@ -2687,48 +2794,7 @@ let () =
   let samples =
     [ D.Tool_failed
         { internal_tool_name = "keeper_surface_post"; message = "dashboard append failed" }
-    ; D.Composition_failed
-        { composition_tool = "keeper_compose_sangokushi-2-end-command"
-        ; cause =
-            D.Node_failed
-              { node_id = "press"
-              ; model_tool_name = "masc_msx_press"
-              ; message = "no MSX machine is loaded: call masc_msx_load first"
-              }
-        ; payload =
-            `Assoc
-              [ "composition_tool", `String "keeper_compose_sangokushi-2-end-command"
-              ; "cause", `Assoc [ "kind", `String "tool_did_not_complete" ]
-              ]
-        }
-    ; D.Composition_failed
-        { composition_tool = "keeper_compose_plan"
-        ; cause =
-            D.Node_observation_failed
-              { node_id = "read"
-              ; model_tool_name = "BrowserRead"
-              ; detail = "receipt append failed"
-              }
-        ; payload = `List [ `String "any JSON value is display payload" ]
-        }
-    ; D.Composition_failed
-        { composition_tool = "keeper_compose_plan"
-        ; cause =
-            D.Plan_execution_failed
-              { node_id = "post"; error = D.Input_validation_failed }
-        ; payload = `Null
-        }
-    ; D.Composition_failed
-        { composition_tool = "keeper_composition_run"
-        ; cause = D.Run_journal_rejected { detail = "original run authority unavailable" }
-        ; payload = `Assoc [ "kind", `String "missing_journal" ]
-        }
-    ; D.Composition_result_manifest_unpersisted
-        { composition_tool = "keeper_compose_plan"; detail = "disk full" }
-    ; D.Composition_evidence_unpublished
-        { composition_tool = "keeper_compose_plan"; detail = "directory preparation failed" }
     ; D.Terminal_tool_receipt_missing { internal_tool_name = "keeper_surface_post" }
-    ; D.Terminal_composition_receipt_missing { composition_tool = "keeper_compose_plan" }
     ; D.Output_artifact_unstored { message = "artifact store unavailable" }
     ; D.Output_over_inline_budget
         { message = "inline tool output exceeds descriptor budget (9 > 8 bytes)" }
@@ -2743,6 +2809,18 @@ let () =
     ; D.Agent_core_terminal_effect { detail = "terminal tool effect failed" }
     ]
     @ List.map
+        (fun json ->
+           match D.of_yojson json with
+           | Ok (D.Recorded_composition _ as detail) -> detail
+           | Ok (D.Tool_failed _ | D.Terminal_tool_receipt_missing _
+                | D.Output_artifact_unstored _ | D.Output_over_inline_budget _
+                | D.Result_delivery_failed _ | D.Tool_result_retention_failed _
+                | D.Boundary_observation_failed _ | D.Recovery_proposal_rejected _
+                | D.Agent_core_terminal_effect _) ->
+             failwith "composition wire decoded as an active producer"
+           | Error reason -> failwith reason)
+        recorded_composition_details
+    @ List.map
         (fun rejection ->
            D.Recovery_proposal_rejected
              { model_tool_name = "keeper_recovery_propose"
@@ -2754,92 +2832,15 @@ let () =
         ; D.Recovery_submission_invalid
         ; D.Recovery_projection_rejected
         ]
-    @ List.map
-        (fun error ->
-           D.Composition_failed
-             { composition_tool = "keeper_compose_plan"
-             ; cause = D.Plan_execution_failed { node_id = "post"; error }
-             ; payload = `Null
-             })
-        [ D.Unknown_node_id
-        ; D.Input_template_resolution_failed
-        ; D.Input_validation_failed
-        ; D.Output_validation_failed
-        ; D.Output_not_composable
-        ]
-    @ List.map
-        (fun deferral ->
-           D.Composition_failed
-             { composition_tool = "keeper_compose_sangokushi-2-end-command"
-             ; cause =
-                 D.Node_deferred
-                   { node_id = "press"
-                   ; model_tool_name = "masc_msx_press"
-                   ; deferral
-                   }
-             ; payload = `Assoc [ "deferred", `Assoc [ "awaiting", `String "approval" ] ]
-             })
-        [ D.Deferral_unrecorded; D.Generic_deferral; D.External_effect_deferral ]
   in
-  (* No wildcard: a new cause, plan error or rejection is a compile error here
-     until it has a sample above. *)
-  let composition_cause = function
-    | D.Node_failed _ -> 0
-    | D.Node_deferred _ -> 1
-    | D.Node_observation_failed _ -> 2
-    | D.Plan_execution_failed _ -> 3
-    | D.Run_journal_rejected _ -> 4
-  in
-  let node_deferral = function
-    | D.Deferral_unrecorded -> 0
-    | D.Generic_deferral -> 1
-    | D.External_effect_deferral -> 2
-  in
-  let plan_execution_error = function
-    | D.Unknown_node_id -> 0
-    | D.Input_template_resolution_failed -> 1
-    | D.Input_validation_failed -> 2
-    | D.Output_validation_failed -> 3
-    | D.Output_not_composable -> 4
-  in
+  (* No wildcard: a new rejection is a compile error here until it has a
+     sample above. *)
   let recovery_rejection = function
     | D.Recovery_store_failed -> 0
     | D.Recovery_source_unavailable -> 1
     | D.Recovery_submission_invalid -> 2
     | D.Recovery_projection_rejected -> 3
   in
-  check
-    "terminal effect detail samples cover every composition cause"
-    (List.sort_uniq
-       Int.compare
-       (List.filter_map
-          (function
-            | D.Composition_failed { cause; _ } -> Some (composition_cause cause)
-            | _ -> None)
-          samples)
-     = List.init 5 Fun.id);
-  check
-    "terminal effect detail samples cover every node deferral"
-    (List.sort_uniq
-       Int.compare
-       (List.filter_map
-          (function
-            | D.Composition_failed { cause = D.Node_deferred { deferral; _ }; _ } ->
-              Some (node_deferral deferral)
-            | _ -> None)
-          samples)
-     = List.init 3 Fun.id);
-  check
-    "terminal effect detail samples cover every plan execution error"
-    (List.sort_uniq
-       Int.compare
-       (List.filter_map
-          (function
-            | D.Composition_failed { cause = D.Plan_execution_failed { error; _ }; _ } ->
-              Some (plan_execution_error error)
-            | _ -> None)
-          samples)
-     = List.init 5 Fun.id);
   check
     "terminal effect detail samples cover every recovery rejection"
     (List.sort_uniq
@@ -2855,23 +2856,20 @@ let () =
      sample above. *)
   let constructor = function
     | D.Tool_failed _ -> 0
-    | D.Composition_failed _ -> 1
-    | D.Composition_result_manifest_unpersisted _ -> 2
-    | D.Composition_evidence_unpublished _ -> 3
-    | D.Terminal_tool_receipt_missing _ -> 4
-    | D.Terminal_composition_receipt_missing _ -> 5
-    | D.Output_artifact_unstored _ -> 6
-    | D.Output_over_inline_budget _ -> 7
-    | D.Result_delivery_failed _ -> 8
-    | D.Boundary_observation_failed _ -> 9
-    | D.Recovery_proposal_rejected _ -> 10
-    | D.Agent_core_terminal_effect _ -> 11
-    | D.Tool_result_retention_failed _ -> 12
+    | D.Terminal_tool_receipt_missing _ -> 1
+    | D.Output_artifact_unstored _ -> 2
+    | D.Output_over_inline_budget _ -> 3
+    | D.Result_delivery_failed _ -> 4
+    | D.Boundary_observation_failed _ -> 5
+    | D.Recovery_proposal_rejected _ -> 6
+    | D.Agent_core_terminal_effect _ -> 7
+    | D.Tool_result_retention_failed _ -> 8
+    | D.Recorded_composition _ -> 9
   in
   check
     "terminal effect detail samples cover every constructor"
     (List.sort_uniq Int.compare (List.map constructor samples)
-     = List.init 13 Fun.id);
+     = List.init 10 Fun.id);
   List.iter
     (fun detail ->
        let label = D.summary detail in
@@ -2905,15 +2903,6 @@ let () =
           | None -> false))
     samples;
   check
-    "the incident composition summary names the failed node"
-    (D.summary (List.nth samples 1)
-     = "keeper_compose_sangokushi-2-end-command: press (masc_msx_press) failed: \
-        no MSX machine is loaded: call masc_msx_load first");
-  check
-    "a plan failure summary names where and why the plan stopped"
-    (D.summary (List.nth samples 3)
-     = "keeper_compose_plan: plan stopped at post: input_validation_failed");
-  check
     "a summary stays on one line when a leaf message spans lines"
     (D.summary
        (D.Tool_failed { internal_tool_name = "keeper_surface_post"; message = "first\nsecond\rthird" })
@@ -2944,32 +2933,11 @@ let () =
     "terminal effect detail refuses a value that is not an object"
     (`String "tool output artifact storage failed");
   rejects
-    "terminal effect detail refuses a composition cause written as a string"
-    (`Assoc
-        [ "kind", `String "composition_failed"
-        ; "composition_tool", `String "keeper_compose_plan"
-        ; "cause", `String "node_failed"
-        ; "payload", `Assoc []
-        ]);
-  rejects
     "terminal effect detail refuses a message that is not a string"
     (`Assoc
         [ "kind", `String "tool_failed"
         ; "internal_tool_name", `String "keeper_surface_post"
         ; "message", `Int 7
-        ]);
-  rejects
-    "terminal effect detail refuses an unknown plan execution error"
-    (`Assoc
-        [ "kind", `String "composition_failed"
-        ; "composition_tool", `String "keeper_compose_plan"
-        ; ( "cause"
-          , `Assoc
-              [ "kind", `String "plan_execution_failed"
-              ; "node_id", `String "post"
-              ; "error", `String "went_sideways"
-              ] )
-        ; "payload", `Assoc []
         ]);
   rejects
     "terminal effect detail refuses an unknown recovery rejection"
@@ -3001,20 +2969,9 @@ let () =
     Keeper_request_failure_core.of_core_error (Agent_core.Error.Internal message)
   in
   let incident_detail =
-    D.Composition_failed
-      { composition_tool = "keeper_compose_sangokushi-2-end-command"
-      ; cause =
-          D.Node_failed
-            { node_id = "press"
-            ; model_tool_name = "masc_msx_press"
-            ; message = "no MSX machine is loaded: call masc_msx_load first"
-            }
-      ; payload =
-          `Assoc
-            [ "composition_tool"
-            , `String "keeper_compose_sangokushi-2-end-command"
-            ; "cause", `Assoc [ "kind", `String "tool_did_not_complete" ]
-            ]
+    D.Tool_failed
+      { internal_tool_name = "masc_msx_press"
+      ; message = "no MSX machine is loaded: call masc_msx_load first"
       }
   in
   let nested_masc =
@@ -3081,8 +3038,8 @@ let () =
             (Keeper_internal_error.core_error_of_masc_internal_error envelope)
           = Some envelope))
     envelopes;
-  (* The incident: a fence whose cause is a MASC terminal effect failure with a
-     composition payload. Serialized, it must contain no escaped quote --
+  (* The incident: a fence whose cause is a MASC terminal effect failure.
+     Serialized, it must contain no escaped quote --
      that byte pair is what buried the one sentence a person needed. *)
   let incident =
     Keeper_internal_error.Provider_attempt_effect_fenced

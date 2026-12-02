@@ -166,7 +166,7 @@ val h1_error_handler :
     request it could not parse and for a request that failed before its
     response. The body is one of the fixed sentences of {!Http_error_body}.
     A server failure is logged at error with the exception's text, which
-    reaches the log only. *)
+    reaches the log only; [Eio.Cancel.Cancelled] stays at debug. *)
 
 val h2_config : unit -> H2.Config.t
 (** The settings every H2 connection is created with, cleartext or TLS:

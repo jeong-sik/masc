@@ -794,7 +794,11 @@ let report_exn t exn =
       && Option.is_none (Httpun.Reqd.error_code http1.reqd)
     in
     if not error_handler_answers
-    then Log.Http.error "[http] request failed: %s" (Printexc.to_string exn);
+    then (
+      match exn with
+      | Eio.Cancel.Cancelled _ ->
+        Log.Http.debug "[http] request cancelled: %s" (Printexc.to_string exn)
+      | _ -> Log.Http.error "[http] request failed: %s" (Printexc.to_string exn));
     http1.reported <- true;
     Httpun.Reqd.report_exn http1.reqd exn
   | Http2 { reqd; stream_end; _ } ->

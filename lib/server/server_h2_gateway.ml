@@ -1,15 +1,23 @@
 let make_error_handler () =
   let h2_error_handler _client_addr ?request:_ error respond =
     (* The log line has what failed. The body is a fixed sentence: an
-       exception's text can name a file of the server. *)
-    let logged, message =
+       exception's text can name a file of the server. Cancellation during
+       shutdown or connection teardown stays at debug. *)
+    let message =
       match error with
-      | `Exn exn -> Printexc.to_string exn, Http_error_body.internal_server_error
-      | `Bad_request -> Http_error_body.bad_request, Http_error_body.bad_request
+      | `Exn (Eio.Cancel.Cancelled _ as exn) ->
+        Log.Http.debug "[h2] request cancelled: %s" (Printexc.to_string exn);
+        Http_error_body.internal_server_error
+      | `Exn exn ->
+        Log.Http.error "Error: %s" (Printexc.to_string exn);
+        Http_error_body.internal_server_error
+      | `Bad_request ->
+        Log.Http.error "Error: %s" Http_error_body.bad_request;
+        Http_error_body.bad_request
       | `Internal_server_error ->
-        Http_error_body.internal_server_error, Http_error_body.internal_server_error
+        Log.Http.error "Error: %s" Http_error_body.internal_server_error;
+        Http_error_body.internal_server_error
     in
-    Log.Http.error "Error: %s" logged;
     let headers = H2.Headers.of_list [ "content-type", "text/plain" ] in
     let body = respond headers in
     (match Http_h2_response_ledger.current () with

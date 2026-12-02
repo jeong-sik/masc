@@ -33,8 +33,9 @@ val report : H2.Reqd.t -> exn -> unit
 
 val report_failure : H2.Reqd.t -> exn -> unit
 (** [report_failure reqd exn] is {!report} for an exception the stream's own
-    work raised. It also logs [exn] at error, unless the report reached the
-    connection's error handler, which logs it itself. h2 calls that handler
+    work raised. It also logs [exn] (at error for failures, at debug for
+    [Eio.Cancel.Cancelled]), unless the report reached the connection's error
+    handler, which logs it itself. h2 calls that handler
     only while the stream has no response and no error. A response h2 is
     still sending is reset without it, a fixed body included. A stream that
     is closed or already carries an error takes nothing, and neither does a

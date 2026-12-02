@@ -451,6 +451,116 @@ let test_h1_error_handler_answers_a_fixed_body () =
       , fun reqd exn -> Masc.Http_reqd.report_exn (Masc.Http_reqd.of_httpun reqd) exn )
     ]
 
+(* Shutdown and connection teardown cancel HTTP/1.1 and HTTP/2 fibers with
+   [Eio.Cancel.Cancelled]. [gluten-eio] catches that cancellation in its
+   read/write loops and forwards it to [Server_connection.report_exn], and
+   streaming producers can report it via [Http_reqd.report_exn]. All four HTTP
+   error-reporting boundaries must keep cancellation at debug instead of
+   emitting [ERROR] lines. *)
+let test_cancelled_http_reports_stay_below_error () =
+  let is_debug = function
+    | Log.Debug -> true
+    | Log.Info | Log.Warn | Log.Error -> false
+  in
+  let check_logged_at_debug_only ~label ~since_seq ~marker =
+    let matching =
+      Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq ()
+      |> List.filter (fun (entry : Log.Ring.entry) ->
+        String_util.contains_substring entry.message marker)
+    in
+    check int (label ^ ": logged once") 1 (List.length matching);
+    check bool (label ^ ": logged at debug only") true
+      (List.for_all (fun (entry : Log.Ring.entry) -> is_debug entry.level) matching)
+  in
+  let h1_client = `Tcp (Eio.Net.Ipaddr.V4.loopback, 54321) in
+  Fun.protect
+    ~finally:(fun () -> Log.set_level Log.Info)
+    (fun () ->
+      Log.set_level Log.Debug;
+      let before = (Log.Ring.bounds ()).total - 1 in
+      let idle_marker = "fixture-cancel-h1-idle" in
+      let idle_conn =
+        Httpun.Server_connection.create
+          ~error_handler:(Server_bootstrap_http.h1_error_handler h1_client)
+          (fun _ -> ())
+      in
+      let idle_cancel = Eio.Cancel.Cancelled (Failure idle_marker) in
+      Httpun.Server_connection.report_exn idle_conn idle_cancel;
+      Httpun.Server_connection.report_exn idle_conn idle_cancel;
+      check_logged_at_debug_only
+        ~label:"HTTP/1.1 idle connection cancellation"
+        ~since_seq:before
+        ~marker:idle_marker;
+      let h1_early_marker = "fixture-cancel-h1-early" in
+      ignore
+        (h1_feed ~eof:true
+           (Httpun.Server_connection.create
+              ~error_handler:(Server_bootstrap_http.h1_error_handler h1_client)
+              (fun reqd ->
+                let cancel = Eio.Cancel.Cancelled (Failure h1_early_marker) in
+                Masc.Http_reqd.report_exn (Masc.Http_reqd.of_httpun reqd) cancel;
+                (* Second httpun report models gluten-eio's sibling loop reporting
+                   the same cancellation after [h1_error_handler] answered. *)
+                Httpun.Reqd.report_exn reqd cancel))
+           "GET /cancel-early HTTP/1.1\r\nHost: localhost:8935\r\n\r\n");
+      check_logged_at_debug_only
+        ~label:"HTTP/1.1 pre-response cancellation"
+        ~since_seq:before
+        ~marker:h1_early_marker;
+      let h1_streaming_marker = "fixture-cancel-h1-streaming" in
+      ignore
+        (h1_feed ~eof:true
+           (Httpun.Server_connection.create
+              ~error_handler:(Server_bootstrap_http.h1_error_handler h1_client)
+              (fun reqd ->
+                let wrapped = Masc.Http_reqd.of_httpun reqd in
+                let writer =
+                  Masc.Http_reqd.respond_with_streaming
+                    ~flush_headers_immediately:true
+                    wrapped
+                    chunked_ok
+                in
+                Masc.Http_reqd.Body_writer.write_string writer "partial";
+                Masc.Http_reqd.report_exn
+                  wrapped
+                  (Eio.Cancel.Cancelled (Failure h1_streaming_marker))))
+           "GET /cancel-streaming HTTP/1.1\r\nHost: localhost:8935\r\n\r\n");
+      check_logged_at_debug_only
+        ~label:"HTTP/1.1 streaming cancellation"
+        ~since_seq:before
+        ~marker:h1_streaming_marker;
+      let h2_early_marker = "fixture-cancel-h2-early" in
+      let h2_streaming_marker = "fixture-cancel-h2-streaming" in
+      let cancel_routes ~sw:_ ~clock:_ =
+        Masc.Http_server_eio.Router.create ()
+        |> Server_route.get Server_route.Always_public "/cancel-early" (fun _request reqd ->
+          Masc.Http_reqd.report_exn reqd (Eio.Cancel.Cancelled (Failure h2_early_marker)))
+        |> Server_route.get Server_route.Always_public "/cancel-streaming" (fun _request reqd ->
+          let writer =
+            Masc.Http_reqd.respond_with_streaming
+              ~flush_headers_immediately:true
+              reqd
+              chunked_ok
+          in
+          Masc.Http_reqd.Body_writer.write_string writer "partial";
+          Masc.Http_reqd.report_exn reqd (Eio.Cancel.Cancelled (Failure h2_streaming_marker)))
+      in
+      with_gateway ~make_routes:cancel_routes (fun ~player:_ ~reader:_ client ->
+        (match h2_outcome client "/cancel-early" with
+         | `Ended (500, "Internal server error") | `Reset -> ()
+         | `Ended (code, body) ->
+           failf "HTTP/2: unexpected pre-response cancel outcome: %d %S" code body);
+        check bool "HTTP/2: streaming cancel resets the stream" true
+          (match h2_outcome client "/cancel-streaming" with `Reset -> true | `Ended _ -> false));
+      check_logged_at_debug_only
+        ~label:"HTTP/2 pre-response cancellation"
+        ~since_seq:before
+        ~marker:h2_early_marker;
+      check_logged_at_debug_only
+        ~label:"HTTP/2 streaming cancellation"
+        ~since_seq:before
+        ~marker:h2_streaming_marker)
+
 (* A request body that ends short reaches no route; the request has its
    answer or its end by then. A client that leaves mid-body cuts its body,
    and httpun answers that request itself. A route that fails after its
@@ -987,6 +1097,8 @@ let () =
             test_route_failure_follows_the_response_state
         ; test_case "the HTTP/1.1 error handler answers a fixed body" `Quick
             test_h1_error_handler_answers_a_fixed_body
+        ; test_case "cancelled HTTP reports stay below error" `Quick
+            test_cancelled_http_reports_stay_below_error
         ; test_case "a cut request body reaches no route" `Quick
             test_a_cut_request_body_reaches_no_route
         ; test_case "Fusion workspace admission" `Quick test_fusion_workspace_admission

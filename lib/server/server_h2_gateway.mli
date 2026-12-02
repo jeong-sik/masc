@@ -12,7 +12,8 @@ val make_error_handler
 (** The connection-level error handler h2 calls for a request it could not
     parse or a handler it could not run. Its body is one of the fixed
     sentences of {!Http_error_body}, reserved in the request's ledger scope
-    when one is bound. What failed is logged at error; an exception's text
+    when one is bound. What failed is logged at error (except
+    [Eio.Cancel.Cancelled], which stays at debug); an exception's text
     reaches the log only. The answer closes once
     its bytes drain. h2 opens it inside the call that reports a stream's
     failure, and there the stream's {!Http_h2_stream.Stream_end} is bound, so

@@ -2416,7 +2416,10 @@ let cycle_sub_tab (m : Model.t) dir =
               (next, View_fetches.fetches_for_current_view next)
           | Nav.Keepers ->
               let zoomed_keeper = Model.is_zoomed_active m in
-              if m.nav.pane_index >= 1 || zoomed_keeper then
+              if
+                (not (Model.is_personal_keepers_mode m))
+                && (m.nav.pane_index >= 1 || zoomed_keeper)
+              then
                 let fleet = Fleet_store.cycle_keeper_dive_tab dir m.fleet in
                 let drafts =
                   if Nav.equal_keeper_tab fleet.keeper_dive_tab Nav.Keeper_chat
@@ -2465,7 +2468,8 @@ let cycle_sub_tab (m : Model.t) dir =
                   filter_focused = false;
                 }
                 in
-                ({ m with nav; fleet }, [])
+                let next = { m with nav; fleet } in
+                (next, View_fetches.fetches_for_current_view next)
           | Nav.Runtime ->
               let runtime =
                 {

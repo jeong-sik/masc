@@ -905,6 +905,9 @@ let target_keeper m =
   | Some k when not (String.equal (String.trim k) "") -> Some (String.trim k)
   | Some _ | None -> selected_keeper_name m
 
+let is_personal_keepers_mode m =
+  Nav.equal_keepers_fleet_mode m.fleet.fleet_mode Nav.Fleet_personal
+
 let can_zoom_current_view m =
   if
     is_too_small_viewport m.viewport
@@ -917,7 +920,7 @@ let can_zoom_current_view m =
     | None -> (
         match m.nav.workspace with
         | Nav.Keepers ->
-            (not (Rbac.is_multi_account m.auth_session))
+            (not (is_personal_keepers_mode m))
             && Option.is_some (selected_keeper_name m)
         | Nav.Knowledge -> (
             match m.knowledge.active_tab with
@@ -1000,7 +1003,7 @@ let active_pulse_pane m =
   | None -> Pulse_companies
 
 let is_in_keeper_chat m =
-  (not (Rbac.is_multi_account m.auth_session))
+  (not (is_personal_keepers_mode m))
   && Option.is_none (active_inspector m)
   && Nav.equal_workspace m.nav.workspace Nav.Keepers
   && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_chat
@@ -1785,7 +1788,7 @@ let focusable_pane_count m =
               | Nav.Work_harness -> 2)
           | Nav.Knowledge -> 2
           | Nav.Keepers ->
-              if Rbac.is_multi_account m.auth_session then
+              if is_personal_keepers_mode m then
                 if inner_body_width m >= 88 then 2 else 1
               else
                 let empty_filter =
@@ -2114,7 +2117,7 @@ let pane_rects m =
             let a, b = split2 ~left_ratio ~top_ratio br in
             [ a; b ]
         | Nav.Keepers ->
-            if Rbac.is_multi_account m.auth_session then
+            if is_personal_keepers_mode m then
               let l, r = split_h_ratio ~gap:gap_h br 0.36 in
               [ l; r ]
             else
@@ -2513,7 +2516,7 @@ let active_focus_label m =
                       pane_prefix ~ko:"기억 탐색" ~en:"Explorer"
                     else pane_prefix ~ko:"기억 범위" ~en:"Memory Scope")
             | Nav.Keepers ->
-                if Rbac.is_multi_account m.auth_session then
+                if is_personal_keepers_mode m then
                   if m.nav.pane_index = 1 then
                     pane_prefix ~ko:"개인 대화" ~en:"Conversation"
                   else pane_prefix ~ko:"개인 키퍼" ~en:"Personal Keepers"
@@ -2739,7 +2742,7 @@ let is_artifact_doc_search_active m =
   && (m.nav.pane_index >= 1 || (is_zoomed_active m))
 
 let is_keeper_config_active m =
-  (not (Rbac.is_multi_account m.auth_session))
+  (not (is_personal_keepers_mode m))
   && Option.is_none m.nav.overlay
   &&
   match active_inspector m with
@@ -2799,7 +2802,7 @@ let is_typing_text m =
       true
 
 let is_keeper_lifecycle_surface m =
-  (not (Rbac.is_multi_account m.auth_session))
+  (not (is_personal_keepers_mode m))
   && Option.is_none m.nav.overlay
   && (not (is_too_small_viewport m.viewport))
   && (not (equal_breakpoint m.breakpoint Micro))
@@ -2818,7 +2821,7 @@ let is_memory_explorer_surface m =
   | None ->
       (Nav.equal_workspace m.nav.workspace Nav.Knowledge
       && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory)
-      || ((not (Rbac.is_multi_account m.auth_session))
+      || ((not (is_personal_keepers_mode m))
          && Nav.equal_workspace m.nav.workspace Nav.Keepers
          && (m.nav.pane_index >= 1 || is_zoomed_active m)
          && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory)
@@ -5150,11 +5153,13 @@ let rest_live_view_observed_at m =
           observed_at_opt (Work_store.goals_read m.work);
         ]
   | Nav.Keepers ->
-      latest_observed_at
-        [
-          observed_at_opt m.personal_keepers.keepers;
-          observed_at_opt m.personal_keepers.conversation;
-        ]
+      if is_personal_keepers_mode m then
+        latest_observed_at
+          [
+            observed_at_opt m.personal_keepers.keepers;
+            observed_at_opt m.personal_keepers.conversation;
+          ]
+      else observed_at_opt m.fleet.keepers
   | Nav.Runtime -> (
       match m.runtime.active_tab with
       | Nav.Runtime_efficiency_spend ->

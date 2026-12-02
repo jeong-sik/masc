@@ -183,6 +183,14 @@ val tool_result_wire_fields :
   outcome:Types.tool_result_outcome ->
   (string * Yojson.Safe.t) list
 
+(** The same fields with a structured [content] array. The caller encodes each
+    block using its own media representation. *)
+val tool_result_wire_fields_of_blocks :
+  tool_use_id:string ->
+  outcome:Types.tool_result_outcome ->
+  Yojson.Safe.t list ->
+  (string * Yojson.Safe.t) list
+
 type content_block_decode_error =
   | Missing_content_block_type
   | Unsupported_content_block_type of string

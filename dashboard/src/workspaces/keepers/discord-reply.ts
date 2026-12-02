@@ -137,10 +137,6 @@ function decodeReceipt(raw: unknown, target: DiscordReplyTarget, operationId: st
   throw new Error('Discord 전송 결과 형식을 읽을 수 없습니다.')
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 /**
  * The server's word that this operation's receipt settled: a
  * `discord_reply` observation scoped to `["operation", {keeper_name,
@@ -148,11 +144,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function isDiscordReplySettled(frame: ObserverFrame, keeperName: string, operationId: string): boolean {
   const event = frame.data
-  if (!isRecord(event) || event.type !== 'workspace_dataset_changed' || event.topic !== 'discord_reply') return false
+  if (!record(event) || event.type !== 'workspace_dataset_changed' || event.topic !== 'discord_reply') return false
   const scope = event.scope
   if (!Array.isArray(scope) || scope.length !== 2 || scope[0] !== 'operation') return false
   const operation: unknown = scope[1]
-  return isRecord(operation) && operation.keeper_name === keeperName && operation.operation_id === operationId
+  return record(operation) && operation.keeper_name === keeperName && operation.operation_id === operationId
 }
 
 export function requestDiscordReply(

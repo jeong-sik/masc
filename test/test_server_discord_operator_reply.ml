@@ -292,9 +292,6 @@ let test_cancelled_switch_returns_503_without_stranding_sending () =
     check_status 503 (submit ~sw ~root ~send "stopped server");
     check_status 404 (Reply.status ~root ~actor:"operator" status_json))
 
-(* A settled reply is announced once, after the send returned, for the
-   workspace that admitted it, naming only its Keeper and operation. A
-   dashboard reads the receipt on it instead of asking again on a timer. *)
 (* The lines of the one receipt under [root], read with the standard library
    so a subscriber that calls it stays non-yielding. *)
 let receipt_lines root =
@@ -307,6 +304,9 @@ let receipt_lines root =
     |> List.length
   | names -> failf "expected one receipt, found %d" (List.length names)
 
+(* A settled reply is announced once, after the send returned, for the
+   workspace that admitted it, naming only its Keeper and operation. A
+   dashboard reads the receipt on it instead of asking again on a timer. *)
 let test_settlement_is_announced () =
   with_root (fun root ->
     let heard = ref [] in

@@ -1253,7 +1253,7 @@ let test_unicode_task_title () =
     Alcotest.(check bool) "unicode task" true (contains_check result)
   )
 
-let check_backlog_copies_preserve_pretty_utf8 config =
+let check_backlog_copies_use_compact_utf8 config =
   ignore (Workspace.add_task config ~title:"공유 JSON" ~priority:1
     ~description:"initial");
   let before = Workspace.read_backlog config in
@@ -1287,8 +1287,8 @@ let check_backlog_copies_preserve_pretty_utf8 config =
   let read_file path = In_channel.with_open_bin path In_channel.input_all in
   let primary = Workspace.backlog_path config in
   let recovery = backlog_recovery_path config in
-  let expected = Yojson.Safe.pretty_to_string (Masc_domain.backlog_to_yojson stored) in
-  Alcotest.(check string) "primary retains the existing pretty format"
+  let expected = Yojson.Safe.to_string (Masc_domain.backlog_to_yojson stored) in
+  Alcotest.(check string) "primary contains compact UTF-8 JSON"
     expected (read_file primary);
   Alcotest.(check string) "recovery contains the same encoded bytes"
     expected (read_file recovery);
@@ -1303,8 +1303,36 @@ let check_backlog_copies_preserve_pretty_utf8 config =
   Alcotest.(check string) "settlement restores the same recovery bytes"
     expected (read_file recovery)
 
-let test_backlog_copies_preserve_pretty_utf8 () =
-  with_test_env check_backlog_copies_preserve_pretty_utf8
+let test_backlog_copies_use_compact_utf8 () =
+  with_test_env check_backlog_copies_use_compact_utf8
+
+let test_backlog_preserves_nonfinite_handoff () =
+  with_test_env (fun config ->
+    ignore (Workspace.add_task config ~title:"retained handoff" ~priority:1
+      ~description:"before");
+    let before = Workspace.read_backlog config in
+    let raw = `List [`Float Float.nan; `Float infinity; `Float neg_infinity] in
+    let legacy = { before with tasks = List.map (fun (task : Masc_domain.task) ->
+      { task with handoff_context = Some (Masc_domain.stored_handoff_context_of_yojson raw) })
+      before.tasks } in
+    let primary = Workspace.backlog_path config in
+    let recovery = backlog_recovery_path config in
+    List.iter (fun path ->
+      match Workspace_utils.write_json_result config path (Masc_domain.backlog_to_yojson legacy) with
+      | Ok () -> ()
+      | Error detail -> Alcotest.fail detail) [primary; recovery];
+    let stored = Workspace.read_backlog config in
+    let changed = { stored with tasks = List.map (fun (task : Masc_domain.task) ->
+      { task with description = "after" }) stored.tasks } in
+    Workspace.write_backlog config changed;
+    List.iter (fun path ->
+      match Masc_domain.backlog_of_yojson (Yojson.Safe.from_file path) with
+      | Ok {tasks = [{description = "after"; handoff_context =
+              Some (Masc_domain.Handoff_unreadable {raw = value; _}); _}]; _} ->
+        Alcotest.(check string) "unreadable handoff keeps each float"
+          (Yojson.Safe.pretty_to_string raw) (Yojson.Safe.pretty_to_string value)
+      | Ok _ -> Alcotest.failf "retained handoff or committed description missing from %s" path
+      | Error detail -> Alcotest.fail detail) [primary; recovery])
 
 (* ============================================================ *)
 (* Reset & Cleanup Tests                                        *)
@@ -2730,7 +2758,7 @@ let temp_workspace_dir () =
   Unix.mkdir dir 0o755;
   dir
 
-let test_pooled_backlog_copies_preserve_pretty_utf8 () =
+let test_pooled_backlog_copies_use_compact_utf8 () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let tmp_dir = temp_workspace_dir () in
@@ -2750,7 +2778,7 @@ let test_pooled_backlog_copies_preserve_pretty_utf8 () =
             match previous with
             | None -> Domain_pool_ref.clear_for_tests ()
             | Some pool -> Domain_pool_ref.set pool)
-          (fun () -> check_backlog_copies_preserve_pretty_utf8 config)))
+          (fun () -> check_backlog_copies_use_compact_utf8 config)))
 
 
 (* The backlog lock on the FileSystem backend is a lease. These cases make
@@ -3482,10 +3510,12 @@ let () =
       Alcotest.test_case "korean agent name" `Quick test_korean_agent_name;
       Alcotest.test_case "emoji in message" `Quick test_emoji_in_message;
       Alcotest.test_case "unicode task title" `Quick test_unicode_task_title;
-      Alcotest.test_case "backlog copies preserve pretty UTF-8" `Quick
-        test_backlog_copies_preserve_pretty_utf8;
-      Alcotest.test_case "pooled backlog copies preserve pretty UTF-8" `Quick
-        test_pooled_backlog_copies_preserve_pretty_utf8;
+      Alcotest.test_case "backlog copies use compact UTF-8" `Quick
+        test_backlog_copies_use_compact_utf8;
+      Alcotest.test_case "pooled backlog copies use compact UTF-8" `Quick
+        test_pooled_backlog_copies_use_compact_utf8;
+      Alcotest.test_case "backlog preserves nonfinite floats in unreadable handoff" `Quick
+        test_backlog_preserves_nonfinite_handoff;
       Alcotest.test_case "backlog commit refused after same-process takeover" `Quick
         test_backlog_commit_refused_after_same_process_takeover;
       Alcotest.test_case

@@ -1057,24 +1057,16 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
              in
              draw_tab_list tabs
          | Nav.Keepers -> (
-             if Rbac.is_multi_account model.auth_session then
-               let verdict =
-                 Rbac.decide model.auth_session Rbac.Multi_account_own_keeper
-               in
-               let lbl =
-                 mark_tab_lock verdict
-                   (Say.resolve lang
-                      (Say.make ~ko:"개인 키퍼" ~en:"Personal Keepers"))
-               in
-               draw_tab_list [ (lbl, true) ]
-             else
              (* Sync sub-tab bar with what '['/']' actually control:
-                when Preview (pane 1 / zoomed) owns focus and a keeper is
-                selected, show the selected keeper's inner preview tabs instead
-                of Fleet modes. *)
+                when Operator Fleet Preview (pane 1 / zoomed) owns focus and a
+                keeper is selected, show the selected keeper's inner preview
+                tabs; otherwise (pane 0 or Personal Keepers mode) show all
+                Keepers modes including Personal. *)
              match
-               if model.nav.pane_index >= 1 || Model.is_zoomed_active model then
-                 Model.selected_keeper_name model
+               if
+                 (not (Model.is_personal_keepers_mode model))
+                 && (model.nav.pane_index >= 1 || Model.is_zoomed_active model)
+               then Model.selected_keeper_name model
                else None
              with
              | Some k_name ->
@@ -1104,17 +1096,18 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
                  in
                  draw_tab_list ~gap:(if use_compact_kt then 1 else gap) tabs
              | None ->
-                 let ws_verdict =
-                   Rbac_policy.decide_workspace model.auth_session Nav.Keepers
-                 in
                  let tabs =
                    List.map
-                     (fun m ->
+                     (fun mode ->
                        let lbl =
-                         mark_tab_lock ws_verdict
-                           (Say.resolve lang (Nav.keepers_fleet_mode_label m))
+                         mark_tab_lock
+                           (Rbac_policy.decide_keepers_fleet_mode
+                              model.auth_session mode)
+                           (Say.resolve lang (Nav.keepers_fleet_mode_label mode))
                        in
-                       (lbl, Nav.equal_keepers_fleet_mode m model.fleet.fleet_mode))
+                       ( lbl
+                       , Nav.equal_keepers_fleet_mode mode model.fleet.fleet_mode
+                       ))
                      Nav.all_keepers_fleet_modes
                  in
                  draw_tab_list tabs)

@@ -881,6 +881,7 @@ let filtered_keepers t =
           let c = Int.compare (turns b.name) (turns a.name) in
           if c <> 0 then c else String.compare a.name b.name)
         matched
+  | Nav.Fleet_personal -> matched
 
 let company_count t = Wire_fleet.count_companies (filter_matched_keepers t)
 
@@ -1046,7 +1047,7 @@ let resolve_current_index t (ks : Wire_fleet.keeper_summary list) =
 
 let visual_row_for_selection t ~selected_index ~selected_keeper =
   match t.fleet_mode with
-  | Nav.Fleet_attention | Nav.Fleet_pulse_wall ->
+  | Nav.Fleet_attention | Nav.Fleet_pulse_wall | Nav.Fleet_personal ->
       (selected_index, selected_index)
   | Nav.Fleet_companies -> (
       let groups = grouped_keepers t in
@@ -2828,16 +2829,11 @@ let set_fleet_mode fleet_mode t =
   sync_selection_after_change ~prev_index:0 ~reset_scroll:true
     ~clear_if_empty:false next
 
-let prev_fleet_mode = function
-  | Nav.Fleet_companies -> Nav.Fleet_pulse_wall
-  | Nav.Fleet_attention -> Nav.Fleet_companies
-  | Nav.Fleet_pulse_wall -> Nav.Fleet_attention
-
 let cycle_fleet_mode dir t =
   let next_mode =
     match dir with
     | Keymap.Next -> Nav.next_keepers_fleet_mode t.fleet_mode
-    | Keymap.Prev -> prev_fleet_mode t.fleet_mode
+    | Keymap.Prev -> Nav.prev_keepers_fleet_mode t.fleet_mode
   in
   set_fleet_mode next_mode t
 
@@ -3141,7 +3137,7 @@ let move_selection ?viewport_rows ~delta t =
               chat_scroll_offset;
             }
         | None -> t)
-  | Nav.Fleet_attention | Nav.Fleet_pulse_wall ->
+  | Nav.Fleet_attention | Nav.Fleet_pulse_wall | Nav.Fleet_personal ->
       let ks = filtered_keepers t in
       let len = List.length ks in
       let cur = resolve_current_index t ks in

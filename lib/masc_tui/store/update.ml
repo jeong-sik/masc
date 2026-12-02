@@ -1204,7 +1204,7 @@ let step_unguarded ~now m msg =
           && (not (Drafts.is_focused next0.drafts))
           && (not next0.nav.filter_focused)
           && Nav.equal_workspace next0.nav.workspace Nav.Keepers
-          && Rbac.is_multi_account next0.auth_session
+          && Model.is_personal_keepers_mode next0
           && Rbac.is_allowed next0.auth_session Rbac.Multi_account_own_keeper
           && Option.equal String.equal
                (Personal_keepers_store.delete_target_conversation_id

@@ -3761,7 +3761,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                       m.knowledge.active_tab
                                       Nav.Knowledge_board -> (
                               let board_imgs =
-                                match Knowledge_store.selected_post m.knowledge with
+                                match Knowledge_store.board_detail_post m.knowledge with
                                 | None -> []
                                 | Some p ->
                                     let comment_atts =

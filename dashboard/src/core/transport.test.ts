@@ -7,7 +7,6 @@ import {
   registerWorkspaceTargets,
   resetAuthStateForTests,
   selectWorkspace,
-  setSingleUserToken,
 } from './auth'
 import {
   apiGet,
@@ -164,11 +163,11 @@ describe('core/transport', () => {
     },
   )
 
-  it('sends Authorization: Bearer in single_user mode when token is set', async () => {
-    setSingleUserToken('single-val-1')
+  it('never injects Authorization: Bearer on GET requests and uses same-origin cookies', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const hdrs = (init?.headers ?? {}) as Record<string, string>
-      expect(hdrs.Authorization).toBe('Bearer single-val-1')
+      expect(hdrs.Authorization).toBeUndefined()
+      expect(init?.credentials).toBe('same-origin')
       return jsonResponse({ items: [1, 2, 3] })
     })
 
@@ -278,7 +277,7 @@ describe('core/transport', () => {
     await bootstrapAuthSession({ fetchImpl: fetchMock as unknown as typeof fetch })
     expect(sessionFetches).toBe(1)
     expect(whoamiFetches).toBe(1)
-    expect(authSession.value).toMatchObject({ kind: 'multi_account_signed_in', role: 'admin' })
+    expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'admin' })
 
     serverRole = 'worker'
     const epochBefore = currentSessionEpoch()
@@ -286,7 +285,7 @@ describe('core/transport', () => {
     expect(res1.ok).toBe(false)
 
     await vi.waitFor(() => {
-      expect(authSession.value).toMatchObject({ kind: 'multi_account_signed_in', role: 'worker' })
+      expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
     })
     expect(currentSessionEpoch()).toBe(epochBefore + 1)
     // Must never touch /auth/session on ordinary RBAC 403
@@ -481,26 +480,25 @@ describe('core/transport', () => {
     if (r2.ok) expect(r2.value.fresh).toBe(true)
   })
 
-  it('does not consume literal /api/v1/dashboard/shell bootstrap handoff when workspace baseUrl prefixes the URL', async () => {
+  it('prefixes GET /api/v1/dashboard/shell with registered same-origin workspace baseUrl', async () => {
     const requested: string[] = []
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       requested.push(url)
-      if (url === '/health') return jsonResponse({ account_mode: 'Single_user' })
-      if (url === '/api/v1/dashboard/shell') return jsonResponse({ source: 'root-bootstrap' })
+      if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
+      if (url === '/auth/session') return jsonResponse({ user_id: 'u1', csrf_token: 'c1', reads_shared_source: false })
+      if (url === '/api/v1/auth/whoami') return jsonResponse({ principal: { kind: 'human', id: 'u1' }, role: 'admin' })
       if (url === '/ws/sub/api/v1/dashboard/shell') return jsonResponse({ source: 'sub-workspace' })
       return jsonResponse({}, 404)
     })
 
     try {
       await bootstrapAuthSession()
-      // Registering targets with the already-active 'default' id having a baseUrl keeps the same epoch
       registerWorkspaceTargets([{ id: 'default', label: 'Sub', baseUrl: '/ws/sub' }])
       const res = await apiGet<{ source: string }>('/api/v1/dashboard/shell')
       expect(res.ok).toBe(true)
       if (res.ok) expect(res.value.source).toBe('sub-workspace')
       expect(requested).toContain('/ws/sub/api/v1/dashboard/shell')
-      // Avoid unused warning on selectWorkspace import while verifying workspace switch path too
       expect(selectWorkspace('default')).toBe(false)
     } finally {
       fetchSpy.mockRestore()

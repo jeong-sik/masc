@@ -20,8 +20,8 @@ import { useFocusScope } from '../../design-system/headless-preact/use-focus-sco
 import {
   authSession,
   bootstrapAuthSession,
+  canAccessAdmin,
   canAccessMemberWorkspace,
-  isSingleUserMember,
   type AuthSession,
 } from '../core/auth'
 import { startObserverStream } from '../core/observer'
@@ -33,12 +33,9 @@ import {
 } from '../components/primitives/command-search'
 import {
   ROUTE_MANIFEST,
-  isAdminLockedForSession,
-  isNavHiddenForSession,
-  isSingleUserOnlyLockedForSession,
+  isRouteLockedForSession,
   navigate,
 } from '../routes/router'
-import { tCommon } from '../lib/copy'
 import { ShellIcon } from './icons'
 import {
   cycleDensityPref,
@@ -77,36 +74,32 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
 
   // 1. All A+ routes (excluding Account routes duplicated under explicit Account: namespace)
   for (const entry of ROUTE_MANIFEST) {
-    if (entry.workspace === 'account' || isNavHiddenForSession(entry, session)) continue
-    const adminLockedEntry = isAdminLockedForSession(entry.access, session)
-    const singleUserLockedEntry = isSingleUserOnlyLockedForSession(entry.access, session)
-    const locked = adminLockedEntry || singleUserLockedEntry
+    if (entry.workspace === 'account') continue
+    const locked = isRouteLockedForSession(entry.access, session)
     cmds.push({
       id: `route:${entry.id}`,
       label: entry.label,
       category: entry.workspace,
       keywords: [...entry.keywords, entry.path],
       group: 'Route',
-      subtitle: singleUserLockedEntry
-        ? `${entry.path} · ${tCommon('hostRuntimeOnlyTitle')}`
-        : adminLockedEntry
-          ? `${entry.path} · Admin only`
-          : entry.path,
+      subtitle: locked
+        ? `${entry.path} · ${entry.access === 'admin' ? 'Admin only' : 'Restricted'}`
+        : entry.path,
       locked,
       run: () => navigate(entry.path),
     })
   }
 
   // 2. Account: namespace (Operator Identity & Workspace Access — NEVER LLM Providers)
-  const adminLocked = isAdminLockedForSession('admin', session)
-  const memberLocked = isAdminLockedForSession('member', session)
-  const operatorDigestLocked = isAdminLockedForSession('su_read_ma_admin', session)
+  const adminLocked = isRouteLockedForSession('admin', session)
+  const memberLocked = isRouteLockedForSession('member', session)
+  const operatorDigestLocked = adminLocked
   cmds.push(
     {
       id: 'account:profile',
       label: 'Account: Profile, Sessions & Workspaces',
       category: 'Account',
-      keywords: ['account', 'whoami', 'login', 'workspace', 'bearer', '계정', '프로필'],
+      keywords: ['account', 'whoami', 'login', 'workspace', 'local-operator', '계정', '프로필'],
       group: 'Account',
       subtitle: '/account/profile',
       run: () => navigate('/account/profile'),
@@ -117,7 +110,8 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       category: 'Account',
       keywords: ['account', 'pat', 'token', 'mcp', '토큰'],
       group: 'Account',
-      subtitle: '/account/pats',
+      subtitle: memberLocked ? '/account/pats · Restricted' : '/account/pats',
+      locked: memberLocked,
       run: () => navigate('/account/pats'),
     },
     {
@@ -165,7 +159,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     },
   )
 
-  if (session.kind === 'multi_account_signed_in') {
+  if (session.kind === 'signed_in') {
     cmds.push({
       id: 'account:sign-out',
       label: 'Account: Sign Out',
@@ -452,7 +446,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       shortcut: 'B',
       run: () => toggleRail(),
     },
-    ...(isSingleUserMember(session)
+    ...(canAccessMemberWorkspace(session)
       ? [{
           id: 'action:refresh-hitl',
           label: 'Action: Refresh Pending Approvals & Asks',
@@ -461,8 +455,8 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
           group: 'Action' as const,
           subtitle: 'Fetch /api/v1/keepers/tool-approvals & /asks',
           run: async () => {
-            if (!isSingleUserMember(authSession.peek())) {
-              pushShellToast(`승인 대기열 새로고침은 ${tCommon('hostRuntimeOnlyTitle')} 기능입니다.`, 'info')
+            if (!canAccessMemberWorkspace(authSession.peek())) {
+              pushShellToast('로그인된 멤버 세션에서만 승인 대기열을 새로고침할 수 있습니다.', 'info')
               return
             }
             await refreshPendingHitl()
@@ -499,7 +493,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
         : 'GET /api/v1/operator/digest (read-only)',
       locked: operatorDigestLocked,
       run: async () => {
-        if (isAdminLockedForSession('su_read_ma_admin', authSession.peek())) {
+        if (!canAccessAdmin(authSession.peek())) {
           pushShellToast('운영자 다이제스트 조회는 관리자 전용입니다.', 'info')
           return
         }
@@ -589,8 +583,7 @@ export function CommandPalette(): VNode | null {
 
   const commands = useMemo(
     () => buildPaletteCommands(session),
-    // Recompute on any AuthSession change (including single_user_local role,
-    // canTokenAdmin, canTokenRead) or theme/contrast/userPrefs changes.
+    // Recompute on any AuthSession change or theme/contrast/userPrefs changes.
     [session, activeTheme.value, activeContrast.value, userPrefs.value],
   )
   const searcher = useMemo(() => createCommandSearcher(commands), [commands])

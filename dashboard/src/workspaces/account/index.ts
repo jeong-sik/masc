@@ -1,29 +1,30 @@
 /**
- * Unified `/account` Workspace (Proposal A+ Multi-Account & Local Operator Surface).
+ * Unified `/account` Workspace (Proposal A+ Operator Identity & Workspace Access Surface).
  *
- * Exhaustively handles all 7 closed `AuthSession` states:
+ * Exhaustively handles all 5 closed `AuthSession` states:
  * - `probing`: session boot status
- * - `multi_account_signed_out`: Google OIDC (`POST /auth/oidc/start`) & GitHub OAuth (`POST /auth/github/start`) sign-in gate
- * - `multi_account_signed_in`: Profile & Sessions, Personal Access Tokens, and Admin-only Members/Invites/Allowlist
+ * - `signed_out`: Google OIDC / GitHub OAuth sign-in gate + loopback Local Operator key sign-in (`POST /api/v1/auth/local-login`)
+ * - `signed_in`: Profile & Sessions, Personal Access Tokens (Admin/Worker), and Admin-only Members/Invites/Allowlist
  * - `account_changed`: cross-tab session-switch safety guard (sends zero mutations until reloaded)
- * - `single_user_local` / `single_user_auth_required`: Local Operator Bearer & Multi-Workspace Target manager
  * - `unavailable`: explicit error & retry bootstrap
  */
 
 import { html } from 'htm/preact'
 import type { VNode } from 'preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import {
   authSession,
   bootstrapAuthSession,
+  canAccessMemberWorkspace,
+  localOperatorLogin,
   sessionEpoch,
   type AuthSession,
 } from '../../core/auth'
 import { startObserverStream } from '../../core/observer'
-import { isMobileViewport } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import type { WorkspaceViewProps } from '../types'
 import { AllowlistTab } from './allowlist-tab'
 import { InvitesTab } from './invites-tab'
-import { LocalOperatorPanel } from './local-operator-panel'
 import { MembersTab } from './members-tab'
 import { PatsTab } from './pats-tab'
 import { ProfileSessionsTab } from './profile-tab'
@@ -67,32 +68,68 @@ function ProviderSeparationNote({ onNavigate }: { readonly onNavigate: (path: st
   `
 }
 
-function MultiAccountSignInGate({
+function SignInGate({
   session,
 }: {
-  readonly session: Extract<AuthSession, { readonly kind: 'multi_account_signed_out' }>
+  readonly session: Extract<AuthSession, { readonly kind: 'signed_out' }>
 }): VNode {
-  const { google, github } = session.authMethods
-  const neither = !google && !github
+  const { google, github, local_operator: localOperator } = session.authMethods
+  const hasOAuth = google || github
+  const noneAvailable = !hasOAuth && !localOperator
+  const [operatorKey, setOperatorKey] = useState('')
+  const [loginError, setLoginError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const handleLocalLogin = async (event: Event) => {
+    event.preventDefault()
+    if (submittingRef.current) return
+    submittingRef.current = true
+    setLoginError(null)
+    setSubmitting(true)
+    try {
+      const result = await localOperatorLogin(operatorKey)
+      if (!mountedRef.current) return
+      if (result.ok) {
+        setOperatorKey('')
+        pushShellToast('로컬 오퍼레이터 세션으로 로그인되었습니다.', 'success')
+        void startObserverStream()
+      } else {
+        setLoginError(result.error)
+        pushShellToast(`로그인 실패: ${result.error}`, 'error')
+      }
+    } finally {
+      submittingRef.current = false
+      if (mountedRef.current) setSubmitting(false)
+    }
+  }
 
   return html`
-    <section class="ap-card ap-signin-gate" data-testid="multi-account-signin-gate">
+    <section class="ap-card ap-signin-gate" data-testid="account-signin-gate">
       <header class="ap-card-head">
         <div>
-          <span class="ap-eyebrow">MULTI-ACCOUNT SIGN IN</span>
+          <span class="ap-eyebrow">OPERATOR SIGN IN</span>
           <h2 class="ap-card-title">Sign in to MASC</h2>
           <p class="ap-card-sub">
-            Authenticate with your organization identity provider. Browser sessions use HttpOnly same-origin cookies + CSRF headers.
+            Authenticate to start an HttpOnly same-origin browser session protected by CSRF headers.
           </p>
         </div>
       </header>
 
       <div class="ap-signin-actions">
-        ${(google || github) && html`
+        ${hasOAuth && html`
           <a
             href="/?return_to=%2Fdashboard%23account"
             class="btn-primary ap-signin-btn"
-            data-testid="multi-account-signin-link"
+            data-testid="account-oauth-signin-link"
             data-oauth-providers=${[google ? 'google' : '', github ? 'github' : ''].filter(Boolean).join(',')}
           >
             ${google && github
@@ -105,9 +142,42 @@ function MultiAccountSignInGate({
             Redirects to the server sign-in page (<code>/</code>) where OAuth form submission is permitted by strict CSP, then returns to <code>/dashboard#account</code>.
           </p>
         `}
-        ${neither && html`
+
+        ${localOperator && html`
+          <form
+            class="ap-form-row"
+            data-testid="local-operator-login-form"
+            onSubmit=${(e: Event) => { void handleLocalLogin(e) }}
+          >
+            <label class="ap-field ap-field--grow">
+              <span>Local Operator Key (Loopback Only)</span>
+              <input
+                type="password"
+                class="ap-input mono"
+                autocomplete="current-password"
+                placeholder="Paste local-operator.key secret…"
+                value=${operatorKey}
+                disabled=${submitting}
+                onInput=${(e: Event) => {
+                  setOperatorKey((e.currentTarget as HTMLInputElement).value)
+                  if (loginError) setLoginError(null)
+                }}
+              />
+            </label>
+            <button type="submit" class="btn-primary" disabled=${submitting}>
+              ${submitting ? 'Signing in…' : 'Local Operator Sign-In'}
+            </button>
+          </form>
+          ${loginError && html`
+            <div class="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="local-operator-login-error">
+              ${loginError}
+            </div>
+          `}
+        `}
+
+        ${noneAvailable && html`
           <div class="ap-inline-alert ap-inline-alert--warn" role="alert">
-            No OAuth provider (Google OIDC / GitHub) is enabled on this server&apos;s <code>/health</code> capabilities.
+            No sign-in method (Google OIDC, GitHub OAuth, or Local Operator) is enabled on this server&apos;s <code>/health</code> capabilities.
           </div>
         `}
       </div>
@@ -131,7 +201,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
 
       ${session.kind === 'probing' && html`
         <section class="ap-card" role="status">
-          <p class="ap-muted">인증 및 서버 모드를 확인하는 중…</p>
+          <p class="ap-muted">인증 및 서버 상태를 확인하는 중…</p>
         </section>
       `}
 
@@ -167,28 +237,25 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
         </section>
       `}
 
-      ${session.kind === 'multi_account_signed_out' && html`
-        <${MultiAccountSignInGate} session=${session} />
+      ${session.kind === 'signed_out' && html`
+        <${SignInGate} session=${session} />
       `}
 
-      ${(session.kind === 'single_user_local' || session.kind === 'single_user_auth_required') && html`
-        <${LocalOperatorPanel} session=${session} />
-      `}
-
-      ${session.kind === 'multi_account_signed_in' && (() => {
+      ${session.kind === 'signed_in' && (() => {
         const isAdmin = session.role === 'admin'
+        const isMember = canAccessMemberWorkspace(session)
         const isAdminTab = ADMIN_TABS.has(activeTab)
         return html`
           ${mobile && html`
             <div class="ap-acct-tabs" role="tablist" aria-label="Account sections">
               ${([
-                { id: 'profile', label: 'Profile & Sessions', adminOnly: false },
-                { id: 'pats', label: 'Personal Access Tokens', adminOnly: false },
-                { id: 'members', label: 'Members', adminOnly: true },
-                { id: 'invites', label: 'Invites', adminOnly: true },
-                { id: 'allowlist', label: 'Allowlist', adminOnly: true },
-              ] as const).map((tab) => {
-                const locked = tab.adminOnly && !isAdmin
+                { id: 'profile', label: 'Profile & Sessions', requires: 'public' as const },
+                { id: 'pats', label: 'Personal Access Tokens', requires: 'member' as const },
+                { id: 'members', label: 'Members', requires: 'admin' as const },
+                { id: 'invites', label: 'Invites', requires: 'admin' as const },
+                { id: 'allowlist', label: 'Allowlist', requires: 'admin' as const },
+              ]).map((tab) => {
+                const locked = (tab.requires === 'admin' && !isAdmin) || (tab.requires === 'member' && !isMember)
                 return html`
                   <button
                     key=${tab.id}
@@ -200,7 +267,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
                     onClick=${() => props.onNavigate(`/account/${tab.id}`)}
                   >
                     <span>${tab.label}</span>
-                    ${locked && html`<span class="ap-acct-lock" aria-label="관리자 전용">🔒</span>`}
+                    ${locked && html`<span class="ap-acct-lock" aria-label="권한 제한">🔒</span>`}
                   </button>
                 `
               })}
@@ -220,15 +287,27 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
                   </button>
                 </section>
               `
-            : activeTab === 'pats'
-              ? html`<${PatsTab} key=${epoch} />`
-              : activeTab === 'members'
-                ? html`<${MembersTab} key=${epoch} />`
-                : activeTab === 'invites'
-                  ? html`<${InvitesTab} key=${epoch} />`
-                  : activeTab === 'allowlist'
-                    ? html`<${AllowlistTab} key=${epoch} />`
-                    : html`<${ProfileSessionsTab} key=${epoch} session=${session} />`}
+            : activeTab === 'pats' && !isMember
+              ? html`
+                  <section class="ap-card" role="status" data-testid="account-role-restricted">
+                    <h2 class="ap-card-title">멤버 전용 영역</h2>
+                    <p class="ap-muted">
+                      현재 역할(<code class="mono">${session.role}</code>)은 Personal Access Token을 관리할 수 없습니다.
+                    </p>
+                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/account/profile')}>
+                      Profile로 돌아가기
+                    </button>
+                  </section>
+                `
+              : activeTab === 'pats'
+                ? html`<${PatsTab} key=${epoch} />`
+                : activeTab === 'members'
+                  ? html`<${MembersTab} key=${epoch} />`
+                  : activeTab === 'invites'
+                    ? html`<${InvitesTab} key=${epoch} />`
+                    : activeTab === 'allowlist'
+                      ? html`<${AllowlistTab} key=${epoch} />`
+                      : html`<${ProfileSessionsTab} key=${epoch} session=${session} />`}
         `
       })()}
     </div>

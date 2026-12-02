@@ -15,14 +15,10 @@ import {
 } from './observer'
 import { resourceCache } from './resource-cache'
 
-function setSingleUserSession(): void {
-  authSession.value = {
-    kind: 'single_user_local',
-    mode: 'single_user',
-    tokenPresent: true,
-    authMethods: { google: false, github: false, dev_token: false },
-    workspaceId: 'default',
-  }
+import { makeSignedInSession } from '../test-support/auth-session'
+
+function setMemberSession(): void {
+  authSession.value = makeSignedInSession({ role: 'admin' })
 }
 
 function setVisibility(state: DocumentVisibilityState): void {
@@ -81,7 +77,7 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
     resetObserverStateForTests()
     resourceCache.clearAll()
     setVisibility('visible')
-    setSingleUserSession()
+    setMemberSession()
   })
 
   afterEach(() => {

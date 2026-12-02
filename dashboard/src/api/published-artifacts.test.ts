@@ -1,12 +1,31 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../core/auth'
 import { Schema } from '../lib/wire-schema'
+import { makeSignedInSession } from '../test-support/auth-session'
 import nativeInventory from './fixtures/published-artifacts-native.json'
 import { get, getPublic, getWithResponse, post } from './core'
 import { ArtifactPublicationSchema, captureArtifactWorkspace, fetchPublishedArtifact, fetchWorkspacePublishedArtifact, fetchPublicArtifact, fetchPublishedArtifacts, setPublishedArtifactShared } from './published-artifacts'
-import { resolveArtifactCheck, setArtifactCheck } from './published-artifact-checks'
+import { fetchArtifactChecks, resolveArtifactCheck, setArtifactCheck } from './published-artifact-checks'
 
-vi.mock('./core', () => ({ DEFAULT_POST_TIMEOUT_MS: 30_000, get: vi.fn(), getPublic: vi.fn(), getWithResponse: vi.fn(), post: vi.fn() }))
-beforeEach(() => vi.resetAllMocks())
+vi.mock('./core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./core')>()
+  return {
+    ...actual,
+    DEFAULT_POST_TIMEOUT_MS: 30_000,
+    get: vi.fn(),
+    getPublic: vi.fn(),
+    getWithResponse: vi.fn(),
+    post: vi.fn(),
+  }
+})
+beforeEach(() => {
+  vi.resetAllMocks()
+  resetAuthStateForTests()
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetAuthStateForTests()
+})
 
 // Captured from the matching native server at cc06814, using owned reports.
 // Published_artifact.revision_fields emits normalized_artifact_ref_to_json:
@@ -43,17 +62,41 @@ describe('published artifact native wire contract', () => {
     }).artifact).toEqual(listing.artifacts[0])
   })
 
-  it('uses the admitted native digest for shared check resolution and mutation', async () => {
+  it('uses the admitted native digest for shared check resolution and sends same-origin CSRF on check read/mutation', async () => {
     vi.mocked(get).mockResolvedValueOnce(nativeInventory)
     const artifact = (await fetchPublishedArtifacts()).artifacts[0]!
     const check = { id: artifact.id, revision: artifact.revision, body_sha256: artifact.body._blob.sha256,
       checked: true, change_id: `check-${'c'.repeat(32)}`, changed_by: 'second-client', changed_at: '2026-10-21T08:44:18Z' }
     expect(resolveArtifactCheck(artifact, { checks: [check], diagnostics: [] })).toEqual({ kind: 'known', check })
-    vi.mocked(post).mockResolvedValueOnce({ check })
-    expect(await setArtifactCheck(artifact, null, true)).toEqual(check)
-    expect(post).toHaveBeenCalledWith('/api/v1/published-artifact-checks', {
-      id: artifact.id, revision: artifact.revision, body_sha256: check.body_sha256, checked: true, expected_change_id: null,
+
+    authSession.value = makeSignedInSession({ csrfToken: 'csrf-artifact-check' })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      expect(url).toBe('/api/v1/published-artifact-checks')
+      expect(init?.credentials).toBe('same-origin')
+      if (method === 'GET') {
+        return new Response(JSON.stringify({ checks: [check], diagnostics: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      expect(method).toBe('POST')
+      expect((init?.headers as Record<string, string>)['x-masc-csrf-token']).toBe('csrf-artifact-check')
+      expect(JSON.parse(String(init?.body))).toEqual({
+        id: artifact.id, revision: artifact.revision, body_sha256: check.body_sha256, checked: true, expected_change_id: null,
+      })
+      return new Response(JSON.stringify({ check }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
     })
+    vi.stubGlobal('fetch', fetchMock)
+
+    expect(await fetchArtifactChecks()).toEqual({ checks: [check], diagnostics: [] })
+    expect(await setArtifactCheck(artifact, null, true)).toEqual(check)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(post).not.toHaveBeenCalled()
     expect(resolveArtifactCheck(artifact, { checks: [{ ...check, body_sha256: '0'.repeat(64) }], diagnostics: [] }).kind).toBe('unknown')
   })
 

@@ -8,12 +8,10 @@ import {
   authSession,
   bootstrapAuthSession,
   bumpSessionEpoch,
-  getSingleUserToken,
   registerWorkspaceTargets,
   resetAuthStateForTests,
   selectWorkspace,
   sessionEpoch,
-  setSingleUserToken,
 } from '../core/auth'
 import {
   observerConnected,
@@ -70,8 +68,13 @@ import {
   viewportWidth,
 } from './shell-state'
 import { TopBar } from './top-bar'
+import {
+  makePlayerSession,
+  makeSignedInSession,
+  makeSignedOutSession,
+} from '../test-support/auth-session'
 
-const AUTH_METHODS = { google: true, github: true, dev_token: false } as const
+const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
 
 const EMPTY_HITL: Readonly<Record<string, object>> = {
   '/api/v1/keepers/tool-approvals': { pending: [] },
@@ -138,18 +141,14 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('NavRail renders 6 trunks + 2 footer anchors, toggles collapse, auto-collapses <=1440px on drawer open, and marks Admin locks for Workers', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-worker-1',
       email: 'w@example.com',
       displayName: 'worker-kim',
       role: 'worker',
       csrfToken: 'csrf-1',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     viewportWidth.value = 1440
 
     await act(async () => {
@@ -185,13 +184,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('TopBar switches workspace targets (bumping sessionEpoch), shows Time-Window pill on telemetry routes only, and opens provenance popover', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     registerWorkspaceTargets([
       { id: 'default', label: 'Primary Local' },
       { id: 'staging', label: 'Staging MASC', baseUrl: 'http://127.0.0.1:8940' },
@@ -242,13 +235,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('reports unread and inaccessible HITL sources until a successful empty read', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
 
     let release!: () => void
     const firstRead = new Promise<void>((resolve) => { release = resolve })
@@ -336,13 +323,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('FastApprovalStrip renders 0px when clear, wraps mutations in TargetLockedAction, and locks on sessionEpoch drift', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
 
     const fetchEmpty: typeof fetch = async (input) => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {})
     await refreshPendingHitl(fetchEmpty)
@@ -539,13 +520,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('GOAL CONFIRM · 1')
     expect(container.textContent).toContain('Release v0.83')
 
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -613,13 +588,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('refreshPendingHitl applies healthy sources immediately while another source hangs, then times out the hung source into an incident', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const json = (d: unknown) =>
       new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
 
@@ -664,7 +633,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('keeps other HITL sources live and resumes approvals after recovery', async () => {
-    authSession.value = { kind: 'single_user_local', mode: 'single_user', tokenPresent: true, authMethods: AUTH_METHODS, workspaceId: 'default' }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     let reject = true
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname
@@ -683,7 +652,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('leaves an in-flight full refresh intact when a rejected source notifies', async () => {
-    authSession.value = { kind: 'single_user_local', mode: 'single_user', tokenPresent: true, authMethods: AUTH_METHODS, workspaceId: 'default' }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     let release!: () => void
     const held = new Promise<void>(resolve => { release = resolve })
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
@@ -703,13 +672,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('refreshPendingHitl stops observer-driven refires once credentials are rejected in the epoch (#56018)', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const rejectedFetch = vi.fn((_input: RequestInfo | URL) =>
       Promise.resolve(new Response(JSON.stringify({ auth_error_code: 'invalid' }), {
         status: 401,
@@ -741,7 +704,7 @@ describe('Proposal A+ Shell components', () => {
     expect(rejectedFetch.mock.calls.length).toBeGreaterThan(settled)
   })
 
-  it('surfaces multi-account unbridged HITL sources and single-user fetch failures honestly in FastApprovalStrip & Quick-Peek without imposing a default timeout on apiMutate', async () => {
+  it('fetches all 5 HITL sources in unified RBAC, locks tool approval mutations for Workers, and surfaces source failures honestly without imposing a default timeout on apiMutate', async () => {
     // 1. P2-1: apiMutate has NO implicit 15s default timeout (must not abort slow mutations)
     vi.useFakeTimers()
     try {
@@ -756,34 +719,46 @@ describe('Proposal A+ Shell components', () => {
       vi.useRealTimers()
     }
 
-    // 2. P2-2: Multi-account session marks unbridged HITL sources explicitly instead of green/0px/empty
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-1',
-      email: 'op@example.com',
-      displayName: 'Op',
-      role: 'admin',
-      csrfToken: 'csrf-1',
+    // 2. Signed-in Worker reads all 5 HITL sources; FastApprovalStrip shows pending approval read-only (Admin-only decision)
+    authSession.value = makeSignedInSession({
+      accountId: 'acc-worker-1',
+      email: 'worker@example.com',
+      displayName: 'Worker',
+      role: 'worker',
+      csrfToken: 'csrf-worker-1',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     const requestedUrls: string[] = []
-    const maFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const unifiedFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requestedUrls.push(url)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
+      if (url.includes('/api/v1/keepers/tool-approvals')) {
+        return json({
+          pending: [{
+            approval_id: 'apr-worker-view',
+            keeper: 'sangsu',
+            tool_call_id: 'tc-w1',
+            tool: 'git_push',
+            args: '{}',
+            question: 'Allow push?',
+            because: 'guard',
+          }],
+        })
+      }
+      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
+      if (url.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
       if (url.includes('/api/v1/dashboard/shell')) return json({ counts: { keepers: 2, tasks: 4, agents: 1 } })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
-      if (url.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
       return json({})
     })
-    vi.stubGlobal('fetch', maFetch)
+    vi.stubGlobal('fetch', unifiedFetch)
 
-    await refreshPendingHitl(maFetch as unknown as typeof fetch)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
+    await refreshPendingHitl(unifiedFetch as unknown as typeof fetch)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
 
     await act(async () => {
       render(h('div', {}, h(FastApprovalStrip, {}), h(QueueContextOverlayBody, {})), container)
@@ -794,27 +769,12 @@ describe('Proposal A+ Shell components', () => {
 
     const strip = container.querySelector('[data-testid="fast-approval-strip"]')
     expect(strip).not.toBeNull()
-    expect(strip?.getAttribute('data-hitl-unchecked')).toBe('true')
-    expect(strip?.textContent).toContain('일부 미확인')
-    expect(strip?.textContent).toContain('멀티 계정 미지원')
+    expect(strip?.querySelector('[data-testid="fast-approval-admin-locked"]')?.textContent).toContain('관리자 전용')
+    expect(strip?.querySelector('.ap-fast-deny')).toBeNull()
 
-    const overlay = container.querySelector('[data-testid="queue-context-overlay"]')!
-    expect(overlay.textContent).toContain('일부 미확인')
-    expect(overlay.textContent).toContain('Pending Tool Approvals (멀티 계정 미지원)')
-    expect(overlay.textContent).toContain('Open Keeper Asks (멀티 계정 미지원)')
-    expect(overlay.textContent).toContain('Channel Gate Approvals (멀티 계정 미지원)')
-    expect(overlay.textContent).not.toContain('대기 중인 도구 승인 요청이 없습니다.')
-    expect(overlay.textContent).not.toContain('대기 중인 Keeper 질문이 없습니다.')
-
-    // 3. Single-user source failure surfaces explicit (조회 실패) in Quick-Peek & FastApprovalStrip
+    // 3. Source failure surfaces explicit (조회 실패) in Quick-Peek & FastApprovalStrip
     resetShellStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const failFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -844,13 +804,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('shows verification queue coverage, recovery, and failure with the applicable rows', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const json = (d: unknown) =>
       new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
 
@@ -959,13 +913,7 @@ describe('Proposal A+ Shell components', () => {
 
   describe('Upcoming Schedules', () => {
     beforeEach(() => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     })
 
     afterEach(() => vi.unstubAllGlobals())
@@ -1130,13 +1078,7 @@ describe('Proposal A+ Shell components', () => {
     expect(workRailBadge?.getAttribute('title')).toBe('Inbox 2건 대기 중')
 
     // Authenticated with unchecked sources preserves count alongside '?' instead of hiding '2'.
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     await act(async () => {
       render(h('div', {}, h(NavRail, {}), h(TopBar, {})), container)
     })
@@ -1163,13 +1105,7 @@ describe('Proposal A+ Shell components', () => {
 
     viewportWidth.value = 1440
     navigate('/work/goals')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     pendingGoalConfirmations.value = parseAwaitingGoalsPayload(
       {
         goals: [
@@ -1278,18 +1214,14 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('exposes admin-only accessibility labels on locked sub-tabs, wraps TopBar in a VNode Fragment, and hides decorative mobile More badge from SR', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
       displayName: 'Worker',
       role: 'worker',
       csrfToken: 'csrf-worker',
-      workspaceId: 'default',
-      readsSharedSource: false,
       authMethods: AUTH_METHODS,
-    }
+    })
     navigate('/account/profile')
     viewportWidth.value = 375
     recordIncident({ source: 'system', severity: 'warn', summary: 'Test incident' })
@@ -1309,28 +1241,38 @@ describe('Proposal A+ Shell components', () => {
     const moreBadge = moreBtn.querySelector('.ap-mobile-badge')
     expect(moreBadge?.getAttribute('aria-hidden')).toBe('true')
     expect(moreBadge?.textContent?.trim()).toBe('1')
+
+    // D2 Player: member routes/subtabs label (멤버 전용), admin routes/subtabs label (관리자 전용)
+    authSession.value = makePlayerSession()
+    viewportWidth.value = 1280
+    navigate('/account/profile')
+    await act(async () => {
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), container)
+    })
+    const playerPulse = container.querySelector('[data-nav-id="pulse"]') as HTMLAnchorElement
+    const playerInfra = container.querySelector('[data-nav-id="infra"]') as HTMLAnchorElement
+    expect(playerPulse.getAttribute('data-rbac-locked')).toBe('true')
+    expect(playerPulse.getAttribute('aria-label')).toContain('(멤버 전용)')
+    expect(playerPulse.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
+    expect(playerInfra.getAttribute('aria-label')).toContain('(관리자 전용)')
+    expect(playerInfra.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('관리자 전용')
+
+    const playerPats = container.querySelector('[data-subtab="pats"]') as HTMLAnchorElement
+    const playerMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
+    expect(playerPats.getAttribute('aria-label')).toContain('(멤버 전용)')
+    expect(playerMembers.getAttribute('aria-label')).toContain('(관리자 전용)')
   })
 
-  it('hides TopBar Account subtabs outside multi_account_signed_in and deduplicates signed-out /account button', async () => {
+  it('hides TopBar Account subtabs outside signed_in and deduplicates signed-out /account button', async () => {
     viewportWidth.value = 1280
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      workspaceId: 'default',
-      authMethods: AUTH_METHODS,
-    }
+    authSession.value = { kind: 'probing' }
     navigate('/account/profile')
     await act(async () => {
       render(h(TopBar, {}), container)
     })
     expect(container.querySelectorAll('[data-subtab]').length).toBe(0)
 
-    authSession.value = {
-      kind: 'multi_account_signed_out',
-      mode: 'multi_account',
-      authMethods: AUTH_METHODS,
-    }
+    authSession.value = makeSignedOutSession(AUTH_METHODS)
     await act(async () => {
       render(h(TopBar, {}), container)
     })
@@ -1346,6 +1288,12 @@ describe('Proposal A+ Shell components', () => {
     )
     expect(accountButtons).toHaveLength(1)
     expect(accountButtons[0]?.textContent?.trim()).toBe('Open Sign-In Gate →')
+
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    await act(async () => {
+      render(h(TopBar, {}), container)
+    })
+    expect(container.querySelectorAll('[data-subtab]').length).toBeGreaterThan(0)
   })
   it('CommandPalette exposes aria-activedescendant tracking the selected option id across ArrowDown', async () => {
     commandPaletteOpen.value = true
@@ -1365,13 +1313,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('FastApprovalStrip locks on CAS revision drift for the same approvalId and surfaces an error toast on failed approval', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const fetchEmpty: typeof fetch = async (input) => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {})
     await refreshPendingHitl(fetchEmpty)
 
@@ -1413,16 +1355,8 @@ describe('Proposal A+ Shell components', () => {
     expect((container.querySelector('.btn-primary') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('TopBar verifies single-user Bearer tokens before closing popover or showing success toast', async () => {
-    authSession.value = {
-      kind: 'single_user_auth_required',
-      mode: 'single_user',
-      authMethods: AUTH_METHODS,
-      reason: 'auth required',
-    }
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ error: 'invalid token' }), { status: 401, headers: { 'content-type': 'application/json' } }),
-    )
+  it('TopBar exposes Local Operator Sign-In action in switcher without quick-bearer input when signed_out and local_operator is enabled', async () => {
+    authSession.value = makeSignedOutSession({ google: false, github: false, local_operator: true })
 
     await act(async () => {
       render(h(TopBar, {}), container)
@@ -1432,21 +1366,19 @@ describe('Proposal A+ Shell components', () => {
       fireEvent.click(trigger)
     })
 
-    const tokenInput = container.querySelector('#ap-quick-bearer') as HTMLInputElement
-    const form = container.querySelector('.ap-switcher-bearer') as HTMLFormElement
-    await act(async () => {
-      fireEvent.input(tokenInput, { target: { value: 'bad-token-value' } })
-    })
-    await act(async () => {
-      fireEvent.submit(form)
-      await new Promise((r) => setTimeout(r, 20))
-    })
+    expect(container.querySelector('#ap-quick-bearer')).toBeNull()
+    const localBtn = container.querySelector('[data-testid="switcher-local-login-btn"]') as HTMLButtonElement | null
+    expect(localBtn).not.toBeNull()
+    const duplicateGateBtns = Array.from(container.querySelectorAll('.ap-popover button')).filter(
+      (btn) => btn.textContent?.includes('Open Sign-In Gate'),
+    )
+    expect(duplicateGateBtns).toHaveLength(0)
 
-    // Popover stays open, inline alert is shown, and no success toast is emitted
-    expect(container.querySelector('.ap-switcher-menu')).not.toBeNull()
-    expect(container.querySelector('.ap-switcher-bearer [role="alert"]')).not.toBeNull()
-    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
-    expect(shellToasts.value.some((t) => t.tone === 'error')).toBe(true)
+    await act(async () => {
+      fireEvent.click(localBtn!)
+    })
+    expect(currentRoute.value.workspace).toBe('account')
+    expect(container.querySelector('.ap-switcher-menu')).toBeNull()
   })
 
   it.each([
@@ -1455,13 +1387,7 @@ describe('Proposal A+ Shell components', () => {
     ['explicit ok:false', { ok: false, pending: [], error: 'queue unavailable' }],
     ['non-object payload', null],
   ])('refreshPendingHitl fails closed on malformed tool-approvals payload (%s)', async (_label, payload) => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const fetchMalformed: typeof fetch = async (input) => {
       const path = new URL(String(input), location.href).pathname
       if (path === '/api/v1/keepers/tool-approvals') {
@@ -1477,18 +1403,14 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('blocks admin-only palette actions and settings/infra keyboard shortcuts for non-admin workers while allowing workspace-read defaults', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
       displayName: 'Worker',
       role: 'worker',
       csrfToken: 'csrf-worker',
-      workspaceId: 'default',
-      readsSharedSource: false,
       authMethods: AUTH_METHODS,
-    }
+    })
     const seenUrls: string[] = []
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -1518,18 +1440,14 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h(App, {}), container)
     })
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
       displayName: 'Worker',
       role: 'worker',
       csrfToken: 'csrf-worker',
-      workspaceId: 'default',
-      readsSharedSource: false,
       authMethods: AUTH_METHODS,
-    }
+    })
     document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', bubbles: true }))
     expect(currentRoute.value.path).toBe('/work/inbox')
     expect(window.location.hash).not.toContain('/settings')
@@ -1540,52 +1458,22 @@ describe('Proposal A+ Shell components', () => {
     expect(window.location.hash).not.toContain('/infra')
     expect(shellToasts.value.some((t) => t.tone === 'info' && t.message.includes('Infra') && t.message.includes('관리자 전용'))).toBe(true)
 
-    // Single-user Worker and auth_enabled=false Admin unlock GET /api/v1/operator/digest (Public_read in SU)
+    // Admin unlocks GET /api/v1/operator/digest
     seenUrls.length = 0
-    for (const suSession of [
-      {
-        kind: 'single_user_local' as const,
-        mode: 'single_user' as const,
-        tokenPresent: true,
-        role: 'worker' as const,
-        canTokenAdmin: false,
-        canTokenRead: true,
-        workspaceId: 'default',
-        authMethods: AUTH_METHODS,
-      },
-      {
-        kind: 'single_user_local' as const,
-        mode: 'single_user' as const,
-        tokenPresent: false,
-        role: 'admin' as const,
-        canTokenAdmin: false,
-        canTokenRead: false,
-        workspaceId: 'default',
-        authMethods: AUTH_METHODS,
-      },
-    ]) {
-      authSession.value = suSession
-      const suDigestCmd = buildPaletteCommands(suSession).find((c) => c.id === 'action:operator-snapshot-check')!
-      expect(Boolean(suDigestCmd.locked)).toBe(false)
-      await suDigestCmd.run()
-    }
-    expect(seenUrls.filter((u) => u === '/api/v1/operator/digest')).toHaveLength(2)
+    const adminSession = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    authSession.value = adminSession
+    const adminDigestCmd = buildPaletteCommands(adminSession).find((c) => c.id === 'action:operator-snapshot-check')!
+    expect(Boolean(adminDigestCmd.locked)).toBe(false)
+    await adminDigestCmd.run()
+    expect(seenUrls.filter((u) => u === '/api/v1/operator/digest')).toHaveLength(1)
 
-    // Single-user Player cannot access operator/digest, runtime-defaults, or refreshPendingHitl
+    // Player cannot access operator/digest, PATs, runtime-defaults, or refreshPendingHitl
     seenUrls.length = 0
-    const playerSession = {
-      kind: 'single_user_local' as const,
-      mode: 'single_user' as const,
-      tokenPresent: true,
-      role: 'player' as const,
-      canTokenAdmin: false,
-      canTokenRead: false,
-      workspaceId: 'default',
-      authMethods: AUTH_METHODS,
-    }
+    const playerSession = makePlayerSession()
     authSession.value = playerSession
     const playerCmds = buildPaletteCommands(playerSession)
     expect(playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.locked).toBe(true)
+    expect(playerCmds.find((c) => c.id === 'account:pats')!.locked).toBe(true)
     expect(playerCmds.find((c) => c.id === 'action:refresh-hitl')).toBeUndefined()
     expect(playerCmds.find((c) => c.id === 'action:runtime-defaults-check')).toBeUndefined()
     await playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.run()
@@ -1670,23 +1558,14 @@ describe('Proposal A+ Shell components', () => {
     }
   })
 
-  it('gates player sessions in Quick-Peek, TopBar, and CommandPalette and recomputes palette on single-user capability updates', async () => {
+  it('gates player sessions in Quick-Peek, TopBar, and CommandPalette and recomputes palette on role updates', async () => {
     const requestedUrls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       requestedUrls.push(String(input))
       return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
     }))
     try {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        role: 'player',
-        canTokenAdmin: false,
-        canTokenRead: false,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makePlayerSession()
       hitlSourceStatus.value = {
         ...hitlSourceStatus.value,
         approvals: { kind: 'failed', message: 'stale' },
@@ -1701,7 +1580,7 @@ describe('Proposal A+ Shell components', () => {
       expect(container.querySelector('[data-testid="inbox-pill"]')?.textContent).not.toContain('?')
       expect(buildPaletteCommands(authSession.value).some((c) => c.id === 'action:queue-context')).toBe(false)
 
-      // CommandPalette useMemo must recompute when single_user_local role/capabilities change in place
+      // CommandPalette useMemo must recompute when signed_in role changes
       commandPaletteOpen.value = true
       await act(async () => {
         render(h(CommandPalette, {}), container)
@@ -1712,16 +1591,7 @@ describe('Proposal A+ Shell components', () => {
       })
       expect(container.textContent).not.toContain('Toggle Queue & Context Quick-Peek')
 
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        role: 'admin',
-        canTokenAdmin: true,
-        canTokenRead: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
       await act(async () => {
         render(h(CommandPalette, {}), container)
       })
@@ -1733,16 +1603,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('carries over unsettled in-flight HITL sources when a scoped refresh aborts an earlier refresh', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     let firstApprovalsPending = true
     const fetchedUrls: string[] = []
     let releaseFirstApprovals: () => void = () => {}
@@ -1836,14 +1697,7 @@ describe('Proposal A+ Shell components', () => {
     })
 
     it('shows both source identities and lights the drift dot when the server reports a mismatched pair', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
-      setSingleUserToken('test-bearer-token')
+      authSession.value = makeSignedInSession({ role: 'admin' })
       const healthInits: RequestInit[] = []
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
@@ -1858,9 +1712,9 @@ describe('Proposal A+ Shell components', () => {
 
       const provBtn = await openProvenancePopover()
 
-      // The probe goes through the API client, so the session credential travels with it.
+      // The probe goes through the API client with same-origin session cookies.
       expect(healthInits).toHaveLength(1)
-      expect((healthInits[0]?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer test-bearer-token')
+      expect(healthInits[0]?.credentials).toBe('same-origin')
       expect(buildConnectionInfo.value).toMatchObject({
         version: '0.83.21',
         serverSourceIdentity: SERVER_IDENTITY,
@@ -1877,13 +1731,7 @@ describe('Proposal A+ Shell components', () => {
     })
 
     it('shows both builds without the drift dot when the server reports the pair as ok', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedInSession({ role: 'admin' })
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
         String(input) === '/health'
           ? healthJson({
@@ -1912,13 +1760,7 @@ describe('Proposal A+ Shell components', () => {
     })
 
     it('does not compare the two identities itself: an ok status lights nothing even when they differ', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedInSession({ role: 'admin' })
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
         String(input) === '/health'
           ? healthJson({
@@ -1957,13 +1799,7 @@ describe('Proposal A+ Shell components', () => {
     })
 
     it('forgets what the earlier credential read when the session epoch changes', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedInSession({ role: 'admin' })
       let surface: Record<string, unknown> = {
         status: 'mismatched',
         binary_source_identity: SERVER_IDENTITY,
@@ -2004,13 +1840,7 @@ describe('Proposal A+ Shell components', () => {
     })
 
     it('keeps nothing of the earlier reading while the read for the new epoch is pending, nor after it fails', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedInSession({ role: 'admin' })
       let rejectHealth: ((reason: unknown) => void) | null = null
       let healthReads = 0
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -2059,13 +1889,7 @@ describe('Proposal A+ Shell components', () => {
     })
 
     it('forgets the reading when the session can no longer read the server', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedInSession({ role: 'admin' })
       const stopObserving = installShellObservers()
       try {
         buildConnectionInfo.value = {
@@ -2077,12 +1901,7 @@ describe('Proposal A+ Shell components', () => {
           checkedAt: 1,
         }
         await act(async () => {
-          authSession.value = {
-            kind: 'single_user_auth_required',
-            mode: 'single_user',
-            authMethods: AUTH_METHODS,
-            reason: 'token required',
-          }
+          authSession.value = makeSignedOutSession()
         })
         expect(buildConnectionInfo.value).toEqual({
           version: null,
@@ -2095,16 +1914,8 @@ describe('Proposal A+ Shell components', () => {
       } finally { stopObserving() }
     })
 
-    it('discards a delayed build reply after a same-epoch shell credential refusal', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
-      setSingleUserToken('existing-bearer-token')
-      const epoch = sessionEpoch.peek()
+    it('discards a delayed build reply after a same-epoch session refusal', async () => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
       let resolveHealth: ((response: Response) => void) | undefined
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
         String(input) === '/health'
@@ -2119,8 +1930,7 @@ describe('Proposal A+ Shell components', () => {
             ? healthJson()
             : hitlJson({ error: 'authorization required' }, 401),
         })
-        expect(session.kind).toBe('single_user_auth_required')
-        expect(sessionEpoch.peek()).toBe(epoch)
+        expect(session.kind).toBe('account_changed')
         resolveHealth?.(healthJson({
           status: 'mismatched',
           binary_source_identity: SERVER_IDENTITY,
@@ -2136,14 +1946,7 @@ describe('Proposal A+ Shell components', () => {
     })
 
     it('keeps the newer credentialed build probe when an earlier reply arrives late', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
-      setSingleUserToken('existing-bearer-token')
+      authSession.value = makeSignedInSession({ role: 'admin' })
       const replies: ((response: Response) => void)[] = []
       vi.stubGlobal('fetch', vi.fn(async () =>
         new Promise<Response>((resolve) => { replies.push(resolve) })))
@@ -2166,16 +1969,8 @@ describe('Proposal A+ Shell components', () => {
       }
     })
 
-    it('keeps only the public version through repeated shell failures with a retained bearer', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
-      setSingleUserToken('existing-bearer-token')
-      const epoch = sessionEpoch.peek()
+    it('keeps only the public version through repeated bootstrap failures', async () => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
       const healthInits: RequestInit[] = []
       const surface = {
         status: 'mismatched',
@@ -2186,13 +1981,12 @@ describe('Proposal A+ Shell components', () => {
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
         healthInits.push(init ?? {})
-        if (new Headers(init?.headers).has('authorization')) {
+        if (init?.credentials === 'same-origin') {
           return new Promise<Response>((resolve) => { resolveOldHealth = resolve })
         }
-        // A public loopback probe can still include the surface in non-strict mode.
         return healthJson(surface)
       }))
-      const readUnavailableShell = () => bootstrapAuthSession({
+      const readUnavailableSession = () => bootstrapAuthSession({
         fetchImpl: async (input) => String(input) === '/health'
           ? healthJson()
           : hitlJson({ error: 'temporarily unavailable' }, 503),
@@ -2201,10 +1995,8 @@ describe('Proposal A+ Shell components', () => {
       const oldProbe = probeBuildConnectionInfo({ force: true })
       try {
         await waitFor(() => expect(resolveOldHealth).toBeDefined())
-        const session = await readUnavailableShell()
+        const session = await readUnavailableSession()
         expect(session.kind).toBe('unavailable')
-        expect(sessionEpoch.peek()).toBe(epoch)
-        expect(getSingleUserToken()).toBe('existing-bearer-token')
 
         await act(async () => { render(h(TopBar, {}), container) })
         const provBtn = container.querySelector('[data-testid="provenance-pill"]') as HTMLButtonElement
@@ -2216,13 +2008,12 @@ describe('Proposal A+ Shell components', () => {
         await waitFor(() => expect(popoverRow('Server Version').value).toBe('0.83.21'))
         expect(healthInits).toHaveLength(2)
         expect(healthInits[0]?.signal?.aborted).toBe(true)
-        expect(new Headers(healthInits[1]?.headers).has('authorization')).toBe(false)
         expect(healthInits[1]?.credentials).toBe('omit')
         expect(popoverRow('Server Build').value).toBe('미보고')
         expect(popoverRow('Bundle Build').value).toBe('미보고')
         expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
 
-        await act(async () => { await readUnavailableShell() })
+        await act(async () => { await readUnavailableSession() })
         expect(popoverRow('Server Version').value).toBe('0.83.21')
         expect(popoverRow('Server Build').value).toBe('미보고')
         expect(healthInits).toHaveLength(2)
@@ -2232,22 +2023,13 @@ describe('Proposal A+ Shell components', () => {
       }
     })
 
-    it('refreshes the open build popover when member access recovers in the same epoch', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
-      setSingleUserToken('existing-bearer-token')
-      const epoch = sessionEpoch.peek()
-      const healthAuthorizations: (string | null)[] = []
+    it('refreshes the open build popover when member access recovers', async () => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      const healthCredentials: (RequestCredentials | undefined)[] = []
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
-        const authorization = new Headers(init?.headers).get('authorization')
-        healthAuthorizations.push(authorization)
-        return authorization === 'Bearer existing-bearer-token'
+        healthCredentials.push(init?.credentials)
+        return init?.credentials === 'same-origin'
           ? healthJson({
               status: 'mismatched',
               binary_source_identity: SERVER_IDENTITY,
@@ -2268,29 +2050,30 @@ describe('Proposal A+ Shell components', () => {
 
         await act(async () => {
           const session = await bootstrapAuthSession({
-            fetchImpl: async (input) => String(input) === '/health'
-              ? healthJson()
-              : hitlJson({ auth: { enabled: true, require_token: true, token_valid: true, effective_role: 'worker' } }),
+            fetchImpl: async (input) => {
+              const url = String(input)
+              if (url === '/health') return healthJson()
+              if (url === '/auth/session') {
+                return hitlJson({ user_id: 'acct-admin-1', csrf_token: 'csrf-1', expires_at_ms: 1_900_000_000_000 })
+              }
+              if (url === '/api/v1/auth/whoami') {
+                return hitlJson({ principal: { kind: 'human', id: 'acct-admin-1' }, role: 'worker' })
+              }
+              return hitlJson({ error: 'unexpected' }, 500)
+            },
           })
-          expect(session.kind).toBe('single_user_local')
+          expect(session.kind).toBe('signed_in')
         })
-        expect(sessionEpoch.peek()).toBe(epoch)
         await waitFor(() => expect(popoverRow('Server Build').value).toBe('d5ca3fa9b3 clean'))
         expect(popoverRow('Bundle Build').value).toBe('0123456789 modified')
         expect(provBtn.getAttribute('aria-expanded')).toBe('true')
         expect(container.querySelector('.ap-prov-mismatch')).not.toBeNull()
-        expect(healthAuthorizations).toEqual([null, 'Bearer existing-bearer-token'])
+        expect(healthCredentials).toEqual(['omit', 'same-origin'])
       } finally { stopObserving() }
     })
 
     it('keeps identities and status null but keeps the version when the /health read is anonymous', async () => {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: false,
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedOutSession()
       const healthInits: RequestInit[] = []
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
@@ -2301,7 +2084,7 @@ describe('Proposal A+ Shell components', () => {
       const provBtn = await openProvenancePopover()
 
       expect(healthInits).toHaveLength(1)
-      expect((healthInits[0]?.headers as Record<string, string> | undefined)?.Authorization).toBeUndefined()
+      expect(healthInits[0]?.credentials).toBe('omit')
       expect(buildConnectionInfo.value).toMatchObject({
         version: '0.83.21',
         serverSourceIdentity: null,
@@ -2320,14 +2103,20 @@ describe('Proposal A+ Shell components', () => {
     it('falls back to the bootstrap /health payload for the version when the next read fails on the network', async () => {
       let healthReads = 0
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
-        healthReads += 1
-        if (healthReads > 1) throw new TypeError('Failed to fetch')
-        return healthJson()
+        const url = String(input)
+        if (url === '/health') {
+          healthReads += 1
+          if (healthReads > 1) throw new TypeError('Failed to fetch')
+          return healthJson()
+        }
+        if (url === '/auth/session') {
+          return hitlJson({ error: 'unauthorized' }, 401)
+        }
+        return hitlJson({ error: 'unexpected' }, 500)
       }))
 
       await act(async () => {
-        await bootstrapAuthSession({ probeShell: false })
+        await bootstrapAuthSession()
       })
       await act(async () => {
         await probeBuildConnectionInfo()
@@ -2346,18 +2135,27 @@ describe('Proposal A+ Shell components', () => {
     it('does not read /health again when the bootstrap payload already carries dashboard_surface', async () => {
       let healthReads = 0
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
-        healthReads += 1
-        return healthJson({
-          schema: 'masc.dashboard_surface.v1',
-          status: 'ok',
-          binary_source_identity: SERVER_IDENTITY,
-          dashboard_source_identity: SERVER_IDENTITY,
-        })
+        const url = String(input)
+        if (url === '/health') {
+          healthReads += 1
+          return healthJson({
+            schema: 'masc.dashboard_surface.v1',
+            status: 'ok',
+            binary_source_identity: SERVER_IDENTITY,
+            dashboard_source_identity: SERVER_IDENTITY,
+          })
+        }
+        if (url === '/auth/session') {
+          return hitlJson({ user_id: 'acct-admin-1', csrf_token: 'csrf-1', expires_at_ms: 1_900_000_000_000 })
+        }
+        if (url === '/api/v1/auth/whoami') {
+          return hitlJson({ principal: { kind: 'human', id: 'acct-admin-1' }, role: 'admin' })
+        }
+        return hitlJson({ error: 'unexpected' }, 500)
       }))
 
       await act(async () => {
-        await bootstrapAuthSession({ probeShell: false })
+        await bootstrapAuthSession()
       })
       await act(async () => {
         await probeBuildConnectionInfo()

@@ -42,9 +42,7 @@ import {
 
 export function FastApprovalStrip(): VNode | null {
   const session = authSession.value
-  // POST /api/v1/keepers/tool-approval uses Tool_actor CanAdmin (succeeds on loopback
-  // even when auth_enabled=false), symmetric with submitFastToolApproval.
-  const canApproveTools = session.kind === 'single_user_local' && canAccessAdmin(session)
+  const canApproveTools = canAccessAdmin(session)
   const approvals = pendingApprovals.value
   const asks = pendingAsks.value
   const gates = pendingGateApprovals.value
@@ -89,8 +87,8 @@ export function FastApprovalStrip(): VNode | null {
 
   const submitDecision = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || !canAccessAdmin(cur)) {
-      pushShellToast('도구 승인 결정은 호스트 운영자 관리자 세션에서만 실행할 수 있습니다.', 'info')
+    if (!canAccessAdmin(cur)) {
+      pushShellToast('도구 승인 결정은 관리자 세션에서만 실행할 수 있습니다.', 'info')
       return
     }
     const approvalId = approval.approvalId
@@ -140,7 +138,7 @@ export function FastApprovalStrip(): VNode | null {
 
       // Respect RBAC + TargetLockedAction epoch, revision & workspace fence before firing keyboard action
       const curSession = authSession.peek()
-      if (curSession.kind !== 'single_user_local' || !canAccessAdmin(curSession)) return
+      if (!canAccessAdmin(curSession)) return
       const epochLocked = sessionEpoch.peek() !== capturedEpoch
       const wsLocked = activeWorkspaceId.peek() !== headApproval.workspaceId
       const revisionLocked = lockedRevision !== null && headApproval.revision !== lockedRevision
@@ -170,7 +168,6 @@ export function FastApprovalStrip(): VNode | null {
   // 0px when genuinely clear with all inbox HITL sources observed.
   if (!headApproval && !headAsk && !headGate && !headGoalConfirm) {
     if (!canAccessMemberWorkspace(session) || inboxUnchecked.length === 0) return null
-    const allUnbridged = inboxUnchecked.every((u) => u.state.kind === 'unbridged')
     const detailText = inboxUnchecked
       .map((source) => `${source.label}(${uncheckedHitlStatusLabel(source.state)})`)
       .join(' · ')
@@ -186,7 +183,7 @@ export function FastApprovalStrip(): VNode | null {
           <div class="ap-fast-summary">
             <span class="ap-fast-pill">HITL · ${countTag}</span>
             <span class="ap-fast-question">
-              ${allUnbridged ? '멀티 계정 미지원 소스: ' : '미확인 소스: '}${detailText}
+              미확인 소스: ${detailText}
             </span>
           </div>
           <div class="ap-fast-actions">

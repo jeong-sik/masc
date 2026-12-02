@@ -142,10 +142,13 @@ describe('Shared HITL wire decoders (SSOT)', () => {
     resetAuthStateForTests()
     resetShellStateForTests()
     authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
+      kind: 'signed_in',
+      accountId: 'acct-admin-1',
+      email: null,
+      displayName: 'Operator',
+      role: 'admin',
+      csrfToken: 'csrf-hitl-1',
+      authMethods: { google: false, github: false, local_operator: true },
       workspaceId: 'default',
     }
     const malformedGateFetch = vi.fn(async (input: RequestInfo | URL) => {

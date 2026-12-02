@@ -75,10 +75,12 @@ describe('reading the people of the server', () => {
       readIdentity({ provider: 'github', user_id: Number.MAX_SAFE_INTEGER }),
       readIdentity({ provider: 'google', sub: longest }),
       readIdentity({ provider: 'google', sub: '!~' }),
+      readIdentity({ provider: 'local_operator' }),
     ]).toEqual([
       { provider: 'github', userId: Number.MAX_SAFE_INTEGER },
       { provider: 'google', sub: longest },
       { provider: 'google', sub: '!~' },
+      { provider: 'local_operator' },
     ])
   })
 
@@ -95,10 +97,11 @@ describe('reading the people of the server', () => {
       readIdentity({ provider: 'google', sub: '하나' }),
       readIdentity({ sub: 's', provider: 'google' }),
       readIdentity({ provider: 'google', sub: 's', extra: true }),
+      readIdentity({ provider: 'local_operator', extra: true }),
       readIdentity({ provider: '' }),
       readIdentity({ provider: 7 }),
       readIdentity('github'),
-    ]).toEqual(Array.from({ length: 14 }, () => null))
+    ]).toEqual(Array.from({ length: 15 }, () => null))
   })
 
   it('does not read a list with a person that is not what the route promises', () => {
@@ -302,5 +305,12 @@ describe('the members panel', () => {
       seen.push(line() === firstLine)
     }
     expect(seen).toEqual([true, true, true])
+  })
+
+  it('renders local_operator members cleanly in the members panel', () => {
+    const container = panelOf(showing(readView([
+      member('usr_local', { identity: { provider: 'local_operator' }, role: 'admin' }),
+    ])))
+    expect(container.querySelector('.row-title')?.textContent).toBe('로컬 운영자')
   })
 })

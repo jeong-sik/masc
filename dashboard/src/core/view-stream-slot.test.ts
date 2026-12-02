@@ -7,8 +7,8 @@ import {
   bootstrapAuthSession,
   bumpSessionEpoch,
   resetAuthStateForTests,
-  setSingleUserToken,
 } from './auth'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import {
   extractObserverTopics,
   getObserverSseInstanceId,
@@ -164,13 +164,7 @@ describe('core/observer & core/time-window', () => {
   })
 
   it('refreshes a published Dashboard observation without reloading Fleet slots for preview frames', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const gate = vi.fn(async () => ok('gate snapshot'))
     const fleet = vi.fn(async () => ok('fleet slots'))
     const gateRead = () => resourceCache.fetch('gate:queue', gate, { topics: ['gate'], reason: 'sse' })
@@ -192,32 +186,17 @@ describe('core/observer & core/time-window', () => {
     expect({ gateReads: gate.mock.calls.length, fleetReads: fleet.mock.calls.length }).toEqual({ gateReads: 3, fleetReads: 2 })
   })
 
-  it('selects /api/v1/auth/events in multi_account and /mcp?sse_kind=observer in single_user', () => {
-    const multi = resolveObserverEndpoint({
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'a1',
-      email: null,
-      displayName: 'A1',
-      role: 'admin',
-      csrfToken: 'csrf-1',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    })
-    expect(multi?.url).toBe('/api/v1/auth/events')
-    expect(multi?.headers.Authorization).toBeUndefined()
+  it('selects /api/v1/auth/events for Admin and Worker and denies Player and signed-out sessions', () => {
+    const adminEndpoint = resolveObserverEndpoint(makeSignedInSession({ role: 'admin' }))
+    expect(adminEndpoint?.url).toBe('/api/v1/auth/events')
+    expect(adminEndpoint?.headers.Authorization).toBeUndefined()
 
-    setSingleUserToken('single-val-2')
-    const single = resolveObserverEndpoint({
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    })
-    expect(single?.url).toBe('/mcp?sse_kind=observer')
-    expect(single?.headers.Authorization).toBe('Bearer single-val-2')
+    const workerEndpoint = resolveObserverEndpoint(makeSignedInSession({ role: 'worker' }))
+    expect(workerEndpoint?.url).toBe('/api/v1/auth/events')
+    expect(workerEndpoint?.headers.Authorization).toBeUndefined()
+
+    expect(resolveObserverEndpoint(makePlayerSession())).toBeNull()
+    expect(resolveObserverEndpoint(makeSignedOutSession())).toBeNull()
   })
 
   it('parses SSE frames and transitions provenance to STREAM_GAP on observer_resync_required', async () => {
@@ -306,49 +285,36 @@ describe('core/observer & core/time-window', () => {
     expect(syncSpy).toHaveBeenCalledWith(CROSSHAIR_SYNC_KEY)
   })
 
-  it.each(['single_user', 'multi_account'] as const)(
-    'resumes %s with the issuing instance and rejects an unscoped response before dispatch',
-    async mode => {
-      const common = { authMethods: { google: false, github: false, dev_token: false }, workspaceId: 'default' }
-      authSession.value = mode === 'single_user'
-        ? { ...common, kind: 'single_user_local', mode, tokenPresent: true }
-        : {
-          ...common, kind: 'multi_account_signed_in', mode, accountId: 'a1', role: 'admin',
-          email: null, displayName: 'A1', csrfToken: 'csrf-1', readsSharedSource: false,
-        }
-      const requests: Headers[] = []
-      const frames = vi.fn()
-      const unsubscribe = subscribeObserverFrames(frames)
-      const connect = (headers: HeadersInit, id: number) => startObserverStream({
-        fetchImpl: async (_url, init) => {
-          requests.push(new Headers(init?.headers))
-          return new Response(`id: ${id}\ndata: {}\n\n`, { headers })
-        },
-        autoReconnect: false,
-      })
-      try {
-        await connect(observerHeaders, 1)
-        await connect({ ...observerHeaders, 'x-masc-sse-replay': 'resumed' }, 2)
-        expect(observerLastEventId.value).toBe('2')
-        await connect({ 'Content-Type': 'text/event-stream' }, 3)
-        expect(requests.map(h => [h.get('Last-Event-ID'), h.get(OBSERVER_INSTANCE_HEADER)])).toEqual([
-          [null, null], ['1', 'test-observer'], ['2', 'test-observer'],
-        ])
-        expect(frames).toHaveBeenCalledTimes(2)
-        expect(observerLastEventId.value).toBeNull()
-        expect(viewProvenance.value).toBe('STREAM_GAP')
-      } finally {
-        unsubscribe()
-      }
-    },
-  )
+  it('resumes /api/v1/auth/events with its issuing instance and rejects an unscoped response before dispatch', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const requests: Headers[] = []
+    const frames = vi.fn()
+    const unsubscribe = subscribeObserverFrames(frames)
+    const connect = (headers: HeadersInit, id: number) => startObserverStream({
+      fetchImpl: async (_url, init) => {
+        requests.push(new Headers(init?.headers))
+        return new Response(`id: ${id}\ndata: {}\n\n`, { headers })
+      },
+      autoReconnect: false,
+    })
+    try {
+      await connect(observerHeaders, 1)
+      await connect({ ...observerHeaders, 'x-masc-sse-replay': 'resumed' }, 2)
+      expect(observerLastEventId.value).toBe('2')
+      await connect({ 'Content-Type': 'text/event-stream' }, 3)
+      expect(requests.map(h => [h.get('Last-Event-ID'), h.get(OBSERVER_INSTANCE_HEADER)])).toEqual([
+        [null, null], ['1', 'test-observer'], ['2', 'test-observer'],
+      ])
+      expect(frames).toHaveBeenCalledTimes(2)
+      expect(observerLastEventId.value).toBeNull()
+      expect(viewProvenance.value).toBe('STREAM_GAP')
+    } finally {
+      unsubscribe()
+    }
+  })
 
   it('starts a fresh observer after switching accounts even when the same server instance serves both', async () => {
-    const session = {
-      kind: 'multi_account_signed_in', mode: 'multi_account', accountId: 'first', role: 'worker',
-      authMethods: { google: true, github: false, dev_token: false }, workspaceId: 'default',
-      email: null, displayName: 'First', csrfToken: 'csrf-1', readsSharedSource: false,
-    } as const
+    const session = makeSignedInSession({ accountId: 'first', role: 'worker', displayName: 'First', csrfToken: 'csrf-1' })
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
       new Response('id: 41\ndata: {}\n\n', { headers: observerHeaders }))
     authSession.value = session
@@ -375,7 +341,7 @@ describe('core/observer & core/time-window', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(stream, {
           status: 200,
           headers: {
@@ -387,14 +353,7 @@ describe('core/observer & core/time-window', () => {
       throw new Error(`unexpected ${url}`)
     })
 
-    setSingleUserToken('tok-obs-1')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const streamPromise = startObserverStream({
       fetchImpl: fetchMock as unknown as typeof fetch,
       autoReconnect: false,
@@ -478,13 +437,7 @@ describe('core/observer & core/time-window', () => {
       })
     })
 
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     await startObserverStream({
       fetchImpl: fetchMock as unknown as typeof fetch,
       reconnectBaseDelayMs: 15,
@@ -499,10 +452,7 @@ describe('core/observer & core/time-window', () => {
   })
 
   it('retries a malformed first observer handshake with no cursor', async () => {
-    authSession.value = {
-      kind: 'single_user_local', mode: 'single_user', tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false }, workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response('', { headers: { 'Content-Type': 'text/event-stream' } }))
       .mockResolvedValueOnce(new Response(new ReadableStream(), { headers: observerHeaders }))
@@ -523,10 +473,7 @@ describe('core/observer & core/time-window', () => {
   })
 
   it('keeps a server retry floor beyond a single browser timer and cancels it on epoch change', async () => {
-    authSession.value = {
-      kind: 'single_user_local', mode: 'single_user', tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false }, workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response('retry: 2147483650\n\n', { headers: observerHeaders }))
     vi.useFakeTimers()
@@ -547,13 +494,7 @@ describe('core/observer & core/time-window', () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response('retry: 3000\n\n', { headers: observerHeaders }))
       .mockImplementation(async () => new Response(null, { status: 503 }))
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
 
     vi.useFakeTimers()
     try {
@@ -653,13 +594,7 @@ describe('core/observer & core/time-window', () => {
     const stalledStream = new ReadableStream<Uint8Array>({
       start() { /* intentionally never emits or closes */ },
     })
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     await startObserverStream({
       fetchImpl: vi.fn(async () => new Response(stalledStream, {
         status: 200,
@@ -684,13 +619,7 @@ describe('core/observer & core/time-window', () => {
   })
 
   it('batches SSE burst frames into one signal flush and prevents same-topic refetch abort storms', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     let fetchCount = 0
     let abortedCount = 0
     const loader = (sig: AbortSignal) => {

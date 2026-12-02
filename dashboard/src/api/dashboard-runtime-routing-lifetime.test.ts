@@ -1,13 +1,10 @@
 import { createHash } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   patchRuntimeLane, patchRuntimeRouting,
   type RuntimeTomlRequestOptions,
 } from './dashboard-runtime'
-import { ensureDevToken } from './dev-token'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
-
-vi.mock('./dev-token', () => ({ ensureDevToken: vi.fn(async () => undefined) }))
 
 const source = '# routing receipt fixture\n'
 const revision = createHash('sha256').update('runtime_config_source\0' + source).digest('hex')
@@ -28,12 +25,6 @@ const requests = [
   }, options), body: { lane: 'fixture.lane', action: 'set', runtime_ids: ['fixture.primary'], expected_source_revision: revision } },
 ]
 
-function holdToken() {
-  let release!: () => void
-  vi.mocked(ensureDevToken).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
-  return () => release()
-}
-
 function reply() {
   const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(receipt), {
     status: 200, headers: { 'Content-Type': 'application/json' },
@@ -42,38 +33,29 @@ function reply() {
   return fetchMock
 }
 
-beforeEach(() => { vi.mocked(ensureDevToken).mockReset().mockResolvedValue(undefined) })
 afterEach(() => { vi.unstubAllGlobals() })
 
 for (const request of requests) {
   describe(request.name, () => {
     it.each(['unknown workspace', 'A-B-A connection replacement'] as const)(
-      'does not dispatch if authority changes during token preparation: %s', async transition => {
-        const release = holdToken(), fetchMock = reply()
+      'does not dispatch if authority is withdrawn before dispatch: %s', async transition => {
+        const fetchMock = reply()
         const admitted = { workspaceRoot: '/fixture/A' }
         let current: typeof admitted | null = admitted
         const withdrawn = new Error('request authority withdrawn')
-        const beforeDispatch = vi.fn(() => { if (current !== admitted) throw withdrawn })
-        const pending = request.invoke({ beforeDispatch })
-        const rejected = expect(pending).rejects.toBe(withdrawn)
-        expect(beforeDispatch).not.toHaveBeenCalled()
-        expect(fetchMock).not.toHaveBeenCalled()
         if (transition === 'unknown workspace') current = null
         else { current = { workspaceRoot: '/fixture/B' }; current = { workspaceRoot: '/fixture/A' } }
-        release()
-        await rejected
+        const beforeDispatch = vi.fn(() => { if (current !== admitted) throw withdrawn })
+        await expect(request.invoke({ beforeDispatch })).rejects.toBe(withdrawn)
         expect(beforeDispatch).toHaveBeenCalledTimes(1)
         expect(fetchMock).not.toHaveBeenCalled()
       },
     )
 
-    it('checks current authority after token preparation and before sending the unchanged wire request', async () => {
-      const release = holdToken(), fetchMock = reply()
+    it('checks current authority before sending the unchanged wire request', async () => {
+      const fetchMock = reply()
       const beforeDispatch = vi.fn(() => { expect(fetchMock).not.toHaveBeenCalled() })
-      const pending = request.invoke({ beforeDispatch })
-      expect(beforeDispatch).not.toHaveBeenCalled()
-      release()
-      await expect(pending).resolves.toMatchObject({ state: 'committed', commit: receipt.commit })
+      await expect(request.invoke({ beforeDispatch })).resolves.toMatchObject({ state: 'committed', commit: receipt.commit })
       expect(beforeDispatch).toHaveBeenCalledTimes(1)
       expect(fetchMock).toHaveBeenCalledTimes(1)
       const [path, init] = fetchMock.mock.calls[0]!

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { observerHeaders } from '../../../fixtures/observer/headers'
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { html } from 'htm/preact'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import {
   makePlayerSession,

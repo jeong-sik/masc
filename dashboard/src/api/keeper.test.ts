@@ -51,7 +51,6 @@ import {
   shutdownKeeper as shutdownKeeperFromLifecycle,
   wakeKeeper as wakeKeeperFromLifecycle,
 } from './keeper-lifecycle'
-import { resetDevTokenBootstrap } from './dev-token'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 
 afterEach(() => {
@@ -69,7 +68,6 @@ afterEach(() => {
   } catch {
     // Ignore storage cleanup failures in the test environment.
   }
-  resetDevTokenBootstrap()
 })
 
 describe('keeper API module split compatibility', () => {
@@ -295,20 +293,13 @@ describe('fetchKeeperChatHistory aggregate decoding', () => {
 })
 
 describe('streamKeeperMessage', () => {
-  const devTokenResponse = () => new Response(
-    JSON.stringify({ token: 'test-dev-token', actor: 'dashboard', role: 'admin' }),
-    { status: 200, headers: { 'Content-Type': 'application/json' } },
-  )
-
   it('posts direct reply mode to the keeper chat stream endpoint', async () => {
     window.history.replaceState({}, '', '/?agent=dashboard-eager-manta%E3%85%8A')
 
-    const fetchMock = vi.fn((url: string) => url === '/api/v1/dashboard/dev-token'
-      ? Promise.resolve(devTokenResponse())
-      : Promise.resolve(new Response('data: {"type":"RUN_FINISHED","runId":"fixture-run","threadId":"keeper:fixture","timestamp":0,"outcome":{"type":"success"}}\n\n', {
-        status: 200,
-        headers: { 'Content-Type': 'text/event-stream' },
-      })))
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('data: {"type":"RUN_FINISHED","runId":"fixture-run","threadId":"keeper:fixture","timestamp":0,"outcome":{"type":"success"}}\n\n', {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    })))
     vi.stubGlobal('fetch', fetchMock)
 
     const events: string[] = []
@@ -319,8 +310,6 @@ describe('streamKeeperMessage', () => {
       },
     })
 
-    // A selected operator without a token is not given the local dashboard
-    // credential, so the stream request is the only call.
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     const headers = init.headers as Record<string, string>
@@ -336,10 +325,6 @@ describe('streamKeeperMessage', () => {
   })
 
   it('delivers server-shaped frames the decoder must not drop', async () => {
-    // The checkpoint is the exact projection of a journaled
-    // continuation_checkpoint row: the server sends an empty message on every
-    // checkpoint turn. The unknown CUSTOM name stands for an event a newer
-    // server adds before this build learns it.
     const frames = [
       {
         type: 'CUSTOM', timestamp: 1791696157730, name: 'KEEPER_FUTURE_EVENT', value: { anything: true },
@@ -353,9 +338,7 @@ describe('streamKeeperMessage', () => {
       { type: 'RUN_FINISHED', runId: 'keeper-operation-run-kmsg-stream-frames', threadId: 'keeper:code-reviewer', timestamp: 1791696157800, outcome: { type: 'success' } },
     ]
     const body = frames.map(frame => `data: ${JSON.stringify(frame)}\r\r`).join('')
-    vi.stubGlobal('fetch', vi.fn((url: string) => url === '/api/v1/dashboard/dev-token'
-      ? Promise.resolve(devTokenResponse())
-      : Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))))
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))))
     const names: string[] = []
     const decodeErrors: string[] = []
     const outcome = await streamKeeperMessage('sangsu', 'ping', {
@@ -378,12 +361,10 @@ describe('streamKeeperMessage', () => {
   })
 
   it('forwards copilot context fields to the stream endpoint', async () => {
-    const fetchMock = vi.fn((url: string) => url === '/api/v1/dashboard/dev-token'
-      ? Promise.resolve(devTokenResponse())
-      : Promise.resolve(new Response('data: {"type":"RUN_FINISHED","runId":"fixture-run","threadId":"keeper:fixture","timestamp":0,"outcome":{"type":"success"}}\n\n', {
-        status: 200,
-        headers: { 'Content-Type': 'text/event-stream' },
-      })))
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('data: {"type":"RUN_FINISHED","runId":"fixture-run","threadId":"keeper:fixture","timestamp":0,"outcome":{"type":"success"}}\n\n', {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    })))
     vi.stubGlobal('fetch', fetchMock)
 
     const events: string[] = []
@@ -403,8 +384,8 @@ describe('streamKeeperMessage', () => {
       },
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(JSON.parse(String(init.body))).toEqual({
       request_id: 'kmsg-stream-copilot',
       name: 'sangsu',
@@ -423,12 +404,10 @@ describe('streamKeeperMessage', () => {
   })
 
   it('forwards semantic user blocks separately from attachment payloads', async () => {
-    const fetchMock = vi.fn((url: string) => url === '/api/v1/dashboard/dev-token'
-      ? Promise.resolve(devTokenResponse())
-      : Promise.resolve(new Response('data: {"type":"RUN_FINISHED","runId":"fixture-run","threadId":"keeper:fixture","timestamp":0,"outcome":{"type":"success"}}\n\n', {
-        status: 200,
-        headers: { 'Content-Type': 'text/event-stream' },
-      })))
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('data: {"type":"RUN_FINISHED","runId":"fixture-run","threadId":"keeper:fixture","timestamp":0,"outcome":{"type":"success"}}\n\n', {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    })))
     vi.stubGlobal('fetch', fetchMock)
 
     await streamKeeperMessage('sangsu', 'describe this', {
@@ -456,7 +435,7 @@ describe('streamKeeperMessage', () => {
       ],
     })
 
-    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(JSON.parse(String(init.body))).toMatchObject({
       name: 'sangsu',
       message: 'describe this',
@@ -483,91 +462,7 @@ describe('streamKeeperMessage', () => {
     })
   })
 
-  const stubStaleToken = () => {
-    window.sessionStorage.setItem('masc_bearer_token', 'stale-token')
-    window.sessionStorage.setItem(
-      'masc_bearer_token_meta',
-      JSON.stringify({ source: 'dev', actor: 'dashboard', role: 'worker' }),
-    )
-  }
-
-  const stubStreamRetryFetch = (first401Body: unknown) => {
-    let chatAttempts = 0
-    const fetchMock = vi.fn((url: string, _init?: RequestInit) => {
-      if (url === '/api/v1/keepers/chat/stream') {
-        chatAttempts += 1
-        if (chatAttempts === 1) {
-          return Promise.resolve(new Response(
-            JSON.stringify(first401Body),
-            { status: 401, headers: { 'Content-Type': 'application/json' } },
-          ))
-        }
-        return Promise.resolve(new Response('data: {"type":"RUN_FINISHED","runId":"fixture-run","threadId":"keeper:fixture","timestamp":0,"outcome":{"type":"success"}}\n\n', {
-          status: 200,
-          headers: { 'Content-Type': 'text/event-stream' },
-        }))
-      }
-      if (url === '/api/v1/dashboard/dev-token') {
-        return Promise.resolve(new Response(
-          JSON.stringify({ token: 'fresh-token', actor: 'dashboard', role: 'admin' }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ))
-      }
-      return Promise.reject(new Error(`unexpected fetch ${url}`))
-    })
-    vi.stubGlobal('fetch', fetchMock)
-    return fetchMock
-  }
-
-  it('refreshes a stale loopback dev token once and retries on typed invalid_token code', async () => {
-    stubStaleToken()
-    // The message is generic; the typed auth_error_code drives the retry.
-    const fetchMock = stubStreamRetryFetch({
-      error: 'authentication failed',
-      auth_error_code: 'invalid_token',
-    })
-
-    const events: string[] = []
-    await streamKeeperMessage('sangsu', 'ping', {
-      operationId: 'kmsg-stream-retry-invalid-token',
-      onEvent: event => {
-        events.push(event.type)
-      },
-    })
-
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      '/api/v1/keepers/chat/stream',
-      '/api/v1/dashboard/dev-token',
-      '/api/v1/keepers/chat/stream',
-    ])
-    const firstHeaders = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>
-    const retryHeaders = fetchMock.mock.calls[2]?.[1]?.headers as Record<string, string>
-    expect(firstHeaders.Authorization).toBe('Bearer stale-token')
-    expect(retryHeaders.Authorization).toBe('Bearer fresh-token')
-    expect(events).toEqual(['RUN_FINISHED'])
-  })
-
-  it('retries on actor_mismatch typed code', async () => {
-    stubStaleToken()
-    const fetchMock = stubStreamRetryFetch({
-      error: 'Agent name required',
-      auth_error_code: 'actor_mismatch',
-    })
-
-    await streamKeeperMessage('sangsu', 'ping', {
-      operationId: 'kmsg-stream-retry-actor',
-      onEvent: () => {},
-    })
-
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      '/api/v1/keepers/chat/stream',
-      '/api/v1/dashboard/dev-token',
-      '/api/v1/keepers/chat/stream',
-    ])
-  })
-
-  it('does NOT retry when the typed code is not a stale-token case', async () => {
-    stubStaleToken()
+  it('surfaces 401 errors directly without dev-token refresh retries', async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url === '/api/v1/keepers/chat/stream') {
         return Promise.resolve(new Response(
@@ -592,25 +487,6 @@ describe('streamKeeperMessage', () => {
       authErrorCode: 'same_origin_blocked',
       detail: '[AuthError] Forbidden: browser cannot cross-origin HTTP mutation',
     })
-
-    // Only the single chat POST — no dev-token refresh, no retry.
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      '/api/v1/keepers/chat/stream',
-    ])
-  })
-
-  it('does NOT retry servers without typed auth_error_code', async () => {
-    stubStaleToken()
-    const fetchMock = stubStreamRetryFetch({
-      error: '[AuthError] Invalid token: Token mismatch',
-    })
-
-    await expect(
-      streamKeeperMessage('sangsu', 'ping', {
-        operationId: 'kmsg-stream-no-retry-untyped',
-        onEvent: () => {},
-      }),
-    ).rejects.toThrow()
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       '/api/v1/keepers/chat/stream',

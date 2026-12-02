@@ -23,11 +23,9 @@ import {
   recordManagedCredentialRefusal,
 } from '../lib/dashboard-session-actor'
 import {
-  consumeUrlBearerToken,
   currentStoredTokenRevision,
   getStoredToken,
   getStoredTokenMeta,
-  setStoredToken,
 } from '../lib/dashboard-bearer'
 
 export {
@@ -40,18 +38,11 @@ export {
 } from '../lib/dashboard-bearer'
 export type { StoredTokenChange, StoredTokenMeta } from '../lib/dashboard-bearer'
 
-// --- Auth ---
-// Token is read from ?token= on first load, moved to sessionStorage,
-// then stripped from the URL to avoid exposure in history/logs.
-
 function getQueryParams(): URLSearchParams {
   return new URLSearchParams(window.location.search)
 }
 
 const BEARER_PREFIX = 'Bearer '
-
-const urlBearer = consumeUrlBearerToken()
-if (urlBearer !== null) setStoredToken(urlBearer, { source: 'url' })
 
 export function dashboardBearerToken(): string | null {
   return getStoredToken()
@@ -261,9 +252,7 @@ type RejectedCredentialListener = (rejection: RejectedCredential) => void
 let rejectedCredentialListener: RejectedCredentialListener | null = null
 
 /* Every credentialed request leaves through `credentialedFetch`, so one
-   listener sees each 401 together with the token that request sent. The
-   recovery policy lives in `dev-token.ts`, which imports this module; the app
-   installs the listener at start so the import stays one-way. */
+   listener sees each 401 together with the token that request sent. */
 export function setRejectedCredentialListener(
   listener: RejectedCredentialListener | null,
 ): void {

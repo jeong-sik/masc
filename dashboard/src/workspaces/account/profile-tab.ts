@@ -1,6 +1,7 @@
 /**
- * Account → Profile & Sessions tab (`multi_account_signed_in`).
- * Displays live `/api/v1/auth/whoami`, role badge, session epoch, sign-out, and workspace targets.
+ * Account → Profile & Sessions tab (`signed_in`).
+ * Displays live `/api/v1/auth/whoami`, role badge, session epoch, sign-out,
+ * multi-workspace target management (add/switch/remove), and appearance/microphone prefs.
  */
 
 import { html } from 'htm/preact'
@@ -11,7 +12,8 @@ import {
   bootstrapAuthSession,
   currentSessionEpoch,
   isEpochCurrent,
-  reconcileMultiAccountWhoami,
+  reconcileSessionWhoami,
+  registerWorkspaceTargets,
   selectWorkspace,
   sessionEpoch,
   workspaceTargets,
@@ -23,7 +25,7 @@ import { AppearancePanel } from '../settings/appearance-panel'
 import { MicrophonePrefsPanel } from '../settings/microphone-prefs-panel'
 import { fetchWhoami, postLogout, type WhoamiInfo } from './wire'
 
-type SignedInSession = Extract<AuthSession, { readonly kind: 'multi_account_signed_in' }>
+type SignedInSession = Extract<AuthSession, { readonly kind: 'signed_in' }>
 
 export function ProfileSessionsTab({
   session,
@@ -33,6 +35,9 @@ export function ProfileSessionsTab({
   const [whoami, setWhoami] = useState<WhoamiInfo | null>(null)
   const [whoamiError, setWhoamiError] = useState<string | null>(null)
   const [signingOut, setSigningOut] = useState(false)
+  const [wsLabel, setWsLabel] = useState('')
+  const [wsBaseUrl, setWsBaseUrl] = useState('')
+  const [wsError, setWsError] = useState<string | null>(null)
   const [prefsTab, setPrefsTab] = useState<'appearance' | 'microphone'>('appearance')
   const [prefsOpen, setPrefsOpen] = useState(true)
   const targets = workspaceTargets.value
@@ -48,10 +53,10 @@ export function ProfileSessionsTab({
     void fetchWhoami(undefined, ctrl.signal).then((res) => {
       if (cancelled || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        if (!reconcileMultiAccountWhoami(startEpoch, res.value.id, res.value.role)) return
+        if (!reconcileSessionWhoami(startEpoch, res.value.id, res.value.role)) return
         setWhoami(res.value)
       } else if (res.error.kind === 'unauthorized') {
-        reconcileMultiAccountWhoami(startEpoch, null)
+        reconcileSessionWhoami(startEpoch, null)
       } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
         setWhoamiError(res.error.message)
       }
@@ -80,6 +85,59 @@ export function ProfileSessionsTab({
     }
   }
 
+  const handleAddWorkspace = (event: Event) => {
+    event.preventDefault()
+    setWsError(null)
+    const label = wsLabel.trim()
+    const baseUrl = wsBaseUrl.trim()
+    if (!label) {
+      setWsError('워크스페이스 이름을 입력하세요.')
+      return
+    }
+    let normalizedBaseUrl: string | undefined
+    if (baseUrl) {
+      if (/^\/(?!\/)/.test(baseUrl)) {
+        normalizedBaseUrl = baseUrl.replace(/\/+$/, '') || '/'
+      } else {
+        try {
+          const parsed = new URL(baseUrl)
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            setWsError('동일 Origin의 http(s) URL 또는 상대 경로 접두사(예: /workspace-b)만 등록할 수 있습니다.')
+            return
+          }
+          if (typeof window !== 'undefined' && window.location?.origin && parsed.origin !== window.location.origin) {
+            setWsError('교차 출처(Cross-Origin) URL은 보안 정책상 차단됩니다. 동일 Origin URL 또는 상대 경로 접두사(/prefix)를 사용하세요.')
+            return
+          }
+          normalizedBaseUrl = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
+        } catch {
+          setWsError('올바른 경로 접두사(/workspace-b) 또는 동일 Origin URL을 입력하세요.')
+          return
+        }
+      }
+    }
+    const slug = label.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || `ws-${Date.now()}`
+    let id = slug
+    let suffix = targets.length + 1
+    while (targets.some((t) => t.id === id)) {
+      id = `${slug}-${suffix}`
+      suffix += 1
+    }
+    registerWorkspaceTargets([
+      ...targets,
+      { id, label, ...(normalizedBaseUrl ? { baseUrl: normalizedBaseUrl } : {}) },
+    ])
+    setWsLabel('')
+    setWsBaseUrl('')
+    pushShellToast(`워크스페이스 추가됨: ${label}`, 'success')
+  }
+
+  const handleRemoveWorkspace = (id: string) => {
+    if (targets.length <= 1) return
+    registerWorkspaceTargets(targets.filter((t) => t.id !== id))
+    pushShellToast(`워크스페이스 제거됨 (${id})`, 'info')
+  }
+
   return html`
     <div class="ap-acct-stack" data-testid="account-profile-tab">
       <section class="ap-card">
@@ -103,7 +161,7 @@ export function ProfileSessionsTab({
         <dl class="ap-kv-grid mono">
           <div><dt>Principal</dt><dd>${session.displayName}</dd></div>
           <div><dt>Account ID</dt><dd>${verifiedWhoami?.id ?? session.accountId}</dd></div>
-          <div><dt>Role</dt><dd>${session.role === 'admin' ? 'Admin' : session.role === 'worker' ? 'Worker (Member)' : 'Viewer'}</dd></div>
+          <div><dt>Role</dt><dd>${session.role === 'admin' ? 'Admin' : session.role === 'worker' ? 'Worker (Member)' : 'Player'}</dd></div>
           <div><dt>Email</dt><dd>${session.email ?? '없음'}</dd></div>
           <div><dt>Session Epoch</dt><dd class="tnum">${String(epoch)}</dd></div>
           <div><dt>CSRF Guard</dt><dd>${session.csrfToken ? 'Active' : 'Missing'}</dd></div>
@@ -119,7 +177,7 @@ export function ProfileSessionsTab({
       <section class="ap-card">
         <header class="ap-card-head">
           <div>
-            <h2 class="ap-card-title">Connected Workspace Targets</h2>
+            <h2 class="ap-card-title">Connected Workspace Targets (${targets.length})</h2>
             <p class="ap-card-sub">
               Switching workspace increments the monotonic session epoch and drops stale in-flight fetches.
             </p>
@@ -130,28 +188,64 @@ export function ProfileSessionsTab({
           ${targets.map((target) => {
             const active = target.id === activeWs
             return html`
-              <li key=${target.id} class="ap-acct-row">
+              <li key=${target.id} class="ap-acct-row" data-ws-row=${target.id}>
                 <div>
                   <strong>${target.label}</strong>
-                  <div class="mono ap-muted">${target.baseUrl ?? target.id}</div>
+                  <div class="mono ap-muted">${target.baseUrl ?? 'same-origin'} · id=${target.id}</div>
                 </div>
-                <button
-                  type="button"
-                  class=${active ? 'btn-primary' : 'btn-ghost'}
-                  disabled=${active}
-                  onClick=${() => {
-                    if (selectWorkspace(target.id)) {
-                      pushShellToast(`워크스페이스 전환: ${target.label}`, 'info')
-                      void startObserverStream()
-                    }
-                  }}
-                >
-                  ${active ? 'Active' : 'Switch'}
-                </button>
+                <div class="ap-acct-actions">
+                  <button
+                    type="button"
+                    class=${active ? 'btn-primary' : 'btn-ghost'}
+                    disabled=${active}
+                    onClick=${() => {
+                      if (selectWorkspace(target.id)) {
+                        pushShellToast(`워크스페이스 전환: ${target.label}`, 'info')
+                        void startObserverStream()
+                      }
+                    }}
+                  >
+                    ${active ? 'Active' : 'Switch'}
+                  </button>
+                  ${targets.length > 1 && target.id !== 'default' && html`
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      onClick=${() => handleRemoveWorkspace(target.id)}
+                    >
+                      Remove
+                    </button>
+                  `}
+                </div>
               </li>
             `
           })}
         </ul>
+
+        <form class="ap-form-row" onSubmit=${handleAddWorkspace}>
+          <label class="ap-field">
+            <span>Workspace Label</span>
+            <input
+              type="text"
+              class="ap-input"
+              placeholder="e.g. Staging MASC"
+              value=${wsLabel}
+              onInput=${(e: Event) => setWsLabel((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+          <label class="ap-field ap-field--grow">
+            <span>Same-Origin Path Prefix or URL (optional)</span>
+            <input
+              type="text"
+              class="ap-input mono"
+              placeholder="/workspace-b"
+              value=${wsBaseUrl}
+              onInput=${(e: Event) => setWsBaseUrl((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+          <button type="submit" class="btn-ghost">Add Workspace</button>
+        </form>
+        ${wsError && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${wsError}</div>`}
       </section>
 
       <section class="ap-card" data-testid="account-user-prefs">

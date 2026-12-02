@@ -20,6 +20,7 @@ export function identityWords(identity: Identity): string {
   switch (identity.provider) {
     case 'github': return `GitHub 사용자 번호 ${String(identity.userId)}`
     case 'google': return `Google 계정 ${identity.sub}`
+    case 'local_operator': return '로컬 운영자'
     case 'unrecognised': return '이 화면이 모르는 로그인 방법'
   }
 }

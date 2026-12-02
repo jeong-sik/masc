@@ -2,7 +2,6 @@
 
 import { decodeRequestObservations, type RequestObservation } from './request-observation'
 import { get, type AbortableRequestOptions } from './core'
-import { ensureDevToken } from './dev-token'
 import { isRecord, asBoolean, asNumber } from '../components/common/normalize'
 import { type TelemetryFreshnessMetadata } from './dashboard-shared'
 
@@ -1302,7 +1301,6 @@ export async function fetchKeeperTurnRecords(
   opts?: AbortableRequestOptions,
 ): Promise<TurnRecordsResponse> {
   const params = limitQueryString(limit)
-  await ensureDevToken()
   return get<Record<string, unknown>>(
     `/api/v1/keepers/${encodeURIComponent(name)}/turn-records${params}`,
     { signal: opts?.signal },

@@ -2,11 +2,10 @@
 
 import { batch } from '@preact/signals'
 import { ApiRequestError, get, type AbortableRequestOptions } from './core'
-import { authSession, currentSessionEpoch, isEpochCurrent } from '../core/auth'
+import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { apiMutate } from '../core/transport'
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString, asStringArray } from '../components/common/normalize'
-import { ensureDevToken } from './dev-token'
 import { decodeCachedInput, type CachedInputMetric } from '../lib/cached-input'
 import type { RuntimeDefaultsResponse } from './schemas/runtime-defaults'
 import type { RuntimeResolvedResponse } from './schemas/runtime-resolved'
@@ -2319,7 +2318,6 @@ function normalizeRuntimeKeeperSettings(raw: unknown): RuntimeKeeperSetting[] | 
 export type RuntimeTomlRequestOptions = { beforeDispatch?: () => void; onCommitted?: () => void }
 
 export async function fetchRuntimeTomlConfig(options: RuntimeTomlRequestOptions & AbortableRequestOptions = {}): Promise<RuntimeTomlConfig> {
-  await ensureDevToken()
   options.beforeDispatch?.()
   return get<unknown>('/api/v1/runtime/config/raw', { signal: options.signal }).then(normalizeRuntimeTomlConfig)
 }
@@ -2328,18 +2326,11 @@ export async function fetchOfficialClientSession(
   keeperName: string,
   opts?: AbortableRequestOptions,
 ): Promise<DashboardOfficialClientSessionResponse> {
-  await ensureDevToken()
   const query = new URLSearchParams({ keeper_name: keeperName })
   const raw = await get<unknown>(`/api/v1/runtime/sessions/official-client?${query}`, { signal: opts?.signal })
   const decoded = decodeOfficialClientSessionResponse(raw)
   if (!decoded) throw new Error('유효하지 않은 official-client session payload')
   return decoded
-}
-
-async function ensureLegacyDevTokenIfNeeded(): Promise<void> {
-  if (!('accountId' in authSession.peek())) {
-    await ensureDevToken()
-  }
 }
 
 async function postRuntimeViaCore(path: string, body: unknown): Promise<unknown> {
@@ -2382,7 +2373,6 @@ export async function resolveOfficialClientSession(
   recoveryId: string,
   decision: DashboardOfficialClientRecoveryDecision,
 ): Promise<DashboardOfficialClientRecoveryResponse> {
-  await ensureLegacyDevTokenIfNeeded()
   const raw = await postRuntimeViaCore('/api/v1/runtime/sessions/official-client/resolve', {
     keeper_name: keeperName,
     recovery_id: recoveryId,
@@ -2396,7 +2386,6 @@ export async function resolveOfficialClientSession(
 export async function probeOfficialClientLogin(
   runtimeId: string,
 ): Promise<DashboardOfficialClientProbeResponse> {
-  await ensureLegacyDevTokenIfNeeded()
   const raw = await postRuntimeViaCore('/api/v1/runtime/official-client/probe', {
     runtime_id: runtimeId,
   })
@@ -2458,7 +2447,6 @@ export async function saveRuntimeTomlConfig(
   if (typeof options.expectedSourcePath !== 'string' || options.expectedSourcePath === '' || options.expectedSourcePath.includes('\0')) {
     throw new Error('runtime.toml 저장 기준 path가 유효하지 않습니다. 현재 파일을 다시 읽으세요.')
   }
-  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   try {
     const raw = await postRuntimeViaCore('/api/v1/runtime/config/raw', {
@@ -2503,7 +2491,6 @@ export async function saveRuntimeTomlConfig(
 }
 
 export async function previewRuntimeTomlConfig(sourceText: string, options: RuntimeTomlRequestOptions = {}): Promise<RuntimeConfigPreview> {
-  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   const raw = await postRuntimeViaCore('/api/v1/runtime/config/raw/preview', {
     source_text: sourceText,
@@ -2549,7 +2536,6 @@ export async function patchRuntimeApiConcurrency(
   expectedSourceRevision: string,
   options: RuntimeTomlRequestOptions = {},
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   const raw = await postRuntimeTomlMutation('/api/v1/runtime/config/routing', {
     action: 'api_concurrency',
@@ -2565,7 +2551,6 @@ export async function patchRuntimeRouting(
   routeId: string | null,
   options: RuntimeTomlRequestOptions = {},
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   return postRuntimeTomlMutation('/api/v1/runtime/config/routing', {
     lane,
@@ -2608,7 +2593,6 @@ export async function patchRuntimeLane(
   edit: RuntimeLaneEdit,
   options: RuntimeTomlRequestOptions = {},
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   return postRuntimeViaCore('/api/v1/runtime/config/routing', runtimeLaneEditBody(lane, edit))
     .then(raw => receiveRuntimeTomlCommit(raw, options))
@@ -2624,7 +2608,6 @@ export async function patchRuntimeExactSlot(
   direction?: RuntimeExactSlotDirection,
   options: RuntimeTomlRequestOptions = {},
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   return postRuntimeViaCore('/api/v1/runtime/config/routing', {
     lane: `exact/${laneId}`,
@@ -2644,7 +2627,6 @@ export async function patchRuntimeAssignment(
   applied: false
   assignment_revision: KeeperRuntimeAssignmentRevision
 }> {
-  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   const raw = await postRuntimeTomlMutation('/api/v1/runtime/config/assignment', {
     keeper_name: keeperName,

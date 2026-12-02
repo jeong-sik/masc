@@ -1,8 +1,7 @@
 // MASC Dashboard — Unified telemetry & telemetry summary fetchers.
 
-import { authSession, resolveWorkspaceUrl } from '../core/auth'
 import { apiGet } from '../core/transport'
-import { get, type AbortableRequestOptions } from './core'
+import type { AbortableRequestOptions } from './core'
 import { isRecord, asBoolean, asNumber, asRecordArray, asString } from '../components/common/normalize'
 import { decodeTelemetryFreshnessMetadata, type TelemetryFreshnessMetadata } from './dashboard-shared'
 
@@ -146,9 +145,6 @@ async function readTelemetryJson(
   path: string,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  if (authSession.peek().kind !== 'multi_account_signed_in') {
-    return get<Record<string, unknown>>(resolveWorkspaceUrl(path), { signal })
-  }
   const result = await apiGet<Record<string, unknown>>(path, { signal })
   if (!result.ok) throw new Error(result.error.message)
   return result.value

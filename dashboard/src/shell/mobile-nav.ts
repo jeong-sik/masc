@@ -15,7 +15,7 @@ import { focusNavigationControl } from '../lib/keyboard'
 import {
   WORKSPACE_NAV_BY_ID,
   currentRoute,
-  isAdminLockedForSession,
+  isRouteLockedForSession,
   navigate,
 } from '../routes/router'
 import type { WorkspaceId } from '../workspaces/types'
@@ -102,7 +102,7 @@ export function MobileNav(): VNode {
         <div class="ap-more-grid">
           ${MOBILE_MORE_WORKSPACES.map((id) => {
             const def = WORKSPACE_NAV_BY_ID[id]
-            const locked = isAdminLockedForSession(def.access, session)
+            const locked = isRouteLockedForSession(def.access, session)
             const active = route.workspace === id
             return html`
               <button

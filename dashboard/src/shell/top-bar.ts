@@ -4,8 +4,7 @@
  * Left:   Vercel-style Account & Workspace Switcher (`[Avatar · @principal (role) / Workspace ▾]`)
  *         — zero conflation with LLM Providers; workspace switch calls `selectWorkspace()` (bumps `sessionEpoch`).
  * Center: L1 Sub-Tabs (a workspace's sub-tabs, or a Keeper's entity tabs) + Global `[24h | 7d | 30d]` Time-Window Pill
- *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`,
- *         except on a page the session hides).
+ *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`).
  * Right:  TUI Top Rail parity pills: `[⌘K]`, honest Provenance pill (`● LIVE SSE | ◐ SYNCED | ○ SNAPSHOT | STREAM_GAP`
  *         with a connection and build-source popover, in place of a permanent amber top banner), `[Inbox (N)]`,
  *         `[⌘T Queue&Ctx]`, `[I Incidents]`.
@@ -21,8 +20,6 @@ import {
   canAccessMemberWorkspace,
   selectWorkspace,
   sessionEpoch,
-  setSingleUserToken,
-  verifyAndApplySingleUserToken,
   workspaceTargets,
   type AuthSession,
 } from '../core/auth'
@@ -36,18 +33,13 @@ import {
 } from '../core/observer'
 import { TIME_WINDOWS, setTimeWindow, timeWindow } from '../core/time-window'
 import { apiMutate } from '../core/transport'
-import { tCommon } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   KEEPER_ENTITY_TAB_LABELS,
   KEEPER_ENTITY_TABS,
-  MULTI_ACCOUNT_KEEPER_ENTITY_TABS,
   WORKSPACE_NAV_BY_ID,
   currentRoute,
-  isAdminLockedForSession,
-  isNavHiddenForSession,
-  isPathHiddenForSession,
-  isSingleUserOnlyLockedForSession,
+  isRouteLockedForSession,
   navigate,
 } from '../routes/router'
 import { PopoverMenu } from '../components/primitives/popover-menu'
@@ -79,30 +71,16 @@ function principalLabel(session: AuthSession): {
   switch (session.kind) {
     case 'probing':
       return { avatar: '…', name: 'Checking session', roleBadge: null }
-    case 'single_user_local': {
-      const roleBadge = session.role === 'worker'
-        ? 'Worker'
-        : session.role === 'player'
-          ? 'Player'
-          : (session.tokenPresent ? 'Bearer' : 'Local')
-      return {
-        avatar: 'OP',
-        name: 'Local Operator',
-        roleBadge,
-      }
-    }
-    case 'single_user_auth_required':
-      return { avatar: '!', name: 'Auth Required', roleBadge: 'Token' }
-    case 'multi_account_signed_out':
-      return { avatar: '?', name: 'Sign In', roleBadge: 'Multi' }
-    case 'multi_account_signed_in': {
+    case 'signed_out':
+      return { avatar: '?', name: 'Sign In', roleBadge: null }
+    case 'signed_in': {
       const cleaned = session.displayName.trim() || session.accountId
       const avatar = cleaned.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'AC'
       const roleBadge = session.role === 'admin'
         ? 'Admin'
         : session.role === 'worker'
           ? 'Worker'
-          : 'Viewer'
+          : 'Player'
       return { avatar, name: `@${cleaned}`, roleBadge }
     }
     case 'account_changed':
@@ -143,9 +121,6 @@ function provenanceMeta(prov: ViewProvenance): {
 
 function AccountWorkspaceSwitcher(): VNode {
   const [open, setOpen] = useState(false)
-  const [bearerDraft, setBearerDraft] = useState('')
-  const [bearerError, setBearerError] = useState<string | null>(null)
-  const [applyingBearer, setApplyingBearer] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -183,7 +158,7 @@ function AccountWorkspaceSwitcher(): VNode {
     }
   }, [open])
 
-  const handleMultiSignOut = async () => {
+  const handleSignOut = async () => {
     if (signingOut) return
     setSigningOut(true)
     try {
@@ -198,37 +173,6 @@ function AccountWorkspaceSwitcher(): VNode {
       }
     } finally {
       setSigningOut(false)
-    }
-  }
-
-  const handleApplyBearer = async (event: Event) => {
-    event.preventDefault()
-    if (applyingBearer) return
-    const token = bearerDraft.trim()
-    setBearerError(null)
-    if (!token) {
-      setSingleUserToken(null)
-      setBearerDraft('')
-      pushShellToast('Bearer 토큰이 제거되었습니다.', 'info')
-      void bootstrapAuthSession().then(() => startObserverStream())
-      setOpen(false)
-      return
-    }
-    setApplyingBearer(true)
-    try {
-      const result = await verifyAndApplySingleUserToken(token)
-      if (!result.ok) {
-        setBearerError(result.error)
-        pushShellToast(result.error, 'error')
-        return
-      }
-      setBearerDraft('')
-      setBearerError(null)
-      pushShellToast('Bearer 토큰이 적용되었습니다.', 'success')
-      void startObserverStream()
-      setOpen(false)
-    } finally {
-      setApplyingBearer(false)
     }
   }
 
@@ -259,7 +203,7 @@ function AccountWorkspaceSwitcher(): VNode {
         <div class="ap-popover ap-switcher-menu" role="menu" aria-label="계정 및 워크스페이스">
           <div class="ap-popover-section">
             <div class="ap-popover-eyebrow">OPERATOR IDENTITY</div>
-            ${session.kind === 'multi_account_signed_in' && html`
+            ${session.kind === 'signed_in' && html`
               <div class="ap-switcher-identity-row">
                 <div>
                   <div class="ap-switcher-id-name">${session.displayName}</div>
@@ -269,7 +213,7 @@ function AccountWorkspaceSwitcher(): VNode {
                   type="button"
                   class="btn-ghost"
                   disabled=${signingOut}
-                  onClick=${() => { void handleMultiSignOut() }}
+                  onClick=${() => { void handleSignOut() }}
                 >
                   ${signingOut ? 'Signing out…' : 'Sign out'}
                 </button>
@@ -283,18 +227,20 @@ function AccountWorkspaceSwitcher(): VNode {
                 >
                   Profile & Sessions
                 </button>
-                <button
-                  type="button"
-                  class="ap-popover-item"
-                  role="menuitem"
-                  onClick=${() => { setOpen(false); navigate('/account/pats') }}
-                >
-                  Personal Access Tokens (PATs)
-                </button>
+                ${canAccessMemberWorkspace(session) && html`
+                  <button
+                    type="button"
+                    class="ap-popover-item"
+                    role="menuitem"
+                    onClick=${() => { setOpen(false); navigate('/account/pats') }}
+                  >
+                    Personal Access Tokens (PATs)
+                  </button>
+                `}
               </div>
             `}
 
-            ${session.kind === 'multi_account_signed_out' && (session.authMethods.google || session.authMethods.github) && html`
+            ${session.kind === 'signed_out' && (session.authMethods.google || session.authMethods.github) && html`
               <div class="ap-switcher-oauth">
                 <a href="/" class="btn-primary ap-w-full" data-testid="switcher-signin-link">
                   Sign In (${[
@@ -305,45 +251,17 @@ function AccountWorkspaceSwitcher(): VNode {
               </div>
             `}
 
-            ${(session.kind === 'single_user_local' || session.kind === 'single_user_auth_required') && html`
-              <form class="ap-switcher-bearer" onSubmit=${handleApplyBearer}>
-                <label class="ap-switcher-label" for="ap-quick-bearer">
-                  Local Operator Bearer Token
-                </label>
-                <div class="ap-switcher-bearer-row">
-                  <input
-                    id="ap-quick-bearer"
-                    type="password"
-                    class="ap-input"
-                    placeholder=${session.kind === 'single_user_local' && session.tokenPresent ? 'Token active (enter to rotate)' : 'Paste Bearer token…'}
-                    value=${bearerDraft}
-                    disabled=${applyingBearer}
-                    onInput=${(e: Event) => {
-                      setBearerDraft((e.currentTarget as HTMLInputElement).value)
-                      if (bearerError) setBearerError(null)
-                    }}
-                  />
-                  <button type="submit" class="btn-primary" disabled=${applyingBearer}>
-                    ${applyingBearer ? 'Verifying…' : 'Apply'}
-                  </button>
-                </div>
-                ${bearerError && html`
-                  <div class="ap-error" role="alert">${bearerError}</div>
-                `}
-                ${session.kind === 'single_user_local' && session.tokenPresent && html`
-                  <button
-                    type="button"
-                    class="btn-ghost"
-                    onClick=${() => {
-                      setSingleUserToken(null)
-                      pushShellToast('Bearer 토큰이 해제되었습니다.', 'info')
-                      setOpen(false)
-                    }}
-                  >
-                    Clear Token
-                  </button>
-                `}
-              </form>
+            ${session.kind === 'signed_out' && session.authMethods.local_operator && html`
+              <div class="ap-switcher-oauth">
+                <button
+                  type="button"
+                  class="btn-ghost ap-w-full"
+                  data-testid="switcher-local-login-btn"
+                  onClick=${() => { setOpen(false); navigate('/account') }}
+                >
+                  Local Operator Sign-In →
+                </button>
+              </div>
             `}
 
             ${session.kind === 'account_changed' && html`
@@ -391,15 +309,17 @@ function AccountWorkspaceSwitcher(): VNode {
                 `
               })}
             </div>
-            <button
-              type="button"
-              class="ap-popover-item ap-popover-foot-action"
-              onClick=${() => { setOpen(false); navigate('/account') }}
-            >
-              ${session.kind === 'multi_account_signed_out'
-                ? 'Open Sign-In Gate →'
-                : 'Manage Account & Workspaces →'}
-            </button>
+            ${!(session.kind === 'signed_out' && session.authMethods.local_operator) && html`
+              <button
+                type="button"
+                class="ap-popover-item ap-popover-foot-action"
+                onClick=${() => { setOpen(false); navigate('/account') }}
+              >
+                ${session.kind === 'signed_out'
+                  ? 'Open Sign-In Gate →'
+                  : 'Manage Account & Workspaces →'}
+              </button>
+            `}
           </div>
 
           <div class="ap-popover-hint">
@@ -537,48 +457,37 @@ export function TopBar(): VNode {
   const diskPressure = diskPressureSummary.value
 
   // L1 sub-tabs: workspace subtabs OR Keeper entity tabs when on `/keepers/:name/*`.
-  // Account subtabs (Profile / PATs / Members / Invites / Allowlist) only apply when
-  // signed into a multi-account session; other auth states ignore subroutes in AccountWorkspace.
-  const visibleKeeperTabs = session.kind === 'multi_account_signed_in'
-    ? MULTI_ACCOUNT_KEEPER_ENTITY_TABS
-    : KEEPER_ENTITY_TABS
+  // Account subtabs (Profile / PATs / Members / Invites / Allowlist) only apply when signed in.
   const subtabs = route.workspace === 'keepers' && route.entityId
-    ? visibleKeeperTabs.map((tab) => ({
+    ? KEEPER_ENTITY_TABS.map((tab) => ({
         id: tab,
         label: KEEPER_ENTITY_TAB_LABELS[tab],
         path: `/keepers/${encodeURIComponent(route.entityId!)}/${tab}`,
         active: route.entityTab === tab,
+        access: 'member' as const,
         locked: false,
-        singleUserLocked: false,
       }))
-    : route.workspace === 'account' && session.kind !== 'multi_account_signed_in'
+    : route.workspace === 'account' && session.kind !== 'signed_in'
       ? []
-      : navDef.subtabs
-        .filter((tab) => !isNavHiddenForSession(tab, session))
-        .map((tab) => {
-          const adminLocked = isAdminLockedForSession(tab.access, session)
-          const singleUserLocked = isSingleUserOnlyLockedForSession(tab.access, session)
-          return {
-            id: tab.id,
-            label: tab.label,
-            path: tab.path,
-            active: route.subroute === tab.id,
-            locked: adminLocked || singleUserLocked,
-            singleUserLocked,
-          }
-        })
+      : navDef.subtabs.map((tab) => ({
+          id: tab.id,
+          label: tab.label,
+          path: tab.path,
+          active: route.subroute === tab.id,
+          access: tab.access,
+          locked: isRouteLockedForSession(tab.access, session),
+        }))
 
   const renderSubtabLink = (tab: (typeof subtabs)[number]) => {
     const subtabBadge = route.workspace === 'work' && tab.id === 'inbox'
       ? formattedBadge
       : null
-    const subtabLabel = tab.singleUserLocked
-      ? `${tab.label} (${tCommon('hostRuntimeOnlyTitle')})`
-      : tab.locked
-        ? `${tab.label} (관리자 전용)`
-        : subtabBadge !== null
-          ? `${tab.label} (${pendingLabel})`
-          : undefined
+    const lockReason = tab.access === 'admin' ? '관리자 전용' : '멤버 전용'
+    const subtabLabel = tab.locked
+      ? `${tab.label} (${lockReason})`
+      : subtabBadge !== null
+        ? `${tab.label} (${pendingLabel})`
+        : undefined
     return html`
       <a
         key=${tab.id}
@@ -633,7 +542,7 @@ export function TopBar(): VNode {
       `}
 
       <div class="ap-topbar-right">
-        ${route.supportsTimeWindow && !isPathHiddenForSession(route.path, session) && (mobile
+        ${route.supportsTimeWindow && (mobile
           ? html`
               <${PopoverMenu}
                 triggerLabel=${html`<span class="tnum">${win}</span>`}

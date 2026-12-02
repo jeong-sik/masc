@@ -13,6 +13,7 @@ export const membersPath = '/api/v1/auth/members'
 export type Identity =
   | { readonly provider: 'github'; readonly userId: number }
   | { readonly provider: 'google'; readonly sub: string }
+  | { readonly provider: 'local_operator' }
   | { readonly provider: 'unrecognised' }
 
 /** `unrecognised` is a role this console does not know. */
@@ -64,6 +65,8 @@ export function readIdentity(json: unknown): Identity | null {
       const sub = text(json.sub)
       return members === 'provider,sub' && sub !== null && googleSub.test(sub) ? { provider: 'google', sub } : null
     }
+    case 'local_operator':
+      return members === 'provider' ? { provider: 'local_operator' } : null
     default:
       return { provider: 'unrecognised' }
   }

@@ -4,6 +4,7 @@ import { act, cleanup, render } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
 import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/auth'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import {
   closeCommandPalette,
   commandPaletteOpen,
@@ -27,15 +28,10 @@ vi.mock('./shell-state', async (importOriginal) => {
 describe('P1 Dashboard shortcut & modal layering regressions', () => {
   beforeEach(() => {
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
+    authSession.value = makeSignedInSession({
       role: 'admin',
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
       workspaceId: activeWorkspaceId.peek(),
-    }
+    })
     submitMock.mockClear()
     pendingApprovals.value = []
     closeCommandPalette()
@@ -179,7 +175,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(document.activeElement).toBe(last)
   })
 
-  it('blocks FastApprovalStrip [Y]/[N] hotkeys and buttons for non-admin workers and multi-account sessions', async () => {
+  it('blocks FastApprovalStrip [Y]/[N] hotkeys and buttons for Worker and Player sessions, while allowing Admin', async () => {
     pendingApprovals.value = [
       {
         approvalId: 'apr-rbac-1',
@@ -195,16 +191,11 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
       },
     ]
 
-    // 1. Single-user worker cannot approve via strip or [Y] hotkey
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
+    // 1. Worker cannot approve via strip or [Y] hotkey
+    authSession.value = makeSignedInSession({
       role: 'worker',
-      canTokenAdmin: false,
-      authMethods: { google: false, github: false, dev_token: false },
       workspaceId: activeWorkspaceId.peek(),
-    }
+    })
     const { container, unmount } = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
     expect(container.querySelector('[data-testid="fast-approval-admin-locked"]')).not.toBeNull()
     expect(container.querySelectorAll('button')).toHaveLength(1) // Inbox [J] only, no Approve/Deny
@@ -215,57 +206,36 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(submitMock).not.toHaveBeenCalled()
     unmount()
 
-    // 2. Multi-account admin also cannot hit unbridged /api/v1/keepers/tool-approval
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'admin-1',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      role: 'admin',
-      csrfToken: 'csrf-1',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: activeWorkspaceId.peek(),
-      readsSharedSource: false,
-    }
-    const maView = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
-    expect(maView.container.querySelector('[data-testid="fast-approval-admin-locked"]')).not.toBeNull()
-    expect(maView.container.querySelectorAll('button')).toHaveLength(1)
+    // 2. Player cannot approve via strip or [N] hotkey
+    authSession.value = makePlayerSession()
+    const playerView = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
+    expect(playerView.container.querySelector('[data-testid="fast-approval-admin-locked"]')).not.toBeNull()
+    expect(playerView.container.querySelectorAll('button')).toHaveLength(1)
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))
       await Promise.resolve()
     })
     expect(submitMock).not.toHaveBeenCalled()
-    maView.unmount()
+    playerView.unmount()
 
-    // 3. Single-user loopback with auth_enabled=false (role='admin', canTokenAdmin=false) matches Tool_actor CanAdmin
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
+    // 3. Admin approves via unified cookie + CSRF session
+    authSession.value = makeSignedInSession({
       role: 'admin',
-      canTokenAdmin: false,
-      canTokenRead: false,
-      authMethods: { google: false, github: false, dev_token: false },
       workspaceId: activeWorkspaceId.peek(),
-    }
-    const localDisabledView = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
-    expect(localDisabledView.container.querySelector('[data-testid="fast-approval-admin-locked"]')).toBeNull()
+    })
+    const adminView = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
+    expect(adminView.container.querySelector('[data-testid="fast-approval-admin-locked"]')).toBeNull()
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true }))
       await Promise.resolve()
     })
     expect(submitMock).toHaveBeenCalledTimes(1)
     expect(submitMock.mock.calls[0]![1]).toBe('approve')
-    localDisabledView.unmount()
+    adminView.unmount()
   })
 
   it('hides authenticated Command Palette diagnostic actions when signed out', () => {
-    authSession.value = {
-      kind: 'multi_account_signed_out',
-      mode: 'multi_account',
-      authMethods: { google: true, github: false, dev_token: false },
-    }
+    authSession.value = makeSignedOutSession({ google: true, github: false, local_operator: false })
     openCommandPalette()
     const { container } = render(html`<${CommandPalette} />`)
     const text = container.textContent ?? ''

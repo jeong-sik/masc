@@ -601,6 +601,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
 
   const handlePointerEnd = (e: PointerEvent) => {
+    // Taking capture from the touched territory sends it a bubbling loss event.
+    if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return
     const origin = dragOrigin.current
     if (!origin || e.pointerId !== origin.id) return
     if (origin.moving && e.type === 'pointerup') {

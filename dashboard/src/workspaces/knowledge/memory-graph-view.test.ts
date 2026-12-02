@@ -265,6 +265,41 @@ describe('MemoryGraphView', () => {
     })
   })
 
+  it('continues a touch drag after transferring capture from a territory to the canvas', async () => {
+    const primaryLayout = buildWorldSynthesisGraphLayout({
+      claims: [{
+        claimId: 'wf-touch', claim: 'Touch territory', category: 'fact', supportingKeepers: ['atlas'],
+        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      }],
+      edges: [],
+      activeConflicts: [],
+    })
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
+    const territory = canvas.querySelector('.mg-atlas-territory-box')!
+    const setPointerCapture = vi.fn()
+    canvas.setPointerCapture = setPointerCapture
+    const pan = () => {
+      const transform = canvas.querySelector(':scope > g')?.getAttribute('transform') ?? ''
+      const match = /^translate\(([^,]+), ([^)]+)\)/.exec(transform)
+      return { x: Number(match?.[1]), y: Number(match?.[2]) }
+    }
+    const touch = (target: Element, type: string, clientX: number, clientY: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, clientY })
+      Object.defineProperty(event, 'pointerId', { value: 1 })
+      target.dispatchEvent(event)
+    }
+
+    const start = pan()
+    touch(territory, 'pointerdown', 10, 10)
+    touch(territory, 'pointermove', 17, 14)
+    expect(setPointerCapture).toHaveBeenCalledWith(1)
+    touch(territory, 'lostpointercapture', 17, 14)
+    touch(canvas, 'pointermove', 38, 26)
+    touch(canvas, 'pointerup', 80, 50)
+    await vi.waitFor(() => expect(pan()).toEqual({ x: start.x + 70, y: start.y + 40 }))
+  })
+
   it('shows the brush filter banner ONLY when the active graph source is filtered and hides retract button on consumed facts', async () => {
     const primaryLayout = buildKeeperCategoryGraphLayout({
       keeper: 'atlas',

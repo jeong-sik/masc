@@ -41,6 +41,7 @@ import { currentRoute, isAdminLockedForSession } from '../../routes/router'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
+import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { decodeVerificationCoverage, type VerificationCoverage } from '../../lib/verification-coverage'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -1410,6 +1411,7 @@ export function TasksTab(props: WorkspaceViewProps) {
                           제출: ${vr.submittedBy}${vr.createdAt ? ` · ${formatRelativeTime(vr.createdAt)}` : ''}
                         </div>
                         ${vr.reviewDetail && html`<div class="wk-body-pre">${vr.reviewDetail}</div>`}
+                        <${VerificationSubmission} request=${vr} />
                       </div>
                     `)}
                   </div>

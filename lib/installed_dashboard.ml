@@ -136,6 +136,8 @@ let build_stamp_mtime b =
   Option.map (fun (e : entry) -> e.mtime)
     (List.find_opt (fun (e : entry) -> e.path = ".build-stamp") b.receipt.files)
 let assets_root b = Filename.concat b.root "assets"
+let identity_paths b =
+  [ Filename.concat b.root "release.json"; Filename.concat b.root "masc" ]
 let dashboard_root b = Filename.concat (assets_root b) "dashboard"
 let asset_path b relative =
   Option.map (fun (e : entry) -> Filename.concat (dashboard_root b) e.path)

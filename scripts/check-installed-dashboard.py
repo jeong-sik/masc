@@ -9,6 +9,7 @@ import urllib.request
 import urllib.error
 import os
 import sys
+import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--binary", type=Path, required=True)
@@ -110,7 +111,18 @@ receipt_path = binary.parent / "release.json"
 original_receipt = receipt_path.read_bytes()
 
 
-def unavailable():
+def primed():
+    # Read health while the release is intact, so both the surface cache and the
+    # response cache hold "ok" when the fixture is broken next. The pause lets the
+    # restored files settle enough to be cached.
+    time.sleep(0.2)
+    for _ in range(2):
+        surface = json.loads(get("/health?full=1"))["dashboard_surface"]
+        if surface["status"] != "ok":
+            raise SystemExit("intact installed release health is not ok: " + json.dumps(surface, sort_keys=True))
+
+
+def unavailable(case):
     try:
         get("/dashboard")
     except urllib.error.HTTPError as error:
@@ -120,18 +132,21 @@ def unavailable():
         raise SystemExit("invalid installed binding served dashboard bytes")
     surface = json.loads(get("/health?full=1"))["dashboard_surface"]
     if surface["status"] != "unavailable" or surface["installed_release"]["status"] != "unavailable":
-        raise SystemExit("invalid installed binding lacks unavailable evidence")
+        print(f"dashboard_surface after {case}: {json.dumps(surface, sort_keys=True)}", file=sys.stderr)
+        raise SystemExit(f"invalid installed binding lacks unavailable evidence ({case})")
 
 
 try:
+    primed()
     index_path.write_bytes(b"corrupt installed index")
-    unavailable()
+    unavailable("corrupt index")
 finally:
     index_path.write_bytes(original_index)
     os.utime(index_path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
 try:
+    primed()
     receipt_path.unlink()
-    unavailable()
+    unavailable("missing receipt")
 finally:
     receipt_path.write_bytes(original_receipt)
 if get("/dashboard") != original_index:

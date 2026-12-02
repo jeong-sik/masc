@@ -447,6 +447,22 @@ let test_export_route_lifecycle_and_errors () =
     (member "code" unavail_resp.json |> text);
   Alcotest.(check string) "setup_command returned" "masc document-renderer-setup"
     (member "setup_command" unavail_resp.json |> text);
+  let failed_export detail =
+    let runner =
+      { image_missing_runner with
+        resolve_renderer = (fun () -> Error (Document_renderer.Spawn_failed detail)) }
+    in
+    Routes.export_draft ~runner ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "docx" ])) ()
+  in
+  let first = failed_export "diagnostic from host A" in
+  let second = failed_export "diagnostic from host B" in
+  Alcotest.(check bool) "renderer startup failure is retryable" true
+    (first.status = `Service_unavailable);
+  Alcotest.(check string) "same public response on different hosts"
+    (Yojson.Safe.to_string first.json) (Yojson.Safe.to_string second.json);
+  Alcotest.(check string) "retains renderer failure kind" "spawn_failed"
+    (member "unavailable" first.json |> member "kind" |> text);
   let renderer : Document_renderer.renderer =
     { runtime = Lane_addon_types.Docker
     ; image_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
@@ -650,6 +666,19 @@ let test_import_route_docx_pdf_and_normalization () =
      Alcotest.(check string) "original attachment untouched" minimal_docx_bytes bytes
    | Ok None | Error _ -> Alcotest.fail "original attachment must still exist");
   (* PDF import via builtin pdf_extractor *)
+  let failed_pdf detail =
+    Routes.import_draft
+      ~pdf_extractor:(fun ~base_path:_ ~bytes:_ ->
+        Error (Verification_pdf_inspection.Command_failed
+                 { program = "pdftotext"; status = Unix.WEXITED 1; detail }))
+      ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+  in
+  let first = failed_pdf "diagnostic from PDF tool A" in
+  let second = failed_pdf "diagnostic from PDF tool B" in
+  Alcotest.(check bool) "PDF refusal retains its status" true (first.status = `Code 422);
+  Alcotest.(check string) "same public refusal for different tool diagnostics"
+    (Yojson.Safe.to_string first.json) (Yojson.Safe.to_string second.json);
   let pdf_import =
     Routes.import_draft
       ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "Page one text"; "Page two text" ])

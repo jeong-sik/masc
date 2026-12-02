@@ -383,188 +383,6 @@ let test_gemini_catalog_drives_capabilities () =
   check (option int) "gemini-3.7-flash ctx" (Some 1_048_576) (ctx "gemini-3.7-flash")
 ;;
 
-let test_lookup_kimi_k2_native_cloud_suffix () =
-  let check_visual_first label caps =
-    match caps.Capabilities.modality_priority with
-    | Modality.Visual_first -> ()
-    | Modality.Preserve_input_order -> fail (label ^ " should be visual_first")
-  in
-  let check_preserve_order label caps =
-    match caps.Capabilities.modality_priority with
-    | Modality.Preserve_input_order -> ()
-    | Modality.Visual_first -> fail (label ^ " should preserve input order")
-  in
-  match Capabilities.for_model_id "kimi-k2.7-code" with
-  | Some native ->
-    (* Kimi built-in semantics track the latest K2 code model. Older K2
-       variants can still be expressed by external catalog entries through the
-       separate preserve_thinking_control_format axis. *)
-    check (option int) "native Kimi context 256K" (Some 256_000) native.max_context_tokens;
-    check (option int) "native Kimi output 32K" (Some 32_768) native.max_output_tokens;
-    check bool "native Kimi tools" true native.supports_tools;
-    check
-      bool
-      "native Kimi supports auto/none tool_choice"
-      true
-      native.supports_tool_choice;
-    check
-      bool
-      "native Kimi rejects required tool_choice"
-      false
-      native.supports_required_tool_choice;
-    check
-      bool
-      "native Kimi rejects named tool_choice"
-      false
-      native.supports_named_tool_choice;
-    check bool "native Kimi reasoning" true native.supports_reasoning;
-    check (list string) "native Kimi ignores fixed sampling"
-      [ "temperature"; "top_p" ]
-      (List.map Capabilities.sampling_parameter_to_string
-         native.ignored_sampling_parameters);
-    check
-      bool
-      "native Kimi does not claim strict structured output"
-      false
-      native.supports_structured_output;
-    check_thinking_control
-      "native latest Kimi has no thinking request toggle"
-      Capabilities.No_thinking_control
-      native.thinking_control_format;
-    check
-      bool
-      "native latest Kimi always preserves reasoning"
-      true
-      (native.preserve_thinking_control_format = Capabilities.Always_preserved_thinking);
-    let native_kimi_dialect = Reasoning_dialect.of_capabilities native in
-    (match native_kimi_dialect.streaming with
-     | Reasoning_dialect.Delta_field "reasoning_content" -> ()
-     | Reasoning_dialect.Delta_field field ->
-       fail ("native latest Kimi reasoning delta field drifted: " ^ field)
-     | Reasoning_dialect.Delta_field_and_details _ ->
-       fail "native latest Kimi should not use split reasoning_details streaming"
-     | Reasoning_dialect.No_streaming_reasoning ->
-       fail "native latest Kimi reasoning stream field was dropped"
-     | Reasoning_dialect.Template_parser ->
-       fail "native latest Kimi should not use template parser streaming");
-    check_preserve_order "native Kimi latest" native;
-    (match Capabilities.for_model_id "kimi-k2" with
-     | Some bare_native ->
-       check
-         (option int)
-         "bare native Kimi context 256K"
-         (Some 256_000)
-         bare_native.max_context_tokens;
-       check
-         (option int)
-         "bare native Kimi output 32K"
-         (Some 32_768)
-         bare_native.max_output_tokens;
-       check bool "bare native Kimi tools" true bare_native.supports_tools;
-       check
-         bool
-         "bare native Kimi supports auto/none tool_choice"
-         true
-         bare_native.supports_tool_choice;
-       check
-         bool
-         "bare native Kimi rejects required tool_choice"
-         false
-         bare_native.supports_required_tool_choice;
-       check
-         bool
-         "bare native Kimi rejects named tool_choice"
-         false
-         bare_native.supports_named_tool_choice;
-       check bool "bare native Kimi reasoning" true bare_native.supports_reasoning;
-       check
-         bool
-         "bare native Kimi does not claim strict structured output"
-         false
-         bare_native.supports_structured_output;
-       check_thinking_control
-         "bare native latest Kimi has no thinking request toggle"
-         Capabilities.No_thinking_control
-         bare_native.thinking_control_format;
-       check
-         bool
-         "bare native latest Kimi always preserves reasoning"
-         true
-         (bare_native.preserve_thinking_control_format
-          = Capabilities.Always_preserved_thinking);
-       check_preserve_order "bare native Kimi" bare_native
-     | None -> fail "should match native bare Kimi route");
-    (match Capabilities.for_model_id "kimi-k2.6" with
-     | Some k26 ->
-       check_thinking_control
-         "Kimi K2.6 has thinking object control"
-         Capabilities.Thinking_object_only
-         k26.thinking_control_format;
-       check
-         bool
-         "Kimi K2.6 supports thinking.keep all"
-         true
-         (k26.preserve_thinking_control_format = Capabilities.Thinking_object_keep_all);
-       let dialect = Reasoning_dialect.of_capabilities k26 in
-       check
-         string
-         "Kimi K2.6 replays only tool-call reasoning by default"
-         "drop_without_tool_preserve_with_tool"
-         (Reasoning_dialect.replay_policy_to_string dialect.replay_policy)
-     | None -> fail "should match Kimi K2.6 native route");
-    (match Capabilities.for_model_id "kimi-k2.5" with
-     | Some k25 ->
-       check_thinking_control
-         "Kimi K2.5 has thinking object control"
-         Capabilities.Thinking_object_only
-         k25.thinking_control_format;
-       check
-         bool
-         "Kimi K2.5 does not expose preserved thinking"
-         true
-         (k25.preserve_thinking_control_format = Capabilities.No_preserve_thinking_control);
-       let dialect = Reasoning_dialect.of_capabilities k25 in
-       check
-         string
-         "Kimi K2.5 does not replay historical reasoning"
-         "no_replay"
-         (Reasoning_dialect.replay_policy_to_string dialect.replay_policy)
-     | None -> fail "should match Kimi K2.5 native route");
-    check bool "undeclared Kimi highspeed variant has no catalog row" true
-      (Option.is_none (Capabilities.for_model_id "kimi-k2.7-code-highspeed"));
-    (match
-       Capabilities.for_provider_model_id
-         ~wire:(Some Provider_kind.OpenAI_compat)
-         ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-         ~model_id:"kimi-k2.7-code"
-     with
-     | Some cloud ->
-       check
-         (option int)
-         "provider-qualified Ollama Cloud Kimi context"
-         (Some 262_144)
-         cloud.max_context_tokens;
-       (* 2026-08-15 (closes #28749): this row is served through ollama_cloud's
-          OpenAI-compat /v1/chat/completions, which cannot encode Ollama's
-          native think toggle — the defect class #28748 named.
-          The row no longer states that itself; the wire asked for above does,
-          and on this one the control is reasoning_effort. Sending nothing is
-          not thinking off here: Ollama enables it by itself (ollama#14820). *)
-       check_thinking_control
-         "provider-qualified Ollama Cloud Kimi rides the /v1 effort control"
-         Capabilities.Reasoning_effort
-         cloud.thinking_control_format;
-       let cloud_dialect = Reasoning_dialect.of_capabilities cloud in
-       (match cloud_dialect.streaming with
-        | Reasoning_dialect.Delta_field "reasoning" -> ()
-        | Reasoning_dialect.Delta_field field ->
-          fail ("provider-qualified Ollama Cloud Kimi reasoning delta field drifted: " ^ field)
-        | _ -> fail "provider-qualified Ollama Cloud Kimi should stream reasoning on a delta field");
-       check_visual_first "provider-qualified Ollama Cloud Kimi" cloud
-     | None -> fail "should match provider-qualified Ollama Cloud Kimi route")
-  | None -> fail "should match kimi-k2 cloud route"
-;;
-
 let test_lookup_provider_m () =
   match Capabilities.for_model_id "qwen3" with
   | Some c ->
@@ -880,15 +698,6 @@ let test_lookup_glm5v_vision () =
   | None -> fail "should match glm-5v"
 ;;
 
-let test_lookup_glm46v_vision () =
-  match Capabilities.for_model_id "glm-4.6v" with
-  | Some c ->
-    check bool "has image input" true c.supports_image_input;
-    check bool "multimodal" true c.supports_multimodal_inputs;
-    check bool "reasoning" true c.supports_reasoning
-  | None -> fail "should match glm-4.6v"
-;;
-
 let test_lookup_glm_ocr () =
   match Capabilities.for_model_id "glm-ocr" with
   | Some c ->
@@ -898,37 +707,13 @@ let test_lookup_glm_ocr () =
   | None -> fail "should match glm-ocr"
 ;;
 
-(* The legacy GLM-4 rows state no capability base. A declared glm provider
-   supplies its own base to such a row, and that base reasons, so each row has
-   to state [supports_reasoning = false] for both references to agree. *)
-let test_legacy_glm4_rows_state_no_reasoning_on_every_reference () =
-  List.iter
-    (fun model_id ->
-       List.iter
-         (fun (label, provider) ->
-            match Capabilities.for_provider_model_id ~wire:None ~provider ~model_id with
-            | Some c ->
-              check
-                bool
-                (Printf.sprintf "%s via %s: reasoning" model_id label)
-                false
-                c.supports_reasoning
-            | None -> failf "%s via %s: no row" model_id label)
-         [ "declared glm", Model_catalog.Declared_provider "glm"
-         ; "anonymous glm wire", Model_catalog.Anonymous_wire Provider_kind.Glm
-         ])
-    [ "glm-4"; "glm-4v"; "glm-4-flash" ]
-;;
-
 let test_ollama_cloud_current_catalog_resolves () =
   let cases =
     [ "deepseek-v4-pro", 1_048_576, false
     ; "nemotron-3-nano:30b", 262_144, false
     ; "nemotron-3-ultra", 262_144, false
     ; "gemma4:31b", 262_144, true
-    ; "kimi-k2.7-code", 262_144, true
     ; "gpt-oss:20b", 131_072, false
-    ; "kimi-k2.6", 262_144, true
     ; "mistral-large-3:675b", 262_144, true
     ; "glm-5.2", 1_048_576, false
     ; "gpt-oss:120b", 131_072, false
@@ -1034,10 +819,10 @@ let test_ollama_cloud_grouped_rows_have_required_axes () =
      reasoning may stream on a side channel. The catalog must not regress any
      one of these axes to a generic text-only profile. JSON response-format
      support is an exact per-model contract rather than a provider-wide rule.
-     "kimi-k2.6", "kimi-k2.7-code", "minimax-m3" and "deepseek-v4-pro" are
-     deliberately absent: unlike the rows below, none of them use Ollama's
-     native think toggle on this transport (closes #28749; see
-     test_ollama_cloud_kimi_deepseek_minimax_have_no_control_wire). *)
+     "minimax-m3" and "deepseek-v4-pro" are deliberately absent: unlike the
+     rows below, neither uses Ollama's native think toggle on this transport
+     (closes #28749; see
+     test_ollama_cloud_deepseek_minimax_have_no_control_wire). *)
   let cases =
     (* gemma4:31b fenced its json_object replies on the 2026-08-29 probe, so
        #31798 declared the row false. This list is the per-model contract the
@@ -1074,16 +859,14 @@ let test_ollama_cloud_grouped_rows_have_required_axes () =
     cases
 ;;
 
-let test_ollama_cloud_kimi_deepseek_minimax_have_no_control_wire () =
+let test_ollama_cloud_deepseek_minimax_have_no_control_wire () =
   (* 2026-08-15 (closes #28749): these ollama_cloud-scoped rows carried
      the Ollama_think/Enable_not_encodable defect (#28748) — declaring Ollama's native /api/chat think toggle on a model
      served through the OpenAI-compat /v1/chat/completions path, which cannot
      encode it. Each is independently confirmed by a live probe
      (2026-07-20 audit + 2026-08-04 per-model probes): reasoning is inherent
      and unconditional, and the response streams it back on a plain "reasoning"
-     field (not Ollama's native "thinking" field). kimi-k2.6 is covered
-     separately by test_lookup_kimi_k2_native_cloud_suffix, which already
-     exercises its provider-qualified ollama_cloud lookup. *)
+     field (not Ollama's native "thinking" field). *)
   List.iter
     (fun model_id ->
        match
@@ -1105,7 +888,7 @@ let test_ollama_cloud_kimi_deepseek_minimax_have_no_control_wire () =
           | Reasoning_dialect.Delta_field field ->
             failf "%s reasoning delta field drifted: %s" model_id field
           | _ -> failf "%s should stream reasoning on a delta field" model_id))
-    [ "kimi-k2.7-code"; "minimax-m3"; "deepseek-v4-pro" ]
+    [ "minimax-m3"; "deepseek-v4-pro" ]
 ;;
 
 (* The same provider over its other wire. [[providers]] ollama_cloud declares
@@ -1142,7 +925,7 @@ let test_ollama_cloud_v1_wire_resolves_the_effort_control () =
            (match c.accepted_reasoning_efforts with
             | Some efforts -> List.map Reasoning_effort.to_string efforts
             | None -> []))
-    [ "kimi-k2.7-code"; "minimax-m3"; "deepseek-v4-pro" ]
+    [ "minimax-m3"; "deepseek-v4-pro" ]
 ;;
 
 let test_ollama_cloud_v1_unknown_model_uses_the_provider_wire_base () =
@@ -1210,16 +993,14 @@ let test_ollama_cloud_native_wire_is_unchanged () =
            n.thinking_control_format
            u.thinking_control_format
        | _ -> failf "ollama_cloud/%s should resolve on both" model_id)
-    [ "kimi-k2.7-code"; "minimax-m3"; "deepseek-v4-pro" ]
+    [ "minimax-m3"; "deepseek-v4-pro" ]
 ;;
 
 let test_ollama_cloud_grouped_rows_follow_exact_output_contract () =
   (* JSON response-format support is model-specific. Native structured output
      remains disabled by the Ollama Cloud provider contract. *)
   let cases =
-    [ "kimi-k2.6", true
-    ; "kimi-k2.7-code", false
-    ; "minimax-m3", true
+    [ "minimax-m3", true
     ; "deepseek-v4-pro", false
     ; "glm-5.2", false
     ; "gpt-oss:20b", false
@@ -1244,22 +1025,6 @@ let test_ollama_cloud_grouped_rows_follow_exact_output_contract () =
            c.supports_response_format_json;
          check bool (model_id ^ " structured output") false c.supports_structured_output)
     cases
-;;
-
-let test_ollama_cloud_kimi_preserves_historical_reasoning () =
-  match
-    Capabilities.for_provider_model_id
-      ~wire:None
-      ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-      ~model_id:"kimi-k2.7-code"
-  with
-  | None -> fail "ollama_cloud/kimi-k2.7-code should resolve"
-  | Some c ->
-    check
-      bool
-      "Kimi Cloud preserves all reasoning"
-      true
-      (c.reasoning_replay_override = Capabilities.Force_preserve_always)
 ;;
 
 let test_ollama_cloud_structured_output_is_disabled_by_provider_contract () =
@@ -1326,59 +1091,7 @@ let test_ollama_cloud_provider_qualified_preserves_shared_bare_family () =
   check_thinking_control
     "cloud GLM-5.2 uses Ollama native think"
     Ollama_think
-    cloud_glm52.thinking_control_format;
-  let bare_kimi =
-    match for_model_id "kimi-k2.7-code" with
-    | Some c -> c
-    | None -> fail "bare kimi-k2.7-code should resolve"
-  in
-  let cloud_kimi =
-    match
-      for_provider_model_id
-        ~wire:(Some Provider_kind.OpenAI_compat)
-        ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-        ~model_id:"kimi-k2.7-code"
-    with
-    | Some c -> c
-    | None -> fail "ollama_cloud/kimi-k2.7-code should resolve"
-  in
-  check_thinking_control
-    "bare latest Kimi has no thinking request toggle"
-    No_thinking_control
-    bare_kimi.thinking_control_format;
-  check
-    bool
-    "bare latest Kimi always preserves reasoning"
-    true
-    (bare_kimi.preserve_thinking_control_format = Always_preserved_thinking);
-  (* 2026-08-15 (closes #28749): ollama_cloud serves this through the
-     OpenAI-compat /v1 path, which cannot encode Ollama's native think toggle
-     — the defect class #28748 named. The transport is now named
-     in the lookup above rather than flattened into the row, and on that
-     transport the control is reasoning_effort. Note this same test resolves
-     glm-5.2 without naming a wire and still expects the native
-     toggle: the wire selects a base, it does not rewrite a row. *)
-  check_thinking_control
-    "cloud Kimi rides the /v1 effort control"
-    Reasoning_effort
-    cloud_kimi.thinking_control_format;
-  check
-    (option int)
-    "bare Kimi native context"
-    (Some 256_000)
-    bare_kimi.max_context_tokens;
-  check
-    (option int)
-    "cloud Kimi official context"
-    (Some 262_144)
-    cloud_kimi.max_context_tokens;
-  check
-    bool
-    "bare/cloud Kimi contexts intentionally differ"
-    true
-    (bare_kimi.max_context_tokens <> cloud_kimi.max_context_tokens);
-  check bool "bare Kimi vision" true bare_kimi.supports_image_input;
-  check bool "cloud Kimi vision" true cloud_kimi.supports_image_input
+    cloud_glm52.thinking_control_format
 ;;
 
 type structured_contract =
@@ -1689,15 +1402,6 @@ let test_frontier_grouped_tool_thinking_provider_contracts () =
       , No_structured_output
       , Replay_latest_user_tool_turn_only
       , Delta_stream "thinking" )
-    ; ( "Ollama Cloud Kimi K2.7 Code"
-      , Provider_qualified "ollama_cloud"
-      , "kimi-k2.7-code"
-      , Extended_thinking
-      , No_structured_output
-      , Replay_every_turn
-      (* 2026-08-15 (closes #28749): no control wire on /v1, same as the
-         MiniMax M3 row. *)
-      , Delta_stream "reasoning" )
     ; ( "Ollama Cloud MiniMax M3"
       , Provider_qualified "ollama_cloud"
       , "minimax-m3"
@@ -3231,10 +2935,7 @@ let test_exact_rows_do_not_inherit_variant_capabilities () =
   let cases =
     [ "glm-5v-turbo", (fun (c : Capabilities.capabilities) -> c.supports_image_input)
     ; "glm-5-code", (fun c -> c.max_context_tokens = Some 128_000)
-    ; "glm-4.6v", (fun c -> c.supports_image_input && c.max_output_tokens = Some 32_768)
-    ; "glm-4.5v", (fun c -> c.supports_image_input && c.max_output_tokens = Some 16_384)
-    ; "glm-4.5", (fun c -> c.supports_reasoning && c.max_output_tokens = Some 96_000)
-    ; "glm-4.5-x", (fun c -> c.supports_reasoning && c.max_output_tokens = Some 128_000) ] in
+    ] in
   List.iter (fun (model_id, valid) ->
     (match frontier_capabilities Direct_model model_id with
      | None -> fail ("declared exact model missing: " ^ model_id)
@@ -3387,10 +3088,6 @@ let () =
             "gemini catalog drives 1M ctx capabilities"
             `Quick
             test_gemini_catalog_drives_capabilities
-        ; test_case
-            "kimi-k2 native cloud suffix vs Ollama Cloud"
-            `Quick
-            test_lookup_kimi_k2_native_cloud_suffix
         ; test_case "qwen3" `Quick test_lookup_provider_m
         ; test_case "qwen gguf name" `Quick test_lookup_qwen_gguf_name
         ; test_case
@@ -3414,12 +3111,7 @@ let () =
         ; test_case "grok 4.3 1M context" `Quick test_lookup_grok
         ; test_case "glm-5 text only" `Quick test_lookup_glm5_text_only
         ; test_case "glm-5v vision" `Quick test_lookup_glm5v_vision
-        ; test_case "glm-4.6v vision" `Quick test_lookup_glm46v_vision
         ; test_case "glm-ocr vision" `Quick test_lookup_glm_ocr
-        ; test_case
-            "legacy glm-4 rows state no reasoning"
-            `Quick
-            test_legacy_glm4_rows_state_no_reasoning_on_every_reference
         ; test_case
             "ollama cloud current catalog"
             `Quick
@@ -3437,9 +3129,9 @@ let () =
             `Quick
             test_ollama_cloud_grouped_rows_have_required_axes
         ; test_case
-            "ollama cloud kimi/deepseek/minimax have no control wire"
+            "ollama cloud deepseek/minimax have no control wire"
             `Quick
-            test_ollama_cloud_kimi_deepseek_minimax_have_no_control_wire
+            test_ollama_cloud_deepseek_minimax_have_no_control_wire
         ; test_case
             "ollama cloud /v1 wire resolves the effort control"
             `Quick
@@ -3460,10 +3152,6 @@ let () =
             "ollama cloud grouped rows follow exact-output contract"
             `Quick
             test_ollama_cloud_grouped_rows_follow_exact_output_contract
-        ; test_case
-            "ollama cloud Kimi preserves historical reasoning"
-            `Quick
-            test_ollama_cloud_kimi_preserves_historical_reasoning
         ; test_case
             "ollama cloud structured output follows provider contract"
             `Quick

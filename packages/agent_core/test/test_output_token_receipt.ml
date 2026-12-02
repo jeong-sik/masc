@@ -281,15 +281,14 @@ let test_glm_chat_envelope () =
     ~receipt:(Glm.request_output_token_receipt glm_artifact)
 ;;
 
-(* keeper_analyze_image on glm-coding.glm-4.6v, 2026-09-07T15:24:58Z: the tool
-   asked for 65536, the clamp landed on the glm provider default (40960), and
-   Z.AI refused it (code 1210, [1,32768]). A runtime config carries its provider
-   id, so this is the request-time path a runtime takes: provider-scoped lookup,
-   bare fallback off. The provider-scoped glm-4.6v row is what puts the model's
-   own ceiling on the wire, and the receipt names the catalog as its source. *)
-let test_glm_vision_runtime_row_clamps_to_the_models_ceiling () =
-  let model_id = "glm-4.6v" in
-  let requested = 65_536 in
+(* A runtime config carries its provider id, so this is the request-time path a
+   runtime takes: provider-scoped lookup, bare fallback off. The provider-scoped
+   glm-coding row is what puts the model's own ceiling (131072) on the wire
+   instead of the glm provider default (40960), and the receipt names the
+   catalog as its source. *)
+let test_glm_runtime_row_clamps_to_the_models_ceiling () =
+  let model_id = "glm-5.2" in
+  let requested = 200_000 in
   let config =
     PC.make
       ~kind:Glm
@@ -303,14 +302,14 @@ let test_glm_vision_runtime_row_clamps_to_the_models_ceiling () =
   let payload = Glm.request_payload artifact in
   Alcotest.(check int)
     "the wire carries the model's own ceiling, not the provider default"
-    32_768
+    131_072
     (wire_int payload [ "max_tokens" ]);
   check_receipt
     ~envelope:Openai_chat_max_tokens
     ~requested:(Some requested)
-    ~effective:(Some 32_768)
+    ~effective:(Some 131_072)
     ~policy:Explicit_clamped
-    ~ceiling:(Some 32_768)
+    ~ceiling:(Some 131_072)
     ~ceiling_source:(Some Catalog_model)
     (Glm.request_output_token_receipt artifact)
 ;;
@@ -650,9 +649,9 @@ let () =
             `Quick
             test_glm_provider_default_clamp
         ; Alcotest.test_case
-            "GLM vision runtime row clamps to the model's ceiling"
+            "GLM runtime row clamps to the model's ceiling"
             `Quick
-            test_glm_vision_runtime_row_clamps_to_the_models_ceiling
+            test_glm_runtime_row_clamps_to_the_models_ceiling
         ] )
     ; ( "required_messages_envelope"
       , [ Alcotest.test_case

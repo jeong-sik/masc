@@ -2165,10 +2165,10 @@ let test_provider_replay_policy_matrix_pinned () =
        ());
   check
     "kimi"
-    Reasoning_replay_contract.Tool_call_assistant_messages_all_history
+    Reasoning_replay_contract.All_assistant_messages
     (cfg
        ~kind:Provider_config.Kimi
-       ~model_id:"kimi-k2.6"
+       ~model_id:"kimi-for-coding"
        ~base_url:"https://api.moonshot.ai"
        ());
   check
@@ -2292,8 +2292,7 @@ let test_clear_thinking_replay_requires_catalog_reasoning_support () =
         ; "explicit thinking", {config with enable_thinking=Some true}
         ; "explicit preservation",
           {config with enable_thinking=Some true; preserve_thinking=Some true} ])
-      ["glm-4-flash",false;"glm-4v",false;"glm-4",false;
-       "glm-5.2",true;"glm-5.3-flash",true])
+      ["glm-5.2",true;"glm-5.3-flash",true])
 ;;
 
 (* The preserved-thinking replay gate is selected by the declared
@@ -2353,7 +2352,15 @@ let test_clear_thinking_gate_is_capability_not_identity () =
     "GLM kind declaring the wire still gets conditional replay"
     true
     (resolved_replay_policy (preserved Provider_config.Glm declared)
-     = Reasoning_replay_contract.All_assistant_messages)
+     = Reasoning_replay_contract.All_assistant_messages);
+  check_bool
+    "a declared wire on a row without reasoning support replays nothing"
+    true
+    (resolved_replay_policy
+       (preserved
+          Provider_config.Glm
+          { declared with Capabilities.supports_reasoning = false })
+     = Reasoning_replay_contract.No_replay)
 ;;
 
 let test_glm_clear_thinking_retains_active_tool_exchange () =
@@ -2505,7 +2512,7 @@ let test_rotation_policy_is_declared_per_dialect () =
     Reasoning_replay_contract.Allow_endpoint_rotation
     (rotation
        ~kind:Provider_config.Kimi
-       ~model_id:"kimi-k2.6"
+       ~model_id:"kimi-for-coding"
        ~base_url:"https://api.moonshot.ai"
        ())
 ;;
@@ -2564,7 +2571,7 @@ let test_replay_obligation_is_declared_per_dialect () =
   check "kimi reasoning_content side channel" ~open_exchange:false
     (obligation
        ~kind:Provider_config.Kimi
-       ~model_id:"kimi-k2.6"
+       ~model_id:"kimi-for-coding"
        ~base_url:"https://api.moonshot.ai"
        ())
 ;;

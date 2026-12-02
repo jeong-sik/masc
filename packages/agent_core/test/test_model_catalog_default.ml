@@ -235,7 +235,7 @@ let test_haiku_prefill_admission () =
             (P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill ())))
         [false; true])
       [config ~model_id:"claude-haiku-4-5" ();
-       config ~kind:P.Provider_config.Kimi ~model_id:"kimi-k2" ()];
+       config ~kind:P.Provider_config.Kimi ~model_id:"kimi-for-coding" ()];
     check (list string) "refusal never rewrites assistant content" ["Continue:"]
       (List.filter_map (function P.Types.Text text -> Some text | _ -> None) assistant.content))
 ;;
@@ -917,50 +917,6 @@ let test_serving_constraint_partial_group_fails_closed () =
   | Ok _ -> fail "partial serving-constraint declaration must fail closed"
 ;;
 
-(* keeper_analyze_image on glm-coding.glm-4.6v died on HTTP 400 code 1210
-   ("The max_tokens parameter is illegal. [1,32768]") at 2026-09-07T15:24:58Z:
-   the vision tool asked for 65536, the clamp landed on 40960, and 40960 is the
-   glm capabilities_base ceiling, not this model's. A runtime config always
-   carries its provider id, so it resolves through the provider-scoped lookup
-   with bare fallback off -- the path taken here -- and that path never read
-   the bare glm-4.6v row. The provider-scoped rows are what make the model's
-   own ceiling reachable from a runtime. *)
-let test_glm_vision_rows_reach_a_runtime_lookup () =
-  let catalog =
-    Model_catalog_test_support.load_repo_model_catalog ~suite:"glm vision runtime rows"
-  in
-  with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
-    List.iter
-      (fun provider_label ->
-        match
-          Capabilities.for_provider_model_id
-            ~wire:(Some Llm_provider.Provider_kind.Glm)
-            ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-            ~model_id:"glm-4.6v"
-        with
-        | Some caps ->
-          check
-            (option int)
-            (provider_label ^ " resolves glm-4.6v to its own output ceiling")
-            (Some 32_768)
-            caps.Capabilities.max_output_tokens;
-          check
-            bool
-            (provider_label ^ " keeps glm-4.6v image-capable")
-            true
-            caps.Capabilities.supports_image_input;
-          (* Z.AI's GLM-4.6V streaming example emits this typed delta field:
-             https://docs.z.ai/guides/vlm/glm-4.6v *)
-          (match (Llm_provider.Reasoning_dialect.of_capabilities caps).streaming with
-           | Delta_field "reasoning_content" -> ()
-           | No_streaming_reasoning | Delta_field _
-           | Delta_field_and_details _ | Template_parser ->
-             fail (provider_label ^ " drops GLM-4.6V reasoning deltas"))
-        | None -> fail (provider_label ^ " resolves no capabilities for glm-4.6v"))
-      [ "glm-coding"; "glm" ])
-;;
-
 (* A Terminal-Bench trial on kimi_coding.kimi-for-coding (2026-09-23T19:15Z)
    ended its first turn on HTTP 400 "invalid temperature: only 1 is allowed
    for this model": the keeper default 0.4 reached the wire because the
@@ -1003,48 +959,6 @@ let test_kimi_coding_rows_leave_temperature_out () =
       [ "kimi-for-coding"; "k3"; "k3-256k" ])
 ;;
 
-(* The bare row and its two provider-scoped twins are three catalog keys
-   ((provider_name, model_id) is the duplicate check), so nothing in the
-   loader keeps them in step. They describe one Z.AI model; pin the limits
-   and the vision flags to the same values so a later edit to one row cannot
-   leave a runtime on a different ceiling than the bare-id callers see. *)
-let test_glm_vision_rows_agree () =
-  let catalog =
-    Model_catalog_test_support.load_repo_model_catalog ~suite:"glm vision row agreement"
-  in
-  let rows =
-    List.filter
-      (fun (entry : Model_catalog.model_entry) ->
-         String.equal
-           (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
-           "glm-4.6v")
-      (Model_catalog.model_entries catalog)
-  in
-  check
-    (list (option string))
-    "glm-4.6v has the bare row and its two provider-scoped twins"
-    [ None; Some "glm"; Some "glm-coding" ]
-    (List.sort
-       compare
-       (List.map (fun (entry : Model_catalog.model_entry) -> entry.provider_name) rows));
-  List.iter
-    (fun (entry : Model_catalog.model_entry) ->
-      let label =
-        match entry.provider_name with
-        | Some provider -> provider
-        | None -> "bare"
-      in
-      check (option int) (label ^ " output ceiling") (Some 32_768) entry.max_output_tokens;
-      check (option int) (label ^ " context window") (Some 128_000) entry.max_context_tokens;
-      check (option bool) (label ^ " image input") (Some true) entry.supports_image_input;
-      check
-        (option bool)
-        (label ^ " multimodal inputs")
-        (Some true)
-        entry.supports_multimodal_inputs)
-    rows
-;;
-
 (* Expected declarations from the admitted OpenRouter rows. Historical wire
    observations are retained in evidence/task-openrouter-support/ and
    evidence/task-openrouter-new-models/. The October 28 bindings bundle
@@ -1069,7 +983,6 @@ let openrouter_rows =
   ; "deepseek/deepseek-v4-pro", 1_048_576, 384_000, 0.95526, 1.91052, Some false
   ; "qwen/qwen3.8-max-0902", 1_000_000, 131_072, 2.0, 6.0, None
   ; "anthropic/claude-fable-5.1", 1_000_000, 128_000, 10.0, 50.0, None
-  ; "anthropic/claude-haiku-4.5", 200_000, 64_000, 1.0, 5.0, None
   ; "openai/gpt-6-astra", 1_050_000, 128_000, 10.0, 50.0, None
   ; "openai/gpt-5.6-terra", 1_050_000, 128_000, 2.0, 12.0, None
   ; "openai/gpt-5.6-luna", 1_050_000, 128_000, 0.2, 1.2, None
@@ -1234,7 +1147,6 @@ let openrouter_effort_ladders =
       ; "moonshotai/kimi-k3"
       ; "deepseek/deepseek-v4-flash"
       ; "deepseek/deepseek-v4-pro"
-      ; "anthropic/claude-haiku-4.5"
       ; "openai/gpt-5.6-terra"
       ; "openai/gpt-5.6-luna"
       ; "qwen/qwen3.8-flash"
@@ -1431,7 +1343,6 @@ let test_openrouter_and_haiku_5_5_cache_multipliers () =
   check_or "anthropic/claude-opus-5" (Some 1.25) (Some 2.0) (Some 0.1);
   check_or "anthropic/claude-sonnet-5" (Some 1.25) (Some 2.0) (Some 0.1);
   check_or "anthropic/claude-fable-5.1" (Some 1.25) (Some 2.0) (Some 0.025);
-  check_or "anthropic/claude-haiku-4.5" (Some 1.25) (Some 2.0) (Some 0.1);
   check_or "openai/gpt-5.6-sol" (Some 1.25) None (Some 0.1);
   check_or "google/gemini-3.8-flash" None None (Some 0.1);
   check_or "x-ai/grok-4.6" (Some 1.0) None (Some 0.25);
@@ -1601,7 +1512,6 @@ let test_openrouter_claude_prompt_cache_wire_declarations () =
     [ "anthropic/claude-opus-5"
     ; "anthropic/claude-sonnet-5"
     ; "anthropic/claude-fable-5.1"
-    ; "anthropic/claude-haiku-4.5"
     ];
   List.iter
     (fun model_id ->
@@ -1951,17 +1861,9 @@ let () =
         ; test_case "Responses Sol rejects Codex-only Ultra" `Quick
             test_responses_sol_rejects_codex_only_ultra
         ; test_case
-            "glm vision rows reach a runtime lookup"
-            `Quick
-            test_glm_vision_rows_reach_a_runtime_lookup
-        ; test_case
             "kimi coding rows leave temperature out"
             `Quick
             test_kimi_coding_rows_leave_temperature_out
-        ; test_case
-            "glm vision rows agree"
-            `Quick
-            test_glm_vision_rows_agree
         ; test_case
             "OpenRouter rows preserve probe truth"
             `Quick

@@ -153,7 +153,7 @@ let test_openai_chat_request_degrades_undeclared_document () =
            (Printf.sprintf "%s: placeholder names the media type" model_id)
            true
            (contains ~needle:"application/pdf" serialized))
-    [ "gpt-5.2"; "glm-4.6"; "glm-4-flash"; "qwen3:8b" ]
+    [ "gpt-5.2"; "glm-5"; "qwen3:8b" ]
 ;;
 
 let test_ollama_native_rejects_document () =

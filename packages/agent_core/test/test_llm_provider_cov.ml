@@ -1422,15 +1422,7 @@ let test_for_provider_model_grok () =
 ;;
 
 let test_for_model_id_glm () =
-  (* glm-4.5-flash matches current Z.AI GLM-4.5 thinking limits. *)
-  (match Capabilities.for_model_id "glm-4.5-flash" with
-   | Some c ->
-     Alcotest.(check (option int)) "128K context" (Some 128_000) c.max_context_tokens;
-     Alcotest.(check (option int)) "96K output" (Some 96_000) c.max_output_tokens;
-     Alcotest.(check bool) "tools" true c.supports_tools;
-     Alcotest.(check bool) "reasoning" true c.supports_reasoning
-   | None -> Alcotest.fail "expected Some for glm-4.5-flash");
-  (* glm-5.1 should still get full capabilities *)
+  (* glm-5.1 should get full capabilities *)
   match Capabilities.for_model_id "glm-5.1" with
   | Some c ->
     Alcotest.(check (option int)) "200K context" (Some 200_000) c.max_context_tokens;

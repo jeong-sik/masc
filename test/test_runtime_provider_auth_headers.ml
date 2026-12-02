@@ -790,7 +790,7 @@ let with_deepseek_env deepseek f = with_env "DEEPSEEK_API_KEY" deepseek f
 let glm_coding_runtime_toml =
   {|
 [runtime]
-default = "glm-coding.glm-4-7-coding"
+default = "glm-coding.glm-5-2-coding"
 
 [providers.glm-coding]
 display-name = "GLM Coding Plan"
@@ -801,21 +801,21 @@ endpoint = "https://api.z.ai/api/coding/paas/v4"
 type = "env"
 key = "ZAI_CODING_API_KEY"
 
-[models.glm-4-7-coding]
-api-name = "glm-4.7"
+[models.glm-5-2-coding]
+api-name = "glm-5.2"
 max-context = 200000
 tools-support = true
 thinking-support = true
 preserve-thinking = true
 streaming = true
 
-[models.glm-4-7-coding.capabilities]
+[models.glm-5-2-coding.capabilities]
 max-output-tokens = 128000
 supports-tool-choice = false
 supports-response-format-json = true
 supports-structured-output = false
 
-[glm-coding.glm-4-7-coding]
+[glm-coding.glm-5-2-coding]
 max-concurrent = 3
 |}
 
@@ -1036,7 +1036,7 @@ let test_runtime_adapter_materializes_glm_coding_provider () =
     check string "base_url" "https://api.z.ai/api/coding/paas/v4"
       provider_cfg.base_url;
     check string "request_path" "/chat/completions" provider_cfg.request_path;
-    check string "model_id" "glm-4.7" provider_cfg.model_id;
+    check string "model_id" "glm-5.2" provider_cfg.model_id;
     check string "api key uses coding lane" "coding-key" (Llm_provider.Secret.header_value provider_cfg.api_key);
     check (option int) "max_context" (Some 200000) provider_cfg.max_context;
     check (option int) "max_tokens is not synthesized from capability" None
@@ -1546,17 +1546,6 @@ capabilities_base = "glm"
           check bool "max-only declaration preserves provider reasoning contract"
             baseline_caps.supports_reasoning caps.supports_reasoning);
        check_vision_output_wire config)
-
-let test_embedded_glm_vision_catalog_ceiling_reaches_wire () =
-  let previous = Llm_provider.Catalog_snapshot.current () in
-  (Llm_provider.Catalog_snapshot.reset ());
-  Fun.protect
-    ~finally:(fun () ->
-      Llm_provider.Catalog_snapshot.publish previous)
-    (fun () ->
-       glm_vision_binding_config
-         ~runtime_caps:Runtime_schema.model_capabilities_default
-       |> check_vision_output_wire)
 
 (* Audit F2: TOML keep-alive / num-ctx must reach the wire-level
    Provider_config. Before the fix the adapter dropped both binding
@@ -4690,10 +4679,6 @@ let () =
             "native Ollama cannot enable document input"
             `Quick
             test_native_ollama_cannot_enable_document_input
-        ; test_case
-            "embedded GLM vision catalog ceiling reaches wire"
-            `Quick
-            test_embedded_glm_vision_catalog_ceiling_reaches_wire
         ; test_case
             "runtime adapter carries auth in api_key only"
             `Quick

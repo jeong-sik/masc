@@ -1686,10 +1686,9 @@ let test_model_capability_thinking_drift_remains_warn () =
   let config =
     PC.make
       ~kind:OpenAI_compat
-      ~model_id:"glm-4-flash"
+      ~model_id:"devstral-2:123b"
       ~base_url:"https://declared-openai-compat.example/v1"
-      ~model_capabilities_override:
-        (catalog_capabilities ~provider_label:"glm" "glm-4-flash")
+      ~model_capabilities_override:(catalog_capabilities "devstral-2:123b")
       ()
   in
   let entries = complete_with_captured_diag ~config ~response:response_with_thinking in

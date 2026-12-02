@@ -924,11 +924,11 @@ let test_validate_responses_request_path_allows_json_mode () =
     (Result.is_ok (Provider_config.validate_request_path cfg))
 ;;
 
-let test_validate_kimi_k27_rejects_forced_tool_choice () =
+let test_validate_kimi_rejects_forced_tool_choice () =
   let cfg tool_choice =
     Provider_config.make
       ~kind:Kimi
-      ~model_id:"kimi-k2.7-code"
+      ~model_id:"kimi-for-coding"
       ~base_url:"https://api.moonshot.ai/v1"
       ~tool_choice
       ()
@@ -2895,8 +2895,8 @@ let test_declared_native_catalog_facts kind provider_id model_id context =
          (Some ["low"; "medium"; "high"])
          (Option.map (List.map Reasoning_effort.to_string) caps.accepted_reasoning_efforts)
      | Provider_kind.Kimi ->
-       check_bool "native Kimi model thinking policy" true
-         (caps.thinking_control_format = Capabilities.Thinking_object_only);
+       check_bool "native Kimi model declares no thinking toggle" true
+         (caps.thinking_control_format = Capabilities.No_thinking_control);
        check_bool "native model omits unsupported sampling" true
          (List.mem Capability_vocab.Temperature caps.ignored_sampling_parameters)
      | Provider_kind.Anthropic | OpenAI_compat | Ollama | Glm ->
@@ -3605,9 +3605,9 @@ let () =
             `Quick
             test_validate_responses_request_path_allows_json_mode
         ; Alcotest.test_case
-            "kimi k2.7 forced tool_choice rejected"
+            "kimi forced tool_choice rejected"
             `Quick
-            test_validate_kimi_k27_rejects_forced_tool_choice
+            test_validate_kimi_rejects_forced_tool_choice
         ; Alcotest.test_case
             "anthropic thinking forced tool_choice rejected"
             `Quick
@@ -3722,7 +3722,7 @@ let () =
               "gemini" "gemini-3.8-flash" 1048576)
         ; Alcotest.test_case "declared native Kimi reads model facts" `Quick
             (fun () -> test_declared_native_catalog_facts Provider_kind.Kimi
-              "kimi" "kimi-k2.6" 256000)
+              "kimi" "kimi-for-coding" 1048576)
         ; Alcotest.test_case "declared wire alias and anonymous wire stay distinct" `Quick
             test_declared_wire_alias_preserves_anonymous_isolation
         ; Alcotest.test_case "anonymous row does not inherit a proxy wire base" `Quick

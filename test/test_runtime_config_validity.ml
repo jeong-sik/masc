@@ -125,20 +125,6 @@ let ollama_cloud_seed_cases =
     ; thinking = true
     ; vision = false
     }
-  ; { runtime_id = "ollama_cloud.ollama-cloud-kimi-k2-6"
-    ; api_name = "kimi-k2.6"
-    ; context = 262144
-    ; tools = true
-    ; thinking = true
-    ; vision = true
-    }
-  ; { runtime_id = "ollama_cloud.ollama-cloud-kimi-k2-7-code"
-    ; api_name = "kimi-k2.7-code"
-    ; context = 262144
-    ; tools = true
-    ; thinking = true
-    ; vision = true
-    }
   ; { runtime_id = "ollama_cloud.ollama-cloud-kimi-k3"
     ; api_name = "kimi-k3"
     ; context = 1048576
@@ -320,7 +306,7 @@ let test_deployment_agent_core_model_catalog_covers_live_runpod_mtp () =
    provider's reasoning_content deltas instead of forwarding them. Enumerating
    the catalog rather than naming one model keeps a newly added GLM row from
    re-opening that hole: #26329 declared the field on GLM-5-Turbo only, and the
-   sibling glm-4.7 rows sat undeclared behind an assertion that could not see
+   sibling GLM rows sat undeclared behind an assertion that could not see
    them. *)
 let test_deployment_agent_core_model_catalog_covers_glm_streaming_reasoning () =
   with_deployment_agent_core_model_catalog @@ fun catalog ->
@@ -522,19 +508,12 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
         (Llm_provider.Capabilities.(
            caps.reasoning_replay_override = Force_preserve_always))
   in
-  let expect_bare_kimi_k27_wire_semantics model_id =
+  let expect_bare_kimi_wire_semantics model_id =
     (match Llm_provider.Model_catalog.lookup catalog (Llm_provider.Model_identifiers.Model_id.of_string_exn model_id) with
      | None -> failf "expected deployment AGENT_CORE catalog row for %s" model_id
      | Some entry ->
        check (option string) (model_id ^ " native base") (Some "kimi")
          (Option.map Llm_provider.Capability_preset.to_string entry.base_label);
-       check bool (model_id ^ " no request thinking knob") true
-         (match entry.thinking_control_format with
-          | Some Llm_provider.Capabilities.No_thinking_control -> true
-          | Some _ | None -> false);
-       check (option string) (model_id ^ " always preserved thinking")
-         (Some "always_preserved")
-         entry.preserve_thinking_control_format;
        check (option string) (model_id ^ " no catalog replay override") None
          entry.reasoning_replay);
     match Llm_provider.Capabilities.for_model_id model_id with
@@ -554,9 +533,9 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
     ~provider_name:"runpod_mtp"
     ~model_id:"qwen36-35b-a3b-mtp";
   expect_preserve_always_replay
-    ~provider_name:"ollama_cloud"
-    ~model_id:"kimi-k2.7-code";
-  expect_bare_kimi_k27_wire_semantics "kimi-k2.7-code"
+    ~provider_name:"kimi_coding"
+    ~model_id:"k3";
+  expect_bare_kimi_wire_semantics "kimi-for-coding"
 
 (* runtime id -> the OpenRouter wire id it dispatches. The ids were probed
    live on 2026-09-10 (evidence/task-openrouter-support/PROBE-SUMMARY.md) and
@@ -584,7 +563,6 @@ let openrouter_seed_runtimes =
   ; "openrouter.openrouter-deepseek-v4-pro", "deepseek/deepseek-v4-pro"
   ; "openrouter.openrouter-qwen3-8-max", "qwen/qwen3.8-max-0902"
   ; "openrouter.openrouter-claude-fable-5-1", "anthropic/claude-fable-5.1"
-  ; "openrouter.openrouter-claude-haiku-4-5", "anthropic/claude-haiku-4.5"
   ; "openrouter.openrouter-gpt-6-astra", "openai/gpt-6-astra"
   ; "openrouter.openrouter-gpt-5-6-terra", "openai/gpt-5.6-terra"
   ; "openrouter.openrouter-gpt-5-6-luna", "openai/gpt-5.6-luna"

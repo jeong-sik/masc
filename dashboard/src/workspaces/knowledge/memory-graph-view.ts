@@ -653,7 +653,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const directorySearchRef = useRef<HTMLInputElement>(null)
   const inspectorRef = useRef<HTMLElement>(null)
   const claimRef = useRef<HTMLParagraphElement>(null)
-  const focusInspectorRef = useRef(false)
+  const focusInspectorRef = useRef<'follow' | 'reveal' | null>(null)
   const primaryGraph = useMemo(() => layoutMemoryDependencies(props.primaryLayout, compactAtlas), [props.primaryLayout, compactAtlas])
   const lastHandledFocusSeqRef = useRef<number | null>(null)
 
@@ -850,6 +850,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     else fitToView(true)
   }, [activeGraphLayout, viewport])
 
+  const revealInspector = () => {
+    stageRef.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+    claimRef.current?.focus({ preventScroll: true })
+    claimRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+  }
+
   const focusSeq = props.focusRequest?.seq ?? null
   const focusRawId = props.focusRequest?.rawId ?? null
   useLayoutEffect(() => {
@@ -862,13 +868,14 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     lastHandledFocusSeqRef.current = focusSeq
     setNodeQuery('')
     setMatchCursor(null)
-    const scrollTarget = isAtlas ? stageWrapRef.current ?? shellRef.current : shellRef.current
-    scrollTarget?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    if (!isAtlas || !match) shellRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
     if (match) {
       const scale = Math.max(zoomRef.current, READABLE_ZOOM)
       rememberTerritory(match)
-      if (selectedNodeId === match.id) claimRef.current?.focus({ preventScroll: true })
-      else focusInspectorRef.current = true
+      if (isAtlas) {
+        if (selectedNodeId === match.id) revealInspector()
+        else focusInspectorRef.current = 'reveal'
+      }
       setSelectedNodeId(match.id)
       centerNode(match, scale)
     }
@@ -891,7 +898,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     ? new Set([selectedNode.id, ...relatedEdges.flatMap((edge) => [edge.fromId, edge.toId])])
     : null, [selectedNode, relatedEdges])
   const followNode = (node: GraphNodeBox) => {
-    if (selectedNodeId !== node.id) focusInspectorRef.current = true
+    if (selectedNodeId !== node.id) focusInspectorRef.current = 'follow'
     rememberTerritory(node)
     setSelectedNodeId(node.id)
     const scale = Math.max(zoom, READABLE_ZOOM)
@@ -900,10 +907,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
   useLayoutEffect(() => {
     if (inspectorRef.current) inspectorRef.current.scrollTop = 0
-    if (focusInspectorRef.current) {
-      focusInspectorRef.current = false
-      claimRef.current?.focus({ preventScroll: true })
-    }
+    const focus = focusInspectorRef.current
+    focusInspectorRef.current = null
+    if (focus === 'reveal') revealInspector()
+    if (focus === 'follow') claimRef.current?.focus({ preventScroll: true })
   }, [selectedNodeId])
 
   const mermaidSource = useMemo(

@@ -15,6 +15,17 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
+  importDocumentToArtifactDraft,
+  type DraftFullView,
+  type DraftImportResult,
+} from '../../api/artifact-drafts'
+import {
+  DOCUMENT_FORMAT_EXTENSIONS,
+  DOCUMENT_RENDERER_MISSING_MESSAGE,
+  DOCUMENT_RENDERER_SETUP_COMMAND,
+  uploadAttachment,
+} from '../../api/attachments'
+import {
   fetchArtifactChecks,
   resolveArtifactCheck,
   setArtifactCheck,
@@ -22,7 +33,16 @@ import {
   type ArtifactCheckState,
 } from '../../api/published-artifact-checks'
 import type { PublishedArtifact } from '../../api/published-artifacts'
-import { authSession, canReadPublishedArtifacts, currentSessionEpoch, isEpochCurrent, isReadingSharedSource, sessionEpoch } from '../../core/auth'
+import {
+  authSession,
+  canReadPublishedArtifacts,
+  canUseSingleUserTokenAdmin,
+  currentSessionEpoch,
+  isEpochCurrent,
+  isReadingSharedSource,
+  sessionEpoch,
+} from '../../core/auth'
+import { currentRoute } from '../../routes/router'
 import { markViewSnapshot } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { apiGet } from '../../core/transport'
@@ -127,11 +147,40 @@ function dirtyBlockMapsEqual(a: DraftDirtyBlockMap | undefined, b: DraftDirtyBlo
   return true
 }
 
+const IMPORTABLE_DOCUMENT_ACCEPT = Object.values(DOCUMENT_FORMAT_EXTENSIONS).join(',')
+
+type ImportDraftNotice =
+  | null
+  | { readonly kind: 'image_missing'; readonly message: string; readonly setupCommand: string }
+  | { readonly kind: 'error'; readonly message: string }
+
+function toPublishedArtifactItemFromImport(
+  outcome: Extract<DraftImportResult, { readonly status: 'imported' }>,
+): PublishedArtifactItem {
+  const a = outcome.artifact
+  return {
+    id: a.id,
+    revision: a.revision,
+    title: a.title,
+    summary: a.summary,
+    format: a.format,
+    author: a.author,
+    createdAt: a.created_at,
+    sha256: a.sha256,
+    bytes: a.bytes,
+    taskId: a.task_id,
+    goalId: a.goal_id,
+  }
+}
+
 export function ArtifactsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
+  const routeQuery = currentRoute.value.query
   const isSingleUser = session.kind === 'single_user_local'
   const canListArtifacts = canReadPublishedArtifacts(session)
+  const canManageArtifacts = canUseSingleUserTokenAdmin(session)
+  const canImportDraft = canManageArtifacts && !isReadingSharedSource(session)
   const [bundle, setBundle] = useState<ArtifactListBundle>({ artifacts: [], diagnostics: [] })
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -142,9 +191,18 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null)
   const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => (props.entityId ? [props.entityId] : []))
   const [editingDraftIds, setEditingDraftIds] = useState<Readonly<Record<string, boolean>>>({})
+  const [importedDraftsById, setImportedDraftsById] = useState<Readonly<Record<string, DraftFullView>>>({})
   const [dirtyBlocksByArtifactId, setDirtyBlocksByArtifactId] = useState<
     Readonly<Record<string, DraftDirtyBlockMap>>
   >({})
+
+  const [showImportPanel, setShowImportPanel] = useState(false)
+  const [importAttachmentId, setImportAttachmentId] = useState('')
+  const [importTitle, setImportTitle] = useState('')
+  const [importingDoc, setImportingDoc] = useState(false)
+  const [importNotice, setImportNotice] = useState<ImportDraftNotice>(null)
+  const importFileInputRef = useRef<HTMLInputElement | null>(null)
+  const autoOpenedDraftKeyRef = useRef<string | null>(null)
 
   const [checksList, setChecksList] = useState<ArtifactCheckList | null>(null)
   const [togglingCheckId, setTogglingCheckId] = useState<string | null>(null)
@@ -154,7 +212,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [htmlHydration, setHtmlHydration] = useState<HtmlHydrationState | null>(null)
   // A selected artifact with no document and no error is one being read: from
   // the first render, before the effect that reads it has run.
-  const docLoading = selectedId !== null && doc === null && docError === null
+  const docLoading = canListArtifacts && selectedId !== null && doc === null && docError === null
   // The artifact a link names, once a list was read without it.
   const linkedArtifactAbsent = !loading && loadError === null && selectedId !== null
     && selectedId === (props.entityId ?? null) && !bundle.artifacts.some((a) => a.id === selectedId)
@@ -189,10 +247,32 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     setSelectedRevision(null)
   }, [props.entityId])
 
+  useEffect(() => {
+    if (!canManageArtifacts) {
+      checksAbortRef.current?.abort()
+      setChecksList(null)
+      setEditingDraftIds((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+      setImportedDraftsById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+      setShowImportPanel(false)
+    }
+  }, [canManageArtifacts])
+
+  useEffect(() => {
+    setImportedDraftsById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+  }, [epoch])
+
+  useEffect(() => {
+    if (!canManageArtifacts || !props.entityId || routeQuery.open_draft !== '1') return
+    const key = `${epoch}:${props.entityId}`
+    if (autoOpenedDraftKeyRef.current === key) return
+    autoOpenedDraftKeyRef.current = key
+    setEditingDraftIds((prev) => (prev[props.entityId!] ? prev : { ...prev, [props.entityId!]: true }))
+  }, [canManageArtifacts, epoch, props.entityId, routeQuery.open_draft])
+
   const loadChecks = useCallback(async () => {
     checksAbortRef.current?.abort()
     const curSession = authSession.peek()
-    if (!canReadPublishedArtifacts(curSession)) {
+    if (!canUseSingleUserTokenAdmin(curSession)) {
       setChecksList(null)
       return
     }
@@ -251,8 +331,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [loadList, isSingleUser, canListArtifacts, epoch])
 
   const loadDocument = useCallback(async (id: string, revision: number | null, signal?: AbortSignal) => {
-    const kind = authSession.peek().kind
-    if (kind !== 'single_user_local' && kind !== 'multi_account_signed_in') return
+    if (!canReadPublishedArtifacts(authSession.peek())) return
     setDocError(null)
     const revQuery = revision !== null ? `?revision=${revision}` : ''
     const res = await apiGet<unknown>(`/api/v1/published-artifacts/${encodeURIComponent(id)}${revQuery}`, { signal })
@@ -353,7 +432,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [checksList])
 
   const toggleCheck = useCallback(async (item: PublishedArtifactItem) => {
-    if (!checksList || !item.sha256) return
+    if (!canUseSingleUserTokenAdmin(authSession.peek()) || !checksList || !item.sha256) return
     const state = resolveArtifactCheck(toPublishedArtifactWire(item), checksList)
     if (state.kind !== 'known') {
       pushShellToast(state.message, 'warning')
@@ -489,12 +568,219 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     `
   }
 
+  const handleImportedDraftResult = useCallback(
+    (outcome: Extract<DraftImportResult, { readonly status: 'imported' }>) => {
+      const item = toPublishedArtifactItemFromImport(outcome)
+      setBundle((prev) => ({
+        ...prev,
+        artifacts: [item, ...prev.artifacts.filter((a) => a.id !== item.id)],
+      }))
+      setImportedDraftsById((prev) => ({ ...prev, [item.id]: outcome.draft }))
+      openArtifactTab(item.id)
+      setEditingDraftIds((prev) => ({ ...prev, [item.id]: true }))
+      setShowImportPanel(false)
+      setImportAttachmentId('')
+      setImportTitle('')
+      setImportNotice(null)
+      void loadList('manual')
+    },
+    [loadList, openArtifactTab],
+  )
+
+  const runImportByAttachmentId = useCallback(
+    async (attachmentId: string, explicitTitle?: string) => {
+      const curSession = authSession.peek()
+      if (!canUseSingleUserTokenAdmin(curSession) || isReadingSharedSource(curSession)) return
+      const trimmedId = attachmentId.trim()
+      if (!trimmedId) {
+        setImportNotice({ kind: 'error', message: '가져올 첨부 ID(att_...)를 입력하거나 문서 파일을 선택하세요.' })
+        return
+      }
+      setImportingDoc(true)
+      setImportNotice(null)
+      try {
+        const res = await importDocumentToArtifactDraft({
+          attachment_id: trimmedId,
+          ...(explicitTitle?.trim() ? { title: explicitTitle.trim() } : {}),
+        })
+        if (!mountedRef.current) return
+        if (!res.ok) {
+          setImportNotice({ kind: 'error', message: res.error.message })
+          pushShellToast(res.error.message, 'error')
+          return
+        }
+        const outcome = res.value
+        switch (outcome.status) {
+          case 'imported':
+            pushShellToast(`「${outcome.artifact.title}」 초안으로 가져왔습니다.`, 'success')
+            handleImportedDraftResult(outcome)
+            break
+          case 'image_missing':
+            setImportNotice({
+              kind: 'image_missing',
+              message: outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE,
+              setupCommand: outcome.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND,
+            })
+            pushShellToast(outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE, 'warning')
+            break
+          case 'attachment_not_found':
+          case 'unsupported_import_format':
+          case 'empty_document':
+          case 'document_refused':
+          case 'renderer_unavailable':
+            setImportNotice({ kind: 'error', message: outcome.message })
+            pushShellToast(outcome.message, 'error')
+            break
+        }
+      } finally {
+        if (mountedRef.current) setImportingDoc(false)
+      }
+    },
+    [handleImportedDraftResult],
+  )
+
+  const handleImportFileChange = useCallback(
+    async (event: Event) => {
+      const input = event.target as HTMLInputElement
+      const file = input.files?.[0]
+      input.value = ''
+      if (!file) return
+      const curSession = authSession.peek()
+      if (!canUseSingleUserTokenAdmin(curSession) || isReadingSharedSource(curSession)) return
+      setImportingDoc(true)
+      setImportNotice(null)
+      const uploaded = await uploadAttachment(file, {
+        filename: file.name,
+        mimeType: 'application/octet-stream',
+      })
+      if (!mountedRef.current) return
+      if (!uploaded.ok) {
+        setImportingDoc(false)
+        setImportNotice({ kind: 'error', message: `파일 업로드 실패: ${uploaded.error.message}` })
+        pushShellToast(uploaded.error.message, 'error')
+        return
+      }
+      const fallbackTitle = importTitle.trim() || file.name.replace(/\.[^.]+$/, '')
+      await runImportByAttachmentId(uploaded.value.attachment_id, fallbackTitle)
+    },
+    [importTitle, runImportByAttachmentId],
+  )
+
   const masterPane = html`
     <div class="kn-pane-col">
       <div class="kn-pane-head">
         <h2 class="kn-pane-title">Artifacts <span class="kn-chip-count">(${filtered.length})</span></h2>
-        <${RefreshButton} onRefresh=${refreshByHand} />
+        <div class="kn-actions">
+          ${canImportDraft && html`
+            <button
+              type="button"
+              class="btn-ghost kn-btn-compact"
+              data-testid="artifacts-import-btn"
+              aria-expanded=${showImportPanel ? 'true' : 'false'}
+              onClick=${() => {
+                setShowImportPanel((v) => !v)
+                setImportNotice(null)
+              }}
+            >
+              초안으로 가져오기
+            </button>
+          `}
+          <${RefreshButton} onRefresh=${refreshByHand} />
+        </div>
       </div>
+
+      ${canImportDraft && showImportPanel && html`
+        <section
+          class="kn-import-panel"
+          role="region"
+          aria-label="문서를 초안으로 가져오기"
+          data-testid="artifacts-import-panel"
+        >
+          <div class="kn-import-panel-head">
+            <span class="kn-field-label">9종 문서(PDF·HWP·HWPX·Office) → Markdown 초안</span>
+            <button
+              type="button"
+              class="btn-ghost kn-btn-compact"
+              onClick=${() => setShowImportPanel(false)}
+            >
+              닫기
+            </button>
+          </div>
+          <div class="kn-import-panel-row">
+            <input
+              type="text"
+              class="kn-input kn-import-panel-input"
+              placeholder="선택: 새 아티팩트 제목"
+              value=${importTitle}
+              data-testid="artifacts-import-title-input"
+              onInput=${(e: Event) => setImportTitle((e.target as HTMLInputElement).value)}
+              aria-label="가져올 초안 제목"
+            />
+          </div>
+          <div class="kn-import-panel-row">
+            <input
+              type="text"
+              class="kn-input kn-import-panel-input mono"
+              placeholder="첨부 ID (att_...)"
+              value=${importAttachmentId}
+              data-testid="artifacts-import-attachment-input"
+              onInput=${(e: Event) => setImportAttachmentId((e.target as HTMLInputElement).value)}
+              aria-label="가져올 첨부 ID"
+            />
+            <button
+              type="button"
+              class="btn-primary kn-btn-compact"
+              disabled=${importingDoc || !importAttachmentId.trim()}
+              data-testid="artifacts-import-submit-btn"
+              onClick=${() => void runImportByAttachmentId(importAttachmentId, importTitle)}
+            >
+              ${importingDoc ? '가져오는 중…' : '가져오기'}
+            </button>
+            <input
+              ref=${importFileInputRef}
+              type="file"
+              accept=${IMPORTABLE_DOCUMENT_ACCEPT}
+              class="kn-editor-file-input"
+              tabIndex=${-1}
+              aria-hidden="true"
+              data-testid="artifacts-import-file-input"
+              onChange=${(e: Event) => void handleImportFileChange(e)}
+            />
+            <button
+              type="button"
+              class="btn-ghost kn-btn-compact"
+              disabled=${importingDoc}
+              data-testid="artifacts-import-upload-btn"
+              onClick=${() => importFileInputRef.current?.click()}
+            >
+              파일 업로드 후 가져오기
+            </button>
+          </div>
+          ${importNotice && html`
+            <div
+              class=${`kn-notice ${importNotice.kind === 'image_missing' ? 'kn-notice--warn' : 'kn-notice--err'} kn-draft-export-notice`}
+              role=${importNotice.kind === 'image_missing' ? 'status' : 'alert'}
+              data-testid="artifacts-import-notice"
+            >
+              <div class="kn-draft-export-notice-body">
+                <span>${importNotice.message}</span>
+                ${importNotice.kind === 'image_missing' && html`
+                  <div class="kn-draft-export-cmd-row">
+                    <code class="kn-draft-export-cmd">${importNotice.setupCommand}</code>
+                    <button
+                      type="button"
+                      class="btn-ghost kn-btn-compact"
+                      onClick=${() => void copyText(importNotice.setupCommand, '설치 명령')}
+                    >
+                      명령 복사
+                    </button>
+                  </div>
+                `}
+              </div>
+            </div>
+          `}
+        </section>
+      `}
 
       <div class="kn-filter-bar">
         <div class="kn-chips" role="group" aria-label="아티팩트 형식 필터">
@@ -575,11 +861,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     </div>
   `
 
-  const activeCheckState = doc ? resolveCheckState(doc.artifact) : null
+  const activeCheckState = canManageArtifacts && doc ? resolveCheckState(doc.artifact) : null
   const activeArtifact = doc?.artifact
     ?? (selectedId ? bundle.artifacts.find((a) => a.id === selectedId) ?? null : null)
   const activeEditorId =
-    activeArtifact !== null
+    canManageArtifacts
+    && activeArtifact !== null
     && Boolean(editingDraftIds[activeArtifact.id])
     && activeArtifact.format === 'markdown'
       ? activeArtifact.id
@@ -593,8 +880,23 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     )
   }, [])
 
+  const handleInitialDraftConsumed = useCallback((id: string) => {
+    setImportedDraftsById((prev) => {
+      if (prev[id] === undefined) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }, [])
+
   const handleEditorPublished = useCallback((newRev: number) => {
     if (!activeEditorId) return
+    setImportedDraftsById((prev) => {
+      if (prev[activeEditorId] === undefined) return prev
+      const next = { ...prev }
+      delete next[activeEditorId]
+      return next
+    })
     setSelectedRevision(newRev)
     void loadList('manual')
     void loadDocument(activeEditorId, newRev)
@@ -617,6 +919,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       delete next[activeEditorId]
       return next
     })
+    setImportedDraftsById((prev) => {
+      if (prev[activeEditorId] === undefined) return prev
+      const next = { ...prev }
+      delete next[activeEditorId]
+      return next
+    })
     setDirtyBlocksByArtifactId((prev) => {
       if (prev[activeEditorId] === undefined) return prev
       const next = { ...prev }
@@ -633,6 +941,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             artifactId=${activeArtifact.id}
             artifactTitle=${activeArtifact.title}
             artifactRevision=${activeArtifact.revision}
+            initialDraft=${importedDraftsById[activeArtifact.id]}
+            onInitialDraftConsumed=${handleInitialDraftConsumed}
             initialDirtyBlocks=${dirtyBlocksByArtifactId[activeArtifact.id]}
             onDirtyBlocksChange=${handleEditorDirtyBlocksChange}
             onPublished=${handleEditorPublished}
@@ -661,7 +971,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 `}
               </div>
               <div class="kn-actions">
-                ${activeCheckState && activeCheckState.kind === 'known' && html`
+                ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'known' && html`
                   <button
                     type="button"
                     class=${`kn-check-btn ${activeCheckState.check?.checked ? 'kn-check-btn--checked' : 'btn-ghost'}`}
@@ -673,12 +983,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                     ${activeCheckState.check?.checked ? '✓ 확인됨' : '✓ 확인'}
                   </button>
                 `}
-                ${activeCheckState && activeCheckState.kind === 'unknown' && html`
+                ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'unknown' && html`
                   <span class="kn-badge kn-badge--warn" data-testid="artifact-check-unknown" title=${activeCheckState.message}>
                     확인 상태 불명
                   </span>
                 `}
-                ${doc.artifact.format === 'markdown' && canListArtifacts && html`
+                ${doc.artifact.format === 'markdown' && canManageArtifacts && html`
                   <button
                     type="button"
                     class="btn-primary"

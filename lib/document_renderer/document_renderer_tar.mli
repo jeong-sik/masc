@@ -29,3 +29,9 @@ val extract_closed :
 val create_tar : (string * string) list -> (string, string) result
 (** Encode [(name, payload)] pairs as a POSIX ustar tar archive. Each [name]
     must be a non-empty single-segment ASCII filename of at most 100 bytes. *)
+
+val create_export_tar : (string * string) list -> (string, string) result
+(** Encode [(name, payload)] pairs for an export worker stdin archive. Each
+    [name] must be either a flat safe ASCII filename ([document.md],
+    [tables.json], [hwpx.json]) or a single-level [media/<safe_name>] path of
+    at most 100 bytes, with no duplicate entries. *)

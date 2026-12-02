@@ -29,6 +29,7 @@
     "@coderline/alphatab": "1.8.4",
     "@leeoniya/ufuzzy": "^1.0.19",
     "@preact/signals": "^2.9.0",
+    "@rhwp/editor": "0.9.1",
     "@tanstack/preact-table": "^9.3.1",
     "@tanstack/virtual-core": "^3.13.12",
     "diff": "^9.0.0",

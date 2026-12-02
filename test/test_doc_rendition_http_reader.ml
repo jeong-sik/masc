@@ -338,7 +338,9 @@ let make_stub_runner
            let png = if n = 1 then !page1_png else !page2_png in
            DR.Reply_tar { stdout = make_page_tar ~page:n ~png; stderr = "" }
          | DR.Pdf _ ->
-           DR.Reply_tar { stdout = make_pdf_tar ~pdf_bytes:(!pdf_bytes); stderr = "" })
+           DR.Reply_tar { stdout = make_pdf_tar ~pdf_bytes:(!pdf_bytes); stderr = "" }
+         | DR.Export _ ->
+           DR.Reply_unavailable (DR.Output_invalid "unexpected export op"))
   ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
   }
 ;;

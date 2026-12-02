@@ -665,6 +665,105 @@
   color: var(--ok-fg);
 }
 
+/* ── Draft Export Receipts & Import Panel ──────────────────────────────── */
+.kn-draft-export-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kn-draft-export-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kn-draft-export-cmd-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.kn-draft-export-cmd {
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  user-select: all;
+}
+
+.kn-draft-exports-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  min-width: 0;
+}
+
+.kn-draft-exports-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.kn-draft-export-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  font-size: var(--fs-12);
+}
+
+.kn-draft-export-meta {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.kn-import-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  margin: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+
+.kn-import-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kn-import-panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.kn-import-panel-input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
 .ap-shell[data-mobile="true"] .kn-doc-tab-btn,
 .ap-shell[data-mobile="true"] .kn-doc-tab-close,
 .ap-shell[data-mobile="true"] .kn-check-btn,

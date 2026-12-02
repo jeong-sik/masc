@@ -1427,7 +1427,15 @@ export function BoardTab(props: WorkspaceViewProps) {
           <article>
             <${MarkdownContent} text=${activePost.body} document />
             ${activePost.attachments.length > 0 && html`
-              <${AttachmentGallery} attachments=${activePost.attachments} workspaceEpoch=${currentSessionEpoch()} />
+              <${AttachmentGallery}
+                attachments=${activePost.attachments}
+                workspaceEpoch=${currentSessionEpoch()}
+                originContext=${{
+                  kind: 'board',
+                  postId: activePost.id,
+                  onPosted: () => void refreshActiveDetail(activePost.id),
+                }}
+              />
             `}
             <${BoardTypedMediaList} media=${activePost.typedMedia} workspaceEpoch=${currentSessionEpoch()} />
           </article>
@@ -1489,7 +1497,17 @@ export function BoardTab(props: WorkspaceViewProps) {
                 </div>
                 <${MarkdownContent} class="kn-body-md" text=${c.content} document />
                 ${c.attachments.length > 0 && html`
-                  <${AttachmentGallery} attachments=${c.attachments} workspaceEpoch=${currentSessionEpoch()} compact=${true} />
+                  <${AttachmentGallery}
+                    attachments=${c.attachments}
+                    workspaceEpoch=${currentSessionEpoch()}
+                    compact=${true}
+                    originContext=${{
+                      kind: 'board',
+                      postId: activePost.id,
+                      parentCommentId: c.id,
+                      onPosted: () => void refreshActiveDetail(activePost.id),
+                    }}
+                  />
                 `}
                 <${ReactionBar}
                   reactions=${c.reactions}

@@ -10,7 +10,8 @@ import {
   type AttachmentRef,
 } from '../../api/attachments'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
-import { bumpSessionEpoch, currentSessionEpoch, resolveWorkspaceUrl } from '../../core/auth'
+import { bumpSessionEpoch, currentSessionEpoch, resolveWorkspaceUrl, authSession, setSingleUserToken } from '../../core/auth'
+import { currentRoute, resetRouterForTests } from '../../routes/router'
 import {
   DocumentPageViewerHost,
   DocumentPageViewerModal,
@@ -73,6 +74,9 @@ function makeRenderedPayload(format: 'docx' | 'pdf' = 'docx', pageCount = 3) {
 afterEach(() => {
   closeDocumentPageViewer()
   cleanup()
+  setSingleUserToken(null)
+  authSession.value = { kind: 'probing' }
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -808,6 +812,267 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
     )
     await waitFor(() => {
       expect(view.getByTestId('dpv-page-counter').textContent).toContain('1 / 3쪽')
+    })
+  })
+})
+
+describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit', () => {
+  const DEFAULT_AUTH_METHODS = Object.freeze({ google: false, github: false, dev_token: false })
+
+  it('skips /rendition (0x 404) when reading shared source and renders clean read-only card with download & copy buttons', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'acct-shared',
+      email: null,
+      displayName: 'shared-viewer',
+      role: 'worker',
+      csrfToken: 'csrf-shared',
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+      readsSharedSource: true,
+    }
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status: 404 })))
+    const hwpxDoc = makeDocAttachment({
+      filename: '공유문서.hwpx',
+      mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+    })
+
+    const view = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${fetchMock} />`)
+
+    await waitFor(() => {
+      expect(view.getByTestId('dpv-shared-readonly-note')).toBeTruthy()
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(view.getByTestId('document-preview-card').getAttribute('data-shared-readonly')).toBe('true')
+    expect(view.getByRole('button', { name: '원본 다운로드' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'ID 복사' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'URL 복사' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: '페이지 보기' })).toBeNull()
+    expect(view.queryByTestId('dpv-import-draft-btn')).toBeNull()
+    expect(view.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
+  })
+
+  it('gates 「초안으로 가져오기」 on canUseSingleUserTokenAdmin and 「HWP 편집」 on isSingleUserMember for HWP/HWPX only', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const renderedFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/rendition')) {
+        return new Response(JSON.stringify(makeRenderedPayload('docx', 1)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
+    })
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => 'blob:rbac-thumb'),
+        revokeObjectURL: vi.fn(),
+      }),
+    )
+
+    const hwpxDoc = makeDocAttachment({ filename: '기안.hwpx', mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx })
+    const pdfDoc = makeDocAttachment({ filename: '보고서.pdf', mime_type: DOCUMENT_FORMAT_WIRE_MIME.pdf })
+
+    // 1. multi_account admin (non-shared): neither import nor HWP edit shown
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'acct-admin',
+      email: null,
+      displayName: 'admin',
+      role: 'admin',
+      csrfToken: 'csrf',
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+      readsSharedSource: false,
+    }
+    const maView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
+    expect(maView.queryByTestId('dpv-import-draft-btn')).toBeNull()
+    expect(maView.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
+    maView.unmount()
+
+    // 2. single_user_local worker (canTokenAdmin=false): HWP edit allowed (isSingleUserMember), import hidden
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'worker',
+      canTokenAdmin: false,
+      canTokenRead: true,
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    const suWorkerView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
+    expect(suWorkerView.queryByTestId('dpv-import-draft-btn')).toBeNull()
+    expect(suWorkerView.queryByTestId('dpv-edit-hwp-btn')).not.toBeNull()
+    suWorkerView.unmount()
+
+    // 3. single_user_local player: neither shown
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'player',
+      canTokenAdmin: false,
+      canTokenRead: false,
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    const suPlayerView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
+    expect(suPlayerView.queryByTestId('dpv-import-draft-btn')).toBeNull()
+    expect(suPlayerView.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
+    suPlayerView.unmount()
+
+    // 4. single_user_local admin (canTokenAdmin=true) on PDF: import shown, HWP edit hidden
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenAdmin: true,
+      canTokenRead: true,
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    const suPdfView = render(html`<${DocumentPreviewCard} attachment=${pdfDoc} fetchImpl=${renderedFetch} />`)
+    expect(suPdfView.queryByTestId('dpv-import-draft-btn')).not.toBeNull()
+    expect(suPdfView.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
+    suPdfView.unmount()
+  })
+
+  it('imports document to draft from DocumentPreviewCard and navigates with ?open_draft=1 when no callback is passed', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    resetRouterForTests('/knowledge/board')
+    setSingleUserToken('admin-tok')
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenAdmin: true,
+      canTokenRead: true,
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    const importedArtId = `artifact-${'9'.repeat(32)}`
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/rendition')) {
+        return new Response(JSON.stringify(makeRenderedPayload('docx', 1)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/api/v1/artifact-drafts/imports') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            status: 'imported',
+            source_attachment_id: ATT_ID,
+            source_format: 'docx',
+            artifact: {
+              id: importedArtId,
+              revision: 1,
+              title: 'architecture-plan',
+              summary: '',
+              format: 'markdown',
+              author: 'operator',
+              created_at: '2026-12-02T02:00:00Z',
+              body: { _blob: { sha256: 'a'.repeat(64), bytes: 64 } },
+              task_id: null,
+              goal_id: null,
+            },
+            draft: {
+              mode: 'full',
+              target: { artifact_id: importedArtId, generation: '01950000-0000-7000-8000-000000000099' },
+              base_publication: 1,
+              base_sha256: 'a'.repeat(64),
+              rev: 0,
+              blocks: [],
+              content: '',
+              threads: [],
+              exports: [],
+              next_request_id: '01950000-0000-7000-8000-00000000009a',
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
+    })
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => 'blob:import-thumb'),
+        revokeObjectURL: vi.fn(),
+      }),
+    )
+
+    const view = render(html`<${DocumentPreviewCard} attachment=${makeDocAttachment()} fetchImpl=${fetchMock} />`)
+    const importBtn = await view.findByTestId('dpv-import-draft-btn')
+    fireEvent.click(importBtn)
+
+    await waitFor(() => {
+      expect(currentRoute.value.path).toBe(`/knowledge/artifacts/${importedArtId}`)
+      expect(currentRoute.value.query.open_draft).toBe('1')
+    })
+  })
+
+  it('lazily loads hwp-editor-modal only when clicking 「HWP 편집」 on an HWPX card', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    setSingleUserToken('member-tok')
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'worker',
+      canTokenAdmin: false,
+      canTokenRead: true,
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/rendition')) {
+        return new Response(JSON.stringify(makeRenderedPayload('docx', 1)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/pages/')) {
+        return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
+      }
+      // Return 404 on raw attachment bytes so modal opens cleanly into its error/retry UI without hitting external network
+      return new Response(null, { status: 404 })
+    })
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => 'blob:hwp-lazy-thumb'),
+        revokeObjectURL: vi.fn(),
+      }),
+    )
+
+    const hwpxDoc = makeDocAttachment({ filename: '편집대상.hwpx', mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx })
+    const view = render(html`
+      <${DocumentPreviewCard}
+        attachment=${hwpxDoc}
+        hwpStudioUrl="/dashboard/assets/rhwp-studio/index.html"
+        fetchImpl=${fetchMock}
+      />
+    `)
+
+    expect(view.queryByTestId('hwp-editor-dialog')).toBeNull()
+    fireEvent.click(await view.findByTestId('dpv-edit-hwp-btn'))
+
+    const dialog = await view.findByTestId('hwp-editor-dialog')
+    expect(dialog.textContent).toContain('편집대상.hwpx')
+    fireEvent.click(view.getByTestId('hwp-editor-close-btn'))
+    await waitFor(() => {
+      expect(view.queryByTestId('hwp-editor-dialog')).toBeNull()
     })
   })
 })

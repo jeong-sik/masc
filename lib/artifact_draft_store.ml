@@ -94,6 +94,7 @@ type delta_view =
   ; base_sha256 : string
   ; delta : Draft.delta
   ; threads : thread_view list
+  ; exports : Draft.export_record list
   }
 
 type read_view =
@@ -590,6 +591,7 @@ let read
                 ; base_sha256 = draft.base_sha256
                 ; delta
                 ; threads
+                ; exports = draft.exports
                 })
          | None ->
            let* view =
@@ -1049,6 +1051,647 @@ let publish
     ?task_id
     ?goal_id
     ()
+
+type export_result =
+  | Exported of
+      { format : Export_format.t
+      ; draft_revision : int
+      ; attachment : Attachment_store.meta
+      ; record : Artifact_draft.export_record
+      ; exports : Artifact_draft.export_record list
+      }
+  | No_table
+  | Unsupported_hwpx_export of { reason : string }
+  | Export_invalid of string
+  | Export_missing
+  | Export_generation_changed of Artifact_draft.target
+  | Export_refused of Document_renderer.refusal
+  | Export_unavailable of Document_renderer.unavailable
+  | Export_store_unavailable of string
+
+let max_export_append_retries = 5
+
+let image_ext_of_supported_mime = function
+  | Attachment_store.Image_png -> Some ".png"
+  | Attachment_store.Image_jpeg -> Some ".jpg"
+  | Attachment_store.Image_webp -> Some ".webp"
+  | Attachment_store.Image_gif -> Some ".gif"
+  | Attachment_store.Document _
+  | Attachment_store.Audio_mpeg
+  | Attachment_store.Audio_wav
+  | Attachment_store.Audio_ogg
+  | Attachment_store.Audio_midi
+  | Attachment_store.Audio_mp4
+  | Attachment_store.Audio_webm
+  | Attachment_store.Video_mp4
+  | Attachment_store.Video_webm
+  | Attachment_store.Video_quicktime -> None
+
+let hwpx_image_ext_of_supported_mime = function
+  | Attachment_store.Image_png -> Some ".png"
+  | Attachment_store.Image_jpeg -> Some ".jpg"
+  | Attachment_store.Image_webp
+  | Attachment_store.Image_gif
+  | Attachment_store.Document _
+  | Attachment_store.Audio_mpeg
+  | Attachment_store.Audio_wav
+  | Attachment_store.Audio_ogg
+  | Attachment_store.Audio_midi
+  | Attachment_store.Audio_mp4
+  | Attachment_store.Audio_webm
+  | Attachment_store.Video_mp4
+  | Attachment_store.Video_webm
+  | Attachment_store.Video_quicktime -> None
+
+let non_image_media_label ~id ~caption ~filename =
+  let cap = String.trim (Draft_block.inline_to_string caption) in
+  match cap, filename with
+  | "", Some fn when String.trim fn <> "" -> String.trim fn
+  | "", (Some _ | None) -> id
+  | c, Some fn when String.trim fn <> "" -> Printf.sprintf "%s (%s)" c (String.trim fn)
+  | c, (Some _ | None) -> c
+
+let youtube_export_url (yt : Draft_block.youtube_embed) =
+  let base =
+    "https://www.youtube.com/watch?v=" ^ Draft_block.Youtube_id.to_string yt.id
+  in
+  match yt.start_sec with
+  | None -> base
+  | Some sec -> Printf.sprintf "%s&t=%ds" base sec
+
+let escape_export_alt s =
+  let len = String.length s in
+  let buf = Buffer.create len in
+  for i = 0 to len - 1 do
+    match s.[i] with
+    | '[' -> Buffer.add_string buf "\\["
+    | ']' -> Buffer.add_string buf "\\]"
+    | '\n' | '\r' -> Buffer.add_char buf ' '
+    | c -> Buffer.add_char buf c
+  done;
+  Buffer.contents buf
+
+let load_durable_media ~store att_id =
+  let id = Draft_block.Attachment_id.to_string att_id in
+  match Attachment_store.get_meta store ~id with
+  | Error err ->
+    Error (`Store_unavailable (Attachment_store.get_error_to_string err))
+  | Ok None ->
+    Error (`Invalid (Printf.sprintf "referenced attachment %s not found" id))
+  | Ok (Some meta) ->
+    (match meta.Attachment_store.retention with
+     | Attachment_store.Ephemeral _ ->
+       Error (`Invalid (Printf.sprintf "referenced attachment %s is ephemeral" id))
+     | Attachment_store.Durable ->
+       (match meta.Attachment_store.kind with
+        | Attachment_store.Image ->
+          (match Attachment_store.get_bytes store ~id with
+           | Error err ->
+             Error (`Store_unavailable (Attachment_store.get_error_to_string err))
+           | Ok None ->
+             Error (`Invalid (Printf.sprintf "referenced attachment %s bytes missing" id))
+           | Ok (Some bytes) -> Ok (`Image (id, meta, bytes)))
+        | Attachment_store.Document
+        | Attachment_store.Audio
+        | Attachment_store.Video -> Ok (`Non_image (id, meta))))
+
+let build_markdown_export_tar ~store (blocks : Draft.block list) =
+  let* nodes =
+    Draft.doc_nodes_of_blocks blocks
+    |> Result.map_error (fun msg -> `Invalid msg)
+  in
+  let media_seen = Hashtbl.create 8 in
+  let media_entries = ref [] in
+  let register_media rel_path bytes =
+    if not (Hashtbl.mem media_seen rel_path) then begin
+      Hashtbl.add media_seen rel_path ();
+      media_entries := (rel_path, bytes) :: !media_entries
+    end
+  in
+  let rec render_node (node : Draft_block_markdown.doc_node) =
+    match node.body with
+    | Draft_block.Toggle { summary } ->
+      let heading = "### " ^ Draft_block.inline_to_string summary in
+      let rec render_children acc = function
+        | [] -> Ok (List.rev acc)
+        | child :: rest ->
+          let* rendered = render_node child in
+          render_children (rendered :: acc) rest
+      in
+      let* children_md = render_children [] node.children in
+      Ok (String.concat "\n\n" (heading :: children_md))
+    | Draft_block.Callout { tone; text } ->
+      let label =
+        match tone with
+        | Draft_block.Note -> "Note"
+        | Draft_block.Warning -> "Warning"
+        | Draft_block.Decision -> "Decision"
+      in
+      let body_text = Draft_block.inline_to_string text in
+      let lines = String.split_on_char '\n' body_text in
+      let quoted =
+        match lines with
+        | [] -> Printf.sprintf "> **%s**" label
+        | first :: rest ->
+          let head =
+            if String.equal first "" then Printf.sprintf "> **%s**" label
+            else Printf.sprintf "> **%s:** %s" label first
+          in
+          let tail =
+            List.map
+              (fun line -> if String.equal line "" then ">" else "> " ^ line)
+              rest
+          in
+          String.concat "\n" (head :: tail)
+      in
+      Ok quoted
+    | Draft_block.Media { attachment; caption } ->
+      let* loaded = load_durable_media ~store attachment in
+      (match loaded with
+       | `Image (id, meta, bytes) ->
+         (match Option.bind (Attachment_store.sniff_mime bytes) image_ext_of_supported_mime with
+          | Some ext ->
+            let rel_path = "media/" ^ id ^ ext in
+            register_media rel_path bytes;
+            let alt = escape_export_alt (Draft_block.inline_to_string caption) in
+            Ok (Printf.sprintf "![%s](%s)" alt rel_path)
+          | None ->
+            Ok (non_image_media_label ~id ~caption ~filename:meta.Attachment_store.filename))
+       | `Non_image (id, meta) ->
+         Ok (non_image_media_label ~id ~caption ~filename:meta.Attachment_store.filename))
+    | Draft_block.Youtube yt -> Ok (youtube_export_url yt)
+    | Draft_block.Heading _
+    | Draft_block.Paragraph _
+    | Draft_block.Bullets _
+    | Draft_block.Numbered _
+    | Draft_block.Checklist _
+    | Draft_block.Table _
+    | Draft_block.Code _
+    | Draft_block.Quote _
+    | Draft_block.Math _
+    | Draft_block.Divider -> Ok (Draft_block_markdown.render_body node.body)
+  in
+  let rec render_all acc = function
+    | [] -> Ok (String.concat "\n\n" (List.rev acc))
+    | node :: rest ->
+      let* part = render_node node in
+      render_all (part :: acc) rest
+  in
+  let* md = render_all [] nodes in
+  let entries = ("document.md", md) :: List.rev !media_entries in
+  Document_renderer_tar.create_export_tar entries
+  |> Result.map_error (fun msg -> `Invalid msg)
+
+let build_xlsx_export_tar (blocks : Draft.block list) =
+  let tables =
+    List.filter_map
+      (fun (b : Draft.block) ->
+         match b.body with
+         | Draft_block.Table { header; rows } ->
+           let render_row cells =
+             List.map (fun cell -> `String (Draft_block.inline_to_string cell)) cells
+           in
+           let all_rows =
+             `List (render_row header)
+             :: List.map (fun r -> `List (render_row r)) rows
+           in
+           Some all_rows
+         | Draft_block.Heading _
+         | Draft_block.Paragraph _
+         | Draft_block.Bullets _
+         | Draft_block.Numbered _
+         | Draft_block.Checklist _
+         | Draft_block.Code _
+         | Draft_block.Quote _
+         | Draft_block.Callout _
+         | Draft_block.Toggle _
+         | Draft_block.Media _
+         | Draft_block.Youtube _
+         | Draft_block.Math _
+         | Draft_block.Divider -> None)
+      blocks
+  in
+  match tables with
+  | [] -> Error `No_table
+  | _ :: _ ->
+    let json =
+      `List
+        (List.mapi
+           (fun idx rows ->
+              `Assoc
+                [ "name", `String (Printf.sprintf "Sheet %d" (idx + 1))
+                ; "rows", `List rows
+                ])
+           tables)
+    in
+    Document_renderer_tar.create_export_tar
+      [ "tables.json", Yojson.Safe.to_string json ]
+    |> Result.map_error (fun msg -> `Invalid msg)
+
+let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
+  if blocks = [] then
+    Error (`Unsupported_hwpx "draft has no blocks to export")
+  else
+    let media_seen = Hashtbl.create 8 in
+    let media_entries = ref [] in
+    let register_media rel_path bytes =
+      if not (Hashtbl.mem media_seen rel_path) then begin
+        Hashtbl.add media_seen rel_path ();
+        media_entries := (rel_path, bytes) :: !media_entries
+      end
+    in
+    let push_block scaffold_rev count json =
+      json :: scaffold_rev, count + 1
+    in
+    let rec step scaffold_rev count pictures_rev = function
+      | [] -> Ok (List.rev scaffold_rev, List.rev pictures_rev)
+      | (b : Draft.block) :: rest ->
+        (match b.body with
+         | Draft_block.Heading { level; text } ->
+           let lvl =
+             match level with
+             | Draft_block.H1 -> 1
+             | Draft_block.H2 -> 2
+             | Draft_block.H3 -> 3
+           in
+           let item =
+             `Assoc
+               [ "type", `String "heading"
+               ; "level", `Int lvl
+               ; "text", `String (Draft_block.inline_to_string text)
+               ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Paragraph text ->
+           let item =
+             `Assoc
+               [ "type", `String "paragraph"
+               ; "text", `String (Draft_block.inline_to_string text)
+               ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Bullets items ->
+           let scaffold_rev, count =
+             List.fold_left
+               (fun (acc, idx) inline ->
+                  let item =
+                    `Assoc
+                      [ "type", `String "paragraph"
+                      ; "text", `String ("- " ^ Draft_block.inline_to_string inline)
+                      ]
+                  in
+                  push_block acc idx item)
+               (scaffold_rev, count)
+               items
+           in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Numbered items ->
+           let _, scaffold_rev, count =
+             List.fold_left
+               (fun (n, acc, idx) inline ->
+                  let item =
+                    `Assoc
+                      [ "type", `String "paragraph"
+                      ; "text", `String (Printf.sprintf "%d. %s" n (Draft_block.inline_to_string inline))
+                      ]
+                  in
+                  let acc, idx = push_block acc idx item in
+                  n + 1, acc, idx)
+               (1, scaffold_rev, count)
+               items
+           in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Checklist items ->
+           let scaffold_rev, count =
+             List.fold_left
+               (fun (acc, idx) (ci : Draft_block.check_item) ->
+                  let mark = if ci.checked then "[x] " else "[ ] " in
+                  let item =
+                    `Assoc
+                      [ "type", `String "paragraph"
+                      ; "text", `String (mark ^ Draft_block.inline_to_string ci.text)
+                      ]
+                  in
+                  push_block acc idx item)
+               (scaffold_rev, count)
+               items
+           in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Table { header; rows } ->
+           let row_json cells =
+             `List (List.map (fun c -> `String (Draft_block.inline_to_string c)) cells)
+           in
+           let item =
+             `Assoc
+               [ "type", `String "table"
+               ; "rows", `List (row_json header :: List.map row_json rows)
+               ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Code { language; text } ->
+           let prefix =
+             match language with
+             | Some l when String.trim l <> "" -> Printf.sprintf "[%s]\n" (String.trim l)
+             | Some _ | None -> ""
+           in
+           let item =
+             `Assoc [ "type", `String "paragraph"; "text", `String (prefix ^ text) ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Quote text ->
+           let item =
+             `Assoc
+               [ "type", `String "paragraph"
+               ; "text", `String ("> " ^ Draft_block.inline_to_string text)
+               ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Callout { tone; text } ->
+           let tag =
+             match tone with
+             | Draft_block.Note -> "[NOTE] "
+             | Draft_block.Warning -> "[WARNING] "
+             | Draft_block.Decision -> "[DECISION] "
+           in
+           let item =
+             `Assoc
+               [ "type", `String "paragraph"
+               ; "text", `String (tag ^ Draft_block.inline_to_string text)
+               ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Toggle { summary } ->
+           let item =
+             `Assoc
+               [ "type", `String "heading"
+               ; "level", `Int 3
+               ; "text", `String (Draft_block.inline_to_string summary)
+               ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Media { attachment; caption } ->
+           let* loaded = load_durable_media ~store attachment in
+           (match loaded with
+            | `Image (id, meta, bytes) ->
+              (match Option.bind (Attachment_store.sniff_mime bytes) hwpx_image_ext_of_supported_mime with
+               | Some ext ->
+                 let rel_path = "media/" ^ id ^ ext in
+                 register_media rel_path bytes;
+                 let cap = String.trim (Draft_block.inline_to_string caption) in
+                 let item =
+                   `Assoc [ "type", `String "paragraph"; "text", `String cap ]
+                 in
+                 let pic =
+                   `Assoc [ "block_index", `Int count; "path", `String rel_path ]
+                 in
+                 let scaffold_rev, count = push_block scaffold_rev count item in
+                 step scaffold_rev count (pic :: pictures_rev) rest
+               | None ->
+                 Error
+                   (`Unsupported_hwpx
+                      (Printf.sprintf
+                         "HWPX export only supports PNG and JPEG images; %s is %s"
+                         id
+                         meta.Attachment_store.mime_type)))
+            | `Non_image (id, meta) ->
+              let label =
+                non_image_media_label ~id ~caption ~filename:meta.Attachment_store.filename
+              in
+              let item =
+                `Assoc [ "type", `String "paragraph"; "text", `String label ]
+              in
+              let scaffold_rev, count = push_block scaffold_rev count item in
+              step scaffold_rev count pictures_rev rest)
+         | Draft_block.Youtube yt ->
+           let item =
+             `Assoc [ "type", `String "paragraph"; "text", `String (youtube_export_url yt) ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Math text ->
+           let item =
+             `Assoc [ "type", `String "paragraph"; "text", `String text ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest
+         | Draft_block.Divider ->
+           let item =
+             `Assoc [ "type", `String "paragraph"; "text", `String "---" ]
+           in
+           let scaffold_rev, count = push_block scaffold_rev count item in
+           step scaffold_rev count pictures_rev rest)
+    in
+    let* scaffold_blocks, pictures = step [] 0 [] blocks in
+    let title_fields =
+      let trimmed = String.trim title in
+      if String.equal trimmed "" then [] else [ "title", `String trimmed ]
+    in
+    let scaffold_json =
+      `Assoc
+        (("version", `String "1")
+         :: title_fields
+         @ [ "blocks", `List scaffold_blocks ])
+    in
+    let spec_json =
+      `Assoc [ "scaffold", scaffold_json; "pictures", `List pictures ]
+    in
+    let entries =
+      ("hwpx.json", Yojson.Safe.to_string spec_json) :: List.rev !media_entries
+    in
+    Document_renderer_tar.create_export_tar entries
+    |> Result.map_error (fun msg -> `Invalid msg)
+
+let export_filename ~title ~artifact_id ~format =
+  let raw_base =
+    let trimmed = String.trim title in
+    if String.equal trimmed "" then artifact_id else trimmed
+  in
+  let stripped =
+    if Filename.check_suffix (String.lowercase_ascii raw_base) ".markdown" then
+      String.sub raw_base 0 (String.length raw_base - String.length ".markdown")
+    else if Filename.check_suffix (String.lowercase_ascii raw_base) ".md" then
+      String.sub raw_base 0 (String.length raw_base - String.length ".md")
+    else raw_base
+  in
+  let safe_base =
+    match Attachment_store.sanitize_filename stripped with
+    | Some s -> s
+    | None -> artifact_id
+  in
+  safe_base ^ Export_format.extension format
+
+let export_draft
+    ?runner
+    ?expected_generation
+    ?draft_revision
+    ~base_path
+    ~actor
+    ~artifact_id
+    ~format
+    () =
+  let run () =
+    match valid_actor actor with
+    | Error msg -> Export_invalid msg
+    | Ok () ->
+      if not (Published_artifact.valid_id artifact_id) then
+        Export_invalid "invalid artifact id"
+      else
+        match directory ~base_path with
+        | Error msg -> Export_store_unavailable msg
+        | Ok None -> Export_missing
+        | Ok (Some _) ->
+          (match load_history ~base_path artifact_id with
+           | Error msg -> Export_store_unavailable msg
+           | Ok (_, None) -> Export_missing
+           | Ok (initial_snapshot, Some initial_history) ->
+             let initial_draft = Draft.current initial_history in
+             let gen_ok =
+               match expected_generation with
+               | None -> true
+               | Some gen -> String.equal gen initial_draft.target.generation
+             in
+             if not gen_ok then
+               Export_generation_changed initial_draft.target
+             else
+               let effective_rev =
+                 match draft_revision with
+                 | None -> initial_draft.rev
+                 | Some r -> r
+               in
+               if effective_rev < 0 || effective_rev > initial_draft.rev then
+                 Export_invalid "draft_revision out of range"
+               else
+                 match Draft.blocks_at_rev initial_history effective_rev with
+                 | None -> Export_invalid "draft revision snapshot unavailable"
+                 | Some blocks ->
+                   let title =
+                     match Artifacts.read ~base_path ~id:artifact_id ~revision:None with
+                     | Ok (_, latest, _) -> latest.title
+                     | Error _ -> artifact_id
+                   in
+                   let store = Attachment_store.create ~base_path in
+                   let tar_res =
+                     match format with
+                     | Export_format.Docx | Export_format.Pptx | Export_format.Pdf ->
+                       build_markdown_export_tar ~store blocks
+                     | Export_format.Xlsx -> build_xlsx_export_tar blocks
+                     | Export_format.Hwpx -> build_hwpx_export_tar ~store ~title blocks
+                   in
+                   (match tar_res with
+                    | Error `No_table -> No_table
+                    | Error (`Unsupported_hwpx reason) ->
+                      Unsupported_hwpx_export { reason }
+                    | Error (`Invalid msg) -> Export_invalid msg
+                    | Error (`Store_unavailable msg) -> Export_store_unavailable msg
+                    | Ok input_tar ->
+                      (match
+                         Document_renderer.export_document
+                           ?runner
+                           ~base_path
+                           ~format
+                           ~input_tar
+                           ()
+                       with
+                       | Error (Document_renderer.Export_refused reason) ->
+                         Export_refused reason
+                       | Error (Document_renderer.Export_unavailable reason) ->
+                         Export_unavailable reason
+                       | Ok (exported_bytes, _sha, _renderer) ->
+                         let declared_mime =
+                           Document_format.wire_mime
+                             (Export_format.to_document_format format)
+                         in
+                         let filename =
+                           export_filename ~title ~artifact_id ~format
+                         in
+                         (match
+                            Attachment_store.put
+                              store
+                              ~declared_mime
+                              ~filename
+                              ~origin:Attachment_store.Tool_capture
+                              ~created_by:actor
+                              ~retention:Attachment_store.Durable
+                              ~bytes:exported_bytes
+                          with
+                          | Error err ->
+                            Export_store_unavailable
+                              (Attachment_store.put_error_to_string err)
+                          | Ok meta ->
+                            (match Draft_block.Attachment_id.of_string meta.id with
+                             | Error msg -> Export_store_unavailable msg
+                             | Ok attachment_id ->
+                               let rec record_exported_line
+                                   attempts
+                                   (snapshot : Fs_compat.private_jsonl_snapshot)
+                                   history =
+                                 let cur = Draft.current history in
+                                 if not (Draft.equal_target initial_draft.target cur.target) then
+                                   Export_generation_changed cur.target
+                                 else
+                                   let at = Types_core.now_iso () in
+                                   match
+                                     Draft.apply_exported
+                                       history
+                                       ~format
+                                       ~attachment:attachment_id
+                                       ~draft_revision:effective_rev
+                                       ~actor
+                                       ~at
+                                   with
+                                   | Error msg -> Export_store_unavailable msg
+                                   | Ok (entry, next_history) ->
+                                     (match
+                                        append_entry
+                                          ~base_path
+                                          ~artifact_id
+                                          ~snapshot
+                                          entry
+                                      with
+                                      | Appended ->
+                                        let record =
+                                          { Draft.format
+                                          ; attachment = attachment_id
+                                          ; draft_revision = effective_rev
+                                          ; actor
+                                          ; at
+                                          }
+                                        in
+                                        Exported
+                                          { format
+                                          ; draft_revision = effective_rev
+                                          ; attachment = meta
+                                          ; record
+                                          ; exports = (Draft.current next_history).exports
+                                          }
+                                      | Retry when attempts < max_export_append_retries ->
+                                        (match load_history ~base_path artifact_id with
+                                         | Ok (next_snap, Some next_h) ->
+                                           record_exported_line (attempts + 1) next_snap next_h
+                                         | Ok (_, None) -> Export_missing
+                                         | Error msg -> Export_store_unavailable msg)
+                                      | Retry ->
+                                        Export_store_unavailable
+                                          "export ledger append contended after retries"
+                                      | Uncertain ->
+                                        Export_store_unavailable
+                                          "export ledger append outcome uncertain"
+                                      | Failed msg -> Export_store_unavailable msg)
+                               in
+                               record_exported_line 0 initial_snapshot initial_history)))))
+  in
+  try run () with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | Sys_error msg -> Export_store_unavailable msg
+  | Unix.Unix_error (err, op, _) ->
+    Export_store_unavailable (op ^ ": " ^ Unix.error_message err)
 
 let validate_all_files ~base_path =
   let dir = root ~base_path in

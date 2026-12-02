@@ -1967,4 +1967,544 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       expect((view.getByTestId(`thread-reply-input-${t1}`) as HTMLInputElement).value).toBe('')
     })
   })
+
+  it('exports drafts across DOCX/XLSX/HWPX/PDF, renders exported receipts bar with download, and surfaces no_table / unsupported_hwpx_export / image_missing guidance', async () => {
+    const gen = generateUuidV7()
+    const b1 = generateUuidV7()
+    const expAttId = `att_${'b'.repeat(64)}`
+    const exportPayloads: Array<Record<string, unknown>> = []
+    let downloadedUrl: string | null = null
+
+    const initialDraft = {
+      mode: 'full',
+      target: { artifact_id: ART_ID, generation: gen },
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: 4,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Export test document' }] },
+          rev: 4,
+          edited_by: 'operator',
+          edited_at: '2026-12-02T00:00:00Z',
+        },
+      ],
+      content: 'Export test document',
+      threads: [],
+      exports: [],
+      next_request_id: generateUuidV7(),
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>((input, init) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(initialDraft))
+        }
+        if (method === 'POST' && url.endsWith(`/api/v1/artifact-drafts/${ART_ID}/exports`)) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          exportPayloads.push(body)
+          if (body.format === 'docx') {
+            const receipt = {
+              format: 'docx',
+              attachment: expAttId,
+              draft_revision: 4,
+              actor: 'operator',
+              at: '2026-12-02T02:00:00Z',
+            }
+            return Promise.resolve(
+              jsonResponse(
+                {
+                  status: 'exported',
+                  format: 'docx',
+                  draft_revision: 4,
+                  attachment: {
+                    id: expAttId,
+                    attachment_id: expAttId,
+                    sha256: 'b'.repeat(64),
+                    url: `/api/v1/attachments/${expAttId}`,
+                    mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    kind: 'document',
+                    bytes: 2048,
+                    filename: 'export-doc-r4.docx',
+                  },
+                  export: receipt,
+                  exports: [receipt],
+                },
+                201,
+              ),
+            )
+          }
+          if (body.format === 'xlsx') {
+            return Promise.resolve(
+              jsonResponse({ code: 'no_table', error: 'XLSX 내보내기에는 표 블록이 1개 이상 필요합니다.' }, 422),
+            )
+          }
+          if (body.format === 'hwpx') {
+            return Promise.resolve(
+              jsonResponse({ code: 'unsupported_hwpx_export', error: 'HWPX 표 병합 블록은 현재 내보내기를 지원하지 않습니다.' }, 422),
+            )
+          }
+          if (body.format === 'pdf') {
+            return Promise.resolve(
+              jsonResponse(
+                {
+                  code: 'image_missing',
+                  error: '문서 변환기 이미지가 설치되지 않았습니다.',
+                  setup_command: 'masc document-renderer-setup',
+                },
+                503,
+              ),
+            )
+          }
+        }
+        if (method === 'GET' && url.includes(`/api/v1/attachments/${expAttId}`)) {
+          downloadedUrl = url
+          return Promise.resolve(
+            new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+              status: 200,
+              headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+            }),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => 'blob:exported-docx'),
+        revokeObjectURL: vi.fn(),
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Exportable Report"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    const exportTrigger = await view.findByTestId('artifact-draft-export-trigger')
+
+    // 1. Export DOCX -> receipt appears and download triggers authenticated fetch
+    fireEvent.click(exportTrigger)
+    fireEvent.click(await view.findByTestId('draft-export-docx'))
+
+    const receiptsBar = await view.findByTestId('draft-exports-bar')
+    expect(receiptsBar.textContent).toContain('DOCX')
+    expect(receiptsBar.textContent).toContain('r4')
+    expect(exportPayloads[0]).toEqual({
+      target: { artifact_id: ART_ID, generation: gen },
+      format: 'docx',
+      draft_revision: 4,
+    })
+
+    fireEvent.click(view.getByTestId('draft-export-download-docx-0'))
+    await waitFor(() => {
+      expect(downloadedUrl).toContain(`/api/v1/attachments/${expAttId}?download=1`)
+    })
+
+    // 2. Export XLSX with no_table -> inline guidance shown
+    fireEvent.click(exportTrigger)
+    fireEvent.click(await view.findByTestId('draft-export-xlsx'))
+    await waitFor(() => {
+      const notice = view.getByTestId('artifact-draft-export-notice')
+      expect(notice.getAttribute('data-export-error-kind')).toBe('no_table')
+      expect(notice.textContent).toContain('표 블록이 1개 이상')
+    })
+
+    // 3. Export HWPX with unsupported_hwpx_export -> server reason shown
+    fireEvent.click(exportTrigger)
+    fireEvent.click(await view.findByTestId('draft-export-hwpx'))
+    await waitFor(() => {
+      const notice = view.getByTestId('artifact-draft-export-notice')
+      expect(notice.getAttribute('data-export-error-kind')).toBe('unsupported_hwpx_export')
+      expect(notice.textContent).toContain('HWPX 표 병합 블록')
+    })
+
+    // 4. Export PDF with image_missing -> setup command shown
+    fireEvent.click(exportTrigger)
+    fireEvent.click(await view.findByTestId('draft-export-pdf'))
+    await waitFor(() => {
+      const notice = view.getByTestId('artifact-draft-export-notice')
+      expect(notice.getAttribute('data-export-error-kind')).toBe('image_missing')
+      expect(view.getByTestId('draft-export-setup-command').textContent).toBe('masc document-renderer-setup')
+    })
+  })
+
+  it('consumes initialDraft strictly once and preserves live rev/exports when artifactRevision advances after Publish', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const expAttId = `att_${'d'.repeat(64)}`
+    const target = { artifact_id: ART_ID, generation: gen }
+    const seedDraft = {
+      mode: 'full' as const,
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: 0,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph' as const, text: [{ kind: 'text' as const, text: 'Initial imported text' }] },
+          rev: 0,
+          edited_by: 'operator',
+          edited_at: '2026-12-02T01:00:00Z',
+        },
+      ],
+      content: 'Initial imported text',
+      threads: [],
+      exports: [],
+      next_request_id: generateUuidV7(),
+    }
+
+    let serverRev = 0
+    let serverBasePub = 1
+    let serverText = 'Initial imported text'
+    const serverExports: Array<Record<string, unknown>> = []
+    const exportRevsSent: number[] = []
+    const openCalls: number[] = []
+
+    const makeServerFull = () => ({
+      mode: 'full',
+      target,
+      base_publication: serverBasePub,
+      base_sha256: serverBasePub > 1 ? 'b'.repeat(64) : 'a'.repeat(64),
+      rev: serverRev,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: serverText }] },
+          rev: serverRev,
+          edited_by: 'operator',
+          edited_at: '2026-12-02T01:05:00Z',
+        },
+      ],
+      content: serverText,
+      threads: [],
+      exports: serverExports,
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          openCalls.push(serverRev)
+          return Promise.resolve(jsonResponse(makeServerFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          serverRev += 1
+          serverText = 'Saved updated text'
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: serverRev,
+              blocks: makeServerFull().blocks,
+              merged: [],
+              next_request_id: generateUuidV7(),
+            }),
+          )
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/exports`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          const reqRev = Number(parsed.draft_revision)
+          exportRevsSent.push(reqRev)
+          const rec = {
+            format: 'docx',
+            attachment: expAttId,
+            draft_revision: reqRev,
+            actor: 'operator',
+            at: '2026-12-02T01:06:00Z',
+          }
+          serverExports.push(rec)
+          return Promise.resolve(
+            jsonResponse(
+              {
+                status: 'exported',
+                format: 'docx',
+                draft_revision: reqRev,
+                attachment: {
+                  id: expAttId,
+                  attachment_id: expAttId,
+                  sha256: 'd'.repeat(64),
+                  url: `/api/v1/attachments/${expAttId}`,
+                  mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                  kind: 'document',
+                  bytes: 1024,
+                  width: null,
+                  height: null,
+                  filename: 'Imported.docx',
+                  origin: 'tool_capture',
+                  created_at_unix: 1733101560,
+                  retention: 'durable',
+                },
+                export: rec,
+                exports: [...serverExports],
+              },
+              201,
+            ),
+          )
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/publications`)) {
+          serverBasePub = 2
+          return Promise.resolve(
+            jsonResponse(
+              {
+                status: 'published',
+                already_current: false,
+                base_publication: 2,
+                base_sha256: 'b'.repeat(64),
+                rev: serverRev,
+                target,
+                next_request_id: generateUuidV7(),
+              },
+              201,
+            ),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(jsonResponse(makeServerFull()))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const onConsumed = vi.fn()
+    const onPublished = vi.fn()
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Imported Spec"
+        artifactRevision=${1}
+        initialDraft=${seedDraft}
+        onInitialDraftConsumed=${onConsumed}
+        onPublished=${onPublished}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect((view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement).value).toBe('Initial imported text')
+      expect(onConsumed).toHaveBeenCalledTimes(1)
+      expect(onConsumed).toHaveBeenCalledWith(ART_ID)
+    })
+    expect(openCalls).toEqual([])
+
+    // Edit & save -> rev advances 0 -> 1
+    fireEvent.input(view.getByTestId(`draft-block-input-${b1}`), { target: { value: 'Saved updated text' } })
+    fireEvent.click(view.getByTestId('artifact-draft-save-btn'))
+    await waitFor(() => {
+      expect(serverRev).toBe(1)
+      expect(view.getByTestId('artifact-draft-rev').textContent).toBe('draft rev 1')
+    })
+
+    // Export DOCX at rev=1 -> receipt rendered
+    fireEvent.click(view.getByTestId('artifact-draft-export-trigger'))
+    fireEvent.click(await view.findByTestId('draft-export-docx'))
+    await waitFor(() => {
+      expect(view.getByTestId('draft-exports-bar').textContent).toContain('r1')
+    })
+
+    // Publish -> parent advances artifactRevision 1 -> 2 (even if stale initialDraft prop is still passed!)
+    fireEvent.click(view.getByTestId('artifact-draft-publish-btn'))
+    await waitFor(() => {
+      expect(onPublished).toHaveBeenCalledWith(2)
+    })
+
+    view.rerender(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Imported Spec"
+        artifactRevision=${2}
+        initialDraft=${seedDraft}
+        onInitialDraftConsumed=${onConsumed}
+        onPublished=${onPublished}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    // Live state must NOT revert to stale rev=0 seed!
+    await waitFor(() => {
+      expect(view.getByTestId('artifact-draft-rev').textContent).toBe('draft rev 1')
+      expect((view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement).value).toBe('Saved updated text')
+      expect(view.getByTestId('draft-exports-bar').textContent).toContain('r1')
+    })
+
+    // A subsequent export must send draft_revision=1, never stale 0.
+    fireEvent.click(view.getByTestId('artifact-draft-export-trigger'))
+    fireEvent.click(await view.findByTestId('draft-export-docx'))
+    await waitFor(() => {
+      expect(exportRevsSent).toEqual([1, 1])
+    })
+  })
+
+  it('gates Export while unsaved edits are dirty or save is pending, then exports the newly saved revision', async () => {
+    const b1 = generateUuidV7()
+    const gen = generateUuidV7()
+    const expAttId = `att_${'e'.repeat(64)}`
+    const target = { artifact_id: ART_ID, generation: gen }
+    let serverRev = 0
+    let serverText = 'Original saved text'
+    let resolveSave: ((res: Response) => void) | null = null
+    const exportPayloads: Array<Record<string, unknown>> = []
+
+    const makeFull = () => ({
+      mode: 'full',
+      target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: serverRev,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: serverText }] },
+          rev: serverRev,
+          edited_by: 'operator',
+          edited_at: '2026-12-02T03:00:00Z',
+        },
+      ],
+      content: serverText,
+      threads: [],
+      exports: [],
+      next_request_id: generateUuidV7(),
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          serverRev = 1
+          serverText = 'Freshly typed edit'
+          return new Promise<Response>((resolve) => {
+            resolveSave = resolve
+          })
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          return Promise.resolve(jsonResponse(makeFull()))
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/exports`)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          exportPayloads.push(parsed)
+          const rec = {
+            format: 'docx',
+            attachment: expAttId,
+            draft_revision: Number(parsed.draft_revision),
+            actor: 'operator',
+            at: '2026-12-02T03:05:00Z',
+          }
+          return Promise.resolve(
+            jsonResponse(
+              {
+                status: 'exported',
+                format: 'docx',
+                draft_revision: rec.draft_revision,
+                attachment: {
+                  id: expAttId,
+                  attachment_id: expAttId,
+                  sha256: 'e'.repeat(64),
+                  url: `/api/v1/attachments/${expAttId}`,
+                  mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                  kind: 'document',
+                  bytes: 512,
+                  width: null,
+                  height: null,
+                  filename: 'SavedEdit.docx',
+                  origin: 'tool_capture',
+                  created_at_unix: 1733108700,
+                  retention: 'durable',
+                },
+                export: rec,
+                exports: [rec],
+              },
+              201,
+            ),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactDraftEditor}
+        artifactId=${ART_ID}
+        artifactTitle="Dirty Export Gate"
+        artifactRevision=${1}
+        onClose=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    const input = await view.findByTestId(`draft-block-input-${b1}`)
+    const triggerBefore = view.getByTestId('artifact-draft-export-trigger') as HTMLButtonElement
+    expect(triggerBefore.disabled).toBe(false)
+
+    // 1. Typing unsaved text disables Export with save-first guidance and blocks export menu/requests.
+    fireEvent.input(input, { target: { value: 'Freshly typed edit' } })
+    await waitFor(() => {
+      const btn = view.getByTestId('artifact-draft-export-trigger') as HTMLButtonElement
+      expect(btn.disabled).toBe(true)
+      expect(btn.title).toContain('먼저 미저장 블록을 저장하세요')
+    })
+    fireEvent.click(view.getByTestId('artifact-draft-export-trigger'))
+    expect(view.queryByTestId('artifact-draft-export-menu')).toBeNull()
+    expect(exportPayloads).toEqual([])
+
+    // 2. While save is in flight, Export remains gated.
+    fireEvent.click(view.getByTestId('artifact-draft-save-btn'))
+    await waitFor(() => {
+      expect(resolveSave).not.toBeNull()
+      const btn = view.getByTestId('artifact-draft-export-trigger') as HTMLButtonElement
+      expect(btn.disabled).toBe(true)
+    })
+
+    // 3. Once save completes (rev 1), Export unlocks and exports rev 1 (never stale rev 0).
+    resolveSave!(
+      jsonResponse({
+        status: 'saved',
+        rev: 1,
+        blocks: makeFull().blocks,
+        merged: [],
+        next_request_id: generateUuidV7(),
+      }),
+    )
+    await waitFor(() => {
+      expect(view.getByTestId('artifact-draft-rev').textContent).toBe('draft rev 1')
+      const btn = view.getByTestId('artifact-draft-export-trigger') as HTMLButtonElement
+      expect(btn.disabled).toBe(false)
+    })
+
+    fireEvent.click(view.getByTestId('artifact-draft-export-trigger'))
+    fireEvent.click(await view.findByTestId('draft-export-docx'))
+    await waitFor(() => {
+      expect(exportPayloads).toEqual([
+        {
+          target,
+          format: 'docx',
+          draft_revision: 1,
+        },
+      ])
+    })
+  })
 })

@@ -18,7 +18,8 @@ import {
 } from '../../api/attachments'
 import { currentSessionEpoch } from '../../core/auth'
 import { isWorkspaceRasterMime } from '../../lib/keeper-media'
-import { DocumentPreviewCard } from '../../workspaces/knowledge/document-page-viewer'
+import { DocumentPreviewCard, type DocumentPreviewCardProps } from '../../workspaces/knowledge/document-page-viewer'
+import type { HwpEditorOriginContext } from '../../workspaces/knowledge/hwp-editor-modal'
 import { WorkspaceChatImage } from '../chat/workspace-image'
 import {
   AudioAttachmentCard,
@@ -32,6 +33,10 @@ export interface AttachmentGalleryProps {
   readonly attachments: readonly AttachmentRef[]
   readonly workspaceEpoch?: number
   readonly compact?: boolean
+  readonly originContext?: HwpEditorOriginContext
+  readonly hwpStudioUrl?: string
+  readonly onImportedDraft?: DocumentPreviewCardProps['onImportedDraft']
+  readonly onHwpSaved?: DocumentPreviewCardProps['onHwpSaved']
   readonly renderDocumentPreview?: (attachment: AttachmentRef) => ComponentChildren
 }
 
@@ -39,6 +44,10 @@ export function AttachmentGallery({
   attachments,
   workspaceEpoch = currentSessionEpoch(),
   compact = false,
+  originContext,
+  hwpStudioUrl,
+  onImportedDraft,
+  onHwpSaved,
   renderDocumentPreview,
 }: AttachmentGalleryProps) {
   const unique = dedupeAttachments(attachments)
@@ -80,7 +89,16 @@ export function AttachmentGallery({
               !renderDocumentPreview
               && (documentFormatOfMime(att.mime_type) !== null || documentFormatOfFilename(att.filename) !== null)
             ) {
-              return html`<${DocumentPreviewCard} key=${key} attachment=${att} />`
+              return html`
+                <${DocumentPreviewCard}
+                  key=${key}
+                  attachment=${att}
+                  originContext=${originContext}
+                  hwpStudioUrl=${hwpStudioUrl}
+                  onImportedDraft=${onImportedDraft}
+                  onHwpSaved=${onHwpSaved}
+                />
+              `
             }
             return html`
               <${DocumentAttachmentCard}

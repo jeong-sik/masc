@@ -1,0 +1,292 @@
+/* Lazy @rhwp/editor HWP/HWPX Editing Modal (RFC 2 §5 L8)
+ * 100% SPEC.md semantic OKLCH tokens — 0 raw hex, 0 inline styles, 4px spacing grid.
+ */
+
+.hem-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: var(--dialog-overlay-bg);
+}
+
+.hem-dialog {
+  width: min(1160px, 100%);
+  height: min(92vh, 920px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--dialog-panel-border);
+  background: var(--dialog-panel-bg);
+  color: var(--color-fg-primary);
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+}
+
+.hem-dialog:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring), var(--shadow-3);
+}
+
+.hem-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--color-border-divider);
+  background: var(--color-bg-surface);
+  flex-wrap: wrap;
+}
+
+.hem-title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.hem-format-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-brass-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-fg);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  letter-spacing: var(--track-caps);
+  line-height: 1.2;
+  flex: none;
+}
+
+.hem-title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--color-fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hem-page-meta {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-fg-muted);
+  flex: none;
+}
+
+.hem-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.hem-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: var(--ctrl-h-md);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--button-ghost-border);
+  background: var(--button-ghost-bg);
+  color: var(--button-ghost-fg);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
+}
+
+.hem-btn:hover:not(:disabled) {
+  background: var(--button-ghost-bg-hover);
+  border-color: var(--color-border-strong);
+}
+
+.hem-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.hem-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.hem-btn--primary {
+  background: var(--button-primary-bg);
+  color: var(--button-primary-fg);
+  border-color: var(--button-primary-border);
+}
+
+.hem-btn--primary:hover:not(:disabled) {
+  background: var(--button-primary-bg-hover);
+}
+
+.hem-status-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-bg-panel-alt);
+}
+
+.hem-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  flex-wrap: wrap;
+}
+
+.hem-banner--ok {
+  border: 1px solid var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--color-fg-primary);
+}
+
+.hem-banner--warn {
+  border: 1px solid var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--color-fg-primary);
+}
+
+.hem-banner--err {
+  border: 1px solid var(--err-border);
+  background: var(--err-soft);
+  color: var(--color-fg-primary);
+}
+
+.hem-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.hem-banner-title {
+  font-weight: 600;
+  color: var(--color-fg-primary);
+}
+
+.hem-banner-detail {
+  color: var(--color-fg-secondary);
+  word-break: break-word;
+}
+
+.hem-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.hem-mono {
+  font-family: var(--font-mono);
+}
+
+.hem-workspace {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--color-bg-page);
+  display: flex;
+}
+
+.hem-canvas-host {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+}
+
+.hem-canvas-host > iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.hem-state-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  background: var(--color-bg-page);
+}
+
+.hem-state-card {
+  width: min(520px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+}
+
+.hem-state-card--err {
+  border-color: var(--err-border);
+  background: var(--err-soft);
+}
+
+.hem-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--color-border-divider);
+  background: var(--color-bg-surface);
+  font-size: var(--font-size-xs);
+  color: var(--color-fg-muted);
+  flex-wrap: wrap;
+}
+
+.ap-shell[data-mobile="true"] .hem-btn {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+@media (max-width: 720px) {
+  .hem-overlay {
+    padding: 0;
+  }
+
+  .hem-dialog {
+    width: 100%;
+    height: 100vh;
+    border-radius: 0;
+  }
+
+  .hem-btn {
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hem-btn {
+    transition: none;
+  }
+}

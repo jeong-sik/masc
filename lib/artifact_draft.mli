@@ -20,6 +20,16 @@ type block =
   ; edited_at : string
   }
 
+type export_record =
+  { format : Export_format.t
+  ; attachment : Draft_block.Attachment_id.t
+  ; draft_revision : int
+  ; actor : string
+  ; at : string
+  }
+
+val equal_export_record : export_record -> export_record -> bool
+
 type t = private
   { target : target
   ; base_publication : int
@@ -27,6 +37,7 @@ type t = private
   ; rev : int
   ; blocks : block list
   ; discussion : Artifact_discussion.event list
+  ; exports : export_record list
   }
 
 type position =
@@ -143,7 +154,8 @@ type journal_entry =
       ; at : string
       }
   | Exported of
-      { format : string
+      { format : Export_format.t
+      ; attachment : Draft_block.Attachment_id.t
       ; draft_revision : int
       ; actor : string
       ; at : string
@@ -200,6 +212,18 @@ val apply_published :
   actor:string ->
   at:string ->
   (journal_entry * history, string) result
+
+val apply_exported :
+  history ->
+  format:Export_format.t ->
+  attachment:Draft_block.Attachment_id.t ->
+  draft_revision:int ->
+  actor:string ->
+  at:string ->
+  (journal_entry * history, string) result
+
+val export_record_to_json : export_record -> Yojson.Safe.t
+val export_record_of_json : Yojson.Safe.t -> (export_record, string) result
 
 val invalid_to_string : invalid -> string
 val structure_problem_to_string : structure_problem -> string

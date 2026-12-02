@@ -335,6 +335,423 @@ let test_typed_keeper_mentions_and_status_projection () =
   Alcotest.(check string) "missing broadcast row projects as not_recorded"
     "not_recorded" un_kind
 
+let minimal_png_bytes =
+  "\x89PNG\r\n\x1a\n"
+  ^ "\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+  ^ "\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0"
+  ^ "\x00\x00\x00\x00IEND\xaeB`\x82"
+
+let minimal_pdf_bytes = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+
+let minimal_docx_bytes =
+  let add archive (path, data) =
+    let file = Zipc.File.stored_of_binary_string data |> require in
+    let member = Zipc.Member.make ~path (Zipc.Member.File file) |> require in
+    Zipc.add member archive
+  in
+  let rels =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships \
+     xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship \
+     Id=\"rId1\" \
+     Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" \
+     Target=\"word/document.xml\"/></Relationships>"
+  in
+  let types =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types \
+     xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Override \
+     PartName=\"/word/document.xml\" \
+     ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"
+  in
+  List.fold_left add Zipc.empty
+    [ "_rels/.rels", rels
+    ; "[Content_Types].xml", types
+    ; "word/document.xml", "<w:document/>"
+    ]
+  |> Zipc.to_binary_string
+  |> require
+
+let test_export_route_lifecycle_and_errors () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some "operator") : string);
+  let artifact, rev =
+    publish_markdown ~base_path "# Board Report\n\nSummary body.\n"
+  in
+  let missing_resp =
+    Routes.export_draft ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "docx" ])) ()
+  in
+  Alcotest.(check bool) "export before open returns 404" true
+    (missing_resp.status = `Not_found);
+  Alcotest.(check string) "missing code" "draft_not_found"
+    (member "code" missing_resp.json |> text);
+  let open_resp =
+    Routes.open_draft ~config ~actor:"operator"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc [ "artifact_id", `String artifact.id; "revision", `Int rev.revision ]))
+      ()
+  in
+  Alcotest.(check int) "initial exports empty" 0
+    (member "exports" open_resp.json |> list_of |> List.length);
+  let target = member "target" open_resp.json in
+  let bad_fmt =
+    Routes.export_draft ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "rtf" ])) ()
+  in
+  Alcotest.(check bool) "invalid format returns 400" true
+    (bad_fmt.status = `Bad_request);
+  let no_tbl =
+    Routes.export_draft ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "xlsx" ])) ()
+  in
+  Alcotest.(check bool) "xlsx without table returns 422" true
+    (no_tbl.status = `Code 422);
+  Alcotest.(check string) "xlsx no_table code" "no_table"
+    (member "code" no_tbl.json |> text);
+  let stale_target =
+    `Assoc
+      [ "artifact_id", `String artifact.id
+      ; "generation", `String (Random_id.uuid_v7 ())
+      ]
+  in
+  let stale_resp =
+    Routes.export_draft ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc [ "format", `String "docx"; "target", stale_target ]))
+      ()
+  in
+  Alcotest.(check bool) "stale target returns 409" true
+    (stale_resp.status = `Conflict);
+  Alcotest.(check string) "stale target code" "draft_generation_changed"
+    (member "code" stale_resp.json |> text);
+  let image_missing_runner : Document_renderer.runner =
+    { resolve_renderer = (fun () -> Error Document_renderer.Image_missing)
+    ; run =
+        (fun ~renderer:_ ~base_path:_ ~op:_ ~stdin:_ ->
+          Document_renderer.Reply_unavailable Document_renderer.Image_missing)
+    ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+    }
+  in
+  let unavail_resp =
+    Routes.export_draft ~runner:image_missing_runner ~config ~actor:"operator"
+      ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "docx" ])) ()
+  in
+  Alcotest.(check bool) "image_missing returns 503" true
+    (unavail_resp.status = `Service_unavailable);
+  Alcotest.(check string) "image_missing code" "image_missing"
+    (member "code" unavail_resp.json |> text);
+  Alcotest.(check string) "setup_command returned" "masc document-renderer-setup"
+    (member "setup_command" unavail_resp.json |> text);
+  let failed_export detail =
+    let runner =
+      { image_missing_runner with
+        resolve_renderer = (fun () -> Error (Document_renderer.Spawn_failed detail)) }
+    in
+    Routes.export_draft ~runner ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "docx" ])) ()
+  in
+  let first = failed_export "diagnostic from host A" in
+  let second = failed_export "diagnostic from host B" in
+  Alcotest.(check bool) "renderer startup failure is retryable" true
+    (first.status = `Service_unavailable);
+  Alcotest.(check string) "same public response on different hosts"
+    (Yojson.Safe.to_string first.json) (Yojson.Safe.to_string second.json);
+  Alcotest.(check string) "retains renderer failure kind" "spawn_failed"
+    (member "unavailable" first.json |> member "kind" |> text);
+  let renderer : Document_renderer.renderer =
+    { runtime = Lane_addon_types.Docker
+    ; image_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    ; revision = "1"
+    }
+  in
+  let ok_runner : Document_renderer.runner =
+    { resolve_renderer = (fun () -> Ok renderer)
+    ; run =
+        (fun ~renderer:_ ~base_path:_ ~op ~stdin:_ ->
+          match op with
+          | Document_renderer.Export Export_format.Docx ->
+            let manifest =
+              Printf.sprintf
+                {|{"format":"docx","filename":"export.docx","bytes":%d}|}
+                (String.length minimal_docx_bytes)
+            in
+            let tar =
+              Document_renderer_tar.create_tar
+                [ "manifest.json", manifest; "export.docx", minimal_docx_bytes ]
+              |> require
+            in
+            Document_renderer.Reply_tar { stdout = tar; stderr = "" }
+          | Document_renderer.Render _
+          | Document_renderer.Page _
+          | Document_renderer.Pdf _
+          | Document_renderer.Export
+              ( Export_format.Pptx
+              | Export_format.Pdf
+              | Export_format.Xlsx
+              | Export_format.Hwpx ) ->
+            Document_renderer.Reply_unavailable
+              (Document_renderer.Output_invalid "unexpected op"))
+    ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+    }
+  in
+  let events = ref [] in
+  let unsub =
+    Commit.subscribe (function
+      | Commit.Workspace { payload; _ } -> events := payload :: !events
+      | Commit.Process _ -> ())
+  in
+  Fun.protect ~finally:unsub @@ fun () ->
+  let exp_resp =
+    Routes.export_draft ~runner:ok_runner ~config ~actor:"operator"
+      ~artifact_id:artifact.id
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc [ "format", `String "docx"; "target", target ]))
+      ()
+  in
+  Alcotest.(check bool) "export returns 201 Created" true
+    (exp_resp.status = `Created);
+  Alcotest.(check string) "export status" "exported"
+    (member "status" exp_resp.json |> text);
+  let att_id = member "attachment" exp_resp.json |> member "id" |> text in
+  Alcotest.(check int) "exports array has 1 record" 1
+    (member "exports" exp_resp.json |> list_of |> List.length);
+  let read_full =
+    Routes.read ~config ~artifact_id:artifact.id ~generation:None ~since:None
+  in
+  let persisted = member "exports" read_full.json |> list_of in
+  Alcotest.(check int) "GET full carries 1 export" 1 (List.length persisted);
+  Alcotest.(check string) "persisted attachment id" att_id
+    (member "attachment" (List.hd persisted) |> text);
+  let read_delta =
+    Routes.read ~config ~artifact_id:artifact.id
+      ~generation:(Some (member "generation" target |> text)) ~since:(Some 0)
+  in
+  Alcotest.(check int) "GET delta carries 1 export" 1
+    (member "exports" read_delta.json |> list_of |> List.length);
+  let has_sse =
+    List.exists
+      (fun (p : Sse_event.Types.dashboard_observation_changed_payload) ->
+         p.topic = `Artifact_draft && p.scope = `Artifact artifact.id)
+      !events
+  in
+  Alcotest.(check bool) "export triggers Artifact_draft SSE invalidation" true has_sse
+
+let test_import_route_docx_pdf_and_normalization () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some "operator") : string);
+  let is_keeper _ = false in
+  (* Pure normalization clamps ####, escapes raw HTML, and preserves tables. *)
+  let messy =
+    "#### Deep Section\n\n<div>raw html</div> and text\n\n| ColA | ColB |\n| --- | --- |\n| 1 | 2 |\n"
+  in
+  let normalized =
+    match Routes.normalize_imported_markdown ~is_keeper messy with
+    | Ok md -> md
+    | Error _ -> Alcotest.fail "expected messy markdown to normalize cleanly"
+  in
+  (match Draft_block_markdown.parse ~is_keeper normalized with
+   | Ok nodes ->
+     Alcotest.(check int) "3 normalized blocks (H3, paragraph, table)" 3 (List.length nodes)
+   | Error err -> Alcotest.fail (Draft_block_markdown.parse_error_to_string err));
+  let att_store = Attachment_store.create ~base_path in
+  let put ~declared_mime ~filename ~bytes =
+    match
+      Attachment_store.put att_store ~declared_mime ~filename
+        ~origin:Attachment_store.User_upload ~created_by:"operator"
+        ~retention:Attachment_store.Durable ~bytes
+    with
+    | Ok meta -> meta
+    | Error err -> Alcotest.fail (Attachment_store.put_error_to_string err)
+  in
+  let png_meta =
+    put ~declared_mime:"image/png" ~filename:"shot.png" ~bytes:minimal_png_bytes
+  in
+  let docx_meta =
+    put
+      ~declared_mime:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      ~filename:"quarterly.docx" ~bytes:minimal_docx_bytes
+  in
+  let pdf_meta =
+    put ~declared_mime:"application/pdf" ~filename:"brief.pdf" ~bytes:minimal_pdf_bytes
+  in
+  (* Invalid id -> 400; missing -> 404; image -> 422 unsupported_import_format *)
+  let bad_id =
+    Routes.import_draft ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String "not-an-att" ])) ()
+  in
+  Alcotest.(check bool) "invalid attachment id returns 400" true
+    (bad_id.status = `Bad_request);
+  let missing_id = "att_" ^ String.make 64 '0' in
+  let not_found =
+    Routes.import_draft ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String missing_id ])) ()
+  in
+  Alcotest.(check bool) "missing attachment returns 404" true
+    (not_found.status = `Not_found);
+  let non_doc =
+    Routes.import_draft ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String png_meta.id ])) ()
+  in
+  Alcotest.(check bool) "image import returns 422" true
+    (non_doc.status = `Code 422);
+  Alcotest.(check string) "non-doc code" "unsupported_import_format"
+    (member "code" non_doc.json |> text);
+  (* DOCX import via Document_renderer.get_extracted_text *)
+  let renderer : Document_renderer.renderer =
+    { runtime = Lane_addon_types.Docker
+    ; image_digest = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+    ; revision = "1"
+    }
+  in
+  let docx_runner : Document_renderer.runner =
+    { resolve_renderer = (fun () -> Ok renderer)
+    ; run =
+        (fun ~renderer:_ ~base_path:_ ~op ~stdin:_ ->
+          match op with
+          | Document_renderer.Render Document_format.Docx ->
+            let manifest =
+              {|{"format":"docx","pages_kind":"from_pdf","boxes":[{"index":1,"width_pt":595,"height_pt":842}],"first":{"index":1,"width_px":1,"height_px":1}}|}
+            in
+            let tar =
+              Document_renderer_tar.create_tar
+                [ "manifest.json", manifest
+                ; "document.pdf", minimal_pdf_bytes
+                ; "page-1.png", minimal_png_bytes
+                ; "text.md", messy
+                ]
+              |> require
+            in
+            Document_renderer.Reply_tar { stdout = tar; stderr = "" }
+          | Document_renderer.Render
+              ( Document_format.Pdf
+              | Document_format.Hwp
+              | Document_format.Hwpx
+              | Document_format.Doc
+              | Document_format.Xls
+              | Document_format.Xlsx
+              | Document_format.Ppt
+              | Document_format.Pptx )
+          | Document_renderer.Page _
+          | Document_renderer.Pdf _
+          | Document_renderer.Export _ ->
+            Document_renderer.Reply_unavailable
+              (Document_renderer.Output_invalid "unexpected op"))
+    ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+    }
+  in
+  let docx_import =
+    Routes.import_draft ~runner:docx_runner ~is_keeper ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String docx_meta.id ])) ()
+  in
+  Alcotest.(check bool) "docx import returns 201 Created" true
+    (docx_import.status = `Created);
+  Alcotest.(check string) "docx import format" "docx"
+    (member "source_format" docx_import.json |> text);
+  Alcotest.(check string) "default title stems filename" "quarterly"
+    (member "artifact" docx_import.json |> member "title" |> text);
+  Alcotest.(check int) "imported draft has 3 normalized blocks" 3
+    (member "draft" docx_import.json |> member "blocks" |> list_of |> List.length);
+  (* Original DOCX attachment remains untouched. *)
+  (match Attachment_store.get_bytes att_store ~id:docx_meta.id with
+   | Ok (Some bytes) ->
+     Alcotest.(check string) "original attachment untouched" minimal_docx_bytes bytes
+   | Ok None | Error _ -> Alcotest.fail "original attachment must still exist");
+  (* PDF import via builtin pdf_extractor *)
+  let failed_pdf detail =
+    Routes.import_draft
+      ~pdf_extractor:(fun ~base_path:_ ~bytes:_ ->
+        Error (Verification_pdf_inspection.Command_failed
+                 { program = "pdftotext"; status = Unix.WEXITED 1; detail }))
+      ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+  in
+  let first = failed_pdf "diagnostic from PDF tool A" in
+  let second = failed_pdf "diagnostic from PDF tool B" in
+  Alcotest.(check bool) "PDF refusal retains its status" true (first.status = `Code 422);
+  Alcotest.(check string) "same public refusal for different tool diagnostics"
+    (Yojson.Safe.to_string first.json) (Yojson.Safe.to_string second.json);
+  let pdf_import =
+    Routes.import_draft
+      ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "Page one text"; "Page two text" ])
+      ~is_keeper ~config ~actor:"operator"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "attachment_id", `String pdf_meta.id
+              ; "title", `String "Imported Brief"
+              ]))
+      ()
+  in
+  Alcotest.(check bool) "pdf import returns 201 Created" true
+    (pdf_import.status = `Created);
+  Alcotest.(check string) "pdf source format" "pdf"
+    (member "source_format" pdf_import.json |> text);
+  Alcotest.(check string) "explicit title used" "Imported Brief"
+    (member "artifact" pdf_import.json |> member "title" |> text);
+  (* Blank PDF -> 422 empty_document *)
+  let empty_pdf =
+    Routes.import_draft
+      ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "   "; "" ])
+      ~is_keeper ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+  in
+  Alcotest.(check bool) "empty pdf returns 422" true (empty_pdf.status = `Code 422);
+  Alcotest.(check string) "empty pdf code" "empty_document"
+    (member "code" empty_pdf.json |> text);
+  let check_store_failure dirname ~code ~message =
+    let directory = Filename.concat (Workspace.masc_dir config) dirname in
+    let saved = directory ^ ".saved" in
+    Unix.rename directory saved;
+    Fun.protect
+      ~finally:(fun () ->
+        if Sys.file_exists directory then Sys.remove directory;
+        Unix.rename saved directory)
+      (fun () ->
+        Out_channel.with_open_bin directory (fun _ -> ());
+        let response =
+          Routes.import_draft
+            ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "Imported text" ])
+            ~is_keeper ~config ~actor:"operator"
+            ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+        in
+        Alcotest.(check bool) "import store failure returns 503" true
+          (response.status = `Service_unavailable);
+        Alcotest.(check string) "import store code" code
+          (member "code" response.json |> text);
+        Alcotest.(check string) "import store message" message
+          (member "error" response.json |> text))
+  in
+  check_store_failure Published_artifact_store.dirname
+    ~code:"artifact_unavailable" ~message:"artifact store unavailable";
+  check_store_failure Artifact_draft_store.dirname
+    ~code:"draft_unavailable" ~message:"Shared draft storage is unavailable.";
+  let id = "artifact-" ^ String.make 32 'a' in
+  let revision = 3 in
+  let json, status =
+    Server_routes_http_routes_published_artifacts.public_error_response
+      (Published_artifact_store.Commit_uncertain
+         { id; revision; message = "synthetic publication diagnostic" })
+  in
+  Alcotest.(check bool) "uncertain publication returns 503" true
+    (status = `Service_unavailable);
+  Alcotest.(check (pair string string)) "uncertain publication code and message"
+    ("artifact_commit_uncertain", "artifact store unavailable")
+    (member "code" json |> text, member "error" json |> text);
+  Alcotest.(check (pair string int)) "uncertain publication identity" (id, revision)
+    (member "id" json |> text, member "revision" json |> int_of);
+  Alcotest.(check (pair string string)) "uncertain publication recovery"
+    (Published_artifact.url ~revision id, "Read this artifact before retrying publication.")
+    (member "url" json |> text, member "recovery" json |> text)
+
 let test_stale_open_conflict_and_uninitialized_mention_isolation () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -442,5 +859,11 @@ let () =
           test_typed_keeper_mentions_and_status_projection
       ; Alcotest.test_case "stale open 409 & mention delivery exception isolation" `Quick
           test_stale_open_conflict_and_uninitialized_mention_isolation
+      ]
+    ; "export_import",
+      [ Alcotest.test_case "export route 201, pre-checks, 409, 503 & SSE ledger" `Quick
+          test_export_route_lifecycle_and_errors
+      ; Alcotest.test_case "import route docx/pdf extraction, normalization & immutability" `Quick
+          test_import_route_docx_pdf_and_normalization
       ]
     ]

@@ -249,7 +249,8 @@ let test_office_cache_pages_and_gc () =
                 | Document_format.Ppt
                 | Document_format.Pptx )
             | Document_renderer.Page _
-            | Document_renderer.Pdf _ ->
+            | Document_renderer.Pdf _
+            | Document_renderer.Export _ ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -435,7 +436,8 @@ let test_hwp_prerendered_and_on_demand_pdf () =
                 | Document_format.Xlsx
                 | Document_format.Ppt
                 | Document_format.Pptx )
-            | Document_renderer.Page _ ->
+            | Document_renderer.Page _
+            | Document_renderer.Export _ ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -692,6 +694,217 @@ let test_corrupt_refusal_persists_and_short_circuits_queue () =
     Alcotest.(check int) "renderer upgrade re-ran worker" 2 !calls)
 ;;
 
+let zip_members members =
+  let add archive (path, data) =
+    let file = Result.get_ok (Zipc.File.stored_of_binary_string data) in
+    let member = Result.get_ok (Zipc.Member.make ~path (Zipc.Member.File file)) in
+    Zipc.add member archive
+  in
+  Result.get_ok (Zipc.to_binary_string (List.fold_left add Zipc.empty members))
+;;
+
+let minimal_ooxml ~part ~content_type =
+  let rels =
+    Printf.sprintf
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships \
+       xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship \
+       Id=\"rId1\" \
+       Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" \
+       Target=\"%s\"/></Relationships>"
+      part
+  in
+  let types =
+    Printf.sprintf
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types \
+       xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Override \
+       PartName=\"/%s\" ContentType=\"%s\"/></Types>"
+      part
+      content_type
+  in
+  zip_members [ "_rels/.rels", rels; "[Content_Types].xml", types; part, "<root/>" ]
+;;
+
+let test_docx_bytes =
+  minimal_ooxml
+    ~part:"word/document.xml"
+    ~content_type:
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+;;
+
+let test_pptx_bytes =
+  minimal_ooxml
+    ~part:"ppt/presentation.xml"
+    ~content_type:
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"
+;;
+
+let test_xlsx_bytes =
+  minimal_ooxml
+    ~part:"xl/workbook.xml"
+    ~content_type:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+;;
+
+let test_hwpx_bytes =
+  zip_members
+    [ "mimetype", "application/hwp+zip"
+    ; ( "META-INF/manifest.xml"
+      , "<?xml version=\"1.0\" encoding=\"UTF-8\"?><manifest:manifest \
+         xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\"/>" )
+    ]
+;;
+
+let sample_bytes_for_export = function
+  | Export_format.Docx -> test_docx_bytes
+  | Export_format.Pptx -> test_pptx_bytes
+  | Export_format.Pdf -> test_pdf_bytes
+  | Export_format.Xlsx -> test_xlsx_bytes
+  | Export_format.Hwpx -> test_hwpx_bytes
+;;
+
+let contains_sub ~sub haystack =
+  let n = String.length sub in
+  let m = String.length haystack in
+  let rec loop i =
+    if i + n > m then false
+    else if String.equal (String.sub haystack i n) sub then true
+    else loop (i + 1)
+  in
+  loop 0
+;;
+
+let test_export_format_tar_and_validation () =
+  (* Closed Export_format strict roundtrip and Dockerfile pandoc pin. *)
+  Alcotest.(check int) "5 export formats" 5 (List.length Export_format.all);
+  List.iter
+    (fun fmt ->
+       let token = Export_format.to_string fmt in
+       Alcotest.(check bool)
+         ("roundtrip " ^ token)
+         true
+         (Option.equal Export_format.equal (Some fmt) (Export_format.of_string token)))
+    Export_format.all;
+  Alcotest.(check bool) "unknown format rejected" true (Option.is_none (Export_format.of_string "rtf"));
+  Alcotest.(check bool) "uppercase rejected" true (Option.is_none (Export_format.of_string "PDF"));
+  let dockerfile = find_input "Dockerfile" in
+  Alcotest.(check bool) "Dockerfile installs pandoc" true (contains_sub ~sub:"pandoc" dockerfile);
+  Alcotest.(check bool)
+    "Dockerfile verifies pandoc --version"
+    true
+    (contains_sub ~sub:"pandoc --version;" dockerfile);
+  let worker = find_input "worker.py" in
+  Alcotest.(check bool) "worker handles export op" true (contains_sub ~sub:"def handle_export" worker);
+  (* create_export_tar allows flat names and media/<flat> only. *)
+  (match
+     Document_renderer_tar.create_export_tar
+       [ "document.md", "# Hello"; "media/att_0123.png", test_png_1x1 ]
+   with
+   | Ok tar -> Alcotest.(check bool) "export tar non-empty" true (String.length tar >= 1024)
+   | Error msg -> Alcotest.fail ("expected valid export tar: " ^ msg));
+  List.iter
+    (fun bad_name ->
+       match Document_renderer_tar.create_export_tar [ bad_name, "x" ] with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.fail ("must reject disallowed export tar path: " ^ bad_name))
+    [ "../escape"; "/abs/file"; "media/../escape"; "media/sub/deep.png"; "other/file.png" ];
+  (match
+     Document_renderer_tar.create_export_tar [ "document.md", "a"; "document.md", "b" ]
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "must reject duplicate export tar entries");
+  (* validate_export_tar verifies all 5 formats with real Media_format.detect. *)
+  List.iter
+    (fun fmt ->
+       let out_name = Export_format.output_filename fmt in
+       let out_bytes = sample_bytes_for_export fmt in
+       let manifest =
+         Printf.sprintf
+           {|{"format":"%s","filename":"%s","bytes":%d}|}
+           (Export_format.to_string fmt)
+           out_name
+           (String.length out_bytes)
+       in
+       let tar =
+         Result.get_ok
+           (Document_renderer_tar.create_tar [ "manifest.json", manifest; out_name, out_bytes ])
+       in
+       match Document_renderer.validate_export_tar ~format:fmt tar with
+       | Ok (bytes, sha) ->
+         Alcotest.(check string) ("bytes " ^ out_name) out_bytes bytes;
+         Alcotest.(check string) ("sha " ^ out_name) (sha256 out_bytes) sha
+       | Error _ -> Alcotest.fail ("validate_export_tar failed for " ^ out_name))
+    Export_format.all;
+  (* Mismatched Media_format.detect bytes (PDF claiming to be DOCX) must fail. *)
+  let bad_tar =
+    Result.get_ok
+      (Document_renderer_tar.create_tar
+         [ "manifest.json", {|{"format":"docx","filename":"export.docx","bytes":32}|}
+         ; "export.docx", test_pdf_bytes
+         ])
+  in
+  (match Document_renderer.validate_export_tar ~format:Export_format.Docx bad_tar with
+   | Error (Document_renderer.Output_invalid _) -> ()
+   | Error
+       ( Document_renderer.Engine_unreachable _
+       | Document_renderer.Image_missing
+       | Document_renderer.Spawn_failed _
+       | Document_renderer.Timed_out
+       | Document_renderer.Cancelled )
+   | Ok _ -> Alcotest.fail "mismatched bytes must fail validate_export_tar");
+  (* export_document runs through runner with Export op and verifies output. *)
+  with_temp_base (fun base_path ->
+    let renderer = make_renderer ~rev:"1" () in
+    let seen_op = ref None in
+    let runner : Document_renderer.runner =
+      { resolve_renderer = (fun () -> Ok renderer)
+      ; run =
+          (fun ~renderer:_ ~base_path:_ ~op ~stdin:_ ->
+            seen_op := Some op;
+            match op with
+            | Document_renderer.Export Export_format.Hwpx ->
+              let manifest =
+                Printf.sprintf
+                  {|{"format":"hwpx","filename":"export.hwpx","bytes":%d}|}
+                  (String.length test_hwpx_bytes)
+              in
+              let tar =
+                Result.get_ok
+                  (Document_renderer_tar.create_tar
+                     [ "manifest.json", manifest; "export.hwpx", test_hwpx_bytes ])
+              in
+              Document_renderer.Reply_tar { stdout = tar; stderr = "" }
+            | Document_renderer.Render _
+            | Document_renderer.Page _
+            | Document_renderer.Pdf _
+            | Document_renderer.Export
+                ( Export_format.Docx
+                | Export_format.Pptx
+                | Export_format.Pdf
+                | Export_format.Xlsx ) ->
+              Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
+      ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+      }
+    in
+    let input_tar =
+      Result.get_ok (Document_renderer_tar.create_export_tar [ "hwpx.json", "{}" ])
+    in
+    match
+      Document_renderer.export_document
+        ~runner
+        ~base_path
+        ~format:Export_format.Hwpx
+        ~input_tar
+        ()
+    with
+    | Ok (bytes, _, _) ->
+      Alcotest.(check string) "exported hwpx bytes" test_hwpx_bytes bytes;
+      Alcotest.(check (list string))
+        "worker argv"
+        [ "export"; "hwpx" ]
+        (Document_renderer.worker_command (Option.get !seen_op))
+    | Error _ -> Alcotest.fail "export_document hwpx should succeed")
+;;
+
 let () =
   Alcotest.run
     "document_renderer"
@@ -715,6 +928,12 @@ let () =
     ; ( "cache_and_gc"
       , [ Alcotest.test_case "office cache, on-demand pages, prune and GC" `Quick test_office_cache_pages_and_gc
         ; Alcotest.test_case "HWP prerendered pages and on-demand PDF" `Quick test_hwp_prerendered_and_on_demand_pdf
+        ] )
+    ; ( "export"
+      , [ Alcotest.test_case
+            "export formats, nested media tar, Media_format validation and runner"
+            `Quick
+            test_export_format_tar_and_validation
         ] )
     ]
 ;;

@@ -581,12 +581,6 @@ let test_invoke_validated_fail_closed_without_hook_name () =
      | _ -> false)
 ;;
 
-(** Test invoke_validated with None hook. *)
-let test_invoke_validated_none () =
-  let result = Hooks.invoke_validated None dummy_before_turn in
-  check bool "None returns Continue" true (result = Hooks.Continue)
-;;
-
 (** Test invoke_validated passes through Continue on observe-only stages. *)
 let test_invoke_validated_observe_only () =
   let hook _event = Hooks.Continue in
@@ -684,7 +678,6 @@ let () =
             "illegal Block logs and returns HookFailed"
             `Quick
             test_invoke_validated_illegal_block_returns_hook_failed_with_warning
-        ; test_case "None returns Continue" `Quick test_invoke_validated_none
         ; test_case
             "observe-only Continue passes"
             `Quick

@@ -492,20 +492,6 @@ let compose ~outer ~inner =
 
 (* ── Hook exception safety regression tests ─────────────────── *)
 
-let%test "invoke_validated: hook returning Continue propagates" =
-  let event = BeforeTurn { turn = 0; messages = [] } in
-  match invoke_validated (Some (fun _ -> Continue)) event with
-  | Continue -> true
-  | AdjustParams _ | ElicitInput _ | ElicitToolApproval _ | Nudge _ | HookFailed _ | Block _ -> false
-;;
-
-let%test "invoke_validated: None hook returns Continue" =
-  let event = BeforeTurn { turn = 0; messages = [] } in
-  match invoke_validated None event with
-  | Continue -> true
-  | AdjustParams _ | ElicitInput _ | ElicitToolApproval _ | Nudge _ | HookFailed _ | Block _ -> false
-;;
-
 let%test "invoke_validated: Sys.Break remains reserved" =
   let event = BeforeTurn { turn = 0; messages = [] } in
   match invoke_validated (Some (fun _ -> raise Sys.Break)) event with

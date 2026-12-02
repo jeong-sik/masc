@@ -128,37 +128,12 @@ let strip_matching_quotes value =
 
 (* Scalar mining is what catches a bare credential printed without its key
    line — `gh auth status` shows the token alone. The key half decides what
-   a scalar is: credential-shaped keys always mine, identity keys (a `user:`
-   login) only when [redact_identity_scalars] is set. The default mined
-   every scalar, so a GitHub account name — public in every repo URL — was
-   masked as [REDACTED] throughout chat text (2026-08-29, keeper edgar.a.poe). *)
-(* What makes a key credential-shaped, and the promise this module publishes:
-   these values are masked whatever [redact_identity_scalars] says. The list
-   is markers rather than key spellings on purpose -- enumerating names
-   ("api_key", "apikey", "access_key", ...) is a list that is always one
-   spelling short of the file it is about to read.
-
-   [key] over-matches: a `public_key:` line in a secret file is masked too.
-   That is the side to be wrong on. The complaint that produced the identity
-   switch was a GitHub *account name* showing as [REDACTED] in chat prose,
-   not a public key inside a credential file. *)
-let credential_shaped_key key =
-  List.exists
-    (fun marker -> String_util.contains_substring_ci key marker)
-    [ "token"
-    ; "secret"
-    ; "password"
-    ; "passwd"
-    ; "credential"
-    ; "passphrase"
-    ; "key"
-    ; "auth"
-    ; "bearer"
-    ; "cookie"
-    ; "session"
-    ; "signature"
-    ]
-
+   a scalar is: credential-shaped keys (classified centrally by
+   {!Secret_patterns.is_credential_shaped_scalar_key}) always mine, while
+   identity keys (a `user:` login) mine only when [redact_identity_scalars] is
+   set. The default mined every scalar, so a GitHub account name — public in
+   every repo URL — was masked as [REDACTED] throughout chat text (2026-08-29,
+   keeper edgar.a.poe). *)
 let add_mapping_scalar_values ~(redact_identity_scalars : bool) value acc =
   value
   |> String.split_on_char '\n'
@@ -174,7 +149,8 @@ let add_mapping_scalar_values ~(redact_identity_scalars : bool) value acc =
               |> String.trim
               |> strip_matching_quotes
             in
-            if redact_identity_scalars || credential_shaped_key key
+            if redact_identity_scalars
+               || Secret_patterns.is_credential_shaped_scalar_key key
             then add_value scalar acc
             else acc)
        acc

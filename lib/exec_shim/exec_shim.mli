@@ -69,6 +69,25 @@
     - [remote_ssh_shim_error] — other shim-internal failures (e.g. empty
       argv, fork failure). *)
 
+(** {1 Structured shim errors} *)
+
+module Error : sig
+  type kind =
+    | Jail_violation
+    | Config_error
+    | Effect_box_error
+    | Shim_error
+
+  type t = {
+    kind : kind;
+    detail : string;
+  }
+
+  val code : kind -> string
+  val make : kind -> string -> t
+  val to_string : t -> string
+end
+
 (** {1 Environment synthesis}
 
     The payload's environment is synthesized server-side: a documented
@@ -125,7 +144,7 @@ type endpoint_env = private (string * string) list
 val no_endpoint_env : endpoint_env
 (** The endpoint declares nothing: no [env_file=]. *)
 
-val parse_env_file : path:string -> string -> (endpoint_env, string) result
+val parse_env_file : path:string -> string -> (endpoint_env, Error.t) result
 (** docker's [--env-file] grammar without its host-lookup form.  One
     [NAME=VALUE] per line; [NAME] is [[A-Za-z_][A-Za-z0-9_]*] starting at the
     first column; [VALUE] is the rest of the line byte for byte (untrimmed,
@@ -138,7 +157,7 @@ val parse_env_file : path:string -> string -> (endpoint_env, string) result
     one token would make every keeper on the endpoint one GitHub identity), a
     name the runner sets for each request ([GH_CONFIG_DIR],
     [GIT_TERMINAL_PROMPT], [GIT_AUTHOR_NAME], [GIT_COMMITTER_NAME]), a value holding a NUL byte, or a name declared
-    twice is rejected with [remote_ssh_shim_config_error].
+    twice is rejected with {!Error.Config_error} ([remote_ssh_shim_config_error]).
 
     [path] is the file the content was read from and appears only in the
     error.  The error prints that path, the line number, and only the fixed
@@ -223,22 +242,21 @@ val trailer_of_status :
     from a local config file, never from the request. *)
 
 val jail_error_code : string
-(** [= "remote_ssh_path_jail_violation"]. *)
+(** [= Error.code Error.Jail_violation] ([= "remote_ssh_path_jail_violation"]). *)
 
 val config_error_code : string
-(** [= "remote_ssh_shim_config_error"]. *)
+(** [= Error.code Error.Config_error] ([= "remote_ssh_shim_config_error"]). *)
 
 (** [Ok ()] iff [cwd] — after [realpath] normalization of both paths —
     equals [root] or is a descendant of it (component-boundary aware).
-    [Error] carries a message starting with {!jail_error_code} when [cwd]
-    escapes the jail OR cannot be resolved (nonexistent path, realpath
-    failure). *)
-val check_cwd_jail : root:string -> cwd:string -> (unit, string) result
+    [Error] carries {!Error.Jail_violation} when [cwd] escapes the jail OR
+    cannot be resolved (nonexistent path, realpath failure). *)
+val check_cwd_jail : root:string -> cwd:string -> (unit, Error.t) result
 
 val check_request_root_jail
   :  config_root:string
   -> request_root:string
-  -> (unit, string) result
+  -> (unit, Error.t) result
 (** Whether the jail a request asked for is inside the widest one this host
     allows.
 
@@ -326,7 +344,7 @@ type config =
 val jail_for_request
   :  config:config
   -> request:Exec_ssh_protocol.request
-  -> (unit, string) result
+  -> (unit, Error.t) result
 (** The jail one request runs in: its own root must sit inside the host's, and
     its cwd inside its own.
 
@@ -335,10 +353,10 @@ val jail_for_request
     against the host's single root, which is what made a second endpoint's own
     directory read as an escape. *)
 
-val parse_config : string -> (config, string) result
-(** The config text as the shim reads it, or [remote_ssh_shim_config_error]
-    with what is wrong. Besides a malformed line or value, it refuses what the
-    Effect box could not keep to one Keeper (RFC
+val parse_config : string -> (config, Error.t) result
+(** The config text as the shim reads it, or {!Error.Config_error}
+    ([remote_ssh_shim_config_error]) with what is wrong. Besides a malformed
+    line or value, it refuses what the Effect box could not keep to one Keeper (RFC
     effect-mode-stays-inside-the-keeper-root D2 and D3): a granted root that is
     [remote_root], holds it or lies inside it; a [remote_root] inside a system
     read root ({!effect_system_read_roots}); a granted root under the shared
@@ -377,16 +395,16 @@ val refuse_endpoint_file :
     own account passes, but that account runs the payloads and they can
     rewrite it: keep both files root-owned [0644]. *)
 
-val read_config_file : string -> (config, string) result
+val read_config_file : string -> (config, Error.t) result
 (** The config at a path through {!parse_config}.
-    [remote_ssh_shim_config_error] when the path is not a regular file, when
+    {!Error.Config_error} when the path is not a regular file, when
     {!refuse_endpoint_file} refuses its owner or mode (both decided before the
     file is read), or when it cannot be read.  The shim reads
     [$MASC_EXEC_SHIM_CONFIG] or [/etc/masc-exec-shim.conf] through it. *)
 
-val read_env_file : string option -> (endpoint_env, string) result
+val read_env_file : string option -> (endpoint_env, Error.t) result
 (** {!no_endpoint_env} for [None]; otherwise the named file through
-    {!parse_env_file}.  [remote_ssh_shim_config_error] when the path is not a
+    {!parse_env_file}.  {!Error.Config_error} when the path is not a
     regular file, when {!refuse_endpoint_file} refuses its owner or mode (both
     decided before the file is read), or when it cannot be read.  The error
     names the path, and the owner uid or the mode, as a number. *)
@@ -395,7 +413,7 @@ val payload_env :
   config:config ->
   base_env:(string * string) list ->
   request_env:(string * string) list ->
-  ((string * string) list, string) result
+  ((string * string) list, Error.t) result
 (** The environment one request's payload runs with: [config]'s [env_file]
     read and layered by {!synthesize_env} under [config]'s [path=] and
     [env_allowlist].  Exposed so the composition the dispatcher runs is
@@ -460,8 +478,9 @@ val effect_box_unsupported_code : string
     refused because this host cannot build the box. *)
 
 val effect_box_error_code : string
-(** [= "effect_box_error"]: the [shim_error] of an Effect request refused
-    because a root of its box could not be granted. *)
+(** [= Error.code Error.Effect_box_error] ([= "effect_box_error"]): the
+    [shim_error] prefix of an Effect request refused because a root of its box
+    could not be granted. *)
 
 (** {2 The Effect box}
 
@@ -496,7 +515,7 @@ val resolved_places : jail:string -> write_roots:string list -> resolved_places
 
 val check_resolved_targets :
   places:resolved_places -> write_roots:string list -> read_roots:string list ->
-  payload_path:string list -> env_file:string option -> (unit, string) result
+  payload_path:string list -> env_file:string option -> (unit, Error.t) result
 (** The config's rules read again on the resolved paths, when the request
     runs, before {!build_effect_box}. {!parse_config} compares spellings and
     cannot see a link in a parent directory; the program lookup follows links.
@@ -507,21 +526,21 @@ val check_resolved_targets :
     tmp directory, where every payload of the endpoint can replace what the
     next one runs or is given; no [path] entry may resolve inside
     [remote_root] or to a directory above it, where every Keeper of the
-    endpoint could plant a program. [Ok] when none does. [Error] starts with
-    {!effect_box_error_code} and names the key and the entry's number, never a
+    endpoint could plant a program. [Ok] when none does. [Error] carries
+    {!Error.Effect_box_error} and names the key and the entry's number, never a
     path. Raises nothing: a path that is not on this host takes no part. *)
 
-val check_resolved_program : places:resolved_places -> string -> (unit, string) result
+val check_resolved_program : places:resolved_places -> string -> (unit, Error.t) result
 (** The program a lookup in [path] has found for the name the request gives
     without a slash, read again where it resolves. It may not resolve under a
     [write_roots] entry or the shared tmp directory, nor inside
     [remote_root]: a link in a clean directory can name a program where every
     Keeper can write or in another Keeper's root. [Ok] for a program that
-    resolves elsewhere; [Error] for one that does not resolve at all, as the
-    lookup has just found it. The caller applies it to a looked-up program
-    only: one the request names with a slash is the Keeper's own choice, and
-    one that a shell or an interpreter the request runs looks up later is not
-    read. *)
+    resolves elsewhere; [Error] carries {!Error.Effect_box_error} for one that
+    does not resolve at all, as the lookup has just found it. The caller applies
+    it to a looked-up program only: one the request names with a slash is the
+    Keeper's own choice, and one that a shell or an interpreter the request runs
+    looks up later is not read. *)
 
 type effect_box = {
   ruleset : Unix.file_descr;
@@ -534,13 +553,13 @@ type effect_box = {
 
 val build_effect_box :
   request_root:string -> read_roots:string list -> write_roots:string list ->
-  (effect_box, string) result
+  (effect_box, Error.t) result
 (** The ruleset of one Effect request, with every rule added: the system read
     roots and character devices, the request root, /tmp, then [write_roots]
     writable and [read_roots] read-only. The caller closes
     [effect_box.ruleset] once the child has put the box on.
 
-    [Error] starts with {!effect_box_error_code}. A root the config declares
+    [Error] carries {!Error.Effect_box_error}. A root the config declares
     is named by its key and its entry's number, never its path. The system
     roots, the devices and /tmp are fixed names of this shim, not config
     text, and are named. Raises nothing else: a failed grant is an [Error].

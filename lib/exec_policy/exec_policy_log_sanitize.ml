@@ -1,45 +1,4 @@
 
-let sensitive_flags =
-  [ "--token"; "--password"; "--passwd"; "--auth-token"; "--api-key"
-  ; "--secret"; "--apikey"; "--client-secret"
-  ]
-;;
-
-(* Every entry of [sensitive_flags] must have its equals-form covered here:
-   [flat_stage_words] hands [--secret=abc] over as one literal word, and the
-   whole-word flag check never sees it. [secret=] covers [--secret=] and
-   [--client-secret=]; [token=] already covers [--token=] and [--auth-token=].
-   [access_key=] covers AWS_SECRET_ACCESS_KEY and AWS_ACCESS_KEY assignments;
-   [access_key_id=] covers AWS_ACCESS_KEY_ID, including opaque values
-   that do not carry a recognizable credential prefix. *)
-let sensitive_assignment_markers =
-  [ ":_authtoken="; "_authtoken="; "token="; "password="; "passwd="; "api-key="
-  ; "secret="; "apikey="; "api_key="; "access_key="; "access_key_id="
-  ; "bearer_token_bedrock="
-  ]
-;;
-
-let redact_inline_secret_assignment token =
-  (* Markers are lowercase; the match runs against a lowercased copy so
-     [TOKEN=] and [Password=] redact like [token=], while the kept prefix
-     is spliced from the token as it came. The copy is rebuilt per marker
-     because an earlier marker may already have shortened the token. *)
-  let redact_after token marker =
-    match String_util.find_substring (String.lowercase_ascii token) marker with
-    | Some idx -> String.sub token 0 (idx + String.length marker) ^ "[REDACTED]"
-    | None -> token
-  in
-  List.fold_left redact_after token sensitive_assignment_markers
-;;
-
-let command_has_sensitive_marker cmd =
-  let lower = String.lowercase_ascii cmd in
-  List.exists (fun flag -> String_util.contains_substring lower flag) sensitive_flags
-  || List.exists
-       (fun marker -> String_util.contains_substring lower (String.lowercase_ascii marker))
-       sensitive_assignment_markers
-;;
-
 let sanitize_parts parts =
   let rec redact prev_sensitive acc = function
     | [] -> String.concat " " (List.rev acc)
@@ -50,10 +9,12 @@ let sanitize_parts parts =
         else
           part
           |> Url_userinfo.redact_text
-          |> redact_inline_secret_assignment
+          |> Secret_patterns.redact_inline_secret_assignment
           |> Secret_patterns.redact_text
       in
-      let next_sensitive = List.mem (String.lowercase_ascii part) sensitive_flags in
+      let next_sensitive =
+        List.mem (String.lowercase_ascii part) Secret_patterns.sensitive_cli_flags
+      in
       redact next_sensitive (part :: acc) rest
   in
   redact false [] parts
@@ -63,12 +24,12 @@ let sanitize_command_for_log cmd =
   let trimmed = String.trim cmd in
   if trimmed = ""
   then "[EMPTY]"
-  else if command_has_sensitive_marker cmd
+  else if Secret_patterns.command_has_sensitive_cli_marker cmd
   then "[REDACTED]"
   else
     cmd
     |> Url_userinfo.redact_text
-    |> redact_inline_secret_assignment
+    |> Secret_patterns.redact_inline_secret_assignment
     |> Secret_patterns.redact_text
 ;;
 

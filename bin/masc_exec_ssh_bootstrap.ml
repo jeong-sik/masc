@@ -469,7 +469,9 @@ let endpoint_shim_config ssh (endpoint : Exec_ssh_endpoint.t) =
        ^ shell_quote default ^ "; fi")
   in
   let* content = run_capture_stdout read_config in
-  let* config = Exec_shim.parse_config content in
+  let* config =
+    Exec_shim.parse_config content |> Result.map_error Exec_shim.Error.to_string
+  in
   Ok
     (Exec_shim.render_config
        { config with remote_root = endpoint.remote_root

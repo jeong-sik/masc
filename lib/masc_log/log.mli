@@ -38,11 +38,11 @@ val category_selector_of_string_opt : string -> category_selector option
 (** Read a wire name, ignoring case and surrounding spaces. [None] for a name
     that is neither a category nor ["uncategorized"]. *)
 
-(** A closed diagnostic classification for the few entries a dashboard
-    projection re-reads by meaning instead of by log wording. In memory
-    only: the JSONL sink and the dashboard wire schema (LogEntryRawSchema)
-    are untouched, so rows restored from disk carry no kind and get
-    classified once at the load boundary. *)
+(** A closed diagnostic classification for entries a dashboard projection
+    re-reads by typed meaning instead of by log wording. Persisted on the
+    JSONL wire under ["diagnostic_kind"] when present (omitted when [None]):
+    - [External_signal name] encodes as [{"kind":"external_signal","signal":name}]
+    - [Agent_decode_failure] encodes as [{"kind":"agent_decode_failure"}] *)
 type diagnostic_kind =
   | External_signal of string  (* "SIGTERM" | "SIGINT" — set by the server signal handler *)
   | Agent_decode_failure       (* an agent record failed to decode (workspace paths) *)

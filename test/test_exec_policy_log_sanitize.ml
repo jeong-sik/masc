@@ -134,6 +134,25 @@ let structural_secret_tokens_redact_without_flag_markers () =
     (Exec_policy_log_sanitize.sanitize_parts [ "echo"; "task-1234"; "ASIA/SEOUL" ])
 ;;
 
+let fallback_raw_command_and_npm_authtoken_redact () =
+  let empty_ir = Masc_exec.Shell_ir.Pipeline [] in
+  Alcotest.(check string) "blank fallback command renders [EMPTY]" "[EMPTY]"
+    (Exec_policy_log_sanitize.sanitize_command_for_log_of_ir
+       ~fallback_cmd:"   " empty_ir);
+  Alcotest.(check string) "flag marker in fallback command redacts whole command"
+    "[REDACTED]"
+    (Exec_policy_log_sanitize.sanitize_command_for_log_of_ir
+       ~fallback_cmd:"deploy --Token opaque-secret" empty_ir);
+  Alcotest.(check string) "assignment marker in fallback command redacts whole command"
+    "[REDACTED]"
+    (Exec_policy_log_sanitize.sanitize_command_for_log_of_ir
+       ~fallback_cmd:"env PASSWORD=hunter2 run" empty_ir);
+  Alcotest.(check string) "npm :_authToken= preserves marker prefix"
+    "npm config set //registry.npmjs.org/:_authToken=[REDACTED]"
+    (Exec_policy_log_sanitize.sanitize_parts
+       [ "npm"; "config"; "set"; "//registry.npmjs.org/:_authToken=opaque-npm-token" ])
+;;
+
 let () =
   Alcotest.run
     "exec_policy_log_sanitize"
@@ -156,6 +175,8 @@ let () =
             at_sign_outside_the_authority_is_not_userinfo
         ; Alcotest.test_case "structural secret tokens redact without flag markers" `Quick
             structural_secret_tokens_redact_without_flag_markers
+        ; Alcotest.test_case "fallback raw command and npm authtoken redact" `Quick
+            fallback_raw_command_and_npm_authtoken_redact
         ] )
     ]
 ;;

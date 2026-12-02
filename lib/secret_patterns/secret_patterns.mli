@@ -105,6 +105,35 @@ val is_sensitive_key : string -> bool
     (token, api_key, password, secret_key, access_key, ...). A key that
     matches here has its whole value masked, whatever the value's shape. *)
 
+val is_sensitive_config_key : string -> bool
+(** Classify a trimmed configuration leaf key (case-insensitive) whose raw
+    value must be masked in config schemas and diffs. Reference keys ending in
+    [_env]/[-env], [_file]/[-file], or [_path]/[-path] and known non-secret
+    [*_key] identifiers (e.g. [primary_key], [public_key]) return [false]. *)
+
+val is_credential_shaped_scalar_key : string -> bool
+(** Case-insensitive marker check for structured secret mapping keys (such as
+    [oauth_token], [api_key], [ssh_key], [session_id]) whose scalar values must
+    be mined regardless of identity-scalar settings. *)
+
+val sensitive_cli_flags : string list
+(** Lowercase CLI flags whose following argument holds a secret value
+    (e.g. [--token], [--password], [--api-key], [--secret]). *)
+
+val sensitive_cli_assignment_markers : string list
+(** Lowercase inline assignment markers (ordered longest-prefix-first where
+    markers overlap) covering every equals-form of {!sensitive_cli_flags} plus
+    common environment credential assignments. *)
+
+val redact_inline_secret_assignment : string -> string
+(** Replace the value after any case-insensitive match of
+    {!sensitive_cli_assignment_markers} in a single CLI word with
+    [\[REDACTED\]], keeping the original-case prefix through [=]. *)
+
+val command_has_sensitive_cli_marker : string -> bool
+(** [true] when a raw command string contains any case-insensitive match of
+    {!sensitive_cli_flags} or {!sensitive_cli_assignment_markers}. *)
+
 val redact_json_with : on_string:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
 (** The structural pass behind {!redact_json_strings}; the caller supplies the
     rewrite of string values. Object keys go through {!redact_text}. The value

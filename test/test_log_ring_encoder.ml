@@ -199,6 +199,111 @@ let test_decode_duplicate_keys_first_wins () =
         "missing field: seq" msg
   | _ -> Alcotest.fail "expected Entry_decode_error when first seq is null"
 
+let test_round_trip_diagnostic_kind () =
+  let none_json = Log.Ring.entry_to_json (entry_of ~diagnostic_kind:None ()) in
+  Alcotest.(check bool) "None omits diagnostic_kind key" true
+    (assoc_field "diagnostic_kind" none_json = None);
+  let decoded_none = Log.Ring.entry_of_json none_json in
+  Alcotest.(check bool) "absent diagnostic_kind decodes as None" true
+    (decoded_none.diagnostic_kind = None);
+  let null_diag =
+    `Assoc [
+      ("seq", `Int 1);
+      ("ts", `String "2026-05-14T00:00:00Z");
+      ("level", `String "INFO");
+      ("source", `String "structured");
+      ("module", `String "Test");
+      ("message", `String "hello");
+      ("diagnostic_kind", `Null);
+    ]
+  in
+  Alcotest.(check bool) "null diagnostic_kind decodes as None" true
+    ((Log.Ring.entry_of_json null_diag).diagnostic_kind = None);
+  List.iter
+    (fun (label, kind, expected_json) ->
+       let original = entry_of ~diagnostic_kind:(Some kind) () in
+       let wire = Log.Ring.entry_to_json original in
+       Alcotest.(check (option string)) (label ^ " wire")
+         (Some expected_json)
+         (Option.map Yojson.Safe.to_string (assoc_field "diagnostic_kind" wire));
+       let decoded = Log.Ring.entry_of_json wire in
+       Alcotest.(check bool) (label ^ " round-trip") true
+         (decoded.diagnostic_kind = Some kind))
+    [ ( "external_signal SIGTERM"
+      , Log.External_signal "SIGTERM"
+      , {|{"kind":"external_signal","signal":"SIGTERM"}|} )
+    ; ( "external_signal SIGINT"
+      , Log.External_signal "SIGINT"
+      , {|{"kind":"external_signal","signal":"SIGINT"}|} )
+    ; ( "agent_decode_failure"
+      , Log.Agent_decode_failure
+      , {|{"kind":"agent_decode_failure"}|} )
+    ];
+  let reversed_order =
+    `Assoc [
+      ("seq", `Int 2);
+      ("ts", `String "2026-05-14T00:00:00Z");
+      ("level", `String "INFO");
+      ("source", `String "structured");
+      ("module", `String "Test");
+      ("message", `String "reordered");
+      ( "diagnostic_kind"
+      , `Assoc [ ("signal", `String "SIGINT"); ("kind", `String "external_signal") ] );
+    ]
+  in
+  Alcotest.(check bool) "reversed key order decodes External_signal" true
+    ((Log.Ring.entry_of_json reversed_order).diagnostic_kind
+     = Some (Log.External_signal "SIGINT"))
+
+let test_decode_rejects_malformed_diagnostic_kind () =
+  let base_with diag =
+    `Assoc [
+      ("seq", `Int 1);
+      ("ts", `String "2026-05-14T00:00:00Z");
+      ("level", `String "WARN");
+      ("source", `String "structured");
+      ("module", `String "Test");
+      ("message", `String "x");
+      ("diagnostic_kind", diag);
+    ]
+  in
+  let cases =
+    [ ("non-object string", `String "external_signal")
+    ; ("non-object int", `Int 42)
+    ; ("non-object list", `List [])
+    ; ("non-object bool", `Bool true)
+    ; ("empty object", `Assoc [])
+    ; ("null kind", `Assoc [ ("kind", `Null) ])
+    ; ("non-string kind", `Assoc [ ("kind", `Int 1) ])
+    ; ("unknown kind", `Assoc [ ("kind", `String "oom") ])
+    ; ("external_signal missing signal", `Assoc [ ("kind", `String "external_signal") ])
+    ; ( "external_signal null signal"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `Null) ] )
+    ; ( "external_signal int signal"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `Int 15) ] )
+    ; ( "external_signal empty signal"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `String "") ] )
+    ; ( "external_signal blank signal"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `String "   ") ] )
+    ; ( "agent_decode_failure with signal"
+      , `Assoc [ ("kind", `String "agent_decode_failure"); ("signal", `String "SIGTERM") ] )
+    ; ( "unexpected extra field"
+      , `Assoc [ ("kind", `String "agent_decode_failure"); ("extra", `Bool true) ] )
+    ; ( "duplicate kind key"
+      , `Assoc
+          [ ("kind", `String "agent_decode_failure")
+          ; ("kind", `String "agent_decode_failure")
+          ] )
+    ]
+  in
+  List.iter
+    (fun (label, bad_diag) ->
+       match Log.Ring.entry_of_json (base_with bad_diag) with
+       | exception Log.Ring.Entry_decode_error _ -> ()
+       | _ ->
+           Alcotest.failf "expected Entry_decode_error for diagnostic_kind: %s" label)
+    cases
+
 let () =
   Alcotest.run "log_ring_encoder"
     [
@@ -206,6 +311,7 @@ let () =
         Alcotest.test_case "all levels" `Quick test_round_trip_all_levels;
         Alcotest.test_case "all sources" `Quick test_round_trip_all_sources;
         Alcotest.test_case "optional fields" `Quick test_round_trip_optional_fields;
+        Alcotest.test_case "diagnostic_kind" `Quick test_round_trip_diagnostic_kind;
       ]);
       ("wire format", [
         Alcotest.test_case "field set" `Quick test_wire_format_field_set;
@@ -216,5 +322,7 @@ let () =
         Alcotest.test_case "unknown source" `Quick test_decode_rejects_unknown_source;
         Alcotest.test_case "legacy extras tolerated" `Quick test_decode_rejects_legacy_raw_level_row;
         Alcotest.test_case "duplicate keys first wins" `Quick test_decode_duplicate_keys_first_wins;
+        Alcotest.test_case "malformed diagnostic_kind" `Quick
+          test_decode_rejects_malformed_diagnostic_kind;
       ]);
     ]

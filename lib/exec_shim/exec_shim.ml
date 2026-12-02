@@ -82,14 +82,36 @@ external user_notif_supported : unit -> bool = "ocaml_shim_user_notif_supported"
 external observe_install : Unix.file_descr -> bool = "ocaml_shim_observe_install"
 external drain_one : Unix.file_descr -> int = "ocaml_shim_user_notif_drain_one"
 
+module Error = struct
+  type kind =
+    | Jail_violation
+    | Config_error
+    | Effect_box_error
+    | Shim_error
+
+  type t =
+    { kind : kind
+    ; detail : string
+    }
+
+  let code = function
+    | Jail_violation -> "remote_ssh_path_jail_violation"
+    | Config_error -> "remote_ssh_shim_config_error"
+    | Effect_box_error -> "effect_box_error"
+    | Shim_error -> "remote_ssh_shim_error"
+
+  let make kind detail = { kind; detail }
+
+  let to_string { kind; detail } = Printf.sprintf "%s: %s" (code kind) detail
+end
+
 let observe_unsupported_code = "observe_unsupported"
 let observe_scratch_code = "observe_scratch_error"
 let effect_box_unsupported_code = "effect_box_unsupported"
-let effect_box_error_code = "effect_box_error"
+let effect_box_error_code = Error.code Error.Effect_box_error
 
-let jail_error_code = "remote_ssh_path_jail_violation"
-let config_error_code = "remote_ssh_shim_config_error"
-let shim_error_code = "remote_ssh_shim_error"
+let jail_error_code = Error.code Error.Jail_violation
+let config_error_code = Error.code Error.Config_error
 
 (* {1 Environment synthesis} *)
 
@@ -149,7 +171,9 @@ let parse_env_file ~path content =
   let err n fmt =
     Printf.ksprintf
       (fun m ->
-        Error (Printf.sprintf "%s: env_file %s line %d: %s" config_error_code path n m))
+        Error
+          (Error.make Error.Config_error
+             (Printf.sprintf "env_file %s line %d: %s" path n m)))
       fmt in
   let declare state (n, line) =
     Result.bind state (fun (declared, first_line_of_name) ->
@@ -307,11 +331,13 @@ let check_cwd_jail ~root ~cwd =
   | Ok () -> Ok ()
   | Error (`Escapes (rcwd, rroot)) ->
     Error
-      (Printf.sprintf "%s: cwd %s (resolved %s) escapes remote_root %s"
-         jail_error_code cwd rcwd rroot)
+      (Error.make Error.Jail_violation
+         (Printf.sprintf "cwd %s (resolved %s) escapes remote_root %s"
+            cwd rcwd rroot))
   | Error (`Unresolvable message) ->
     Error
-      (Printf.sprintf "%s: cannot resolve cwd %s: %s" jail_error_code cwd message)
+      (Error.make Error.Jail_violation
+         (Printf.sprintf "cannot resolve cwd %s: %s" cwd message))
 
 (* The config states the widest root this host will ever hand out; the request
    names the one it wants for this call. Checking the second inside the first
@@ -322,14 +348,16 @@ let check_request_root_jail ~config_root ~request_root =
   | Ok () -> Ok ()
   | Error (`Escapes (rrequest, rconfig)) ->
     Error
-      (Printf.sprintf
-         "%s: request remote_root %s (resolved %s) escapes this host's \
-          remote_root %s"
-         jail_error_code request_root rrequest rconfig)
+      (Error.make Error.Jail_violation
+         (Printf.sprintf
+            "request remote_root %s (resolved %s) escapes this host's \
+             remote_root %s"
+            request_root rrequest rconfig))
   | Error (`Unresolvable message) ->
     Error
-      (Printf.sprintf "%s: cannot resolve request remote_root %s: %s"
-         jail_error_code request_root message)
+      (Error.make Error.Jail_violation
+         (Printf.sprintf "cannot resolve request remote_root %s: %s"
+            request_root message))
 
 (* {1 Config file} *)
 
@@ -387,7 +415,7 @@ let effect_shared_tmp = "/tmp"
    The one key an error prints is a known one, a fixed name. *)
 let parse_config content =
   let open Result.Syntax in
-  let err fmt = Printf.ksprintf (fun m -> Error (config_error_code ^ ": " ^ m)) fmt in
+  let err fmt = Printf.ksprintf (fun m -> Error (Error.make Error.Config_error m)) fmt in
   (* A NUL byte ends a path where the kernel reads it, so a value with one
      could pass every check here and name another path there. *)
   let holds_nul value = String.contains value '\000' in
@@ -624,10 +652,10 @@ let endpoint_file_writers_text = function
    once it exists the channel owns the descriptor and [close_in_noerr] is its
    only close, as Unix.in_channel_of_descr asks. *)
 let read_endpoint_file ~what path =
+  let config_err fmt =
+    Printf.ksprintf (fun m -> Error (Error.make Error.Config_error m)) fmt in
   let cannot_read operation detail =
-    Error
-      (Printf.sprintf "%s: cannot read %s %s: %s: %s"
-         config_error_code what path operation detail) in
+    config_err "cannot read %s %s: %s: %s" what path operation detail in
   let close_descriptor fd = try Unix.close fd with Unix.Unix_error _ -> () in
   match Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
   | exception Unix.Unix_error (error, operation, _) ->
@@ -642,16 +670,14 @@ let read_endpoint_file ~what path =
         (match refuse_endpoint_file ~euid ~owner:st_uid ~perm:st_perm with
          | None -> Ok ()
          | Some (Owned_by owner) ->
-           Error
-             (Printf.sprintf
-                "%s: %s %s is owned by uid %d; only root or the shim's own uid (%d) \
-                 may own it"
-                config_error_code what path owner euid)
+           config_err
+             "%s %s is owned by uid %d; only root or the shim's own uid (%d) \
+              may own it"
+             what path owner euid
          | Some (Writable_by writers) ->
-           Error
-             (Printf.sprintf
-                "%s: %s %s is writable by %s (mode %04o); only its owner may write it"
-                config_error_code what path (endpoint_file_writers_text writers) st_perm))
+           config_err
+             "%s %s is writable by %s (mode %04o); only its owner may write it"
+             what path (endpoint_file_writers_text writers) st_perm)
       (* [openfile] follows a symbolic link, so [fstat] never reports [S_LNK];
          the kind is listed so the match stays exhaustive. *)
       | { Unix.st_kind =
@@ -659,7 +685,7 @@ let read_endpoint_file ~what path =
             | Unix.S_SOCK )
         ; _
         } ->
-        Error (Printf.sprintf "%s: %s %s is not a regular file" config_error_code what path)
+        config_err "%s %s is not a regular file" what path
     in
     match verdict with
     | Error _ as refused ->
@@ -1008,7 +1034,8 @@ let resolved_places ~jail ~write_roots =
   in
   { writable; inside_jail; above_jail }
 
-let effect_failure fmt = Printf.ksprintf (fun m -> Error (effect_box_error_code ^ ": " ^ m)) fmt
+let effect_failure fmt =
+  Printf.ksprintf (fun m -> Error (Error.make Error.Effect_box_error m)) fmt
 
 (* The config's rules on the resolved places, before the box is built. A
    granted root may not resolve inside the endpoint root or to a directory
@@ -1208,9 +1235,9 @@ let build_effect_box ~request_root ~read_roots ~write_roots =
         in
         (match built with
          | Ok () -> Ok { ruleset; absent_write_roots = List.rev !absent }
-         | Error message ->
+         | Error err ->
            (try Unix.close ruleset with Unix.Unix_error _ -> ());
-           Error message))
+           Error err))
 
 let spawn ?(before_exec = fun () -> ()) ?observe_sock
     ~program ~argv ~env ~cwd ()
@@ -1919,14 +1946,17 @@ let run () =
     let shim_fail ?(boundary = Exec_ssh_protocol.Refused) msg =
       shim_fail ~v ~execution_receipt:(receipt boundary) msg
     in
+    let shim_fail_error ?boundary err =
+      shim_fail ?boundary (Error.to_string err)
+    in
     (match load_config () with
-     | Error e -> shim_fail e
+     | Error e -> shim_fail_error e
      | Ok config ->
        (match jail_for_request ~config ~request:req with
-        | Error e -> shim_fail e
+        | Error e -> shim_fail_error e
         | Ok () ->
           (match req.Exec_ssh_protocol.argv with
-           | [] -> shim_fail (shim_error_code ^ ": empty argv")
+           | [] -> shim_fail_error (Error.make Error.Shim_error "empty argv")
            | argv ->
              let cwd = Unix.realpath req.Exec_ssh_protocol.cwd in
              let env =
@@ -1935,7 +1965,7 @@ let run () =
                    ~request_env:req.Exec_ssh_protocol.env
                with
                | Ok env -> env
-               | Error e -> shim_fail e in
+               | Error e -> shim_fail_error e in
              (* task-1575: whether this run's socket(2) will be observed via
                 the SECCOMP_FILTER_FLAG_NEW_LISTENER filter installed below.
                 Two seccomp filters on the same syscall do not layer: the
@@ -2015,11 +2045,11 @@ let run () =
                  let env, before_exec, cleanup = boxed ~deny_fs:false in
                  (env, before_exec, cleanup, [])
                | Run_boxed Effect_box ->
-                 let refused message =
+                 let refused err =
                    trace_request
                      ~mode:req.Exec_ssh_protocol.mode
                      ~plan:"refused_effect_box" argv;
-                   shim_fail message
+                   shim_fail_error err
                  in
                  let places =
                    resolved_places ~jail:config.remote_root ~write_roots:config.write_roots
@@ -2030,14 +2060,14 @@ let run () =
                       ~env_file:config.env_file
                   with
                   | Ok () -> ()
-                  | Error message -> refused message);
+                  | Error err -> refused err);
                  let box =
                    match
                      build_effect_box ~request_root ~read_roots:config.read_roots
                        ~write_roots:config.write_roots
                    with
                    | Ok box -> box
-                   | Error message -> refused message
+                   | Error err -> refused err
                  in
                  ( effect_env ~root:request_root ?tmpdir:(effect_tmp_directory request_root) env
                  , (fun () -> restrict_self_fd box.ruleset)
@@ -2061,9 +2091,10 @@ let run () =
                         this plan. No channel means no replacement filter:
                         refuse before payload fork, never spawn with None. *)
                      cleanup ();
-                     shim_fail ~boundary:Exec_ssh_protocol.Refused
-                       (Printf.sprintf "%s: cannot prepare Observe notification channel: %s"
-                          shim_error_code (Unix.error_message error)))
+                     shim_fail_error ~boundary:Exec_ssh_protocol.Refused
+                       (Error.make Error.Shim_error
+                          (Printf.sprintf "cannot prepare Observe notification channel: %s"
+                             (Unix.error_message error))))
                  else None
                in
                let program =
@@ -2094,12 +2125,12 @@ let run () =
                          program
                      with
                      | Ok () -> ()
-                     | Error message ->
+                     | Error err ->
                        trace_request
                          ~mode:req.Exec_ssh_protocol.mode
                          ~plan:"refused_effect_box" argv;
                        cleanup ();
-                       shim_fail message)
+                       shim_fail_error err)
                   | Some _, _ | None, _ -> ());
                if effect_plan then (
                  trace_request ~mode:req.Exec_ssh_protocol.mode ~plan:"effect_boxed" argv;
@@ -2130,9 +2161,9 @@ let run () =
                      | Unix.Unix_error _ -> ())
                   | None -> ());
                  cleanup ();
-                 shim_fail ~boundary:Child_ack_unavailable
-                   (Printf.sprintf "%s: spawn failed: %s" shim_error_code
-                      (Printexc.to_string exn)) in
+                 shim_fail_error ~boundary:Child_ack_unavailable
+                   (Error.make Error.Shim_error
+                      (Printf.sprintf "spawn failed: %s" (Printexc.to_string exn))) in
              (match req.Exec_ssh_protocol.stdin with
               | Framed _ when req.acceptance_frame -> emit_acceptance_frame ~v
               | Framed _ | Interactive -> ());

@@ -1380,6 +1380,81 @@ let test_copy_for_current_domain_reuses_per_domain_without_cross_domain_sharing 
     (R.same_policy R.empty empty_copy)
 ;;
 
+let test_centralized_secret_pattern_classifiers () =
+  List.iter
+    (fun key ->
+       Alcotest.(check bool) ("sensitive config key: " ^ key) true
+         (Secret_patterns.is_sensitive_config_key key))
+    [ "api_key"
+    ; "API-KEY"
+    ; "x-custom-auth"
+    ; "x-goog-key"
+    ; "set-cookie"
+    ; "x-session"
+    ; "x-session-id"
+    ; "x-hmac-sha256"
+    ; "webhook_sig"
+    ; "pat"
+    ; "github_pat"
+    ; "bearer"
+    ; "passkey"
+    ];
+  List.iter
+    (fun key ->
+       Alcotest.(check bool) ("non-sensitive config key: " ^ key) false
+         (Secret_patterns.is_sensitive_config_key key))
+    [ "primary_key"
+    ; "sort_key"
+    ; "public_key"
+    ; "author"
+    ; "authority"
+    ; "max_sessions"
+    ; "x-api.version"
+    ; "api_key_env"
+    ; "token-path"
+    ; "secret_file"
+    ];
+  List.iter
+    (fun key ->
+       Alcotest.(check bool) ("credential scalar key: " ^ key) true
+         (Secret_patterns.is_credential_shaped_scalar_key key))
+    [ "oauth_token"
+    ; "API_KEY"
+    ; "ssh_key"
+    ; "Session_Id"
+    ; "x-signature"
+    ; "client_secret"
+    ; "Passphrase"
+    ];
+  List.iter
+    (fun key ->
+       Alcotest.(check bool) ("non-credential scalar key: " ^ key) false
+         (Secret_patterns.is_credential_shaped_scalar_key key))
+    [ "user"; "git_protocol"; "hostname"; "model" ];
+  Alcotest.(check bool) "sensitive_cli_flags contains --secret" true
+    (List.mem "--secret" Secret_patterns.sensitive_cli_flags);
+  Alcotest.(check bool) "sensitive_cli_assignment_markers contains token=" true
+    (List.mem "token=" Secret_patterns.sensitive_cli_assignment_markers);
+  Alcotest.(check string) "inline uppercase TOKEN= redacts"
+    "TOKEN=[REDACTED]"
+    (Secret_patterns.redact_inline_secret_assignment "TOKEN=opaque");
+  Alcotest.(check string) "inline :_authToken= preserves marker casing"
+    "//reg/:_authToken=[REDACTED]"
+    (Secret_patterns.redact_inline_secret_assignment "//reg/:_authToken=opaque");
+  Alcotest.(check string) "inline AWS_ACCESS_KEY_ID= redacts"
+    "AWS_ACCESS_KEY_ID=[REDACTED]"
+    (Secret_patterns.redact_inline_secret_assignment "AWS_ACCESS_KEY_ID=opaque");
+  Alcotest.(check string) "ordinary assignment untouched"
+    "AWS_REGION=us-east-1"
+    (Secret_patterns.redact_inline_secret_assignment "AWS_REGION=us-east-1");
+  Alcotest.(check bool) "command flag marker detected case-insensitively" true
+    (Secret_patterns.command_has_sensitive_cli_marker "deploy --Secret foo");
+  Alcotest.(check bool) "command assignment marker detected case-insensitively" true
+    (Secret_patterns.command_has_sensitive_cli_marker "env PASSWORD=abc run");
+  Alcotest.(check bool) "benign command has no sensitive CLI marker" false
+    (Secret_patterns.command_has_sensitive_cli_marker "ls -la /tmp")
+;;
+
 let () =
   Alcotest.run
     "keeper secret redaction"
@@ -1484,5 +1559,9 @@ let () =
             "copy_for_current_domain reuses per domain without cross-domain sharing"
             `Quick
             test_copy_for_current_domain_reuses_per_domain_without_cross_domain_sharing;
+          Alcotest.test_case
+            "centralized Secret_patterns key and CLI classifiers"
+            `Quick
+            test_centralized_secret_pattern_classifiers;
         ] )
     ]

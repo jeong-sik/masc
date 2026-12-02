@@ -50,11 +50,9 @@ let category_of_string_opt s : category option =
   | "broadcast" -> Some Broadcast
   | _ -> None
 
-(** A closed diagnostic classification for the few entries a dashboard
-    projection re-reads by meaning instead of by log wording. Kept in
-    memory only: the JSONL sink and the dashboard wire schema
-    (LogEntryRawSchema) are untouched, so rows restored from disk carry
-    no kind and are classified once at the load boundary. *)
+(** A closed diagnostic classification for entries a dashboard projection
+    re-reads by typed meaning instead of by log wording. Persisted on the
+    JSONL wire under ["diagnostic_kind"] when present (omitted when [None]). *)
 type diagnostic_kind =
   | External_signal of string  (* "SIGTERM" | "SIGINT" — set by the server signal handler *)
   | Agent_decode_failure       (* an agent record failed to decode (workspace paths) *)
@@ -504,10 +502,16 @@ module Ring = struct
   let try_open_channel dir =
     protect ~default:None (fun () -> Some (open_channel dir))
 
-  (* Typed encoder. Exhaustive match on [level] / [source] means
-     adding a new variant fails to compile here until the wire format is
-     extended deliberately. The wire shape (field set + key order) is the
-     [LogEntryRawSchema] contract in [dashboard/src/api/schemas/logs.ts]. *)
+  let diagnostic_kind_to_json = function
+    | External_signal name ->
+        `Assoc [ ("kind", `String "external_signal"); ("signal", `String name) ]
+    | Agent_decode_failure ->
+        `Assoc [ ("kind", `String "agent_decode_failure") ]
+
+  (* Typed encoder. Exhaustive match on [level] / [source] / [diagnostic_kind]
+     means adding a new variant fails to compile here until the wire format is
+     extended deliberately. ["diagnostic_kind"] is emitted only when [Some _] so
+     ordinary entries keep the baseline key set unchanged. *)
   let entry_to_json e =
     (* The dashboard schema requires a non-empty keeper_name string, so
        [None] encodes as "system". That is also a valid Keeper name: the
@@ -525,7 +529,7 @@ module Ring = struct
       | Some c -> `String (category_to_string c)
       | None -> `Null
     in
-    `Assoc [
+    let base_fields = [
       ("seq", `Int e.seq);
       ("ts", `String e.ts);
       ("level", `String (level_to_string e.level));
@@ -536,7 +540,14 @@ module Ring = struct
       ("message", `String e.message);
       ("details", e.details);
       ("category", category_json);
-    ]
+    ] in
+    let fields =
+      match e.diagnostic_kind with
+      | None -> base_fields
+      | Some kind ->
+          base_fields @ [ ("diagnostic_kind", diagnostic_kind_to_json kind) ]
+    in
+    `Assoc fields
 
   let sink_matches_path path oc =
     protect ~default:false (fun () ->
@@ -764,7 +775,84 @@ module Ring = struct
     mutable raw_turn_id : Yojson.Safe.t option;
     mutable raw_category : Yojson.Safe.t option;
     mutable raw_details : Yojson.Safe.t option;
+    mutable raw_diagnostic_kind : Yojson.Safe.t option;
   }
+
+  let diagnostic_kind_of_assoc (fields : (string * Yojson.Safe.t) list) =
+    let kind : Yojson.Safe.t option ref = ref None in
+    let signal : Yojson.Safe.t option ref = ref None in
+    List.iter
+      (fun (k, v) ->
+        match k with
+        | "kind" ->
+            if Option.is_some !kind then
+              raise
+                (Entry_decode_error
+                   "field diagnostic_kind: duplicate key: kind");
+            kind := Some v
+        | "signal" ->
+            if Option.is_some !signal then
+              raise
+                (Entry_decode_error
+                   "field diagnostic_kind: duplicate key: signal");
+            signal := Some v
+        | other ->
+            raise
+              (Entry_decode_error
+                 (Printf.sprintf
+                    "field diagnostic_kind: unexpected field: %S" other)))
+      fields;
+    match !kind with
+    | None ->
+        raise
+          (Entry_decode_error "field diagnostic_kind: missing field: kind")
+    | Some kind_json -> (
+        match kind_json with
+        | `String "external_signal" -> (
+            match !signal with
+            | None ->
+                raise
+                  (Entry_decode_error
+                     "field diagnostic_kind: missing field: signal")
+            | Some signal_json -> (
+                match signal_json with
+                | `String name when not (String.equal (String.trim name) "") ->
+                    External_signal name
+                | `String _ ->
+                    raise
+                      (Entry_decode_error
+                         "field diagnostic_kind.signal: expected non-empty string")
+                | `Null ->
+                    raise
+                      (Entry_decode_error
+                         "field diagnostic_kind: missing field: signal")
+                | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+                    raise
+                      (Entry_decode_error
+                         (Printf.sprintf
+                            "field diagnostic_kind.signal: expected string, got %s"
+                            (Yojson.Safe.to_string signal_json)))))
+        | `String "agent_decode_failure" -> (
+            match !signal with
+            | None -> Agent_decode_failure
+            | Some _ ->
+                raise
+                  (Entry_decode_error
+                     "field diagnostic_kind: unexpected field \"signal\" for \
+                      agent_decode_failure"))
+        | `String unknown ->
+            raise
+              (Entry_decode_error
+                 (Printf.sprintf "field diagnostic_kind: unknown kind: %S" unknown))
+        | `Null ->
+            raise
+              (Entry_decode_error "field diagnostic_kind: missing field: kind")
+        | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+            raise
+              (Entry_decode_error
+                 (Printf.sprintf
+                    "field diagnostic_kind.kind: expected string, got %s"
+                    (Yojson.Safe.to_string kind_json))))
 
   (* Total decoder. Missing required fields or unknown variants
      raise [Entry_decode_error] instead of returning [None]. Callers that
@@ -773,28 +861,38 @@ module Ring = struct
      drops.
 
      Scans [`Assoc fields] in a single pass with first-key-wins semantics
-     matching [Yojson.Safe.Util.member], avoiding ten linear assoc lookups
+     matching [Yojson.Safe.Util.member], avoiding linear assoc lookups
      per restored log line. *)
-  let entry_of_json json =
-    let require_string field = function
-      | Some (`String s) -> s
-      | None | Some `Null ->
+  let entry_of_json (json : Yojson.Safe.t) =
+    let require_string field (v : Yojson.Safe.t option) =
+      match v with
+      | None ->
           raise (Entry_decode_error (Printf.sprintf "missing field: %s" field))
-      | Some other ->
-          raise
-            (Entry_decode_error
-               (Printf.sprintf "field %s: expected string, got %s" field
-                  (Yojson.Safe.to_string other)))
+      | Some other -> (
+          match other with
+          | `String s -> s
+          | `Null ->
+              raise (Entry_decode_error (Printf.sprintf "missing field: %s" field))
+          | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+              raise
+                (Entry_decode_error
+                   (Printf.sprintf "field %s: expected string, got %s" field
+                      (Yojson.Safe.to_string other))))
     in
-    let require_int field = function
-      | Some (`Int i) -> i
-      | None | Some `Null ->
+    let require_int field (v : Yojson.Safe.t option) =
+      match v with
+      | None ->
           raise (Entry_decode_error (Printf.sprintf "missing field: %s" field))
-      | Some other ->
-          raise
-            (Entry_decode_error
-               (Printf.sprintf "field %s: expected int, got %s" field
-                  (Yojson.Safe.to_string other)))
+      | Some other -> (
+          match other with
+          | `Int i -> i
+          | `Null ->
+              raise (Entry_decode_error (Printf.sprintf "missing field: %s" field))
+          | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _ ->
+              raise
+                (Entry_decode_error
+                   (Printf.sprintf "field %s: expected int, got %s" field
+                      (Yojson.Safe.to_string other))))
     in
     match json with
     | `Assoc fields ->
@@ -810,6 +908,7 @@ module Ring = struct
             raw_turn_id = None;
             raw_category = None;
             raw_details = None;
+            raw_diagnostic_kind = None;
           }
         in
         List.iter
@@ -835,6 +934,9 @@ module Ring = struct
                   raw.raw_category <- Some v
             | "details" ->
                 if Option.is_none raw.raw_details then raw.raw_details <- Some v
+            | "diagnostic_kind" ->
+                if Option.is_none raw.raw_diagnostic_kind then
+                  raw.raw_diagnostic_kind <- Some v
             | _ -> ())
           fields;
         let seq = require_int "seq" raw.raw_seq in
@@ -853,71 +955,73 @@ module Ring = struct
         let message = require_string "message" raw.raw_message in
         let keeper_name =
           match raw.raw_keeper_name with
-          | Some (`String s) -> Some s
-          | None | Some `Null -> None
-          | Some other ->
-              raise
-                (Entry_decode_error
-                   (Printf.sprintf "field keeper_name: expected string or null, got %s"
-                      (Yojson.Safe.to_string other)))
+          | None -> None
+          | Some other -> (
+              match other with
+              | `String s -> Some s
+              | `Null -> None
+              | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+                  raise
+                    (Entry_decode_error
+                       (Printf.sprintf
+                          "field keeper_name: expected string or null, got %s"
+                          (Yojson.Safe.to_string other))))
         in
         let turn_id =
           match raw.raw_turn_id with
-          | Some (`Int i) -> Some i
-          | None | Some `Null -> None
-          | Some other ->
-              raise
-                (Entry_decode_error
-                   (Printf.sprintf "field turn_id: expected int or null, got %s"
-                      (Yojson.Safe.to_string other)))
+          | None -> None
+          | Some other -> (
+              match other with
+              | `Int i -> Some i
+              | `Null -> None
+              | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _ ->
+                  raise
+                    (Entry_decode_error
+                       (Printf.sprintf
+                          "field turn_id: expected int or null, got %s"
+                          (Yojson.Safe.to_string other))))
         in
         let category =
           match raw.raw_category with
           | Some (`String s) -> category_of_string_opt s
-          | None | Some _ -> None
+          | None
+          | Some
+              (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _
+              | `List _) ->
+              None
         in
         let details =
           match raw.raw_details with
           | Some v -> v
           | None -> `Null
         in
+        let diagnostic_kind =
+          match raw.raw_diagnostic_kind with
+          | None -> None
+          | Some other -> (
+              match other with
+              | `Null -> None
+              | `Assoc diag_fields ->
+                  Some (diagnostic_kind_of_assoc diag_fields)
+              | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+                  raise
+                    (Entry_decode_error
+                       (Printf.sprintf
+                          "field diagnostic_kind: expected object or null, got %s"
+                          (Yojson.Safe.to_string other))))
+        in
         {
           seq; ts; level; source; module_name;
           keeper_name; turn_id; message;
           details;
           category;
-          diagnostic_kind = None;
+          diagnostic_kind;
         }
-    | _ ->
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
         raise
           (Entry_decode_error
              (Printf.sprintf "expected JSON object, got %s"
                 (Yojson.Safe.to_string json)))
-
-  (* The diagnostic kind is in memory only: the sink wire has no key for it,
-     so every row read back from disk arrives with [diagnostic_kind = None]
-     and only its message text. This fold boundary is the one place string
-     matching is allowed: decoding wire where a string is all that remains.
-     The signal row's text comes from a format string, so the literal
-     "Received SIGTERM" does not appear at its emission site. If the JSONL
-     sink writes the kind, restored rows carry it and this function goes
-     away. *)
-  let classify_restored_diagnostic (e : entry) : entry =
-    match e.diagnostic_kind with
-    | Some _ -> e
-    | None ->
-      let signal =
-        if String_util.contains_substring e.message "Received SIGTERM" then Some "SIGTERM"
-        else if String_util.contains_substring e.message "Received SIGINT" then Some "SIGINT"
-        else None
-      in
-      match signal with
-      | Some name -> { e with diagnostic_kind = Some (External_signal name) }
-      | None ->
-        if String_util.contains_substring e.message "invalid agent JSON"
-        then { e with diagnostic_kind = Some Agent_decode_failure }
-        else e
-  ;;
 
   let load_from_file dir =
     ensure_dir dir;
@@ -966,13 +1070,6 @@ module Ring = struct
     in
     push_file (log_file_path dir yesterday);
     push_file (log_file_path dir today);
-    (* Classify only the [<= capacity] surviving tail entries (and before
-       acquiring [ring_mutex]) instead of scanning every evicted historical
-       row on disk. *)
-    let surviving = Queue.length buf_ring in
-    for _ = 1 to surviving do
-      Queue.add (classify_restored_diagnostic (Queue.pop buf_ring)) buf_ring
-    done;
     (* [total] is process-local but the JSONL sink is per-UTC-day and
        append-only, so a restart used to re-issue sequences that rows
        already in the file carry.  Measured on

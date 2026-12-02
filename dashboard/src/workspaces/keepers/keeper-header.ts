@@ -573,7 +573,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
         </div>
       `}
 
-      <nav class="kp-tabs" role="tablist" aria-label="Keeper 상세 탭" data-mobile-only="true">
+      <nav class="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
         ${KEEPER_ENTITY_TABS.map((tab) => html`
           <button
             key=${tab}

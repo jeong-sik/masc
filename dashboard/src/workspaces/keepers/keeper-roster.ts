@@ -118,7 +118,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
     : null
 
   return html`
-    <aside class="kp-roster" aria-label="Keeper 로스터">
+    <aside class="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
       <div class="kp-roster-head">
         <div class="kp-roster-top">
           <h2 class="kp-roster-title">
@@ -272,7 +272,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       </span>
                       <span class="kp-roster-text">
                         <span class="kp-roster-line">
-                          <span class="kp-roster-name">${k.name}</span>
+                          <span class="kp-roster-name" title=${k.name}>${k.name}</span>
                           <span class="kp-pill" data-ctx="true" data-tone=${contextPillTone(ctxObs)} title=${ctxDetail.tooltip}>
                             Ctx ${ctxLabel}
                           </span>

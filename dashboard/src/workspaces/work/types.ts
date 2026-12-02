@@ -1,3 +1,4 @@
+import type { PortraitSlot } from '../../lib/keeper-portrait'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
 /**
@@ -1150,7 +1151,7 @@ export interface CandleBalanceRow {
   readonly decayedMilliRaw: string
   readonly lastEventUnix: number | null
   readonly ownedItems: readonly string[]
-  readonly equipped: Readonly<Record<'face' | 'neck' | 'head' | 'hand' | 'base', string | null>>
+  readonly equipped: Readonly<Record<PortraitSlot, string | null>>
 }
 
 export interface CandleDiagnosticItem {
@@ -1242,6 +1243,7 @@ export function decodeCandleLedger(raw: unknown): Result<CandleLedgerData, strin
         head: asNonEmptyString(eqRaw.head),
         hand: asNonEmptyString(eqRaw.hand),
         base: asNonEmptyString(eqRaw.base),
+        back: asNonEmptyString(eqRaw.back),
       },
     })
   }

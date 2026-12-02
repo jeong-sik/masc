@@ -82,9 +82,58 @@ let active_symbols = Tla_symbol.active_symbols
 let terminal_symbols = Tla_symbol.terminal_symbols
 let idle_symbols = Tla_symbol.idle_symbols
 
-let is_active state = Tla_symbol.is_active (tla_symbol_variant state)
-let is_terminal state = Tla_symbol.is_terminal (tla_symbol_variant state)
-let is_idle state = Tla_symbol.is_idle (tla_symbol_variant state)
+module Laws = Turn_fsm_laws
+
+let cancel_reason_to_laws = function
+  | Cancelled_supervisor_stop -> Laws.Cr_supervisor_stop
+  | Cancelled_external -> Laws.Cr_external
+  | Cancelled_provider_timeout -> Laws.Cr_provider_timeout
+  | Cancelled_input_required -> Laws.Cr_input_required
+
+let failure_reason_to_laws = function
+  | Failure_runtime_unavailable _ -> Laws.Fk_runtime_unavailable
+  | Failure_provider_error _ -> Laws.Fk_provider_error
+  | Failure_receipt_lost _ -> Laws.Fk_receipt_lost
+  | Failure_runtime_error _ -> Laws.Fk_runtime_error
+  | Failure_unexpected_exception _ -> Laws.Fk_unexpected_exception
+
+let state_to_laws : type a. a turn_state -> Laws.turn_state = function
+  | Idle -> Laws.Ts_idle
+  | Phase_gating -> Laws.Ts_phase_gating
+  | Runtime_routing -> Laws.Ts_runtime_routing
+  | Awaiting_provider -> Laws.Ts_awaiting_provider
+  | Streaming -> Laws.Ts_streaming
+  | Awaiting_tool_result -> Laws.Ts_awaiting_tool_result
+  | Completing -> Laws.Ts_completing
+  | Done -> Laws.Ts_done
+  | Failed reason -> Laws.Ts_failed (failure_reason_to_laws reason)
+  | Cancelled reason -> Laws.Ts_cancelled (cancel_reason_to_laws reason)
+
+let is_active state = Laws.is_active (state_to_laws state)
+let is_terminal state = Laws.is_terminal (state_to_laws state)
+let is_idle state = Laws.is_idle (state_to_laws state)
+
+(* Verify once at module load that [ppx_tla] [@tla.idle]/[@tla.active]/
+   [@tla.terminal] constructor classifications match [Turn_fsm_laws] across
+   every [turn_state] constructor shape. *)
+let () =
+  let check_class : type a. a turn_state -> unit =
+   fun state ->
+    let tla = tla_symbol_variant state in
+    assert (Bool.equal (is_idle state) (Tla_symbol.is_idle tla));
+    assert (Bool.equal (is_active state) (Tla_symbol.is_active tla));
+    assert (Bool.equal (is_terminal state) (Tla_symbol.is_terminal tla))
+  in
+  check_class Idle;
+  check_class Phase_gating;
+  check_class Runtime_routing;
+  check_class Awaiting_provider;
+  check_class Streaming;
+  check_class Awaiting_tool_result;
+  check_class Completing;
+  check_class Done;
+  check_class (Failed (Failure_runtime_error ""));
+  check_class (Cancelled Cancelled_supervisor_stop)
 
 let cancel_reason_label = function
   | Cancelled_supervisor_stop -> "supervisor_stop"
@@ -156,29 +205,31 @@ type transition_action =
   | HonorStopSignal
   | TerminalStutter
 
-(* Every constructor above. [transition_action_label] is exhaustive, so a new
-   one fails to compile there first; this list is what lets a test walk the set
-   and compare it against the TLA+ spec's Next disjunction. *)
+let action_of_laws = function
+  | Laws.Act_start_turn -> StartTurn
+  | Laws.Act_phase_gate_skip -> PhaseGateSkip
+  | Laws.Act_phase_gate_ok -> PhaseGateOk
+  | Laws.Act_runtime_routed -> RuntimeRouted
+  | Laws.Act_runtime_unavailable -> RuntimeUnavailable
+  | Laws.Act_provider_responded -> ProviderResponded
+  | Laws.Act_provider_timeout -> ProviderTimeout
+  | Laws.Act_stream_yields_tool -> StreamYieldsTool
+  | Laws.Act_tool_returned -> ToolReturned
+  | Laws.Act_tool_timeout -> ToolTimeout
+  | Laws.Act_stream_complete -> StreamComplete
+  | Laws.Act_finish_turn -> FinishTurn
+  | Laws.Act_receipt_lost -> ReceiptLost
+  | Laws.Act_provider_error -> ProviderError
+  | Laws.Act_generic_fail -> GenericFail
+  | Laws.Act_supervisor_requests_stop -> SupervisorRequestsStop
+  | Laws.Act_honor_stop_signal -> HonorStopSignal
+  | Laws.Act_terminal_stutter -> TerminalStutter
+
+(* Every constructor above, sourced from the proved Rocq enumeration
+   [Turn_fsm_laws.all_transition_actions]. [transition_action_label] is
+   exhaustive, so a new constructor fails to compile there first. *)
 let all_transition_actions =
-  [ StartTurn
-  ; PhaseGateSkip
-  ; PhaseGateOk
-  ; RuntimeRouted
-  ; RuntimeUnavailable
-  ; ProviderResponded
-  ; ProviderTimeout
-  ; StreamYieldsTool
-  ; ToolReturned
-  ; ToolTimeout
-  ; StreamComplete
-  ; FinishTurn
-  ; ReceiptLost
-  ; ProviderError
-  ; GenericFail
-  ; SupervisorRequestsStop
-  ; HonorStopSignal
-  ; TerminalStutter
-  ]
+  List.map action_of_laws Laws.all_transition_actions
 
 let transition_action_label = function
   | StartTurn -> "StartTurn"
@@ -205,9 +256,6 @@ type transition_context = {
   stop_signaled_after : bool;
 }
 
-let default_transition_context =
-  { stop_signaled_before = false; stop_signaled_after = false }
-
 type any_state = Any : _ turn_state -> any_state
 
 let any_state_tla_symbol (Any s) = to_tla_symbol s
@@ -219,142 +267,20 @@ type transition_violation = {
 
 let transition_violation_reason = "not_in_keeper_turn_fsm_next"
 
-let same_tla_state a b =
-  String.equal (to_tla_symbol a) (to_tla_symbol b)
-
-let same_observable_state a b =
-  String.equal (turn_state_label a) (turn_state_label b)
+let ctx_to_laws = function
+  | None -> Laws.Ctx_omitted
+  | Some { stop_signaled_before; stop_signaled_after } ->
+      Laws.Ctx_present (stop_signaled_before, stop_signaled_after)
 
 let classify_transition ?ctx ~(from_state: _ turn_state) ~(to_state: _ turn_state) () =
-  let stop_signaled_before =
-    match ctx with
-    | None -> default_transition_context.stop_signaled_before
-    | Some ctx -> ctx.stop_signaled_before
-  in
-  let stop_raised =
-    match ctx with
-    | None -> false
-    | Some ctx -> (not ctx.stop_signaled_before) && ctx.stop_signaled_after
-  in
-  let stop_unchanged =
-    match ctx with
-    | None -> true
-    | Some ctx -> Bool.equal ctx.stop_signaled_before ctx.stop_signaled_after
-  in
-  let honor_stop_signal_allowed =
-    match ctx with
-    | None -> true
-    | Some ctx -> ctx.stop_signaled_before
-  in
-  let supervisor_requests_stop_allowed =
-    match ctx with
-    | None -> true
-    | Some _ -> stop_raised
-  in
-  match Any from_state, Any to_state with
-  | Any Idle, Any Phase_gating when not stop_signaled_before ->
-      Some StartTurn
-  | Any Phase_gating, Any Done when not stop_signaled_before ->
-      Some PhaseGateSkip
-  | Any Phase_gating, Any Runtime_routing when not stop_signaled_before ->
-      Some PhaseGateOk
-  | Any Runtime_routing, Any Awaiting_provider when not stop_signaled_before ->
-      Some RuntimeRouted
-  | Any Runtime_routing, Any (Failed (Failure_runtime_unavailable _))
-    when not stop_signaled_before ->
-      Some RuntimeUnavailable
-  | Any Runtime_routing, Any (Failed (Failure_provider_error _))
-    when not stop_signaled_before ->
-      Some ProviderError
-  | Any Awaiting_provider, Any Streaming when not stop_signaled_before ->
-      Some ProviderResponded
-  | Any Awaiting_provider, Any (Cancelled Cancelled_provider_timeout)
-    when not stop_signaled_before ->
-      Some ProviderTimeout
-  | Any Streaming, Any Awaiting_tool_result when not stop_signaled_before ->
-      Some StreamYieldsTool
-  | Any Awaiting_tool_result, Any Streaming when not stop_signaled_before ->
-      Some ToolReturned
-  | Any Awaiting_tool_result, Any (Cancelled Cancelled_provider_timeout)
-    when not stop_signaled_before ->
-      (* A provider operation timed out while a tool result was pending. The runtime terminates the turn through its typed Timeout
-         error and the handler cancels with Provider_timeout; the spec names
-         this edge ToolTimeout (ProviderTimeout's symmetric counterpart).
-         Without this arm the transition still fired — as a classified-gap
-         WARN from the stop-signal arm or a mislabeled GenericFail — leaving
-         the audit trail unable to say which escape ended the turn. *)
-      Some ToolTimeout
-  | Any Streaming, Any Completing when not stop_signaled_before ->
-      Some StreamComplete
-  | Any Streaming, Any (Failed (Failure_receipt_lost _))
-    when not stop_signaled_before ->
-      Some ReceiptLost
-  | Any Streaming, Any (Failed (Failure_provider_error _))
-    when not stop_signaled_before ->
-      Some ProviderError
-  | Any Streaming, Any (Cancelled Cancelled_provider_timeout)
-    when not stop_signaled_before ->
-      Some ProviderTimeout
-  | Any Completing, Any Done when not stop_signaled_before ->
-      Some FinishTurn
-  | Any Completing, Any (Failed (Failure_receipt_lost _))
-    when not stop_signaled_before ->
-      Some ReceiptLost
-  | _, Any (Failed _) when is_active from_state -> Some GenericFail
-  | _, Any (Cancelled _) when is_active from_state && honor_stop_signal_allowed ->
-      Some HonorStopSignal
-  | _, _
-    when supervisor_requests_stop_allowed
-         && is_active from_state
-         && same_tla_state from_state to_state ->
-      Some SupervisorRequestsStop
-  | _, _
-    when is_terminal from_state
-         && is_terminal to_state
-         && stop_unchanged
-         && same_observable_state from_state to_state ->
-      Some TerminalStutter
-  | Any
-      ( Idle
-      | Phase_gating
-      | Runtime_routing
-      | Awaiting_provider
-      | Streaming
-      | Awaiting_tool_result
-      | Completing
-      | Done
-      | Failed
-          ( Failure_runtime_unavailable _
-          | Failure_provider_error _
-          | Failure_receipt_lost _
-          | Failure_runtime_error _
-          | Failure_unexpected_exception _ )
-      | Cancelled
-          ( Cancelled_supervisor_stop
-          | Cancelled_external
-          | Cancelled_provider_timeout
-          | Cancelled_input_required ) ),
-    Any
-        ( Idle
-        | Phase_gating
-        | Runtime_routing
-        | Awaiting_provider
-        | Streaming
-        | Awaiting_tool_result
-        | Completing
-        | Done
-        | Failed
-          ( Failure_runtime_unavailable _
-          | Failure_provider_error _
-          | Failure_receipt_lost _
-          | Failure_runtime_error _
-          | Failure_unexpected_exception _ )
-        | Cancelled
-          ( Cancelled_supervisor_stop
-          | Cancelled_external
-          | Cancelled_provider_timeout
-          | Cancelled_input_required ) ) ->
-      None
+  match
+    Laws.classify_transition
+      (ctx_to_laws ctx)
+      (state_to_laws from_state)
+      (state_to_laws to_state)
+  with
+  | Some act -> Some (action_of_laws act)
+  | None -> None
 
 let assert_transition_allowed ?ctx ~(from_state: _ turn_state) ~(to_state: _ turn_state) () =
   match classify_transition ?ctx ~from_state ~to_state () with

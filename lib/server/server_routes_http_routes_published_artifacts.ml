@@ -23,7 +23,7 @@ let error_response error =
       ["id", `String id; "revision", `Int revision;
        "url", `String (Published_artifact.url ~revision id);
        "recovery", `String "Read this artifact before retrying publication."] in
-  refusal_pair (Server_refusal.make ~fields code (Store.public_error_message error))
+  refusal_pair (Server_refusal.make ~fields code (Store.error_message error))
 
 let share_error_response error =
   let code, fields = match error with
@@ -37,25 +37,6 @@ let share_error_response error =
       ["attempted_receipt", Share.receipt_to_json receipt;
        "recovery", `String "Retry the identical operation for its settled result."] in
   refusal_pair (Server_refusal.make ~fields code (Store.share_error_message error))
-
-let check_error_response error =
-  let module Checks = Published_artifact_check_store in
-  let response ?(fields = []) code =
-    refusal_pair (Server_refusal.make ~fields code (Checks.error_message error)) in
-  match error with
-  | Checks.Artifact_error error -> error_response error
-  | Checks.Invalid _ -> response Server_refusal.Code.(Artifact Invalid_artifact_check)
-  | Conflict current ->
-    response
-      ~fields:["current_check", Option.fold ~none:`Null
-        ~some:Published_artifact_check.to_json current]
-      Server_refusal.Code.(Artifact Artifact_check_conflict)
-  | Unavailable _ -> response Server_refusal.Code.(Artifact Artifact_check_unavailable)
-  | Commit_uncertain check ->
-    response
-      ~fields:["attempted_check", Published_artifact_check.to_json check;
-               "recovery", `String "Refresh artifact checks before retrying."]
-      Server_refusal.Code.(Artifact Artifact_check_commit_uncertain)
 
 let validate_body_workspace ~config json =
   match Workspace.validate_expected_workspace ~config json with
@@ -72,17 +53,6 @@ let decode_publication_request ~config ~body =
   let* json = validate_body_workspace ~config json in
   Published_artifact.request_of_json json
   |> Result.map_error (fun message -> error_response (Store.Invalid message))
-
-let decode_check_request ~config ~body =
-  let open Result.Syntax in
-  let* json = match Yojson.Safe.from_string body with
-    | json -> Ok json
-    | exception Yojson.Json_error _ ->
-      Error (check_error_response (Published_artifact_check_store.Invalid "invalid JSON body")) in
-  let* json = validate_body_workspace ~config json in
-  Result.map_error (fun message ->
-    check_error_response (Published_artifact_check_store.Invalid message))
-    (Published_artifact_check.request_of_json json)
 
 let decode_share_request ~config ~body =
   let open Result.Syntax in
@@ -142,7 +112,6 @@ let revision_param request = parse_revision (query_param request "revision")
 let response_of_pair (json, status) = { status; json }
 let ok json = { status = `OK; json }
 let artifact_error error = response_of_pair (error_response error)
-let check_error error = response_of_pair (check_error_response error)
 
 type host_detail = Shown | Withheld
 
@@ -179,6 +148,38 @@ let diagnostic_for host_detail (file, message) =
   match host_detail with
   | Shown -> file, message
   | Withheld -> withheld_file, withheld_message
+
+let check_error_response error =
+  let module Checks = Published_artifact_check_store in
+  let response ?(fields = []) code =
+    refusal_pair (Server_refusal.make ~fields code (Checks.error_message error)) in
+  match error with
+  | Checks.Artifact_error error -> public_error_response error
+  | Checks.Invalid _ -> response Server_refusal.Code.(Artifact Invalid_artifact_check)
+  | Conflict current ->
+    response
+      ~fields:["current_check", Option.fold ~none:`Null
+        ~some:Published_artifact_check.to_json current]
+      Server_refusal.Code.(Artifact Artifact_check_conflict)
+  | Unavailable _ -> response Server_refusal.Code.(Artifact Artifact_check_unavailable)
+  | Commit_uncertain check ->
+    response
+      ~fields:["attempted_check", Published_artifact_check.to_json check;
+               "recovery", `String "Refresh artifact checks before retrying."]
+      Server_refusal.Code.(Artifact Artifact_check_commit_uncertain)
+
+let decode_check_request ~config ~body =
+  let open Result.Syntax in
+  let* json = match Yojson.Safe.from_string body with
+    | json -> Ok json
+    | exception Yojson.Json_error _ ->
+      Error (check_error_response (Published_artifact_check_store.Invalid "invalid JSON body")) in
+  let* json = validate_body_workspace ~config json in
+  Result.map_error (fun message ->
+    check_error_response (Published_artifact_check_store.Invalid message))
+    (Published_artifact_check.request_of_json json)
+
+let check_error error = response_of_pair (check_error_response error)
 
 let list ~host_detail ~base_path =
   match Eio_unix.run_in_systhread (fun () -> Store.list ~base_path) with
@@ -235,7 +236,7 @@ let publish ~config ~actor ~body =
           in
           Ok (artifact, revision, media_refs, missing_media_refs))
     with
-    | Error error -> artifact_error error
+    | Error error -> response_of_pair (public_error_response error)
     | Ok (artifact, revision, media_refs, missing_media_refs) ->
       { status = `Created
       ; json =

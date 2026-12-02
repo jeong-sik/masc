@@ -66,48 +66,83 @@ let style_of ~theme = function
   | Some tone -> H.status_style ~theme tone
   | None -> H.text_style ~theme ()
 
+(* Code keeps its spacing: indentation and runs of spaces are part of it. *)
+let code_text (l : Wire_infra.git_diff_line) =
+  Grapheme.sanitize_controls (Text_util.sanitize_literal_line l.text)
+
+let diff_row (l : Wire_infra.git_diff_line) =
+  let text = code_text l in
+  match l.kind with
+  | `Add -> Diff.Added text
+  | `Delete -> Diff.Removed text
+  | `Context -> Diff.Context text
+
+(* Text drawn as given, cut to [max_w]. [H.put_clipped] would merge its
+   spaces and trim its ends. *)
+let put_as_given ~grid ~(clip : Rect.t) ~x ~y ~max_w ~style text =
+  if max_w <= 0 || Rect.is_empty clip then 0
+  else
+    Cell_grid.put_text ~clip grid ~x ~y ~style
+      (Grapheme.truncate_to_width ~max_width:max_w text)
+
+(* A line drawn after its gutter: lexed alone in the file's language when one
+   owns the path's extension, in the line's tone when none does. The gutter is
+   built here from numbers, spaces and a marker, so it is drawn as given: its
+   trailing space keeps the line number off the code. *)
+let draw_gutter_and_text ~grid ~theme ~language ~(clip : Rect.t) ~x ~y ~w
+    ~gutter (l : Wire_infra.git_diff_line) =
+  let tone, _ = line_tone l in
+  let style = style_of ~theme tone in
+  let adv = put_as_given ~grid ~clip ~x ~y ~max_w:w ~style gutter in
+  let x = x + adv and max_w = w - adv in
+  match language with
+  | Some language ->
+      ignore
+        (Code_lexer.draw_row ~clip grid ~x ~y ~max_w ~theme ~bg:style.Style.bg
+           (Diff.line_segments language (diff_row l)))
+  | None -> ignore (put_as_given ~grid ~clip ~x ~y ~max_w ~style (code_text l))
+
 (* One side of a side-by-side row: "<line> <marker> <text>". *)
-let draw_half ~grid ~theme ~(clip : Rect.t) ~x ~y ~w = function
+let draw_half ~grid ~theme ~language ~(clip : Rect.t) ~x ~y ~w = function
   | None -> ()
   | Some (l : Wire_infra.git_diff_line) ->
-      let tone, marker = line_tone l in
+      let _, marker = line_tone l in
       let number =
         match l.kind with
         | `Delete -> l.old_line
         | `Add | `Context -> l.new_line
       in
-      ignore
-        (H.put_clipped ~grid ~clip ~x ~y ~max_w:w ~style:(style_of ~theme tone)
-           (Printf.sprintf "%s %c %s" (Diff.line_number_cell number) marker l.text))
+      draw_gutter_and_text ~grid ~theme ~language ~clip ~x ~y ~w
+        ~gutter:(Printf.sprintf "%s %c " (Diff.line_number_cell number) marker)
+        l
 
-let draw_single ~grid ~theme ~(rect : Rect.t) ~y (l : Wire_infra.git_diff_line) =
-  let tone, marker = line_tone l in
-  ignore
-    (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y ~max_w:rect.w
-       ~style:(style_of ~theme tone)
-       (Diff.numbered_gutter ~old_line:l.old_line ~new_line:l.new_line ~marker
-       ^ l.text))
+let draw_single ~grid ~theme ~language ~(rect : Rect.t) ~y
+    (l : Wire_infra.git_diff_line) =
+  let _, marker = line_tone l in
+  draw_gutter_and_text ~grid ~theme ~language ~clip:rect ~x:rect.x ~y ~w:rect.w
+    ~gutter:(Diff.numbered_gutter ~old_line:l.old_line ~new_line:l.new_line ~marker)
+    l
 
 (* Draw one side-by-side row with a crisp 1-col vertical hairline divider. *)
-let draw_pair ~grid ~theme ~(rect : Rect.t) ~y ~left ~right =
+let draw_pair ~grid ~theme ~language ~(rect : Rect.t) ~y ~left ~right =
   let half = rect.w / 2 in
   let div_x = rect.x + half in
   let left_w = Int.max 0 (half - 1) in
   let right_x = div_x + 2 in
   let right_w = Int.max 0 (Rect.right rect - right_x) in
-  draw_half ~grid ~theme ~clip:rect ~x:rect.x ~y ~w:left_w left;
+  draw_half ~grid ~theme ~language ~clip:rect ~x:rect.x ~y ~w:left_w left;
   if half > 0 && div_x < Rect.right rect then
     Card.draw_v_hairline grid ~x:div_x ~y ~h:1 ~theme;
   if right_w > 0 then
-    draw_half ~grid ~theme ~clip:rect ~x:right_x ~y ~w:right_w right
+    draw_half ~grid ~theme ~language ~clip:rect ~x:right_x ~y ~w:right_w right
 
-let draw_row ~grid ~theme ~(rect : Rect.t) ~y = function
+let draw_row ~grid ~theme ~language ~(rect : Rect.t) ~y = function
   | L.Hunk_header h ->
       ignore
         (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y ~max_w:rect.w
            ~style:(H.accent_style ~theme ()) (hunk_text h))
-  | L.Single l -> draw_single ~grid ~theme ~rect ~y l
-  | L.Pair { left; right } -> draw_pair ~grid ~theme ~rect ~y ~left ~right
+  | L.Single l -> draw_single ~grid ~theme ~language ~rect ~y l
+  | L.Pair { left; right } -> draw_pair ~grid ~theme ~language ~rect ~y ~left ~right
 
 let no_hunk_notice = function
   | Some Wire_infra.File_added ->
@@ -179,8 +214,10 @@ let draw_diff ~(model : Model.t) ~grid ~(hdr_rect : Rect.t) ~(vis_rect : Rect.t)
               (Say.resolve lang (Say.make ~ko:"덩어리" ~en:"Hunk"))
               current_hunk (List.length hunks)
               (Say.resolve lang layout)));
+      let language = Code_lexer.language_of_path change.path in
       List.iteri
         (fun i row ->
           let y = vis_rect.y + i in
-          if y < Rect.bottom vis_rect then draw_row ~grid ~theme ~rect:vis_rect ~y row)
+          if y < Rect.bottom vis_rect then
+            draw_row ~grid ~theme ~language ~rect:vis_rect ~y row)
         (Store_scroll.drop skip rows)

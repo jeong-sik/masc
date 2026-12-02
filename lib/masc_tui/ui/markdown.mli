@@ -97,6 +97,16 @@ val render_lines :
     when [false], links include a muted italic [" (target)"] preview so the
     destination stays visible. *)
 
+val wrap_styled_spans :
+  width:int ->
+  prefix:styled_span list ->
+  continuation:styled_span list ->
+  styled_span list ->
+  rendered_line list
+(** Wrap one logical row of spans to [width] columns (minimum four) on spaces
+    and grapheme boundaries. [prefix] opens the first rendered line and
+    [continuation] every later one. Leading spaces are kept. *)
+
 val render_literal :
   width:int -> base_style:Style.t -> string -> rendered_line list
 (** Wrap plain text with line breaks preserved and without Markdown parsing. *)

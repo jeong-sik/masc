@@ -728,9 +728,6 @@ let tool_output_display_lines_uncached ~(theme : Theme.t) ~tools_mode ~width raw
           | Decoded_normalized_artifact_ref artifact -> artifact_lines artifact
           | Not_normalized_artifact_ref | Invalid_normalized_artifact_ref _ ->
             let scrubbed = scrub_json_secrets json in
-            let flat =
-              Json_tree.flatten ~max_depth ~redact_secrets:true scrubbed
-            in
             let string_of_val = function
               | Json_tree.Object_node { count } -> Printf.sprintf "{%d keys}" count
               | Json_tree.Array_node { count } -> Printf.sprintf "[%d items]" count
@@ -805,27 +802,38 @@ let tool_output_display_lines_uncached ~(theme : Theme.t) ~tools_mode ~width raw
               List.mapi (fun idx raw -> wrap_one ~is_first_raw:(idx = 0) raw) raw_lines
               |> List.concat
             in
-            List.concat_map
-              (fun (ln : Json_tree.line) ->
-                let ind_len = Int.min (ln.depth * 2) (Int.max 0 (body_w - 12)) in
-                let ind = String.make ind_len ' ' in
-                let vs = string_of_val ln.value in
-                let text =
-                  match ln.key with
-                  | Some k -> Printf.sprintf "%s: %s" k vs
-                  | None -> vs
-                in
-                let cont_indent_len =
-                  Int.min (ind_len + 2) (Int.max 0 (body_w - 12))
-                in
-                let cont_ind = String.make cont_indent_len ' ' in
-                let cont_w = Int.max 1 (body_w - cont_indent_len) in
-                let mk_line t : Markdown.rendered_line =
-                  { spans = [ { text = t; style; hyperlink = None } ]; image_part = None }
-                in
-                wrap_hanging ~first_w:body_w ~cont_w ~first_ind:ind ~cont_ind text
-                |> List.map mk_line)
-              flat)
+            let flat_lines value =
+              List.concat_map
+                (fun (ln : Json_tree.line) ->
+                  let ind_len = Int.min (ln.depth * 2) (Int.max 0 (body_w - 12)) in
+                  let ind = String.make ind_len ' ' in
+                  let vs = string_of_val ln.value in
+                  let text =
+                    match ln.key with
+                    | Some k -> Printf.sprintf "%s: %s" k vs
+                    | None -> vs
+                  in
+                  let cont_indent_len =
+                    Int.min (ind_len + 2) (Int.max 0 (body_w - 12))
+                  in
+                  let cont_ind = String.make cont_indent_len ' ' in
+                  let cont_w = Int.max 1 (body_w - cont_indent_len) in
+                  let mk_line t : Markdown.rendered_line =
+                    { spans = [ { text = t; style; hyperlink = None } ]; image_part = None }
+                  in
+                  wrap_hanging ~first_w:body_w ~cont_w ~first_ind:ind ~cont_ind text
+                  |> List.map mk_line)
+                (Json_tree.flatten ~max_depth ~redact_secrets:true value)
+            in
+            (* A payload that carries a file's text (a Read result, a Write
+               or Edit input) shows that text as code in the file's language,
+               after its other fields. *)
+            match Source_payload.of_json scrubbed with
+            | Some (source, rest) ->
+                flat_lines rest
+                @ Source_payload.display_lines ~theme ~width:body_w
+                    ~bg:(Color.of_rgb theme.surface_0) source
+            | None -> flat_lines scrubbed)
       | exception Yojson.Json_error _ ->
           (match Tool_output.decode_from_agent_core raw with
           | Decoded artifact -> artifact_lines artifact

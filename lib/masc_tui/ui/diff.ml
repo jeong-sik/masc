@@ -162,6 +162,32 @@ let numbered_gutter ~old_line ~new_line ~marker =
     (line_number_cell new_line)
     marker
 
+let tint kind (seg : Code_lexer.segment) =
+  match seg.kind with
+  | Code_lexer.Plain -> { seg with kind }
+  | Code_lexer.Keyword
+  | Code_lexer.String
+  | Code_lexer.Comment
+  | Code_lexer.Number
+  | Code_lexer.Type_or_ctor
+  | Code_lexer.Json_key
+  | Code_lexer.Json_number
+  | Code_lexer.Json_literal
+  | Code_lexer.Json_punctuation
+  | Code_lexer.Diff_added
+  | Code_lexer.Diff_removed
+  | Code_lexer.Diff_hunk
+  | Code_lexer.Color_literal _ ->
+      seg
+
+let line_segments language row =
+  match row with
+  | Context text -> Code_lexer.lex language text
+  | Removed text ->
+      List.map (tint Code_lexer.Diff_removed) (Code_lexer.lex language text)
+  | Added text ->
+      List.map (tint Code_lexer.Diff_added) (Code_lexer.lex language text)
+
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?language ?(scroll = 0)
     (numbered_rows : numbered list) =
   let total = List.length numbered_rows in
@@ -210,33 +236,9 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?language ?(scroll = 0)
       if avail_body > 0 then
         match language with
         | Some lang ->
-            let segs =
-              Code_lexer.lex lang text
-              |> List.map (fun (seg : Code_lexer.segment) ->
-                     match seg.kind with
-                     | Code_lexer.Plain -> (
-                         match item.nrow with
-                         | Removed _ -> { seg with kind = Code_lexer.Diff_removed }
-                         | Added _ -> { seg with kind = Code_lexer.Diff_added }
-                         | Context _ -> seg)
-                     | Code_lexer.Keyword
-                     | Code_lexer.String
-                     | Code_lexer.Comment
-                     | Code_lexer.Number
-                     | Code_lexer.Type_or_ctor
-                     | Code_lexer.Json_key
-                     | Code_lexer.Json_number
-                     | Code_lexer.Json_literal
-                     | Code_lexer.Json_punctuation
-                     | Code_lexer.Diff_added
-                     | Code_lexer.Diff_removed
-                     | Code_lexer.Diff_hunk
-                     | Code_lexer.Color_literal _ ->
-                         seg)
-            in
             ignore
               (Code_lexer.draw_row ~clip:row_rect grid ~x:body_x ~y:py
-                 ~max_w:avail_body ~theme ~bg segs)
+                 ~max_w:avail_body ~theme ~bg (line_segments lang item.nrow))
         | None ->
             let fg =
               match item.nrow with

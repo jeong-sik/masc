@@ -861,10 +861,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     lastHandledFocusSeqRef.current = focusSeq
     setNodeQuery('')
     setMatchCursor(null)
-    shellRef.current?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' })
+    const scrollTarget = isAtlas ? stageRef.current ?? shellRef.current : shellRef.current
+    scrollTarget?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' })
     if (match) {
       const scale = Math.max(zoomRef.current, READABLE_ZOOM)
       rememberTerritory(match)
+      if (selectedNodeId === match.id) claimRef.current?.focus({ preventScroll: true })
+      else focusInspectorRef.current = true
       setSelectedNodeId(match.id)
       centerNode(match, scale)
     }

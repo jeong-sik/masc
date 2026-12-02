@@ -313,6 +313,26 @@ let opaque_handoff_uses_its_wire_value () =
     | [{handoff_context = Some (Masc_domain.Handoff_unreadable {raw = `List [`Int 7]; _}); _}] -> ()
     | _ -> fail "expected the integer parsed from disk in the retained handoff")
 
+let first_read_reports_an_unreadable_committed_primary () =
+  with_workspace (fun _env filesystem ->
+    let task_id = create_task filesystem "keep in recovery" in
+    Workspace_backlog.write_backlog filesystem (read_backlog filesystem);
+    let path = Workspace_backlog.backlog_path filesystem in
+    let permissions = (Unix.stat path).st_perm in
+    Unix.chmod path 0;
+    Fun.protect ~finally:(fun () -> Unix.chmod path permissions) (fun () ->
+      (* A privileged test user may still be able to read mode 000. *)
+      match In_channel.with_open_bin path (fun _ -> ()) with
+      | () -> ()
+      | exception Sys_error _ ->
+        (match Workspace_backlog.read_backlog_observation_with_source_r filesystem with
+         | Ok {recovered_from = Some _; observed_backlog} ->
+           check bool "recovery contains the committed Task" true (has_task observed_backlog task_id)
+         | Ok _ -> fail "the writer's cache concealed the unreadable primary"
+         | Error error -> fail error);
+        check bool "strict read still refuses recovery" true
+          (Result.is_error (Workspace_backlog.read_backlog_r filesystem))))
+
 let competing_rename_keeps_the_newer_primary () =
   with_workspace (fun _env filesystem ->
     let task_id = create_task filesystem "my-copy" in
@@ -368,6 +388,7 @@ let () =
       ; test_case "memory read with Eio guard and domain pool" `Quick memory_backlog_reads_with_enabled_guard_and_pool
       ; test_case "invalidation fences an older cache fill" `Quick invalidation_rejects_an_older_inflight_cache_fill
       ; test_case "committed cache matches sanitized bytes" `Quick committed_cache_matches_sanitized_bytes
+      ; test_case "first read reports an unreadable committed primary" `Quick first_read_reports_an_unreadable_committed_primary
       ; test_case "recovery error keeps the committed primary" `Quick a_failed_recovery_write_keeps_the_committed_primary
       ; test_case "opaque handoff uses its wire value" `Quick opaque_handoff_uses_its_wire_value
       ; test_case "competing rename keeps the newer primary" `Quick competing_rename_keeps_the_newer_primary

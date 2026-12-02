@@ -100,9 +100,11 @@ let find_task_in_backlog_opt (backlog : backlog) (task_id : string) : task optio
 type decoded_backlog =
   { backlog : backlog
   ; prepared : prepared_backlog option Atomic.t
+  ; awaiting_read : File_version_cache.version option Atomic.t
   }
 
-let decoded_backlog backlog = { backlog; prepared = Atomic.make None }
+let decoded_backlog backlog =
+  { backlog; prepared = Atomic.make None; awaiting_read = Atomic.make None }
 
 (* Only the filesystem primary uses this cache. The prepared index is a
    projection of the same immutable backlog, built when first requested. *)
@@ -174,10 +176,25 @@ let read_decoded_backlog_with_source_r config =
     match config.backend with
     | Memory _ -> read_primary ()
     | FileSystem _ ->
-      File_version_cache.load backlog_cache path ~decode:(fun () ->
+      let cached = File_version_cache.load backlog_cache path ~decode:(fun () ->
         Result.map (fun decoded ->
           (Atomic.get before_backlog_cache_registration_hook) ();
-          decoded) (read_primary ()))
+          decoded) (read_primary ())) in
+      Result.bind cached (fun decoded ->
+        match Atomic.get decoded.awaiting_read with
+        | None -> Ok decoded
+        | Some written ->
+          (* The writer's descriptor proves its bytes, not this reader's
+             permission. A first read still opens the primary and must
+             observe a denial or replacement through normal recovery. *)
+          (match Fs_compat.with_regular_file_opt path (fun fd ->
+             try File_version_cache.same_version written
+                   (File_version_cache.version_of_stats (Unix.fstat fd))
+             with Unix.Unix_error _ -> false) with
+           | Ok (Some true) ->
+             Atomic.set decoded.awaiting_read None;
+             Ok decoded
+           | Ok (Some false | None) | Error _ -> read_primary ()))
   in
   match primary with
   | Ok decoded -> Ok (decoded, None)
@@ -424,6 +441,7 @@ let write_backlog_result ?after_commit config backlog =
       primary_commit.mirror_error;
     (match file_version, decoded with
      | Some version, Some value ->
+       Atomic.set value.awaiting_read (Some version);
        File_version_cache.keep_replacement backlog_cache primary_path version value
      | None, _ | Some _, None -> invalidate_backlog_cache config);
     announce_committed config;

@@ -461,7 +461,7 @@ drop_undefined_targets() {
   dropped_names=""
   while [ "$round" -le "$max_rounds" ]; do
     rejected="$(opam exec -- dune rules --root "$repo_root" $candidates 2>&1 >/dev/null \
-      | grep -oE 'Alias "[^"]+"' | head -1 | sed 's/^Alias "//; s/"$//' || true)"
+      | grep -oE 'Alias "[^"]+"' | sed -n '1p' | sed 's/^Alias "//; s/"$//' || true)"
     if [ -z "$rejected" ]; then
       for candidate in $candidates; do
         printf '%s\n' "$candidate"

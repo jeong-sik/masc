@@ -34,11 +34,8 @@ val decode : Yojson.Safe.t -> (refusal, string) result
 
 (** {1 Tick request}
 
-    The body of [POST /api/v1/msx/tick] and the arguments of
-    [masc_msx_step] with [include_frame]: the route and the worker read the
-    same fields with this one decoder. Bounding [frames] is each caller's
-    own decision, since the route clamps what the terminal sends and the
-    worker refuses a count the lane rejects. *)
+    The arguments of [masc_msx_step] with [include_frame]. The decoder does
+    not bound [frames]; the worker refuses a count the lane rejects. *)
 
 type pixel_reference = { revision : string; width : int; height : int }
 (** Pixels the client already holds: their SHA-256 and dimensions. *)

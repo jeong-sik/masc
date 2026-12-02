@@ -68,9 +68,6 @@ type worker_response = {
   message : string;
   data : Yojson.Safe.t;
   code : Msx_wire.code option;
-  machine_absent : bool;
-      (** The worker answered that no machine is loaded. Typed: read from the
-          worker's [errorCode] metadata, never from the message text. *)
 }
 
 let succeeded (response : worker_response) =
@@ -83,7 +80,7 @@ let succeeded (response : worker_response) =
    code, never the status or the message. *)
 let call_error_response (error : Lane_addon_runtime.tool_call_error) : worker_response =
   let refused code status message =
-    {status;outcome=Failed Tool_result.Proven_pre_effect;message;data=`Null;code;machine_absent=false} in
+    {status;outcome=Failed Tool_result.Proven_pre_effect;message;data=`Null;code} in
   match error with
   | Lane_addon_runtime.Unavailable message
   | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Unavailable message) ->
@@ -112,7 +109,7 @@ let worker_response ~config ~principal ~(schema : Masc_domain.tool_schema) ~argu
   match Tool_input_validation.validate_args ~schema:schema.input_schema ~name:schema.name ~args:arguments () with
   | Error refusal ->
       {status=`Bad_request;outcome=Failed Tool_result.Proven_pre_effect;
-       message=Tool_result.message refusal;data=`Null;code=None;machine_absent=false}
+       message=Tool_result.message refusal;data=`Null;code=None}
   | Ok arguments ->
       match Machine_addon_host.call_shared ~config ~principal ~name:schema.name ~arguments with
       | Error error -> call_error_response error
@@ -127,14 +124,12 @@ let worker_response ~config ~principal ~(schema : Masc_domain.tool_schema) ~argu
             | Some (`String "activity_disabled") -> Some Msx_wire.Activity_disabled
             | Some (`String "activity_unobserved") -> Some Msx_wire.Activity_unobserved
             | _ -> None in
-          let machine_absent =
-            (not ok) && field "io.github.jeong-sik/masc.machine.errorCode" = Some (`String "no_machine") in
           let status = if ok then `OK else match code with
             | Some _ -> `Conflict
             | None -> match field "io.github.jeong-sik/masc.machine.failure" with
               | Some (`String "rejected") -> `Bad_request
               | _ -> `Internal_server_error in
-          {status;outcome;code;machine_absent;message=Agent_core.Mcp.text_of_tool_result result;
+          {status;outcome;code;message=Agent_core.Mcp.text_of_tool_result result;
            data=Option.value ~default:`Null result.structured_content}
 
 let press_response ~config ~who ~body =
@@ -209,65 +204,6 @@ let handle_load ~state ~agent_name request reqd =
       let config = Mcp_server.workspace_config state in
       let status, json = load_response ~config ~agent_name ~body in
       respond_json_value_with_cors ~status:(status :> Httpun.Status.t) request reqd json)
-;;
-
-(* Frames per poll-cadence tick. At the TUI's ~3 Hz spectator
-   poll this advances ~54 frames a second, close enough to the machine's 60 Hz
-   that a game reads as live without a server-side ticker. *)
-let msx_tick_default_frames = 18
-
-let clamp_tick_frames requested =
-  let schema = (Tool_schemas_misc.msx_schema Msx_tool.Step).Masc_domain.input_schema in
-  let maximum = Yojson.Safe.Util.(schema |> member "properties" |> member "frames" |> member "maximum" |> to_int) in
-  max 1 (min maximum requested)
-
-(* The terminal's frame count is bounded here, not refused: a tick that asks
-   for more than a call may run advances by the most it may. *)
-let decode_tick json =
-  Result.map (fun (tick : Msx_wire.tick) ->
-    (match tick.frames with
-     | None -> msx_tick_default_frames
-     | Some requested -> clamp_tick_frames requested),
-    tick.pixel_response)
-    (Msx_wire.decode_tick json)
-;;
-
-let tick_response ~config ~body =
-  match decode_write_body ~config ~body with
-  | Error refusal -> refusal
-  | Ok args ->
-  match decode_tick args with
-  | Error message -> `Bad_request, `Assoc ["ok", `Bool false; "message", `String message]
-  | Ok (frames, pixel_response) ->
-      let pixels = match pixel_response with
-        | Msx_wire.Full_frame -> []
-        | Msx_wire.Retained_pixels known -> ["pixel_response", `String "retained"] @
-            (match known with
-             | None -> []
-             | Some (p : Msx_wire.pixel_reference) -> ["known_pixels", `Assoc [
-                 "revision", `String p.revision; "width", `Int p.width; "height", `Int p.height]]) in
-      let result = worker_response ~config ~principal:Lane_addon_call_context.Operator
-        ~schema:(Tool_schemas_misc.msx_schema Msx_tool.Step)
-        ~arguments:(`Assoc (["frames", `Int frames; "include_frame", `Bool true] @ pixels)) in
-      if succeeded result then result.status, result.data
-      else if result.machine_absent then
-        (* The spectator polls before anything is loaded: an absent machine is
-           an empty observation the poller can draw, not a failed request. *)
-        `OK, `Assoc ["loaded", `Bool false]
-      else result.status, Msx_wire.encode ?code:result.code result.message
-;;
-
-(* A tick on request. No client in this repository posts it: while an
-   observer stream is open, {!Server_machine_spectator} advances the shared
-   machine a few times a second, so a game flows even when no keeper is
-   pressing a key. Body: {frames:N}, clamped to 1..max_frames_per_call; the
-   answer is the advanced frame, so one call both steps and reads. A write,
-   gated like press. *)
-let handle_tick ~config request reqd =
-  Http.Request.read_body_async reqd (fun body ->
-      let status, json = tick_response ~config ~body in
-      Http.Response.json_value_on_cpu ~status:(status :> Httpun.Status.t) ~request
-        ~extra_headers:(Server_auth.admitted_cors_headers request) json reqd)
 ;;
 
 let activity_json ~config:_ =
@@ -541,5 +477,4 @@ let add_routes router =
              request reqd)
   |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/msx/disk" (fun state request reqd ->
            handle_change_disk ~state request reqd)
-  |> Server_route.post (Server_route.Tool { tool_name = (Msx_tool.name Msx_tool.Step) }) "/api/v1/msx/tick" (fun state request reqd -> handle_tick ~config:(Mcp_server.workspace_config state) request reqd)
 ;;

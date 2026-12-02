@@ -1,5 +1,5 @@
 (* MSX HTTP control routes.
-   Tests tick, press, checkpoint, carts and load HTTP route endpoints
+   Tests press, checkpoint, carts and load HTTP route endpoints
    and responses under a real loaded machine. Machine spectating is
    handled via GET /api/v1/lane-addons/live. *)
 
@@ -83,174 +83,17 @@ let current_frame_number () =
   | None -> fail "missing current frame"
 ;;
 
-let frame_number json =
-  match member "number" json with
-  | Some (`Int n) -> n
-  | _ -> fail "missing frame number"
-;;
-
-let pixels_object json =
-  match member "pixels" json with
-  | Some (`Assoc fields) -> fields
-  | _ -> fail "missing pixels"
-;;
-
-let retained_request ?(frames = 1) json =
-  let fields = pixels_object json in
-  let reference =
-    List.map
-      (fun name -> name, List.assoc name fields)
-      [ "revision"; "width"; "height" ]
-  in
-  Yojson.Safe.to_string
-    (`Assoc
-       [ "frames", `Int frames
-       ; "pixel_response", `String "retained"
-       ; "known_pixels", `Assoc reference
-       ])
-;;
-
-let assert_pixels_kind expected json =
-  check
-    (option string)
-    "pixel representation"
-    (Some expected)
-    (match List.assoc_opt "kind" (pixels_object json) with
-     | Some (`String s) -> Some s
-     | _ -> None)
-;;
-
-let test_retained_tick () =
-  with_tick_machine (fun () ->
-    with_attached_worker (fun ~config ~env ~sw ->
-        let pool =
-          Eio.Executor_pool.create
-            ~sw
-            ~domain_count:1
-            (Eio.Stdenv.domain_mgr env)
-        in
-        Executor_pool_ref.For_testing.with_pool pool (fun () ->
-          let first_status, first =
-Route.tick_response ~config:config ~body:{|{"frames":1,"pixel_response":"retained"}|}
-          in
-          check bool "first tick succeeds" true (first_status = `OK);
-          (match
-             ( Lane.current_publication ()
-             , member "change_count" first
-             , member "incarnation" first )
-           with
-           | ( Lane.Stable mark
-             , Some (`Int count)
-             , Some (`String incarnation) ) ->
-             check int "tick includes its machine change count" mark.count count;
-             check
-               string
-               "tick includes its machine incarnation"
-               mark.incarnation
-               incarnation
-           | _ -> fail "tick omitted its change mark");
-          assert_pixels_kind "inline" first;
-          let before = frame_number first in
-          let status, next =
-Route.tick_response ~config:config ~body:(retained_request first)
-          in
-          check bool "retained tick succeeds" true (status = `OK);
-          assert_pixels_kind "retained" next;
-          check
-            int
-            "retention still advances exactly once"
-            (before + 1)
-            (frame_number next);
-          check
-            bool
-            "retained response carries no encoded pixels"
-            false
-            (List.mem_assoc "rgb_base64" (pixels_object next));
-          (match Lane.step_frame ~frames:1 with
-           | Error error -> fail (Lane.error_to_string error)
-           | Ok (snapshot, ledger, _) ->
-             ignore (Lane.step ~frames:1);
-             check
-               int
-               "captured frame remains at its own atomic step"
-               (before + 2)
-               snapshot.number;
-             check bool "captured ledger is immutable" true (ledger = []));
-          ignore
-            (Lane.press
-               ~who:"bob"
-               ~keys:[ Result.get_ok (Lane.key_of_string "space") ]
-               ~hold_frames:1
-               ~step_frames:1
-               ~sequence:false);
-          let _, after_press =
-Route.tick_response ~config:config ~body:(retained_request next)
-          in
-          assert_pixels_kind "retained" after_press;
-          check
-            bool
-            "fresh players survive retained pixels"
-            true
-            (match member "players" after_press with
-             | Some (`List players) ->
-               List.exists
-                 (fun json -> member "who" json = Some (`String "bob"))
-                 players
-             | _ -> false);
-          ignore (Lane.eject ());
-          let status, empty =
-Route.tick_response ~config:config ~body:(retained_request next)
-          in
-          check
-            bool
-            "missing machine remains a successful empty observation"
-            true
-            (status = `OK && member "loaded" empty = Some (`Bool false));
-          check
-            bool
-            "empty machine never advertises stale pixels"
-            true
-            (member "pixels" empty = None))))
-;;
-
-let test_tick_validation_precedes_mutation () =
+(* With no attached worker, a press and the inventory read both answer with
+   the code that says no worker took the call, and the local machine is left
+   as it was. *)
+let test_missing_worker_refuses_without_local_fallback () =
   with_tick_machine (fun () ->
     let before = current_frame_number () in
     Executor_pool_ref.For_testing.with_pool_option None (fun () ->
-      List.iter
-        (fun body ->
-          let status, response = Route.tick_response ~config:(Lazy.force unwatched_config) ~body in
-          check bool "invalid tick is a bad request" true (status = `Bad_request);
-          check
-            bool
-            "invalid tick carries failure"
-            true
-            (member "ok" response = Some (`Bool false));
-          check
-            int
-            "invalid tick never advances the loaded machine"
-            before
-            (current_frame_number ()))
-        [ ""
-        ; "{"
-        ; "null"
-        ; "[]"
-        ; "18"
-        ; {|{"frames":"18"}|}
-        ; {|{"frames":1.5}|}
-        ; {|{"frames":true}|}
-        ; {|{"frames":null}|}
-        ; {|{"frames":1,"frames":2}|}
-        ; {|{"frames":1,"unexpected":true}|}
-        ; {|{"unexpected":18}|}
-        ; {|{"pixel_response":"unknown"}|}
-        ; {|{"pixel_response":null}|}
-        ; {|{"known_pixels":{}}|}
-        ; {|{"pixel_response":"retained","known_pixels":{}}|}
-        ; {|{"pixel_response":"retained","pixel_response":"retained"}|}
-        ; {|{"pixel_response":"retained","known_pixels":{"revision":"bad","width":1,"height":1}}|}
-        ];
-      let status, body = Route.tick_response ~config:(Lazy.force unwatched_config) ~body:"{}" in
+      let status, body =
+        Route.press_response ~config:(Lazy.force unwatched_config) ~who:"unit-presser"
+          ~body:{|{"keys":["space"]}|}
+      in
       check
         bool
         "missing attached worker cannot fall back to host mutation"
@@ -292,41 +135,6 @@ let test_503_codes_separate_unavailable_from_outcome_unknown () =
        Msx_wire.Worker_unavailable;
      "result lost after dispatch", Masc.Lane_addon_runtime.Outcome_unknown "transport closed",
        Msx_wire.Outcome_unknown]
-
-let test_tick_worker_advances_and_returns_frame () =
-  with_tick_machine (fun () ->
-    with_attached_worker (fun ~config ~env ~sw ->
-        let pool =
-          Eio.Executor_pool.create
-            ~sw
-            ~domain_count:1
-            (Eio.Stdenv.domain_mgr env)
-        in
-        Executor_pool_ref.For_testing.with_pool pool (fun () ->
-          List.iter
-            (fun (body, frames) ->
-              let before = current_frame_number () in
-              let status, response = Route.tick_response ~config ~body in
-              check
-                bool
-                "accepted tick succeeds through attached worker"
-                true
-                (status = `OK);
-              check
-                int
-                "response includes exactly the accepted advance"
-                frames
-                (frame_number response - before);
-              check
-                int
-                "returned frame matches current machine"
-                (frame_number response)
-                (current_frame_number ()))
-            [ "{}", Route.msx_tick_default_frames
-            ; {|{"frames":0}|}, 1
-            ; {|{"frames":999999}|}, Lane.max_frames_per_call
-            ])))
-;;
 
 let test_checkpoint_receipt_lifecycle () =
   let module Receipt = Server_msx_checkpoint_receipt in
@@ -701,47 +509,6 @@ let test_live_read_is_bound_to_the_expected_workspace () =
      = `Bad_request)
 ;;
 
-(* A tick names the workspace the terminal confirmed. Another workspace on the
-   same port is refused with 409 and no code before the machine steps, a
-   malformed precondition is a 400, and the matching one reaches the tick
-   worker with the field removed before the strict tick decoder. *)
-let test_tick_is_bound_to_the_expected_workspace () =
-  with_tick_machine (fun () ->
-    Eio_main.run @@ fun _env ->
-    let base_path = Filename.temp_dir "msx-tick-bound-" "" in
-    let config = Masc.Workspace.default_config base_path in
-    let masc_root = Masc.Workspace.masc_dir config in
-    (try Unix.mkdir masc_root 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-    let expected ~base ~root =
-      Printf.sprintf {|"expected_workspace":{"base_path":%S,"masc_root":%S}|} base root
-    in
-    let here = expected ~base:(Unix.realpath base_path) ~root:(Unix.realpath masc_root) in
-    let other = Filename.temp_dir "msx-tick-other-" "" in
-    let elsewhere = expected ~base:(Unix.realpath other) ~root:(Unix.realpath other) in
-    let relative = expected ~base:"relative/path" ~root:"relative/root" in
-    let before = current_frame_number () in
-    let tick precondition =
-      Route.tick_response ~config
-        ~body:(Printf.sprintf {|{%s,"frames":3}|} precondition)
-    in
-    let status_of precondition = fst (tick precondition) in
-    check bool "another workspace is a conflict" true (status_of elsewhere = `Conflict);
-    check
-      (option string)
-      "the conflict names the workspace precondition, not an activity code"
-      (Some "workspace_precondition_failed")
-      (match member "code" (snd (tick elsewhere)) with Some (`String c) -> Some c | _ -> None);
-    check bool "a relative precondition is a bad request" true (status_of relative = `Bad_request);
-    check int "a refused tick steps nothing" before (current_frame_number ());
-    (* This test has no executor pool, so an admitted tick ends at the worker
-       refusal. Reaching it proves the binding and the strict decoder both
-       accepted the body; the stepping itself is covered by the tick suite. *)
-    check bool "the matching workspace passes the binding and the decoder" true
-      (match status_of here with
-       | `Conflict | `Bad_request -> false
-       | `OK | `Service_unavailable | `Internal_server_error -> true))
-;;
-
 let test_press_defaults_and_identity () =
   with_tick_machine (fun () ->
     with_attached_worker (fun ~config ~env:_ ~sw:_ ->
@@ -899,22 +666,20 @@ let test_activity_read_and_route_refusals () =
         Runtime.For_testing.restore snapshot;
         check (option string) "read reports host activity independently of the loaded frame" (Some wire)
           (match member "activity" (Route.activity_json ~config) with Some (`String value) -> Some value | _ -> None);
-        let status,body = Route.tick_response ~config ~body:"{}" in
+        let status,body = Route.press_response ~config ~who:"unit-presser"
+          ~body:{|{"keys":["space"]}|} in
         check bool "known activity refusal is HTTP 409" true (status=`Conflict);
         check bool "closed refusal code" true
           (member "ok" body = Some (`Bool false) && member "code" body = Some (`String code));
-        let press_status,press_body = Route.press_response ~config ~who:"unit-presser"
-          ~body:{|{"keys":["space"]}|} in
-        check bool "press answers the same activity refusal as tick" true
-          (press_status = `Conflict && member "ok" press_body = Some (`Bool false)
-           && member "code" press_body = Some (`String code));
         check int "refusal never advances" before (current_frame_number ());
         check (list string) "refusal sends no input" [] (ledger_whos ()))
         [disabled,"off","activity_disabled"; unavailable,"unobserved","activity_unobserved"];
       Runtime.For_testing.restore enabled;
-      let status,body = Route.tick_response ~config ~body:{|{"frames":1}|} in
-      check bool "reactivation admits a new tick on the same worker" true (status=`OK);
-      check int "new tick advances exactly once" (before+1) (frame_number body)))
+      let status,_ = Route.press_response ~config ~who:"unit-presser"
+        ~body:{|{"keys":["space"]}|} in
+      check bool "reactivation admits a new press on the same worker" true (status=`OK);
+      check int "the new press advances by the default step"
+        (before + Route.press_default_step_frames) (current_frame_number ())))
 
 let test_activity_route_read_authority () =
   with_tick_machine (fun () ->
@@ -1024,8 +789,7 @@ let test_msx_routes_bind_workspace_before_effects () =
              "load", ["cart", `String "game.rom"];
              "save", ["slot", `String "quick"];
              "restore", ["slot", `String "quick"];
-             "disk", ["disk", `String "game.dsk"];
-             "tick", ["frames", `Int 1; "pixel_response", `String "retained"]] in
+             "disk", ["disk", `String "game.dsk"]] in
           let admin_only_routes =
             [ "load", ["cart", `String "game.rom"]
             ; "save", ["slot", `String "quick"]
@@ -1077,16 +841,16 @@ let test_msx_routes_bind_workspace_before_effects () =
               assert_no_effect ()) mutations;
             (* The terminal tells a changed workspace from an activity refusal by
                this body; a malformed binding is a 400 that names no code. *)
-            let bound_tick expected_workspace = Route.tick_response ~config:config_b
+            let bound_press expected_workspace = Route.press_response ~config:config_b ~who:admin_actor
               ~body:(Yojson.Safe.to_string (`Assoc ["expected_workspace", expected_workspace])) in
             let refusal_of (status, body) =
               status, Result.get_ok (Msx_wire.decode body) in
             check bool "a failed precondition names its code beside the message" true
-              (refusal_of (bound_tick (expected config_a))
+              (refusal_of (bound_press (expected config_a))
                = (`Conflict, {Msx_wire.code = Some Msx_wire.Workspace_precondition_failed;
                     message = Some "workspace precondition failed"}));
             check bool "a malformed binding names no code" true
-              (refusal_of (bound_tick `Null)
+              (refusal_of (bound_press `Null)
                = (`Bad_request, {Msx_wire.code = None;
                     message = Some "invalid expected_workspace precondition"}));
             assert_no_effect ();
@@ -1094,169 +858,7 @@ let test_msx_routes_bind_workspace_before_effects () =
               ~body:(Yojson.Safe.to_string (`Assoc
                 ["expected_workspace", expected config_b; "keys", `List [`String "space"]])) () in
             check int "matching binding admits actor press" 200 (status_of_response accepted);
-            check bool "matching write names admitted actor" true (List.mem admin_actor (ledger_whos ()));
-            let before_tick = current_frame_number () in
-            let status, response = Route.tick_response ~config:config_b
-              ~body:(Yojson.Safe.to_string (`Assoc
-                ["expected_workspace", expected config_b; "frames", `Int 1;
-                 "pixel_response", `String "retained"])) in
-            check bool "validated envelope is removed before strict tick decoder" true (status = `OK);
-            check int "matching bound tick advances once" (before_tick + 1) (frame_number response))))))
-;;
-let test_encoded_pixel_snapshot () =
-  let base_path = Filename.temp_dir "msx-encoded-frame-" "" in
-  Fun.protect
-    ~finally:(fun () ->
-      Msx_lane.install_activity_observer None;
-      ignore (Lane.eject () : (unit, Lane.error) result);
-      remove_tree base_path)
-    (fun () ->
-      Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
-      let ledger_dir = Filename.concat base_path "ledger" in
-      let require = function
-        | Ok value -> value
-        | Error e -> fail (Lane.error_to_string e)
-      in
-      let pixels json =
-        match member "rgb_base64" json with
-        | Some (`String encoded) -> encoded
-        | _ -> fail "missing encoded pixels"
-      in
-      (* Original synthetic firmware jumps into an original 16 KiB cartridge.
-         The guest enables text display and toggles R7 between palette colors 2
-         and 3 once per key press. Row select/read follow the ocaml-msx keyboard
-         contract — OUT (0xAA) (0x50|row), then IN A,(0xA9), active low, space =
-         row 8 bit 0 — scanning rows 0..9 with proper edge detection (C flag: one
-         toggle per press, re-armed only when all rows read idle), so one
-         Lane.press deterministically changes actual pixels. The previous VBlank-poll design
-         was flaky under CI: in failing runs the guest never observed the flag,
-         pixels stayed constant, and the retained/inline assertion inverted
-         (runs 46077144207, 46082771264, 46084052839 — one constant revision
-         across all ticks). On the pinned core 581da90 the cart additionally never ran unless the boot ROM selects slot 2 for page 1: the frame stayed blanked (all-zero rgb, sha256 8123c216..., mode GRAPHIC1), so every tick read retained (runs 46086810409, 46088129522, 46089075533, 46090234412). *)
-      let roms_dir = Filename.concat base_path "pixel-bios" in
-      Sys.mkdir roms_dir 0o755;
-      let write_code bytes offset code =
-        List.iteri (fun i n -> Bytes.set bytes (offset + i) (Char.chr n)) code
-      in
-      let bios = Bytes.make 32768 '\000' in
-      write_code bios 0 [ 0x3e; 0x08; 0xd3; 0xa8; 0xc3; 0x10; 0x40 ]; (* LD A,0x08; OUT (0xA8),A routes page 1 to slot 2 (the cartridge) - the pinned ocaml-msx 581da90 no longer forces ppi_a in load_cartridge, so the boot ROM must select the cart slot itself like real C-BIOS; then JP 4010 *)
-      Out_channel.with_open_bin
-        (Filename.concat roms_dir "cbios_main_msx2.rom")
-        (fun oc -> output_bytes oc bios);
-      List.iter
-        (fun name ->
-          Out_channel.with_open_bin
-            (Filename.concat roms_dir name)
-            (fun oc -> output_bytes oc (Bytes.make 16384 '\000')))
-        [ "cbios_logo_msx2.rom"; "cbios_sub.rom" ];
-      let cart = Bytes.make 16384 '\000' in
-      write_code cart 0 [ 0x41; 0x42; 0x10; 0x40 ];
-      write_code
-        cart
-        0x10
-        [ 0xf3 (* DI *)
-        ; 0x06; 0x02 (* LD B,2 — palette color seed *)
-        ; 0x0e; 0x00 (* LD C,0 — not yet toggled this press *)
-        ; 0x3e; 0x50; 0xd3; 0x99 (* text mode, display enabled *)
-        ; 0x3e; 0x81; 0xd3; 0x99 (* write VDP register 1 *)
-        ; 0x16; 0x00 (* LD D,0 — row counter *)
-        ; 0x3e; 0x50; 0xb2; 0xd3; 0xaa (* 401F loop: A=0x50|D; OUT(0xAA) select row D *)
-        ; 0xdb; 0xa9 (* IN A,(0xA9) read row, active low *)
-        ; 0xfe; 0xff (* CP 0xff — any key pressed? *)
-        ; 0x20; 0x0b (* JR NZ,4035 key detected *)
-        ; 0x14 (* INC D *)
-        ; 0x7a; 0xfe; 0x0a (* LD A,D; CP 10 *)
-        ; 0x20; 0xef (* JR NZ,401F *)
-        ; 0x0e; 0x00 (* all rows idle — re-arm C *)
-        ; 0xc3; 0x1f; 0x40 (* JP 401F *)
-        ; 0x79; 0xb7 (* 4035: LD A,C; OR A — already toggled while held? *)
-        ; 0x20; 0x0c (* JR NZ,4045 skip *)
-        ; 0x0e; 0x01 (* LD C,1 *)
-        ; 0x78; 0xee; 0x01; 0x47 (* toggle color 2 / 3 *)
-        ; 0xd3; 0x99; 0x3e; 0x87; 0xd3; 0x99 (* write VDP register 7 *)
-        ; 0xc3; 0x1f; 0x40 (* 4045: JP 401F *)
-        ];
-      let cart_path = Filename.concat base_path "pixel-toggle.rom" in
-      Out_channel.with_open_bin cart_path (fun oc -> output_bytes oc cart);
-      ignore
-        (require
-           (Result.bind (Msx_lane.read_bios ~dir:roms_dir) (fun triple ->
-              Msx_lane.load
-                ~ledger_dir
-                ~bios:(Msx_lane.Present triple)
-                ~image:(Msx_lane.Cartridge_file cart_path))));
-      let save_path = Filename.concat base_path "before.json" in
-      ignore (require (Lane.save ~path:save_path));
-      ignore (require (Lane.save ~path:save_path));
-      let first_number = current_frame_number () in
-      with_attached_worker (fun ~config ~env ~sw ->
-          let pool =
-            Eio.Executor_pool.create
-              ~sw
-              ~domain_count:1
-              (Eio.Stdenv.domain_mgr env)
-          in
-          Executor_pool_ref.For_testing.with_pool pool (fun () ->
-            let status, first_tick =
-              Route.tick_response ~config
-                ~body:{|{"frames":2,"pixel_response":"retained"}|}
-            in
-            check bool "real guest tick succeeds" true (status = `OK);
-            assert_pixels_kind "inline" first_tick;
-            let _, same_pixels =
-              Route.tick_response ~config ~body:(retained_request ~frames:2 first_tick)
-            in
-            assert_pixels_kind "retained" same_pixels;
-            ignore
-              (require
-                 (Lane.press
-                    ~who:"unit-pixel"
-                    ~keys:[ Result.get_ok (Lane.key_of_string "space") ]
-                    ~hold_frames:1
-                    ~step_frames:1
-                    ~sequence:false));
-            let _, changed_pixels =
-              Route.tick_response ~config ~body:(retained_request same_pixels)
-            in
-            assert_pixels_kind "inline" changed_pixels;
-            let pixel_fields = pixels_object changed_pixels in
-            let rgb =
-              match List.assoc "rgb_base64" pixel_fields with
-              | `String encoded -> Base64.decode_exn encoded
-              | _ -> fail "missing inline bytes"
-            in
-            (match Lane.frame () with
-             | Some actual ->
-               check string "changed tick pixels match guest" actual.rgb rgb
-             | None -> fail "guest disappeared");
-            check
-              bool
-              "changed pixels have exact SHA256"
-              true
-              (List.assoc "revision" pixel_fields
-              = `String Agent_core_sha256.(to_hex (digest_string rgb)));
-            let status, full_tick = Route.tick_response ~config ~body:"{}" in
-            check bool "full frame tick succeeds" true (status = `OK);
-            (match Lane.frame () with
-             | Some frame ->
-               check
-                 string
-                 "encoding agrees with current RGB"
-                 frame.rgb
-                 (Base64.decode_exn (pixels full_tick))
-             | None -> fail "machine disappeared")));
-      ignore (require (Lane.restore ~path:save_path ~ledger_dir));
-      ignore (require (Lane.step ~frames:1));
-      check int "clock remains live" (first_number + 1) (current_frame_number ());
-      ignore (require (Lane.restore ~path:save_path ~ledger_dir));
-      check int "restored clock" first_number (current_frame_number ());
-      ignore (require (Lane.eject ()));
-      check bool "eject leaves machine empty" true (Lane.frame () = None);
-      ignore
-        (require
-           (Lane.For_testing.load_bare_machine
-              ~ledger_dir));
-      check bool "replacement machine loaded" true (Lane.frame () <> None))
+            check bool "matching write names admitted actor" true (List.mem admin_actor (ledger_whos ())))))))
 ;;
 
 let () =
@@ -1273,7 +875,9 @@ let () =
         ] )
     ; ( "worker_failures"
       , [ test_case "503 codes separate unavailable from outcome unknown" `Quick
-            test_503_codes_separate_unavailable_from_outcome_unknown ] )
+            test_503_codes_separate_unavailable_from_outcome_unknown
+        ; test_case "missing workers refuse without a local fallback" `Quick
+            test_missing_worker_refuses_without_local_fallback ] )
     ; ( "press_json"
       , [ test_case "press result carries ok and the new frame" `Quick (fun () ->
             with_tick_machine (fun () ->
@@ -1420,10 +1024,6 @@ let () =
             `Quick
             test_live_read_is_bound_to_the_expected_workspace
         ; test_case
-            "a tick is refused unless it names this workspace"
-            `Quick
-            test_tick_is_bound_to_the_expected_workspace
-        ; test_case
             "absent fields default and the who is the caller's"
             `Quick
             test_press_defaults_and_identity
@@ -1436,25 +1036,9 @@ let () =
             `Quick
             test_press_route_names_the_resolved_actor
         ] )
-    ; ( "tick"
+    ; ( "activity"
       , [ test_case "activity reads and typed refusals preserve the machine" `Quick test_activity_read_and_route_refusals
         ; test_case "activity route follows read authority without execution" `Quick test_activity_route_read_authority
-        ; test_case
-            "retained pixels keep atomic advancement and fresh metadata"
-            `Quick
-            test_retained_tick
-        ; test_case
-            "invalid ticks never mutate and missing workers refuse"
-            `Quick
-            test_tick_validation_precedes_mutation
-        ; test_case
-            "accepted ticks advance once on the worker and return pixels"
-            `Quick
-            test_tick_worker_advances_and_returns_frame
-        ; test_case
-            "synthetic guest tick and pixel snapshots"
-            `Quick
-            test_encoded_pixel_snapshot
         ] )
     ]
 ;;

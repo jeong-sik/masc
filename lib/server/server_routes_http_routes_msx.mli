@@ -49,26 +49,6 @@ val load_response :
   [ `OK | `Conflict | `Bad_request | `Service_unavailable | `Internal_server_error ] * Yojson.Safe.t
 (** Load through the shared worker, preserving [{ok; message}]. *)
 
-val msx_tick_default_frames : int
-(** Frames a [POST /api/v1/msx/tick] advances when the body names none. *)
-
-val tick_response :
-  config:Workspace.config -> body:string ->
-  [ `OK | `Conflict | `Bad_request | `Service_unavailable | `Internal_server_error ] * Yojson.Safe.t
-(** Authenticated tick body handling. An optional integer [frames] controls
-    advancement. [pixel_response="retained"] requests an inline/retained pixel
-    response; optional [known_pixels={revision,width,height}] advertises the
-    client's exact retained pixels. Duplicate and unknown fields are refused before
-    mutation. Accepted frame counts are clamped to the lane's per-call range.
-    Stepping and atomic frame/ledger capture run once in the attached worker;
-    an unavailable worker refuses the tick without a local fallback.
-    Activity refusal is HTTP 409 with [ok=false] and a closed [code] of
-    [activity_disabled] or [activity_unobserved], before execution starts.
-    [expected_workspace], when present, is validated against [config] before
-    the worker is called, as for every MSX write: one naming a different
-    workspace is a [`Conflict] with [code] [workspace_precondition_failed], and
-    a malformed one a [`Bad_request]; nothing is stepped in either case. *)
-
 val activity_json : config:Workspace.config -> Yojson.Safe.t
 (** Read the published MSX activity only. No machine is started or advanced.
     Also served by the public-read GET [/api/v1/msx/activity]. *)

@@ -1,5 +1,7 @@
 (* [masc share show]. See masc_cli_share_show.mli. *)
 
+module Share_preview = Masc.Share_preview
+
 let refuse message =
   prerr_endline message;
   1

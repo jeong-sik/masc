@@ -74,8 +74,8 @@ val answer :
   build:build ->
   name:string ->
   size:string option ->
-  preview:string option ->
   style:string option ->
+  preview:string option ->
   expected_equipment:(Keeper_portrait_look.equipment, string) result option ->
   keeper_present:(unit -> (bool, string) result) ->
   equipment:(unit -> (Keeper_portrait_look.equipment, string) result) ->

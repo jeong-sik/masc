@@ -488,8 +488,9 @@ let test_router_serves_png_with_a_strong_tag () =
     check int "a different size is a different image" 200 other_size.status)
 
 let test_router_art_styles () =
-  with_router (fun ~config:_ router ->
-    let draw ?style ?if_none_match () = get ~router ?if_none_match (path ~size:"72" ?style keeper) in
+  with_router (fun ~config:_ ~fx router ->
+    let headers = Masc_test_rbac_fixture.admin_headers fx in
+    let draw ?style ?if_none_match () = get ~router ~headers ?if_none_match (path ~size:"72" ?style keeper) in
     let classic = draw ~style:"classic" () in
     let gothic = draw ~style:"gothic" ~if_none_match:(header classic "etag") () in
     let gore = draw ~style:"gore" ~if_none_match:(header gothic "etag") () in

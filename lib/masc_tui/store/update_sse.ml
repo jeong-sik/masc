@@ -480,6 +480,16 @@ let apply_dataset_invalidation (m : Model.t) ds =
   | Wire_observer.Dataset_other _ ->
       (m, [])
 
+(* efficiency and runtime_metrics keep the rule every metrics notice had: RFC
+   tui-rereads-what-the-notice-names did not measure which notices change
+   them. *)
+let invalidate_efficiency_and_runtime_metrics (rt : Runtime_store.t) =
+  {
+    rt with
+    efficiency = Observed.invalidate rt.efficiency;
+    runtime_metrics = Observed.invalidate rt.runtime_metrics;
+  }
+
 let apply_observation_changed (m : Model.t)
     (payload : Sse_event.Types.dashboard_observation_changed_payload) =
   let e = m.epoch in
@@ -490,37 +500,43 @@ let apply_observation_changed (m : Model.t)
       apply_dataset_invalidation m Wire_observer.Dataset_runtime_probe
   | `Runtime_resolved ->
       apply_dataset_invalidation m Wire_observer.Dataset_runtime_config
-  | `Model_metrics | `Attribution | `Runtime_observables | `Telemetry ->
+  | `Model_metrics ->
+      (* The server sends model_metrics with every input that changes the
+         model metrics, and its model metrics stream sends a new value only
+         then. *)
       let runtime =
         {
-          m.runtime with
-          efficiency = Observed.invalidate m.runtime.efficiency;
+          (invalidate_efficiency_and_runtime_metrics m.runtime) with
           models_metrics = Observed.invalidate m.runtime.models_metrics;
-          runtime_metrics = Observed.invalidate m.runtime.runtime_metrics;
         }
+      in
+      let models_metrics_read =
+        get_cmd e
+          (Cmd.Get_models_metrics
+             {
+               window_minutes = Wire_runtime.models_chart_window_minutes;
+               bucket_minutes = Wire_runtime.models_chart_bucket_minutes;
+             })
       in
       let cmds =
         match m.nav.workspace with
         | Nav.Runtime ->
             [
               get_cmd e (Cmd.Get_efficiency { month = None });
-              get_cmd e
-                (Cmd.Get_models_metrics
-                  {
-                    window_minutes = Wire_runtime.models_chart_window_minutes;
-                    bucket_minutes = Wire_runtime.models_chart_bucket_minutes;
-                  });
+              models_metrics_read;
             ]
-        | Nav.Pulse ->
-            [
-              get_cmd e
-                (Cmd.Get_models_metrics
-                  {
-                    window_minutes = Wire_runtime.models_chart_window_minutes;
-                    bucket_minutes = Wire_runtime.models_chart_bucket_minutes;
-                  });
-            ]
+        | Nav.Pulse -> [ models_metrics_read ]
         | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+      in
+      ({ m with runtime }, cmds)
+  | `Attribution | `Runtime_observables | `Telemetry ->
+      (* telemetry goes out on every agent-core event and leaves the model
+         metrics as they were, so these keep the model metrics slot. *)
+      let runtime = invalidate_efficiency_and_runtime_metrics m.runtime in
+      let cmds =
+        match m.nav.workspace with
+        | Nav.Runtime -> [ get_cmd e (Cmd.Get_efficiency { month = None }) ]
+        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
   | `Keeper_composite | `Keeper_runtime_trace ->

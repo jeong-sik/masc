@@ -17,8 +17,9 @@ let unavailable : response =
 
 (* The posts of the chosen hearths, Direct ones too, and the sub-boards, read
    on a worker as the shared Board routes read, and counted there, so only the
-   rows come back to the request. With no hearth chosen the Board is not
-   read. *)
+   rows come back to the request. The sub-boards are listed without a count:
+   only their slugs are used, and the posts are read once, for the rows. With
+   no hearth chosen the Board is not read. *)
 let board_hearths config =
   match Share_config.board_hearths config with
   | [] -> Ok []
@@ -43,7 +44,7 @@ let board_hearths config =
                       ~sort_by:Board_dispatch.Recent
                       ~limit:max_int
                       ()))
-              (Board_dispatch.list_sub_boards ~reader ()))))
+              (Board_dispatch.list_sub_boards_uncounted ()))))
 ;;
 
 (* The table as the file is now. A table the server holds that differs from it

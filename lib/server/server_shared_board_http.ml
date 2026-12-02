@@ -323,26 +323,35 @@ let post_count_of counts slug =
     ~default:0
 ;;
 
+(* The sub-boards come without a count and are chosen by their slug alone, so
+   the posts are counted once and only when a chosen sub-board is there to
+   show it. *)
 let sub_boards config : response =
-  let* boards = Result.map_error of_board_error (Board_dispatch.list_sub_boards ~reader ()) in
-  let counts = hearth_counts config in
+  let* boards =
+    Result.map_error of_board_error (Board_dispatch.list_sub_boards_uncounted ())
+  in
   let shown =
-    List.filter_map
-      (fun (board : Board.sub_board) ->
-         Shared_sub_board.of_sub_board
-           config
-           ~post_count:(post_count_of counts board.slug)
-           board)
-      boards
+    match List.filter (Shared_sub_board.selected config) boards with
+    | [] -> []
+    | _ :: _ as chosen_boards ->
+      let counts = hearth_counts config in
+      List.filter_map
+        (fun (board : Board.sub_board) ->
+           Shared_sub_board.of_sub_board
+             config
+             ~post_count:(post_count_of counts board.slug)
+             board)
+        chosen_boards
   in
   `OK, `Assoc [ "sub_boards", `List (List.map Shared_sub_board.to_yojson shown) ]
 ;;
 
+(* A sub-board that was not chosen is refused before any post is counted. *)
 let sub_board config ~sub_board_id : response =
   let* board =
-    Result.map_error of_board_error (Board_dispatch.get_sub_board ~reader ~sub_board_id)
+    Result.map_error of_board_error (Board_dispatch.get_sub_board_uncounted ~sub_board_id)
   in
-  let counts = hearth_counts config in
+  let counts = if Shared_sub_board.selected config board then hearth_counts config else [] in
   let* shared =
     Option.to_result
       ~none:not_found

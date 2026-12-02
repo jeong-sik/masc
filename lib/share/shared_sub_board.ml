@@ -8,8 +8,12 @@ type t =
   ; post_count : int
   }
 
+let selected config (sub_board : Board.sub_board) =
+  Share_config.mem_hearth config sub_board.slug
+;;
+
 let of_sub_board config ~post_count (sub_board : Board.sub_board) =
-  if Share_config.mem_hearth config sub_board.slug
+  if selected config sub_board
   then
     Some
       { id = Board.Sub_board_id.to_string sub_board.id

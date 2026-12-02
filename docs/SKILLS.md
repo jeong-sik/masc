@@ -134,6 +134,15 @@ keeper 가 task 를 둘 이상 들고 있으면(Claimed/InProgress) current task
 `availability` 와 설명을 읽고, 실행 가능한 결과의 `invocation_name` 을 사용한다.
 이름을 이미 알면 검색을 거치지 않아도 된다.
 
+`keeper_skill` 도구 설명의 Available 목록은 기본이 이름만 싣는다. 설명은
+`keeper_capability_search` 결과에 실린다. 행에 `이름: 설명`을 싣고 싶으면
+`runtime.toml`의 `[skills]` 아래, 첫 `[[skills.sources]]` 앞에
+`available-list = "names-and-descriptions"`를 쓴다. 값은 `"names"`(키가 없을 때의
+기본값)와 `"names-and-descriptions"` 둘뿐이고, 다른 값은 `[skills]` 표 전체를
+거절한다. 대시보드에서 저장하거나 `POST /api/v1/skills/refresh`를 부르면 재시작
+없이 각 Keeper의 다음 턴부터 바뀐다. 이 키를 `[[skills.sources]]` 줄 아래에 쓰면 그
+source의 필드로 읽혀 `[skills]` 표 전체가 거절된다.
+
 기본 검색은 입력 전체를 하나의 literal phrase로 찾는다. 하이픈이 있는 이름도
 `{"query":"verify-before-claiming-done"}`처럼 그대로 넘긴다. 따옴표나 `OR`도 검색할
 텍스트로 취급하며, 단어 경계와 순위는 SQLite tokenizer가 정한다.

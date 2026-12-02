@@ -660,6 +660,11 @@ Skill 검색 경로는 `runtime.toml`의 `[[skills.sources]]`가 선언합니다
 `--skill` 또는 `--no-skills`로 선택을 명시합니다. Codex/Claude에 설치한 모든 skill이
 MASC에 자동 복사되는 것은 아닙니다.
 
+`keeper_skill`의 Available 목록은 Skill 이름만 보여 줍니다. `이름: 설명` 행으로
+보려면 `runtime.toml`의 `[skills]` 아래, 첫 `[[skills.sources]]` 앞에
+`available-list = "names-and-descriptions"`를 추가합니다. 기본값은 `"names"`입니다.
+어느 쪽이든 Keeper는 `keeper_capability_search`로 설명을 읽습니다.
+
 ## 업그레이드와 복구
 
 릴리스에 첨부된 `install.sh`를 새로 받은 뒤, 기존과 같은 prefix/base path로 실행합니다.

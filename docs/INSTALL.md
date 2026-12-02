@@ -723,6 +723,12 @@ selection is stated with `--skill` or `--no-skills` when the Keeper is
 created. Not every skill installed for Codex/Claude is copied to MASC
 automatically.
 
+The `keeper_skill` Available list shows Skill names only. To list
+`name: description` rows, add `available-list = "names-and-descriptions"`
+under `[skills]` in `runtime.toml`, above the first `[[skills.sources]]`; the
+default is `"names"`. A Keeper reads a description through
+`keeper_capability_search` either way.
+
 ## Upgrade and recovery
 
 Download the `install.sh` attached to the release again, then run it with the

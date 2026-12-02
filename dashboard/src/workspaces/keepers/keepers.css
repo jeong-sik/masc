@@ -1503,6 +1503,30 @@ details[open] > .kp-sub-summary::before {
 
 .kp-queue-rows > .kp-queue-row {
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.kp-queue-message {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-queue-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-1);
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+.kp-queue-actions > button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .kp-queue-row {

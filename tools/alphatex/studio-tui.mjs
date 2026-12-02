@@ -7,6 +7,7 @@ import { normalizeParts } from './studio-performance.mjs'
 import { studioCommand } from './studio-command.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
 import { StudioNoteAudition } from './studio-tui-audition.mjs'
+import { StatusReader } from './status-reader.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { studioViewport, pitchName, noteLength, musicTime, trackList, pianoRows, studioFrame } from './studio-tui-layout.mjs'
 import { bold, cyan, dim, green, magenta, yellow } from './terminal-style.mjs'
@@ -30,6 +31,7 @@ const help = [
 
 export async function viewStudio(project, options) {
   const { projectRoot, signal, embedded = false, cellWidth, cellHeight, soundfontPath, output } = options
+  const importWarnings = new StatusReader()
   const screen = new TerminalScreen(process.stdout), tmux = Boolean(process.env.TMUX)
   const geometry = Number(cellWidth) > 0 && Number(cellHeight) > 0
   const run = request => studioCommand(projectRoot, request)
@@ -217,6 +219,12 @@ export async function viewStudio(project, options) {
   }
   function draw() {
     if (!alive) return
+    const reading = importWarnings.render(process.stdout)
+    if (reading !== null) {
+      screen.present(reading, drawnScore ? retire(tmux) : '')
+      drawnScore = null; placed = ''
+      return
+    }
     const view = studioViewport(process.stdout.columns || 80, process.stdout.rows || 24)
     const t = track(), all = tracks(), position = playing && playing.state !== 'preparing' ? playing.position : tick
     const time = musicTime(current), selected = note()
@@ -260,8 +268,10 @@ export async function viewStudio(project, options) {
     const inspector = [['◆ Edit ', [magenta]], [time.label(tick), [bold]], [`   ${pitchName(pitch)}   Length ${noteLength(selected?.duration ?? length, current.ppq)}   Velocity ${selected?.velocity ?? velocity}`, []],
       [`   Follow ${follow ? 'on' : 'off'}`, [dim]]]
     const feedback = prompt !== null ? ':' + prompt : status || inspector
-    const footer = trackFocus ? '↑/↓ track   Enter edit   m mute   o solo   Space play/pause'
+    const controls = trackFocus ? '↑/↓ track   Enter edit   m mute   o solo   Space play/pause'
       : view.columns < 64 ? 'Space play   t tracks   v view   ? keys' : 'Space play/pause   t tracks   Tab next   v view   Enter note   f follow   s save   ? keys   q return'
+    const count = current.warnings?.length ?? 0
+    const footer = count ? [[`! ${count} import warning${count === 1 ? '' : 's'}`, [yellow]], ['   ' + controls, []]] : controls
     const frame = studioFrame(view, { title, transport, trackHeader, editorHeader, trackFocus,
       tracks: trackList(all, t, trackFocus, isMuted, isSolo, view.body, view.sidebar && t ? [
         [['Inspector', [bold]]],
@@ -326,11 +336,16 @@ export async function viewStudio(project, options) {
   }
   async function key(text, key) {
     if (key.ctrl && key.name === 'c') { await save(); finish(); return }
+    if (importWarnings.keypress(text, key, process.stdout)) return
     if (prompt !== null) {
       if (key.name === 'return') { const line = prompt; prompt = null; await command(line.trim()) }
       else if (key.name === 'escape') prompt = null
       else if (key.name === 'backspace') prompt = [...prompt].slice(0, -1).join('')
       else if (text && !key.ctrl && !key.meta) prompt += text
+      return
+    }
+    if (text === '!' && current.warnings?.length) {
+      importWarnings.open('Import warnings · ' + current.title, current.warnings.map((message, index) => `${index + 1}. ${message}`).join('\n\n'))
       return
     }
     if (helping) { if (['q','escape','return'].includes(key.name) || text === '?') helping = false; return }
@@ -347,6 +362,31 @@ export async function viewStudio(project, options) {
       if (tick <= loopStart) throw new Error('Place the loop end after its start')
       stop(); loopEnd = tick; return
     }
+    if (text === 'R') { sound(true); return }
+    if (text === '.') { stop(); return }
+    if (text === '0') { stop(); tick = 0; return }
+    const t = track()
+    switch (key.name) {
+      case 'q': case 'escape': await save(); finish(); return
+      case 's': await save(); return
+      case 'u': case 'z': if (key.name === 'u' || key.ctrl) history(undo, redo); return
+      case 'y': history(redo, undo); return
+      case 'space': sound(); return
+      case 'l': stop(); loop = !loop; return
+      case 'n': prompt = 'part '; return
+      case 'v': mode = current.kind !== 'gp' || trackIsPart() ? 'piano' : { piano: 'tab', tab: 'score', score: 'piano' }[mode]; return
+      case 'tab': chooseTrack(key.shift ? -1 : 1, true); return
+      case 'm': case 'o': {
+        if (!t) return
+        const set = key.name === 'm' ? muted : solo, field = key.name === 'm' ? 'muted' : 'solo'
+        const enabled = !(key.name === 'm' ? isMuted(t) : isSolo(t))
+        if (trackIsPart()) await edit({ ...draft, parts: draft.parts.map(p => p.id === t.id ? { ...p, [field]: enabled } : p) })
+        else if (enabled) set.add(t.id); else set.delete(t.id)
+        if (!trackIsPart()) mixRevision++
+        return
+      }
+    }
+    if (trackFocus) return
     if (text === '[' || text === ']') {
       const n = note(), duration = Math.max(1, (n?.duration ?? length) + (text === '[' ? -step() : step()))
       if (n) await changeNote('change', { duration })
@@ -357,35 +397,14 @@ export async function viewStudio(project, options) {
       if (n) await changeNote('change', { velocity: next })
       velocity = next; return
     }
-    if (text === 'R') { sound(true); return }
-    const t = track()
     switch (key.name) {
-      case 'q': case 'escape': await save(); finish(); break
-      case 's': await save(); break
-      case 'u': case 'z': if (key.name === 'u' || key.ctrl) history(undo, redo); break
-      case 'y': history(redo, undo); break
-      case 'space': sound(); break
-      case 'l': stop(); loop = !loop; break
       case 'g': grid = [1,2,4,8,16].find(v => v > grid && current.ppq % v === 0) ?? 1; break
-      case 'n': prompt = 'part '; break
-      case 'v': mode = current.kind !== 'gp' || trackIsPart() ? 'piano' : { piano: 'tab', tab: 'score', score: 'piano' }[mode]; break
-      case 'tab': chooseTrack(key.shift ? -1 : 1, true); break
-      case 'm': case 'o': {
-        if (!t) break
-        const set = key.name === 'm' ? muted : solo, field = key.name === 'm' ? 'muted' : 'solo'
-        const enabled = !(key.name === 'm' ? isMuted(t) : isSolo(t))
-        if (trackIsPart()) await edit({ ...draft, parts: draft.parts.map(p => p.id === t.id ? { ...p, [field]: enabled } : p) })
-        else if (enabled) set.add(t.id); else set.delete(t.id)
-        if (!trackIsPart()) mixRevision++
-        break
-      }
       case 'return':
         if (note()) { const selected = note(); auditionNote(selected); pitch = selected.pitch; tick = selected.tick; status = 'Selected note · Shift+arrows move · [ ] length · +/– velocity · x delete' }
         else await changeNote('insert')
         break
       case 'x': case 'delete': await changeNote('remove'); break
       case 'left': case 'right': case 'up': case 'down': {
-        if (trackFocus) break
         status = ''; if (playing) follow = false
         const dx = key.name === 'left' ? -step() : key.name === 'right' ? step() : 0
         const dy = key.name === 'up' ? 1 : key.name === 'down' ? -1 : 0
@@ -394,7 +413,6 @@ export async function viewStudio(project, options) {
         else { tick = Math.max(0, tick + dx); pitch = Math.max(0, Math.min(127, pitch + dy)) }
         break
       }
-      default: if (text === '.') stop(); else if (text === '0') { stop(); tick = 0 }; break
     }
   }
   function keypress(text, event = {}) {

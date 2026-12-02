@@ -125,3 +125,18 @@ test('independent drum tracks keep MIDI channel ten when key releases are unambi
   assert.deepEqual(perf.notes.map(n => [n.channel, n.pitch]).sort((a, b) => a[1] - b[1]), [[9, 36], [9, 38]])
   await assert.rejects(importDawproject('ambiguous.dawproject', archive(arrangement(lanes.replace('key="38"', 'key="36"')))), /simultaneous percussion voices/)
 })
+
+test('adjacent drum keys keep their release before the next attack in SMF track order', async () => {
+  const noteAt = beat => '<Note time="' + beat + '" duration="1" channel="9" key="36" vel="1"/>'
+  const lanes = (bass, lead) => '<Lanes><Notes track="bass">' + bass + '</Notes><Notes track="lead">' + lead + '</Notes></Lanes>'
+  for (const timeline of [lanes(noteAt(0), noteAt(1)), lanes(noteAt(0) + noteAt(1), '')]) {
+    const file = await importDawproject('adjacent.dawproject', archive(arrangement(timeline)))
+    const perf = midiSourcePattern(importMidiSource(file.bytes))
+    assert.deepEqual(perf.diagnostics, [])
+    assert.deepEqual(perf.events.filter(e => e.tick === 960 && e.kind === 'channel').map(e => e.bytes[0]), [0x89, 0x99])
+  }
+  const reverse = archive(arrangement(lanes(noteAt(1), noteAt(0))))
+  const original = Buffer.from(reverse)
+  await assert.rejects(importDawproject('reverse.dawproject', reverse), /ambiguous MIDI release order/)
+  assert.deepEqual(reverse, original)
+})

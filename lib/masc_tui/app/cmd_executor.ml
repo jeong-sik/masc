@@ -398,6 +398,11 @@ type editor_handoff = {
 let noop_editor_handoff =
   { pause_terminal = (fun () -> ()); resume_terminal = (fun () -> ()) }
 
+type identity_discovery =
+  | Awaiting_health
+  | Host_identity of Http_client.credential
+  | Account_identity of Rbac.auth_methods
+
 type t = {
   sw : Eio.Switch.t;
   closed : bool Atomic.t;
@@ -408,9 +413,8 @@ type t = {
   bus : bus;
   endpoint_mu : Stdlib.Mutex.t;
   mutable account_credential : credential_source;
-  mutable discovered_host_credential : Http_client.credential option;
-  (** [Some] after host health has selected the host identity API, even when
-      token discovery produced [No_credential]. Protected by [endpoint_mu]. *)
+  mutable identity_discovery : identity_discovery;
+  (** Protocol and login methods selected by health, protected by [endpoint_mu]. *)
   mutable identity_health_epoch : Epoch.t;
   endpoint : Http_client.endpoint Atomic.t;
   stream_epoch : Epoch.t Atomic.t;
@@ -765,7 +769,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     bus;
     endpoint_mu;
     account_credential;
-    discovered_host_credential = None;
+    identity_discovery = Awaiting_health;
     identity_health_epoch = Epoch.initial;
     endpoint;
     stream_epoch;
@@ -802,37 +806,40 @@ let account_endpoint t =
 
 let host_endpoint t =
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      Option.map (fun _ -> current_endpoint t) t.discovered_host_credential)
+      match t.identity_discovery with
+      | Host_identity _ -> Some (current_endpoint t)
+      | Awaiting_health | Account_identity _ -> None)
 
 let publish_endpoints_locked t ep =
   let account_observer_endpoint = with_account_credential_locked t ep in
   let endpoint =
-    match t.account_credential, t.discovered_host_credential with
-    | Credential_discovered_local _, Some host ->
-        Http_client.with_credential ep host
-    | Credential_explicit (Http_client.Session_cookie _), Some _ ->
-        Http_client.with_credential ep Http_client.No_credential
-    | Credential_explicit (Http_client.Bearer_token _ | Http_client.No_credential), Some _
-    | Credential_explicit _, None
-    | Credential_discovered_local _, None -> account_observer_endpoint
+    match t.identity_discovery with
+    | Awaiting_health | Account_identity _ -> account_observer_endpoint
+    | Host_identity host ->
+        (match t.account_credential with
+         | Credential_discovered_local _ -> Http_client.with_credential ep host
+         | Credential_explicit (Http_client.Session_cookie _) ->
+             Http_client.with_credential ep Http_client.No_credential
+         | Credential_explicit (Http_client.Bearer_token _ | Http_client.No_credential) ->
+             account_observer_endpoint)
   in
   let host_stream_endpoint =
-    match t.discovered_host_credential with
-    | Some _ -> endpoint
-    | None -> Http_client.with_credential ep Http_client.No_credential
+    match t.identity_discovery with
+    | Host_identity _ -> endpoint
+    | Awaiting_health | Account_identity _ -> Http_client.with_credential ep Http_client.No_credential
   in
   Atomic.set t.endpoint endpoint;
   Sse_hub.update_endpoint ~account_observer_endpoint ~host_endpoint:host_stream_endpoint
     t.sse_hub endpoint
 
-let apply_health_credential t ~epoch credential =
+let apply_identity_discovery t ~epoch discovery =
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
       if Epoch.compare epoch t.identity_health_epoch < 0
          || Epoch.compare epoch (Atomic.get t.stream_epoch) < 0
       then false
       else begin
         t.identity_health_epoch <- epoch;
-        t.discovered_host_credential <- credential;
+        t.identity_discovery <- discovery;
         publish_endpoints_locked t (current_endpoint t);
         true
       end)
@@ -878,12 +885,13 @@ let discover_host_credential t =
 
 let with_local_account_credential t fn =
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      match t.account_credential, t.discovered_host_credential with
-      | Credential_explicit _, (Some _ | None) ->
-          Error "explicit credential override active"
-      | Credential_discovered_local _, Some _ ->
-          Error "account local-login is unavailable on the host identity API"
-      | Credential_discovered_local _, None -> fn ())
+      match t.account_credential with
+      | Credential_explicit _ -> Error "explicit credential override active"
+      | Credential_discovered_local _ ->
+          (match t.identity_discovery with
+           | Account_identity { local_operator = true; _ } -> fn ()
+           | Awaiting_health | Host_identity _ | Account_identity { local_operator = false; _ } ->
+               Error "local-login is unavailable on this server"))
 
 let refresh_local_session_via_login t =
   if not (allow_local_credential_discovery t.cli) then
@@ -1481,15 +1489,15 @@ let rec execute_get t ~epoch req =
                       (Http_client.No_credential | Http_client.Session_cookie _) ->
                         initial
                   in
-                  (Some credential, result)
+                  (credential, result)
               | Ok { identity_api = Wire_common.Account_whoami; _ } | Error _ ->
-                  (None, initial)
+                  (Http_client.No_credential, initial)
             in
             (match result with
             | Ok { identity_api = Wire_common.Host_shell; _ } ->
-                ignore (apply_health_credential t ~epoch host_credential : bool)
-            | Ok { identity_api = Wire_common.Account_whoami; _ } ->
-                if apply_health_credential t ~epoch None
+                ignore (apply_identity_discovery t ~epoch (Host_identity host_credential) : bool)
+            | Ok { identity_api = Wire_common.Account_whoami; auth_methods; _ } ->
+                if apply_identity_discovery t ~epoch (Account_identity auth_methods)
                    && (!auth_rejected || not (Http_client.has_credential ep))
                 then
                   ignore

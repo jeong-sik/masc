@@ -1448,6 +1448,7 @@ let test_account_and_host_credentials () =
       let machine_available = ref true in
       let host_shell_guard = ref None in
       let host_mode = ref false in
+      let local_operator_advertised = ref false in
       let listener =
         Eio.Net.listen ~sw ~backlog:8 env#net
           (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -1554,7 +1555,9 @@ let test_account_and_host_credentials () =
                       | Some _ | None ->
                           ( 200
                           , ""
-                          , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"Multi_account","auth_methods":{"google":false,"github":false,"dev_token":false}}|}
+                          , Printf.sprintf
+                              {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"Multi_account","auth_methods":{"local_operator":%b}}|}
+                              !local_operator_advertised
                           )
                     else if String.equal path "/api/v1/dashboard/shell?light=1" && !host_mode then (
                       host_shell_guard :=
@@ -1718,6 +1721,23 @@ let test_account_and_host_credentials () =
       Fun.protect
         ~finally:(fun () -> Cmd_executor.shutdown exec_b)
         (fun () ->
+          (* A local key can outlive the server configuration that enabled it. *)
+          seen_requests := [];
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
+          let unavailable_health = await_msg bus_b health_pred in
+          Alcotest.(check bool) "read account health without local-login" true
+            (Result.is_ok unavailable_health);
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
+          let signed_out = await_msg bus_b whoami_pred in
+          Alcotest.(check bool) "expired account stays signed out" true
+            (match signed_out with
+             | Error (Msg.Http_error { status = 401; _ }) -> true
+             | Ok _ | Error _ -> false);
+          Alcotest.(check bool) "neither probe exchanges the local key" false
+            (List.exists (fun (_, path, _, _) -> path = "/api/v1/auth/local-login") !seen_requests);
+          local_operator_advertised := true;
           (* Seed a stale workspace guard to verify POST /api/v1/auth/local-login omits guard headers *)
           Cmd_executor.update_workspace_guard exec_b
             ~instance_id:(Some "stale-inst-old")

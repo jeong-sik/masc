@@ -501,9 +501,9 @@ let apply_observation_changed (m : Model.t)
   | `Runtime_resolved ->
       apply_dataset_invalidation m Wire_observer.Dataset_runtime_config
   | `Model_metrics ->
-      (* The server sends model_metrics with each write that changes the
-         model metrics, and when a row leaves the 24-hour window this slot
-         reads (Server_dashboard_snapshot_sources). *)
+      (* The server sends model_metrics with each decision or cost row it
+         writes, and after a row leaves the 24-hour window this slot reads
+         (Server_dashboard_snapshot_sources). *)
       let runtime =
         {
           (invalidate_efficiency_and_runtime_metrics m.runtime) with
@@ -530,8 +530,8 @@ let apply_observation_changed (m : Model.t)
       in
       ({ m with runtime }, cmds)
   | `Attribution | `Runtime_observables | `Telemetry ->
-      (* telemetry goes out on every agent-core event and leaves the model
-         metrics as they were, so these keep the model metrics slot. *)
+      (* The decision and cost rows the server writes send model_metrics
+         themselves, so these keep the model metrics slot. *)
       let runtime = invalidate_efficiency_and_runtime_metrics m.runtime in
       let cmds =
         match m.nav.workspace with

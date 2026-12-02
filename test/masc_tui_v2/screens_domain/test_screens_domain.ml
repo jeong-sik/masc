@@ -728,6 +728,7 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "subscription";
       scope_id = "claude_max_1c0558f0";
+      credential_state = None;
       providers = [ { id = "claude"; display_name = "Claude Max" } ];
       state =
         Wire_runtime.Account_reported
@@ -756,6 +757,7 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "subscription";
       scope_id = "kimi_coding_b2c3d4e5";
+      credential_state = None;
       providers = [ { id = "kimi"; display_name = "Kimi Coding" } ];
       state =
         Wire_runtime.Account_reported
@@ -776,6 +778,7 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "api_wallet";
       scope_id = "openrouter_primary";
+      credential_state = None;
       providers = [ { id = "openrouter"; display_name = "OpenRouter" } ];
       state =
         Wire_runtime.Account_reported
@@ -798,6 +801,7 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "api_wallet";
       scope_id = "ollama_cloud_1";
+      credential_state = None;
       providers = [ { id = "ollama_cloud"; display_name = "Ollama Cloud" } ];
       state =
         Wire_runtime.Account_reported
@@ -820,6 +824,7 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "api_wallet";
       scope_id = "claude_api_team";
+      credential_state = None;
       providers = [ { id = "anthropic"; display_name = "Claude API" } ];
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
@@ -908,10 +913,13 @@ let make_rich_model ~lang ~cols ~rows =
             id = "claude-sonnet-5";
             provider_id = "anthropic";
             provider = "anthropic";
+            quota_scope = None;
             model = Some "claude-sonnet-5";
             declared_reasoning_effort = None;
             transport = Some "http";
+            is_local = false;
             is_default = true;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -919,10 +927,13 @@ let make_rich_model ~lang ~cols ~rows =
             id = "glm-5-3";
             provider_id = "zhipu";
             provider = "zhipu";
+            quota_scope = None;
             model = Some "glm-5.3-flash";
             declared_reasoning_effort = None;
             transport = Some "http";
+            is_local = false;
             is_default = false;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -1791,7 +1802,7 @@ let test_runtime_all_tabs_and_invariants () =
                   Alcotest.(check bool)
                     (lbl ^ " renders ? Unreported") true
                     (contains_sub ~needle:unr_s ~haystack:text);
-                  (* Cooldown / exhausted subscription account never hidden *)
+                  (* Exhausted/cooldown Kimi stays visible in Health card & collapsed preview *)
                   Alcotest.(check bool)
                     (lbl ^ " displays 100% cooldown Kimi account") true
                     (contains_sub ~needle:"Kimi Coding" ~haystack:text)
@@ -2551,6 +2562,7 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     {
       Wire_runtime.scope = "api_wallet";
       scope_id = id;
+      credential_state = None;
       providers = [ { id; display_name = disp } ];
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
@@ -2560,6 +2572,7 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     {
       scope = "subscription";
       scope_id = "1d3a9988";
+      credential_state = None;
       providers = [ { id = "glm-coding"; display_name = "Z.AI Coding" } ];
       state =
         Wire_runtime.Account_reported
@@ -2580,6 +2593,7 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     {
       scope = "api_wallet";
       scope_id = "openrouter";
+      credential_state = None;
       providers = [ { id = "openrouter"; display_name = "OpenRouter" } ];
       state =
         Wire_runtime.Account_reported
@@ -2602,6 +2616,7 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     {
       scope = "api_wallet";
       scope_id = "ollama_cloud";
+      credential_state = None;
       providers = [ { id = "ollama_cloud"; display_name = "Ollama Cloud" } ];
       state =
         Wire_runtime.Account_reported
@@ -2633,10 +2648,13 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
             id = "alice.opus";
             provider_id = "claude_code_1c0558f0";
             provider = "claude_code_1c0558f0";
+            quota_scope = None;
             model = Some "opus";
             declared_reasoning_effort = None;
             transport = Some "cli";
+            is_local = false;
             is_default = true;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -2678,8 +2696,8 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     (contains_sub ~needle:"claude_code_1c0558f0" ~haystack:txt_c);
   Alcotest.(check bool) "hides raw custom_cli_9f8e7d6c hash" false
     (contains_sub ~needle:"custom_cli_9f8e7d6c" ~haystack:txt_c);
-  Alcotest.(check bool) "renders collapsed ▸ 미보고 API 키 (3개) footer" true
-    (contains_sub ~needle:"▸ 미보고 API 키 (3개)" ~haystack:txt_c);
+  Alcotest.(check bool) "renders collapsed ▸ 사용 불가 (4개) 숨김 footer" true
+    (contains_sub ~needle:"▸ 사용 불가 (4개) 숨김" ~haystack:txt_c);
   Alcotest.(check bool) "fills left bottom with cooldown/health card" true
     (contains_sub ~needle:"일시 중지 · 프로바이더 헬스" ~haystack:txt_c);
   (* Expanding via toggle_unreported_accounts reveals clean human aliases *)
@@ -2691,8 +2709,8 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
   in
   assert_grid_invariants ~label:"v25/RuntimeQuotasExpanded" g_exp;
   let txt_e = grid_all_text g_exp in
-  Alcotest.(check bool) "expanded footer switches to ▾ 미보고 API 키 (3개)" true
-    (contains_sub ~needle:"▾ 미보고 API 키 (3개)" ~haystack:txt_e);
+  Alcotest.(check bool) "expanded footer switches to ▾ 사용 불가 (4개)" true
+    (contains_sub ~needle:"▾ 사용 불가 (4개)" ~haystack:txt_e);
   Alcotest.(check bool) "expanded shows human alias Claude Code (alice)" true
     (contains_sub ~needle:"Claude Code (alice)" ~haystack:txt_e);
   Alcotest.(check bool) "expanded shows human alias Antigravity CLI" true
@@ -3276,6 +3294,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
     {
       scope = "subscription";
       scope_id = "sub_sat";
+      credential_state = None;
       providers = [ { id = "claude_code_sat"; display_name = "Claude Code Sat" } ];
       state =
         Wire_runtime.Account_reported
@@ -3304,6 +3323,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
     {
       scope = "subscription";
       scope_id = id;
+      credential_state = None;
       providers = [ { id; display_name = disp } ];
       state =
         Wire_runtime.Account_reported
@@ -3332,6 +3352,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
     {
       scope = "api_wallet";
       scope_id = "ollama_cloud";
+      credential_state = None;
       providers = [ { id = "ollama_cloud"; display_name = "Ollama Cloud" } ];
       state =
         Wire_runtime.Account_reported
@@ -3357,6 +3378,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
         {
           Wire_runtime.scope = "subscription";
           scope_id = id;
+          credential_state = None;
           providers = [ { id; display_name = Printf.sprintf "Sub Extra %02d" i } ];
           state =
             Wire_runtime.Account_reported
@@ -3378,10 +3400,10 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
   in
   let runtimes : Wire_runtime.runtime_option list =
     [
-      { id = "slot-ollama"; provider_id = "ollama_cloud"; provider = "ollama_cloud"; model = Some "qwen3"; declared_reasoning_effort = None; transport = Some "http"; is_default = false; supports_image_input = None; supports_image_output = None };
-      { id = "slot-5d"; provider_id = "claude_code_sat"; provider = "claude_code_sat"; model = Some "sonnet"; declared_reasoning_effort = None; transport = Some "cli"; is_default = true; supports_image_input = None; supports_image_output = None };
-      { id = "slot-43h"; provider_id = "cd_43h"; provider = "cd_43h"; model = Some "glm"; declared_reasoning_effort = None; transport = Some "http"; is_default = false; supports_image_input = None; supports_image_output = None };
-      { id = "slot-12m"; provider_id = "cd_12m"; provider = "cd_12m"; model = Some "kimi"; declared_reasoning_effort = None; transport = Some "http"; is_default = false; supports_image_input = None; supports_image_output = None };
+      { id = "slot-ollama"; provider_id = "ollama_cloud"; provider = "ollama_cloud"; quota_scope = None; model = Some "qwen3"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "slot-5d"; provider_id = "claude_code_sat"; provider = "claude_code_sat"; quota_scope = None; model = Some "sonnet"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = true; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "slot-43h"; provider_id = "cd_43h"; provider = "cd_43h"; quota_scope = None; model = Some "glm"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "slot-12m"; provider_id = "cd_12m"; provider = "cd_12m"; quota_scope = None; model = Some "kimi"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
     ]
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
@@ -3500,10 +3522,30 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
         | Say.Lang_ko -> "개 더"
         | Say.Lang_en -> "more"
       in
+      (* Unusable saturated subscriptions are hidden by default until [u] expands them *)
       Alcotest.(check bool)
-        ("P1-9 max(5h=0%,7d=100%) renders saturated sub (" ^ Say.lang_code lang ^ ")")
-        true
+        ("P1-9 saturated sub hidden while collapsed (" ^ Say.lang_code lang ^ ")")
+        false
         (contains_sub ~needle:sat_lbl ~haystack:txt_q);
+      let g_q_exp =
+        render_into ~cols:140 ~rows:40 (fun ~cache ~rect gr ->
+            Screen_runtime.render
+              ~model:
+                {
+                  m0 with
+                  freshness;
+                  runtime =
+                    rt_base
+                    |> Runtime_store.set_tab Nav.Runtime_quotas_credits
+                    |> Runtime_store.toggle_unreported_accounts;
+                }
+              ~cache ~rect gr)
+      in
+      let txt_q_exp = grid_all_text g_q_exp in
+      Alcotest.(check bool)
+        ("P1-9 max(5h=0%,7d=100%) renders saturated sub when expanded (" ^ Say.lang_code lang ^ ")")
+        true
+        (contains_sub ~needle:sat_lbl ~haystack:txt_q_exp);
       (* Total 22 providers = 18 ok + 3 cooldown + 1 exhausted + 0 unreported *)
       let bucket_summary =
         match lang with
@@ -4576,10 +4618,13 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
       id;
       provider_id = provider;
       provider;
+      quota_scope = None;
       model = Some model;
       declared_reasoning_effort = None;
       transport = Some "cli";
+      is_local = false;
       is_default = false;
+      credential_state = None;
       supports_image_input = None;
       supports_image_output = None;
     }
@@ -4773,10 +4818,13 @@ let test_pr2_rail_focus_and_runtime_p3_invariants () =
       id;
       provider_id = provider;
       provider;
+      quota_scope = None;
       model = Some model;
       declared_reasoning_effort = None;
       transport = Some "cli";
+      is_local = false;
       is_default = false;
+      credential_state = None;
       supports_image_input = None;
       supports_image_output = None;
     }

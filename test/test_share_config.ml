@@ -131,6 +131,24 @@ let test_load_reads_the_runtime_toml_of_the_base_path () =
   check bool "a mistake in the table is an error" true
     (Result.is_error (Share_config.load ~base_path))
 
+(* [Otoml.Parser.from_file] documents Parse_error and Sys_error only. A table
+   or a key written twice raises Duplicate_key and an integer past the range
+   raises Failure. Each must come back as an error, or the shared routes and
+   the preview answer 500 instead of saying the table is unreadable. *)
+let test_a_table_that_otoml_refuses_with_another_exception_is_an_error () =
+  with_temp_dir "share-config" @@ fun base_path ->
+  let refused what text =
+    write_runtime_toml ~base_path text;
+    check bool what true (Result.is_error (Share_config.load ~base_path))
+  in
+  refused
+    "a table written twice"
+    "[share]\nboard_hearths = [\"ops\"]\n[share]\nwiki_pages = [\"runbook\"]\n";
+  refused
+    "a key written twice"
+    "[share]\nboard_hearths = [\"ops\"]\nboard_hearths = [\"dev\"]\n";
+  refused "an integer past the range" "[share]\nboard_hearths = [99999999999999999999999]\n"
+
 let test_two_tables_are_equal_when_they_choose_the_same_names () =
   let table = shared in
   let base = table "[share]\nboard_hearths = [\"ops\", \"dev\"]\nwiki_pages = [\"runbook\"]\n" in
@@ -185,6 +203,8 @@ let () =
             test_a_mistake_is_an_error_not_a_smaller_selection
         ; test_case "load reads the runtime.toml of the base path" `Quick
             test_load_reads_the_runtime_toml_of_the_base_path
+        ; test_case "a table that otoml refuses with another exception is an error" `Quick
+            test_a_table_that_otoml_refuses_with_another_exception_is_an_error
         ; test_case "tables that choose the same names are equal" `Quick
             test_two_tables_are_equal_when_they_choose_the_same_names
         ; test_case "active is what cached read and never reads" `Quick

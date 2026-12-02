@@ -200,6 +200,18 @@ describe('WikiTab authoring productivity UX', () => {
     vi.restoreAllMocks()
   })
 
+  async function chooseTag(tag: string): Promise<void> {
+    const select = await vi.waitFor(() => {
+      const filters = container.querySelector<HTMLDetailsElement>('.kn-wiki-filters')!
+      if (!filters.open) filters.querySelector('summary')!.click()
+      const control = filters.querySelector<HTMLSelectElement>('[data-testid="wiki-tag-filter"]')!
+      expect([...control.options].some(option => option.value === tag)).toBe(true)
+      return control
+    }, { timeout: 5000 })
+    select.value = tag
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
   async function enterWikiEditor(): Promise<HTMLTextAreaElement> {
     render(
       html`<${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
@@ -443,18 +455,7 @@ describe('WikiTab authoring productivity UX', () => {
     )
 
     // Filter sidebar to #core only (which hides media-guide from displayedPages)
-    const tagBtn = await vi.waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-filter"]')
-      expect(btn).not.toBeNull()
-      return btn!
-    }, { timeout: 5000 })
-    tagBtn.click()
-    const coreOpt = await vi.waitFor(() => {
-      const opt = container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-core"]')
-      expect(opt).not.toBeNull()
-      return opt!
-    }, { timeout: 5000 })
-    coreOpt.click()
+    await chooseTag('core')
 
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
@@ -493,18 +494,7 @@ describe('WikiTab authoring productivity UX', () => {
       container,
     )
 
-    const tagBtn = await vi.waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-filter"]')
-      expect(btn).not.toBeNull()
-      return btn!
-    }, { timeout: 5000 })
-    tagBtn.click()
-    const coreOpt = await vi.waitFor(() => {
-      const opt = container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-core"]')
-      expect(opt).not.toBeNull()
-      return opt!
-    }, { timeout: 5000 })
-    coreOpt.click()
+    await chooseTag('core')
 
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
@@ -556,18 +546,7 @@ describe('WikiTab authoring productivity UX', () => {
       container,
     )
 
-    const tagBtn = await vi.waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-filter"]')
-      expect(btn).not.toBeNull()
-      return btn!
-    }, { timeout: 5000 })
-    tagBtn.click()
-    const coreOpt = await vi.waitFor(() => {
-      const opt = container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-core"]')
-      expect(opt).not.toBeNull()
-      return opt!
-    }, { timeout: 5000 })
-    coreOpt.click()
+    await chooseTag('core')
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
         b.textContent?.includes('CAS 편집'),
@@ -582,13 +561,7 @@ describe('WikiTab authoring productivity UX', () => {
     // the tab still holds is the #core one.
     failAllPages = true
     resourceCache.invalidateTopic('wiki')
-    container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-filter"]')!.click()
-    const allOpt = await vi.waitFor(() => {
-      const opt = container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-all"]')
-      expect(opt).not.toBeNull()
-      return opt!
-    }, { timeout: 5000 })
-    allOpt.click()
+    await chooseTag('')
     await flushUi()
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
 

@@ -498,6 +498,31 @@ let test_transient_network_failure_advances_crash_streak () =
             (KSM.phase_to_string phase)
         | None -> Alcotest.fail "expected registered keeper phase"))
 
+(* The chat lane records its failed turn on the same streak the autonomous lane
+   advances. Before, its failure branch recorded nothing, so a chat failure
+   could clear a failure observation but never make one. *)
+let test_failed_chat_turn_counts_one_turn_failure () =
+  with_temp_dir "chat-turn-failure" @@ fun base_path ->
+  let config = Workspace.default_config base_path in
+  let meta = make_meta "chat-turn-failure" in
+  Fun.protect
+    ~finally:(fun () -> R.For_testing.clear ())
+    (fun () ->
+       ignore (R.For_testing.register ~base_path meta.name meta);
+       KUF.record_chat_turn_failure ~config ~meta ~deferred_runtime_lane:None
+         (tls_handshake_internal_error ());
+       Alcotest.(check int) "a failed chat turn counts one turn failure" 1
+         (R.get_turn_failures ~base_path meta.name);
+       match R.get ~base_path meta.name with
+       | Some entry ->
+         Alcotest.(check bool) "the streak starts its clock" true
+           (match entry.R.turn_failure_streak with
+            | Some { since = Some _; count = 1 } -> true
+            | Some _ | None -> false);
+         Alcotest.(check bool) "the failure carries a cause" true
+           (Option.is_some entry.R.last_failure_reason)
+       | None -> Alcotest.fail "expected registered keeper")
+
 (* Exercise the failure producer, the production heartbeat cause refresh and
    public blocker surface, including a later failure and successful reset.
    The live loop's event dispatch and late-event filtering are not run here. *)
@@ -700,5 +725,8 @@ let () =
         Alcotest.test_case
           "transient network failure advances the crash streak" `Quick
           test_transient_network_failure_advances_crash_streak;
+        Alcotest.test_case
+          "a failed chat turn counts one turn failure" `Quick
+          test_failed_chat_turn_counts_one_turn_failure;
       ] );
   ]

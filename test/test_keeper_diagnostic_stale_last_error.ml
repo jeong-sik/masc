@@ -31,17 +31,21 @@ let meta_with_persisted_reason ~last_turn_ts =
   | Error error -> Alcotest.failf "meta_of_json_fixture failed: %s" error
 ;;
 
-let diagnostic ~phase ~last_turn_ts =
+let reading ?(failure = Keeper_registry.No_failure_observed) phase =
+  Some { Keeper_registry.Lifecycle_reading.phase; failure }
+;;
+
+let diagnostic ?failure ~phase ~last_turn_ts () =
   Keeper_status_runtime.keeper_diagnostic_json
     ~meta:(meta_with_persisted_reason ~last_turn_ts)
-    ~phase:(Some phase)
+    ~lifecycle:(reading ?failure phase)
     ~history_items:[]
     ~now_ts
 ;;
 
 let test_proactive_reason_is_not_reclassified_as_error () =
   let row =
-    diagnostic ~phase:Keeper_state_machine.Running ~last_turn_ts:(now_ts -. 120.0)
+    diagnostic ~phase:Keeper_state_machine.Running ~last_turn_ts:(now_ts -. 120.0) ()
   in
   Alcotest.(check bool)
     "display reason is not an error authority"
@@ -51,7 +55,7 @@ let test_proactive_reason_is_not_reclassified_as_error () =
 
 let test_running_keeper_uses_keeper_health_evidence () =
   let row =
-    diagnostic ~phase:Keeper_state_machine.Running ~last_turn_ts:(now_ts -. 120.0)
+    diagnostic ~phase:Keeper_state_machine.Running ~last_turn_ts:(now_ts -. 120.0) ()
   in
   Alcotest.(check bool)
     "running keeper is healthy"
@@ -61,7 +65,7 @@ let test_running_keeper_uses_keeper_health_evidence () =
 
 let test_stopped_keeper_is_offline () =
   let row =
-    diagnostic ~phase:Keeper_state_machine.Stopped ~last_turn_ts:(now_ts -. 120.0)
+    diagnostic ~phase:Keeper_state_machine.Stopped ~last_turn_ts:(now_ts -. 120.0) ()
   in
   Alcotest.(check bool)
     "stopped keeper is offline"
@@ -69,12 +73,35 @@ let test_stopped_keeper_is_offline () =
     (member "health_state" row = Some (`String "offline"))
 ;;
 
+(* Health is computed from the phase and the failure observation together,
+   so the Failing phase alone no longer reads failing and a Running phase
+   with an observation does. *)
+let test_health_follows_the_failure_observation () =
+  let health ?failure phase =
+    member "health_state"
+      (diagnostic ?failure ~phase ~last_turn_ts:(now_ts -. 120.0) ())
+  in
+  let failing = Keeper_registry.Failure_observed { since = Some (now_ts -. 60.0) } in
+  Alcotest.(check bool)
+    "running with a failure observation is failing"
+    true
+    (health ~failure:failing Keeper_state_machine.Running = Some (`String "failing"));
+  Alcotest.(check bool)
+    "the Failing phase without an observation is healthy"
+    true
+    (health Keeper_state_machine.Failing = Some (`String "healthy"));
+  Alcotest.(check bool)
+    "a stopped phase wins over a failure observation"
+    true
+    (health ~failure:failing Keeper_state_machine.Stopped = Some (`String "offline"))
+;;
+
 let test_reply_delivery_status_tracks_user_vs_assistant_timestamps () =
   let meta = meta_with_persisted_reason ~last_turn_ts:(now_ts -. 60.0) in
   let awaiting =
     Keeper_status_runtime.keeper_diagnostic_json
       ~meta
-      ~phase:(Some Keeper_state_machine.Running)
+      ~lifecycle:(reading Keeper_state_machine.Running)
       ~history_items:
         [ `Assoc
             [ "role", `String "assistant"
@@ -96,7 +123,7 @@ let test_reply_delivery_status_tracks_user_vs_assistant_timestamps () =
   let delivered =
     Keeper_status_runtime.keeper_diagnostic_json
       ~meta
-      ~phase:(Some Keeper_state_machine.Running)
+      ~lifecycle:(reading Keeper_state_machine.Running)
       ~history_items:
         [ `Assoc
             [ "role", `String "user"
@@ -124,7 +151,7 @@ let test_startup_observation_keeps_the_exact_existing_policy_deadline () =
       "total_turns", `Int 0; "proactive_count_total", `Int 0]) with
     | Ok meta -> meta | Error detail -> Alcotest.fail detail in
   let observe ~meta ~phase now_ts = Keeper_status_runtime.keeper_diagnostic_observation
-      ~meta ~phase ~history_items:[] ~now_ts in
+      ~meta ~lifecycle:(Option.bind phase (fun phase -> reading phase)) ~history_items:[] ~now_ts in
   let before = observe ~meta ~phase:(Some Keeper_state_machine.Running) 220.0 in
   Alcotest.(check bool) "the original inclusive startup boundary is preserved" true
     (member "quiet_reason" before.json = Some (`String "startup"));
@@ -150,6 +177,10 @@ let () =
     [ ( "keeper-owned diagnostic evidence"
       , [ Alcotest.test_case "startup observation retains its actual policy deadline" `Quick
             test_startup_observation_keeps_the_exact_existing_policy_deadline
+        ; Alcotest.test_case
+            "health follows the failure observation"
+            `Quick
+            test_health_follows_the_failure_observation
         ; Alcotest.test_case
             "proactive reason is not reclassified as error"
             `Quick

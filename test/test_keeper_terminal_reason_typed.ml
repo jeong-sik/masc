@@ -2176,14 +2176,24 @@ max-concurrent = 1
             keeper_name
             meta);
        latch_stale_provider_failure ();
+       check "heartbeat failure recorded before the turn succeeds"
+         (Masc.Keeper_registry.record_heartbeat_failure_exact
+            (registered_entry ()) ~consecutive:2);
        UTS.reset_turn_failures_for_stop_reason ~config ~updated_meta:meta (run_result ());
        let entry_after_success = registered_entry () in
        check
          "successful terminal turn clears stale provider failure reason"
          (entry_after_success.last_failure_reason = None);
        check
-         "successful terminal turn clears turn consecutive failures"
-         (entry_after_success.turn_consecutive_failures = 0);
+         "successful terminal turn clears the turn failure streak"
+         (entry_after_success.turn_failure_streak = None);
+       check
+         "successful terminal turn leaves the heartbeat failure in place"
+         (match entry_after_success.heartbeat_failure with
+          | Some { consecutive = 2; _ } -> true
+          | Some _ | None -> false);
+       check "recovered presence clears the heartbeat failure"
+         (Masc.Keeper_registry.clear_heartbeat_failure_exact entry_after_success);
        (* A resolved native session can complete without a Keeper restart.
           Exercise the real store transitions and Completed success owner;
           the completed provider result is synthetic, not a provider call. *)
@@ -2261,10 +2271,12 @@ max-concurrent = 1
        check "completed turn after recovery clears current failure"
          (entry_after_recovery.last_failure_reason = None);
        check "completed turn after recovery clears failure count"
-         (entry_after_recovery.turn_consecutive_failures = 0);
+         (entry_after_recovery.turn_failure_streak = None);
        Masc.Keeper_heartbeat_loop.refresh_failure_reason_after_turn
          ~registry_entry:entry_after_recovery
-         ~turn_fail_count:entry_after_recovery.turn_consecutive_failures;
+         ~turn_fail_count:
+           (Masc.Keeper_registry.get_turn_failures
+              ~base_path:config.base_path keeper_name);
        check "post-turn heartbeat refresh keeps the successful recovery clear"
          ((registered_entry ()).last_failure_reason = None);
        let public_after_recovery =

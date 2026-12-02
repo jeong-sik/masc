@@ -25,8 +25,8 @@ Set `remote_root` on a writable guest filesystem with enough free space for the
 record. See [SSH bootstrap](ssh-endpoints-runbook.md) for account and shim
 requirements.
 
-With `ENDPOINT_TOML` pointing to a file containing one
-`[exec.ssh.endpoints.<name>]` table, run:
+Set `ENDPOINT_TOML` to a file containing one
+`[exec.ssh.endpoints.<name>]` table.
 
 ```sh
 python3 scripts/keeper-first-turn-smoke.py \
@@ -71,8 +71,8 @@ node scripts/keeper-gondolin-workspace-smoke.mjs \
 Install the [BoxLite 0.16 Python SDK](https://github.com/boxlite-ai/boxlite/releases/tag/v0.16.0)
 in a dedicated environment with a matching host architecture and Python
 version. This SDK example installs a Python package, saves a disk snapshot,
-changes the workspace, then proves the snapshot restores both the original file
-and the installed package. The restore measurement includes stopping the box,
+changes the workspace and uninstalls the package, then proves the snapshot
+restores both. The restore measurement includes stopping the box,
 restoring its disk, restarting, and reading the result.
 
 ```sh
@@ -82,7 +82,8 @@ python3 scripts/keeper-boxlite-snapshot-smoke.py --output-dir "$PROOF_DIR"
 For a Keeper endpoint, [enable guest SSH and publish a loopback port](https://github.com/boxlite-ai/boxlite/blob/v0.16.0/docs/guides/ssh.md).
 Confirm the guest kernel passes the shim's preflight. BoxLite offers a local
 [custom-kernel option](https://github.com/boxlite-ai/boxlite/blob/v0.16.0/docs/guides/custom-kernel.md)
-in its CLI and selected SDKs.
+in its CLI and Rust, C, and Go SDKs. In the macOS arm64 v0.16.0 trial, the default
+guest kernel reported Landlock ABI 0 and MASC refused effectful calls.
 Use the same pinned identity for a restore of that endpoint. Enroll a
 separate identity for a clone that will run alongside it.
 
@@ -90,14 +91,15 @@ separate identity for a clone that will run alongside it.
 
 Use the [CubeSandbox bare-metal deployment guide](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/bare-metal-deploy.md)
 to prepare a Linux/KVM node and a ready template. ARM64 hosts need an
-available `/dev/kvm`; the x86-only PVM setup has its own prerequisites.
+available `/dev/kvm`. The x86-only PVM setup has its own prerequisites.
 The [Pi example](https://github.com/TencentCloud/CubeSandbox/tree/v0.8.0/examples/pi-agent-integration)
 sets up the agent against CubeSandbox's E2B API and reconnects to the same
 sandbox after `pause()`.
 
-With a ready Linux template and the E2B SDK pointed at the CubeSandbox API, run
-the lifecycle example. It pauses one guest and advances another, then checks the
-original guest's file, RAM-resident marker, and boot ID after resume.
+Set `E2B_API_URL` and `E2B_API_KEY` for the CubeSandbox deployment and use a
+ready Linux template. The lifecycle example checks that the service reports
+one guest as paused while the other advances, then checks the original
+guest's file, RAM-resident marker, and boot ID after resume.
 
 ```sh
 python3 scripts/keeper-cubesandbox-resume-smoke.py \

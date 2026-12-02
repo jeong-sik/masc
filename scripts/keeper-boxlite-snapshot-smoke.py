@@ -33,6 +33,7 @@ async def prove(image, output):
 
     runtime = boxlite.Boxlite(boxlite.Options(home_dir=str(output / 'state')))
     identity = None
+    failure = None
     try:
         start = time.monotonic()
         options = boxlite.BoxOptions(image=image, memory_mib=512, cpus=1, auto_remove=False)
@@ -53,7 +54,10 @@ async def prove(image, output):
         snapshot_ms = (time.monotonic() - start) * 1000
         await box.start()
         changed = await guest(
-            box, 'printf later-turn > /keeper-work/revision; sync; cat /keeper-work/revision')
+            box, 'printf later-turn > /keeper-work/revision; '
+                 'apk del py3-packaging >&2; '
+                 'python3 -c \'import importlib.util; assert importlib.util.find_spec("packaging") is None\'; '
+                 'sync; cat /keeper-work/revision')
         if changed != 'later-turn':
             raise RuntimeError('guest did not record the later modification')
         start = time.monotonic()
@@ -70,10 +74,17 @@ async def prove(image, output):
         return {'image': image, 'dependency': {'packaging': dependency}, 'restored_revision': 'first-turn',
                 'milliseconds': {'source_start_ms': start_ms, 'snapshot_ms': snapshot_ms,
                                  'restore_to_command_ms': ready_ms}}
+    except BaseException as error:
+        failure = error
+        raise
     finally:
         try:
             if identity is not None:
                 await runtime.remove(identity, force=True)
+        except Exception as error:
+            if failure is None:
+                raise
+            failure.add_note(f'BoxLite cleanup failed for {identity}: {error}')
         finally:
             runtime.close()
 

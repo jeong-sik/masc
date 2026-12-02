@@ -511,6 +511,31 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ${diffObs.kind === 'failed' && html`<div class="kn-notice kn-notice--err" role="alert">${activeWin} 메모리 Diff 조회 실패. ${diffObs.error.message}</div>`}
       ${(diffObs.kind === 'absent' || diffObs.kind === 'unreported') && html`<p role="status">서버에서 ${activeWin} 메모리 Diff를 확인할 수 없습니다.</p>`}
 
+      ${worldGraphLayout && worldBundles && worldParticipation && html`
+        <${MemoryGraphView}
+          primaryLayout=${worldGraphLayout}
+          scopeControls=${html`
+            <${WorldMemoryScopePanel}
+              scope=${graphScope}
+              onChange=${setGraphScope}
+              categories=${worldCategories}
+              bundles=${worldBundles.bundles}
+              keepers=${worldParticipation.keepers}
+              projection=${graphProjection}
+            />
+          `}
+          highlightedClaimIds=${graphProjection?.matched}
+          worldParticipants=${worldParticipation.byClaim}
+          pinnedClaimIds=${graphScope.pinned}
+          onTogglePinnedClaim=${(id: string) => setGraphScope((current) => {
+            const pinned = toggleWorldMemorySelection(current.pinned, id)
+            return { ...current, pinned, pinnedOnly: current.pinnedOnly && pinned.size > 0 }
+          })}
+          focusRequest=${focusClaimReq}
+          testIdPrefix="world-mg"
+        />
+      `}
+
       ${(world || diffData) && html`
         <div class="ov-kpis">
           ${world && html`
@@ -565,28 +590,6 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           emptyLabel="선택한 기간 내 메모리 변동 틱이 없습니다."
       />`}
 
-      ${worldGraphLayout && worldBundles && worldParticipation && html`
-        <${WorldMemoryScopePanel}
-          scope=${graphScope}
-          onChange=${setGraphScope}
-          categories=${worldCategories}
-          bundles=${worldBundles.bundles}
-          keepers=${worldParticipation.keepers}
-          projection=${graphProjection}
-        />
-        <${MemoryGraphView}
-          primaryLayout=${worldGraphLayout}
-          highlightedClaimIds=${graphProjection?.matched}
-          pinnedClaimIds=${graphScope.pinned}
-          onTogglePinnedClaim=${(id: string) => setGraphScope((current) => {
-            const pinned = toggleWorldMemorySelection(current.pinned, id)
-            return { ...current, pinned, pinnedOnly: current.pinnedOnly && pinned.size > 0 }
-          })}
-          focusRequest=${focusClaimReq}
-          testIdPrefix="world-mg"
-        />
-      `}
-
       ${world && html`
         <section class="kn-section" aria-label="World Briefing">
           <div class="kn-section-head">
@@ -635,6 +638,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             data=${world.claims}
             columns=${claimColumns}
             getRowId=${(r: WorldClaimRow) => r.claimId}
+            maxHeight="min(60svh, 34rem)"
             caption="World Memory Claims 목록"
             emptyLabel="기록된 World Claim이 없습니다."
           />

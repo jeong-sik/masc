@@ -206,6 +206,13 @@ export interface GraphNodeBox {
   readonly h: number
 }
 
+export interface GraphBounds {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
 export interface GraphEdgePath {
   readonly id: string
   readonly fromId: string
@@ -216,6 +223,7 @@ export interface GraphEdgePath {
   readonly dashed: boolean
   readonly tone: GraphTone
   readonly pathD: string
+  readonly pathBounds?: GraphBounds
   readonly labelX: number
   readonly labelY: number
 }
@@ -410,6 +418,7 @@ export function formatBasisLabel(basis: KeeperFactBasis): string {
 
 export function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox, horizontal = false): {
   readonly pathD: string
+  readonly pathBounds: GraphBounds
   readonly labelX: number
   readonly labelY: number
 } {
@@ -456,7 +465,14 @@ export function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox, horizontal = 
   const labelX = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2
   const labelY = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2
   const pathD = `M ${Math.round(x1)} ${Math.round(y1)} C ${Math.round(c1x)} ${Math.round(c1y)}, ${Math.round(c2x)} ${Math.round(c2y)}, ${Math.round(x2)} ${Math.round(y2)}`
-  return { pathD, labelX: Math.round(labelX), labelY: Math.round(labelY) }
+  // A Bézier curve lies inside the hull of its endpoints and control points.
+  const pathBounds = {
+    left: Math.round(Math.min(x1, c1x, c2x, x2)),
+    top: Math.round(Math.min(y1, c1y, c2y, y2)),
+    right: Math.round(Math.max(x1, c1x, c2x, x2)),
+    bottom: Math.round(Math.max(y1, c1y, c2y, y2)),
+  }
+  return { pathD, pathBounds, labelX: Math.round(labelX), labelY: Math.round(labelY) }
 }
 
 /**

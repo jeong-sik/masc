@@ -181,52 +181,87 @@ describe('MemoryGraphView', () => {
 
   it('keeps a selected memory centered when filtering moves it within unchanged graph bounds', async () => {
     const rootId = 'wf-root'
-    const conflictIds = Array.from({ length: 20 }, (_, index) => `wf-conflict-${index}`)
-    const successorIds = Array.from({ length: 30 }, (_, index) => `wf-successor-${index}`)
-    const claimIds = [rootId, ...successorIds]
-    const edge = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind']): WorldMemoryEdge => ({
-      fromFactId, toFactId, kind, reason: '', createdAt: null, createdSeq: null, actor: null,
+    const anchorIds = Array.from({ length: 7 }, (_, index) => `wf-anchor-${index}`)
+    const retainedIds = [...anchorIds, rootId, 'wf-successor']
+    const edge = (result: string, source: string): WorldMemoryEdge => ({
+      fromFactId: result, toFactId: source, kind: 'refines', reason: '',
+      createdAt: null, createdSeq: null, actor: null,
     })
     const input = {
-      claims: [...conflictIds, ...claimIds].map((claimId) => ({
+      claims: [...retainedIds, 'wf-before', 'wf-peer'].map((claimId) => ({
         claimId, claim: claimId === rootId ? 'Shared foundation' : claimId, category: 'fact',
         supportingKeepers: ['atlas'], stage: 'canonical', supportCount: 1, hasSourceBound: false,
         scope: 'workspace', facets: [], revision: 1,
       })),
       edges: [
-        ...conflictIds.slice(1).map((id, index) => edge(conflictIds[index]!, id, 'contradicts')),
-        ...successorIds.map((id) => edge(id, rootId, 'refines')),
+        ...anchorIds.slice(1).map((id, index) => edge(id, anchorIds[index]!)),
+        edge('wf-successor', rootId),
+        edge('wf-peer', 'wf-before'),
       ],
       activeConflicts: [],
     }
     const initialLayout = buildWorldSynthesisGraphLayout(input)
-    const filteredLayout = buildWorldSynthesisGraphLayout({ ...input, claimIds: new Set(claimIds) })
+    const filteredLayout = buildWorldSynthesisGraphLayout({ ...input, claimIds: new Set(retainedIds) })
     const before = layoutMemoryDependencies(initialLayout)
     const after = layoutMemoryDependencies(filteredLayout)
     expect([after.width, after.height]).toEqual([before.width, before.height])
     const beforeRoot = before.nodes.find((node) => node.rawId === rootId)!
     const afterRoot = after.nodes.find((node) => node.rawId === rootId)!
-    expect(afterRoot.y).toBeLessThan(beforeRoot.y)
+    expect(afterRoot.x).toBeLessThan(beforeRoot.x)
 
     const focusRequest = { rawId: rootId, seq: 1 }
     const selectedNode = () => container.querySelector<SVGGElement>('[data-testid="mg-node"][aria-pressed="true"]')
-    const screenY = (graphY: number) => {
+    const screenX = (graphX: number) => {
       const transform = selectedNode()?.parentElement?.getAttribute('transform') ?? ''
-      const camera = /^translate\([^,]+, ([^)]+)\) scale\(([^)]+)\)$/.exec(transform)
-      return Number(camera?.[1]) + graphY * Number(camera?.[2])
+      const camera = /^translate\(([^,]+), [^)]+\) scale\(([^)]+)\)$/.exec(transform)
+      return Number(camera?.[1]) + graphX * Number(camera?.[2])
     }
     render(html`<${MemoryGraphView} primaryLayout=${initialLayout} focusRequest=${focusRequest} />`, container)
     const viewBox = container.querySelector('[data-testid="mg-svg-canvas"]')?.getAttribute('viewBox')
-    const viewportCenterY = Number(viewBox?.split(' ').at(-1)) / 2
+    const viewportCenterX = Number(viewBox?.split(' ')[2]) / 2
     await vi.waitFor(() => {
       expect(selectedNode()?.getAttribute('aria-label')).toContain('Shared foundation')
-      expect(screenY(beforeRoot.y + beforeRoot.h / 2)).toBeCloseTo(viewportCenterY)
+      expect(screenX(beforeRoot.x + beforeRoot.w / 2)).toBeCloseTo(viewportCenterX)
     })
 
     render(html`<${MemoryGraphView} primaryLayout=${filteredLayout} focusRequest=${focusRequest} />`, container)
     await vi.waitFor(() => {
       expect(selectedNode()?.getAttribute('aria-label')).toContain('Shared foundation')
-      expect(screenY(afterRoot.y + afterRoot.h / 2)).toBeCloseTo(viewportCenterY)
+      expect(screenX(afterRoot.x + afterRoot.w / 2)).toBeCloseTo(viewportCenterX)
+    })
+  })
+
+  it('drills into a searched territory and exposes recorded shared contributors on its cards', async () => {
+    const chains = Array.from({ length: 3 }, (_, chain) =>
+      Array.from({ length: 5 }, (_, rank) => `wf-${chain}-${rank}`))
+    const primaryLayout = buildWorldSynthesisGraphLayout({
+      claims: chains.flat().map((claimId) => ({
+        claimId, claim: `Recorded ${claimId}`, category: 'fact', supportingKeepers: ['atlas'],
+        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      })),
+      edges: chains.flatMap((chain) => chain.slice(1).map((fromFactId, rank): WorldMemoryEdge => ({
+        fromFactId, toFactId: chain[rank]!, kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+      }))),
+      activeConflicts: [],
+    })
+    const worldParticipants = new Map([['wf-1-0', new Set(['atlas', 'support'])]])
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} worldParticipants=${worldParticipants} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-atlas-overview"]')).not.toBeNull())
+    const toolbar = [...container.querySelectorAll<HTMLButtonElement>('button')]
+    const openDirectory = toolbar.find(({ textContent }) => textContent?.trim() === '묶음 이동')!
+    openDirectory.click()
+    await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).not.toBeNull())
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    search.value = 'WF-1'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    const directory = container.querySelector('nav[aria-label="기억 묶음으로 이동"]')!
+    await vi.waitFor(() => expect(directory.querySelectorAll('button')).toHaveLength(1))
+    directory.querySelector('button')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-atlas-overview"]')).toBeNull()
+      const card = container.querySelector<SVGGElement>('[data-testid="mg-node"][aria-label*="Recorded wf-1-0"]')
+      expect(card?.getAttribute('aria-label')).toContain('Keeper 2명 공동 기여')
+      expect(card?.querySelector('.mg-atlas-contributors')).not.toBeNull()
     })
   })
 

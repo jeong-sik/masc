@@ -1221,7 +1221,7 @@ let classify_oauth_attempt_kind kind =
 
 type oauth_attempt_status = {
   kind : string;
-  expires_at : float option;
+  expires_in : float option;
   detail : string option;
 }
 
@@ -1231,7 +1231,7 @@ type oauth_login_result =
       provider_label : string;
       authorize_url : string;
       attempt_id : string;
-      expires_at : float option;
+      expires_in : float option;
     }
   | Oauth_login_direct of {
       provider : string;
@@ -1478,7 +1478,7 @@ let decode_oauth_attached_tools json =
 let decode_oauth_attempt_status json =
   let* _, body = unwrap_v2_or_raw json in
   let* kind = required_nonblank_string body "kind" in
-  let* expires_at = optional_finite_float body "expires_at" in
+  let* expires_in = optional_finite_float body "expires_in" in
   let detail =
     match optional_nonblank_string body "error" with
     | Ok (Some s) -> Some s
@@ -1487,7 +1487,7 @@ let decode_oauth_attempt_status json =
         | Ok v -> v
         | Error _ -> None)
   in
-  Ok { kind; expires_at; detail }
+  Ok { kind; expires_in; detail }
 
 let decode_oauth_login_result json =
   let* _, body = unwrap_v2_or_raw json in
@@ -1500,10 +1500,10 @@ let decode_oauth_login_result json =
   match optional_nonblank_string body "authorize_url" with
   | Ok (Some authorize_url) ->
       let* attempt_id = required_nonblank_string body "attempt_id" in
-      let* expires_at = optional_finite_float body "expires_at" in
+      let* expires_in = optional_finite_float body "expires_in" in
       Ok
         (Oauth_login_exchange
-           { provider; provider_label; authorize_url; attempt_id; expires_at })
+           { provider; provider_label; authorize_url; attempt_id; expires_in })
   | Ok None | Error _ ->
       let tool_count = int_or_0_kc body "tool_count" in
       let message =

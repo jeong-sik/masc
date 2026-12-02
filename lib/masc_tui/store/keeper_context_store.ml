@@ -141,9 +141,8 @@ type keeper_state = {
   oauth_auth_denied : bool;
   oauth_pending_login : Wire_keeper_context.oauth_login_result option;
   oauth_attempt_status : Wire_keeper_context.oauth_attempt_status option;
-  oauth_last_poll_ns : int64 option;
-  oauth_poll_started_ns : int64 option;
-  oauth_poll_consecutive_errors : int;
+  oauth_read_deadline_ns : int64 option;
+  oauth_status_read_errors : int;
   github_identity : Wire_keeper_context.github_identity_observation Observed.t;
   github_auth_denied : bool;
   github_login : github_login_session;
@@ -220,9 +219,8 @@ let empty_keeper_state =
     oauth_auth_denied = false;
     oauth_pending_login = None;
     oauth_attempt_status = None;
-    oauth_last_poll_ns = None;
-    oauth_poll_started_ns = None;
-    oauth_poll_consecutive_errors = 0;
+    oauth_read_deadline_ns = None;
+    oauth_status_read_errors = 0;
     github_identity = Observed.unreported;
     github_auth_denied = false;
     github_login = empty_github_login;
@@ -2496,9 +2494,8 @@ let set_oauth_pending_login ~keeper res t =
         oauth_pending_login = res;
         oauth_attempt_status =
           (match res with Some _ -> None | None -> ks.oauth_attempt_status);
-        oauth_last_poll_ns = None;
-        oauth_poll_started_ns = None;
-        oauth_poll_consecutive_errors = 0;
+        oauth_read_deadline_ns = None;
+        oauth_status_read_errors = 0;
       })
     t
 
@@ -2508,7 +2505,7 @@ let set_oauth_attempt_status ~keeper status t =
       {
         ks with
         oauth_attempt_status = status;
-        oauth_poll_consecutive_errors = 0;
+        oauth_status_read_errors = 0;
       })
     t
 
@@ -2520,110 +2517,73 @@ let is_oauth_attempt_settled kind =
   | Wire_keeper_context.Oauth_active | Wire_keeper_context.Oauth_other _ ->
       false
 
-let oauth_poll_interval_ns = 2_000_000_000L
-let oauth_poll_max_window_ns = 600_000_000_000L
-let oauth_poll_max_consecutive_errors = 5
+(* The server announces every change of a Keeper's login attempts except
+   the end of the consent window, so the attempt is read on that
+   announcement, after a reconnect that may have dropped one, at the window's
+   end, and again after a failed read. *)
+let oauth_status_retry_s = 2.0
+let oauth_status_max_read_errors = 5
 
-let mark_oauth_polled ~now ~keeper t =
-  let now_ns = Clock.Mono.to_ns now in
+let arm_oauth_read ~now ~keeper ~after_s t =
+  let due = Clock.Mono.after_s now (Float.max 0.0 after_s) in
   update_keeper ~keeper
-    (fun ks ->
-      {
-        ks with
-        oauth_last_poll_ns = Some now_ns;
-        oauth_poll_started_ns =
-          (match ks.oauth_poll_started_ns with
-          | Some _ as started -> started
-          | None -> Some now_ns);
-      })
+    (fun ks -> { ks with oauth_read_deadline_ns = Some (Clock.Mono.to_ns due) })
     t
 
-let record_oauth_poll_error ~keeper t =
-  update_keeper ~keeper
-    (fun ks ->
-      {
-        ks with
-        oauth_poll_consecutive_errors = ks.oauth_poll_consecutive_errors + 1;
-      })
-    t
+let record_oauth_read_error ~now ~keeper t =
+  let t =
+    update_keeper ~keeper
+      (fun ks -> { ks with oauth_status_read_errors = ks.oauth_status_read_errors + 1 })
+      t
+  in
+  arm_oauth_read ~now ~keeper ~after_s:oauth_status_retry_s t
 
-let is_oauth_exchange_pollable ~now_ns ?wall_unix (ks : keeper_state)
-    (expires_at : float option) =
-  let settled =
-    match ks.oauth_attempt_status with
-    | Some st -> is_oauth_attempt_settled st.kind
-    | None -> false
-  in
-  let errors_exhausted =
-    ks.oauth_poll_consecutive_errors >= oauth_poll_max_consecutive_errors
-  in
-  let window_exceeded =
-    match ks.oauth_poll_started_ns with
-    | Some started -> Int64.sub now_ns started >= oauth_poll_max_window_ns
-    | None -> false
-  in
-  let wall_expired =
-    match (expires_at, wall_unix) with
-    | Some exp, Some w when Float.is_finite exp && Float.is_finite w && w > 0.0
-      ->
-        w >= exp
-    | (Some _ | None), (Some _ | None) -> false
-  in
-  let confirmed_active =
-    match ks.oauth_attempt_status with
-    | Some st -> (
-        match Wire_keeper_context.classify_oauth_attempt_kind st.kind with
-        | Wire_keeper_context.Oauth_active ->
-            ks.oauth_poll_consecutive_errors = 0
-        | Wire_keeper_context.Oauth_completed
-        | Wire_keeper_context.Oauth_settled_other
-        | Wire_keeper_context.Oauth_other _ ->
-            false)
-    | None -> false
-  in
-  (* An admitted callback can publish after the consent deadline. A healthy
-     status read keeps following the server to its terminal receipt. *)
-  (not settled) && (not errors_exhausted)
-  && (confirmed_active || (not window_exceeded && not wall_expired))
+let oauth_reads_exhausted (ks : keeper_state) =
+  ks.oauth_status_read_errors >= oauth_status_max_read_errors
 
-let pending_oauth_polls ~now ?wall_unix t =
-  let now_ns = Clock.Mono.to_ns now in
+let pending_oauth_reads ?keeper t =
   String_map.fold
-    (fun keeper (ks : keeper_state) acc ->
+    (fun name (ks : keeper_state) acc ->
+      let named = Option.fold ~none:true ~some:(String.equal name) keeper in
       match ks.oauth_pending_login with
-      | Some (Wire_keeper_context.Oauth_login_exchange ex) ->
-          let due =
-            match ks.oauth_last_poll_ns with
-            | None -> true
-            | Some prev -> Int64.sub now_ns prev >= oauth_poll_interval_ns
-          in
-          if
-            due
-            && is_oauth_exchange_pollable ~now_ns ?wall_unix ks ex.expires_at
-          then (keeper, ex.provider, ex.attempt_id) :: acc
-          else acc
-      | Some (Wire_keeper_context.Oauth_login_direct _) | None -> acc)
+      | Some (Wire_keeper_context.Oauth_login_exchange ex) when named ->
+          (name, ex.provider, ex.attempt_id) :: acc
+      | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _) | None -> acc)
     t.by_keeper []
   |> List.rev
 
-let next_oauth_poll_deadline_ns ~now_ns ?wall_unix t =
+let take_due_oauth_reads ~now t =
+  let now_ns = Clock.Mono.to_ns now in
+  let due =
+    String_map.fold
+      (fun name (ks : keeper_state) acc ->
+        match (ks.oauth_pending_login, ks.oauth_read_deadline_ns) with
+        | Some (Wire_keeper_context.Oauth_login_exchange ex), Some deadline
+          when Int64.compare now_ns deadline >= 0 ->
+            (name, ex.provider, ex.attempt_id) :: acc
+        | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _), _
+        | None, _ -> acc)
+      t.by_keeper []
+    |> List.rev
+  in
+  let t =
+    List.fold_left
+      (fun t (keeper, _, _) ->
+        update_keeper ~keeper (fun ks -> { ks with oauth_read_deadline_ns = None }) t)
+      t due
+  in
+  (t, due)
+
+let next_oauth_read_deadline_ns t =
   String_map.fold
     (fun _keeper (ks : keeper_state) acc ->
-      match ks.oauth_pending_login with
-      | Some (Wire_keeper_context.Oauth_login_exchange ex) ->
-          if not (is_oauth_exchange_pollable ~now_ns ?wall_unix ks ex.expires_at)
-          then acc
-          else
-            let due_ns =
-              match ks.oauth_last_poll_ns with
-              | None -> now_ns
-              | Some prev -> Int64.add prev oauth_poll_interval_ns
-            in
-            Some
-              (match acc with
-              | None -> due_ns
-              | Some cur -> if Int64.compare due_ns cur < 0 then due_ns else cur)
-      | Some (Wire_keeper_context.Oauth_login_direct _) | None -> acc)
+      match (ks.oauth_pending_login, ks.oauth_read_deadline_ns) with
+      | Some (Wire_keeper_context.Oauth_login_exchange _), Some deadline ->
+          Some (match acc with
+            | None -> deadline
+            | Some cur -> if Int64.compare deadline cur < 0 then deadline else cur)
+      | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _), _
+      | None, _ -> acc)
     t.by_keeper None
 
 let apply_github_identity ~observed_at ~keeper obs t =
@@ -2730,9 +2690,8 @@ let clear_epoch_logins t =
           { ks with
             oauth_pending_login = None;
             oauth_attempt_status = None;
-            oauth_last_poll_ns = None;
-            oauth_poll_started_ns = None;
-            oauth_poll_consecutive_errors = 0;
+            oauth_read_deadline_ns = None;
+            oauth_status_read_errors = 0;
             github_login = { ks.github_login with running = false };
             tool_result_inflight = String_set.empty;
             operator_note = last_operator_note ks.operator_note;

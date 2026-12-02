@@ -372,8 +372,8 @@ let step_raw ~now (m : Model.t) = function
       apply_resize ~now (Model.clear_mouse_selection m) ~cols ~rows
   | Msg.Tick { wall_unix } ->
       (* Zero idle HTTP polling: ticks only record wall time, expire toasts,
-         update voice recording elapsed seconds, and advance active unsettled
-         keeper OAuth attempt polls on a bounded 2s cooldown. *)
+         update voice recording elapsed seconds, and read a pending Keeper
+         OAuth login whose deadline (consent window end or retry) passed. *)
       let wall_advanced =
         Float.is_finite wall_unix && wall_unix > m.freshness.last_wall_unix
       in
@@ -409,39 +409,19 @@ let step_raw ~now (m : Model.t) = function
         in
         if wall_advanced then Model.sync_effective_scorecard ~now m' else m'
       in
-      let due_oauth =
-        if
-          Rbac_policy.can_fetch_get next0.auth_session
-            (Cmd.Get_oauth_attempt_status
-               { keeper = ""; provider = ""; attempt_id = "" })
-        then
-          Keeper_context_store.pending_oauth_polls ~now ~wall_unix
-            next0.keeper_context
-        else []
+      let keeper_context, due_oauth =
+        Keeper_context_store.take_due_oauth_reads ~now next0.keeper_context
       in
-      (match due_oauth with
-      | [] -> (next0, [])
-      | _ :: _ ->
-          let keeper_context, poll_cmds =
-            List.fold_left
-              (fun (kc, acc) (keeper, provider, attempt_id) ->
-                let kc' =
-                  Keeper_context_store.mark_oauth_polled ~now ~keeper kc
-                in
-                let cmd =
-                  Cmd.Http_get
-                    {
-                      epoch = next0.epoch;
-                      req =
-                        Cmd.Get_oauth_attempt_status
-                          { keeper; provider; attempt_id };
-                    }
-                in
-                (kc', cmd :: acc))
-              (next0.keeper_context, [])
-              due_oauth
-          in
-          ({ next0 with keeper_context }, List.rev poll_cmds))
+      ( { next0 with keeper_context },
+        Rbac_policy.filter_cmds next0.auth_session
+          (List.map
+             (fun (keeper, provider, attempt_id) ->
+               Cmd.Http_get
+                 {
+                   epoch = next0.epoch;
+                   req = Cmd.Get_oauth_attempt_status { keeper; provider; attempt_id };
+                 })
+             due_oauth) )
   | Msg.Server_health_result { epoch; result } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else apply_server_health ~now m result

@@ -9639,7 +9639,7 @@ and execute_action ~now (m : Model.t) action =
               ( Model.with_toast ~now ~level:Model.Toast_info
                   (Say.make
                      ~ko:("OAuth 시도 상태 조회: " ^ ex.attempt_id)
-                     ~en:("Polling OAuth attempt: " ^ ex.attempt_id))
+                     ~en:("Reading OAuth attempt: " ^ ex.attempt_id))
                   m
               , [
                   Cmd.Http_get

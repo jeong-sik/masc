@@ -22820,7 +22820,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
            | _ -> false)
          (Cmd.flatten ask_done_cmds))
 
-let test_oauth_poll_lifecycle () =
+let test_oauth_read_lifecycle () =
   let now = Clock.Mono.of_ns 1_000_000_000L in
   let later = Clock.Mono.after_s now 2. in
   let keeper = "alpha" and provider = "linear" in
@@ -22831,9 +22831,9 @@ let test_oauth_poll_lifecycle () =
   let start attempt_id m =
     fst (reply ~at:now m (Msg.Reply_oauth_login { keeper; result =
       Ok (Wire_keeper_context.Oauth_login_exchange { provider; provider_label = "Linear";
-        authorize_url = "https://auth.example.org/approve"; attempt_id; expires_at = Some 105. }) }))
+        authorize_url = "https://auth.example.org/approve"; attempt_id; expires_in = Some 5. }) }))
   in
-  let poll ?(id = "one") ~at m result =
+  let answer ?(id = "one") ~at m result =
     reply ~at m (Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id = id; result })
   in
   let status kind =
@@ -22842,23 +22842,21 @@ let test_oauth_poll_lifecycle () =
     | Error reason -> Alcotest.fail reason
   in
   let deadline (m : Model.t) =
-    Keeper_context_store.next_oauth_poll_deadline_ns ~now_ns:(Clock.Mono.to_ns now) m.keeper_context
+    Keeper_context_store.next_oauth_read_deadline_ns m.keeper_context
   in
   let pending = start "one" initial in
-  let active, _ = poll ~at:now pending (status "awaiting_consent") in
-  let quiet, _ = poll ~at:later active (status "awaiting_consent") in
+  let active, _ = answer ~at:now pending (status "awaiting_consent") in
+  let quiet, _ = answer ~at:later active (status "awaiting_consent") in
   Alcotest.(check bool) "unchanged consent keeps the current toast deadline" true (active.toast = quiet.toast);
-  let admitted, _ = poll ~at:later quiet (status "callback_admitted") in
+  let admitted, _ = answer ~at:later quiet (status "callback_admitted") in
   Alcotest.(check bool) "callback admission is a new observation" true (quiet.toast <> admitted.toast);
-  List.iter (fun active ->
-    let limit = Clock.Mono.after_s now 601. in
-    let _, cmds = Update.step ~now:limit active (Msg.Tick { wall_unix = 701. }) in
-    Alcotest.(check bool) "a healthy login still reads the server outcome after consent expiry" true
-      (List.mem (Cmd.Http_get { epoch = active.epoch; req = Cmd.Get_oauth_attempt_status
-          { keeper; provider; attempt_id = "one" } }) (Cmd.flatten cmds)))
-    [ quiet; admitted ];
+  let limit = Clock.Mono.after_s now 5. in
+  let _, cmds = Update.step ~now:limit admitted (Msg.Tick { wall_unix = 105. }) in
+  Alcotest.(check bool) "the consent window's end reads an admitted login" true
+    (List.mem (Cmd.Http_get { epoch = admitted.epoch; req = Cmd.Get_oauth_attempt_status
+        { keeper; provider; attempt_id = "one" } }) (Cmd.flatten cmds));
   List.iter (fun kind ->
-    let stopped, cmds = poll ~at:later admitted (status kind) in
+    let stopped, cmds = answer ~at:later admitted (status kind) in
     Alcotest.(check (option int64)) kind None (deadline stopped);
     let expected =
       if String.equal kind "completed" then
@@ -22866,28 +22864,23 @@ let test_oauth_poll_lifecycle () =
       else []
     in
     Alcotest.(check bool) "only published credentials refresh attached tools" true (Cmd.flatten cmds = expected);
-    let late, cmds = poll ~at:later stopped (status "awaiting_consent") in
+    let late, cmds = answer ~at:later stopped (status "awaiting_consent") in
     Alcotest.(check bool) "settled attempt ignores a late reply" true
       (late.toast = stopped.toast && Cmd.flatten cmds = [] && deadline late = None))
     [ "unavailable"; "superseded"; "credential_publication_incomplete"; "failed"; "expired"; "completed" ];
   let outage = Error (Msg.Http_error { status = 503; body = "unavailable"; api_error = None }) in
-  let first, _ = poll ~at:now pending outage in
-  let repeated, _ = poll ~at:later first (Error (Msg.Transport Health.Stream_eof)) in
-  Alcotest.(check bool) "retryable reads stay live inside the server login window" true (Option.is_some (deadline repeated));
+  let first, _ = answer ~at:now pending outage in
+  let repeated, _ = answer ~at:later first (Error (Msg.Transport Health.Stream_eof)) in
+  Alcotest.(check bool) "a retryable failure reads again" true (Option.is_some (deadline repeated));
   Alcotest.(check int) "one incident for the outage" 1 (Incidents.count repeated.incidents);
   Alcotest.(check bool) "repeated transport errors preserve other notifications" true (first.toast = repeated.toast);
-  let recovered, _ = poll ~at:later repeated (status "awaiting_consent") in
-  let failed_again, _ = poll ~at:later recovered outage in
+  let recovered, _ = answer ~at:later repeated (status "awaiting_consent") in
+  let failed_again, _ = answer ~at:later recovered outage in
   Alcotest.(check int) "a recovered read separates outages" 2 (Incidents.count failed_again.incidents);
-  let expired, _ = Update.step ~now:(Clock.Mono.after_s now 5.) repeated
-    (Msg.Tick { wall_unix = 105. }) in
-  Alcotest.(check (option int64)) "the server-issued deadline halts automatic retry" None
-    (Keeper_context_store.next_oauth_poll_deadline_ns ~now_ns:(Clock.Mono.to_ns now)
-       ~wall_unix:105. expired.keeper_context);
-  let invalid, _ = poll ~at:now pending (Error (Msg.Decode_error "unknown OAuth status")) in
+  let invalid, _ = answer ~at:now pending (Error (Msg.Decode_error "unknown OAuth status")) in
   Alcotest.(check (option int64)) "a malformed status stops immediately" None (deadline invalid);
   let replacement = start "two" pending in
-  let late, cmds = poll ~at:later replacement (status "completed") in
+  let late, cmds = answer ~at:later replacement (status "completed") in
   Alcotest.(check bool) "a replaced attempt cannot complete the active login" true
     (late.toast = replacement.toast && Cmd.flatten cmds = [] && Option.is_some (deadline late));
   let reconnect, _ = Update.step ~now:later replacement (Msg.Server_start_result (Ok ())) in
@@ -22897,10 +22890,9 @@ let test_oauth_poll_lifecycle () =
   Alcotest.(check bool) "the preceding epoch cannot refresh tools" true
     (stale.toast = reconnect.toast && Cmd.flatten cmds = [])
 
-let test_oauth_auto_open_input_and_tick_poll () =
+let test_oauth_auto_open_input_and_event_reads () =
   let t0 = Clock.Mono.of_ns 10_000_000_000L in
   let t1 = Clock.Mono.after_s t0 1.0 in
-  let t3 = Clock.Mono.after_s t0 2.5 in
   let t10 = Clock.Mono.after_s t0 10.0 in
   (* 1. Wire contracts: ANSI-safe URL/code extraction & exact 2-field login input *)
   Alcotest.(check (option string)) "extract_https_url strips ANSI and trailing punct"
@@ -23124,12 +23116,36 @@ let test_oauth_auto_open_input_and_tick_poll () =
   Alcotest.(check bool) "terminal setup login receipt auto-closes open input modal"
     true
     (Option.is_none m_term.inline_modal && Option.is_none m_term.nav.overlay);
-  (* 4. Keeper OAuth exchange auto-opens authorize_url & ticks poll every 2s until settled *)
+  (* 4. A Keeper OAuth exchange opens authorize_url and reads the attempt
+     once; afterwards only an announcement, a lossy reconnect, the consent
+     deadline or a retry after a failed read reads it again. *)
   let _, idle_tick_cmds =
     Update.step ~now:t0 m0 (Msg.Tick { wall_unix = 100.0 })
   in
-  Alcotest.(check int) "idle Tick emits zero HTTP polling commands" 0
+  Alcotest.(check int) "idle Tick emits zero HTTP commands" 0
     (List.length (Cmd.flatten idle_tick_cmds));
+  let attempt_read =
+    Cmd.Http_get
+      {
+        epoch = m0.epoch;
+        req =
+          Cmd.Get_oauth_attempt_status
+            { keeper = "keeper-a"; provider = "github"; attempt_id = "att-7" };
+      }
+  in
+  let reads cmds =
+    List.length (List.filter (fun cmd -> cmd = attempt_read) (Cmd.flatten cmds))
+  in
+  let attempt_reply ~at (m : Model.t) result =
+    Update.step ~now:at m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_oauth_attempt_status
+               { keeper = "keeper-a"; provider = "github"; attempt_id = "att-7"; result };
+         })
+  in
   let m_oauth, oauth_cmds =
     Update.step ~now:t0 m0
       (Msg.Http_reply
@@ -23148,7 +23164,7 @@ let test_oauth_auto_open_input_and_tick_poll () =
                           authorize_url =
                             "https://github.com/login/oauth/authorize?state=s1";
                           attempt_id = "att-7";
-                          expires_at = None;
+                          expires_in = Some 600.0;
                         });
                };
          })
@@ -23162,69 +23178,78 @@ let test_oauth_auto_open_input_and_tick_poll () =
              true
          | _ -> false)
        (Cmd.flatten oauth_cmds));
-  let m_poll1, poll1_cmds =
-    Update.step ~now:t0 m_oauth (Msg.Tick { wall_unix = 101.0 })
+  Alcotest.(check int) "the answer reads the attempt once" 1 (reads oauth_cmds);
+  Alcotest.(check (option int64)) "the consent window's end is the next read"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t0 600.0)))
+    (Keeper_context_store.next_oauth_read_deadline_ns m_oauth.keeper_context);
+  let _, quiet_cmds =
+    Update.step ~now:t10 m_oauth (Msg.Tick { wall_unix = 110.0 })
   in
-  Alcotest.(check bool) "first Tick emits Get_oauth_attempt_status" true
-    (List.exists
-       (function
-         | Cmd.Http_get
-             {
-               req =
-                 Cmd.Get_oauth_attempt_status
-                   {
-                     keeper = "keeper-a";
-                     provider = "github";
-                     attempt_id = "att-7";
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       (Cmd.flatten poll1_cmds));
-  let m_poll_cool, cool_cmds =
-    Update.step ~now:t1 m_poll1 (Msg.Tick { wall_unix = 102.0 })
+  Alcotest.(check int) "a Tick before the deadline reads nothing" 0 (reads quiet_cmds);
+  let delivery dataset =
+    Msg.Sse_event
+      {
+        epoch = m_oauth.epoch;
+        event =
+          Msg.Sse_observer_delivery
+            {
+              cursor = Some 11;
+              decoded = Wire_observer.Event (Wire_observer.Dataset_changed dataset);
+            };
+      }
   in
-  Alcotest.(check int) "Tick within 2s cooldown emits no duplicate poll" 0
-    (List.length (Cmd.flatten cool_cmds));
-  let m_poll2, poll2_cmds =
-    Update.step ~now:t3 m_poll_cool (Msg.Tick { wall_unix = 104.0 })
+  let _, other_cmds =
+    Update.step ~now:t1 m_oauth
+      (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-b")))
   in
-  Alcotest.(check bool) "Tick after 2s cooldown polls attempt status again" true
-    (List.exists
-       (function
-         | Cmd.Http_get
-             {
-               req =
-                 Cmd.Get_oauth_attempt_status
-                   {
-                     keeper = "keeper-a";
-                     provider = "github";
-                     attempt_id = "att-7";
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       (Cmd.flatten poll2_cmds));
-  let m_settled, settled_cmds =
-    Update.step ~now:t3 m_poll2
-      (Msg.Http_reply
+  Alcotest.(check int) "another Keeper's announcement reads nothing" 0 (reads other_cmds);
+  let _, named_cmds =
+    Update.step ~now:t1 m_oauth
+      (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))
+  in
+  Alcotest.(check int) "this Keeper's announcement reads the attempt" 1 (reads named_cmds);
+  let reconnect replay =
+    Update.step ~now:t1 m_oauth
+      (Msg.Sse_event
          {
-           epoch = m_poll2.epoch;
-           reply =
-             Msg.Reply_oauth_attempt_status
+           epoch = m_oauth.epoch;
+           event =
+             Msg.Sse_observer_handshake
                {
-                 keeper = "keeper-a"; provider = "github"; attempt_id = "att-7";
-                 result =
-                   Ok
-                     {
-                       kind = "completed";
-                       expires_at = None;
-                       detail = None;
-                     };
+                 handshake = { instance_id = "observer-1"; replay };
+                 identity = None;
+                 needs_cold_resync = false;
                };
          })
+  in
+  Alcotest.(check int) "a stream resumed from its cursor lost nothing" 0
+    (reads (snd (reconnect Resumed)));
+  Alcotest.(check int) "a fresh stream may have lost the announcement" 1
+    (reads (snd (reconnect Fresh)));
+  let m_awaiting, _ =
+    attempt_reply ~at:t1 m_oauth
+      (Ok { kind = "awaiting_consent"; expires_in = Some 30.0; detail = None })
+  in
+  Alcotest.(check (option int64)) "an awaiting answer moves the deadline to its seconds left"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 30.0)))
+    (Keeper_context_store.next_oauth_read_deadline_ns m_awaiting.keeper_context);
+  let m_admitted, _ =
+    attempt_reply ~at:t1 m_awaiting
+      (Ok { kind = "callback_admitted"; expires_in = None; detail = None })
+  in
+  Alcotest.(check (option int64)) "an answer without seconds keeps the deadline"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 30.0)))
+    (Keeper_context_store.next_oauth_read_deadline_ns m_admitted.keeper_context);
+  let at_deadline = Clock.Mono.after_s t1 30.0 in
+  let m_due, due_cmds =
+    Update.step ~now:at_deadline m_admitted (Msg.Tick { wall_unix = 131.0 })
+  in
+  Alcotest.(check int) "the deadline reads the attempt once" 1 (reads due_cmds);
+  Alcotest.(check (option int64)) "and is spent" None
+    (Keeper_context_store.next_oauth_read_deadline_ns m_due.keeper_context);
+  let m_settled, settled_cmds =
+    attempt_reply ~at:at_deadline m_due
+      (Ok { kind = "completed"; expires_in = None; detail = None })
   in
   Alcotest.(check bool) "completed attempt refreshes attached tools" true
     (List.exists
@@ -23235,105 +23260,39 @@ let test_oauth_auto_open_input_and_tick_poll () =
          | _ -> false)
        (Cmd.flatten settled_cmds));
   let _, after_settled_cmds =
-    Update.step ~now:t10 m_settled (Msg.Tick { wall_unix = 110.0 })
+    Update.step ~now:at_deadline m_settled
+      (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))
   in
-  Alcotest.(check int) "settled attempt stops Tick auto-polling (0 Hz)" 0
-    (List.length (Cmd.flatten after_settled_cmds));
-  Alcotest.(check (option int64)) "settled attempt clears OAuth tick deadline" None
-    (Keeper_context_store.next_oauth_poll_deadline_ns
-       ~now_ns:(Clock.Mono.to_ns t10) m_settled.keeper_context);
-  (* All server terminal kinds settle immediately (0 Hz) *)
+  Alcotest.(check int) "a settled login is not read again" 0 (reads after_settled_cmds);
   List.iter
     (fun kind ->
       Alcotest.(check bool) ("settled terminal kind: " ^ kind) true
         (Keeper_context_store.is_oauth_attempt_settled kind))
     [ "unavailable"; "superseded"; "credential_publication_incomplete" ];
-  (* Wall-clock expires_at cap halts polling *)
-  let m_exp, _ =
-    Update.step ~now:t0 m0
-      (Msg.Http_reply
-         {
-           epoch = m0.epoch;
-           reply =
-             Msg.Reply_oauth_login
-               {
-                 keeper = "keeper-a";
-                 result =
-                   Ok
-                     (Wire_keeper_context.Oauth_login_exchange
-                        {
-                          provider = "github";
-                          provider_label = "GitHub";
-                          authorize_url = "https://github.com/login/oauth/authorize";
-                          attempt_id = "att-exp";
-                          expires_at = Some 500.0;
-                        });
-               };
-         })
-  in
-  let _, exp_cmds =
-    Update.step ~now:t10 m_exp (Msg.Tick { wall_unix = 501.0 })
-  in
-  Alcotest.(check int) "expired expires_at stops Tick polling" 0
-    (List.length (Cmd.flatten exp_cmds));
-  Alcotest.(check (option int64)) "expired expires_at clears deadline" None
-    (Keeper_context_store.next_oauth_poll_deadline_ns
-       ~now_ns:(Clock.Mono.to_ns t10) ~wall_unix:501.0 m_exp.keeper_context);
-  (* 5 consecutive 5xx poll errors cap retries to preserve 0 Hz idle *)
+  (* A failed read is retried after a short wait; five in a row give up. *)
+  let outage = Error (Msg.Http_error { status = 502; body = "bad gateway"; api_error = None }) in
+  let m_retry, _ = attempt_reply ~at:t1 m_oauth outage in
+  Alcotest.(check (option int64)) "a failed read sets a retry"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
+    (Keeper_context_store.next_oauth_read_deadline_ns m_retry.keeper_context);
   let m_5xx =
-    let rec fail_n n m =
-      if n <= 0 then m
-      else
-        let m', _ =
-          Update.step ~now:t3 m
-            (Msg.Http_reply
-               {
-                 epoch = m.epoch;
-                 reply =
-                   Msg.Reply_oauth_attempt_status
-                     {
-                       keeper = "keeper-a"; provider = "github"; attempt_id = "att-7";
-                       result =
-                         Error
-                           (Msg.Http_error
-                              { status = 502; body = "bad gateway"; api_error = None });
-                     };
-               })
-        in
-        fail_n (n - 1) m'
-    in
-    fail_n 5 m_poll2
+    let rec fail_n n m = if n <= 0 then m else fail_n (n - 1) (fst (attempt_reply ~at:t1 m outage)) in
+    fail_n 4 m_retry
   in
+  Alcotest.(check (option int64)) "five failed reads in a row give the login up" None
+    (Keeper_context_store.next_oauth_read_deadline_ns m_5xx.keeper_context);
   let _, after_5xx_cmds =
-    Update.step ~now:t10 m_5xx (Msg.Tick { wall_unix = 112.0 })
+    Update.step ~now:t1 m_5xx
+      (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))
   in
-  Alcotest.(check int) "5 consecutive 5xx errors halt Tick auto-polling" 0
-    (List.length (Cmd.flatten after_5xx_cmds));
-  Alcotest.(check (option int64)) "5 consecutive 5xx errors clear OAuth deadline" None
-    (Keeper_context_store.next_oauth_poll_deadline_ns
-       ~now_ns:(Clock.Mono.to_ns t10) m_5xx.keeper_context);
-  (* 404 attempt status error also clears pending poll to avoid infinite retries *)
+  Alcotest.(check int) "a given-up login is not read on an announcement" 0
+    (reads after_5xx_cmds);
   let m_err404, _ =
-    Update.step ~now:t3 m_poll2
-      (Msg.Http_reply
-         {
-           epoch = m_poll2.epoch;
-           reply =
-             Msg.Reply_oauth_attempt_status
-               {
-                 keeper = "keeper-a"; provider = "github"; attempt_id = "att-7";
-                 result =
-                   Error
-                     (Msg.Http_error
-                        { status = 404; body = "not found"; api_error = None });
-               };
-         })
+    attempt_reply ~at:t1 m_oauth
+      (Error (Msg.Http_error { status = 404; body = "not found"; api_error = None }))
   in
-  let _, after_404_cmds =
-    Update.step ~now:t10 m_err404 (Msg.Tick { wall_unix = 111.0 })
-  in
-  Alcotest.(check int) "404 attempt error halts Tick auto-polling" 0
-    (List.length (Cmd.flatten after_404_cmds));
+  Alcotest.(check (option int64)) "a 404 gives the login up at once" None
+    (Keeper_context_store.next_oauth_read_deadline_ns m_err404.keeper_context);
   (* 5. Github_login_chunk auto-opens first device_url once *)
   let m_gh1, gh1_cmds =
     Update.step ~now:t0 m0
@@ -29281,10 +29240,10 @@ let () =
       ( "oauth_auto_open_and_tick_poll"
       , [
           Alcotest.test_case
-            "setup login URL/input_ready, keeper OAuth auto-open & bounded Tick poll, GitHub device auto-open"
-            `Quick test_oauth_auto_open_input_and_tick_poll;
+            "setup login URL/input_ready, keeper OAuth auto-open & reads on change, GitHub device auto-open"
+            `Quick test_oauth_auto_open_input_and_event_reads;
           Alcotest.test_case "attempt ownership, terminal receipts and bounded retry"
-            `Quick test_oauth_poll_lifecycle;
+            `Quick test_oauth_read_lifecycle;
         ] );
       ("Board recovery", [Alcotest.test_case "recover the viewed keeper and exact quarantine generation" `Quick test_keeper_board_quarantine_recovery]);
       ("exact chat lookup", [Alcotest.test_case "retain and dismiss scoped absent operations" `Quick test_exact_operation_absence_recovery]);

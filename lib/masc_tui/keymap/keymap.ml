@@ -960,7 +960,7 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Poll_account_login ~key_display:"L"
         ~hint_label:(Say.make ~ko:"로그인 확인" ~en:"Poll Login")
-        ~help_desc:(Say.make ~ko:"키퍼 생명주기 모달 / 진행 중인 계정·OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Poll in-flight account or OAuth login status")
+        ~help_desc:(Say.make ~ko:"키퍼 생명주기 모달 / 진행 중인 계정·OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Read in-flight account or OAuth login status")
         ~footer_priority:0 (bare_char 'L');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Copy_hash ~key_display:"H"

@@ -669,7 +669,7 @@ let armed_expiry_deadline_ns (m : Model.t) : int64 option =
   in
   earliest_opt stop_dl quit_dl
 
-let should_emit_tick ~oauth_poll_deadline_ns ~now_ns ~last_voice_tick_ns
+let should_emit_tick ~oauth_read_deadline_ns ~now_ns ~last_voice_tick_ns
     ~toast_expires_ns ~arm_expires_ns ~voice_recording =
   let toast_expired =
     match toast_expires_ns with
@@ -700,12 +700,12 @@ let should_emit_tick ~oauth_poll_deadline_ns ~now_ns ~last_voice_tick_ns
       else (false, Some next_due)
   in
   let oauth_due =
-    match oauth_poll_deadline_ns with
+    match oauth_read_deadline_ns with
     | Some due -> Int64.compare now_ns due >= 0
     | None -> false
   in
   let oauth_deadline =
-    match oauth_poll_deadline_ns with
+    match oauth_read_deadline_ns with
     | Some due when Int64.compare now_ns due < 0 -> Some due
     | Some _ | None -> None
   in
@@ -1729,14 +1729,13 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                       false
                 in
                 let wall_now = Unix.gettimeofday () in
-                let oauth_poll_deadline_ns =
-                  Keeper_context_store.next_oauth_poll_deadline_ns
-                    ~now_ns:now_after_ns ~wall_unix:wall_now
+                let oauth_read_deadline_ns =
+                  Keeper_context_store.next_oauth_read_deadline_ns
                     !model.keeper_context
                 in
                 let arm_expires_ns = armed_expiry_deadline_ns !model in
                 let emit_tick, extra =
-                  should_emit_tick ~oauth_poll_deadline_ns ~now_ns:now_after_ns
+                  should_emit_tick ~oauth_read_deadline_ns ~now_ns:now_after_ns
                     ~last_voice_tick_ns:!last_voice_tick_ns ~toast_expires_ns
                     ~arm_expires_ns ~voice_recording
                 in
@@ -1764,14 +1763,13 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                         !model.toast
                     in
                     let post_oauth_deadline =
-                      Keeper_context_store.next_oauth_poll_deadline_ns
-                        ~now_ns:now_after_ns ~wall_unix:wall_now
+                      Keeper_context_store.next_oauth_read_deadline_ns
                         !model.keeper_context
                     in
                     let post_arm_expires = armed_expiry_deadline_ns !model in
                     let _, next_extra =
                       should_emit_tick
-                        ~oauth_poll_deadline_ns:post_oauth_deadline
+                        ~oauth_read_deadline_ns:post_oauth_deadline
                         ~now_ns:now_after_ns
                         ~last_voice_tick_ns:!last_voice_tick_ns
                         ~toast_expires_ns:post_toast_expires

@@ -41,6 +41,8 @@ type dataset_invalidation =
   | Dataset_gate
   | Dataset_keepers
   | Dataset_lane_addons
+  | Dataset_keeper_oauth_attempts of string option
+      (** A Keeper's OAuth login attempts changed; [None] names no Keeper. *)
   | Dataset_other of string
 
 type agent_core_kind =

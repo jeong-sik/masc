@@ -281,7 +281,6 @@ let start ?transports ?register ~clock ~(config : Workspace.config) ~keeper ~pro
         ; "provider_label", `String provider.Provider.label
         ; "authorize_url", `String started.Session.authorize_url
         ; "attempt_id", `String started.Session.attempt_id
-        ; "expires_at", `Float (now +. login_window_sec)
         ; "expires_in", `Float login_window_sec
         ])
 ;;
@@ -538,8 +537,7 @@ let attempt_status_json ~base_path ~now ~keeper ~provider_id ~attempt_id =
       ~now ~keeper ~provider_id ~attempt_id with
     | None -> ["kind", `String "unavailable"]
     | Some (Awaiting_consent expires_at) ->
-        ["kind", `String "awaiting_consent"; "expires_at", `Float expires_at;
-         "expires_in", `Float (expires_at -. now)]
+        ["kind", `String "awaiting_consent"; "expires_in", `Float (expires_at -. now)]
     | Some Callback_admitted -> ["kind", `String "callback_admitted"]
     | Some (Completed completion) -> ["kind", `String "completed";
         "credential_publication", `String "published";

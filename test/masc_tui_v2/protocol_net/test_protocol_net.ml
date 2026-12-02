@@ -7460,9 +7460,10 @@ let test_wave3_live_wire_codecs () =
   let ost =
     expect_ok "decode_oauth_attempt_status"
       (Wire_keeper_context.decode_oauth_attempt_status
-         (parse_json {|{ "kind": "pending", "expires_at": 1795254600.0 }|}))
+         (parse_json {|{ "kind": "awaiting_consent", "expires_in": 590.0 }|}))
   in
-  Alcotest.(check string) "oauth attempt kind" "pending" ost.kind;
+  Alcotest.(check string) "oauth attempt kind" "awaiting_consent" ost.kind;
+  Alcotest.(check (option (float 0.))) "seconds of consent left" (Some 590.0) ost.expires_in;
   let ghi =
     expect_ok "decode_github_identity (live host_process_credential_only)"
       (Wire_keeper_context.decode_github_identity

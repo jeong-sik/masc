@@ -147,9 +147,10 @@ type keeper_state = {
   oauth_auth_denied : bool;
   oauth_pending_login : Wire_keeper_context.oauth_login_result option;
   oauth_attempt_status : Wire_keeper_context.oauth_attempt_status option;
-  oauth_last_poll_ns : int64 option;
-  oauth_poll_started_ns : int64 option;
-  oauth_poll_consecutive_errors : int;
+  oauth_read_deadline_ns : int64 option;
+      (** When to read a pending login without an announcement: the end of
+          the consent window, or a retry after a failed read. *)
+  oauth_status_read_errors : int;
   github_identity : Wire_keeper_context.github_identity_observation Observed.t;
   github_auth_denied : bool;
   github_login : github_login_session;
@@ -607,19 +608,30 @@ val set_oauth_pending_login :
 val set_oauth_attempt_status :
   keeper:string -> Wire_keeper_context.oauth_attempt_status option -> t -> t
 val is_oauth_attempt_settled : string -> bool
-val mark_oauth_polled : now:Clock.Mono.t -> keeper:string -> t -> t
-val record_oauth_poll_error : keeper:string -> t -> t
-(** Count a transient OAuth status poll error; polling stops after 5
-    consecutive errors to preserve 0 Hz idle on persistent server failures. *)
-val pending_oauth_polls :
-  now:Clock.Mono.t -> ?wall_unix:float -> t -> (string * string * string) list
-(** [(keeper, provider, attempt_id)] triples with an active unsettled OAuth
-    exchange whose poll cooldown (>= 2s) has elapsed and which has not reached
-    its expiry, monotonic window cap, or consecutive-error limit. Empty when idle. *)
-val next_oauth_poll_deadline_ns :
-  now_ns:int64 -> ?wall_unix:float -> t -> int64 option
-(** Earliest monotonic nanosecond deadline for the next active OAuth status
-    poll, or [None] when no keeper has a pollable unsettled OAuth exchange (0 Hz). *)
+val arm_oauth_read : now:Clock.Mono.t -> keeper:string -> after_s:float -> t -> t
+(** Read the Keeper's pending login [after_s] seconds from [now] unless an
+    announcement reads it first. The server does not announce the end of the
+    consent window, so its [expires_in] is waited out here. *)
+
+val record_oauth_read_error : now:Clock.Mono.t -> keeper:string -> t -> t
+(** Count a failed read and read again after a short wait. *)
+
+val oauth_reads_exhausted : keeper_state -> bool
+(** Five reads in a row have failed; the login is given up. *)
+
+val pending_oauth_reads : ?keeper:string -> t -> (string * string * string) list
+(** [(keeper, provider, attempt_id)] of every pending login, or of [keeper]'s:
+    what an announcement or a reconnect makes worth reading. *)
+
+val take_due_oauth_reads :
+  now:Clock.Mono.t -> t -> t * (string * string * string) list
+(** The pending logins whose read deadline has passed, with those deadlines
+    cleared. *)
+
+val next_oauth_read_deadline_ns : t -> int64 option
+(** The earliest read deadline of a pending login, or [None]. No deadline
+    means no wakeup. *)
+
 val apply_github_identity :
   observed_at:Clock.Mono.t ->
   keeper:string ->

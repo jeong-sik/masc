@@ -3643,7 +3643,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   (* App.should_emit_tick: idle stays 0 Hz; active OAuth poll deadline wakes on time *)
   let t0 = 5_000_000_000L in
   let due_idle, dl_idle =
-    App.should_emit_tick ~oauth_poll_deadline_ns:None ~now_ns:t0
+    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t0
       ~last_voice_tick_ns:0L ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:false
   in
@@ -3651,7 +3651,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   Alcotest.(check (option int64)) "idle oauth deadline stays 0 Hz" None dl_idle;
   let future_dl = Int64.add t0 2_000_000_000L in
   let due_wait, dl_wait =
-    App.should_emit_tick ~oauth_poll_deadline_ns:(Some future_dl) ~now_ns:t0
+    App.should_emit_tick ~oauth_read_deadline_ns:(Some future_dl) ~now_ns:t0
       ~last_voice_tick_ns:0L ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:false
   in
@@ -3660,7 +3660,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   Alcotest.(check (option int64)) "future oauth deadline scheduled"
     (Some future_dl) dl_wait;
   let due_now, dl_now =
-    App.should_emit_tick ~oauth_poll_deadline_ns:(Some t0) ~now_ns:t0
+    App.should_emit_tick ~oauth_read_deadline_ns:(Some t0) ~now_ns:t0
       ~last_voice_tick_ns:0L ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:false
   in
@@ -3703,7 +3703,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
   (* P1-5: Voice recording ticks strictly at 100ms cadence; idle stays 0 Hz. *)
   let t0 = 1_000_000_000L in
   let emit_idle, dl_idle =
-    App.should_emit_tick ~oauth_poll_deadline_ns:None ~now_ns:t0
+    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t0
       ~last_voice_tick_ns:0L ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:false
   in
@@ -3711,7 +3711,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
   Alcotest.(check (option int64)) "idle has no deadline (0 Hz)" None dl_idle;
   let t_33ms = Int64.add t0 33_333_333L in
   let emit_33, dl_33 =
-    App.should_emit_tick ~oauth_poll_deadline_ns:None ~now_ns:t_33ms
+    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t_33ms
       ~last_voice_tick_ns:t0 ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:true
   in
@@ -3721,7 +3721,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
     dl_33;
   let t_100ms = Int64.add t0 App.voice_tick_interval_ns in
   let emit_100, dl_100 =
-    App.should_emit_tick ~oauth_poll_deadline_ns:None ~now_ns:t_100ms
+    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t_100ms
       ~last_voice_tick_ns:t0 ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:true
   in
@@ -3747,7 +3747,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
     (App.armed_expiry_deadline_ns m_stop_armed);
   let longer_toast = Int64.add t0 7_000_000_000L in
   let emit_arm_before, dl_arm_before =
-    App.should_emit_tick ~oauth_poll_deadline_ns:None ~now_ns:t_100ms
+    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t_100ms
       ~last_voice_tick_ns:0L ~toast_expires_ns:(Some longer_toast)
       ~arm_expires_ns:(Some expected_stop_dl) ~voice_recording:false
   in
@@ -3756,7 +3756,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
     "arm deadline wins over later 7s toast deadline" (Some expected_stop_dl)
     dl_arm_before;
   let emit_arm_at, dl_arm_at =
-    App.should_emit_tick ~oauth_poll_deadline_ns:None ~now_ns:expected_stop_dl
+    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:expected_stop_dl
       ~last_voice_tick_ns:0L ~toast_expires_ns:(Some longer_toast)
       ~arm_expires_ns:(Some expected_stop_dl) ~voice_recording:false
   in

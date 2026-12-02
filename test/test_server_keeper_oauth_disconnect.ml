@@ -724,8 +724,7 @@ let test_a_login_gives_the_seconds_left_to_consent () =
   in
   let window = number answer "expires_in" in
   check bool "the window is open" true (window > 0.);
-  check (float 0.) "it ends where expires_at says"
-    (number answer "expires_at") (started_at +. window);
+  check bool "no time on this server's clock is given" true (member answer "expires_at" = None);
   let status now =
     Server_keeper_oauth.attempt_status_json ~base_path ~now ~keeper ~provider_id:"linear" ~attempt_id
   in
@@ -734,6 +733,7 @@ let test_a_login_gives_the_seconds_left_to_consent () =
     (member waiting "kind" = Some (`String "awaiting_consent"));
   check (float 0.) "with the seconds left counted from the read" (window -. 10.)
     (number waiting "expires_in");
+  check bool "and no time on this server's clock" true (member waiting "expires_at" = None);
   check bool "and once they have passed it has expired" true
     (member (status (started_at +. window)) "kind" = Some (`String "expired"))
 ;;

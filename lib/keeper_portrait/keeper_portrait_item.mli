@@ -3,7 +3,7 @@
     Membership comes from {!Keeper_portrait_look}'s slot types. These values
     describe an accessory; they carry no ownership or purchase authority. *)
 
-type slot = Face | Neck | Head | Hand | Base
+type slot = Face | Neck | Head | Hand | Base | Back
 
 type t = private
   | Face_item of Keeper_portrait_look.face_item
@@ -11,6 +11,7 @@ type t = private
   | Head_item of Keeper_portrait_look.head_item
   | Hand_item of Keeper_portrait_look.hand_item
   | Base_item of Keeper_portrait_look.base_item
+  | Back_item of Keeper_portrait_look.back_item
 
 val all : t list
 (** Every nonempty item, ordered by slot and the renderer's declaration order.

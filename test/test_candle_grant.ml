@@ -431,7 +431,7 @@ let test_grant_invalid_history () =
     let overspend : E.t =
       { at
       ; body =
-          E.Purchased { keeper = "alpha"; item = item "glasses"; amount_milli = 99999 }
+          E.Purchased { keeper = "alpha"; item = item "glasses"; amount_milli = 99999; equipped = false }
       }
     in
     (match Candle_ledger.update ~base_path (fun _ -> Ok ([ policy; overspend ], ())) with

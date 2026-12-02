@@ -232,6 +232,7 @@ let medal_bottom g = scarf_band_centre g +. medal_drop +. medal_radius
 let neck_bottom g (e : equipment) =
   match e.neck with
   | Scarf -> scarf_bottom g
+  | Pearl_collar -> scarf_band_centre g +. 0.045
   | Bow_tie -> bow_tie_bottom g
   | Medal -> medal_bottom g
   | Bare_neck -> wax_bottom
@@ -561,6 +562,56 @@ let quill_field g x y =
   let shaft = taper x y (cx -. 0.02) (cy +. 0.15) (cx +. 0.07) (cy -. 0.21) 0.014 0.006 in
   Float.min feather (Float.min shaft (quill_nib_field g x y))
 
+(* Each pearl follows the lower arc of the collar. *)
+let pearl_collar_field g x y =
+  let spacing = g.w *. 0.31 in
+  let bead = Float.max (-3.0) (Float.min 3.0 (Float.round (x /. spacing))) in
+  circle x y (bead *. spacing)
+    (neck_band_centre g -. (bead *. bead *. 0.005)) 0.045
+
+let beret_parts g x y =
+  let band = rounded_box x y 0.0 (g.top +. 0.075) 0.18 0.030 0.018 in
+  let felt = ellipse x y (-0.035) (g.top +. 0.015) 0.235 0.074 (-0.17) in
+  (band, felt)
+
+let sprout_field g x y =
+  let cx = -.g.w *. 0.52 and cy = g.top +. 0.01 in
+  let stem = taper x y cx cy (cx +. 0.015) (cy -. 0.12) 0.016 0.010 in
+  let left = ellipse x y (cx -. 0.046) (cy -. 0.105) 0.074 0.038 0.6 in
+  let right = ellipse x y (cx +. 0.066) (cy -. 0.148) 0.083 0.041 (-0.72) in
+  Float.min stem (Float.min left right)
+
+let lantern_glass x y = rounded_box x y 0.0 0.012 0.074 0.082 0.023
+
+let lantern_field x y =
+  let handle = ring x y 0.0 (-0.108) 0.056 0.062 0.014 in
+  let hood = taper x y 0.0 (-0.095) 0.0 (-0.12) 0.105 0.036 in
+  let foot = rounded_box x y 0.0 0.110 0.091 0.026 0.014 in
+  Float.min (lantern_glass x y) (Float.min handle (Float.min hood foot))
+
+let hourglass_glass x y =
+  (* Two bowls meet at their narrow ends. *)
+  Float.abs x -. (0.014 +. (Float.abs y *. 0.69))
+
+let hourglass_field x y =
+  let rims = rounded_box x (Float.abs y) 0.0 0.131 0.116 0.024 0.012 in
+  Float.min rims (Float.max (hourglass_glass x y) (Float.abs y -. 0.12))
+
+(* The back pieces show on either side of the wax. The satchel is slung
+   to the left so a held object on the right cannot cover it. *)
+let back_field (e : equipment) g x y =
+  let side = Float.abs x -. g.w and dy = y -. g.centre_y in
+  match e.back with
+  | Bare_back -> Float.infinity
+  | Leaf_wings -> ellipse side dy 0.065 (-0.055) 0.09 0.25 0.68
+  | Moth_wings ->
+      Float.min (ellipse side dy 0.082 (-0.095) 0.137 0.196 0.64)
+        (ellipse side dy 0.076 0.12 0.112 0.115 (-0.4))
+  | Satchel ->
+      let cx = -.g.w -. 0.049 in
+      let bag = rounded_box x dy cx 0.105 0.122 0.117 0.030 in
+      Float.min bag (ring x dy cx (-0.012) 0.077 0.105 0.019)
+
 (* A beard: strands hanging from the jaw, with a mustache above the mouth.
    Separate strokes, not one filled oval: a solid oval whose top edge sits on
    the mouth line covers the mouth and reads as a mask at the sizes the TUI
@@ -638,6 +689,9 @@ type paint =
   | Plaster_strip
   | Patch
   | Freckle
+  | Leaf
+  | Pearl
+  | Amber_glass
 
 let paint_index = function
   | Outside -> 0
@@ -673,6 +727,9 @@ let paint_index = function
   | Plaster_strip -> 30
   | Patch -> 31
   | Freckle -> 32
+  | Leaf -> 33
+  | Pearl -> 34
+  | Amber_glass -> 35
 
 (* Soft marks and highlights sit on a part without an ink line round them. *)
 let quiet = function
@@ -680,7 +737,7 @@ let quiet = function
   | Outside | Wax | Wax_drip | Flame | Flame_core | Horn | Dish_metal _ | Eye | Mouth | Tooth | Frame | Lens
   | Beard_hair | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal
   | Beanie_felt | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib
-  | Plaster_strip | Patch ->
+  | Plaster_strip | Patch | Leaf | Pearl | Amber_glass ->
       false
 
 (* Parts that give light keep their colour in the shade band. *)
@@ -689,7 +746,7 @@ let emissive = function
   | Outside | Wax | Wax_drip | Horn | Dish_metal _ | Eye | Blush | Mouth | Tooth | Frame | Lens | Beard_hair
   | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal | Beanie_felt
   | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib | Plaster_strip | Patch
-  | Freckle ->
+  | Freckle | Leaf | Pearl | Amber_glass ->
       false
 
 let outside = function
@@ -697,7 +754,7 @@ let outside = function
   | Wax | Wax_drip | Flame | Flame_core | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens
   | Beard_hair | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal
   | Beanie_felt | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib
-  | Plaster_strip | Patch | Freckle ->
+  | Plaster_strip | Patch | Freckle | Leaf | Pearl | Amber_glass ->
       false
 
 (* The flame and its core are one light; no line between them. *)
@@ -706,7 +763,7 @@ let flame_part = function
   | Outside | Wax | Wax_drip | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens | Beard_hair
   | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal | Beanie_felt
   | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib | Plaster_strip | Patch
-  | Freckle ->
+  | Freckle | Leaf | Pearl | Amber_glass ->
       false
 
 let eye_offset = 0.19
@@ -804,7 +861,7 @@ let skin_mark (e : equipment) g x y =
       if List.exists (fun (cx, cy) -> circle x y cx cy (freckle_radius *. s) < 0.0) (freckle_centre_list g)
       then Some Freckle
       else None
-  | Bare_face | Glasses | Shades | Eye_patch | Beard -> None
+  | Bare_face | Glasses | Shades | Eye_patch | Beard | Monocle -> None
 
 (* Items worn over the face. *)
 let face_overlay (e : equipment) g x y =
@@ -823,6 +880,12 @@ let face_overlay (e : equipment) g x y =
       if circle x y (eye_offset *. s) g.fy (0.085 *. s) < 0.0 || taper x y (-.g.w) (g.fy -. 0.12) g.w (g.fy -. 0.02) 0.012 0.012 < 0.0
       then Some Patch
       else None
+  | Monocle ->
+      let cx = eye_offset *. s in
+      let rim = Float.abs (circle x y cx g.fy (0.101 *. s)) -. 0.019 in
+      let chain = taper x y (cx +. (0.088 *. s)) (g.fy +. 0.038)
+          (g.w -. 0.024) (g.fy +. 0.18) 0.012 0.008 in
+      if Float.min rim chain < 0.0 then Some Crown_metal else None
   | Beard -> if beard_field g x y < 0.0 then Some Beard_hair else None
   | Bare_face | Plaster | Freckles -> None
 
@@ -831,12 +894,14 @@ let neck_field (e : equipment) g x y =
   | Scarf -> scarf_field g x y
   | Bow_tie -> bow_tie_field g x y
   | Medal -> medal_field g x y
+  | Pearl_collar -> pearl_collar_field g x y
   | Bare_neck -> Float.infinity
 
 (* The paint for whatever is worn at the neck. [Bare_neck] never reaches here:
    its field is infinite, so no sample is inside it. *)
 let neck_paint (e : equipment) g x y =
   match e.neck with
+  | Pearl_collar -> Pearl
   | Scarf -> Scarf_cloth
   | Bow_tie -> if bow_tie_knot_field g x y < 0.0 then Bow_tie_knot else Bow_tie_wing
   | Medal -> if medal_disc_field g x y < 0.0 then Medal_metal else Medal_ribbon
@@ -847,22 +912,26 @@ let head_field (e : equipment) g x y =
   | Bow -> Float.min (bow_field g x y) (bow_knot g x y)
   | Crown -> crown_field g x y
   | Beanie -> beanie_field g x y
+  | Beret -> let band, felt = beret_parts g x y in Float.min band felt
+  | Sprout -> sprout_field g x y
   | Bare_head -> Float.infinity
 
 (* The paint for whatever is worn on the head. [Bare_head] never reaches here:
    its field is infinite, so no sample is inside it. *)
-let head_paint (e : equipment) =
+let head_paint (e : equipment) g x y =
   match e.head with
   | Bow -> Bow_ribbon
   | Crown -> Crown_metal
   | Beanie -> Beanie_felt
+  | Beret -> if fst (beret_parts g x y) < 0.0 then Book_spine else Scarf_cloth
+  | Sprout -> Leaf
   | Bare_head -> Outside
 
 let face_field (e : equipment) g x y =
   match e.face with
   | Beard -> beard_field g x y
   | Glasses -> temples g x y
-  | Bare_face | Shades | Eye_patch | Plaster | Freckles -> Float.infinity
+  | Bare_face | Shades | Eye_patch | Plaster | Freckles | Monocle -> Float.infinity
 
 let base_field (e : equipment) g x y = match e.base with Dish _ -> dish_field g x y | No_dish -> Float.infinity
 
@@ -874,6 +943,12 @@ let hand_field (e : equipment) g x y =
   | Book -> book_field g x y
   | Mug -> mug_field g x y
   | Quill -> quill_field g x y
+  | Lantern ->
+      let cx, cy = hand_centre g in
+      lantern_field (x -. cx) (y -. cy)
+  | Hourglass ->
+      let cx, cy = hand_centre g in
+      hourglass_field (x -. cx) (y -. cy)
 
 (* The paint for whatever is held. [Empty_hand] never reaches here: its field
    is infinite, so no sample is inside it. *)
@@ -886,6 +961,30 @@ let hand_paint (e : equipment) g x y =
       else Book_cover
   | Mug -> if mug_rim_field g x y < 0.0 then Mug_rim else Mug_ceramic
   | Quill -> if quill_nib_field g x y < 0.0 then Quill_nib else Quill_feather
+
+  | Lantern ->
+      let cx, cy = hand_centre g in
+      let dx = x -. cx and dy = y -. cy in
+      if lantern_glass dx dy < 0.0 then (if Float.abs dx < 0.025 then Flame_core else Amber_glass)
+      else Medal_metal
+  | Hourglass ->
+      let cx, cy = hand_centre g in
+      let dx = Float.abs (x -. cx) and dy = y -. cy in
+      if Float.abs dy >= 0.11 then Book_spine
+      else if dy > 0.06 -. (dx *. 0.40) || (dy < -0.022 && dy > -0.085) then Medal_metal
+      else Mug_rim
+
+let back_paint (e : equipment) g x y =
+  let dx = Float.abs x -. g.w and dy = y -. g.centre_y in
+  match e.back with
+  | Bare_back -> Outside
+  | Leaf_wings ->
+      if Float.abs (dx +. (dy *. 0.78) -. 0.04) < 0.014 then Pearl else Leaf
+  | Moth_wings ->
+      if ellipse dx dy 0.14 (-0.14) 0.042 0.059 0.6 < 0.0 then Pearl
+      else if dy > 0.044 then Beanie_felt else Bow_ribbon
+  | Satchel ->
+      if dy >= 0.04 && dy < 0.11 then Book_spine else Beard_hair
 
 (* Samples outside the candle's reach are this far from it: any positive
    distance reads as backdrop, and no part is ever that close to the box. *)
@@ -936,15 +1035,18 @@ let sample (b : body) (e : equipment) ~dish g x y =
     let face_d = face_field e g x y in
     let base_d = base_field e g x y in
     let hand_d = hand_field e g x y in
-    let silhouette =
+    let back_d = back_field e g x y in
+    let foreground =
       Float.min
         (Float.min (Float.min wax_d drip_d) (Float.min flame_d horn_d))
         (Float.min (Float.min neck_d head_d) (Float.min face_d (Float.min base_d hand_d)))
     in
+    let silhouette = Float.min foreground back_d in
     let paint =
       if silhouette >= 0.0 then Outside
+      else if foreground >= 0.0 then back_paint e g x y
       else if flame_d < 0.0 then if flame_core b g x y < 0.0 then Flame_core else Flame
-      else if head_d < 0.0 then head_paint e
+      else if head_d < 0.0 then head_paint e g x y
       else if hand_d < 0.0 then hand_paint e g x y
       else
         match face_overlay e g x y with
@@ -988,7 +1090,9 @@ let horn_rgb = function
   | Bone -> rgb 240 230 210
   | Blossom -> rgb 236 120 150
 
-let dish_rgb = function Gilt -> rgb 214 176 96 | Silver -> rgb 186 190 204 | Oak -> rgb 150 104 66
+let dish_rgb = function
+  | Gilt -> rgb 214 176 96 | Silver -> rgb 186 190 204 | Oak -> rgb 150 104 66
+  | Jade_stone -> rgb 78 179 157 | Porcelain -> rgb 238 231 215
 
 (* Drips are the wax a shade deeper. *)
 let drip_share = 0.93
@@ -1026,6 +1130,32 @@ let hls_to_rgb h l s =
 
 let backdrop_colour (b : body) = hls_to_rgb b.backdrop_hue backdrop_lightness backdrop_saturation
 
+(* The same name-derived hue fixes both the sky colour and the positions of
+   its lights. Place them on the outer flanks to keep the face unobstructed. *)
+let backdrop_sampler (b : body) =
+  let radius = backdrop_share *. view_half in
+  let sky = backdrop_colour b in
+  let rim = hls_to_rgb b.backdrop_hue 0.49 0.38 in
+  let light = hls_to_rgb b.backdrop_hue 0.77 0.43 in
+  let phase = Float.sin (2.0 *. Float.pi *. b.backdrop_hue) in
+  let rim_start = (radius -. 0.023) *. (radius -. 0.023) in
+  let stars =
+    [ (-0.63, -0.31 +. (phase *. 0.14), 0.055);
+      (-0.48, -0.57 -. (phase *. 0.07), 0.025);
+      (0.61, -0.42 -. (phase *. 0.13), 0.043);
+      (0.72, -0.19 +. (phase *. 0.06), 0.025) ]
+  in
+  fun x y ->
+    let dy = y -. view_centre_y in
+    let r2 = (x *. x) +. (dy *. dy) in
+    if r2 >= radius *. radius then None
+    else if r2 > rim_start then Some rim
+    else if y < 0.0 && Float.abs x > 0.44 &&
+      List.exists (fun (cx, cy, size) ->
+        Float.abs (x -. cx) +. (0.64 *. Float.abs (y -. cy)) < size) stars
+    then Some light
+    else Some sky
+
 let paint_colour (b : body) = function
   | Outside -> backdrop_colour b
   | Wax -> wax_colour b.wax
@@ -1060,6 +1190,9 @@ let paint_colour (b : body) = function
   | Plaster_strip -> rgb 246 220 180
   | Patch -> rgb 40 36 44
   | Freckle -> rgb 150 96 80
+  | Leaf -> rgb 110 190 119
+  | Pearl -> rgb 232 240 220
+  | Amber_glass -> rgb 237 153 68
 
 type palette = {
   wax_rgb : rgb;
@@ -1137,8 +1270,7 @@ let render_with ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n 
   let at i j = paints.((max 0 (min (grid - 1) j) * grid) + max 0 (min (grid - 1) i)) in
   let dist i j = distance.((max 0 (min (grid - 1) j) * grid) + max 0 (min (grid - 1) i)) in
   let outline = outline_pixels *. 2.0 *. frame.half /. float_of_int n in
-  let backdrop_r = backdrop_share *. view_half in
-  let backdrop = backdrop_colour b in
+  let backdrop_at = backdrop_sampler b in
   let ink = ink_rgb b in
   let lx, ly, lz = light in
   let meets p q = paint_index q <> paint_index p && (not (outside q)) && (not (quiet q)) && not (flame_part p && flame_part q) in
@@ -1154,11 +1286,11 @@ let render_with ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n 
     match part with
     | Outside ->
         let x = x_of i and y = y_of j in
-        if Float.hypot x (y -. view_centre_y) < backdrop_r then Some backdrop else None
+        backdrop_at x y
     | Wax | Wax_drip | Flame | Flame_core | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens
     | Beard_hair | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal
     | Beanie_felt | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim
-    | Quill_feather | Quill_nib | Plaster_strip | Patch | Freckle ->
+    | Quill_feather | Quill_nib | Plaster_strip | Patch | Freckle | Leaf | Pearl | Amber_glass ->
         let d = dist i j in
         if d > -.outline || boundary i j part then Some ink
         else

@@ -93,7 +93,8 @@ val candle_ledger_json :
   base_path:string ->
   unit ->
   (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** Projection for [GET /api/v1/candle/ledger]. *)
+(** [keeper] scopes balances and recent wallet events before [limit]. Event
+    sequence numbers, supply, diagnostics and the total count remain global. *)
 
 val config_schema_json :
   ?now:float ->

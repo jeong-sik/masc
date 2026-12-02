@@ -3,7 +3,7 @@
     The look has two layers. The {!body} is the keeper itself -- wax, flame,
     horns, face -- and comes from the keeper's name, so the same name always
     gives the same candle and nothing has to be stored. The {!equipment} is
-    what the candle wears, one item per slot (face, neck, head, hand, base);
+    what the candle wears, one item per slot (face, neck, head, hand, base, back);
     {!equipment_of_name} gives a keeper its starting item from the name as
     well, and later work can equip other items without changing the body. *)
 
@@ -54,12 +54,14 @@ type body = private {
   backdrop_hue : float;  (** hue of the round backdrop, in [0, 1) *)
 }
 
-type face_item = Bare_face | Glasses | Shades | Eye_patch | Plaster | Freckles | Beard
-type neck_item = Bare_neck | Scarf | Bow_tie | Medal
-type head_item = Bare_head | Bow | Crown | Beanie
-type hand_item = Empty_hand | Book | Mug | Quill
-type dish = Gilt | Silver | Oak
+type face_item = Bare_face | Glasses | Shades | Eye_patch | Plaster | Freckles | Beard | Monocle
+type neck_item = Bare_neck | Scarf | Bow_tie | Medal | Pearl_collar
+type head_item = Bare_head | Bow | Crown | Beanie | Beret | Sprout
+type hand_item = Empty_hand | Book | Mug | Quill | Lantern | Hourglass
+type dish = Gilt | Silver | Oak | Jade_stone | Porcelain
 type base_item = No_dish | Dish of dish
+
+type back_item = Bare_back | Leaf_wings | Moth_wings | Satchel
 
 type equipment = {
   face : face_item;
@@ -67,6 +69,7 @@ type equipment = {
   head : head_item;
   hand : hand_item;
   base : base_item;
+  back : back_item;
 }
 
 val bare : equipment
@@ -149,13 +152,13 @@ val flame_weight : flame -> int
 
 val starting_equipment : equipment list
 (** What {!equipment_of_name} picks from (before the dish, which is picked
-    from {!all_base_items} on its own): a few bare sets and one set per item a
-    face, neck, head or hand can hold. *)
+    separately): a stable set of starter pieces. The rest of the wardrobe
+    is available through the catalog. *)
 
 (** Every constructor, in declaration order, generated from the type
     declarations by [ppx_enumerate], so a new constructor is listed without
     being added by hand. Generation picks wax, horns, horn colours, eyes,
-    mouths and dishes from these lists directly; flames through
+    and mouths from these lists directly; flames through
     {!flame_weight}; worn items through {!starting_equipment}. *)
 
 val all_wax : wax list
@@ -169,3 +172,4 @@ val all_neck_items : neck_item list
 val all_head_items : head_item list
 val all_hand_items : hand_item list
 val all_base_items : base_item list
+val all_back_items : back_item list

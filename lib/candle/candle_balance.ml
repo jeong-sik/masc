@@ -242,7 +242,7 @@ let credit state ~at (payment : Candle_payment.t) =
     add state payment.allocations)
 ;;
 
-let purchase state ~at ~keeper ~item ~amount_milli =
+let buy_for_inventory state ~at ~keeper ~item ~amount_milli =
   let* () = match state.half_life with None -> Error Missing_half_life | Some _ -> Ok () in
   let* state = stamp state ~at in
   let* state = advance_keeper state ~at ~keeper in
@@ -374,6 +374,11 @@ let equip state ~keeper ~slot ~choice =
     | Candle_event.Item _ -> (slot, choice) :: remaining in
   Ok {state with selections = Names.add keeper choices state.selections}
 
+let purchase ?(wear = false) state ~at ~keeper ~item ~amount_milli =
+  let* state = buy_for_inventory state ~at ~keeper ~item ~amount_milli in
+  if wear then equip state ~keeper ~slot:(Keeper_portrait_item.slot item) ~choice:(Candle_event.Item item)
+  else Ok state
+
 let replay_uncached events =
   List.fold_left
     (fun result (event : Candle_event.t) ->
@@ -383,7 +388,7 @@ let replay_uncached events =
          | Candle_event.Paid payment -> credit state ~at:event.at payment
          | Candle_event.Equipped e -> equip state ~keeper:e.keeper ~slot:e.slot ~choice:e.choice
          | Candle_event.Purchased p ->
-           purchase state ~at:event.at ~keeper:p.keeper ~item:p.item ~amount_milli:p.amount_milli
+           purchase ~wear:p.equipped state ~at:event.at ~keeper:p.keeper ~item:p.item ~amount_milli:p.amount_milli
          | Candle_event.Granted g ->
            grant state ~at:event.at ~keeper:g.keeper ~amount_milli:g.amount_milli ~reason:g.reason
          | Candle_event.Gifted g ->

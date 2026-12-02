@@ -1,6 +1,6 @@
 (** Read-only Item account projection for an authenticated TUI or dashboard.
     The selected Keeper comes from the URL; this route never buys or equips.
-    Ready account, catalog and [account_revision] come from one current Candle
+    Ready account, equipped portrait, catalog and [account_revision] come from one current Candle
     view. Off carries a null revision; Disabled carries the same reason and
     revision as the roster observation. Ledger/time failures remain 503. *)
 

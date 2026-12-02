@@ -294,11 +294,11 @@ crown = 0
     match event.body with Candle_event.Half_life_set _ -> false | _ -> true) in
   check bool "relevant new credit invalidates the old revision" false (initial = revision at1 (events @ own));
   let crown = match Keeper_portrait_item.of_id "crown" with Some item -> item | None -> fail "crown missing" in
-  let bought = events @ [{Candle_event.at=at1;body=Purchased {keeper;item=crown;amount_milli=0}}] in
+  let bought = events @ [{Candle_event.at=at1;body=Purchased {keeper;item=crown;amount_milli=0; equipped = false}}] in
   check bool "free purchase invalidates despite no debit" false (initial = revision at1 bought);
   let equipped = bought @ [{Candle_event.at=at1;body=Equipped {keeper;slot=Keeper_portrait_item.Head;choice=Item crown}}] in
   check bool "equipment fact invalidates unchanged money/ownership" false (revision at1 bought = revision at1 equipped);
-  let other_equipped = events @ other @ [{Candle_event.at=at1;body=Purchased {keeper="other-keeper";item=crown;amount_milli=0}};
+  let other_equipped = events @ other @ [{Candle_event.at=at1;body=Purchased {keeper="other-keeper";item=crown;amount_milli=0; equipped = false}};
     {Candle_event.at=at1;body=Equipped {keeper="other-keeper";slot=Keeper_portrait_item.Head;choice=Item crown}}] in
   check string "unrelated purchase/equipment do not invalidate this account" initial (revision at1 other_equipped);
   let boundary = events @ [{Candle_event.at=at1;body=Half_life_set (Candle_decay.Hours 2)}] in
@@ -984,7 +984,7 @@ beanie = %d
      check string "Item view status is ready" "ready" (account_json |> member "status" |> to_string);
      check string "Item view reads credited balance" "1000"
        (account_json |> member "balance_milli" |> to_string);
-     check int "Item view reads full catalog" 18
+     check int "Item view reads full catalog" (List.length Keeper_portrait_item.all)
        (account_json |> member "catalog" |> to_list |> List.length);
      check int "Item view starts without purchases" 0
        (account_json |> member "owned_items" |> to_list |> List.length));

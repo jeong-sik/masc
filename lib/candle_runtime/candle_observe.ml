@@ -56,7 +56,6 @@ type touched =
   | Every_keeper
   | Keepers of string list
 
-(* The same Keepers [event_is_relevant_to_keeper] answers true for, listed. *)
 let event_touches (event : Candle_event.t) =
   match event.body with
   | Candle_event.Half_life_set _ -> Every_keeper

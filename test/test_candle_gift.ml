@@ -176,8 +176,8 @@ let test_balance_item_moves_ownership () =
   let owned_state =
     state
       [ { at; body = E.Granted { keeper = "alpha"; amount_milli = 2000; reason = "seed" } }
-      ; { at; body = E.Purchased { keeper = "alpha"; item = crown; amount_milli = 700 } }
-      ; { at; body = E.Purchased { keeper = "alpha"; item = glasses; amount_milli = 400 } }
+      ; { at; body = E.Purchased { keeper = "alpha"; item = crown; amount_milli = 700; equipped = false } }
+      ; { at; body = E.Purchased { keeper = "alpha"; item = glasses; amount_milli = 400; equipped = false } }
       ]
   in
   let after =
@@ -208,8 +208,8 @@ let test_balance_item_unequips_only_the_gift () =
   let equipped_state =
     state
       [ { at; body = E.Granted { keeper = "alpha"; amount_milli = 2000; reason = "seed" } }
-      ; { at; body = E.Purchased { keeper = "alpha"; item = crown; amount_milli = 700 } }
-      ; { at; body = E.Purchased { keeper = "alpha"; item = glasses; amount_milli = 400 } }
+      ; { at; body = E.Purchased { keeper = "alpha"; item = crown; amount_milli = 700; equipped = false } }
+      ; { at; body = E.Purchased { keeper = "alpha"; item = glasses; amount_milli = 400; equipped = false } }
       ; { at
         ; body =
             E.Equipped

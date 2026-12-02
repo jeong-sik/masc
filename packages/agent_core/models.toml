@@ -1246,55 +1246,6 @@ supports_image_input = false
 supports_native_streaming = true
 
 [[models]]
-model_id = "kimi-k2.6"
-provider_name = "ollama_cloud"
-base = "ollama_cloud"
-max_context_tokens = 262144
-supports_tools = true
-supports_tool_choice = false
-supports_reasoning = true
-# This row once declared Ollama's native think toggle, which the /v1 wire
-# cannot encode (2026-08-15, closes #28749). A live probe of this row on
-# 2026-08-04 returned message keys ['role','content','reasoning'].
-reasoning_streaming_format = "delta:reasoning"
-# Kimi K2 docs ask for reasoning content to be replayed: required on tool
-# turns, recommended on all turns. That is Moonshot's own API rule. This row
-# rides Ollama's /v1 wire, where the boundary is the one the deepseek-v4-pro
-# row above states: the active tool-call sequence, not every prior turn. This
-# value keeps the reasoning of the latest user turn's tool calls, so the model
-# still sees what it just called inside a turn (#31424), and drops the
-# thinking of completed turns. The kimi-k3 row on this provider does the same.
-reasoning_replay = "latest_user_turn_tool_calls"
-supports_response_format_json = true
-supports_multimodal_inputs = true
-supports_image_input = true
-modality_priority = "visual_first"
-supports_native_streaming = true
-# OpenAI-compatible /v1 transport does not guarantee schema-shaped output.
-supports_structured_output = false
-
-[[models]]
-model_id = "kimi-k2.7-code"
-provider_name = "ollama_cloud"
-base = "ollama_cloud"
-max_context_tokens = 262144
-supports_tools = true
-supports_tool_choice = false
-supports_reasoning = true
-# Same correction as kimi-k2.6 above; confirmed by a live probe of the
-# kimi-k2.7-code row on 2026-08-04, same field shape.
-reasoning_streaming_format = "delta:reasoning"
-# Kimi K2.7-code docs: Preserved Thinking is always-on (keep reasoning_content of
-# every historical assistant message) and thinking cannot be disabled.
-reasoning_replay = "preserve_always"
-supports_multimodal_inputs = true
-supports_image_input = true
-modality_priority = "visual_first"
-supports_native_streaming = true
-# OpenAI-compatible /v1 transport does not guarantee schema-shaped output.
-supports_structured_output = false
-
-[[models]]
 model_id = "minimax-m2.7"
 provider_name = "ollama_cloud"
 base = "ollama_cloud"
@@ -2044,102 +1995,6 @@ cache_write_multiplier = 1.0
 cache_read_multiplier = 1.0
 
 [[models]]
-model_id = "glm-4.7-flashx"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.07
-output_per_million = 0.4
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.14285714285714285
-
-[[models]]
-model_id = "glm-4.7-flash"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.0
-output_per_million = 0.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 1.0
-
-[[models]]
-model_id = "glm-4.5-x"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 2.2
-output_per_million = 8.9
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.20454545454545455
-
-[[models]]
-model_id = "glm-4.5-airx"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 1.1
-output_per_million = 4.5
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.2
-
-[[models]]
-model_id = "glm-4.5-air"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 96000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.2
-output_per_million = 1.1
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.15
-
-[[models]]
-model_id = "glm-4.5-flash"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 96000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.0
-output_per_million = 0.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 1.0
-
-[[models]]
 model_id = "glm-5-code"
 base = "glm"
 max_context_tokens = 128000
@@ -2171,105 +2026,6 @@ output_per_million = 3.2
 cache_write_multiplier = 1.0
 cache_read_multiplier = 0.2
 
-[[models]]
-model_id = "glm-4.6"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.6
-output_per_million = 2.2
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.18333333333333332
-
-[[models]]
-model_id = "glm-4.7"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.6
-output_per_million = 2.2
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.18333333333333332
-
-[[models]]
-model_id = "glm-4.5"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 96000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.6
-output_per_million = 2.2
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.18333333333333332
-
-[[models]]
-model_id = "glm-4-flash"
-provider_name = "glm"
-# Z.AI chat completions carries the thinking toggle in a top-level [thinking]
-# object and only replays prior reasoning under clear_thinking = false. These
-# rows declare no capability [base], so the wire fact has to be stated here.
-# The thinking-mode doc names none of these legacy GLM-4 chat models, so
-# supports_reasoning is stated false: a declared glm provider would otherwise
-# lend its base's true.
-preserve_thinking_control_format = "thinking_object_clear_thinking"
-supports_reasoning = false
-max_context_tokens = 128000
-max_output_tokens = 4096
-supports_tools = true
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4v"
-provider_name = "glm"
-# Z.AI chat completions carries the thinking toggle in a top-level [thinking]
-# object and only replays prior reasoning under clear_thinking = false. These
-# rows declare no capability [base], so the wire fact has to be stated here.
-# The thinking-mode doc names none of these legacy GLM-4 chat models, so
-# supports_reasoning is stated false: a declared glm provider would otherwise
-# lend its base's true.
-preserve_thinking_control_format = "thinking_object_clear_thinking"
-supports_reasoning = false
-max_context_tokens = 128000
-max_output_tokens = 4096
-supports_tools = true
-supports_multimodal_inputs = true
-supports_image_input = true
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4"
-provider_name = "glm"
-# Z.AI chat completions carries the thinking toggle in a top-level [thinking]
-# object and only replays prior reasoning under clear_thinking = false. These
-# rows declare no capability [base], so the wire fact has to be stated here.
-# The thinking-mode doc names none of these legacy GLM-4 chat models, so
-# supports_reasoning is stated false: a declared glm provider would otherwise
-# lend its base's true.
-preserve_thinking_control_format = "thinking_object_clear_thinking"
-supports_reasoning = false
-max_context_tokens = 128000
-max_output_tokens = 4096
-supports_tools = true
-supports_tool_choice = false
-supports_native_streaming = true
-
 # Kimi Models
 #
 # kimi-for-coding is the Kimi Code *coding plan* alias (api.kimi.com/coding),
@@ -2295,74 +2051,6 @@ max_output_tokens = 131072
 # temperature/top_p values and reject non-default overrides. AGENT_CORE omits caller
 # values instead of sending invalid request fields.
 ignored_sampling_parameters = ["temperature", "top_p"]
-input_per_million = 0.0
-output_per_million = 0.0
-
-[[models]]
-model_id = "kimi-k2.6"
-base = "kimi"
-max_context_tokens = 256000
-supports_tool_choice = true
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-thinking_control_format = "thinking_object_only"
-preserve_thinking_control_format = "thinking_object_keep_all"
-reasoning_replay = "default"
-ignored_sampling_parameters = ["temperature", "top_p"]
-input_per_million = 0.0
-output_per_million = 0.0
-
-[[models]]
-model_id = "kimi-k2.5"
-base = "kimi"
-max_context_tokens = 256000
-supports_tool_choice = true
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-thinking_control_format = "thinking_object_only"
-preserve_thinking_control_format = "none"
-reasoning_replay = "default"
-ignored_sampling_parameters = ["temperature", "top_p"]
-input_per_million = 0.0
-output_per_million = 0.0
-
-[[models]]
-model_id = "kimi-k2"
-base = "kimi"
-max_context_tokens = 256000
-supports_tool_choice = true
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-input_per_million = 0.0
-output_per_million = 0.0
-
-[[models]]
-model_id = "kimi-k2.7-code"
-base = "kimi"
-max_context_tokens = 256000
-supports_tool_choice = true
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-thinking_control_format = "none"
-preserve_thinking_control_format = "always_preserved"
-ignored_sampling_parameters = ["temperature", "top_p"]
-input_per_million = 0.0
-output_per_million = 0.0
-
-# Bare kimi-k2.* rows are native Kimi. Ollama Cloud's overlapping Kimi rows
-# carry provider_name = "ollama_cloud" separately, so a native route does not
-# inherit Ollama Cloud wire semantics.
-[[models]]
-model_id = "kimi-k2.5:cloud"
-base = "kimi"
-max_context_tokens = 256000
-input_per_million = 0.0
-output_per_million = 0.0
-
-[[models]]
-model_id = "kimi-k2.6:cloud"
-base = "kimi"
-max_context_tokens = 256000
 input_per_million = 0.0
 output_per_million = 0.0
 
@@ -3244,7 +2932,7 @@ capabilities_base = "openai_chat"
 [[providers]]
 id = "kimi"
 # Native Kimi model facts are declared in the provider-independent rows above.
-serves_bare_models = ["kimi-for-coding", "kimi-for-coding-highspeed", "k3", "k3-256k", "k3.1-pro", "k3.1-pro-highspeed", "kimi-k2.6", "kimi-k2.5", "kimi-k2", "kimi-k2.7-code", "kimi-k2.5:cloud", "kimi-k2.6:cloud"]
+serves_bare_models = ["kimi-for-coding", "kimi-for-coding-highspeed", "k3", "k3-256k", "k3.1-pro", "k3.1-pro-highspeed"]
 kind = "kimi"
 identity_kinds = ["kimi", "openai_compat"]
 base_url = "https://api.kimi.com/coding"
@@ -3854,28 +3542,6 @@ modality_priority = "visual_first"
 supports_native_streaming = true
 supports_seed = true
 
-[[models]]
-model_id = "glm-4.6v"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 32768
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_multimodal_inputs = true
-supports_image_input = true
-supports_native_streaming = true
-reasoning_streaming_format = "delta:reasoning_content"
-
-# Provider-scoped twin of the bare glm-4.6v row above. A runtime config always
-# names its provider, and a provider-scoped lookup never reads a bare row, so
-# the bare row was unreachable from every runtime: the lookup fell through to
-# the provider's capabilities_base (glm, max_output_tokens 40960) and the vision
-# tool's 65536 request was clamped to 40960, which Z.AI refuses for this model:
-#   HTTP 400 code 1210 "The max_tokens parameter is illegal. [1,32768]"
-#   (keeper_analyze_image on glm-coding.glm-4.6v, 2026-09-07T15:24:58Z).
-# The bare row stays for callers that resolve by model id alone.
 # Z.AI states one accepted value for tool_choice: "The default value is auto,
 # and only auto is supported" (docs.z.ai/api-reference/llm/chat-completion,
 # checked 2026-09-19). What the endpoint does with another value is not
@@ -3921,18 +3587,16 @@ reasoning_streaming_format = "delta:reasoning_content"
 supports_native_streaming = true
 
 # The rest of the Z.AI coding plan's text models. A glm-coding binding's
-# capability lookup never reads a bare row (the glm-4.6v twin below has the
-# full account), so without these every one resolved to the glm
-# capabilities_base: a 200000 window and a 40960 output ceiling for all of
-# them, glm-4.5 and glm-4.5-air included, whose bare rows say 128000.
-# All eight are listed by GET /coding/paas/v4/models and answered a plain and
+# capability lookup never reads a bare row, so without these every one
+# resolved to the glm capabilities_base: a 200000 window and a 40960 output
+# ceiling for all of them.
+# All four are listed by GET /coding/paas/v4/models and answered a plain and
 # a tool-call completion on 2026-09-22, reasoning on message.reasoning_content.
 # Windows: glm-5.2's 1M is docs.z.ai/guides/llm/glm-5.2; the others are their
 # bare rows' values, since docs.z.ai no longer has a page for them.
 # Output: each endpoint named "[1,131072]" when it refused an oversized
 # max_tokens the same day (code 1210). That is the parameter's range, not room
-# in the window, so glm-4.5 and glm-4.5-air keep their bare rows' 96000 inside
-# a 128000 window; an exact-output call sends this value as max_tokens.
+# in the window; an exact-output call sends this value as max_tokens.
 # Prices: pricing, unlike the capability lookup, falls back to a bare row when
 # no scoped row exists, so these rows restate the bare rows' prices and a turn
 # on them is estimated exactly as before. glm-5.2's bare row has no price.
@@ -4001,127 +3665,6 @@ supports_tool_choice = true
 supports_named_tool_choice = false
 supports_reasoning = true
 reasoning_streaming_format = "delta:reasoning_content"
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.7"
-provider_name = "glm-coding"
-base = "glm"
-thinking_control_format = "thinking_object_only"
-max_context_tokens = 200000
-max_output_tokens = 131072
-input_per_million = 0.6
-output_per_million = 2.2
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.18333333333333332
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-reasoning_streaming_format = "delta:reasoning_content"
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.6"
-provider_name = "glm-coding"
-base = "glm"
-thinking_control_format = "thinking_object_only"
-max_context_tokens = 200000
-max_output_tokens = 131072
-input_per_million = 0.6
-output_per_million = 2.2
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.18333333333333332
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-reasoning_streaming_format = "delta:reasoning_content"
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.5"
-provider_name = "glm-coding"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 96000
-input_per_million = 0.6
-output_per_million = 2.2
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.18333333333333332
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-reasoning_streaming_format = "delta:reasoning_content"
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.5-air"
-provider_name = "glm-coding"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 96000
-input_per_million = 0.2
-output_per_million = 1.1
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.15
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-reasoning_streaming_format = "delta:reasoning_content"
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.6v"
-provider_name = "glm-coding"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 32768
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_multimodal_inputs = true
-supports_image_input = true
-supports_native_streaming = true
-reasoning_streaming_format = "delta:reasoning_content"
-
-# Provider-scoped twin of the bare glm-4.6v row above. A runtime config always
-# names its provider, and a provider-scoped lookup never reads a bare row, so
-# the bare row was unreachable from every runtime: the lookup fell through to
-# the provider's capabilities_base (glm, max_output_tokens 40960) and the vision
-# tool's 65536 request was clamped to 40960, which Z.AI refuses for this model:
-#   HTTP 400 code 1210 "The max_tokens parameter is illegal. [1,32768]"
-#   (keeper_analyze_image on glm-coding.glm-4.6v, 2026-09-07T15:24:58Z).
-# The bare row stays for callers that resolve by model id alone.
-[[models]]
-model_id = "glm-4.6v"
-provider_name = "glm"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 32768
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_multimodal_inputs = true
-supports_image_input = true
-supports_native_streaming = true
-reasoning_streaming_format = "delta:reasoning_content"
-
-[[models]]
-model_id = "glm-4.5v"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 16384
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_multimodal_inputs = true
-supports_image_input = true
 supports_native_streaming = true
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -4521,34 +4064,6 @@ supports_min_p = false
 supports_parallel_tool_calls = false
 supports_required_tool_choice = false
 supports_named_tool_choice = false
-
-# At max_tokens 200 and 400 every rung billed 0 reasoning tokens. At 4000,
-# "high" billed 3628 with reasoning.text and "none" billed 0
-# (probe-claude-haiku45-reasoning-budget-*.json), so the disable rung is real;
-# a small max_tokens leaves this model no room to reason. tool_choice required
-# at "high" and max_tokens 4000 answered get_weather with 0 reasoning tokens
-# (probe-claude-haiku45-toolcall-thinking.json): the gateway serves a forced
-# call without thinking, as it did for opus-5 and sonnet-5 the same day.
-[[models]]
-model_id = "anthropic/claude-haiku-4.5"
-provider_name = "openrouter"
-base = "openai_chat_extended"
-supports_prompt_caching = true
-prompt_cache_wire = "openrouter_top_level_cache_control"
-max_context_tokens = 200000
-max_output_tokens = 64000
-input_per_million = 1.0
-output_per_million = 5.0
-cache_write_multiplier = 1.25
-cache_write_1h_multiplier = 2.0
-cache_read_multiplier = 0.1
-reasoning_output_format = "split_reasoning_fields"
-reasoning_streaming_format = "delta_details:reasoning"
-reasoning_replay = "drop_without_tool"
-accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
-thinking_control_format = "reasoning_effort"
-supports_min_p = false
-supports_parallel_tool_calls = false
 
 # "none" answered HTTP 400 "Reasoning is mandatory for this endpoint and
 # cannot be disabled"; every other rung answered 200.
@@ -5279,42 +4794,6 @@ supports_native_streaming = true
 # These documented hybrid models accept thinking.type; 5.3 and 5.3-flash use
 # forced thinking. Preserve-history clear_thinking is an independent axis and
 # cannot make a forced or undeclared model accept a thinking disable.
-[[models]]
-model_id = "glm-4.6"
-provider_name = "glm"
-base = "glm"
-thinking_control_format = "thinking_object_only"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.6
-output_per_million = 2.2
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.18333333333333332
-
-[[models]]
-model_id = "glm-4.7"
-provider_name = "glm"
-base = "glm"
-thinking_control_format = "thinking_object_only"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = true
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_response_format_json = true
-supports_native_streaming = true
-input_per_million = 0.6
-output_per_million = 2.2
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.18333333333333332
-
 [[models]]
 model_id = "glm-5"
 provider_name = "glm"

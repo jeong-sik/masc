@@ -202,10 +202,17 @@ let h1_request_handler request_handler client_addr (reqd : Httpun.Reqd.t Gluten.
    request with no response yet, and nothing else logs that failure
    ([Http_reqd.report_exn] logs the ones this handler is not called for).
    httpun answers a request it could not parse here too; that is the
-   client's error and stays at debug. *)
+   client's error and stays at debug. Cancellation during shutdown or
+   connection teardown reaches here through [gluten-eio]'s read/write loop
+   catching [Eio.Cancel.Cancelled]: it stays at debug and still answers the
+   callback so httpun's state machine leaves [Waiting] before the sibling
+   loop reports the same cancellation. *)
 let h1_error_handler _client_addr ?request:_ error respond =
   let msg =
     match error with
+    | `Exn (Eio.Cancel.Cancelled _ as exn) ->
+      Log.Http.debug "[http] request cancelled: %s" (Printexc.to_string exn);
+      Http_error_body.internal_server_error
     | `Exn exn ->
       Log.Http.error "[http] request failed: %s" (Printexc.to_string exn);
       Http_error_body.internal_server_error

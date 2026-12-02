@@ -34,7 +34,11 @@ let report_failure reqd exn =
   in
   report reqd exn;
   if not (unanswered && Option.is_some (H2.Reqd.error_code reqd))
-  then Log.Http.error "[h2] stream failed: %s" (Printexc.to_string exn)
+  then (
+    match exn with
+    | Eio.Cancel.Cancelled _ ->
+      Log.Http.debug "[h2] stream cancelled: %s" (Printexc.to_string exn)
+    | _ -> Log.Http.error "[h2] stream failed: %s" (Printexc.to_string exn))
 ;;
 
 (* The first end wins. Failing a switch that already has an error adds the

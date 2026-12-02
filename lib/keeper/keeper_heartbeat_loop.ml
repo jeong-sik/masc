@@ -988,6 +988,30 @@ let pending_stimulus_remains ~ctx ~keeper_name =
     false
 ;;
 
+(* Shutdown sibling of [owner_turn_rejection_cycle_status] (audit S9): when the
+   Owner inventory is already stopping, a concurrent keepalive chores tick or
+   cycle start observes [Inventory_stopping] and falls back to the last known
+   meta. That boundary stays at debug; every other lookup failure is an error. *)
+let log_keepalive_meta_lookup_error
+    ~keeper_name
+    (error : Keeper_owner_registry.lookup_error)
+  =
+  match error with
+  | Keeper_owner_registry.Inventory_stopping ->
+    Log.Keeper.debug
+      "%s: owner projection unavailable for keepalive meta during shutdown: %s"
+      keeper_name
+      (Keeper_owner_registry.lookup_error_to_string error)
+  | Keeper_owner_registry.Inventory_not_installed _
+  | Keeper_owner_registry.Owner_not_found _
+  | Keeper_owner_registry.Owner_unavailable _
+  | Keeper_owner_registry.Owner_initialization_failed _ ->
+    Log.Keeper.error
+      "%s: owner projection unavailable for keepalive meta: %s"
+      keeper_name
+      (Keeper_owner_registry.lookup_error_to_string error)
+;;
+
 (* The Keeper's meta as its Owner holds it now. The chores clock, each
    requester cycle and each autonomous turn read it at their own start: the
    Owner can hold a request while a chat turn runs, and that turn commits meta
@@ -999,10 +1023,7 @@ let current_keepalive_meta ~(ctx : _ context) ~(fallback : keeper_meta) =
     with
     | Ok owner -> (Keeper_owner.projection owner).meta
     | Error error ->
-      Log.Keeper.error
-        "%s: owner projection unavailable for keepalive meta: %s"
-        fallback.name
-        (Keeper_owner_registry.lookup_error_to_string error);
+      log_keepalive_meta_lookup_error ~keeper_name:fallback.name error;
       None
   in
   effective_keepalive_meta
@@ -2315,4 +2336,5 @@ module For_testing = struct
   let periodic_cadence_after_cycle = periodic_cadence_after_cycle
   let adaptive_idle_after_cycle = adaptive_idle_after_cycle
   let sleeps_to_the_pulled_boundary = sleeps_to_the_pulled_boundary
+  let log_keepalive_meta_lookup_error = log_keepalive_meta_lookup_error
 end

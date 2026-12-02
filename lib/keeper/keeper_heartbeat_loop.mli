@@ -552,4 +552,10 @@ module For_testing : sig
     settle:('lane option -> unit) ->
     lane_of_outcome:('outcome -> 'lane option) ->
     'outcome
+
+  (** Log an Owner lookup failure from [current_keepalive_meta]:
+      [Inventory_stopping] logs at debug; every other lookup failure logs at
+      error. *)
+  val log_keepalive_meta_lookup_error :
+    keeper_name:string -> Keeper_owner_registry.lookup_error -> unit
 end

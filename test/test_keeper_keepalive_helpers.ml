@@ -1697,6 +1697,44 @@ let test_owner_inventory_stopping_refreshes_work_heartbeat () =
     refreshes
 ;;
 
+let test_keepalive_meta_inventory_stopping_stays_below_error () =
+  let is_debug = function
+    | Log.Debug -> true
+    | Log.Info | Log.Warn | Log.Error -> false
+  in
+  let is_error = function
+    | Log.Error -> true
+    | Log.Debug | Log.Info | Log.Warn -> false
+  in
+  Fun.protect
+    ~finally:(fun () -> Log.set_level Log.Info)
+    (fun () ->
+      Log.set_level Log.Debug;
+      let before = (Log.Ring.bounds ()).total - 1 in
+      Keeper_heartbeat_loop.For_testing.log_keepalive_meta_lookup_error
+        ~keeper_name:"shutdown-meta-keeper"
+        Keeper_owner_registry.Inventory_stopping;
+      let stopping_entries =
+        Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq:before ()
+        |> List.filter (fun (entry : Log.Ring.entry) ->
+          String_util.contains_substring entry.message "shutdown-meta-keeper")
+      in
+      check int "Inventory_stopping logs once" 1 (List.length stopping_entries);
+      check bool "Inventory_stopping logs at debug only" true
+        (List.for_all (fun (entry : Log.Ring.entry) -> is_debug entry.level) stopping_entries);
+      let before_missing = (Log.Ring.bounds ()).total - 1 in
+      Keeper_heartbeat_loop.For_testing.log_keepalive_meta_lookup_error
+        ~keeper_name:"missing-meta-keeper"
+        (Keeper_owner_registry.Owner_not_found "missing-meta-keeper");
+      let missing_entries =
+        Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq:before_missing ()
+        |> List.filter (fun (entry : Log.Ring.entry) ->
+          String_util.contains_substring entry.message "missing-meta-keeper")
+      in
+      check bool "Owner_not_found still logs at error" true
+        (List.exists (fun (entry : Log.Ring.entry) -> is_error entry.level) missing_entries))
+;;
+
 let test_comments_address_post_and_direct_parent_only () =
   Eio_main.run @@ fun _env ->
   with_board_workspace @@ fun config ->
@@ -2294,6 +2332,8 @@ let () =
             test_owner_inventory_stopping_completes_the_cycle
         ; test_case "owner inventory stopping refreshes the work heartbeat" `Quick
             test_owner_inventory_stopping_refreshes_work_heartbeat
+        ; test_case "keepalive meta lookup during inventory stopping stays below error" `Quick
+            test_keepalive_meta_inventory_stopping_stays_below_error
         ] )
     ; ( "directive_orphan_warn_gate"
       , [ test_case "first unknown keeper directive warns" `Quick

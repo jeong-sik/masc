@@ -270,7 +270,7 @@ function synthesizeAttachmentRef(
   const sha = extractWorkspaceMediaSha256(cleanUrl)
   if (!sha) return null
   const id = extractAttachmentIdFromPath(cleanUrl) ?? `att_${sha}`
-  const mediaKind = classifyWorkspaceMediaMime(mimeType, caption)
+  const mediaKind = classifyWorkspaceMediaMime(mimeType)
   const kind: AttachmentRef['kind'] =
     mediaKind === 'image'
       ? 'image'
@@ -289,7 +289,7 @@ function synthesizeAttachmentRef(
     bytes: 0,
     width: null,
     height: null,
-    filename: caption || null,
+    filename: null,
     caption: caption || null,
   }
 }

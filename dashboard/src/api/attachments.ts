@@ -575,7 +575,7 @@ async function readBoundedBlob(
 export async function fetchAttachmentBlob(
   path: string,
   opts: FetchAttachmentBlobOptions = {},
-): Promise<Result<{ readonly blob: Blob; readonly contentType: string }, ApiError>> {
+): Promise<Result<{ readonly blob: Blob; readonly contentType: string; readonly disposition: string | null }, ApiError>> {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const startEpoch = currentSessionEpoch()
   if (!isWorkspaceMediaPath(path)) {
@@ -641,7 +641,7 @@ export async function fetchAttachmentBlob(
   if (!blob) {
     return err({ kind: 'decode', status: response.status, code: 'empty_or_oversized', message: '첨부 데이터를 읽을 수 없습니다.', retryable: false })
   }
-  return ok({ blob, contentType })
+  return ok({ blob, contentType, disposition: response.headers.get('content-disposition') })
 }
 
 export function blobToDataUrl(blob: Blob): Promise<string | null> {
@@ -678,6 +678,25 @@ function defaultFilenameForMime(id: string, mimeType: string): string {
   return `${shortId}.${ext}`
 }
 
+// The workspace byte route emits a quoted filename and, for non-ASCII names,
+// a UTF-8 filename*. Shared readers can fetch the bytes without reading /meta.
+function dispositionFilename(disposition: string | null): string | null {
+  if (!disposition) return null
+  const encoded = /;\s*filename\*=UTF-8''([^;\s]+)/i.exec(disposition)?.[1]
+  const quoted = /;\s*filename="([^"]+)"/i.exec(disposition)?.[1]
+  const safeName = (value?: string) =>
+    value && value !== '.' && value !== '..' && !/[\/\\\x00-\x1f\x7f]/.test(value) ? value : null
+  if (encoded) {
+    try {
+      const name = safeName(decodeURIComponent(encoded))
+      if (name) return name
+    } catch {
+      // The quoted fallback still identifies the downloadable file.
+    }
+  }
+  return safeName(quoted)
+}
+
 /**
  * Triggers an authenticated browser file download using `?download=1` so Bearer
  * token sessions download cleanly without hitting HTTP 401 on raw `<a href>`.
@@ -694,7 +713,8 @@ export async function downloadAttachment(
   if (!res.ok) return res
   triggerBlobDownload(
     res.value.blob,
-    att.filename?.trim() || defaultFilenameForMime(att.id, res.value.contentType || att.mime_type),
+    att.filename?.trim() || dispositionFilename(res.value.disposition)
+      || defaultFilenameForMime(att.id, res.value.contentType || att.mime_type),
   )
   return ok(undefined)
 }

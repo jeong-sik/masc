@@ -1,7 +1,6 @@
 ## [Unreleased]
 
 ## [0.83.24] - 2026-12-02
-
 This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/masc/blob/v0.83.23/CHANGELOG.md#08323---2026-12-02). That version was tagged without a GitHub Release. Its changes include inline workspace images in the TUI and on-demand Keeper runtime diagnostics in the Dashboard. The counts below cover the additional v0.83.24 entries.
 
 ### Changed
@@ -19,6 +18,7 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - Claude Code result handling now skips the unattributed-usage warning when a pre-model refusal reports all-zero token counts (`input`, `output`, `cache_creation`, `cache_read`) with no assistant message, while continuing to warn with all four token counts whenever any token count is non-zero (#56375).
 - HTTP/1.1 and HTTP/2 request error handlers and `Keeper_heartbeat_loop` keepalive metadata lookups now log `Eio.Cancel.Cancelled` and `Keeper_owner_registry.Inventory_stopping` at debug instead of `ERROR`, eliminating spurious error bursts during graceful shutdown while preserving error logging for real failures (#56376).
 - Follow resolved Wiki links in the TUI while the page index catches up (#56378).
+- Update `test_initial_system_control_lowering` in `test_provider_agnostic_reasoning_replay` to expect trailing `System_context` user slots and dropped `Historical_system_context` under initial-system lowering (#56382).
 
 ## [0.83.23] - 2026-12-02
 

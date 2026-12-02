@@ -63,8 +63,9 @@ signed in. Two other guides go on from there:
 
 ## 1. Ask for multi-account use in config.json
 
-Write `<base>/.masc/auth/config.json`, or add the members to the file that is
-there:
+Run `masc init --base-path <base>` in a new workspace. It writes
+`<base>/.masc/auth/config.json` with multi-account mode and token checks
+enabled. Add your login client to that file before activation. For example:
 
 ```json
 {

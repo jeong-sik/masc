@@ -1,6 +1,6 @@
 open Cmdliner
 
-type init_scope = All | Config_only | Skills_only
+type init_scope = All | Config_only | Skills_only | Account_mode_only
 
 type init_tally = { written : int; skipped : int; failed : int }
 
@@ -108,7 +108,7 @@ let init_builtin_skills_reconcile ~report = function
 let print_skill_lock_wait lock =
   Printf.eprintf "waiting for another Skill installation to release %s\n%!" lock
 
-let init_cmd_exit_with ~report base_path force scope record_default =
+let seed ~report ~host_roster base_path force scope record_default =
   let base_path = Env_config.normalize_masc_base_path_input base_path in
   (* [init] seeds the explicitly requested workspace; runtime resolution may
      honor [MASC_CONFIG_DIR], but bootstrap materialization must not. *)
@@ -129,13 +129,14 @@ let init_cmd_exit_with ~report base_path force scope record_default =
            (fun rel ->
              if Common.seeds_into_fresh_config_root rel
              then Some (rel, rel)
-             else
+             else if host_roster then
                Common.fresh_config_root_keeper_seed_target rel
-               |> Option.map (fun dest_rel -> rel, dest_rel))
+               |> Option.map (fun dest_rel -> rel, dest_rel)
+             else None)
            Embedded_config.file_list))
   in
   let skills = match scope with
-    | Config_only -> { changed = 0; skill_failed = false }
+    | Config_only | Account_mode_only -> { changed = 0; skill_failed = false }
     | All | Skills_only ->
       init_builtin_skills_reconcile ~report
         (Server_runtime_config_root_bootstrap.install_builtin_skills
@@ -179,10 +180,29 @@ let init_cmd_exit_with ~report base_path force scope record_default =
          operator's default\n");
   if result.failed > 0 || skills.skill_failed then 1 else 0
 
+let init_cmd_exit_with ~report base_path force scope record_default single_user =
+  let base_path = Env_config.normalize_masc_base_path_input base_path in
+    (match Authz_workspace_setup.prepare ~base_path
+             ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~single_user with
+     | Error reason -> Printf.eprintf "init: %s\n" reason; 1
+     | Ok Existing_authorization ->
+       prerr_endline "init: existing authorization state requires the workspace boot judgment; config and Keepers were preserved.";
+       if scope = Account_mode_only then (print_endline "existing_authorization"; 0)
+       else if scope = Skills_only then seed ~report ~host_roster:false base_path force scope record_default
+       else 1
+     | Ok (Single_user | Account_installation as mode) ->
+       let host_roster = mode = Single_user in
+       if scope = Account_mode_only then
+         (print_endline (if host_roster then "single_user" else "account_installation"); 0)
+       else (
+         if not host_roster then
+           prerr_endline (Authz_boot_mode_read.account_installation_line ~base_path);
+         seed ~report ~host_roster base_path force scope record_default))
+
 let init_cmd_exit = init_cmd_exit_with ~report:Every_line
 
 let init_for_setup ~base_path ~record_default =
-  init_cmd_exit_with ~report:Summary base_path false All record_default
+  init_cmd_exit_with ~report:Summary base_path false All record_default false
 
 let init_cmd ~base_path =
   (* Made here, after the caller's [base_path] term exists: Cmdliner lists
@@ -202,10 +222,16 @@ let init_cmd ~base_path =
     in
     Arg.(value & flag & info [ "record-default" ] ~doc)
   in
+  let single_user =
+    Arg.(value & flag & info ["single-user"]
+      ~doc:"Choose host-operated single-user mode for a new workspace. Existing accounts and their records cannot be downgraded.")
+  in
   let init_scope =
     Arg.(value & vflag All [
+      Account_mode_only, info ["account-mode-only"]
+        ~doc:"Prepare only the initial mode and print single_user, account_installation or existing_authorization. Existing configuration is read without seeding assets.";
       Skills_only, info ["skills-only"]
-        ~doc:"Install or update unmodified builtin Skills without changing runtime config files";
+        ~doc:"Install or update builtin Skills. A new workspace records its initial account mode; existing runtime settings are kept.";
       Config_only, info ["config-only"]
         ~doc:"Seed runtime config without publishing builtin Skill packages";
     ])
@@ -213,7 +239,8 @@ let init_cmd ~base_path =
   let doc =
     "Seed default .masc/config/ from binary-embedded assets. Writes runtime \
      settings, prompts, tool definitions, connector declarations and first-party \
-     Skills in .masc/skills/, and puts one Keeper in keepers/ for you to edit \
+     Skills in .masc/skills/. New workspaces request multi-account use. Choose \
+     --single-user at first initialization to seed one host Keeper \
      -- it does not autoboot, so it waits until a model and a sandbox exist. \
      The same split the server makes when it creates a config root itself. \
      Existing config files are kept unless --force. Builtin Skill packages are \
@@ -229,7 +256,7 @@ let init_cmd ~base_path =
   Cmd.v info
     Term.(
       const init_cmd_exit $ base_path $ init_force $ init_scope
-      $ init_record_default)
+      $ init_record_default $ single_user)
 
 let skills_refresh_exit base_path name apply expected_revision expected_bundle_revision export_to =
   let base_path = Env_config.normalize_masc_base_path_input base_path in

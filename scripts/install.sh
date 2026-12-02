@@ -11,7 +11,8 @@
 #   --prefix DIR       Install dir for the binary (default: $HOME/.local/bin)
 #   --base-path DIR    Workspace containing .masc (asked in a terminal;
 #                      noninteractive default: $PWD)
-#   --no-seed          Skip writing default config files
+#   --no-seed          Skip initializing workspace configuration
+#   --single-user      Choose host-operated mode for a new workspace
 #   --force            Refresh existing binaries; preserve workspace config
 #   --reset-config     Overwrite seeded config and selected team preset files
 #   --dry-run          Print what would happen, do not write
@@ -87,6 +88,8 @@ SETUP_JOURNEY_FOUND_ACCOUNTS=0
 # Whether the config root was already here before this run. This is what makes
 # the setup wizard a first-time step rather than one that runs on every install.
 CONFIG_PREEXISTING=0
+SINGLE_USER=0
+WORKSPACE_MODE=
 TEAM="${MASC_TEAM_PRESET:-}"
 WIZARD_SANDBOX="${MASC_SANDBOX_PROFILE:-}"
 
@@ -708,15 +711,42 @@ print_workspace_command() {
   printf '\n'
 }
 
+prepare_workspace_mode() {
+  [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ] || return 0
+  local -a mode_args
+  if [ ! -e "$BASE_PATH/.masc" ] && [ "$SINGLE_USER" -eq 0 ] && { [ -n "$TEAM" ] || [ -n "$WIZARD_PROVIDER" ]; }; then
+    die "For a new host-operated workspace, select --single-user with --team or --provider."
+  fi
+  mode_args=(init --account-mode-only --base-path "$BASE_PATH")
+  [ "$SINGLE_USER" -eq 0 ] || mode_args+=(--single-user)
+  WORKSPACE_MODE=$("$DEST" "${mode_args[@]}") || die "workspace initialization stopped"
+  case "$WORKSPACE_MODE" in
+    single_user) ;;
+    account_installation)
+      SETUP_JOURNEY_FOUND_ACCOUNTS=1
+      if [ -n "$TEAM" ] || [ -n "$WIZARD_PROVIDER" ]; then
+        die "--team and --provider configure a host-operated workspace. Use --single-user when initializing a new directory."
+      fi ;;
+    existing_authorization)
+      log "preserving workspace authorization and Keeper configuration during this upgrade"
+      SEED_CONFIG=0
+      RUN_SETUP_JOURNEY=0 ;;
+    *) die "installed binary returned an unknown workspace mode" ;;
+  esac
+}
+
 print_install_summary() {
   printf '\n%smasc %s installed.%s\n' "$c_grn" "$VERSION" "$c_off"
   printf 'Installed: server, TUI, dashboard and preflight tools\n'
   printf 'Workspace: %s\n\n' "$BASE_PATH"
-  if [ "$SETUP_JOURNEY_FOUND_ACCOUNTS" -eq 1 ]; then
+  if [ "$WORKSPACE_MODE" = existing_authorization ]; then
+    printf 'Workspace authorization and Keeper declarations were preserved. Starting this workspace checks its recorded mode and external authorization store.\n'
+  elif [ "$SETUP_JOURNEY_FOUND_ACCOUNTS" -eq 1 ]; then
     # The journey above said what the config asks for and whether an account
     # server runs. A boot of this workspace runs that server or stops.
     printf 'This workspace asks for accounts, so setup prepared no model or sandbox here.\n'
-    printf 'Start or replace its account server with the installed build:\n  '
+    printf 'Configure a GitHub or Google login client and serve its HTTPS callback. Follow the account setup guide:\n  https://github.com/%s/blob/%s/docs/guides/account-server-setup.md\n' "$REPO" "$VERSION"
+    printf 'Start or replace its activated account server with the installed build:\n  '
     print_workspace_command restart
     printf '\nNot activated yet? masc auth bootstrap activates it first, while no server runs.\n'
   else
@@ -1098,6 +1128,7 @@ while [ $# -gt 0 ]; do
     --prefix)  require_flag_value "$1" "${2-}"; PREFIX="$2";  shift 2 ;;
     --base-path) require_flag_value "$1" "${2-}"; BASE_PATH="$2"; BASE_PATH_EXPLICIT=1; shift 2 ;;
     --no-seed) SEED_CONFIG=0; shift ;;
+    --single-user) SINGLE_USER=1; shift ;;
     --force)   FORCE=1; shift ;;
     --reset-config) RESET_CONFIG=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -1710,15 +1741,15 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ]; then
   BASE_PATH=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["base_path"])' "$workspace_receipt")
 fi
 
-# The shim lives under the workspace, so it waits for the check above: choosing
-# a new workspace there must not leave the shim in the old one.
-if [ "$GUEST_SHIM" -eq 1 ]; then
+# Resolve the installation before creating any workspace directory. A shim
+# under .masc would otherwise turn a new workspace into an apparent upgrade.
+[ ! -d "$BASE_PATH/.masc/config" ] || CONFIG_PREEXISTING=1
+prepare_workspace_mode
+if [ "$GUEST_SHIM" -eq 1 ] && { [ "$DRY_RUN" -eq 1 ] || [ "$SEED_CONFIG" -eq 1 ] || [ -d "$BASE_PATH/.masc" ]; }; then
   install_guest_shim
 fi
 
 # --- 4. seed minimum config ---------------------------------------------------
-# Record existing workspaces even when config is missing or seeding is disabled.
-[ ! -d "$BASE_PATH/.masc/config" ] || CONFIG_PREEXISTING=1
 if [ "$SEED_CONFIG" -eq 1 ]; then
   CONFIG_DIR="$BASE_PATH/.masc/config"
   RUNTIME_FILE="$CONFIG_DIR/runtime.toml"
@@ -1738,7 +1769,6 @@ if [ "$SEED_CONFIG" -eq 1 ]; then
     # and no checksum is needed for files that arrived inside a verified binary.
     # `init` writes what is missing and leaves the rest; --force overwrites.
     log "seeding configs to $CONFIG_DIR from the binary"
-    mkdir -p "$CONFIG_DIR"
     # --record-default only when a person runs the installer on a terminal:
     # that workspace is theirs, so later commands should find it without being
     # told again. A scripted install (release verification, CI, provisioning)
@@ -1765,7 +1795,9 @@ if [ "$DRY_RUN_WITHOUT_PYTHON" -eq 1 ]; then
     log "[dry-run] provider wizard requires the planned bundled Python and installed binary"
   fi
 else
-  maybe_run_wizard "$BASE_PATH"
+  if [ "$SEED_CONFIG" -eq 1 ] && [ "$WORKSPACE_MODE" != account_installation ]; then
+    maybe_run_wizard "$BASE_PATH"
+  fi
 fi
 
 # --- 4c. keeper team preset ----------------------------------------------------

@@ -3428,13 +3428,30 @@ def journey(binary, base_path, port, timeout, resume=False):
             return 1 if selected_port is None else open_workspace(binary, base, selected_port)
     described = state.get('base_path')
     proposed = described or str(Path.home() / 'MASC')
+    proposed_state = state if described is not None else onboarding_status(binary, proposed)
     if described is None:
-        # The first document described no workspace, so the default the
-        # journey proposes has not been read. Before the welcome: where that
-        # directory asks for accounts, no home is made in it.
-        ended = account_installation_at(binary, proposed, port)
+        ended = journey_ends_at(binary, proposed_state, port)
         if ended is not None:
             return ended
+    if any('initialize_workspace' in check.get('actions', [])
+           for check in proposed_state['checks'] if check['id'] == 'workspace'):
+        choice = pick('Your workspace', ['Set up accounts in ' + proposed,
+                      'Set up for a single user in ' + proposed,
+                      'Choose another directory', 'Finish later'])[0]
+        if choice == 3:
+            return 0
+        if choice == 2:
+            chosen = str(Path(ask_text('Workspace directory')).expanduser().resolve())
+            return journey(binary, chosen, port, timeout)
+        base = workspace_check(binary, proposed)['base_path']
+        # Preflight may have moved the operator to an existing workspace.
+        # init owns the no-replacement decision for both choices.
+        argv = [str(binary), 'init', '--base-path', base, '--record-default']
+        if choice == 1:
+            argv.append('--single-user')
+        if subprocess.run(argv, stdout=sys.stderr, env=workspace_child_env()).returncode:
+            raise SetupError('Workspace initialization stopped. Review the diagnostic above.')
+        return journey(binary, base, port, timeout)
     print('\nWelcome. Let’s make a home for you and imp.\n'
           'Choose with arrows and Enter; Space selects several connections.', file=sys.stderr)
     plan = quick_plan(binary, proposed)
@@ -3471,6 +3488,9 @@ def journey(binary, base_path, port, timeout, resume=False):
     if subprocess.run([str(binary), 'init', '--base-path', base, '--record-default'],
                       stdout=sys.stderr, env=workspace_child_env()).returncode != 0:
         raise SetupError('Workspace initialization stopped. Existing files were preserved; run masc setup to resume.')
+    ended = account_installation_at(binary, base, port)
+    if ended is not None:
+        return ended
     workspace_port(binary, base, port, save=True)
     print('\n2 · Connect a model\nA subscription or API credit may be required by your provider.', file=sys.stderr)
     configured = wizard(binary, base, timeout, quick_model=plan['model'] if quick else None)

@@ -11,8 +11,15 @@ curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh
   -o /tmp/masc-install.sh && bash /tmp/masc-install.sh
 ```
 
-The installer asks where to keep the workspace. If setup does not open after
-installation, run the installed command to configure the model and sandbox.
+A new workspace requests multi-account use. Configure a GitHub or Google
+login client, activate the workspace with an external authorization store,
+and give the first Admin invitation to its intended owner. The owner signs
+in with that provider. [Account server setup](guides/account-server-setup.md)
+
+For a host-operated workspace, run the installer with `--single-user`, or
+run `masc init --single-user --base-path DIRECTORY` before setup. Upgrades
+keep the mode already in the workspace. The following single-user setup
+connects a model and prepares a sandbox.
 This is the default install location; use your chosen directory if you changed
 `--prefix`.
 
@@ -54,7 +61,7 @@ requires 0.35.2 or later.
 
 ## First-install sequence
 
-On an Apple Silicon Mac, follow the release from download to the first Keeper turn.
+For a single-user workspace on an Apple Silicon Mac, follow the release from download to the first Keeper turn.
 
 | Tick | What happens | What can stop progress |
 |---|---|---|

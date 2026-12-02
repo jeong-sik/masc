@@ -116,6 +116,23 @@ def run_shell(body, terminal_input=None, timeout=DEFAULT_SHELL_TIMEOUT):
 
 
 class Wizard(unittest.TestCase):
+    def test_installer_uses_native_mode_before_host_setup(self):
+        with tempfile.TemporaryDirectory() as fixture:
+            for mode in ('account_installation', 'single_user', 'existing_authorization'):
+                with self.subTest(mode=mode):
+                    body = (
+                        '\nDRY_RUN=0\nSEED_CONFIG=1\nRUN_SETUP_JOURNEY=1\n'
+                        + 'BASE_PATH=' + shlex.quote(fixture) + '\n'
+                        + 'native() { [ "$1" = init ] && [ "$2" = --account-mode-only ]'
+                        + ' && [ "$3" = --base-path ] && [ "$4" = "$BASE_PATH" ] || return 42; '
+                        + 'echo ' + mode + '; }\nDEST=native\nprepare_workspace_mode\n'
+                        + 'echo "$WORKSPACE_MODE $SEED_CONFIG $SETUP_JOURNEY_FOUND_ACCOUNTS"\n')
+                    result, _ = run_shell(body)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    expected = dict(account_installation='1 1', single_user='1 0', existing_authorization='0 0')
+                    self.assertIn(mode + ' ' + expected[mode], result.stdout)
+            self.assertFalse((Path(fixture) / '.masc').exists())
+
     def test_next_and_resume_commands_preserve_the_selected_workspace(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

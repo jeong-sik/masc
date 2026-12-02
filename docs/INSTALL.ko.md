@@ -11,8 +11,15 @@ curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh
   -o /tmp/masc-install.sh && bash /tmp/masc-install.sh
 ```
 
-설치기는 workspace 위치를 묻습니다. 설치 후 설정 화면이 열리지 않으면 다음
-명령으로 모델 연결과 sandbox를 설정하세요. 아래 경로는 기본 설치 위치입니다.
+새 워크스페이스는 다중 계정 사용을 요청합니다. GitHub 또는 Google 로그인
+클라이언트를 설정하고 외부 권한 저장소를 지정해 활성화하면 첫 Admin 초대
+링크를 받습니다. 초대받은 운영자가 해당 공급자로 로그인해 소유권을
+등록합니다. [계정 서버 설치 안내](guides/account-server-setup.md)
+
+호스트에서 한 명이 사용하는 워크스페이스는 설치기에 `--single-user`를
+전달하거나 초기 설정 전에 `masc init --single-user --base-path DIRECTORY`를
+실행하세요. 기존 워크스페이스는 기록된 모드를 유지합니다.
+단일 사용자 모드에서 다음 명령으로 모델과 sandbox를 설정합니다.
 `--prefix`를 바꿨다면 그 경로의 `masc`를 실행하세요.
 
 ```bash
@@ -52,7 +59,7 @@ bash /tmp/masc-install.sh
 
 ## 첫 설치를 틱으로 따라가면
 
-Apple Silicon Mac에서 릴리스를 받아 첫 Keeper 대화를 확인하는 순서입니다.
+단일 사용자 워크스페이스로 Apple Silicon Mac에서 첫 Keeper 대화까지 진행하는 순서입니다.
 
 | 틱 | 일어나는 일 | 멈추는 조건 |
 |---|---|---|

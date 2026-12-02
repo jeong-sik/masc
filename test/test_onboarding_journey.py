@@ -992,6 +992,58 @@ class Journey(StepByStep):
     def single_user_server(pid=4242, answers=True, **fields):
         return dict(status='same_workspace', server_pid=pid, server_answers=answers, **fields)
 
+    @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
+    def test_init_seeds_only_the_roster_the_workspace_can_run(self):
+        with tempfile.TemporaryDirectory() as fixture:
+            root = Path(fixture)
+            env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / 'xdg'))
+            for mode, flags, wanted in [('accounts', [], 'Multi_account'),
+                                        ('host', ['--single-user'], 'Single_user')]:
+                with self.subTest(mode=mode):
+                    base = root / mode
+                    def initialize(*extra):
+                        return subprocess.run([BINARY, 'init', '--config-only', '--base-path', str(base),
+                                               *extra], env=env, capture_output=True, text=True, timeout=90)
+                    seeded = initialize(*flags)
+                    self.assertEqual(seeded.returncode, 0, seeded.stderr)
+                    auth = base / '.masc' / 'auth'
+                    self.assertEqual(json.loads((auth / 'config.json').read_text())['account_mode'], wanted)
+                    self.assertFalse((auth / 'authz.jsonl').exists())
+                    config = base / '.masc' / 'config'
+                    self.assertTrue((config / 'runtime.toml').is_file())
+                    self.assertEqual(bool(list((config / 'keepers').glob('*.toml'))), bool(flags))
+                    repeated = initialize('--force')
+                    self.assertEqual(repeated.returncode, 0, repeated.stderr)
+                    self.assertEqual(bool(list((config / 'keepers').glob('*.toml'))), bool(flags))
+
+    def test_fresh_default_initializes_accounts_before_any_host_model(self):
+        base = '/new workspace'
+        new = observation(base, [('workspace', 'needs_setup')])
+        new['checks'][0]['actions'] = ['initialize_workspace', 'choose_workspace']
+        account = self.account_observation(base)
+        with patch.object(SETUP, 'onboarding_status', side_effect=[new, account]), \
+                patch.object(SETUP, 'pick', return_value=[0]), \
+                patch.object(SETUP, 'workspace_check', return_value={'base_path': base}), \
+                patch.object(SETUP, 'account_installation', return_value=SETUP.ACCOUNT_INSTALLATION_EXIT) as opened, \
+                patch.object(SETUP, 'quick_plan') as plan, \
+                patch.object(SETUP, 'wizard') as model, \
+                patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as init:
+            self.assertEqual(SETUP.journey('/bin/masc', base, None, 10), SETUP.ACCOUNT_INSTALLATION_EXIT)
+        self.assertEqual(init.call_args.args[0], ['/bin/masc', 'init', '--base-path', base, '--record-default'])
+        plan.assert_not_called()
+        model.assert_not_called()
+        opened.assert_called_once_with('/bin/masc', account, None)
+
+    def test_cancel_fresh_account_choice_writes_nothing(self):
+        base = '/new workspace'
+        new = observation(base, [('workspace', 'needs_setup')])
+        new['checks'][0]['actions'] = ['initialize_workspace', 'choose_workspace']
+        with patch.object(SETUP, 'onboarding_status', return_value=new), \
+                patch.object(SETUP, 'pick', return_value=[3]), \
+                patch.object(SETUP.subprocess, 'run') as init:
+            self.assertEqual(SETUP.journey('/bin/masc', base, None, 10), 0)
+        init.assert_not_called()
+
     def test_an_account_installation_is_reported_and_nothing_else_is_run(self):
         # A boot of this workspace runs the account server or stops. The
         # journey of a single user neither opens its history nor prepares imp

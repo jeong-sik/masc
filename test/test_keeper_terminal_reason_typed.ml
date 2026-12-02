@@ -2753,7 +2753,11 @@ let () =
           && terminal.runtime_id = second.runtime_id && terminal.attempt = second.attempt
           && Keeper_request_failure.to_yojson second.failure = request_failure detail
           && terminal.failure = second.failure)
-     | _ -> check ("receipt decodes the complete walk containing " ^ kind) false);
+     | R.Runtime_lane_observed
+         {evidence = {terminal = (Candidate_terminal _ | Terminal_not_observed); _}; _}
+     | R.Runtime_lane_not_observed _
+     | R.Runtime_lane_unreadable _ ->
+       check ("receipt decodes the complete walk containing " ^ kind) false);
     check ("deferred runtime lane restores its failure and remaining candidates for " ^ kind)
       (match load_lane detail with
        | Ok (Some lane) ->
@@ -2767,9 +2771,11 @@ let () =
     check ("receipt rejects " ^ label)
       (match write_receipt detail with
        | R.Runtime_lane_unreadable {turn = Some _; field = "runtime.lane_evidence"} -> true
-       | _ -> false);
+       | R.Runtime_lane_observed _ | R.Runtime_lane_not_observed _ | R.Runtime_lane_unreadable _ -> false);
     check ("deferred runtime lane rejects " ^ label)
-      (match load_lane detail with Error (Lane.Malformed _) -> true | _ -> false))
+      (match load_lane detail with
+       | Error (Lane.Malformed _) -> true
+       | Ok _ | Error (Lane.Invalid_keeper_name _ | Lane.Io_error _) -> false))
     [ "an unknown composition kind", `Assoc ["kind", `String "composition_abandoned"]
     ; "an invalid composition cause",
       replace "cause" (`Assoc ["kind", `String "run_journal_rejected"; "detail", `Int 1])
@@ -2804,7 +2810,12 @@ let () =
         (fun json ->
            match D.of_yojson json with
            | Ok (D.Recorded_composition _ as detail) -> detail
-           | Ok _ -> failwith "composition wire decoded as an active producer"
+           | Ok (D.Tool_failed _ | D.Terminal_tool_receipt_missing _
+                | D.Output_artifact_unstored _ | D.Output_over_inline_budget _
+                | D.Result_delivery_failed _ | D.Tool_result_retention_failed _
+                | D.Boundary_observation_failed _ | D.Recovery_proposal_rejected _
+                | D.Agent_core_terminal_effect _) ->
+             failwith "composition wire decoded as an active producer"
            | Error reason -> failwith reason)
         recorded_composition_details
     @ List.map

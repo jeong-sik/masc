@@ -209,11 +209,26 @@ val record_directory_refresh_finished :
 
     Channel→guild relation kept from what Discord names: the guild of each
     message the gateway reads and each guild's channel list. A server row
-    covers the channels of its guild. The registry is in memory, so a restart
-    empties it until the next directory refresh. *)
+    covers the channels of its guild. A restart reads the relations back from a
+    cache file beside the binding store
+    ({!Channel_gate_discord_guild_registry}); a file that cannot be read, or
+    that a write failed on, shows in [error] of the connector status, and the
+    relations registered since start still answer. *)
 
-val register_channel_guild : channel_id:string -> guild_id:string -> unit
-(** Overwrites on duplicate; blank ids are ignored. *)
+val register_channel_guild :
+  channel_id:string ->
+  guild_id:string ->
+  (unit, Channel_gate_discord_guild_registry.error) result
+(** The relation is known to this process whatever the result; [Error] says
+    why the cache file does not hold it, and the write is tried again the next
+    time the relation is named. The latest guild wins; blank ids are ignored. *)
+
+val register_guild_channels :
+  guild_id:string ->
+  channel_ids:string list ->
+  (unit, Channel_gate_discord_guild_registry.error) result
+(** {!register_channel_guild} for the channels of one guild, written as one
+    append. *)
 
 val guild_of_channel : channel_id:string -> string option
 

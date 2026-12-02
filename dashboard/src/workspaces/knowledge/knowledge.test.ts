@@ -1171,11 +1171,15 @@ describe('workspaces/knowledge', () => {
 
   it('keeps the submitted reply and its ancestors visible after a paginated refresh and its Board observer echo', async () => {
     const post = { id: 'p-thread', title: 'Paged thread', body: 'Thread body', author: 'keeper', post_kind: 'direct' }
+    const originalDecision = 'Original deployment condition'
+    const parentEvidence = 'Captured signature check'
     const comments = Array.from({ length: 40 }, (_, i) => ({
       id: `c-${i + 1}`, post_id: post.id, parent_id: i === 39 ? 'c-1' : null,
-      author: 'keeper', content: `existing row ${i + 1}`, created_at: '2026-11-25T01:00:00Z',
+      author: 'keeper', content: i === 0 ? originalDecision : i === 39 ? parentEvidence : `existing row ${i + 1}`,
+      created_at: '2026-11-25T01:00:00Z',
     }))
     const newest = { ...comments[0]!, id: 'c-new', parent_id: 'c-40', content: 'New nested reply' }
+    const expectedContext = [originalDecision, parentEvidence, newest.content]
     const reads: URLSearchParams[] = []
     const scrolled: HTMLElement[] = []
     vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
@@ -1192,9 +1196,14 @@ describe('workspaces/knowledge', () => {
         expect(JSON.parse(String(init?.body))).toMatchObject({
           post_id: post.id, content: newest.content, parent_id: newest.parent_id,
         })
+        // An earlier record arrives while replying, moving the parent past the first page.
+        comments.unshift({
+          ...comments[0]!, id: 'c-prior', content: 'An earlier update',
+          created_at: '2026-11-25T00:59:00Z',
+        })
         comments.push(newest)
         return jsonResponse({ ok: true, message: JSON.stringify({
-          id: newest.id, post_id: post.id, comment_offset: 40, comments_total: 41,
+          id: newest.id, post_id: post.id, comment_offset: 41, comments_total: 42,
         }) }, 201)
       }
       if (url.pathname === '/api/v1/board') return jsonResponse({ posts: [post] })
@@ -1203,9 +1212,10 @@ describe('workspaces/knowledge', () => {
         const offset = Number(url.searchParams.get('comment_offset'))
         const rows = comments.slice(offset, offset + 40)
         const focused = comments.find((c) => c.id === url.searchParams.get('comment_focus'))
+        const parent = focused && comments.find((c) => c.id === focused.parent_id)
         return jsonResponse({
           post, comments: rows,
-          comment_context: focused && !rows.includes(focused) ? [...rows, focused] : rows,
+          comment_context: focused && parent ? [...rows, parent, focused] : rows,
           comment_page: { offset, returned: rows.length, total: comments.length,
             next_offset: offset + rows.length < comments.length ? offset + rows.length : null },
         })
@@ -1216,7 +1226,7 @@ describe('workspaces/knowledge', () => {
     render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi()
     expect(container.querySelectorAll('.kn-comment')).toHaveLength(40)
-    const parentRow = [...container.querySelectorAll('.kn-comment')].find((row) => row.textContent?.includes('existing row 40'))
+    const parentRow = [...container.querySelectorAll('.kn-comment')].find((row) => row.textContent?.includes(parentEvidence))
     const replyButton = [...parentRow!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === '답글')
     replyButton!.click()
     await flushUi()
@@ -1227,8 +1237,14 @@ describe('workspaces/knowledge', () => {
     textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
     await flushUi()
     const visibleReply = () => [...container.querySelectorAll('.kn-comment')].filter((row) => row.textContent?.includes(newest.content))
+    const replyContext = () => [...container.querySelectorAll('.kn-comment')]
+      .map((row) => expectedContext.find((text) => row.textContent?.includes(text)))
+      .filter(Boolean)
     expect(visibleReply()).toHaveLength(1)
     expect(scrolled).toContain(visibleReply()[0])
+    expect(reads.at(-1)?.get('comment_offset')).toBe('0')
+    expect(container.querySelector('[aria-label="댓글 스레드"] h3')?.textContent?.trim()).toBe('Comments (40 / 42)')
+    expect(replyContext()).toEqual(expectedContext)
     const readCount = reads.length
     for (const listener of listeners) listener({ event: 'board_comment', id: null, data: { post_id: post.id }, raw: '' })
     await vi.waitFor(() => { expect(reads.length).toBeGreaterThan(readCount) }, { timeout: 2000 })
@@ -1239,13 +1255,7 @@ describe('workspaces/knowledge', () => {
     more!.click()
     await flushUi()
     expect(reads.at(-1)?.get('comment_offset')).toBe('40')
-    const rows = [...container.querySelectorAll('.kn-comment')]
-    const ancestorsAndReply = rows.filter((row) => {
-      const body = row.querySelector('.kn-body-md')?.textContent?.trim()
-      return body === 'existing row 1' || body === 'existing row 40' || body === newest.content
-    })
-    expect(ancestorsAndReply.map((row) => row.querySelector('.kn-body-md')?.textContent?.trim()))
-      .toEqual(['existing row 1', 'existing row 40', newest.content])
+    expect(replyContext()).toEqual(expectedContext)
     expect(container.querySelector('.kn-comment[aria-current="location"]')).toBe(visibleReply()[0])
   })
 

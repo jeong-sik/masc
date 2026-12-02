@@ -646,8 +646,9 @@ let test_cwd_rejection_names_the_materialized_repos () =
 
 let test_cwd_rejection_says_when_nothing_is_materialized () =
   setup
-  @@ fun ~config ~meta ~playground:_ ~publication_recovery:_ ->
+  @@ fun ~config ~meta ~playground ~publication_recovery:_ ->
   allow_repo ~config ~meta "masc";
+  write_file (Filename.concat playground "notes/today.txt") "plan\n";
   let raw =
     handle_read_file
       ~turn_sandbox_factory:None
@@ -663,7 +664,15 @@ let test_cwd_rejection_says_when_nothing_is_materialized () =
   if parse_ok raw then Alcotest.failf "expected Read to fail, got ok: %s" raw;
   let error = Option.value (parse_string "error" raw) ~default:raw in
   Alcotest.(check bool) "distinguishes empty from wrong" true
-    (String_util.contains_substring error "no repository is materialized")
+    (String_util.contains_substring error "no repository is materialized");
+  Alcotest.(check bool) "offers an existing directory as cwd" true
+    (String_util.contains_substring error "name an existing directory");
+  let from_directory =
+    handle_read_file ~turn_sandbox_factory:None ~config ~meta
+      ~args:(`Assoc [ "cwd", `String "notes"; "path", `String "today.txt" ])
+  in
+  Alcotest.(check (option string)) "reads from a directory without a checkout"
+    (Some "plan\n") (parse_string "content" from_directory)
 ;;
 
 let test_valid_repo_cwd_carries_no_hint () =

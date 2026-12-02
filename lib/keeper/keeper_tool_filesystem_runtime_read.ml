@@ -73,8 +73,8 @@ let available_cwd_hint ~config ~meta =
   let root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
   match Keeper_playground_checkouts.discover ~root with
   | Ok (Keeper_playground_checkouts.Complete []) ->
-    " no repository is materialized for this keeper yet, so the workspace root \
-     is the only cwd that exists"
+    " no repository is materialized for this keeper yet. Omit cwd to use the \
+     playground root, or name an existing directory under it."
   | Ok (Keeper_playground_checkouts.Complete checkouts) ->
     Printf.sprintf
       " available cwds: %s"

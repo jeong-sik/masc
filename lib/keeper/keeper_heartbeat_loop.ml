@@ -923,9 +923,7 @@ let failure_reason_after_turn_status ~turn_fail_count current =
     | Some (Keeper_registry.Turn_consecutive_failures _) | None ->
       Some (Keeper_registry.Turn_consecutive_failures turn_fail_count)
     | Some
-        ( Keeper_registry.Heartbeat_consecutive_failures _
-          (* Phase 1 records this while workspace I/O is failing now. *)
-        | Keeper_registry.Provider_runtime_error _
+        ( Keeper_registry.Provider_runtime_error _
         | Keeper_registry.Turn_configuration_error _
         | Keeper_registry.Official_client_recovery_required _
         | Keeper_registry.Fiber_unresolved _

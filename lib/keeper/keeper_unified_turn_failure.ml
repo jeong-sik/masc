@@ -1,4 +1,64 @@
-(** Failure-path post-processing for [Keeper_unified_turn]. *)
+(** Failure-path post-processing shared by the autonomous and chat lanes. *)
+
+let execution_boundary_of_turn_failure error =
+  match Keeper_internal_error.classify_masc_internal_error error with
+  | Some
+      ( Keeper_internal_error.Incomplete_tool_transcript _
+      | Keeper_internal_error.Official_client_recovery_required _
+      | Keeper_internal_error.Gate_replay_repair_required _
+      | Keeper_internal_error.Receipt_persistence_failed _ ) ->
+    (* These failures are produced by MASC, not by the provider turn:
+       transcript validation, a durable session claim, host replay, or the
+       execution-receipt write after the turn body succeeded. The shared
+       carrier must not attribute these local boundaries to AGENT_CORE. *)
+    Keeper_runtime_failure_route.Masc_execution
+  | Some
+      ( Keeper_internal_error.Runtime_exhausted _
+      | Keeper_internal_error.Resumable_cli_session _
+      | Keeper_internal_error.Accept_rejected _
+      | Keeper_internal_error.Internal_unhandled_exception _
+      | Keeper_internal_error.Internal_bridge_exception _
+      | Keeper_internal_error.Internal_contract_rejected _
+      | Keeper_internal_error.Terminal_effect_failed _
+      | Keeper_internal_error.Provider_attempt_effect_fenced _
+      | Keeper_internal_error.Tool_correction_lost _
+      (* Both are reported by the runtime client, which is the agent-core
+         side of this boundary. *)
+      | Keeper_internal_error.Host_stopped_turn _
+      | Keeper_internal_error.Runtime_connection_closed _ )
+  | None ->
+    Keeper_runtime_failure_route.Agent_core_execution
+;;
+
+let failure_route err =
+  Keeper_runtime_failure_route.route_of_error
+    ~boundary:(execution_boundary_of_turn_failure err)
+    err
+;;
+
+type turn_failure_rest =
+  | Not_a_rest
+  | Quota_rest of Keeper_turn_driver.provider_rest
+  | Seat_contention_rest of Keeper_turn_driver.provider_rest
+
+(* A provider's dated quota refusal, or a shared account seat still busy
+   after admission, whose next dispatch waits is a rest: neither a turn
+   failure nor a success. Both lanes ask this one function, so a refusal
+   counts the same whichever lane ran the turn. *)
+let rest_of_turn_failure ~now ~assignment_id ~route ~err deferred =
+  match Keeper_turn_driver.provider_rest_of_failure ~now ~route ~assignment_id deferred with
+  | Some rest -> Quota_rest rest
+  | None ->
+    (match
+       Keeper_turn_driver.seat_contention_rest_of_failure
+         ~now
+         ~error:err
+         ~assignment_id
+         deferred
+     with
+     | Some rest -> Seat_contention_rest rest
+     | None -> Not_a_rest)
+;;
 
 (* Every turn failure advances the durable crash-accounting streak. There is
    no exemption class and no per-class budget. The historical exemption design
@@ -66,7 +126,6 @@ let record_failure_observation
            or confirmed recovery resolution still clears the observation. *)
         publish_reason ())
    | Keeper_registry.Turn_consecutive_failures _
-   | Keeper_registry.Heartbeat_consecutive_failures _
    | Keeper_registry.Provider_runtime_error _
    | Keeper_registry.Turn_configuration_error _
    | Keeper_registry.Fiber_unresolved _

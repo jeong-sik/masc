@@ -1,4 +1,24 @@
-(** Failure-path post-processing for [Keeper_unified_turn]. *)
+(** Failure-path post-processing shared by the autonomous and chat lanes. *)
+
+(** The failed turn's route, with the error's MASC or agent-core boundary. *)
+val failure_route : Agent_core.Error.t -> Keeper_runtime_failure_route.route
+
+type turn_failure_rest =
+  | Not_a_rest
+  | Quota_rest of Keeper_turn_driver.provider_rest
+      (** A dated quota refusal whose next dispatch waits. *)
+  | Seat_contention_rest of Keeper_turn_driver.provider_rest
+      (** The shared account seat stayed busy after bounded admission. *)
+
+(** Whether a failed turn is a rest instead of a failure. A rest leaves the
+    turn failure streak, the failure cause and Health as they were. *)
+val rest_of_turn_failure
+  :  now:float
+  -> assignment_id:string
+  -> route:Keeper_runtime_failure_route.route
+  -> err:Agent_core.Error.t
+  -> Keeper_turn_driver.deferred_runtime_lane option
+  -> turn_failure_rest
 
 val record_failure_observation
   :  config:Workspace.config

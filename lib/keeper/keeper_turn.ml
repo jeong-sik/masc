@@ -944,6 +944,33 @@ let run_keeper_invocation_turn_admitted_inner
                 let run_failure_cause err =
                   (Keeper_request_failure.of_core_error
                      (Keeper_internal_error.without_guidance_preparation_authority err)).cause in
+                (* A failed chat turn is a turn failure like an autonomous one:
+                   it advances the same streak and replaces the same typed
+                   cause, so health reads one record whichever lane ran. A
+                   provider rest is neither failure nor success in either
+                   lane. Called after the turn's own commit, as the autonomous
+                   lane does. *)
+                let record_turn_failure err =
+                  let e_str = Agent_core.Error.to_string err in
+                  match
+                    Keeper_unified_turn_failure.rest_of_turn_failure
+                      ~now:(Time_compat.now ())
+                      ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
+                      ~route:(Keeper_unified_turn_failure.failure_route err)
+                      ~err
+                      !deferred_lane
+                  with
+                  | Keeper_unified_turn_failure.Quota_rest _
+                  | Keeper_unified_turn_failure.Seat_contention_rest _ -> ()
+                  | Keeper_unified_turn_failure.Not_a_rest ->
+                    Keeper_unified_turn_failure.record_failure_observation
+                      ~config:ctx.config
+                      ~meta
+                      ~terminal_reason:(Keeper_turn_terminal.of_failure ~raw_error:e_str err)
+                      ~err
+                      ~error_text:e_str
+                      ~terminal_error_origin:
+                        Keeper_unified_turn_types.Terminal_error_not_from_a_candidate in
                 (* A failed official-client Gate continuation cannot be
                    suspended again: its lane returns no checkpoint and its
                    session is no longer settled. The operation fails with the
@@ -954,6 +981,7 @@ let run_keeper_invocation_turn_admitted_inner
                   | Some admission, Error err ->
                     Keeper_direct_gate_continuation.failed_run_end ~config:ctx.config
                       ~keeper_name:meta.name ~run_failure:(run_failure_cause err) admission
+                    |> Result.map (Option.map (fun cause -> cause, err))
                   | Some _, Ok _ | None, (Ok _ | Error _) -> Ok None in
                 match gate_failed_end with
                 | Error detail ->
@@ -964,13 +992,14 @@ let run_keeper_invocation_turn_admitted_inner
                     ~turn_ref:(Some turn_ref)
                     (Keeper_request_failure.Turn_continuation_unpersisted
                        { stage = Keeper_request_failure.Gate_suspend; detail })
-                | Ok (Some cause) ->
+                | Ok (Some (cause, err)) ->
                   let summary = Keeper_request_failure.summary { Keeper_request_failure.cause } in
                   Log.Keeper.warn "direct Gate continuation ended: %s" summary;
                   Keeper_turn_helpers.finalize_trajectory_acc
                     ~config:ctx.config ~keeper_name:meta.name trajectory_acc
                     (Trajectory.Failed summary);
                   commit_ended_turn ();
+                  record_turn_failure err;
                   restart_keepalive_after_message_turn ctx meta;
                   Progress.stop_tracking turn_task_id;
                   dispatch_failed
@@ -1067,6 +1096,7 @@ let run_keeper_invocation_turn_admitted_inner
                 ~config:ctx.config ~keeper_name:meta.name trajectory_acc
                 (Trajectory.Failed e_str);
               commit_ended_turn ();
+              record_turn_failure err;
               restart_keepalive_after_message_turn ctx meta;
               Progress.stop_tracking turn_task_id;
               dispatch_failed

@@ -2,6 +2,7 @@
 
 import { html } from 'htm/preact'
 import { render } from 'preact'
+import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
 import {
@@ -282,30 +283,38 @@ describe('MemoryGraphView', () => {
       edges: [],
       activeConflicts: [],
     })
-    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
-    const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
-    const territory = canvas.querySelector('.mg-atlas-territory-box')!
-    const setPointerCapture = vi.fn()
-    canvas.setPointerCapture = setPointerCapture
-    const pan = () => {
-      const transform = canvas.querySelector(':scope > g')?.getAttribute('transform') ?? ''
-      const match = /^translate\(([^,]+), ([^)]+)\)/.exec(transform)
-      return { x: Number(match?.[1]), y: Number(match?.[2]) }
-    }
-    const touch = (target: Element, type: string, clientX: number, clientY: number) => {
-      const event = new MouseEvent(type, { bubbles: true, clientX, clientY })
-      Object.defineProperty(event, 'pointerId', { value: 1 })
-      target.dispatchEvent(event)
-    }
+    const root = document.documentElement
+    const reducedMotion = root.getAttribute('data-reduce-motion')
+    root.setAttribute('data-reduce-motion', 'on')
+    try {
+      act(() => render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container))
+      const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
+      const territory = canvas.querySelector('.mg-atlas-territory-box')!
+      const setPointerCapture = vi.fn()
+      canvas.setPointerCapture = setPointerCapture
+      const pan = () => {
+        const transform = canvas.querySelector(':scope > g')?.getAttribute('transform') ?? ''
+        const match = /^translate\(([^,]+), ([^)]+)\)/.exec(transform)
+        return { x: Number(match?.[1]), y: Number(match?.[2]) }
+      }
+      const touch = (target: Element, type: string, clientX: number, clientY: number) => {
+        const event = new MouseEvent(type, { bubbles: true, clientX, clientY })
+        Object.defineProperty(event, 'pointerId', { value: 1 })
+        target.dispatchEvent(event)
+      }
 
-    const start = pan()
-    touch(territory, 'pointerdown', 10, 10)
-    touch(territory, 'pointermove', 17, 14)
-    expect(setPointerCapture).toHaveBeenCalledWith(1)
-    touch(territory, 'lostpointercapture', 17, 14)
-    touch(canvas, 'pointermove', 38, 26)
-    touch(canvas, 'pointerup', 80, 50)
-    await vi.waitFor(() => expect(pan()).toEqual({ x: start.x + 70, y: start.y + 40 }))
+      const start = pan()
+      touch(territory, 'pointerdown', 10, 10)
+      touch(territory, 'pointermove', 17, 14)
+      expect(setPointerCapture).toHaveBeenCalledWith(1)
+      touch(territory, 'lostpointercapture', 17, 14)
+      touch(canvas, 'pointermove', 38, 26)
+      touch(canvas, 'pointerup', 80, 50)
+      await vi.waitFor(() => expect(pan()).toEqual({ x: start.x + 70, y: start.y + 40 }))
+    } finally {
+      if (reducedMotion === null) root.removeAttribute('data-reduce-motion')
+      else root.setAttribute('data-reduce-motion', reducedMotion)
+    }
   })
 
   it('shows the brush filter banner ONLY when the active graph source is filtered and hides retract button on consumed facts', async () => {

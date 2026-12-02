@@ -6,7 +6,10 @@ Render a score written in alphaTex into files: a PNG of the notation \
 (standard staff and tab, as the score declares), a Standard MIDI File, and \
 WAV audio played with alphaTab's built-in soundfont. Each file is stored as \
 this Keeper's attachment and returned with its attachment_id and url, in \
-score, midi, audio order. Pass the ids to keeper_surface_post attachment_ids \
+score, midi, audio order. For a revisioned workspace handoff, save each attachment_id \
+in a Media block with keeper_artifact_draft edit, then publish that draft. Saving \
+the block makes the Keeper's temporary file available to other workspace members. \
+Pass the ids to keeper_surface_post attachment_ids \
 to post them on Discord; one audio id with as_voice_message=true becomes a \
 playable voice message. Source that does not parse is refused with \
 alphaTab's diagnostics (line and column of each error)."""

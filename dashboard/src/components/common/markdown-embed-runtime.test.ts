@@ -94,6 +94,54 @@ describe('markdown-embed-runtime shared-source RBAC zero-404', () => {
     }
   })
 
+  it.each([
+    ['attachment; filename="score.mid"', 'score.mid'],
+    ["attachment; filename=\"score.mid\"; filename*=UTF-8''%EC%95%85%EA%B5%AC.mid", '악구.mid'],
+    ["attachment; filename=\"score.mid\"; filename*=UTF-8''%Q2", 'score.mid'],
+    [null, `att_${SHA.slice(0, 12)}.mid`],
+  ])('downloads shared MIDI with its filename or MIDI suffix (%s)', async (disposition, expectedName) => {
+    authSession.value = {
+      kind: 'multi_account_signed_in', mode: 'multi_account',
+      accountId: 'shared-reader', email: 'reader@example.com', displayName: 'Reader',
+      role: 'worker', csrfToken: 'csrf', authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default', readsSharedSource: true,
+    }
+    const epoch = bumpSessionEpoch()
+    const requests: string[] = []
+    const midi = new Uint8Array([
+      0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+      0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 12, 0, 0x90, 60, 96, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0,
+    ])
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      requests.push(String(input))
+      const headers = new Headers({ 'Content-Type': 'audio/midi' })
+      if (disposition) headers.set('Content-Disposition', disposition)
+      return new Response(midi, { headers })
+    }))
+    const names: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download)
+    })
+    const slot = document.createElement('span')
+    slot.className = 'masc-media-slot'
+    slot.setAttribute('data-masc-media-src', ATT_PATH)
+    slot.setAttribute('data-masc-media-alt', 'Phrase for the second player')
+    container.appendChild(slot)
+    const dispose = hydrateWorkspaceMediaSlots(container, epoch, vi.fn())
+    try {
+      await vi.waitFor(() => expect(slot.getAttribute('data-masc-media-kind')).toBe('midi'))
+      expect(slot.textContent).toContain('Phrase for the second player')
+      const download = Array.from(slot.querySelectorAll('button')).find(button => button.textContent === '다운로드')
+      expect(download).toBeDefined()
+      download!.click()
+      await vi.waitFor(() => expect(names).toEqual([expectedName]))
+      expect(requests.some(url => url.includes('download=1'))).toBe(true)
+      expect(requests.some(url => url.endsWith('/meta'))).toBe(false)
+    } finally {
+      dispose()
+    }
+  })
+
   it('still fetches /meta when readsSharedSource is false to enrich typed attachment metadata', async () => {
     authSession.value = {
       kind: 'single_user_local',

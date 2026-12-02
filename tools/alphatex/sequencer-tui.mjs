@@ -1,3 +1,4 @@
+import { TerminalScreen } from './terminal-screen.mjs'
 import { arrangementRoute, selectArrangementRoute } from './arrangement-playback.mjs'
 import { mkdtemp, rm, writeFile, copyFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
@@ -137,6 +138,7 @@ export async function viewSequencer({ path, root = resolve('music-projects'), em
   path = loaded?.path ?? join(root, `phrase-${randomUUID()}.json`)
   const initialSnapshot = editor.project
   let saved = loaded?.project, status = notice('Enter a note or :help'), prompt = null, showHelp = false
+  const screen = new TerminalScreen(process.stdout)
   const statusReader = new StatusReader()
   let loop = false, accepting = true, closed = false, suspended = false, task = Promise.resolve(), childTask = null
   let harmony = null
@@ -289,7 +291,7 @@ export async function viewSequencer({ path, root = resolve('music-projects'), em
   function drawNow() {
     if (closed || suspended) return
     const reading = statusReader.render(process.stdout)
-    if (reading !== null) { process.stdout.write(reading); return }
+    if (reading !== null) { screen.present(reading); return }
     const rows = process.stdout.rows || 24, cols = Math.max(1, (process.stdout.columns || 80) - 8)
     const project = editorView(editor), axis = editorAxis(editor), per = axis.per, track = project.tracks[editor.track], current = selectedNote(editor)
     const percussion = editor.project.kind !== 'midi-source' && track.channel === GM_DRUM_CHANNEL
@@ -317,7 +319,7 @@ export async function viewSequencer({ path, root = resolve('music-projects'), em
     const statusLine = [...(stepInput ? [[`${stepInput.kind === 'practice-input' ? 'MIDI practice' : 'MIDI step'} · ${stepHeld} held · `, []]] : []),
       [status.text, status.failed ? [bold, red] : []]]
     const lines = [
-      [[project.title, [bold]], ...(dirty() ? [[' *', [bold, yellow]]] : []),
+      [['Music › Piano roll', [bold, cyan]], [' · ', []], [project.title, [bold]], ...(dirty() ? [[' *', [bold, yellow]]] : []),
         [` · ${project.timingLabel ?? `${project.tempo} BPM`} · ${project.meter.join('/')} · ${(project.displayLength ?? project.length) / per} ${axis.label} · `, []],
         [state, transportStyles[state] ?? []], ...(loop ? [[' · LOOP', [bold, cyan]]] : [])],
       [[`Track ${editor.track + 1}/${project.tracks.length}: `, []], [track.name, [bold, trackColor]],
@@ -459,12 +461,10 @@ export async function viewSequencer({ path, root = resolve('music-projects'), em
         : selectedMidiOutput === undefined ? selectedOutput ?? 'system default' : `MIDI ${selectedMidiOutput}`
       lines.push(`Playhead ${playhead === null ? '—' : position(playhead, true)} · loop ${loop ? 'on' : 'off'} ${loopLabel(project, axis, meters)} · ${instrument} · output ${destination} · ${path}`)
     }
-    let output = '\x1b[H'
-    for (let row = 1; row <= rows; row++) output += `\x1b[${row};1H\x1b[2K`
-    lines.slice(0, rows - 2).forEach((line, row) => { output += `\x1b[${row + 1};1H${fit(line)}` })
-    output += `\x1b[${rows - 1};1H${fit(sourcePicker.view ? '↑/↓:choose  Enter:arm keyboard  r:refresh  Esc/q:cancel' : picker.view ? pickerFooter(picker.view) : prompt !== null ? `:${prompt}` : harmony ? '↑/↓:choose interval  Enter:go to notes  p:play cursor  :commands  Esc/q:return' : 'Space:play/pause  p:play cursor  0:restart  .:stop  i:instrument  Enter:note  arrows:cursor  Tab:track  ?:help')}`
-    if (!picker.view) output += `\x1b[${rows};1H${fit(sourcePicker.view ? openedSourceMenuOwner?.monitor ? 'Selection arms step input with the chosen instrument and audio output.' : 'Selection opens MIDI input only; no audio or output route.' : harmony && !picker.view ? ':harmony mix|track  :harmony-export PATH · analysis preserves the musical document' : 'Ctrl-L:status  s:save  l:loop  { }:loop bars  < >:bars  r:recording  q:save/back  n:new track  m:mute  o:solo')}`
-    process.stdout.write(output)
+    const frame = lines.slice(0, Math.max(0, rows - 2)).map(fit)
+    frame[Math.max(0, rows - 2)] = fit(sourcePicker.view ? '↑/↓:choose  Enter:arm keyboard  r:refresh  Esc/q:cancel' : picker.view ? pickerFooter(picker.view) : prompt !== null ? `:${prompt}` : harmony ? '↑/↓:choose interval  Enter:go to notes  p:play cursor  :commands  Esc/q:return' : 'Space:play/pause  p:play cursor  0:restart  .:stop  i:instrument  Enter:note  arrows:cursor  Tab:track  ?:help')
+    if (!picker.view) frame[rows - 1] = fit(sourcePicker.view ? openedSourceMenuOwner?.monitor ? 'Selection arms step input with the chosen instrument and audio output.' : 'Selection opens MIDI input only; no audio or output route.' : harmony && !picker.view ? ':harmony mix|track  :harmony-export PATH · analysis preserves the musical document' : 'Ctrl-L:status  s:save  l:loop  { }:loop bars  < >:bars  r:recording  q:save/back  n:new track  m:mute  o:solo')
+    screen.present(frame)
   }
   function stop(options) {
     stepInput?.stop(options)

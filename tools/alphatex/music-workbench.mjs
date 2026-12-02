@@ -1,3 +1,4 @@
+import { TerminalScreen } from './terminal-screen.mjs'
 import { readdir, readFile } from 'node:fs/promises'
 import { join, resolve, basename } from 'node:path'
 import { homedir } from 'node:os'
@@ -184,6 +185,7 @@ export async function viewMusic(options = {}) {
   let finish, prompt = null
   const done = new Promise(resolve => { finish = resolve })
   const model = new MusicWorkbench({ ...options, changed: draw })
+  const screen = new TerminalScreen(process.stdout)
   const statusReader = new StatusReader()
   const statusBody = () => [model.status, ...model.errors.map(error => `${error.root}: ${error.message}`),
     `Search: ${model.query}`, `${model.entries.length}/${model.inventory.length} library entries`,
@@ -222,12 +224,12 @@ export async function viewMusic(options = {}) {
   function draw() {
     if (model.closed || model.child) return
     const reading = statusReader.render(process.stdout)
-    if (reading !== null) { process.stdout.write(reading); return }
+    if (reading !== null) { screen.present(reading); return }
     const rows = process.stdout.rows || 24, columns = process.stdout.columns || 80
     const detail = details()
     const available = Math.max(1, rows - 10 - (detail.length ? detail.length + 1 : 0))
     const first = Math.max(0, model.cursor - available + 1)
-    const lines = ['Music', 'Phrase · arrangement · audio / MIDI recording',
+    const lines = ['Music › Library', 'Phrase · arrangement · audio / MIDI recording',
       model.query ? `Search: ${model.query} · ${model.entries.length}/${model.inventory.length} entries` : '', '',
       ...model.entries.slice(first, first + available).map((entry, index) =>
         `${first + index === model.cursor ? '›' : ' '} ${entry.name}${entry.kind === 'project' ? '  · project' : entry.kind === 'session' ? '  · take' : ''}`),
@@ -235,19 +237,15 @@ export async function viewMusic(options = {}) {
       ...(detail.length ? ['', ...detail] : []), '', model.loading ? 'Reading library…' : model.status,
       ...model.errors.map(error => `${error.root}: ${error.message}`),
       `Projects: ${model.projectRoot}`, `Takes: ${model.sessionRoot}`]
-    let output = '\x1b[H'
-    for (let row = 0; row < rows; row++) output += `\x1b[${row + 1};1H\x1b[2K`
-    // Labels are display-only; retained paths and identities are never sanitized.
-    lines.slice(0, rows - 2).forEach((line, row) => {
-      output += `\x1b[${row + 1};1H${cliTruncate(safeText(line), Math.max(0, columns - 1))}`
-    })
+    const fit = text => cliTruncate(safeText(text), Math.max(0, columns - 1))
+    const frame = lines.slice(0, Math.max(0, rows - 2)).map(fit)
     const footer = model.search ? `/${model.query} · ↑/↓ choose · Enter open · Esc cancel · Ctrl-U clear`
       : prompt === null ? '↑/↓ choose · Enter open · / search · r refresh · :open PATH · :midi PATH · :session PATH' : ':' + prompt
-    output += `\x1b[${rows - 1};1H${cliTruncate(safeText(footer), Math.max(0, columns - 1))}`
+    frame[Math.max(0, rows - 2)] = fit(footer)
     const statusKeys = model.search ? 'Ctrl-L:status'
       : model.query ? 'Ctrl-L:status · q: return · Esc: clear search' : 'Ctrl-L:status · q / Esc: return'
-    output += `\x1b[${rows};1H${cliTruncate(statusKeys, Math.max(0, columns - 1))}`
-    process.stdout.write(output)
+    frame[rows - 1] = fit(statusKeys)
+    screen.present(frame)
   }
   function keypress(text, key = {}) {
     if (model.closed || model.child) return

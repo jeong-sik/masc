@@ -1,3 +1,4 @@
+import { TerminalScreen } from '../terminal-screen.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -19,7 +20,7 @@ async function controller(){
  class InstrumentPicker{constructor(callbacks){Object.assign(this,callbacks);this.view=null;observed.pickers.push(this)}open(){this.soundfont()}close(){}async settled(){}}
  const childDone=deferred(),slot='score-controller-'+randomUUID()
  const open=async(kind,value)=>{observed.opened.push({kind,value});await childDone.promise}
- globalThis[slot]={process,values:{'cell-width':'8','cell-height':'16','project-root':'/projects','session-root':'/takes','state-dir':'/state','midi-output':'42'},Worker,InstrumentPicker,join,tmpdir:()=>'/synthetic',mkdtempSync:()=>'/synthetic/score',chmodSync(){},rmSync(){},
+ globalThis[slot]={TerminalScreen,process,values:{'cell-width':'8','cell-height':'16','project-root':'/projects','session-root':'/takes','state-dir':'/state','midi-output':'42'},Worker,InstrumentPicker,join,tmpdir:()=>'/synthetic',mkdtempSync:()=>'/synthetic/score',chmodSync(){},rmSync(){},
   selectionLabel,pickerFooter,safeText:String,retire:()=>'',place:()=>'',transmit:()=>'',viewport:()=>({scroll:0,availableRows:20,fullRows:20}),snapshotWriter:()=>async()=>{},emitKeypressEvents(){},sourceArrangement:arrangementFromMidiSource,
   scoreDocument(snapshot,{signal}){const pending=deferred();observed.conversions.push({snapshot:structuredClone(snapshot),signal,...pending});signal.addEventListener('abort',()=>pending.reject(signal.reason),{once:true});return pending.promise},
   openSequencer:value=>open('sequence',value),openArrangement:value=>open('arrange',value),openSession:value=>open('record',value),

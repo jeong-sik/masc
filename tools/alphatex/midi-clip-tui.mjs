@@ -1,3 +1,4 @@
+import { TerminalScreen } from './terminal-screen.mjs'
 import { emitKeypressEvents } from 'node:readline'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -52,6 +53,7 @@ export async function viewMidiClip({ loaded, initialDocument, root, embedded = f
     const next = await saveProject(target, editor.project, expected)
     path = target; revision = next; saved = editor.project; status = `Saved ${path}`; failed = false
   }
+  const screen = new TerminalScreen(process.stdout)
   function draw() {
     if (!accepting) return
     const rows = midiClipRows(editor), selected = rows.findIndex(row => row.id === editor.selected)
@@ -87,7 +89,7 @@ export async function viewMidiClip({ loaded, initialDocument, root, embedded = f
       [`g${group + 1}/ch${channel + 1} ${detail}`, [groupColors[group % groupColors.length]]]])
     }
     lines.push([[path, [dim]]], prompt === null ? '' : `:${prompt}`)
-    process.stdout.write('\x1b[H\x1b[2J' + lines.map(line => fitLine(line, process.stdout.columns || 80)).join('\n'))
+    screen.present(lines.map(line => fitLine(line, process.stdout.columns || 80)))
   }
   function enqueue(action) {
     tail = tail.then(action).catch(error => { status = error.message; failed = true }).finally(draw)

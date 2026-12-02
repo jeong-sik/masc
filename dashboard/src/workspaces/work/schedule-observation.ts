@@ -118,7 +118,7 @@ interface ScheduleCounts {
   readonly active: number | null
   readonly due: number | null
   readonly delivered: number | null
-  readonly dispatchFailed: number | null
+  readonly terminalWithoutSuccess: number | null
 }
 
 export type ScheduleProjection =
@@ -282,7 +282,7 @@ export function decodeSchedulesResponse(raw: unknown): ScheduleProjection {
       : rows.flatMap((row) => row.keeperName === null ? [] : [row.keeperName]),
     counts: {
       active: asSafeInt(fsm?.active_count), due: asSafeInt(counts?.due),
-      delivered: asSafeInt(wakes?.succeeded), dispatchFailed: asSafeInt(wakes?.failed),
+      delivered: asSafeInt(wakes?.succeeded), terminalWithoutSuccess: asSafeInt(wakes?.failed),
     },
   }
 }

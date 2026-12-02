@@ -34,7 +34,7 @@ export function ScheduleBadge({ label }: { readonly label: ScheduleLabel }) {
 export function ScheduleScopeSummary({ page }: {
   readonly page: Extract<ScheduleProjection, { state: 'available' }>
 }) {
-  const { active, due, delivered, dispatchFailed } = page.counts
+  const { active, due, delivered, terminalWithoutSuccess } = page.counts
   const recent = page.rows.map(row => row.lastWake?.reaction)
   const completed = recent.filter(reaction =>
     reaction?.outcome === 'completed' &&
@@ -49,7 +49,7 @@ export function ScheduleScopeSummary({ page }: {
         <div><dt>활성 예약</dt><dd>${active ?? '—'}</dd></div>
         <div data-tone="warn"><dt>예정 시각 도달</dt><dd>${due ?? '—'}</dd></div>
         <div data-tone="ok"><dt>보존된 전달 성공</dt><dd>${delivered ?? '—'}</dd></div>
-        <div data-tone="err"><dt>보존된 전달 실패</dt><dd>${dispatchFailed ?? '—'}</dd></div>
+        <div data-tone="idle"><dt>보존된 실패·취소·정리</dt><dd>${terminalWithoutSuccess ?? '—'}</dd></div>
       </dl>
       ${page.rows.length > 0 && html`
         <p>이 페이지의 예약 ${page.rows.length}건 · 턴 시작만 관측 ${started} · 턴 완료 ${completed} · 턴 실패 ${failed}</p>
@@ -61,6 +61,7 @@ export function ScheduleScopeSummary({ page }: {
 function RunTimeline({ run }: { readonly run: ScheduleRun }) {
   const r = observedKeeperReaction(run)
   const [dispatchLabel, dispatchTone] = dispatchOutcome(run)
+  const observationReason = run.reaction?.reason
   const outcome = r?.outcome ?? null
   const outcomeTone = outcome === 'completed' ? 'ok' : outcome === 'failed' ? 'err' : 'info'
   type Event = readonly [label: string, at: string | null, tone: ScheduleLabel[1]]
@@ -82,8 +83,10 @@ function RunTimeline({ run }: { readonly run: ScheduleRun }) {
         <li key=${label} data-tone=${tone}><span>${label}</span><${ScheduleTime} at=${at} /></li>
       `)}
     </ol>
-    ${run.error && html`<p class="wk-notice wk-notice--err">${run.error}</p>`}
-    ${r?.reason && html`<p class="wk-notice wk-notice--warn">${r.reason}</p>`}
+    ${run.error && html`
+      <p class=${dispatchTone === 'err' ? 'wk-notice wk-notice--err' : 'wk-notice'}>${run.error}</p>
+    `}
+    ${observationReason && html`<p class="wk-notice wk-notice--warn">${observationReason}</p>`}
   `
 }
 

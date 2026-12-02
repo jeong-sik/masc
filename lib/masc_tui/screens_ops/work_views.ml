@@ -3178,11 +3178,11 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               (0, 0) page.rows
           in
           Some
-            (Printf.sprintf "%s %s · %s %s/%s · %s %d/%d"
+            (Printf.sprintf "%s %s · %s %s · %s %s · %s %d/%d"
                (say ~ko:"활성" ~en:"Active") (count page.active)
-               (say ~ko:"전달 성공/실패" ~en:"Dispatch OK/failed")
-               (count page.delivered) (count page.dispatch_failed)
-               (say ~ko:"이 쪽 최근 턴 완료/실패" ~en:"Latest turns on this page completed/failed")
+               (say ~ko:"보존된 전달 성공" ~en:"Recorded deliveries") (count page.delivered)
+               (say ~ko:"보존된 실패·취소·정리" ~en:"Failed/cancelled/cleared") (count page.dispatch_failed)
+               (say ~ko:"이 페이지 최근 턴 완료/실패" ~en:"Page latest turns completed/failed")
                finished failed)
     in
     let freshness_badge =

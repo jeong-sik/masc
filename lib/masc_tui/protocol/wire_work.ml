@@ -1497,19 +1497,21 @@ let decode_schedule_observation ~payload_kind json =
     match actor with None -> Ok None | Some actor -> optional_nonblank_string actor "id"
   in
   let open Yojson.Safe.Util in
-  let* payload_text =
+  let payload_text =
     match payload_kind, json |> member "payload" with
     | Some "masc.keeper_wake", (`Assoc _ as payload) ->
-        let* body = optional_object_field payload "body" in
-        (match body with
-        | None -> Ok None
-        | Some body -> optional_string_field body "message" |> Result.map (Option.map (fun text -> Schedule_prompt text)))
+        (match payload |> member "body" with
+        | `Assoc fields ->
+            (match List.assoc_opt "message" fields with
+            | Some (`String text) -> Some (Schedule_prompt text)
+            | _ -> None)
+        | _ -> None)
     | Some "masc.lane_act", (`Assoc _ as payload) ->
         (match payload |> member "body" with
         | `Assoc fields ->
-            Ok (List.assoc_opt "action" fields |> Option.map (fun a -> Schedule_action (Yojson.Safe.pretty_to_string a)))
-        | _ -> Ok None)
-    | (Some _ | None), _ -> Ok None
+            List.assoc_opt "action" fields |> Option.map (fun a -> Schedule_action (Yojson.Safe.pretty_to_string a))
+        | _ -> None)
+    | (Some _ | None), _ -> None
   in
   let* wake = optional_object_field json "last_wake" in
   let* last_run =

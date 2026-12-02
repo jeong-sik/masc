@@ -471,6 +471,8 @@ type keeper_roster_path_rest = {
   ?release_basis : string option;
 }
 
+(* Roster items with an effective_meta_error key use the unreadable
+   projection below. Select the decoder for each item independently. *)
 type keeper_roster_row = {
   name : string;
   status : string;
@@ -478,4 +480,21 @@ type keeper_roster_row = {
   health : string;
   paused : bool;
   runtime_path_rest : keeper_roster_path_rest;
+}
+
+type keeper_roster_meta_error = {
+  keeper : string;
+  message : string;
+  terminal_reason : string;
+  severity : string;
+  operator_action_required : bool;
+  next_action : string;
+}
+
+(* The unreadable row can also carry persisted operator metadata.
+   Native chat only reads the identity and the error. *)
+type keeper_roster_unreadable_row = {
+  name : string;
+  status : string;
+  effective_meta_error : keeper_roster_meta_error;
 }

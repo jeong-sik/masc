@@ -108,7 +108,7 @@ let custom_value ~base_path name event =
   | _ -> failwith "expected one CUSTOM value from the journal projection"
 ;;
 
-let roster_rows config =
+let roster_rows ~sw ~clock config =
   let base_path = config.Workspace.base_path in
   let runtime_id = "wire_fixture_provider.wire_fixture_model" in
   let runtime_path = Filename.concat base_path "runtime.toml" in
@@ -155,11 +155,45 @@ instructions = "Wire fixture"
   (* A stated release time is kept as-is by the roster producer. *)
   Runtime_quota_window.note_exhausted ~scope ~source:Provider_quota_refused
     ~resets_at:4_102_444_800.;
-  `Assoc [ "serving", serving; "resting", row () ]
+  let resting = row () in
+  let broken_name = "wire-broken" in
+  let broken_meta =
+    Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String broken_name ]) |> or_fail
+  in
+  Keeper_meta_store.replace_snapshot config broken_meta |> or_fail;
+  write (Filename.concat profile_dir (broken_name ^ ".toml"))
+    "[keeper]\nname = \"does-not-match-file\"\n";
+  let context : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "wire-fixture-reader"
+    ; sw
+    ; clock
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider = Keeper_publication_recovery_availability.non_runtime_provider
+    }
+  in
+  let items =
+    match Keeper_tool_surface.dispatch context ~name:"masc_keeper_list"
+            ~args:(`Assoc [ "detailed", `Bool false ]) with
+    | Some (Tool_result.Completed { data; _ }) -> Yojson.Safe.Util.member "items" data
+    | Some (Tool_result.Deferred _ | Tool_result.Failed _) | None ->
+      failwith "expected the non-detailed Keeper roster"
+  in
+  (* Diagnostics keep the path of the broken profile. Replace only the
+     temporary workspace root so subsequent captures are comparable. *)
+  let rec normalize_path = function
+    | `String value -> `String (String_util.replace_substring ~needle:base_path ~by:"<workspace>" value)
+    | `Assoc fields -> `Assoc (List.map (fun (key, value) -> key, normalize_path value) fields)
+    | `List values -> `List (List.map normalize_path values)
+    | value -> value
+  in
+  `Assoc [ "serving", serving; "resting", resting ], normalize_path items
 ;;
 
 let responses () =
   Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Custom_name_cases.with_base_path (fun base_path ->
     let config = Workspace.default_config base_path in
@@ -193,12 +227,14 @@ let responses () =
       custom_value ~base_path Keeper_turn_failed
         (Events.Event_error { message = "provider refused" })
     in
+    let roster_rows, roster_mixed_items = roster_rows ~sw ~clock:(Eio.Stdenv.clock env) config in
     [ "history_pages", history_pages config image
     ; "attachment_meta",
       `Assoc [ "image", Attachment_store.meta_to_wire_json image
              ; "audio", Attachment_store.meta_to_wire_json audio
              ]
-    ; "keeper_roster_rows", roster_rows config
+    ; "keeper_roster_rows", roster_rows
+    ; "keeper_roster_mixed_items", roster_mixed_items
     ; "keeper_attachment", `Assoc [ "stored", stored; "fallback", fallback ]
     ; "keeper_turn_failed", `Assoc [ "error", failure ]
     ])

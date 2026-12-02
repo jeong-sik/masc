@@ -51,6 +51,25 @@ let response_cases fixture group read write =
            (Json.to_string value |> read |> write |> Json.from_string)))
 ;;
 
+let mixed_roster_case fixture =
+  Alcotest.test_case "decode readable and unreadable roster items together" `Quick (fun () ->
+    let items = member "keeper_roster_mixed_items" fixture |> to_list in
+    let decode_item item =
+      let source = Json.to_string item in
+      match List.assoc_opt "effective_meta_error" (to_assoc item) with
+      | Some _ -> `Unreadable (Wire.keeper_roster_unreadable_row_of_string source)
+      | None -> `Readable (Wire.keeper_roster_row_of_string source)
+    in
+    match List.map decode_item items with
+    | [ `Unreadable unreadable; `Readable readable ] ->
+      Alcotest.(check string) "unreadable Keeper" "wire-broken" unreadable.name;
+      Alcotest.(check string) "diagnostic Keeper" unreadable.name unreadable.effective_meta_error.keeper;
+      Alcotest.(check bool) "needs operator action" true unreadable.effective_meta_error.operator_action_required;
+      check_json "readable row round trip" (member "keeper_roster_rows" fixture |> member "resting")
+        (Wire.string_of_keeper_roster_row readable |> Json.from_string)
+    | _ -> Alcotest.fail "expected one unreadable item and one readable item")
+;;
+
 (* These three inputs accept null as an alias for absence. Writers omit them
    when absent. Required nullable keys inside admission_intent stay present. *)
 let canonical_request source =
@@ -96,7 +115,7 @@ let test fixture =
   Alcotest.run "keeper_chat_api_wire"
     [ "server responses", [ producers ]
     ; "ATD responses",
-      List.concat
+      mixed_roster_case fixture :: List.concat
         [ response_cases fixture "history_pages"
             Wire.keeper_chat_history_page_of_string Wire.string_of_keeper_chat_history_page
         ; response_cases fixture "attachment_meta"

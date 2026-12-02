@@ -188,6 +188,45 @@
       }
     }
   },
+  "keeper_roster_mixed_items": [
+    {
+      "status": "error",
+      "runtime_class": "keeper",
+      "name": "wire-broken",
+      "keepalive_running": false,
+      "effective_meta_error": {
+        "keeper": "wire-broken",
+        "message": "invalid keeper profile for keeper wire-broken: <workspace>/.masc/config/keepers/wire-broken.toml: keeper.name \"does-not-match-file\" does not match the file name \"wire-broken\"",
+        "terminal_reason": "effective_meta_read_failed",
+        "severity": "error",
+        "operator_action_required": true,
+        "next_action": "fix_keeper_toml_or_keeper_instructions"
+      },
+      "meta": {
+        "name": "wire-broken",
+        "trace_id": "trace-wire-broken",
+        "created_at": "1970-01-01T00:00:00Z",
+        "updated_at": "1970-01-01T00:00:00Z",
+        "sandbox_profile": "docker"
+      },
+      "created_at": "1970-01-01T00:00:00Z",
+      "updated_at": "1970-01-01T00:00:00Z",
+      "activation_mode": "autonomous"
+    },
+    {
+      "name": "wire-fixture",
+      "status": "offline",
+      "phase": "offline",
+      "health": "offline",
+      "paused": false,
+      "runtime_path_rest": {
+        "status": "resting",
+        "runtime_id": "wire_fixture_provider.wire_fixture_model",
+        "release_at": 4102444800.0,
+        "release_basis": "stated_by_provider"
+      }
+    }
+  ],
   "keeper_attachment": {
     "stored": {
       "id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",

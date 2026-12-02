@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/preact'
+import { fireEvent, render, screen, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { expect, it, vi } from 'vitest'
 import { buildWorldSynthesisGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
@@ -70,4 +70,45 @@ it('counts public directed graph relations and preserves their source when openi
   rerender(matrix(new Set(['result']), 'result'))
   expect(screen.queryByRole('table')).toBeNull()
   expect(screen.getByRole('status').textContent).toContain('이 기간')
+})
+
+it('opens a populated page in a sparse period and removes categories from excluded edges', () => {
+  const categories = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel']
+  const results = categories.slice(0, 6)
+  const edges: WorldMemoryEdge[] = results.map((result, index) => ({
+    fromFactId: result,
+    toFactId: result === 'foxtrot' ? 'hotel' : 'golf',
+    kind: 'refines',
+    reason: '',
+    createdSeq: index + 1,
+    createdAt: null,
+    actor: null,
+  }))
+  const layout = buildWorldSynthesisGraphLayout({
+    claims: [...categories.map((category) => claim(category, category, category)), claim('old-golf', 'golf', 'old golf')],
+    edges: [...edges, { ...edges[0]!, toFactId: 'old-golf', createdSeq: edges.length + 1 }],
+    activeConflicts: [],
+  })
+  const onSelectClaim = vi.fn()
+  const matrix = (changedClaimIds: ReadonlySet<string>) => html`
+    <${WorldMemoryRelationMatrix} layout=${layout} changedClaimIds=${changedClaimIds}
+      selectedClaimId=${null} onSelectClaim=${onSelectClaim} />
+  `
+  const { rerender } = render(matrix(new Set([...categories, 'old-golf'])))
+  const sourcePager = within(screen.getByRole('group', { name: '출처 카테고리' }))
+  expect(sourcePager.getByText('출처 카테고리 7–8 / 8')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'golf에서 alpha까지 2건' }).getAttribute('aria-pressed')).toBe('true')
+
+  fireEvent.click(sourcePager.getByRole('button', { name: '이전' }))
+  expect(sourcePager.getByText('출처 카테고리 1–6 / 8')).toBeTruthy()
+  expect(within(screen.getByRole('table')).getAllByRole('cell', { name: '0', exact: true })).toHaveLength(36)
+
+  rerender(matrix(new Set(categories)))
+  expect(sourcePager.getByText('출처 카테고리 7–8 / 8')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'golf에서 alpha까지 1건' }).getAttribute('aria-pressed')).toBe('true')
+
+  rerender(matrix(new Set(['foxtrot', 'hotel'])))
+  expect(screen.queryByRole('group', { name: '출처 카테고리' })).toBeNull()
+  expect(screen.getAllByRole('rowheader').map((header) => header.textContent)).toEqual(['foxtrot', 'hotel'])
+  expect(screen.getByRole('button', { name: 'hotel에서 foxtrot까지 1건' }).getAttribute('aria-pressed')).toBe('true')
 })

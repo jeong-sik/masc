@@ -256,6 +256,34 @@ describe('MemoryGraphView', () => {
     })
   })
 
+  it('hides a map label that overlaps a memory and keeps the relation in the inspector', async () => {
+    const relation = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind']): WorldMemoryEdge => ({
+      fromFactId, toFactId, kind, reason: '', createdAt: null, createdSeq: null, actor: null,
+    })
+    const primaryLayout = buildWorldSynthesisGraphLayout({
+      claims: ['first', 'middle', 'last'].map((claimId) => ({
+        claimId, claim: claimId, category: 'fact', supportingKeepers: ['atlas'], stage: 'canonical', supportCount: 1,
+        hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      })),
+      edges: [
+        relation('middle', 'first', 'refines'),
+        relation('last', 'middle', 'refines'),
+        relation('last', 'first', 'synthesizes_from'),
+      ],
+      activeConflicts: [],
+    })
+
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} focusRequest=${{ rawId: 'last', seq: 1 }} />`, container)
+
+    await vi.waitFor(() => {
+      const canvas = container.querySelector('[data-testid="mg-svg-canvas"]')
+      expect(canvas?.querySelectorAll('.mg-edge-path.is-active')).toHaveLength(2)
+      expect(Array.from(canvas!.querySelectorAll('.mg-atlas-edge-label'), (label) => label.textContent?.trim()))
+        .toEqual(['구체화'])
+      expect(container.querySelector('[data-testid="mg-inspector"] .mg-relations')?.textContent).toContain('종합')
+    })
+  })
+
   it('drills into a searched territory and exposes recorded shared contributors on its cards', async () => {
     const chains = Array.from({ length: 3 }, (_, chain) =>
       Array.from({ length: 5 }, (_, rank) => `wf-${chain}-${rank}`))

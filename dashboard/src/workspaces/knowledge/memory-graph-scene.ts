@@ -111,6 +111,7 @@ export function indexMemoryGraphScene(layout: MemoryGraphLayout) {
   })
   return {
     visibleClusters: findClusters,
+    visibleNodes: findNodes,
     visible(bounds: GraphBounds) {
       return { nodes: findNodes(bounds), edges: findEdges(bounds), clusters: findClusters(bounds) }
     },

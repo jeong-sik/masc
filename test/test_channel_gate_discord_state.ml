@@ -832,9 +832,7 @@ let test_registry_tries_a_failed_write_again () =
   check (option string) "the other relation is on file" (Some "g2")
     (Guild_registry.find after ~channel_id:"c2")
 
-(* A file that cannot be read at all is refused each time, and nothing is
-   written to it. *)
-let test_registry_refuses_a_file_it_cannot_read () =
+let test_registry_recovers_after_a_failed_read () =
   with_temp_dir @@ fun dir ->
   let path = registry_file dir in
   Unix.mkdir path 0o700;
@@ -843,15 +841,39 @@ let test_registry_refuses_a_file_it_cannot_read () =
    | Some (Guild_registry.Read_failed { path = named; _ }) ->
      check string "the error names the file" path named
    | Some (Row_invalid _ | Append_failed _) | None -> fail "expected an unreadable file");
-  let refused () =
-    match Guild_registry.register registry ~channel_id:"c1" ~guild_id:"g1" with
+  let register channel_id guild_id =
+    Guild_registry.register registry ~channel_id ~guild_id
+  in
+  let expect_read_failed = function
     | Error (Guild_registry.Read_failed _) -> ()
     | Error (Row_invalid _ | Append_failed _) | Ok () -> fail "expected the read failure"
   in
-  refused ();
-  refused ();
-  check (option string) "the relation is known here" (Some "g1")
-    (Guild_registry.find registry ~channel_id:"c1")
+  expect_read_failed (register "c2" "g-old");
+  expect_read_failed (register "c2" "g-live");
+  expect_read_failed (register "c3" "g3");
+  check (option string) "the latest live relation is known during the failure" (Some "g-live")
+    (Guild_registry.find registry ~channel_id:"c2");
+  Unix.rmdir path;
+  let restored =
+    String.concat "\n"
+      [ good_row
+      ; {|{"channel_id":"c2","guild_id":"g-old"}|}
+      ; {|{"channel_id":"c3","guild_id":"g3"}|}
+      ; ""
+      ]
+  in
+  Fs_compat.save_file path restored;
+  check (option string) "the same registry reads restored rows" (Some "g1")
+    (Guild_registry.find registry ~channel_id:"c1");
+  check (option string) "a restored row does not replace the live relation" (Some "g-live")
+    (Guild_registry.find registry ~channel_id:"c2");
+  check_readable "the read error clears" registry;
+  registered (register "c3" "g3");
+  check string "a restored relation is not appended again" restored (Fs_compat.load_file path);
+  registered (register "c2" "g-live");
+  let after = new_process path in
+  check (option string) "the retried live relation is on file" (Some "g-live")
+    (Guild_registry.find after ~channel_id:"c2")
 
 (* A guild's channel list is one call: the lines it adds are the relations the
    file lacks, each once. *)
@@ -911,7 +933,14 @@ let test_unreadable_registry_shows_in_the_connector_status () =
      | Error (Read_failed _ | Append_failed _) | Ok () ->
        fail "the refused file should be the error");
     check (option string) "the relation is known all the same" (Some "g1")
-      (Discord_state.guild_of_channel ~channel_id:"c1")))
+      (Discord_state.guild_of_channel ~channel_id:"c1");
+    Unix.unlink path;
+    let recovered = Discord_state.status_json () in
+    check string "removing the failed cache clears the status error" ""
+      (recovered |> U.member "error" |> U.to_string);
+    registered (Discord_state.register_channel_guild ~channel_id:"c1" ~guild_id:"g1");
+    check (option string) "the next registration rebuilds the cache" (Some "g1")
+      (Guild_registry.find (new_process path) ~channel_id:"c1")))
 
 let test_thread_registry_round_trip () =
   let suffix = Printf.sprintf "%d-%06d" (Unix.getpid ()) !temp_dir_counter in
@@ -1072,8 +1101,8 @@ let () =
             test_registry_ignores_a_torn_final_write;
           test_case "a failed write is tried again" `Quick
             test_registry_tries_a_failed_write_again;
-          test_case "a file that cannot be read is refused each time" `Quick
-            test_registry_refuses_a_file_it_cannot_read;
+          test_case "reads a repaired file without restarting" `Quick
+            test_registry_recovers_after_a_failed_read;
           test_case "a guild's channels are written together" `Quick
             test_registry_writes_a_guilds_channels_together;
           test_case "fibers naming one relation write it once" `Quick

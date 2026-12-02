@@ -117,12 +117,14 @@ channel row answers it.
   relation, one append per guild's channel list. The file is a cache of what
   Discord said, not a setting. Without it, a restart forgets which channels a
   bound server covers until the directory refresh has listed every guild
-  again. The server reads the file the first time it needs it. A line that is
-  not exactly those two fields, or an append that fails, makes the connector
-  status report an error. After an unreadable file the server appends nothing
-  until it restarts, and it still answers from the relations it has learned
-  since. Each message or refresh that names a relation the file lacks tries to
-  write it again. To rebuild the file, delete it and restart the server.
+  again. The server caches the first successful read. If the read fails or a
+  row is invalid, connector status reports the error. The next registry access
+  retries the read, and lookups can still use relations learned from Discord
+  in the meantime. Repair or remove the failed cache and appends can resume
+  after a successful load. Relations learned during the failure take
+  precedence over older rows. A message or refresh that names a relation
+  missing from the file retries the write. Connector status also reports
+  append errors.
 
 HTTP. Every connector takes `{"channel_id", "keeper_name"}`. Discord also takes
 `target_kind` (`channel` or `server`) with `target_id` in place of

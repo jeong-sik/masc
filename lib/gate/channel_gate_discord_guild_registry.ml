@@ -28,8 +28,8 @@ let error_to_string = function
     Printf.sprintf "Discord channel guild registry %s could not be read: %s" path detail
   | Row_invalid { path; line; error } ->
     Printf.sprintf
-      "Discord channel guild registry %s line %d: %s; the file is a cache, remove it and \
-       restart the server to rebuild it from Discord"
+      "Discord channel guild registry %s line %d: %s; repair or remove the cache to \
+       resume on the next registry access"
       path
       line
       (row_error_to_string error)
@@ -170,14 +170,12 @@ let append_rows path relations =
 
 (* ── Registry ─────────────────────────────────────────────────── *)
 
-(* What one file held when this process first used it, plus every relation
-   registered since. [load_error] is fixed at that first use: a file that could
-   not be read is not read again, and nothing is appended to it. [unwritten]
-   holds the channels whose latest relation is not on file, and [write_error]
-   the last failed append; both clear when an append succeeds. *)
+(* [rows] combines the first successful load with every relation observed
+   since the first access. [unwritten] tracks observations still to be written.
+   A load error blocks appends and triggers another read on the next access. *)
 type entry =
   { rows : (string, string) Hashtbl.t
-  ; load_error : error option
+  ; mutable load_error : error option
   ; unwritten : (string, unit) Hashtbl.t
   ; mutable write_error : error option
   }
@@ -190,28 +188,45 @@ type t =
 
 let create ~path = { path; entries = Hashtbl.create 2; lock = Cross_context_mutex.create () }
 
-let load path =
-  let loaded =
-    match read_rows path with
-    | Error detail -> Error (Read_failed { path; detail })
-    | Ok Fs_compat.Private_jsonl_rows.Rows_missing -> Ok (Hashtbl.create 64)
-    | Ok (Fs_compat.Private_jsonl_rows.Rows_present { rows; _ }) -> decode_rows ~path rows
-  in
+let load_rows path =
+  match read_rows path with
+  | Error detail -> Error (Read_failed { path; detail })
+  | Ok Fs_compat.Private_jsonl_rows.Rows_missing -> Ok (Hashtbl.create 64)
+  | Ok (Fs_compat.Private_jsonl_rows.Rows_present { rows; _ }) -> decode_rows ~path rows
+;;
+
+let load_entry path =
   let entry rows load_error =
     { rows; load_error; unwritten = Hashtbl.create 8; write_error = None }
   in
-  match loaded with
+  match load_rows path with
   | Ok rows -> entry rows None
   | Error error -> entry (Hashtbl.create 64) (Some error)
 ;;
 
-(* Callers hold [t.lock]: the first use of a path reads its file while other
-   fibers wait, so two of them cannot load it twice. *)
+(* Callers hold [t.lock] across the read and update, so the first successful
+   load and any later appends see the same cache state. *)
 let entry_for t path =
   match Hashtbl.find_opt t.entries path with
-  | Some entry -> entry
+  | Some ({ load_error = None; _ } as entry) -> entry
+  | Some ({ load_error = Some _; _ } as entry) ->
+    (match load_rows path with
+     | Error error -> entry.load_error <- Some error
+     | Ok rows ->
+       (* Live observations take precedence over rows from the repaired file.
+          A matching row already satisfies its pending write. *)
+       Hashtbl.iter
+         (fun channel_id guild_id ->
+            match Hashtbl.find_opt entry.rows channel_id with
+            | None -> Hashtbl.add entry.rows channel_id guild_id
+            | Some observed_guild ->
+              if String.equal observed_guild guild_id
+              then Hashtbl.remove entry.unwritten channel_id)
+         rows;
+       entry.load_error <- None);
+    entry
   | None ->
-    let entry = load path in
+    let entry = load_entry path in
     Hashtbl.add t.entries path entry;
     entry
 ;;

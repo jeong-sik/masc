@@ -10,11 +10,10 @@
     appended to, one line per new or changed relation, and nothing treats its
     absence or loss as data loss. The latest line for a channel wins.
 
-    A file that cannot be read is not guessed at: nothing is appended to it
-    until the process restarts. A relation that could not be written, because
-    of that or because the append failed, is returned as [Error] by every
-    {!register} that names it again, and {!fault} reports why. The relations
-    registered in this process still answer {!find}. *)
+    Registry access retries an unsuccessful load. Appends require a successful
+    load. While the file is unavailable, {!find} still answers from relations
+    registered in this process. On recovery, those observations take precedence
+    over the cached rows for the same channels. *)
 
 type row_error =
   | Not_json of string
@@ -42,23 +41,20 @@ val filename : string
 val create : path:(unit -> string) -> t
 (** [path] is read at each use, like every other store path, so a registry
     follows a path that is set after it was created. Each distinct path has
-    its own relations and is read once per process. *)
+    its own relations and keeps its first successful load. *)
 
 val register : t -> channel_id:string -> guild_id:string -> (unit, error) result
 (** Remember that [channel_id] is in [guild_id]. The relation is known to this
-    process even when [Error] is returned; the error says why the file does not
-    hold it. A relation that is not on file is written again the next time it
-    is named, so a failed write is not forgotten. A relation already on file is
-    not written again. A blank id is ignored. *)
+    process even when the read or append returns an error. A relation missing
+    from the file is retried the next time it is named. A blank id is ignored. *)
 
 val register_guild : t -> guild_id:string -> channel_ids:string list -> (unit, error) result
 (** {!register} for every channel of one guild, as one write: a guild's channel
     list costs one append whatever its length. *)
 
 val find : t -> channel_id:string -> string option
+(** [None] when there is no known relation for [channel_id]. *)
 
 val fault : t -> error option
-(** Why the file at the current path is not being kept up: it could not be
-    read (read first when it has not been yet), or the last append failed and
-    no later one has succeeded. [None] for a missing file and for a file that
-    is up to date. *)
+(** The current load error, or the last append error while relations remain
+    unwritten. [None] when neither error applies. *)

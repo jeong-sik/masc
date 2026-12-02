@@ -771,7 +771,16 @@ let test_codex_credit_retraction_across_sources () =
     | Usage.Reported_no_windows _ -> true
     | Usage.Reported _ | Usage.Not_reported_since_start -> false
   in
+  Usage.record ~scope ~observed_at:99.0 disabled_update;
+  Usage.record ~scope ~observed_at:98.0 finite_read;
+  (match Usage.state ~scope with
+   | Usage.Not_reported_since_start | Usage.Reported_no_windows _ -> ()
+   | Usage.Reported _ -> fail "an older read restored credit after the first retraction");
   Usage.record ~scope ~observed_at:100.0 finite_read;
+  (match Usage.state ~scope with
+   | Usage.Reported _ -> ()
+   | Usage.Not_reported_since_start | Usage.Reported_no_windows _ ->
+     fail "a newer read did not restore credit");
   Usage.record ~scope ~observed_at:101.0 disabled_update;
   check bool "a read balance retracts on a disabled update" true (no_credit ());
   Usage.record ~scope ~observed_at:102.0 finite_update;
@@ -1137,7 +1146,7 @@ let test_claude_overage_status () =
         | Usage.Credit_retracted -> false)
       rows
   in
-  (* Path 1: empty scope -> standalone rejected is a no-op (state and recorded_scopes untouched) *)
+  (* Path 1: standalone rejection leaves a previously unreported scope hidden. *)
   let untouched_scope =
     Runtime_quota_window.scope_of_credential ~provider_id:"claude_overage_never_held" None
   in
@@ -1213,6 +1222,52 @@ let test_claude_overage_status () =
      fail "expected five_hour window to stand after overage retraction")
 ;;
 
+let test_claude_first_retraction_orders_allowances () =
+  let scope =
+    Runtime_quota_window.scope_of_credential ~provider_id:"claude_overage_first_retraction" None
+  in
+  let present () =
+    List.exists (Runtime_quota_window.scope_equal scope) (Usage.recorded_scopes ())
+  in
+  let event raw = decode_ok (Usage.decode_claude_rate_limit_event (Yojson.Safe.from_string raw)) in
+  let rejected =
+    event {|{"type":"rate_limit_event","rate_limit_info":{"overageStatus":"rejected"}}|}
+  in
+  let allowed =
+    event {|{"type":"rate_limit_event","rate_limit_info":{"overageStatus":"allowed_warning","isUsingOverage":true}}|}
+  in
+  let with_plan =
+    event {|{"type":"rate_limit_event","rate_limit_info":{"overageStatus":"allowed","unifiedWindows":{"five_hour":{"utilization":0.5}}}}|}
+  in
+  let observations = ref [] in
+  Fun.protect
+    ~finally:(fun () -> Usage.set_record_observer (fun ~scope:_ ~observed_at:_ _ -> ()))
+    (fun () ->
+      Usage.set_record_observer (fun ~scope:reported ~observed_at (accepted : Usage.report) ->
+        if Runtime_quota_window.scope_equal scope reported then
+          observations := (observed_at, accepted.windows) :: !observations);
+      Usage.record ~scope ~observed_at:201. rejected;
+      Usage.record ~scope ~observed_at:200. allowed;
+      Usage.record ~scope ~observed_at:201. allowed;
+      check bool "older and equal allowances leave the scope unreported" true
+        (Usage.state ~scope = Not_reported_since_start);
+      check bool "ordering alone does not list a scope" false (present ());
+      check int "no ordering-only report reaches history" 0 (List.length !observations);
+
+      Usage.record ~scope ~observed_at:200. with_plan;
+      (match Usage.state ~scope, !observations with
+       | Reported ({window = {kind = Five_hour; utilization = Fraction 0.5; _}; _}, []),
+         [(200., [{kind = Five_hour; utilization = Fraction 0.5; _}])] -> ()
+       | _ -> fail "the overage ordering must not discard or duplicate an unrelated plan row");
+
+      Usage.record ~scope ~observed_at:202. allowed;
+      (match Usage.state ~scope, !observations with
+       | Reported (_, [{window = {utilization = Credit_overage {in_use = true}; _}; _}]),
+         (202., [{utilization = Credit_overage {in_use = true}; _}]) :: _ -> ()
+       | _ -> fail "a later allowance should be public and reach history");
+      check bool "a public plan or allowance lists the scope" true (present ()))
+;;
+
 let test_resolved_credential_state () =
   let snapshot = Runtime.For_testing.snapshot () in
   let missing_env = "MASC_TEST_CRED_STATE_MISSING_9F2A" in
@@ -1270,6 +1325,12 @@ is-non-interactive = true
 type = "file"
 path = %S
 
+[providers.cred_cli_only]
+protocol = "claude-code"
+command = "/usr/bin/true"
+is-non-interactive = true
+account-home = %S
+
 [models.m_http]
 api-name = "gpt-5"
 max-context = 128000
@@ -1288,6 +1349,7 @@ max-context = 200000
 [ollama.m_local]
 [cred_cli.m_cli]
 [cred_cli_file_ok.m_cli]
+[cred_cli_only.m_cli]
 
 [runtime]
 default = "cred_configured.m_http"
@@ -1296,6 +1358,7 @@ default = "cred_configured.m_http"
              missing_env
              key_file
              key_file
+             (key_file ^ ".claude-home")
          in
          with_temp_file ~suffix:".toml" config (fun path ->
            match Runtime.init_default ~config_path:path with
@@ -1319,8 +1382,14 @@ default = "cred_configured.m_http"
              check string "missing HTTP scope" "missing" (sc_state "cred_missing.m_http");
              check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
              check string "local Ollama scope" "not_required" (sc_state "ollama.m_local");
-             check string "CLI scope" "client_managed" (sc_state "cred_cli.m_cli");
-             check string "CLI file scope" "configured" (sc_state "cred_cli_file_ok.m_cli"))))
+             let shared = runtime_scope_label doc "cred_cli.m_cli" in
+             check string "CLI rows using the same home share a quota scope" shared
+               (runtime_scope_label doc "cred_cli_file_ok.m_cli");
+             check string "one configured runtime makes the shared CLI scope configured"
+               "configured" (sc_state "cred_cli.m_cli");
+             check bool "the managed-only CLI has a separate account home" false
+               (String.equal shared (runtime_scope_label doc "cred_cli_only.m_cli"));
+             check string "standalone CLI scope" "client_managed" (sc_state "cred_cli_only.m_cli"))))
 ;;
 
 (* agy 1.2.11's answer to [agy -p "/usage" --output-format json], taken on
@@ -2304,6 +2373,8 @@ let () =
         ; test_case "ollama-balance" `Quick test_ollama_balance
         ; test_case "deepseek-balance" `Quick test_deepseek_balance
         ; test_case "Claude Code overage status" `Quick test_claude_overage_status
+        ; test_case "Claude overage first retraction orders allowances" `Quick
+            test_claude_first_retraction_orders_allowances
         ; test_case "resolved credential_state projection" `Quick test_resolved_credential_state
         ; test_case "only gating windows explain a refusal" `Quick
             test_only_gating_windows_explain_a_refusal

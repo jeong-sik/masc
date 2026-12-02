@@ -879,23 +879,3 @@ export function normalizeBuildIdentity(raw: unknown): ServerStatus['build'] | un
     uptime_seconds: uptimeSeconds,
   }
 }
-
-export function normalizeServerStatus(raw: unknown, generatedAt?: string): ServerStatus | null {
-  if (!isRecord(raw)) return null
-  return {
-    ...(raw as ServerStatus),
-    generated_at: generatedAt ?? toIsoTimestamp(raw.generated_at) ?? undefined,
-    build: normalizeBuildIdentity(raw.build),
-  }
-}
-
-export function mergeServerStatus(previous: ServerStatus | null, next: ServerStatus | null): ServerStatus | null {
-  if (!next) return previous
-  if (!previous) return next
-  return {
-    ...previous,
-    ...next,
-    build: next.build ?? previous.build,
-    generated_at: next.generated_at ?? previous.generated_at,
-  }
-}

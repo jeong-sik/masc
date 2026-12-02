@@ -8,12 +8,13 @@
  * - Lazy Command Palette open/requested state (`⌘K`)
  * - Channel 1 Fast-Path Pending Tool Approvals & Keeper Asks (capability-gated!)
  * - Channel 3 Historical Incidents ring buffer (strictly isolated from Channel 2 Live SSOT!)
- * - Build-commit / server version metadata (surfaced in Provenance popover, never a top warning banner)
+ * - Server version and build source identity metadata (surfaced in Provenance popover, never a top warning banner)
  * - Theme and contrast actions for the user preferences store
  * - Lightweight shell toast notifications
  */
 
 import { batch, computed, signal, type ReadonlySignal } from '@preact/signals'
+import { get, getPublic } from '../api/core'
 import {
   activeWorkspaceId,
   authSession,
@@ -460,23 +461,48 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
   }
 }
 
-// ── Build-Commit & Connection Diagnostics (Popover Only!) ───────────────
+// ── Build Source Identity & Connection Diagnostics (popover only) ───────
+
+/** Status words of the `dashboard_surface` block in the `/health` body. */
+const DASHBOARD_SURFACE_STATUSES = ['ok', 'mismatched', 'unknown', 'missing', 'unavailable'] as const
+
+export type DashboardSurfaceStatus = typeof DASHBOARD_SURFACE_STATUSES[number]
+
+// A source identity arrives as `Source_identity.to_string` writes it:
+// `<commit>/clean` or `<commit>/modified:<digest>`, where a commit and a
+// digest are 40 or 64 lowercase hex digits.
+const SOURCE_IDENTITY_SEPARATOR = '/'
+const SOURCE_IDENTITY_CLEAN = 'clean'
+const SOURCE_IDENTITY_MODIFIED_PREFIX = 'modified:'
+const SOURCE_IDENTITY_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+const SOURCE_IDENTITY_COMMIT_PREVIEW_LENGTH = 10
 
 export interface BuildConnectionInfo {
   readonly version: string | null
-  readonly serverCommit: string | null
-  readonly bundleCommit: string | null
+  readonly serverSourceIdentity: string | null
+  readonly bundleSourceIdentity: string | null
+  readonly status: DashboardSurfaceStatus | null
   readonly mismatched: boolean
   readonly checkedAt: number | null
 }
 
-export const buildConnectionInfo = signal<BuildConnectionInfo>({
+const UNCHECKED_BUILD_CONNECTION_INFO: BuildConnectionInfo = {
   version: null,
-  serverCommit: null,
-  bundleCommit: null,
+  serverSourceIdentity: null,
+  bundleSourceIdentity: null,
+  status: null,
   mismatched: false,
   checkedAt: null,
-})
+}
+
+export const buildConnectionInfo = signal<BuildConnectionInfo>({ ...UNCHECKED_BUILD_CONNECTION_INFO })
+let buildConnectionProbe: AbortController | null = null
+
+function clearBuildConnectionInfo(): void {
+  buildConnectionProbe?.abort()
+  buildConnectionProbe = null
+  buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -486,64 +512,91 @@ function asNonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
 }
 
-export async function probeBuildConnectionInfo(
-  fetchImpl: typeof fetch = globalThis.fetch,
-  opts: { readonly force?: boolean } = {},
-): Promise<void> {
-  const startEpoch = currentSessionEpoch()
-  let version: string | null = null
-  let serverCommit: string | null = null
-  let bundleCommit: string | null = null
+interface ParsedHealthRecord {
+  readonly version: string | null
+  readonly serverSourceIdentity: string | null
+  readonly bundleSourceIdentity: string | null
+  readonly status: DashboardSurfaceStatus | null
+}
 
-  const applyHealthRecord = (h: unknown): {
-    version: string | null
-    serverCommit: string | null
-    bundleCommit: string | null
-  } => {
-    if (!isRecord(h)) return { version: null, serverCommit: null, bundleCommit: null }
-    return {
-      version: asNonEmptyString(h.version),
-      serverCommit: asNonEmptyString(h.source_commit) ?? asNonEmptyString(h.commit) ?? asNonEmptyString(h.build_commit),
-      bundleCommit: asNonEmptyString(h.dashboard_commit) ?? asNonEmptyString(h.bundle_commit),
-    }
+function parseDashboardSurfaceStatus(raw: unknown): DashboardSurfaceStatus | null {
+  return DASHBOARD_SURFACE_STATUSES.find((status) => status === raw) ?? null
+}
+
+/** The commit and state of `<commit>/clean` or `<commit>/modified:<digest>`; null for any other text. */
+function parseSourceIdentity(identity: string): { readonly commit: string; readonly state: 'clean' | 'modified' } | null {
+  const separatorAt = identity.indexOf(SOURCE_IDENTITY_SEPARATOR)
+  if (separatorAt <= 0) return null
+  const commit = identity.slice(0, separatorAt)
+  if (!SOURCE_IDENTITY_OBJECT_ID.test(commit)) return null
+  const state = identity.slice(separatorAt + 1)
+  if (state === SOURCE_IDENTITY_CLEAN) return { commit, state: 'clean' }
+  const digest = state.startsWith(SOURCE_IDENTITY_MODIFIED_PREFIX)
+    ? state.slice(SOURCE_IDENTITY_MODIFIED_PREFIX.length)
+    : ''
+  return SOURCE_IDENTITY_OBJECT_ID.test(digest) ? { commit, state: 'modified' } : null
+}
+
+function parseReportedSourceIdentity(raw: unknown): string | null {
+  return typeof raw === 'string' && parseSourceIdentity(raw) !== null ? raw : null
+}
+
+/** Each `dashboard_surface` field reads on its own: absent or of another type
+ *  becomes null, and nothing is inferred from the other fields. */
+function parseDashboardSurface(
+  raw: unknown,
+): Pick<BuildConnectionInfo, 'serverSourceIdentity' | 'bundleSourceIdentity' | 'status'> {
+  if (!isRecord(raw)) return { serverSourceIdentity: null, bundleSourceIdentity: null, status: null }
+  return {
+    status: parseDashboardSurfaceStatus(raw.status),
+    serverSourceIdentity: parseReportedSourceIdentity(raw.binary_source_identity),
+    bundleSourceIdentity: parseReportedSourceIdentity(raw.dashboard_source_identity),
   }
+}
 
-  const reused = !opts.force && fetchImpl === globalThis.fetch
-    ? consumeBootstrapHealthPayload(startEpoch)
-    : null
-  if (reused !== null) {
-    const parsed = applyHealthRecord(reused)
-    version = parsed.version
-    serverCommit = parsed.serverCommit
-    bundleCommit = parsed.bundleCommit
-  } else {
+function parseHealthRecord(raw: unknown, canReadSurface: boolean): ParsedHealthRecord {
+  if (!isRecord(raw)) return { version: null, serverSourceIdentity: null, bundleSourceIdentity: null, status: null }
+  return {
+    version: asNonEmptyString(raw.version),
+    ...parseDashboardSurface(canReadSurface ? raw.dashboard_surface : null),
+  }
+}
+
+/** `<commit prefix> clean|modified` for a reported identity; null when nothing usable was reported. */
+export function formatSourceIdentity(identity: string | null): string | null {
+  if (identity === null) return null
+  const parsed = parseSourceIdentity(identity)
+  if (parsed === null) return null
+  return `${parsed.commit.slice(0, SOURCE_IDENTITY_COMMIT_PREVIEW_LENGTH)} ${parsed.state}`
+}
+
+/** An automatic probe starts with bootstrap health. Member sessions read
+ *  with their current credential. A shell without member access reads only
+ *  the public version. The bootstrap fields remain available on fetch failure. */
+export async function probeBuildConnectionInfo(opts: { readonly force?: boolean } = {}): Promise<void> {
+  const startEpoch = currentSessionEpoch()
+  const canReadSurface = canAccessMemberWorkspace(authSession.peek())
+  // Detach the older read before starting another so the API client can drop
+  // the shared request when this probe is its last subscriber.
+  buildConnectionProbe?.abort()
+  const probe = new AbortController()
+  buildConnectionProbe = probe
+  const reused = opts.force ? null : consumeBootstrapHealthPayload(startEpoch)
+  let parsed = parseHealthRecord(reused, canReadSurface)
+  if (reused === null || parsed.status === null) {
     try {
-      const healthRes = await fetchImpl('/health', {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      })
-      if (healthRes.ok) {
-        const ct = healthRes.headers.get('content-type') ?? ''
-        if (ct === '' || ct.includes('application/json')) {
-          const parsed = applyHealthRecord(await healthRes.json())
-          version = parsed.version
-          serverCommit = parsed.serverCommit
-          bundleCommit = parsed.bundleCommit
-        }
-      }
+      const readHealth = canReadSurface ? get : getPublic
+      const payload = await readHealth<unknown>('/health', { signal: probe.signal })
+      parsed = parseHealthRecord(payload, canReadSurface)
     } catch { /* non-fatal diagnostic probe */ }
   }
 
+  if (buildConnectionProbe !== probe) return
+  buildConnectionProbe = null
   if (!isEpochCurrent(startEpoch)) return
-  const mismatched = Boolean(
-    serverCommit && bundleCommit && !serverCommit.startsWith(bundleCommit) && !bundleCommit.startsWith(serverCommit),
-  )
   buildConnectionInfo.value = {
-    version,
-    serverCommit,
-    bundleCommit,
-    mismatched,
+    ...parsed,
+    mismatched: parsed.status === 'mismatched',
     checkedAt: Date.now(),
   }
 }
@@ -1411,6 +1464,22 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     })
   })
 
+  // Observe epoch and access together so a batched credential change starts
+  // one member probe, and repeated shell failures preserve the public reading.
+  const buildScope = computed(() => ({
+    epoch: sessionEpoch.value,
+    canRead: canAccessMemberWorkspace(authSession.value),
+  }))
+  let previousBuildScope = buildScope.peek()
+  if (!previousBuildScope.canRead) clearBuildConnectionInfo()
+  const unsubBuildScope = buildScope.subscribe((scope) => {
+    const epochChanged = scope.epoch !== previousBuildScope.epoch
+    if (!epochChanged && scope.canRead === previousBuildScope.canRead) return
+    previousBuildScope = scope
+    if (epochChanged || !scope.canRead) clearBuildConnectionInfo()
+    if (scope.canRead) void probeBuildConnectionInfo()
+  })
+
   const unsubReconnect = subscribeObserverReconnect(() => {
     if (canAccessMemberWorkspace(authSession.peek())) {
       void refreshPendingHitl(fetchImpl)
@@ -1424,6 +1493,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     unsubReconnect()
     unsubEpoch()
     unsubAuth()
+    unsubBuildScope()
     if (hitlDebounceTimer) {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null
@@ -1458,12 +1528,6 @@ export function resetShellStateForTests(): void {
     hitlLoading.value = false
     hostDiskObservation.value = null
     toastsSignal.value = []
-    buildConnectionInfo.value = {
-      version: null,
-      serverCommit: null,
-      bundleCommit: null,
-      mismatched: false,
-      checkedAt: null,
-    }
+    clearBuildConnectionInfo()
   })
 }

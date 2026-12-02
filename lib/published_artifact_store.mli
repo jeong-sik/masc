@@ -13,6 +13,10 @@ type listing =
   ; diagnostics : (string * string) list
   }
 val error_message : error -> string
+
+val public_error_message : error -> string
+(** Public reply text. Storage causes remain in the error for diagnostics. *)
+
 val publish : base_path:string -> author:string -> Published_artifact.request ->
   (Published_artifact.t * Published_artifact.revision, error) result
 (** On a revision, an omitted Task or Goal reference retains the preceding

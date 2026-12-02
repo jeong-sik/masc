@@ -58,7 +58,7 @@ let ( let* ) result continue =
 let requested_revision text =
   Result.map_error
     (fun error : response ->
-       let body, status = Published.error_response error in
+       let body, status = Published.public_error_response error in
        status, body)
     (Published.parse_revision text)
 ;;

@@ -575,13 +575,14 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [entries, filter])
 
   useEffect(() => {
-    if (filter !== 'audit') {
+    // The linked Ask supplies its own selection until the reader returns to the list.
+    if (linkedKey === null && filter !== 'audit') {
       setSelectedKey((prev) => {
         if (prev && filteredEntries.some((e) => e.key === prev)) return prev
         return filteredEntries[0]?.key ?? null
       })
     }
-  }, [filter, filteredEntries])
+  }, [filter, filteredEntries, linkedKey])
 
   const selectedEntry = useMemo(
     () => filteredEntries.find((e) => e.key === selectedKey) ?? null,

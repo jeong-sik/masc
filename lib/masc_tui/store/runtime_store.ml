@@ -1507,22 +1507,40 @@ let standing_block_reason ~now_unix (st : Wire_runtime.runtime_standing) =
     then Some Unusable_exhausted_or_resting
     else None
 
-let runtime_matches_account ~pids (acct : Wire_runtime.account_usage)
-    (r : Wire_runtime.runtime_option) =
-  match r.quota_scope with
-  | Some qs -> String.equal qs acct.scope
-  | None -> String_set.mem r.provider_id pids
-
 let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
-  let pids =
-    List.fold_left
-      (fun acc (p : Wire_runtime.usage_provider_ref) -> String_set.add p.id acc)
-      String_set.empty acct.providers
+  let has_provider provider_id (account : Wire_runtime.account_usage) =
+    List.exists
+      (fun (p : Wire_runtime.usage_provider_ref) -> String.equal p.id provider_id)
+      account.providers
   in
   match Observed.to_option t.runtime_resolved with
   | None -> []
   | Some snap ->
-      List.filter (runtime_matches_account ~pids acct) snap.runtimes
+      (* Both endpoints number account labels per response. Resolve the stable
+         scope ID against the accounts that travelled with these runtimes. *)
+      let accounts =
+        match snap.usage_windows with Some uw -> uw.accounts | None -> []
+      in
+      let snapshot_account =
+        List.find_opt
+          (fun (a : Wire_runtime.account_usage) -> String.equal a.scope_id acct.scope_id)
+          accounts
+      in
+      List.filter
+        (fun (r : Wire_runtime.runtime_option) ->
+          match r.quota_scope with
+          | Some label ->
+              Option.fold ~none:false
+                ~some:(fun (a : Wire_runtime.account_usage) -> String.equal a.scope label)
+                snapshot_account
+          | None ->
+              has_provider r.provider_id acct
+              && not (List.exists
+                        (fun (a : Wire_runtime.account_usage) ->
+                          not (String.equal a.scope_id acct.scope_id)
+                          && has_provider r.provider_id a)
+                        accounts))
+        snap.runtimes
 
 let credential_state_rank = function
   | Wire_runtime.Credential_configured -> 0
@@ -1560,24 +1578,28 @@ let scope_24h_metrics t (acct : Wire_runtime.account_usage) =
                 String_set.add p.id acc)
               String_set.empty acct.providers
           in
-          let rt_by_id =
+          let known_runtime_ids =
             match Observed.to_option t.runtime_resolved with
-            | None -> String_map.empty
+            | None -> String_set.empty
             | Some resolved ->
                 List.fold_left
-                  (fun acc (r : Wire_runtime.runtime_option) ->
-                    String_map.add r.id r acc)
-                  String_map.empty resolved.runtimes
+                  (fun ids (r : Wire_runtime.runtime_option) -> String_set.add r.id ids)
+                  String_set.empty resolved.runtimes
+          in
+          let scope_runtime_ids =
+            List.fold_left
+              (fun ids (r : Wire_runtime.runtime_option) -> String_set.add r.id ids)
+              String_set.empty (matching_runtimes_of t acct)
           in
           let matches_row (row : Wire_runtime.model_metrics_row) =
-            match String_map.find_opt row.model_id rt_by_id with
-            | Some r -> runtime_matches_account ~pids acct r
-            | None ->
-                String_set.exists
-                  (fun pid ->
-                    String.starts_with ~prefix:(pid ^ ".") row.model_id
-                    || String.starts_with ~prefix:(pid ^ ":") row.model_id)
-                  pids
+            if String_set.mem row.model_id known_runtime_ids then
+              String_set.mem row.model_id scope_runtime_ids
+            else
+              String_set.exists
+                (fun pid ->
+                  String.starts_with ~prefix:(pid ^ ".") row.model_id
+                  || String.starts_with ~prefix:(pid ^ ":") row.model_id)
+                pids
           in
           let calls, errors, cost_sum, saw_cost =
             List.fold_left

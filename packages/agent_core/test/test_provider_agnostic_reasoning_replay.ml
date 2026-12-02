@@ -2879,14 +2879,39 @@ let test_initial_system_control_lowering () =
   let body messages config = Backend_openai_request.build_request ~config ~messages ()
       |> Yojson.Safe.from_string in
   let open Yojson.Safe.Util in
+  let has_substring ~needle haystack =
+    let n = String.length needle and h = String.length haystack in
+    let rec loop i =
+      if i + n > h then false
+      else if String.sub haystack i n = needle then true
+      else loop (i + 1)
+    in
+    n = 0 || loop 0
+  in
   let wire = body messages config |> member "messages" |> to_list in
-  check_bool "one initial System plus original transcript roles" true
-    (List.map (fun item -> member "role" item |> to_string) wire
-     = ["system"; "user"; "assistant"; "tool"; "user"; "assistant"; "tool"; "assistant"]);
+  Alcotest.(check (list string))
+    "one initial System, original transcript roles, and trailing System_context User"
+    ["system"; "user"; "assistant"; "tool"; "user"; "assistant"; "tool"; "assistant"; "user"]
+    (List.map (fun item -> member "role" item |> to_string) wire);
   let system = List.hd wire |> member "content" |> to_string in
   let system_lines = String.split_on_char '\n' system in
   check_bool "configured and canonical system policy are both present" true
     (List.mem "Configured system policy" system_lines && List.mem "Canonical system policy" system_lines);
+  check_bool "per-turn System_context is not hoisted into initial System" false
+    (List.mem "CURRENT_CONTEXT" system_lines || has_substring ~needle:"CURRENT_CONTEXT" system);
+  (match List.rev wire with
+   | trailing :: _ ->
+     Alcotest.(check string) "trailing System_context stays a User message"
+       "user" (member "role" trailing |> to_string);
+     Alcotest.(check string) "trailing User message carries CURRENT_CONTEXT"
+       "CURRENT_CONTEXT" (member "content" trailing |> to_string)
+   | [] -> Alcotest.fail "wire messages cannot be empty");
+  check_bool "Historical_system_context is absent from initial System" false
+    (has_substring ~needle:"HISTORICAL_CONTEXT" system);
+  check_bool "Historical_system_context is absent from all wire messages" true
+    (List.for_all
+       (fun item -> not (has_substring ~needle:"HISTORICAL_CONTEXT" (Yojson.Safe.to_string item)))
+       wire);
   let reasoning_values wire = List.filter_map (fun item ->
     match member "reasoning_content" item with `String text -> Some text | _ -> None) wire in
   Alcotest.(check (list string)) "only current trajectory reasoning survives controls"
@@ -2913,12 +2938,20 @@ let test_initial_system_control_lowering () =
        (not (List.mem "OLD_RECOVERY" active) && not (List.mem "ANSWERED_RECOVERY" active));
      check_bool "fresh recovery remains active" true (List.mem "CURRENT_RECOVERY" active)
    | _ -> Alcotest.fail "missing consolidated System");
-  let invalid = messages @ [message ~origin:System_context User
+  let invalid = messages @ [message ~origin:Agent_instruction User
       [image_block ~media_type:"image/png" ~source:(Base64 "image")]] in
   (match Backend_openai_serialize.project_history config invalid with
    | Error (Invalid_control_lowering (Non_text_control {message_index=14})) -> ()
    | Error error -> Alcotest.fail (Reasoning_history_projection.error_to_string error)
-   | Ok _ -> Alcotest.fail "template cannot hoist image context to System");
+   | Ok _ -> Alcotest.fail "template cannot hoist image Agent_instruction to System");
+  let image_system_context = messages @ [message ~origin:System_context User
+      [image_block ~media_type:"image/png" ~source:(Base64 "image")]] in
+  (match Backend_openai_serialize.project_history config image_system_context with
+   | Error error -> Alcotest.fail (Reasoning_history_projection.error_to_string error)
+   | Ok projection ->
+     match List.rev projection.messages with
+     | {role=User; origin=System_context; content=[Image _]; _} :: _ -> ()
+     | _ -> Alcotest.fail "System_context with image should stay in trailing User slot, not System");
   (match Backend_openai_serialize.project_history config [control Recovery_instruction "Continue"] with
    | Error (Invalid_control_lowering Missing_caller_query) -> ()
    | Error error -> Alcotest.fail (Reasoning_history_projection.error_to_string error)
@@ -2934,7 +2967,15 @@ let test_initial_system_control_lowering () =
       json=None;content_blocks=Some [Text "image result";image]}];
     control System_context "Still the same query"] in
   let media_wire = body image_history config |> member "messages" |> to_list in
-  let followup = List.rev media_wire |> List.hd |> member "content" |> to_list in
+  let followup, trailing_context =
+    match List.rev media_wire with
+    | trailing :: followup_msg :: _ ->
+      member "content" followup_msg |> to_list, trailing
+    | _ -> Alcotest.fail "expected tool_response media followup before trailing System_context"
+  in
+  check_bool "trailing System_context stays after tool_response media followup" true
+    (member "role" trailing_context = `String "user"
+     && member "content" trailing_context = `String "Still the same query");
   check_bool "protocol opening is before media even with Visual_first" true
     (member "text" (List.hd followup) = `String "<tool_response>");
   check_bool "protocol closing follows every media part" true

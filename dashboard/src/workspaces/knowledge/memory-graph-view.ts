@@ -18,6 +18,7 @@ import { injectPeleThemeIntoSvg, resolvePeleThemeVars } from '../../components/c
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
+import { AtlasIndex } from './memory-atlas-index'
 import { AtlasTerritory, atlasOverviewPaths } from './memory-atlas-overview'
 import { indexMemoryGraphScene } from './memory-graph-scene'
 import {
@@ -69,6 +70,7 @@ const READABLE_ZOOM = 0.85
 const CANVAS_OVERSCAN = 80
 const ATLAS_DETAIL_ZOOM = 0.58
 const ATLAS_COMPACT_WIDTH = 650
+const ATLAS_LABEL_MIN_ZOOM = 0.24
 
 interface Pan { readonly x: number; readonly y: number }
 
@@ -372,8 +374,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const [viewport, setViewport] = useState({ w: STAGE_VIEW_W, h: STAGE_VIEW_H })
   const [compactAtlas, setCompactAtlas] = useState(() => typeof window !== 'undefined' && window.innerWidth < ATLAS_COMPACT_WIDTH)
   const [panning, setPanning] = useState(false)
-  const [showTerritories, setShowTerritories] = useState(false)
-  const [territoryQuery, setTerritoryQuery] = useState('')
+  const [atlasSurface, setAtlasSurface] = useState<'auto' | 'index' | 'map'>('auto')
   const dragOrigin = useRef<{ id: number; x: number; y: number; pan: Pan; moving: boolean } | null>(null)
   const dragFrame = useRef<number | null>(null)
   const dragPan = useRef<Pan | null>(null)
@@ -381,8 +382,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const shellRef = useRef<HTMLElement | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<SVGSVGElement>(null)
-  const directoryToggleRef = useRef<HTMLButtonElement>(null)
-  const directorySearchRef = useRef<HTMLInputElement>(null)
+  const indexToggleRef = useRef<HTMLButtonElement>(null)
+  const pendingAtlasFocus = useRef<'canvas' | 'search' | 'toggle' | null>(null)
   const inspectorRef = useRef<HTMLElement>(null)
   const claimRef = useRef<HTMLParagraphElement>(null)
   const focusInspectorRef = useRef<'follow' | 'reveal' | null>(null)
@@ -404,10 +405,25 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     : props.primaryLayout
   const activeGraphLayout = isDependencyMap ? primaryGraph : activeSourceLayout
   const isAtlas = activeGraphLayout.mode === 'world'
-  const atlasOverview = isAtlas && zoom < ATLAS_DETAIL_ZOOM
+  const fitScale = Math.min(1,
+    Math.max(1, viewport.w - 24) / activeGraphLayout.width,
+    Math.max(1, viewport.h - 24) / activeGraphLayout.height,
+  )
+  const showAtlasIndex = graphVisible && isAtlas && (atlasSurface === 'index'
+    || (atlasSurface === 'auto' && fitScale < ATLAS_LABEL_MIN_ZOOM))
+  const canvasVisible = graphVisible && !showAtlasIndex
+  const atlasOverview = canvasVisible && isAtlas && zoom < ATLAS_DETAIL_ZOOM
+  const drawOverviewPaths = atlasOverview && zoom >= ATLAS_LABEL_MIN_ZOOM
   useLayoutEffect(() => {
-    if (showTerritories && graphVisible) directorySearchRef.current?.focus({ preventScroll: true })
-  }, [showTerritories, graphVisible])
+    const target = pendingAtlasFocus.current
+    if (!graphVisible || !target) return
+    const element = target === 'search'
+      ? stageRef.current?.querySelector<HTMLInputElement>('input[type="search"]')
+      : target === 'toggle' ? indexToggleRef.current : canvasRef.current
+    if (!element) return
+    pendingAtlasFocus.current = null
+    element.focus({ preventScroll: true })
+  }, [showAtlasIndex, graphVisible])
   const showBrushBanner = Boolean(
     props.brushRange
     && (
@@ -440,10 +456,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     })
   }
 
-  const fitScale = Math.min(1,
-    Math.max(1, viewport.w - 24) / activeGraphLayout.width,
-    Math.max(1, viewport.h - 24) / activeGraphLayout.height,
-  )
   const minZoom = Math.min(MIN_ZOOM, fitScale)
   const fitToView = (readableStart: boolean) => {
     const nextZoom = readableStart && isDependencyMap && !isAtlas && fitScale < MIN_ZOOM ? READABLE_ZOOM : fitScale
@@ -458,6 +470,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     territoryFocus.current = null
     if (isAtlas) setSelectedNodeId(null)
     fitToView(false)
+  }
+
+  const showWholeMap = () => {
+    pendingAtlasFocus.current = 'canvas'
+    setAtlasSurface('map')
+    resetCamera()
   }
 
   const positionTerritory = (cluster: GraphClusterBox) => {
@@ -475,12 +493,18 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (selectedNodeId && !cluster.nodeIds.includes(selectedNodeId)) setSelectedNodeId(null)
     territoryFocus.current = cluster.id
     positionTerritory(cluster)
-    setShowTerritories(false)
-    canvasRef.current?.focus({ preventScroll: true })
+    setAtlasSurface('map')
+    if (showAtlasIndex) {
+      pendingAtlasFocus.current = 'canvas'
+    } else {
+      canvasRef.current?.focus({ preventScroll: true })
+    }
   }
 
   const rememberTerritory = (node: GraphNodeBox) => {
-    if (isAtlas) territoryFocus.current = node.clusterId
+    if (!isAtlas) return
+    territoryFocus.current = node.clusterId
+    setAtlasSurface('map')
   }
 
   const toggleNode = (node: GraphNodeBox) => {
@@ -522,7 +546,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       const scale = Math.max(zoom, READABLE_ZOOM)
       rememberTerritory(match)
       if (isAtlas) {
-        if (selectedNodeId === match.id) revealInspector()
+        if (!showAtlasIndex && selectedNodeId === match.id) revealInspector()
         else focusInspectorRef.current = 'reveal'
       }
       setSelectedNodeId(match.id)
@@ -556,12 +580,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     centerNode(node, scale)
   }
   useLayoutEffect(() => {
+    if (showAtlasIndex) return
     if (inspectorRef.current) inspectorRef.current.scrollTop = 0
     const focus = focusInspectorRef.current
     focusInspectorRef.current = null
     if (focus === 'reveal') revealInspector()
     if (focus === 'follow') claimRef.current?.focus({ preventScroll: true })
-  }, [selectedNodeId])
+  }, [selectedNodeId, showAtlasIndex])
 
   const mermaidSource = useMemo(
     () => tab === 'mermaid' ? generateMemoryMermaid(activeSourceLayout, props.highlightedClaimIds) : '',
@@ -689,8 +714,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     h: clamp((viewport.h - pan.y) / zoom, viewY, activeGraphLayout.height) - viewY,
   }
   const sceneIndex = useMemo(
-    () => isDependencyMap ? indexMemoryGraphScene(activeGraphLayout) : null,
-    [activeGraphLayout, isDependencyMap],
+    () => canvasVisible && isDependencyMap ? indexMemoryGraphScene(activeGraphLayout) : null,
+    [activeGraphLayout, canvasVisible, isDependencyMap],
   )
   const visibleScene = useMemo(() => {
     if (!sceneIndex) return activeGraphLayout
@@ -703,24 +728,19 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     return atlasOverview ? { clusters: sceneIndex.visibleClusters(bounds), nodes: [], edges: [] } : sceneIndex.visible(bounds)
   }, [activeGraphLayout, atlasOverview, sceneIndex, pan, viewport, zoom])
   const overviewPaths = useMemo(
-    () => atlasOverview ? atlasOverviewPaths(activeGraphLayout, props.highlightedClaimIds) : null,
-    [activeGraphLayout, atlasOverview, props.highlightedClaimIds],
+    () => drawOverviewPaths ? atlasOverviewPaths(activeGraphLayout, props.highlightedClaimIds) : null,
+    [activeGraphLayout, drawOverviewPaths, props.highlightedClaimIds],
   )
   const minimapNodes = useMemo(
-    () => activeGraphLayout.nodes.map(({ x, y, w, h }) => `M${x},${y}h${w}v${h}h-${w}z`).join(' '),
-    [activeGraphLayout.nodes],
+    () => canvasVisible && !atlasOverview
+      ? activeGraphLayout.nodes.map(({ x, y, w, h }) => `M${x},${y}h${w}v${h}h-${w}z`).join(' ')
+      : '',
+    [activeGraphLayout.nodes, atlasOverview, canvasVisible],
   )
 
   const prefix = props.testIdPrefix ?? 'mg'
   const interactive = graphVisible && activeGraphLayout.nodes.length > 0
-  const twoColumns = interactive && (!isAtlas || selectedNode !== null)
-  const directoryMatches = useMemo(() => {
-    if (!showTerritories) return []
-    const query = territoryQuery.trim().toLocaleLowerCase()
-    return query
-      ? activeGraphLayout.clusters.filter(({ label }) => label.toLocaleLowerCase().includes(query))
-      : activeGraphLayout.clusters
-  }, [showTerritories, territoryQuery, activeGraphLayout.clusters])
+  const twoColumns = interactive && !showAtlasIndex && (!isAtlas || selectedNode !== null)
 
   return html`
     <section ref=${shellRef} class=${`mg-shell ${isAtlas ? 'mg-shell--atlas' : ''}`} data-testid=${`${prefix}-shell`} aria-label=${activeGraphLayout.title}>
@@ -739,8 +759,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             aria-selected=${tab === 'categories'}
             onClick=${() => selectTab('categories')}
           >
-            의존 관계 지도
-            <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>
+            ${isAtlas ? '지도' : html`의존 관계 지도 <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
           </button>
           ${hasMergeTab && html`
             <button
@@ -793,9 +812,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <div key=${idx} class="mg-note-banner" role="note">${note}</div>
       `)}
 
-      ${graphVisible && html`
+      ${graphVisible && !showAtlasIndex && html`
         <div class="mg-controls-row">
-          ${isAtlas ? html`<span class="mg-atlas-caption">기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong></span>` : html`
+          ${isAtlas ? html`<span class="mg-atlas-caption">
+            기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong>
+            ${atlasOverview && !drawOverviewPaths && html`<span class="mg-atlas-zoom-hint">확대하면 관계선이 표시됩니다</span>`}
+          </span>` : html`
           <div class="mg-cat-chips" role="group" aria-label="카테고리 필터">
             ${props.availableCategories && props.availableCategories.length > 0 && props.onCategoryFilterChange && tab === 'categories' && html`
               <button
@@ -824,9 +846,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
           <div class="mg-zoom-bar" role="group" aria-label="그래프 확대/축소">
             ${isAtlas && html`
-              <button type="button" class="mg-zoom-btn" ref=${directoryToggleRef} aria-expanded=${showTerritories}
-                aria-controls=${showTerritories ? `${prefix}-territory-directory` : undefined}
-                onClick=${() => { setTerritoryQuery(''); setShowTerritories((open) => !open) }}>묶음 이동</button>
+              <button type="button" class="mg-zoom-btn" ref=${indexToggleRef} onClick=${() => {
+                pendingAtlasFocus.current = 'search'
+                setAtlasSurface('index')
+              }}>묶음 목록</button>
             `}
             <button type="button" class="mg-zoom-btn" aria-label="축소" onClick=${() => changeZoom(-ZOOM_STEP)}>−</button>
             <span class="mg-seg-count">${Math.round(zoom * 100)}%</span>
@@ -834,34 +857,23 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             <button type="button" class="mg-zoom-btn" onClick=${resetCamera}>전체 맞춤</button>
           </div>
         </div>
-        ${isAtlas && showTerritories && html`
-          <nav class="mg-atlas-directory" id=${`${prefix}-territory-directory`} aria-label="기억 묶음으로 이동"
-            onKeyDown=${(event: KeyboardEvent) => {
-              if (event.key !== 'Escape') return
-              setShowTerritories(false)
-              directoryToggleRef.current?.focus({ preventScroll: true })
-            }}>
-            <input type="search" class="mg-atlas-search" ref=${directorySearchRef} value=${territoryQuery}
-              aria-label="기억 묶음 검색" placeholder="기억 묶음 검색"
-              onInput=${(event: Event) => setTerritoryQuery((event.currentTarget as HTMLInputElement).value)} />
-            <div class="mg-atlas-directory-results">
-              ${directoryMatches.length === 0 && html`<p class="mg-subtitle" role="status">찾은 묶음이 없습니다.</p>`}
-              ${directoryMatches.map((cluster) => html`
-                <button key=${cluster.id} type="button" class=${`mg-atlas-stop mg-atlas-territory--${cluster.tone}`}
-                  onClick=${() => enterTerritory(cluster)}>
-                  <span>${cluster.label}</span><small>${cluster.subtitle}</small>
-                </button>
-              `)}
-            </div>
-          </nav>
-        `}
       `}
       <div class=${twoColumns ? 'mg-content mg-content--interactive' : 'mg-content'}>
       ${graphVisible && html`
         ${activeGraphLayout.nodes.length === 0
           ? html`<div class="mg-empty" role="status">현재 조건에 해당하는 메모리 노드나 병합 이벤트가 없습니다.</div>`
           : html`
-              <div class="mg-stage-wrap" ref=${stageRef}>
+              <div class=${showAtlasIndex ? 'mg-stage-wrap mg-stage-wrap--index' : 'mg-stage-wrap'} ref=${stageRef}>
+                ${showAtlasIndex ? html`
+                  <div class="mg-atlas-index-wrap" onKeyDown=${(event: KeyboardEvent) => {
+                    if (atlasSurface !== 'index' || event.key !== 'Escape') return
+                    event.preventDefault()
+                    pendingAtlasFocus.current = 'toggle'
+                    setAtlasSurface('map')
+                  }}>
+                    <${AtlasIndex} clusters=${activeGraphLayout.clusters} onEnter=${enterTerritory} onShowMap=${showWholeMap} />
+                  </div>
+                ` : html`
                 <svg
                   ref=${canvasRef}
                   class=${`mg-stage-svg ${panning ? 'is-panning' : ''}`}
@@ -898,7 +910,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     `)}
                   </defs>
 
-                  <g transform=${`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+                  <g transform=${`translate(${pan.x}, ${pan.y}) scale(${zoom})`}
+                    data-testid=${atlasOverview ? 'mg-atlas-overview' : undefined}>
                     ${visibleScene.clusters.map((cluster) => isAtlas ? html`
                       <${AtlasTerritory} key=${cluster.id} cluster=${cluster} overview=${atlasOverview}
                         zoom=${zoom} onEnter=${enterTerritory} />
@@ -918,7 +931,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     `)}
 
                     ${overviewPaths && html`
-                      <g data-testid="mg-atlas-overview" class="mg-atlas-overview" aria-hidden="true">
+                      <g class="mg-atlas-overview" aria-hidden="true">
                         ${overviewPaths.edges.map(({ key, tone, path, dashed }) => html`
                           <path key=${key} d=${path} class=${`mg-edge--${tone} mg-atlas-overview-links`}
                             stroke-dasharray=${dashed ? '2 3' : undefined} />
@@ -1021,9 +1034,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     class="mg-minimap-viewport"
                   />
                 </svg>`}
+                `}
               </div>
 
-              ${isAtlas ? html`
+              ${showAtlasIndex ? null : isAtlas ? html`
                 <div class="mg-legend mg-atlas-legend" aria-label="지도 기호">
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--blue" /> 구체화 · 대체</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--gold" /> 종합</span>
@@ -1059,7 +1073,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         />
       `}
 
-      ${selectedNode ? html`
+      ${selectedNode && !showAtlasIndex ? html`
         <aside ref=${inspectorRef} class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
           <div class="mg-inspector-head">
             <div class="mg-inspector-meta">

@@ -248,17 +248,25 @@ describe('MemoryGraphView', () => {
     render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} worldParticipants=${worldParticipants} />`, container)
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-atlas-overview"]')).not.toBeNull())
     const toolbar = [...container.querySelectorAll<HTMLButtonElement>('button')]
-    const openDirectory = toolbar.find(({ textContent }) => textContent?.trim() === '묶음 이동')!
+    const openDirectory = toolbar.find(({ textContent }) => textContent?.trim() === '묶음 목록')!
     openDirectory.click()
     await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).not.toBeNull())
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
-    search.value = 'WF-1'
-    search.dispatchEvent(new Event('input', { bubbles: true }))
-    const directory = container.querySelector('nav[aria-label="기억 묶음으로 이동"]')!
-    await vi.waitFor(() => expect(directory.querySelectorAll('button')).toHaveLength(1))
-    directory.querySelector('button')!.click()
+    expect(document.activeElement).toBe(search)
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('묶음 목록'))
+    const restoredToggle = document.activeElement as HTMLButtonElement
+    restoredToggle.click()
+    await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).not.toBeNull())
+    const reopened = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    reopened.value = 'WF-1'
+    reopened.dispatchEvent(new Event('input', { bubbles: true }))
+    const directory = container.querySelector('[data-testid="mg-atlas-index"]')!
+    await vi.waitFor(() => expect(directory.querySelectorAll('.mg-atlas-index-item')).toHaveLength(1))
+    directory.querySelector<HTMLButtonElement>('.mg-atlas-index-item')!.click()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="mg-atlas-overview"]')).toBeNull()
+      expect(document.activeElement).toBe(container.querySelector('[data-testid="mg-svg-canvas"]'))
       const card = container.querySelector<SVGGElement>('[data-testid="mg-node"][aria-label*="Recorded wf-1-0"]')
       expect(card?.getAttribute('aria-label')).toContain('Keeper 2명 공동 기여')
       expect(card?.querySelector('.mg-atlas-contributors')).not.toBeNull()

@@ -89,10 +89,10 @@ TUI Browser Lane에 여러 관측 탭이 보이면 `1`–`9`로 표시된 탭을
 제목·URL·본문을 확인한다.
 
 실제로 관측한 링크·참조를 사용하며, 다음 문서의 nodeId나 URL 경로를 이름으로
-추측하지 않는다. `follow_link` 계열은 같은 탭 HTTP(S) href로 직접 이동하므로
+추측하지 않는다. `follow_link`는 같은 탭 HTTP(S) href로 직접 이동하므로
 클릭 핸들러가 필요한 조작은 ordinary click을 고른다. 선택·리다이렉트·탭 활성화의
 상세 계약이 필요하면
-[관측 영역·링크 이동·탭 활성화](references/observed-regions-link-follow-and-tab-activation.md)를
+[관측한 영역·링크 이동·탭 활성화](references/observed-regions-link-follow-and-tab-activation.md)를
 읽는다.
 
 Ego 이외의 연결에서는 다음 판단에 필요한 읽기 하나를 고른다. 본문과 참조가 함께 필요하면 scene,

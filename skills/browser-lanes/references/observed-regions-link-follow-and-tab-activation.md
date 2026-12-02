@@ -13,6 +13,8 @@
 전체 페이지 응답을 영역 읽기의 성공으로 받아들이지 않는다. 같은 영역을
 새로 읽을 때도 scope를 유지하고, reload/detach 거절은 새 관측으로 해소한다.
 
+## 링크 이동
+
 BrowserInteract 클릭 응답은 조작 접수와 원래 탭 정체를 나타낸다. 목적지 로딩 완료나
 SPA 채널 내용 전환을 증명하지 않는다. 링크가 새 탭을 열 수 있으므로 BrowserTabs와
 페이지 관측에서 목적지를 식별한 후 그 탭의 영역을 읽는다. URL만 바뀌어도 메시지는
@@ -26,7 +28,8 @@ SPA 채널 내용 전환을 증명하지 않는다. 링크가 새 탭을 열 수
 영역 읽기를 관례적으로 실행하지 않는다. `follow_link`는 실제 href를 검증하고
 직접 이동하므로 클릭 핸들러를 실행하지 않는다. 새 창 대상·다운로드는 이동 전에
 거절된다. 응답의 `destinationUrl`은 가려는 URL이지 로딩 증거가 아니다. 후속 본문
-또는 영역 읽기는 `destinationUrl`을 `expectedUrl`로 확인한다.
+또는 영역 읽기는 `destinationUrl`을 `expectedUrl`로, 응답의 `navigationSource`를
+그대로 넘겨 확인한다.
 전환 오류이면 같은 clientId/tabId를 expectedUrl 없이 읽어 실제 URL과 내용을
 확인한다. 원래 urlBefore이면 아직 이동 중일 수 있다. 다른 URL이면 리다이렉트·
 정규화·로그인 화면일 수 있으므로 자동 승인하지 않는다. 사이트 참조로 workspace·
@@ -35,7 +38,7 @@ SPA 채널 내용 전환을 증명하지 않는다. 링크가 새 탭을 열 수
 일치하는 URL도 사이트 내용의 준비 완료는 아니며 채널 제목과 본문을 검증한다.
 
 For same-URL follows, preserve the returned `navigationSource` together with
-`expectedUrl` on read-only retries. The destination read must observe a new
+`expectedUrl` on the destination read and on read-only retries. The destination read must observe a new
 document ID before accepting a reload. Do not drop this guard to accept the
 old document; different-URL SPA navigation may retain its document identity.
 

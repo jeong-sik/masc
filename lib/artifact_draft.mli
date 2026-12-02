@@ -243,6 +243,10 @@ val save_of_author_json :
   is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
   Yojson.Safe.t ->
   (save, string) result
+
+val storage_unavailable_message : string
+(** Public wording for a storage failure reported by a draft operation. *)
+
 val save_result_to_json : save_result -> Yojson.Safe.t
 val delta_to_json : delta -> Yojson.Safe.t
 val draft_to_json : t -> Yojson.Safe.t

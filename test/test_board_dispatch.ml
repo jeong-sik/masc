@@ -214,6 +214,10 @@ let test_rejected_reply_keeps_ephemeral_attachment () =
     | Ok (Some metadata) -> Alcotest.(check bool) "attachment still ephemeral" true (metadata.retention = retention)
     | Ok None -> Alcotest.fail "ephemeral attachment disappeared"
     | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error) in
+  let typo = "post.with.dot" in
+  Alcotest.(check bool) "the post id parser rejects the typo" true
+    (Result.is_error (Board.Post_id.of_string typo));
+  refused typo parent;
   refused other parent;
   refused other (Board.Comment_id.to_string (Board.Comment_id.generate ()));
   let foreign = Board.create_store ~base_path () in

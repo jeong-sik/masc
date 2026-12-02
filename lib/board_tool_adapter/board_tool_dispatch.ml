@@ -22,8 +22,10 @@ let handle_tool ?post_origin ~reader ~result_boundary name args : Tool_result.re
   let access = match B.of_string name with
     | Some B.Board_comment ->
       let post_id = Tool_args.get_string args "post_id" "" in
-      if Result.is_error (Board.Post_id.of_string post_id) then Ok ()
+      if String.equal (String.trim post_id) "" then Ok ()
       else
+        let open Result.Syntax in
+        let* _ = Board.Post_id.of_string post_id in
         let promotes_attachments = match Yojson.Safe.Util.member "attachment_ids" args with
           | `List (_ :: _) -> true
           | _ -> false in

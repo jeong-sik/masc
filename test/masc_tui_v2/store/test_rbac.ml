@@ -5104,7 +5104,7 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
   let fleet, fleet_cmds = Update.step ~now:t1 current (Msg.Key_event (char_key "F")) in
   Alcotest.(check bool) "compact F opens Fleet" true
     (Nav.equal_keepers_fleet_mode fleet.fleet.fleet_mode Nav.Fleet_companies);
-  Alcotest.(check bool) "compact F requests the operator roster" true
+  Alcotest.(check bool) "compact F keeps the single-user roster behind its auth boundary" false
     (List.exists (function
        | Cmd.Http_get { req = Cmd.Get_keepers_roster; _ } -> true
        | _ -> false) (Cmd.flatten fleet_cmds));

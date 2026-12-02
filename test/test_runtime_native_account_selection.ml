@@ -302,6 +302,52 @@ let with_file path body run =
     Out_channel.with_open_bin path (fun out -> output_string out body);
     run ())
 
+let test_claude_key_files_own_their_quota () =
+  let module Quota = Runtime_quota_window in
+  with_directory @@ fun home ->
+  with_directory @@ fun other_home ->
+  let first = Filename.concat home "first.key" and second = Filename.concat home "second.key" in
+  with_file first "fixture-one" @@ fun () ->
+  with_file second "fixture-two" @@ fun () ->
+  List.iter (fun file -> Unix.chmod file 0o600) [first; second];
+  with_env (("HOME", Some home) :: environment) @@ fun () ->
+  let config = Runtime_toml.parse_string (configuration ~account_home:home Claude) |> Result.get_ok in
+  let provider = List.hd config.providers and binding = List.hd config.bindings in
+  let declare id account_home file =
+    { provider with Runtime_schema.id; account_home = Some account_home;
+                    credentials = Option.map (fun path -> Runtime_schema.File path) file },
+    { binding with Runtime_schema.provider_id = id }
+  in
+  let providers, bindings = List.split
+    [ declare "first" home (Some first); declare "alias" other_home (Some first);
+      declare "second" home (Some second); declare "login" home None ]
+  in
+  let config = { config with providers; bindings; default_runtime_id = Some "first.selected" } in
+  let runtimes = List.map (fun binding ->
+    match Runtime_instance.of_binding config binding with
+    | Ok runtime -> runtime
+    | Error reason -> fail (Runtime_config_error.string_of_drop_reason reason)) bindings in
+  let first_scope = Quota.scope_of_credential ~provider_id:"first" (Some (Runtime_schema.File first)) in
+  let second_scope = Quota.scope_of_credential ~provider_id:"second" (Some (Runtime_schema.File second)) in
+  let login_scope = Quota.scope_of_claude_code_home (Some home) in
+  check (list string) "each runtime charges its selected credential"
+    (List.map Quota.scope_id [first_scope; first_scope; second_scope; login_scope])
+    (List.map (fun runtime -> Quota.scope_id (Runtime_instance.quota_scope_of_runtime runtime)) runtimes);
+  let groups = Runtime_wizard_inventory.account_groups_json config |> Yojson.Safe.Util.to_list in
+  let open Yojson.Safe.Util in
+  check (list (pair string (list string))) "Setup uses the same locations for each connection"
+    [ Quota.scope_id first_scope, ["first"; "alias"];
+      Quota.scope_id second_scope, ["second"]; Quota.scope_id login_scope, ["login"] ]
+    (List.map (fun group ->
+       group |> member "id" |> to_string,
+       group |> member "integration_ids" |> to_list |> List.map to_string) groups);
+  Fun.protect ~finally:Quota.reset_for_testing @@ fun () ->
+  Quota.note_exhausted ~scope:first_scope ~source:Provider_quota_refused ~resets_at:20.;
+  check (list bool) "only the connections using the exhausted key wait"
+    [true; true; false; false]
+    (List.map (fun runtime ->
+       Quota.is_exhausted ~scope:(Runtime_instance.quota_scope_of_runtime runtime) ~now:10.) runtimes)
+
 (* The environment of the two captures is equal, since the process has no
    variable of the name. What the home asks for still tells them apart. *)
 let test_asked_names_are_identity () =
@@ -386,7 +432,8 @@ let test_missing_codex_home () =
 let () =
   run "native account selection"
   ["admission to execution",
-    [test_case "Claude inherited user home is captured" `Quick (test_inherited_home Claude);
+    [test_case "Claude key files own their quota" `Quick test_claude_key_files_own_their_quota;
+     test_case "Claude inherited user home is captured" `Quick (test_inherited_home Claude);
      test_case "Codex inherited user home is captured" `Quick (test_inherited_home Codex);
      test_case "Claude inherited config directory is captured" `Quick (test_inherited_directory Claude);
      test_case "Codex inherited config directory is captured" `Quick (test_inherited_directory Codex);

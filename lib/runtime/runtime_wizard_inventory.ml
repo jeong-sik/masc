@@ -158,9 +158,14 @@ let account_scope (provider : Runtime_schema.provider) =
         |> Result.to_option)
         (fun home -> Runtime_quota_window.scope_of_codex_home (Some home))
   | Claude_code_runtime ->
+      let key_file =
+        match provider.credentials with
+        | Some (Runtime_schema.File path) -> Some path
+        | None | Some (Runtime_schema.Env _ | Runtime_schema.Inline _) -> None
+      in
       native (Runtime_official_account.resolve_home ~client:Claude_code ~declaration:provider.account_home
         |> Result.to_option)
-        (fun home -> Runtime_quota_window.scope_of_claude_code_home (Some home))
+        (fun home -> Runtime_account_access.claude_quota_scope_of_location ~home ~key_file)
   | Antigravity_cli_runtime ->
       (match provider.credentials with
        | Some (Runtime_schema.File _) ->

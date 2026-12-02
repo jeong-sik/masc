@@ -137,6 +137,22 @@ let is_person_home path =
   | Published access -> Layout.under_persons ~base_path:(published_base_path access) path
 ;;
 
+let claude_quota_scope_of_location ~home ~key_file =
+  match key_file with
+  | Some path when not (is_person_home home) ->
+    Runtime_quota_window.scope_of_key_file path
+  | None | Some _ -> Runtime_quota_window.scope_of_claude_code_home (Some home)
+;;
+
+let claude_quota_scope (sealed : Runtime_official_account.claude_code sealed) =
+  match sealed with
+  | Captured account ->
+    claude_quota_scope_of_location ~home:(Runtime_official_account.home account)
+      ~key_file:(Runtime_official_account.key_file account)
+  | Person_account person ->
+    Runtime_quota_window.scope_of_claude_code_home (Some person.account_home)
+;;
+
 let is_person_sealed = function
   | Person_account _ -> true
   | Captured _ -> false

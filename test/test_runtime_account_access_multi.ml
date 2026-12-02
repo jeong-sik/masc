@@ -1492,6 +1492,11 @@ default = "claude_code.sonnet"
           "person seal differs from Captured seal"
           false
           (Access.same sealed_grace_person (Access.seal (captured grace_key.home)));
+        let personal_scope = Access.claude_quota_scope sealed_grace_person in
+        Alcotest.(check (option string)) "a person's quota keeps the account home"
+          (Some grace_key.home) (Runtime_quota_window.official_client_home personal_scope);
+        Alcotest.(check bool) "global usage never publishes the person's quota"
+          true (Runtime_provider_usage_window.is_person_or_multi_account_scope personal_scope);
         Alcotest.(check bool)
           "person seal differs when integration changes"
           false

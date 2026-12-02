@@ -52,9 +52,19 @@ val seal_person
     Inside {!authorize}, the account record and (when keyed) current-generation
     key file are resolved on demand from the active authorization zone. *)
 
-(** The home of a sealed account. It names the account, as its quota window
-    does, and carries no credential. *)
+(** The home of a sealed account. It carries no credential. *)
 val home : 'client sealed -> string
+
+val claude_quota_scope :
+  Runtime_official_account.claude_code sealed -> Runtime_quota_window.scope
+(** The quota location of the selected Claude Code account. A person's
+    account keeps its home through rotations of its key. A host account
+    running on a declared key file shares the scope of that file. *)
+
+val claude_quota_scope_of_location :
+  home:string -> key_file:string option -> Runtime_quota_window.scope
+(** Project a Claude Code declaration for Setup without reading its key.
+    Homes in the reserved person namespace retain their private home scope. *)
 
 (** Whether two sealed accounts represent the same capture or person account
     reference, for a reload of the table. It renders no credential. *)

@@ -1317,8 +1317,11 @@ let test_backlog_preserves_nonfinite_handoff () =
       before.tasks } in
     let primary = Workspace.backlog_path config in
     let recovery = backlog_recovery_path config in
+    let legacy_json = Masc_domain.backlog_to_yojson legacy in
+    Alcotest.(check bool) "compact encoder refuses the retained nonfinite handoff" true
+      (Result.is_error (Workspace_utils.encode_json_compact_with_value legacy_json));
     List.iter (fun path ->
-      match Workspace_utils.write_json_result config path (Masc_domain.backlog_to_yojson legacy) with
+      match Workspace_utils.write_json_result config path legacy_json with
       | Ok () -> ()
       | Error detail -> Alcotest.fail detail) [primary; recovery];
     let stored = Workspace.read_backlog config in
@@ -1326,9 +1329,12 @@ let test_backlog_preserves_nonfinite_handoff () =
       { task with description = "after" }) stored.tasks } in
     Workspace.write_backlog config changed;
     List.iter (fun path ->
-      match Masc_domain.backlog_of_yojson (Yojson.Safe.from_file path) with
-      | Ok {tasks = [{description = "after"; handoff_context =
-              Some (Masc_domain.Handoff_unreadable {raw = value; _}); _}]; _} ->
+      let bytes = In_channel.with_open_bin path In_channel.input_all in
+      match Masc_domain.backlog_of_yojson (Yojson.Safe.from_string bytes) with
+      | Ok ({tasks = [{description = "after"; handoff_context =
+              Some (Masc_domain.Handoff_unreadable {raw = value; _}); _}]; _} as copy) ->
+        Alcotest.(check string) "copy contains the pretty writer's bytes"
+          (Yojson.Safe.pretty_to_string (Masc_domain.backlog_to_yojson copy)) bytes;
         Alcotest.(check string) "unreadable handoff keeps each float"
           (Yojson.Safe.pretty_to_string raw) (Yojson.Safe.pretty_to_string value)
       | Ok _ -> Alcotest.failf "retained handoff or committed description missing from %s" path

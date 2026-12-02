@@ -16,16 +16,23 @@ type role =
 type principal_kind =
   | Human
   | Service
+  | Host_agent
 
 type principal = {
   kind : principal_kind;
   id : string;
 }
 
+type host_binding =
+  | Host_local
+  | Host_bearer
+  | Host_required_bearer of { effective_admin : bool }
+
 type binding_kind =
   | Session
   | Pat
   | Service_credential
+  | Host of host_binding
 
 type credential_binding = {
   kind : binding_kind;
@@ -75,6 +82,7 @@ type deny_reason =
   | Human_credential_required
   | Requires_worker_or_admin
   | Session_credential_required
+  | Requires_host_machine
 
 type access_verdict =
   | Allowed
@@ -107,6 +115,7 @@ let principal_kind_of_string raw =
 let principal_kind_to_string = function
   | Human -> "human"
   | Service -> "service"
+  | Host_agent -> "host_agent"
 
 let binding_kind_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
@@ -123,6 +132,8 @@ let binding_kind_to_string = function
   | Session -> "session"
   | Pat -> "pat"
   | Service_credential -> "service_credential"
+  | Host Host_local -> "host_local"
+  | Host (Host_bearer | Host_required_bearer _) -> "host_bearer"
 
 let admin_session =
   Signed_in
@@ -213,33 +224,40 @@ let requires_auth_gate = function
 
 let decide_signed_in ~(principal : principal) ~role
     ~(binding : credential_binding) (req : route_access) =
-  let has_worker_or_admin =
-    match role with Admin | Worker -> true | Player -> false
+  let workspace_access =
+    match role with
+    | Admin | Worker -> Allowed
+    | Player -> Denied Requires_worker_or_admin
   in
   match req with
   | Always_public | Identity_probe -> Allowed
-  | Workspace_read | Workspace_write | Own_keeper_sandbox_read ->
-      if has_worker_or_admin then Allowed else Denied Requires_worker_or_admin
+  | Workspace_read | Workspace_write | Own_keeper_sandbox_read -> workspace_access
   | Member_read | Manage_own_provider | Manage_own_keeper -> (
-      match (principal.kind, has_worker_or_admin) with
-      | Human, true -> Allowed
-      | Service, (true | false) -> Denied Human_credential_required
-      | Human, false -> Denied Requires_worker_or_admin)
+      match binding.kind, principal.kind with
+      | Host _, Host_agent when req = Member_read -> workspace_access
+      | (Session | Pat | Service_credential), Human -> workspace_access
+      | Host _, (Human | Service | Host_agent)
+      | (Session | Pat | Service_credential), (Service | Host_agent) ->
+          Denied Human_credential_required)
   | Admin_only -> (
       match (role, binding.kind) with
       | Admin, Session -> Allowed
       | Admin, Pat -> Denied Pat_cannot_admin
-      | Admin, Service_credential -> Denied Requires_admin
-      | (Worker | Player), (Session | Pat | Service_credential) ->
+      | Admin, Host (Host_required_bearer { effective_admin = true }) -> Allowed
+      | Admin, Host (Host_local | Host_bearer) -> Denied (Auth_required Token_required)
+      | Admin, (Service_credential | Host (Host_required_bearer { effective_admin = false }))
+      | (Worker | Player), (Session | Pat | Service_credential | Host _) ->
           Denied Requires_admin)
   | Observer_sse -> (
-      match (has_worker_or_admin, binding.kind) with
-      | true, Session -> Allowed
-      | true, (Pat | Service_credential) -> Denied Session_credential_required
-      | false, (Session | Pat | Service_credential) ->
-          Denied Requires_worker_or_admin)
+      match (role, binding.kind) with
+      | (Admin | Worker), (Session | Host _) -> Allowed
+      | (Admin | Worker), (Pat | Service_credential) -> Denied Session_credential_required
+      | Player, (Session | Pat | Service_credential | Host _) -> Denied Requires_worker_or_admin)
   | Machine_play -> (
-      match role with Admin | Worker | Player -> Allowed)
+      match binding.kind with
+      | Host (Host_required_bearer _) -> Allowed
+      | Host (Host_local | Host_bearer) -> Denied (Auth_required Token_required)
+      | Session | Pat | Service_credential -> Denied Requires_host_machine)
 
 let decide (session : auth_session) (req : route_access) : access_verdict =
   match (session, req) with
@@ -345,20 +363,14 @@ let equal_auth_methods a b =
 let role_rank = function Admin -> 0 | Worker -> 1 | Player -> 2
 let equal_role a b = Int.equal (role_rank a) (role_rank b)
 
-let principal_kind_rank = function Human -> 0 | Service -> 1
+let principal_kind_rank = function Human -> 0 | Service -> 1 | Host_agent -> 2
 let equal_principal_kind a b =
   Int.equal (principal_kind_rank a) (principal_kind_rank b)
 
 let equal_principal (a : principal) (b : principal) =
   equal_principal_kind a.kind b.kind && String.equal a.id b.id
 
-let binding_kind_rank = function
-  | Session -> 0
-  | Pat -> 1
-  | Service_credential -> 2
-
-let equal_binding_kind a b =
-  Int.equal (binding_kind_rank a) (binding_kind_rank b)
+let equal_binding_kind (a : binding_kind) b = a = b
 
 let equal_credential_binding a b =
   equal_binding_kind a.kind b.kind && String.equal a.id b.id
@@ -424,66 +436,7 @@ let route_access_rank = function
 let equal_route_access a b =
   Int.equal (route_access_rank a) (route_access_rank b)
 
-let equal_deny_reason a b =
-  match (a, b) with
-  | Probing_auth, Probing_auth
-  | Requires_admin, Requires_admin
-  | Pat_cannot_admin, Pat_cannot_admin
-  | Human_credential_required, Human_credential_required
-  | Requires_worker_or_admin, Requires_worker_or_admin
-  | Session_credential_required, Session_credential_required ->
-      true
-  | Auth_required x, Auth_required y -> equal_auth_gate_reason x y
-  | ( Probing_auth
-    , ( Auth_required _
-      | Requires_admin
-      | Pat_cannot_admin
-      | Human_credential_required
-      | Requires_worker_or_admin
-      | Session_credential_required ) )
-  | ( Auth_required _
-    , ( Probing_auth
-      | Requires_admin
-      | Pat_cannot_admin
-      | Human_credential_required
-      | Requires_worker_or_admin
-      | Session_credential_required ) )
-  | ( Requires_admin
-    , ( Probing_auth
-      | Auth_required _
-      | Pat_cannot_admin
-      | Human_credential_required
-      | Requires_worker_or_admin
-      | Session_credential_required ) )
-  | ( Pat_cannot_admin
-    , ( Probing_auth
-      | Auth_required _
-      | Requires_admin
-      | Human_credential_required
-      | Requires_worker_or_admin
-      | Session_credential_required ) )
-  | ( Human_credential_required
-    , ( Probing_auth
-      | Auth_required _
-      | Requires_admin
-      | Pat_cannot_admin
-      | Requires_worker_or_admin
-      | Session_credential_required ) )
-  | ( Requires_worker_or_admin
-    , ( Probing_auth
-      | Auth_required _
-      | Requires_admin
-      | Pat_cannot_admin
-      | Human_credential_required
-      | Session_credential_required ) )
-  | ( Session_credential_required
-    , ( Probing_auth
-      | Auth_required _
-      | Requires_admin
-      | Pat_cannot_admin
-      | Human_credential_required
-      | Requires_worker_or_admin ) ) ->
-      false
+let equal_deny_reason (a : deny_reason) b = a = b
 
 let equal_access_verdict a b =
   match (a, b) with
@@ -518,6 +471,8 @@ let binding_label_short = function
   | Session -> "SES"
   | Pat -> "PAT"
   | Service_credential -> "SVC"
+  | Host Host_local -> "LOCAL"
+  | Host (Host_bearer | Host_required_bearer _) -> "TOKEN"
 
 let session_badge ~compact = function
   | Probing_health | Probing_identity _ ->
@@ -541,8 +496,8 @@ let deny_reason_say = function
         ~en:"Checking server authentication state. Try again shortly."
   | Auth_required Token_required ->
       Say.make
-        ~ko:"인증 자격 증명이 필요합니다 (MASC_TOKEN 또는 .masc/auth/local-operator.session)"
-        ~en:"Credential required (set MASC_TOKEN or local-operator.session)"
+        ~ko:"인증 자격 증명이 필요합니다 (MASC_TOKEN 설정 또는 로컬 운영자 자격 증명 다시 불러오기)"
+        ~en:"Credential required (set MASC_TOKEN or reload the local operator credential)"
   | Auth_required (Token_invalid detail) ->
       Say.make
         ~ko:("인증 자격 증명이 거부되었습니다: " ^ detail)
@@ -553,8 +508,8 @@ let deny_reason_say = function
         ~en:("Sign-in required: " ^ detail)
   | Auth_required (Signed_out None) ->
       Say.make
-        ~ko:"로그인이 필요합니다 (MASC_TOKEN에 PAT를 설정하거나 로컬 세션을 갱신하세요)"
-        ~en:"Sign-in required (set PAT in MASC_TOKEN or refresh local operator session)"
+        ~ko:"로그인이 필요합니다 (MASC_TOKEN을 설정하거나 로컬 자격 증명을 다시 불러오세요)"
+        ~en:"Sign-in required (set MASC_TOKEN or reload the local credential)"
   | Auth_required (Forbidden_credential detail) ->
       Say.make
         ~ko:("현재 자격 증명으로 접근할 수 없습니다: " ^ detail)
@@ -583,6 +538,9 @@ let deny_reason_say = function
       Say.make
         ~ko:"이 스트림은 세션 쿠키 자격 증명이 필요합니다 (PAT/서비스 토큰 불가)"
         ~en:"This stream requires a session cookie credential (PAT/service token denied)"
+  | Requires_host_machine ->
+      Say.make ~ko:"머신 관전은 호스트 런타임에서 열 수 있습니다"
+        ~en:"Machine spectating is available on host runtimes"
 
 let auth_gate_title = function
   | Signed_out _ ->
@@ -602,8 +560,8 @@ let auth_gate_detail = function
 let auth_gate_remediation = function
   | Signed_out _ ->
       Say.make
-        ~ko:"[t]를 눌러 PAT를 입력하거나, [f]로 로컬 운영자 세션(.masc/auth/local-operator.session) / MASC_TOKEN을 다시 불러온 뒤 [r]로 재시도하세요."
-        ~en:"Press [t] to enter a PAT, or [f] to reload local-operator.session / MASC_TOKEN, then press [r] to retry."
+        ~ko:"[t]로 토큰을 입력하거나 [f]로 로컬 운영자 자격 증명 또는 MASC_TOKEN을 다시 불러온 뒤 [r]로 재시도하세요."
+        ~en:"Press [t] to enter a token or [f] to reload the local operator credential or MASC_TOKEN. Press [r] to retry."
   | Auth_unavailable _ ->
       Say.make
         ~ko:"서버 계정 저장소 또는 인증 응답이 복구되면 [r]로 재시도하거나 [t]로 토큰을 변경하세요."
@@ -616,13 +574,15 @@ type binding_display =
   | Binding_session
   | Binding_pat
   | Binding_service_credential
+  | Binding_host
   | Binding_none
 
 let binding_display_rank = function
   | Binding_session -> 0
   | Binding_pat -> 1
   | Binding_service_credential -> 2
-  | Binding_none -> 3
+  | Binding_host -> 3
+  | Binding_none -> 4
 
 let equal_binding_display a b =
   Int.equal (binding_display_rank a) (binding_display_rank b)
@@ -631,6 +591,7 @@ let binding_display_to_string = function
   | Binding_session -> "session"
   | Binding_pat -> "pat"
   | Binding_service_credential -> "service_credential"
+  | Binding_host -> "host"
   | Binding_none -> "none"
 
 let binding_display_of_session = function
@@ -638,6 +599,7 @@ let binding_display_of_session = function
   | Signed_in { binding = { kind = Pat; _ }; _ } -> Binding_pat
   | Signed_in { binding = { kind = Service_credential; _ }; _ } ->
       Binding_service_credential
+  | Signed_in { binding = { kind = Host _; _ }; _ } -> Binding_host
   | Probing_health
   | Probing_identity _
   | Signed_out _
@@ -645,7 +607,8 @@ let binding_display_of_session = function
       Binding_none
 
 let binding_id_of_session = function
-  | Signed_in { binding; _ } -> Some binding.id
+  | Signed_in { binding = { kind = (Session | Pat | Service_credential); id }; _ } -> Some id
+  | Signed_in { binding = { kind = Host _; _ }; _ }
   | Probing_health
   | Probing_identity _
   | Signed_out _
@@ -738,3 +701,5 @@ let short_deny_reason_say = function
       Say.make ~ko:"Worker/Admin 필요" ~en:"worker/admin required"
   | Session_credential_required ->
       Say.make ~ko:"세션 쿠키 필요" ~en:"session cookie required"
+  | Requires_host_machine ->
+      Say.make ~ko:"호스트 런타임 필요" ~en:"host runtime required"

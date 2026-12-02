@@ -4,7 +4,7 @@ open Masc_tui_keymap
 let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   function
   | Cmd.Get_health -> Rbac.Always_public
-  | Cmd.Get_auth_whoami -> Rbac.Identity_probe
+  | Cmd.Get_host_identity | Cmd.Get_auth_whoami -> Rbac.Identity_probe
   | Cmd.Get_auth_provider_accounts
   | Cmd.Get_auth_integrations
   | Cmd.Get_setup_login_status _ ->

@@ -3566,6 +3566,7 @@ let test_journeys_tab_multipane_dives_safety () =
       binary_commit = Some "abc1234";
       uptime_display = Some "10s";
       uptime_sec = Some 10.0;
+      identity_api = Wire_common.Account_whoami;
       scope = Wire_common.Public_health;
       gc = None;
       active_keepers = Some 1;
@@ -4751,9 +4752,34 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             });
     }
   in
+  let host_health =
+    match
+      Wire_common.decode_server_health
+        (`Assoc [ ("version", `String "0.9"); ("ready", `Bool true) ])
+    with
+    | Ok health -> health
+    | Error reason -> Alcotest.fail reason
+  in
+  let host_identity ~role ~effective_admin : Wire_common.auth_whoami =
+    {
+      principal = { kind = Host_agent; id = "viewer-host" };
+      role;
+      binding = { kind = Host (Host_required_bearer { effective_admin }); id = "viewer-host" };
+    }
+  in
   let m_ab_base =
+    let admin = host_identity ~role:Rbac.Admin ~effective_admin:true in
     {
       base with
+      server_identity = { base.server_identity with health = Some host_health };
+      auth_session =
+        Rbac.Signed_in
+          {
+            principal = admin.principal;
+            role = admin.role;
+            binding = admin.binding;
+            auth_methods = host_health.auth_methods;
+          };
       nav =
         {
           base.nav with
@@ -4779,7 +4805,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                  (function
                    | Subscriptions.Stream_machine subscription ->
                        subscription.source = source
-                   | (Subscriptions.Stream_observer | Subscriptions.Stream_fleet
+                   | (Subscriptions.Stream_observer | Subscriptions.Stream_host_observer
+                     | Subscriptions.Stream_fleet
                      | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
                      | Subscriptions.Stream_logs _) -> false)
                  streams
@@ -4841,7 +4868,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
          })
   in
   let sent_auth_probe =
-    has_cmd (function Cmd.Http_get { req = Cmd.Get_dashboard_shell; _ } -> true | _ -> false)
+    has_cmd (function Cmd.Http_get { req = Cmd.Get_host_identity; _ } -> true | _ -> false)
   in
   List.iter
     (fun status ->
@@ -4865,6 +4892,28 @@ let test_pillar2_scroll_bounds_all_surfaces () =
      && match Model.active_machine_view scope_refused with
         | Some { publication = Some Wire_machine_stream.Unavailable; _ } -> true
         | Some _ | None -> false);
+  let after_demotion, demotion_cmds =
+    Update.step ~now:t0 latest
+      (Msg.Http_reply
+         {
+           epoch = latest.epoch;
+           reply =
+             Msg.Reply_auth_whoami
+               (Ok (host_identity ~role:Rbac.Worker ~effective_admin:false));
+         })
+  in
+  Alcotest.(check bool) "a new auth epoch closes the previous machine subscription"
+    true
+    (Rbac.is_allowed after_demotion.auth_session Rbac.Machine_play
+     && Option.is_none after_demotion.runtime.machine_view
+     && has_cmd
+          (function
+            | Cmd.Sync_streams { epoch; streams } ->
+                Epoch.equal epoch after_demotion.epoch
+                && Subscriptions.equal_plan streams
+                     [ Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet ]
+            | _ -> false)
+          demotion_cmds);
   let closed, unsubscribe = step latest (mk_key Keymap.Input.Escape) in
   Alcotest.(check bool) "Escape unsubscribes and keeps the selected add-on" true
     (Option.is_none (Model.active_machine_view closed)
@@ -4872,7 +4921,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
      && has_cmd
           (function
             | Cmd.Sync_streams { streams; _ } ->
-                Subscriptions.equal_plan [Subscriptions.Stream_observer; Subscriptions.Stream_fleet] streams
+                Subscriptions.equal_plan
+                  [Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet] streams
             | _ -> false)
           unsubscribe);
   let reopened, _ = step closed (mk_key Keymap.Input.Enter) in

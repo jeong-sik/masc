@@ -3018,13 +3018,20 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
           | Some k -> "@" ^ k
           | None -> Glyph.to_utf8 Glyph.Missing_absent
         in
+        let observer_path =
+          match model.server_identity.health with
+          | Some { identity_api = Host_shell; _ } ->
+              Wire_observer.host_observer_stream_path
+          | Some { identity_api = Account_whoami; _ } | None ->
+              Wire_observer.observer_stream_path
+        in
         let band_h = if det_inner.h >= 6 then 2 else 1 in
         Card.draw_section_band ~pad_x grid
           ~rect:(Rect.make ~x:det_inner.x ~y:det_inner.y ~w:det_inner.w ~h:band_h)
           ~theme
           ~left_title:(Printf.sprintf "[EVT/%s] observer SSE" kind_lbl)
           ~right_meta:local_ts
-          ?subtitle:(if band_h >= 2 then Some (kp ^ " · " ^ Wire_observer.observer_stream_path) else None)
+          ?subtitle:(if band_h >= 2 then Some (kp ^ " · " ^ observer_path) else None)
           ();
         let content =
           Rect.make ~x:det_inner.x ~y:(det_inner.y + band_h) ~w:det_inner.w

@@ -1,6 +1,7 @@
 (** Typed SSE Observer event and handshake decoder. *)
 
 val observer_stream_path : string
+val host_observer_stream_path : string
 
 type handshake_result = {
   handshake : Sse_wire.observer_handshake;

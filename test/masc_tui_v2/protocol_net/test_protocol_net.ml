@@ -100,7 +100,7 @@ let test_wire_common () =
     parse_json {|{ "version": "0.78.0", "paths": { "effective_base_path": "/srv/masc" } }|}
   in
   ignore (expect_err "reject missing masc_root" (Wire_common.decode_server_health missing_root) : string);
-  (* Ignore absent account_mode AND accept "account_mode": "Multi_account" *)
+  (* Health declares the identity API. The host public response omits account_mode. *)
   let absent_mode_health =
     parse_json
       {|{
@@ -115,6 +115,8 @@ let test_wire_common () =
       (Wire_common.decode_server_health absent_mode_health)
   in
   Alcotest.(check string) "absent-mode health version" "0.78.0" absent_health.version;
+  Alcotest.(check bool) "absent account mode selects the host identity probe" true
+    (absent_health.identity_api = Wire_common.Host_shell);
   Alcotest.(check bool) "absent-mode health auth_methods.github" true
     absent_health.auth_methods.github;
   Alcotest.(check bool) "absent-mode health auth_methods.local_operator" true
@@ -133,6 +135,8 @@ let test_wire_common () =
     expect_ok "multi-account health" (Wire_common.decode_server_health ma_health_json)
   in
   Alcotest.(check string) "ma health version" "0.78.0" ma_health.version;
+  Alcotest.(check bool) "Multi_account selects whoami" true
+    (ma_health.identity_api = Wire_common.Account_whoami);
   Alcotest.(check bool) "health auth_methods.google" true ma_health.auth_methods.google;
   Alcotest.(check bool) "health auth_methods.github" false ma_health.auth_methods.github;
   Alcotest.(check bool) "health auth_methods.dev_token" false ma_health.auth_methods.dev_token;
@@ -142,6 +146,26 @@ let test_wire_common () =
       {|{ "version": "0.78.0", "account_mode": "Multi_account", "auth_methods": "broken" }|}
   in
   ignore (expect_err "reject malformed auth_methods" (Wire_common.decode_server_health bad_methods) : string);
+  List.iter
+    (fun (label, account_mode, expected) ->
+      let health =
+        expect_ok label
+          (Wire_common.decode_server_health
+             (`Assoc ["server", `String "masc"; "version", `String "0.78.0";
+                      "account_mode", account_mode]))
+      in
+      Alcotest.(check bool) label true (health.identity_api = expected))
+    [ "Single_user selects the host identity probe", `String "Single_user", Wire_common.Host_shell;
+      "null selects the host identity probe", `Null, Wire_common.Host_shell;
+      "mixed-case Single_user with whitespace selects the host identity probe",
+      `String "  sInGlE_uSeR\t", Wire_common.Host_shell;
+      "lowercase multi_account selects whoami", `String "multi_account", Wire_common.Account_whoami;
+      "mixed-case Multi_account with whitespace selects whoami",
+      `String "\tMuLtI_AccOunT  ", Wire_common.Account_whoami ];
+  ignore
+    (expect_err "unknown account_mode fails closed"
+       (Wire_common.decode_server_health
+          (parse_json {|{"server":"masc","version":"0.78.0","account_mode":" Unknown "}|})) : string);
   (* /api/v1/auth/whoami strict decoder *)
   let whoami_pat_json =
     parse_json
@@ -197,12 +221,89 @@ let test_wire_common () =
       ("whoami unknown role", {|{"principal":{"kind":"human","id":"u1"},"role":"root","binding":{"kind":"pat","id":"p1"}}|});
       ("whoami rejected reader role", {|{"principal":{"kind":"human","id":"u1"},"role":"reader","binding":{"kind":"pat","id":"p1"}}|});
       ("whoami unknown principal kind", {|{"principal":{"kind":"bot","id":"u1"},"role":"worker","binding":{"kind":"pat","id":"p1"}}|});
+      ("whoami rejects a host agent", {|{"principal":{"kind":"host_agent","id":"u1"},"role":"admin","binding":{"kind":"session","id":"s1"}}|});
+      ("whoami rejects a host bearer", {|{"principal":{"kind":"human","id":"u1"},"role":"admin","binding":{"kind":"host_bearer","id":"s1"}}|});
       ("whoami unknown binding kind", {|{"principal":{"kind":"human","id":"u1"},"role":"worker","binding":{"kind":"cookie","id":"p1"}}|});
       ("whoami missing principal", {|{"role":"admin","binding":{"kind":"session","id":"s1"}}|});
       ("whoami empty principal id", {|{"principal":{"kind":"human","id":""},"role":"admin","binding":{"kind":"session","id":"s1"}}|});
       ("whoami non-object", {|["oops"]|});
     ];
-  (* /api/v1/dashboard/shell decoder ignores legacy auth object *)
+  let host_shell ~enabled ~require_token ~token_present ~token_valid ~effective_admin =
+    `Assoc
+      [ "auth",
+        `Assoc
+          [ "enabled", `Bool enabled; "require_token", `Bool require_token;
+            "token_present", `Bool token_present; "token_valid", `Bool token_valid;
+            "effective_agent", `String "dashboard"; "effective_role", `String "admin";
+            "effective_admin", `Bool effective_admin ] ]
+  in
+  let host_session json expected_binding =
+    match expect_ok "host shell auth" (Wire_common.decode_host_identity json) with
+    | None -> Alcotest.fail "expected a verified host identity"
+    | Some whoami ->
+        Alcotest.(check bool) "the shell identifies a workspace host agent" true
+          (Rbac.equal_principal_kind whoami.principal.kind Rbac.Host_agent);
+        Alcotest.(check string) "the shell identifies the admitted actor" "dashboard"
+          whoami.principal.id;
+        Alcotest.(check bool) "the credential type follows the shell receipt" true
+          (Rbac.equal_binding_kind whoami.binding.kind (Rbac.Host expected_binding));
+        Rbac.Signed_in
+          { principal = whoami.principal; role = whoami.role; binding = whoami.binding;
+            auth_methods = Rbac.default_auth_methods }
+  in
+  let required_admin =
+    host_session
+      (host_shell ~enabled:true ~require_token:true ~token_present:true ~token_valid:true
+         ~effective_admin:true)
+      (Rbac.Host_required_bearer { effective_admin = true })
+  in
+  Alcotest.(check bool) "verified required host admin can observe and administer" true
+    (Rbac.is_allowed required_admin Rbac.Workspace_read
+     && Rbac.is_allowed required_admin Rbac.Observer_sse
+     && Rbac.is_allowed required_admin Rbac.Admin_only
+     && Rbac.is_allowed required_admin Rbac.Machine_play);
+  Alcotest.(check bool) "host authority grants neither account-owner surface" false
+    (Rbac.is_allowed required_admin Rbac.Manage_own_provider
+     || Rbac.is_allowed required_admin Rbac.Manage_own_keeper);
+  let local_admin =
+    host_session
+      (host_shell ~enabled:false ~require_token:false ~token_present:false ~token_valid:false
+         ~effective_admin:true)
+      Rbac.Host_local
+  in
+  let optional_bearer =
+    host_session
+      (host_shell ~enabled:true ~require_token:false ~token_present:true ~token_valid:true
+         ~effective_admin:true)
+      Rbac.Host_bearer
+  in
+  List.iter
+    (fun session ->
+      Alcotest.(check bool) "host roles retain workspace and Observer access" true
+        (Rbac.is_allowed session Rbac.Workspace_read
+         && Rbac.is_allowed session Rbac.Observer_sse);
+      Alcotest.(check bool) "host token-only capabilities require bearer auth" false
+        (Rbac.is_allowed session Rbac.Admin_only || Rbac.is_allowed session Rbac.Machine_play))
+    [local_admin; optional_bearer];
+  let without_admin_proof =
+    host_session
+      (host_shell ~enabled:true ~require_token:true ~token_present:true ~token_valid:true
+         ~effective_admin:false)
+      (Rbac.Host_required_bearer { effective_admin = false })
+  in
+  Alcotest.(check bool) "host admin role needs effective-admin proof" false
+    (Rbac.is_allowed without_admin_proof Rbac.Admin_only);
+  List.iter
+    (fun json ->
+      let decoded = expect_ok "no host identity" (Wire_common.decode_host_identity json) in
+      Alcotest.(check bool) "an absent or denied host credential remains unauthenticated" true
+        (Option.is_none decoded))
+    [ `Assoc [];
+      host_shell ~enabled:true ~require_token:true ~token_present:false ~token_valid:false
+        ~effective_admin:true;
+      host_shell ~enabled:true ~require_token:false ~token_present:true ~token_valid:false
+        ~effective_admin:true ];
+  (* The dashboard shell display has an independent decoder. *)
   let shell_json =
     parse_json
       {|{

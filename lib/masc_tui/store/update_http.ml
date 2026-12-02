@@ -441,6 +441,30 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   let personal_keepers = Personal_keepers_store.purge m.personal_keepers in
   { m with fleet; work; knowledge; account; personal_keepers }
 
+let reset_identity_for_protocol_change (m : Model.t) =
+  let server_identity = { m.server_identity with observer_instance_id = None } in
+  let freshness =
+    {
+      m.freshness with
+      observer = Health.Connecting;
+      fleet = Health.Connecting;
+      view_stream = None;
+    }
+  in
+  {
+    m with
+    epoch = Epoch.next m.epoch;
+    server_identity;
+    freshness;
+    runtime = Runtime_store.close_machine_view m.runtime;
+    infra = Infra_store.forget_log_cursor m.infra;
+    inline_modal = None;
+    ask_modal = None;
+  }
+  |> purge_session_scoped_state
+  |> purge_disallowed_state ~session:Rbac.Probing_health
+  |> Model.mark_all_domains_stale
+
 let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =
   let next_epoch = Epoch.next m.epoch in
   let account =
@@ -581,6 +605,7 @@ let apply_auth_session_transition ~now ~(next_session : Rbac.auth_session)
         epoch = next_epoch;
         auth_session = next_session;
         last_auth_recheck_mono = Some now;
+        runtime = Runtime_store.close_machine_view m.runtime;
         account =
           (if changed then Account_store.purge_own_provider_data m.account
            else m.account);
@@ -640,19 +665,21 @@ let apply_auth_session_transition ~now ~(next_session : Rbac.auth_session)
   else ({ m with auth_session = next_session }, [])
 
 let maybe_recheck_auth ~now (m : Model.t) =
-  if not (Rbac.is_authenticated m.auth_session) then (m, [])
-  else
-    let cooldown_ok =
-      match m.last_auth_recheck_mono with
-      | None -> true
-      | Some last ->
-          let elapsed = Clock.Mono.seconds_since now ~since:last in
-          elapsed < 0.0 || elapsed >= auth_recheck_cooldown_s
-    in
-    if not cooldown_ok then (m, [])
-    else
-      ( { m with last_auth_recheck_mono = Some now }
-      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_whoami } ] )
+  match m.server_identity.health with
+  | Some health when Rbac.is_authenticated m.auth_session ->
+      let cooldown_ok =
+        match m.last_auth_recheck_mono with
+        | None -> true
+        | Some last ->
+            let elapsed = Clock.Mono.seconds_since now ~since:last in
+            elapsed < 0.0 || elapsed >= auth_recheck_cooldown_s
+      in
+      if not cooldown_ok then (m, [])
+      else
+        let req = Cmd.identity_probe health.identity_api in
+        ( { m with last_auth_recheck_mono = Some now }
+        , [ Cmd.Http_get { epoch = m.epoch; req } ] )
+  | Some _ | None -> (m, [])
 
 let record_http_incident ~now ~source ~context err (m : Model.t) =
   match err with
@@ -1187,7 +1214,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       apply_auth_session_transition ~now ~next_session m
   | Msg.Reply_auth_whoami (Error (Msg.Workspace_mismatch _ as err)) ->
       record_http_incident ~now ~source:Health.Source_client_http
-        ~context:(Say.make ~ko:"계정 신원 확인" ~en:"Account identity check")
+        ~context:(Say.make ~ko:"서버 신원 확인" ~en:"Server identity check")
         err m
   | Msg.Reply_auth_whoami
       (Error
@@ -1214,7 +1241,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             let summary =
               Say.concat ~sep:": "
                 [
-                  Say.make ~ko:"계정 신원 확인" ~en:"Account identity check";
+                  Say.make ~ko:"서버 신원 확인" ~en:"Server identity check";
                   Msg.http_error_summary err;
                 ]
             in

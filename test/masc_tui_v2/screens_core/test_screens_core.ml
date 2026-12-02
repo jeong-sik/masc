@@ -917,6 +917,7 @@ let populated_model ~cols ~rows ~lang =
       binary_commit = Some "3e2f6b7";
       uptime_display = Some "4h12m";
       uptime_sec = Some 15120.0;
+      identity_api = Wire_common.Account_whoami;
       scope =
         Wire_common.Full_health
           {

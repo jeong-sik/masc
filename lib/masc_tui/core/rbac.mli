@@ -22,16 +22,25 @@ type role =
 type principal_kind =
   | Human
   | Service
+  | Host_agent
 
 type principal = {
   kind : principal_kind;
   id : string;
 }
 
+type host_binding =
+  | Host_local
+  | Host_bearer
+  | Host_required_bearer of { effective_admin : bool }
+
 type binding_kind =
   | Session
   | Pat
   | Service_credential
+  | Host of host_binding
+      (** Host dashboard shell receipt. [Host_required_bearer] means the host
+          both required bearer auth and verified the supplied token. *)
 
 type credential_binding = {
   kind : binding_kind;
@@ -49,8 +58,7 @@ type auth_session =
   | Probing_health
       (** Initial fail-closed state before [GET /health] succeeds. *)
   | Probing_identity of { auth_methods : auth_methods }
-      (** [GET /health] succeeded; awaiting [GET /api/v1/auth/whoami] to resolve
-          principal, role, and credential binding. *)
+      (** [GET /health] succeeded; awaiting the selected server identity probe. *)
   | Signed_out of {
       auth_methods : auth_methods;
       reason : auth_gate_reason;
@@ -62,7 +70,7 @@ type auth_session =
       binding : credential_binding;
       auth_methods : auth_methods;
     }
-      (** Verified identity resolved from [GET /api/v1/auth/whoami]. *)
+      (** Verified identity from an account whoami or a host shell receipt. *)
   | Auth_unavailable of { reason : string }
       (** Account store or auth identity endpoint is unavailable. *)
 
@@ -72,8 +80,8 @@ type route_access =
   | Always_public
       (** Open in every session state ([GET /health], local overlays/commands). *)
   | Identity_probe
-      (** [GET /api/v1/auth/whoami]: allowed during {!Probing_identity} and when
-          {!Signed_in}. *)
+      (** The selected server identity probe, allowed during {!Probing_identity}
+          and when {!Signed_in}. *)
   | Workspace_read
       (** [Read_auth] / [CanReadState]: Admin or Worker (any binding), including
           [GET /api/v1/dashboard/shell], workspace files, and operator fleet views. *)
@@ -83,16 +91,16 @@ type route_access =
   | Member_read
       (** Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Covers Board, Fusion runs,
-          published artifacts, and keeper-scoped memory diff. *)
+          published artifacts, and keeper-scoped memory diff. Host agents use
+          the host workspace role. *)
   | Admin_only
-      (** [CanAdmin]: Human Admin with {!Session} binding. Admin + {!Pat} is
-          denied with {!Pat_cannot_admin}; Worker, Player, and Service are
-          denied with {!Requires_admin}. *)
+      (** [CanAdmin]: Account Admin with {!Session}, or a Host Admin with a
+          required verified bearer and explicit effective-admin authority. *)
   | Manage_own_provider
-      (** Human Admin or Worker (Session or PAT); Service credentials denied
+      (** Account Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. *)
   | Manage_own_keeper
-      (** Human Admin or Worker (Session or PAT); Service credentials denied
+      (** Account Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Owner-only Person Keeper surfaces. *)
   | Own_keeper_sandbox_read
       (** [GET /api/v1/infra/sandboxes/:keeper] and sandbox logs: Admin or
@@ -100,11 +108,11 @@ type route_access =
   | Observer_sse
       (** [GET /api/v1/auth/events]: Admin or Worker with {!Session} cookie
           only; PAT and Service credentials denied with
-          {!Session_credential_required}. *)
+          {!Session_credential_required}. The host Observer uses the host
+          workspace-read authorization. *)
   | Machine_play
-      (** [CanPlayMachine]: Admin, Worker, or Player. Player holds ONLY
-          {!Machine_play} (strictly denied all workspace read/write/admin
-          surfaces). *)
+      (** Host [GET /api/v1/machines/stream] requires a verified mandatory
+          bearer from an Admin, Worker, or Player. *)
 
 type deny_reason =
   | Probing_auth
@@ -114,6 +122,7 @@ type deny_reason =
   | Human_credential_required
   | Requires_worker_or_admin
   | Session_credential_required
+  | Requires_host_machine
 
 type access_verdict =
   | Allowed
@@ -202,6 +211,7 @@ type binding_display =
   | Binding_session
   | Binding_pat
   | Binding_service_credential
+  | Binding_host
   | Binding_none
 
 val equal_binding_display : binding_display -> binding_display -> bool

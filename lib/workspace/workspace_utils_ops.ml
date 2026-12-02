@@ -249,16 +249,14 @@ let should_dual_write_local (config : config) =
 
 type write_json_commit = { mirror_error : string option }
 
+let backend_set_error key error =
+  Printf.sprintf "backend_set failed for %s: %s" key (Backend_types.show_error error)
+
 let write_encoded_json_commit_result config path (content : encoded_json) =
   match key_of_path config path with
   | Some key ->
       (match backend_set config ~key ~value:content with
-       | Error error ->
-         Error
-           (Printf.sprintf
-              "backend_set failed for %s: %s"
-              key
-              (Backend_types.show_error error))
+       | Error error -> Error (backend_set_error key error)
        | Ok () ->
          let mirror_error =
            if should_dual_write_local config
@@ -279,6 +277,16 @@ let write_encoded_json_commit_result config path (content : encoded_json) =
       |> Result.map_error (fun msg ->
            Printf.sprintf "local write failed for %s: %s" path msg)
       |> Result.map (fun () -> { mirror_error = None })
+
+let write_encoded_json_commit_with_file_version config path (content : encoded_json) =
+  match config.backend, key_of_path config path with
+  | FileSystem fs, Some key ->
+    Backend.FileSystem.set_with_file_version fs key content
+    |> Result.map_error (backend_set_error key)
+    |> Result.map (fun version -> { mirror_error = None }, version)
+  | Memory _, _ | FileSystem _, None ->
+    write_encoded_json_commit_result config path content
+    |> Result.map (fun commit -> commit, None)
 
 let write_json_commit_result config path json =
   write_encoded_json_commit_result config path (encode_json_pretty json)

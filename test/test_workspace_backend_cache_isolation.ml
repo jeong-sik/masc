@@ -259,6 +259,88 @@ let prepared_reads_follow_the_cached_filesystem_snapshot () =
       (Workspace_backlog.Task_id_map.mem first_task first.tasks_by_id
        && not (Workspace_backlog.Task_id_map.mem second_task first.tasks_by_id)))
 
+let committed_cache_matches_sanitized_bytes () =
+  with_workspace (fun _env filesystem ->
+    let task_id = create_task filesystem "before" in
+    let before = read_backlog filesystem in
+    let changed = {before with tasks = List.map (fun (task : Masc_domain.task) ->
+      {task with title = "수정\x00\xff"}) before.tasks} in
+    Workspace_backlog.write_backlog filesystem changed;
+    let misses = ref 0 in
+    let previous = Atomic.exchange Workspace_backlog.before_backlog_cache_registration_hook
+        (fun () -> incr misses) in
+    Fun.protect
+      ~finally:(fun () -> Atomic.set Workspace_backlog.before_backlog_cache_registration_hook previous)
+      (fun () ->
+        let cached = read_backlog filesystem in
+        check bool "cached title came from repaired JSON" true
+          (has_named_task cached task_id "수정 \u{fffd}");
+        check int "first filesystem read reused the committed version" 0 !misses;
+        Workspace_backlog.invalidate_backlog_cache filesystem;
+        check bool "cached snapshot equals a strict file decode" true
+          (cached = read_backlog filesystem);
+        check int "invalidation forces one file decode" 1 !misses))
+
+let a_failed_recovery_write_keeps_the_committed_primary () =
+  with_workspace (fun _env filesystem ->
+    let task_id = create_task filesystem "before" in
+    let before = read_backlog filesystem in
+    let recovery = Workspace_backlog.backlog_recovery_path filesystem in
+    Sys.remove recovery;
+    Unix.mkdir recovery 0o700;
+    let changed = {before with tasks = List.map (fun (task : Masc_domain.task) ->
+      {task with title = "committed"}) before.tasks} in
+    (match Workspace_backlog.write_backlog_result filesystem changed with
+     | Ok {recovery_error = Some _; committed_revision; _} ->
+       check int "primary revision committed" (before.version + 1) committed_revision
+     | Ok _ -> fail "expected a recovery-copy error"
+     | Error error -> fail error);
+    let cached = read_backlog filesystem in
+    check bool "committed primary remains readable" true
+      (has_named_task cached task_id "committed");
+    Workspace_backlog.invalidate_backlog_cache filesystem;
+    check bool "cache and authoritative bytes agree" true (read_backlog filesystem = cached))
+
+let opaque_handoff_uses_its_wire_value () =
+  with_workspace (fun _env filesystem ->
+    ignore (create_task filesystem "retained raw value");
+    let before = read_backlog filesystem in
+    let handoff = Masc_domain.stored_handoff_context_of_yojson (`List [`Intlit "7"]) in
+    let changed = {before with tasks = List.map (fun (task : Masc_domain.task) ->
+      {task with handoff_context = Some handoff}) before.tasks} in
+    Workspace_backlog.write_backlog filesystem changed;
+    match (read_backlog filesystem).tasks with
+    | [{handoff_context = Some (Masc_domain.Handoff_unreadable {raw = `List [`Int 7]; _}); _}] -> ()
+    | _ -> fail "expected the integer parsed from disk in the retained handoff")
+
+let competing_rename_keeps_the_newer_primary () =
+  with_workspace (fun _env filesystem ->
+    let task_id = create_task filesystem "my-copy" in
+    let before = read_backlog filesystem in
+    let primary = Workspace_backlog.backlog_path filesystem in
+    let newer = ref None in
+    let replace_primary () =
+      let written = Unix.stat primary in
+      let external_copy = {before with version = before.version + 2;
+        tasks = List.map (fun (task : Masc_domain.task) ->
+          {task with title = "outside"}) before.tasks} in
+      let sibling = primary ^ ".other-writer" in
+      Out_channel.with_open_bin sibling (fun channel ->
+        output_string channel (Yojson.Safe.to_string (Masc_domain.backlog_to_yojson external_copy)));
+      Unix.utimes sibling written.st_atime written.st_mtime;
+      Sys.rename sibling primary;
+      newer := Some (read_backlog filesystem)
+    in
+    let previous = Atomic.exchange Workspace_backlog.between_backlog_copy_writes_hook replace_primary in
+    Fun.protect
+      ~finally:(fun () -> Atomic.set Workspace_backlog.between_backlog_copy_writes_hook previous)
+      (fun () -> Workspace_backlog.write_backlog filesystem before);
+    let latest = read_backlog filesystem in
+    check bool "the external writer supplies the authoritative value" true
+      (has_named_task latest task_id "outside");
+    check bool "late settlement keeps the already decoded newer primary" true
+      (Option.fold ~none:false ~some:(( == ) latest) !newer))
+
 let initialization_gate_uses_the_selected_backend () =
   with_workspace (fun _env filesystem ->
     let empty_memory, _ = memory_config filesystem in
@@ -285,6 +367,10 @@ let () =
       ; test_case "recovery is not promoted by a filesystem cache" `Quick filesystem_cache_cannot_promote_memory_recovery
       ; test_case "memory read with Eio guard and domain pool" `Quick memory_backlog_reads_with_enabled_guard_and_pool
       ; test_case "invalidation fences an older cache fill" `Quick invalidation_rejects_an_older_inflight_cache_fill
+      ; test_case "committed cache matches sanitized bytes" `Quick committed_cache_matches_sanitized_bytes
+      ; test_case "recovery error keeps the committed primary" `Quick a_failed_recovery_write_keeps_the_committed_primary
+      ; test_case "opaque handoff uses its wire value" `Quick opaque_handoff_uses_its_wire_value
+      ; test_case "competing rename keeps the newer primary" `Quick competing_rename_keeps_the_newer_primary
       ; test_case "a same-size same-mtime replacement is read again" `Quick
           a_replacement_keeping_size_and_mtime_is_read_again
       ; test_case "prepared reads follow the cached filesystem snapshot" `Quick

@@ -319,12 +319,29 @@ let announce_committed (config : Workspace_utils_backend_setup.config) =
 let encode_backlog backlog =
   let json = backlog_to_yojson backlog in
   match encode_json_compact_with_value json with
-  | Ok (encoded, _) -> encoded
+  | Ok (encoded, repaired) -> encoded, Some repaired
   | Error _nonfinite_float ->
     (* An unreadable handoff retains its original Yojson value, including
        NaN and infinities from older files. The original writer and the
        backlog reader support these spellings; the compact writer does not. *)
-    encode_json_pretty json
+    encode_json_pretty json, None
+
+let decoded_for_commit config backlog repaired =
+  match config.backend, repaired with
+  | FileSystem _, Some json ->
+    (* A retained handoff can hold arbitrary Yojson, including an Intlit
+       whose wire spelling the reader interprets differently. For the typed
+       schema the repaired projection is the value the JSON reader sees.
+       Apply the strict domain decoder as well: an unadmitted snapshot must
+       still go through the ordinary primary/recovery read. *)
+    let has_opaque_handoff (task : task) =
+      match task.handoff_context with
+      | Some (Handoff_unreadable _) -> true
+      | Some (Handoff_decoded _) | None -> false
+    in
+    if List.exists has_opaque_handoff backlog.tasks then None
+    else Result.to_option (Result.map decoded_backlog (backlog_of_yojson json))
+  | Memory _, _ | FileSystem _, None -> None
 
 let write_backlog_result ?after_commit config backlog =
   if backlog.version = max_int then
@@ -339,10 +356,11 @@ let write_backlog_result ?after_commit config backlog =
   (* [last_updated] is stamped inside the job, after any wait for a pool
      worker, so the stamp is taken next to the primary write rather than
      when the job was queued. *)
-  let encoded =
+  let encoded, decoded =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      encode_backlog
-        { backlog with version = committed_revision; last_updated = now_iso () })
+      let committed = { backlog with version = committed_revision; last_updated = now_iso () } in
+      let encoded, repaired = encode_backlog committed in
+      encoded, decoded_for_commit config committed repaired)
   in
   (* The recovery copy is written inside the same fence as the primary. A
      recovery write made after the fence is released could land after a
@@ -381,7 +399,7 @@ let write_backlog_result ?after_commit config backlog =
     publish_under_backlog_lease config
       ~action:(Printf.sprintf "commit of revision %d" committed_revision)
       (fun () ->
-         match write_encoded_json_commit_result config primary_path encoded with
+         match write_encoded_json_commit_with_file_version config primary_path encoded with
          | Error _ as error -> error
          | Ok primary_commit ->
            (* The primary is the commit point, so from here on a
@@ -395,7 +413,7 @@ let write_backlog_result ?after_commit config backlog =
              Ok (primary_commit, write_recovery_copy ())))
   with
   | Error msg -> Error msg
-  | Ok (primary_commit, recovery_error) ->
+  | Ok ((primary_commit, file_version), recovery_error) ->
     protect_backlog_commit_settlement (fun () ->
     Option.iter
       (fun message ->
@@ -404,7 +422,10 @@ let write_backlog_result ?after_commit config backlog =
            primary_path
            message)
       primary_commit.mirror_error;
-    invalidate_backlog_cache config;
+    (match file_version, decoded with
+     | Some version, Some value ->
+       File_version_cache.keep_replacement backlog_cache primary_path version value
+     | None, _ | Some _, None -> invalidate_backlog_cache config);
     announce_committed config;
     let mutation_observer_error =
       try
@@ -466,7 +487,7 @@ let repair_backlog_copies_result config backlog =
   let recovery_path = backlog_recovery_path config in
   let encoded =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      encode_backlog backlog)
+      fst (encode_backlog backlog))
   in
   let write path = match write_encoded_json_commit_result config path encoded with
     | Error message -> Error message

@@ -35,6 +35,11 @@ val forget : 'a t -> string -> unit
     taken for the version already kept, even by a reader that was decoding
     while it wrote. *)
 
+val keep_replacement : 'a t -> string -> version -> 'a -> unit
+(** Keep a decoded replacement whose version came from its own written
+    descriptor. A concurrent publication or a different file now at the
+    path takes precedence. Readers still stat the path on every hit. *)
+
 val keep_written : 'a t -> string -> 'a -> unit
 (** [keep_written cache path value] is for a writer that has just replaced
     [path] with a new file and holds [value], what {!load}'s [decode] would

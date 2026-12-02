@@ -42,6 +42,12 @@ module FileSystem : sig
       thread, keeping the caller's Eio scheduler available during disk I/O.
       The write completes before the temporary file is closed and renamed. *)
   val set : t -> string -> string -> unit result
+  val set_with_file_version :
+    t -> string -> string -> File_version_cache.version option result
+  (** Write through an exclusively created sibling. After a successful
+      rename, return the version measured on the written descriptor. A
+      capability without a Unix descriptor, or an unavailable stat, gives
+      [None] and still commits the payload. *)
   val exists : t -> string -> bool
   val delete : t -> string -> unit result
   val list_keys : t -> prefix:string -> string list result

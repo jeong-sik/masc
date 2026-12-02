@@ -14,7 +14,7 @@
 
 import type uPlot from 'uplot'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
-import type { MemoryConflictRow, WorldClaimRow } from './types'
+import type { MemoryConflictRow, WorldClaimProvenance, WorldClaimRow } from './types'
 
 export type ActivityEventKind =
   | 'created'
@@ -197,6 +197,9 @@ export interface GraphNodeBox {
   readonly mergedFrom: readonly string[]
   readonly revisedFrom: readonly string[]
   readonly hasSourceBound: boolean
+  readonly evidence?:
+    | { readonly kind: 'keeper'; readonly origin: string | null; readonly basis: KeeperFactBasis }
+    | { readonly kind: 'world'; readonly provenance: WorldClaimProvenance }
   readonly x: number
   readonly y: number
   readonly w: number
@@ -209,6 +212,7 @@ export interface GraphEdgePath {
   readonly toId: string
   readonly kind: GraphEdgeKind
   readonly label: string
+  readonly reason?: string
   readonly dashed: boolean
   readonly tone: GraphTone
   readonly pathD: string
@@ -383,7 +387,7 @@ export function formatBasisLabel(basis: KeeperFactBasis): string {
   }
 }
 
-function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox): {
+export function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox, horizontal = false): {
   readonly pathD: string
   readonly labelX: number
   readonly labelY: number
@@ -404,7 +408,7 @@ function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox): {
   let c2x: number
   let c2y: number
 
-  if (Math.abs(dx) >= Math.abs(dy) * 0.65) {
+  if ((horizontal && dx !== 0) || Math.abs(dx) >= Math.abs(dy) * 0.65) {
     const right = dx >= 0
     x1 = right ? from.x + from.w : from.x
     y1 = fromCy
@@ -573,6 +577,7 @@ export function buildKeeperCategoryGraphLayout(input: {
     readonly toRawId: string
     readonly kind: GraphEdgeKind
     readonly label: string
+    readonly reason?: string
     readonly dashed: boolean
     readonly tone: GraphTone
   }
@@ -581,7 +586,7 @@ export function buildKeeperCategoryGraphLayout(input: {
   const seenEdge = new Set<string>()
   const addEdge = (edge: PendingEdge) => {
     if (!edge.fromRawId || !edge.toRawId || edge.fromRawId === edge.toRawId) return
-    const key = `${edge.fromRawId}|${edge.toRawId}|${edge.kind}`
+    const key = JSON.stringify([edge.fromRawId, edge.toRawId, edge.kind, edge.reason])
     if (seenEdge.has(key)) return
     seenEdge.add(key)
     rawEdges.push(edge)
@@ -589,7 +594,7 @@ export function buildKeeperCategoryGraphLayout(input: {
 
   const allLiveFactById = new Map<string, KeeperGraphFact>(input.facts.map((f) => [f.memoryId, f]))
   const knownFactIds = new Set<string>(filteredFacts.map((f) => f.memoryId))
-  for (const f of filteredFacts) {
+  for (const f of input.facts) {
     if (f.basis.kind === 'derived') {
       for (const d of f.basis.derivations) {
         for (const pid of d.premiseIds) {
@@ -597,7 +602,8 @@ export function buildKeeperCategoryGraphLayout(input: {
             fromRawId: pid,
             toRawId: f.memoryId,
             kind: 'derives',
-            label: d.ruleId ? `유도: ${d.ruleId}` : '유도',
+            label: '유도',
+            reason: d.ruleId || undefined,
             dashed: false,
             tone: 'info',
           })
@@ -654,11 +660,15 @@ export function buildKeeperCategoryGraphLayout(input: {
     }
   }
 
+  const visibleEdges = rawEdges.filter((edge) =>
+    knownFactIds.has(edge.fromRawId) || knownFactIds.has(edge.toRawId)
+    || invalidIds.has(edge.fromRawId) || invalidIds.has(edge.toRawId),
+  )
   const externalLiveFacts: KeeperGraphFact[] = []
   const externalLiveSeen = new Set<string>()
   const priorIds: string[] = []
   const priorSeen = new Set<string>()
-  for (const e of rawEdges) {
+  for (const e of visibleEdges) {
     for (const rawId of [e.fromRawId, e.toRawId]) {
       if (knownFactIds.has(rawId) || invalidIds.has(rawId)) continue
       const liveFact = allLiveFactById.get(rawId)
@@ -717,6 +727,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       mergedFrom: f.mergedFrom,
       revisedFrom: f.revisedFrom,
       hasSourceBound: false,
+      evidence: { kind: 'keeper', origin: f.origin, basis: f.basis },
     }
   }
 
@@ -859,7 +870,7 @@ export function buildKeeperCategoryGraphLayout(input: {
 
   const edges: GraphEdgePath[] = []
   let mergeOrRevCount = 0
-  rawEdges.forEach((e, idx) => {
+  visibleEdges.forEach((e, idx) => {
     const from = nodeByRawId.get(e.fromRawId)
     const to = nodeByRawId.get(e.toRawId)
     if (!from || !to) return
@@ -871,6 +882,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       toId: to.id,
       kind: e.kind,
       label: e.label,
+      reason: e.reason,
       dashed: e.dashed,
       tone: e.tone,
       ...geom,
@@ -1206,7 +1218,23 @@ export function buildWorldSynthesisGraphLayout(input: {
   readonly categoryFilter?: string | null
 }): MemoryGraphLayout {
   const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
-  const claims = input.claims.filter((c) => !catFilter || normalizeCategory(c.category ?? 'fact') === catFilter)
+  const focalClaims = input.claims.filter((c) => !catFilter || normalizeCategory(c.category ?? 'fact') === catFilter)
+  const focalIds = new Set(focalClaims.map((c) => c.claimId))
+  const isIncident = (from: string, to: string) => focalIds.has(from) || focalIds.has(to)
+  const worldEdges = input.edges.filter((edge) => isIncident(edge.fromFactId, edge.toFactId))
+  const conflicts = input.activeConflicts.filter((conflict) => {
+    const [from, to] = conflict.conflictId.split(':')
+    return from !== undefined && to !== undefined && isIncident(from, to)
+  })
+  const visibleIds = new Set(focalIds)
+  for (const { fromFactId, toFactId } of worldEdges) {
+    visibleIds.add(fromFactId)
+    visibleIds.add(toFactId)
+  }
+  for (const { conflictId } of conflicts) {
+    for (const id of conflictId.split(':', 2)) visibleIds.add(id)
+  }
+  const claims = catFilter ? input.claims.filter((c) => visibleIds.has(c.claimId)) : input.claims
 
   const grouped = new Map<string, WorldClaimRow[]>()
   for (const claim of claims) {
@@ -1265,6 +1293,7 @@ export function buildWorldSynthesisGraphLayout(input: {
         mergedFrom: [],
         revisedFrom: [],
         hasSourceBound: c.hasSourceBound,
+        evidence: c.provenance ? { kind: 'world', provenance: c.provenance } : undefined,
         x: cx + CLUSTER_PAD_X,
         y: cy + CLUSTER_HEAD_H + idx * (CARD_H + CARD_GAP_Y),
         w: CARD_W,
@@ -1292,26 +1321,32 @@ export function buildWorldSynthesisGraphLayout(input: {
 
   const edges: GraphEdgePath[] = []
   const seen = new Set<string>()
+  const declaredConflicts = new Set<string>()
   let conflictsCount = 0
   let synthCount = 0
 
-  for (const e of input.edges) {
-    const from = nodeByClaimId.get(e.fromFactId)
-    const to = nodeByClaimId.get(e.toFactId)
+  for (const e of worldEdges) {
+    const isConflict = e.kind === 'contradicts'
+    // World records which fact refines, supersedes or synthesizes another.
+    // The map points from the earlier/source fact to the resulting fact.
+    const from = nodeByClaimId.get(isConflict ? e.fromFactId : e.toFactId)
+    const to = nodeByClaimId.get(isConflict ? e.toFactId : e.fromFactId)
     if (!from || !to) continue
-    const key = `${from.id}|${to.id}|${e.kind}`
+    const key = JSON.stringify([from.id, to.id, e.kind])
     if (seen.has(key)) continue
     seen.add(key)
-    const isConflict = e.kind === 'contradicts'
-    if (isConflict) conflictsCount += 1
-    else synthCount += 1
+    if (isConflict) {
+      declaredConflicts.add(JSON.stringify([from.id, to.id].sort()))
+      conflictsCount += 1
+    } else synthCount += 1
     const geom = makeEdgePath(from, to)
     edges.push({
       id: `we:${edges.length}:${e.kind}`,
       fromId: from.id,
       toId: to.id,
       kind: e.kind,
-      label: e.reason ? `${labelForWorldEdgeKind(e.kind)}: ${truncateText(e.reason, 22)}` : labelForWorldEdgeKind(e.kind),
+      label: labelForWorldEdgeKind(e.kind),
+      reason: e.reason || undefined,
       dashed: isConflict,
       tone: isConflict ? 'err' : e.kind === 'synthesizes_from' ? 'brass' : 'info',
       ...geom,
@@ -1319,15 +1354,15 @@ export function buildWorldSynthesisGraphLayout(input: {
   }
 
   // Fallback for legacy ledgers without MVCC edges: link competing claims from activeConflicts
-  for (const cf of input.activeConflicts) {
+  for (const cf of conflicts) {
     const [firstId, secondId] = cf.conflictId.split(':')
     if (!firstId || !secondId) continue
     const from = nodeByClaimId.get(firstId)
     const to = nodeByClaimId.get(secondId)
     if (!from || !to) continue
-    const key = `${from.id}|${to.id}|contradicts`
-    if (seen.has(key)) continue
-    seen.add(key)
+    const key = JSON.stringify([from.id, to.id].sort())
+    if (declaredConflicts.has(key)) continue
+    declaredConflicts.add(key)
     conflictsCount += 1
     const geom = makeEdgePath(from, to)
     edges.push({
@@ -1335,7 +1370,8 @@ export function buildWorldSynthesisGraphLayout(input: {
       fromId: from.id,
       toId: to.id,
       kind: 'contradicts',
-      label: cf.description ? `충돌: ${truncateText(cf.description, 22)}` : '충돌',
+      label: '충돌',
+      reason: cf.description || undefined,
       dashed: true,
       tone: 'err',
       ...geom,
@@ -1405,7 +1441,7 @@ export function generateMemoryMermaid(layout: MemoryGraphLayout): string {
     const src = idToMermaid.get(e.fromId)
     const dst = idToMermaid.get(e.toId)
     if (!src || !dst) continue
-    const arrow = e.dashed ? '-.->' : '-->'
+    const arrow = e.kind === 'contradicts' ? '-.-' : e.dashed ? '-.->' : '-->'
     if (e.label) {
       lines.push(`  ${src} ${arrow}|"${escapeMermaid(e.label)}"| ${dst}`)
     } else {

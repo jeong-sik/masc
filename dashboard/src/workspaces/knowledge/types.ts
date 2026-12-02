@@ -673,6 +673,24 @@ export function decodePublishedArtifactItem(raw: unknown): PublishedArtifactItem
 
 // ── 4. World Memory & Librarian Recovery Types (`#36`) ────────────────────
 
+export type WorldClaimProvenance =
+  | { readonly kind: 'proposed_by'; readonly keeperId: string; readonly sourceFactIds: readonly string[] }
+  | { readonly kind: 'cross_keeper_synthesized'; readonly sourceWorldFactIds: readonly string[] }
+
+function decodeWorldClaimProvenance(raw: unknown): WorldClaimProvenance | null {
+  if (!isRecord(raw)) return null
+  switch (raw.kind) {
+    case 'proposed_by': {
+      const keeperId = asNonEmptyString(raw.keeper_id)
+      return keeperId ? { kind: raw.kind, keeperId, sourceFactIds: asStringArray(raw.source_fact_ids) } : null
+    }
+    case 'cross_keeper_synthesized':
+      return { kind: raw.kind, sourceWorldFactIds: asStringArray(raw.source_world_fact_ids) }
+    default:
+      return null
+  }
+}
+
 export interface WorldClaimRow {
   readonly claimId: string
   readonly claim: string
@@ -684,6 +702,7 @@ export interface WorldClaimRow {
   readonly scope: string | null
   readonly facets: readonly string[]
   readonly revision: number | null
+  readonly provenance?: WorldClaimProvenance | null
 }
 
 export interface CompetingClaimItem {
@@ -792,6 +811,7 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
         scope: asNonEmptyString(c.scope),
         facets: asStringArray(c.facets),
         revision: asSafeInt(c.revision),
+        provenance: decodeWorldClaimProvenance(c.provenance),
       })
     }
   }

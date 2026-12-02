@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { layoutMemoryDependencies } from './memory-dependency-layout'
 import {
   buildCategoryDistribution,
   buildKeeperCategoryGraphLayout,
@@ -192,8 +193,22 @@ describe('memory-graph-model', () => {
       activeConflicts: [],
     })
     expect(worldLayout.nodes).toHaveLength(2)
-    expect(worldLayout.edges).toHaveLength(1)
-    expect(worldLayout.edges[0]!.kind).toBe('synthesizes_from')
+    expect(worldLayout.edges).toMatchObject([
+      { fromId: 'wc:wf-1', toId: 'wc:wf-2', kind: 'synthesizes_from', reason: 'Combined' },
+    ])
+    const dependencyMap = layoutMemoryDependencies(worldLayout)
+    expect(dependencyMap.nodes.find((node) => node.rawId === 'wf-1')!.x)
+      .toBeLessThan(dependencyMap.nodes.find((node) => node.rawId === 'wf-2')!.x)
+
+    const filtered = buildWorldSynthesisGraphLayout({
+      claims: worldLayout.nodes.map((node) => ({
+        claimId: node.rawId, claim: node.fullClaim, category: node.category,
+        stage: node.badge, supportingKeepers: [], supportCount: 0, hasSourceBound: false,
+        scope: null, facets: [], revision: null,
+      })),
+      edges, activeConflicts: [], categoryFilter: 'constraint',
+    })
+    expect(filtered.edges).toEqual(worldLayout.edges)
 
     const diff = parseStructuredDiffEntry(
       {

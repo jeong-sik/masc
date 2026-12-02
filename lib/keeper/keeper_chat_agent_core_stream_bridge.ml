@@ -599,7 +599,8 @@ let finalize_media_block ~response ~max_wire_bytes ~redact_text ~base_dir ~index
    of that block, which carry the same fact. A block that has ended stays
    silent as well. Every journal line costs a locked, durable append, so a
    block of N deltas writes one activity line instead of N. A reader that needs
-   to know the block kept producing reads the deltas, which are in the journal. *)
+   to know output kept arriving reads the deltas, which are in the journal: a
+   thinking delta names its block, a text delta only its response. *)
 let observe_model_content bridge_state ~stream_scope ~index ~channel text events =
   if text = "" then {bridge_state; chat_events=events}
   else match List.find_opt (fun (i,_,_) -> i=index) bridge_state.model_content with

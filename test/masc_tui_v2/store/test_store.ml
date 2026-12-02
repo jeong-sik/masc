@@ -19237,6 +19237,17 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
     Phase_streaming (apply_json text_open_then_tool_closed (text_delta "more"));
   check_phase "an empty delta is no output after the close"
     (Phase_tool_waiting "Read") (apply_json text_open_then_tool_closed (text_delta ""));
+  check_phase "text of a bare scope cannot be ranked against the pending result"
+    (Phase_tool_waiting "Read")
+    (apply_json text_open_then_tool_closed
+       {|{"type":"TEXT_MESSAGE_CONTENT","delta":"more","metadata":{"masc":{"textStreamScope":2}}}|});
+  check_phase "reasoning without a response owner cannot be ranked against the pending result"
+    (Phase_tool_waiting "Read")
+    (apply_json same_response {|{"type":"thinking_delta","delta":"more"}|});
+  check_phase "a reasoning snapshot after the tool closed ranks above the pending result"
+    Phase_thinking
+    (custom same_response "masc.KEEPER_THINKING_SNAPSHOT"
+       {|{"snapshot":"more","response":{"content_generation":3,"stream_scope":2}}|});
   check_phase "a same-scope prelude leaves the tool result pending"
     (Phase_tool_waiting "Read") (start args_ended 2);
   let next_response = start args_ended 3 in

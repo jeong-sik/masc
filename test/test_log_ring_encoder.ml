@@ -13,9 +13,9 @@
 let entry_of ?(seq = 0) ?(ts = "2026-05-14T00:00:00Z") ?(level = Log.Info)
     ?(source = Log.Structured) ?(module_name = "Test") ?keeper_name ?turn_id
     ?(message = "hello") ?(details = `Null) ?(category = None)
-    ?(diagnostic_kind = None) () : Log.Ring.entry =
+    ?(diagnostic_kind = None) ?(diagnostic_recorded = true) () : Log.Ring.entry =
   { Log.Ring.seq; ts; level; source; module_name; keeper_name; turn_id;
-    message; details; category; diagnostic_kind }
+    message; details; category; diagnostic_kind; diagnostic_recorded }
 
 let assoc_field name = function
   | `Assoc fields -> List.assoc_opt name fields
@@ -70,7 +70,7 @@ let test_wire_format_field_set () =
   let json = Log.Ring.entry_to_json e in
   let expected_keys =
     [ "seq"; "ts"; "level"; "source"; "module"; "keeper_name";
-      "turn_id"; "message"; "details"; "category" ]
+      "turn_id"; "message"; "details"; "category"; "diagnostic_kind" ]
   in
   let absent_legacy_keys =
     [ "raw_level"; "normalized_level"; "legacy_classified" ]
@@ -199,6 +199,154 @@ let test_decode_duplicate_keys_first_wins () =
         "missing field: seq" msg
   | _ -> Alcotest.fail "expected Entry_decode_error when first seq is null"
 
+let test_round_trip_diagnostic_kind () =
+  (* external_signal_to_string / external_signal_of_string_opt symmetry *)
+  List.iter
+    (fun (signal, expected_wire) ->
+       let wire = Log.external_signal_to_string signal in
+       Alcotest.(check string) ("wire " ^ expected_wire) expected_wire wire;
+       Alcotest.(check bool) ("parse " ^ expected_wire) true
+         (Log.external_signal_of_string_opt wire = Some signal))
+    [ (Log.Sigterm, "SIGTERM"); (Log.Sigint, "SIGINT") ];
+  List.iter
+    (fun invalid ->
+       Alcotest.(check bool) (Printf.sprintf "rejects %S" invalid) true
+         (Log.external_signal_of_string_opt invalid = None))
+    [ ""; "   "; "SIGKILL"; "sigterm"; "sigint"; "SIGTERM " ];
+  (* entry_to_json always emits diagnostic_kind: null when None *)
+  let none_json = Log.Ring.entry_to_json (entry_of ~diagnostic_kind:None ()) in
+  Alcotest.(check bool) "None emits diagnostic_kind: null" true
+    (assoc_field "diagnostic_kind" none_json = Some `Null);
+  let decoded_none = Log.Ring.entry_of_json none_json in
+  Alcotest.(check bool) "null diagnostic_kind decodes as None" true
+    (decoded_none.diagnostic_kind = None);
+  Alcotest.(check bool) "encoded None round-trips with diagnostic_recorded=true" true
+    decoded_none.diagnostic_recorded;
+  (* Pre-upgrade JSONL row with absent diagnostic_kind key *)
+  let pre_upgrade =
+    `Assoc [
+      ("seq", `Int 1);
+      ("ts", `String "2026-05-14T00:00:00Z");
+      ("level", `String "INFO");
+      ("source", `String "structured");
+      ("module", `String "Test");
+      ("message", `String "pre-upgrade row");
+    ]
+  in
+  let decoded_pre_upgrade = Log.Ring.entry_of_json pre_upgrade in
+  Alcotest.(check bool) "absent diagnostic_kind decodes as None" true
+    (decoded_pre_upgrade.diagnostic_kind = None);
+  Alcotest.(check bool) "absent diagnostic_kind sets diagnostic_recorded=false" false
+    decoded_pre_upgrade.diagnostic_recorded;
+  let null_diag =
+    `Assoc [
+      ("seq", `Int 1);
+      ("ts", `String "2026-05-14T00:00:00Z");
+      ("level", `String "INFO");
+      ("source", `String "structured");
+      ("module", `String "Test");
+      ("message", `String "hello");
+      ("diagnostic_kind", `Null);
+    ]
+  in
+  let decoded_null = Log.Ring.entry_of_json null_diag in
+  Alcotest.(check bool) "explicit null diagnostic_kind decodes as None" true
+    (decoded_null.diagnostic_kind = None);
+  Alcotest.(check bool) "explicit null diagnostic_kind sets diagnostic_recorded=true" true
+    decoded_null.diagnostic_recorded;
+  List.iter
+    (fun (label, kind, expected_json) ->
+       let original = entry_of ~diagnostic_kind:(Some kind) () in
+       let wire = Log.Ring.entry_to_json original in
+       Alcotest.(check (option string)) (label ^ " wire")
+         (Some expected_json)
+         (Option.map Yojson.Safe.to_string (assoc_field "diagnostic_kind" wire));
+       let decoded = Log.Ring.entry_of_json wire in
+       Alcotest.(check bool) (label ^ " round-trip") true
+         (decoded.diagnostic_kind = Some kind);
+       Alcotest.(check bool) (label ^ " diagnostic_recorded") true
+         decoded.diagnostic_recorded)
+    [ ( "external_signal Sigterm"
+      , Log.External_signal Log.Sigterm
+      , {|{"kind":"external_signal","signal":"SIGTERM"}|} )
+    ; ( "external_signal Sigint"
+      , Log.External_signal Log.Sigint
+      , {|{"kind":"external_signal","signal":"SIGINT"}|} )
+    ; ( "agent_decode_failure"
+      , Log.Agent_decode_failure
+      , {|{"kind":"agent_decode_failure"}|} )
+    ];
+  let reversed_order =
+    `Assoc [
+      ("seq", `Int 2);
+      ("ts", `String "2026-05-14T00:00:00Z");
+      ("level", `String "INFO");
+      ("source", `String "structured");
+      ("module", `String "Test");
+      ("message", `String "reordered");
+      ( "diagnostic_kind"
+      , `Assoc [ ("signal", `String "SIGINT"); ("kind", `String "external_signal") ] );
+    ]
+  in
+  let decoded_reversed = Log.Ring.entry_of_json reversed_order in
+  Alcotest.(check bool) "reversed key order decodes External_signal" true
+    (decoded_reversed.diagnostic_kind = Some (Log.External_signal Log.Sigint));
+  Alcotest.(check bool) "reversed key order sets diagnostic_recorded=true" true
+    decoded_reversed.diagnostic_recorded
+
+let test_decode_rejects_malformed_diagnostic_kind () =
+  let base_with diag =
+    `Assoc [
+      ("seq", `Int 1);
+      ("ts", `String "2026-05-14T00:00:00Z");
+      ("level", `String "WARN");
+      ("source", `String "structured");
+      ("module", `String "Test");
+      ("message", `String "x");
+      ("diagnostic_kind", diag);
+    ]
+  in
+  let cases =
+    [ ("non-object string", `String "external_signal")
+    ; ("non-object int", `Int 42)
+    ; ("non-object list", `List [])
+    ; ("non-object bool", `Bool true)
+    ; ("empty object", `Assoc [])
+    ; ("null kind", `Assoc [ ("kind", `Null) ])
+    ; ("non-string kind", `Assoc [ ("kind", `Int 1) ])
+    ; ("unknown kind", `Assoc [ ("kind", `String "oom") ])
+    ; ("external_signal missing signal", `Assoc [ ("kind", `String "external_signal") ])
+    ; ( "external_signal null signal"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `Null) ] )
+    ; ( "external_signal int signal"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `Int 15) ] )
+    ; ( "external_signal empty signal"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `String "") ] )
+    ; ( "external_signal blank signal"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `String "   ") ] )
+    ; ( "external_signal unknown signal SIGKILL"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `String "SIGKILL") ] )
+    ; ( "external_signal lowercase sigterm"
+      , `Assoc [ ("kind", `String "external_signal"); ("signal", `String "sigterm") ] )
+    ; ( "agent_decode_failure with signal"
+      , `Assoc [ ("kind", `String "agent_decode_failure"); ("signal", `String "SIGTERM") ] )
+    ; ( "unexpected extra field"
+      , `Assoc [ ("kind", `String "agent_decode_failure"); ("extra", `Bool true) ] )
+    ; ( "duplicate kind key"
+      , `Assoc
+          [ ("kind", `String "agent_decode_failure")
+          ; ("kind", `String "agent_decode_failure")
+          ] )
+    ]
+  in
+  List.iter
+    (fun (label, bad_diag) ->
+       match Log.Ring.entry_of_json (base_with bad_diag) with
+       | exception Log.Ring.Entry_decode_error _ -> ()
+       | _ ->
+           Alcotest.failf "expected Entry_decode_error for diagnostic_kind: %s" label)
+    cases
+
 let () =
   Alcotest.run "log_ring_encoder"
     [
@@ -206,6 +354,7 @@ let () =
         Alcotest.test_case "all levels" `Quick test_round_trip_all_levels;
         Alcotest.test_case "all sources" `Quick test_round_trip_all_sources;
         Alcotest.test_case "optional fields" `Quick test_round_trip_optional_fields;
+        Alcotest.test_case "diagnostic_kind" `Quick test_round_trip_diagnostic_kind;
       ]);
       ("wire format", [
         Alcotest.test_case "field set" `Quick test_wire_format_field_set;
@@ -216,5 +365,7 @@ let () =
         Alcotest.test_case "unknown source" `Quick test_decode_rejects_unknown_source;
         Alcotest.test_case "legacy extras tolerated" `Quick test_decode_rejects_legacy_raw_level_row;
         Alcotest.test_case "duplicate keys first wins" `Quick test_decode_duplicate_keys_first_wins;
+        Alcotest.test_case "malformed diagnostic_kind" `Quick
+          test_decode_rejects_malformed_diagnostic_kind;
       ]);
     ]

@@ -603,38 +603,8 @@ let split_dotted_key_segments (raw : string) : string list =
   List.rev !acc
 ;;
 
-let split_identifier_words (s : string) : string list =
-  String.split_on_char '-' s
-  |> List.concat_map (String.split_on_char '_')
-  |> List.filter (fun seg -> not (String.equal seg ""))
-;;
-
 let normalize_key_separators (s : string) : string =
   String.map (function '-' -> '_' | c -> c) s
-;;
-
-(* Non-secret configuration keys whose name happens to include the word [key]. *)
-let safe_non_secret_key_names =
-  [ "primary_key"
-  ; "sort_key"
-  ; "foreign_key"
-  ; "partition_key"
-  ; "cache_key"
-  ; "routing_key"
-  ; "group_key"
-  ; "sharding_key"
-  ; "idempotency_key"
-  ; "dedup_key"
-  ; "label_key"
-  ; "tag_key"
-  ; "metric_key"
-  ; "full_key"
-  ; "table_key"
-  ; "key_name"
-  ; "key_type"
-  ; "key_id"
-  ; "public_key"
-  ]
 ;;
 
 let is_secret_key raw_key =
@@ -644,59 +614,7 @@ let is_secret_key raw_key =
     | last :: _ -> strip_toml_quotes last
     | [] -> strip_toml_quotes raw_key
   in
-  let lc = String.lowercase_ascii (String.trim leaf) in
-  if String.ends_with ~suffix:"_env" lc
-     || String.ends_with ~suffix:"-env" lc
-     || String.ends_with ~suffix:"_file" lc
-     || String.ends_with ~suffix:"-file" lc
-     || String.ends_with ~suffix:"_path" lc
-     || String.ends_with ~suffix:"-path" lc
-  then false
-  else (
-    let words = split_identifier_words lc in
-    let norm = normalize_key_separators lc in
-    let has_secret_key_word =
-      (List.mem "key" words || List.mem "apikey" words || List.mem "passkey" words)
-      && not (List.mem norm safe_non_secret_key_names)
-    in
-    let has_secret_session =
-      String.equal lc "session"
-      || String.starts_with ~prefix:"x-session" lc
-      || String.starts_with ~prefix:"x_session" lc
-      || String.ends_with ~suffix:"_session" lc
-      || String.ends_with ~suffix:"-session" lc
-      || List.mem norm
-           [ "session_id"
-           ; "session_key"
-           ; "session_token"
-           ; "session_secret"
-           ; "session_cookie"
-           ]
-    in
-    Secret_patterns.is_sensitive_key lc
-    || String_util.contains_substring lc "api_key"
-    || String_util.contains_substring lc "api-key"
-    || String_util.contains_substring lc "secret"
-    || String_util.contains_substring lc "password"
-    || String_util.contains_substring lc "passwd"
-    || String_util.contains_substring lc "token"
-    || String_util.contains_substring lc "private_key"
-    || String_util.contains_substring lc "private-key"
-    || String_util.contains_substring lc "credential"
-    || String_util.contains_substring lc "authorization"
-    || String_util.contains_substring lc "cookie"
-    || String_util.contains_substring lc "hmac"
-    || List.mem "auth" words
-    || List.mem "authn" words
-    || List.mem "authz" words
-    || List.mem "sig" words
-    || List.mem "signature" words
-    || has_secret_key_word
-    || has_secret_session
-    || String.equal lc "pat"
-    || String.ends_with ~suffix:"_pat" lc
-    || String.ends_with ~suffix:"-pat" lc
-    || String.equal lc "bearer")
+  Secret_patterns.is_sensitive_config_key leaf
 ;;
 
 (* Redact secret query-string parameters ([?key=...], [&token=...], [?api_key=...],

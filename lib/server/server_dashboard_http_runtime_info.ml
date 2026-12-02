@@ -616,17 +616,17 @@ let runtime_diagnostics_json () =
   let diagnostics =
     entries
     |> List.filter_map (fun (entry : Log.Ring.entry) ->
-      (* Typed diagnostic classification (#49742). New entries are tagged at
-         their emission sites; rows restored from the JSONL sink were
-         classified once at the load boundary, so no substring matching
-         happens here. *)
+      (* Typed diagnostic classification (#49742). Entries carry their typed
+         [diagnostic_kind] directly from emission or JSONL decode; retained
+         pre-upgrade rows without the field are counted separately via
+         [Log.Ring.unrecorded_diagnostic_count], with no substring matching. *)
       match entry.diagnostic_kind with
       | Some (Log.External_signal signal) ->
         Some
           (`Assoc
               [ "ts", `String entry.ts
               ; "kind", `String "external_signal"
-              ; "signal", `String signal
+              ; "signal", `String (Log.external_signal_to_string signal)
               ; "message", `String entry.message
               ])
       | Some Log.Agent_decode_failure ->
@@ -1886,6 +1886,7 @@ let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.c
   let diagnostics, signal_count, agent_issue_count =
     runtime_diagnostics_json ()
   in
+  let unrecorded_pre_upgrade_rows = Log.Ring.unrecorded_diagnostic_count () in
   let add_source_mismatch_warning acc =
     if source_mismatch
     then (
@@ -2078,6 +2079,7 @@ let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.c
       ; "source_mismatch", `Bool source_mismatch
       ; "server_workspace_mismatch", `Bool server_workspace_mismatch
       ; "diagnostics", diagnostics
+      ; "diagnostics_unrecorded_pre_upgrade_rows", `Int unrecorded_pre_upgrade_rows
       ; ("keeper_runtime", Keeper_runtime_resolved.(current () |> to_yojson))
       ; "build", Build_identity.to_yojson build
       ; ( "deployment_state"

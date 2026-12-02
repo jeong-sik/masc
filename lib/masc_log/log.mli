@@ -38,14 +38,29 @@ val category_selector_of_string_opt : string -> category_selector option
 (** Read a wire name, ignoring case and surrounding spaces. [None] for a name
     that is neither a category nor ["uncategorized"]. *)
 
-(** A closed diagnostic classification for the few entries a dashboard
-    projection re-reads by meaning instead of by log wording. In memory
-    only: the JSONL sink and the dashboard wire schema (LogEntryRawSchema)
-    are untouched, so rows restored from disk carry no kind and get
-    classified once at the load boundary. *)
+(** Closed set of external termination signals recorded in log diagnostics. *)
+type external_signal =
+  | Sigterm
+  | Sigint
+
+val external_signal_to_string : external_signal -> string
+(** Canonical wire name: ["SIGTERM"] or ["SIGINT"]. *)
+
+val external_signal_of_string_opt : string -> external_signal option
+(** Parse a canonical wire signal name (["SIGTERM"] or ["SIGINT"]) without a
+    fallback. Returns [None] for any other input. *)
+
+(** A closed diagnostic classification for entries a dashboard projection
+    re-reads by typed meaning instead of by log wording. Always persisted on
+    the JSONL wire under ["diagnostic_kind"]:
+    - [None] encodes as [null]
+    - [Some (External_signal signal)] encodes as
+      [{"kind":"external_signal","signal":<wire name>}]
+    - [Some Agent_decode_failure] encodes as
+      [{"kind":"agent_decode_failure"}] *)
 type diagnostic_kind =
-  | External_signal of string  (* "SIGTERM" | "SIGINT" — set by the server signal handler *)
-  | Agent_decode_failure       (* an agent record failed to decode (workspace paths) *)
+  | External_signal of external_signal  (* set by the server signal handler *)
+  | Agent_decode_failure                (* an agent record failed to decode (workspace paths) *)
 
 val level_to_string : level -> string
 (** Convert level to string representation. *)
@@ -148,6 +163,11 @@ module Ring : sig
     details : Yojson.Safe.t;
     category : category option;
     diagnostic_kind : diagnostic_kind option;
+    diagnostic_recorded : bool;
+    (** [true] for live entries pushed by [Ring.push] and for restored JSONL
+        rows that carried an explicit ["diagnostic_kind"] key ([null] or
+        typed object); [false] for retained pre-upgrade JSONL rows written
+        before ["diagnostic_kind"] existed on the wire. *)
   }
 
   exception Entry_decode_error of string
@@ -207,6 +227,11 @@ module Ring : sig
       [categories] keeps the entries any selector matches and
       [exclude_categories] drops them; [limit] counts the kept entries, so a
       rare category fills the slice from the whole ring. *)
+
+  val unrecorded_diagnostic_count : unit -> int
+  (** Count of entries currently retained in the in-memory ring with
+      [not entry.diagnostic_recorded] (retained pre-upgrade JSONL rows that
+      predate the ["diagnostic_kind"] wire field). *)
 
   val entry_to_json : entry -> Yojson.Safe.t
   val entry_of_json : Yojson.Safe.t -> entry

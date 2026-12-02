@@ -42,6 +42,204 @@ let is_sensitive_key key =
   let lower = String.lowercase_ascii key in
   List.exists (String.equal lower) sensitive_keys
 
+let find_substring ~haystack ~needle =
+  let hay_len = String.length haystack in
+  let needle_len = String.length needle in
+  if needle_len = 0 then Some 0
+  else if needle_len > hay_len then None
+  else
+    let first = needle.[0] in
+    let last = hay_len - needle_len in
+    let rec match_tail i j =
+      if j = needle_len then true
+      else if Char.equal haystack.[i + j] needle.[j] then match_tail i (j + 1)
+      else false
+    in
+    let rec loop i =
+      if i > last then None
+      else
+        match String.index_from_opt haystack i first with
+        | None -> None
+        | Some hit ->
+            if hit > last then None
+            else if needle_len = 1 || match_tail hit 1 then Some hit
+            else loop (hit + 1)
+    in
+    loop 0
+
+let contains_substring ~haystack ~needle =
+  Option.is_some (find_substring ~haystack ~needle)
+
+let split_identifier_words s =
+  String.split_on_char '-' s
+  |> List.concat_map (String.split_on_char '_')
+  |> List.filter (fun seg -> not (String.equal seg ""))
+
+let normalize_key_separators s =
+  String.map (function '-' -> '_' | c -> c) s
+
+(* Non-secret configuration keys whose name happens to include the word [key]. *)
+let safe_non_secret_config_key_names =
+  [ "primary_key"
+  ; "sort_key"
+  ; "foreign_key"
+  ; "partition_key"
+  ; "cache_key"
+  ; "routing_key"
+  ; "group_key"
+  ; "sharding_key"
+  ; "idempotency_key"
+  ; "dedup_key"
+  ; "label_key"
+  ; "tag_key"
+  ; "metric_key"
+  ; "full_key"
+  ; "table_key"
+  ; "key_name"
+  ; "key_type"
+  ; "key_id"
+  ; "public_key"
+  ]
+
+let non_secret_config_reference_suffixes =
+  [ "_env"; "-env"; "_file"; "-file"; "_path"; "-path" ]
+
+let sensitive_config_substrings =
+  [ "api_key"
+  ; "api-key"
+  ; "secret"
+  ; "password"
+  ; "passwd"
+  ; "token"
+  ; "private_key"
+  ; "private-key"
+  ; "credential"
+  ; "authorization"
+  ; "cookie"
+  ; "hmac"
+  ]
+
+let sensitive_config_words =
+  [ "auth"; "authn"; "authz"; "sig"; "signature" ]
+
+let sensitive_config_key_words =
+  [ "key"; "apikey"; "passkey" ]
+
+let sensitive_config_session_names =
+  [ "session_id"
+  ; "session_key"
+  ; "session_token"
+  ; "session_secret"
+  ; "session_cookie"
+  ]
+
+let is_sensitive_config_key key =
+  let lc = String.lowercase_ascii (String.trim key) in
+  if
+    List.exists
+      (fun suffix -> String.ends_with ~suffix lc)
+      non_secret_config_reference_suffixes
+  then false
+  else
+    let words = split_identifier_words lc in
+    let norm = normalize_key_separators lc in
+    let has_secret_key_word =
+      List.exists (fun word -> List.mem word words) sensitive_config_key_words
+      && not (List.mem norm safe_non_secret_config_key_names)
+    in
+    let has_secret_session =
+      String.equal lc "session"
+      || String.starts_with ~prefix:"x-session" lc
+      || String.starts_with ~prefix:"x_session" lc
+      || String.ends_with ~suffix:"_session" lc
+      || String.ends_with ~suffix:"-session" lc
+      || List.mem norm sensitive_config_session_names
+    in
+    is_sensitive_key lc
+    || List.exists
+         (fun needle -> contains_substring ~haystack:lc ~needle)
+         sensitive_config_substrings
+    || List.exists (fun word -> List.mem word words) sensitive_config_words
+    || has_secret_key_word
+    || has_secret_session
+    || String.equal lc "pat"
+    || String.ends_with ~suffix:"_pat" lc
+    || String.ends_with ~suffix:"-pat" lc
+    || String.equal lc "bearer"
+
+let credential_shaped_scalar_key_markers =
+  [ "token"
+  ; "secret"
+  ; "password"
+  ; "passwd"
+  ; "credential"
+  ; "passphrase"
+  ; "key"
+  ; "auth"
+  ; "bearer"
+  ; "cookie"
+  ; "session"
+  ; "signature"
+  ]
+
+let is_credential_shaped_scalar_key key =
+  let lower = String.lowercase_ascii key in
+  List.exists
+    (fun needle -> contains_substring ~haystack:lower ~needle)
+    credential_shaped_scalar_key_markers
+
+let sensitive_cli_flags =
+  [ "--token"
+  ; "--password"
+  ; "--passwd"
+  ; "--auth-token"
+  ; "--api-key"
+  ; "--secret"
+  ; "--apikey"
+  ; "--client-secret"
+  ]
+
+(* Every entry of [sensitive_cli_flags] must have its equals-form covered here:
+   a flat CLI word like [--secret=abc] is not matched by whole-word flag checks.
+   [secret=] covers [--secret=] and [--client-secret=]; [token=] covers
+   [--token=] and [--auth-token=]; [access_key=] covers AWS_SECRET_ACCESS_KEY
+   and AWS_ACCESS_KEY assignments; [access_key_id=] covers AWS_ACCESS_KEY_ID. *)
+let sensitive_cli_assignment_markers =
+  [ ":_authtoken="
+  ; "_authtoken="
+  ; "token="
+  ; "password="
+  ; "passwd="
+  ; "api-key="
+  ; "secret="
+  ; "apikey="
+  ; "api_key="
+  ; "access_key="
+  ; "access_key_id="
+  ; "bearer_token_bedrock="
+  ]
+
+let redact_inline_secret_assignment token =
+  (* Markers are lowercase; the match runs against a lowercased copy so
+     [TOKEN=] and [Password=] redact like [token=], while the kept prefix
+     is spliced from the token as it came. The copy is rebuilt per marker
+     because an earlier marker may already have shortened the token. *)
+  let redact_after token marker =
+    match find_substring ~haystack:(String.lowercase_ascii token) ~needle:marker with
+    | Some idx -> String.sub token 0 (idx + String.length marker) ^ "[REDACTED]"
+    | None -> token
+  in
+  List.fold_left redact_after token sensitive_cli_assignment_markers
+
+let command_has_sensitive_cli_marker cmd =
+  let lower = String.lowercase_ascii cmd in
+  List.exists
+    (fun flag -> contains_substring ~haystack:lower ~needle:flag)
+    sensitive_cli_flags
+  || List.exists
+       (fun marker -> contains_substring ~haystack:lower ~needle:marker)
+       sensitive_cli_assignment_markers
+
 (** [://user:password@] in a URL.
 
     The user and the password sit in the URL's authority, which ends at the

@@ -153,7 +153,7 @@ let test_host_signal_number () =
 let test_parse_config_ok () =
   let content = "# masc-exec-shim test config\n\nremote_root=/srv/masc/playground\nenv_allowlist=FOO, BAR ,BAZ\n" in
   match Exec_shim.parse_config content with
-  | Error e -> fail e
+  | Error e -> fail (Exec_shim.Error.to_string e)
   | Ok c ->
     check string "remote_root" "/srv/masc/playground" c.Exec_shim.remote_root;
     check (list string) "env_allowlist" [ "FOO"; "BAR"; "BAZ" ] c.Exec_shim.env_allowlist;
@@ -161,10 +161,28 @@ let test_parse_config_ok () =
       Exec_shim.default_payload_path c.Exec_shim.payload_path
 
 (* The box. *)
-let has_code code message =
-  let n = String.length code and h = String.length message in
-  let rec scan i = i + n <= h && (String.sub message i n = code || scan (i + 1)) in
-  scan 0
+let show_error_kind = function
+  | Exec_shim.Error.Jail_violation -> "Jail_violation"
+  | Exec_shim.Error.Config_error -> "Config_error"
+  | Exec_shim.Error.Effect_box_error -> "Effect_box_error"
+  | Exec_shim.Error.Shim_error -> "Shim_error"
+
+let error_kind =
+  testable (fun fmt k -> Format.pp_print_string fmt (show_error_kind k)) ( = )
+
+let test_error_codes_and_wire_format () =
+  check string "jail_error_code SSOT"
+    (Exec_shim.Error.code Exec_shim.Error.Jail_violation)
+    Exec_shim.jail_error_code;
+  check string "config_error_code SSOT"
+    (Exec_shim.Error.code Exec_shim.Error.Config_error)
+    Exec_shim.config_error_code;
+  check string "effect_box_error_code SSOT"
+    (Exec_shim.Error.code Exec_shim.Error.Effect_box_error)
+    Exec_shim.effect_box_error_code;
+  check string "Shim_error wire format"
+    "remote_ssh_shim_error: empty argv"
+    (Exec_shim.Error.to_string (Exec_shim.Error.make Exec_shim.Error.Shim_error "empty argv"))
 
 let plan_label = function
   | Exec_shim.Run_boxed Exec_shim.Observe_box -> "boxed:observe"
@@ -211,23 +229,23 @@ let test_parse_config_scratch_root () =
 scratch_root=/tmp/masc-scratch
 " with
    | Ok c -> check string "scratch_root" "/tmp/masc-scratch" c.Exec_shim.scratch_root
-   | Error e -> fail e);
+   | Error e -> fail (Exec_shim.Error.to_string e));
   (match Exec_shim.parse_config "remote_root=/srv/masc
 " with
    | Ok c -> check string "absent scratch_root is the shared default" Exec_ssh_protocol.default_scratch_root c.Exec_shim.scratch_root
-   | Error e -> fail e);
+   | Error e -> fail (Exec_shim.Error.to_string e));
   (match Exec_shim.parse_config "remote_root=/srv/masc
 scratch_root=relative/dir
 " with
    | Ok _ -> fail "relative scratch_root accepted"
-   | Error e -> check bool "relative scratch_root is a config error" true
-                  (has_code Exec_shim.config_error_code e));
+   | Error e -> check error_kind "relative scratch_root is a config error"
+                  Exec_shim.Error.Config_error e.Exec_shim.Error.kind);
   match Exec_shim.parse_config "remote_root=/srv/masc
 scratch_root=
 " with
   | Ok _ -> fail "empty scratch_root accepted"
-  | Error e -> check bool "empty scratch_root is a config error" true
-                 (has_code Exec_shim.config_error_code e)
+  | Error e -> check error_kind "empty scratch_root is a config error"
+                 Exec_shim.Error.Config_error e.Exec_shim.Error.kind
 
 let test_observe_support_is_consistent () =
   (* The probe and the plan read the same kernel answer; off Linux it is no. *)
@@ -259,7 +277,7 @@ let test_parse_config_path_ok () =
     "remote_root=/masc-work\nread_roots=/home/opam/.opam\npath=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\n"
   in
   match Exec_shim.parse_config content with
-  | Error e -> fail e
+  | Error e -> fail (Exec_shim.Error.to_string e)
   | Ok c ->
     check (list string) "payload path from config"
       [ "/home/opam/.opam/5.5/bin"; "/usr/local/bin"; "/usr/bin"; "/bin" ]
@@ -286,7 +304,9 @@ let test_guest_config_is_accepted () =
   if stated "MASC_KEEPER_MICROVM_PAYLOAD_PATH" || stated "MASC_KEEPER_MICROVM_SHIM_READ_ROOTS"
   then
     (match Exec_shim.parse_config content with
-     | Error e -> fail ("the guest config this environment asks for was refused: " ^ e)
+     | Error e ->
+       fail ("the guest config this environment asks for was refused: "
+             ^ Exec_shim.Error.to_string e)
      | Ok _ -> ())
   else (
     check bool "the guest's config starts with the jail root and the image's payload path"
@@ -300,7 +320,7 @@ let test_guest_config_is_accepted () =
          ~suffix:"\nread_roots=/home/opam/.opam\nwrite_roots=/masc-build\n"
          content);
     match Exec_shim.parse_config content with
-    | Error e -> fail ("the guest config was refused: " ^ e)
+    | Error e -> fail ("the guest config was refused: " ^ Exec_shim.Error.to_string e)
     | Ok c ->
       check (list string) "the guest's read roots" [ "/home/opam/.opam" ] c.Exec_shim.read_roots;
       check (list string) "the guest's write roots" [ "/masc-build" ] c.Exec_shim.write_roots;
@@ -355,7 +375,8 @@ let test_the_guest_config_follows_the_stated_image () =
          ^ roots_line ^ "write_roots=/masc-build\n")
          config;
        match Exec_shim.parse_config config with
-       | Error e -> fail (label ^ ": the shim refused what the writer wrote: " ^ e)
+       | Error e ->
+         fail (label ^ ": the shim refused what the writer wrote: " ^ Exec_shim.Error.to_string e)
        | Ok c ->
          check (list string) (label ^ ": the read roots the shim reads") expected_roots
            c.Exec_shim.read_roots;
@@ -378,10 +399,11 @@ let test_the_guest_config_follows_the_stated_image () =
     match Exec_shim.parse_config config with
     | Ok _ -> fail "roots that do not cover the payload path were accepted"
     | Error e ->
+      check error_kind "roots that do not cover the payload path are a config error"
+        Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
       check string "roots that do not cover the payload path are refused"
-        (Exec_shim.config_error_code
-        ^ ": path entry 1 is not under a system read root or a read_roots entry")
-        e
+        "path entry 1 is not under a system read root or a read_roots entry"
+        e.Exec_shim.Error.detail
 
 (* The rule itself, apart from the environment: the same three shapes and the
    spelling of a list, [:]-separated with empty entries dropped. *)
@@ -409,8 +431,8 @@ let test_parse_config_rejects_bad_path () =
       match Exec_shim.parse_config content with
       | Ok _ -> fail (label ^ " must be rejected")
       | Error e ->
-        check bool (label ^ " config error code") true
-          (String.starts_with ~prefix:"remote_ssh_shim_config_error" e))
+        check error_kind (label ^ " config error kind")
+          Exec_shim.Error.Config_error e.Exec_shim.Error.kind)
     [ "relative entry", "remote_root=/masc-work\npath=/usr/bin:relative/bin\n"
     ; "empty entry", "remote_root=/masc-work\npath=/usr/bin::/bin\n"
     ; "empty path", "remote_root=/masc-work\npath=\n"
@@ -428,22 +450,19 @@ let test_parse_config_requires_root () =
   match Exec_shim.parse_config "env_allowlist=FOO\n" with
   | Ok _ -> fail "missing remote_root must be rejected"
   | Error e ->
-    check bool "config error code" true
-      (String.starts_with ~prefix:"remote_ssh_shim_config_error" e)
+    check error_kind "config error kind" Exec_shim.Error.Config_error e.Exec_shim.Error.kind
 
 let test_parse_config_rejects_relative_root () =
   match Exec_shim.parse_config "remote_root=relative/path\n" with
   | Ok _ -> fail "relative remote_root must be rejected"
   | Error e ->
-    check bool "config error code" true
-      (String.starts_with ~prefix:"remote_ssh_shim_config_error" e)
+    check error_kind "config error kind" Exec_shim.Error.Config_error e.Exec_shim.Error.kind
 
 let test_parse_config_rejects_unknown_key () =
   match Exec_shim.parse_config "remote_root=/srv/masc\nbogus=1\n" with
   | Ok _ -> fail "unknown keys must be rejected (typo-safe config)"
   | Error e ->
-    check bool "config error code" true
-      (String.starts_with ~prefix:"remote_ssh_shim_config_error" e)
+    check error_kind "config error kind" Exec_shim.Error.Config_error e.Exec_shim.Error.kind
 
 (* {1 endpoint env file} *)
 
@@ -452,12 +471,10 @@ let env_file_fixture_path = "/etc/masc-exec-shim.env"
 let endpoint_env_of content =
   match Exec_shim.parse_env_file ~path:env_file_fixture_path content with
   | Ok env -> env
-  | Error e -> fail ("env file fixture rejected: " ^ e)
+  | Error e -> fail ("env file fixture rejected: " ^ Exec_shim.Error.to_string e)
 
 let declared (env : Exec_shim.endpoint_env) =
   List.sort compare (env :> (string * string) list)
-
-let is_config_error e = String.starts_with ~prefix:Exec_shim.config_error_code e
 
 let test_env_file_declares_values_verbatim () =
   let env =
@@ -499,7 +516,9 @@ let test_env_file_rejects () =
     (fun (label, content) ->
       match Exec_shim.parse_env_file ~path:env_file_fixture_path content with
       | Ok _ -> fail (label ^ " must be rejected")
-      | Error e -> check bool (label ^ " is a config error") true (is_config_error e))
+      | Error e ->
+        check error_kind (label ^ " is a config error")
+          Exec_shim.Error.Config_error e.Exec_shim.Error.kind)
     [ "PATH", "PATH=/opt/venv/bin:/usr/bin\n"
     ; "a name without a value", "VIRTUAL_ENV\n"
     ; "an indented name", "  VIRTUAL_ENV=/opt/venv\n"
@@ -555,15 +574,17 @@ let test_parse_config_env_file () =
   (match Exec_shim.parse_config "remote_root=/srv/masc\nenv_file=/etc/masc-exec-shim.env\n" with
    | Ok c ->
      check (option string) "env_file" (Some "/etc/masc-exec-shim.env") c.Exec_shim.env_file
-   | Error e -> fail e);
+   | Error e -> fail (Exec_shim.Error.to_string e));
   (match Exec_shim.parse_config "remote_root=/srv/masc\n" with
    | Ok c -> check (option string) "no env_file declares nothing" None c.Exec_shim.env_file
-   | Error e -> fail e);
+   | Error e -> fail (Exec_shim.Error.to_string e));
   List.iter
     (fun (label, content) ->
       match Exec_shim.parse_config content with
       | Ok _ -> fail (label ^ " must be rejected")
-      | Error e -> check bool (label ^ " is a config error") true (is_config_error e))
+      | Error e ->
+        check error_kind (label ^ " is a config error")
+          Exec_shim.Error.Config_error e.Exec_shim.Error.kind)
     [ "a relative env_file", "remote_root=/srv/masc\nenv_file=etc/masc-exec-shim.env\n"
     ; "an empty env_file", "remote_root=/srv/masc\nenv_file=\n"
     ]
@@ -647,7 +668,10 @@ let test_env_file_error_names_the_line_not_its_text () =
   let error_of content =
     match Exec_shim.parse_env_file ~path:env_file_fixture_path content with
     | Ok _ -> fail "the fixture must be rejected"
-    | Error e -> e
+    | Error e ->
+      check error_kind "env file error kind"
+        Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+      e.Exec_shim.Error.detail
   in
   List.iter
     (fun (label, content, line) ->
@@ -675,8 +699,12 @@ let test_parse_config_errors_print_no_file_text () =
       match Exec_shim.parse_config content with
       | Ok _ -> fail (label ^ " must be rejected")
       | Error e ->
-        check string (label ^ ": the whole error") (Exec_shim.config_error_code ^ ": " ^ expected) e;
-        check bool (label ^ ": does not print the file's text") false (contains secret e))
+        check error_kind (label ^ ": config error kind")
+          Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+        check string (label ^ ": the error detail") expected e.Exec_shim.Error.detail;
+        let wire = Exec_shim.Error.to_string e in
+        check string (label ^ ": the whole error") (Exec_shim.config_error_code ^ ": " ^ expected) wire;
+        check bool (label ^ ": does not print the file's text") false (contains secret wire))
     [ "a line without '='", "remote_root=/srv/masc\n" ^ secret ^ "\n",
       "line 2 is not key=value"
     ; "an unknown key", "remote_root=/srv/masc\n\n" ^ secret ^ "=1\n", "line 3 has an unknown key"
@@ -699,12 +727,12 @@ let test_parse_config_granted_roots () =
      Exec_shim.parse_config
        "remote_root=/masc-work\nread_roots=/home/opam/.opam:/opt/sdk\nwrite_roots=/masc-shared/team\n"
    with
-   | Error e -> fail e
+   | Error e -> fail (Exec_shim.Error.to_string e)
    | Ok c ->
      check (list string) "read_roots" [ "/home/opam/.opam"; "/opt/sdk" ] c.Exec_shim.read_roots;
      check (list string) "write_roots" [ "/masc-shared/team" ] c.Exec_shim.write_roots);
   match Exec_shim.parse_config "remote_root=/masc-work\n" with
-  | Error e -> fail e
+  | Error e -> fail (Exec_shim.Error.to_string e)
   | Ok c ->
     check (list string) "absent read_roots declares nothing" [] c.Exec_shim.read_roots;
     check (list string) "absent write_roots declares nothing" [] c.Exec_shim.write_roots
@@ -714,7 +742,9 @@ let test_parse_config_rejects_bad_granted_roots () =
     (fun (label, content) ->
       match Exec_shim.parse_config content with
       | Ok _ -> fail (label ^ " must be rejected")
-      | Error e -> check bool (label ^ " is a config error") true (is_config_error e))
+      | Error e ->
+        check error_kind (label ^ " is a config error")
+          Exec_shim.Error.Config_error e.Exec_shim.Error.kind)
     [ "a relative read_roots entry", "remote_root=/masc-work\nread_roots=/usr/lib:opam\n"
     ; "an empty write_roots entry", "remote_root=/masc-work\nwrite_roots=/srv/scratch::\n"
     ; "an empty read_roots", "remote_root=/masc-work\nread_roots=\n"
@@ -732,11 +762,14 @@ let test_parse_config_rejects_granted_roots_overlapping_the_jail () =
     match Exec_shim.parse_config (jail ^ line ^ "\n") with
     | Ok _ -> fail (label ^ " must be rejected")
     | Error e ->
-      check string (label ^ ": the whole error")
-        (Exec_shim.config_error_code ^ ": " ^ key ^ " must not name, contain or lie inside remote_root")
-        e;
+      check error_kind (label ^ ": config error kind")
+        Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+      check string (label ^ ": the error detail")
+        (key ^ " must not name, contain or lie inside remote_root")
+        e.Exec_shim.Error.detail;
+      let wire = Exec_shim.Error.to_string e in
       check bool (label ^ ": prints no path") false
-        (contains "/masc-work" e || contains "/srv/" e || contains "/opt/" e)
+        (contains "/masc-work" wire || contains "/srv/" wire || contains "/opt/" wire)
   in
   let work = "remote_root=/masc-work\n" in
   let nested = "remote_root=/srv/masc/work\n" in
@@ -764,12 +797,12 @@ let test_parse_config_rejects_granted_roots_overlapping_the_jail () =
   (* A neighbour that merely shares the jail's spelling as a prefix is a
      root of its own. *)
   (match Exec_shim.parse_config (work ^ "read_roots=/masc-workbench\nwrite_roots=/masc-work2\n") with
-   | Error e -> fail e
+   | Error e -> fail (Exec_shim.Error.to_string e)
    | Ok c ->
      check (list string) "a sibling root is granted" [ "/masc-workbench" ] c.Exec_shim.read_roots;
      check (list string) "another sibling root is granted" [ "/masc-work2" ] c.Exec_shim.write_roots;
      match Exec_shim.parse_config (nested ^ "read_roots=/srv/masc/workbench\nwrite_roots=/srv/masc-work\n") with
-     | Error e -> fail e
+     | Error e -> fail (Exec_shim.Error.to_string e)
      | Ok c ->
        check (list string) "a sibling of a nested jail is granted" [ "/srv/masc/workbench" ] c.Exec_shim.read_roots;
        check (list string) "a sibling that shares the parent's spelling is granted" [ "/srv/masc-work" ]
@@ -777,24 +810,26 @@ let test_parse_config_rejects_granted_roots_overlapping_the_jail () =
   (* The jail spelled with a slash to drop is the same jail. *)
   (match Exec_shim.parse_config "remote_root=/masc-work/\nread_roots=/masc-work/keeper-a\n" with
    | Ok _ -> fail "a jail with a trailing slash must still refuse an inside root"
-   | Error e -> check bool "an inside root under a slashed jail is a config error" true (is_config_error e))
+   | Error e ->
+     check error_kind "an inside root under a slashed jail is a config error"
+       Exec_shim.Error.Config_error e.Exec_shim.Error.kind)
 
 let test_render_config_round_trips_granted_roots () =
   (match
      Exec_shim.parse_config
        "remote_root=/masc-work\nread_roots=/home/opam/.opam\nwrite_roots=/masc-shared/team:/srv/scratch\n"
    with
-   | Error e -> fail e
+   | Error e -> fail (Exec_shim.Error.to_string e)
    | Ok c ->
      (match Exec_shim.parse_config (Exec_shim.render_config c) with
-      | Error e -> fail e
+      | Error e -> fail (Exec_shim.Error.to_string e)
       | Ok c' ->
         check (list string) "read_roots survive a render" c.Exec_shim.read_roots
           c'.Exec_shim.read_roots;
         check (list string) "write_roots survive a render" c.Exec_shim.write_roots
           c'.Exec_shim.write_roots));
   match Exec_shim.parse_config "remote_root=/masc-work\n" with
-  | Error e -> fail e
+  | Error e -> fail (Exec_shim.Error.to_string e)
   | Ok c ->
     let rendered = Exec_shim.render_config c in
     check bool "no read_roots line when none are declared" false
@@ -807,18 +842,17 @@ let test_render_config_round_trips_granted_roots () =
    under a root every payload can read, are refused when the config is read.
    The error names the entry's number, never the path. *)
 let test_parse_config_rejects_paths_the_effect_box_cannot_exec () =
-  let error_of content =
-    match Exec_shim.parse_config content with
-    | Error e -> e
-    | Ok _ -> ""
-  in
   List.iter
     (fun (label, content, expected) ->
-      let e = error_of content in
-      check string (label ^ ": the whole error")
-        (Exec_shim.config_error_code ^ ": " ^ expected) e;
-      check bool (label ^ ": prints no path") false (contains "/home/opam" e);
-      check bool (label ^ ": prints no second path") false (contains "/srv/" e))
+      match Exec_shim.parse_config content with
+      | Ok _ -> fail (label ^ " must be rejected")
+      | Error e ->
+        check error_kind (label ^ ": config error kind")
+          Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+        check string (label ^ ": the error detail") expected e.Exec_shim.Error.detail;
+        let wire = Exec_shim.Error.to_string e in
+        check bool (label ^ ": prints no path") false (contains "/home/opam" wire);
+        check bool (label ^ ": prints no second path") false (contains "/srv/" wire))
     [ "a toolchain outside the granted roots",
       "remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin\n",
       "path entry 1 is not under a system read root or a read_roots entry"
@@ -829,16 +863,19 @@ let test_parse_config_rejects_paths_the_effect_box_cannot_exec () =
      Exec_shim.parse_config
        "remote_root=/masc-work\nread_roots=/home/opam/.opam\npath=/home/opam/.opam/5.5/bin\n"
    with
-   | Error e -> fail e
+   | Error e -> fail (Exec_shim.Error.to_string e)
    | Ok c ->
      check (list string) "a read root grants the toolchain under it" [ "/home/opam/.opam/5.5/bin" ]
        c.Exec_shim.payload_path);
   (match Exec_shim.parse_config "remote_root=/masc-work\npath=/usr/bin:/tmp/tools\n" with
    | Ok _ -> fail "/tmp is writable but does not grant programs to execute"
    | Error e ->
-     check bool "an entry under /tmp alone is refused" true (contains "path entry 2 is not under" e));
+     check error_kind "an entry under /tmp alone is a config error"
+       Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+     check bool "an entry under /tmp alone is refused" true
+       (contains "path entry 2 is not under" e.Exec_shim.Error.detail));
   match Exec_shim.parse_config "remote_root=/masc-work\n" with
-  | Error e -> fail e
+  | Error e -> fail (Exec_shim.Error.to_string e)
   | Ok c ->
     check (list string) "the default path is under system read roots"
       Exec_shim.default_payload_path c.Exec_shim.payload_path
@@ -854,7 +891,9 @@ let test_parse_config_rejects_roots_any_keeper_can_change () =
     match Exec_shim.parse_config content with
     | Ok _ -> fail (label ^ " must be rejected")
     | Error e ->
-      check string (label ^ ": the whole error") (Exec_shim.config_error_code ^ ": " ^ expected) e
+      check error_kind (label ^ ": config error kind")
+        Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+      check string (label ^ ": the error detail") expected e.Exec_shim.Error.detail
   in
   let shared = "read_roots and write_roots must not lie inside the shared tmp directory" in
   let under_write = "read_roots must not lie inside a write_roots entry" in
@@ -886,7 +925,7 @@ let test_parse_config_rejects_roots_any_keeper_can_change () =
   List.iter
     (fun (label, content) ->
        match Exec_shim.parse_config content with
-       | Error e -> fail (label ^ " must be accepted: " ^ e)
+       | Error e -> fail (label ^ " must be accepted: " ^ Exec_shim.Error.to_string e)
        | Ok _ -> ())
     [ "a read root beside the shared tmp", "remote_root=/masc-work\nread_roots=/tmpbench\n"
     ; "a write root beside it", "remote_root=/masc-work\nwrite_roots=/masc-shared/team\n"
@@ -908,7 +947,7 @@ let test_parse_config_rejects_roots_any_keeper_can_change () =
      Exec_shim.parse_config
        "remote_root=/masc-work\nwrite_roots=/masc-shared/team\nread_roots=/home/opam/.opam\npath=/home/opam/.opam/5.5/bin\n"
    with
-   | Error e -> fail e
+   | Error e -> fail (Exec_shim.Error.to_string e)
    | Ok c ->
      check (list string) "a read root outside the write roots grants the toolchain"
        [ "/home/opam/.opam/5.5/bin" ] c.Exec_shim.payload_path)
@@ -921,8 +960,9 @@ let test_parse_config_rejects_a_nul_byte () =
        match Exec_shim.parse_config content with
        | Ok _ -> fail (label ^ " must be rejected")
        | Error e ->
-         check string (label ^ ": the whole error")
-           (Exec_shim.config_error_code ^ ": " ^ expected) e)
+         check error_kind (label ^ ": config error kind")
+           Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+         check string (label ^ ": the error detail") expected e.Exec_shim.Error.detail)
     [ "in remote_root", "remote_root=/masc\000-work\n", "remote_root must not hold a NUL byte"
     ; "in env_file", "remote_root=/masc-work\nenv_file=/etc/masc\000-exec-shim.env\n",
       "env_file must not hold a NUL byte"
@@ -941,9 +981,11 @@ let test_parse_config_rejects_a_jail_under_a_system_read_root () =
       match Exec_shim.parse_config content with
       | Ok _ -> fail (label ^ " must be rejected")
       | Error e ->
-        check string (label ^ ": the whole error")
-          (Exec_shim.config_error_code ^ ": remote_root must not be, contain or lie inside a system read root")
-          e)
+        check error_kind (label ^ ": config error kind")
+          Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+        check string (label ^ ": the error detail")
+          "remote_root must not be, contain or lie inside a system read root"
+          e.Exec_shim.Error.detail)
     [ "under /opt", "remote_root=/opt/masc\n"
     ; "the filesystem root", "remote_root=/\n"
     ; "a system read root itself", "remote_root=/etc\n"
@@ -952,7 +994,7 @@ let test_parse_config_rejects_a_jail_under_a_system_read_root () =
   List.iter
     (fun content ->
       match Exec_shim.parse_config content with
-      | Error e -> fail ("an ordinary jail must be accepted: " ^ e)
+      | Error e -> fail ("an ordinary jail must be accepted: " ^ Exec_shim.Error.to_string e)
       | Ok _ -> ())
     [ "remote_root=/masc-work\n"; "remote_root=/usr2/masc\n"; "remote_root=/etc-masc\n" ];
   check (list string) "the system read roots are the ones the Effect box grants"
@@ -1023,8 +1065,8 @@ let test_effect_box_is_built_or_refused () =
           Unix.close box.Exec_shim.ruleset;
           true
         | Error e ->
-          check bool "an unbuilt box carries the box error code" true
-            (has_code Exec_shim.effect_box_error_code e);
+          check error_kind "an unbuilt box carries the Effect_box_error kind"
+            Exec_shim.Error.Effect_box_error e.Exec_shim.Error.kind;
           false
       in
       check bool "a box is built exactly where the host supports it"
@@ -1040,9 +1082,10 @@ let test_effect_box_is_built_or_refused () =
         Unix.close box.Exec_shim.ruleset;
         fail "a granted root that is not there must refuse the box"
       | Error e ->
-        check bool "the refusal carries the box error code" true
-          (has_code Exec_shim.effect_box_error_code e);
-        check bool "the refusal prints no path" false (contains "no-such-root" e);
+        check error_kind "the refusal carries the Effect_box_error kind"
+          Exec_shim.Error.Effect_box_error e.Exec_shim.Error.kind;
+        check bool "the refusal prints no path" false
+          (contains "no-such-root" (Exec_shim.Error.to_string e));
       (* A write root that is not there grants nothing: a guest has its build
          volume on one backend and not on another. The box that is built says
          which entries it left out, by number and in the config's order, so
@@ -1058,7 +1101,8 @@ let test_effect_box_is_built_or_refused () =
            box.Exec_shim.absent_write_roots
        | Error e ->
          check bool "an absent write root is an error only where no box can be built at all" true
-           (not (Exec_shim.effect_box_supported ()) && has_code Exec_shim.effect_box_error_code e));
+           (not (Exec_shim.effect_box_supported ())
+            && e.Exec_shim.Error.kind = Exec_shim.Error.Effect_box_error));
       (* A box that grants every entry names none. *)
       (match
          Exec_shim.build_effect_box ~request_root:root ~read_roots:[] ~write_roots:[ root ]
@@ -1069,7 +1113,8 @@ let test_effect_box_is_built_or_refused () =
            box.Exec_shim.absent_write_roots
        | Error e ->
          check bool "a write root that is there is an error only where no box can be built at all" true
-           (not (Exec_shim.effect_box_supported ()) && has_code Exec_shim.effect_box_error_code e)))
+           (not (Exec_shim.effect_box_supported ())
+            && e.Exec_shim.Error.kind = Exec_shim.Error.Effect_box_error)))
 
 (* A request root that resolves under a system read root would hand the
    payload every Keeper's tokens kept there. The box is refused before the
@@ -1082,12 +1127,12 @@ let test_a_request_root_under_a_system_read_root_refuses_the_box () =
     Unix.close box.Exec_shim.ruleset;
     fail "a request root under a system read root must refuse the box"
   | Error e ->
-    check bool "the refusal carries the box error code" true
-      (has_code Exec_shim.effect_box_error_code e);
+    check error_kind "the refusal carries the Effect_box_error kind"
+      Exec_shim.Error.Effect_box_error e.Exec_shim.Error.kind;
     check bool "it names the system read root" true
-      (contains "resolves under the system read root /usr" e);
+      (contains "resolves under the system read root /usr" e.Exec_shim.Error.detail);
     check bool "it came before the kernel was asked for a ruleset" false
-      (contains "cannot be created" e)
+      (contains "cannot be created" e.Exec_shim.Error.detail)
 
 (* The rules on the resolved paths. A link in a parent directory hides a
    declared root, a program or the env file inside a write root, the shared
@@ -1097,7 +1142,6 @@ let test_a_request_root_under_a_system_read_root_refuses_the_box () =
    a root's is not under it. This is the rule alone, on the filesystem, so it
    holds on every host. *)
 let test_resolved_targets_refuse_what_a_link_hides () =
-  let code = Exec_shim.effect_box_error_code ^ ": " in
   with_home_root "exec_shim_resolved" (fun base ->
       let jail = Filename.concat base "jail" in
       let write = Filename.concat base "team" in
@@ -1131,20 +1175,25 @@ let test_resolved_targets_refuse_what_a_link_hides () =
       in
       let refused label expected ~read_roots ~write_roots ~payload_path ~env_file () =
         match rule ~read_roots ~write_roots ~payload_path ~env_file () with
-        | Error e -> check string label (code ^ expected) e
+        | Error e ->
+          check error_kind (label ^ ": effect box error kind")
+            Exec_shim.Error.Effect_box_error e.Exec_shim.Error.kind;
+          check string label expected e.Exec_shim.Error.detail
         | Ok () -> fail (label ^ ": the link was followed")
       in
       let accepted label ~read_roots ~write_roots ~payload_path ~env_file =
         match rule ~read_roots ~write_roots ~payload_path ~env_file () with
         | Ok () -> ()
-        | Error e -> fail (label ^ ": " ^ e)
+        | Error e -> fail (label ^ ": " ^ Exec_shim.Error.to_string e)
       in
       (match
          rule ~read_roots:[ tools ] ~write_roots:[ write ] ~payload_path:[ "/usr/bin" ]
            ~env_file:(Some "/etc/masc-exec-shim.env") ()
        with
        | Ok () -> ()
-       | Error e -> fail ("spellings outside the write roots, and no link in them: " ^ e));
+       | Error e ->
+         fail ("spellings outside the write roots, and no link in them: "
+               ^ Exec_shim.Error.to_string e));
       accepted "a path that is not on the host takes no part"
         ~read_roots:[ tools ^ "/no-such-root"; write ^ "/no-such-root" ]
         ~write_roots:[ write ^ "/no-such-root" ]
@@ -1214,9 +1263,11 @@ let test_resolved_targets_refuse_what_a_link_hides () =
                ~payload_path:[] ~env_file:None
            with
            | Error e ->
+             check error_kind "a read root reached through a link into the shared tmp kind"
+               Exec_shim.Error.Effect_box_error e.Exec_shim.Error.kind;
              check string "a read root reached through a link into the shared tmp"
-               (code ^ "read_roots entry 1 resolves under a write_roots entry or the shared tmp directory")
-               e
+               "read_roots entry 1 resolves under a write_roots entry or the shared tmp directory"
+               e.Exec_shim.Error.detail
            | Ok () -> fail "a read root reached through a link into the shared tmp was accepted"))
 
 (* The program a lookup has found is read again where it really is. The
@@ -1225,7 +1276,6 @@ let test_resolved_targets_refuse_what_a_link_hides () =
    One Keeper would then hand the next one the program it runs with its own
    token. *)
 let test_the_program_a_lookup_finds_is_read_where_it_is () =
-  let code = Exec_shim.effect_box_error_code ^ ": " in
   with_home_root "exec_shim_program" (fun base ->
       let jail = Filename.concat base "jail" in
       let write = Filename.concat base "team" in
@@ -1241,13 +1291,16 @@ let test_the_program_a_lookup_finds_is_read_where_it_is () =
       let places = Exec_shim.resolved_places ~jail ~write_roots:[ write ] in
       let refused label expected program =
         match Exec_shim.check_resolved_program ~places program with
-        | Error e -> check string label (code ^ expected) e
+        | Error e ->
+          check error_kind (label ^ ": effect box error kind")
+            Exec_shim.Error.Effect_box_error e.Exec_shim.Error.kind;
+          check string label expected e.Exec_shim.Error.detail
         | Ok () -> fail (label ^ ": the link was followed")
       in
       let accepted label program =
         match Exec_shim.check_resolved_program ~places program with
         | Ok () -> ()
-        | Error e -> fail (label ^ ": " ^ e)
+        | Error e -> fail (label ^ ": " ^ Exec_shim.Error.to_string e)
       in
       refused "a program that is a link into a write root"
         "the program found through path= resolves under a write_roots entry or the shared tmp directory"
@@ -1263,18 +1316,20 @@ let test_the_program_a_lookup_finds_is_read_where_it_is () =
 let test_read_env_file () =
   (match Exec_shim.read_env_file None with
    | Ok env -> check (list (pair string string)) "no env_file declares nothing" [] (declared env)
-   | Error e -> fail e);
+   | Error e -> fail (Exec_shim.Error.to_string e));
   with_tmp_tree (fun root ->
       let env_file = Filename.concat root "shim.env" in
       (match Exec_shim.read_env_file (Some env_file) with
        | Ok _ -> fail "a named env_file that is not there must refuse the request"
-       | Error e -> check bool "an absent env_file is a config error" true (is_config_error e));
+       | Error e ->
+         check error_kind "an absent env_file is a config error"
+           Exec_shim.Error.Config_error e.Exec_shim.Error.kind);
       write_endpoint_file env_file "VIRTUAL_ENV=/opt/venv\n";
       match Exec_shim.read_env_file (Some env_file) with
       | Ok env ->
         check (list (pair string string)) "the file's declarations"
           [ "VIRTUAL_ENV", "/opt/venv" ] (declared env)
-      | Error e -> fail e)
+      | Error e -> fail (Exec_shim.Error.to_string e))
 
 (* The owner and mode rule the config file and an env file share, over
    synthetic uids and modes, so a file owned by another account needs no
@@ -1311,7 +1366,8 @@ let test_read_env_file_reads_only_a_regular_file () =
   let refused path =
     match Exec_shim.read_env_file (Some path) with
     | Ok _ -> `Read
-    | Error e when is_config_error e && contains (path ^ " is not a regular file") e -> `Refused
+    | Error { Exec_shim.Error.kind = Exec_shim.Error.Config_error; detail }
+      when contains (path ^ " is not a regular file") detail -> `Refused
     | Error _ -> `Refused_for_another_reason
   in
   let alarm_sec = 5 in
@@ -1355,17 +1411,18 @@ let test_read_env_file_refuses_a_file_others_may_write () =
           match Exec_shim.read_env_file (Some env_file) with
           | Ok _ -> fail (label ^ " must refuse the request")
           | Error e ->
-            check bool (label ^ " is a config error") true (is_config_error e);
-            check bool (label ^ " names the file") true (contains env_file e);
+            check error_kind (label ^ " is a config error")
+              Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
+            check bool (label ^ " names the file") true (contains env_file e.Exec_shim.Error.detail);
             check bool (label ^ " says who could write it") true
-              (contains ("writable by " ^ writers ^ " (") e))
+              (contains ("writable by " ^ writers ^ " (") e.Exec_shim.Error.detail))
         [ 0o666, "its group and every user"; 0o664, "its group"; 0o646, "every user" ];
       Unix.chmod env_file 0o644;
       match Exec_shim.read_env_file (Some env_file) with
       | Ok env ->
         check (list (pair string string)) "a file only its owner may write is read"
           [ "VIRTUAL_ENV", "/opt/venv" ] (declared env)
-      | Error e -> fail e)
+      | Error e -> fail (Exec_shim.Error.to_string e))
 
 (* Whoever can write the config names the payload PATH and the env file. *)
 let test_read_config_file_refuses_a_file_others_may_write () =
@@ -1379,17 +1436,18 @@ let test_read_config_file_refuses_a_file_others_may_write () =
           match Exec_shim.read_config_file config_file with
           | Ok _ -> fail (label ^ " must refuse the config")
           | Error e ->
-            check bool (label ^ " is a config error") true (is_config_error e);
+            check error_kind (label ^ " is a config error")
+              Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
             check bool (label ^ " names the config file") true
-              (contains ("config file " ^ config_file) e);
+              (contains ("config file " ^ config_file) e.Exec_shim.Error.detail);
             check bool (label ^ " says who could write it") true
-              (contains ("writable by " ^ writers ^ " (") e))
+              (contains ("writable by " ^ writers ^ " (") e.Exec_shim.Error.detail))
         [ 0o666, "its group and every user"; 0o664, "its group"; 0o646, "every user" ];
       Unix.chmod config_file 0o644;
       match Exec_shim.read_config_file config_file with
       | Ok config ->
         check string "a file only its owner may write is read" root config.Exec_shim.remote_root
-      | Error e -> fail e)
+      | Error e -> fail (Exec_shim.Error.to_string e))
 
 let test_endpoint_file_io_errors_retain_the_os_cause () =
   with_tmp_tree (fun root ->
@@ -1407,14 +1465,14 @@ let test_endpoint_file_io_errors_retain_the_os_cause () =
                 match read path with
                 | Ok () -> fail (label ^ " unexpectedly loaded")
                 | Error error ->
-                  check bool (label ^ " retains error classification") true
-                    (is_config_error error);
+                  check error_kind (label ^ " retains error classification")
+                    Exec_shim.Error.Config_error error.Exec_shim.Error.kind;
                   check bool (label ^ " names the inaccessible path") true
-                    (contains path error);
+                    (contains path error.Exec_shim.Error.detail);
                   check bool (label ^ " identifies the failing operation") true
-                    (contains ": open: " error);
+                    (contains ": open: " error.Exec_shim.Error.detail);
                   check bool (label ^ " preserves the OS cause") true
-                    (contains (Unix.error_message cause) error))
+                    (contains (Unix.error_message cause) error.Exec_shim.Error.detail))
              readers)
         [ Filename.concat root "absent", Unix.ENOENT
         ; Filename.concat regular "child", Unix.ENOTDIR
@@ -1456,11 +1514,11 @@ let test_boxed_run_scratch_is_laid_over_the_endpoint_env () =
           Exec_shim.parse_config (Printf.sprintf "remote_root=%s\nenv_file=%s\n" root env_file)
         with
         | Ok config -> config
-        | Error e -> fail ("config fixture rejected: " ^ e)
+        | Error e -> fail ("config fixture rejected: " ^ Exec_shim.Error.to_string e)
       in
       write_endpoint_file env_file "VIRTUAL_ENV=/opt/venv\nHOME=/root\nTMPDIR=/var/tmp\n";
       match Exec_shim.payload_env ~config ~base_env:shim_env ~request_env:[] with
-      | Error e -> fail e
+      | Error e -> fail (Exec_shim.Error.to_string e)
       | Ok env ->
         let scratch = "/tmp/masc-observe-1-abc" in
         let boxed = Exec_shim.scratch_env ~scratch env in
@@ -1486,11 +1544,11 @@ let test_payload_env_reads_the_configured_file () =
                root env_file)
         with
         | Ok config -> config
-        | Error e -> fail ("config fixture rejected: " ^ e)
+        | Error e -> fail ("config fixture rejected: " ^ Exec_shim.Error.to_string e)
       in
       write_endpoint_file env_file "VIRTUAL_ENV=/opt/venv\nLANG=C.UTF-8\n";
       (match Exec_shim.payload_env ~config ~base_env:shim_env ~request_env:[ "LANG", "C" ] with
-       | Error e -> fail e
+       | Error e -> fail (Exec_shim.Error.to_string e)
        | Ok env ->
          check (option string) "declared in the file" (Some "/opt/venv")
            (List.assoc_opt "VIRTUAL_ENV" env);
@@ -1501,28 +1559,30 @@ let test_payload_env_reads_the_configured_file () =
       write_endpoint_file env_file "PATH=/opt/venv/bin\n";
       match Exec_shim.payload_env ~config ~base_env:shim_env ~request_env:[] with
       | Ok _ -> fail "a malformed env_file must refuse the request"
-      | Error e -> check bool "a malformed env_file is a config error" true (is_config_error e))
+      | Error e ->
+        check error_kind "a malformed env_file is a config error"
+          Exec_shim.Error.Config_error e.Exec_shim.Error.kind)
 
 let test_jail_allows_root_itself () =
   with_tmp_tree (fun root ->
       match Exec_shim.check_cwd_jail ~root ~cwd:root with
       | Ok () -> ()
-      | Error e -> fail e)
+      | Error e -> fail (Exec_shim.Error.to_string e))
 
 let test_jail_allows_descendant () =
   with_tmp_tree (fun root ->
       let cwd = Filename.concat root "sub" in
       match Exec_shim.check_cwd_jail ~root ~cwd with
       | Ok () -> ()
-      | Error e -> fail e)
+      | Error e -> fail (Exec_shim.Error.to_string e))
 
 let test_jail_rejects_escape () =
   with_tmp_tree (fun root ->
       match Exec_shim.check_cwd_jail ~root ~cwd:(Filename.dirname root) with
       | Ok () -> fail "parent of remote_root must be rejected"
       | Error e ->
-        check bool "named jail violation" true
-          (contains Exec_shim.jail_error_code e))
+        check error_kind "named jail violation"
+          Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
 
 (* The shape #31554 hit: one sshd, two Keepers, two roots. Before the request
    carried its own root the shim checked every call against one global value,
@@ -1532,7 +1592,7 @@ let test_request_root_inside_host_root_is_allowed () =
       let request_root = Filename.concat root "sub" in
       match Exec_shim.check_request_root_jail ~config_root:root ~request_root with
       | Ok () -> ()
-      | Error e -> fail e)
+      | Error e -> fail (Exec_shim.Error.to_string e))
 
 let test_sibling_endpoint_root_is_not_an_escape () =
   with_tmp_tree (fun root ->
@@ -1542,13 +1602,13 @@ let test_sibling_endpoint_root_is_not_an_escape () =
       Unix.mkdir b 0o755;
       (* Each endpoint declares its own root; the host allows both. *)
       (match Exec_shim.check_request_root_jail ~config_root:root ~request_root:b with
-       | Error e -> fail ("sibling endpoint root rejected: " ^ e)
+       | Error e -> fail ("sibling endpoint root rejected: " ^ Exec_shim.Error.to_string e)
        | Ok () -> ());
       (* And a cwd is judged against the root that call asked for, not the
          other endpoint's. *)
       match Exec_shim.check_cwd_jail ~root:b ~cwd:b with
       | Ok () -> ()
-      | Error e -> fail ("cwd in its own root rejected: " ^ e))
+      | Error e -> fail ("cwd in its own root rejected: " ^ Exec_shim.Error.to_string e))
 
 (* A request must not be able to widen its own jail: the config stays the
    upper bound. *)
@@ -1560,8 +1620,8 @@ let test_request_root_outside_host_root_is_rejected () =
       with
       | Ok () -> fail "a request widened its own jail past the host's root"
       | Error e ->
-        check bool "named jail violation" true
-          (contains Exec_shim.jail_error_code e))
+        check error_kind "named jail violation"
+          Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
 
 (* The composition, at the point the bug lived. Testing the two halves apart
    from each other is what let #31554 sit here: both passed while the
@@ -1583,7 +1643,7 @@ let config_for root =
     Exec_shim.parse_config (Printf.sprintf "remote_root=%s\nenv_allowlist=\n" root)
   with
   | Ok config -> config
-  | Error e -> fail ("config fixture rejected: " ^ e)
+  | Error e -> fail ("config fixture rejected: " ^ Exec_shim.Error.to_string e)
 
 let test_dispatch_uses_the_request_root_not_the_host_root () =
   with_tmp_tree (fun root ->
@@ -1593,7 +1653,9 @@ let test_dispatch_uses_the_request_root_not_the_host_root () =
       let request = request_for ~remote_root:mine ~cwd:mine in
       match Exec_shim.jail_for_request ~config ~request with
       | Ok () -> ()
-      | Error e -> fail ("a second endpoint's own root read as an escape: " ^ e))
+      | Error e ->
+        fail ("a second endpoint's own root read as an escape: "
+              ^ Exec_shim.Error.to_string e))
 
 let test_dispatch_rejects_a_cwd_outside_the_request_root () =
   with_tmp_tree (fun root ->
@@ -1608,8 +1670,8 @@ let test_dispatch_rejects_a_cwd_outside_the_request_root () =
       match Exec_shim.jail_for_request ~config ~request with
       | Ok () -> fail "one endpoint reached into another endpoint's root"
       | Error e ->
-        check bool "named jail violation" true
-          (contains Exec_shim.jail_error_code e))
+        check error_kind "named jail violation"
+          Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
 
 let test_dispatch_rejects_a_request_root_outside_the_host_root () =
   with_tmp_tree (fun root ->
@@ -1619,8 +1681,8 @@ let test_dispatch_rejects_a_request_root_outside_the_host_root () =
       match Exec_shim.jail_for_request ~config ~request with
       | Ok () -> fail "a request widened its own jail past the host's root"
       | Error e ->
-        check bool "named jail violation" true
-          (contains Exec_shim.jail_error_code e))
+        check error_kind "named jail violation"
+          Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
 
 let test_jail_rejects_dotdot_escape () =
   with_tmp_tree (fun root ->
@@ -1628,8 +1690,8 @@ let test_jail_rejects_dotdot_escape () =
       match Exec_shim.check_cwd_jail ~root ~cwd with
       | Ok () -> fail ".. escape must be rejected after normalization"
       | Error e ->
-        check bool "named jail violation" true
-          (contains Exec_shim.jail_error_code e))
+        check error_kind "named jail violation"
+          Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
 
 let test_jail_rejects_missing_cwd () =
   with_tmp_tree (fun root ->
@@ -1637,8 +1699,8 @@ let test_jail_rejects_missing_cwd () =
       match Exec_shim.check_cwd_jail ~root ~cwd with
       | Ok () -> fail "nonexistent cwd must be rejected"
       | Error e ->
-        check bool "named jail violation" true
-          (contains Exec_shim.jail_error_code e))
+        check error_kind "named jail violation"
+          Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
 
 (* {1 nonblocking drain helper} *)
 
@@ -1800,6 +1862,7 @@ let () =
     ; "trailer", [ test_case "exit status" `Quick test_trailer_of_status_exit
                  ; test_case "signal + timeout" `Quick test_trailer_of_status_signal_timeout
                  ; test_case "host signal numbers" `Quick test_host_signal_number ]
+    ; "errors", [ test_case "codes and wire format" `Quick test_error_codes_and_wire_format ]
     ; "config", [ test_case "ok" `Quick test_parse_config_ok
                 ; test_case "requires remote_root" `Quick test_parse_config_requires_root
                 ; test_case "rejects relative root" `Quick test_parse_config_rejects_relative_root

@@ -1,53 +1,21 @@
-let find_char_from s ch pos =
-  let rec loop i =
-    if i >= String.length s
-    then None
-    else if Char.equal s.[i] ch
-    then Some i
-    else loop (i + 1)
-  in
-  loop pos
+let find_char_from = Keeper_sandbox_stderr_classifier.find_char_from
+
+let max_docker_mount_path_log_len =
+  Keeper_sandbox_stderr_classifier.max_mount_path_log_len
 ;;
 
-let max_docker_mount_path_log_len = 4096
-
-let docker_mount_failure_looks_daemon_originated output =
-  String_util.contains_substring output "error during container init"
-  &&
-  (String_util.contains_substring output "Error response from daemon"
-   || String_util.contains_substring output "OCI runtime create failed"
-   || String_util.contains_substring output "runc create failed")
+let docker_mount_failure_looks_daemon_originated =
+  Keeper_sandbox_stderr_classifier.looks_daemon_originated_mount_failure
 ;;
 
-let extract_quoted_value_after output marker =
-  match String_util.find_substring output marker with
-  | None -> None
-  | Some marker_at ->
-    let quote_at = marker_at + String.length marker in
-    if quote_at >= String.length output || not (Char.equal output.[quote_at] '"')
-    then None
-    else (
-      let value_start = quote_at + 1 in
-      let value_end =
-        match find_char_from output '"' value_start with
-        | Some i -> i
-        | None -> String.length output
-      in
-      if value_end <= value_start
-      then None
-      else
-        let value_len = value_end - value_start in
-        let bounded_len = min value_len max_docker_mount_path_log_len in
-        Some (String.sub output value_start bounded_len))
+let extract_quoted_value_after =
+  Keeper_sandbox_stderr_classifier.extract_quoted_value_after
 ;;
 
 let docker_mount_failure_path output =
-  if not (docker_mount_failure_looks_daemon_originated output)
-  then None
-  else (
-    match extract_quoted_value_after output "error mounting " with
-    | Some _ as path -> path
-    | None -> extract_quoted_value_after output "mount_path=")
+  match Keeper_sandbox_stderr_classifier.classify_mount_failure output with
+  | Some { Keeper_sandbox_stderr_classifier.mount_path } -> Some mount_path
+  | None -> None
 ;;
 
 let docker_output_mentions_mount_failure output =
@@ -56,7 +24,7 @@ let docker_output_mentions_mount_failure output =
 
 let docker_failure_output_for_log output =
   if docker_output_mentions_mount_failure output
-  then Exec_policy.truncate_for_log ~max_len:4096 output
+  then Exec_policy.truncate_for_log ~max_len:max_docker_mount_path_log_len output
   else Exec_policy.truncate_for_log output
 ;;
 

@@ -103,6 +103,7 @@ let test_entry_to_json_keeper_name_none_serializes_system () =
     details = `Null;
     category = None;
     diagnostic_kind = None;
+    diagnostic_recorded = true;
   } in
   let json = Log.Ring.entry_to_json entry in
   let keeper_name_val =
@@ -124,10 +125,8 @@ let test_keeper_turn_identity_reaches_the_log_row () =
     Alcotest.(check string) "emitting Keeper" "my-keeper" (member "keeper_name" json |> to_string);
     Alcotest.(check int) "emitting turn" 17 (member "turn_id" json |> to_int)
 
-(* #49742: the diagnostic kind is an in-memory field only — the sink wire
-   schema (LogEntryRawSchema) must not gain a key for it. *)
-let test_entry_to_json_omits_diagnostic_kind () =
-  let entry : Log.Ring.entry = {
+let test_entry_to_json_diagnostic_kind_wire_shape () =
+  let base : Log.Ring.entry = {
     seq = 3;
     ts = "2026-05-26T00:00:00Z";
     level = Log.Warn;
@@ -138,11 +137,40 @@ let test_entry_to_json_omits_diagnostic_kind () =
     message = "[MASC] Received SIGTERM, shutting down gracefully";
     details = `Null;
     category = None;
-    diagnostic_kind = Some (Log.External_signal "SIGTERM");
+    diagnostic_kind = None;
+    diagnostic_recorded = true;
   } in
-  let json = Log.Ring.entry_to_json entry in
-  Alcotest.(check bool) "no diagnostic_kind key on the wire" false
-    (List.mem "diagnostic_kind" (Yojson.Safe.Util.keys json))
+  let json_none = Log.Ring.entry_to_json base in
+  Alcotest.(check bool) "None always emits diagnostic_kind key on the wire" true
+    (List.mem "diagnostic_kind" (Yojson.Safe.Util.keys json_none));
+  Alcotest.(check string) "None diagnostic_kind wire shape is null"
+    "null"
+    (Yojson.Safe.to_string
+       (Yojson.Safe.Util.member "diagnostic_kind" json_none));
+  let json_sigterm =
+    Log.Ring.entry_to_json
+      { base with diagnostic_kind = Some (Log.External_signal Log.Sigterm) }
+  in
+  Alcotest.(check string) "External_signal Sigterm wire shape"
+    {|{"kind":"external_signal","signal":"SIGTERM"}|}
+    (Yojson.Safe.to_string
+       (Yojson.Safe.Util.member "diagnostic_kind" json_sigterm));
+  let json_sigint =
+    Log.Ring.entry_to_json
+      { base with diagnostic_kind = Some (Log.External_signal Log.Sigint) }
+  in
+  Alcotest.(check string) "External_signal Sigint wire shape"
+    {|{"kind":"external_signal","signal":"SIGINT"}|}
+    (Yojson.Safe.to_string
+       (Yojson.Safe.Util.member "diagnostic_kind" json_sigint));
+  let json_agent =
+    Log.Ring.entry_to_json
+      { base with diagnostic_kind = Some Log.Agent_decode_failure }
+  in
+  Alcotest.(check string) "Agent_decode_failure wire shape"
+    {|{"kind":"agent_decode_failure"}|}
+    (Yojson.Safe.to_string
+       (Yojson.Safe.Util.member "diagnostic_kind" json_agent))
 
 (* Local helper: this binary intentionally depends only on masc_log +
    alcotest-adjacent modules, so no String_util import. *)
@@ -248,7 +276,7 @@ let test_sink_line_stays_valid_utf8_json () =
          entry.message
          Yojson.Safe.Util.(json |> member "message" |> to_string))
 
-let test_restore_classifies_surviving_diagnostics () =
+let test_restore_preserves_serialized_diagnostics () =
   let module_name = "TestLogRestoreDiag" in
   let dir = Filename.temp_dir "masc-log-restore-diag-" "" in
   let cleanup () =
@@ -264,7 +292,7 @@ let test_restore_classifies_surviving_diagnostics () =
   Fun.protect ~finally:cleanup (fun () ->
     let today = Log.format_utc_date_of (Unix.gettimeofday ()) in
     let path = Filename.concat dir (Printf.sprintf "system_log_%s.jsonl" today) in
-    let make_row seq message =
+    let make_row seq diagnostic_kind message =
       Log.Ring.entry_to_json
         {
           seq;
@@ -277,8 +305,25 @@ let test_restore_classifies_surviving_diagnostics () =
           message;
           details = `Null;
           category = None;
-          diagnostic_kind = None;
+          diagnostic_kind;
+          diagnostic_recorded = true;
         }
+      |> Yojson.Safe.to_string
+    in
+    let make_pre_upgrade_row seq message =
+      `Assoc
+        [
+          ("seq", `Int seq);
+          ("ts", `String "2026-11-27T00:00:00Z");
+          ("level", `String "WARN");
+          ("source", `String "structured");
+          ("module", `String module_name);
+          ("keeper_name", `String "system");
+          ("turn_id", `Null);
+          ("message", `String message);
+          ("details", `Null);
+          ("category", `Null);
+        ]
       |> Yojson.Safe.to_string
     in
     let oc = open_out_bin path in
@@ -288,25 +333,45 @@ let test_restore_classifies_surviving_diagnostics () =
         List.iter
           (fun line -> output_string oc line; output_char oc '\n')
           [
-            make_row 1 "[MASC] Received SIGTERM, shutting down";
-            make_row 2 "[MASC] Received SIGINT, shutting down";
-            make_row 3 "heartbeat: invalid agent JSON for alpha";
-            make_row 4 "ordinary routine log line";
+            make_pre_upgrade_row 1
+              "[MASC] Received SIGTERM, pre-upgrade row without diagnostic_kind";
+            make_row 2 (Some (Log.External_signal Log.Sigterm))
+              "[MASC] Received SIGTERM, shutting down";
+            make_row 3 (Some (Log.External_signal Log.Sigint))
+              "[MASC] Received SIGINT, shutting down";
+            make_row 4 (Some Log.Agent_decode_failure)
+              "heartbeat: invalid agent JSON for alpha";
+            make_row 5 None
+              "[MASC] Received SIGTERM mentioned in prose without diagnostic tag";
+            make_pre_upgrade_row 6
+              "invalid agent JSON, pre-upgrade row without diagnostic_kind";
           ]);
     open_file_sink dir;
+    Alcotest.(check int) "pre-upgrade unrecorded rows counted" 2
+      (Log.Ring.unrecorded_diagnostic_count ());
     let restored =
       Log.Ring.recent ~limit:10 ~module_filter:module_name ~order:`Oldest_first ()
     in
-    let kinds = List.map (fun (e : Log.Ring.entry) -> e.diagnostic_kind) restored in
-    Alcotest.(check int) "four entries restored" 4 (List.length kinds);
-    let check_kind idx expected =
+    Alcotest.(check int) "six entries restored" 6 (List.length restored);
+    let check_entry idx expected_kind expected_recorded =
+      let (e : Log.Ring.entry) = List.nth restored idx in
       Alcotest.(check bool) (Printf.sprintf "entry %d diagnostic_kind" idx) true
-        (List.nth kinds idx = expected)
+        (e.diagnostic_kind = expected_kind);
+      Alcotest.(check bool) (Printf.sprintf "entry %d diagnostic_recorded" idx)
+        expected_recorded e.diagnostic_recorded
     in
-    check_kind 0 (Some (Log.External_signal "SIGTERM"));
-    check_kind 1 (Some (Log.External_signal "SIGINT"));
-    check_kind 2 (Some Log.Agent_decode_failure);
-    check_kind 3 None)
+    check_entry 0 None false;
+    check_entry 1 (Some (Log.External_signal Log.Sigterm)) true;
+    check_entry 2 (Some (Log.External_signal Log.Sigint)) true;
+    check_entry 3 (Some Log.Agent_decode_failure) true;
+    check_entry 4 None true;
+    check_entry 5 None false;
+    Log.emit Log.Info ~module_name "live post-restore entry";
+    let live = newest_entry ~module_name in
+    Alcotest.(check bool) "live entry has diagnostic_recorded=true" true
+      live.diagnostic_recorded;
+    Alcotest.(check int) "live push does not change unrecorded count" 2
+      (Log.Ring.unrecorded_diagnostic_count ()))
 
 let test_publication_hook_observes_actual_ring_overwrite () =
   Console_sink.For_testing.set_writer (Some (fun _ -> ()));
@@ -456,15 +521,15 @@ let () =
           "Keeper turn identity reaches the log row"
           `Quick test_keeper_turn_identity_reaches_the_log_row;
         Alcotest.test_case
-          "entry_to_json: diagnostic_kind stays off the wire (#49742)"
-          `Quick test_entry_to_json_omits_diagnostic_kind;
+          "entry_to_json: diagnostic_kind wire shape"
+          `Quick test_entry_to_json_diagnostic_kind_wire_shape;
         Alcotest.test_case "push masks github token in message" `Quick
           test_push_masks_github_token_in_message;
         Alcotest.test_case "push masks secrets in details" `Quick
           test_push_masks_secrets_in_details;
         Alcotest.test_case "sink line stays valid UTF-8 JSON" `Quick
           test_sink_line_stays_valid_utf8_json;
-        Alcotest.test_case "restore classifies surviving diagnostic kinds" `Quick
-          test_restore_classifies_surviving_diagnostics;
+        Alcotest.test_case "restore preserves serialized diagnostic kinds" `Quick
+          test_restore_preserves_serialized_diagnostics;
       ] );
   ]

@@ -147,8 +147,9 @@ let budget_error_to_core_error error =
    outside context ([Outside_context]), the Librarian working state, and the
    compaction anchor all survive cuts and are never counted as durable
    conversation atoms. Only [System_context] satisfies [is_extra_context] so
-   post-tool rounds carrying only [Outside_context] (such as [Active_goals])
-   still act as ledger token samples and do not reopen a turn mid-flight.
+   post-tool rounds carrying only [Outside_context] (such as
+   [Completion_authority]) still act as ledger token samples and do not
+   reopen a turn mid-flight.
    Historical system context is ordinary replay history and may be trimmed. *)
 let is_extra_context (msg : Agent_core.Types.message) =
   match msg.origin with

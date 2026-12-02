@@ -3,7 +3,7 @@ rfc: "a-request-part-sits-where-its-change-rate-fits"
 title: "요청의 각 부분은 바뀌는 빈도에 맞는 자리에 둔다"
 status: Draft
 created: 2026-11-20
-updated: 2026-11-21
+updated: 2026-12-02
 author: claude
 supersedes: []
 superseded_by: null
@@ -288,7 +288,7 @@ Anthropic 공식 방법(Tool search tool, Custom tool search implementation):
   - `Host_state`: 호스트가 자기 저장소에서 그린 상태.
   - `Outside_text`: 다른 Keeper, 사람, 외부 서비스, 기억 원장이 쓴 글.
 - exhaustive match 로 정한다. 새 층을 더하면 컴파일러가 이 결정을 요구한다.
-- Anthropic 레인에서 `Host_state` 층은 지금처럼 system 이다. `Outside_text` 층은 이번 턴 User 입력에 싣는다.
+- Anthropic 레인에서 `Host_state` 층은 지금처럼 system 이다. `Outside_text` 층은 이번 턴 User 입력에 싣는다. Agent Core 의 `Active_goals` 는 예외다(아래 「L5 에서 정하는 것」).
 
 대가와 같이 정할 것:
 - User 자리 글은 `clear_at` 이 없어 이력에 남는다. 다음 턴부터는 캐시로 읽힌다(0.05배).
@@ -380,8 +380,14 @@ L5 에서 정하는 것:
   - `c` 가 0.1 이고 `ΔO` 가 작으면 `m` 이 8 이하인 턴은 싸진다. `m` 이 그보다 큰 턴은 비싸진다.
   - 잰 `m` 의 p50 은 Claude 레인 2~5, glm-5-3 3, openrouter deepseek 8, ollama deepseek 13 이다(§3.6). 레인별 `c` 는 확인하지 않았다.
   - 얻는 것: 모델이 도구 라운드 뒤에도 바깥 글을 본다. 바뀌지 않은 회상·mention 을 턴마다 다시 쓰지 않는다.
-- `Active_goals` 는 바깥 글이다. System 꼬리에서 빼 「바뀔 때」 규칙으로 User 자리에 싣는다. 그러면 Goal 사건이 System 을 바꾸지 않는다.
-- `Goals_awaiting_proof` 는 호스트 상태지만 System 꼬리에 있다. 턴 문맥으로 옮길지 같이 정한다.
+- `Active_goals` 는 바깥 글이다. 그래도 Agent Core 에서는 System 관측에 둔다(D3 의 예외, 2026-12-02, #56322). `Goals_awaiting_proof` 는 호스트 상태이고 같은 자리에 둔다.
+  - #54350 이 `Active_goals` 를 System 에서 빼서 턴의 모든 요청 끝에 User 메시지로 실었다.
+  - 그 뒤 한 턴 안에서 앞 글을 되풀이한 assistant 글이 늘었다. 2026-11-19~21 에 2/14,894, 11-23~30 에 2,479/24,644 다(#56322).
+  - 같은 배포에서 `keeper.md` 를 다시 썼고 compaction 도 바뀌었다(#54361). 기록만으로는 셋을 가르지 못했다.
+  - 대가: 두 층의 바이트가 바뀐 턴은 System 의 그 절부터 뒤 이력 전체의 캐시를 다시 쓴다.
+  - `Active_goals` 는 active Goal 목록에 Goal 이 들고 날 때, 제목·기준을 고칠 때, 우선순위를 고쳐 행 순서가 바뀔 때, Goal 저장소를 읽지 못할 때 바뀐다. `Goals_awaiting_proof` 는 Goal 이 Verifying 에 들고 날 때 바뀐다. 리뷰·측정·Task 연결 표시는 `Goal_observations` 층이라 끝 문맥에 있고 이 예외와 상관없다.
+  - 위 「지금 자리」의 4.3%, 첫 요청 적중 40.2% 가 이 대가의 값이다.
+  - User 자리로 옮기는 길은 배포 뒤 측정(#56322)을 본 뒤 다시 정한다.
 
 ### 3.5 같은 규범 목록을 두 번 싣지 않는다
 
@@ -491,7 +497,7 @@ L5 에서 정하는 것:
 - L4: 운영자가 실제 호출로 본다. 불러오기 직후 요청이 앞 요청의 입력을 캐시에서 읽는다.
 - L5: 층마다 실린 역할을 요청 캡처로 센다. 이력에 같은 글이 두 번 쌓이지 않는다.
 - L5: 답한 mention 과 화자·글이 같은 새 mention 은 새 줄로 실린다. 공식 클라이언트 재개와 Agent Core User 자리를 둘 다 본다.
-- L5 전후: #53938 의 `prefix_rows_with_hits.py` 로 「앞 턴과 처음 달라진 곳」 표를 다시 낸다. system 의 Goal 절 줄(배포 뒤 4.3%, 적중 40.2%)에 `Goals_awaiting_proof` 가 바뀐 턴만 남는지 본다. 요청 끝 문맥 줄(9.6%, 84.9%)이 덧붙기만 한 줄로 옮겨 가는지 본다.
+- L5 전후: #53938 의 `prefix_rows_with_hits.py` 로 「앞 턴과 처음 달라진 곳」 표를 다시 낸다. system 의 Goal 절 줄(배포 뒤 4.3%, 적중 40.2%)은 Goal 두 층을 System 에 두므로 L5 가 바꾸지 않는다. 요청 끝 문맥 줄(9.6%, 84.9%)이 덧붙기만 한 줄로 옮겨 가는지 본다.
   - L5 전 기준선(2026-11-20 14:00Z~11-21 02:00Z, 같은 서버 프로세스 안 1,316턴): 덧붙기만 70.6%(첫 요청 적중 87.3%), 요청 끝 user 행 8.3%(89.4%), 앞 tool·답 행이 짧은 표지로 바뀜 7.9%(73.7%), 도구 이름 바뀜 6.5%(49.0%)다. system 의 Goal 절은 이 구간 같은 프로세스 안에서 0턴이다.
 - L5 회상: 회상 Keeper 의 안 닿은 입력, 창 옮김 비율, 턴 가운데 넘침을 레인별로 전후 견준다. 「빠진 id」 줄을 모델이 따르는지 오프라인 하네스로 잰다.
 

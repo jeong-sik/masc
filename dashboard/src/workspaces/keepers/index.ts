@@ -321,7 +321,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             <div class="kp-card" data-testid="keepers-mode-notice" role="status">
               <h3>Keepers Workspace</h3>
               <p class="kp-roster-sub">
-                현재 세션 상태에서는 Keeper 목록을 조회할 수 없습니다. 싱글유저 로컬 세션 또는 멀티 계정 로그인 후 이용하세요.
+                현재 세션 상태에서는 Keeper 목록을 조회할 수 없습니다. 호스트 운영자 세션 또는 계정 로그인 후 이용하세요.
               </p>
             </div>
           </div>

@@ -1504,7 +1504,16 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
 }
 
 export function KeeperPromptTab({ keeperName }: { readonly keeperName: string }) {
-  if (isAdminLockedForSession('admin', authSession.value)) return html`
+  const session = authSession.value
+  if (session.kind !== 'single_user_local') return html`
+    <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+      <div class="kp-card" data-testid="keeper-prompt-mode-notice" role="status">
+        <h3>Prompt · ${keeperName}</h3>
+        <p>Keeper 프롬프트 히스토리와 Provider 요청은 호스트 운영자 세션에서 볼 수 있습니다.</p>
+      </div>
+    </section>
+  `
+  if (isAdminLockedForSession('admin', session)) return html`
     <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
       <div class="kp-card" data-testid="keeper-prompt-admin-locked" role="status">
         <h3>Prompt · ${keeperName}</h3>

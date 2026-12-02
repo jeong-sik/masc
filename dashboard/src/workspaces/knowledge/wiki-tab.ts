@@ -19,7 +19,13 @@ import { html } from 'htm/preact'
 import './wiki-editor.css'
 import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession, currentSessionEpoch, isEpochCurrent, isReadingSharedSource } from '../../core/auth'
+import {
+  authSession,
+  currentSessionEpoch,
+  isEpochCurrent,
+  isReadingSharedSource,
+  isSingleUserMember,
+} from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { apiGetV2, apiMutateV2 } from '../../core/transport'
@@ -351,6 +357,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   const adminLocked = isAdminLockedForSession('admin', authSession.value)
   const readsShared = isReadingSharedSource(authSession.value)
   const editLocked = adminLocked || readsShared
+  const canUploadAttachments = isSingleUserMember(authSession.value)
   const [leftView, setLeftView] = useState<WikiLeftView>('pages')
   const shownView: WikiLeftView = readsShared ? 'pages' : leftView
   const [wikiIndex, setWikiIndex] = useState<WikiIndexData | null>(null)
@@ -446,7 +453,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     value: editBody,
     onChange: handleEditBodyChange,
     draftKey: editorDraftKey,
-    disabled: editLocked || saving,
+    disabled: editLocked || saving || !canUploadAttachments,
   })
   const resetUploadUi = mediaComposer.reset
 
@@ -1443,26 +1450,28 @@ export function WikiTab(props: WorkspaceViewProps) {
               </button>
             </div>
             <div class="kn-editor-toolbar-group">
-              <input
-                ref=${mediaComposer.fileInputRef}
-                type="file"
-                accept=${WORKSPACE_MEDIA_ACCEPT}
-                multiple
-                class="kn-editor-file-input"
-                tabIndex=${-1}
-                aria-hidden="true"
-                data-testid="wiki-editor-file-input"
-                onChange=${mediaComposer.handleFileInputChange}
-              />
-              <button
-                type="button"
-                class="btn-ghost kn-btn-compact"
-                data-testid="wiki-editor-upload-btn"
-                disabled=${saving || mediaComposer.uploading}
-                onClick=${mediaComposer.openFilePicker}
-              >
-                ${mediaComposer.uploading ? '업로드 중…' : '이미지 첨부'}
-              </button>
+              ${canUploadAttachments && html`
+                <input
+                  ref=${mediaComposer.fileInputRef}
+                  type="file"
+                  accept=${WORKSPACE_MEDIA_ACCEPT}
+                  multiple
+                  class="kn-editor-file-input"
+                  tabIndex=${-1}
+                  aria-hidden="true"
+                  data-testid="wiki-editor-file-input"
+                  onChange=${mediaComposer.handleFileInputChange}
+                />
+                <button
+                  type="button"
+                  class="btn-ghost kn-btn-compact"
+                  data-testid="wiki-editor-upload-btn"
+                  disabled=${saving || mediaComposer.uploading}
+                  onClick=${mediaComposer.openFilePicker}
+                >
+                  ${mediaComposer.uploading ? '업로드 중…' : '이미지 첨부'}
+                </button>
+              `}
               <${WikiEmbedPicker}
                 wikiPages=${embedPagesOf(resourceCache.observe<WikiIndexData>(wikiIndexKey(pickerIndexQuery)).value)}
                 onLoadWikiPages=${loadPickerPages}
@@ -1484,15 +1493,17 @@ export function WikiTab(props: WorkspaceViewProps) {
             }}
           />
 
-          <${UploadQueuePanel}
-            items=${mediaComposer.uploadQueue}
-            uploading=${mediaComposer.uploading}
-            onCancel=${mediaComposer.cancelUpload}
-            onRetryFailed=${() => void mediaComposer.retryFailedUploads()}
-            onClear=${mediaComposer.clearUploadQueue}
-          />
+          ${canUploadAttachments && html`
+            <${UploadQueuePanel}
+              items=${mediaComposer.uploadQueue}
+              uploading=${mediaComposer.uploading}
+              onCancel=${mediaComposer.cancelUpload}
+              onRetryFailed=${() => void mediaComposer.retryFailedUploads()}
+              onClear=${mediaComposer.clearUploadQueue}
+            />
+          `}
 
-          ${mediaComposer.uploadProgress && html`
+          ${canUploadAttachments && mediaComposer.uploadProgress && html`
             <div class="kn-notice kn-notice--info kn-section-head" role="status" aria-live="polite" data-testid="wiki-editor-upload-status">
               <span>이미지 업로드 중… (${mediaComposer.uploadProgress.current}/${mediaComposer.uploadProgress.total})</span>
               <button
@@ -1505,7 +1516,7 @@ export function WikiTab(props: WorkspaceViewProps) {
             </div>
           `}
 
-          ${mediaComposer.uploadError && html`
+          ${canUploadAttachments && mediaComposer.uploadError && html`
             <div class="kn-notice kn-notice--err" role="alert" data-testid="wiki-editor-upload-error">
               ${mediaComposer.uploadError}
             </div>
@@ -1520,11 +1531,11 @@ export function WikiTab(props: WorkspaceViewProps) {
               <div
                 class="kn-editor-dropzone"
                 data-testid="wiki-editor-dropzone"
-                data-drag-active=${mediaComposer.dragActive ? 'true' : 'false'}
-                ondragenter=${mediaComposer.handleDragEnter}
-                ondragover=${mediaComposer.handleDragOver}
-                ondragleave=${mediaComposer.handleDragLeave}
-                ondrop=${mediaComposer.handleDrop}
+                data-drag-active=${canUploadAttachments && mediaComposer.dragActive ? 'true' : 'false'}
+                ondragenter=${canUploadAttachments ? mediaComposer.handleDragEnter : undefined}
+                ondragover=${canUploadAttachments ? mediaComposer.handleDragOver : undefined}
+                ondragleave=${canUploadAttachments ? mediaComposer.handleDragLeave : undefined}
+                ondrop=${canUploadAttachments ? mediaComposer.handleDrop : undefined}
               >
                 <textarea
                   ref=${mediaComposer.textareaRef}
@@ -1549,7 +1560,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                       setSlashQuery('')
                     }
                   }}
-                  onpaste=${mediaComposer.handlePaste}
+                  onpaste=${canUploadAttachments ? mediaComposer.handlePaste : undefined}
                   onSelect=${mediaComposer.syncSelection}
                   onKeyUp=${mediaComposer.syncSelection}
                   onClick=${mediaComposer.syncSelection}

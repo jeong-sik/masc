@@ -715,7 +715,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                 : html`<button type="button" class="btn-ghost" disabled>새로고침</button>`}
             </div>
             ${!canTokenReadDebug
-              ? html`<div class="kp-empty" data-testid="companion-turn-records-token-locked" role="status">턴 기록 조회는 토큰 인증 싱글유저 세션 전용입니다.</div>`
+              ? html`<div class="kp-empty" data-testid="companion-turn-records-token-locked" role="status">턴 기록 조회는 운영자 토큰 인증 세션에서만 제공됩니다.</div>`
               : turnRecords.length === 0
                 ? html`<div class="kp-empty">턴 기록 없음</div>`
                 : turnRecords.slice(0, 14).map((r) => {
@@ -819,7 +819,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                     <h3>60-Turn Context Fill & Prompt Cache</h3>
                   </div>
                   <div class="kp-empty" data-testid="companion-context-token-locked" role="status">
-                    컨텍스트 채움 추이와 프롬프트 캐시 조회는 토큰 인증 싱글유저 세션 전용입니다.
+                    컨텍스트 채움 추이와 프롬프트 캐시 조회는 운영자 토큰 인증 세션에서만 제공됩니다.
                   </div>
                 </div>
               `

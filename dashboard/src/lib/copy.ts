@@ -116,6 +116,38 @@ export const COMMON_COPY = Object.freeze({
   scrollTabsLeft: { ko: '이전 탭 보기', en: 'Scroll tabs left' },
   scrollTabsRight: { ko: '다음 탭 보기', en: 'Scroll tabs right' },
   noMatchingCommands: { ko: '일치하는 명령이 없습니다.', en: 'No matching commands.' },
+  tokenAuthRequired: {
+    ko: '운영자 토큰 인증이 필요합니다.',
+    en: 'Operator token authentication required.',
+  },
+  adminTokenRequired: {
+    ko: '관리자 토큰 인증 세션에서 사용할 수 있습니다.',
+    en: 'Requires an admin token-authenticated session.',
+  },
+  adminRoleRequired: {
+    ko: '관리자 권한이 필요합니다.',
+    en: 'Administrator permission required.',
+  },
+  hostRuntimeOnlyTitle: {
+    ko: '호스트 서버 런타임 전용',
+    en: 'Host Server Runtime Only',
+  },
+  hostRuntimeOnlyDetail: {
+    ko: '이 기능은 호스트 런타임 서버에 직접 연결된 운영자 세션에서만 제공됩니다. 계정 서버에서는 미지원 요청을 전송하지 않습니다.',
+    en: 'This feature is only served on direct host-runtime operator sessions. Unbridged requests are skipped on account servers.',
+  },
+  hostMetricsUnbridged: {
+    ko: '○ 호스트 지표 미제공',
+    en: '○ Host metrics unavailable',
+  },
+  readOnlyInAccountServer: {
+    ko: '계정 서버에서는 읽기 전용입니다.',
+    en: 'Read-only on account servers.',
+  },
+  localOperatorAuthDesc: {
+    ko: '호스트 로컬 운영자 모드입니다. masc login의 ?token=을 인식해 URL 기록에서 제거하며, 토큰은 탭 범위 sessionStorage에만 보관합니다(localStorage 미사용).',
+    en: 'Local host operator mode. Accepts ?token= from masc login (stripped from URL history) and keeps the bearer in tab-scoped sessionStorage (never localStorage).',
+  },
 } as const satisfies Record<string, BilingualCopy>)
 
 export type CommonCopyKey = keyof typeof COMMON_COPY

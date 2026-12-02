@@ -900,7 +900,7 @@ export async function verifyAndApplySingleUserToken(
     const health = healthBody as Record<string, unknown>
     const mode = parseAccountMode(health.account_mode)
     if (mode !== 'single_user') {
-      return { ok: false, error: '현재 서버는 싱글유저 Bearer 토큰 모드가 아닙니다.' }
+      return { ok: false, error: '현재 서버는 호스트 운영자 Bearer 토큰 모드가 아닙니다.' }
     }
     const authMethods = parseAuthMethods(health.auth_methods)
     const { response: shellRes, body: shellBody } = await fetchTokenVerificationJson(

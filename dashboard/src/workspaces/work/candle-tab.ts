@@ -452,7 +452,7 @@ export function CandleTab(props: WorkspaceViewProps) {
                   `
                 : html`
                     <div class="wk-notice wk-notice--info" data-testid="candle-goal-mode-notice" role="status">
-                      Goal별 Candle 지급 진단 및 보류 해제는 싱글유저 로컬 세션 전용입니다.
+                      Goal별 Candle 지급 진단 및 보류 해제는 호스트 운영자 세션에서만 제공됩니다.
                     </div>
                   `}
 

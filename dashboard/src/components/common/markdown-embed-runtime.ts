@@ -10,6 +10,7 @@ import {
   canAccessMemberWorkspace,
   canReadPublishedArtifacts,
   isEpochCurrent,
+  isReadingSharedSource,
 } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
@@ -440,7 +441,7 @@ export function hydrateWorkspaceMediaSlots(
     ) => {
       let ref: AttachmentRef | null = null
       let metaFailureMessage: string | null = null
-      if (isWorkspaceAttachmentPath(path)) {
+      if (isWorkspaceAttachmentPath(path) && !isReadingSharedSource(authSession.peek())) {
         const metaRes = await fetchWorkspaceAttachmentMeta(path, {
           epoch,
           signal: controller.signal,

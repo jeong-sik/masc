@@ -1156,7 +1156,7 @@ export async function submitFastToolApproval(
 ): Promise<{ readonly ok: boolean; readonly message: string }> {
   const cur = authSession.peek()
   if (cur.kind !== 'single_user_local' || !canAccessAdmin(cur)) {
-    return { ok: false, message: '도구 승인 결정은 싱글유저 관리자 세션에서만 실행할 수 있습니다.' }
+    return { ok: false, message: '도구 승인 결정은 호스트 운영자 관리자 세션에서만 실행할 수 있습니다.' }
   }
   const startEpoch = currentSessionEpoch()
   const res = await apiMutate<Record<string, unknown>>(

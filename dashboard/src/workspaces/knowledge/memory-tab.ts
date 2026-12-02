@@ -395,7 +395,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               </button>
             </div>
           `
-        : html`<span class="dtable-absent" data-testid="memory-recovery-admin-locked">싱글유저 관리자 전용</span>`,
+        : html`<span class="dtable-absent" data-testid="memory-recovery-admin-locked">호스트 관리자 전용</span>`,
     },
   ], [actBusy, epoch, canAdminRecovery])
 

@@ -723,7 +723,7 @@ describe('workspaces/runtime', () => {
 
     render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await vi.waitFor(() => {
-      expect(container.querySelector(`[data-testid="${badge}"]`)?.textContent).toContain('SINGLE-USER ONLY')
+      expect(container.querySelector(`[data-testid="${badge}"]`)?.textContent).toContain('○ 호스트 지표 미제공')
     })
 
     setTimeWindow('7d')

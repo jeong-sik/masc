@@ -812,7 +812,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <div class="wka-card" data-testid="addons-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
               ${session.kind === 'single_user_local'
                 ? 'Lane-Addons 및 Browser Lane 제어는 워크스페이스 접근 권한이 있는 세션에서만 사용할 수 있습니다.'
-                : 'Lane-Addons 및 Browser Lane(/api/v1/lane-addons, /api/v1/dashboard/browser-lane)은 single_user 모드 전용입니다.'}
+                : 'Lane-Addons 및 Browser Lane(/api/v1/lane-addons, /api/v1/dashboard/browser-lane)은 호스트 운영자 세션에서만 제공됩니다.'}
             </div>
           `
         : html`

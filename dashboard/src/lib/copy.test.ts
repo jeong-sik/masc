@@ -71,5 +71,26 @@ describe('dashboard copy SSOT (lib/copy.ts)', () => {
     expect(Object.keys(WORKSPACE_COPY)).toHaveLength(8)
     expect(Object.keys(SETTINGS_CATEGORY_COPY)).toHaveLength(7)
     expect(Object.keys(DIFF_STATUS_COPY)).toHaveLength(4)
+
+    // Wave 4 capability & host-scope bilingual copy (zero single-user jargon)
+    const capabilityKeys = [
+      'tokenAuthRequired',
+      'adminTokenRequired',
+      'adminRoleRequired',
+      'hostRuntimeOnlyTitle',
+      'hostRuntimeOnlyDetail',
+      'hostMetricsUnbridged',
+      'readOnlyInAccountServer',
+      'localOperatorAuthDesc',
+    ] as const
+    for (const key of capabilityKeys) {
+      const ko = tCommon(key, 'ko')
+      const en = tCommon(key, 'en')
+      expect(ko.length).toBeGreaterThan(0)
+      expect(en.length).toBeGreaterThan(0)
+      expect(ko).not.toMatch(/싱글유저|단일 사용자|SINGLE-USER/i)
+      expect(en).not.toMatch(/single-user/i)
+    }
+    expect(tCommon('hostMetricsUnbridged', 'ko')).toBe('○ 호스트 지표 미제공')
   })
 })

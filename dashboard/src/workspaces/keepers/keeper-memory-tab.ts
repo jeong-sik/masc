@@ -91,7 +91,7 @@ export function KeeperMemoryTab(props: KeeperMemoryTabProps) {
     <section class="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
       <div class="kp-card" data-testid="keeper-memory-mode-notice" role="status">
         <h3>Memory OS · ${props.keeperName}</h3>
-        <p>Keeper 메모리 조회와 복구는 단일 계정 모드에서 사용할 수 있습니다.</p>
+        <p>Keeper 메모리 조회와 복구는 호스트 운영자 세션에서 사용할 수 있습니다.</p>
       </div>
     </section>
   `

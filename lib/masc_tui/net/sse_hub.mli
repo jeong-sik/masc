@@ -28,7 +28,9 @@ module Stream_spec : sig
   }
 
   val id : kind -> string
-  val path : kind -> string
+  val path : ?credential:Http_client.credential -> kind -> string
+  (** The observer uses the account stream for a session cookie and the
+      workspace observer otherwise. *)
   val is_persistent : kind -> bool
   val equal_kind : kind -> kind -> bool
   val equal : t -> t -> bool

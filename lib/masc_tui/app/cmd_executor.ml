@@ -41,7 +41,7 @@ let create_bus ?stream_capacity ?on_wake () =
     ~key_hash:hash_bus_key ?on_wake ()
 
 let local_operator_session_filename = "local-operator.session"
-let local_operator_key_filename = "local-operator.key"
+let admin_token_filename = "admin.token"
 let local_operator_pat_filename = "local-operator.pat"
 
 let local_operator_session_path ~base_path =
@@ -49,17 +49,10 @@ let local_operator_session_path ~base_path =
     (Common.auth_dir_from_base_path ~base_path)
     local_operator_session_filename
 
-let local_operator_key_path ~base_path =
-  Filename.concat
-    (Common.auth_dir_from_base_path ~base_path)
-    local_operator_key_filename
-
 let local_operator_pat_path ~base_path =
   Filename.concat
     (Common.auth_dir_from_base_path ~base_path)
     local_operator_pat_filename
-
-let local_login_path = "/api/v1/auth/local-login"
 
 let nonblank_trimmed s =
   let t = String.trim s in
@@ -106,6 +99,7 @@ let allow_local_credential_discovery (cli : Cli_args.config) =
 type credential_source =
   | Credential_explicit
   | Credential_discovered_local
+  | Credential_discovered_admin
   | Credential_none
 
 let credential_of_bearer_opt tok =
@@ -113,7 +107,7 @@ let credential_of_bearer_opt tok =
   | Some s -> Http_client.Bearer_token s
   | None -> Http_client.No_credential
 
-let load_disk_local_credential ~base_path =
+let load_disk_local_credential ?(allow_admin = true) ~base_path () =
   match
     Option.bind
       (read_local_auth_file ~base_path
@@ -126,15 +120,23 @@ let load_disk_local_credential ~base_path =
         read_local_auth_file ~base_path ~filename:local_operator_pat_filename
       with
       | Some pat -> (Http_client.Bearer_token pat, Credential_discovered_local)
-      | None -> (Http_client.No_credential, Credential_none))
+      | None ->
+          match
+            if allow_admin then
+              read_local_auth_file ~base_path ~filename:admin_token_filename
+            else None
+          with
+          | Some token ->
+              (Http_client.Bearer_token token, Credential_discovered_admin)
+          | None -> (Http_client.No_credential, Credential_none))
 
 let load_local_credential ?(getenv = Sys.getenv_opt) ~base_path () =
   match Option.bind (getenv "MASC_TOKEN") nonblank_trimmed with
   | Some env_tok -> Http_client.Bearer_token env_tok
-  | None -> fst (load_disk_local_credential ~base_path)
+  | None -> fst (load_disk_local_credential ~base_path ())
 
 let resolve_startup_credential ?(getenv = Sys.getenv_opt) ?credential
-    ?bearer_token (cli : Cli_args.config) =
+    ?bearer_token ?(allow_admin = true) (cli : Cli_args.config) =
   match credential with
   | Some cred -> (cred, Credential_explicit)
   | None -> (
@@ -149,7 +151,7 @@ let resolve_startup_credential ?(getenv = Sys.getenv_opt) ?credential
                   (Http_client.Bearer_token env_tok, Credential_explicit)
               | None ->
                   if allow_local_credential_discovery cli then
-                    load_disk_local_credential ~base_path:cli.base_path
+                    load_disk_local_credential ~allow_admin ~base_path:cli.base_path ()
                   else (Http_client.No_credential, Credential_none))))
 
 let endpoint_of_cli ?(getenv = Sys.getenv_opt) ?credential ?bearer_token
@@ -159,60 +161,6 @@ let endpoint_of_cli ?(getenv = Sys.getenv_opt) ?credential ?bearer_token
   in
   Http_client.make_endpoint ~scheme:cli.scheme ~host:cli.host ~port:cli.port
     ~credential:cred ()
-
-let persist_local_operator_session ~base_path raw_cookie =
-  Eio_unix.run_in_systhread (fun () ->
-      let abs_base = absolutize_base_path base_path in
-      let auth_dir = Common.auth_dir_from_base_path ~base_path:abs_base in
-      let path = Filename.concat auth_dir local_operator_session_filename in
-      match
-        Fs_compat.inspect_owned_directory_chain ~ownership_root:auth_dir
-          auth_dir
-      with
-      | Ok (Fs_compat.Owned_directory st)
-        when Int.equal st.Unix.st_uid (Unix.geteuid ())
-             && Int.equal (st.Unix.st_perm land 0o022) 0 -> (
-          match Fs_compat.save_file_atomic_strict path (raw_cookie ^ "\n") with
-          | Ok () -> (
-              try Unix.chmod path 0o600 with Unix.Unix_error _ -> ())
-          | Error _ -> ())
-      | Ok (Fs_compat.Owned_directory _ | Fs_compat.Owned_directory_missing)
-      | Error _ ->
-          ())
-
-let try_local_login_refresh ~io ~clock ?(timeout_sec = 5.0) ~base_path
-    (ep : Http_client.endpoint) =
-  if not (is_local_host ep.host) then
-    Error "local-login is restricted to loopback hosts"
-  else
-    let key_opt =
-      Eio_unix.run_in_systhread (fun () ->
-          read_local_auth_file ~base_path ~filename:local_operator_key_filename)
-    in
-    match key_opt with
-    | None -> Error "local-operator.key not found"
-    | Some key -> (
-        let anon_ep =
-          Http_client.with_guard
-            (Http_client.with_credential ep Http_client.No_credential)
-            Http_client.no_guard
-        in
-        let body = Yojson.Safe.to_string (`Assoc [ ("key", `String key) ]) in
-        let extra_headers = [ ("Origin", Http_client.build_origin anon_ep) ] in
-        match
-          Http_client.post_response ~io ~clock ~timeout_sec ~extra_headers
-            ~content_type:"application/json" ~body anon_ep ~path:local_login_path
-        with
-        | Error err -> Error (Http_client.http_error_to_string err)
-        | Ok resp -> (
-            match Http_client.parse_set_session_cookie resp.headers with
-            | None -> Error "local-login response missing valid session cookie"
-            | Some raw_cookie -> (
-                match Http_client.session_cookie_of_raw_value raw_cookie with
-                | None -> Error "local-login returned malformed session cookie"
-                | Some cred ->
-                    persist_local_operator_session ~base_path raw_cookie;
-                    Ok cred)))
 
 let msg_error_of_http = function
   | Http_client.Transport err -> Msg.Transport err
@@ -390,6 +338,7 @@ type t = {
   cli : Cli_args.config;
   bus : bus;
   credential_source : credential_source Atomic.t;
+  observed_account_mode : Rbac.account_mode option Atomic.t;
   endpoint_mu : Stdlib.Mutex.t;
   endpoint : Http_client.endpoint Atomic.t;
   stream_epoch : Epoch.t Atomic.t;
@@ -714,6 +663,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     cli;
     bus;
     credential_source;
+    observed_account_mode = Atomic.make None;
     endpoint_mu;
     endpoint;
     stream_epoch;
@@ -757,67 +707,65 @@ let set_bearer_token t (tok : string option) =
       Sse_hub.update_endpoint t.sse_hub next_ep);
   clear_in_flight_gets t
 
+let allow_discovered_admin t =
+  match Atomic.get t.observed_account_mode with
+  | Some Rbac.Multi_account -> false
+  | Some Rbac.Single_user | None -> true
+
+let set_discovered_credential_locked t credential source =
+  Atomic.set t.credential_source source;
+  let cur = Atomic.get t.endpoint in
+  if not (Http_client.equal_credential cur.credential credential) then begin
+    let next_ep = Http_client.with_credential cur credential in
+    Atomic.set t.endpoint next_ep;
+    Sse_hub.update_endpoint t.sse_hub next_ep
+  end
+
+let observe_account_mode t account_mode =
+  Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+      Atomic.set t.observed_account_mode (Some account_mode);
+      match account_mode, Atomic.get t.credential_source with
+      | Rbac.Multi_account, Credential_discovered_admin ->
+          set_discovered_credential_locked t Http_client.No_credential
+            Credential_none
+      | (Rbac.Single_user, _)
+      | Rbac.Multi_account,
+        (Credential_explicit | Credential_discovered_local | Credential_none) ->
+          ())
+
 let refresh_discovered_credential t =
   match Atomic.get t.credential_source with
   | Credential_explicit -> ()
-  | Credential_discovered_local | Credential_none ->
+  | Credential_discovered_local | Credential_discovered_admin | Credential_none ->
       if allow_local_credential_discovery t.cli then
+        let allow_admin = allow_discovered_admin t in
         let fresh_cred, fresh_source =
           Eio_unix.run_in_systhread (fun () ->
               match Option.bind (Sys.getenv_opt "MASC_TOKEN") nonblank_trimmed with
               | Some env_tok ->
                   (Http_client.Bearer_token env_tok, Credential_explicit)
-              | None -> load_disk_local_credential ~base_path:t.cli.base_path)
+              | None ->
+                  load_disk_local_credential ~allow_admin
+                    ~base_path:t.cli.base_path ())
         in
         Stdlib.Mutex.protect t.endpoint_mu (fun () ->
             match Atomic.get t.credential_source with
             | Credential_explicit -> ()
-            | Credential_discovered_local | Credential_none ->
-                Atomic.set t.credential_source fresh_source;
-                let cur = Atomic.get t.endpoint in
-                if not (Http_client.equal_credential cur.credential fresh_cred)
-                then begin
-                  let next_ep = Http_client.with_credential cur fresh_cred in
-                  Atomic.set t.endpoint next_ep;
-                  Sse_hub.update_endpoint t.sse_hub next_ep
-                end)
-
-let refresh_local_session_via_login t =
-  if not (allow_local_credential_discovery t.cli) then
-    Error "local credential discovery disabled"
-  else
-    match Atomic.get t.credential_source with
-    | Credential_explicit -> Error "explicit credential override active"
-    | Credential_discovered_local | Credential_none -> (
-        let cur_ep = Atomic.get t.endpoint in
-        match
-          try_local_login_refresh ~io:t.io ~clock:t.clock
-            ~base_path:t.cli.base_path cur_ep
-        with
-        | Error _ as err -> err
-        | Ok fresh_cred ->
-            Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-                match Atomic.get t.credential_source with
-                | Credential_explicit ->
-                    Error "explicit credential override active"
-                | Credential_discovered_local | Credential_none ->
-                    Atomic.set t.credential_source Credential_discovered_local;
-                    let cur = Atomic.get t.endpoint in
-                    let next_ep = Http_client.with_credential cur fresh_cred in
-                    Atomic.set t.endpoint next_ep;
-                    Sse_hub.update_endpoint t.sse_hub next_ep;
-                    Ok fresh_cred))
+            | Credential_discovered_local | Credential_discovered_admin
+            | Credential_none ->
+                if fresh_source <> Credential_discovered_admin
+                   || allow_discovered_admin t
+                then set_discovered_credential_locked t fresh_cred fresh_source)
 
 let reset_bearer_token_to_default t =
   let fresh_cred, fresh_source =
-    resolve_startup_credential t.cli
+    resolve_startup_credential ~allow_admin:(allow_discovered_admin t) t.cli
   in
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      Atomic.set t.credential_source fresh_source;
-      let cur = Atomic.get t.endpoint in
-      let next_ep = Http_client.with_credential cur fresh_cred in
-      Atomic.set t.endpoint next_ep;
-      Sse_hub.update_endpoint t.sse_hub next_ep);
+      if fresh_source = Credential_discovered_admin
+         && not (allow_discovered_admin t)
+      then set_discovered_credential_locked t Http_client.No_credential Credential_none
+      else set_discovered_credential_locked t fresh_cred fresh_source);
   clear_in_flight_gets t
 let has_pending_editor t = Option.is_some (Atomic.get t.pending_editor)
 
@@ -1362,64 +1310,21 @@ let rec execute_get t ~epoch req =
         | Cmd.Get_health ->
             refresh_discovered_credential t;
             let ep = Atomic.get t.endpoint in
-            let auth_rejected = ref false in
             let result =
               fetch_health_with_anon_fallback ep ~fetch:(fun probe_ep ->
-                  let r =
-                    fetch_and_decode_get_with_endpoint ~timeout_sec t probe_ep
-                      ~path ~decode:Wire_common.decode_server_health
-                  in
-                  (match r with
-                  | Error (Msg.Http_error { status = (401 | 403); _ })
-                    when Http_client.has_credential probe_ep ->
-                      auth_rejected := true
-                  | Ok _
-                  | Error
-                      ( Msg.Http_error _
-                      | Msg.Transport _
-                      | Msg.Decode_error _
-                      | Msg.Workspace_mismatch _ ) ->
-                      ());
-                  r)
+                  fetch_and_decode_get_with_endpoint ~timeout_sec t probe_ep
+                    ~path ~decode:Wire_common.decode_server_health)
             in
             (match result with
-            | Ok _
-              when (!auth_rejected || not (Http_client.has_credential ep))
-                   && allow_local_credential_discovery t.cli -> (
-                match Atomic.get t.credential_source with
-                | Credential_explicit -> ()
-                | Credential_discovered_local | Credential_none ->
-                    ignore
-                      (refresh_local_session_via_login t
-                        : (Http_client.credential, string) result))
-            | Ok _ | Error _ -> ());
+            | Ok health -> observe_account_mode t health.account_mode
+            | Error _ -> ());
             Msg.Server_health_result { epoch; result }
         | Cmd.Get_auth_whoami ->
-            let initial =
-              fetch_and_decode_get t ~path
-                ~decode:Wire_common.decode_auth_whoami
+            let reply =
+              Msg.Reply_auth_whoami
+                (fetch_and_decode_get t ~path
+                   ~decode:Wire_common.decode_auth_whoami)
             in
-            let final_result =
-              match initial with
-              | Error (Msg.Http_error { status = 401; _ })
-                when allow_local_credential_discovery t.cli -> (
-                  match Atomic.get t.credential_source with
-                  | Credential_explicit -> initial
-                  | Credential_discovered_local | Credential_none -> (
-                      match refresh_local_session_via_login t with
-                      | Ok _ ->
-                          fetch_and_decode_get t ~path
-                            ~decode:Wire_common.decode_auth_whoami
-                      | Error _ -> initial))
-              | Ok _
-              | Error
-                  ( Msg.Http_error _
-                  | Msg.Transport _
-                  | Msg.Decode_error _
-                  | Msg.Workspace_mismatch _ ) ->
-                  initial
-            in
-            let reply = Msg.Reply_auth_whoami final_result in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_auth_provider_accounts ->
             let reply =
@@ -4933,20 +4838,8 @@ let execute_start_local_server t =
                     ~attempts:40 ~sleep
                 with
                 | Masc_server_lifecycle.Ready ->
-                    (* Reload local-operator.session (or refresh via loopback
-                       local-login when absent) whenever no explicit token
-                       override was supplied. *)
+                    (* The server may have prepared its credential at startup. *)
                     refresh_discovered_credential t;
-                    (if
-                       allow_local_credential_discovery t.cli
-                       && not (Http_client.has_credential (Atomic.get t.endpoint))
-                     then
-                       match Atomic.get t.credential_source with
-                       | Credential_explicit -> ()
-                       | Credential_discovered_local | Credential_none ->
-                           ignore
-                             (refresh_local_session_via_login t
-                               : (Http_client.credential, string) result));
                     Ui_bus.publish_stream_receipt t.bus (Msg.Server_start_result (Ok ()))
                 | Masc_server_lifecycle.Server_exited report ->
                     ignore (Atomic.exchange t.owned_server None : _ option);

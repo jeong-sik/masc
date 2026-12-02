@@ -22,8 +22,12 @@ module Stream_spec = struct
     | Tool_metrics_series -> "tool_metrics_series"
     | Logs _ -> "logs"
 
-  let path = function
-    | Observer -> Wire_observer.observer_stream_path
+  let path ?(credential = Http_client.No_credential) = function
+    | Observer ->
+        (match credential with
+        | Http_client.Session_cookie _ -> "/api/v1/auth/events"
+        | Http_client.No_credential | Http_client.Bearer_token _ ->
+            Wire_observer.observer_stream_path)
     | Fleet -> Wire_fleet.fleet_stream_path
     | Model_metrics -> Wire_runtime.models_metrics_stream_path
     | Tool_metrics_series -> "/api/v1/tool-metrics/series/stream"
@@ -278,6 +282,7 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
     let ns = Atomic.get last_live_ns in
     if ns >= 0L then Some (Clock.Mono.of_ns ns) else None
   in
+  let previous_credential = ref None in
   let rec loop ~attempt =
     Eio.Switch.check sw;
     if Atomic.get cancelled then ()
@@ -300,7 +305,16 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
         end
       in
       let ep = Atomic.get t.endpoint in
-      let stream_path = Stream_spec.path spec.kind in
+      (match spec.kind, !previous_credential with
+      | Stream_spec.Observer, Some credential
+        when not (Http_client.equal_credential credential ep.credential) ->
+          Atomic.set cursor_ref None;
+          Atomic.set instance_id_ref None;
+          Atomic.set revision_ref 0
+      | (Stream_spec.Observer | Stream_spec.Fleet | Stream_spec.Model_metrics
+        | Stream_spec.Tool_metrics_series | Stream_spec.Logs _), _ -> ());
+      previous_credential := Some ep.credential;
+      let stream_path = Stream_spec.path ~credential:ep.credential spec.kind in
       let url = Http_client.build_url ep ~path:stream_path in
       let cursor_headers =
         match spec.kind with
@@ -332,6 +346,12 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
               with
               | Handshake_ok res ->
                   Atomic.set instance_id_ref (Some res.handshake.instance_id);
+                  (match res.handshake.replay with
+                  | Sse_wire.Reset _ ->
+                      Atomic.set cursor_ref None;
+                      Atomic.set revision_ref 0
+                  | Sse_wire.Fresh | Sse_wire.Resumed
+                  | Sse_wire.Resumed_after_gap _ -> ());
                   let after_cursor_loss = Atomic.exchange resync_without_cursor false in
                   emit (Observer_handshake
                     { res with needs_cold_resync = res.needs_cold_resync || after_cursor_loss })

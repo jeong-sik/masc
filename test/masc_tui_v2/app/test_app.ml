@@ -826,13 +826,15 @@ let test_cmd_executor_auth_and_headers () =
             "hard-linked local-operator.session falls back past rejected session"
             (Http_client.Bearer_token "local-pat-fallback-1")
             (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ()));
-      (* Observer SSE wire path switched from /mcp?sse_kind=observer -> /api/v1/auth/events *)
       Alcotest.(check string) "observer_stream_path is /api/v1/auth/events"
         "/api/v1/auth/events"
         Masc_tui_protocol.Wire_observer.observer_stream_path;
       Alcotest.(check string) "Sse_hub Observer path is /api/v1/auth/events"
         "/api/v1/auth/events"
         (Sse_hub.Stream_spec.path Sse_hub.Stream_spec.Observer);
+      Alcotest.(check string) "Sse_hub host observer uses MCP"
+        "/mcp?sse_kind=observer"
+        (Sse_hub.Stream_spec.path Sse_hub.Stream_spec.Host_observer);
       Alcotest.(check string) "endpoint URL"
         "http://127.0.0.1:8935/health"
         (Http_client.build_url ep ~path:"/health"))
@@ -841,6 +843,7 @@ let test_cmd_executor_mappings_and_url_safety () =
   let ids =
     [
       Subscriptions.Stream_observer;
+      Subscriptions.Stream_host_observer;
       Subscriptions.Stream_fleet;
       Subscriptions.Stream_model_metrics;
       Subscriptions.Stream_tool_metrics_series;
@@ -854,6 +857,11 @@ let test_cmd_executor_mappings_and_url_safety () =
       Alcotest.(check bool) "stream id roundtrip" true
         (Subscriptions.equal_stream_id id roundtrip))
     ids;
+  Alcotest.(check bool) "account and host observers are mutually exclusive"
+    true
+    (Result.is_error
+       (Sse_hub.validate_desired
+          [ Sse_hub.Stream_spec.default_observer; Sse_hub.Stream_spec.host_observer ]));
   Alcotest.(check bool) "https url allowed" true
     (Cmd_executor.is_safe_external_url "https://github.com/jeong-sik/masc");
   Alcotest.(check bool) "http url allowed" true
@@ -1218,7 +1226,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
                       , {|{"error":"credential lacks CanReadState"}|} )
                   | None, None ->
                       ( 200
-                      , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"multi_account","auth_methods":{"google":false,"github":false,"dev_token":false}}|}
+                      , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"Multi_account","auth_methods":{"google":false,"github":false,"dev_token":false}}|}
                       )
                 in
                 Eio.Flow.copy_string
@@ -1328,7 +1336,8 @@ let test_health_anon_fallback_and_explicit_token_override () =
             ]
             (List.rev !seen_headers)))
 
-let test_local_operator_session_discovery_and_local_login_refresh () =
+let test_account_and_host_credentials () =
+  let module Machine = Masc_tui_protocol.Wire_machine_stream in
   let tmp = make_temp_dir () in
   Fun.protect
     ~finally:(fun () -> rm_rf tmp)
@@ -1341,6 +1350,8 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
       let expired_raw_cookie = make_test_cookie_raw ~id:"sess-expired" ~fill:'1' in
       let fresh_raw_cookie = make_test_cookie_raw ~id:"sess-fresh" ~fill:'2' in
       let local_key = String.make 64 'f' in
+      let host_token = "host-admin-fixture" in
+      let host_bearer = "Bearer " ^ host_token in
       let fresh_cred =
         match Http_client.session_cookie_of_raw_value fresh_raw_cookie with
         | Some c -> c
@@ -1360,6 +1371,10 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
           Out_channel.output_string oc (expired_raw_cookie ^ "\n"));
       Out_channel.with_open_bin key_path (fun oc ->
           Out_channel.output_string oc (local_key ^ "\n"));
+      let host_token_path = Filename.concat (Filename.dirname key_path) "admin.token" in
+      Out_channel.with_open_bin host_token_path (fun oc ->
+          Out_channel.output_string oc (host_token ^ "\n"));
+      Unix.chmod host_token_path 0o600;
       let parse_ok argv =
         match Cli_args.parse ~env:empty_env ~cwd:tmp argv with
         | Cli_args.Run cfg -> cfg
@@ -1425,6 +1440,11 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
       Eio.Switch.run @@ fun sw ->
       let seen_requests = ref [] in
       let observer_stream_seen = ref None in
+      let machine_stream_seen = ref None in
+      let machine_available = ref true in
+      let host_shell_guard = ref None in
+      let host_mode = ref false in
+      let local_operator_advertised = ref false in
       let listener =
         Eio.Net.listen ~sw ~backlog:8 env#net
           (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -1489,17 +1509,26 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
                 let cookie_hdr = find_hdr "cookie" in
                 let origin_hdr = find_hdr "origin" in
                 seen_requests := (meth, path, auth_hdr, cookie_hdr) :: !seen_requests;
-                if String.equal path "/api/v1/auth/events" then begin
-                  observer_stream_seen := Some (auth_hdr, cookie_hdr, origin_hdr);
+                let host_observer = String.equal path "/mcp?sse_kind=observer" in
+                let machine = String.equal path (Machine.path Machine.Dos) in
+                if String.equal path "/api/v1/auth/events" || host_observer || machine then begin
+                  if machine then machine_stream_seen := Some (auth_hdr, cookie_hdr)
+                  else observer_stream_seen := Some (auth_hdr, cookie_hdr, origin_hdr);
                   let sse_hdrs =
                     Sse_wire.observer_response_headers
-                      { instance_id = "obs-inst-1"; replay = Sse_wire.Fresh }
+                      { instance_id =
+                          (if host_observer || machine || !host_mode then "host-inst-1" else "obs-inst-1");
+                        replay = Sse_wire.Fresh }
                     |> List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v)
                     |> String.concat ""
                   in
                   let frame =
-                    Sse_wire.format_event ~id:1
-                      {|{"type":"board_changed"}|}
+                    if not machine then
+                      Sse_wire.format_event ~id:1 {|{"type":"board_changed"}|}
+                    else if !machine_available then
+                      Sse_wire.format_event ~event_type:"machine_frame"
+                        {|{"source_kind":"dos_capture","state":"no_machine"}|}
+                    else Sse_wire.format_event ~event_type:"unavailable" "{}"
                   in
                   Eio.Flow.copy_string
                     (Printf.sprintf
@@ -1509,15 +1538,30 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
                 end
                 else
                   let status, extra_hdrs, raw =
-                    if String.equal path "/health" then
+                    if String.equal path "/health" && !host_mode then
+                      match auth_hdr, cookie_hdr with
+                      | Some token, None when String.equal token host_bearer ->
+                          (200, "", {|{"ok":true,"server":"masc","version":"0.99.0","ready":true,"build":{"runtime_instance_id":"host-inst-1"},"paths":{"base_path":"/fixture","masc_root":"/fixture/.masc","workspace_sha256":"host-ws-1"}}|})
+                      | _, Some _ -> (401, "", {|{"error":"account cookie is not valid here"}|})
+                      | _, None -> (200, "", {|{"server":"masc","version":"0.99.0","live":true,"ready":true}|})
+                    else if String.equal path "/health" then
                       match cookie_hdr with
                       | Some c when String.equal c expected_expired_cookie_hdr ->
                           (401, "", {|{"error":"session expired"}|})
                       | Some _ | None ->
                           ( 200
                           , ""
-                          , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"multi_account","auth_methods":{"google":false,"github":false,"dev_token":false}}|}
+                          , Printf.sprintf
+                              {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"Multi_account","auth_methods":{"local_operator":%b}}|}
+                              !local_operator_advertised
                           )
+                    else if String.equal path "/api/v1/dashboard/shell" && !host_mode then (
+                      host_shell_guard :=
+                        find_hdr (String.lowercase_ascii Http_client.expected_instance_header);
+                      match auth_hdr, cookie_hdr with
+                      | Some token, None when String.equal token host_bearer ->
+                          (200, "", {|{"counts":{"agents":0,"tasks":0,"keepers":0,"total_runtimes":0},"auth":{"enabled":true,"require_token":true,"can_keeper_msg":false,"token_present":true,"token_valid":true,"effective_agent":"local-host-admin","effective_role":"admin","effective_admin":true}}|})
+                      | _ -> (200, "", {|{"counts":{"agents":0,"tasks":0,"keepers":0,"total_runtimes":0},"auth":{"enabled":true,"require_token":true,"can_keeper_msg":false,"token_present":false,"token_valid":false}}|}))
                     else if String.equal meth "POST" && String.equal path "/api/v1/auth/local-login" then
                       let key_ok =
                         match Yojson.Safe.from_string body with
@@ -1554,7 +1598,7 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
                             {|{"user_id":"local-op","expires_at_ms":9999999999,"csrf_token":%S}|}
                             fresh_csrf )
                       else (401, "", {|{"error":"invalid local-login request"}|})
-                    else if String.equal path "/api/v1/auth/whoami" then
+                    else if String.equal path "/api/v1/auth/whoami" && not !host_mode then
                       match auth_hdr, cookie_hdr with
                       | Some _, Some _ ->
                           (401, "", {|{"error":"both session cookie and bearer sent"}|})
@@ -1613,6 +1657,11 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
             Some r
         | _ -> None
       in
+      let shell_pred = function
+        | Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_dashboard_shell r; _ })
+        | Ui_bus.Stream_event (Msg.Http_reply { reply = Msg.Reply_dashboard_shell r; _ }) -> Some r
+        | _ -> None
+      in
       (* 4a. Foreign --url http://127.0.0.1:<port> without --base-path sends ZERO auth headers *)
       let cli_foreign =
         parse_ok
@@ -1641,7 +1690,24 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
                (fun (_, p, a, c) ->
                  (not (String.equal p "/api/v1/auth/local-login"))
                  && Option.is_none a && Option.is_none c)
-               !seen_requests));
+               !seen_requests);
+          host_mode := true;
+          seen_requests := [];
+          Cmd_executor.execute exec_a
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
+          let _ = await_msg bus_a health_pred in
+          Cmd_executor.execute exec_a
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_dashboard_shell });
+          Alcotest.(check bool) "foreign loopback stays unauthenticated on the host API"
+            true
+            (match await_msg bus_a shell_pred with
+             | Ok { auth = Some { token_valid = false; _ }; _ } -> true
+             | Ok _ | Error _ -> false);
+          Alcotest.(check (list (triple string (option string) (option string))))
+            "foreign loopback never sends discovered admin.token"
+            [ ("/health", None, None); ("/api/v1/dashboard/shell", None, None) ]
+            (List.rev_map (fun (_, p, a, c) -> (p, a, c)) !seen_requests);
+          host_mode := false);
 
       (* 4b. Local --port + --base-path refreshes expired session via POST /api/v1/auth/local-login *)
       let cli_local =
@@ -1656,6 +1722,23 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
       Fun.protect
         ~finally:(fun () -> Cmd_executor.shutdown exec_b)
         (fun () ->
+          (* A local key can outlive the server configuration that enabled it. *)
+          seen_requests := [];
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
+          let unavailable_health = await_msg bus_b health_pred in
+          Alcotest.(check bool) "read account health without local-login" true
+            (Result.is_ok unavailable_health);
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
+          let signed_out = await_msg bus_b whoami_pred in
+          Alcotest.(check bool) "expired account stays signed out" true
+            (match signed_out with
+             | Error (Msg.Http_error { status = 401; _ }) -> true
+             | Ok _ | Error _ -> false);
+          Alcotest.(check bool) "neither probe exchanges the local key" false
+            (List.exists (fun (_, path, _, _) -> path = "/api/v1/auth/local-login") !seen_requests);
+          local_operator_advertised := true;
           (* Seed a stale workspace guard to verify POST /api/v1/auth/local-login omits guard headers *)
           Cmd_executor.update_workspace_guard exec_b
             ~instance_id:(Some "stale-inst-old")
@@ -1735,7 +1818,115 @@ let test_local_operator_session_discovery_and_local_login_refresh () =
                { epoch = Epoch.next Epoch.initial; req = Cmd.Get_auth_whoami });
           let w_pat_res = await_msg bus_b whoami_pred in
           Alcotest.(check bool) "whoami succeeds with preserved PAT" true
-            (Result.is_ok w_pat_res)))
+            (Result.is_ok w_pat_res);
+
+          let epoch = Epoch.next (Epoch.next Epoch.initial) in
+          let get req = Cmd_executor.execute exec_b (Cmd.Http_get { epoch; req }) in
+          let subscribe stream instance =
+            observer_stream_seen := None;
+            Cmd_executor.execute exec_b (Cmd.Sync_streams { epoch; streams = [stream] });
+            await_msg bus_b (function
+              | Ui_bus.Stream_event
+                  (Msg.Sse_event { event = Msg.Sse_observer_handshake hs; _ })
+                when String.equal hs.handshake.instance_id instance -> Some ()
+              | _ -> None)
+          in
+          host_mode := true;
+          Cmd_executor.execute exec_b Cmd.Reset_bearer_token_to_default;
+          seen_requests := [];
+          get Cmd.Get_health;
+          Alcotest.(check (option string)) "authenticated host health names its instance"
+            (Some "host-inst-1")
+            (match await_msg bus_b health_pred with
+             | Ok { account_mode = Rbac.Single_user;
+                    scope = Masc_tui_protocol.Wire_common.Full_health workspace; _ } ->
+                 workspace.instance_id
+             | Ok _ | Error _ -> None);
+          Alcotest.(check (list (triple string (option string) (option string))))
+            "host health checks public identity before sending admin.token"
+            [ ("/health", None, Some expected_fresh_cookie_hdr);
+              ("/health", None, None);
+              ("/health", Some host_bearer, None) ]
+            (List.rev_map (fun (_, p, a, c) -> (p, a, c)) !seen_requests);
+          Cmd_executor.update_workspace_guard exec_b ~instance_id:(Some "host-inst-1")
+            ~workspace_sha256:(Some "host-ws-1");
+          get Cmd.Get_dashboard_shell;
+          Alcotest.(check (option string)) "host shell supplies the admitted identity"
+            (Some "local-host-admin")
+            (match await_msg bus_b shell_pred with
+             | Ok shell -> Option.bind shell.auth (fun auth -> auth.effective_agent)
+             | Error _ -> None);
+          Alcotest.(check (option string)) "host identity request carries its guard"
+            (Some "host-inst-1") !host_shell_guard;
+
+          get Cmd.Get_auth_whoami;
+          Alcotest.(check bool) "an account probe stays failed on the host API" true
+            (match await_msg bus_b whoami_pred with
+             | Error (Msg.Http_error { status = 404; _ }) -> true
+             | Ok _ | Error _ -> false);
+          Alcotest.(check (option (pair (option string) (option string))))
+            "account whoami receives only the account credential"
+            (Some (None, Some expected_fresh_cookie_hdr))
+            (List.find_map
+               (fun (_, p, a, c) ->
+                 if String.equal p "/api/v1/auth/whoami" then Some (a, c) else None)
+               !seen_requests);
+          subscribe Subscriptions.Stream_host_observer "host-inst-1";
+          Alcotest.(check (option (triple (option string) (option string) (option string))))
+            "MCP observer receives only the host bearer"
+            (Some (Some host_bearer, None, None)) !observer_stream_seen;
+          subscribe Subscriptions.Stream_observer "host-inst-1";
+          Alcotest.(check (option (triple (option string) (option string) (option string))))
+            "account observer keeps its cookie while the host bearer is active"
+            (Some (None, Some expected_fresh_cookie_hdr, Some expected_origin))
+            !observer_stream_seen;
+
+          let machine = { Machine.source = Machine.Dos; id = 1 } in
+          let await_machine matches =
+            await_msg bus_b (function
+              | Ui_bus.Snapshot
+                  (_, Msg.Sse_event { event = Msg.Sse_machine_publication (source, state); _ })
+                when Machine.equal_subscription machine source && matches state -> Some ()
+              | _ -> None)
+          in
+          let check_machine_header label expected =
+            Alcotest.(check (option (pair (option string) (option string))))
+              label (Some (expected, None)) !machine_stream_seen
+          in
+          Cmd_executor.execute exec_b
+            (Cmd.Sync_streams { epoch; streams = [Subscriptions.Stream_machine machine] });
+          await_machine (function
+            | Machine.No_machine -> true
+            | Machine.Frame _ | Machine.Unavailable -> false);
+          check_machine_header "machine stream receives the host bearer" (Some host_bearer);
+
+          Cmd_executor.execute exec_b (Cmd.Set_bearer_token (Some "explicit-host-token"));
+          get Cmd.Get_dashboard_shell;
+          let _ = await_msg bus_b shell_pred in
+          Alcotest.(check (option (pair (option string) (option string))))
+            "explicit bearer takes precedence on the host identity API"
+            (Some (Some "Bearer explicit-host-token", None))
+            (List.find_map
+               (fun (_, p, a, c) ->
+                 if String.equal p "/api/v1/dashboard/shell" then Some (a, c)
+                 else None)
+               !seen_requests);
+          host_mode := false;
+          Cmd_executor.execute exec_b Cmd.Reset_bearer_token_to_default;
+          get Cmd.Get_health;
+          let _ = await_msg bus_b health_pred in
+          Alcotest.(check credential_testable) "return to account health restores its cookie"
+            fresh_cred (Cmd_executor.current_endpoint exec_b).credential;
+          (* The same subscription reconnects after account credentials are active. *)
+          machine_available := false;
+          await_machine (function
+            | Machine.Unavailable -> true
+            | Machine.Frame _ | Machine.No_machine -> false);
+          check_machine_header "machine reconnect cannot obtain the account cookie" None;
+          subscribe Subscriptions.Stream_host_observer "host-inst-1";
+          Alcotest.(check (option (triple (option string) (option string) (option string))))
+            "a stale host observer cannot obtain the account cookie"
+            (Some (None, None, None)) !observer_stream_seen))
 
 let test_ma_personal_keepers_loopback_http () =
   (* Loopback HTTP roundtrip for all 7 /api/v1/auth/keepers routes via Cmd_executor *)
@@ -2635,6 +2826,77 @@ let test_roster_replies_survive_an_older_epoch_finishing_last () =
   Alcotest.(check (list (pair int (option int)))) "roster and extras keep their epoch"
     [ Epoch.to_int older, Some 1; Epoch.to_int current, Some 2 ]
     (List.sort Stdlib.compare replies)
+
+let test_observer_reconnect_after_session_change () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 10. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let listener = Eio.Net.listen ~sw ~backlog:2 env#net
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let port = match Eio.Net.listening_addr listener with
+    | `Tcp (_, p) -> p | `Unix _ -> Alcotest.fail "expected TCP" in
+  let endpoint label =
+    let raw_value = label ^ "." ^ String.make 64 'a' in
+    let credential = Http_client.Session_cookie { raw_value; csrf_token = "fixture" } in
+    Http_client.make_endpoint ~host:"127.0.0.1" ~port ~credential ()
+  in
+  let first = endpoint "first" and second = endpoint "second" in
+  let io = Io_domain.start ~sw ~env in
+  let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint:first in
+  let cold, on_cold = Eio.Promise.create () in
+  let delivered = function
+    | Sse_hub.Observer_handshake { needs_cold_resync = true; _ } ->
+        if not (Eio.Promise.is_resolved cold) then Eio.Promise.resolve on_cold ()
+    | Sse_hub.Observer_handshake _ | Sse_hub.Observer_delivery _ | Sse_hub.Freshness _
+    | Sse_hub.Fleet_event _ | Sse_hub.Raw_frame _ -> ()
+  in
+  Fun.protect ~finally:(fun () -> Sse_hub.shutdown hub) (fun () ->
+    (match Sse_hub.sync_streams hub ~on_event:delivered [ Sse_hub.Stream_spec.default_observer ] with
+    | Ok _ -> () | Error reason -> Alcotest.fail reason);
+    let rec accept_http_request () =
+      let flow, _ = Eio.Net.accept ~sw listener in
+      let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
+      match Eio.Buf_read.peek_char reader with
+      | None ->
+          Eio.Flow.close flow;
+          accept_http_request ()
+      | Some _ -> flow, reader
+    in
+    let serve ~cookie ~cursor ~event_id ~rotate =
+      let flow, reader = accept_http_request () in
+      Fun.protect ~finally:(fun () -> Eio.Flow.close flow) (fun () ->
+        let request = Eio.Buf_read.line reader in
+        Alcotest.(check bool) "account Observer route" true
+          (String.starts_with ~prefix:"GET /api/v1/auth/events " request);
+        let headers = Eio.Buf_read.lines reader |> Seq.take_while (fun s -> s <> "")
+          |> Seq.filter_map (fun line ->
+            Option.map (fun i ->
+              String.lowercase_ascii (String.sub line 0 i),
+              String.trim (String.sub line (i + 1) (String.length line - i - 1)))
+              (String.index_opt line ':'))
+          |> List.of_seq in
+        Alcotest.(check (option string)) "effective session" (Some cookie)
+          (List.assoc_opt "cookie" headers);
+        Alcotest.(check (option string)) "event ID belongs to the session"
+          (Option.map string_of_int cursor) (List.assoc_opt "last-event-id" headers);
+        Alcotest.(check (option string)) "instance always travels with its cursor"
+          (Option.map (fun _ -> "workspace") cursor)
+          (List.assoc_opt "x-masc-sse-instance-id" headers);
+        if rotate then Sse_hub.update_endpoint hub second;
+        let handshake, _ = Sse_wire.negotiate_observer ~instance_id:"workspace"
+            ~current_event_id:event_id ~headers ~last_event_id:cursor in
+        let response_headers = Sse_wire.observer_response_headers handshake
+          |> List.map (fun (k,v) -> k ^ ": " ^ v ^ "\r\n") |> String.concat "" in
+        let frame = Sse_wire.format_event ~id:event_id {|{"type":"board_changed"}|} in
+        Eio.Flow.copy_string
+          ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+           ^ response_headers ^ "Connection: close\r\n\r\n" ^ frame) flow)
+    in
+    let cookie label = Http_client.session_cookie_name ^ "=" ^ label ^ "." ^ String.make 64 'a' in
+    serve ~cookie:(cookie "first") ~cursor:None ~event_id:7 ~rotate:false;
+    serve ~cookie:(cookie "first") ~cursor:(Some 7) ~event_id:8 ~rotate:true;
+    serve ~cookie:(cookie "second") ~cursor:None ~event_id:9 ~rotate:false;
+    Eio.Promise.await cold)
 
 let test_sse_disconnect_uses_the_subscription_owner () =
   Eio_main.run @@ fun env ->
@@ -5055,8 +5317,8 @@ let () =
             "GET /health 401/403 anonymous fallback & explicit credential override"
             `Quick test_health_anon_fallback_and_explicit_token_override;
           Alcotest.test_case
-            "local-operator.session discovery, loopback local-login refresh & /api/v1/auth/events SSE"
-            `Quick test_local_operator_session_discovery_and_local_login_refresh;
+            "account local-login and host admin.token keep identity and SSE credentials isolated"
+            `Quick test_account_and_host_credentials;
           Alcotest.test_case
             "MA personal keepers 7-endpoint loopback HTTP roundtrip & strict assign key order"
             `Quick test_ma_personal_keepers_loopback_http;
@@ -5081,6 +5343,8 @@ let () =
             `Quick test_queue_drawer_walks_all_http_pages;
           Alcotest.test_case "roster replies survive an older generation finishing last"
             `Quick test_roster_replies_survive_an_older_epoch_finishing_last;
+          Alcotest.test_case "Observer resumes only within the same session"
+            `Quick test_observer_reconnect_after_session_change;
           Alcotest.test_case "SSE subscriptions disconnect through their own callbacks"
             `Quick test_sse_disconnect_uses_the_subscription_owner;
           Alcotest.test_case "machine streams pin the view scope through reconnect"

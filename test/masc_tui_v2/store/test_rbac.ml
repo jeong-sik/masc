@@ -3733,15 +3733,18 @@ let test_ma_own_provider_wire_and_actions () =
      && contains_ci ~needle:"pa-login-1" txt_loaded
      && contains_ci ~needle:"pa-key-1" txt_loaded);
 
-  (* 'l' opens Ma_provider_login_form -> Enter submits Post_setup_login_start with account_ref=None *)
+  (* 'l' opens Ma_provider_login_form -> Enter submits Post_setup_login_start with account_ref=None and clamped viewport *)
   let m_login_modal, _ =
     Update.step ~now:t0 m_loaded (Msg.Key_event (char_key "l"))
   in
+  let expected_rows = m_login_modal.viewport.rows in
+  let expected_cols = m_login_modal.viewport.cols in
   let m_login_done, cmds_login =
     Update.step ~now:t0 m_login_modal
       (Msg.Key_event { key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
   in
-  Alcotest.(check bool) "MA CLI login submits account_ref=None and returns to Account overlay"
+  Alcotest.(check bool)
+    "MA CLI login submits account_ref=None, explicit terminal_size, and returns to Account overlay"
     true
     (Option.equal Nav.equal_overlay m_login_done.nav.overlay (Some Nav.Account)
      && List.exists
@@ -3750,12 +3753,57 @@ let test_ma_own_provider_wire_and_actions () =
                 {
                   req =
                     Cmd.Post_setup_login_start
-                      { integration_id = "claude"; account_ref = None; _ };
+                      {
+                        integration_id = "claude";
+                        account_ref = None;
+                        terminal_size = Some (r, c);
+                      } as request;
                   _;
                 } ->
-                true
+                r = expected_rows && c = expected_cols
+                && Cmd.post_request_body request
+                   = `Assoc
+                       [
+                         ("integration_id", `String "claude");
+                         ( "terminal_size"
+                         , `Assoc [ ("rows", `Int r); ("columns", `Int c) ] );
+                       ]
             | _ -> false)
           (Cmd.flatten cmds_login));
+  let m_login_4k, _ =
+    Update.step ~now:t0 m_login_modal (Msg.Resize { cols = 500; rows = 132 })
+  in
+  let _, cmds_login_4k =
+    Update.step ~now:t0 m_login_4k
+      (Msg.Key_event { key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool)
+    "MA CLI login clamps oversized 500x132 viewport within 65,536-cell budget"
+    true
+    (List.exists
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_setup_login_start
+                   {
+                     integration_id = "claude";
+                     account_ref = None;
+                     terminal_size = Some (r, c);
+                   } as request;
+               _;
+             } ->
+             r > 0 && c > 0 && r <= 65535 && c <= 65535 && r <= 65536 / c
+             && r = 131 && c = 498
+             && Cmd.post_request_body request
+                = `Assoc
+                    [
+                      ("integration_id", `String "claude");
+                      ( "terminal_size"
+                      , `Assoc [ ("rows", `Int r); ("columns", `Int c) ] );
+                    ]
+         | _ -> false)
+       (Cmd.flatten cmds_login_4k));
 
   (* 'u' on login account (index 0) refuses rotation; 'j' selects key account (index 1), 'u' opens replace modal *)
   let m_rot_login, _ =

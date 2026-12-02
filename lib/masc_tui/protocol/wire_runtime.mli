@@ -1253,6 +1253,13 @@ val extract_device_code : string -> string option
 val encode_setup_credential :
   provider_id:string -> secret:string -> source_revision:string -> Yojson.Safe.t
 
+val clamp_setup_login_terminal_size :
+  rows:int -> columns:int -> (int * int) option
+(** Clamp [(rows, columns)] to the server's PTY/VTE contract
+    ([1 <= rows, columns <= 65535] and [rows * columns <= 65536]), scaling
+    proportionally when a large terminal exceeds 65,536 cells. Returns [None]
+    when either dimension is non-positive so the caller omits [terminal_size]. *)
+
 val encode_setup_account_login_start :
   integration_id:string -> ?account_ref:string -> ?terminal_size:(int * int) ->
   unit -> Yojson.Safe.t

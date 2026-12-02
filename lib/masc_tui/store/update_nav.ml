@@ -7782,7 +7782,9 @@ let submit_inline_modal ~now (m : Model.t) =
                               account_ref =
                                 (if Rbac.is_multi_account m.auth_session then None
                                  else account_ref);
-                              terminal_size = Some (m.viewport.rows, m.viewport.cols);
+                              terminal_size =
+                                Wire_runtime.clamp_setup_login_terminal_size
+                                  ~rows:m.viewport.rows ~columns:m.viewport.cols;
                             };
                       };
                   ] ))
@@ -7809,7 +7811,9 @@ let submit_inline_modal ~now (m : Model.t) =
                             {
                               integration_id;
                               account_ref = None;
-                              terminal_size = Some (m.viewport.rows, m.viewport.cols);
+                              terminal_size =
+                                Wire_runtime.clamp_setup_login_terminal_size
+                                  ~rows:m.viewport.rows ~columns:m.viewport.cols;
                             };
                       };
                   ] )

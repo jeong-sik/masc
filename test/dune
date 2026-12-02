@@ -5286,7 +5286,7 @@
 (test
  (name test_server_setup_account_login)
  (modules test_server_setup_account_login)
- (libraries masc_test_deps))
+ (libraries masc_test_deps masc_tui_protocol))
 
 (include stanzas/test_candle_appraisal_flow.inc)
 

@@ -266,6 +266,76 @@ describe('<AttachmentComposer>', () => {
     fireEvent.click(view.getByRole('button', { name: 'pasted.png 첨부 제거' }))
     expect(view.getByTestId('ready-count').textContent).toBe('1')
   })
+
+  it('renders 9-format document format badges (DOCX, HWP, HWPX, PDF) on composer chips and 9-format drop copy', async () => {
+    const cases = [
+      {
+        id: `att_${'1'.repeat(64)}`,
+        filename: 'spec.docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        badge: 'DOCX',
+      },
+      {
+        id: `att_${'2'.repeat(64)}`,
+        filename: 'draft.hwp',
+        mime: 'application/x-hwp',
+        badge: 'HWP',
+      },
+      {
+        id: `att_${'3'.repeat(64)}`,
+        filename: 'plan.hwpx',
+        mime: 'application/hwp+zip',
+        badge: 'HWPX',
+      },
+      {
+        id: `att_${'4'.repeat(64)}`,
+        filename: 'report.pdf',
+        mime: 'application/pdf',
+        badge: 'PDF',
+      },
+    ] as const
+
+    const uploadMock = vi.fn<typeof uploadAttachment>()
+    for (const c of cases) {
+      uploadMock.mockResolvedValueOnce(
+        ok(
+          makeAttachmentRef({
+            id: c.id,
+            attachment_id: c.id,
+            url: `/api/v1/attachments/${c.id}`,
+            filename: c.filename,
+            kind: 'document',
+            mime_type: c.mime,
+          }),
+        ),
+      )
+    }
+
+    const view = render(html`<${Harness} uploadImpl=${uploadMock} />`)
+    const composerZone = view.getByTestId('attachment-composer')
+
+    fireEvent.dragEnter(composerZone, { dataTransfer: { types: ['Files'] } })
+    expect(view.getByTestId('attachment-drop-overlay').textContent).toContain('문서(PDF·HWP·Office)')
+
+    const files = cases.map(
+      (c) => new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], c.filename, { type: c.mime }),
+    )
+    fireEvent.drop(composerZone, {
+      dataTransfer: {
+        items: files.map((f) => ({ kind: 'file', getAsFile: () => f })),
+        files,
+      },
+    })
+
+    await waitFor(() => {
+      expect(view.getByTestId('ready-count').textContent).toBe('4')
+    })
+
+    const chips = view.getAllByTestId('attachment-chip')
+    expect(chips).toHaveLength(4)
+    const icons = chips.map((chip) => chip.querySelector('.att-chip-icon')?.textContent?.trim())
+    expect(icons).toEqual(['DOCX', 'HWP', 'HWPX', 'PDF'])
+  })
 })
 
 describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', () => {

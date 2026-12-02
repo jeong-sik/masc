@@ -314,30 +314,20 @@ let extension_of_mime mime =
      | "video/quicktime" -> ".mov"
      | _ -> ".bin")
 
-let non_document_extension_mime_opt filename =
-  let ext = String.lowercase_ascii (Filename.extension filename) in
+let is_supported_non_document_extension ext =
   match ext with
-  | ".png" -> Some "image/png"
-  | ".jpg" | ".jpeg" -> Some "image/jpeg"
-  | ".webp" -> Some "image/webp"
-  | ".gif" -> Some "image/gif"
-  | ".mp3" -> Some "audio/mpeg"
-  | ".wav" -> Some "audio/wav"
-  | ".ogg" | ".oga" -> Some "audio/ogg"
-  | ".mid" | ".midi" -> Some "audio/midi"
-  | ".m4a" -> Some "audio/mp4"
-  | ".weba" -> Some "audio/webm"
-  | ".mp4" | ".m4v" -> Some "video/mp4"
-  | ".mov" -> Some "video/quicktime"
-  | ".webm" -> Some "video/webm"
-  | _ -> None
+  | ".png" | ".jpg" | ".jpeg" | ".webp" | ".gif" | ".mp3" | ".wav" | ".ogg"
+  | ".oga" | ".mid" | ".midi" | ".m4a" | ".weba" | ".mp4" | ".m4v" | ".mov"
+  | ".webm" ->
+      true
+  | _ -> false
 
 let supported_document_extensions =
   List.map Document_format.extension Document_format.all
 
 let has_supported_media_extension path =
   let ext = String.lowercase_ascii (Filename.extension path) in
-  Option.is_some (non_document_extension_mime_opt path)
+  is_supported_non_document_extension ext
   || List.exists (String.equal ext) supported_document_extensions
 
 let starts_with_at ~offset ~prefix s =
@@ -540,7 +530,7 @@ let sniff_non_document_magic bytes =
             then Some "audio/mpeg"
             else None)
 
-let sniff_attachment ?filename bytes =
+let sniff_attachment bytes =
   if String.length bytes = 0 then Sniff_unsupported
   else if looks_like_forbidden_markup bytes then Sniff_forbidden_markup
   else
@@ -550,18 +540,15 @@ let sniff_attachment ?filename bytes =
         Sniff_encrypted (Option.map document_format_of_media fmt_opt)
     | Media_format.Unknown
         (Media_format.Zip_package _ | Media_format.Compound_file _) ->
-        (* Unrecognized ZIP or OLE2 container: never misclassify via filename. *)
+        (* Unrecognized ZIP or OLE2 container: never misclassify. *)
         Sniff_unsupported
     | Media_format.Unknown Media_format.No_document_signature -> (
         match sniff_non_document_magic bytes with
         | Some mime -> Sniff_ok mime
-        | None -> (
-            match Option.bind filename non_document_extension_mime_opt with
-            | Some mime -> Sniff_ok mime
-            | None -> Sniff_unsupported))
+        | None -> Sniff_unsupported)
 
-let sniff_mime ?filename bytes =
-  match sniff_attachment ?filename bytes with
+let sniff_mime bytes =
+  match sniff_attachment bytes with
   | Sniff_ok mime -> Some mime
   | Sniff_encrypted _ | Sniff_forbidden_markup | Sniff_unsupported -> None
 

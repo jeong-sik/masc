@@ -549,6 +549,27 @@ let test_resolve_publishes_one_immutable_snapshot_across_domains () =
     check bool "all domains receive the published snapshot" true
       (List.for_all (fun resolution -> resolution == first) rest)
 
+let test_reset_during_config_read () =
+  with_temp_dir "config-dir-reset-during-read" @@ fun root ->
+  let original = make_config_root (Filename.concat root "original") in
+  let selected = make_config_root (Filename.concat root "selected") in
+  with_env "MASC_CONFIG_DIR" (Some original) @@ fun () ->
+  Config_dir_resolver.reset ();
+  Fun.protect ~finally:Config_dir_resolver.reset @@ fun () ->
+  let read_inputs () =
+    let inputs = Config_dir_resolver.inputs_from_env () in
+    if inputs.env_config_dir = Some original then begin
+      Unix.putenv "MASC_CONFIG_DIR" selected;
+      Config_dir_resolver.reset ()
+    end;
+    inputs
+  in
+  let resolved = Config_dir_resolver.For_testing.resolve_from read_inputs in
+  check string "the interrupted read uses the newly selected root"
+    selected resolved.config_root.path;
+  check string "the next Keeper lookup also uses that root"
+    (Filename.concat selected "keepers") (Config_dir_resolver.keepers_dir ())
+
 (* The cleanup meets both link shapes this fixture can build: a live link into a
    directory and a dangling one. Either mistake leaves the parent behind, and a
    followed link would empty the target (#26648). *)
@@ -678,6 +699,8 @@ let () =
             test_external_config_is_not_a_fallback;
           test_case "publishes one immutable snapshot across domains" `Quick
             test_resolve_publishes_one_immutable_snapshot_across_domains;
+          test_case "reset while a config read is in progress" `Quick
+            test_reset_during_config_read;
           test_case "resolve_for_base_path resolves relative base path once"
             `Quick test_resolve_for_base_path_relative_does_not_double;
         ] );

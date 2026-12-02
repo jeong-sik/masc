@@ -312,6 +312,23 @@ describe('Proposal A+ Shell components', () => {
     expect(currentRoute.value.entityId).toBe(ask.askId)
   })
 
+  it('ignores a retired Inbox Ask shortcut before the shell effect updates', async () => {
+    const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', askedAt: 1, workspaceId: 'default', revision: 'r1' }
+    await act(async () => {
+      pendingAsks.value = [ask]
+      render(h(FastApprovalStrip, {}), container)
+    })
+    navigate('/pulse')
+    const shortcut = new KeyboardEvent('keydown', { key: 'j', cancelable: true })
+    await act(async () => {
+      bumpSessionEpoch()
+      pendingAsks.value = []
+      window.dispatchEvent(shortcut)
+    })
+    expect(currentRoute.value.path).toBe('/pulse')
+    expect(shortcut.defaultPrevented).toBe(false)
+  })
+
   it('FastApprovalStrip renders 0px when clear, wraps mutations in TargetLockedAction, and locks on sessionEpoch drift', async () => {
     authSession.value = {
       kind: 'single_user_local',

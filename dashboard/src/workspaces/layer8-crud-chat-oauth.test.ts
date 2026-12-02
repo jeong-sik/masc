@@ -115,7 +115,7 @@ function makeKeeper(name = 'code-reviewer-sister'): KeeperRosterItem {
     activation_mode: 'autonomous',
     runtime_id: 'claude-code',
     sandbox_profile: 'microvm',
-    company: 'code',
+    group: 'code',
     context_ratio: 0.42,
     context_tokens: 84_000,
     context_max: 200_000,
@@ -1556,13 +1556,13 @@ candidates = ["safe.model"]
     expect(reads).toEqual(['alpha', 'alpha', 'beta'])
   })
 
-  it('(C-4) Keeper OAuth edge cases: shell groups fallback, current attempt status, and incomplete GitHub SSE', async () => {
+  it('(C-4) Keeper OAuth edge cases: configured Keeper fallback, current attempt status, and incomplete GitHub SSE', async () => {
     const popupMock = { closed: false, close: vi.fn(), location: { href: '' } }
     vi.spyOn(window, 'open').mockImplementation(() => popupMock as unknown as Window)
     let popupStatus: 'callback_admitted' | 'failed' = 'callback_admitted'
     let popupStatusReads = 0
 
-    // 1) /api/v1/dashboard/shell groups[].keepers fallback when /api/v1/gate/keepers returns empty
+    // 1) Configured Keepers with unreadable groups can still appear in the picker.
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/tool-metrics/series')) {
@@ -1570,11 +1570,11 @@ candidates = ["safe.model"]
       }
       if (url === '/api/v1/dashboard/tools') return jsonResponse({ tools: [] })
       if (url === '/api/v1/gate/keepers') return jsonResponse({ keepers: [] })
-      if (url === '/api/v1/dashboard/shell') {
+      if (url === '/api/v1/dashboard/keeper-groups') {
         return jsonResponse({
+          configured_keeper_names: ['e-masc-the-leader', 'sangsu', 'code-reviewer-sister'],
           groups: [
             { group: 'core', keeper_count: 2, keepers: ['e-masc-the-leader', 'sangsu'] },
-            { group: 'review', keeper_count: 1, keepers: ['sangsu', 'code-reviewer-sister'] },
           ],
         })
       }

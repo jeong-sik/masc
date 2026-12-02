@@ -250,7 +250,7 @@ let keeper_list_effective_meta_error_json name err =
       ("next_action", `String "fix_keeper_toml_or_keeper_instructions");
     ]
 
-let keeper_list_error_row_json ?persisted_meta ~runtime_class config name err =
+let keeper_list_error_row_json ?persisted_meta ?profile_group ~runtime_class config name err =
   let persisted_meta =
     match persisted_meta with
     | Some meta -> meta
@@ -280,6 +280,11 @@ let keeper_list_error_row_json ?persisted_meta ~runtime_class config name err =
           ("updated_at", `Null);
         ]
   in
+  let group_fields =
+    match profile_group with
+    | Some group -> [ "group", Json_util.string_opt_to_json group ]
+    | None -> []
+  in
   error_assoc
     ([
        ("runtime_class", `String runtime_class);
@@ -287,7 +292,7 @@ let keeper_list_error_row_json ?persisted_meta ~runtime_class config name err =
        ("keepalive_running", `Bool keepalive_running);
        ("effective_meta_error", keeper_list_effective_meta_error_json name err);
      ]
-     @ persisted_fields)
+     @ group_fields @ persisted_fields)
 
 let keeper_failure_cause = function
   | Keeper_registry.Heartbeat_consecutive_failures _ -> "heartbeat"
@@ -339,47 +344,45 @@ type keeper_list_row_shape =
   | Detail_row
 
 let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
-  let effective_meta, persisted_meta =
+  let load_declaration keeper =
+    Keeper_types_profile.load_keeper_declaration_for_base_path
+      ~base_path:config.Workspace.base_path keeper
+  in
+  let group_of_declaration declaration = declaration.Keeper_types_profile.declared_group in
+  let effective_meta, persisted_meta, profile_group =
     match
       Keeper_stored_meta.read config name ~read_file:(fun () ->
         read_meta_resolved config name
         |> Result.map (Option.map (fun (_resolved_name, persisted) -> persisted)))
     with
-    | Error err -> Error err, None
-    | Ok None -> Ok None, None
+    | Error err ->
+        let group =
+          Result.to_option (load_declaration name) |> Option.map group_of_declaration
+        in
+        Error err, None, group
+    | Ok None -> Ok None, None, None
     | Ok (Some persisted) ->
-        (match
-           Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-             ~base_path:config.Workspace.base_path
-             persisted.name
-         with
+        let declaration = load_declaration persisted.name in
+        let group = Result.to_option declaration |> Option.map group_of_declaration in
+        (match Result.bind declaration (fun declaration -> declaration.profile_defaults) with
          | Error error ->
              Error
                (Printf.sprintf
                   "invalid keeper profile for keeper %s: %s"
                   persisted.name
                   (Keeper_types_profile.keeper_toml_load_error_to_string error)),
-             Some persisted
+             Some persisted, group
          | Ok defaults ->
-             (match
-                Keeper_meta_contract.effective_meta_of_profile_defaults
-                  defaults
-                  persisted
-              with
-              | Ok meta -> Ok (Some (meta, defaults.Keeper_types_profile.group)), Some persisted
-              | Error err -> Error err, Some persisted))
+             let resolved = Keeper_meta_contract.effective_meta_of_profile_defaults defaults persisted in
+             Result.map Option.some resolved, Some persisted, group)
   in
   match effective_meta with
   | Error err ->
       Some
         (keeper_list_error_row_json
-           ~persisted_meta
-           ~runtime_class
-           config
-           name
-           err)
+           ~persisted_meta ?profile_group ~runtime_class config name err)
   | Ok None -> None
-  | Ok (Some ((meta : keeper_meta), profile_group)) ->
+  | Ok (Some (meta : keeper_meta)) ->
       let now_ts = Time_compat.now () in
       (* Phase, health, liveness and the current failure share one registry
          reading. The last recorded error is a different observation. *)
@@ -505,12 +508,7 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
           ~keeper_name:meta.name
           ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
       in
-      let group_json =
-        Option.bind profile_group (fun raw ->
-          let trimmed = String.trim raw in
-          if String.equal trimmed "" then None else Some trimmed)
-        |> Json_util.string_opt_to_json
-      in
+      let group_json = Json_util.string_opt_to_json (Option.join profile_group) in
       Some
         (`Assoc (
           [

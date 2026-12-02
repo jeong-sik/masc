@@ -12,6 +12,7 @@
  */
 
 import { html } from 'htm/preact'
+import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
@@ -555,25 +556,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             }
           }
 
-          // Fallback: flatten groups[].keepers (and optional top-level keepers) from /api/v1/dashboard/shell
+          // Configured names can be discovered even when their group is unreadable.
           if (names.length === 0) {
-            const shellRes = await apiGet<{
-              readonly groups?: readonly { readonly keepers?: readonly string[] }[]
-              readonly keepers?: readonly { readonly name?: string }[]
-            }>('/api/v1/dashboard/shell')
+            const configured = await fetchConfiguredKeeperGroups()
             if (cancelled) return
-            if (shellRes.ok) {
-              if (Array.isArray(shellRes.value.groups)) {
-                for (const g of shellRes.value.groups) {
-                  if (Array.isArray(g?.keepers)) {
-                    for (const k of g.keepers) addName(k)
-                  }
-                }
-              }
-              if (Array.isArray(shellRes.value.keepers)) {
-                for (const k of shellRes.value.keepers) addName(k?.name)
-              }
-            }
+            if (configured.ok) configured.value.configuredKeeperNames.forEach(addName)
           }
 
           targetKeeper = selectedOAuthTarget.current?.keeper ?? ''

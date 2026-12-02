@@ -19,7 +19,15 @@ status: reference
 
 ## Canonical Dashboard Read Models
 - `GET /api/v1/dashboard/shell`
-  - overview + runtime shell metadata
+  - overview and runtime shell metadata
+  - Each `groups` row includes `group`, `keeper_count`, and `keepers`. A null `group`
+    means no group is configured. All group names, including `General` and
+    `ungrouped`, are kept as strings.
+- `GET /api/v1/dashboard/keeper-groups`
+  - Returns `groups` in the same format from the current Keeper declarations.
+    `configured_keeper_names` includes every discovered Keeper name, including
+    declarations whose group could not be read. A parsed group is shown even
+    when the declaration still needs instructions before execution.
 - `GET /api/v1/dashboard/project-snapshot`
   - journey / agents / shared project snapshot
   - goal navigator runtime status

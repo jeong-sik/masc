@@ -24,7 +24,7 @@ const received = (ownerKey: string, revision: number | null): ReceivedTurnPrevie
 })
 const keeperNamed = (name: string, activeTurn: KeeperActiveTurn | null): KeeperRosterItem => ({
   name, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
-  activation_mode: 'autonomous', runtime_id: 'rt-1', sandbox_profile: null, company: 'co',
+  activation_mode: 'autonomous', runtime_id: 'rt-1', sandbox_profile: null, group: 'co',
   context_ratio: null, context_tokens: null, context_max: null, context_unavailable_reason: null,
   runtime_blocker_summary: null, last_failure: null, directory_issue: null, turns_24h: null,
   candle_balance_milli: null, portrait_equipment: null, chat_control_token: null, active_turn: activeTurn,

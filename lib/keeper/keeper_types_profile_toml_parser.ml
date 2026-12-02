@@ -355,13 +355,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
   let* microvm_cpus =
     guest_dimension "microvm_cpus" Keeper_microvm_guest_size.cpus_of_int (int_ "microvm_cpus")
   in
-  let group =
-    match str "group" with
-    | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-    | None -> None
-  in
+  let group = normalize_keeper_group (str "group") in
   Ok
     {
       id = None;

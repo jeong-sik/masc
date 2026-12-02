@@ -1,3 +1,4 @@
+import type { KeeperGroupName } from '../lib/keeper-group'
 import type { GoalCriterionReviewProjection } from './goal-criterion-review'
 import type { KeeperActivationMode } from '../lib/keeper-activation-mode'
 import type { GoalProof, Agent, BoardPost, StopCause, ExecutionSignalTruth, EvidenceSourceCore, TrustDisposition } from './core'
@@ -223,6 +224,12 @@ export interface DashboardFleetPressureHealth {
   operator_action_required?: boolean | null
 }
 
+export interface DashboardShellGroup {
+  readonly group: KeeperGroupName
+  readonly keeper_count: number
+  readonly keepers: readonly string[]
+}
+
 export interface DashboardShellResponse {
   generated_at?: string
   status: ServerStatus
@@ -233,6 +240,7 @@ export interface DashboardShellResponse {
     total_runtimes?: number
   }
   configured_keepers?: number
+  groups?: readonly DashboardShellGroup[]
   providers?: Record<string, unknown>
   auth?: DashboardShellAuthSummary | null
   config_resolution?: DashboardConfigResolution | null

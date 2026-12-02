@@ -102,6 +102,8 @@ let ensure_dir = Keeper_fs.ensure_dir
 (* ── TOML parsing, normalizers, merge, discover ──────────────────── *)
 include Keeper_types_profile_toml
 
+let normalize_keeper_group = Keeper_types_profile_defaults.normalize_keeper_group
+
 (* ── JSON workspace-seq helpers ───────────────────────────────────────── *)
 
 let operator_todo_placeholder_marker = "OPERATOR_TODO"
@@ -183,18 +185,31 @@ let name_mismatch_error ~path ~file_name ~keeper_name =
           file_name
     }
 
-let load_keeper_instructions_for_file ~toml_path ~file_name keeper_name defaults =
+type keeper_declaration =
+  { declared_group : string option
+  ; profile_defaults : (keeper_profile_defaults, keeper_toml_load_error) result
+  }
+
+let keeper_declaration_of_profile ~toml_path ~file_name keeper_name defaults =
   if not (String.equal keeper_name file_name)
   then name_mismatch_error ~path:toml_path ~file_name ~keeper_name
-  else load_keeper_instructions ~toml_path keeper_name defaults
+  else
+    Ok
+      { declared_group = defaults.group
+      ; profile_defaults = load_keeper_instructions ~toml_path keeper_name defaults
+      }
+
+let load_keeper_instructions_for_file ~toml_path ~file_name keeper_name defaults =
+  Result.bind
+    (keeper_declaration_of_profile ~toml_path ~file_name keeper_name defaults)
+    (fun declaration -> declaration.profile_defaults)
 
 let materialization_defaults_of_content ~path bytes =
   let file_name = Filename.remove_extension (Filename.basename path) in
   Result.bind (inspect_keeper_toml_content ~path bytes) (fun (name, defaults) ->
     load_keeper_instructions_for_file ~toml_path:path ~file_name name defaults)
 
-let load_keeper_profile_defaults_result_for_base_path ~base_path name :
-    (keeper_profile_defaults, keeper_toml_load_error) result =
+let load_keeper_declaration_for_base_path ~base_path name =
   let keeper_toml_path =
     Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name
   in
@@ -208,17 +223,21 @@ let load_keeper_profile_defaults_result_for_base_path ~base_path name :
       if not (String.equal loaded_name file_name)
       then name_mismatch_error ~path:keeper_toml_path ~file_name ~keeper_name:loaded_name
       else
-        load_keeper_instructions_for_file
+        keeper_declaration_of_profile
           ~toml_path:keeper_toml_path
           ~file_name:name
           loaded_name
           defaults
 
+let load_keeper_profile_defaults_result_for_base_path ~base_path name =
+  Result.bind (load_keeper_declaration_for_base_path ~base_path name)
+    (fun declaration -> declaration.profile_defaults)
+
 type keeper_profile_snapshot =
   { base_path : string
   ; configured_names : string list
-  ; profiles_by_name :
-      (string * (keeper_profile_defaults, keeper_toml_load_error) result) list
+  ; declarations_by_name :
+      (string * (keeper_declaration, keeper_toml_load_error) result) list
   }
 
 let duplicate_claim_error ~name ~first ~others =
@@ -241,7 +260,7 @@ let index_keeper_profile_declarations declarations =
         match discovery with
         | Loaded { keeper_name; defaults } ->
           (match
-             load_keeper_instructions_for_file
+             keeper_declaration_of_profile
                ~toml_path:path
                ~file_name
                keeper_name
@@ -283,8 +302,8 @@ let index_keeper_profile_declarations declarations =
 ;;
 
 let snapshot_configured_keeper_names snapshot = snapshot.configured_names
-let snapshot_profile_defaults snapshot name =
-  match List.assoc_opt name snapshot.profiles_by_name with
+let snapshot_keeper_declaration snapshot name =
+  match List.assoc_opt name snapshot.declarations_by_name with
   | Some result -> result
   | None ->
     declaration_not_found
@@ -293,6 +312,11 @@ let snapshot_profile_defaults snapshot name =
            ~base_path:snapshot.base_path
            name)
       name
+;;
+
+let snapshot_profile_defaults snapshot name =
+  Result.bind (snapshot_keeper_declaration snapshot name)
+    (fun declaration -> declaration.profile_defaults)
 ;;
 
 type declarative_manifest_snapshot =
@@ -711,7 +735,7 @@ let read_keeper_profile_snapshot ~base_path =
           declarations
           |> List.map (fun (_, discovery) -> keeper_toml_discovery_name discovery)
           |> List.sort_uniq String.compare
-      ; profiles_by_name = index_keeper_profile_declarations declarations
+      ; declarations_by_name = index_keeper_profile_declarations declarations
       }
     in
     let holdable =

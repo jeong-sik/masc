@@ -67,7 +67,7 @@ function keeper(name: string, runtimeId: string): KeeperRosterItem {
     activation_mode: 'autonomous',
     runtime_id: runtimeId,
     sandbox_profile: 'microvm',
-    company: 'code',
+    group: 'code',
     context_ratio: 0.4,
     context_tokens: 80_000,
     context_max: 200_000,

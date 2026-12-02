@@ -1,3 +1,4 @@
+import { keeperGroupLabel } from '../../lib/keeper-group'
 /**
  * Left 260px Virtualized Keeper Roster + `+ Create Keeper` (`target=keeper_create`) Schema Drawer.
  */
@@ -249,7 +250,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       ? `⚠ ${actionableDisposition ?? k.health}`
                       : mode === 'attention' && resting
                         ? '⏸ 휴식'
-                        : k.company
+                        : keeperGroupLabel(k.group)
                   return html`
                     <button
                       type="button"

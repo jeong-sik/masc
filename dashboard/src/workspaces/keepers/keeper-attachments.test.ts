@@ -81,7 +81,7 @@ function makeKeeper(): KeeperRosterItem {
     activation_mode: 'active',
     runtime_id: 'openai.gpt-4o',
     sandbox_profile: null,
-    company: 'core',
+    group: 'core',
     context_ratio: 0.25,
     context_tokens: 32000,
     context_max: 128000,

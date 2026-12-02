@@ -114,7 +114,7 @@ function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRost
     activation_mode: 'autonomous',
     runtime_id: 'claude-code',
     sandbox_profile: 'microvm',
-    company: 'code',
+    group: 'code',
     context_ratio: 0.54,
     context_tokens: 108_000,
     context_max: 200_000,
@@ -140,9 +140,9 @@ function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRost
 describe('Keepers Workspace — Pure Contracts & Parsers', () => {
   it('sorts and filters Keeper Roster across Companies, Attention, and 24h Wall modes', () => {
     const items = [
-      makeRosterKeeper({ name: 'zeta-worker', company: 'zeta', turns_24h: 10, health: 'healthy' }),
-      makeRosterKeeper({ name: 'alpha-reviewer', company: 'alpha', turns_24h: 95, health: 'healthy' }),
-      makeRosterKeeper({ name: 'beta-fault', company: 'beta', turns_24h: 3, health: 'failing', runtime_blocker_summary: '429' }),
+      makeRosterKeeper({ name: 'zeta-worker', group: 'zeta', turns_24h: 10, health: 'healthy' }),
+      makeRosterKeeper({ name: 'alpha-reviewer', group: 'alpha', turns_24h: 95, health: 'healthy' }),
+      makeRosterKeeper({ name: 'beta-fault', group: 'beta', turns_24h: 3, health: 'failing', runtime_blocker_summary: '429' }),
     ]
 
     expect(filterAndSortRoster(items, 'companies', '').map((k) => k.name)).toEqual([
@@ -3004,6 +3004,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'crashed', phase: 'crashed', paused: false }))).toBe(false)
     expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'stopped', phase: 'stopped', paused: false }))).toBe(false)
+  })
+
+  it('reads configured Keeper groups and unassigned rows without inventing a group name', () => {
+    const items = decodeKeeperRoster({ keepers: [
+      { name: 'named-general', group: 'General' },
+      { name: 'named-ungrouped', group: 'ungrouped' },
+      { name: 'unassigned', group: null },
+    ] })
+    expect(items.map((item) => item.group)).toEqual(['General', 'ungrouped', null])
   })
 
   it('decodes live numeric release_at, terminal candidate failures, waiting_heads, and KeeperHeader diagnostic banner', () => {

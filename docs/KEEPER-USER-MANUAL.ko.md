@@ -53,7 +53,7 @@ MASC는 출처가 유효한 이전 모델의 이력을 임시로 복원한 뒤, 
 
 ```toml
 [keeper]
-group = "platform"          # 선택적 화면 분류 라벨 (기본값: "ungrouped")
+group = "platform"          # 선택적 그룹 이름
 activation_mode = "autonomous"
 sandbox_profile = "docker"
 mention_targets = ["reviewer", "리뷰어"]
@@ -75,7 +75,7 @@ instructions = """
 | `activation_mode` | — | `manual`: 운영자가 켜기 전에는 꺼져 있습니다. `on_demand`: 서버와 함께 켜지고 메시지·멘션·board 글·예약 같은 이벤트가 올 때만 일합니다. `autonomous`: 서버와 함께 켜지고 스스로도 일합니다 |
 | `instructions` | 11/11 | Keeper 의 프롬프트 전부. 비면 거부됩니다 |
 | `sandbox_profile` | 11/11 | `docker`, `microvm`, `remote_ssh` 중 하나. Keeper 는 그 안에서 돌거나 아예 돌지 않습니다 |
-| `group` | — | Pulse·Keepers·Runtime 화면에서 묶어 보여주는 선택적 배포 중립 라벨 (기본값 `"ungrouped"`) |
+| `group` | — | Pulse·Keepers·Runtime 화면에 표시할 그룹 이름. 생략하면 그룹에 속하지 않습니다. |
 | `mention_targets` | 7/11 | 보드에서 이 Keeper 를 부르는 이름들 |
 | `network_mode` | 6/11 | 샌드박스에서 네트워크가 닿는 범위 |
 | `name` | 5/11 | 파일 이름과 표시 이름이 다를 때 |
@@ -410,14 +410,14 @@ mention_targets = ["reviewer, 리뷰어"]     # 아무도 안 칠 이름 한 개
 
 ```toml
 [keeper]
-group = "platform"   # 선택 항목; 생략하거나 비우면 "ungrouped"
+group = "platform"   # 선택 항목. 생략하거나 비우면 그룹 없음
 ```
 
-`keeper.group` 은 `.masc/config/keepers/<name>.toml` 의 `[keeper]` 아래에 두는
-배포 중립적 문자열입니다. 앞뒤 공백은 제거되며, 생략하거나 비워 두면 서버는
-`"ungrouped"` 로 분류합니다(이름 있는 그룹이 알파벳순으로 먼저 오고 `"ungrouped"` 가
-마지막에 옵니다. TUI 플릿 목록에서는 `keeper.group` 이 없을 때 둘 이상의 Keeper 가
-공유하는 하이픈 접두어로 묶고, 없으면 `"Other"` 로 표시합니다).
+`keeper.group` 은 `.masc/config/keepers/<name>.toml` 의 `[keeper]` 에 두는
+문자열입니다. 서버는 앞뒤 공백을 제거하고, 값이 없거나 공백뿐이면 `null` 을
+보냅니다. 이름이 있는 그룹은 알파벳순으로 정렬되고 그룹이 없는 Keeper 는
+마지막에 표시됩니다. TUI 플릿 목록에서는 그룹이 없는 Keeper 를 공통 이름
+접두어나 `Other` 로 표시합니다.
 
 **펄스(Pulse)**, **키퍼(Keepers, `회사별` 모드)**, **런타임 → 효율·지출** 화면이
 `keeper.group` 으로 Keeper 를 묶고 활동·지출을 집계합니다. 기존 Keeper 는

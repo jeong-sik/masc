@@ -1,3 +1,6 @@
+import { compareKeeperGroupNames } from '../../lib/keeper-group'
+import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import type { KeeperGroupName } from '../../lib/keeper-group'
 /**
  * Pure Pulse domain models, compact human formatters, spend classifier,
  * attention aggregator, company fleet sparklines & multi-keeper handoff extractor.
@@ -27,7 +30,6 @@ import type {
   PulseKeeperRow,
   PulseKpiCard,
   PulseProviderUsageSnapshot,
-  PulseShellGroup,
   PulseShellSnapshot,
   SpendClassification,
 } from './types'
@@ -620,15 +622,6 @@ export function buildAttentionQueue(params: {
   })
 }
 
-export function classifyKeeperCompany(
-  keeperName: string,
-  shellGroupByKeeper: ReadonlyMap<string, string>,
-): string {
-  const fromShell = shellGroupByKeeper.get(keeperName)
-  if (fromShell && fromShell.trim()) return fromShell.trim()
-  return 'General'
-}
-
 /**
  * Builds wall-time anchored 24h `uPlot.AlignedData` (48 half-hour slots) for a group of Keepers.
  * Server `recent_turns.slots` is strictly a 24h rolling pulse (`window_seconds = 86400`),
@@ -696,28 +689,28 @@ export function buildGroupSparklineData(
 
 export function buildCompanyFleetGroups(params: {
   readonly keepers: readonly PulseKeeperRow[]
-  readonly shellGroups: readonly PulseShellGroup[]
+  readonly shellGroups: readonly DashboardShellGroup[]
   readonly window: TimeWindow
   readonly nowSec: number
 }): readonly PulseFleetGroup[] {
   const { keepers, shellGroups, window: win, nowSec } = params
-  const groupByKeeper = new Map<string, string>()
+  const groupByKeeper = new Map<string, KeeperGroupName>()
   for (const g of shellGroups) {
     for (const name of g.keepers) {
       groupByKeeper.set(name, g.group)
     }
   }
 
-  const buckets = new Map<string, PulseKeeperRow[]>()
+  const buckets = new Map<KeeperGroupName | undefined, PulseKeeperRow[]>()
   for (const k of keepers) {
-    const company = classifyKeeperCompany(k.name, groupByKeeper)
-    const list = buckets.get(company) ?? []
+    const group = groupByKeeper.get(k.name)
+    const list = buckets.get(group) ?? []
     list.push(k)
-    buckets.set(company, list)
+    buckets.set(group, list)
   }
 
   const groups: PulseFleetGroup[] = []
-  for (const [company, list] of buckets.entries()) {
+  for (const [group, list] of buckets.entries()) {
     const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
     const { aligned, totalTurns, okTurns, restedTurns, failedTurns } = buildGroupSparklineData(sorted, win, nowSec)
     let activeCount = 0
@@ -734,7 +727,7 @@ export function buildCompanyFleetGroups(params: {
       }
     }
     groups.push({
-      company,
+      group,
       keepers: sorted,
       activeCount,
       failingCount,
@@ -749,10 +742,11 @@ export function buildCompanyFleetGroups(params: {
   }
 
   return groups.sort((a, b) => {
-    if (a.company === 'General' && b.company !== 'General') return 1
-    if (b.company === 'General' && a.company !== 'General') return -1
+    if (typeof a.group !== 'string' || typeof b.group !== 'string') {
+      return compareKeeperGroupNames(a.group, b.group)
+    }
     if (b.activeCount !== a.activeCount) return b.activeCount - a.activeCount
-    return a.company.localeCompare(b.company)
+    return a.group.localeCompare(b.group)
   })
 }
 

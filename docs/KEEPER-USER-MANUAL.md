@@ -59,7 +59,7 @@ non-empty `instructions` is rejected at load by `lib/keeper/keeper_types_profile
 
 ```toml
 [keeper]
-group = "platform"          # optional display/grouping label (default: "ungrouped")
+group = "platform"          # optional group name
 activation_mode = "autonomous"
 sandbox_profile = "docker"
 mention_targets = ["reviewer", "리뷰어"]
@@ -81,7 +81,7 @@ Counted across the eleven Keepers on one live runtime, 2026-08-25:
 | `activation_mode` | — | `manual`: off until an operator starts it. `on_demand`: started with the server, works only when a message, mention, board event or due schedule arrives. `autonomous`: started with the server and also works on its own |
 | `instructions` | 11/11 | The Keeper's own instructions, composed with the shared runtime prompt; rejected if empty |
 | `sandbox_profile` | 11/11 | `docker`, `microvm`, or `remote_ssh`. A Keeper runs in one of them or not at all |
-| `group` | — | Optional deployment-neutral group label for Pulse/Keepers/Runtime grouping (default `"ungrouped"`) |
+| `group` | — | Optional group label for Pulse, Keepers, and Runtime. An omitted value leaves the Keeper unassigned. |
 | `mention_targets` | 7/11 | The names that route a board mention to it |
 | `network_mode` | 6/11 | Network reachability for its sandbox |
 | `name` | 5/11 | Display name when it differs from the filename |
@@ -500,15 +500,14 @@ to a thread the Keeper already joined.
 
 ```toml
 [keeper]
-group = "platform"   # optional; omit or leave blank for "ungrouped"
+group = "platform"   # optional; omit or leave blank to stay unassigned
 ```
 
-`keeper.group` is an optional deployment-neutral string under `[keeper]` in
-`.masc/config/keepers/<name>.toml`. Leading and trailing whitespace is trimmed;
-when omitted or blank, the server groups the Keeper under `"ungrouped"` (named
-groups sort alphabetically with `"ungrouped"` last; in the TUI fleet list,
-Keepers without an explicit `keeper.group` fall back to a shared dash-prefix
-when two or more share one, otherwise `"Other"`).
+`keeper.group` is a string under `[keeper]` in
+`.masc/config/keepers/<name>.toml`. The server trims surrounding whitespace
+and reports an omitted or blank group as `null`. Named groups sort
+alphabetically before the unassigned group. The TUI fleet list still
+displays a shared name prefix or `Other` for unassigned Keepers.
 
 **Pulse**, **Keepers (`Companies` mode)**, and **Runtime → Efficiency & Spend**
 use `keeper.group` to organize fleet rows and roll up activity and spend. For

@@ -4,11 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import {
   KeeperGroupBar,
-  UNGROUPED_LABEL,
+  assignKeeperGroupApi,
   buildKeeperGroupSummaries,
   collapsedGroupNames,
   groupBarCollapsed,
-  normalizeKeeperGroup,
 } from './keeper-group-bar'
 import type { KeeperRosterItem } from './types'
 
@@ -23,7 +22,7 @@ function makeKeeper(overrides: Partial<KeeperRosterItem>): KeeperRosterItem {
     activation_mode: 'autonomous',
     runtime_id: 'claude-code',
     sandbox_profile: 'microvm',
-    company: 'core',
+    group: 'core',
     context_ratio: 0.2,
     context_tokens: 40_000,
     context_max: 200_000,
@@ -68,30 +67,27 @@ describe('KeeperGroupBar', () => {
     resetAuthStateForTests()
   })
 
-  it('normalizes ungrouped sentinels to 미지정 and always sorts 미지정 last', () => {
-    expect(normalizeKeeperGroup('ungrouped')).toBe(UNGROUPED_LABEL)
-    expect(normalizeKeeperGroup('UNGROUPED')).toBe(UNGROUPED_LABEL)
-    expect(normalizeKeeperGroup('General')).toBe(UNGROUPED_LABEL)
-    expect(normalizeKeeperGroup('')).toBe(UNGROUPED_LABEL)
-    expect(normalizeKeeperGroup('   ')).toBe(UNGROUPED_LABEL)
-    expect(normalizeKeeperGroup(null)).toBe(UNGROUPED_LABEL)
-    expect(normalizeKeeperGroup('research')).toBe('research')
-
+  it('keeps named groups distinct from absence and includes configured-only members', () => {
     const keepers: KeeperRosterItem[] = [
-      makeKeeper({ name: 'k-un', company: 'ungrouped', keepalive_running: false }),
-      makeKeeper({ name: 'k-z', company: 'zebra', health: 'unhealthy' }),
-      makeKeeper({ name: 'k-a', company: 'alpha', keepalive_running: true }),
-      makeKeeper({ name: 'k-empty', company: '', last_failure: { cause: 'boom', at_unix: 1 } }),
+      makeKeeper({ name: 'g', group: 'General' }),
+      makeKeeper({ name: 'u', group: 'ungrouped', health: 'unhealthy' }),
+      makeKeeper({ name: 'l', group: '미지정' }),
+      makeKeeper({ name: 'none', group: null, last_failure: { cause: 'boom', at_unix: 1 } }),
     ]
 
-    const summaries = buildKeeperGroupSummaries(keepers, [{ name: 'beta' }, { name: 'ungrouped' }])
-    expect(summaries.map((s) => s.name)).toEqual(['alpha', 'beta', 'zebra', UNGROUPED_LABEL])
-    expect(summaries[0]!.activeCount).toBe(1)
-    expect(summaries[2]!.faultCount).toBe(1)
-    const ungrouped = summaries[summaries.length - 1]!
-    expect(ungrouped.isUngrouped).toBe(true)
-    expect(ungrouped.memberCount).toBe(2)
-    expect(ungrouped.faultCount).toBe(1)
+    const summaries = buildKeeperGroupSummaries(keepers, [
+      { group: 'research', keeper_count: 2, keepers: ['configured-only', 'g'] },
+      { group: null, keeper_count: 1, keepers: ['none'] },
+    ])
+    expect(new Map(summaries.map((row) => [row.group, row.memberCount]))).toEqual(new Map([
+      ['General', 1],
+      ['ungrouped', 1],
+      ['미지정', 1],
+      ['research', 1],
+      [null, 1],
+    ]))
+    expect(summaries.at(-1)).toMatchObject({ group: null, memberCount: 1, faultCount: 1 })
+    expect(summaries.find(({ group }) => group === 'research')?.members).toEqual([])
   })
 
   it('filters by clicking group chips, persists collapse state, and updates keeper.group via CAS /api/v1/config/patch', async () => {
@@ -100,8 +96,12 @@ describe('KeeperGroupBar', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url.includes('/api/v1/dashboard/shell')) {
-          return jsonResponse({ groups: [{ name: 'ops' }, { name: 'ungrouped' }] })
+        if (url === '/api/v1/dashboard/keeper-groups') {
+          return jsonResponse({ configured_keeper_names: ['configured-only', 'sangsu', 'dreamer'], groups: [
+            { group: 'General', keeper_count: 1, keepers: ['configured-only'] },
+            { group: 'ops', keeper_count: 1, keepers: ['sangsu'] },
+            { group: null, keeper_count: 1, keepers: ['dreamer'] },
+          ] })
         }
         if (url.includes('/api/v1/config/schema')) {
           return jsonResponse({
@@ -109,7 +109,10 @@ describe('KeeperGroupBar', () => {
               target: 'keeper:sangsu',
               file_exists: true,
               file_sha256: 'sha-abc-123',
-              categories: [],
+              categories: [{ id: 'keeper', title: 'Keeper', fields: [{
+                table: 'keeper', key: 'group', full_key: 'keeper.group', type: 'string',
+                reload_scope: 'next_turn', writable: true,
+              }] }],
             },
           })
         }
@@ -138,8 +141,8 @@ describe('KeeperGroupBar', () => {
     const onSelectGroup = vi.fn()
     const onGroupAssigned = vi.fn()
     const keepers = [
-      makeKeeper({ name: 'sangsu', company: 'ops' }),
-      makeKeeper({ name: 'dreamer', company: 'ungrouped' }),
+      makeKeeper({ name: 'sangsu', group: 'ops' }),
+      makeKeeper({ name: 'dreamer', group: null }),
     ]
 
     const view = render(
@@ -157,7 +160,10 @@ describe('KeeperGroupBar', () => {
     // Click ops group chip -> filters roster
     const opsBtn = view.getByTestId('kgb-group-ops').querySelector('.kgb-chip-btn') as HTMLButtonElement
     fireEvent.click(opsBtn)
-    expect(onSelectGroup).toHaveBeenCalledWith('ops')
+    expect(onSelectGroup).toHaveBeenCalledWith({ group: 'ops' })
+    fireEvent.click(view.getByTestId('kgb-unassigned').querySelector('.kgb-chip-btn')!)
+    expect(onSelectGroup).toHaveBeenCalledWith({ group: null })
+    await view.findByTestId('kgb-group-General')
 
     // Toggle collapse persists to localStorage
     fireEvent.click(view.getByTestId('kgb-toggle'))
@@ -167,7 +173,7 @@ describe('KeeperGroupBar', () => {
     // Inline "그룹 지정" submits CAS POST /api/v1/config/patch
     fireEvent.click(view.getByTestId('kgb-assign-toggle'))
     const input = view.container.querySelector('#kgb-group-input') as HTMLInputElement
-    fireEvent.input(input, { target: { value: 'research' } })
+    fireEvent.input(input, { target: { value: ' General ' } })
     fireEvent.click(view.getByTestId('kgb-assign-save'))
 
     await waitFor(() => {
@@ -179,26 +185,59 @@ describe('KeeperGroupBar', () => {
       dry_run: false,
       changes: [
         {
-          op: 'set',
+          op: 'set_string',
           table: 'keeper',
           key: 'group',
           full_key: 'keeper.group',
-          value: 'research',
+          value: 'General',
         },
       ],
     })
     expect(patchBodies[0]).not.toHaveProperty('keeper_name')
     expect(onGroupAssigned).toHaveBeenCalledTimes(1)
+    await expect(assignKeeperGroupApi('sangsu', '   ')).resolves.toEqual({ ok: true })
+    expect(patchBodies[1]?.changes).toEqual([
+      { op: 'remove', table: 'keeper', key: 'group', full_key: 'keeper.group' },
+    ])
   })
 
-  it('aborts group assignment without sending patch when schema fetch fails and surfaces shell load errors', async () => {
+  it('refreshes configured-only members while the Shell still shows its previous snapshot', async () => {
+    let groups = [{ group: 'old', keeper_count: 1, keepers: ['deleted'] }]
+    const staleShell = groups
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === '/api/v1/dashboard/keeper-groups'
+        ? jsonResponse({ configured_keeper_names: groups.flatMap((group) => group.keepers), groups })
+        : jsonResponse({ groups: staleShell }))
+    vi.stubGlobal('fetch', fetchMock)
+    const renderBar = (groupsRevision: number) => html`
+      <${KeeperGroupBar}
+        keepers=${[]}
+        groupsRevision=${groupsRevision}
+        selectedGroup=${null}
+        onSelectGroup=${vi.fn()}
+        activeKeeper=${null}
+      />
+    `
+    const view = render(renderBar(0))
+    await view.findByTestId('kgb-group-old')
+    groups = [{ group: 'current', keeper_count: 1, keepers: ['new'] }]
+    view.rerender(renderBar(1))
+    await view.findByTestId('kgb-group-current')
+    expect(view.queryByTestId('kgb-group-old')).toBeNull()
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      '/api/v1/dashboard/keeper-groups',
+      '/api/v1/dashboard/keeper-groups',
+    ])
+  })
+
+  it('aborts group assignment without sending patch when schema fetch fails and surfaces group load errors', async () => {
     const patchCalls = vi.fn()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.includes('/api/v1/dashboard/shell')) {
-          return jsonResponse({ error: 'shell unavailable' }, 503)
+        if (url === '/api/v1/dashboard/keeper-groups') {
+          return jsonResponse({ error: 'group inventory unavailable' }, 503)
         }
         if (url.includes('/api/v1/config/schema')) {
           return jsonResponse({ error: 'schema unavailable' }, 500)
@@ -211,7 +250,7 @@ describe('KeeperGroupBar', () => {
       }),
     )
 
-    const keepers = [makeKeeper({ name: 'sangsu', company: 'General' })]
+    const keepers = [makeKeeper({ name: 'sangsu', group: 'General' })]
     const view = render(
       html`
         <${KeeperGroupBar}
@@ -224,7 +263,7 @@ describe('KeeperGroupBar', () => {
     )
 
     await waitFor(() => {
-      expect(view.getByTestId('kgb-shell-error')).toBeTruthy()
+      expect(view.getByTestId('kgb-groups-error')).toBeTruthy()
     })
 
     fireEvent.click(view.getByTestId('kgb-assign-toggle'))

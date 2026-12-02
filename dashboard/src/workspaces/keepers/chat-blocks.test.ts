@@ -90,7 +90,7 @@ function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRost
     activation_mode: 'autonomous',
     runtime_id: 'claude-code',
     sandbox_profile: 'microvm',
-    company: 'code',
+    group: 'code',
     context_ratio: 0.42,
     context_tokens: 84_000,
     context_max: 200_000,

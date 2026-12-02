@@ -663,10 +663,10 @@ scope), in the dashboard Keeper Settings panel (**소속 조직**), or edit
 via `n` on **4 Keepers** (or the `4 Keepers & Companies` tab in Settings `,`),
 you can set `keeper.group` directly in the creation form.
 
-- Whitespace is trimmed; an absent or blank `group` maps to `"ungrouped"` on
-  the server (in the TUI fleet list, Keepers without an explicit `keeper.group`
-  fall back to a shared dash-prefix when two or more share one, otherwise
-  `"Other"`).
+- The server trims group names and sends `null` for an absent or blank
+  `keeper.group`. In the TUI fleet list, Keepers without an explicit group
+  are shown under a shared dash prefix when at least two share one, or under
+  `"Other"`.
 - **Pulse**, **Keepers (`Companies` mode)**, and **Runtime → Efficiency &
   Spend** group Keepers by this label.
 - `keeper.group` is purely a deployment-neutral display/grouping label; it is

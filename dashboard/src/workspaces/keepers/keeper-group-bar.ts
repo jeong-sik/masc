@@ -1,33 +1,18 @@
-/**
- * Keeper Company / Group Organizer Bar.
- *
- * - Fetches groups from `GET /api/v1/dashboard/shell` alongside live Keepers.
- * - Normalizes ungrouped sentinel (`"ungrouped"`, `null`, `""`) to `"미지정"` and always sorts it last.
- * - Renders collapsible group chips/cards with member / active / fault counts, click-to-filter,
- *   per-group collapse state persisted in `localStorage`, and an inline "그룹 지정" editor
- *   that updates `keeper.group` via CAS `POST /api/v1/config/patch`.
- */
-
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { fetchConfigSchemaApi, postConfigPatchApi } from '../../api/config-schema'
+import { fetchConfigSchemaApi, patchOpForField, postConfigPatchApi } from '../../api/config-schema'
 import { authSession, isSingleUserMember, sessionEpoch } from '../../core/auth'
-import { apiGet } from '../../core/transport'
+import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
+import { compareKeeperGroupNames, keeperGroupLabel, keeperGroupName, type KeeperGroupObservation } from '../../lib/keeper-group'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 import { isAdminLockedForSession } from '../../routes/router'
+import type { DashboardShellGroup } from '../../types/dashboard-execution'
 import type { KeeperRosterItem } from './types'
 
-export const UNGROUPED_LABEL = '미지정'
-
-export interface ShellGroupEntry {
-  readonly name?: string | null
-  readonly id?: string | null
-  readonly keepers?: readonly string[]
-}
+export type KeeperGroupFilter = { readonly group: KeeperGroupObservation } | null
 
 export interface KeeperGroupSummary {
-  readonly name: string
-  readonly isUngrouped: boolean
+  readonly group: KeeperGroupObservation
   readonly memberCount: number
   readonly activeCount: number
   readonly faultCount: number
@@ -36,8 +21,9 @@ export interface KeeperGroupSummary {
 
 export interface KeeperGroupBarProps {
   readonly keepers: readonly KeeperRosterItem[]
-  readonly selectedGroup: string | null
-  readonly onSelectGroup: (group: string | null) => void
+  readonly groupsRevision?: number
+  readonly selectedGroup: KeeperGroupFilter
+  readonly onSelectGroup: (filter: KeeperGroupFilter) => void
   readonly activeKeeper: KeeperRosterItem | null
   readonly onSelectKeeper?: (name: string) => void
   readonly onGroupAssigned?: () => void
@@ -49,24 +35,13 @@ export const groupBarCollapsed = persistentSignal<boolean>({
 })
 
 export const collapsedGroupNames = persistentSignal<readonly string[]>({
-  key: 'masc:keepers:group-collapsed:v1',
+  key: 'masc:keepers:group-collapsed:v2',
   defaultValue: [],
   deserialize: (raw) => {
     const parsed: unknown = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
   },
 })
-
-/** Normalize `"ungrouped"` / `"general"` / `null` / `undefined` / `""` to `"미지정"`. */
-export function normalizeKeeperGroup(raw: string | null | undefined): string {
-  if (typeof raw !== 'string') return UNGROUPED_LABEL
-  const trimmed = raw.trim()
-  const lower = trimmed.toLowerCase()
-  if (!trimmed || lower === 'ungrouped' || lower === 'general' || trimmed === UNGROUPED_LABEL) {
-    return UNGROUPED_LABEL
-  }
-  return trimmed
-}
 
 function isKeeperFaulted(k: KeeperRosterItem): boolean {
   const h = k.health.toLowerCase()
@@ -85,72 +60,47 @@ function isKeeperActive(k: KeeperRosterItem): boolean {
   return k.keepalive_running || k.active_turn !== null
 }
 
-/**
- * Pure: merges shell group declarations with live Keepers, computes counts,
- * and sorts named groups alphabetically with `"미지정"` always last.
- */
+/** Use live rows for observed membership and status, and declarations for Keepers missing from the live roster. */
 export function buildKeeperGroupSummaries(
   keepers: readonly KeeperRosterItem[],
-  shellGroups: readonly ShellGroupEntry[] = [],
+  configuredGroups: readonly DashboardShellGroup[] = [],
 ): readonly KeeperGroupSummary[] {
-  const byGroup = new Map<string, KeeperRosterItem[]>()
+  const byGroup = new Map<KeeperGroupObservation, KeeperRosterItem[]>()
+  const rosterNames = new Set(keepers.map((keeper) => keeper.name))
+  const configuredOnly = new Map<KeeperGroupObservation, number>()
 
-  for (const g of shellGroups) {
-    const rawName = typeof g.name === 'string' ? g.name : typeof g.id === 'string' ? g.id : null
-    if (!rawName) continue
-    const normalized = normalizeKeeperGroup(rawName)
-    if (!byGroup.has(normalized)) {
-      byGroup.set(normalized, [])
+  for (const declaration of configuredGroups) {
+    const missing = declaration.keepers.filter((name) => !rosterNames.has(name)).length
+    if (missing > 0) {
+      configuredOnly.set(declaration.group, missing)
+      byGroup.set(declaration.group, [])
     }
   }
-
   for (const keeper of keepers) {
-    const groupName = normalizeKeeperGroup(keeper.company)
-    const list = byGroup.get(groupName)
-    if (list) list.push(keeper)
-    else byGroup.set(groupName, [keeper])
+    const members = byGroup.get(keeper.group)
+    if (members) members.push(keeper)
+    else byGroup.set(keeper.group, [keeper])
   }
 
   const summaries: KeeperGroupSummary[] = []
-  for (const [name, members] of byGroup.entries()) {
-    const isUngrouped = name === UNGROUPED_LABEL
-    // Omit empty "미지정" unless there are actual ungrouped keepers.
-    if (isUngrouped && members.length === 0) continue
-    let activeCount = 0
-    let faultCount = 0
-    for (const m of members) {
-      if (isKeeperActive(m)) activeCount += 1
-      if (isKeeperFaulted(m)) faultCount += 1
-    }
+  for (const [group, members] of byGroup) {
     summaries.push({
-      name,
-      isUngrouped,
-      memberCount: members.length,
-      activeCount,
-      faultCount,
+      group,
+      memberCount: members.length + (configuredOnly.get(group) ?? 0),
+      activeCount: members.filter(isKeeperActive).length,
+      faultCount: members.filter(isKeeperFaulted).length,
       members,
     })
   }
 
-  summaries.sort((a, b) => {
-    if (a.isUngrouped && !b.isUngrouped) return 1
-    if (!a.isUngrouped && b.isUngrouped) return -1
-    return a.name.localeCompare(b.name, 'ko')
-  })
-
-  return summaries
+  return summaries.sort((a, b) => compareKeeperGroupNames(a.group, b.group))
 }
 
 export async function assignKeeperGroupApi(
   keeperName: string,
   nextGroupRaw: string,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
-  const trimmed = nextGroupRaw.trim()
-  const lower = trimmed.toLowerCase()
-  const value =
-    !trimmed || lower === 'ungrouped' || lower === 'general' || trimmed === UNGROUPED_LABEL
-      ? ''
-      : trimmed
+  const group = keeperGroupName(nextGroupRaw)
 
   const target = `keeper:${keeperName}`
   const schemaRes = await fetchConfigSchemaApi(target)
@@ -162,19 +112,22 @@ export async function assignKeeperGroupApi(
     return { ok: false, message: '설정 체크섬(file_sha256)을 확인할 수 없습니다.' }
   }
 
+  const field = schemaRes.value.categories
+    .flatMap((category) => category.fields)
+    .find((entry) => entry.full_key === 'keeper.group')
+  if (!field?.writable || field.type !== 'string') {
+    return { ok: false, message: '편집 가능한 keeper.group 설정을 확인할 수 없습니다.' }
+  }
+  const change = patchOpForField(field, group, group === null)
+  if (!change) {
+    return { ok: false, message: '그룹 설정 변경을 만들 수 없습니다.' }
+  }
+
   const patchRes = await postConfigPatchApi({
     target,
     expectedSha256,
     dryRun: false,
-    changes: [
-      {
-        op: 'set',
-        table: 'keeper',
-        key: 'group',
-        full_key: 'keeper.group',
-        value,
-      },
-    ],
+    changes: [change],
   })
 
   if (!patchRes.ok) {
@@ -184,14 +137,16 @@ export async function assignKeeperGroupApi(
 }
 
 export function KeeperGroupBar(props: KeeperGroupBarProps) {
-  const { keepers, selectedGroup, onSelectGroup, activeKeeper, onSelectKeeper, onGroupAssigned } = props
+  const {
+    keepers, groupsRevision, selectedGroup, onSelectGroup, activeKeeper, onSelectKeeper, onGroupAssigned,
+  } = props
   const session = authSession.value
   const isSingleUser = isSingleUserMember(session)
   const adminLocked = isAdminLockedForSession('admin', session)
   const epoch = sessionEpoch.value
 
-  const [shellGroups, setShellGroups] = useState<readonly ShellGroupEntry[]>([])
-  const [shellLoadError, setShellLoadError] = useState<string | null>(null)
+  const [configuredGroups, setConfiguredGroups] = useState<readonly DashboardShellGroup[]>([])
+  const [groupsLoadError, setGroupsLoadError] = useState<string | null>(null)
   const [assignOpen, setAssignOpen] = useState(false)
   const [assignDraft, setAssignDraft] = useState('')
   const [assignBusy, setAssignBusy] = useState(false)
@@ -206,43 +161,34 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
   }, [])
 
   useEffect(() => {
-    if (!isSingleUser) {
-      setShellGroups([])
-      setShellLoadError(null)
-      return
-    }
+    setConfiguredGroups([])
+    setGroupsLoadError(null)
+    if (!isSingleUser) return
     const ctrl = new AbortController()
-    void apiGet<{ readonly groups?: readonly ShellGroupEntry[] }>('/api/v1/dashboard/shell', {
-      signal: ctrl.signal,
-    }).then((res) => {
+    void fetchConfiguredKeeperGroups(ctrl.signal).then((res) => {
       if (!mountedRef.current || ctrl.signal.aborted) return
-      if (res.ok && Array.isArray(res.value.groups)) {
-        setShellGroups(res.value.groups)
-        setShellLoadError(null)
-      } else if (!res.ok) {
-        setShellLoadError(res.error.message)
+      if (res.ok) {
+        setConfiguredGroups(res.value.groups)
+        setGroupsLoadError(null)
       } else {
-        setShellLoadError('응답 형식 오류')
+        setGroupsLoadError(res.error.message)
       }
     })
     return () => ctrl.abort()
-  }, [isSingleUser, epoch])
+  }, [isSingleUser, epoch, groupsRevision])
 
   useEffect(() => {
-    if (activeKeeper) {
-      const normalized = normalizeKeeperGroup(activeKeeper.company)
-      setAssignDraft(normalized === UNGROUPED_LABEL ? '' : normalized)
-    }
+    setAssignDraft(activeKeeper?.group ?? '')
     setAssignStatus(null)
-  }, [activeKeeper?.name, activeKeeper?.company])
+  }, [activeKeeper?.name, activeKeeper?.group])
 
   const summaries = useMemo(
-    () => buildKeeperGroupSummaries(keepers, shellGroups),
-    [keepers, shellGroups],
+    () => buildKeeperGroupSummaries(keepers, configuredGroups),
+    [keepers, configuredGroups],
   )
 
   const autocompleteGroups = useMemo(
-    () => summaries.filter((g) => !g.isUngrouped).map((g) => g.name),
+    () => summaries.flatMap(({ group }) => typeof group === 'string' ? [group] : []),
     [summaries],
   )
 
@@ -271,7 +217,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
       }
       setAssignStatus({
         tone: 'ok',
-        text: `${activeKeeper.name} → ${normalizeKeeperGroup(assignDraft)} 저장됨`,
+        text: `${activeKeeper.name} → ${keeperGroupLabel(keeperGroupName(assignDraft))} 저장됨`,
       })
       setAssignOpen(false)
       onGroupAssigned?.()
@@ -307,19 +253,19 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
               onClick=${() => onSelectGroup(null)}
               title="그룹 필터 해제"
             >
-              필터: ${selectedGroup} ✕
+              필터: ${keeperGroupLabel(selectedGroup.group)} ✕
             </button>
           `}
         </div>
 
         <div class="kgb-head-actions">
-          ${shellLoadError && html`
+          ${groupsLoadError && html`
             <span
               class="kp-pill"
               data-tone="warn"
               role="status"
-              data-testid="kgb-shell-error"
-              title=${`그룹 목록 조회 실패: ${shellLoadError}`}
+              data-testid="kgb-groups-error"
+              title=${`그룹 목록 조회 실패: ${groupsLoadError}`}
             >
               그룹 목록 일부 미반영
             </span>
@@ -358,7 +304,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
             type="text"
             list="kgb-group-datalist"
             class="kp-input kgb-assign-input"
-            placeholder="그룹명 입력 (비우면 미지정)…"
+            placeholder="그룹명 입력 (비우면 그룹 해제)…"
             value=${assignDraft}
             onInput=${(e: Event) => setAssignDraft((e.currentTarget as HTMLInputElement).value)}
           />
@@ -384,28 +330,31 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
             onClick=${() => onSelectGroup(null)}
           >
             <span class="kgb-chip-name">전체</span>
-            <span class="mono tnum kgb-chip-stat">${keepers.length}</span>
+            <span class="mono tnum kgb-chip-stat">${summaries.reduce((count, group) => count + group.memberCount, 0)}</span>
           </button>
 
           ${summaries.map((group) => {
-            const isSelected = selectedGroup === group.name
-            const isCardCollapsed = collapsedSet.has(group.name)
+            const name = keeperGroupLabel(group.group)
+            const isSelected = selectedGroup !== null && selectedGroup.group === group.group
+            const key = group.group === undefined ? 'kgb-unobserved'
+              : group.group === null ? 'kgb-unassigned' : `kgb-group-${group.group}`
+            const isCardCollapsed = collapsedSet.has(key)
             return html`
               <div
-                key=${group.name}
+                key=${key}
                 role="listitem"
                 class=${`kgb-chip-card ${isSelected ? 'is-selected' : ''}`.trim()}
-                data-testid=${`kgb-group-${group.isUngrouped ? 'ungrouped' : group.name}`}
+                data-testid=${key}
               >
                 <div class="kgb-chip-row">
                   <button
                     type="button"
                     class="kgb-chip-btn"
                     aria-pressed=${isSelected ? 'true' : 'false'}
-                    onClick=${() => onSelectGroup(isSelected ? null : group.name)}
-                    title=${`${group.name} (${group.memberCount}명 · 활성 ${group.activeCount} · 오류 ${group.faultCount})`}
+                    onClick=${() => onSelectGroup(isSelected ? null : { group: group.group })}
+                    title=${`${name} (${group.memberCount}명 · 활성 ${group.activeCount} · 오류 ${group.faultCount})`}
                   >
-                    <span class="kgb-chip-name">${group.name}</span>
+                    <span class="kgb-chip-name">${name}</span>
                     <span class="mono tnum kgb-chip-stat">${group.memberCount}</span>
                     ${group.activeCount > 0 && html`
                       <span class="mono tnum kgb-chip-active" title="활성 Keeper">●${group.activeCount}</span>
@@ -418,9 +367,9 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
                     <button
                       type="button"
                       class="kgb-chip-expand"
-                      aria-label=${`${group.name} 멤버 ${isCardCollapsed ? '펼치기' : '접기'}`}
+                      aria-label=${`${name} 멤버 ${isCardCollapsed ? '펼치기' : '접기'}`}
                       aria-expanded=${!isCardCollapsed ? 'true' : 'false'}
-                      onClick=${() => toggleGroupCard(group.name)}
+                      onClick=${() => toggleGroupCard(key)}
                     >
                       ${isCardCollapsed ? '▸' : '▾'}
                     </button>

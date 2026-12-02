@@ -273,7 +273,8 @@ let test_wire_fleet () =
         },
         "groups": [
           { "group": "review", "keeper_count": 2, "keepers": ["review-alpha", "review-beta"] },
-          { "group": "wkbl", "keeper_count": 1, "keepers": ["wkbl-growth"] }
+          { "group": "wkbl", "keeper_count": 1, "keepers": ["wkbl-growth"] },
+          { "group": null, "keeper_count": 1, "keepers": ["unassigned"] }
         ]
       }|}
   in
@@ -281,7 +282,9 @@ let test_wire_fleet () =
   Alcotest.(check int) "shell counts.keepers" 4 shell.counts.keepers;
   Alcotest.(check (option int)) "scorecard tasks_done_24h" (Some 14)
     (Observed.to_option shell.scorecard_24h.tasks_done_24h);
-  Alcotest.(check int) "shell groups" 2 (List.length shell.groups);
+  Alcotest.(check (list (option string))) "shell group identities"
+    [ Some "review"; Some "wkbl"; None ]
+    (List.map (fun (row : Wire_fleet.shell_group) -> row.group) shell.groups);
   (* Roster + company grouping *)
   let roster_json =
     parse_json

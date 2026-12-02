@@ -1,3 +1,11 @@
+(* Pure lifecycle rules (claim admission, agent transitions, operator cancel,
+   verdict provenance/matching, and rejection focus) are proved in
+   proofs/task_lifecycle/TaskLifecycleLaws.v and extracted to
+   Workspace_task_lifecycle_laws. This module owns string trimming/emptiness
+   normalization and total constructor bijections with Masc_domain types. *)
+
+module Laws = Workspace_task_lifecycle_laws
+
 type invalid =
   | Verification_submission_required
   | Verification_pending_verdict
@@ -16,35 +24,6 @@ type decision =
   ; set_current : string option
   }
 
-let option_of_non_empty value = if String.equal value "" then None else Some value
-let ok ?set_current new_status = Ok { new_status; set_current }
-
-let done_status ~assignee ~now ~notes =
-  Masc_domain.Done
-    { assignee; completed_at = now; notes = option_of_non_empty notes }
-;;
-
-let cancelled_status ~agent_name ~now ~(reason : string option) =
-  Masc_domain.Cancelled { cancelled_by = agent_name; cancelled_at = now; reason }
-;;
-
-let decide_operator_cancel ~operator_id ~task_status ~now ~reason =
-  match task_status with
-  | Masc_domain.Cancelled _ -> ok task_status
-  | Masc_domain.Done _ -> Error Invalid_transition
-  | Masc_domain.Todo
-  | Masc_domain.Claimed _
-  | Masc_domain.InProgress _
-  | Masc_domain.AwaitingVerification _ ->
-    let reason =
-      Option.bind reason (fun reason ->
-        match String.trim reason with
-        | "" -> None
-        | trimmed -> Some trimmed)
-    in
-    ok (cancelled_status ~agent_name:operator_id ~now ~reason)
-;;
-
 type claim_resolution =
   | Worker_claim of Masc_domain.task_status
   | Self_owned
@@ -52,28 +31,100 @@ type claim_resolution =
   | Held_terminal of Masc_domain.task_status
   | Held_pending_verdict of { verification_id : string }
 
-let resolve_claim_status ~same_actor ~agent_name ~now task_status =
-  match Masc_domain.task_claim_decision_for_status task_status with
-  | Masc_domain.Claim_available ->
-    Worker_claim (Masc_domain.Claimed { assignee = agent_name; claimed_at = now })
-  | Masc_domain.Claim_unavailable
-      (Masc_domain.Claim_block_pending_verdict { verification_id }) ->
-    Held_pending_verdict { verification_id }
-  | Masc_domain.Claim_unavailable (Masc_domain.Claim_block_not_todo task_status) ->
-    (match task_status with
-     | Masc_domain.Claimed { assignee; _ }
-     | Masc_domain.InProgress { assignee; _ } ->
-       if same_actor assignee then Self_owned else Held_by_other assignee
-     | Masc_domain.Done _ | Masc_domain.Cancelled _ -> Held_terminal task_status
-     | Masc_domain.Todo | Masc_domain.AwaitingVerification _ ->
-       (* These constructors are not produced by the status-level decision for
-          this branch. Keep the match exhaustive so a future status addition
-          cannot silently widen claim admission. *)
-       Held_terminal task_status)
+type verdict_decision =
+  { decision : decision
+  ; authority : Masc_domain.completion_authority
+  ; producer : string
+  ; verification_id : string
+  }
+
+let option_of_non_empty value = if String.equal value "" then None else Some value
+
+let trim_non_empty = function
+  | None -> None
+  | Some value ->
+    (match String.trim value with
+     | "" -> None
+     | trimmed -> Some trimmed)
+;;
+
+let status_to_laws : Masc_domain.task_status -> (string, string, string, string) Laws.status =
+  function
+  | Masc_domain.Todo -> Laws.Todo
+  | Masc_domain.Claimed { assignee; claimed_at } -> Laws.Claimed (assignee, claimed_at)
+  | Masc_domain.InProgress { assignee; started_at } -> Laws.InProgress (assignee, started_at)
+  | Masc_domain.AwaitingVerification { assignee; started_at; submitted_at; verification_id } ->
+    Laws.AwaitingVerification (assignee, started_at, submitted_at, verification_id)
+  | Masc_domain.Done { assignee; completed_at; notes } ->
+    Laws.Done (assignee, completed_at, notes)
+  | Masc_domain.Cancelled { cancelled_by; cancelled_at; reason } ->
+    Laws.Cancelled (cancelled_by, cancelled_at, reason)
+;;
+
+let status_of_laws : (string, string, string, string) Laws.status -> Masc_domain.task_status =
+  function
+  | Laws.Todo -> Masc_domain.Todo
+  | Laws.Claimed (assignee, claimed_at) -> Masc_domain.Claimed { assignee; claimed_at }
+  | Laws.InProgress (assignee, started_at) -> Masc_domain.InProgress { assignee; started_at }
+  | Laws.AwaitingVerification (assignee, started_at, submitted_at, verification_id) ->
+    Masc_domain.AwaitingVerification { assignee; started_at; submitted_at; verification_id }
+  | Laws.Done (assignee, completed_at, notes) ->
+    Masc_domain.Done { assignee; completed_at; notes }
+  | Laws.Cancelled (cancelled_by, cancelled_at, reason) ->
+    Masc_domain.Cancelled { cancelled_by; cancelled_at; reason }
+;;
+
+let action_to_laws : Masc_domain.task_action -> Laws.action = function
+  | Masc_domain.Claim -> Laws.Claim
+  | Masc_domain.Start -> Laws.Start
+  | Masc_domain.Done_action -> Laws.Done_action
+  | Masc_domain.Cancel -> Laws.Cancel
+  | Masc_domain.Release -> Laws.Release
+  | Masc_domain.Submit_for_verification -> Laws.Submit_for_verification
+;;
+
+let invalid_of_laws : string Laws.invalid -> invalid = function
+  | Laws.Verification_submission_required -> Verification_submission_required
+  | Laws.Verification_pending_verdict -> Verification_pending_verdict
+  | Laws.Current_owner_required current_assignee ->
+    Current_owner_required { current_assignee }
+  | Laws.Claim_required -> Claim_required
+  | Laws.Invalid_transition -> Invalid_transition
+;;
+
+let verdict_invalid_of_laws : string Laws.verdict_invalid -> verdict_invalid = function
+  | Laws.Verdict_authority_identity_required -> Verdict_authority_identity_required
+  | Laws.Verdict_rejection_reason_required -> Verdict_rejection_reason_required
+  | Laws.Verification_id_mismatch (expected, actual) ->
+    Verification_id_mismatch { expected; actual }
+  | Laws.Not_awaiting_verdict -> Not_awaiting_verdict
+;;
+
+let decision_of_laws (d : (string, string, string, string, string) Laws.decision) : decision =
+  { new_status = status_of_laws d.new_status; set_current = d.set_current }
+;;
+
+let outcome_to_result ~ok ~err = function
+  | Laws.Ok_out v -> Ok (ok v)
+  | Laws.Err_out e -> Error (err e)
+;;
+
+let decide_operator_cancel ~operator_id ~task_status ~now ~reason =
+  Laws.decide_operator_cancel
+    operator_id
+    (status_to_laws task_status)
+    now
+    (trim_non_empty reason)
+  |> outcome_to_result ~ok:decision_of_laws ~err:invalid_of_laws
 ;;
 
 let resolve_claim ~same_actor ~agent_name ~now (task : Masc_domain.task) =
-  resolve_claim_status ~same_actor ~agent_name ~now task.task_status
+  match Laws.resolve_claim same_actor agent_name now (status_to_laws task.task_status) with
+  | Laws.Worker_claim st -> Worker_claim (status_of_laws st)
+  | Laws.Self_owned -> Self_owned
+  | Laws.Held_by_other holder -> Held_by_other holder
+  | Laws.Held_terminal st -> Held_terminal (status_of_laws st)
+  | Laws.Held_pending_verdict verification_id -> Held_pending_verdict { verification_id }
 ;;
 
 let decide
@@ -84,148 +135,27 @@ let decide
       ~task_status
       ~action
       ~now
-      ~notes
+      ~notes:_
       ~reason
   =
-  match action, task_status with
-  | Masc_domain.Claim, task_status ->
-    (match
-       resolve_claim_status ~same_actor:same_agent ~agent_name ~now task_status
-     with
-     | Worker_claim claimed_status -> ok ~set_current:task_id claimed_status
-     | Self_owned -> ok task_status
-     | Held_terminal (Masc_domain.Done _ as done_status) -> ok done_status
-     | Held_pending_verdict _ -> Error Verification_pending_verdict
-     | Held_by_other current_assignee ->
-       Error (Current_owner_required { current_assignee })
-     | Held_terminal
-         ( Masc_domain.Todo
-         | Masc_domain.Claimed _
-         | Masc_domain.InProgress _
-         | Masc_domain.AwaitingVerification _
-         | Masc_domain.Cancelled _ ) ->
-       Error Invalid_transition)
-  | Masc_domain.Start, Masc_domain.Claimed { assignee; _ } ->
-    if same_agent assignee
-    then
-      ok
-        ~set_current:task_id
-        (Masc_domain.InProgress { assignee; started_at = now })
-    else Error (Current_owner_required { current_assignee = assignee })
-  | Masc_domain.Start, Masc_domain.InProgress { assignee; _ } ->
-    if same_agent assignee then ok task_status
-    else Error (Current_owner_required { current_assignee = assignee })
-  | Masc_domain.Start, Masc_domain.Done _ -> ok task_status
-  | ( Masc_domain.Start
-    , (Masc_domain.Todo | Masc_domain.AwaitingVerification _ | Masc_domain.Cancelled _) ) ->
-    Error Invalid_transition
-  | ( Masc_domain.Done_action
-    , ( Masc_domain.Claimed { assignee; _ }
-      | Masc_domain.InProgress { assignee; _ } ) ) ->
-    if not (same_agent assignee)
-    then Error (Current_owner_required { current_assignee = assignee })
-    else Error Verification_submission_required
-  | Masc_domain.Done_action, Masc_domain.Done _ -> ok task_status
-  | ( Masc_domain.Done_action
-    , ( Masc_domain.Todo
-      | Masc_domain.AwaitingVerification _
-      | Masc_domain.Cancelled _ ) ) ->
-    Error Invalid_transition
-  | Masc_domain.Cancel, Masc_domain.Cancelled _ -> ok task_status
-  | Masc_domain.Cancel, Masc_domain.Todo -> ok (cancelled_status ~agent_name ~now ~reason)
-  (* The holder stops its own work outright: giving up work you hold needs
-     nobody's permission. A pending submission is the
-     producer's own, so withdrawing it ends the same way. *)
-  | ( Masc_domain.Cancel
-    , ( Masc_domain.Claimed { assignee; _ }
-      | Masc_domain.InProgress { assignee; _ }
-      | Masc_domain.AwaitingVerification { assignee; _ } ) ) ->
-    if not (same_agent assignee)
-    then Error (Current_owner_required { current_assignee = assignee })
-    else ok (cancelled_status ~agent_name ~now ~reason)
-  | Masc_domain.Cancel, Masc_domain.Done _ -> Error Invalid_transition
-  | ( Masc_domain.Release
-    , (Masc_domain.Claimed { assignee; _ } | Masc_domain.InProgress { assignee; _}) ) ->
-    if same_agent assignee then ok Masc_domain.Todo
-    else Error (Current_owner_required { current_assignee = assignee })
-  | Masc_domain.Release, Masc_domain.AwaitingVerification { assignee; _ } ->
-    if same_agent assignee then Error Invalid_transition
-    else Error (Current_owner_required { current_assignee = assignee })
-  | Masc_domain.Release, Masc_domain.Todo -> ok task_status
-  | ( Masc_domain.Release
-    , (Masc_domain.Done _ | Masc_domain.Cancelled _) ) ->
-    Error Invalid_transition
-  | ( Masc_domain.Submit_for_verification
-    , Masc_domain.Claimed { assignee; claimed_at } ) ->
-    if same_agent assignee
-    then
-      ok
-        (Masc_domain.AwaitingVerification
-           { assignee
-           ; started_at = claimed_at
-           ; submitted_at = now
-           ; verification_id = new_verification_id ()
-           })
-    else Error (Current_owner_required { current_assignee = assignee })
-  | ( Masc_domain.Submit_for_verification
-    , Masc_domain.InProgress { assignee; started_at } ) ->
-    if same_agent assignee
-    then
-      ok
-        (Masc_domain.AwaitingVerification
-           { assignee
-           ; started_at
-           ; submitted_at = now
-           ; verification_id = new_verification_id ()
-           })
-    else Error (Current_owner_required { current_assignee = assignee })
-  (* Resubmission supersedes the pending obligation instead of replacing the
-     task. Refusing it left [Cancel] as the assignee's only move out of
-     [AwaitingVerification], and the live backlog shows what that cost: 16
-     refusals of this exact transition, and 10 cancellations whose stated reason
-     was the deliverable itself.
-
-     A fresh [verification_id] is what makes it safe. A verdict computed against
-     the superseded request carries the old id and is refused by
-     {!decide_verdict} with [Verification_id_mismatch], so an in-flight judge
-     cannot land on evidence it never read. [started_at] is preserved: the work
-     began once, whatever the submission count. *)
-  | ( Masc_domain.Submit_for_verification
-    , Masc_domain.AwaitingVerification { assignee; started_at; _ } ) ->
-    if same_agent assignee
-    then
-      ok
-        (Masc_domain.AwaitingVerification
-           { assignee
-           ; started_at
-           ; submitted_at = now
-           ; verification_id = new_verification_id ()
-           })
-    else Error (Current_owner_required { current_assignee = assignee })
-  | Masc_domain.Submit_for_verification, Masc_domain.Todo -> Error Claim_required
-  | ( Masc_domain.Submit_for_verification
-    , (Masc_domain.Done _ | Masc_domain.Cancelled _) ) ->
-    Error Invalid_transition
+  Laws.decide
+    new_verification_id
+    same_agent
+    agent_name
+    task_id
+    (status_to_laws task_status)
+    (action_to_laws action)
+    now
+    reason
+  |> outcome_to_result ~ok:decision_of_laws ~err:invalid_of_laws
 ;;
 
-(** A verdict decision plus the typed authority provenance its caller must
-    record. Keeping the sum here prevents a system-LLM or HITL authority from
-    being reconstructed later from a free-form Keeper/verifier string. The
-    producer and verification id come from the same awaiting snapshot. *)
-type verdict_decision =
-  { decision : decision
-  ; authority : Masc_domain.completion_authority
-  ; producer : string
-  ; verification_id : string
-  }
+let verdict_to_laws : Masc_domain.completion_verdict -> Laws.verdict_input = function
+  | Masc_domain.Verdict_approved -> Laws.Verdict_approved
+  | Masc_domain.Verdict_rejected { reason } ->
+    Laws.Verdict_rejected (not (String.equal (String.trim reason) ""))
+;;
 
-(** Terminal verdict on an [AwaitingVerification] obligation.
-
-    Deliberately not an arm of {!decide}: a verdict is not an agent action. The
-    [authority] parameter carries provenance from an authenticated operator or
-    typed system-LLM judge boundary. The sum keeps verdicts out of the Keeper
-    action FSM;
-    authentication remains the caller's responsibility. *)
 let decide_verdict
       ~(authority : Masc_domain.completion_authority)
       ~(verdict : Masc_domain.completion_verdict)
@@ -235,72 +165,36 @@ let decide_verdict
       ~now
       ~notes
   =
-  let provenance ~producer ~verification_id decision =
-    if not (Masc_domain.completion_authority_has_identity authority)
-    then Error Verdict_authority_identity_required
-    else
-      Ok
-        { decision
-        ; authority
-        ; producer
-        ; verification_id
-        }
-  in
-  match task_status with
-  | Masc_domain.AwaitingVerification
-      { assignee; started_at; verification_id = actual_verification_id; _ } ->
-    if not (String.equal expected_verification_id actual_verification_id)
-    then
-      Error
-        (Verification_id_mismatch
-           { expected = expected_verification_id; actual = actual_verification_id })
-    else
-      (match verdict with
-       | Masc_domain.Verdict_approved ->
-         provenance
-           ~producer:assignee
-           ~verification_id:actual_verification_id
-           { new_status = done_status ~assignee ~now ~notes
-           ; set_current = None
-           }
-       | Masc_domain.Verdict_rejected { reason } ->
-         if String.equal (String.trim reason) ""
-         then Error Verdict_rejection_reason_required
-         else
-           provenance
-             ~producer:assignee
-             ~verification_id:actual_verification_id
-             { new_status = Masc_domain.InProgress { assignee; started_at }
-             ; set_current = Some task_id
-             })
-  | Masc_domain.Todo
-  | Masc_domain.Claimed _
-  | Masc_domain.InProgress _
-  | Masc_domain.Done _
-  | Masc_domain.Cancelled _ -> Error Not_awaiting_verdict
-;;
-
-let holds_active ~producer ~tasks task_id =
-  List.exists
-    (fun (task : Masc_domain.task) ->
-       String.equal task.id task_id
-       &&
-       match task.task_status with
-       | Masc_domain.Claimed { assignee; _ } | Masc_domain.InProgress { assignee; _ } ->
-         String.equal assignee producer
-       | Masc_domain.Todo
-       | Masc_domain.AwaitingVerification _
-       | Masc_domain.Done _
-       | Masc_domain.Cancelled _ -> false)
-    tasks
+  Laws.decide_verdict
+    (Masc_domain.completion_authority_has_identity authority)
+    String.equal
+    (verdict_to_laws verdict)
+    task_id
+    expected_verification_id
+    (status_to_laws task_status)
+    now
+    (option_of_non_empty notes)
+  |> outcome_to_result
+       ~ok:(fun (vd : (string, string, string, string, string) Laws.verdict_outcome) ->
+         { decision = decision_of_laws vd.vd_decision
+         ; authority
+         ; producer = vd.vd_producer
+         ; verification_id = vd.vd_verification_id
+         })
+       ~err:verdict_invalid_of_laws
 ;;
 
 let focus_after_rejection ~producer ~rejected_task ~current_task ~tasks =
-  match current_task with
-  | Some other
-    when (not (String.equal other rejected_task)) && holds_active ~producer ~tasks other ->
-    other
-  | Some _ | None -> rejected_task
+  let projected =
+    List.map (fun (task : Masc_domain.task) -> (task.id, status_to_laws task.task_status)) tasks
+  in
+  Laws.focus_after_rejection
+    String.equal
+    String.equal
+    producer
+    rejected_task
+    current_task
+    projected
 ;;
 
 let valid_next_actions ~same_agent ~task_status =
@@ -322,12 +216,7 @@ let valid_next_actions ~same_agent ~task_status =
        on a Task you already hold, Start on one already started, Release on a
        Todo, Cancel on a Cancelled one -- is not a next action. It is accepted
        so a repeat is idempotent rather than an error, which is a different
-       question from "what can you do from here".
-
-       Listing them told a Keeper that a Done Task's next actions were
-       [claim;start;done], all three of which return it unchanged. The Goal
-       surface answers the same question the same way as of #27464: its
-       available-actions list carries [Move_to] and drops [Already]. *)
+       question from "what can you do from here". *)
     | Ok { new_status; _ } -> new_status <> task_status
     | Error _ -> false
   in

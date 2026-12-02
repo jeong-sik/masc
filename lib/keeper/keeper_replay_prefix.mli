@@ -38,7 +38,7 @@ val history_only : projection -> projection
     separate prompt surface; this view is only for their history projection.
     Agent Core checkpoint restoration must retain the full projection. *)
 
-(** Split [messages] after an exact structural [prefix]. *)
+(** Split [messages] after an exact structural [prefix], preserving JSON float bits. *)
 val split :
   prefix:Agent_core.Types.message list ->
   Agent_core.Types.message list ->

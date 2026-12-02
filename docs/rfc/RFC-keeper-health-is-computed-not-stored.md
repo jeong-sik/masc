@@ -343,3 +343,28 @@ Native Stack 하나로 만들어요. 맨 위 PR 하나로 같이 병합해요.
 3. 다섯 곳(3.4)의 구분이 정말 필요한가요? 이 RFC 는 동작을 그대로 옮기기만 해요.
    - TOML 재적용을 예로 들어요. 설정 오류로 실패하는 Keeper 는 고친 TOML 을 받아야 회복할 수 있어요.
    - 그런데 지금은 실패 중이라는 이유로 재적용을 건너뛰어요.
+
+## 8. 구현에서 정한 것
+
+구현은 1층 #56606 과 그 위 2~4층이에요. 아래는 위 절과 다르게 정했거나 위 절에 없던 것이에요.
+
+| 항목 | 정한 것 | 이유 |
+|---|---|---|
+| `Fiber_unresolved` | 원인 칸에 그대로 둬요. 실패 관측이 아니라서 건강을 `failing` 으로 만들지 않아요. | supervisor 가 미리 적어 둔 이 값을 읽어요(`keeper_supervisor_launch.ml:338`). fiber 가 끝난 뒤에는 phase 가 건강을 정해요. |
+| `last_failure` | 하나만 보여요. turn 원인이 있으면 그것을, 없으면 heartbeat 실패를 보여요. | 클라이언트가 읽는 wire 모양을 바꾸지 않아요. |
+| 채팅 lane 의 provider rest | 날짜가 정해진 quota 거절과 바쁜 공유 seat 는 두 lane 모두 실패로 세지 않아요(`rest_of_turn_failure`). | 규칙이 자율 lane 에만 있으면 같은 거절이 채팅에서만 실패로 세져요. |
+| 재시작 뒤 이어받은 실패 수 | store 에 남은 실패 수가 있으면 turn 이 한 번 성공할 때까지 `failing` 이에요. 시작 시각은 `None` 이에요. | 전에는 `healthy` 이면서 `last_failure` 에 실패 수가 보였어요. 같은 사실을 두 값이 다르게 말했어요. |
+| Running → Stopped | 예전에 `Failing` 이던 상태에서 drain 이 끝나고 stop 을 받으면 이제 Stopped 로 가요. | 예전 전이 규칙은 `Failing → Stopped` 를 막았어요. 운영자 stop 을 따르는 쪽으로 바뀌어요. |
+| composite snapshot | `measurement`, `invariants.event_priority_monotone`, `phase_diagnosis.conditions` 의 세 키를 지워요. 대시보드 schema 도 같은 stack 에서 맞춰요. | 값을 만드는 곳이 없어요(1.6). 세 조건은 상태 머신에서 사라져요. |
+| `Precondition_violation` | 남겨요. | `keeper_supervisor_launch.ml:215` 의 `supervisor_lane_fork` 가 아직 만들어요. |
+| `KeeperStateMachine_TTrace_*` | 저장소에는 없었어요. ignore 규칙만 지워요. | TLC 가 로컬에 남긴 파일이라 git 이 추적하지 않았어요. |
+| `keeper_invariant_check` | 남겨요. 지운 조건과 event 만 뺐어요. | 열린 질문 2 예요. |
+
+Rocq 쪽 결과예요.
+
+- `proofs/keeper_state_machine` 정리는 13개예요. `failure_observations_never_pause_stop_or_kill` 을 지웠고, 나머지는 3.5 표대로 고쳤어요.
+- 변이 넷은 모두 coqc 가 거절했어요.
+  - `derive_phase` 가 pause 를 무시한다.
+  - Crashed → Running 을 허용한다.
+  - fiber 시작이 pause 를 지운다.
+  - Crashed → Stopped 를 허용한다.

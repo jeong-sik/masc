@@ -27683,6 +27683,91 @@ let test_uncached_knowledge_jumps () =
              String.equal u ("https://example.com/" ^ far.id)
          | _ -> false)
        (Cmd.flatten open_url_cmds));
+  (* [M] media viewer inspects the uncached target post + thread comment images,
+     not the feed list selection's images (both with feed loaded and absent). *)
+  let mk_img_att id url : Wire_attachment.t =
+    {
+      id;
+      attachment_id = id;
+      sha256 = None;
+      url;
+      mime_type = "image/png";
+      kind = Wire_attachment.Kind_image;
+      bytes = 1024;
+      width = Some 640;
+      height = Some 480;
+      filename = Some (id ^ ".png");
+      origin = Some "upload";
+      retention = Some "persistent";
+    }
+  in
+  let listed_img_url = "/api/v1/attachments/att_listed_img" in
+  let far_post_img_url = "/api/v1/attachments/att_far_post" in
+  let far_comment_img_url = "/api/v1/attachments/att_far_comment" in
+  let listed_with_img =
+    { listed with attachments = [ mk_img_att "att_listed_img" listed_img_url ] }
+  in
+  let far_with_img =
+    { far with attachments = [ mk_img_att "att_far_post" far_post_img_url ] }
+  in
+  let comment_with_img =
+    {
+      long_comment with
+      attachments = [ mk_img_att "att_far_comment" far_comment_img_url ];
+    }
+  in
+  let feed_with_img =
+    Observed.known ~observed_at:t0
+      {
+        Wire_knowledge.posts = [ listed_with_img ];
+        count = 1;
+        sort_by = "recent";
+        signal_only = true;
+      }
+  in
+  let check_media_targets ~label (m_target : Model.t) =
+    let m_media, media_cmds =
+      Update.step ~now:t0 m_target (Msg.Key_event (char_key "M"))
+    in
+    Alcotest.(check bool) (label ^ ": opens Media_viewer overlay") true
+      (Option.equal Nav.equal_overlay m_media.nav.overlay
+         (Some (Nav.System_gate Nav.Media_viewer)));
+    let inspected_paths =
+      match m_media.image_inspector with
+      | Some insp ->
+          List.map (fun (img : Wire_fleet.retained_image) -> img.media_path)
+            insp.images
+      | None -> []
+    in
+    Alcotest.(check (list string))
+      (label ^ ": inspects uncached post + thread comment images")
+      [ far_post_img_url; far_comment_img_url ]
+      inspected_paths;
+    let fetched_urls =
+      List.filter_map
+        (function
+          | Cmd.Fetch_inspector_image { url; format_png = true; _ } -> Some url
+          | _ -> None)
+        (Cmd.flatten media_cmds)
+    in
+    Alcotest.(check (list string))
+      (label ^ ": emits Fetch_inspector_image for uncached target's active attachment")
+      [ far_comment_img_url ] fetched_urls
+  in
+  let jumped_img, _ =
+    Update_nav.jump_to_knowledge_thread (on_board feed_with_img) "post-far"
+  in
+  let shown_img =
+    thread_reply jumped_img "post-far" (Ok (far_with_img, [ comment_with_img ]))
+  in
+  check_media_targets ~label:"[M] on uncached Board detail (feed on listed)"
+    shown_img;
+  let shown_absent_img =
+    thread_reply jumped_absent "post-far"
+      (Ok (far_with_img, [ comment_with_img ]))
+  in
+  check_media_targets ~label:"[M] on uncached Board detail (feed absent)"
+    shown_absent_img;
   let _, voted_cmds =
     Update.step ~now:t0 shown
       (Msg.Http_reply

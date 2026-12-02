@@ -4,4 +4,4 @@
 (test
  (name test_lane_addon_live_route)
  (modules test_lane_addon_live_route)
- (libraries machine_worker_fixture masc.machine_configuration masc_test_deps alcotest yojson base64 bigstringaf unix eio eio_main gluten httpun masc.http_client masc.sse_wire masc.machine_live_publication masc.msx_lane masc.dos_lane masc.machine_action_feed masc.server))
+ (libraries machine_worker_fixture mcp_protocol masc.machine_configuration masc_test_deps alcotest yojson base64 bigstringaf unix eio eio_main gluten httpun masc.http_client masc.sse_wire masc.machine_live_publication masc.msx_lane masc.dos_lane masc.machine_action_feed masc.server))

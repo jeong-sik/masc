@@ -25,8 +25,9 @@ export const DEFAULT_POST_TIMEOUT_MS = 30_000
 export const DEFAULT_MCP_TIMEOUT_MS = 60_000
 export const NAMESPACE_TRUTH_GET_TIMEOUT_MS = 30_000
 // --- Transport retry defaults (shared by all transport implementations) ---
-// Exponential backoff for transport-level reconnection.  Distinct from
-// retrying successful observations, which have no timer.
+// Exponential backoff after a transport-level failure, such as a read the
+// server answered with a 5xx. A successful observation is read again only
+// when the server announces a change, never on a timer.
 export const TRANSPORT_RETRY_BASE_MS = 1_000
 export const TRANSPORT_RETRY_MAX_MS = 30_000
 export const TRANSPORT_RETRY_JITTER_MS = 1_000

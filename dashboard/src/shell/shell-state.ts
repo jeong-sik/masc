@@ -34,7 +34,7 @@ import {
   subscribeObserverResync,
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
-import { warmRetryDelayFor } from '../lib/warm-retry'
+import { TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 
 export {
@@ -452,10 +452,12 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
       if (!result.ok) {
         if (result.error.retryable) {
           failedReads += 1
+          // Tabs that failed together spread their next reads over the jitter.
+          const backoffMs = Math.min(TRANSPORT_RETRY_MAX_MS, TRANSPORT_RETRY_BASE_MS * 2 ** (failedReads - 1))
           retryTimer = setTimeout(() => {
             retryTimer = null
             void refresh()
-          }, warmRetryDelayFor(failedReads))
+          }, backoffMs + Math.random() * TRANSPORT_RETRY_JITTER_MS)
         }
         return
       }

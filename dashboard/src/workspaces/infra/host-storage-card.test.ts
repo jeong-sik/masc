@@ -21,10 +21,16 @@ const reconnectListeners = new Set<() => void>()
 
 // Failed-read retries get delays no other timer here uses, so the test can
 // tell them apart from the transport's request deadline.
-const RETRY_DELAY_BASE_MS = 3_600_000
-vi.mock('../../lib/warm-retry', async () => ({
-  ...await vi.importActual<typeof import('../../lib/warm-retry')>('../../lib/warm-retry'),
-  warmRetryDelayFor: (attempt: number) => RETRY_DELAY_BASE_MS + attempt,
+// Hoisted with the mock: modules imported above read these constants first.
+const { RETRY_DELAY_BASE_MS, RETRY_JITTER_MS } = vi.hoisted(() => ({
+  RETRY_DELAY_BASE_MS: 3_600_000,
+  RETRY_JITTER_MS: 1_000,
+}))
+vi.mock('../../config/constants', async () => ({
+  ...await vi.importActual<typeof import('../../config/constants')>('../../config/constants'),
+  TRANSPORT_RETRY_BASE_MS: RETRY_DELAY_BASE_MS,
+  TRANSPORT_RETRY_MAX_MS: RETRY_DELAY_BASE_MS * 4,
+  TRANSPORT_RETRY_JITTER_MS: RETRY_JITTER_MS,
 }))
 
 vi.mock('../../core/observer', async () => {
@@ -317,16 +323,9 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(reconnectListeners.size).toBe(0)
   })
 
-  it('retries a failed disk read on the failed-read schedule and stops after a success', async () => {
+  it('retries a failed disk read with the transport backoff and stops after a success', async () => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      role: 'admin',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const shell = (capacity_percent: number) =>
       Response.json({ runtime_resolution: { disk_observation: { status: 'ok', filesystem: { capacity_percent } } } })
     const fetchImpl = vi.fn<typeof fetch>()
@@ -336,7 +335,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     const realSetTimeout = globalThis.setTimeout
     const owed: Array<{ run: () => void, ms: number }> = []
     const timeouts = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
-      if (ms !== undefined && ms > RETRY_DELAY_BASE_MS) {
+      if (ms !== undefined && ms >= RETRY_DELAY_BASE_MS) {
         owed.push({ run, ms })
         return 0 as unknown as ReturnType<typeof setTimeout>
       }
@@ -349,7 +348,8 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
 
       for (const listener of frameListeners) listener(observation('runtime_resolved'))
       await waitFor(() => expect(owed).toHaveLength(1))
-      expect(owed[0]!.ms).toBe(RETRY_DELAY_BASE_MS + 1)
+      expect(owed[0]!.ms).toBeGreaterThanOrEqual(RETRY_DELAY_BASE_MS)
+      expect(owed[0]!.ms).toBeLessThan(RETRY_DELAY_BASE_MS + RETRY_JITTER_MS)
       expect(diskPressureSummary.value.label).toBe('디스크 40%')
 
       owed[0]!.run()

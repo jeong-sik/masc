@@ -548,4 +548,3 @@ val registry_key_parts : string -> (Registry_base_path.t * string, string) resul
     Pure function, no state access. *)
 val completed_turn_outcome_of_observation :
   turn_observation -> Keeper_transition_audit.completed_turn_outcome
-

@@ -263,4 +263,3 @@ let completed_turn_outcome_of_observation (obs : turn_observation)
   | Packed Turn_executing
   | Packed Turn_exhausted -> Keeper_transition_audit.Turn_failed
 ;;
-

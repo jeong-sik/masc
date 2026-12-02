@@ -262,6 +262,7 @@ export type DraftImportResult =
       readonly artifact: PublishedArtifactSummary
       readonly draft: DraftFullView
     }
+  | { readonly status: 'draft_open_failed'; readonly artifact: PublishedArtifactSummary; readonly message: string }
   | { readonly status: 'attachment_not_found'; readonly message: string }
   | { readonly status: 'unsupported_import_format'; readonly message: string }
   | { readonly status: 'empty_document'; readonly message: string }
@@ -1575,6 +1576,19 @@ export async function importDocumentToArtifactDraft(
   )
   if (!res.ok) {
     const details = extractStructuredErrorDetails(res.error)
+    const failureBody = res.error.body
+    if (isRec(failureBody)) {
+      const artifact = decodePublishedArtifactSummary(failureBody.artifact)
+      if (artifact?.format === 'markdown'
+        && failureBody.artifact_id === artifact.id
+        && failureBody.revision === artifact.revision) {
+        return ok({
+          status: 'draft_open_failed',
+          artifact,
+          message: details.message ?? '발행된 문서의 초안을 열지 못했습니다.',
+        })
+      }
+    }
     switch (details.code) {
       case 'attachment_not_found':
         return ok({

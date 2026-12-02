@@ -652,6 +652,15 @@ describe('Knowledge reading a shared source', () => {
     await settle()
   }
 
+  function selectTag(tag: string) {
+    act(() => {
+      const filters = container.querySelector<HTMLDetailsElement>('.kn-wiki-filters')!
+      filters.querySelector('summary')!.click()
+      const control = filters.querySelector<HTMLSelectElement>('[data-testid="wiki-tag-filter"]')!
+      control.value = tag
+      control.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
   const byText = (text: string) =>
     [...container.querySelectorAll<HTMLAnchorElement>('.kn-md-panel a')].find((a) => a.textContent === text)
   const buttonLabels = () =>
@@ -684,9 +693,7 @@ describe('Knowledge reading a shared source', () => {
   it('keeps a body link in the tab when a tag filter leaves its page out of the list', async () => {
     await openKnowledge('wiki')
 
-    act(() => container.querySelector<HTMLElement>('[data-testid="wiki-tag-filter"]')!.click())
-    await settle()
-    act(() => document.querySelector<HTMLElement>('[data-testid="wiki-tag-x"]')!.click())
+    selectTag('x')
     await settle()
 
     expect(requested.some((url) => url.startsWith('/api/v1/wiki?') && url.includes('tag=x'))).toBe(true)
@@ -697,9 +704,7 @@ describe('Knowledge reading a shared source', () => {
 
   it('reads the open page again on a manual refresh, and under a tag filter every page too', async () => {
     await openKnowledge('wiki')
-    act(() => container.querySelector<HTMLElement>('[data-testid="wiki-tag-filter"]')!.click())
-    await settle()
-    act(() => document.querySelector<HTMLElement>('[data-testid="wiki-tag-x"]')!.click())
+    selectTag('x')
     await settle()
     requested.length = 0
 

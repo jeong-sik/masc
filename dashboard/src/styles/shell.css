@@ -427,6 +427,13 @@
 
 .ap-switcher-menu {
   left: 0;
+  max-height: calc(100dvh - var(--topbar-h) - var(--sp-2));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ap-shell[data-mobile="true"] .ap-switcher-menu {
+  max-height: calc(100dvh - var(--topbar-h) - var(--mobile-touch-target-min) - var(--sp-4) - env(safe-area-inset-bottom, 0px));
 }
 
 .ap-prov-popover {

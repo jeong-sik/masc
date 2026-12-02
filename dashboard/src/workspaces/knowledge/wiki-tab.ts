@@ -31,7 +31,6 @@ import { resourceCache, type Observed } from '../../core/resource-cache'
 import { apiGetV2, apiMutateV2 } from '../../core/transport'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
-import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
@@ -957,22 +956,21 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   const displayedPages = wikiIndex ? wikiIndex.pages : []
 
+  const tags = wikiIndex?.tags ?? []
+  const activeFilters = Number(Boolean(tagFilter)) + Number(Boolean(sourceFilter)) + Number(sort !== 'updated')
+  const pageCount = wikiIndex?.pages_total ?? (loading ? '…' : '—')
+
   const masterPane = html`
     <div class="kn-pane-col">
-      <div class="kn-pane-head">
-        <div class="kn-chips" role="tablist" aria-label="Wiki 보기">
-          <button type="button" role="tab" class="kn-chip" aria-selected=${shownView === 'pages'} onClick=${() => setLeftView('pages')}>
-            Pages <span class="kn-chip-count">${wikiIndex ? wikiIndex.pages_total : (loading ? '…' : '—')}</span>
-          </button>
-          ${!readsShared && html`
-            <button type="button" role="tab" class="kn-chip" aria-selected=${shownView === 'lint'} onClick=${() => setLeftView('lint')}>
-              Lint <span class="kn-chip-count">${wikiIndex?.lint ? wikiIndex.lint.total_findings : (loading ? '…' : '—')}</span>
-            </button>
-            <button type="button" role="tab" class="kn-chip" aria-selected=${shownView === 'log'} onClick=${() => setLeftView('log')}>
-              Log
-            </button>
-          `}
-        </div>
+      <div class="kn-pane-head kn-wiki-head">
+        ${readsShared ? html`<span>Pages (${pageCount})</span>` : html`
+          <select class="kn-select" aria-label="Wiki 보기" value=${shownView}
+            onChange=${(event: Event) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
+            <option value="pages">Pages (${pageCount})</option>
+            <option value="lint">Lint (${wikiIndex?.lint.total_findings ?? (loading ? '…' : '—')})</option>
+            <option value="log">Log</option>
+          </select>
+        `}
         <div class="kn-actions">
           ${!editLocked && html`<button type="button" class="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
           <${RefreshButton} onRefresh=${refreshByHand} />
@@ -980,7 +978,7 @@ export function WikiTab(props: WorkspaceViewProps) {
       </div>
 
       ${shownView === 'pages' && html`
-        <div class="kn-filter-bar">
+        <div class="kn-filter-bar kn-wiki-filter-bar">
           <form
             class="kn-search-row"
             onSubmit=${(e: Event) => {
@@ -991,7 +989,7 @@ export function WikiTab(props: WorkspaceViewProps) {
             <input
               type="search"
               class="kn-input kn-search-input"
-              placeholder="Wiki 전문 검색 (GET /api/v1/wiki/search)…"
+              placeholder="Wiki 전문 검색…"
               value=${searchQuery}
               onInput=${(e: Event) => {
                 const val = (e.target as HTMLInputElement).value
@@ -1005,56 +1003,42 @@ export function WikiTab(props: WorkspaceViewProps) {
             </button>
           </form>
 
-          <div class="kn-toolbar">
-            ${!readsShared && html`
-              <select
-                class="kn-select"
-                value=${sourceFilter}
-                onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
-                aria-label="출처 필터"
-              >
-                <option value="">전체 출처</option>
-                ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
-              </select>
-              <select
-                class="kn-select"
-                value=${sort}
-                onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
-                aria-label="페이지 정렬"
-              >
-                <option value="updated">최근 수정순</option>
-                <option value="title">제목순</option>
-                <option value="rank">연결 순위순</option>
-              </select>
-            `}
-            ${wikiIndex && (wikiIndex.tags?.length ?? 0) > 0 && html`
-              <${PopoverMenu}
-                align="right"
-                triggerLabel=${tagFilter ? `태그: #${tagFilter} ▾` : `태그 (${(wikiIndex.tags ?? []).length}) ▾`}
-                triggerClassName="btn-ghost"
-                triggerTestId="wiki-tag-filter"
-                popoverTestId="wiki-tag-filter-menu"
-                popoverClassName="kn-tag-popover"
-                ariaLabel="태그 필터"
-                items=${[
-                  {
-                    id: '__all__',
-                    testId: 'wiki-tag-all',
-                    label: '전체 태그',
-                    active: tagFilter === '',
-                    onSelect: () => setTagFilter(''),
-                  },
-                  ...(wikiIndex.tags ?? []).slice(0, 24).map((t) => ({
-                    id: t.tag,
-                    testId: `wiki-tag-${t.tag}`,
-                    label: `#${t.tag} (${t.count})`,
-                    active: tagFilter === t.tag,
-                    onSelect: () => setTagFilter(tagFilter === t.tag ? '' : t.tag),
-                  })),
-                ]}
-              />
-            `}
-          </div>
+          ${(!readsShared || tags.length > 0 || tagFilter) && html`
+            <details class="kn-wiki-filters">
+              <summary class="btn-ghost">필터${activeFilters > 0 ? ` (${activeFilters})` : ''}</summary>
+              <div class="kn-toolbar">
+                ${!readsShared && html`
+                  <select
+                    class="kn-select"
+                    value=${sourceFilter}
+                    onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
+                    aria-label="출처 필터"
+                  >
+                    <option value="">전체 출처</option>
+                    ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
+                  </select>
+                  <select
+                    class="kn-select"
+                    value=${sort}
+                    onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
+                    aria-label="페이지 정렬"
+                  >
+                    <option value="updated">최근 수정순</option>
+                    <option value="title">제목순</option>
+                    <option value="rank">연결 순위순</option>
+                  </select>
+                `}
+                ${(tags.length > 0 || tagFilter) && html`
+                  <select class="kn-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
+                    onChange=${(event: Event) => setTagFilter((event.currentTarget as HTMLSelectElement).value)}>
+                    <option value="">전체 태그 (${tags.length})</option>
+                    ${tagFilter && !tags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>#${tagFilter}</option>`}
+                    ${tags.map(t => html`<option key=${t.tag} value=${t.tag}>#${t.tag} (${t.count})</option>`)}
+                  </select>
+                `}
+              </div>
+            </details>
+          `}
         </div>
 
         ${loadError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}

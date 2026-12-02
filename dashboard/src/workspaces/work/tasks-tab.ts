@@ -44,7 +44,6 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { decodeVerificationCoverage, type VerificationCoverage } from '../../lib/verification-coverage'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
-import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { VirtualList } from '../../components/primitives/virtual-list'
@@ -861,7 +860,7 @@ export function TasksTab(props: WorkspaceViewProps) {
     : '—'
 
   const chipItems: readonly { id: TaskFilterChip; label: string; count: string }[] = [
-    { id: 'all', label: 'All', count: taskCountLabel(counts.all) },
+    { id: 'all', label: '전체', count: taskCountLabel(counts.all) },
     { id: 'active', label: 'Active', count: taskCountLabel(counts.active) },
     { id: 'awaiting_verify', label: 'AwaitingVerify', count: taskCountLabel(counts.awaiting_verify) },
     { id: 'todo', label: 'Todo', count: taskCountLabel(counts.todo) },
@@ -877,9 +876,6 @@ export function TasksTab(props: WorkspaceViewProps) {
         { label: '계획 목록', observation: planningObs, late: planningLate },
         { label: '실행 태스크', observation: executionObs, late: executionLate, retained: execution?.retained },
       ])
-
-  const activeChipItem = chipItems.find((c) => c.id === chip) ?? chipItems[0]!
-  const activeChipDisplay = activeChipItem.id === 'all' ? '전체' : activeChipItem.label
 
   const masterPane = html`
     <div class="wk-pane-col">
@@ -911,21 +907,17 @@ export function TasksTab(props: WorkspaceViewProps) {
 
       <div class="wk-filter-bar">
         <div class="wk-filter-row">
-          <${PopoverMenu}
-            triggerLabel=${`상태: ${activeChipDisplay} (${activeChipItem.count}) ▾`}
-            triggerClassName="btn-ghost"
-            triggerTestId="tasks-status-filter"
-            popoverTestId="tasks-status-filter-menu"
-            ariaLabel="태스크 상태 필터"
-            items=${chipItems.map((c) => ({
-              id: c.id,
-              testId: `tasks-filter-${c.id}`,
-              label: `${c.id === 'all' ? '전체' : c.label} (${c.count})`,
-              active: chip === c.id,
-              separatorBefore: c.id === 'schedules',
-              onSelect: () => setChip(c.id),
-            }))}
-          />
+          <select
+            class="wk-select"
+            data-testid="tasks-status-filter"
+            aria-label="태스크 상태 필터"
+            value=${chip}
+            onChange=${(event: Event) => setChip((event.currentTarget as HTMLSelectElement).value as TaskFilterChip)}
+          >
+            ${chipItems.map(item => html`
+              <option key=${item.id} value=${item.id}>${item.label} (${item.count})</option>
+            `)}
+          </select>
           ${chip === 'schedules'
             ? html`
                 <div class="wk-chips" role="group" aria-label="예약 범위 필터">

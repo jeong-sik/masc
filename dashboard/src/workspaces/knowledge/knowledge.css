@@ -69,6 +69,40 @@
   min-width: 0;
 }
 
+.kn-wiki-head {
+  flex-wrap: wrap;
+}
+
+.kn-wiki-head > .kn-select {
+  flex: 1 1 6em;
+  width: 0;
+}
+
+.kn-wiki-filter-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.kn-wiki-filters {
+  min-width: 0;
+}
+
+.kn-wiki-filters summary {
+  display: list-item;
+  align-content: center;
+  width: fit-content;
+  cursor: pointer;
+}
+
+.kn-wiki-filters[open] {
+  grid-column: 1 / -1;
+}
+
+.kn-wiki-filters .kn-toolbar {
+  margin-top: var(--sp-2);
+}
+
 .kn-inset {
   margin: var(--sp-2);
 }

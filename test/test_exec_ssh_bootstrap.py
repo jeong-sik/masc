@@ -118,11 +118,11 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
         path.write_text("#!/bin/sh\n" + body)
         path.chmod(0o755)
 
-    def run_bootstrap(self, *args):
+    def run_bootstrap(self, *args, confirmation="SHA256:fixture\n"):
         return subprocess.run(
             [BINARY, "--base-path", str(self.root), "--endpoint", "fixture",
              "--shim", str(self.shim), *args],
-            input="SHA256:fixture\n", text=True, capture_output=True, env=self.env)
+            input=confirmation, text=True, capture_output=True, env=self.env)
 
     def test_workspace_needs_no_token_and_reinstall_preserves_files(self):
         for _ in range(2):
@@ -221,7 +221,7 @@ exit 1
                   "fixture ssh-ed25519 test\n"
                   "fixture ecdsa-sha2-nistp256 ecdsa-key\n")
         self.known_hosts().write_text(pinned)
-        result = self.run_bootstrap("--keeper", "keeper-a")
+        result = self.run_bootstrap("--keeper", "keeper-a", confirmation="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.known_hosts().read_text(), pinned)
 
@@ -231,10 +231,25 @@ exit 1
                        "fixture ssh-rsa rsa-key\n"]:
             with self.subTest(stored=stored):
                 self.known_hosts().write_text(stored)
-                result = self.run_bootstrap("--keeper", "keeper-a")
+                result = self.run_bootstrap("--keeper", "keeper-a", confirmation="")
                 self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--replace-host-key", result.stderr)
                 self.assertNotIn("provisioned.", result.stdout)
                 self.assertEqual(self.known_hosts().read_text(), stored)
+
+    def test_enrollment_and_rotation_still_require_confirmation(self):
+        known_hosts = self.known_hosts()
+        result = self.run_bootstrap("--keeper", "keeper-a", confirmation="")
+        self.assertIn("remote_ssh_host_key_confirmation_needs_a_terminal", result.stderr)
+        self.assertFalse(known_hosts.exists())
+        known_hosts.write_text("fixture ssh-ed25519 old\n")
+        result = self.run_bootstrap(
+            "--keeper", "keeper-a", "--replace-host-key", confirmation="")
+        self.assertIn("remote_ssh_host_key_confirmation_needs_a_terminal", result.stderr)
+        self.assertEqual(known_hosts.read_text(), "fixture ssh-ed25519 old\n")
+        result = self.run_bootstrap("--keeper", "keeper-a", "--replace-host-key")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(known_hosts.read_text(), "fixture ssh-ed25519 test\n")
 
     def test_root_user_installs_without_sudo(self):
         # The install paths are root-owned. A root SSH user writes them itself,

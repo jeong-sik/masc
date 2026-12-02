@@ -23,10 +23,13 @@ val posts : Share_config.t -> base_path:string -> Httpun.Request.t -> response
     [base_path] is where the attachments of the shown posts are read.
 
     The Board reads only chosen posts, on a worker. Without [signal_only] a
-    Hot, Recent or Updated read stops at the first post after the page, so a
-    request costs what the page costs. Trending and Discussed order the chosen
-    posts by a score, so they read every chosen post, as [signal_only] does
-    because [filtered_out_count] counts the ones it hides. *)
+    Hot, Recent or Updated read stops at the first chosen post after the page,
+    or at the end of the Board when fewer posts match. So a [hearth] that was
+    not chosen, a [q] that few posts contain and an [offset] past the last
+    chosen post walk the whole Board before they answer. Trending and
+    Discussed order the chosen posts by a score, so they read every chosen
+    post, as [signal_only] does because [filtered_out_count] counts the ones
+    it hides. *)
 
 val post :
   Share_config.t -> base_path:string -> Httpun.Request.t -> post_id:string -> response
@@ -41,9 +44,12 @@ val hearths : Share_config.t -> response
 
 val sub_boards : Share_config.t -> response
 (** [GET /api/v1/shared/board/sub-boards]: the sub-boards whose slug is a
-    chosen hearth. *)
+    chosen hearth, each with the number of chosen posts in it. The Board's own
+    sub-board listing counts the readable posts of the whole Board, on the
+    request domain, before that number is counted on a worker. *)
 
 val sub_board : Share_config.t -> sub_board_id:string -> response
-(** [GET /api/v1/shared/board/sub-boards/<id>]. *)
+(** [GET /api/v1/shared/board/sub-boards/<id>], read the same way as
+    {!sub_boards}. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

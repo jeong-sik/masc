@@ -377,7 +377,10 @@ val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> 
     Codex reads allow absent windows, so they merge only stated values.
     An older or equal observation cannot replace a window or restore one
     removed by a newer complete report. Empty complete reports retain their
-    observation time; empty sparse updates change nothing.
+    observation time; empty sparse updates change nothing. A standalone
+    Claude overage retraction with no held row prevents older and equal
+    overage allowances in this process without exposing a report, registering
+    a new scope in {!recorded_scopes}, or writing durable history.
 
     An accepted report from a source with a {!gate_coverage} also rests the
     scope in {!Runtime_quota_window} when {!scope_room} over that source's

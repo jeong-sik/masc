@@ -263,9 +263,8 @@ let decode_claude_rate_limit_event json =
       map_result (claude_window ~path) entries
   in
   (* Always emit overage retractions here; [Observations.apply_report] decides
-     whether a lone retraction is a no-op on a scope that holds no overage
-     row, while still retracting a previously held [allowed]/[allowed_warning]
-     row when a standalone [rejected] frame arrives without [unifiedWindows]. *)
+     whether to retire a held row or only retain its ordering, including
+     when a standalone [rejected] frame arrives without [unifiedWindows]. *)
   let overage = claude_overage_row ~path info_fields in
   Ok { source = Claude_code_rate_limit_event; windows = windows @ Option.to_list overage }
 ;;
@@ -1443,10 +1442,21 @@ let decode_muse_usage json =
 
 let recording_since = Time_compat.now ()
 
+type scope_entry =
+  { observations : Observations.t
+  ; listed : bool
+  }
+
 (* The mutex owns publication of immutable per-scope observations. Like
    {!Runtime_quota_window}, nothing inside the lock suspends. *)
-let table : (Runtime_quota_window.scope, Observations.t) Hashtbl.t =
+let table : (Runtime_quota_window.scope, scope_entry) Hashtbl.t =
   Hashtbl.create 4
+;;
+
+let scope_entry scope =
+  match Hashtbl.find_opt table scope with
+  | Some entry -> entry
+  | None -> { observations = Observations.empty; listed = false }
 ;;
 
 let mu = Stdlib.Mutex.create ()
@@ -1598,19 +1608,16 @@ let record ~scope ~observed_at (report : report) =
   | Sparse_update, [] -> ()
   | (Complete_snapshot | Sparse_update), _ ->
     let accepted = Stdlib.Mutex.protect mu (fun () ->
-      let observations =
-        match Hashtbl.find_opt table scope with
-        | Some observations -> observations
-        | None -> Observations.empty
-      in
-      let next, accepted = Observations.apply_report ~observed_at report observations in
-      (* When [accepted] is [None], [next] is [observations] unchanged; avoid
-         inserting a previously unseen scope into [table] on a no-op report. *)
-      Option.map
-        (fun accepted ->
-          Hashtbl.replace table scope next;
-          accepted, next)
-        accepted)
+      let held = scope_entry scope in
+      let observations, applied = Observations.apply_report ~observed_at report held.observations in
+      match applied with
+      | No_change -> None
+      | Ordering_only ->
+        Hashtbl.replace table scope { held with observations };
+        None
+      | Accepted accepted ->
+        Hashtbl.replace table scope { observations; listed = true };
+        Some (accepted, observations))
     in
     Option.iter (fun (accepted, observations) ->
       Option.iter
@@ -1640,11 +1647,7 @@ let restore ~scope ~now (reports : (float * report) list) =
   | _ :: _ ->
     let observations =
       Stdlib.Mutex.protect mu (fun () ->
-        let held =
-          match Hashtbl.find_opt table scope with
-          | Some observations -> observations
-          | None -> Observations.empty
-        in
+        let held = (scope_entry scope).observations in
         let next =
           List.fold_left
             (fun held (observed_at, report) ->
@@ -1652,7 +1655,7 @@ let restore ~scope ~now (reports : (float * report) list) =
             held
             reports
         in
-        Hashtbl.replace table scope next;
+        Hashtbl.replace table scope { observations = next; listed = true };
         next)
     in
     let recorded = Observations.recorded_windows observations in
@@ -1681,14 +1684,12 @@ let restore ~scope ~now (reports : (float * report) list) =
 
 let state ~scope =
   let observations =
-    Stdlib.Mutex.protect mu (fun () ->
-      match Hashtbl.find_opt table scope with
-      | None -> Observations.empty
-      | Some observations -> observations)
+    Stdlib.Mutex.protect mu (fun () -> (scope_entry scope).observations)
   in
   Observations.state observations
 ;;
 
 let recorded_scopes () =
-  Stdlib.Mutex.protect mu (fun () -> Hashtbl.fold (fun scope _ acc -> scope :: acc) table [])
+  Stdlib.Mutex.protect mu (fun () ->
+    Hashtbl.fold (fun scope entry acc -> if entry.listed then scope :: acc else acc) table [])
 ;;

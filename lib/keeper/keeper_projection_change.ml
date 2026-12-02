@@ -9,95 +9,7 @@ type request_digests =
   ; messages : message_digest array
   }
 
-(* [Stdlib.compare] equates [0.0] and [-0.0], but Yojson serializes them to
-   different provider bytes. Tool inputs, structured tool results, reasoning
-   details, and metadata can all carry that raw JSON. Compare only those JSON
-   fields again with float bits preserved: the common value-equal path still
-   avoids both provider encoding and SHA-256, without calling different wire
-   bytes identical. *)
-let rec json_wire_equal (left : Yojson.Safe.t) (right : Yojson.Safe.t) =
-  match left, right with
-  | `Null, `Null -> true
-  | `Bool left, `Bool right -> Bool.equal left right
-  | `Int left, `Int right -> Int.equal left right
-  | `Intlit left, `Intlit right -> String.equal left right
-  | `Float left, `Float right ->
-    Int64.equal (Int64.bits_of_float left) (Int64.bits_of_float right)
-  | `String left, `String right -> String.equal left right
-  | `Assoc left, `Assoc right ->
-    List.equal
-      (fun (left_key, left_value) (right_key, right_value) ->
-         String.equal left_key right_key && json_wire_equal left_value right_value)
-      left
-      right
-  | `List left, `List right ->
-    List.equal json_wire_equal left right
-  | ( (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _
-      | `List _)
-    , (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _
-      | `List _) ) -> false
-;;
-
-let reasoning_detail_wire_equal
-      (left : Agent_core.Types.reasoning_detail)
-      (right : Agent_core.Types.reasoning_detail)
-  =
-  json_wire_equal left.raw right.raw
-;;
-
-let rec content_block_wire_equal left right =
-  match left, right with
-  | ( Agent_core.Types.ReasoningDetails { details = left; _ }
-    , Agent_core.Types.ReasoningDetails { details = right; _ } ) ->
-    List.equal reasoning_detail_wire_equal left right
-  | Agent_core.Types.ToolUse { input = left; _ }, Agent_core.Types.ToolUse { input = right; _ }
-    -> json_wire_equal left right
-  | ( Agent_core.Types.ToolResult
-        { json = left_json; content_blocks = left_blocks; _ }
-    , Agent_core.Types.ToolResult
-        { json = right_json; content_blocks = right_blocks; _ } ) ->
-    Option.equal json_wire_equal left_json right_json
-    && Option.equal (List.equal content_block_wire_equal) left_blocks right_blocks
-  | Agent_core.Types.ToolReference { tool_name = left }, Agent_core.Types.ToolReference { tool_name = right } ->
-    String.equal left right
-  | Agent_core.Types.Text _, Agent_core.Types.Text _
-  | Agent_core.Types.Thinking _, Agent_core.Types.Thinking _
-  | Agent_core.Types.RedactedThinking _, Agent_core.Types.RedactedThinking _
-  | Agent_core.Types.Image _, Agent_core.Types.Image _
-  | Agent_core.Types.Document _, Agent_core.Types.Document _
-  | Agent_core.Types.Audio _, Agent_core.Types.Audio _ -> true
-  | ( (Agent_core.Types.Text _ | Agent_core.Types.Thinking _
-      | Agent_core.Types.ReasoningDetails _ | Agent_core.Types.RedactedThinking _
-      | Agent_core.Types.ToolUse _ | Agent_core.Types.ToolReference _ | Agent_core.Types.ToolResult _
-      | Agent_core.Types.Image _ | Agent_core.Types.Document _ | Agent_core.Types.Audio _)
-    , (Agent_core.Types.Text _ | Agent_core.Types.Thinking _
-      | Agent_core.Types.ReasoningDetails _ | Agent_core.Types.RedactedThinking _
-      | Agent_core.Types.ToolUse _ | Agent_core.Types.ToolReference _ | Agent_core.Types.ToolResult _
-      | Agent_core.Types.Image _ | Agent_core.Types.Document _ | Agent_core.Types.Audio _) ) ->
-    false
-;;
-
-let metadata_wire_equal left right =
-  List.equal
-    (fun (left_key, left_value) (right_key, right_value) ->
-       String.equal left_key right_key && json_wire_equal left_value right_value)
-    left
-    right
-;;
-
-module Message_wire_value = struct
-  type t = Agent_core.Types.message
-
-  let equal (left : t) (right : t) =
-    Agent_core.Types.Message_value.equal left right
-    && List.equal content_block_wire_equal left.content right.content
-    && metadata_wire_equal left.metadata right.metadata
-  ;;
-
-  let hash = Agent_core.Types.Message_value.hash
-end
-
-module Message_digest_memo = Hashtbl.Make (Message_wire_value)
+module Message_digest_memo = Hashtbl.Make (Keeper_message_wire_value)
 
 (* [Agent_core.Tool.schema_to_json] reads only [tool.schema]: strings, a
    parameter list with no JSON in it, a [bool option] and an optional raw JSON
@@ -113,7 +25,7 @@ module Tool_schema_value = struct
     && String.equal left.description right.description
     && left.parameters = right.parameters
     && Option.equal Bool.equal left.strict right.strict
-    && Option.equal json_wire_equal left.input_schema right.input_schema
+    && Option.equal Keeper_message_wire_value.equal_json left.input_schema right.input_schema
   ;;
 
   let hash (schema : t) = Hashtbl.hash (schema.name, schema.description, schema.strict)

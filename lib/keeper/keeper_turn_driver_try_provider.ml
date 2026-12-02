@@ -639,14 +639,10 @@ let rec await_attempt_stall ~clock ~threshold_sec ~attempt_started_at ~probe
     ~lease_phase ~permit_wait
 ;;
 
-(* The memo is keyed by message value ([Agent_core.Types.Message_value]). Each
-   request passes its history through [Complete_common.transmitted_history],
-   which allocates a new record for every message
-   ([Reasoning_history_projection.project]), so the key has to survive a rebuilt
-   record. A float zero and its negative inside a raw JSON payload share one
-   entry while encoding one byte apart; the bytes are judged against a cap
-   of hundreds of kilobytes, and never converted to tokens. *)
-module Message_measurement_cache = Hashtbl.Make (Agent_core.Types.Message_value)
+(* Projection rebuilds message records between requests. Equal copies share
+   their measurements and resolved wire messages, including the original
+   JSON float encodings. *)
+module Message_measurement_cache = Hashtbl.Make (Keeper_message_wire_value)
 
 let memoize_message_measurement measure =
   let cache = Message_measurement_cache.create 128 in
@@ -2255,8 +2251,8 @@ let bounded_model_input_projection
      successive jobs are ordered even when they land on different domains.
      The table takes a lock for each lookup, as other walks share it.
 
-     The table is keyed by message value ([Agent_core.Types.Message_value]), so
-     a record that projection rebuilt for this request, or that this run
+     The shared history table admits [Agent_core.Types.Message_value] keys
+     whose floats have an unambiguous encoding. An eligible record that projection rebuilt for this request, or that this run
      decoded again from the checkpoint, still hits the entry an earlier walk
      measured. The Keeper's registry entry owns the table; a Keeper the
      registry does not hold measures every message. *)
@@ -4808,7 +4804,7 @@ module For_testing = struct
   let memoize_message_measurement = memoize_message_measurement
   let memoize_wire_message = memoize_wire_message
   let carried_front = carried_front
-  let message_measurement_hash = Agent_core.Types.Message_value.hash
+  let message_measurement_hash = Keeper_message_wire_value.hash
   let aged_result_min_bytes = aged_result_min_bytes
   type nonrec in_turn_overflow_demotion = in_turn_overflow_demotion =
     | No_in_turn_demotion

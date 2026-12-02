@@ -300,7 +300,8 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
             Sse.subscribe_external ~id ~callback:(fun event ->
               if Metrics.is_invalidation event then Eio.Stream.add notices !last_sample) ();
             Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);
-            Sources.install ~state ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env)
+            Sources.install ~state ~sw ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+              ~mono_clock:(Eio.Stdenv.mono_clock env)
               ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ -> ());
             check_read initial_at;
             Eio_mock.Clock.set_time clock first_cutoff;

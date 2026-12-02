@@ -409,13 +409,10 @@ export function aggregateScopeCalls(
     runtimeById.set(rt.id, rt)
   }
 
-  // Only allow provider-prefix attribution of an unmapped 24h row (absent from
-  // `resolvedRuntimes`) for legacy single-provider `provider:<pid>` scopes
-  // where no sibling scope or other runtime's `quota_scope` shares `<pid>`.
-  // Multi-account `account:N` scopes never claim unproven deleted/renamed rows.
-  const exclusiveLegacyPrefixProviders = new Set<string>()
+  // Provider IDs can identify a scope for runtimes without a label only
+  // while no sibling scope or labeled runtime shares that provider.
+  const exclusiveProviderIds = new Set<string>()
   for (const pid of providerIds) {
-    if (scope.scope !== `provider:${pid}`) continue
     const sharedByOtherScope = allScopes !== undefined && allScopes.some(
       (other) =>
         other !== scope
@@ -431,17 +428,23 @@ export function aggregateScopeCalls(
       return rtScope !== '' && rtScope !== scope.scope
     })
     if (sharedByOtherRuntime) continue
-    exclusiveLegacyPrefixProviders.add(pid)
+    exclusiveProviderIds.add(pid)
   }
 
   const matched: RuntimeCallMetricRow[] = []
   for (const row of metrics.runtimes) {
     const mappedRuntime = runtimeById.get(row.runtime_id)
     if (mappedRuntime !== undefined) {
-      if (runtimeMatchesQuotaScope(mappedRuntime, scope, providerIds)) matched.push(row)
+      const hasScopeLabel = Boolean(mappedRuntime.quota_scope?.trim())
+      if (runtimeMatchesQuotaScope(mappedRuntime, scope, providerIds)
+          && (hasScopeLabel || exclusiveProviderIds.has(mappedRuntime.provider_id))) {
+        matched.push(row)
+      }
       continue
     }
-    for (const pid of exclusiveLegacyPrefixProviders) {
+    // Retained rows can only belong to an exclusive legacy provider scope.
+    for (const pid of exclusiveProviderIds) {
+      if (scope.scope !== `provider:${pid}`) continue
       if (row.runtime_id.startsWith(`${pid}.`) || row.runtime_id.startsWith(`${pid}:`)) {
         matched.push(row)
         break

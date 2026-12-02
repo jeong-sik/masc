@@ -73,6 +73,141 @@ assert_experiment_inputs() { :; }
         return subprocess.run(["bash", "-c", setup + script, "coding-boundary-fixture", str(ROOT), str(root)],
                               capture_output=True, text=True)
 
+    def test_prebuilt_mode_requires_both_targets_without_running_dune(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            builder = scripts / "dune-local.sh"
+            builder.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$PWD/build.log"\n')
+            builder.chmod(0o755)
+            targets = 'ROOT_DIR="$2"; CLI_EXE="$2/report"; SERVER_EXE="$2/server"\n'
+            for present in ((), ("report",), ("server",), ("report", "server")):
+                with self.subTest(present=present):
+                    for name in ("report", "server"):
+                        binary = root / name
+                        if name in present:
+                            binary.touch()
+                            binary.chmod(0o755)
+                        else:
+                            binary.unlink(missing_ok=True)
+                    call = self.driver(root, targets + "CODING_EVAL_SKIP_BUILD=1 ensure_cli_built")
+                    self.assertEqual(call.returncode == 0, len(present) == 2, call.stderr)
+                    self.assertFalse((root / "build.log").exists())
+            call = self.driver(root, targets + "CODING_EVAL_SKIP_BUILD=0 ensure_cli_built")
+            self.assertEqual(call.returncode, 0, call.stderr)
+            self.assertEqual((root / "build.log").read_text().splitlines(),
+                             ["build", "./test/coding_eval_report_cli.exe", "./bin/main_eio.exe"])
+
+    def test_live_server_launches_captured_executable_in_isolated_workspace(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            server = root / "server"
+            server.write_text('''#!/bin/sh
+if [ "$1" = login ]; then
+  printf '%s\\n' '{"bearer_token":"fixture"}'
+  exit 0
+fi
+printf '%s\\n' "$0" "$@" "$MASC_BASE_PATH" "$MASC_CONFIG_DIR" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
+  "${MCP_TOKEN-unset}" "${SLACK_BOT_TOKEN-unset}" "${OLLAMA_CLOUD_API_KEY-unset}" > "$MASC_BASE_PATH/launched"
+exec sleep 15
+''')
+            server.chmod(0o755)
+            result = self.driver(root, '''SERVER_EXE="$2/server"
+TARGET_DIR="$2/target"; CONFIG_DIR="$2/config"; SERVER_LOG="$2/server.log"
+PORT="$(harness_pick_free_port)"
+export SLACK_BOT_TOKEN=fixture OLLAMA_CLOUD_API_KEY=fixture
+cleanup() { [[ -z "$SERVER_PID" ]] || kill "$SERVER_PID" 2>/dev/null || true; }
+harness_wait_for_health() {
+  for _ in 1 2 3 4 5; do [[ -s "$TARGET_DIR/launched" ]] && return 0; sleep 0.1; done
+  return 1
+}
+initialize_mcp_session() { :; }
+start_live_server
+printf '%s' "$PORT"
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            launched = (root / "target/launched").read_text().splitlines()
+            self.assertEqual(launched, [str(server), "--port", result.stdout, "--base-path",
+                             str(root / "target"), str(root / "target"), str(root / "config"),
+                             "0", "unset", "unset", "unset"])
+
+    def test_build_directory_and_frozen_binaries_share_one_owner(self):
+        for relative in (False, True):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "build with spaces"
+                configured = os.path.relpath(source, ROOT) if relative else str(source)
+                scripts = root / "project/scripts"
+                scripts.mkdir(parents=True)
+                builder = scripts / "dune-local.sh"
+                builder.write_text('''#!/usr/bin/env bash
+set -eu
+for target in ./bin/main_eio.exe ./test/coding_eval_report_cli.exe; do
+  file="$DUNE_BUILD_DIR/default/${target#./}"
+  mkdir -p "$(dirname "$file")"
+  printf '#!/bin/sh\\nprintf "original %s %%s\\\\n" "$1"\\n' "$target" > "$file"
+  chmod +x "$file"
+done
+''')
+                builder.chmod(0o755)
+                program = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:model --out "$2/out"
+ROOT_DIR="$2/project"
+ensure_cli_built
+CODING_EVAL_SKIP_BUILD=1 ensure_cli_built
+[[ "$SERVER_EXE" -ef "$3/default/bin/main_eio.exe" && "$CLI_EXE" -ef "$3/default/test/coding_eval_report_cli.exe" ]]
+ROOT_DIR="$1"; LIVE_RUN_DIR="$2"; freeze_executables
+for file in "$3/default/bin/main_eio.exe" "$3/default/test/coding_eval_report_cli.exe"; do
+  printf '#!/bin/sh\\nexit 9\\n' > "$file"
+done
+"$SERVER_EXE" login; "$SERVER_EXE" serve; "$CLI_EXE" report
+'''
+                proc = subprocess.run(["bash", "-c", program, "fixture", str(ROOT), str(root), str(source)],
+                    env={**os.environ, "DUNE_BUILD_DIR": configured, "CODING_EVAL_SKIP_BUILD": "0"},
+                    cwd=root, text=True, capture_output=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stdout.splitlines(), ["original ./bin/main_eio.exe login",
+                    "original ./bin/main_eio.exe serve", "original ./test/coding_eval_report_cli.exe report"])
+                self.assertFalse((root / "bin/masc").stat().st_mode & 0o222)
+
+    def test_relative_output_produces_the_servers_absolute_config_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            script = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:test --out "relative results"
+SERVER_EXE=/bin/sh; CLI_EXE=/bin/sh
+docker() { printf '%s\\n' sha256:fixture; }
+prepare_live_environment
+[[ "$OUT_DIR" == "$2/relative results" && "$CONFIG_DIR" == "$TARGET_DIR/.masc/config" ]]
+[[ -f "$CONFIG_DIR/runtime.toml" && -x "$SERVER_EXE" && -x "$CLI_EXE" ]]
+[[ "$SERVER_EXE" == "$LIVE_RUN_DIR/bin/masc" && "$CLI_EXE" == "$LIVE_RUN_DIR/bin/coding_eval_report" ]]
+'''
+            result = subprocess.run(["bash", "-c", script, "fixture", str(ROOT), str(root)],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_admitted_keeper_assignment_preserves_every_other_config_byte(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary) / "runtime.toml"
+            seed = '[runtime.assignments]\nold = "existing"\n\n[providers.local]\nendpoint = "old"\n'
+            runtime.write_text(seed)
+            expected = inputs.runtime_identity(runtime, [])
+            owners = [("coding-eval-run-one", "local.first"), ("coding-eval-run-two", "local.second")]
+            added = ''.join(f'{k} = "{v}"\n' for k, v in owners)
+            active = seed.replace('\n\n', '\n' + added + '\n')
+            runtime.write_text(active)
+            self.assertEqual(inputs.runtime_identity(runtime, owners), expected)
+            for mutated in (active.replace('endpoint = "old"', 'endpoint = "new"'),
+                            active.replace('old = "existing"', 'old = "other"'),
+                            active.replace('old = "existing"', '# edited\nold = "existing"'),
+                            active.replace('[providers.local]', '[stowaway]\na = 1\n[providers.local]')):
+                runtime.write_text(mutated)
+                self.assertNotEqual(inputs.runtime_identity(runtime, owners), expected)
+            for invalid in (active.replace("local.first", "local.wrong"), seed,
+                            active.replace(added, "") + added, active + added):
+                runtime.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    inputs.runtime_identity(runtime, owners)
+
     def identity_fixture(self, root):
         (root / "config").mkdir()
         (root / "config/runtime.toml").write_text("")
@@ -207,7 +342,7 @@ run_one ollama org-model "$2/case" 1
             subprocess.run(["git", "init", "-q", str(root)], check=True)
             subprocess.run(["git", "-C", str(root), "-c", "core.hooksPath=/dev/null", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"], check=True)
             script_paths = [
-                "scripts/harness_coding_eval.sh", "scripts/run-local.sh",
+                "scripts/harness_coding_eval.sh",
                 "scripts/harness/lib/coding_eval_evidence.sh", "scripts/harness/lib/coding_eval_inputs.py",
                 "scripts/harness/lib/coding_eval_sandbox.py", "scripts/harness/lib/server_bootstrap.sh",
                 "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/test_framework.sh",

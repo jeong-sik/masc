@@ -27,7 +27,11 @@ MANIFEST="${CODING_EVAL_MANIFEST:-}"
 PORT="${CODING_EVAL_PORT:-}"
 POLL_INTERVAL_SEC="${CODING_EVAL_POLL_INTERVAL_SEC:-2}"
 TIMEOUT_SEC="${CODING_EVAL_MCP_TIMEOUT_SEC:-30}"
-CLI_EXE="${ROOT_DIR}/_build/default/test/coding_eval_report_cli.exe"
+BUILD_DIR="${DUNE_BUILD_DIR:-_build}"
+if [[ "${BUILD_DIR}" != /* ]]; then BUILD_DIR="${ROOT_DIR}/${BUILD_DIR}"; fi
+SERVER_EXE="${BUILD_DIR}/default/bin/main_eio.exe"
+CLI_EXE="${BUILD_DIR}/default/test/coding_eval_report_cli.exe"
+REGISTERED_ASSIGNMENTS=()
 
 SERVER_PID=""
 LIVE_RUN_DIR=""
@@ -52,6 +56,7 @@ per run into <out>/runs.jsonl, and summarizes with coding_eval_report_cli.
 Docker is the supported execution and grading backend. Re-running the same
 --out resumes only the same frozen corpus, prompts, runtime config, binaries
 and image. Changed inputs require a new --out directory.
+Set CODING_EVAL_SKIP_BUILD=1 to use existing server and report executables.
 EOF
 }
 
@@ -113,16 +118,21 @@ if [[ -z "${OUT_DIR}" ]]; then
   OUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/coding-eval.XXXXXX")"
 fi
 mkdir -p "${OUT_DIR}/runs"
+OUT_DIR="$(cd -- "${OUT_DIR}" && pwd -P)"
 RUNS_JSONL="${OUT_DIR}/runs.jsonl"
 
 ensure_cli_built() {
-  (
-    cd "${ROOT_DIR}"
-    local targets=(./test/coding_eval_report_cli.exe ./bin/main_eio.exe)
-    if [[ "${CODING_EVAL_SKIP_BUILD:-0}" != "1" || ! -x "${CLI_EXE}" ]]; then
-      scripts/dune-local.sh build "${targets[@]}" >/dev/null
-    fi
-  )
+  if [[ "${CODING_EVAL_SKIP_BUILD:-0}" == "1" ]]; then
+    local binary
+    for binary in "${SERVER_EXE}" "${CLI_EXE}"; do
+      if [[ ! -x "${binary}" ]]; then
+        echo "coding eval failed: prebuilt executable missing: ${binary}" >&2
+        return 1
+      fi
+    done
+  else
+    (cd "${ROOT_DIR}" && DUNE_BUILD_DIR="${BUILD_DIR}" scripts/dune-local.sh build ./test/coding_eval_report_cli.exe ./bin/main_eio.exe >/dev/null)
+  fi
 }
 
 selected_case_dirs() {
@@ -192,15 +202,25 @@ declare_requested_runtimes() {
   done
 }
 
+freeze_executables() {
+  local bin_dir="${LIVE_RUN_DIR}/bin"
+  mkdir -m 700 "${bin_dir}"
+  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" freeze-executable "${SERVER_EXE}" "${bin_dir}/masc" || return 1
+  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" freeze-executable "${CLI_EXE}" "${bin_dir}/coding_eval_report" || return 1
+  SERVER_EXE="${bin_dir}/masc"
+  CLI_EXE="${bin_dir}/coding_eval_report"
+}
+
 prepare_live_environment() {
   require_cmd docker
   local run_suffix
   run_suffix="$(date +%Y%m%d_%H%M%S)-$$"
   LIVE_RUN_DIR="${OUT_DIR}/live-${run_suffix}"
   TARGET_DIR="${LIVE_RUN_DIR}/target"
-  CONFIG_DIR="${LIVE_RUN_DIR}/config"
+  CONFIG_DIR="${TARGET_DIR}/.masc/config"
   SERVER_LOG="${LIVE_RUN_DIR}/server.log"
   mkdir -p "${TARGET_DIR}" "${CONFIG_DIR}"
+  freeze_executables
   cp -R "${ROOT_DIR}/config/." "${CONFIG_DIR}"
   # The eval Keeper names `base`, which the copied catalog lists with no build.
   # Promote the fixture image CI builds into Docker. The host file holds
@@ -223,10 +243,13 @@ prepare_live_environment() {
 experiment_inputs() {
   local -a arguments=(capture --root "${ROOT_DIR}" --cases "${CASES_DIR}"
     --runtime-config "${CONFIG_DIR}/runtime.toml"
-    --binary "${ROOT_DIR}/_build/default/bin/main_eio.exe"
+    --binary "${SERVER_EXE}"
     --report-binary "${CLI_EXE}" --models "${MODELS}"
     --memory-mode "${MEMORY_MODE}" --execution-mode "${EXECUTION_MODE}"
     --image "${GRADER_IMAGE_ID}" --out "${OUT_DIR}/experiment.json")
+  if [[ -n "${REGISTERED_ASSIGNMENTS[*]:-}" ]]; then
+    arguments+=("${REGISTERED_ASSIGNMENTS[@]}")
+  fi
   if [[ -n "${MANIFEST}" ]]; then
     arguments+=(--acceptance-manifest "${MANIFEST}")
   fi
@@ -250,9 +273,10 @@ grade_case_stages() {
 }
 
 start_live_server() {
-  local launch_log="${LIVE_RUN_DIR}/launch.log"
-  local bootstrap_log="${LIVE_RUN_DIR}/bootstrap.log"
-
+  if lsof -iTCP:"${PORT}" -sTCP:LISTEN -t >/dev/null 2>&1; then
+    echo "coding eval failed: port ${PORT} already has a listener" >&2
+    return 1
+  fi
   # Mint the workspace-local bearer BEFORE the server starts: the login CLI
   # writes the credential into the base path's auth store for the server to
   # read at boot, and running it against a base path a live server owns makes
@@ -260,7 +284,7 @@ start_live_server() {
   # same ordering note).
   local minted_token
   if ! minted_token="$(harness_mint_admin_token \
-    "${ROOT_DIR}/_build/default/bin/main_eio.exe" "${PORT}" "${TARGET_DIR}" \
+    "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}" \
     "coding-eval-harness")"; then
     echo "coding eval failed: could not mint a harness bearer" >&2
     exit 1
@@ -268,52 +292,20 @@ start_live_server() {
   MCP_TOKEN="${minted_token}"
   export MCP_TOKEN
 
-  (
-    # The ambient shell may carry tokens for a different live server; the
-    # eval server must not adopt them as its own identity.
-    unset MCP_TOKEN MCP_AUTH_TOKEN MASC_ADMIN_TOKEN MASC_TOKEN
-    # Connector credentials stay out too: an eval server joining the real
-    # Slack/Discord workspaces is an isolation hole, not a feature.
-    unset SLACK_BOT_TOKEN SLACK_APP_TOKEN DISCORD_BOT_TOKEN
-    # No cloud-provider fallback: if the requested local runtime cannot
-    # serve, the eval must fail loudly, not silently measure another model.
+  # Launch the executable recorded in experiment.json. run-local builds again
+  # and may replace that binary after the experiment inputs have been frozen.
+  SERVER_PID="$(
     unset OLLAMA_CLOUD_API_KEY
     export MASC_CONFIG_DIR="${CONFIG_DIR}"
-    export MASC_LOG_FILE="${SERVER_LOG}"
-    export MASC_KEEPER_AUTONOMOUS_ENABLED="0"
+    export MASC_HARNESS_KEEPER_AUTONOMOUS_ENABLED=0
     if context_recovery_cases_selected; then
-      export MASC_KEEPER_MEMORY_OS_RECALL="1"
-      export MASC_KEEPER_MEMORY_OS_LIBRARIAN="0"
+      export MASC_KEEPER_MEMORY_OS_RECALL=1
+      export MASC_KEEPER_MEMORY_OS_LIBRARIAN=0
     fi
-    exec "${ROOT_DIR}/scripts/run-local.sh" \
-      --target-dir "${TARGET_DIR}" \
-      --port "${PORT}" \
-      --bootstrap-only
-  ) >"${bootstrap_log}" 2>&1
-  (
-    unset MCP_TOKEN MCP_AUTH_TOKEN MASC_ADMIN_TOKEN MASC_TOKEN
-    # Connector credentials stay out too: an eval server joining the real
-    # Slack/Discord workspaces is an isolation hole, not a feature.
-    unset SLACK_BOT_TOKEN SLACK_APP_TOKEN DISCORD_BOT_TOKEN
-    # No cloud-provider fallback: if the requested local runtime cannot
-    # serve, the eval must fail loudly, not silently measure another model.
-    unset OLLAMA_CLOUD_API_KEY
-    export MASC_CONFIG_DIR="${CONFIG_DIR}"
-    export MASC_LOG_FILE="${SERVER_LOG}"
-    export MASC_KEEPER_AUTONOMOUS_ENABLED="0"
-    if context_recovery_cases_selected; then
-      export MASC_KEEPER_MEMORY_OS_RECALL="1"
-      export MASC_KEEPER_MEMORY_OS_LIBRARIAN="0"
-    fi
-    exec "${ROOT_DIR}/scripts/run-local.sh" --target-dir "${TARGET_DIR}" --port "${PORT}"
-  ) >"${launch_log}" 2>&1 &
-  SERVER_PID="$!"
+    harness_start_server "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}" "${SERVER_LOG}"
+  )" || return 1
 
-  # Three sequential boots precede readiness (login mini-stack, bootstrap-only,
-  # the server itself), so the health budget is generous on purpose.
-  if ! harness_wait_for_health "${PORT}" 180; then
-    harness_print_log_tail "${bootstrap_log}" 120
-    harness_print_log_tail "${launch_log}" 120
+  if ! harness_wait_for_health "${PORT}" 180 || ! kill -0 "${SERVER_PID}" 2>/dev/null; then
     harness_print_log_tail "${SERVER_LOG}" 120
     echo "coding eval failed: server did not become healthy on port ${PORT}" >&2
     exit 1
@@ -706,9 +698,7 @@ run_one() {
   # eval run has no operator: every call sat in elicitation until its ~180s
   # expiry and the episode starved (#31640 measured exactly this). The
   # product's own per-keeper trust knob answers it — a keeper profile TOML
-  # read at creation time. MASC_CONFIG_DIR (which this harness sets) shadows
-  # the <base_path>/.masc/config overlay, so the profile goes into the
-  # isolated config copy, not the base path.
+  # read at creation time from this server's isolated configuration.
   local profile_dir="${CONFIG_DIR}/keepers"
   mkdir -p "${profile_dir}"
   {
@@ -743,6 +733,8 @@ run_one() {
     finish_status="transport_error"
     error_text="keeper_up: $(tool_error_text)"
   else
+    REGISTERED_ASSIGNMENTS+=(--keeper-assignment "${keeper_name}" "${runtime_id}")
+    assert_experiment_inputs >/dev/null || return 1
     # The chat-stream approval hook asks an operator per effectful call and
     # expires unanswered asks (#31640 measured ~180s per round). Yolo is the
     # product's explicit per-keeper, process-lifetime "stop asking in this

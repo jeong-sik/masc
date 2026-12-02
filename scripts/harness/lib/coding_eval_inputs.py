@@ -2,38 +2,80 @@
 """Bind coding-eval resume receipts to the inputs that produced them."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 
 def digest_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def file_identity(path, label):
+@contextmanager
+def regular_input(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
+    with os.fdopen(fd, "rb") as stream:
         before = os.fstat(fd)
         if not stat.S_ISREG(before.st_mode):
             raise ValueError("experiment input is not a regular file: " + str(path))
-        digest = hashlib.sha256()
-        with os.fdopen(fd, "rb", closefd=False) as stream:
-            for block in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(block)
+        yield stream
         after = os.fstat(fd)
         if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
             after.st_size, after.st_mtime_ns, after.st_ctime_ns
         ):
             raise ValueError("experiment input changed while read: " + str(path))
-        return {"path": label, "bytes": after.st_size, "sha256": digest.hexdigest()}
-    finally:
-        os.close(fd)
+
+
+def file_identity(path, label):
+    with regular_input(path) as stream:
+        digest = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+        return {"path": label, "bytes": stream.tell(), "sha256": digest.hexdigest()}
+
+
+def freeze_executable(source, destination):
+    with regular_input(source) as stream:
+        if not os.fstat(stream.fileno()).st_mode & 0o111:
+            raise ValueError("experiment input is not executable: " + str(source))
+        with destination.open("xb") as frozen:
+            shutil.copyfileobj(stream, frozen)
+    destination.chmod(0o500)
+
+
+def runtime_identity(path, owned_assignments):
+    if not owned_assignments:
+        return file_identity(path, "runtime.toml")
+    with regular_input(path) as stream:
+        data = stream.read()
+    live = tomllib.loads(data.decode())
+    table = live.get("runtime", {}).get("assignments", {})
+    # keeper_up adds one bare-name / quoted-runtime entry to this table.
+    # Strip only the exact line of each admitted run. Every other input byte,
+    # including other assignments and model definitions, stays in the digest.
+    owner_lines = set()
+    for keeper, model in owned_assignments:
+        if table.get(keeper) != model:
+            raise ValueError("runtime assignment differs for experiment Keeper: " + keeper)
+        owner_lines.add(f"{keeper} = {json.dumps(model)}\n".encode())
+    lines = data.splitlines(keepends=True)
+    if sum(line in owner_lines for line in lines) != len(owner_lines):
+        raise ValueError("runtime assignment bytes differ from the Keeper registration")
+    frozen = b"".join(line for line in lines if line not in owner_lines)
+    # The retained document must contain no assignment to a managed Keeper:
+    # e.g. a lookalike line in another table must not authorize its deletion.
+    remaining = tomllib.loads(frozen.decode()).get("runtime", {}).get("assignments", {})
+    if any(keeper in remaining for keeper, _ in owned_assignments):
+        raise ValueError("runtime assignment occurs outside the expected table")
+    return {"path": "runtime.toml", "bytes": len(frozen), "sha256": digest_bytes(frozen)}
 
 
 def tree_identity(root):
@@ -88,7 +130,7 @@ def check_receipt(args):
 
 def experiment(args):
     scripts = [
-        "scripts/harness_coding_eval.sh", "scripts/run-local.sh",
+        "scripts/harness_coding_eval.sh",
         "scripts/harness/lib/coding_eval_evidence.sh",
         "scripts/harness/lib/coding_eval_inputs.py",
         "scripts/harness/lib/coding_eval_sandbox.py",
@@ -107,7 +149,7 @@ def experiment(args):
         "grader_image_id": args.image,
         "corpus": tree_identity(args.cases),
         "source_config": tree_identity(args.root / "config"),
-        "runtime_config": file_identity(args.runtime_config, "runtime.toml"),
+        "runtime_config": runtime_identity(args.runtime_config, getattr(args, "keeper_assignment", [])),
         "scripts": [file_identity(args.root / path, path) for path in scripts],
         "binaries": [
             file_identity(args.binary, "masc"),
@@ -179,10 +221,14 @@ def collect(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    freeze = commands.add_parser("freeze-executable")
+    freeze.add_argument("source", type=Path)
+    freeze.add_argument("destination", type=Path)
     capture_parser = commands.add_parser("capture")
     capture_parser.add_argument("--root", required=True, type=Path)
     capture_parser.add_argument("--cases", required=True, type=Path)
     capture_parser.add_argument("--runtime-config", required=True, type=Path)
+    capture_parser.add_argument("--keeper-assignment", nargs=2, action="append", default=[])
     capture_parser.add_argument("--binary", required=True, type=Path)
     capture_parser.add_argument("--report-binary", required=True, type=Path)
     capture_parser.add_argument("--models", required=True)
@@ -210,7 +256,9 @@ def main():
             identity_parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
     try:
-        if args.command == "capture":
+        if args.command == "freeze-executable":
+            freeze_executable(args.source, args.destination)
+        elif args.command == "capture":
             capture(args)
         elif args.command == "collect":
             collect(args)

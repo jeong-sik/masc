@@ -276,6 +276,16 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       })
       await flushUi()
       expect(container.textContent ?? '').not.toMatch(JARGON_RE)
+      if (session.kind === 'probing') {
+        const probingCard = container.querySelector('[data-testid="keeper-prompt-session-probing"]')
+        expect(probingCard).not.toBeNull()
+        expect(probingCard?.getAttribute('role')).toBe('status')
+        expect(probingCard?.textContent ?? '').toContain('세션 권한을 확인하는 중입니다')
+        expect(container.querySelector('[data-testid="keeper-prompt-mode-notice"]')).toBeNull()
+      } else if (session.kind !== 'single_user_local') {
+        expect(container.querySelector('[data-testid="keeper-prompt-mode-notice"]')).not.toBeNull()
+        expect(container.querySelector('[data-testid="keeper-prompt-session-probing"]')).toBeNull()
+      }
       if (expectPromptFetches) {
         expect(calledUrls.some((u) => u.includes('/prompt-captures'))).toBe(true)
       } else {

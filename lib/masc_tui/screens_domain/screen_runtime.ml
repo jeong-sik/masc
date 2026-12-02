@@ -36,16 +36,45 @@ let is_window_exhausted (w : Wire_runtime.usage_window) =
   | Wire_runtime.Util_credit_retracted ->
       false
 
+let is_gating_window_exhausted (w : Wire_runtime.usage_window) =
+  match w.role with
+  | Wire_runtime.Role_counts_other_use | Wire_runtime.Role_unclassified_limit ->
+      false
+  | Wire_runtime.Role_gates_model_calls -> is_window_exhausted w
+
+let has_credit_unlimited (acct : Wire_runtime.account_usage) =
+  match acct.state with
+  | Wire_runtime.Account_reported ws ->
+      List.exists
+        (fun (w : Wire_runtime.usage_window) ->
+          match w.utilization with
+          | Wire_runtime.Util_credit_unlimited -> true
+          | Wire_runtime.Util_fraction _
+          | Wire_runtime.Util_percent _
+          | Wire_runtime.Util_usd _
+          | Wire_runtime.Util_credit_balance _
+          | Wire_runtime.Util_credit_overage _
+          | Wire_runtime.Util_credit_retracted ->
+              false)
+        ws
+  | Wire_runtime.Account_not_reported_since_start
+  | Wire_runtime.Account_reported_no_windows _ ->
+      false
+
 let is_account_cooldown_or_exhausted (acct : Wire_runtime.account_usage) =
   match acct.cost_state with
   | Format_val.Exhausted_zero -> true
+  | Format_val.Credit_amount _ | Format_val.Overage _ -> false
   | Format_val.Amount _ | Format_val.Subscription_zero | Format_val.Unreported
-    -> (
-      match acct.state with
-      | Wire_runtime.Account_reported ws -> List.exists is_window_exhausted ws
-      | Wire_runtime.Account_not_reported_since_start
-      | Wire_runtime.Account_reported_no_windows _ ->
-          false)
+    ->
+      if has_credit_unlimited acct then false
+      else
+        match acct.state with
+        | Wire_runtime.Account_reported ws ->
+            List.exists is_gating_window_exhausted ws
+        | Wire_runtime.Account_not_reported_since_start
+        | Wire_runtime.Account_reported_no_windows _ ->
+            false
 
 let subscription_windows_of (acct : Wire_runtime.account_usage) =
   match acct.state with
@@ -96,12 +125,15 @@ let window_used_pct (w : Wire_runtime.usage_window) =
       None
 
 let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
-    ~bp ~lang ~now_unix ~(rt : Runtime_store.t)
+    ~bp ~lang ~now_unix ~(rt : Runtime_store.t) ~hidden_unusable_n
     (sub_rows : flat_sub_window list)
     (obs : Wire_runtime.provider_usage_windows Observed.t) ~focused =
   let cooldown_n =
     List.fold_left
-      (fun acc r -> if is_window_exhausted r.window then acc + 1 else acc)
+      (fun acc r ->
+        if is_gating_window_exhausted r.window && not (has_credit_unlimited r.acct)
+        then acc + 1
+        else acc)
       0 sub_rows
   in
   let badge =
@@ -129,10 +161,23 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   else if sub_rows = [] then
     match obs with
     | Observed.Value _ ->
-        H.draw_empty_notice ~grid ~rect:content ~theme
-          (Say.resolve lang
-             (Say.make ~ko:"보고된 구독 한도 창 없음"
-                ~en:"No subscription quota windows reported"))
+        let msg =
+          if hidden_unusable_n > 0 && not rt.show_unreported_accounts then
+            Say.resolve lang
+              (Say.make
+                 ~ko:
+                   (Printf.sprintf "사용 가능한 구독 창 없음 · [u] 사용 불가 %d개 보기"
+                      hidden_unusable_n)
+                 ~en:
+                   (Printf.sprintf
+                      "No usable subscription windows · [u] show %d unusable"
+                      hidden_unusable_n))
+          else
+            Say.resolve lang
+              (Say.make ~ko:"보고된 구독 한도 창 없음"
+                 ~en:"No subscription quota windows reported")
+        in
+        H.draw_empty_notice ~grid ~rect:content ~theme msg
     | Observed.Loading _ | Observed.Absent | Observed.Unreported
     | Observed.Failed _ ->
         H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang obs
@@ -165,7 +210,9 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       (fun (row : flat_sub_window) ->
         if !y < row_bottom then begin
           let w = row.window in
-          let exhausted = is_window_exhausted w in
+          let exhausted =
+            is_gating_window_exhausted w && not (has_credit_unlimited row.acct)
+          in
           let alias = Runtime_store.account_display_name ~lang rt row.acct in
           let name_txt =
             if row.is_first_for_acct then alias
@@ -303,7 +350,8 @@ let compute_quota_health_buckets (part : Runtime_store.partitioned_accounts) :
       (fun acc (a : Wire_runtime.account_usage) ->
         match a.cost_state with
         | Format_val.Exhausted_zero -> acc + 1
-        | Format_val.Amount _ | Format_val.Subscription_zero
+        | Format_val.Amount _ | Format_val.Credit_amount _
+        | Format_val.Overage _ | Format_val.Subscription_zero
         | Format_val.Unreported ->
             acc)
       0 all_reported
@@ -313,6 +361,7 @@ let compute_quota_health_buckets (part : Runtime_store.partitioned_accounts) :
       (fun (a : Wire_runtime.account_usage) ->
         match a.cost_state with
         | Format_val.Exhausted_zero -> true
+        | Format_val.Credit_amount _ | Format_val.Overage _ -> false
         | Format_val.Amount _ | Format_val.Subscription_zero
         | Format_val.Unreported ->
             is_account_cooldown_or_exhausted a)
@@ -378,7 +427,8 @@ let provider_quota_status ~now_unix ~provider
           (fun (a : Wire_runtime.account_usage) ->
             match a.cost_state with
             | Format_val.Exhausted_zero -> true
-            | Format_val.Amount _ | Format_val.Subscription_zero
+            | Format_val.Amount _ | Format_val.Credit_amount _
+            | Format_val.Overage _ | Format_val.Subscription_zero
             | Format_val.Unreported ->
                 false)
           matching
@@ -388,12 +438,18 @@ let provider_quota_status ~now_unix ~provider
         let exhausted_windows =
           List.concat_map
             (fun (a : Wire_runtime.account_usage) ->
-              match a.state with
-              | Wire_runtime.Account_reported ws ->
-                  List.filter is_window_exhausted ws
-              | Wire_runtime.Account_not_reported_since_start
-              | Wire_runtime.Account_reported_no_windows _ ->
-                  [])
+              if has_credit_unlimited a then []
+              else
+                match a.cost_state with
+                | Format_val.Credit_amount _ | Format_val.Overage _ -> []
+                | Format_val.Amount _ | Format_val.Subscription_zero
+                | Format_val.Exhausted_zero | Format_val.Unreported -> (
+                    match a.state with
+                    | Wire_runtime.Account_reported ws ->
+                        List.filter is_gating_window_exhausted ws
+                    | Wire_runtime.Account_not_reported_since_start
+                    | Wire_runtime.Account_reported_no_windows _ ->
+                        []))
             matching
         in
         match exhausted_windows with
@@ -406,7 +462,8 @@ let provider_quota_status ~now_unix ~provider
                    (fun (a : Wire_runtime.account_usage) ->
                      match a.cost_state with
                      | Format_val.Unreported -> true
-                     | Format_val.Amount _ | Format_val.Subscription_zero
+                     | Format_val.Amount _ | Format_val.Credit_amount _
+                     | Format_val.Overage _ | Format_val.Subscription_zero
                      | Format_val.Exhausted_zero -> false)
                    matching
             then Quota_unreported
@@ -1121,10 +1178,12 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
               | Format_val.Exhausted_zero ->
                   ( Theme.Status_critical
                   , Format_val.format_cost Format_val.Exhausted_zero ~lang )
-              | Format_val.Amount _ | Format_val.Subscription_zero
+              | Format_val.Amount _ | Format_val.Credit_amount _
+              | Format_val.Overage _ | Format_val.Subscription_zero
               | Format_val.Unreported -> (
                   match
-                    List.find_opt is_window_exhausted (subscription_windows_of a)
+                    List.find_opt is_gating_window_exhausted
+                      (subscription_windows_of a)
                   with
                   | Some w ->
                       let eta =
@@ -1334,7 +1393,11 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
 type credit_list_row =
   | Row_account of {
       acct : Wire_runtime.account_usage;
-      tier : [ `Credit | `Sub | `Unreported ];
+      tier :
+        [ `Credit
+        | `Sub
+        | `Api_ready
+        | `Unusable of Runtime_store.unusable_reason option ];
       store_idx : int;
     }
   | Row_unreported_toggle of {
@@ -1350,17 +1413,22 @@ let max_subscription_window_ratio (acct : Wire_runtime.account_usage) =
       List.fold_left
         (fun best (w : Wire_runtime.usage_window) ->
           let ratio_opt =
-            match w.utilization with
-            | Wire_runtime.Util_fraction f when Float.is_finite f ->
+            match w.role, w.utilization with
+            | ( Wire_runtime.Role_counts_other_use
+              | Wire_runtime.Role_unclassified_limit ), _ ->
+                None
+            | Wire_runtime.Role_gates_model_calls, Wire_runtime.Util_fraction f
+              when Float.is_finite f ->
                 Some (Float.max 0.0 (Float.min 1.0 f))
-            | Wire_runtime.Util_percent p ->
+            | Wire_runtime.Role_gates_model_calls, Wire_runtime.Util_percent p ->
                 Some (Float.max 0.0 (Float.min 1.0 (float_of_int p /. 100.0)))
-            | Wire_runtime.Util_fraction _
-            | Wire_runtime.Util_usd _
-            | Wire_runtime.Util_credit_balance _
-            | Wire_runtime.Util_credit_unlimited
-            | Wire_runtime.Util_credit_overage _
-            | Wire_runtime.Util_credit_retracted ->
+            | Wire_runtime.Role_gates_model_calls,
+              ( Wire_runtime.Util_fraction _
+              | Wire_runtime.Util_usd _
+              | Wire_runtime.Util_credit_balance _
+              | Wire_runtime.Util_credit_unlimited
+              | Wire_runtime.Util_credit_overage _
+              | Wire_runtime.Util_credit_retracted ) ->
                 None
           in
           match (best, ratio_opt) with
@@ -1374,68 +1442,172 @@ let max_subscription_window_ratio (acct : Wire_runtime.account_usage) =
       None
 
 let is_subscription_saturated (acct : Wire_runtime.account_usage) =
-  match acct.cost_state with
-  | Format_val.Subscription_zero -> (
-      match max_subscription_window_ratio acct with
-      | Some r when r >= 0.995 -> true
-      | Some _ | None -> is_account_cooldown_or_exhausted acct)
-  | Format_val.Amount _ | Format_val.Exhausted_zero | Format_val.Unreported ->
+  if has_credit_unlimited acct then false
+  else
+    match acct.cost_state with
+    | Format_val.Subscription_zero -> (
+        match max_subscription_window_ratio acct with
+        | Some r when r >= 0.995 -> true
+        | Some _ | None -> is_account_cooldown_or_exhausted acct)
+    | Format_val.Amount _ | Format_val.Credit_amount _ | Format_val.Overage _
+    | Format_val.Exhausted_zero | Format_val.Unreported ->
+        false
+
+let is_account_balance_only_exhausted (acct : Wire_runtime.account_usage) =
+  match acct.state with
+  | Wire_runtime.Account_reported [ w ] -> (
+      match w.kind with
+      | Wire_runtime.Window_provider_label s -> (
+          match w.utilization with
+          | Wire_runtime.Util_percent p when p >= 100 ->
+              String.equal
+                (String.lowercase_ascii (String.trim s))
+                "account balance"
+          | Wire_runtime.Util_percent _ | Wire_runtime.Util_fraction _
+          | Wire_runtime.Util_usd _ | Wire_runtime.Util_credit_balance _
+          | Wire_runtime.Util_credit_unlimited
+          | Wire_runtime.Util_credit_overage _
+          | Wire_runtime.Util_credit_retracted ->
+              false)
+      | Wire_runtime.Window_five_hour | Wire_runtime.Window_seven_day
+      | Wire_runtime.Window_duration_minutes _ ->
+          false)
+  | Wire_runtime.Account_reported ([] | _ :: _ :: _)
+  | Wire_runtime.Account_not_reported_since_start
+  | Wire_runtime.Account_reported_no_windows _ ->
       false
+
+let unusable_reason_label ~lang (acct : Wire_runtime.account_usage)
+    (reason_opt : Runtime_store.unusable_reason option) =
+  match reason_opt with
+  | Some Runtime_store.Unusable_missing_credential ->
+      Say.resolve lang (Say.make ~ko:"키 미설정" ~en:"Key missing")
+  | Some Runtime_store.Unusable_unconfigured ->
+      Say.resolve lang (Say.make ~ko:"미구성" ~en:"Unconfigured")
+  | Some Runtime_store.Unusable_credential_refused ->
+      Say.resolve lang (Say.make ~ko:"인증 거부" ~en:"Auth refused")
+  | Some Runtime_store.Unusable_payment_refused ->
+      Say.resolve lang (Say.make ~ko:"결제 거절" ~en:"Payment refused")
+  | Some Runtime_store.Unusable_exhausted_or_resting -> (
+      match acct.cost_state with
+      | Format_val.Exhausted_zero ->
+          Format_val.format_cost Format_val.Exhausted_zero ~lang
+      | Format_val.Amount _ | Format_val.Credit_amount _ | Format_val.Overage _
+      | Format_val.Subscription_zero | Format_val.Unreported ->
+          if is_account_balance_only_exhausted acct then
+            Format_val.format_cost Format_val.Exhausted_zero ~lang
+          else if is_subscription_saturated acct then
+            Say.resolve lang
+              (Say.make ~ko:"한도 소진 (구독)" ~en:"Limit Exhausted (Sub)")
+          else
+            Say.resolve lang
+              (Say.make ~ko:"휴식 · 속도 제한" ~en:"Resting / rate-limited"))
+  | None -> Format_val.format_cost acct.cost_state ~lang
+
+let format_24h_metrics_short ~lang (m : Runtime_store.scope_24h_metrics) =
+  let parts = ref [] in
+  if m.calls > 0 then begin
+    let calls_s =
+      Printf.sprintf "24h %s%s"
+        (Format_val.format_value Format_val.Count (float_of_int m.calls))
+        (Say.resolve lang (Say.make ~ko:"회" ~en:" calls"))
+    in
+    let with_err =
+      if m.errors > 0 then
+        Printf.sprintf "%s (%d%s)" calls_s m.errors
+          (Say.resolve lang (Say.make ~ko:"실패" ~en:" err"))
+      else calls_s
+    in
+    parts := with_err :: !parts
+  end;
+  (match m.cost_usd with
+   | Some usd when Float.is_finite usd && usd > 0.0 ->
+       parts := Format_val.format_value Format_val.Usd usd :: !parts
+   | Some _ | None -> ());
+  String.concat " · " (List.rev !parts)
+
+let api_ready_base_label ~lang ~now_unix ~(rt : Runtime_store.t)
+    (acct : Wire_runtime.account_usage) =
+  match Runtime_store.account_usability ~now_unix rt acct with
+  | Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime ->
+      Say.resolve lang (Say.make ~ko:"로컬 실행" ~en:"Local runtime")
+  | Runtime_store.Usable_api_unreported
+      Runtime_store.Api_no_credential_required ->
+      Say.resolve lang (Say.make ~ko:"인증 불필요" ~en:"No auth required")
+  | Runtime_store.Usable_api_unreported
+      Runtime_store.Api_configured_no_balance_api ->
+      Say.resolve lang (Say.make ~ko:"잔액 API 미제공" ~en:"No balance API")
+  | Runtime_store.Usable_api_unreported
+      Runtime_store.Api_client_managed_unreported ->
+      Say.resolve lang
+        (Say.make ~ko:"클라이언트 로그인 · 미보고"
+           ~en:"Client login · unreported")
+  | Runtime_store.Usable_api_unreported Runtime_store.Api_person_scoped ->
+      Say.resolve lang
+        (Say.make ~ko:"개인 계정별 자격 증명" ~en:"Per-person credential")
+  | Runtime_store.Usable_api_unreported Runtime_store.Api_spend_only ->
+      Format_val.format_cost acct.cost_state ~lang
+      ^ " "
+      ^ Say.resolve lang (Say.make ~ko:"누적 사용" ~en:"spent")
+  | Runtime_store.Usable_credit | Runtime_store.Usable_overage _
+  | Runtime_store.Usable_subscription | Runtime_store.Unusable _ ->
+      Format_val.format_cost acct.cost_state ~lang
+
+let api_ready_status_label ~lang ~now_unix ~(rt : Runtime_store.t)
+    (acct : Wire_runtime.account_usage) =
+  let base = api_ready_base_label ~lang ~now_unix ~rt acct in
+  match Runtime_store.scope_24h_metrics rt acct with
+  | Some m ->
+      let m_s = format_24h_metrics_short ~lang m in
+      if String.equal m_s "" then base else base ^ " · " ^ m_s
+  | None -> base
 
 let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     ~lang ~now_unix ~(auth_session : Rbac.auth_session) ~(rt : Runtime_store.t)
-    (part : Runtime_store.partitioned_accounts)
+    ~credit_totals (up : Runtime_store.usability_partition)
     (obs : Wire_runtime.provider_usage_windows Observed.t) ~focused =
-  let buckets = compute_quota_health_buckets part in
-  let exhausted_n = buckets.exhausted in
-  let sat_sub_n = buckets.cooldown in
-  let reported_n =
-    List.length part.exhausted_and_credits + List.length part.active_subscriptions
+  let usable_n =
+    List.length up.usable_credits
+    + List.length up.usable_subscriptions
+    + List.length up.usable_api_ready
   in
+  let unusable_n = List.length up.unusable in
   let badge =
-    if exhausted_n > 0 && sat_sub_n > 0 then
+    if credit_totals <> [] then
       Some
-        (H.make_badge ~glyph:Glyph.Live_failing ~tone:Theme.Status_critical
-           (Say.resolve lang
-              (Say.make
-                 ~ko:(Printf.sprintf "%d 소진 · %d 한도" exhausted_n sat_sub_n)
-                 ~en:(Printf.sprintf "%d Exh · %d Full" exhausted_n sat_sub_n))))
-    else if exhausted_n > 0 then
-      Some
-        (H.make_badge ~glyph:Glyph.Live_failing ~tone:Theme.Status_critical
-           (Say.resolve lang
-              (Say.make
-                 ~ko:(Printf.sprintf "%d 소진" exhausted_n)
-                 ~en:(Printf.sprintf "%d Exhausted" exhausted_n))))
-    else if sat_sub_n > 0 then
-      Some
-        (H.make_badge ~glyph:Glyph.Live_failing ~tone:Theme.Status_critical
-           (Say.resolve lang
-              (Say.make
-                 ~ko:(Printf.sprintf "%d 한도 소진" sat_sub_n)
-                 ~en:(Printf.sprintf "%d Limit Full" sat_sub_n))))
-    else if reported_n = 0 then
-      Some
-        (H.make_badge ~glyph:Glyph.Missing_unreported ~tone:Theme.Status_historical
-           (quota_unreported_label ~lang))
-    else
+        (H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
+           (Printf.sprintf "%d %s · %s" usable_n
+              (Say.resolve lang (Say.make ~ko:"가용" ~en:"usable"))
+              (String.concat " + " credit_totals)))
+    else if usable_n > 0 then
       Some
         (H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
            (Say.resolve lang
               (Say.make
-                 ~ko:(Printf.sprintf "%d 활성" reported_n)
-                 ~en:(Printf.sprintf "%d active" reported_n))))
+                 ~ko:(Printf.sprintf "%d 사용 가능" usable_n)
+                 ~en:(Printf.sprintf "%d usable" usable_n))))
+    else if unusable_n > 0 then
+      Some
+        (H.make_badge ~glyph:Glyph.Live_failing ~tone:Theme.Status_critical
+           (Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "0 가용 · %d 숨김" unusable_n)
+                 ~en:(Printf.sprintf "0 usable · %d hidden" unusable_n))))
+    else
+      Some
+        (H.make_badge ~glyph:Glyph.Missing_unreported ~tone:Theme.Status_historical
+           (quota_unreported_label ~lang))
   in
   let credit_hotkey =
     match Runtime_store.active_setup_login_id rt with
     | Some _ when Rbac.is_allowed auth_session Rbac.Own_provider_manage ->
-        Say.make ~ko:"[u] 미보고 · [e] 로그인 입력"
-          ~en:"[u] Unreported · [e] Login Input"
+        Say.make ~ko:"[u] 사용 불가 · [e] 로그인 입력"
+          ~en:"[u] Unusable · [e] Login Input"
     | Some _ | None ->
         if Rbac.can_admin auth_session then
-          Say.make ~ko:"[u] 미보고 · [e] 설정"
-            ~en:"[u] Unreported · [e] Settings"
-        else Say.make ~ko:"[u] 미보고" ~en:"[u] Unreported"
+          Say.make ~ko:"[u] 사용 불가 · [e] 설정"
+            ~en:"[u] Unusable · [e] Settings"
+        else Say.make ~ko:"[u] 사용 불가" ~en:"[u] Unusable"
   in
   let inner =
     Card.draw ~cache grid ~rect ~theme
@@ -1446,43 +1618,43 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               (Say.make ~ko:"$0 구독 ≠ $0 소진 ≠ ? 미보고"
                  ~en:"$0 Sub != $0 Exhausted != ? Unreported"))
          (Say.resolve lang
-            (Say.make ~ko:"API 크레딧 잔액 · 계정 현황"
-               ~en:"API Credit Balances & Accounts")))
+            (Say.make ~ko:"사용 가능 런타임 · 크레딧 잔액"
+               ~en:"Available Runtimes & Credit Balances")))
   in
   if Rect.is_empty inner then ()
-  else if
-    part.exhausted_and_credits = []
-    && part.active_subscriptions = []
-    && part.unreported = []
-  then
+  else if usable_n = 0 && unusable_n = 0 then
     H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner) ~theme
       ~lang ~filter_query:rt.filter_query obs
   else
-    let visible = Runtime_store.visible_credit_accounts rt in
-    let _ = visible in
     let idx = ref 0 in
     let rows_acc = ref [] in
     List.iter
       (fun acct ->
         rows_acc := Row_account { acct; tier = `Credit; store_idx = !idx } :: !rows_acc;
         incr idx)
-      part.exhausted_and_credits;
+      up.usable_credits;
     List.iter
       (fun acct ->
         rows_acc := Row_account { acct; tier = `Sub; store_idx = !idx } :: !rows_acc;
         incr idx)
-      part.active_subscriptions;
-    if part.unreported <> [] then begin
+      up.usable_subscriptions;
+    List.iter
+      (fun acct ->
+        rows_acc :=
+          Row_account { acct; tier = `Api_ready; store_idx = !idx } :: !rows_acc;
+        incr idx)
+      up.usable_api_ready;
+    if up.unusable <> [] then begin
       let preview_names =
-        part.unreported |> H.safe_take 3
-        |> List.map (Runtime_store.account_display_name ~lang rt)
+        up.unusable |> H.safe_take 3
+        |> List.map (fun (acct, _) -> Runtime_store.account_display_name ~lang rt acct)
         |> String.concat ", "
       in
       let toggle_idx = !idx in
       rows_acc :=
         Row_unreported_toggle
           {
-            count = List.length part.unreported;
+            count = List.length up.unusable;
             expanded = rt.show_unreported_accounts;
             preview_names;
             store_idx = toggle_idx;
@@ -1491,12 +1663,13 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
       incr idx;
       if rt.show_unreported_accounts then
         List.iter
-          (fun acct ->
+          (fun (acct, reason_opt) ->
             rows_acc :=
-              Row_account { acct; tier = `Unreported; store_idx = !idx }
+              Row_account
+                { acct; tier = `Unusable reason_opt; store_idx = !idx }
               :: !rows_acc;
             incr idx)
-          part.unreported
+          up.unusable
     end;
     let rows_arr = Array.of_list (List.rev !rows_acc) in
     let total_rows = Array.length rows_arr in
@@ -1534,22 +1707,22 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                 Say.resolve lang
                   (Say.make
                      ~ko:
-                       (Printf.sprintf "%s 미보고 API 키 (%d개) · [u/Enter] 접기"
+                       (Printf.sprintf "%s 사용 불가 (%d개) · [u/Enter] 접기"
                           (Glyph.to_utf8 caret) count)
                      ~en:
                        (Printf.sprintf
-                          "%s Unreported API keys (%d) · [u/Enter] collapse"
+                          "%s Unusable (%d) · [u/Enter] collapse"
                           (Glyph.to_utf8 caret) count))
               else
                 Say.resolve lang
                   (Say.make
                      ~ko:
                        (Printf.sprintf
-                          "%s 미보고 API 키 (%d개) · [u/Enter] 펼치기"
+                          "%s 사용 불가 (%d개) 숨김 · [u/Enter] 펼치기"
                           (Glyph.to_utf8 caret) count)
                      ~en:
                        (Printf.sprintf
-                          "%s Unreported API keys (%d) · [u/Enter] expand"
+                          "%s Unusable hidden (%d) · [u/Enter] expand"
                           (Glyph.to_utf8 caret) count))
             in
             let style =
@@ -1584,78 +1757,171 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             let alias = Runtime_store.account_display_name ~lang rt acct in
             let max_sub_ratio = max_subscription_window_ratio acct in
             let sub_saturated = is_subscription_saturated acct in
+            let acct_unlimited = has_credit_unlimited acct in
+            let acct_bals =
+              match tier with
+              | `Credit ->
+                  Runtime_store.account_credit_balances_summary ~now_unix acct
+              | `Sub | `Api_ready | `Unusable _ -> []
+            in
             let cost_str =
-              if sub_saturated then
-                Say.resolve lang
-                  (Say.make ~ko:"한도 소진 (구독)" ~en:"Limit Exhausted (Sub)")
-              else Format_val.format_cost acct.cost_state ~lang
+              match tier with
+              | `Api_ready -> api_ready_status_label ~lang ~now_unix ~rt acct
+              | `Unusable reason_opt ->
+                  unusable_reason_label ~lang acct reason_opt
+              | `Credit -> (
+                  match acct_bals with
+                  | _ :: _ :: _ -> String.concat " + " acct_bals
+                  | [] | [ _ ] -> Format_val.format_cost acct.cost_state ~lang)
+              | `Sub -> (
+                  if acct_unlimited then
+                    Say.resolve lang
+                      (Say.make ~ko:"무제한 크레딧" ~en:"Unlimited credits")
+                  else
+                    match acct.cost_state with
+                    | Format_val.Exhausted_zero ->
+                        Say.resolve lang
+                          (Say.make ~ko:"한도 리셋됨" ~en:"Quota reset")
+                    | Format_val.Subscription_zero ->
+                        if sub_saturated then
+                          Say.resolve lang
+                            (Say.make ~ko:"한도 소진 (구독)"
+                               ~en:"Limit Exhausted (Sub)")
+                        else Format_val.format_cost acct.cost_state ~lang
+                    | Format_val.Amount _ | Format_val.Credit_amount _
+                    | Format_val.Overage _ | Format_val.Unreported ->
+                        Format_val.format_cost acct.cost_state ~lang)
             in
             let tone, glyph =
-              match acct.cost_state with
-              | Format_val.Amount _ -> (Theme.Status_ok, Glyph.Live_healthy)
-              | Format_val.Subscription_zero ->
-                  if sub_saturated then
-                    (Theme.Status_critical, Glyph.Live_failing)
-                  else
-                    (match max_sub_ratio with
-                     | Some r when r >= 0.80 ->
-                         (Theme.Status_attention, Glyph.Live_healthy)
-                     | Some _ | None -> (Theme.Status_active, Glyph.Live_healthy))
-              | Format_val.Exhausted_zero ->
+              match tier with
+              | `Api_ready -> (Theme.Status_ok, Glyph.Live_healthy)
+              | `Unusable
+                  (Some
+                     ( Runtime_store.Unusable_credential_refused
+                     | Runtime_store.Unusable_payment_refused
+                     | Runtime_store.Unusable_exhausted_or_resting )) ->
                   (Theme.Status_critical, Glyph.Live_failing)
-              | Format_val.Unreported ->
+              | `Unusable
+                  ( Some
+                      ( Runtime_store.Unusable_missing_credential
+                      | Runtime_store.Unusable_unconfigured )
+                  | None ) ->
                   (Theme.Status_historical, Glyph.Missing_unreported)
+              | `Credit | `Sub -> (
+                  if acct_unlimited then (Theme.Status_ok, Glyph.Live_healthy)
+                  else
+                    match acct.cost_state with
+                    | Format_val.Credit_amount _ | Format_val.Amount _ ->
+                        (Theme.Status_ok, Glyph.Live_healthy)
+                    | Format_val.Overage { in_use } ->
+                        ( (if in_use then Theme.Status_active
+                           else Theme.Status_ok)
+                        , Glyph.Live_healthy )
+                    | Format_val.Subscription_zero ->
+                        if sub_saturated then
+                          (Theme.Status_critical, Glyph.Live_failing)
+                        else
+                          (match max_sub_ratio with
+                           | Some r when r >= 0.80 ->
+                               (Theme.Status_attention, Glyph.Live_healthy)
+                           | Some _ | None ->
+                               (Theme.Status_active, Glyph.Live_healthy))
+                    | Format_val.Exhausted_zero ->
+                        (* Usable tier with Exhausted_zero means its reset elapsed *)
+                        (Theme.Status_ok, Glyph.Live_healthy)
+                    | Format_val.Unreported ->
+                        (Theme.Status_historical, Glyph.Missing_unreported))
             in
             let ratio_and_detail =
-              match acct.cost_state with
-              | Format_val.Subscription_zero -> (
-                  match max_sub_ratio with
-                  | Some r -> Some (r, Chart.Gradient.Thermal, cost_str)
-                  | None -> None)
-              | Format_val.Exhausted_zero ->
-                  Some (1.0, Chart.Gradient.Thermal, cost_str)
-              | Format_val.Amount _ | Format_val.Unreported -> (
-                  match acct.state with
-                  | Wire_runtime.Account_reported ws ->
-                      List.find_map
-                        (fun (w : Wire_runtime.usage_window) ->
-                          match w.utilization with
-                          | Wire_runtime.Util_credit_balance
-                              { currency = _; total = Some tot; remaining }
-                            when tot > 0.0 ->
-                              let rem_ratio =
-                                Float.max 0.0 (Float.min 1.0 (remaining /. tot))
-                              in
-                              Some
-                                ( rem_ratio
-                                , Chart.Gradient.Efficiency
-                                , Printf.sprintf "%s / %s"
-                                    (Format_val.format_value Format_val.Usd
-                                       remaining)
-                                    (Format_val.format_value Format_val.Usd tot) )
-                          | Wire_runtime.Util_usd { used; limit = Some lim }
-                            when lim > 0.0 ->
-                              let used_ratio =
-                                Float.max 0.0 (Float.min 1.0 (used /. lim))
-                              in
-                              Some
-                                ( used_ratio
-                                , Chart.Gradient.Thermal
-                                , Printf.sprintf "%s / %s"
-                                    (Format_val.format_value Format_val.Usd used)
-                                    (Format_val.format_value Format_val.Usd lim) )
-                          | Wire_runtime.Util_credit_balance _
-                          | Wire_runtime.Util_usd _
-                          | Wire_runtime.Util_fraction _
-                          | Wire_runtime.Util_percent _
-                          | Wire_runtime.Util_credit_unlimited
-                          | Wire_runtime.Util_credit_overage _
-                          | Wire_runtime.Util_credit_retracted ->
-                              None)
-                        ws
-                  | Wire_runtime.Account_not_reported_since_start
-                  | Wire_runtime.Account_reported_no_windows _ ->
-                      None)
+              match tier with
+              | `Api_ready -> None
+              | `Unusable (Some Runtime_store.Unusable_exhausted_or_resting) ->
+                  if
+                    sub_saturated
+                    ||
+                    match acct.cost_state with
+                    | Format_val.Exhausted_zero -> true
+                    | Format_val.Amount _ | Format_val.Credit_amount _
+                    | Format_val.Overage _ | Format_val.Subscription_zero
+                    | Format_val.Unreported ->
+                        false
+                  then Some (1.0, Chart.Gradient.Thermal, cost_str)
+                  else None
+              | `Unusable
+                  ( Some
+                      ( Runtime_store.Unusable_missing_credential
+                      | Runtime_store.Unusable_unconfigured
+                      | Runtime_store.Unusable_credential_refused
+                      | Runtime_store.Unusable_payment_refused )
+                  | None ) ->
+                  None
+              | `Credit | `Sub -> (
+                  if acct_unlimited then None
+                  else
+                    match acct.cost_state with
+                    | Format_val.Credit_amount { remaining; total; currency } -> (
+                        match (acct_bals, total) with
+                        | _ :: _ :: _, _ -> None
+                        | ([] | [ _ ]), Some tot
+                          when Float.is_finite tot && tot > 0.0 ->
+                            let rem_ratio =
+                              Float.max 0.0 (Float.min 1.0 (remaining /. tot))
+                            in
+                            Some
+                              ( rem_ratio
+                              , Chart.Gradient.Efficiency
+                              , Format_val.format_credit_balance ~currency
+                                  ~total ~remaining )
+                        | ([] | [ _ ]), (Some _ | None) -> None)
+                    | Format_val.Overage _ -> None
+                    | Format_val.Subscription_zero -> (
+                        match max_sub_ratio with
+                        | Some r -> Some (r, Chart.Gradient.Thermal, cost_str)
+                        | None -> None)
+                    | Format_val.Exhausted_zero -> None
+                    | Format_val.Amount _ | Format_val.Unreported -> (
+                      match acct.state with
+                      | Wire_runtime.Account_reported ws ->
+                          List.find_map
+                            (fun (w : Wire_runtime.usage_window) ->
+                              match w.utilization with
+                              | Wire_runtime.Util_credit_balance
+                                  { currency; total = Some tot; remaining }
+                                when Float.is_finite tot && tot > 0.0 ->
+                                  let rem_ratio =
+                                    Float.max 0.0
+                                      (Float.min 1.0 (remaining /. tot))
+                                  in
+                                  Some
+                                    ( rem_ratio
+                                    , Chart.Gradient.Efficiency
+                                    , Format_val.format_credit_balance
+                                        ~currency ~total:(Some tot) ~remaining )
+                              | Wire_runtime.Util_usd { used; limit = Some lim }
+                                when Float.is_finite lim && lim > 0.0 ->
+                                  let used_ratio =
+                                    Float.max 0.0 (Float.min 1.0 (used /. lim))
+                                  in
+                                  Some
+                                    ( used_ratio
+                                    , Chart.Gradient.Thermal
+                                    , Printf.sprintf "%s / %s"
+                                        (Format_val.format_value Format_val.Usd
+                                           used)
+                                        (Format_val.format_value Format_val.Usd
+                                           lim) )
+                              | Wire_runtime.Util_credit_balance _
+                              | Wire_runtime.Util_usd _
+                              | Wire_runtime.Util_fraction _
+                              | Wire_runtime.Util_percent _
+                              | Wire_runtime.Util_credit_unlimited
+                              | Wire_runtime.Util_credit_overage _
+                              | Wire_runtime.Util_credit_retracted ->
+                                  None)
+                            ws
+                      | Wire_runtime.Account_not_reported_since_start
+                      | Wire_runtime.Account_reported_no_windows _ ->
+                          None))
             in
             let name_w = Int.max 12 (Int.min 26 (content_w * 46 / 100)) in
             Cell_grid.put_glyph ~clip:row_rect grid ~x:text_x ~y:py
@@ -1663,10 +1929,10 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               glyph;
             let name_style =
               match tier with
-              | `Unreported ->
+              | `Unusable _ ->
                   if is_sel then H.anchor_style ~theme ~bg:row_bg ()
                   else H.whisper_style ~theme ~bg:row_bg ()
-              | `Credit | `Sub ->
+              | `Credit | `Sub | `Api_ready ->
                   if is_sel then H.anchor_style ~theme ~bg:row_bg ()
                   else if sub_saturated then
                     H.status_style ~theme ~bg:row_bg ~attrs:Attr.bold
@@ -1685,7 +1951,9 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                     match acct.cost_state with
                     | Format_val.Exhausted_zero -> cost_str
                     | Format_val.Subscription_zero -> cost_str
-                    | Format_val.Amount _ | Format_val.Unreported -> detail_s
+                    | Format_val.Amount _ | Format_val.Credit_amount _
+                    | Format_val.Overage _ | Format_val.Unreported ->
+                        detail_s
                   in
                   let lw = Grapheme.display_width label_s in
                   let bar_w = Int.max 6 (Int.min 14 (rem_w - lw - 2)) in
@@ -1701,8 +1969,19 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               | Some _ | None ->
                   let v_style =
                     match tier with
-                    | `Unreported -> H.whisper_style ~theme ~bg:row_bg ()
-                    | `Credit | `Sub ->
+                    | `Unusable
+                        ( Some
+                            ( Runtime_store.Unusable_missing_credential
+                            | Runtime_store.Unusable_unconfigured )
+                        | None ) ->
+                        H.whisper_style ~theme ~bg:row_bg ()
+                    | `Api_ready -> H.secondary_style ~theme ~bg:row_bg ()
+                    | `Credit | `Sub
+                    | `Unusable
+                        (Some
+                           ( Runtime_store.Unusable_credential_refused
+                           | Runtime_store.Unusable_payment_refused
+                           | Runtime_store.Unusable_exhausted_or_resting )) ->
                         H.status_style ~theme ~bg:row_bg ~attrs:Attr.bold tone
                   in
                   ignore
@@ -1740,7 +2019,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
       let det_bot = Rect.bottom inner in
       let pad_x = H.pad_x ~bp inner in
       match rows_arr.(sel_idx) with
-      | Row_account { acct; tier = (`Credit | `Sub); _ } ->
+      | Row_account { acct; tier; _ } ->
           let alias = Runtime_store.account_display_name ~lang rt acct in
           H.draw_divider ~grid ~rect:inner ~y:det_y ~theme ~pad_x
             ~label:
@@ -1759,10 +2038,34 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               |> H.safe_take 3 |> String.concat ", "
             in
             let status_s =
-              if is_subscription_saturated acct then
-                Say.resolve lang
-                  (Say.make ~ko:"✕ 한도 소진 (구독)" ~en:"✕ Limit Exhausted (Sub)")
-              else Format_val.format_cost acct.cost_state ~lang
+              match tier with
+              | `Api_ready -> api_ready_base_label ~lang ~now_unix ~rt acct
+              | `Unusable reason_opt ->
+                  unusable_reason_label ~lang acct reason_opt
+              | `Credit -> (
+                  match
+                    Runtime_store.account_credit_balances_summary ~now_unix acct
+                  with
+                  | _ :: _ :: _ as bals -> String.concat " + " bals
+                  | [] | [ _ ] -> Format_val.format_cost acct.cost_state ~lang)
+              | `Sub -> (
+                  if has_credit_unlimited acct then
+                    Say.resolve lang
+                      (Say.make ~ko:"무제한 크레딧" ~en:"Unlimited credits")
+                  else
+                    match acct.cost_state with
+                    | Format_val.Exhausted_zero ->
+                        Say.resolve lang
+                          (Say.make ~ko:"한도 리셋됨" ~en:"Quota reset")
+                    | Format_val.Subscription_zero ->
+                        if is_subscription_saturated acct then
+                          Say.resolve lang
+                            (Say.make ~ko:"✕ 한도 소진 (구독)"
+                               ~en:"✕ Limit Exhausted (Sub)")
+                        else Format_val.format_cost acct.cost_state ~lang
+                    | Format_val.Amount _ | Format_val.Credit_amount _
+                    | Format_val.Overage _ | Format_val.Unreported ->
+                        Format_val.format_cost acct.cost_state ~lang)
             in
             H.put_kv ~grid ~clip:inner ~x:content_x ~y:!dy ~max_w:content_w
               ~theme ~key_w:10
@@ -1770,6 +2073,17 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               (Printf.sprintf "%s · %s (%s)" status_s acct.scope prov_names);
             incr dy
           end;
+          (match Runtime_store.scope_24h_metrics rt acct with
+           | Some m when !dy < det_bot ->
+               let m_s = format_24h_metrics_short ~lang m in
+               if not (String.equal m_s "") then begin
+                 H.put_kv ~grid ~clip:inner ~x:content_x ~y:!dy ~max_w:content_w
+                   ~theme ~key_w:10
+                   ~key:(Say.resolve lang (Say.make ~ko:"24h 관측" ~en:"24h Obs"))
+                   m_s;
+                 incr dy
+               end
+           | Some _ | None -> ());
           (match acct.state with
            | Wire_runtime.Account_reported ws ->
                List.iter
@@ -1781,12 +2095,9 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                        | Wire_runtime.Util_fraction f ->
                            Printf.sprintf "%.0f%%" (f *. 100.0)
                        | Wire_runtime.Util_percent p -> Printf.sprintf "%d%%" p
-                       | Wire_runtime.Util_credit_balance { total = Some t; remaining; _ } ->
-                           Printf.sprintf "%s / %s"
-                             (Format_val.format_value Format_val.Usd remaining)
-                             (Format_val.format_value Format_val.Usd t)
-                       | Wire_runtime.Util_credit_balance { total = None; remaining; _ } ->
-                           Format_val.format_value Format_val.Usd remaining
+                       | Wire_runtime.Util_credit_balance { currency; total; remaining } ->
+                           Format_val.format_credit_balance ~currency ~total
+                             ~remaining
                        | Wire_runtime.Util_usd { used; limit = Some l } ->
                            Printf.sprintf "%s / %s"
                              (Format_val.format_value Format_val.Usd used)
@@ -1834,8 +2145,48 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                  ws
            | Wire_runtime.Account_not_reported_since_start
            | Wire_runtime.Account_reported_no_windows _ ->
-               ())
-      | Row_account { tier = `Unreported; _ } | Row_unreported_toggle _ -> ()
+               if !dy < det_bot then
+                 match tier with
+                 | `Api_ready ->
+                     let note =
+                       match Runtime_store.account_usability ~now_unix rt acct with
+                       | Runtime_store.Usable_api_unreported
+                           Runtime_store.Api_local_runtime ->
+                           Say.resolve lang
+                             (Say.make ~ko:"로컬 실행 (원격 잔액 없음)"
+                                ~en:"Local runtime (no remote balance)")
+                       | Runtime_store.Usable_api_unreported
+                           Runtime_store.Api_no_credential_required ->
+                           Say.resolve lang
+                             (Say.make ~ko:"인증 불필요 (잔액 미보고)"
+                                ~en:"No auth required (no balance reported)")
+                       | Runtime_store.Usable_api_unreported
+                           Runtime_store.Api_client_managed_unreported ->
+                           Say.resolve lang
+                             (Say.make ~ko:"클라이언트 로그인 · 아직 한도 미보고"
+                                ~en:"Client login · quota not reported yet")
+                       | Runtime_store.Usable_api_unreported
+                           Runtime_store.Api_person_scoped ->
+                           Say.resolve lang
+                             (Say.make ~ko:"개인 계정별 자격 증명 사용"
+                                ~en:"Uses per-person account credentials")
+                       | Runtime_store.Usable_api_unreported
+                           ( Runtime_store.Api_configured_no_balance_api
+                           | Runtime_store.Api_spend_only )
+                       | Runtime_store.Usable_credit
+                       | Runtime_store.Usable_overage _
+                       | Runtime_store.Usable_subscription
+                       | Runtime_store.Unusable _ ->
+                           Say.resolve lang
+                             (Say.make ~ko:"잔액 API 미제공 (설정된 키)"
+                                ~en:"No provider balance API (configured key)")
+                     in
+                     H.put_kv ~grid ~clip:inner ~x:content_x ~y:!dy
+                       ~max_w:content_w ~theme ~key_w:10
+                       ~key:(Say.resolve lang (Say.make ~ko:"잔액" ~en:"Balance"))
+                       ~value_style:(H.whisper_style ~theme ()) note
+                 | `Credit | `Sub | `Unusable _ -> ())
+      | Row_unreported_toggle _ -> ()
     end
 
 let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
@@ -1844,8 +2195,24 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
   let rt = model.runtime in
   let now_unix = model.freshness.last_wall_unix in
   let part = Runtime_store.partition_accounts rt in
-  let accounts = Runtime_store.filtered_accounts rt in
+  let up = Runtime_store.partition_accounts_by_usability ~now_unix rt in
+  let sub_accounts =
+    List.filter
+      (fun a ->
+        rt.show_unreported_accounts
+        || Runtime_store.is_account_usable ~now_unix rt a)
+      (Runtime_store.filtered_accounts rt)
+  in
   let buckets = compute_quota_health_buckets part in
+  let usable_n =
+    List.length up.usable_credits
+    + List.length up.usable_subscriptions
+    + List.length up.usable_api_ready
+  in
+  let unusable_n = List.length up.unusable in
+  let credit_totals =
+    Runtime_store.summarize_credit_balances_of_partition ~now_unix up
+  in
   let bar_rect, body_rect =
     match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
     | [ a; b ] -> (a, b)
@@ -1863,13 +2230,23 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
       };
       {
         H.label =
-          Printf.sprintf "%d %s" buckets.healthy
-            (Say.resolve lang (Say.make ~ko:"정상" ~en:"OK"));
+          Printf.sprintf "%d %s" usable_n
+            (Say.resolve lang (Say.make ~ko:"사용 가능" ~en:"Usable"));
         active = false;
         tone = Some Theme.Status_ok;
         glyph = Some Glyph.Live_healthy;
       };
     ]
+    @ (if credit_totals <> [] then
+         [
+           {
+             H.label = String.concat " · " credit_totals;
+             active = false;
+             tone = Some Theme.Status_ok;
+             glyph = Some Glyph.Ai_spark;
+           };
+         ]
+       else [])
     @ (if buckets.cooldown > 0 then
          [
            {
@@ -1897,8 +2274,11 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
     @ [
         {
           H.label =
-            Printf.sprintf "%d %s [u]" buckets.unreported
-              (Say.resolve lang (Say.make ~ko:"미보고" ~en:"Unreported"));
+            Printf.sprintf "%d %s [u]" unusable_n
+              (Say.resolve lang
+                 (if rt.show_unreported_accounts then
+                    Say.make ~ko:"사용 불가 표시" ~en:"Unusable shown"
+                  else Say.make ~ko:"사용 불가 숨김" ~en:"Unusable hidden"));
           active = rt.show_unreported_accounts;
           tone = Some Theme.Status_historical;
           glyph =
@@ -1921,7 +2301,7 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
     Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
       ~top_ratio:0.48 bp body_rect
   in
-  let sub_rows = collect_subscription_windows accounts in
+  let sub_rows = collect_subscription_windows sub_accounts in
   let top_sub_h =
     Layout.adaptive_list_height ~items:(List.length sub_rows) ~overhead:4
       ~min_h:5
@@ -1938,12 +2318,13 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
     else (left_rect, Rect.empty)
   in
   draw_subscription_windows ~grid ~cache ~rect:sub_rect ~theme ~bp ~lang
-    ~now_unix ~rt sub_rows rt.usage_windows ~focused:(Model.pane_focused model 0);
+    ~now_unix ~rt ~hidden_unusable_n:unusable_n sub_rows rt.usage_windows
+    ~focused:(Model.pane_focused model 0);
   if not (Rect.is_empty health_rect) then
     draw_cooldown_health_summary ~grid ~cache ~rect:health_rect ~theme ~bp ~lang
       ~now_unix ~tz_offset_sec:model.tz_offset_sec ~rt part;
   draw_credit_balances ~grid ~cache ~rect:right_rect ~theme ~bp ~lang ~now_unix
-    ~auth_session:model.auth_session ~rt part rt.usage_windows
+    ~auth_session:model.auth_session ~rt ~credit_totals up rt.usage_windows
     ~focused:(Model.pane_focused model 1)
 
 (* --- 2. Sub-Tab 2: Efficiency & Spend (4-KPI Strip + Real btop Braille Charts) --- *)

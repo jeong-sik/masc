@@ -10,6 +10,12 @@ type unit_kind =
 
 type cost_state =
   | Amount of float
+  | Credit_amount of {
+      remaining : float;
+      total : float option;
+      currency : string;
+    }
+  | Overage of { in_use : bool }
   | Subscription_zero
   | Exhausted_zero
   | Unreported
@@ -49,6 +55,37 @@ let format_usd v =
   if v < 0. then Printf.sprintf "-$%.2f" (Float.abs v)
   else Printf.sprintf "$%.2f" v
 
+let canonicalize_currency currency =
+  let norm = String.uppercase_ascii (String.trim currency) in
+  if String.equal norm "" || String.equal norm "$" || String.equal norm "USD"
+  then "USD"
+  else if String.equal norm "CNY" || String.equal norm "RMB" then "CNY"
+  else if String.equal norm "CREDITS" || String.equal norm "CREDIT" then
+    "CREDITS"
+  else norm
+
+let format_credit_amount ~currency v =
+  if not (Float.is_finite v) then Glyph.to_utf8 Glyph.Missing_unreported
+  else
+    let canon = canonicalize_currency currency in
+    let is_small_pos = v > 0.0 && v < 0.01 in
+    let v = if Float.equal v 0.0 then 0.0 else v in
+    if String.equal canon "USD" then
+      if is_small_pos then "$<0.01" else format_usd v
+    else if String.equal canon "CNY" then
+      if is_small_pos then "CNY <0.01" else Printf.sprintf "CNY %.2f" v
+    else if String.equal canon "CREDITS" then
+      if is_small_pos then "<0.01 cr" else Printf.sprintf "%.2f cr" v
+    else if is_small_pos then Printf.sprintf "<0.01 %s" canon
+    else Printf.sprintf "%.2f %s" v canon
+
+let format_credit_balance ~currency ~total ~remaining =
+  let rem = format_credit_amount ~currency remaining in
+  match total with
+  | Some tot when Float.is_finite tot && tot > 0.0 ->
+      Printf.sprintf "%s / %s" rem (format_credit_amount ~currency tot)
+  | Some _ | None -> rem
+
 let format_value unit_kind v =
   if not (Float.is_finite v) then Glyph.to_utf8 Glyph.Missing_unreported
   else
@@ -86,9 +123,19 @@ let format_observed unit_kind obs ~lang =
         Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Transport_stale) formatted
       else formatted
 
+let overage_active_label =
+  Say.make ~ko:"추가 크레딧 사용 중" ~en:"Overage active"
+
+let overage_ready_label =
+  Say.make ~ko:"추가 크레딧 활성" ~en:"Overage ready"
+
 let format_cost state ~lang =
   match state with
   | Amount v -> format_value Usd v
+  | Credit_amount { remaining; total = _; currency } ->
+      format_credit_amount ~currency remaining
+  | Overage { in_use = true } -> Say.resolve lang overage_active_label
+  | Overage { in_use = false } -> Say.resolve lang overage_ready_label
   | Subscription_zero -> Say.resolve lang sub_zero_label
   | Exhausted_zero -> Say.resolve lang exhausted_zero_label
   | Unreported -> Say.resolve lang unreported_label

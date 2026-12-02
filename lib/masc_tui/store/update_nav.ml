@@ -5135,7 +5135,8 @@ let enter_plan (m : Model.t) : enter_plan =
           | Nav.Runtime_quotas_credits ->
               if
                 m.nav.pane_index = 1
-                && Runtime_store.is_unreported_toggle_row_selected m.runtime
+                && Runtime_store.is_unreported_toggle_row_selected
+                     ~now_unix:m.freshness.last_wall_unix m.runtime
               then Enter_toggle_unreported_accounts
               else Enter_noop
           | Nav.Runtime_failover_lanes -> (
@@ -5504,7 +5505,12 @@ let dive_selected (m : Model.t) =
   | Enter_open_inspector insp -> open_inspector m insp
   | Enter_attention entry -> dive_attention_entry m entry
   | Enter_toggle_unreported_accounts ->
-      ( { m with runtime = Runtime_store.toggle_unreported_accounts m.runtime }
+      ( {
+          m with
+          runtime =
+            Runtime_store.toggle_unreported_accounts
+              ~now_unix:m.freshness.last_wall_unix m.runtime;
+        }
       , [] )
   | Enter_fetch_memory_diff ->
       ( m
@@ -11792,7 +11798,10 @@ let runtime_detail_max_scroll (m : Model.t) =
         Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
           ~left_ratio ~top_ratio:0.48 bp body_rect
       in
-      let total = Runtime_store.subscription_window_count m.runtime in
+      let total =
+        Runtime_store.subscription_window_count
+          ~now_unix:m.freshness.last_wall_unix m.runtime
+      in
       let top_sub_h =
         Masc_tui_ui.Layout.adaptive_list_height ~items:total ~overhead:4
           ~min_h:5
@@ -12738,7 +12747,8 @@ let clamp_for_pane (m : Model.t) =
               {
                 m with
                 runtime =
-                  Runtime_store.move_selection ~pane_index:eff_pane
+                  Runtime_store.move_selection
+                    ~now_unix:m.freshness.last_wall_unix ~pane_index:eff_pane
                     ~viewport_rows ~max_detail_scroll ~delta:0 rt;
               }
           | Nav.Knowledge ->
@@ -16076,7 +16086,8 @@ let apply_move (m : Model.t) dir =
                           viewport_rows
                     in
                     let next_rt =
-                      Runtime_store.move_selection ~pane_index
+                      Runtime_store.move_selection
+                        ~now_unix:m.freshness.last_wall_unix ~pane_index
                         ~viewport_rows:eff_viewport_rows ?max_detail_scroll
                         ~delta:eff_delta rt
                     in

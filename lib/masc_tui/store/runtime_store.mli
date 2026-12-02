@@ -28,6 +28,41 @@ type partitioned_accounts = {
   unreported : Wire_runtime.account_usage list;
 }
 
+type unusable_reason =
+  | Unusable_missing_credential
+  | Unusable_unconfigured
+  | Unusable_credential_refused
+  | Unusable_payment_refused
+  | Unusable_exhausted_or_resting
+
+type api_unreported_kind =
+  | Api_local_runtime
+  | Api_no_credential_required
+  | Api_configured_no_balance_api
+  | Api_client_managed_unreported
+  | Api_person_scoped
+  | Api_spend_only
+
+type account_usability =
+  | Usable_credit
+  | Usable_overage of { in_use : bool }
+  | Usable_subscription
+  | Usable_api_unreported of api_unreported_kind
+  | Unusable of unusable_reason
+
+type scope_24h_metrics = {
+  calls : int;
+  errors : int;
+  cost_usd : float option;
+}
+
+type usability_partition = {
+  usable_credits : Wire_runtime.account_usage list;
+  usable_subscriptions : Wire_runtime.account_usage list;
+  usable_api_ready : Wire_runtime.account_usage list;
+  unusable : (Wire_runtime.account_usage * unusable_reason option) list;
+}
+
 type velocity_series_kind =
   | Velocity_tokens of (float * float * float) list
       (** [(ts_start, input_plus_cache_tok, output_tok)] chronological buckets *)
@@ -338,24 +373,62 @@ val active_and_outside_probes :
     outside-lane failures never pollute active-lane health headers. *)
 
 val toggle_outside_lane_probes : t -> t
-val toggle_unreported_accounts : t -> t
-val set_show_unreported_accounts : bool -> t -> t
+val toggle_unreported_accounts : ?now_unix:float -> t -> t
+val set_show_unreported_accounts : ?now_unix:float -> bool -> t -> t
 
 val filtered_accounts : t -> Wire_runtime.account_usage list
-val subscription_window_count : t -> int
+val subscription_window_count : ?now_unix:float -> t -> int
 val partition_accounts : t -> partitioned_accounts
-(** Signal-first 3-tier account partition for [Quotas & Credits]:
-    1. [exhausted_and_credits] (Exhausted first, then metered USD balances by
-       lowest remaining ratio / amount),
-    2. [active_subscriptions] (sorted by highest rolling utilization descending),
-    3. [unreported] (collapsed by default behind [show_unreported_accounts]). *)
+(** Legacy 3-tier account partition kept for health-bucket summaries. *)
 
-val visible_credit_accounts : t -> Wire_runtime.account_usage list
+val account_usability :
+  ?now_unix:float -> t -> Wire_runtime.account_usage -> account_usability
+(** Classify whether an account can currently accept model calls using its
+    [credential_state], live [runtime_standings], and reported windows. *)
+
+val is_account_usable : ?now_unix:float -> t -> Wire_runtime.account_usage -> bool
+
+val scope_24h_metrics :
+  t -> Wire_runtime.account_usage -> scope_24h_metrics option
+(** Aggregate 24h observed calls, errors, and USD cost from [runtime_metrics]
+    for all runtimes belonging to this usage scope. *)
+
+val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partition
+(** Usability-first partition for Quotas & Pulse:
+    1. [usable_credits] (positive credit balances and active overage),
+    2. [usable_subscriptions] (active plan windows sorted by headroom asc),
+    3. [usable_api_ready] (configured API keys & local runtimes without a
+       provider balance API),
+    4. [unusable] (missing/unconfigured credentials, refused credentials,
+       payment refused, or exhausted/resting — hidden by default behind
+       [show_unreported_accounts]). *)
+
+val account_credit_balances_summary :
+  ?now_unix:float -> Wire_runtime.account_usage -> string list
+(** Same-currency sums of positive usable credit balances for a single account
+    (USD first, respecting tighter explicit USD key caps). *)
+
+val summarize_credit_balances_of_partition :
+  ?now_unix:float -> usability_partition -> string list
+(** Same-currency sums of positive credit balances across [p.usable_credits]
+    (USD first, respecting tighter explicit USD key caps, never summing across
+    different currencies). *)
+
+val summarize_credit_balances_by_currency : ?now_unix:float -> t -> string list
+(** Same-currency sums of positive credit balances across usable accounts
+    (USD first, never adding across different currencies). *)
+
+val visible_credit_accounts : ?now_unix:float -> t -> Wire_runtime.account_usage list
 (** Ordered accounts currently expanded in [Quotas & Credits] right pane. *)
 
-val is_unreported_toggle_row_selected : t -> bool
-(** [true] when [selected_index] points to the collapsible unreported summary
-    footer row in [Quotas & Credits]. *)
+val selected_credit_account :
+  ?now_unix:float -> t -> Wire_runtime.account_usage option
+(** Account selected by [selected_index] in [Quotas & Credits] right pane;
+    returns [None] when the collapsible unusable toggle row is selected. *)
+
+val is_unreported_toggle_row_selected : ?now_unix:float -> t -> bool
+(** [true] when [selected_index] points to the collapsible hidden/unusable
+    summary footer row in [Quotas & Credits]. *)
 
 val account_display_name :
   ?lang:Say.lang -> t -> Wire_runtime.account_usage -> string
@@ -494,6 +567,7 @@ val runtime_account_email : t -> string -> string option
     provider whose login was not read. *)
 
 val move_selection :
+  ?now_unix:float ->
   ?pane_index:int ->
   ?viewport_rows:int ->
   ?max_detail_scroll:int ->

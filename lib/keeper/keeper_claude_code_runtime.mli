@@ -58,7 +58,7 @@ module For_testing : sig
     -> Agent_core.Types.message list
     -> (int option * int option, Agent_core.Error.t) result
   (** Run the projection under [Runtime_claude_code.Resume] and return
-      [(observed_next_shrink_capacity_bytes, observed_floor_capacity_bytes)]. *)
+      the observed next capacity and floor, in bytes. *)
 
   val recovery_failure_of_client_error
     :  Runtime_claude_code.error

@@ -1,6 +1,7 @@
 open Result.Syntax
 
 module Host = Keeper_official_client_host
+module Capacity = Keeper_context_overflow.Observation
 module Session_store = Keeper_official_client_session_store
 module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
@@ -284,8 +285,7 @@ let model_input_projection_for_capacity ~input_source
     ?(commit_evicted_prefix = fun ~dropped_atoms:_ _ -> None)
     ?(minimal_anchor_only = false)
     ~capacity_bytes
-    ~observed_next_shrink_capacity_bytes
-    ~observed_floor_capacity_bytes
+    ~observed_capacity
     ?on_model_input_window_observation
     ?carried_front_seed
     ?librarian_front
@@ -301,11 +301,7 @@ let model_input_projection_for_capacity ~input_source
     (* A Resume sent none of this range; on overflow always offer a halved
        capacity step so [on_shrink_retry] triggers [Restart_fresh] even when
        local checkpoint history has 0 atoms. *)
-    observed_next_shrink_capacity_bytes :=
-      Some
-        (Keeper_context_overflow.default_shrink_capacity
-           ~capacity:capacity_bytes);
-    observed_floor_capacity_bytes := None;
+    observed_capacity := Capacity.resume ~capacity:capacity_bytes;
     Host.project_source source_projection messages
   | Runtime_antigravity.Start ->
     let finish windowed =
@@ -317,33 +313,16 @@ let model_input_projection_for_capacity ~input_source
           ~offered:messages
           ~windowed
       in
-      if minimal_anchor_only
-      then (
-        observed_next_shrink_capacity_bytes := None;
-        observed_floor_capacity_bytes := None)
-      else
-        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-          let measured =
-            Runtime_model_input_tail_window.measure_history
-              ~measure_message_bytes:measure_model_input_message_bytes windowed
-          in
-          let target_capacity_bytes =
-            if capacity_bytes = unbounded_model_input_capacity_bytes
-            then
-              Keeper_context_overflow.default_shrink_capacity
-                ~capacity:(Runtime_model_input_tail_window.measured_bytes measured)
-            else
-              Keeper_context_overflow.default_shrink_capacity
-                ~capacity:capacity_bytes
-          in
-          observed_next_shrink_capacity_bytes :=
-            Runtime_model_input_tail_window.next_shrink_capacity_bytes
-              ~allow_empty_history:true
-              ~target_capacity_bytes
-              measured;
-          observed_floor_capacity_bytes :=
-            Runtime_model_input_tail_window.minimum_capacity_bytes
-              measured);
+      observed_capacity :=
+        (if minimal_anchor_only
+         then Capacity.empty
+         else
+           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+             Capacity.measure_transmitted_history
+               ~capacity:capacity_bytes
+               ~unbounded_capacity:unbounded_model_input_capacity_bytes
+               ~measure_message_bytes:measure_model_input_message_bytes
+               windowed));
       Host.project_source source_projection windowed
     in
     if minimal_anchor_only
@@ -747,7 +726,7 @@ let stream_projection ?on_native_tool_completion ~keeper_name ~raw_trace_run ~tu
     }
 ;;
 
-let run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~argument_source ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~rollover_anchor ~commit_evicted_prefix ~minimal_anchor_only_latched ~rollover_eviction_active ~capacity_bytes ~observed_next_shrink_capacity_bytes ~observed_floor_capacity_bytes ~required_native_posture ~official_client_continuation ~runtime_id ~host ~configured_reasoning_effort ~turn_timeout_s ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~argument_source ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~rollover_anchor ~commit_evicted_prefix ~minimal_anchor_only_latched ~rollover_eviction_active ~capacity_bytes ~observed_capacity ~required_native_posture ~official_client_continuation ~runtime_id ~host ~configured_reasoning_effort ~turn_timeout_s ~keeper_name ~keeper_turn_id
     ~on_model_input_window_observation
     ~carried_front_seed
     ~librarian_front
@@ -1046,8 +1025,7 @@ let run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~arg
           ~commit_evicted_prefix
           ~minimal_anchor_only
           ~capacity_bytes
-          ~observed_next_shrink_capacity_bytes
-          ~observed_floor_capacity_bytes
+          ~observed_capacity
           ?on_model_input_window_observation:(observed on_model_input_window_observation)
           ?carried_front_seed
           ?librarian_front
@@ -1861,8 +1839,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ?argument_source
     ?on_usage_report
     ?on_tool_execution
     ~event_bus ~raw_trace ~on_event ~config () =
-  let observed_next_shrink_capacity_bytes = ref None in
-  let observed_floor_capacity_bytes = ref None in
+  let observed_capacity = ref Capacity.empty in
   let context_overflow_retry_safe = ref false in
   let rollover_anchor = ref (load_compaction_anchor ~base_path ~keeper_name) in
   let minimal_anchor_only_latched = ref false in
@@ -1913,8 +1890,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ?argument_source
           && Effect_cell.read effect_cell
              <> Keeper_provider_attempt_effect.Effect_attempted)
         ~shrink_capacity:(fun ~capacity ~default_capacity:_ ->
-          Option.value !observed_next_shrink_capacity_bytes ~default:capacity)
-        ~final_shrink_capacity:(fun ~capacity:_ -> !observed_floor_capacity_bytes)
+          Capacity.retry_capacity ~capacity !observed_capacity)
         ~shrink_admits_history:(fun ~capacity:_ -> true)
         ~on_shrink_retry:
           (fun ~shrink_attempt ~previous_capacity:previous_capacity_bytes ~capacity:capacity_bytes ->
@@ -1939,7 +1915,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ?argument_source
               previous_capacity_bytes
               capacity_bytes)
         ~attempt:(fun ~capacity:capacity_bytes ->
-          run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~argument_source ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~rollover_anchor ~commit_evicted_prefix ~minimal_anchor_only_latched ~rollover_eviction_active ~capacity_bytes ~observed_next_shrink_capacity_bytes ~observed_floor_capacity_bytes ~official_client_continuation
+          run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~argument_source ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~rollover_anchor ~commit_evicted_prefix ~minimal_anchor_only_latched ~rollover_eviction_active ~capacity_bytes ~observed_capacity ~official_client_continuation
             ~required_native_posture
             ~runtime_id
             ~host
@@ -1991,8 +1967,7 @@ module For_testing = struct
       ~input_source
       ~conversation_mode:Runtime_antigravity.Start
       ~capacity_bytes
-      ~observed_next_shrink_capacity_bytes:(ref None)
-      ~observed_floor_capacity_bytes:(ref None)
+      ~observed_capacity:(ref Capacity.empty)
       ?on_model_input_window_observation
       ?carried_front_seed
       ?librarian_front
@@ -2008,15 +1983,13 @@ module For_testing = struct
   let observe_resume_shrink_capacity ~input_source ~capacity_bytes ~turn_start
         ~keeper_name ~runtime_id messages
     =
-    let observed_next_shrink_capacity_bytes = ref None in
-    let observed_floor_capacity_bytes = ref None in
+    let observed_capacity = ref Capacity.empty in
     let* _ =
       model_input_projection_for_capacity
         ~input_source
         ~conversation_mode:(Runtime_antigravity.Resume { conversation_id = "test-conv" })
         ~capacity_bytes
-        ~observed_next_shrink_capacity_bytes
-        ~observed_floor_capacity_bytes
+        ~observed_capacity
         ~turn_start
         ~base_path:Keeper_registry.For_testing.unregistered_base_path
         ~keeper_name
@@ -2024,7 +1997,8 @@ module For_testing = struct
         None
         messages
     in
-    Ok (!observed_next_shrink_capacity_bytes, !observed_floor_capacity_bytes)
+    let observation = !observed_capacity in
+    Ok (observation.next_capacity_bytes, observation.floor_capacity_bytes)
   ;;
 
   let held_context_for_resume_turn = held_context_for_resume_turn

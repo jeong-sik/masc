@@ -59,6 +59,49 @@ let default_shrink_capacity ~capacity =
   capacity / 2
 ;;
 
+let respect_floor capacity = function
+  | Some floor -> Int.max capacity floor
+  | None -> capacity
+;;
+
+module Observation = struct
+  type t =
+    { next_capacity_bytes : int option
+    ; floor_capacity_bytes : int option
+    }
+
+  let empty = { next_capacity_bytes = None; floor_capacity_bytes = None }
+
+  let resume ~capacity =
+    { next_capacity_bytes = Some (default_shrink_capacity ~capacity)
+    ; floor_capacity_bytes = None
+    }
+  ;;
+
+  let measure_transmitted_history ~capacity ~unbounded_capacity ~measure_message_bytes messages =
+    let measured = Runtime_model_input_tail_window.measure_history ~measure_message_bytes messages in
+    let rejected_bytes =
+      if capacity = unbounded_capacity
+      then Runtime_model_input_tail_window.measured_bytes measured
+      else capacity
+    in
+    let next_capacity_bytes =
+      Runtime_model_input_tail_window.next_shrink_capacity_bytes
+        ~allow_empty_history:true
+        ~target_capacity_bytes:(default_shrink_capacity ~capacity:rejected_bytes)
+        measured
+    in
+    let floor_capacity_bytes = Runtime_model_input_tail_window.minimum_capacity_bytes measured in
+    { next_capacity_bytes; floor_capacity_bytes }
+  ;;
+
+  let retry_capacity ~capacity observation =
+    respect_floor
+      (Option.value observation.next_capacity_bytes ~default:capacity)
+      observation.floor_capacity_bytes
+  ;;
+end
+
 (* The shrink-retry policy is expressed over an injected [attempt] callback
    so it stays testable without an Eio-backed provider: the official-client
    lanes wire their real attempt for production; tests can inject a canned
@@ -115,11 +158,7 @@ let retry
            floor had never been asked, and the keeper sat on an operator
            recovery it could have walked out of in two more attempts. *)
         let shrunk_capacity =
-          match final_shrink_capacity ~capacity with
-          | Some floor_capacity
-            when ordinary_capacity <= floor_capacity ->
-            floor_capacity
-          | Some _ | None -> ordinary_capacity
+          respect_floor ordinary_capacity (final_shrink_capacity ~capacity)
         in
         (* Halving is a bet that the same request fits once less history
            rides along. The bet is void when the part that cannot be cut --

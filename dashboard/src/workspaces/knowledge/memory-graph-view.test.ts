@@ -2,6 +2,7 @@
 
 import { html } from 'htm/preact'
 import { render } from 'preact'
+import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
 import {
@@ -272,21 +273,90 @@ describe('MemoryGraphView', () => {
     render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} worldParticipants=${worldParticipants} />`, container)
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-atlas-overview"]')).not.toBeNull())
     const toolbar = [...container.querySelectorAll<HTMLButtonElement>('button')]
-    const openDirectory = toolbar.find(({ textContent }) => textContent?.trim() === '묶음 이동')!
+    const openDirectory = toolbar.find(({ textContent }) => textContent?.trim() === '묶음 목록')!
     openDirectory.click()
     await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).not.toBeNull())
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
-    search.value = 'WF-1'
-    search.dispatchEvent(new Event('input', { bubbles: true }))
-    const directory = container.querySelector('nav[aria-label="기억 묶음으로 이동"]')!
-    await vi.waitFor(() => expect(directory.querySelectorAll('button')).toHaveLength(1))
-    directory.querySelector('button')!.click()
+    expect(document.activeElement).toBe(search)
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('묶음 목록'))
+    const restoredToggle = document.activeElement as HTMLButtonElement
+    restoredToggle.click()
+    await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).not.toBeNull())
+    const reopened = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    reopened.value = 'WF-1'
+    reopened.dispatchEvent(new Event('input', { bubbles: true }))
+    const directory = container.querySelector('[data-testid="mg-atlas-index"]')!
+    await vi.waitFor(() => expect(directory.querySelectorAll('.mg-atlas-index-item')).toHaveLength(1))
+    directory.querySelector<HTMLButtonElement>('.mg-atlas-index-item')!.click()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="mg-atlas-overview"]')).toBeNull()
+      expect(document.activeElement).toBe(container.querySelector('[data-testid="mg-svg-canvas"]'))
       const card = container.querySelector<SVGGElement>('[data-testid="mg-node"][aria-label*="Recorded wf-1-0"]')
       expect(card?.getAttribute('aria-label')).toContain('Keeper 2명 공동 기여')
       expect(card?.querySelector('.mg-atlas-contributors')).not.toBeNull()
     })
+  })
+
+  it('starts on a readable surface and retains focused map and catalogue through resize', async () => {
+    const claims = Array.from({ length: 80 }, (_, index) => ({
+      claimId: `claim-${index}`, claim: `Recorded claim ${index}`, category: 'fact', supportingKeepers: ['atlas'],
+      stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+    }))
+    const primaryLayout = buildWorldSynthesisGraphLayout({
+      claims,
+      edges: Array.from({ length: 40 }, (_, index): WorldMemoryEdge => ({
+        fromFactId: claims[2 * index + 1]!.claimId, toFactId: claims[2 * index]!.claimId,
+        kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+      })),
+      activeConflicts: [],
+    })
+    const graph = layoutMemoryDependencies(primaryLayout)
+    const width = Math.ceil(graph.width * 0.48) + 24
+    const tall = Math.ceil(graph.height * 0.48) + 24
+    const short = Math.ceil(graph.height * 0.28) + 24
+    let height = tall
+    let measure = () => {}
+    const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width)
+    const clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(() => height)
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(onResize: () => void) { measure = onResize }
+      observe() {}
+      disconnect() {}
+    })
+    const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')
+    const searchbox = () => container.querySelector<HTMLInputElement>('input[type="search"]')
+    const show = () => render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+
+    try {
+      show()
+      await vi.waitFor(() => expect(container.querySelectorAll('.mg-atlas-territory-title')).toHaveLength(40))
+      const focusedMap = canvas()!
+      focusedMap.focus()
+      height = short
+      act(measure)
+      await vi.waitFor(() => expect(canvas()?.getAttribute('viewBox')).toBe(`0 0 ${width} ${height}`))
+      expect(document.activeElement).toBe(focusedMap)
+      expect(searchbox()).toBeNull()
+
+      render(null, container)
+      show()
+      await vi.waitFor(() => expect(searchbox()).not.toBeNull())
+      const focusedSearch = searchbox()!
+      focusedSearch.focus()
+      focusedSearch.value = 'Recorded claim 78'
+      focusedSearch.dispatchEvent(new Event('input', { bubbles: true }))
+      await vi.waitFor(() => expect(container.querySelectorAll('.mg-atlas-index-item')).toHaveLength(1))
+      height = tall
+      act(measure)
+      expect(document.activeElement).toBe(focusedSearch)
+      expect(canvas()).toBeNull()
+      expect(searchbox()?.value).toBe('Recorded claim 78')
+    } finally {
+      clientWidth.mockRestore()
+      clientHeight.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('continues a touch drag after transferring capture from a territory to the canvas', async () => {

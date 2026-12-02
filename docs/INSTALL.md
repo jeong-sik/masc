@@ -581,13 +581,19 @@ For `nerdctl_kata` on Linux, prepare containerd, nerdctl, and a Kata shim for
 will run the guest. See the [Kata installation guide](https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md)
 and [Kata with containerd](https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/containerd-kata.md).
 
-Promote the nerdctl build as `base` in that store, configure the server's
-model, and sign in with an admin credential. Create the Keeper with the same
-base path as the running server. The server saves the selected backend in
-the Keeper TOML.
+Set `KATA_IMAGE_TAG` to the image reference printed by the build and promote it
+as `base` in the server workspace's catalog. Configure the server's model and
+sign in to that server as an admin. For `keeper-create`, `--base-path` locates
+the saved credential and `--host` and `--port` select the server. Replace the
+example address below if your server listens elsewhere. The server saves the
+selected backend in the Keeper TOML.
 
 ```bash
+masc sandbox-image promote --base-path "$HOME/masc-workspace" \
+  --runtime nerdctl_kata base "$KATA_IMAGE_TAG"
+
 masc keeper-create --base-path "$HOME/masc-workspace" \
+  --host 127.0.0.1 --port 8935 \
   --agent local-admin --name linux-worker \
   --sandbox-profile microvm --microvm-backend nerdctl_kata \
   --sandbox-image base \

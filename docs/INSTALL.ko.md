@@ -532,12 +532,18 @@ Kata shim을 준비합니다. 게스트를 띄울 머신에서 가상화를 쓸 
 확인하세요. [Kata 설치 가이드](https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md)와
 [containerd에서 Kata 실행하기](https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/containerd-kata.md)를 참고하세요.
 
-nerdctl 저장소에서 만든 이미지를 `base`로 promote하고, 서버에 모델을 설정한 뒤
-관리자 자격 증명으로 로그인합니다. 서버와 같은 base path를 지정해 Keeper를
-만들면 서버가 선택한 백엔드를 Keeper TOML에 저장합니다.
+`KATA_IMAGE_TAG`에 빌드 명령이 출력한 이미지 참조를 넣고 서버 워크스페이스의
+카탈로그에 `base`로 등록합니다. 서버에 모델을 설정하고 해당 서버에 관리자로
+로그인하세요. `keeper-create`에서 `--base-path`는 저장된 자격 증명의 경로를,
+`--host`와 `--port`는 요청을 보낼 서버를 고릅니다. 서버 주소가 다르면 아래 값을
+바꾸세요. 서버는 선택한 백엔드를 Keeper TOML에 저장합니다.
 
 ```bash
+masc sandbox-image promote --base-path "$HOME/masc-workspace" \
+  --runtime nerdctl_kata base "$KATA_IMAGE_TAG"
+
 masc keeper-create --base-path "$HOME/masc-workspace" \
+  --host 127.0.0.1 --port 8935 \
   --agent local-admin --name linux-worker \
   --sandbox-profile microvm --microvm-backend nerdctl_kata \
   --sandbox-image base \

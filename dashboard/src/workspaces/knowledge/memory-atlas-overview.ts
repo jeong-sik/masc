@@ -40,7 +40,7 @@ export function AtlasTerritory({ cluster, overview, zoom, onEnter }: {
   const maxLength = Math.max(3, Math.floor((w - Math.max(70, labelUnits * 3.5)) / (labelUnits * 0.8)))
   const title = label.length > maxLength ? `${label.slice(0, maxLength - 1)}…` : label
   return html`
-    <g class=${`mg-atlas-territory mg-atlas-territory--${tone}`}
+    <g class=${`mg-atlas-territory mg-atlas-territory--${tone}${canShowTitle ? '' : ' is-compressed'}`}
       data-testid="mg-cluster"
       data-territory-id=${cluster.id}
       role=${overview ? 'button' : undefined}
@@ -54,7 +54,6 @@ export function AtlasTerritory({ cluster, overview, zoom, onEnter }: {
         onEnter(cluster)
       } : undefined}>
       <rect class="mg-atlas-territory-box" x=${x} y=${y} width=${w} height=${h} rx="12" />
-      <path class="mg-atlas-territory-datum" d=${`M${x + 17},${y + 22}v-7h7 M${x + w - 17},${y + h - 22}v7h-7`} />
       ${canShowTitle && html`
         <text class="mg-atlas-territory-title" x=${x + 32} y=${y + labelY} style=${{ fontSize: `${labelUnits}px` }}>${title}</text>
         <text class="mg-atlas-territory-count" x=${x + w - 16} y=${y + labelY} text-anchor="end"

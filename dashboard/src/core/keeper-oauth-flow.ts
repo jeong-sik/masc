@@ -114,11 +114,11 @@ function secondsLeft(raw: unknown): number | null {
 
 /** The server's word that some OAuth attempt of [keeper] changed. */
 export function isKeeperOAuthAttemptsChange(frame: ObserverFrame, keeper: string): boolean {
-  if (!isRecord(frame.data)) return false
-  const payload = isRecord(frame.data.payload) ? frame.data.payload : frame.data
-  return payload.type === 'workspace_dataset_changed'
-    && payload.dataset === 'keeper_oauth_attempts'
-    && payload.keeper === keeper
+  const event = frame.data
+  return isRecord(event)
+    && event.type === 'workspace_dataset_changed'
+    && event.dataset === 'keeper_oauth_attempts'
+    && event.keeper === keeper
 }
 
 /** A failed status read is read again after this long. */

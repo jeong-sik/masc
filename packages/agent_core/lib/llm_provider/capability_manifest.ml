@@ -61,8 +61,8 @@ type entry =
   ; anthropic_thinking_control : Capability_vocab.anthropic_thinking_control option
   ; preserve_thinking_control_format : string option
     (** Canonical historical reasoning preservation wire format (none /
-        chat_template_kwargs_preserve_thinking /
-        top_level_preserve_thinking / always_preserved). Parsed + applied in
+        chat_template_kwargs_preserve_thinking / always_preserved /
+        thinking_object_clear_thinking). Parsed + applied in
         [Capabilities.apply_catalog_entry]. *)
   ; content_inline_reasoning : string option
   ; reasoning_output_format : string option

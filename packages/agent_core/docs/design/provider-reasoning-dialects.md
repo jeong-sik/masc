@@ -12,8 +12,8 @@ strings when they decide how to display, replay, pause, or interrupt reasoning.
 derived from the existing capability catalog and provider defaults, so it does
 not introduce a second model registry. The capability model deliberately splits
 thinking enable/depth control from historical-reasoning preserve/replay control:
-current models such as kimi-for-coding can require reasoning replay while
-accepting no request-time thinking parameter.
+the bare `kimi-for-coding` catalog row (base `kimi`) requires reasoning replay
+while accepting no request-time thinking parameter.
 
 ## Current Dialects
 
@@ -126,9 +126,7 @@ authority enough to declare a ladder from; that takes a probe.
   strategy, and requires historical assistant `reasoning_content` to remain in
   `messages`. Kimi's thinking-model guide also says not to pass `temperature`
   for K2.7-code / K2.6; the API reference documents K2.7-code fixed
-  `temperature=1.0` and fixed `top_p=0.95`. Older Kimi variants can be
-  described through the separate preserve capability axis if an operator needs
-  them. Sources:
+  `temperature=1.0` and fixed `top_p=0.95`. Sources:
   <https://platform.kimi.ai/docs/guide/use-kimi-k2-thinking-model>,
   <https://platform.kimi.ai/docs/api/chat>, checked 2026-07-04.
 

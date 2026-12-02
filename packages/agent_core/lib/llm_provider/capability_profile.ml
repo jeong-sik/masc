@@ -247,7 +247,8 @@ type capabilities =
   ; preserve_thinking_control_format : preserve_thinking_control_format
     (** Wire-format for preserving historical reasoning between requests.
         This is intentionally separate from [thinking_control_format]: some
-        models use [thinking.keep], some have no request toggle but require
+        models use [thinking.clear_thinking], the inverse of this toggle, some
+        have no request toggle but require
         replay, and Qwen-style chat templates use a nested boolean. *)
   ; content_inline_reasoning : content_inline_reasoning
   ; reasoning_output_format : reasoning_output_format

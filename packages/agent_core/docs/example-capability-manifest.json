@@ -3,7 +3,7 @@
   "schema_version": 2,
   "models": [
     {
-      "_comment": "kimi-for-coding — Moonshot AI coding alias. Thinking is provider-controlled, no request-time thinking parameter, historical reasoning_content must be preserved. https://www.kimi.com/code/docs/en/kimi-code/models.html",
+      "_comment": "kimi-for-coding — Moonshot AI coding alias, as the bare catalog row (base kimi) declares it; the kimi_coding provider row differs. Thinking is provider-controlled, no request-time thinking parameter, historical reasoning_content must be preserved. https://www.kimi.com/code/docs/en/kimi-code/models.html",
       "model_id": "kimi-for-coding",
       "base": "kimi",
       "max_context_tokens": 1048576,

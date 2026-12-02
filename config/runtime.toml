@@ -610,7 +610,7 @@ path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
 # The effort level is part of the model name on this CLI, not a separate knob:
 # `agy --model gemini-3.7-flash-high` is one model to Antigravity. Probed
 # 2026-08-29, all answering in 7-9s: gemini-3.7-flash-high, gemini-3.6-flash-high,
-# gemini-3.1-pro-high, claude-opus-4-6-thinking, claude-sonnet-4-6.
+# gemini-3.1-pro-high.
 [models.antigravity-gemini-3-7-flash-high]
 api-name = "gemini-3.7-flash-high"
 max-context = 1048576
@@ -634,9 +634,8 @@ wizard-default = true
 
 # The rest of `agy models` (2026-09-22); the level is part of each name.
 # Gemini windows are the agent_core catalog's; gpt-oss-120b is 131072.
-# Called that day: claude-sonnet-4-6 and claude-opus-4-6-thinking answered in
-# 8-10s; every gemini model, the one above included, gave no answer in 80s;
-# gpt-oss-120b-medium answered 503 "No capacity available".
+# Called that day: every gemini model, the one above included, gave no answer
+# in 80s; gpt-oss-120b-medium answered 503 "No capacity available".
 [models.antigravity-gemini-4-argon-high]
 api-name = "gemini-4-argon-high"
 max-context = 1048576

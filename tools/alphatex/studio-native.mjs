@@ -20,9 +20,11 @@ export async function nativeEntries(root) {
     .filter(file => file.isFile() && !file.name.startsWith('.') && file.name.endsWith('.json'))
     .map(file => ({ id: nativeId(file.name), title: file.name, kind: 'native' }))
 }
-// Preserve a user-assigned part ID through the first native save. Native track
-// IDs that would collide with a backing track keep their separate namespace.
-const partId = id => id.startsWith('track-') || id.startsWith('part:') ? 'part:' + id : id
+// Escape only the reserved backing-track family. Removing one escape on save
+// makes the conversion reversible even for literal IDs such as "part:keys".
+const backingTrackId = /^(?:part:)*track-/u
+const partId = id => backingTrackId.test(id) ? 'part:' + id : id
+const trackId = id => id.startsWith('part:') && backingTrackId.test(id) ? id.slice('part:'.length) : id
 function draftParts(project) {
   return project.tracks.map(({ id, name, channel, program, muted, solo, notes }) => ({
     id: partId(id), name, channel, program, muted, solo,
@@ -33,7 +35,7 @@ function draftParts(project) {
 function phraseWithParts(project, parts) {
   const tracks = parts.map(part => {
     const base = project.tracks.find(track => partId(track.id) === part.id)
-    return { ...base, id: base?.id ?? part.id, name: part.name, channel: part.channel,
+    return { ...base, id: base?.id ?? trackId(part.id), name: part.name, channel: part.channel,
       program: part.program ?? base?.program ?? 0, level: base?.level ?? 100, pan: base?.pan ?? 64,
       solo: part.solo ?? base?.solo ?? false, muted: part.muted ?? base?.muted ?? false,
       notes: part.notes.map(({ id, pitch, tick, duration, velocity }) => ({ id: id ?? randomUUID(), pitch, start: tick, duration, velocity })) }

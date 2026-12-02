@@ -1240,6 +1240,7 @@ export function buildWorldSynthesisGraphLayout(input: {
   readonly edges: readonly WorldMemoryEdge[]
   readonly activeConflicts: readonly MemoryConflictRow[]
   readonly categoryFilter?: string | null
+  readonly claimIds?: ReadonlySet<string>
 }): MemoryGraphLayout {
   const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
   const claimsById = new Set(input.claims.map((claim) => claim.claimId))
@@ -1247,13 +1248,13 @@ export function buildWorldSynthesisGraphLayout(input: {
     const [fromId, toId] = conflict.conflictId.split(':')
     return fromId && toId ? [{ conflict, fromId, toId }] : []
   })
-  const visibleIds = catFilter ? connectedMemoryIds(
+  const visibleIds = input.claimIds ?? (catFilter ? connectedMemoryIds(
     new Set(input.claims.filter((claim) => normalizeCategory(claim.category ?? 'fact') === catFilter)
       .map((claim) => claim.claimId)),
     [...input.edges.map(({ fromFactId, toFactId }) => [fromFactId, toFactId] as const),
       ...conflicts.map(({ fromId, toId }) => [fromId, toId] as const)]
       .filter(([fromId, toId]) => claimsById.has(fromId) && claimsById.has(toId)),
-  ) : null
+  ) : null)
   const claims = visibleIds ? input.claims.filter((claim) => visibleIds.has(claim.claimId)) : input.claims
 
   const grouped = new Map<string, WorldClaimRow[]>()
@@ -1429,7 +1430,7 @@ function escapeMermaid(text: string): string {
     .trim()
 }
 
-export function generateMemoryMermaid(layout: MemoryGraphLayout): string {
+export function generateMemoryMermaid(layout: MemoryGraphLayout, highlightedClaimIds?: ReadonlySet<string>): string {
   const lines: string[] = ['flowchart TD']
   if (layout.nodes.length === 0) {
     lines.push('  Empty["관측된 메모리 노드가 없습니다"]')
@@ -1451,7 +1452,8 @@ export function generateMemoryMermaid(layout: MemoryGraphLayout): string {
 
   const formatNodeLine = (n: GraphNodeBox, indent: string): string => {
     const mid = idToMermaid.get(n.id)!
-    const label = escapeMermaid(`${n.tag} · ${n.badge}: ${truncateText(n.fullClaim, 46)}`)
+    const scopeLabel = highlightedClaimIds ? highlightedClaimIds.has(n.rawId) ? ' · 직접 일치' : ' · 연결된 기억' : ''
+    const label = escapeMermaid(`${n.tag} · ${n.badge}${scopeLabel}: ${truncateText(n.fullClaim, 46)}`)
     return n.kind === 'event' ? `${indent}${mid}["${label}"]` : `${indent}${mid}("${label}")`
   }
 

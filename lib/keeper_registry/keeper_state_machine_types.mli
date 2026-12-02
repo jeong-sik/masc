@@ -2,7 +2,6 @@ type phase =
   Keeper_state_machine_phase.phase =
     Offline
   | Running
-  | Failing
   | Draining
   | Paused
   | Stopped
@@ -15,27 +14,14 @@ val all_phases : Keeper_state_machine_phase.phase list
 type conditions = {
   launch_pending : bool;
   fiber_alive : bool;
-  heartbeat_healthy : bool;
-  turn_healthy : bool;
-  context_handoff_needed : bool;
   operator_paused : bool;
   stop_requested : bool;
   restart_requested : bool;
   drain_complete : bool;
 }
 val default_conditions : conditions
-type context_actions = {
-  handoff : bool;
-}
 type event =
-    Heartbeat_ok
-  | Heartbeat_failed of { consecutive : int; }
-  | Turn_succeeded
-  | Turn_failed of { consecutive : int; }
-  | Context_measured of { context_ratio : float; message_count : int;
-      token_count : int; context_actions : context_actions;
-    }
-  | Operator_pause
+    Operator_pause
   | Operator_resume
   | Stop_requested
   | Drain_complete

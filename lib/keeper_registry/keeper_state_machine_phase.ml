@@ -15,7 +15,6 @@
 type phase =
   | Offline
   | Running
-  | Failing
   | Draining
   | Paused
   | Stopped
@@ -25,7 +24,6 @@ type phase =
 let phase_to_string = function
   | Offline -> "offline"
   | Running -> "running"
-  | Failing -> "failing"
   | Draining -> "draining"
   | Paused -> "paused"
   | Stopped -> "stopped"
@@ -36,7 +34,6 @@ let phase_to_string = function
 let phase_of_string = function
   | "offline" -> Some Offline
   | "running" -> Some Running
-  | "failing" -> Some Failing
   | "draining" -> Some Draining
   | "paused" -> Some Paused
   | "stopped" -> Some Stopped
@@ -48,7 +45,6 @@ let phase_of_string = function
 let all_phases =
   [ Offline
   ; Running
-  ; Failing
   ; Draining
   ; Paused
   ; Stopped

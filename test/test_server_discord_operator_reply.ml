@@ -295,27 +295,36 @@ let test_cancelled_switch_returns_503_without_stranding_sending () =
 (* A settled reply is announced once, after the send returned, for the
    workspace that admitted it, naming only its Keeper and operation. A
    dashboard reads the receipt on it instead of asking again on a timer. *)
+(* The lines of the one receipt under [root], read with the standard library
+   so a subscriber that calls it stays non-yielding. *)
+let receipt_lines root =
+  let dir = Filename.concat root "discord-operator-replies" in
+  match List.filter (fun name -> Filename.check_suffix name ".jsonl") (Array.to_list (Sys.readdir dir)) with
+  | [ name ] ->
+    In_channel.with_open_bin (Filename.concat dir name) In_channel.input_all
+    |> String.split_on_char '\n'
+    |> List.filter (fun line -> line <> "")
+    |> List.length
+  | names -> failf "expected one receipt, found %d" (List.length names)
+
 let test_settlement_is_announced () =
   with_root (fun root ->
     let heard = ref [] in
-    let sent = ref false in
     let unsubscribe =
       Dashboard_observation_commit.subscribe (function
-        | Workspace { base_path; payload } when payload.topic = `Discord_reply ->
-          heard := (base_path, payload.scope, !sent) :: !heard
-        | Workspace _ | Process _ -> ())
+        | Dashboard_observation_commit.Workspace { base_path; payload }
+          when payload.Sse_event.Types.topic = `Discord_reply ->
+          heard := (base_path, payload.scope, receipt_lines root) :: !heard
+        | Dashboard_observation_commit.Workspace _ | Dashboard_observation_commit.Process _ -> ())
     in
     Fun.protect ~finally:unsubscribe (fun () ->
-      let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
-        sent := true;
-        Ok "330"
-      in
+      let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ = Ok "330" in
       Eio.Switch.run (fun sw ->
         check string "admission" "sending" (submit ~sw ~root ~send "quiet words" |> state 202));
       check string "settled" "delivered" (state 200 (Reply.status ~root ~actor:"operator" status_json));
       match !heard with
-      | [ base_path, scope, after_send ] ->
-        check bool "announced after the send returned" true after_send;
+      | [ base_path, scope, stored_lines ] ->
+        check int "announced after the outcome was stored beside the admission" 2 stored_lines;
         check string "for the admitting workspace" root base_path;
         check bool "the operation and its Keeper are named" true
           (scope = `Operation { Sse_event.Types.keeper_name = keeper; operation_id })

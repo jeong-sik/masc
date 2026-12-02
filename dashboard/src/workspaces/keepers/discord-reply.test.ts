@@ -267,6 +267,18 @@ describe('Dashboard Discord reply', () => {
     ])
   })
 
+  it('spends a reconnect that came while no reply was out instead of reading after the next send', async () => {
+    const fetch = vi.fn(async (_path: string, init: RequestInit) =>
+      json(receipt(JSON.parse(init.body as string).operation_id, { state: 'sending' }), 202))
+    vi.stubGlobal('fetch', fetch)
+    await mount()
+    await reconnect()
+    await submitText('답장')
+    await vi.waitFor(() => expect(container.textContent).toContain('Discord 전송 중'))
+    await act(async () => { await Promise.resolve() })
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/v1/keepers/discord/reply'])
+  })
+
   it('reads the receipt after the send when the settle announcement came before its answer', async () => {
     let answerSend: (() => void) | null = null
     const fetch = vi.fn(async (path: string, init: RequestInit) => {

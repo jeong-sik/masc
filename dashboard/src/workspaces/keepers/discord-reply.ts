@@ -147,10 +147,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * operation_id}]`. It carries no outcome, so the receipt is read on it.
  */
 export function isDiscordReplySettled(frame: ObserverFrame, keeperName: string, operationId: string): boolean {
-  if (!isRecord(frame.data)) return false
-  const payload = isRecord(frame.data.payload) ? frame.data.payload : frame.data
-  if (payload.topic !== 'discord_reply') return false
-  const scope = payload.scope
+  const event = frame.data
+  if (!isRecord(event) || event.type !== 'workspace_dataset_changed' || event.topic !== 'discord_reply') return false
+  const scope = event.scope
   if (!Array.isArray(scope) || scope.length !== 2 || scope[0] !== 'operation') return false
   const operation: unknown = scope[1]
   return isRecord(operation) && operation.keeper_name === keeperName && operation.operation_id === operationId

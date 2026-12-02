@@ -1542,6 +1542,300 @@ let test_invariant_recovery_closed_set () =
   Printf.printf "%s" report
 ;;
 
+(** Exhaustive check over all 2^9 = 512 boolean condition combinations, all 8x8
+    matrix cells, and all 14 representative events (7,168 coherent transitions),
+    mirroring the universal theorems proved in
+    [proofs/keeper_state_machine/KeeperStateMachineLaws.v]. *)
+let test_exhaustive_512_conditions_and_matrix_laws () =
+  let all_conditions =
+    List.init 512 (fun mask ->
+      let bit n = mask land (1 lsl n) <> 0 in
+      { SM.launch_pending = bit 0
+      ; fiber_alive = bit 1
+      ; heartbeat_healthy = bit 2
+      ; turn_healthy = bit 3
+      ; context_handoff_needed = bit 4
+      ; operator_paused = bit 5
+      ; stop_requested = bit 6
+      ; restart_requested = bit 7
+      ; drain_complete = bit 8
+      })
+  in
+  let events_14 =
+    [ SM.Heartbeat_ok
+    ; SM.Heartbeat_failed { consecutive = 3 }
+    ; SM.Turn_succeeded
+    ; SM.Turn_failed { consecutive = 2 }
+    ; SM.Context_measured
+        { context_ratio = 0.9
+        ; message_count = 10
+        ; token_count = 1000
+        ; context_actions = { SM.handoff = true }
+        }
+    ; SM.Context_measured
+        { context_ratio = 0.2
+        ; message_count = 2
+        ; token_count = 200
+        ; context_actions = { SM.handoff = false }
+        }
+    ; SM.Operator_pause
+    ; SM.Operator_resume
+    ; SM.Stop_requested
+    ; SM.Drain_complete
+    ; SM.Fiber_started
+    ; SM.Fiber_terminated { outcome = "matrix" }
+    ; SM.Supervisor_restart_attempt { attempt = 1 }
+    ; SM.Operator_clear_requested { preserve_system = true; reason = "matrix" }
+    ]
+  in
+  (* 1. All 8x8 = 64 matrix cells checked against an independent expected oracle,
+     plus explicit no-self-edge, terminal, and work-capable predicates. *)
+  let expected_can_transition from_phase to_phase =
+    match from_phase, to_phase with
+    | SM.Stopped, _ -> false
+    | SM.Offline, (SM.Running | SM.Stopped | SM.Draining) -> true
+    | SM.Running, (SM.Failing | SM.Draining | SM.Paused | SM.Stopped | SM.Crashed) -> true
+    | SM.Failing, (SM.Running | SM.Crashed | SM.Draining | SM.Paused) -> true
+    | SM.Draining, (SM.Stopped | SM.Crashed) -> true
+    | SM.Paused, SM.Paused -> false
+    | SM.Paused, _ -> true
+    | SM.Crashed, SM.Restarting -> true
+    | SM.Restarting, (SM.Running | SM.Crashed | SM.Draining | SM.Paused) -> true
+    | _ -> false
+  in
+  let checked_cells = ref 0 in
+  List.iter
+    (fun from_phase ->
+       check bool "no self-edge" false (SM.can_transition ~from_phase ~to_phase:from_phase);
+       check bool "Stopped has no outgoing edges" false
+         (SM.can_transition ~from_phase:SM.Stopped ~to_phase:from_phase);
+       check bool "is_terminal iff Stopped" (from_phase = SM.Stopped)
+         (SM.is_terminal from_phase);
+       check bool "can_execute_turn iff Running|Failing"
+         (from_phase = SM.Running || from_phase = SM.Failing)
+         (SM.can_execute_turn from_phase);
+       List.iter
+         (fun to_phase ->
+            incr checked_cells;
+            check bool
+              (Printf.sprintf "matrix %s -> %s"
+                 (SM.phase_to_string from_phase) (SM.phase_to_string to_phase))
+              (expected_can_transition from_phase to_phase)
+              (SM.can_transition ~from_phase ~to_phase))
+         SM.all_phases)
+    SM.all_phases;
+  check int "checked all 8x8 = 64 matrix cells" 64 !checked_cells;
+  (* 2. All 512 condition states. *)
+  let checked_steps = ref 0 in
+  List.iter
+    (fun c ->
+       let p = SM.derive_phase c in
+       (* Exact authority & priority invariants across all 8 phases *)
+       check bool "Stopped iff stop && drain"
+         (c.stop_requested && c.drain_complete) (p = SM.Stopped);
+       check bool "Running iff alive && !stop && !paused && hb && turn"
+         (c.fiber_alive && (not c.stop_requested) && (not c.operator_paused)
+          && c.heartbeat_healthy && c.turn_healthy)
+         (p = SM.Running);
+       check bool "Paused iff paused && alive && !stop"
+         (c.operator_paused && c.fiber_alive && not c.stop_requested)
+         (p = SM.Paused);
+       check bool "Draining iff stop && !drain && alive"
+         (c.stop_requested && (not c.drain_complete) && c.fiber_alive)
+         (p = SM.Draining);
+       check bool "Failing iff alive && !stop && !paused && (!hb || !turn)"
+         (c.fiber_alive && (not c.stop_requested) && (not c.operator_paused)
+          && ((not c.heartbeat_healthy) || not c.turn_healthy))
+         (p = SM.Failing);
+       check bool "Restarting iff !alive && restart && !launch && !(stop && drain)"
+         ((not c.fiber_alive) && c.restart_requested && (not c.launch_pending)
+          && not (c.stop_requested && c.drain_complete))
+         (p = SM.Restarting);
+       check bool "Offline iff launch && !alive && !(stop && drain)"
+         (c.launch_pending && (not c.fiber_alive)
+          && not (c.stop_requested && c.drain_complete))
+         (p = SM.Offline);
+       check bool "Crashed iff !alive && !restart && !launch && !(stop && drain)"
+         ((not c.fiber_alive) && (not c.restart_requested) && (not c.launch_pending)
+          && not (c.stop_requested && c.drain_complete))
+         (p = SM.Crashed);
+       (* Operator_resume from Paused universally succeeds across all 512 states *)
+       (match
+          SM.apply_event ~current_phase:SM.Paused ~conditions:c ~event:SM.Operator_resume
+            ~now:1000.0
+        with
+        | Ok tr ->
+          check bool "Paused resume clears operator_paused" false
+            tr.updated_conditions.operator_paused;
+          check bool "Paused resume leaves Paused" true (tr.new_phase <> SM.Paused);
+          check phase_t "Paused resume derive agreement"
+            (SM.derive_phase tr.updated_conditions) tr.new_phase
+        | Error err ->
+          fail ("Paused resume failed: " ^ SM.transition_error_to_string err));
+       (* All 14 events from coherent state (p, c) *)
+       List.iter
+         (fun ev ->
+            incr checked_steps;
+            let expected_c' = SM.update_conditions c ev in
+            let expected_np = SM.derive_phase expected_c' in
+            match
+              SM.apply_event ~current_phase:p ~conditions:c ~event:ev ~now:1000.0
+            with
+            | Ok tr ->
+              check bool "non-terminal" true (p <> SM.Stopped);
+              check bool "updated_conditions matches update_conditions" true
+                (tr.updated_conditions = expected_c');
+              check phase_t "DerivePhaseAgreement" expected_np tr.new_phase;
+              check bool "TransitionMatrixAgreement" true
+                (tr.new_phase = p
+                 || SM.can_transition ~from_phase:p ~to_phase:tr.new_phase);
+              if tr.new_phase = p
+              then check int "stutter entry_actions empty" 0 (List.length tr.entry_actions)
+              else check bool "entry_actions <= 1" true (List.length tr.entry_actions <= 1)
+            | Error (SM.Terminal_state { current; _ }) ->
+              check phase_t "Terminal_state only on Stopped" SM.Stopped current;
+              check phase_t "current_phase was Stopped" SM.Stopped p
+            | Error (SM.Invalid_transition { from_phase; to_phase; _ }) ->
+              check phase_t "Invalid_transition from_phase" p from_phase;
+              check phase_t "Invalid_transition to_phase" expected_np to_phase;
+              check bool "Invalid_transition really disallowed" false
+                (from_phase = to_phase
+                 || SM.can_transition ~from_phase ~to_phase)
+            | Error (SM.Precondition_violation { event; reason }) ->
+              failf "Unexpected Precondition_violation (%s: %s)" event reason)
+         events_14;
+       (* Universal <= 3 step reachability to Running or Stopped (direct fold) *)
+       let trace =
+         match p with
+         | SM.Stopped | SM.Running -> []
+         | SM.Failing -> [ SM.Heartbeat_ok; SM.Turn_succeeded ]
+         | SM.Draining -> [ SM.Drain_complete ]
+         | SM.Paused -> [ SM.Operator_resume; SM.Heartbeat_ok; SM.Turn_succeeded ]
+         | SM.Offline -> [ SM.Operator_resume; SM.Fiber_started ]
+         | SM.Crashed ->
+           [ SM.Supervisor_restart_attempt { attempt = 1 }
+           ; SM.Fiber_started
+           ; SM.Operator_resume
+           ]
+         | SM.Restarting -> [ SM.Fiber_started; SM.Operator_resume ]
+       in
+       check bool "trace length <= 3" true (List.length trace <= 3);
+       let final_p, _ =
+         List.fold_left
+           (fun (cur_p, cur_c) ev ->
+              let tr = apply_ok ~current_phase:cur_p ~conditions:cur_c ~event:ev in
+              (tr.new_phase, tr.updated_conditions))
+           (p, c)
+           trace
+       in
+       check bool "reaches Running or Stopped" true
+         (final_p = SM.Running || final_p = SM.Stopped))
+    all_conditions;
+  check int "checked 512 x 14 coherent transitions" (512 * 14) !checked_steps
+;;
+
+(** Verifies the unverified OCaml string-rendering boundary ([entry_action_of_laws])
+    across every [entry_event_kind] and [entry_detail_kind] branch. *)
+let test_entry_action_string_rendering_boundary () =
+  let check_entry ~label ~current_phase ~conditions ~event ~expected_phase ~expected =
+    let tr = apply_ok ~current_phase ~conditions ~event in
+    check phase_t (label ^ " phase") expected_phase tr.new_phase;
+    let actual =
+      List.map
+        (fun (SM.Log_lifecycle { event_name; detail }) -> (event_name, detail))
+        tr.entry_actions
+    in
+    check (list (pair string string)) (label ^ " entry_actions") expected actual
+  in
+  (* 1. Draining -> ("draining", "") *)
+  check_entry ~label:"Running->Draining"
+    ~current_phase:SM.Running ~conditions:running_conditions
+    ~event:SM.Stop_requested ~expected_phase:SM.Draining
+    ~expected:[ ("draining", "") ];
+  (* 2a. Stopped via Drain_complete -> ("stopped", "drain_complete") *)
+  check_entry ~label:"Draining->Stopped(Drain_complete)"
+    ~current_phase:SM.Draining
+    ~conditions:{ running_conditions with stop_requested = true }
+    ~event:SM.Drain_complete ~expected_phase:SM.Stopped
+    ~expected:[ ("stopped", "drain_complete") ];
+  (* 2b. Stopped via non-Drain_complete -> ("stopped", event_to_string event) *)
+  check_entry ~label:"Running->Stopped(Stop_requested with drain_complete)"
+    ~current_phase:SM.Running
+    ~conditions:{ running_conditions with drain_complete = true }
+    ~event:SM.Stop_requested ~expected_phase:SM.Stopped
+    ~expected:[ ("stopped", "stop_requested") ];
+  (* 3. Failing -> ("failing", event_to_string event) *)
+  check_entry ~label:"Running->Failing"
+    ~current_phase:SM.Running ~conditions:running_conditions
+    ~event:(SM.Heartbeat_failed { consecutive = 3 }) ~expected_phase:SM.Failing
+    ~expected:[ ("failing", "heartbeat_failed(3)") ];
+  (* 4a. Paused via Operator_pause -> ("paused", "operator request") *)
+  check_entry ~label:"Running->Paused(Operator_pause)"
+    ~current_phase:SM.Running ~conditions:running_conditions
+    ~event:SM.Operator_pause ~expected_phase:SM.Paused
+    ~expected:[ ("paused", "operator request") ];
+  (* 4b. Paused via fallback event (Restarting + Fiber_started with operator_paused) *)
+  check_entry ~label:"Restarting->Paused(Fiber_started)"
+    ~current_phase:SM.Restarting
+    ~conditions:{ SM.default_conditions with restart_requested = true; operator_paused = true }
+    ~event:SM.Fiber_started ~expected_phase:SM.Paused
+    ~expected:[ ("paused", "fiber_started") ];
+  (* 5a. Restarting from Crashed -> ("restarting", "supervisor restart requested") *)
+  check_entry ~label:"Crashed->Restarting"
+    ~current_phase:SM.Crashed ~conditions:SM.default_conditions
+    ~event:(SM.Supervisor_restart_attempt { attempt = 1 }) ~expected_phase:SM.Restarting
+    ~expected:[ ("restarting", "supervisor restart requested") ];
+  (* 5b. Restarting from non-Crashed (Paused resume exposing latent Restarting) -> [] *)
+  check_entry ~label:"Paused->Restarting(no-op)"
+    ~current_phase:SM.Paused
+    ~conditions:{ SM.default_conditions with operator_paused = true; restart_requested = true }
+    ~event:SM.Operator_resume ~expected_phase:SM.Restarting
+    ~expected:[];
+  (* 6a. Running from Restarting -> ("restarted", "fiber launched") *)
+  check_entry ~label:"Restarting->Running"
+    ~current_phase:SM.Restarting
+    ~conditions:{ SM.default_conditions with restart_requested = true }
+    ~event:SM.Fiber_started ~expected_phase:SM.Running
+    ~expected:[ ("restarted", "fiber launched") ];
+  (* 6b. Running from Failing -> ("recovered", "failure counters reset") *)
+  check_entry ~label:"Failing->Running"
+    ~current_phase:SM.Failing
+    ~conditions:{ running_conditions with heartbeat_healthy = false }
+    ~event:SM.Heartbeat_ok ~expected_phase:SM.Running
+    ~expected:[ ("recovered", "failure counters reset") ];
+  (* 6c. Running from Paused via Operator_resume -> ("resumed", "operator request") *)
+  check_entry ~label:"Paused->Running(Operator_resume)"
+    ~current_phase:SM.Paused
+    ~conditions:{ running_conditions with operator_paused = true }
+    ~event:SM.Operator_resume ~expected_phase:SM.Running
+    ~expected:[ ("resumed", "operator request") ];
+  (* 6d. Running from Paused via Fiber_terminated (inconsistent conditions) -> ("resumed", "fiber recovered") *)
+  (* Note: Fiber_terminated sets fiber_alive=false so derive_phase cannot be Running;
+     exercise fallback Detail_event_name via Heartbeat_ok on a Paused phase whose
+     conditions already have operator_paused=false. *)
+  check_entry ~label:"Paused->Running(fallback event_to_string)"
+    ~current_phase:SM.Paused ~conditions:running_conditions
+    ~event:SM.Heartbeat_ok ~expected_phase:SM.Running
+    ~expected:[ ("resumed", "heartbeat_ok") ];
+  (* 6e. Running from Offline -> [] *)
+  check_entry ~label:"Offline->Running(no-op)"
+    ~current_phase:SM.Offline
+    ~conditions:{ SM.default_conditions with launch_pending = true }
+    ~event:SM.Fiber_started ~expected_phase:SM.Running
+    ~expected:[];
+  (* 7. Offline from Paused -> [] *)
+  check_entry ~label:"Paused->Offline(no-op)"
+    ~current_phase:SM.Paused
+    ~conditions:{ SM.default_conditions with operator_paused = true; launch_pending = true }
+    ~event:SM.Operator_resume ~expected_phase:SM.Offline
+    ~expected:[];
+  (* 8. Crashed from Running -> [] *)
+  check_entry ~label:"Running->Crashed(no-op)"
+    ~current_phase:SM.Running ~conditions:running_conditions
+    ~event:(SM.Fiber_terminated { outcome = "boom" }) ~expected_phase:SM.Crashed
+    ~expected:[]
+;;
+
 (* ── Test suite ────────────────────────────────────────── *)
 
 let () =
@@ -1718,6 +2012,14 @@ let () =
             "INV-11: recovery/close closed set (#25859)"
             `Quick
             test_invariant_recovery_closed_set
+        ; test_case
+            "INV-12: exhaustive 512 conditions x 14 events & universal reachability"
+            `Quick
+            test_exhaustive_512_conditions_and_matrix_laws
+        ; test_case
+            "entry_action string rendering boundary"
+            `Quick
+            test_entry_action_string_rendering_boundary
         ] )
     ; ( "setclear_coverage"
       , [ test_case

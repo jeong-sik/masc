@@ -1584,11 +1584,14 @@ let apply_memory_diagram_progress ~request_id phase t =
     | Rasterizing -> 4
   in
   match t.memory_diagram with
-  | Some ({ render = Diagram_rendering current; _ } as diagram)
-    when Int.equal request_id diagram.request_id && rank phase > rank current.phase ->
-      let render = Diagram_rendering { current with phase } in
-      { t with memory_diagram = Some { diagram with render } }
-  | Some _ | None -> t
+  | None -> t
+  | Some diagram -> (
+      match diagram.render with
+      | Diagram_rendering current
+        when Int.equal request_id diagram.request_id && rank phase > rank current.phase ->
+          let render = Diagram_rendering { current with phase } in
+          { t with memory_diagram = Some { diagram with render } }
+      | Diagram_rendering _ | Diagram_rendered _ | Diagram_render_failed _ -> t)
 
 let apply_memory_diagram_result ~request_id ~keeper ~event_identity ~kind ~mode
     result t =

@@ -24,11 +24,6 @@ val scopes : t -> Agent_core.Tool_contract.Resource_scope.t list
     mutation ordering for hard links and filesystem spelling aliases. Entry
     claims keep successive atomic replacements ordered after inode changes. *)
 
-val release : t -> unit
-(** Release a preparation that an aggregate producer cannot transfer. Safe to
-    repeat; the owning switch also closes the resources. A released token
-    cannot be consumed. Cancellation cannot interrupt this cleanup. *)
-
 val with_parents
   : config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
@@ -70,7 +65,6 @@ module Write : sig
       ancestor subtree, so filesystem spelling aliases and intervening parent
       creation are ordered without guessed normalization. Disjoint subtrees
       retain independent resource scopes. *)
-  val release : t -> unit
 
   val with_parents
     : operation:Keeper_tool_write_mode.t

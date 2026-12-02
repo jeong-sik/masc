@@ -950,10 +950,8 @@ module For_testing = struct
 end
 
 let prepared_edit_scopes = Keeper_prepared_file.scopes
-let release_prepared_edit = Keeper_prepared_file.release
 
 let prepared_write_scopes = Keeper_prepared_file.Write.scopes
-let release_prepared_write = Keeper_prepared_file.Write.release
 
 let prepare_write ~sw ~config ~(meta : Keeper_meta_contract.keeper_meta) ~args =
   let selected = match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile,

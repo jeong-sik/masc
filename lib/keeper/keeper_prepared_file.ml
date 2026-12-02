@@ -30,7 +30,6 @@ type t =
   ; target_object_scope : Scope.t
   ; source_object_scope : Scope.t
   ; released : bool Atomic.t
-  ; release_resources : unit -> unit
   }
 
 let owner ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
@@ -113,9 +112,9 @@ let stat_directory path =
    eio_posix gives it no [Close] handler, so [Eio.Resource.close] raises
    "Operation not supported" there (macOS); only eio_linux accepts it. A
    preparation has to give its directories back before it answers [Ok None] or
-   [Error], and when the SDK drops one it never ran, long before the caller's
-   switch ends. It therefore opens them under a switch of its own, which a
-   daemon fiber of the caller's switch keeps alive until [release] ends it. *)
+   [Error], long before the caller's switch ends. It therefore opens them under
+   a switch of its own, which a daemon fiber of the caller's switch keeps alive
+   until [release] ends it. *)
 module Held_switch : sig
   type t
 
@@ -246,7 +245,7 @@ let prepare ~sw ~config ~meta ~args ~confined =
           Ok (Some { owner = owner ~config ~meta; args; root
                    ; root_path = Keeper_alerting_path.confined_root confined
                    ; target; leaf; source; source_leaf; target_object_scope; source_object_scope
-                   ; released; release_resources = release_partial })
+                   ; released })
       | None, _ | _, None -> Ok None
     in
     match
@@ -271,7 +270,6 @@ let scopes prepared =
   [prepared.target.scope; prepared.source.scope
   ; prepared.target_object_scope; prepared.source_object_scope]
 ;;
-let release prepared = prepared.release_resources ()
 
 let with_parents ~config ~meta ~args ~confined prepared continue =
   if Atomic.get prepared.released then Error "prepared file resources were released"
@@ -315,7 +313,6 @@ module Write = struct
     ; source_leaf : string
     ; resources : Scope.t list
     ; released : bool Atomic.t
-    ; release_resources : unit -> unit
     }
 
   (* Both preparation and consumption only open existing directories here.
@@ -410,7 +407,7 @@ module Write = struct
             Ok (Some {operation; owner=owner ~config ~meta; args; root;
               root_path=Keeper_alerting_path.confined_root confined;
               target; target_missing_parents; leaf; source; source_missing_parents;
-              source_leaf; resources; released; release_resources})
+              source_leaf; resources; released})
         | None, _ | _, None -> Ok None in
       match (try inspect () with
         | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> Ok None
@@ -428,7 +425,6 @@ module Write = struct
           Printexc.raise_with_backtrace error backtrace
 
   let scopes prepared = prepared.resources
-  let release prepared = prepared.release_resources ()
 
   let with_parents ~operation ~config ~meta ~args ~confined prepared consume =
     if Atomic.get prepared.released then Error "prepared Write resources were released"

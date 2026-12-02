@@ -27,6 +27,7 @@ OCaml via `ExtrOcamlBasic`.
 | Suite | Proof source | Committed extraction | Wired consumer | Theorems |
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 12 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml` | 12 |
 
 ## Regenerating After a Proof Edit
 

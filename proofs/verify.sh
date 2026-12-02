@@ -60,6 +60,7 @@ fi
 # Suite registry: "<proof_dir>|<coq_logical_name>|<main_v>|<extracted_base>|<target_dir>|<expected_theorems>"
 SUITES=(
   "proofs/goal_phase|MascGoalPhase|GoalPhaseLaws.v|goal_phase_laws|lib/goal|12"
+  "proofs/task_lifecycle|MascTaskLifecycle|TaskLifecycleLaws.v|workspace_task_lifecycle_laws|lib/workspace|12"
 )
 
 WORK="$(mktemp -d)"

@@ -1,0 +1,326 @@
+
+type ('actor, 'timestamp, 'vrf_id, 'text) status =
+| Todo
+| Claimed of 'actor * 'timestamp
+| InProgress of 'actor * 'timestamp
+| AwaitingVerification of 'actor * 'timestamp * 'timestamp * 'vrf_id
+| Done of 'actor * 'timestamp * 'text option
+| Cancelled of 'actor * 'timestamp * 'text option
+
+type action =
+| Claim
+| Start
+| Done_action
+| Cancel
+| Release
+| Submit_for_verification
+
+type 'actor invalid =
+| Verification_submission_required
+| Verification_pending_verdict
+| Current_owner_required of 'actor
+| Claim_required
+| Invalid_transition
+
+type 'vrf_id verdict_invalid =
+| Verdict_authority_identity_required
+| Verdict_rejection_reason_required
+| Verification_id_mismatch of 'vrf_id * 'vrf_id
+| Not_awaiting_verdict
+
+type verdict_input =
+| Verdict_approved
+| Verdict_rejected of bool
+
+type ('actor, 'task_id, 'timestamp, 'vrf_id, 'text) decision = { new_status : 
+                                                                 ('actor,
+                                                                 'timestamp,
+                                                                 'vrf_id,
+                                                                 'text) status;
+                                                                 set_current : 
+                                                                 'task_id
+                                                                 option }
+
+type ('actor, 'task_id, 'timestamp, 'vrf_id, 'text) verdict_outcome = { 
+vd_decision : ('actor, 'task_id, 'timestamp, 'vrf_id, 'text) decision;
+vd_producer : 'actor; vd_verification_id : 'vrf_id }
+
+type ('a, 'e) outcome =
+| Ok_out of 'a
+| Err_out of 'e
+
+type ('actor, 'timestamp, 'vrf_id, 'text) claim_block =
+| Claim_block_pending_verdict of 'vrf_id
+| Claim_block_not_todo of ('actor, 'timestamp, 'vrf_id, 'text) status
+
+type ('actor, 'timestamp, 'vrf_id, 'text) claim_decision =
+| Claim_available
+| Claim_unavailable of ('actor, 'timestamp, 'vrf_id, 'text) claim_block
+
+type ('actor, 'timestamp, 'vrf_id, 'text) claim_resolution =
+| Worker_claim of ('actor, 'timestamp, 'vrf_id, 'text) status
+| Self_owned
+| Held_by_other of 'actor
+| Held_terminal of ('actor, 'timestamp, 'vrf_id, 'text) status
+| Held_pending_verdict of 'vrf_id
+
+(** val claim_decision_for_status :
+    ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2, 'a3, 'a4) claim_decision **)
+
+let claim_decision_for_status = function
+| Todo -> Claim_available
+| Claimed (a, t) -> Claim_unavailable (Claim_block_not_todo (Claimed (a, t)))
+| InProgress (a, t) ->
+  Claim_unavailable (Claim_block_not_todo (InProgress (a, t)))
+| AwaitingVerification (_, _, _, vid) ->
+  Claim_unavailable (Claim_block_pending_verdict vid)
+| Done (a, c, n) -> Claim_unavailable (Claim_block_not_todo (Done (a, c, n)))
+| Cancelled (b, c, r) ->
+  Claim_unavailable (Claim_block_not_todo (Cancelled (b, c, r)))
+
+(** val resolve_claim :
+    ('a1 -> bool) -> 'a1 -> 'a2 -> ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2,
+    'a3, 'a4) claim_resolution **)
+
+let resolve_claim same_actor agent_name now st =
+  match claim_decision_for_status st with
+  | Claim_available -> Worker_claim (Claimed (agent_name, now))
+  | Claim_unavailable blk ->
+    (match blk with
+     | Claim_block_pending_verdict vid -> Held_pending_verdict vid
+     | Claim_block_not_todo inner ->
+       (match inner with
+        | Todo -> Held_terminal Todo
+        | Claimed (assignee, _) ->
+          if same_actor assignee then Self_owned else Held_by_other assignee
+        | InProgress (assignee, _) ->
+          if same_actor assignee then Self_owned else Held_by_other assignee
+        | AwaitingVerification (a, s, sub, vid) ->
+          Held_terminal (AwaitingVerification (a, s, sub, vid))
+        | Done (a, c, n) -> Held_terminal (Done (a, c, n))
+        | Cancelled (b, c, r) -> Held_terminal (Cancelled (b, c, r))))
+
+(** val decide_operator_cancel :
+    'a1 -> ('a1, 'a3, 'a4, 'a5) status -> 'a3 -> 'a5 option -> (('a1, 'a2,
+    'a3, 'a4, 'a5) decision, 'a1 invalid) outcome **)
+
+let decide_operator_cancel operator_id st now trimmed_reason =
+  match st with
+  | Todo ->
+    Ok_out { new_status = (Cancelled (operator_id, now, trimmed_reason));
+      set_current = None }
+  | Claimed (_, _) ->
+    Ok_out { new_status = (Cancelled (operator_id, now, trimmed_reason));
+      set_current = None }
+  | InProgress (_, _) ->
+    Ok_out { new_status = (Cancelled (operator_id, now, trimmed_reason));
+      set_current = None }
+  | AwaitingVerification (_, _, _, _) ->
+    Ok_out { new_status = (Cancelled (operator_id, now, trimmed_reason));
+      set_current = None }
+  | Done (_, _, _) -> Err_out Invalid_transition
+  | Cancelled (b, c, r) ->
+    Ok_out { new_status = (Cancelled (b, c, r)); set_current = None }
+
+(** val decide :
+    (unit -> 'a4) -> ('a1 -> bool) -> 'a1 -> 'a2 -> ('a1, 'a3, 'a4, 'a5)
+    status -> action -> 'a3 -> 'a5 option -> (('a1, 'a2, 'a3, 'a4, 'a5)
+    decision, 'a1 invalid) outcome **)
+
+let decide new_verification_id same_agent agent_name tid st act now reason =
+  match act with
+  | Claim ->
+    (match claim_decision_for_status st with
+     | Claim_available ->
+       Ok_out { new_status = (Claimed (agent_name, now)); set_current = (Some
+         tid) }
+     | Claim_unavailable blk ->
+       (match blk with
+        | Claim_block_pending_verdict _ ->
+          Err_out Verification_pending_verdict
+        | Claim_block_not_todo inner ->
+          (match inner with
+           | Todo -> Err_out Invalid_transition
+           | Claimed (assignee, t) ->
+             if same_agent assignee
+             then Ok_out { new_status = (Claimed (assignee, t));
+                    set_current = None }
+             else Err_out (Current_owner_required assignee)
+           | InProgress (assignee, t) ->
+             if same_agent assignee
+             then Ok_out { new_status = (InProgress (assignee, t));
+                    set_current = None }
+             else Err_out (Current_owner_required assignee)
+           | AwaitingVerification (_, _, _, _) -> Err_out Invalid_transition
+           | Done (a, c, n) ->
+             Ok_out { new_status = (Done (a, c, n)); set_current = None }
+           | Cancelled (_, _, _) -> Err_out Invalid_transition)))
+  | Start ->
+    (match st with
+     | Todo -> Err_out Invalid_transition
+     | Claimed (assignee, _) ->
+       if same_agent assignee
+       then Ok_out { new_status = (InProgress (assignee, now)); set_current =
+              (Some tid) }
+       else Err_out (Current_owner_required assignee)
+     | InProgress (assignee, t) ->
+       if same_agent assignee
+       then Ok_out { new_status = (InProgress (assignee, t)); set_current =
+              None }
+       else Err_out (Current_owner_required assignee)
+     | AwaitingVerification (_, _, _, _) -> Err_out Invalid_transition
+     | Done (a, c, n) ->
+       Ok_out { new_status = (Done (a, c, n)); set_current = None }
+     | Cancelled (_, _, _) -> Err_out Invalid_transition)
+  | Done_action ->
+    (match st with
+     | Todo -> Err_out Invalid_transition
+     | Claimed (assignee, _) ->
+       if same_agent assignee
+       then Err_out Verification_submission_required
+       else Err_out (Current_owner_required assignee)
+     | InProgress (assignee, _) ->
+       if same_agent assignee
+       then Err_out Verification_submission_required
+       else Err_out (Current_owner_required assignee)
+     | AwaitingVerification (_, _, _, _) -> Err_out Invalid_transition
+     | Done (a, c, n) ->
+       Ok_out { new_status = (Done (a, c, n)); set_current = None }
+     | Cancelled (_, _, _) -> Err_out Invalid_transition)
+  | Cancel ->
+    (match st with
+     | Todo ->
+       Ok_out { new_status = (Cancelled (agent_name, now, reason));
+         set_current = None }
+     | Claimed (assignee, _) ->
+       if same_agent assignee
+       then Ok_out { new_status = (Cancelled (agent_name, now, reason));
+              set_current = None }
+       else Err_out (Current_owner_required assignee)
+     | InProgress (assignee, _) ->
+       if same_agent assignee
+       then Ok_out { new_status = (Cancelled (agent_name, now, reason));
+              set_current = None }
+       else Err_out (Current_owner_required assignee)
+     | AwaitingVerification (assignee, _, _, _) ->
+       if same_agent assignee
+       then Ok_out { new_status = (Cancelled (agent_name, now, reason));
+              set_current = None }
+       else Err_out (Current_owner_required assignee)
+     | Done (_, _, _) -> Err_out Invalid_transition
+     | Cancelled (b, c, r) ->
+       Ok_out { new_status = (Cancelled (b, c, r)); set_current = None })
+  | Release ->
+    (match st with
+     | Todo -> Ok_out { new_status = Todo; set_current = None }
+     | Claimed (assignee, _) ->
+       if same_agent assignee
+       then Ok_out { new_status = Todo; set_current = None }
+       else Err_out (Current_owner_required assignee)
+     | InProgress (assignee, _) ->
+       if same_agent assignee
+       then Ok_out { new_status = Todo; set_current = None }
+       else Err_out (Current_owner_required assignee)
+     | AwaitingVerification (assignee, _, _, _) ->
+       if same_agent assignee
+       then Err_out Invalid_transition
+       else Err_out (Current_owner_required assignee)
+     | Done (_, _, _) -> Err_out Invalid_transition
+     | Cancelled (_, _, _) -> Err_out Invalid_transition)
+  | Submit_for_verification ->
+    (match st with
+     | Todo -> Err_out Claim_required
+     | Claimed (assignee, claimed_at) ->
+       if same_agent assignee
+       then Ok_out { new_status = (AwaitingVerification (assignee,
+              claimed_at, now, (new_verification_id ()))); set_current =
+              None }
+       else Err_out (Current_owner_required assignee)
+     | InProgress (assignee, started_at) ->
+       if same_agent assignee
+       then Ok_out { new_status = (AwaitingVerification (assignee,
+              started_at, now, (new_verification_id ()))); set_current =
+              None }
+       else Err_out (Current_owner_required assignee)
+     | AwaitingVerification (assignee, started_at, _, _) ->
+       if same_agent assignee
+       then Ok_out { new_status = (AwaitingVerification (assignee,
+              started_at, now, (new_verification_id ()))); set_current =
+              None }
+       else Err_out (Current_owner_required assignee)
+     | Done (_, _, _) -> Err_out Invalid_transition
+     | Cancelled (_, _, _) -> Err_out Invalid_transition)
+
+(** val decide_verdict :
+    bool -> ('a4 -> 'a4 -> bool) -> verdict_input -> 'a2 -> 'a4 -> ('a1, 'a3,
+    'a4, 'a5) status -> 'a3 -> 'a5 option -> (('a1, 'a2, 'a3, 'a4, 'a5)
+    verdict_outcome, 'a4 verdict_invalid) outcome **)
+
+let decide_verdict authority_has_identity vrf_eqb verdict tid expected_vrf_id st now notes =
+  match st with
+  | Todo -> Err_out Not_awaiting_verdict
+  | Claimed (_, _) -> Err_out Not_awaiting_verdict
+  | InProgress (_, _) -> Err_out Not_awaiting_verdict
+  | AwaitingVerification (assignee, started_at, _, actual_vrf_id) ->
+    if vrf_eqb expected_vrf_id actual_vrf_id
+    then (match verdict with
+          | Verdict_approved ->
+            if authority_has_identity
+            then Ok_out { vd_decision = { new_status = (Done (assignee, now,
+                   notes)); set_current = None }; vd_producer = assignee;
+                   vd_verification_id = actual_vrf_id }
+            else Err_out Verdict_authority_identity_required
+          | Verdict_rejected reason_non_blank ->
+            if reason_non_blank
+            then if authority_has_identity
+                 then Ok_out { vd_decision = { new_status = (InProgress
+                        (assignee, started_at)); set_current = (Some tid) };
+                        vd_producer = assignee; vd_verification_id =
+                        actual_vrf_id }
+                 else Err_out Verdict_authority_identity_required
+            else Err_out Verdict_rejection_reason_required)
+    else Err_out (Verification_id_mismatch (expected_vrf_id, actual_vrf_id))
+  | Done (_, _, _) -> Err_out Not_awaiting_verdict
+  | Cancelled (_, _, _) -> Err_out Not_awaiting_verdict
+
+(** val is_active_for :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2, 'a3, 'a4) status -> bool **)
+
+let is_active_for actor_eqb producer = function
+| Todo -> false
+| Claimed (assignee, _) -> actor_eqb assignee producer
+| InProgress (assignee, _) -> actor_eqb assignee producer
+| AwaitingVerification (_, _, _, _) -> false
+| Done (_, _, _) -> false
+| Cancelled (_, _, _) -> false
+
+(** val holds_active :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> ('a2 * ('a1, 'a3,
+    'a4, 'a5) status) list -> 'a2 -> bool **)
+
+let holds_active actor_eqb =
+  let rec holds_active0 actor_eqb0 task_eqb producer tasks target_id =
+    match tasks with
+    | [] -> false
+    | p :: rest ->
+      let (tid, st) = p in
+      if task_eqb tid target_id
+      then if is_active_for actor_eqb0 producer st
+           then true
+           else holds_active0 actor_eqb0 task_eqb producer rest target_id
+      else holds_active0 actor_eqb0 task_eqb producer rest target_id
+  in holds_active0 actor_eqb
+
+(** val focus_after_rejection :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> 'a2 -> 'a2 option
+    -> ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2 **)
+
+let focus_after_rejection actor_eqb task_eqb producer rejected_task current_task tasks =
+  match current_task with
+  | Some other ->
+    if task_eqb other rejected_task
+    then rejected_task
+    else if holds_active actor_eqb task_eqb producer tasks other
+         then other
+         else rejected_task
+  | None -> rejected_task

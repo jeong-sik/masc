@@ -11,6 +11,7 @@ export type QuotaUtilizationLike =
   | { readonly unit: 'usd'; readonly value: number; readonly limit: number | null }
   | { readonly unit: 'credit_balance'; readonly remaining: number }
   | { readonly unit: 'credit_unlimited' }
+  | { readonly unit: 'credit_overage'; readonly in_use: boolean }
   | { readonly unit: 'credit_retracted' }
 
 /**
@@ -24,6 +25,7 @@ export function isUtilizationSpent(u: QuotaUtilizationLike): boolean | null {
     case 'usd': return u.limit === null ? null : u.value >= u.limit
     case 'credit_balance': return u.remaining <= 0
     case 'credit_unlimited': return false
+    case 'credit_overage': return false
     case 'credit_retracted': return null
   }
 }

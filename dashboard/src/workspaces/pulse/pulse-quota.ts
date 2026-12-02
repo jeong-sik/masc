@@ -74,7 +74,21 @@ export function summarizeQuotaWindows(
   let spentResetUnknown = 0
   let subscription = 0
   if (usage.kind === 'value' && usage.data.state === 'available') {
-    for (const pt of latestQuotaReadings(usage.data)) {
+    const latest = latestQuotaReadings(usage.data)
+    const positiveDeepseekScopes = new Set<string>()
+    for (const pt of latest) {
+      if (
+        pt.source === 'deepseek.balance'
+        && pt.utilization.unit === 'credit_balance'
+        && pt.utilization.remaining > 0
+      ) {
+        positiveDeepseekScopes.add(pt.scope_id)
+      }
+    }
+    for (const pt of latest) {
+      if (pt.source === 'deepseek.balance' && positiveDeepseekScopes.has(pt.scope_id)) {
+        continue
+      }
       const standing = quotaWindowStanding(pt, nowSec)
       const unit = pt.utilization.unit
       switch (standing.kind) {

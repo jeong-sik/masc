@@ -56,6 +56,11 @@ type utilization = Runtime_provider_usage_types.utilization =
           face amount of the same bucket when stated; [None] supplies no meter. *)
   | Credit_unlimited
       (** The provider explicitly reports unlimited Credit. *)
+  | Credit_overage of { in_use : bool }
+      (** The provider explicitly enables pay-as-you-go overage / extra-usage
+          credits beyond plan windows (Claude Code [overageStatus = "allowed"]
+          or ["allowed_warning"]). [in_use] mirrors [isUsingOverage]. No dollar
+          balance is fabricated. *)
   | Credit_retracted
       (** A sparse provider report explicitly revokes an earlier Credit balance. *)
 
@@ -68,6 +73,7 @@ type source = Runtime_provider_usage_types.source =
   | Zai_quota_limit_read  (** Z.AI [GET /api/monitor/usage/quota/limit]. *)
   | Kimi_coding_usages_read  (** Kimi [GET /coding/v1/usages]. *)
   | Ollama_balance_read  (** Ollama [GET https://ollama.com/api/balance]. *)
+  | Deepseek_balance_read  (** DeepSeek [GET https://api.deepseek.com/user/balance]. *)
   | Antigravity_usage_read
       (** Antigravity [agy -p "/usage" --output-format json], no turn. *)
   | Muse_usage_read  (** Muse Code [muse usage --json], no turn. *)
@@ -155,10 +161,13 @@ val window_role_to_string : window_role -> string
     or ["unclassified_limit"]. *)
 
 val decode_claude_rate_limit_event : Yojson.Safe.t -> (report, decode_error) result
-(** A whole stream-json [rate_limit_event] message.  Windows come from
-    [rate_limit_info.unifiedWindows]; an event without that member reports no
-    windows.  Keys [five_hour] and [seven_day] are {!Five_hour} and
-    {!Seven_day}; any other key is kept as {!Provider_label}. *)
+(** A whole stream-json [rate_limit_event] message.  Plan windows come from
+    [rate_limit_info.unifiedWindows].  Keys [five_hour] and [seven_day] are
+    {!Five_hour} and {!Seven_day}; any other key is kept as {!Provider_label}.
+    Optional [overageStatus] (["allowed"] / ["allowed_warning"]) emits a
+    {!Counts_other_use} {!Credit_overage} row beside the plan windows;
+    ["rejected"] or malformed overage retracts a previously held overage row
+    when [unifiedWindows] is present without rejecting plan windows. *)
 
 val decode_codex_rate_limits_updated : Yojson.Safe.t -> (report, decode_error) result
 (** The [params] of an [account/rateLimits/updated] notification.  A null or
@@ -239,6 +248,15 @@ val decode_ollama_balance : Yojson.Safe.t -> (report, decode_error) result
     pays calls past included windows, which are then {!Counts_other_use};
     at zero included windows are {!Gates_model_calls}. *)
 
+val decode_deepseek_balance : Yojson.Safe.t -> (report, decode_error) result
+(** DeepSeek [GET https://api.deepseek.com/user/balance]. Requires
+    [is_available] and [balance_infos]. Each currency entry yields a
+    {!Gates_model_calls} {!Credit_balance} window keyed by [limit_id = Some
+    currency] with [total = None]; negative arrears or [is_available = false]
+    clamp [remaining] to [0.0], and [is_available = false] with empty
+    [balance_infos] emits a spent account-balance window. Duplicate currencies
+    are refused with {!Duplicate_window}. *)
+
 val decode_antigravity_usage : Yojson.Safe.t -> (report, decode_error) result
 (** The whole JSON answer of [agy -p "/usage" --output-format json] (agy
     1.1.11 or later). [status] must be [SUCCESS]; [num_turns] must be 0, because an agy that sends "/usage" to
@@ -277,10 +295,11 @@ type scope_state = Runtime_provider_usage_types.scope_state =
 
 val utilization_fields : utilization -> (string * Yojson.Safe.t) list
 (** The JSON fields a utilization is written with: ["unit"] is ["fraction"],
-    ["percent"], ["usd"], ["credit_balance"] or ["credit_unlimited"]. Usage
-    carries ["value"], and USD adds ["limit"]. Credit balances carry
-    ["currency"], ["total"] and ["remaining"]; unlimited Credit carries only
-    ["unit"]. The stored history rows and the windows of
+    ["percent"], ["usd"], ["credit_balance"], ["credit_unlimited"],
+    ["credit_overage"] or ["credit_retracted"]. Usage carries ["value"], and
+    USD adds ["limit"]. Credit balances carry ["currency"], ["total"] and
+    ["remaining"]; unlimited Credit carries only ["unit"]; credit overage
+    carries ["in_use"]. The stored history rows and the windows of
     [/api/v1/runtime/resolved] both write these fields. *)
 
 val window_role_of_string : string -> window_role option

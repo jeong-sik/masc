@@ -24,6 +24,7 @@ describe('parseProviderUsageHistoryResponse', () => {
       { ...base, unit: 'usd', value: 3.5, limit: null },
       { ...base, unit: 'credit_balance', currency: 'USD', total: null, remaining: 0 },
       { ...base, unit: 'credit_unlimited', resets_at: null, limit_id: 'weekly' },
+      { ...base, unit: 'credit_overage', in_use: true, resets_at: null },
     ]))
     if (parsed.state !== 'ready') throw new Error('expected ready')
     expect(parsed.points.map(p => p.utilization)).toEqual([
@@ -32,6 +33,7 @@ describe('parseProviderUsageHistoryResponse', () => {
       { unit: 'usd', value: 3.5, limit: null },
       { unit: 'credit_balance', currency: 'USD', total: null, remaining: 0 },
       { unit: 'credit_unlimited' },
+      { unit: 'credit_overage', in_use: true },
     ])
     expect(parsed.points[4]).toMatchObject({ resets_at: null, limit_id: 'weekly' })
     expect(parsed.undecodable_points).toBe(0)

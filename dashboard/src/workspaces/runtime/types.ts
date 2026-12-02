@@ -80,12 +80,21 @@ export type ProviderUsageWindowKind =
   | { readonly kind: 'duration_minutes'; readonly minutes: number }
   | { readonly kind: 'provider_label'; readonly label: string }
 
+export type RuntimeCredentialState =
+  | 'configured'
+  | 'not_required'
+  | 'client_managed'
+  | 'person_scoped'
+  | 'missing'
+  | 'unconfigured'
+
 export type ProviderUsageUtilization =
   | { readonly unit: 'fraction'; readonly value: number }
   | { readonly unit: 'percent'; readonly value: number }
   | { readonly unit: 'usd'; readonly value: number; readonly limit: number | null }
   | { readonly unit: 'credit_balance'; readonly currency: string; readonly total: number | null; readonly remaining: number }
   | { readonly unit: 'credit_unlimited' }
+  | { readonly unit: 'credit_overage'; readonly in_use: boolean }
   | { readonly unit: 'credit_retracted' }
 
 export interface ProviderUsageWindow {
@@ -101,6 +110,7 @@ export interface ProviderUsageWindow {
 export interface ProviderUsageScope {
   readonly scope: string
   readonly scope_id?: string
+  readonly credential_state?: RuntimeCredentialState
   readonly providers: readonly { readonly id: string; readonly display_name: string }[]
   readonly state: 'reported' | 'reported_no_windows' | 'not_reported_since_start'
   readonly observed_at?: number
@@ -156,6 +166,7 @@ export interface RuntimeResolution {
   readonly max_output_tokens: number | null
   readonly is_local: boolean
   readonly is_default: boolean
+  readonly credential_state?: RuntimeCredentialState
   readonly quota_rest: RuntimeQuotaRest | null
   readonly capabilities?: RuntimeCapabilities | null
   readonly supports_image_input?: boolean
@@ -695,32 +706,46 @@ export function classifyQuotaScope(
   }
 
   let hasSub = false
-  let hasExhausted = false
+  let hasCreditUnlimited = false
+  let hasOverage = false
+  let hasExhaustedPlan = false
+  let hasSpentGatingCredit = false
+  let hasSpentAnyCredit = false
+  let hasSpentUsdCap = false
   let bestAmount: { amount: number; currency: string } | null = null
 
   for (const w of scope.windows) {
     const u = w.utilization
     const currentlySpent = isWindowCurrentlySpent(w, nowSec)
+    const gatesCalls = w.role !== 'counts_other_use'
     switch (u.unit) {
       case 'fraction':
       case 'percent':
         hasSub = true
-        if (currentlySpent) hasExhausted = true
+        if (currentlySpent && gatesCalls) hasExhaustedPlan = true
         break
       case 'credit_unlimited':
         hasSub = true
+        hasCreditUnlimited = true
+        break
+      case 'credit_overage':
+        hasSub = true
+        hasOverage = true
         break
       case 'credit_balance':
-        if (currentlySpent) {
-          hasExhausted = true
-        } else if (u.remaining > 0) {
-          bestAmount = { amount: u.remaining, currency: u.currency || 'USD' }
+        if (!currentlySpent && u.remaining > 0) {
+          if (bestAmount === null || (u.currency || 'USD').toUpperCase() === 'USD') {
+            bestAmount = { amount: u.remaining, currency: u.currency || 'USD' }
+          }
+        } else if (currentlySpent) {
+          hasSpentAnyCredit = true
+          if (gatesCalls) hasSpentGatingCredit = true
         }
         break
       case 'usd':
-        if (currentlySpent) {
-          hasExhausted = true
-        } else {
+        if (currentlySpent && gatesCalls) {
+          hasSpentUsdCap = true
+        } else if (!currentlySpent && bestAmount === null) {
           bestAmount = { amount: u.value, currency: 'USD' }
         }
         break
@@ -729,12 +754,16 @@ export function classifyQuotaScope(
     }
   }
 
-  if (hasExhausted) return { kind: 'exhausted_zero', badge: '$0 Exhausted' }
+  if (hasSpentUsdCap) return { kind: 'exhausted_zero', badge: '$0 Exhausted' }
   if (bestAmount !== null) {
     const formatted = bestAmount.currency === 'USD'
       ? `$${bestAmount.amount.toFixed(2)}`
       : `${bestAmount.amount.toFixed(2)} ${bestAmount.currency}`
     return { kind: 'amount', amount: bestAmount.amount, currency: bestAmount.currency, badge: formatted }
+  }
+  if (hasCreditUnlimited || hasOverage) return { kind: 'subscription_zero', badge: '$0 Sub' }
+  if (hasExhaustedPlan || hasSpentGatingCredit || (hasSpentAnyCredit && !hasSub)) {
+    return { kind: 'exhausted_zero', badge: '$0 Exhausted' }
   }
   if (hasSub) return { kind: 'subscription_zero', badge: '$0 Sub' }
   return { kind: 'unreported', badge: '? Unreported' }

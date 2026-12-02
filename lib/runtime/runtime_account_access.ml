@@ -880,6 +880,23 @@ let api_provider_account_id = function
 
 let is_person_api sealed = Option.is_some (api_provider_account_id sealed)
 
+type api_credential_kind =
+  | Static_present
+  | Static_absent
+  | External_refreshable
+  | Person_scoped
+
+let api_credential_kind = function
+  | Host_api config ->
+    (match config.Llm_provider.Provider_config.credential_source with
+     | Llm_provider.Provider_config.Refreshable_credential _ -> External_refreshable
+     | Llm_provider.Provider_config.Static_credential ->
+       if Llm_provider.Secret.is_empty config.Llm_provider.Provider_config.api_key
+       then Static_absent
+       else Static_present)
+  | Person_api _ -> Person_scoped
+;;
+
 let raw_api_config = function
   | Host_api config -> config
   | Person_api { provider_account_id = _; template_config } -> template_config

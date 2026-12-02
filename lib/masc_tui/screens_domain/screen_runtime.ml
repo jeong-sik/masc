@@ -31,7 +31,9 @@ let is_window_exhausted (w : Wire_runtime.usage_window) =
   | Wire_runtime.Util_usd { used; limit = Some l } -> l > 0.0 && used >= l
   | Wire_runtime.Util_usd { used = _; limit = None } -> false
   | Wire_runtime.Util_credit_balance { remaining; _ } -> remaining <= 0.0
-  | Wire_runtime.Util_credit_unlimited | Wire_runtime.Util_credit_retracted ->
+  | Wire_runtime.Util_credit_unlimited
+  | Wire_runtime.Util_credit_overage _
+  | Wire_runtime.Util_credit_retracted ->
       false
 
 let is_account_cooldown_or_exhausted (acct : Wire_runtime.account_usage) =
@@ -53,7 +55,8 @@ let subscription_windows_of (acct : Wire_runtime.account_usage) =
           match w.utilization with
           | Wire_runtime.Util_fraction _
           | Wire_runtime.Util_percent _
-          | Wire_runtime.Util_credit_unlimited ->
+          | Wire_runtime.Util_credit_unlimited
+          | Wire_runtime.Util_credit_overage _ ->
               true
           | Wire_runtime.Util_usd _
           | Wire_runtime.Util_credit_balance _
@@ -85,7 +88,8 @@ let window_used_pct (w : Wire_runtime.usage_window) =
       Some (Float.max 0.0 (Float.min 100.0 (f *. 100.0)))
   | Wire_runtime.Util_percent p ->
       Some (Float.max 0.0 (Float.min 100.0 (float_of_int p)))
-  | Wire_runtime.Util_credit_unlimited -> None
+  | Wire_runtime.Util_credit_unlimited
+  | Wire_runtime.Util_credit_overage _ -> None
   | Wire_runtime.Util_usd _
   | Wire_runtime.Util_credit_balance _
   | Wire_runtime.Util_credit_retracted ->
@@ -206,14 +210,32 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     ~max_w:pct_w ~style:pct_style pct_txt);
                cx := !cx + pct_w
            | None ->
-               let unlim =
-                 Say.resolve lang (Say.make ~ko:"무제한" ~en:"unlim")
+               let label, tone =
+                 match w.utilization with
+                 | Wire_runtime.Util_credit_overage { in_use } ->
+                     let txt =
+                       if in_use then
+                         Say.resolve lang
+                           (Say.make ~ko:"추가 크레딧 사용 중" ~en:"overage active")
+                       else
+                         Say.resolve lang
+                           (Say.make ~ko:"추가 크레딧 활성" ~en:"overage enabled")
+                     in
+                     (txt, Theme.Status_active)
+                 | Wire_runtime.Util_credit_unlimited
+                 | Wire_runtime.Util_fraction _
+                 | Wire_runtime.Util_percent _
+                 | Wire_runtime.Util_usd _
+                 | Wire_runtime.Util_credit_balance _
+                 | Wire_runtime.Util_credit_retracted ->
+                     ( Say.resolve lang (Say.make ~ko:"무제한" ~en:"unlim"),
+                       Theme.Status_ok )
                in
                ignore
                  (H.put_clipped ~grid ~clip:content ~x:!cx ~y:!y
                     ~max_w:(bar_w + pct_w + 1)
-                    ~style:(H.status_style ~theme Theme.Status_ok)
-                    (Glyph.to_utf8 Glyph.Live_healthy ^ " " ^ unlim));
+                    ~style:(H.status_style ~theme tone)
+                    (Glyph.to_utf8 Glyph.Live_healthy ^ " " ^ label));
                cx := !cx + bar_w + pct_w + 1);
           if show_eta && !cx + 2 < Rect.right content then begin
             let eta_txt =
@@ -1337,6 +1359,7 @@ let max_subscription_window_ratio (acct : Wire_runtime.account_usage) =
             | Wire_runtime.Util_usd _
             | Wire_runtime.Util_credit_balance _
             | Wire_runtime.Util_credit_unlimited
+            | Wire_runtime.Util_credit_overage _
             | Wire_runtime.Util_credit_retracted ->
                 None
           in
@@ -1626,6 +1649,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                           | Wire_runtime.Util_fraction _
                           | Wire_runtime.Util_percent _
                           | Wire_runtime.Util_credit_unlimited
+                          | Wire_runtime.Util_credit_overage _
                           | Wire_runtime.Util_credit_retracted ->
                               None)
                         ws
@@ -1771,6 +1795,11 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                            Format_val.format_value Format_val.Usd used
                        | Wire_runtime.Util_credit_unlimited ->
                            Say.resolve lang (Say.make ~ko:"무제한" ~en:"unlimited")
+                       | Wire_runtime.Util_credit_overage { in_use } ->
+                           if in_use then
+                             Say.resolve lang (Say.make ~ko:"추가 크레딧 사용 중" ~en:"overage active")
+                           else
+                             Say.resolve lang (Say.make ~ko:"추가 크레딧 활성" ~en:"overage enabled")
                        | Wire_runtime.Util_credit_retracted ->
                            Say.resolve lang (Say.make ~ko:"철회됨" ~en:"retracted")
                      in

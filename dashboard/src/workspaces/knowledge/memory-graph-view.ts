@@ -1109,7 +1109,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       id: e.pointerId,
       x: e.clientX,
       y: e.clientY,
-      pan: panRef.current,
+      pan: isAtlas ? pan : panRef.current,
       moving: false,
       scaleX: rect && rect.width > 0 ? viewport.w / rect.width : 1,
       scaleY: rect && rect.height > 0 ? viewport.h / rect.height : 1,

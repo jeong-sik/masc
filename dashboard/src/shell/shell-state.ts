@@ -598,6 +598,8 @@ export interface PendingVerificationItem {
 
 export const pendingApprovals = signal<readonly PendingApprovalItem[]>([])
 export const pendingAsks = signal<readonly PendingAskItem[]>([])
+/** The answer form actually shown in this session, including desktop split panes. */
+export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
 export const pendingGateApprovals = signal<readonly PendingGateItem[]>([])
 export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]>([])
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])
@@ -1451,6 +1453,7 @@ export function resetShellStateForTests(): void {
     incidentsSignal.value = []
     pendingApprovals.value = []
     pendingAsks.value = []
+    visibleInboxAsk.value = null
     pendingGateApprovals.value = []
     pendingGoalConfirmations.value = []
     pendingVerifications.value = []

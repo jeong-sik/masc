@@ -47,6 +47,8 @@ export interface MasterDetailProps {
   readonly selectionKey?: string | number | null
   /** The item a link to this screen names, `null` for a link to the screen. */
   readonly linkedKey?: string | number | null
+  readonly onReturnToList?: () => void
+  readonly onDetailVisibilityChange?: (visible: boolean) => void
   readonly masterLabel?: string
   readonly detailLabel?: string
   readonly className?: string
@@ -167,6 +169,7 @@ export function MasterDetail(props: MasterDetailProps) {
   const take = (pane: Pane) => {
     setAsked(pane)
     setAwaited(null)
+    if (pane === 'master' && shownPane === 'detail') props.onReturnToList?.()
   }
 
   useEffect(() => {
@@ -258,11 +261,18 @@ export function MasterDetail(props: MasterDetailProps) {
     if (getComputedStyle(hidden).visibility === 'hidden') shown.focus({ preventScroll: true })
   }
 
+  const observePanes = () => {
+    followFocus(shownPane)
+    if (props.onDetailVisibilityChange && detailRef.current) {
+      props.onDetailVisibilityChange(getComputedStyle(detailRef.current).visibility !== 'hidden')
+    }
+  }
+
   // A pane gets hidden when the other one is shown in its place: in the render
   // that does it, before the browser takes the focus off a hidden element.
   useLayoutEffect(() => {
-    followFocus(shownPane)
-  }, [shownPane])
+    observePanes()
+  }, [shownPane, props.onDetailVisibilityChange])
 
   // A control that goes away while it has the focus, in a pane that stays
   // shown: a control of the detail that selects another item was drawn for the
@@ -287,10 +297,10 @@ export function MasterDetail(props: MasterDetailProps) {
   useEffect(() => {
     const container = containerRef.current
     if (!container || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => followFocus(shownPane))
+    const observer = new ResizeObserver(observePanes)
     observer.observe(container)
     return () => observer.disconnect()
-  }, [shownPane])
+  }, [shownPane, props.onDetailVisibilityChange])
 
   return html`
     <div class="md-container" ref=${containerRef}>

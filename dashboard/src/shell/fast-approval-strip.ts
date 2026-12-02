@@ -36,6 +36,7 @@ import {
   submitFastToolApproval,
   toggleQueueContextOverlay,
   uncheckedHitlStatusLabel,
+  visibleInboxAsk,
   type PendingApprovalItem,
 } from './shell-state'
 
@@ -57,7 +58,9 @@ export function FastApprovalStrip(): VNode | null {
   const [capturedRevision, setCapturedRevision] = useState<string | null>(null)
 
   const headApproval = approvals[0] ?? null
-  const headAsk = asks[0] ?? null
+  const displayed = visibleInboxAsk.value
+  const headAsk = asks.find(ask => displayed?.epoch !== sessionEpoch.value || displayed.askId !== ask.askId) ?? null
+  const inboxPath = !headApproval && headAsk ? `/work/inbox/${encodeURIComponent(headAsk.askId)}` : '/work/inbox'
   const headGate = gates[0] ?? null
   const headGoalConfirm = goalConfirms[0] ?? null
 
@@ -122,7 +125,7 @@ export function FastApprovalStrip(): VNode | null {
 
       if (key === 'j' && !typing && !event.altKey) {
         event.preventDefault()
-        navigate('/work/inbox')
+        navigate(inboxPath)
         return
       }
       if (!headApproval) return
@@ -154,7 +157,7 @@ export function FastApprovalStrip(): VNode | null {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [headApproval, headAsk, headGate, headGoalConfirm, capturedEpoch, lockedRevision, submittingId])
+  }, [headApproval, headAsk, headGate, headGoalConfirm, capturedEpoch, lockedRevision, submittingId, inboxPath])
 
   const totalPending = approvals.length + asks.length + gates.length + goalConfirms.length
   const countTag = formatInboxPendingCount(totalPending, inboxUnchecked.length > 0)
@@ -284,7 +287,7 @@ export function FastApprovalStrip(): VNode | null {
             <button
               type="button"
               class="btn-primary ap-fast-btn"
-              onClick=${() => navigate('/work/inbox')}
+              onClick=${() => navigate(inboxPath)}
             >
               답변하기 <kbd class="ap-kbd">J</kbd>
             </button>

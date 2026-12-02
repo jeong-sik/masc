@@ -17,7 +17,7 @@ import {
 
 vi.mock('pele/lazy', () => ({
   renderAsync: vi.fn(async (src: string) => ({
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto" data-src-len="${src.length}"><text>ok</text></svg>`,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto;background:transparent" data-src-len="${src.length}"><text>ok</text></svg>`,
     type: 'flowchart',
   })),
 }))
@@ -123,6 +123,9 @@ describe('MemoryGraphView', () => {
     expect(openTag.match(/\bstyle=/g)).toHaveLength(1)
     expect(openTag).toContain('--pele-fg:')
     expect(openTag).toContain('max-width:100%')
+    const root = new DOMParser().parseFromString(decodedSvg, 'image/svg+xml').documentElement
+    expect(root.localName).toBe('svg')
+    expect(root.getAttribute('style')).toContain('background:transparent')
 
     // The image is taller than its viewport even when zoomed out.
     const mermaidStage = container.querySelector<HTMLDivElement>('.mg-mermaid-stage')!

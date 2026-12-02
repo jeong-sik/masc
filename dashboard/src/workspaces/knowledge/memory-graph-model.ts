@@ -372,6 +372,27 @@ function truncateText(text: string, maxChars: number): string {
   return `${clean.slice(0, Math.max(1, maxChars - 1))}…`
 }
 
+function connectedMemoryIds(
+  seeds: ReadonlySet<string>,
+  links: Iterable<readonly [string, string]>,
+): ReadonlySet<string> {
+  const neighbours = new Map<string, string[]>()
+  const connect = (from: string, to: string) => {
+    const existing = neighbours.get(from)
+    if (existing) existing.push(to)
+    else neighbours.set(from, [to])
+  }
+  for (const [from, to] of links) {
+    connect(from, to)
+    connect(to, from)
+  }
+  const visible = new Set(seeds)
+  for (const id of visible) {
+    for (const neighbour of neighbours.get(id) ?? []) visible.add(neighbour)
+  }
+  return visible
+}
+
 export function formatBasisLabel(basis: KeeperFactBasis): string {
   switch (basis.kind) {
     case 'observed':
@@ -632,7 +653,8 @@ export function buildKeeperCategoryGraphLayout(input: {
     }
   }
 
-  const invalidations = (input.invalidations ?? []).filter((inv) => {
+  const allInvalidations = input.invalidations ?? []
+  const matchingInvalidations = allInvalidations.filter((inv) => {
     if (catFilter && catFilter !== 'invalidated') {
       return knownFactIds.has(inv.memoryId)
     }
@@ -641,13 +663,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       || inv.memoryId.toLowerCase().includes(q)
       || inv.missingPremiseIds.some((pid) => pid.toLowerCase().includes(q))
   })
-  const standaloneInvalidations: KeeperGraphInvalidation[] = []
-  const invalidIds = new Set<string>()
-  for (const inv of invalidations) {
-    if (!knownFactIds.has(inv.memoryId) && !invalidIds.has(inv.memoryId)) {
-      invalidIds.add(inv.memoryId)
-      standaloneInvalidations.push(inv)
-    }
+  for (const inv of allInvalidations) {
     for (const pid of inv.missingPremiseIds) {
       addEdge({
         fromRawId: pid,
@@ -660,17 +676,25 @@ export function buildKeeperCategoryGraphLayout(input: {
     }
   }
 
-  const visibleEdges = rawEdges.filter((edge) =>
-    knownFactIds.has(edge.fromRawId) || knownFactIds.has(edge.toRawId)
-    || invalidIds.has(edge.fromRawId) || invalidIds.has(edge.toRawId),
-  )
+  const visibleIds = catFilter || q ? connectedMemoryIds(
+    new Set([...knownFactIds, ...matchingInvalidations.map((inv) => inv.memoryId)]),
+    rawEdges.map(({ fromRawId, toRawId }) => [fromRawId, toRawId] as const),
+  ) : null
+  const invalidations = visibleIds ? allInvalidations.filter((inv) => visibleIds.has(inv.memoryId)) : allInvalidations
+  const standaloneInvalidations = new Map<string, KeeperGraphInvalidation>()
+  for (const inv of invalidations) {
+    if (!allLiveFactById.has(inv.memoryId) && !standaloneInvalidations.has(inv.memoryId)) {
+      standaloneInvalidations.set(inv.memoryId, inv)
+    }
+  }
+  const visibleEdges = visibleIds ? rawEdges.filter((edge) => visibleIds.has(edge.fromRawId)) : rawEdges
   const externalLiveFacts: KeeperGraphFact[] = []
   const externalLiveSeen = new Set<string>()
   const priorIds: string[] = []
   const priorSeen = new Set<string>()
   for (const e of visibleEdges) {
     for (const rawId of [e.fromRawId, e.toRawId]) {
-      if (knownFactIds.has(rawId) || invalidIds.has(rawId)) continue
+      if (knownFactIds.has(rawId) || standaloneInvalidations.has(rawId)) continue
       const liveFact = allLiveFactById.get(rawId)
       if (liveFact) {
         if (!externalLiveSeen.has(rawId)) {
@@ -792,15 +816,15 @@ export function buildKeeperCategoryGraphLayout(input: {
     })
   }
 
-  if (standaloneInvalidations.length > 0) {
+  if (standaloneInvalidations.size > 0) {
     const cid = 'cat:__invalidated'
     drafts.push({
       id: cid,
       label: '근거 상실 (Support Invalidated)',
-      subtitle: `${standaloneInvalidations.length}건`,
+      subtitle: `${standaloneInvalidations.size}건`,
       tone: 'err',
       pendingMolt: false,
-      items: standaloneInvalidations.map((inv) => ({
+      items: Array.from(standaloneInvalidations.values(), (inv) => ({
         id: `node:${inv.memoryId}`,
         rawId: inv.memoryId,
         kind: 'fact',
@@ -1218,23 +1242,19 @@ export function buildWorldSynthesisGraphLayout(input: {
   readonly categoryFilter?: string | null
 }): MemoryGraphLayout {
   const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
-  const focalClaims = input.claims.filter((c) => !catFilter || normalizeCategory(c.category ?? 'fact') === catFilter)
-  const focalIds = new Set(focalClaims.map((c) => c.claimId))
-  const isIncident = (from: string, to: string) => focalIds.has(from) || focalIds.has(to)
-  const worldEdges = input.edges.filter((edge) => isIncident(edge.fromFactId, edge.toFactId))
-  const conflicts = input.activeConflicts.filter((conflict) => {
-    const [from, to] = conflict.conflictId.split(':')
-    return from !== undefined && to !== undefined && isIncident(from, to)
+  const claimsById = new Set(input.claims.map((claim) => claim.claimId))
+  const conflicts = input.activeConflicts.flatMap((conflict) => {
+    const [fromId, toId] = conflict.conflictId.split(':')
+    return fromId && toId ? [{ conflict, fromId, toId }] : []
   })
-  const visibleIds = new Set(focalIds)
-  for (const { fromFactId, toFactId } of worldEdges) {
-    visibleIds.add(fromFactId)
-    visibleIds.add(toFactId)
-  }
-  for (const { conflictId } of conflicts) {
-    for (const id of conflictId.split(':', 2)) visibleIds.add(id)
-  }
-  const claims = catFilter ? input.claims.filter((c) => visibleIds.has(c.claimId)) : input.claims
+  const visibleIds = catFilter ? connectedMemoryIds(
+    new Set(input.claims.filter((claim) => normalizeCategory(claim.category ?? 'fact') === catFilter)
+      .map((claim) => claim.claimId)),
+    [...input.edges.map(({ fromFactId, toFactId }) => [fromFactId, toFactId] as const),
+      ...conflicts.map(({ fromId, toId }) => [fromId, toId] as const)]
+      .filter(([fromId, toId]) => claimsById.has(fromId) && claimsById.has(toId)),
+  ) : null
+  const claims = visibleIds ? input.claims.filter((claim) => visibleIds.has(claim.claimId)) : input.claims
 
   const grouped = new Map<string, WorldClaimRow[]>()
   for (const claim of claims) {
@@ -1325,7 +1345,7 @@ export function buildWorldSynthesisGraphLayout(input: {
   let conflictsCount = 0
   let synthCount = 0
 
-  for (const e of worldEdges) {
+  for (const e of input.edges) {
     const isConflict = e.kind === 'contradicts'
     // World records which fact refines, supersedes or synthesizes another.
     // The map points from the earlier/source fact to the resulting fact.
@@ -1354,11 +1374,9 @@ export function buildWorldSynthesisGraphLayout(input: {
   }
 
   // Fallback for legacy ledgers without MVCC edges: link competing claims from activeConflicts
-  for (const cf of conflicts) {
-    const [firstId, secondId] = cf.conflictId.split(':')
-    if (!firstId || !secondId) continue
-    const from = nodeByClaimId.get(firstId)
-    const to = nodeByClaimId.get(secondId)
+  for (const { conflict, fromId, toId } of conflicts) {
+    const from = nodeByClaimId.get(fromId)
+    const to = nodeByClaimId.get(toId)
     if (!from || !to) continue
     const key = JSON.stringify([from.id, to.id].sort())
     if (declaredConflicts.has(key)) continue
@@ -1371,7 +1389,7 @@ export function buildWorldSynthesisGraphLayout(input: {
       toId: to.id,
       kind: 'contradicts',
       label: '충돌',
-      reason: cf.description || undefined,
+      reason: conflict.description || undefined,
       dashed: true,
       tone: 'err',
       ...geom,

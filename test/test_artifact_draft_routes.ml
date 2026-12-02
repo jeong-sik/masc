@@ -846,11 +846,36 @@ let test_stale_open_conflict_and_uninitialized_mention_isolation () =
   Alcotest.(check int) "1 mention delivery outcome recorded" 1 (List.length deliveries);
   let d0 = List.hd deliveries in
   Alcotest.(check string) "delivery status degrades to lookup_unavailable"
-    "lookup_unavailable" (member "delivery" d0 |> member "kind" |> text)
+    "lookup_unavailable" (member "delivery" d0 |> member "kind" |> text;
+  Alcotest.(check string) "mention failure has public recovery text"
+    "Mention delivery status is unavailable." (member "delivery" d0 |> member "reason" |> text))
+
+let test_public_storage_failure_responses () =
+  let internal = "internal storage diagnostic" in
+  let saved = Artifact_draft.save_result_to_json (Artifact_draft.Unavailable internal) in
+  Alcotest.(check string) "save outcome" "unavailable" (member "status" saved |> text);
+  Alcotest.(check string) "save message" "Shared draft storage is unavailable."
+    (member "message" saved |> text);
+  let response, status =
+    Server_routes_http_routes_published_artifacts.error_response
+      (Published_artifact_store.Commit_uncertain
+         { id = "report"; revision = 7; message = internal })
+  in
+  Alcotest.(check bool) "uncertain status" true (status = `Service_unavailable);
+  Alcotest.(check string) "uncertain message"
+    "Artifact publication may have committed. Read the revision before retrying."
+    (member "error" response |> text);
+  Alcotest.(check string) "uncertain code" "artifact_commit_uncertain"
+    (member "code" response |> text);
+  Alcotest.(check string) "recovery artifact" "report" (member "id" response |> text);
+  Alcotest.(check bool) "recovery revision" true (member "revision" response = `Int 7)
+
 
 let () =
   Alcotest.run "artifact_draft_routes"
-    [ "delta_and_sse",
+    [ "storage", [ Alcotest.test_case "public storage failure responses" `Quick
+          test_public_storage_failure_responses ]
+    ; "delta_and_sse",
       [ Alcotest.test_case "since delta sibling insert, no-op move & SSE" `Quick
           test_delta_sibling_insert_noop_move_and_sse
       ]

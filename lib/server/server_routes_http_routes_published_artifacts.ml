@@ -23,7 +23,7 @@ let error_response error =
       ["id", `String id; "revision", `Int revision;
        "url", `String (Published_artifact.url ~revision id);
        "recovery", `String "Read this artifact before retrying publication."] in
-  refusal_pair (Server_refusal.make ~fields code (Store.error_message error))
+  refusal_pair (Server_refusal.make ~fields code (Store.public_error_message error))
 
 let share_error_response error =
   let code, fields = match error with

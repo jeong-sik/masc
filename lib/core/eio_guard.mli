@@ -62,6 +62,12 @@ val with_mutex_ro : Eio.Mutex.t -> (unit -> 'a) -> 'a
     unlabelled call reads as "systhread", which does not identify anything. *)
 val run_in_systhread : label:string -> (unit -> 'a) -> 'a
 
+(** Run one system-thread job. Its [check] raises the caller's cancellation
+    at the next checkpoint, including when the system-thread host runs on
+    another domain. The caller waits for the job to finish. *)
+val run_in_systhread_with_cancel_check :
+  label:string -> (check:(unit -> unit) -> 'a) -> 'a
+
 (** Eio-aware replacement for [Fun.protect].
 
     When Eio is active, uses [Eio.Switch.run] + [Eio.Switch.on_release]

@@ -125,6 +125,26 @@ let run_in_systhread ~label f =
   | Non_eio -> f ()
 ;;
 
+(** The worker may be on another domain, so its checkpoints only read an
+    atomic. [Fiber.first] starts the listener before the job and cancels it
+    when the job settles. A caller cancellation sets the atomic inside
+    [Eio.Cancel.cancel], even while the current blocking operation runs. *)
+let run_in_systhread_with_cancel_check ~label f =
+  match execution_context () with
+  | Non_eio -> f ~check:(fun () -> ())
+  | Eio_fiber ->
+    let cancellation = Atomic.make None in
+    let check () = Option.iter raise (Atomic.get cancellation) in
+    let await_cancellation () =
+      Eio.Private.Suspend.enter "systhread-cancellation" (fun context enqueue ->
+        Eio.Private.Fiber_context.set_cancel_fn context (fun exn ->
+          Atomic.set cancellation (Some exn);
+          enqueue (Error exn)))
+    in
+    Eio.Fiber.first await_cancellation (fun () ->
+      run_in_systhread ~label (fun () -> f ~check))
+;;
+
 (** {1 Resource Cleanup}
 
     Drop-in replacement for [Fun.protect] that uses [Eio.Switch.on_release]

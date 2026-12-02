@@ -2165,6 +2165,55 @@ let set_mtime path seconds = Unix.utimes path seconds seconds
 let declaration_with_instructions text =
   Printf.sprintf "[keeper]\ninstructions = %S\n" text
 
+let test_projection_profile_snapshot_cancellation ~during ~expected_reads () =
+  with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
+  let first = Filename.concat keepers_dir "a.toml" in
+  let second = Filename.concat keepers_dir "b.toml" in
+  let original = declaration_with_instructions "original" in
+  List.iter (fun path -> write_file path original) [first; second];
+  let held = KTP.read_keeper_profile_snapshot ~base_path in
+  write_file first (declaration_with_instructions "changed");
+  let opened = Atomic.make [] in
+  let entered, signal = Eio.Promise.create () in
+  let release = Semaphore.Binary.make false in
+  let after_read path =
+    if Eio_guard.is_eio_fiber () then fail "profile read ran on the scheduler";
+    let name = Filename.basename path in
+    Atomic.set opened (name :: Atomic.get opened);
+    if String.equal name during then (
+      Eio.Promise.resolve signal ();
+      Semaphore.Binary.acquire release)
+  in
+  let outcome =
+    Eio_main.run (fun _ ->
+      Eio.Switch.run (fun sw ->
+        let context, bind = Eio.Promise.create () in
+        let job = Eio.Fiber.fork_promise ~sw (fun () ->
+          Eio.Cancel.sub (fun cc ->
+            Eio.Promise.resolve bind cc;
+            KTP.For_testing.read_keeper_profile_snapshot ~after_read ~base_path))
+        in
+        let cc = Eio.Promise.await context in
+        Eio.Fiber.first
+          (fun () -> Eio.Promise.await entered)
+          (fun () ->
+            match Eio.Promise.await job with
+            | Error error -> raise error
+            | Ok _ -> fail "capture finished before the selected file was read");
+        Fun.protect ~finally:(fun () -> Semaphore.Binary.release release)
+          (fun () -> Eio.Cancel.cancel cc Exit);
+        Eio.Promise.await job))
+  in
+  (match outcome with
+   | Error (Eio.Cancel.Cancelled Exit) -> ()
+   | Error error -> raise error
+   | Ok _ -> fail "cancelled capture returned a snapshot");
+  check (list string) "files opened before cancellation" expected_reads
+    (List.rev (Atomic.get opened));
+  write_file first original;
+  check bool "cancelled capture kept the previous snapshot" true
+    (held == KTP.read_keeper_profile_snapshot ~base_path)
+
 let test_projection_profile_snapshot_reuses_unchanged_capture () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
   write_file (Filename.concat keepers_dir "held-a.toml")
@@ -2739,6 +2788,10 @@ let () =
             test_projection_profile_snapshot_missing_name_is_not_found;
           test_case "projection snapshot reuses an unchanged capture" `Quick
             test_projection_profile_snapshot_reuses_unchanged_capture;
+          test_case "cancelling a capture stops before the next file" `Quick
+            (test_projection_profile_snapshot_cancellation ~during:"a.toml" ~expected_reads:["a.toml"]);
+          test_case "cancelling the last read keeps the previous snapshot" `Quick
+            (test_projection_profile_snapshot_cancellation ~during:"b.toml" ~expected_reads:["a.toml"; "b.toml"]);
           test_case "projection snapshot sees a same-size edit" `Quick
             test_projection_profile_snapshot_sees_same_size_edit;
           test_case "projection snapshot sees same metadata atomic replacement" `Quick

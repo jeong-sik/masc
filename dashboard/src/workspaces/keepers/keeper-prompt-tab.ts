@@ -23,6 +23,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
   canUseSingleUserTokenRead,
+  currentSessionEpoch,
+  isEpochCurrent,
   resourceCache,
   sessionEpoch,
   type Observed,
@@ -118,6 +120,12 @@ type PartText =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'failed'; readonly why: string }
 
+interface TurnDiffCounts {
+  readonly added: number
+  readonly removed: number
+  readonly changed: number
+}
+
 interface TimelineTurn {
   readonly turnRef: string
   readonly traceId: string
@@ -127,26 +135,30 @@ interface TimelineTurn {
   readonly turnRow: TurnRecordRow | null
   readonly prevCapturedRef: string | null
   readonly indexDelta: IndexDiffSummary | null
+  readonly turnDiffCounts: TurnDiffCounts | null
 }
 
-const indexKey = (keeper: string) => `keeper:${keeper}:prompt-captures:60`
-const turnRecordsKey = (keeper: string) => `keeper:${keeper}:prompt-turn-records:60`
+const LIMIT_STEPS = [60, 180, 500] as const
+type TurnLimit = (typeof LIMIT_STEPS)[number]
+
+const indexKey = (keeper: string, limit: number) => `keeper:${keeper}:prompt-captures:${limit}`
+const turnRecordsKey = (keeper: string, limit: number) => `keeper:${keeper}:prompt-turn-records:${limit}`
 const captureKey = (keeper: string, turnRef: string) => `keeper:${keeper}:prompt-capture:${turnRef}`
 const diffKey = (keeper: string, fromRef: string, toRef: string) => `keeper:${keeper}:prompt-diff:${fromRef}->${toRef}`
 const providerKey = (keeper: string, turnRef: string) => `keeper:${keeper}:provider-input:${turnRef}`
 
-function loadIndex(keeper: string, reason: 'mount' | 'manual') {
+function loadIndex(keeper: string, limit: number, reason: 'mount' | 'manual') {
   return resourceCache.fetch<PromptCaptureIndexPage>(
-    indexKey(keeper),
-    (signal) => fetchKeeperPromptCapturesApi(keeper, 60, signal),
+    indexKey(keeper, limit),
+    (signal) => fetchKeeperPromptCapturesApi(keeper, limit, signal),
     { ttlMs: 30_000, topics: ['keeper-prompt'], reason },
   )
 }
 
-function loadTurnRecords(keeper: string, reason: 'mount' | 'manual') {
+function loadTurnRecords(keeper: string, limit: number, reason: 'mount' | 'manual') {
   return resourceCache.fetch<TurnRecordsResponse>(
-    turnRecordsKey(keeper),
-    () => fetchKeeperTurnRecordsApi(keeper, 60),
+    turnRecordsKey(keeper, limit),
+    () => fetchKeeperTurnRecordsApi(keeper, limit),
     { ttlMs: 30_000, topics: ['keeper-prompt'], reason },
   )
 }
@@ -209,10 +221,22 @@ function buildTimeline(
       item.indexEntry !== null && prevCaptured !== null
         ? compareIndexEntries(prevCaptured, item.indexEntry)
         : null
+    const recordDiff = item.turnRow?.diff_vs_prev ?? null
+    const turnDiffCounts: TurnDiffCounts | null =
+      indexDelta !== null
+        ? { added: indexDelta.added, removed: indexDelta.removed, changed: indexDelta.changed }
+        : recordDiff !== null
+          ? {
+              added: recordDiff.added.length,
+              removed: recordDiff.removed.length,
+              changed: recordDiff.changed.length,
+            }
+          : null
     return {
       ...item,
       prevCapturedRef: prevCaptured?.turn_ref ?? null,
       indexDelta,
+      turnDiffCounts,
     }
   })
 }
@@ -264,6 +288,9 @@ function TurnTimeline({
   compareBaseRef,
   compareBaseMode,
   capturedTurns,
+  nextLimit,
+  loadingMore,
+  onLoadMore,
   onSelectTurn,
   onChangeCompareBase,
 }: {
@@ -272,6 +299,9 @@ function TurnTimeline({
   readonly compareBaseRef: string | null
   readonly compareBaseMode: 'auto' | string
   readonly capturedTurns: readonly TimelineTurn[]
+  readonly nextLimit: TurnLimit | null
+  readonly loadingMore: boolean
+  readonly onLoadMore: () => void
   readonly onSelectTurn: (turnRef: string) => void
   readonly onChangeCompareBase: (mode: 'auto' | string) => void
 }) {
@@ -296,27 +326,40 @@ function TurnTimeline({
           턴 타임라인 (${turns.length}턴 · 캡처 ${capturedTurns.length}건)
           <span class="kpt-note-muted">← 최신 · 이전 턴 →</span>
         </span>
-        ${capturedTurns.length >= 2 && html`
-          <label class="kpt-compare-controls">
-            <span>비교 기준:</span>
-            <select
-              class="kpt-compare-select"
-              data-testid="keeper-prompt-compare-select"
-              aria-label="비교 기준 턴"
-              value=${compareBaseMode}
-              onChange=${(e: Event) => onChangeCompareBase((e.currentTarget as HTMLSelectElement).value)}
+        <div class="kpt-compare-controls">
+          ${(loadingMore || nextLimit !== null) && html`
+            <button
+              type="button"
+              class="kpt-filter-pill"
+              data-testid="keeper-prompt-load-more"
+              disabled=${loadingMore}
+              onClick=${onLoadMore}
             >
-              <option value="auto">자동 (직전 캡처 턴)</option>
-              ${capturedTurns
-                .filter((t) => t.turnRef !== selectedTurnRef)
-                .map((t) => html`
-                  <option key=${t.turnRef} value=${t.turnRef}>
-                    #${t.absoluteTurn} · ${formatShortTime(t.ts)} (${t.indexEntry!.block_count}블록)
-                  </option>
-                `)}
-            </select>
-          </label>
-        `}
+              ${loadingMore ? '이전 턴 불러오는 중…' : `이전 턴 더 보기 (${nextLimit}턴)`}
+            </button>
+          `}
+          ${capturedTurns.length >= 2 && html`
+            <label class="kpt-compare-controls">
+              <span>비교 기준:</span>
+              <select
+                class="kpt-compare-select"
+                data-testid="keeper-prompt-compare-select"
+                aria-label="비교 기준 턴"
+                value=${compareBaseMode}
+                onChange=${(e: Event) => onChangeCompareBase((e.currentTarget as HTMLSelectElement).value)}
+              >
+                <option value="auto">자동 (직전 캡처 턴)</option>
+                ${capturedTurns
+                  .filter((t) => t.turnRef !== selectedTurnRef)
+                  .map((t) => html`
+                    <option key=${t.turnRef} value=${t.turnRef}>
+                      #${t.absoluteTurn} · ${formatShortTime(t.ts)} (${t.indexEntry!.block_count}블록)
+                    </option>
+                  `)}
+              </select>
+            </label>
+          `}
+        </div>
       </div>
       <div
         class="kpt-timeline"
@@ -331,7 +374,7 @@ function TurnTimeline({
           const isBase = t.turnRef === compareBaseRef && !isSelected
           const fill = t.turnRow ? turnContextWindow(t.turnRow.record).percent : null
           const latency = t.turnRow?.record.request_latency_ms
-          const delta = t.indexDelta
+          const delta = t.turnDiffCounts
           const hasChanges = delta !== null && (delta.added > 0 || delta.removed > 0 || delta.changed > 0)
           return html`
             <button
@@ -390,7 +433,12 @@ function TurnContextStrip({
   const segUncachedW = cacheKnown ? (cacheSegs.uncachedInput / cacheW) * 100 : 0
   const segOutputW = cacheKnown ? (cacheSegs.output / cacheW) * 100 : 0
 
-  const memoryBlocks = capture ? capture.blocks.filter((b) => MEMORY_BLOCK_IDS.has(b.id)) : []
+  const memoryBlocks: readonly { readonly id: PromptBlockId; readonly bytes: number }[] =
+    capture !== null
+      ? capture.blocks.filter((b) => MEMORY_BLOCK_IDS.has(b.id)).map((b) => ({ id: b.id, bytes: b.bytes }))
+      : record !== null
+        ? record.blocks.filter((b) => MEMORY_BLOCK_IDS.has(b.block)).map((b) => ({ id: b.block, bytes: b.bytes }))
+        : []
   const memoryBytes = memoryBlocks.reduce((sum, b) => sum + b.bytes, 0)
   const fillPct = ctx?.percent ?? null
   const fillLevel = fillPct !== null && fillPct >= 90 ? 'high' : fillPct !== null && fillPct >= 75 ? 'warn' : 'normal'
@@ -440,7 +488,7 @@ function TurnContextStrip({
           </div>
         </div>
       `}
-      ${capture !== null && html`
+      ${(capture !== null || record !== null) && html`
         <div class="kpt-ctx-box">
           <div class="kpt-ctx-head">
             <span>회상·기억 블록</span>
@@ -461,12 +509,12 @@ function TurnContextStrip({
   `
 }
 
-function Composition({ capture }: { readonly capture: PromptCapture }) {
-  const total = capture.blocks.reduce((sum, b) => sum + b.bytes, 0)
+function Composition({ blocks }: { readonly blocks: readonly { readonly id: PromptBlockId; readonly bytes: number }[] }) {
+  const total = blocks.reduce((sum, b) => sum + b.bytes, 0)
   if (total === 0) return null
   return html`
     <div class="kpt-composition" data-testid="keeper-prompt-composition" role="img" aria-label="블록별 바이트 비율">
-      ${capture.blocks.map((b, i) => html`
+      ${blocks.map((b, i) => html`
         <span
           key=${`${i}:${b.id}`}
           class="kpt-comp-seg"
@@ -533,12 +581,14 @@ function Blocks({
   const total = capture.blocks.reduce((sum, b) => sum + b.bytes, 0)
   if (capture.blocks.length === 0) return html`<div class="kp-empty">이 턴에 기록된 블록이 없어요.</div>`
 
+  const activeFilter: BlockFilter = filter === 'changed' && indexDelta === null ? 'all' : filter
+
   const filtered = capture.blocks.filter((b) => {
     const dest = b.destination
-    if (filter === 'memory') return MEMORY_BLOCK_IDS.has(b.id)
-    if (filter === 'system') return dest === 'system_prompt'
-    if (filter === 'extra') return dest === 'extra_context'
-    if (filter === 'changed') {
+    if (activeFilter === 'memory') return MEMORY_BLOCK_IDS.has(b.id)
+    if (activeFilter === 'system') return dest === 'system_prompt'
+    if (activeFilter === 'extra') return dest === 'extra_context'
+    if (activeFilter === 'changed') {
       const badge = indexDelta?.byBlock.get(b.id)?.status
       return badge !== undefined && badge !== 'unchanged'
     }
@@ -551,25 +601,30 @@ function Blocks({
   return html`
     <div class="kpt-stack-col">
       <div class="kpt-filter-row" role="group" aria-label="블록 필터">
-        <button type="button" class=${`kpt-filter-pill ${filter === 'all' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('all')}>
+        <button type="button" class=${`kpt-filter-pill ${activeFilter === 'all' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('all')}>
           전체 (${capture.blocks.length})
         </button>
         <button
           type="button"
           data-testid="keeper-prompt-filter-memory"
-          class=${`kpt-filter-pill ${filter === 'memory' ? 'is-active' : ''}`}
+          class=${`kpt-filter-pill ${activeFilter === 'memory' ? 'is-active' : ''}`}
           onClick=${() => onChangeFilter('memory')}
         >
           기억·회상 (${memCount})
         </button>
-        <button type="button" class=${`kpt-filter-pill ${filter === 'system' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('system')}>
+        <button type="button" class=${`kpt-filter-pill ${activeFilter === 'system' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('system')}>
           System prompt
         </button>
-        <button type="button" class=${`kpt-filter-pill ${filter === 'extra' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('extra')}>
+        <button type="button" class=${`kpt-filter-pill ${activeFilter === 'extra' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('extra')}>
           추가 맥락
         </button>
         ${indexDelta !== null && html`
-          <button type="button" class=${`kpt-filter-pill ${filter === 'changed' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('changed')}>
+          <button
+            type="button"
+            data-testid="keeper-prompt-filter-changed"
+            class=${`kpt-filter-pill ${activeFilter === 'changed' ? 'is-active' : ''}`}
+            onClick=${() => onChangeFilter('changed')}
+          >
             변경됨만 (${changedCount})
           </button>
         `}
@@ -610,6 +665,133 @@ function Blocks({
                         ? html`<div class="kp-empty">비어 있어요.</div>`
                         : html`<pre class="mono kpt-pre">${b.text}</pre>`}
                     </details>
+                  </li>
+                `
+              })}
+            </ol>
+          `}
+    </div>
+  `
+}
+
+function TurnRecordBlocks({
+  turnRow,
+  filter,
+  onChangeFilter,
+  onOpenDiff,
+  onOpenSystem,
+  onOpenProvider,
+}: {
+  readonly turnRow: TurnRecordRow | null
+  readonly filter: BlockFilter
+  readonly onChangeFilter: (f: BlockFilter) => void
+  readonly onOpenDiff: () => void
+  readonly onOpenSystem: () => void
+  readonly onOpenProvider: () => void
+}) {
+  const blocks = turnRow?.record.blocks ?? []
+  const diffVsPrev = turnRow?.diff_vs_prev ?? null
+  if (blocks.length === 0) {
+    return html`<div class="kp-empty" data-testid="keeper-prompt-record-blocks">이 턴에 기록된 프롬프트 블록 메타데이터가 없어요.</div>`
+  }
+
+  const activeFilter: 'all' | 'memory' | 'changed' =
+    filter === 'memory'
+      ? 'memory'
+      : filter === 'changed' && diffVsPrev !== null
+        ? 'changed'
+        : 'all'
+
+  const diffByBlock = new Map<
+    PromptBlockId,
+    { readonly status: 'added'; readonly deltaBytes: number } | { readonly status: 'changed'; readonly deltaBytes: number }
+  >()
+  if (diffVsPrev !== null) {
+    for (const added of diffVsPrev.added) {
+      diffByBlock.set(added.block, { status: 'added', deltaBytes: added.bytes })
+    }
+    for (const changed of diffVsPrev.changed) {
+      diffByBlock.set(changed.next.block, { status: 'changed', deltaBytes: changed.next.bytes - changed.prev.bytes })
+    }
+  }
+
+  const total = blocks.reduce((sum, b) => sum + b.bytes, 0)
+  const memCount = blocks.filter((b) => MEMORY_BLOCK_IDS.has(b.block)).length
+  const changedCount = diffVsPrev !== null ? blocks.filter((b) => diffByBlock.has(b.block)).length : 0
+
+  const filtered = blocks.filter((b) => {
+    if (activeFilter === 'memory') return MEMORY_BLOCK_IDS.has(b.block)
+    if (activeFilter === 'changed') return diffByBlock.has(b.block)
+    return true
+  })
+
+  return html`
+    <div class="kpt-stack-col" data-testid="keeper-prompt-record-blocks">
+      <div class="kpt-filter-row">
+        <span class="kpt-note">
+          프롬프트 캡처 이전 턴이라 블록 본문은 저장되지 않았고, Turn Record 에 남은 블록 크기·다이제스트 목록을 표시해요.
+        </span>
+        <button type="button" class="kpt-filter-pill" onClick=${onOpenSystem}>
+          System prompt 보기 →
+        </button>
+        <button type="button" class="kpt-filter-pill" onClick=${onOpenProvider}>
+          Provider 요청 보기 →
+        </button>
+      </div>
+      <div class="kpt-filter-row" role="group" aria-label="블록 필터">
+        <button type="button" class=${`kpt-filter-pill ${activeFilter === 'all' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('all')}>
+          전체 (${blocks.length})
+        </button>
+        <button
+          type="button"
+          data-testid="keeper-prompt-filter-memory"
+          class=${`kpt-filter-pill ${activeFilter === 'memory' ? 'is-active' : ''}`}
+          onClick=${() => onChangeFilter('memory')}
+        >
+          기억·회상 (${memCount})
+        </button>
+        ${diffVsPrev !== null && html`
+          <button
+            type="button"
+            data-testid="keeper-prompt-filter-changed"
+            class=${`kpt-filter-pill ${activeFilter === 'changed' ? 'is-active' : ''}`}
+            onClick=${() => onChangeFilter('changed')}
+          >
+            변경됨만 (${changedCount})
+          </button>
+        `}
+        ${diffVsPrev !== null && diffVsPrev.removed.length > 0 && html`
+          <button type="button" class="kpt-filter-pill" onClick=${onOpenDiff}>
+            제거된 블록 ${diffVsPrev.removed.length}개 보기 →
+          </button>
+        `}
+      </div>
+      ${filtered.length === 0
+        ? html`<div class="kp-empty">선택한 필터에 해당하는 블록이 없어요.</div>`
+        : html`
+            <ol class="kpt-block-list">
+              ${filtered.map((b) => {
+                const idx = blocks.indexOf(b)
+                const change = diffByBlock.get(b.block)
+                return html`
+                  <li key=${`${idx}:${b.block}`} data-testid="keeper-prompt-record-block">
+                    <div class="kpt-block-summary kpt-block-summary--static">
+                      <span class="kpt-block-dot" data-tone=${blockToneIndex(b.block)} aria-hidden="true" />
+                      <strong class="kpt-block-title">${idx + 1}. ${BLOCK_NAMES[b.block].label}</strong>
+                      <span class="mono kpt-block-id">${b.block}</span>
+                      <span class="kpt-note">
+                        ${b.bytes.toLocaleString('en-US')} bytes${total > 0 ? ` · ${Math.round((b.bytes / total) * 100)}%` : ''}
+                      </span>
+                      <span class="mono kpt-note-muted" title=${b.digest}>${b.digest.slice(0, 12)}</span>
+                      ${change !== undefined && html`
+                        <span class="kpt-badge" data-tone=${change.status}>
+                          ${change.status === 'added'
+                            ? `추가됨 +${change.deltaBytes.toLocaleString('en-US')} B`
+                            : `변경됨 ${formatSignedBytes(change.deltaBytes)}`}
+                        </span>
+                      `}
+                      <span class="kpt-note-muted">${BLOCK_NAMES[b.block].what}</span>
+                    </div>
                   </li>
                 `
               })}
@@ -725,6 +907,11 @@ function PromptDiffView({
 
   if (selectedTurn.indexEntry === null) {
     const fallback = selectedTurn.turnRow?.diff_vs_prev ?? null
+    const isEmptyFallback =
+      fallback !== null
+      && fallback.added.length === 0
+      && fallback.removed.length === 0
+      && fallback.changed.length === 0
     return html`
       <div class="kpt-diff-wrap" data-testid="keeper-prompt-diff-fallback">
         <p class="kpt-note">이 턴에는 프롬프트 본문 캡처가 없어 Turn Record 다이제스트 변화만 표시해요.</p>
@@ -738,16 +925,51 @@ function PromptDiffView({
                   <span class="kpt-badge" data-tone="changed">변경됨 ${fallback.changed.length}</span>
                 </div>
               </div>
-              ${fallback.changed.map((c) => html`
-                <div key=${c.next.block} class="kpt-diff-card">
-                  <div class="kpt-diff-card-head">
-                    <strong>${BLOCK_NAMES[c.next.block].label}</strong>
-                    <span class="kpt-badge" data-tone="changed">
-                      ${c.prev.bytes.toLocaleString('en-US')} B → ${c.next.bytes.toLocaleString('en-US')} B (${formatSignedBytes(c.next.bytes - c.prev.bytes)})
-                    </span>
-                  </div>
-                </div>
-              `)}
+              ${isEmptyFallback
+                ? html`<div class="kp-empty">직전 턴과 모든 프롬프트 블록 다이제스트가 동일해요.</div>`
+                : html`
+                    ${fallback.added.map((b, idx) => html`
+                      <div key=${`added:${idx}:${b.block}`} class="kpt-diff-card" data-testid="keeper-prompt-diff-fallback-block" data-status="added">
+                        <div class="kpt-diff-card-head">
+                          <span class="kpt-block-dot" data-tone=${blockToneIndex(b.block)} aria-hidden="true" />
+                          <strong>${BLOCK_NAMES[b.block].label}</strong>
+                          <span class="mono kpt-block-id">${b.block}</span>
+                          <span class="kpt-badge" data-tone="added">
+                            추가됨 +${b.bytes.toLocaleString('en-US')} B
+                          </span>
+                          <span class="mono kpt-note-muted" title=${b.digest}>${b.digest.slice(0, 12)}</span>
+                        </div>
+                      </div>
+                    `)}
+                    ${fallback.removed.map((b, idx) => html`
+                      <div key=${`removed:${idx}:${b.block}`} class="kpt-diff-card" data-testid="keeper-prompt-diff-fallback-block" data-status="removed">
+                        <div class="kpt-diff-card-head">
+                          <span class="kpt-block-dot" data-tone=${blockToneIndex(b.block)} aria-hidden="true" />
+                          <strong>${BLOCK_NAMES[b.block].label}</strong>
+                          <span class="mono kpt-block-id">${b.block}</span>
+                          <span class="kpt-badge" data-tone="removed">
+                            제거됨 -${b.bytes.toLocaleString('en-US')} B
+                          </span>
+                          <span class="mono kpt-note-muted" title=${b.digest}>${b.digest.slice(0, 12)}</span>
+                        </div>
+                      </div>
+                    `)}
+                    ${fallback.changed.map((c, idx) => html`
+                      <div key=${`changed:${idx}:${c.next.block}`} class="kpt-diff-card" data-testid="keeper-prompt-diff-fallback-block" data-status="changed">
+                        <div class="kpt-diff-card-head">
+                          <span class="kpt-block-dot" data-tone=${blockToneIndex(c.next.block)} aria-hidden="true" />
+                          <strong>${BLOCK_NAMES[c.next.block].label}</strong>
+                          <span class="mono kpt-block-id">${c.next.block}</span>
+                          <span class="kpt-badge" data-tone="changed">
+                            변경됨 ${c.prev.bytes.toLocaleString('en-US')} B → ${c.next.bytes.toLocaleString('en-US')} B (${formatSignedBytes(c.next.bytes - c.prev.bytes)})
+                          </span>
+                          <span class="mono kpt-note-muted" title=${`${c.prev.digest} → ${c.next.digest}`}>
+                            ${c.prev.digest.slice(0, 8)} → ${c.next.digest.slice(0, 8)}
+                          </span>
+                        </div>
+                      </div>
+                    `)}
+                  `}
             `}
       </div>
     `
@@ -863,12 +1085,146 @@ function ProviderView({ keeper, turnRef, obs }: { readonly keeper: string; reado
   }
 }
 
+function ProviderSystemPromptFallback({
+  keeper,
+  turnRef,
+  providerObs,
+}: {
+  readonly keeper: string
+  readonly turnRef: string
+  readonly providerObs: Observed<ProviderInputSnapshot>
+}) {
+  const epoch = sessionEpoch.value
+  const sysPart =
+    providerObs.kind === 'value'
+      ? providerObs.data.parts.find((p) => p.kind === 'system_prompt') ?? null
+      : null
+  const cacheKey = sysPart !== null ? `${epoch}:${keeper}:${turnRef}:${sysPart.index}:${sysPart.sha256}` : null
+
+  const mountedRef = useRef(true)
+  const cacheRef = useRef(new Map<string, PartText>())
+  const [entries, setEntries] = useState<ReadonlyMap<string, PartText>>(cacheRef.current)
+  const [retryNonce, setRetryNonce] = useState(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (sysPart === null || cacheKey === null) return
+    const existing = cacheRef.current.get(cacheKey)
+    if (existing !== undefined) return
+
+    let cancelled = false
+    const startEpoch = currentSessionEpoch()
+    const put = (value: PartText) => {
+      const next = new Map(cacheRef.current)
+      next.set(cacheKey, value)
+      cacheRef.current = next
+      setEntries(next)
+    }
+
+    put({ kind: 'loading' })
+    void fetchKeeperProviderInputPartApi(keeper, turnRef, sysPart).then((res) => {
+      if (cancelled || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+      put(res.ok ? { kind: 'text', text: res.value } : { kind: 'failed', why: res.error.message })
+    })
+
+    return () => {
+      cancelled = true
+      if (cacheRef.current.get(cacheKey)?.kind === 'loading') {
+        const next = new Map(cacheRef.current)
+        next.delete(cacheKey)
+        cacheRef.current = next
+      }
+    }
+  }, [keeper, turnRef, sysPart?.index, sysPart?.bytes, sysPart?.sha256, cacheKey, retryNonce])
+
+  const handleRetry = () => {
+    if (cacheKey === null) return
+    const next = new Map(cacheRef.current)
+    next.delete(cacheKey)
+    cacheRef.current = next
+    setEntries(next)
+    setRetryNonce((n) => n + 1)
+  }
+
+  switch (providerObs.kind) {
+    case 'loading':
+      return html`<div class="kp-empty">Provider 요청에서 System prompt 를 불러오는 중…</div>`
+    case 'absent':
+    case 'unreported':
+      return html`
+        <div class="kp-empty" data-testid="keeper-prompt-system-fallback-absent">
+          이 턴의 프롬프트 캡처와 Provider 요청 기록이 모두 없어 System prompt 를 표시할 수 없어요${providerObs.reason === undefined ? '.' : `: ${providerObs.reason}`}
+        </div>
+      `
+    case 'failed':
+      return html`<div class="ap-error" role="alert">이 턴의 Provider 요청을 읽지 못했어요: ${providerObs.error.message}</div>`
+    case 'value': {
+      if (sysPart === null || cacheKey === null) {
+        return html`<div class="kp-empty" data-testid="keeper-prompt-system-fallback-absent">이 턴의 Provider 요청에 system_prompt 파트가 없어요.</div>`
+      }
+      const state = entries.get(cacheKey)
+      if (state === undefined || state.kind === 'loading') {
+        return html`<div class="kp-empty">Provider 요청에서 System prompt (#${sysPart.index}) 를 불러오는 중…</div>`
+      }
+      if (state.kind === 'failed') {
+        return html`
+          <div class="kpt-stack-col">
+            <div class="ap-error" role="alert">Provider 요청에서 System prompt 를 읽지 못했어요: ${state.why}</div>
+            <div>
+              <button
+                type="button"
+                class="kpt-filter-pill"
+                data-testid="keeper-prompt-system-fallback-retry"
+                onClick=${handleRetry}
+              >
+                다시 시도
+              </button>
+            </div>
+          </div>
+        `
+      }
+      return html`
+        <div class="kpt-stack-col">
+          <div class="kpt-note">
+            프롬프트 캡처 이전 턴이라 이 턴의 마지막 Provider 요청(#${sysPart.index} System prompt · ${sysPart.bytes.toLocaleString('en-US')} bytes)에서 복원해 표시해요.
+          </div>
+          ${state.text === ''
+            ? html`<div class="kp-empty">이 턴의 system prompt 가 비어 있어요.</div>`
+            : html`<pre class="mono kpt-pre" data-testid="keeper-prompt-system-fallback">${state.text}</pre>`}
+        </div>
+      `
+    }
+  }
+}
+
 function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
   const epoch = sessionEpoch.value
   const allowTokenRead = canUseSingleUserTokenRead(authSession.value)
 
-  const indexObs = resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName)).value
-  const turnsObs = resourceCache.observe<TurnRecordsResponse>(turnRecordsKey(keeperName)).value
+  const [limit, setLimit] = useState<TurnLimit>(LIMIT_STEPS[0])
+  const [prevLimit, setPrevLimit] = useState<TurnLimit | null>(null)
+
+  const indexObs = resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, limit)).value
+  const turnsObs = resourceCache.observe<TurnRecordsResponse>(turnRecordsKey(keeperName, limit)).value
+  const prevIndexObs =
+    prevLimit !== null
+      ? resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, prevLimit)).value
+      : null
+  const prevTurnsObs =
+    prevLimit !== null
+      ? resourceCache.observe<TurnRecordsResponse>(turnRecordsKey(keeperName, prevLimit)).value
+      : null
+
+  const effectiveIndexObs =
+    indexObs.kind === 'loading' && prevIndexObs !== null ? prevIndexObs : indexObs
+  const effectiveTurnsObs =
+    turnsObs.kind === 'loading' && prevTurnsObs !== null ? prevTurnsObs : turnsObs
 
   const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(null)
   const [compareBaseMode, setCompareBaseMode] = useState<'auto' | string>('auto')
@@ -876,15 +1232,31 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
   const [blockFilter, setBlockFilter] = useState<BlockFilter>('all')
 
   useEffect(() => {
-    void loadIndex(keeperName, 'mount')
-    if (allowTokenRead) void loadTurnRecords(keeperName, 'mount')
-  }, [keeperName, epoch, allowTokenRead])
+    void loadIndex(keeperName, limit, 'mount')
+    if (allowTokenRead) void loadTurnRecords(keeperName, limit, 'mount')
+  }, [keeperName, epoch, allowTokenRead, limit])
 
-  const indexEntries = indexObs.kind === 'value' ? indexObs.data.entries : []
-  const turnRows = allowTokenRead && turnsObs.kind === 'value' ? turnsObs.data.entries : []
+  const indexEntries = effectiveIndexObs.kind === 'value' ? effectiveIndexObs.data.entries : []
+  const turnRows = allowTokenRead && effectiveTurnsObs.kind === 'value' ? effectiveTurnsObs.data.entries : []
 
   const timeline = useMemo(() => buildTimeline(indexEntries, turnRows), [indexEntries, turnRows])
   const capturedTurns = useMemo(() => timeline.filter((t) => t.indexEntry !== null), [timeline])
+
+  const limitIdx = LIMIT_STEPS.indexOf(limit)
+  const candidateNextLimit: TurnLimit | null =
+    limitIdx >= 0 && limitIdx + 1 < LIMIT_STEPS.length ? LIMIT_STEPS[limitIdx + 1]! : null
+  const isLoadingMore =
+    prevLimit !== null && (indexObs.kind === 'loading' || (allowTokenRead && turnsObs.kind === 'loading'))
+  const nextLimit: TurnLimit | null =
+    candidateNextLimit !== null && (indexEntries.length >= limit || turnRows.length >= limit)
+      ? candidateNextLimit
+      : null
+
+  const handleLoadMore = () => {
+    if (nextLimit === null || isLoadingMore) return
+    setPrevLimit(limit)
+    setLimit(nextLimit)
+  }
 
   const activeTurn = useMemo(() => {
     if (timeline.length === 0) return null
@@ -937,20 +1309,52 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
   const capture = activeTurn?.indexEntry !== null && captureObs.kind === 'value' ? captureObs.data : null
 
   const handleRefresh = async () => {
-    const idx = await loadIndex(keeperName, 'manual')
-    if (allowTokenRead) await loadTurnRecords(keeperName, 'manual')
+    const [idx, turns] = await Promise.all([
+      loadIndex(keeperName, limit, 'manual'),
+      allowTokenRead ? loadTurnRecords(keeperName, limit, 'manual') : Promise.resolve(null),
+    ])
+    const idxEntries = idx.kind === 'value' ? idx.data.entries : []
+    const turnEntries = allowTokenRead && turns !== null && turns.kind === 'value' ? turns.data.entries : []
     const targetRef =
-      activeTurnRef ?? (idx.kind === 'value' ? idx.data.entries[0]?.turn_ref ?? null : null)
+      activeTurnRef
+      ?? idxEntries[0]?.turn_ref
+      ?? turnEntries[0]?.record.turn_ref
+      ?? null
     if (targetRef !== null) {
-      await loadCapture(keeperName, targetRef, 'manual')
-      await loadProviderInput(keeperName, targetRef, 'manual')
-      if (view === 'diff' && compareBaseRef !== null && compareBaseRef !== targetRef) {
-        await loadDiff(keeperName, compareBaseRef, targetRef, 'manual')
+      const hasCapture = idxEntries.some((e) => e.turn_ref === targetRef)
+      const tasks: Promise<unknown>[] = [loadProviderInput(keeperName, targetRef, 'manual')]
+      if (hasCapture) {
+        tasks.push(loadCapture(keeperName, targetRef, 'manual'))
+        if (view === 'diff' && compareBaseRef !== null && compareBaseRef !== targetRef) {
+          const baseHasCapture = idxEntries.some((e) => e.turn_ref === compareBaseRef)
+          if (baseHasCapture) {
+            tasks.push(loadDiff(keeperName, compareBaseRef, targetRef, 'manual'))
+          }
+        }
       }
+      await Promise.all(tasks)
     }
   }
 
-  const indexEmpty = indexObs.kind === 'value' && indexObs.data.entries.length === 0 && timeline.length === 0
+  const isInitialLoading =
+    timeline.length === 0
+    && (effectiveIndexObs.kind === 'loading' || (allowTokenRead && effectiveTurnsObs.kind === 'loading'))
+
+  const showNotCaptured =
+    timeline.length === 0
+    && !(allowTokenRead && effectiveTurnsObs.kind === 'loading')
+    && (effectiveIndexObs.kind === 'absent'
+      || (effectiveIndexObs.kind === 'value' && effectiveIndexObs.data.entries.length === 0))
+
+  const notCapturedMessage =
+    effectiveIndexObs.kind === 'absent' && effectiveIndexObs.reason?.trim().toLowerCase() === 'not found'
+      ? '아직 조립한 턴이 없거나 실행 중인 서버 빌드가 /prompt-captures 경로를 지원하지 않아요.'
+      : `아직 조립한 턴이 없어요${effectiveIndexObs.kind === 'absent' && effectiveIndexObs.reason ? `: ${effectiveIndexObs.reason}` : '.'}`
+
+  const showUnreported =
+    timeline.length === 0
+    && !(allowTokenRead && effectiveTurnsObs.kind === 'loading')
+    && effectiveIndexObs.kind === 'unreported'
 
   return html`
     <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
@@ -960,15 +1364,15 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
           <${RefreshButton} onRefresh=${handleRefresh} />
         </div>
 
-        ${indexObs.kind === 'loading' && timeline.length === 0 && html`<div class="kp-empty">턴 프롬프트 히스토리를 불러오는 중…</div>`}
-        ${indexObs.kind === 'failed' && html`<div class="ap-error" role="alert">프롬프트 히스토리를 읽지 못했어요: ${indexObs.error.message}</div>`}
-        ${(indexObs.kind === 'absent' || indexEmpty) && html`
+        ${isInitialLoading && html`<div class="kp-empty">턴 프롬프트 히스토리를 불러오는 중…</div>`}
+        ${effectiveIndexObs.kind === 'failed' && html`<div class="ap-error" role="alert">프롬프트 히스토리를 읽지 못했어요: ${effectiveIndexObs.error.message}</div>`}
+        ${showNotCaptured && html`
           <div class="kp-empty" data-testid="keeper-prompt-not-captured">
-            아직 조립한 턴이 없어요${indexObs.kind === 'absent' && indexObs.reason ? `: ${indexObs.reason}` : '.'}
+            ${notCapturedMessage}
           </div>
         `}
-        ${indexObs.kind === 'unreported' && html`
-          <div class="kp-empty">서버가 이 Keeper 의 프롬프트를 알려 주지 않았어요${indexObs.reason ? `: ${indexObs.reason}` : '.'}</div>
+        ${showUnreported && html`
+          <div class="kp-empty">서버가 이 Keeper 의 프롬프트를 알려 주지 않았어요${effectiveIndexObs.reason ? `: ${effectiveIndexObs.reason}` : '.'}</div>
         `}
 
         ${timeline.length > 0 && activeTurn !== null && html`
@@ -978,6 +1382,9 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
             compareBaseRef=${compareBaseRef}
             compareBaseMode=${compareBaseMode}
             capturedTurns=${capturedTurns}
+            nextLimit=${nextLimit}
+            loadingMore=${isLoadingMore}
+            onLoadMore=${handleLoadMore}
             onSelectTurn=${(ref: string) => setSelectedTurnRef(ref)}
             onChangeCompareBase=${(mode: 'auto' | string) => setCompareBaseMode(mode)}
           />
@@ -989,8 +1396,8 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
             ${compareBaseRef !== null && html`
               <span class="kpt-badge" data-tone="info">비교 기준: ${compareBaseRef}</span>
             `}
-            ${indexObs.kind === 'value' && indexObs.data.skipped_rows > 0 && html`
-              <span class="kpt-badge" data-tone="changed">손상 행 ${indexObs.data.skipped_rows}건 건너뜀</span>
+            ${effectiveIndexObs.kind === 'value' && effectiveIndexObs.data.skipped_rows > 0 && html`
+              <span class="kpt-badge" data-tone="changed">손상 행 ${effectiveIndexObs.data.skipped_rows}건 건너뜀</span>
             `}
           </div>
 
@@ -1002,13 +1409,18 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
           `}
           ${activeTurn.indexEntry === null && html`
             <div class="kp-empty" data-testid="keeper-prompt-turn-uncaptured">
-              Turn #${activeTurn.absoluteTurn} 은 프롬프트 캡처가 저장되기 전 턴이에요. 컨텍스트 수치와 Provider 요청, Turn Record 다이제스트 차이는 확인할 수 있어요.
+              Turn #${activeTurn.absoluteTurn} 은 프롬프트 캡처가 저장되기 전 턴이에요. 컨텍스트 수치, Turn Record 블록 요약·다이제스트 차이, Provider 요청을 확인할 수 있어요.
             </div>
           `}
 
           ${capture !== null && html`
             <${Flow} capture=${capture} providerObs=${providerObs} />
-            <${Composition} capture=${capture} />
+            <${Composition} blocks=${capture.blocks} />
+          `}
+          ${activeTurn.indexEntry === null && activeTurn.turnRow !== null && activeTurn.turnRow.record.blocks.length > 0 && html`
+            <${Composition}
+              blocks=${activeTurn.turnRow.record.blocks.map((b) => ({ id: b.block, bytes: b.bytes }))}
+            />
           `}
 
           <div class="kpt-controls-row">
@@ -1037,6 +1449,16 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
               onOpenDiff=${() => setView('diff')}
             />
           `}
+          ${view === 'blocks' && activeTurn.indexEntry === null && html`
+            <${TurnRecordBlocks}
+              turnRow=${activeTurn.turnRow}
+              filter=${blockFilter}
+              onChangeFilter=${setBlockFilter}
+              onOpenDiff=${() => setView('diff')}
+              onOpenSystem=${() => setView('system')}
+              onOpenProvider=${() => setView('provider')}
+            />
+          `}
           ${view === 'diff' && html`
             <${PromptDiffView}
               diffObs=${compareBaseRef !== null ? diffObs : null}
@@ -1047,9 +1469,31 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
           ${view === 'assembled' && capture !== null && (capture.assembled === null
             ? html`<div class="kp-empty">이 턴은 추가 맥락을 남기지 않았어요.</div>`
             : html`<pre class="mono kpt-pre" data-testid="keeper-prompt-assembled">${capture.assembled}</pre>`)}
+          ${view === 'assembled' && activeTurn.indexEntry === null && html`
+            <div class="kp-empty" data-testid="keeper-prompt-assembled-uncaptured">
+              <p>프롬프트 캡처 이전 턴이라 별도 추가 맥락(assembled) 본문은 저장되지 않았어요.</p>
+              ${providerObs.kind === 'value' && html`
+                <button
+                  type="button"
+                  class="kpt-filter-pill"
+                  data-testid="keeper-prompt-open-provider"
+                  onClick=${() => setView('provider')}
+                >
+                  Provider 요청 메시지 보기 →
+                </button>
+              `}
+            </div>
+          `}
           ${view === 'system' && capture !== null && (capture.system_prompt === null
             ? html`<div class="kp-empty">이 턴은 system prompt 를 남기지 않았어요.</div>`
             : html`<pre class="mono kpt-pre" data-testid="keeper-prompt-system">${capture.system_prompt}</pre>`)}
+          ${view === 'system' && activeTurn.indexEntry === null && activeTurnRef !== null && html`
+            <${ProviderSystemPromptFallback}
+              keeper=${keeperName}
+              turnRef=${activeTurnRef}
+              providerObs=${providerObs}
+            />
+          `}
           ${view === 'provider' && activeTurnRef !== null && html`
             <${ProviderView} keeper=${keeperName} turnRef=${activeTurnRef} obs=${providerObs} />
           `}

@@ -218,4 +218,98 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     expect(view.container.textContent).not.toContain('claude-turn-9')
     view.unmount()
   })
+
+  it('sorts newer trace-reset turns (lower absolute_turn, newer timestamp) ahead of older high-numbered traces', async () => {
+    const oldTraceRow = {
+      record: {
+        keeper: 'albini',
+        agent_name: 'keeper-albini-agent',
+        turn_kind: 'autonomous',
+        request_observations: [],
+        raw_trace_run_ref: null,
+        trace_id: 'trace-old',
+        absolute_turn: 50,
+        turn_ref: 'trace-old#50',
+        ts: 1_790_000_100,
+        runtime_profile: 'local',
+        selected_model: 'claude-turn-50',
+        finish_reason: 'completed',
+        execution_ids: ['exec-50'],
+        blocks: [],
+        input_components: [],
+        request_runtime_profile: null,
+        request_body_bytes: null,
+        usage_scope: 'per_request',
+        response_observed_model_input: null,
+        transmitted_atoms: null,
+        total_atoms: null,
+        model_input_measurement: null,
+        model_input_front: null,
+      },
+      diff_vs_prev: null,
+    }
+    const newTraceIndex = {
+      schema: PROMPT_CAPTURE_INDEX_SCHEMA,
+      keeper: 'albini',
+      count: 1,
+      skipped_rows: 0,
+      entries: [
+        {
+          turn_ref: 'trace-new#1',
+          trace_id: 'trace-new',
+          absolute_turn: 1,
+          captured_at: 1_790_000_900,
+          block_count: 1,
+          total_block_bytes: 12,
+          assembled_bytes: 12,
+          has_assembled: true,
+          system_prompt_bytes: 0,
+          has_system_prompt: false,
+          blocks: [{ id: 'dynamic_context', bytes: 12, sha256: SHA_B, destination: 'extra_context' }],
+        },
+      ],
+    }
+    const newTraceCapture = {
+      ...makeCapture(1, 'trace-new-ctx'),
+      turn_ref: 'trace-new#1',
+      trace_id: 'trace-new',
+      captured_at: 1_790_000_900,
+    }
+    const newTraceProvider = {
+      ...makeProviderManifest(1),
+      turn_ref: 'trace-new#1',
+      trace_id: 'trace-new',
+      captured_at: 1_790_000_900,
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/prompt-captures')) return jsonResponse(newTraceIndex)
+      if (url.includes('/prompt-capture?turn_ref=trace-new%231')) return jsonResponse(newTraceCapture)
+      if (url.includes('/provider-input?turn_ref=trace-new%231')) return jsonResponse(newTraceProvider)
+      if (url.includes('/turn-records')) {
+        return jsonResponse({
+          ...emptyTurnRecords(),
+          count: 1,
+          latest_ts_unix: 1_790_000_100,
+          latest_ts_iso: new Date(1_790_000_100 * 1000).toISOString().replace('.000Z', 'Z'),
+          latest_age_s: 10,
+          entries: [oldTraceRow],
+        })
+      }
+      if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'none', history: [] })
+      if (url.includes('/memory-os-internals')) return jsonResponse({ compaction: { epoch_count: 1 } })
+      return jsonResponse({ entries: [], turns: [] })
+    }) as typeof fetch
+
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+
+    await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #1'))
+    const select = view.getByTestId('companion-turn-select') as HTMLSelectElement
+    const optionValues = Array.from(select.options).map((o) => o.value)
+    expect(optionValues).toEqual(['trace-new#1', 'trace-old#50'])
+    expect(select.value).toBe('trace-new#1')
+    view.unmount()
+  })
 })

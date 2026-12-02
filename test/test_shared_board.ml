@@ -550,6 +550,88 @@ let test_a_post_that_is_not_chosen_is_not_found () =
   check int "an id nobody wrote" 404 (status_of (post_answer chosen ~post_id:"p-nobody"))
 ;;
 
+(* A row that does not decode leaves the comments source incomplete once it is
+   read again; the rows that did decode stay in memory. *)
+let break_comments_source () =
+  let store = Board.global () in
+  Out_channel.with_open_gen
+    [ Open_wronly; Open_append; Open_creat; Open_binary ]
+    0o600
+    (Board.comments_path store)
+    (fun channel -> Out_channel.output_string channel "{not json\n");
+  check
+    bool
+    "the comments source is refused"
+    true
+    (Result.is_error (Masc_board_handlers.Board_votes_json.load_persisted_comments store))
+;;
+
+(* The post and its comments come from one observation, and an observation
+   whose comments did not load whole is still the post and the rows that
+   loaded. *)
+let test_a_thread_is_observed_in_one_read () =
+  let fixture = make_fixture () in
+  let reader = Masc_board_handlers.Board_access.Anonymous in
+  let post_id = id_of fixture.public_open in
+  let first = add_comment ~post_id ~author:"bob" "first comment" in
+  let observe id = Board_dispatch.observe_post_and_comments ~reader ~post_id:id in
+  (match observe post_id with
+   | Error error -> fail (Board.show_board_read_error error)
+   | Ok (post, observation) ->
+     check string "the post" post_id (id_of post);
+     check
+       (list string)
+       "its comments"
+       [ comment_id first ]
+       (List.map comment_id observation.Board.comments);
+     check
+       bool
+       "the comments source is whole"
+       true
+       (observation.Board.completeness = Board.Source_complete));
+  List.iter
+    (fun (label, id) ->
+       match observe id with
+       | Error (Board.Read_post_not_found _) -> ()
+       | Error error -> failf "%s: another error: %s" label (Board.show_board_read_error error)
+       | Ok _ -> failf "%s: an anonymous reader was given the post" label)
+    [ "a Direct post", id_of fixture.direct_open; "an id nobody wrote", "p-nobody" ];
+  break_comments_source ();
+  match observe post_id with
+  | Error error -> fail (Board.show_board_read_error error)
+  | Ok (_, observation) ->
+    check
+      bool
+      "the observation says the comments did not load whole"
+      true
+      (match observation.Board.completeness with
+       | Board.Source_incomplete _ -> true
+       | Board.Source_complete -> false);
+    check
+      (list string)
+      "and keeps the rows that loaded"
+      [ comment_id first ]
+      (List.map comment_id observation.Board.comments)
+;;
+
+(* Whether the comments of a post read whole must not change what the status says
+   about the post: only a chosen post answers 503 for them. *)
+let test_a_posts_status_does_not_depend_on_its_comments_source () =
+  let fixture = make_fixture () in
+  let post_id = id_of fixture.public_open in
+  let (_ : Board.comment) = add_comment ~post_id ~author:"bob" "a comment" in
+  break_comments_source ();
+  List.iter
+    (fun (label, id) -> check int label 404 (status_of (post_answer chosen ~post_id:id)))
+    [ "another hearth", id_of fixture.public_closed
+    ; "a Direct post in a chosen hearth", id_of fixture.direct_open
+    ; "a post with no hearth", id_of fixture.public_no_hearth
+    ; "an id nobody wrote", "p-nobody"
+    ];
+  check int "a chosen post cannot say whether its comments are whole" 503
+    (status_of (post_answer chosen ~post_id))
+;;
+
 let test_comments_carry_only_the_listed_columns_and_page () =
   let fixture = make_fixture () in
   let post_id = id_of fixture.public_open in
@@ -745,6 +827,10 @@ let () =
             (with_board test_a_post_carries_only_the_listed_columns)
         ; test_case "a post that is not chosen is not found" `Quick
             (with_board test_a_post_that_is_not_chosen_is_not_found)
+        ; test_case "a thread is observed in one read" `Quick
+            (with_board test_a_thread_is_observed_in_one_read)
+        ; test_case "a post's status does not depend on its comments source" `Quick
+            (with_board test_a_posts_status_does_not_depend_on_its_comments_source)
         ; test_case "comments carry only the listed columns and page" `Quick
             (with_board test_comments_carry_only_the_listed_columns_and_page)
         ; test_case "a record lists the attachments the bytes route serves" `Quick

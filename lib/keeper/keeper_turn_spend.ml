@@ -270,7 +270,9 @@ let cost_coverage ~(resolved : resolved list) attempts =
           | Some { cost_usd = Some amount; _ }, _ -> Cost.Priced amount
           | Some { cost_usd = None; _ }, Some { cost_usd = None; _ } ->
             Cost.Price_not_reported
-          | Some { cost_usd = None; _ }, (Some { cost_usd = Some _; _ } | None)
+          | Some { cost_usd = None; _ }, Some { cost_usd = Some _; _ } ->
+            Cost.Price_delta_unresolved
+          | Some { cost_usd = None; _ }, None
           | None, _ -> Cost.Usage_unresolved
         in
         Cost.observe state observation)

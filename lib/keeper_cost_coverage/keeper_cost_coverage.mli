@@ -5,6 +5,9 @@
 type observation =
   | Priced of float
   | Price_not_reported
+  | Price_delta_unresolved
+      (** Token deltas are exact. The provider reported a cumulative price
+          whose prior price was unavailable. *)
   | Usage_unresolved
   | Attempt_unobserved
       (** A started attempt with no spend reading. It is not proof of free
@@ -17,6 +20,8 @@ type t = private
   ; priced_readings : int
   ; unpriced_readings : int
   ; unresolved_readings : int
+  ; price_only_unresolved_readings : int
+      (** Subset of [unresolved_readings] whose token deltas were known. *)
   ; unobserved_attempts : int
   ; history : history
   }
@@ -51,11 +56,17 @@ val difference : before:t -> after:t -> (t, error) result
     This is not an event deduplicator or a replacement for owner identity/CAS. *)
 val knowledge : t -> knowledge
 
+type accounted_usage = Incomplete | Tokens_only | Tokens_and_cost of float
+val accounted_usage : t -> accounted_usage
+(** Coverage of input and output token deltas separately from the USD sum. *)
+
 val error_to_string : error -> string
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result
 (** Current wire union: a number is a known sum with unobserved history and
     no captured readings. An exact object carries the sum and all coverage.
+    An absent [price_only_unresolved_readings] supplies no evidence that an
+    unresolved reading had exact tokens.
     Complete empty and priced zero are objects, never bare numbers. Malformed
     objects are refused rather than salvaging their sum. Ordinary round trips
     preserve unknown history; this codec does not reset or rewrite a store. *)

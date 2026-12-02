@@ -28,6 +28,24 @@ let unresolved_usage () =
   check int "unresolved reading preserved" 1 state.unresolved_readings;
   has_knowledge Cost.Unresolved state
 
+let unresolved_price_tokens () =
+  let price_only = fold [Cost.Price_delta_unresolved] in
+  let mixed = get (Cost.add price_only (fold [Cost.Priced 1.])) in
+  check bool "partial pricing retains all tokens" true (Cost.accounted_usage mixed = Cost.Tokens_only);
+  has_knowledge Cost.Unresolved mixed;
+  let difference = get (Cost.difference ~before:price_only ~after:mixed) in
+  check bool "a fully priced delta remains exact" true (Cost.accounted_usage difference = Cost.Tokens_and_cost 1.);
+  List.iter (fun fact ->
+    check bool "a missing token observation keeps totals incomplete" true
+      (Cost.accounted_usage (get (Cost.observe mixed fact)) = Cost.Incomplete))
+    [Cost.Usage_unresolved; Cost.Attempt_unobserved];
+  let fields = match Cost.to_json price_only with `Assoc fields -> fields | _ -> fail "object" in
+  check bool "explicit token coverage round-trips" true (Cost.of_json (`Assoc fields) = Ok price_only);
+  let earlier = get (Cost.of_json (`Assoc (List.remove_assoc "price_only_unresolved_readings" fields))) in
+  check bool "old unresolved receipts do not establish token coverage" true
+    (Cost.accounted_usage earlier = Cost.Incomplete);
+  error Cost.Evidence_inconsistent (Cost.difference ~before:earlier ~after:price_only)
+
 let empty_attempt () =
   let state = fold [Cost.Attempt_unobserved] in
   check int "no fabricated reading" 0 state.priced_readings;
@@ -155,6 +173,7 @@ let () = run "Keeper cost coverage"
     [test_case "reported zero and missing price differ" `Quick zero_and_absence;
      test_case "mixed readings retain known part and coverage" `Quick mixed_readings;
      test_case "unresolved usage is not explicit missing price" `Quick unresolved_usage;
+     test_case "unresolved cumulative price retains exact tokens" `Quick unresolved_price_tokens;
      test_case "empty attempt does not establish free usage" `Quick empty_attempt;
      test_case "unknown historical coverage stays unknown" `Quick historical_coverage;
      test_case "stale snapshot deltas preserve concurrent coverage" `Quick concurrent_snapshot_deltas;

@@ -134,6 +134,7 @@ let row_json
       ?(experiment_digest = String.make 64 'a')
       ?(memory_mode = "off")
       ?(cost_usd = None)
+      ?settled_tokens
       ?run_id
       ?(regression_exit = None)
       ?(edited_source_files = None)
@@ -150,7 +151,7 @@ let row_json
     | None -> `Null
   in
   `Assoc
-    [ "case_id", `String "l1-calc-add"
+    ([ "case_id", `String "l1-calc-add"
     ; "run_index", `Int run_index
     ; "run_id", `String (match run_id with
           | Some run_id -> run_id
@@ -169,11 +170,13 @@ let row_json
     ; "duration_ms", `Int 1200
     ; "recorded_at", `Float 1700000000.0
     ; "tool_calls", `List [ `String "Read"; `String "Edit"; `String "Execute" ]
-    ; "input_tokens", `Null
-    ; "output_tokens", `Null
+    ; "input_tokens", int_or_null (Option.map fst settled_tokens)
+    ; "output_tokens", int_or_null (Option.map snd settled_tokens)
     ; "cost_usd", (match cost_usd with Some cost -> `Float cost | None -> `Null)
     ; "error", `Null
-    ]
+    ] @ match settled_tokens with
+        | None -> []
+        | Some _ -> ["operation_id", `String "kmsg-observed"; "usage_scope", `String "settled_keeper_turn"])
 ;;
 
 let write_jsonl path rows =
@@ -277,8 +280,8 @@ let test_report_decodes_real_harness_rows () =
   List.iter
     (fun (row : Coding_eval_report.row) ->
        check string "model stays model identity" "model" row.model;
-       check (option int) "unreported tokens remain unknown" None row.input_tokens;
-       check (option (float 0.0001)) "unreported cost remains unknown" None row.cost_usd)
+       check bool "unreported tokens and cost remain unknown" true
+         (row.usage = Coding_eval_report.No_settled_measurement))
     rows;
   match Coding_eval_report.build_suite ~cases:(loaded_cases ()) ~rows ~k:1 with
   | Error message -> fail message
@@ -484,7 +487,7 @@ let test_report_separates_model_memory_and_experiment () =
 let test_report_cost_counts_failed_episodes_and_keeps_unknown () =
   let row run_index passed cost_usd =
     row_json ~run_index ~status:"ok" ~verify_exit:(Some (if passed then 0 else 1))
-      ~cost_usd ~passed () |> decode_report_row
+      ~settled_tokens:(10, 2) ~cost_usd ~passed () |> decode_report_row
   in
   let succeeded = row 1 true (Some 1.0) in
   let failed = row 2 false (Some 2.0) in
@@ -508,6 +511,71 @@ let test_report_cost_counts_failed_episodes_and_keeps_unknown () =
   let report = report_of_rows [ failed ] |> single_cohort in
   let costs = Coding_eval_report.summarize_costs (Coding_eval_report.runs_of_cohort report) in
   check (option (float 0.0001)) "no solved acceptance has no finite price" None costs.cost_per_solved_task_usd
+;;
+
+let test_tokens_per_solved_episode () =
+  let row index status input output scope =
+    let passed = status = "ok" in
+    let base = row_json ~run_index:index ~status ~verify_exit:(Some 0) ~passed () in
+    match base with
+    | `Assoc fields ->
+      let fields = List.remove_assoc "input_tokens" (List.remove_assoc "output_tokens" fields) in
+      `Assoc (scope @ ["operation_id", `String "kmsg-observed";
+                       "input_tokens", `Int input; "output_tokens", `Int output] @ fields)
+    | _ -> Alcotest.fail "expected a row object"
+  in
+  let scoped = ["usage_scope", `String "settled_keeper_turn"] in
+  let success = row 1 "ok" 30 6 scoped |> decode_report_row in
+  let failed = row 2 "provider_error" 20 4 scoped |> decode_report_row in
+  let tokens rows =
+    let open Yojson.Safe.Util in
+    report_of_rows rows |> Coding_eval_report.report_json |> member "cohorts"
+    |> index 0 |> member "keeper_tokens"
+  in
+  let field key = Yojson.Safe.Util.member key in
+  let full = tokens [success; failed] in
+  check bool "failed episode tokens are included" true
+    (field "input_tokens_per_solved_episode" full = `Float 50.
+     && field "output_tokens_per_solved_episode" full = `Float 10.);
+  let with_fields extra = function
+    | `Assoc fields -> `Assoc (extra @ List.filter (fun (key, _) -> not (List.mem_assoc key extra)) fields)
+    | _ -> Alcotest.fail "expected a row"
+  in
+  let unknown = row_json ~run_index:3 ~status:"ok" ~verify_exit:(Some 0) ~passed:true ()
+    |> with_fields ["usage_scope", `Null] |> decode_report_row in
+  let partial = tokens [success; failed; unknown] in
+  check bool "unobserved episodes do not supply a complete numerator" true
+    (field "input_tokens_per_solved_episode" partial = `Null
+     && field "output_tokens_per_solved_episode" partial = `Null
+     && field "known_input_tokens" partial = `Int 50
+     && field "observed_episodes" partial = `Int 2
+     && field "unreported_episodes" partial = `Int 1
+     && field "solved_episodes" partial = `Int 2);
+  let earlier = row 4 "ok" 100 20 [] |> with_fields ["cost_usd", `Float 9.] |> decode_report_row in
+  let cohorts = report_of_rows [success; earlier] |> Coding_eval_report.report_json
+    |> field "cohorts" |> Yojson.Safe.Util.to_list in
+  let cohort basis = List.find (fun item -> field "usage_basis" item = `String basis) cohorts in
+  let past = cohort "unscoped_keeper_snapshot" and current = cohort "settled_keeper_turn" in
+  check bool "earlier reported price stays outside attested totals and per-solve prices" true
+    (field "total_cost_usd" (field "cost" past) = `Null
+     && field "cost_per_solved_task_usd" (field "cost" past) = `Null
+     && field "reported_usd_subtotal" (field "unscoped_snapshot_prices" past) = `Float 9.
+     && field "input_tokens_per_solved_episode" (field "keeper_tokens" current) = `Float 30.);
+  let contradictory = row_json ~run_index:1 ~status:"ok" ~verify_exit:(Some 0) ~passed:true
+    ~cost_usd:(Some 2.) () |> with_fields ["usage_scope", `Null] in
+  check bool "a null scope refuses an unbound numeric price" true
+    (Result.is_error (Coding_eval_report.row_of_json contradictory));
+  check bool "no solves have no token ratio" true
+    (field "input_tokens_per_solved_episode" (tokens [failed]) = `Null);
+  let zero = row 1 "ok" 0 0 scoped |> decode_report_row in
+  check bool "measured zero is a valid ratio" true
+    (field "input_tokens_per_solved_episode" (tokens [zero]) = `Float 0.);
+  check bool "an unsettled row cannot assert scoped tokens" true
+    (Result.is_error (Coding_eval_report.row_of_json (row 1 "timeout" 1 1 scoped)));
+  let case = List.find (fun (c : Coding_eval_case.t) -> c.id = success.case_id) (loaded_cases ()) in
+  check bool "a missing required regression cannot supply the solve denominator" true
+    (Result.is_error (Coding_eval_report.build_suite
+       ~cases:[{case with regression = Some "regression.sh"}] ~rows:[success] ~k:1))
 ;;
 
 let test_report_refuses_duplicate_samples () =
@@ -810,6 +878,8 @@ let () =
             test_report_separates_model_memory_and_experiment
         ; test_case "solved-task cost includes failures and unknown coverage" `Quick
             test_report_cost_counts_failed_episodes_and_keeps_unknown
+        ; test_case "settled tokens per solved coding episode" `Quick
+            test_tokens_per_solved_episode
         ; test_case "duplicate samples are refused" `Quick test_report_refuses_duplicate_samples
         ; test_case "experiment identity is required" `Quick test_report_requires_experiment_identity
         ; test_case "real harness rows decode" `Quick test_report_decodes_real_harness_rows

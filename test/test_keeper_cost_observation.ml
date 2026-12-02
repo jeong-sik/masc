@@ -77,7 +77,14 @@ let unavailable_price_baseline_is_unresolved () =
   let resolved, _ = Spend.resolve ~cursor:cursors ~observed_at:2. attempts in
   let captured = get (Spend.cost_coverage ~resolved attempts) in
   check int "provider did price; missing baseline is not unpriced" 0 captured.unpriced_readings;
-  check int "unknown cost delta retained" 1 captured.unresolved_readings
+  check int "unknown cost delta retained" 1 captured.unresolved_readings;
+  check int "only price was unresolved" 1 captured.price_only_unresolved_readings;
+  check bool "the token difference can be accounted" true
+    (Cost.accounted_usage captured = Cost.Tokens_only);
+  check bool "the amounts come from the actual cumulative resolution" true
+    (match resolved with
+     | [{resolution = {delta = Some {input_tokens = 10; output_tokens = 0; cost_usd = None; _}; _}; _}] -> true
+     | _ -> false)
 
 let stale_owner_commit_retains_coverage () =
   let before = meta 12. in

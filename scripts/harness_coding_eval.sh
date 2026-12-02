@@ -722,9 +722,9 @@ run_one() {
 
   local finish_status="ok" error_text="" verify_exit_json="null" regression_exit_json="null"
   local build_exit_json="null" edited_source_json="null" edited_target_json="null"
-  local operation_id_json="null"
+  local operation_id_json="null" operation_settled=false
   local tool_calls_json='[]' input_tokens_json="null" output_tokens_json="null"
-  local cost_usd_json="null"
+  local cost_usd_json="null" usage_scope_json="null"
   local memory_seeded=0
 
   local create_args
@@ -843,6 +843,7 @@ run_one() {
               finish_status="timeout"
               error_text="episode did not finish within ${timeout_sec}s"
             else
+              operation_settled=true
               printf '%s' "${result_json}" > "${run_dir}/operation-final.json"
               case "$(printf '%s' "${result_json}" | jq -r '.state')" in
                 Succeeded)
@@ -914,31 +915,26 @@ run_one() {
 
   tool_calls_json="$(keeper_tool_call_names "${keeper_name}")"
 
-  local config_resp
-  config_resp="$(curl -fsS -m 10 "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/config" \
-    -H "Authorization: Bearer ${MCP_TOKEN}" 2>/dev/null || true)"
-  if [[ -n "${config_resp}" ]]; then
-    local has_usage
-    has_usage="$(jq -r '.metrics.last_usage_reported_at // empty' <<< "${config_resp}")"
-    if [[ -n "${has_usage}" && "${has_usage}" != "null" ]]; then
-      input_tokens_json="$(jq -r '.metrics.total_input_tokens // null' <<< "${config_resp}")"
-      output_tokens_json="$(jq -r '.metrics.total_output_tokens // null' <<< "${config_resp}")"
-      cost_usd_json="$(jq -c '
+  # Each episode creates its own manual Keeper in a fresh live workspace.
+  # Its lifetime totals identify this episode only after its own operation
+  # settled and the snapshot records exactly one committed turn.
+  local accounted_usage
+  if [[ "${operation_settled}" == true ]] && accounted_usage="$(
+    curl -fsS -m 10 "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/config" \
+      -H "Authorization: Bearer ${MCP_TOKEN}" | jq -cse --arg name "${keeper_name}" '
         def amount: type == "number" and isfinite and . >= 0;
-        # jq uses IEEE-754 numbers: counts outside the exact-integer range
-        # cannot supply trustworthy coverage to this numeric-only result.
         def count: amount and floor == . and . <= 9007199254740991;
-        .metrics.total_cost_usd
-        | if type == "object"
-          and keys == ["history", "known_cost_usd", "priced_readings", "unobserved_attempts", "unpriced_readings", "unresolved_readings"]
-          and (.known_cost_usd | amount)
-          and ([.priced_readings, .unpriced_readings, .unresolved_readings, .unobserved_attempts] | all(count))
-          and .history == "complete" and .priced_readings > 0
-          and .unpriced_readings == 0 and .unresolved_readings == 0
-          and .unobserved_attempts == 0
-          then .known_cost_usd else null end
-      ' <<< "${config_resp}")"
-    fi
+        select(length == 1) | .[0] | select(.name == $name and .metrics.total_turns == 1)
+        | .metrics.accounted_usage
+        | select(type == "object" and has("cost_usd")
+                 and (.input_tokens | count) and (.output_tokens | count)
+                 and (.cost_usd == null or (.cost_usd | amount)))
+      '
+  )"; then
+    input_tokens_json="$(jq -c .input_tokens <<< "${accounted_usage}")"
+    output_tokens_json="$(jq -c .output_tokens <<< "${accounted_usage}")"
+    cost_usd_json="$(jq -c .cost_usd <<< "${accounted_usage}")"
+    usage_scope_json='"settled_keeper_turn"'
   fi
 
   stop_keeper_best_effort "${keeper_name}"
@@ -954,7 +950,8 @@ run_one() {
     "${tool_calls_json}" "${input_tokens_json}" "${output_tokens_json}" \
     "${cost_usd_json}" "$(json_string_or_null "${error_text}")" \
     "${regression_exit_json}" "${edited_source_json}" "${edited_target_json}" \
-    "${build_exit_json}" "${operation_id_json}" "${EXPERIMENT_DIGEST}" "${MEMORY_MODE}")"
+    "${build_exit_json}" "${operation_id_json}" "${EXPERIMENT_DIGEST}" "${MEMORY_MODE}" \
+    "${usage_scope_json}")"
   append_row "${row}" "${evidence_path}"
   echo "[coding-eval] ${run_id}: status=${finish_status} verify_exit=${verify_exit_json} regression_exit=${regression_exit_json} edited_target=${edited_target_json} build=${build_exit_json}" >&2
 }

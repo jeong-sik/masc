@@ -35,6 +35,35 @@ DOCKER_IMAGE = None
 
 
 class CodingBoundary(unittest.TestCase):
+    def test_coverage_belongs_to_one_settled_episode(self):
+        usage = {"input_tokens": 24, "output_tokens": 6, "cost_usd": 0.25}
+        fixture = ROOT / "test/fixtures/coding_eval_operation_response.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            identity = self.driver(Path(tmp), "run_id_of fixture model l1-calc-add 1")
+            self.assertEqual(identity.returncode, 0, identity.stderr)
+            keeper = "coding-eval-" + identity.stdout.strip()
+        for op_id, name, turns, measured, expected in (
+            ("kmsg-accepted", keeper, 1, usage, (24, 6, 0.25)),
+            ("kmsg-accepted", keeper, 1, {**usage, "cost_usd": None}, (24, 6, None)),
+            ("kmsg-accepted", keeper, 1, None, (None, None, None)),
+            ("kmsg-accepted", keeper, 2, usage, (None, None, None)),
+            ("kmsg-other", keeper, 1, usage, (None, None, None)),
+            ("kmsg-accepted", "other-keeper", 1, usage, (None, None, None)),
+        ):
+            with self.subTest(op_id=op_id, name=name, turns=turns, measured=measured), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                snapshot = {"name": name, "metrics": {"last_usage_reported_at": None,
+                            "total_turns": turns, "accounted_usage": measured}}
+                (root / "config-response.json").write_text(json.dumps(snapshot))
+                status = {"operation_id": op_id, "state": "Failed"}
+                proc = subprocess.run(["bash", str(fixture), str(ROOT), str(root), json.dumps(status)],
+                                      capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                receipt = json.loads((root / "out/runs.jsonl").read_text())
+                self.assertFalse(receipt["passed"])
+                self.assertEqual(tuple(receipt[k] for k in ("input_tokens", "output_tokens", "cost_usd")), expected)
+                self.assertEqual(receipt["usage_scope"], "settled_keeper_turn" if expected[0] is not None else None)
+
     def driver(self, root, script):
         setup = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:org/model,ollama:org-model --out "$2/out" --memory-mode off
 CONFIG_DIR="$2/config"

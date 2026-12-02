@@ -855,6 +855,45 @@ let test_dual_mode_keepers_and_account_flows () =
          | _ -> false)
        cmds_pk_conv);
 
+  let m_compact, _ =
+    Update.step ~now:t0 m_pk_p1 (Msg.Resize { cols = 84; rows = 30 })
+  in
+  let m_compact_next, cmds_compact_next =
+    Update.step ~now:t0 m_compact (Msg.Key_event (char_key "]"))
+  in
+  Alcotest.(check (option string)) "compact ] selects the previous conversation"
+    (Some "conv-2") m_compact_next.personal_keepers.requested_conversation_id;
+  Alcotest.(check bool) "compact ] requests the selected conversation" true
+    (has_get_req
+       (function
+         | Cmd.Get_auth_keeper_conversation
+             { keeper_id = "kp-1"; conversation_id = Some "conv-2" } ->
+             true
+         | _ -> false)
+       cmds_compact_next);
+  let m_compact_current, cmds_compact_current =
+    Update.step ~now:t0 m_compact_next (Msg.Key_event (char_key "["))
+  in
+  Alcotest.(check (option string)) "compact [ returns to the active conversation"
+    None m_compact_current.personal_keepers.requested_conversation_id;
+  Alcotest.(check bool) "compact [ requests the active conversation" true
+    (has_get_req
+       (function
+         | Cmd.Get_auth_keeper_conversation
+             { keeper_id = "kp-1"; conversation_id = None } ->
+             true
+         | _ -> false)
+       cmds_compact_current);
+  let m_compact_fleet, cmds_compact_fleet =
+    Update.step ~now:t0 m_compact_current (Msg.Key_event (char_key "F"))
+  in
+  Alcotest.(check bool) "compact F selects Fleet companies" true
+    (Nav.equal_keepers_fleet_mode m_compact_fleet.fleet.fleet_mode
+       Nav.Fleet_companies);
+  Alcotest.(check bool) "compact F requests the operator roster" true
+    (has_get_req (function Cmd.Get_keepers_roster -> true | _ -> false)
+       cmds_compact_fleet);
+
   (* Runtime token swap: [t] -> type -> [Enter] emits Set_bearer_token, wipes draft, re-probes /health *)
   let m_tok_edit, _ =
     Update.step ~now:t0 m_acct (Msg.Key_event (char_key "t"))

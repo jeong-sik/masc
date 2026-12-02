@@ -19,6 +19,13 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - HTTP/1.1 and HTTP/2 request error handlers and `Keeper_heartbeat_loop` keepalive metadata lookups now log `Eio.Cancel.Cancelled` and `Keeper_owner_registry.Inventory_stopping` at debug instead of `ERROR`, eliminating spurious error bursts during graceful shutdown while preserving error logging for real failures (#56376).
 - Follow resolved Wiki links in the TUI while the page index catches up (#56378).
 - Update `test_initial_system_control_lowering` in `test_provider_agnostic_reasoning_replay` to expect trailing `System_context` user slots and dropped `Historical_system_context` under initial-system lowering (#56382).
+- Single and batch Task creation both store an integral JSON priority such as `2.0` as 2. Omitting priority uses 3, and an invalid priority rejects the batch before any task is stored (#56408).
+- Dashboard builds, linting and tests install patched dependency versions for the open dashboard lockfile security advisories (#56424).
+
+### Added
+
+- Keep the Discord channel to guild relation across restarts. Each relation Discord names is appended to `channel_guilds.jsonl` beside the binding store, one append per guild's channel list, so a Keeper bound to a server can post to its channels right after a restart. Connector status reports read failures, and the next registry access retries the read so appends can resume after repair (#56351).
+- Pick a Discord server from a list in the Dashboard bind form, and choose the `user_only` trigger with a Discord user id. The list comes from the read-authenticated connector names route, and a list that cannot be read or is cut short still leaves the server id field working. The form sends `user_only:<id>` and does not submit without an id (#56353).
 
 ## [0.83.23] - 2026-12-02
 

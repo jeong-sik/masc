@@ -3,6 +3,8 @@ open Masc_tui_protocol
 
 let expected_instance_header = "X-Masc-Expected-Instance"
 let expected_workspace_header = "X-Masc-Expected-Workspace"
+let session_cookie_name = "__Host-masc_session"
+let csrf_header_name = "x-masc-csrf-token"
 
 type workspace_guard = {
   expected_instance : string option;
@@ -11,19 +13,143 @@ type workspace_guard = {
 
 let no_guard = { expected_instance = None; expected_workspace = None }
 
+type credential =
+  | No_credential
+  | Bearer_token of string
+  | Session_cookie of {
+      raw_value : string;
+      csrf_token : string;
+    }
+
+let equal_credential a b =
+  match a, b with
+  | No_credential, No_credential -> true
+  | Bearer_token x, Bearer_token y -> String.equal x y
+  | Session_cookie x, Session_cookie y ->
+      String.equal x.raw_value y.raw_value
+      && String.equal x.csrf_token y.csrf_token
+  | No_credential, (Bearer_token _ | Session_cookie _)
+  | Bearer_token _, (No_credential | Session_cookie _)
+  | Session_cookie _, (No_credential | Bearer_token _) ->
+      false
+
+let session_secret_length = 64
+let session_id_max_length = 255
+let session_csrf_domain = "masc-authz-browser-session-csrf-v1\n"
+
+let is_lower_hex = function
+  | '0' .. '9' | 'a' .. 'f' -> true
+  | _ -> false
+
+let is_session_id_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '_' | ':' | '-' -> true
+  | _ -> false
+
+let split_session_cookie raw =
+  let value = String.trim raw in
+  let len = String.length value in
+  if
+    len < session_secret_length + 2
+    || not (Char.equal value.[len - session_secret_length - 1] '.')
+  then None
+  else
+    let id_len = len - session_secret_length - 1 in
+    let session_id = String.sub value 0 id_len in
+    let secret = String.sub value (id_len + 1) session_secret_length in
+    if
+      id_len > session_id_max_length
+      || String.equal session_id "."
+      || String.equal session_id ".."
+      || (not (String.for_all is_session_id_char session_id))
+      || not (String.for_all is_lower_hex secret)
+    then None
+    else Some (value, secret)
+
+let derive_csrf_token ~secret =
+  Agent_core_sha256.to_hex
+    (Agent_core_sha256.digest_string (session_csrf_domain ^ secret))
+
+let csrf_token_of_session_cookie raw =
+  match split_session_cookie raw with
+  | None -> None
+  | Some (_, secret) -> Some (derive_csrf_token ~secret)
+
+let session_cookie_of_raw_value raw =
+  match split_session_cookie raw with
+  | None -> None
+  | Some (raw_value, secret) ->
+      Some (Session_cookie { raw_value; csrf_token = derive_csrf_token ~secret })
+
+let has_expired_max_age attrs =
+  List.exists
+    (fun raw_attr ->
+      match String.index_opt raw_attr '=' with
+      | None -> false
+      | Some eq ->
+          let k =
+            String.lowercase_ascii (String.trim (String.sub raw_attr 0 eq))
+          in
+          let v =
+            String.trim
+              (String.sub raw_attr (eq + 1) (String.length raw_attr - eq - 1))
+          in
+          String.equal k "max-age"
+          &&
+          match int_of_string_opt v with
+          | Some n -> n <= 0
+          | None -> false)
+    attrs
+
+let parse_set_session_cookie headers =
+  List.fold_left
+    (fun acc (k, v) ->
+      if not (String.equal (String.lowercase_ascii (String.trim k)) "set-cookie")
+      then acc
+      else
+        match String.split_on_char ';' v with
+        | [] -> acc
+        | pair :: attrs -> (
+            match String.index_opt pair '=' with
+            | None -> acc
+            | Some eq_idx ->
+                let name = String.trim (String.sub pair 0 eq_idx) in
+                if not (String.equal name session_cookie_name) then acc
+                else
+                  let raw_val =
+                    String.trim
+                      (String.sub pair (eq_idx + 1)
+                         (String.length pair - eq_idx - 1))
+                  in
+                  if String.equal raw_val "" || has_expired_max_age attrs then
+                    None
+                  else
+                    match session_cookie_of_raw_value raw_val with
+                    | Some _ -> Some raw_val
+                    | None -> acc))
+    None headers
+
 type endpoint = {
   scheme : string;
   host : string;
   port : int;
-  bearer_token : string option;
+  credential : credential;
   guard : workspace_guard;
 }
 
-let make_endpoint ?(scheme = "http") ~host ~port ?bearer_token
+let make_endpoint ?(scheme = "http") ~host ~port ?credential ?bearer_token
     ?(guard = no_guard) () =
-  { scheme; host; port; bearer_token; guard }
+  let credential =
+    match credential with
+    | Some cred -> cred
+    | None -> (
+        match bearer_token with
+        | Some tok -> Bearer_token tok
+        | None -> No_credential)
+  in
+  { scheme; host; port; credential; guard }
 
 let with_guard ep guard = { ep with guard }
+let with_credential ep credential = { ep with credential }
 
 type http_error =
   | Transport of Health.transport_error
@@ -107,18 +233,35 @@ let nonblank_opt = function
       let s = sanitize_header_value raw in
       if String.equal s "" then None else Some s
 
+let has_credential ep =
+  match ep.credential with
+  | No_credential -> false
+  | Bearer_token raw -> Option.is_some (nonblank_opt (Some raw))
+  | Session_cookie { raw_value; _ } ->
+      Option.is_some (nonblank_opt (Some raw_value))
+
+let format_authority_host host =
+  if String.contains host ':' && not (String.starts_with ~prefix:"[" host) then
+    "[" ^ host ^ "]"
+  else host
+
+let build_origin ep =
+  let host = format_authority_host ep.host in
+  let is_default_port =
+    (String.equal ep.scheme "http" && ep.port = 80)
+    || (String.equal ep.scheme "https" && ep.port = 443)
+  in
+  if is_default_port then Printf.sprintf "%s://%s" ep.scheme host
+  else Printf.sprintf "%s://%s:%d" ep.scheme host ep.port
+
 let build_url ep ~path =
   let clean_path =
     if String.length path > 0 && path.[0] = '/' then path else "/" ^ path
   in
-  let host =
-    if String.contains ep.host ':' && not (String.starts_with ~prefix:"[" ep.host)
-    then "[" ^ ep.host ^ "]"
-    else ep.host
-  in
+  let host = format_authority_host ep.host in
   Printf.sprintf "%s://%s:%d%s" ep.scheme host ep.port clean_path
 
-let build_headers ?(extra = []) ?content_type ep =
+let build_headers ?(extra = []) ?content_type ?(unsafe = false) ep =
   let has_header name lst =
     let target = String.lowercase_ascii name in
     List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) target) lst
@@ -144,9 +287,25 @@ let build_headers ?(extra = []) ?content_type ep =
     (nonblank_opt ep.guard.expected_instance);
   add_if_missing expected_workspace_header
     (nonblank_opt ep.guard.expected_workspace);
-  (match nonblank_opt ep.bearer_token with
-  | None -> ()
-  | Some tok -> add_if_missing "Authorization" (Some ("Bearer " ^ tok)));
+  (match ep.credential with
+  | No_credential -> ()
+  | Bearer_token raw -> (
+      match nonblank_opt (Some raw) with
+      | None -> ()
+      | Some tok ->
+          if not (has_header "Cookie" !acc) then
+            add_if_missing "Authorization" (Some ("Bearer " ^ tok)))
+  | Session_cookie { raw_value; csrf_token } -> (
+      match nonblank_opt (Some raw_value) with
+      | None -> ()
+      | Some clean_cookie ->
+          if not (has_header "Authorization" !acc) then begin
+            add_if_missing "Cookie"
+              (Some (session_cookie_name ^ "=" ^ clean_cookie));
+            add_if_missing "Origin" (Some (build_origin ep));
+            if unsafe then
+              add_if_missing csrf_header_name (nonblank_opt (Some csrf_token))
+          end));
   !acc
 
 let default_max_body_bytes = 16 * 1024 * 1024
@@ -335,10 +494,17 @@ let raw_timeout_sec_for_path path =
     document_rendition_timeout_sec
   else default_raw_timeout_sec
 
+let is_unsafe_method : Masc_http_client.Pool.http_method -> bool = function
+  | `GET | `HEAD -> false
+  | `POST | `PUT | `DELETE | `PATCH -> true
+
 let request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
     ?content_type ~method_ ?body ep ~path =
   let url = build_url ep ~path in
-  let headers = build_headers ?extra:extra_headers ?content_type ep in
+  let headers =
+    build_headers ?extra:extra_headers ?content_type
+      ~unsafe:(is_unsafe_method method_) ep
+  in
   Io_domain.run io (fun () ->
       Masc_http_client.request ~clock ~timeout_sec
         ~max_body_bytes ~method_ ~url ~headers ?body ())
@@ -486,7 +652,7 @@ let post_stream ~io ~clock ?(idle_timeout_sec = 120.0) ?header_timeout_sec
   let headers =
     build_headers
       ~extra:(("Accept", "text/event-stream") :: extra_headers)
-      ~content_type ep
+      ~content_type ~unsafe:true ep
   in
   let exception Invalid_event_stream of string in
   let on_response ~status ~headers =

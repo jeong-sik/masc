@@ -39,7 +39,6 @@ let%test "thinking_control_format derives equal and show" =
 type preserve_thinking_control_format =
       Capability_vocab.preserve_thinking_control_format =
   | No_preserve_thinking_control
-  | Thinking_object_keep_all
   | Chat_template_kwargs_preserve_thinking
   | Always_preserved_thinking
   | Thinking_object_clear_thinking
@@ -247,9 +246,11 @@ type capabilities =
         @since 0.184.0 *)
   ; preserve_thinking_control_format : preserve_thinking_control_format
     (** Wire-format for preserving historical reasoning between requests.
-        This is intentionally separate from [thinking_control_format]: some
-        models use [thinking.keep], some have no request toggle but require
-        replay, and Qwen-style chat templates use a nested boolean. *)
+        This is intentionally separate from [thinking_control_format]: GLM
+        sends [thinking.clear_thinking], the inverse of
+        [Provider_config.preserve_thinking]; some models have no request field
+        but require replay; and Qwen-style chat templates use a nested
+        boolean. *)
   ; content_inline_reasoning : content_inline_reasoning
   ; reasoning_output_format : reasoning_output_format
     (** Request-side control for where provider reasoning is returned. Some
@@ -504,9 +505,9 @@ let media_capabilities_of_capabilities ?wire ?(responses_api = false) (caps : ca
 ;;
 
 (* The numeric preset values below are load-bearing, not decorative.
-   Setting them to [None] is intentionally deferred (SSOT F6): twelve
-   catalog rows inherit [max_output_tokens] from their preset (six
-   gemini rows at 65536, six kimi rows at 32768), five ids advertised by
+   Setting them to [None] is intentionally deferred (SSOT F6): six
+   catalog rows inherit [max_output_tokens] from their preset (the six
+   gemini rows at 65536), five ids advertised by
    the kimi provider have no row under that provider (k3, k3-256k,
    k3.1-pro, k3.1-pro-highspeed, kimi-for-coding-highspeed), and any id
    selected on a numeric provider without a catalog row falls back to
@@ -515,7 +516,7 @@ let media_capabilities_of_capabilities ?wire ?(responses_api = false) (caps : ca
 let anthropic_capabilities =
   { default_capabilities with
     max_context_tokens = Some 200_000
-  ; (* default; opus/sonnet 4.6 = 1M *)
+  ; (* default; the claude catalog rows declare 1M *)
     max_output_tokens = Some 8_192
   ; (* default; higher for newer models *)
     supports_tools = true
@@ -582,8 +583,8 @@ let kimi_capabilities =
       Force_preserve_always
       (* Kimi K2 docs (platform.moonshot.ai, checked 2026-06-29): reasoning_content
        must be replayed across turns — hard-required on tool-call turns
-       ("otherwise an error will be thrown") and recommended on all turns;
-       kimi-k2.7-code keeps Preserved Thinking always-on. The base Kimi profile
+       ("otherwise an error will be thrown") and recommended on all turns. The
+       base Kimi profile
        carries [Always_preserved_thinking], and this typed override preserves the
        same replay contract for catalog rows whose per-entry capabilities inherit
        base="kimi" without repeating the policy. *)

@@ -2165,10 +2165,10 @@ let test_provider_replay_policy_matrix_pinned () =
        ());
   check
     "kimi"
-    Reasoning_replay_contract.Tool_call_assistant_messages_all_history
+    Reasoning_replay_contract.All_assistant_messages
     (cfg
        ~kind:Provider_config.Kimi
-       ~model_id:"kimi-k2.6"
+       ~model_id:"kimi-for-coding"
        ~base_url:"https://api.moonshot.ai"
        ());
   check
@@ -2253,14 +2253,14 @@ let test_clear_thinking_replay_requires_catalog_reasoning_support () =
   Fun.protect ~finally:restore (fun () ->
     Llm_provider.Catalog_snapshot.publish
       (Agent_core_test_deps.admit_catalogs ~models:(Some catalog) ~providers);
-    List.iter (fun (model_id, supports_reasoning) ->
+    List.iter (fun model_id ->
       let config = Provider_config.make
           ~kind:Glm ~provider_id:"glm" ~model_id ~base_url:"https://api.z.ai"
           () in
       let caps = match Provider_config.capabilities_for_config_model config with
         | Some caps -> caps
         | None -> Alcotest.failf "missing catalog row for glm/%s" model_id in
-      check_bool (model_id ^ " declares reasoning support") supports_reasoning
+      check_bool (model_id ^ " declares reasoning support") true
         caps.supports_reasoning;
       check_bool (model_id ^ " declares the clear-thinking wire") true
         (caps.preserve_thinking_control_format = Thinking_object_clear_thinking);
@@ -2282,7 +2282,7 @@ let test_clear_thinking_replay_requires_catalog_reasoning_support () =
           | `String value -> Some value
           | _ -> None) in
         Alcotest.(check (list string)) (model_id ^ " " ^ label)
-          (if supports_reasoning then ["catalog reasoning"] else []) reasoning;
+          ["catalog reasoning"] reasoning;
         Alcotest.(check string) "capability gating retains the tool call" "catalog-call"
           (List.nth wire_messages 1 |> member "tool_calls" |> to_list |> List.hd
            |> member "id" |> to_string);
@@ -2292,8 +2292,54 @@ let test_clear_thinking_replay_requires_catalog_reasoning_support () =
         ; "explicit thinking", {config with enable_thinking=Some true}
         ; "explicit preservation",
           {config with enable_thinking=Some true; preserve_thinking=Some true} ])
-      ["glm-4-flash",false;"glm-4v",false;"glm-4",false;
-       "glm-5.2",true;"glm-5.3-flash",true])
+      ["glm-5.2";"glm-5.3-flash"])
+;;
+
+(* No GLM catalog row declares [supports_reasoning = false], so the other
+   direction of the gate is driven through an injected capability: a row that
+   declares the clear-thinking wire but no reasoning support sends no
+   [reasoning_content], and the tool call and its result stay on the wire. *)
+let test_clear_thinking_replay_drops_reasoning_without_support () =
+  let capabilities =
+    { (clear_thinking_capabilities Capabilities.Thinking_object_clear_thinking) with
+      Capabilities.supports_reasoning = false }
+  in
+  let config =
+    Provider_config.make
+      ~kind:Glm
+      ~provider_id:"glm"
+      ~model_id:"injected-glm-without-reasoning"
+      ~base_url:"https://api.z.ai"
+      ~model_capabilities_override:capabilities
+      ()
+  in
+  let source = source_for_config config in
+  let messages =
+    [ message User [Text "question"]
+    ; with_source source Assistant
+        [ Thinking {content="stored reasoning"; signature=None}
+        ; ToolUse {id="injected-call";name="inspect";input=`Assoc []} ]
+    ; message Tool [tool_result "injected-call"] ]
+    |> List.map reload_through_checkpoint in
+  List.iter (fun (label, config) ->
+    let wire = Backend_glm.build_request ~config ~messages ()
+      |> Yojson.Safe.from_string in
+    let open Yojson.Safe.Util in
+    let wire_messages = wire |> member "messages" |> to_list in
+    let reasoning = wire_messages |> List.filter_map (fun item ->
+      match member "reasoning_content" item with
+      | `String value -> Some value
+      | _ -> None) in
+    Alcotest.(check (list string)) label [] reasoning;
+    Alcotest.(check string) (label ^ " retains the tool call") "injected-call"
+      (List.nth wire_messages 1 |> member "tool_calls" |> to_list |> List.hd
+       |> member "id" |> to_string);
+    Alcotest.(check string) (label ^ " retains the tool result") "injected-call"
+      (List.nth wire_messages 2 |> member "tool_call_id" |> to_string))
+    [ "default thinking", config
+    ; "explicit thinking", {config with enable_thinking=Some true}
+    ; "explicit preservation",
+      {config with enable_thinking=Some true; preserve_thinking=Some true} ]
 ;;
 
 (* The preserved-thinking replay gate is selected by the declared
@@ -2353,7 +2399,15 @@ let test_clear_thinking_gate_is_capability_not_identity () =
     "GLM kind declaring the wire still gets conditional replay"
     true
     (resolved_replay_policy (preserved Provider_config.Glm declared)
-     = Reasoning_replay_contract.All_assistant_messages)
+     = Reasoning_replay_contract.All_assistant_messages);
+  check_bool
+    "a declared wire on a row without reasoning support replays nothing"
+    true
+    (resolved_replay_policy
+       (preserved
+          Provider_config.Glm
+          { declared with Capabilities.supports_reasoning = false })
+     = Reasoning_replay_contract.No_replay)
 ;;
 
 let test_glm_clear_thinking_retains_active_tool_exchange () =
@@ -2505,7 +2559,7 @@ let test_rotation_policy_is_declared_per_dialect () =
     Reasoning_replay_contract.Allow_endpoint_rotation
     (rotation
        ~kind:Provider_config.Kimi
-       ~model_id:"kimi-k2.6"
+       ~model_id:"kimi-for-coding"
        ~base_url:"https://api.moonshot.ai"
        ())
 ;;
@@ -2564,7 +2618,7 @@ let test_replay_obligation_is_declared_per_dialect () =
   check "kimi reasoning_content side channel" ~open_exchange:false
     (obligation
        ~kind:Provider_config.Kimi
-       ~model_id:"kimi-k2.6"
+       ~model_id:"kimi-for-coding"
        ~base_url:"https://api.moonshot.ai"
        ())
 ;;
@@ -3269,6 +3323,10 @@ let () =
             "clear-thinking replay requires catalog reasoning support"
             `Quick
             test_clear_thinking_replay_requires_catalog_reasoning_support
+        ; Alcotest.test_case
+            "clear-thinking replay drops reasoning without support"
+            `Quick
+            test_clear_thinking_replay_drops_reasoning_without_support
         ; Alcotest.test_case
             "clear-thinking gate is capability not identity"
             `Quick

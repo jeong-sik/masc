@@ -20,25 +20,10 @@ let () =
 ;;
 
 
-let catalog_capabilities ?provider_label model_id =
-  let capabilities =
-    match provider_label with
-    | None -> Llm_provider.Capabilities.for_model_id model_id
-    | Some provider_label ->
-      Llm_provider.Capabilities.for_provider_model_id
-        ~wire:None
-        ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-        ~model_id
-  in
-  match capabilities with
+let catalog_capabilities model_id =
+  match Llm_provider.Capabilities.for_model_id model_id with
   | Some caps -> caps
-  | None ->
-    Alcotest.failf
-      "expected catalog capabilities for %s%s"
-      (match provider_label with
-       | None -> ""
-       | Some provider_label -> provider_label ^ "/")
-      model_id
+  | None -> Alcotest.failf "expected catalog capabilities for %s" model_id
 ;;
 
 let content_has_reasoning =
@@ -1686,10 +1671,9 @@ let test_model_capability_thinking_drift_remains_warn () =
   let config =
     PC.make
       ~kind:OpenAI_compat
-      ~model_id:"glm-4-flash"
+      ~model_id:"devstral-2:123b"
       ~base_url:"https://declared-openai-compat.example/v1"
-      ~model_capabilities_override:
-        (catalog_capabilities ~provider_label:"glm" "glm-4-flash")
+      ~model_capabilities_override:(catalog_capabilities "devstral-2:123b")
       ()
   in
   let entries = complete_with_captured_diag ~config ~response:response_with_thinking in

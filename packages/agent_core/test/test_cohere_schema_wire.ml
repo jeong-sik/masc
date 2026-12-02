@@ -110,12 +110,12 @@ let test_mistral_and_kimi_declarations () =
     check bool "Mistral raw domain schema is retained" true
       (Yojson.Safe.Util.member "schema" payload = schema))) [ false; true ];
   let coding = Provider_config.make ~kind:Kimi ~provider_id:"kimi"
-    ~model_id:"kimi-k2.7-code" ~base_url:"https://opaque-proxy.example"
+    ~model_id:"kimi-for-coding" ~base_url:"https://opaque-proxy.example"
     ~response_format:(Types.JsonSchema (Types.Raw_schema schema)) () in
   check bool "coding capability does not promise platform schema support" true
     (Result.is_error (Provider_config.validate_output_schema_request coding));
   let platform = Provider_config.make ~kind:OpenAI_compat ~provider_id:"platform-fixture"
-    ~model_id:"kimi-k2.7-code" ~base_url:"https://opaque-proxy.example"
+    ~model_id:"kimi-for-coding" ~base_url:"https://opaque-proxy.example"
     ~model_capabilities_override:Capabilities.openai_compat_chat_capabilities
     ~response_format:(Types.JsonSchema (Types.Raw_schema schema)) () in
   check bool "explicit platform wire/capability is independently admitted" true

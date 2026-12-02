@@ -132,8 +132,8 @@ type t =
     (** Request historical reasoning preservation when the selected provider
         exposes a preserve toggle. The concrete wire field is selected by
         [Capabilities.preserve_thinking_control_format]: chat-template kwargs,
-        top-level [preserve_thinking], [thinking.keep], or no request field for
-        always-preserved models.
+        [thinking.clear_thinking] (carried as the inverse of this toggle), or
+        no request field for always-preserved models.
         @since 0.205.12 *)
   ; reasoning_effort : Reasoning_effort.t option
     (** Explicit effort value for provider wires that accept categorical

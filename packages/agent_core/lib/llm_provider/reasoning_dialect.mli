@@ -59,11 +59,6 @@ type output_wire = Reasoning_replay_contract.output_wire =
   | No_output_control
   | Reasoning_split
 
-type thinking_object_only_control =
-  { enabled : bool option
-  ; keep_all : bool
-  }
-
 (** OpenAI-compatible request envelope selected by the typed HTTP codec. *)
 type openai_request_wire =
   | Chat_completions

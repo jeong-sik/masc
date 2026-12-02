@@ -87,31 +87,47 @@ let test_no_toggle provider model () =
       (field "clear_thinking" on |> Yojson.Safe.Util.to_bool))
 ;;
 
-let test_nonreasoning_default_omits_thinking model () =
+(* No GLM catalog row declares [supports_reasoning = false] any more. The
+   OpenAI-compatible path is driven by a catalog row that does (a bare
+   [ollama_cloud]-based row), and the GLM kind by the GLM base profile with
+   reasoning switched off. The GLM half pins that the clear-thinking wire adds
+   no thinking object when no control is set; [supports_reasoning] does not
+   change that path. *)
+let test_nonreasoning_default_omits_thinking () =
   with_catalog (fun () ->
-    List.iter (fun kind ->
-      let config = Provider_config.make ~kind ~provider_id:"glm" ~model_id:model
-          ~base_url:"https://api.z.ai/api/paas/v4" ~max_tokens:128 () in
+    let catalog_model_id = "devstral-2:123b" in
+    let catalog_row =
+      match Capabilities.for_model_id catalog_model_id with
+      | Some capabilities -> capabilities
+      | None -> Alcotest.failf "missing bare catalog row for %s" catalog_model_id
+    in
+    List.iter (fun (kind, model_id, capabilities) ->
+      let config = Provider_config.make ~kind ~model_id
+          ~base_url:"https://api.z.ai/api/paas/v4" ~max_tokens:128
+          ~model_capabilities_override:capabilities () in
       let caps = Input_budget.capabilities_of_config config in
-      Alcotest.(check bool) "catalog declares no reasoning" false caps.supports_reasoning;
+      Alcotest.(check bool) "capabilities declare no reasoning" false caps.supports_reasoning;
       let serialized = Result.bind (Complete_common.validate_all config) (fun () ->
         Complete_common.serialize_http_request ~stream:false ~config
           ~messages:[Types.user_msg "Return text."] ~tools:[]) in
       let wire = match serialized with
         | Ok artifact -> Yojson.Safe.from_string artifact.body
         | Error (Http_client.AcceptRejected {reason}) -> Alcotest.fail reason
-        | Error _ -> Alcotest.fail "non-reasoning GLM request serialization failed" in
+        | Error _ -> Alcotest.fail "non-reasoning request serialization failed" in
       Alcotest.(check bool) "absent controls do not invent a thinking object" true
         (field "thinking" wire = `Null))
-      [Provider_config.Glm; Provider_config.OpenAI_compat])
+      [ Provider_config.OpenAI_compat, catalog_model_id, catalog_row
+      ; Provider_config.Glm
+      , "glm-5.4"
+      , { Capabilities.glm_capabilities with supports_reasoning = false }
+      ])
 ;;
 
 (* The OpenAI-compatible preflight reads the same request-control artifact as
    the serializer. A row without a toggle wire claims no encoding for an
    explicit enable, so admission follows [supports_reasoning]: inherent
-   reasoning is admitted, and an enable on a row without reasoning is refused
-   before it reaches the wire (Complete_common [Enable_not_declared]). *)
-let test_openai_compat_explicit_enable model expected () =
+   reasoning is admitted. *)
+let test_openai_compat_explicit_enable model () =
   with_catalog (fun () ->
     let config =
       Provider_config.make ~kind:OpenAI_compat ~provider_id:"glm" ~model_id:model
@@ -122,7 +138,7 @@ let test_openai_compat_explicit_enable model expected () =
     Alcotest.(check bool) "row declares no toggle wire" true
       (caps.thinking_control_format = Capabilities.No_thinking_control);
     Alcotest.(check bool) "explicit enable admission follows supports_reasoning" true
-      (Complete_common.thinking_control_request_rejection ~caps config = expected))
+      (Option.is_none (Complete_common.thinking_control_request_rejection ~caps config)))
 ;;
 
 let test_native_binding model can_disable () =
@@ -149,23 +165,18 @@ let () =
         (test provider model)) models) [ "glm"; "glm-coding" ]
   in
   Alcotest.run "GLM exact thinking contract"
-    [ "documented hybrid", bindings [ "glm-5.2"; "glm-5.1"; "glm-5"; "glm-4.7"; "glm-4.6" ] test_hybrid
+    [ "documented hybrid", bindings [ "glm-5.2"; "glm-5.1"; "glm-5" ] test_hybrid
     ; "forced and undeclared", bindings [ "glm-5.3"; "glm-5.3-flash"; "unlisted-glm-model" ] test_no_toggle
-    ; "openai-compatible explicit enable", List.map (fun (model, expected) ->
-        Alcotest.test_case model `Quick (test_openai_compat_explicit_enable model expected))
-        [ "glm-5.3", None
-        ; "glm-5.3-flash", None
-        ; "glm-4", Some Complete_common.Enable_not_declared
-        ; "glm-4v", Some Complete_common.Enable_not_declared
-        ; "glm-4-flash", Some Complete_common.Enable_not_declared
-        ]
-    ; "non-reasoning defaults", List.map (fun model ->
-        Alcotest.test_case model `Quick (test_nonreasoning_default_omits_thinking model))
-        ["glm-4"; "glm-4v"; "glm-4-flash"]
+    ; "openai-compatible explicit enable", List.map (fun model ->
+        Alcotest.test_case model `Quick (test_openai_compat_explicit_enable model))
+        [ "glm-5.3"; "glm-5.3-flash" ]
+    ; "non-reasoning defaults",
+      [ Alcotest.test_case "devstral-2:123b and GLM base" `Quick
+          test_nonreasoning_default_omits_thinking ]
     ; "anonymous native", List.map (fun (model, can_disable) ->
         Alcotest.test_case model `Quick (test_native_binding model can_disable))
-        [ "glm-5.1", true; "glm-4.6", true; "glm-5.3", false
-        ; "glm-5.3-flash", false; "glm-5.4", false; "glm-4.7-unlisted", false
+        [ "glm-5.1", true; "glm-5.3", false
+        ; "glm-5.3-flash", false; "glm-5.4", false; "glm-5.1-unlisted", false
         ; "unlisted-glm-model", false
         ]
     ]

@@ -12,8 +12,8 @@ strings when they decide how to display, replay, pause, or interrupt reasoning.
 derived from the existing capability catalog and provider defaults, so it does
 not introduce a second model registry. The capability model deliberately splits
 thinking enable/depth control from historical-reasoning preserve/replay control:
-current models such as Kimi K2.7-code can require reasoning replay while
-accepting no request-time thinking parameter.
+the bare `kimi-for-coding` catalog row (base `kimi`) requires reasoning replay
+while accepting no request-time thinking parameter.
 
 ## Current Dialects
 
@@ -21,7 +21,6 @@ accepting no request-time thinking parameter.
 | --- | --- | --- | --- |
 | `Thinking_object` | `No_preserve_thinking_control` | DeepSeek-style top-level `thinking` object, optional `reasoning_effort`, side-channel `reasoning_content` | Drop reasoning between plain user turns, preserve reasoning after assistant tool calls |
 | `Thinking_object_adaptive` | `No_preserve_thinking_control` + `reasoning_output_format="split_reasoning_fields"` / `reasoning_replay="preserve_always"` when documented | MiniMax-style top-level `thinking` object with `type:"adaptive"` / `type:"disabled"` plus `reasoning_split=true` for side-channel output, no effort/depth field | Replay policy is explicit catalog data; MiniMax-M3 requires complete assistant replay |
-| `Thinking_object_only` | `Thinking_object_keep_all` | Top-level `thinking` object without effort plus `thinking.keep="all"` when requested | Preserve historical `reasoning_content` when `preserve_thinking=true` |
 | `Thinking_object_only` | `Thinking_object_clear_thinking` | Z.AI GLM top-level `thinking` object (`type:"enabled"` / `"disabled"`, or `"enabled"`-only on GLM-5.3/5.3-Flash) plus `thinking.clear_thinking` | Preserve historical `reasoning_content` when `clear_thinking=false` |
 | `Chat_template_kwargs` | `Chat_template_kwargs_preserve_thinking` | Self-hosted chat-template kwargs such as Qwen `enable_thinking` / `preserve_thinking` | Preserve historical reasoning only when requested |
 | `No_thinking_control` | `Always_preserved_thinking` | Latest Kimi-style models whose thinking is provider-controlled and whose historical `reasoning_content` must remain in messages | Always replay historical reasoning; emit no thinking request field; omit fixed sampling knobs such as `temperature` / `top_p` |
@@ -127,9 +126,7 @@ authority enough to declare a ladder from; that takes a probe.
   strategy, and requires historical assistant `reasoning_content` to remain in
   `messages`. Kimi's thinking-model guide also says not to pass `temperature`
   for K2.7-code / K2.6; the API reference documents K2.7-code fixed
-  `temperature=1.0` and fixed `top_p=0.95`. Older Kimi variants can be
-  described through the separate preserve capability axis if an operator needs
-  them. Sources:
+  `temperature=1.0` and fixed `top_p=0.95`. Sources:
   <https://platform.kimi.ai/docs/guide/use-kimi-k2-thinking-model>,
   <https://platform.kimi.ai/docs/api/chat>, checked 2026-07-04.
 

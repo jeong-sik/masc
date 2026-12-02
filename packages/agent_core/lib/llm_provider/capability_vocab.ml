@@ -24,7 +24,6 @@ type thinking_control_format =
 
 type preserve_thinking_control_format =
   | No_preserve_thinking_control
-  | Thinking_object_keep_all
   | Chat_template_kwargs_preserve_thinking
   | Always_preserved_thinking
   | Thinking_object_clear_thinking
@@ -378,7 +377,6 @@ let thinking_control_format_codec_error_to_string = function
 
 let preserve_thinking_control_format_table =
   [ "none", No_preserve_thinking_control
-  ; "thinking_object_keep_all", Thinking_object_keep_all
   ; "chat_template_kwargs_preserve_thinking", Chat_template_kwargs_preserve_thinking
   ; "always_preserved", Always_preserved_thinking
   ; "thinking_object_clear_thinking", Thinking_object_clear_thinking

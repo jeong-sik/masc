@@ -375,7 +375,7 @@ let%test "build_request without thinking is passthrough" =
   let config =
     Provider_config.make
       ~kind:Glm
-      ~model_id:"glm-4.7"
+      ~model_id:"glm-5"
       ~base_url:"https://open.bigmodel.cn/api/paas/v4"
       ()
   in
@@ -398,7 +398,7 @@ let%test "build_request with thinking injects correct format" =
   let config =
     Provider_config.make
       ~kind:Glm
-      ~model_id:"glm-4.5"
+      ~model_id:"glm-5"
       ~base_url:"https://open.bigmodel.cn/api/paas/v4"
       ~enable_thinking:true
       ()

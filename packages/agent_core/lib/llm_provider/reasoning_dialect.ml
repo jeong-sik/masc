@@ -44,11 +44,6 @@ type output_wire = Reasoning_replay_contract.output_wire =
   | No_output_control
   | Reasoning_split
 
-type thinking_object_only_control =
-  { enabled : bool option
-  ; keep_all : bool
-  }
-
 type openai_request_wire =
   | Chat_completions
   | Responses
@@ -144,7 +139,6 @@ let base_of_capabilities (caps : Capabilities.capabilities) =
        ; streaming = Delta_field "reasoning_content"
        }
      | No_preserve_thinking_control
-     | Thinking_object_keep_all
      | Chat_template_kwargs_preserve_thinking
      | Thinking_object_clear_thinking -> dialect)
   | Thinking_object ->
@@ -173,19 +167,10 @@ let base_of_capabilities (caps : Capabilities.capabilities) =
     ; output_wire
     }
   | Thinking_object_only ->
-    let replay_policy =
-      match preserve_wire with
-      | Thinking_object_keep_all -> Tool_call_assistant_messages_all_history
-      | No_preserve_thinking_control
-      | Chat_template_kwargs_preserve_thinking
-      | Thinking_object_clear_thinking
-      | Always_preserved_thinking -> default.replay_policy
-    in
     { default with
       toggle_default = Provider_default
     ; toggle_wire = Thinking_object_only
     ; preserve_wire
-    ; replay_policy
     ; streaming = Delta_field "reasoning_content"
     ; output_wire
     }
@@ -265,11 +250,9 @@ let with_preserve_thinking ~preserve_thinking dialect =
   match dialect.preserve_wire, preserve_thinking with
   | Always_preserved_thinking, _ ->
     { dialect with replay_policy = All_assistant_messages }
-  | ( ( Thinking_object_keep_all
-      | Chat_template_kwargs_preserve_thinking )
-    , Some true ) -> { dialect with replay_policy = All_assistant_messages }
+  | Chat_template_kwargs_preserve_thinking, Some true ->
+    { dialect with replay_policy = All_assistant_messages }
   | ( ( No_preserve_thinking_control
-      | Thinking_object_keep_all
       | Chat_template_kwargs_preserve_thinking
       | Thinking_object_clear_thinking )
     , _ ) -> dialect
@@ -281,32 +264,10 @@ let thinking_enabled ~enable_thinking =
   | Some true | None -> true
 ;;
 
-let thinking_object_only_control dialect ~enable_thinking ~preserve_thinking =
-  let keep_all =
-    match dialect.preserve_wire with
-    | Thinking_object_keep_all ->
-      (match preserve_thinking, enable_thinking with
-       | Some true, (None | Some true) -> true
-       | Some true, Some false | Some false, _ | None, _ -> false)
-    | No_preserve_thinking_control
-    | Chat_template_kwargs_preserve_thinking
-    | Thinking_object_clear_thinking
-    | Always_preserved_thinking -> false
-  in
-  let enabled =
-    match enable_thinking with
-    | Some _ as enabled -> enabled
-    | None when keep_all -> Some true
-    | None -> None
-  in
-  { enabled; keep_all }
-;;
-
 let chat_template_kwargs_preserve_field dialect ~preserve_thinking =
   match dialect.preserve_wire with
   | Chat_template_kwargs_preserve_thinking -> preserve_thinking
   | No_preserve_thinking_control
-  | Thinking_object_keep_all
   | Thinking_object_clear_thinking
   | Always_preserved_thinking -> None
 ;;
@@ -325,7 +286,6 @@ let clear_thinking_member dialect ~preserve_thinking =
   | Thinking_object_clear_thinking ->
     Option.map (fun preserve -> not preserve) preserve_thinking
   | No_preserve_thinking_control
-  | Thinking_object_keep_all
   | Chat_template_kwargs_preserve_thinking
   | Always_preserved_thinking -> None
 ;;
@@ -528,20 +488,14 @@ let request_control_fields
            in
            fields, explicit_field_encoding
          | Chat_completions, Thinking_object_only ->
-           let control =
-             thinking_object_only_control dialect ~enable_thinking ~preserve_thinking
-           in
            let fields =
-             match control.enabled with
+             match enable_thinking with
              | Some enabled ->
                [ "type", `String (if enabled then "enabled" else "disabled") ]
              | None -> []
            in
            let fields =
-             if control.keep_all then fields @ [ "keep", `String "all" ] else fields
-           in
-           let fields =
-             match control.enabled, clear_thinking_member dialect ~preserve_thinking with
+             match enable_thinking, clear_thinking_member dialect ~preserve_thinking with
              | (Some true | None), Some clear_thinking ->
                fields @ [ "clear_thinking", `Bool clear_thinking ]
              | Some false, _ | (Some true | None), None -> fields
@@ -577,7 +531,6 @@ let request_control_fields
               , None )
             | Thinking_object_clear_thinking, Some false
             | ( ( No_preserve_thinking_control
-                | Thinking_object_keep_all
                 | Chat_template_kwargs_preserve_thinking
                 | Always_preserved_thinking )
               , _ ) -> [], None)
@@ -714,7 +667,6 @@ let apply_clear_thinking_replay_gate (config : Provider_config.t) dialect =
          | true, true, Some false -> Tool_call_assistant_messages_latest_user_turn)
     }
   | No_preserve_thinking_control
-  | Thinking_object_keep_all
   | Chat_template_kwargs_preserve_thinking
   | Always_preserved_thinking -> dialect
 ;;
@@ -975,14 +927,11 @@ let%test
 ;;
 
 let%test
-    "kimi base profile replays reasoning on every turn (live path: bare kimi-k2.* -> \
-     base=kimi)"
+    "kimi base profile replays reasoning on every turn"
   =
-  (* A consumer may send a bare API name (e.g. "kimi-k2.6"). Longest-prefix
-     matching resolves it to the native "kimi-k2" catalog row whose base="kimi",
-     so this profile is the dialect applied on that path. Kimi requires
-     reasoning replay (hard-required on tool turns, recommended always). The
-     Kimi base profile now carries both Always_preserved_thinking and
+  (* Catalog rows with base="kimi" (kimi-for-coding) inherit this profile.
+     Kimi requires reasoning replay (hard-required on tool turns, recommended
+     always). The Kimi base profile carries both Always_preserved_thinking and
      Force_preserve_always so catalog inheritance keeps replay explicit. Revert
      that override -> both arms go false. *)
   let dialect = of_capabilities Capabilities.kimi_capabilities in
@@ -1154,7 +1103,6 @@ let%test "clear-thinking wire sends the member only for a declared preserve_thin
             ~preserve_thinking:(Some true)
           = Some [])
        [ No_preserve_thinking_control
-       ; Thinking_object_keep_all
        ; Chat_template_kwargs_preserve_thinking
        ; Always_preserved_thinking
        ]

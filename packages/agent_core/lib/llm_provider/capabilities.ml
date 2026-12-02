@@ -776,26 +776,6 @@ let thinking_control_token_for_provider_model_id ~provider_label ~model_id =
 
 [@@@coverage off]
 
-let%test "for_model_id glm-4.5 has reasoning" =
-  match for_model_id "glm-4.5" with
-  | Some c ->
-    c.supports_reasoning
-    && c.max_context_tokens = Some 128_000
-    && c.max_output_tokens = Some 96_000
-  | None -> false
-;;
-
-let%test "for_provider_model_id glm-4-flash basic" =
-  match
-    for_provider_model_id
-      ~wire:None
-      ~provider:(Model_catalog.Anonymous_wire Provider_kind.Glm)
-      ~model_id:"glm-4-flash"
-  with
-  | Some c -> c.supports_tools && c.max_output_tokens = Some 4_096
-  | None -> false
-;;
-
 let%test "for_model_id glm-5 is text only" =
   match for_model_id "glm-5" with
   | Some c -> c.supports_reasoning && not c.supports_image_input
@@ -805,46 +785,6 @@ let%test "for_model_id glm-5 is text only" =
 let%test "for_model_id glm-5v has vision" =
   match for_model_id "glm-5v-turbo" with
   | Some c -> c.supports_reasoning && c.supports_image_input
-  | None -> false
-;;
-
-let%test "for_model_id glm-4.6v stays vision-capable" =
-  match for_model_id "glm-4.6v" with
-  | Some c ->
-    c.supports_reasoning && c.supports_image_input && c.max_output_tokens = Some 32_768
-  | None -> false
-;;
-
-let%test "for_model_id glm-4.5v stays vision-capable" =
-  match for_model_id "glm-4.5v" with
-  | Some c ->
-    c.supports_reasoning && c.supports_image_input && c.max_output_tokens = Some 16_384
-  | None -> false
-;;
-
-let%test "for_model_id glm-4.7-flashx has GLM-4.7 thinking limits" =
-  match for_model_id "glm-4.7-flashx" with
-  | Some c ->
-    c.supports_reasoning
-    && c.max_context_tokens = Some 200_000
-    && c.max_output_tokens = Some 128_000
-    && c.supports_tools
-  | None -> false
-;;
-
-let%test "for_model_id glm-4.7-flash has thinking" =
-  match for_model_id "glm-4.7-flash" with
-  | Some c -> c.supports_reasoning && c.max_output_tokens = Some 128_000
-  | None -> false
-;;
-
-let%test "for_model_id glm-4.5-flash has GLM-4.5 thinking limits" =
-  match for_model_id "glm-4.5-flash" with
-  | Some c ->
-    c.supports_reasoning
-    && c.max_context_tokens = Some 128_000
-    && c.max_output_tokens = Some 96_000
-    && c.supports_tools
   | None -> false
 ;;
 
@@ -1059,54 +999,6 @@ supports_multimodal_inputs = true
 supports_image_input = true
 
 [[models]]
-model_id = "glm-4.7-flashx"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = false
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.7-flash"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = false
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.5-air"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 96000
-supports_tools = true
-supports_tool_choice = false
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.5-flash"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 96000
-supports_tools = true
-supports_tool_choice = false
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_native_streaming = true
-
-[[models]]
 model_id = "glm-5"
 base = "glm"
 max_context_tokens = 200000
@@ -1117,76 +1009,6 @@ supports_required_tool_choice = false
 supports_named_tool_choice = false
 supports_reasoning = true
 supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.6"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = false
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.7"
-base = "glm"
-max_context_tokens = 200000
-max_output_tokens = 128000
-supports_tools = true
-supports_tool_choice = false
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.5"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 96000
-supports_tools = true
-supports_tool_choice = false
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_native_streaming = true
-
-[[models]]
-model_id = "glm-4.6v"
-base = "glm"
-max_context_tokens = 128000
-max_output_tokens = 32768
-supports_tools = true
-supports_tool_choice = false
-supports_required_tool_choice = false
-supports_named_tool_choice = false
-supports_reasoning = true
-supports_native_streaming = true
-supports_multimodal_inputs = true
-supports_image_input = true
-
-[[models]]
-model_id = "glm-4-flash"
-max_context_tokens = 128000
-max_output_tokens = 4096
-supports_tools = true
-
-[[models]]
-model_id = "glm-4v"
-max_context_tokens = 128000
-max_output_tokens = 4096
-supports_tools = true
-supports_multimodal_inputs = true
-supports_image_input = true
-
-[[models]]
-model_id = "glm-4"
-max_context_tokens = 128000
-max_output_tokens = 4096
-supports_tools = true
 
 [[models]]
 model_id = "deepseek-v4-pro"
@@ -1621,26 +1443,10 @@ let%test
     in
     List.for_all
       (fun (m, e) -> check m e)
-      [ ( "glm-4.7-flash"
-        , fun c -> c.max_output_tokens = Some 128_000 )
-      ; ( "glm-4.5-flash"
-        , fun c -> c.max_output_tokens = Some 96_000 )
-      ; ( "glm-5-turbo"
+      [ ( "glm-5-turbo"
         , fun c -> c.max_output_tokens = Some 128_000 )
       ; ( "glm-5-turbo"
         , fun c -> c.max_output_tokens = Some 128_000 )
-      ; ("glm-4.6v", fun c -> c.supports_image_input && c.supports_reasoning)
-      ; ( "glm-4.7-flash"
-        , fun c -> c.max_output_tokens = Some 128_000 && c.supports_reasoning )
-      ; ( "glm-4.7-flashx"
-        , fun c -> c.max_output_tokens = Some 128_000 && c.supports_reasoning )
-      ; ( "glm-4-flash"
-        , fun c -> c.max_output_tokens = Some 4_096 && not c.supports_reasoning )
-      ; ("glm-4v", fun c -> c.supports_image_input)
-      ; ( "glm-4.5-air"
-        , fun c -> c.max_output_tokens = Some 96_000 && c.supports_reasoning )
-      ; ( "glm-4.5-air"
-        , fun c -> c.max_output_tokens = Some 96_000 && c.supports_reasoning )
       ; ( "glm-5v-turbo"
         , fun c ->
             c.supports_image_input

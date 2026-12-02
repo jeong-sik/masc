@@ -790,7 +790,7 @@ let with_deepseek_env deepseek f = with_env "DEEPSEEK_API_KEY" deepseek f
 let glm_coding_runtime_toml =
   {|
 [runtime]
-default = "glm-coding.glm-4-7-coding"
+default = "glm-coding.glm-5-2-coding"
 
 [providers.glm-coding]
 display-name = "GLM Coding Plan"
@@ -801,21 +801,21 @@ endpoint = "https://api.z.ai/api/coding/paas/v4"
 type = "env"
 key = "ZAI_CODING_API_KEY"
 
-[models.glm-4-7-coding]
-api-name = "glm-4.7"
+[models.glm-5-2-coding]
+api-name = "glm-5.2"
 max-context = 200000
 tools-support = true
 thinking-support = true
 preserve-thinking = true
 streaming = true
 
-[models.glm-4-7-coding.capabilities]
+[models.glm-5-2-coding.capabilities]
 max-output-tokens = 128000
 supports-tool-choice = false
 supports-response-format-json = true
 supports-structured-output = false
 
-[glm-coding.glm-4-7-coding]
+[glm-coding.glm-5-2-coding]
 max-concurrent = 3
 |}
 
@@ -1036,7 +1036,7 @@ let test_runtime_adapter_materializes_glm_coding_provider () =
     check string "base_url" "https://api.z.ai/api/coding/paas/v4"
       provider_cfg.base_url;
     check string "request_path" "/chat/completions" provider_cfg.request_path;
-    check string "model_id" "glm-4.7" provider_cfg.model_id;
+    check string "model_id" "glm-5.2" provider_cfg.model_id;
     check string "api key uses coding lane" "coding-key" (Llm_provider.Secret.header_value provider_cfg.api_key);
     check (option int) "max_context" (Some 200000) provider_cfg.max_context;
     check (option int) "max_tokens is not synthesized from capability" None
@@ -1408,10 +1408,10 @@ thinking_control_format = "ollama_think"
          check int "sparse thinking override preserves catalog output ceiling on wire"
            32768 Yojson.Safe.Util.(body |> member "max_tokens" |> to_int))
 
-let glm_vision_binding_config ~runtime_caps =
+let glm_vision_binding_config ?(model_id = "glm-unlisted") ~runtime_caps () =
   let provider = { runpod_provider with id = "glm-coding" } in
   let model =
-    { qwen_model with id = "glm-4.6v"; api_name = "glm-4.6v"
+    { qwen_model with id = model_id; api_name = model_id
     ; capabilities = Some runtime_caps }
   in
   let binding =
@@ -1419,7 +1419,7 @@ let glm_vision_binding_config ~runtime_caps =
   in
   let cfg =
     { Runtime_schema.providers = [ provider ]; models = [ model ]
-    ; bindings = [ binding ]; default_runtime_id = Some "glm-coding.glm-4.6v"
+    ; bindings = [ binding ]; default_runtime_id = Some ("glm-coding." ^ model_id)
     ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []
     ; exact_output_lane_decls = []; exec_ssh_endpoints = []; browser = Browser_configuration.none; machines = Machine_configuration.default; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
     ; egress_allowlists = []; lsp_servers = [] }
@@ -1428,7 +1428,7 @@ let glm_vision_binding_config ~runtime_caps =
   | Ok config -> config
   | Error detail -> failf "vision binding failed: %s" detail
 
-let check_vision_output_wire config =
+let check_vision_output_wire ~expected_wire_max_tokens config =
   with_env "MASC_KEEPER_VISION_MAX_OUTPUT_TOKENS" "65536" (fun () ->
     let body =
       Llm_provider.Backend_openai.build_request_assoc ~config
@@ -1443,8 +1443,8 @@ let check_vision_output_wire config =
       Llm_provider.Backend_openai.build_request_assoc ~config:vision
         ~messages:[] ()
     in
-    check int "vision request reaches wire within GLM image-model ceiling"
-      32768 Yojson.Safe.Util.(body |> member "max_tokens" |> to_int))
+    check int "vision request max_tokens on the wire"
+      expected_wire_max_tokens Yojson.Safe.Util.(body |> member "max_tokens" |> to_int))
 
 (* 2026-11-04: an uncatalogued model on a categorical reasoning-effort wire
    whose row names an effort was refused before dispatch — "no declared
@@ -1527,7 +1527,7 @@ capabilities_base = "glm"
     (fun () ->
        let baseline =
          glm_vision_binding_config
-           ~runtime_caps:Runtime_schema.model_capabilities_default
+           ~runtime_caps:Runtime_schema.model_capabilities_default ()
        in
        let baseline_caps =
          match Llm_provider.Provider_config.capabilities_for_config_model baseline with
@@ -1538,15 +1538,21 @@ capabilities_base = "glm"
        let config =
          glm_vision_binding_config
            ~runtime_caps:{ Runtime_schema.model_capabilities_default with
-             max_output_tokens = Some 32768 }
+             max_output_tokens = Some 32768 } ()
        in
        (match Llm_provider.Provider_config.capabilities_for_config_model config with
         | None -> fail "explicit model ceiling lost provider capabilities"
         | Some caps ->
           check bool "max-only declaration preserves provider reasoning contract"
             baseline_caps.supports_reasoning caps.supports_reasoning);
-       check_vision_output_wire config)
+       check_vision_output_wire ~expected_wire_max_tokens:32768 config)
 
+(* The chain no other test joins: embedded catalog row -> Runtime_adapter ->
+   Keeper_vision_tool.provider_for_vision -> wire. glm-5.4 under glm-coding
+   declares max_output_tokens 131072 (models.toml, image input), so the
+   65536-token vision request passes the clamp unchanged. Without that row
+   the binding falls to the glm provider default of 40960, which would put
+   40960 on the wire. *)
 let test_embedded_glm_vision_catalog_ceiling_reaches_wire () =
   let previous = Llm_provider.Catalog_snapshot.current () in
   (Llm_provider.Catalog_snapshot.reset ());
@@ -1554,9 +1560,16 @@ let test_embedded_glm_vision_catalog_ceiling_reaches_wire () =
     ~finally:(fun () ->
       Llm_provider.Catalog_snapshot.publish previous)
     (fun () ->
-       glm_vision_binding_config
-         ~runtime_caps:Runtime_schema.model_capabilities_default
-       |> check_vision_output_wire)
+       let config =
+         glm_vision_binding_config ~model_id:"glm-5.4"
+           ~runtime_caps:Runtime_schema.model_capabilities_default ()
+       in
+       (match Llm_provider.Provider_config.capabilities_for_config_model config with
+        | None -> fail "glm-coding glm-5.4 must resolve an embedded catalog row"
+        | Some caps ->
+          check (option int) "embedded row declares its own output ceiling"
+            (Some 131072) caps.max_output_tokens);
+       check_vision_output_wire ~expected_wire_max_tokens:65536 config)
 
 (* Audit F2: TOML keep-alive / num-ctx must reach the wire-level
    Provider_config. Before the fix the adapter dropped both binding
@@ -4683,6 +4696,10 @@ let () =
             `Quick
             test_runtime_max_only_capability_overrides_provider_base_on_wire
         ; test_case
+            "embedded GLM vision catalog ceiling reaches wire"
+            `Quick
+            test_embedded_glm_vision_catalog_ceiling_reaches_wire
+        ; test_case
             "document declaration reaches catalogued and uncatalogued wire"
             `Quick
             test_document_declaration_reaches_catalogued_and_uncatalogued_wire
@@ -4690,10 +4707,6 @@ let () =
             "native Ollama cannot enable document input"
             `Quick
             test_native_ollama_cannot_enable_document_input
-        ; test_case
-            "embedded GLM vision catalog ceiling reaches wire"
-            `Quick
-            test_embedded_glm_vision_catalog_ceiling_reaches_wire
         ; test_case
             "runtime adapter carries auth in api_key only"
             `Quick

@@ -131,7 +131,7 @@ protocol = "openai-compatible-http"
 endpoint = "https://ollama.com/v1"
 # Budget for the connection, the request and the first response headers, on
 # every call to this provider, streaming or not. Ollama Cloud serving
-# reasoning models (kimi-k2.7-code, minimax-m3) holds the first response
+# reasoning models such as minimax-m3 holds the first response
 # header through cold start, admission queueing and long reasoning prefill;
 # a 60 s budget once cut two of the Fusion panel's three models there (only
 # deepseek-v4-pro answered within it). A streaming call runs this phase under
@@ -478,17 +478,6 @@ supports-image-input = true
 [claude_code.claude-code-haiku-5-5]
 efforts = ["low", "medium", "high", "xhigh", "max"]
 
-[models.claude-code-haiku]
-api-name = "claude-haiku-4-5"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[models.claude-code-haiku.capabilities]
-supports-image-input = true
-
-[claude_code.claude-code-haiku]
-
 [providers.codex_subscription]
 model-set = "codex"
 display-name = "Codex ChatGPT Subscription"
@@ -621,7 +610,7 @@ path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
 # The effort level is part of the model name on this CLI, not a separate knob:
 # `agy --model gemini-3.7-flash-high` is one model to Antigravity. Probed
 # 2026-08-29, all answering in 7-9s: gemini-3.7-flash-high, gemini-3.6-flash-high,
-# gemini-3.1-pro-high, claude-opus-4-6-thinking, claude-sonnet-4-6.
+# gemini-3.1-pro-high.
 [models.antigravity-gemini-3-7-flash-high]
 api-name = "gemini-3.7-flash-high"
 max-context = 1048576
@@ -644,11 +633,9 @@ streaming = true
 wizard-default = true
 
 # The rest of `agy models` (2026-09-22); the level is part of each name.
-# Gemini windows are the agent_core catalog's; the two Claude 4.6 models
-# carry Anthropic's published 1M (OpenRouter /models) and gpt-oss-120b 131072.
-# Called that day: claude-sonnet-4-6 and claude-opus-4-6-thinking answered in
-# 8-10s; every gemini model, the one above included, gave no answer in 80s;
-# gpt-oss-120b-medium answered 503 "No capacity available".
+# Gemini windows are the agent_core catalog's; gpt-oss-120b is 131072.
+# Called that day: every gemini model, the one above included, gave no answer
+# in 80s; gpt-oss-120b-medium answered 503 "No capacity available".
 [models.antigravity-gemini-4-argon-high]
 api-name = "gemini-4-argon-high"
 max-context = 1048576
@@ -895,22 +882,6 @@ streaming = true
 
 [antigravity_subscription.antigravity-claude-sonnet-5-5-low]
 
-[models.antigravity-claude-sonnet-4-6]
-api-name = "claude-sonnet-4-6"
-max-context = 1000000
-tools-support = true
-streaming = true
-
-[antigravity_subscription.antigravity-claude-sonnet-4-6]
-
-[models.antigravity-claude-opus-4-6-thinking]
-api-name = "claude-opus-4-6-thinking"
-max-context = 1000000
-tools-support = true
-streaming = true
-
-[antigravity_subscription.antigravity-claude-opus-4-6-thinking]
-
 [models.antigravity-gpt-oss-120b-medium]
 api-name = "gpt-oss-120b-medium"
 max-context = 131072
@@ -1079,46 +1050,6 @@ preserve-thinking = true
 streaming = true
 
 [glm-coding.glm-5]
-max-concurrent = 4
-
-[models.glm-4-7]
-api-name = "glm-4.7"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[glm-coding.glm-4-7]
-max-concurrent = 4
-
-[models.glm-4-6]
-api-name = "glm-4.6"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[glm-coding.glm-4-6]
-max-concurrent = 4
-
-[models.glm-4-5]
-api-name = "glm-4.5"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[glm-coding.glm-4-5]
-max-concurrent = 4
-
-[models.glm-4-5-air]
-api-name = "glm-4.5-air"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[glm-coding.glm-4-5-air]
 max-concurrent = 4
 
 # Kimi For Coding — second slot of the exact-output judgement lanes since the
@@ -1458,38 +1389,6 @@ supports-image-input = false
 supports-multimodal-inputs = false
 
 [ollama_cloud.ollama-cloud-gpt-oss-120b]
-
-[models.ollama-cloud-kimi-k2-6]
-reasoning-uncontrolled = true
-api-name = "kimi-k2.6"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-kimi-k2-6.capabilities]
-thinking-control-format = "none"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[ollama_cloud.ollama-cloud-kimi-k2-6]
-
-# Kimi K2.7 Code. /api/show 2026-09-22: caps=[vision,thinking,completion,tools],
-# context_length=262144; a plain and a tool-call completion answered that day.
-[models.ollama-cloud-kimi-k2-7-code]
-reasoning-uncontrolled = true
-api-name = "kimi-k2.7-code"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-kimi-k2-7-code.capabilities]
-thinking-control-format = "none"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[ollama_cloud.ollama-cloud-kimi-k2-7-code]
 
 # Moonshot Kimi K3 through Ollama Cloud. /api/show 2026-08-29:
 # caps=[vision,thinking,completion,tools], context_length=1048576.
@@ -2184,19 +2083,6 @@ reasoning-effort = "high"
 supports-image-input = true
 
 [openrouter.openrouter-claude-fable-5-1]
-cache-retention = "1h"
-
-[models.openrouter-claude-haiku-4-5]
-api-name = "anthropic/claude-haiku-4.5"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-claude-haiku-4-5.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-claude-haiku-4-5]
 cache-retention = "1h"
 
 [models.openrouter-gpt-6-astra]

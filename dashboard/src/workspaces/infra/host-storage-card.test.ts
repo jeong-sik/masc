@@ -22,7 +22,8 @@ const reconnectListeners = new Set<() => void>()
 // Failed-read retries get delays no other timer here uses, so the test can
 // tell them apart from the transport's request deadline.
 const RETRY_DELAY_BASE_MS = 3_600_000
-vi.mock('../../lib/warm-retry', () => ({
+vi.mock('../../lib/warm-retry', async () => ({
+  ...await vi.importActual<typeof import('../../lib/warm-retry')>('../../lib/warm-retry'),
   warmRetryDelayFor: (attempt: number) => RETRY_DELAY_BASE_MS + attempt,
 }))
 

@@ -120,6 +120,37 @@ describe('workspaces/infra', () => {
     }
   })
 
+  it('reads the sandboxes again when the server reports a disk change', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = startObserverStream({ fetchImpl: async () =>
+      new Response(new ReadableStream<Uint8Array>({ start: c => { controller = c } }),
+        { headers: observerHeaders }) })
+    const sandboxReads = vi.fn()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/infra/sandboxes') sandboxReads()
+      return jsonResponse({
+        schema_version: 1, instance_id: 'disk', generated_at_unix: 1700000000,
+        data: { probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
+          summary: { microvm_declared: 0, microvm_running: 0, microvm_sockets_present: 0,
+            microvm_shim_mismatch: 0, ssh_pools: 0, ssh_keepers: 0, ssh_unbound_keepers: 0,
+            ssh_active_sessions: null, ssh_max_sessions: 0, docker_keepers: 0 },
+          shim_parity: { status: 'undeclared' } },
+      })
+    }) as typeof fetch
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(40)
+    try {
+      expect(sandboxReads).toHaveBeenCalledTimes(1)
+      controller.enqueue(new TextEncoder().encode(
+        'data: {"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"host_disk","scope":["workspace"]}\n\n'))
+      await flushUi(40)
+      expect(sandboxReads).toHaveBeenCalledTimes(2)
+    } finally {
+      controller.close()
+      await stream
+    }
+  })
+
   it('unwraps V2Envelope on Sandboxes, renders shim_parity, unobserved_reasons, null ssh_active_sessions as "미보고", and triggers probe POST', async () => {
     const calls: { url: string; method: string }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

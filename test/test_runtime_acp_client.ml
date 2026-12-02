@@ -3276,6 +3276,45 @@ let test_vibe_310_config_options_and_permission_hardening () =
 
 let pid_alive pid = Sys.command (Printf.sprintf "kill -0 %d 2>/dev/null" pid) = 0
 
+let test_initialize_requires_a_supported_version () =
+  let tmp = Filename.temp_dir "acp-version-" "" in
+  let pid_file = Filename.concat tmp "peer.pid" in
+  let peer = {|
+import json, os, sys
+request = json.loads(sys.stdin.readline())
+assert request["method"] == "initialize" and request["params"]["protocolVersion"] == 1
+with open(sys.argv[2], "w") as pid_file:
+    pid_file.write(str(os.getpid()))
+print('{"jsonrpc":"2.0","id":' + json.dumps(request["id"]) + ',"result":' + sys.argv[1] + '}', flush=True)
+sys.stdin.read()
+|} in
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+      List.iter (fun response ->
+        Eio.Switch.run (fun sw ->
+          let config =
+            { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp) with
+              cli_path = "python3"; args = [ "-c"; peer; response; pid_file ] }
+          in
+          (match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config () with
+           | Error (Runtime_acp_client.Protocol_error { stage = "initialize"; _ }) -> ()
+           | Error err -> failf "unexpected start error: %s" (Runtime_acp_client.error_to_string err)
+           | Ok client ->
+             Runtime_acp_client.close client;
+             failf "accepted incompatible initialize result %s" response);
+          let pid = int_of_string (read_file_text pid_file) in
+          check bool "start reaped the incompatible peer" false (pid_alive pid)))
+        [ {|{"protocolVersion":2,"agentCapabilities":{"loadSession":true}}|}
+        ; {|{"agentCapabilities":{}}|}
+        ; {|{"protocolVersion":"1"}|}
+        ; {|{"protocolVersion":null}|}
+        ; {|{"protocolVersion":1,"protocolVersion":2}|}
+        ; {|null|}
+        ]))
+;;
+
 let test_mock_acp_child_pgid_reap_session_perm_and_pid_tagged_dir () =
   let tmp = Filename.temp_dir "acp-e2e-" "" in
   let grandchild_pid_file = Filename.concat tmp "grandchild.pid" in
@@ -8918,6 +8957,8 @@ let () =
             test_mock_acp_child_pgid_reap_session_perm_and_pid_tagged_dir
         ; test_case "a slow session/new is not failed" `Quick
             test_slow_session_new_is_not_failed
+        ; test_case "initialize requires a supported protocol version" `Quick
+            test_initialize_requires_a_supported_version
         ; test_case "a stop ends a start whose agent never answers initialize" `Quick
             test_stop_ends_a_silent_initialize
         ] )

@@ -289,22 +289,35 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
           check bool "production reader succeeded" false obs.read_failed;
           check (option (float 0.)) "the rows have no reported cost" None obs.cost_usd
         in
+        let check_json label expected json =
+          check int label expected Yojson.Safe.Util.(json |> member "total_entries" |> to_int)
+        in
         let check_snapshot label expected = function
           | Error detail -> fail detail
           | Ok (snapshot : Metrics.snapshot) ->
-            check int label expected Yojson.Safe.Util.(snapshot.json |> member "total_entries" |> to_int)
+            check_json label expected snapshot.json
+        in
+        let now () = Eio.Time.now clock in
+        let read_rest request =
+          match Metrics.read_workspace_rest_snapshot ~scope ~request ~now:(now ()) with
+          | Error detail -> fail detail
+          | Ok snapshot -> snapshot
+        in
+        let accept_entries label expected snapshot =
+          Metrics.respond_workspace_rest_snapshot ~state ~now snapshot
+            ~respond:(fun json ->
+              check_json label expected json;
+              Http_reqd.Accepted_by_writer)
         in
         let check_entries ?(request = request) label expected =
-          check_snapshot label expected
-            (Metrics.read_workspace_rest_snapshot ~scope ~request ~now:(Eio.Time.now clock))
+          accept_entries label expected (read_rest request)
         in
         let early_sample = first_cutoff -. Metrics.max_cached_staleness_s -. 1.0 in
         Eio_mock.Clock.set_time clock early_sample;
         check_entries "an early REST read shows both rows" 2;
         for window_minutes = 1 to Metrics.max_cached_windows do
-          check_snapshot "other REST windows fill the cursor cache" 0
-            (Metrics.read_workspace_rest_snapshot ~scope ~now:early_sample
-               ~request:{ window_minutes; bucket_minutes = 0 })
+          check_entries ~request:{ window_minutes; bucket_minutes = 0 }
+            "other REST windows fill the cursor cache" 0
         done;
         check_snapshot "rebuild the LRU-evicted cursor without recording another REST expiry" 2
           (Metrics.read_cached_snapshot ~base_path ~request ~now:early_sample);
@@ -332,6 +345,7 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
             check_entries "the re-read drops the first row" 1;
             Eio_mock.Clock.set_time clock keepalive_at;
             check_read keepalive_at;
+            let held_response = read_rest request in
             (* Let the keepalive read finish just after the next edge. Its
                snapshot still includes the second row. *)
             Eio_mock.Clock.set_time clock second_expiry;
@@ -340,6 +354,22 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
             check (float 0.) "only the read past the second expiry publishes" second_expiry
               (Eio.Stream.take notices);
             check_entries "the re-read returns an empty window" 0;
+            Eio.Fiber.yield ();
+            check bool "the empty window has no scheduled read" false
+              (Eio_mock.Clock.try_advance clock);
+            Eio_mock.Clock.set_time clock keepalive_at;
+            accept_entries "the held response includes the restored row" 1 held_response;
+            Eio.Fiber.yield ();
+            check int "the restored future edge emits no early notice" 0 (Eio.Stream.length notices);
+            check int "re-arming the expiry needs no early read" 0 (Eio.Stream.length cost_reads);
+            Eio_mock.Clock.set_time clock second_expiry;
+            check_read second_expiry;
+            check (float 0.) "the re-armed expiry publishes without a write" second_expiry
+              (Eio.Stream.take notices);
+            check_entries "the re-read after re-arming returns the empty window" 0;
+            Eio.Fiber.yield ();
+            check bool "settling the re-armed deadline leaves no periodic timer" false
+              (Eio_mock.Clock.try_advance clock);
             check int "no extra model_metrics notice" 0 (Eio.Stream.length notices))))))
 ;;
 

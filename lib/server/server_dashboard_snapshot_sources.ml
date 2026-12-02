@@ -229,7 +229,8 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       let last_cost_24h = ref None in
       let cost_24h_config =
         { (worker_config "dashboard 24h cost sources" cost_24h_refresh_timeout_s) with
-          change_read_spacing_s = cost_24h_change_read_spacing_s } in
+          change_read_spacing_s = cost_24h_change_read_spacing_s;
+          live_deadline = Some (fun () -> Mcp_server.observe_model_metrics_24h_deadline scope) } in
       Proactive_refresh.start_on_change_or_deadline ~sw ~clock ~changes:cost_24h_changes
         ~config:cost_24h_config
         ~compute:(fun () ->

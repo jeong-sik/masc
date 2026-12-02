@@ -40,11 +40,20 @@ val read_cached_snapshot :
     lane; atomic CAS state updates touch only the in-memory table, never disk
     I/O. *)
 
+type rest_snapshot
+
 val read_workspace_rest_snapshot :
   scope:Masc.Mcp_server.workspace_scope -> request:request -> now:float ->
-  (snapshot, string) result
-(** Read the workspace's REST snapshot through the shared cursor and retain a
-    successful 24h response's pending expiry on the captured workspace scope. *)
+  (rest_snapshot, string) result
+(** Read through the shared cursor. A complete 24h snapshot carries its known
+    expiry and captured workspace scope to the response writer. *)
+
+val respond_workspace_rest_snapshot :
+  state:Masc.Mcp_server.server_state -> now:(unit -> float) ->
+  respond:(Yojson.Safe.t -> Http_reqd.acceptance) -> rest_snapshot -> unit
+(** Pass the snapshot to [respond]. Once the response writer accepts it,
+    register the expiry on its workspace. A response accepted after the warmer
+    sampled past its expiry gets a workspace [Model_metrics] notice. *)
 
 type cost_24h_observation =
   { cost_usd : float option

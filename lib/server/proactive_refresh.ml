@@ -49,6 +49,7 @@ type config = {
   wakeup : unit Eio.Stream.t option;
   wakeup_coalesce_s : float;
   change_read_spacing_s : float;
+  live_deadline : (unit -> float option * (unit -> unit)) option;
   warm_delay_s : float;
   warn_first_failure : bool;
 }
@@ -64,6 +65,7 @@ let default_config ~label ~interval_s =
     wakeup = None;
     wakeup_coalesce_s = 0.0;
     change_read_spacing_s = 0.0;
+    live_deadline = None;
     warm_delay_s = 0.0;
     warn_first_failure = true;
   }
@@ -142,41 +144,60 @@ let start_on_change_or_deadline ~sw ~clock ~changes ~config ~next_deadline
       let consecutive_failures = ref 0 in
       let current_interval = ref config.interval_s in
       let previous_changed_read_started = ref None in
+      let earliest first second =
+        match first, second with
+        | None, deadline | deadline, None -> deadline
+        | Some first, Some second -> Some (Float.min first second)
+      in
+      let sleep_until = function
+        | None -> Eio.Fiber.await_cancel ()
+        | Some at -> Eio.Time.sleep_until clock at
+      in
+      let rec wait_for_deadline deadline =
+        match config.live_deadline with
+        | None -> sleep_until deadline
+        | Some observe_deadline ->
+          let live, await_change = observe_deadline () in
+          (match Eio.Fiber.first
+             (fun () -> sleep_until (earliest deadline live); `Due)
+             (fun () -> await_change (); `Rearm)
+           with
+           | `Due -> ()
+           | `Rearm -> wait_for_deadline deadline)
+      in
       (* A change has been taken. Its read starts once the spacing from the
          previous change-driven read has passed, or at [before] (a deadline or
          retry that is already due to read) when that comes first. Changes
          that arrive in the meantime are answered by the same read. The
          initial read and reads owed to a deadline or retry do not open a
          spacing: they are not caused by input pressure. *)
-      let admit_changed_read ?before () =
+      let admit_changed_read ?before ~wait () =
         let spaced_start =
           match !previous_changed_read_started with
           | Some started when config.change_read_spacing_s > 0.0 ->
               Some (started +. config.change_read_spacing_s)
           | Some _ | None -> None
         in
-        (match spaced_start, before with
-         | None, _ -> ()
-         | Some at, None -> Eio.Time.sleep_until clock at
-         | Some at, Some before -> Eio.Time.sleep_until clock (Float.min at before));
+        Option.iter (fun at -> wait (earliest (Some at) before)) spaced_start;
         coalesce_changes ~clock ~config changes;
         previous_changed_read_started := Some (Eio.Time.now clock)
       in
-      let take_change () =
-        Eio.Stream.take changes;
-        admit_changed_read ()
-      in
-      let wait_for_observation_deadline = function
-        | None -> take_change ()
-        | Some deadline ->
+      let wait_for_observation_deadline deadline =
+        match deadline, config.live_deadline with
+        | None, None ->
+          Eio.Stream.take changes;
+          admit_changed_read ~wait:sleep_until ()
+        | Some _, _ | None, Some _ ->
           (match Eio.Fiber.first
-             (fun () -> Eio.Time.sleep_until clock deadline; `Deadline)
+             (fun () -> wait_for_deadline deadline; `Deadline)
              (fun () -> Eio.Stream.take changes; `Changed)
            with
            | `Deadline -> ()
-           | `Changed -> admit_changed_read ~before:deadline ())
+           | `Changed -> admit_changed_read ?before:deadline ~wait:wait_for_deadline ())
       in
       let wait_for_retry_or_change observed_deadline =
+        (* A pending live deadline stays owed after a failure. The retry
+           governs the next attempt so an elapsed live deadline cannot spin. *)
         let retry_at = Eio.Time.now clock +. !current_interval in
         let retry_at = match observed_deadline with
           | None -> retry_at | Some deadline -> Float.min retry_at deadline in
@@ -185,7 +206,7 @@ let start_on_change_or_deadline ~sw ~clock ~changes ~config ~next_deadline
           (fun () -> Eio.Stream.take changes; `Changed)
         with
         | `Retry -> ()
-        | `Changed -> admit_changed_read ~before:retry_at ()
+        | `Changed -> admit_changed_read ~before:retry_at ~wait:sleep_until ()
       in
       let initial () =
         let changed =

@@ -283,7 +283,7 @@ let test_partial_result_keeps_its_actual_semantic_deadline () =
 ;;
 
 (* A worker that reads the clock, with [interval_s] between change reads. *)
-let with_spaced_worker ?(next_deadline = fun _ -> None) check_worker =
+let with_spaced_worker ?live_deadline ?(next_deadline = fun _ -> None) check_worker =
   Eio_mock.Backend.run (fun () ->
     let clock = Eio_mock.Clock.make () in
     Eio_mock.Clock.set_time clock 0.0;
@@ -293,7 +293,7 @@ let with_spaced_worker ?(next_deadline = fun _ -> None) check_worker =
       Refresh.start_on_change_or_deadline ~sw
         ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) ~changes
         ~config:{ (Refresh.default_config ~label:"spaced-read" ~interval_s) with
-                  change_read_spacing_s = interval_s }
+                  change_read_spacing_s = interval_s; live_deadline }
         ~compute:(fun () -> incr reads; Eio.Time.now clock)
         ~next_deadline
         ~on_result:(Eio.Stream.add results);
@@ -362,6 +362,40 @@ let test_deadline_inside_spacing_keeps_its_time () =
       check int "that read also answers the change" 3 !reads)
 ;;
 
+let test_live_deadline_rearms_spacing () =
+  let pending = ref None in
+  let changed = Eio.Condition.create () in
+  let set_deadline deadline =
+    pending := deadline;
+    Eio.Condition.broadcast changed
+  in
+  let observe_deadline () =
+    let deadline = !pending in
+    deadline,
+    (fun () -> Eio.Condition.loop_no_mutex changed (fun () ->
+       if Option.equal Float.equal !pending deadline then None else Some ()))
+  in
+  let expiry = 4.0 in
+  with_spaced_worker ~live_deadline:observe_deadline
+    ~next_deadline:(fun observed ->
+      if observed >= expiry then set_deadline None;
+      None)
+    (fun ~clock ~changes ~results ~reads ->
+      first_change_read ~clock ~changes ~results;
+      Eio_mock.Clock.set_time clock 2.0;
+      Eio.Stream.add changes ();
+      Eio.Fiber.yield ();
+      check bool "the change was taken into spacing" true (Eio.Stream.is_empty changes);
+      set_deadline (Some expiry);
+      Eio.Fiber.yield ();
+      check int "changing the deadline does not read early" 2 !reads;
+      Eio_mock.Clock.set_time clock expiry;
+      check (float 0.) "the live deadline brings forward the spaced read" expiry
+        (Eio.Stream.take results);
+      assert_settled clock;
+      check int "one read settles the expiry and the queued change" 3 !reads)
+;;
+
 let () =
   run "change-driven refresh"
     [ "read debt",
@@ -381,4 +415,5 @@ let () =
       [ test_case "a burst of changes is one read per spacing" `Quick test_change_burst_is_one_read_per_spacing
       ; test_case "a change after the spacing reads at once" `Quick test_change_after_spacing_reads_at_once
       ; test_case "a deadline inside the spacing keeps its time" `Quick test_deadline_inside_spacing_keeps_its_time
+      ; test_case "a live deadline re-arms spacing" `Quick test_live_deadline_rearms_spacing
       ] ]

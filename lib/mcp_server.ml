@@ -502,6 +502,8 @@ type workspace_scope_lifetime =
   { replaced : unit Eio.Promise.t
   ; resolve_replaced : unit Eio.Promise.u
   ; model_metrics_24h_deadlines : model_metrics_24h_deadlines Atomic.t
+  ; model_metrics_24h_changes : unit Eio.Stream.t
+  ; model_metrics_24h_changes_mutex : Stdlib.Mutex.t
   }
 
 let make_workspace_scope_lifetime () =
@@ -509,6 +511,8 @@ let make_workspace_scope_lifetime () =
   { replaced; resolve_replaced
   ; model_metrics_24h_deadlines =
       Atomic.make { pending_rest = None; last_warmer_sample_at = None }
+  ; model_metrics_24h_changes = Eio.Stream.create 1
+  ; model_metrics_24h_changes_mutex = Stdlib.Mutex.create ()
   }
 ;;
 
@@ -557,15 +561,35 @@ let workspace_scope state = Atomic.get state.workspace_runtime.scope
 let workspace_config state = (workspace_scope state).config
 let workspace_scope_replaced scope = scope.lifetime.replaced
 
-let remember_model_metrics_24h_deadline scope ~at =
+let model_metrics_24h_changes scope = scope.lifetime.model_metrics_24h_changes
+
+let signal_model_metrics_24h_change scope =
+  let changes = model_metrics_24h_changes scope in
+  Stdlib.Mutex.protect scope.lifetime.model_metrics_24h_changes_mutex (fun () ->
+    if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
+;;
+
+let pending_model_metrics_24h_deadline scope =
+  (Atomic.get scope.lifetime.model_metrics_24h_deadlines).pending_rest
+;;
+
+let remember_model_metrics_24h_deadline scope ~at ~accepted_at =
   let cell = scope.lifetime.model_metrics_24h_deadlines in
   let rec remember () =
     let previous = Atomic.get cell in
-    if Option.exists (fun sampled_at -> at <= sampled_at) previous.last_warmer_sample_at
+    let sampled_past_expiry =
+      Option.exists (fun sampled_at -> at <= sampled_at) previous.last_warmer_sample_at
+    in
+    if sampled_past_expiry && at <= accepted_at
     then Warmer_sampled_past_expiry
     else if Option.exists (fun pending -> pending <= at) previous.pending_rest
-            || Atomic.compare_and_set cell previous { previous with pending_rest = Some at }
     then Awaiting_warmer
+    else if Atomic.compare_and_set cell previous { previous with pending_rest = Some at }
+    then (
+      (* The worker may already have read its next deadline, or its last
+         sample may have left it waiting only for changes. *)
+      signal_model_metrics_24h_change scope;
+      Awaiting_warmer)
     else remember ()
   in
   remember ()

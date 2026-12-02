@@ -248,7 +248,8 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
         let first_cutoff = initial_at +. 10.0 in
         let first_expiry = Float.succ first_cutoff in
         let keepalive_at = first_expiry +. Metrics.max_cached_staleness_s in
-        let second_cutoff = first_cutoff +. Metrics.max_cached_staleness_s +. 10.0 in
+        (* Leave room for the warmer's change-read spacing after the held read. *)
+        let second_cutoff = first_cutoff +. Metrics.max_cached_staleness_s +. 60.0 in
         let second_expiry = Float.succ second_cutoff in
         Eio_mock.Clock.set_time clock initial_at;
         let append trace_id cutoff =
@@ -348,6 +349,17 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
             check (float 0.) "only the read past the second expiry publishes" second_expiry
               (Eio.Stream.take notices);
             check_entries "the re-read returns an empty window" 0;
+            (* The warmer is now parked with no cost or expiry. Roll the
+               request clock back across the edge and expose the row again. *)
+            Eio_mock.Clock.set_time clock second_cutoff;
+            check_entries "clock correction exposes the row again" 1;
+            check int "the row has not yet expired again" 0 (Eio.Stream.length notices);
+            check_read second_cutoff;
+            Eio_mock.Clock.set_time clock second_expiry;
+            check_read second_expiry;
+            check (float 0.) "the rearmed edge notifies after the next crossing" second_expiry
+              (Eio.Stream.take notices);
+            check_entries "the re-read after the next crossing is empty" 0;
             check int "no extra model_metrics notice" 0 (Eio.Stream.length notices))))))
 ;;
 

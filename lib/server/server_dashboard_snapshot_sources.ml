@@ -121,16 +121,16 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       let mutex = Stdlib.Mutex.create () in
       let shell_changes = Eio.Stream.create 1
       and tools_changes = Eio.Stream.create 1
-      and telemetry_changes = Eio.Stream.create 1
-      and cost_24h_changes = Eio.Stream.create 1 in
-      let signal component =
-        let changes = match component with
-          | Shell -> shell_changes
-          | Tools -> tools_changes
-          | Telemetry -> telemetry_changes
-          | Cost_24h -> cost_24h_changes in
+      and telemetry_changes = Eio.Stream.create 1 in
+      let signal_stream changes =
         Stdlib.Mutex.protect mutex (fun () ->
           if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
+      in
+      let signal = function
+        | Shell -> signal_stream shell_changes
+        | Tools -> signal_stream tools_changes
+        | Telemetry -> signal_stream telemetry_changes
+        | Cost_24h -> Mcp_server.signal_model_metrics_24h_change scope
       in
       let enqueue_source = Commit_changes.start ~sw ~mono_clock ~publish:(function
         | Source_change.Projection_commit (Commit.Process topic) ->
@@ -230,14 +230,22 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       let cost_24h_config =
         { (worker_config "dashboard 24h cost sources" cost_24h_refresh_timeout_s) with
           change_read_spacing_s = cost_24h_change_read_spacing_s } in
-      Proactive_refresh.start_on_change_or_deadline ~sw ~clock ~changes:cost_24h_changes
+      Proactive_refresh.start_on_change_or_deadline ~sw ~clock
+        ~changes:(Mcp_server.model_metrics_24h_changes scope)
         ~config:cost_24h_config
         ~compute:(fun () ->
           Eio.Promise.await shell_settled;
           offload (fun () ->
             let observed_at = Eio.Time.now clock in
             observed_at, (!readers).cost_24h ~now:observed_at config))
-        ~next_deadline:(fun (_, obs) -> cost_24h_next_deadline ~now:(Eio.Time.now clock) obs)
+        ~next_deadline:(fun (observed_at, obs) ->
+          let deadline = cost_24h_next_deadline ~now:(Eio.Time.now clock) obs in
+          (* [on_result] follows this callback and will settle any pending
+             edge which this successful sample has already crossed. *)
+          match Mcp_server.pending_model_metrics_24h_deadline scope with
+          | Some at when not obs.read_failed && observed_at < at ->
+            Some (Option.fold ~none:at ~some:(Float.min at) deadline)
+          | Some _ | None -> deadline)
         ~on_result:(fun (observed_at, obs) -> if is_current () then (
           if obs.Server_model_metrics_stream.read_failed then raise Cost_24h_read_failed;
           let previous = !last_cost_24h in

@@ -390,6 +390,118 @@ let delivery_key_matches delivery_key (row : Store.chat_message) =
   | _ -> false
 ;;
 
+let delivery_key_operation_id = function
+  | Delivery.Operation id -> Some id
+  | Delivery.Operation_checkpoint { operation_id; _ } -> Some operation_id
+  | Delivery.Operation_native { operation_id; _ } -> Some operation_id
+  | Delivery.Fusion_run _
+  | Delivery.Workspace_message _
+  | Delivery.Connector_message _
+  | Delivery.Approval_lifecycle _
+  | Delivery.Autonomous_turn _ -> None
+;;
+
+(* Tool rows belong to one turn execution: on a coalesced batch the execution
+   leader owns them once under [Batch_bound.execution_id] rather than copying
+   them under every member's id, and on a resumed attempt
+   {!Server_keeper_operation_transcript.tool_delivery_key} writes them under
+   [Operation_checkpoint] or [Operation_native] (or records the exact key in
+   [Tool_transcript_committed]). Only tool rows are joined by these owners:
+   terminal rows (assistant / request_failure) remain bound to [operation_id]
+   so a batch leader's terminal row can never hide a missing member row. *)
+let tool_row_owners ~operation_id entries =
+  let own_ids =
+    match Delivery.Request_id.of_string operation_id with
+    | Ok request_id -> [ request_id ]
+    | Error _ -> []
+  in
+  let batch_ids, committed_keys =
+    List.fold_left
+      (fun (batch_ids, committed_keys) (entry : Journal.journaled_event) ->
+         match entry.event with
+         | Events.Batch_bound { operation_id = bound_op; execution_id } ->
+           if String.equal (Keeper_chat_operation.Operation_id.to_string bound_op) operation_id
+           then (
+             match
+               Delivery.Request_id.of_string
+                 (Keeper_chat_operation.Operation_id.to_string execution_id)
+             with
+             | Ok exec_id ->
+               let batch_ids =
+                 if List.exists (Delivery.Request_id.equal exec_id) batch_ids
+                 then batch_ids
+                 else exec_id :: batch_ids
+               in
+               batch_ids, committed_keys
+             | Error _ -> batch_ids, committed_keys)
+           else batch_ids, committed_keys
+         | Events.Tool_transcript_committed { delivery_key; _ } ->
+           let committed_keys =
+             if List.exists (Delivery.delivery_key_equal delivery_key) committed_keys
+             then committed_keys
+             else delivery_key :: committed_keys
+           in
+           batch_ids, committed_keys
+         | Keeper_chat_events.Tool_result_ready _
+         | Keeper_chat_events.Text_message_end
+         | Keeper_chat_events.Agent_core_stream_connected
+         | Keeper_chat_events.Agent_core_stream_ping
+         | Keeper_chat_events.Run_started _
+         | Keeper_chat_events.Text_message_start _
+         | Keeper_chat_events.Text_delta _
+         | Keeper_chat_events.External_effect_completed _
+         | Keeper_chat_events.Run_finished _
+         | Keeper_chat_events.Event_error _
+         | Keeper_chat_events.Reply_details _
+         | Keeper_chat_events.Continuation_checkpoint _
+         | Keeper_chat_events.Provider_retry_observed _
+         | Keeper_chat_events.Agent_core_runtime_attempt_started _
+         | Keeper_chat_events.Agent_core_stream_message_start _
+         | Keeper_chat_events.Agent_core_stream_message_delta _
+         | Keeper_chat_events.Agent_core_stream_message_stop _
+         | Keeper_chat_events.Agent_core_content_block_start _
+         | Keeper_chat_events.Agent_core_content_block_stop _
+         | Keeper_chat_events.Model_content_activity _
+         | Keeper_chat_events.Agent_core_thinking_delta _
+         | Keeper_chat_events.Agent_core_thinking_snapshot _
+         | Keeper_chat_events.Agent_core_thinking_signature_delta _
+         | Keeper_chat_events.Agent_core_media_delta _
+         | Keeper_chat_events.Agent_core_stream_protocol_error _
+         | Keeper_chat_events.Tool_call_start _
+         | Keeper_chat_events.Tool_call_admitted _
+         | Keeper_chat_events.Tool_call_args _
+         | Keeper_chat_events.Tool_call_args_snapshot _
+         | Keeper_chat_events.Tool_call_end _
+         | Keeper_chat_events.Native_tool_start _
+         | Keeper_chat_events.Native_tool_end (_, _)
+         | Keeper_chat_events.Native_tool_progress (_, _)
+         | Keeper_chat_events.Tool_approval_requested _
+         | Keeper_chat_events.Tool_approval_settled _
+         | Keeper_chat_events.Link_block _
+         | Keeper_chat_events.Attachment_emitted _
+         | Keeper_chat_events.Image_block _
+         | Keeper_chat_events.Status_block _
+         | Keeper_chat_events.Audio_block _
+         | Keeper_chat_events.Tool_context_block _ -> batch_ids, committed_keys)
+      ([], [])
+      entries
+  in
+  own_ids @ batch_ids, committed_keys
+;;
+
+let tool_row_matches ~tool_owner_ids ~committed_tool_keys (row : Store.chat_message) =
+  Store.Role.equal row.role Store.Role.Tool
+  &&
+  match row.delivery_provenance with
+  | None -> false
+  | Some provenance ->
+    List.exists (Delivery.delivery_key_equal provenance.delivery_key) committed_tool_keys
+    ||
+    (match delivery_key_operation_id provenance.delivery_key with
+     | Some row_op_id -> List.exists (Delivery.Request_id.equal row_op_id) tool_owner_ids
+     | None -> false)
+;;
+
 let dedupe_by_id rows =
   let rec loop seen acc = function
     | [] -> List.rev acc
@@ -401,9 +513,10 @@ let dedupe_by_id rows =
 
 (* Join the store rows that belong to this operation: the transcript join on
    [turn_ref] (user + assistant), any row carrying the operation's delivery
-   key or [turn_ref] directly (tool rows), and the in-window key-less
-   assistant rows so [compare] can apply the surface-post exclusion on the
-   exact same window. *)
+   key or [turn_ref] directly, tool rows owned by this operation, its bound
+   batch execution ([Batch_bound.execution_id]), or its resumed continuation
+   keys, and the in-window key-less assistant rows so [compare] can apply the
+   surface-post exclusion on the exact same window. *)
 let join_rows ~operation_id entries all =
   let turn_ref =
     Option.map
@@ -411,6 +524,7 @@ let join_rows ~operation_id entries all =
       (last_reply_details entries)
   in
   let delivery_key = operation_delivery_key operation_id in
+  let tool_owner_ids, committed_tool_keys = tool_row_owners ~operation_id entries in
   let transcript_rows =
     match turn_ref with
     | Some turn_ref ->
@@ -420,7 +534,10 @@ let join_rows ~operation_id entries all =
   in
   let key_or_ref_rows =
     List.filter
-      (fun row -> turn_ref_matches turn_ref row || delivery_key_matches delivery_key row)
+      (fun row ->
+         turn_ref_matches turn_ref row
+         || delivery_key_matches delivery_key row
+         || tool_row_matches ~tool_owner_ids ~committed_tool_keys row)
       all
   in
   let window_rows =

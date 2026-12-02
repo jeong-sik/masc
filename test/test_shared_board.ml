@@ -632,6 +632,41 @@ let test_a_posts_status_does_not_depend_on_its_comments_source () =
     (status_of (post_answer chosen ~post_id))
 ;;
 
+(* A row of the posts file that does not decode leaves the posts source
+   incomplete once it is read again; the posts that did decode stay in memory. *)
+let break_posts_source () =
+  let store = Board.global () in
+  Out_channel.with_open_gen
+    [ Open_wronly; Open_append; Open_creat; Open_binary ]
+    0o600
+    (Board.persist_path store)
+    (fun channel -> Out_channel.output_string channel "{not json\n");
+  check
+    bool
+    "the posts source is refused"
+    true
+    (Result.is_error (Masc_board_handlers.Board_votes_json.load_persisted_posts store))
+;;
+
+(* With a posts source that did not load whole the Board cannot say that a post
+   is absent, and the route does not serve a post it did load: every id that is
+   an id answers 503, the same for a chosen post, a post that was not chosen and
+   an id nobody wrote. An id that is not an id is refused before the source is
+   asked. *)
+let test_a_posts_source_that_did_not_read_whole_answers_503_for_every_id () =
+  let fixture = make_fixture () in
+  let post_id = id_of fixture.public_open in
+  break_posts_source ();
+  List.iter
+    (fun (label, id) -> check int label 503 (status_of (post_answer chosen ~post_id:id)))
+    [ "a chosen post that is in memory", post_id
+    ; "a post that was not chosen", id_of fixture.public_closed
+    ; "a Direct post in a chosen hearth", id_of fixture.direct_open
+    ; "an id nobody wrote", "p-nobody"
+    ];
+  check int "an id that is not an id" 404 (status_of (post_answer chosen ~post_id:"..%2Fescape"))
+;;
+
 let test_comments_carry_only_the_listed_columns_and_page () =
   let fixture = make_fixture () in
   let post_id = id_of fixture.public_open in
@@ -831,6 +866,8 @@ let () =
             (with_board test_a_thread_is_observed_in_one_read)
         ; test_case "a post's status does not depend on its comments source" `Quick
             (with_board test_a_posts_status_does_not_depend_on_its_comments_source)
+        ; test_case "a posts source that did not read whole answers 503 for every id" `Quick
+            (with_board test_a_posts_source_that_did_not_read_whole_answers_503_for_every_id)
         ; test_case "comments carry only the listed columns and page" `Quick
             (with_board test_comments_carry_only_the_listed_columns_and_page)
         ; test_case "a record lists the attachments the bytes route serves" `Quick

@@ -298,7 +298,12 @@ let test_a_wiki_that_cannot_be_listed_matters_only_without_a_board_reference bas
     (pair int (option string))
     "only the wiki could point at it"
     (503, None)
-    (status chosen ~base_path unlisted.id)
+    (status chosen ~base_path unlisted.id);
+  unreadable
+    "an id the store never held answers the same as one it holds"
+    chosen
+    ~base_path
+    ("att_" ^ String.make 64 'b')
 ;;
 
 let test_a_board_that_does_not_read_whole base_path =
@@ -338,10 +343,13 @@ let test_a_chosen_page_that_does_not_read base_path =
   write_wiki_page ~base_path "chosen-page" ~media:on_page;
   found "the page embeds it" chosen ~base_path on_page;
   refused "every chosen page reads" chosen ~base_path unlisted.id;
+  let never_held = "att_" ^ String.make 64 'b' in
+  refused "an id the store never held, every chosen page reading" chosen ~base_path never_held;
   Out_channel.with_open_bin (Tool_wiki.page_path ~base_path "chosen-page") (fun channel ->
     Out_channel.output_string channel "no header at all\n");
   unreadable "only the page that does not read embeds it" chosen ~base_path on_page.id;
   unreadable "that page could embed it" chosen ~base_path unlisted.id;
+  unreadable "that page could embed an id the store never held" chosen ~base_path never_held;
   found "a post lists it" chosen ~base_path on_post
 ;;
 

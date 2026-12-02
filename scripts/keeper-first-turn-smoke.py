@@ -738,8 +738,11 @@ def run(args):
             home.mkdir()
             if ssh:
                 (home / '.ssh').mkdir(mode=0o700)
-            env = {k: v for k, v in os.environ.items()
-                   if k in ('PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG')}
+            allowed_env = {'PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST',
+                           'DOCKER_CONTEXT', 'DOCKER_CONFIG'}
+            if ssh:
+                allowed_env.add('MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB')
+            env = {k: v for k, v in os.environ.items() if k in allowed_env}
             env.pop('DOCKER_CONTEXT', None)
             env.pop('DOCKER_CONFIG', None)
             if docker_host:

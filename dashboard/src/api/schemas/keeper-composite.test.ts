@@ -22,9 +22,7 @@ const VALID_SNAPSHOT = {
   turn_phase: 'idle',
   decision: { stage: 'undecided' },
   runtime: { state: 'idle' },
-  measurement: { captured: true },
   invariants: {
-    event_priority_monotone: true,
     phase_derivation_agreement: true,
   },
   fsm_guard_violations: 0,
@@ -52,7 +50,6 @@ describe('parseKeeperCompositeSnapshot', () => {
     expect(result.recommended_actions).toEqual([])
     expect(result.fsm_guard_violations).toBe(0)
     expect(result.invariants).toEqual({
-      event_priority_monotone: true,
       phase_derivation_agreement: true,
     })
   })
@@ -96,11 +93,11 @@ describe('parseKeeperCompositeSnapshot', () => {
   })
 
   // Every phase string the backend can emit, per
-  // `Keeper_state_machine.phase_to_string` (8 ctors, lowercase
+  // `Keeper_state_machine.phase_to_string` (7 ctors, lowercase
   // snake_case). The schema must round-trip each one verbatim.
   it('round-trips every phase the backend can emit', () => {
     for (const phase of [
-      'offline', 'running', 'failing',
+      'offline', 'running',
       'draining', 'paused', 'stopped', 'crashed',
       'restarting',
     ]) {
@@ -406,20 +403,6 @@ describe('parseKeeperCompositeSnapshot', () => {
     ])
     expect(result.secret_projection?.env_names).toEqual(['GH_TOKEN'])
     expect(JSON.stringify(result.secret_projection)).not.toContain('ghs_')
-  })
-
-  it('parses snapshot with measurement context actions', () => {
-    const result = parseKeeperCompositeSnapshot({
-      ...VALID_SNAPSHOT,
-      measurement: {
-        captured: true,
-        context_actions: {
-          handoff: false,
-        },
-      },
-    })
-    expect(result.measurement.context_actions).toBeDefined()
-    expect(result.measurement.context_actions!.handoff).toBe(false)
   })
 
   it('throws CompositeSchemaDriftError for missing required field', () => {

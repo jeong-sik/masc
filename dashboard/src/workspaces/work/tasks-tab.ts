@@ -63,12 +63,11 @@ import {
 import {
   asNonEmptyString,
   asSafeInt,
-  asString,
-  asStringArray,
   callMcpToolViaCore,
   checkTaskGoalLinkable,
   computeTaskFilterCounts,
   decodeGoalItem,
+  decodeVerificationRequestItem,
   decodeTaskItem,
   filterTasksByChip,
   isRecord,
@@ -222,23 +221,9 @@ function decodeTaskVerifications(raw: unknown, expectedTaskId: string): TaskVeri
     throw new Error('응답에 검증 이력이 없습니다')
   }
   const rows: VerificationRequestItem[] = []
-  for (const r of raw.requests) {
-    if (!isRecord(r)) continue
-    const requestId = asNonEmptyString(r.request_id)
-    const taskId = asNonEmptyString(r.task_id)
-    if (!requestId || taskId !== expectedTaskId) continue
-    const obs = isRecord(r.review_observation) ? r.review_observation : null
-    rows.push({
-      requestId,
-      taskId,
-      taskTitle: asString(r.task_title, taskId),
-      submittedBy: asString(r.submitted_by, 'unknown'),
-      createdAt: typeof r.created_at === 'string' || typeof r.created_at === 'number' ? r.created_at : null,
-      completionContract: asStringArray(r.completion_contract),
-      submittedEvidence: asStringArray(r.submitted_evidence),
-      reviewState: obs ? asNonEmptyString(obs.state) : null,
-      reviewDetail: obs ? asNonEmptyString(obs.detail) : null,
-    })
+  for (const row of raw.requests) {
+    const item = decodeVerificationRequestItem(row)
+    if (item?.taskId === expectedTaskId) rows.push(item)
   }
   return { rows, coverage: decodeVerificationCoverage(raw), malformedRows: raw.requests.length - rows.length }
 }

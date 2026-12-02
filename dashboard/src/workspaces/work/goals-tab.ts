@@ -22,6 +22,7 @@ import { formatObserved, resourceCache, type FetchReason, type Observed } from '
 import { apiGet, apiMutate } from '../../core/transport'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { TimeAgo } from '../../components/common/time-ago'
+import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
@@ -34,12 +35,11 @@ import {
   GOAL_PHASES,
   asNonEmptyString,
   asSafeInt,
-  asString,
-  asStringArray,
   availableGoalActions,
   callMcpToolViaCore,
   decodeGoalConfirmation,
   decodeGoalItem,
+  decodeVerificationRequestItem,
   goalActivitySourceLabel,
   goalPhaseLabel,
   goalPhaseTone,
@@ -153,23 +153,9 @@ function decodeVerificationList(raw: unknown): VerificationListRead {
   if (raw.backlog_error != null) throw new Error(asNonEmptyString(raw.backlog_error) ?? '태스크 대기열을 읽지 못했습니다.')
   if (!Array.isArray(raw.requests)) throw new Error('응답에서 검증 목록을 확인할 수 없습니다.')
   const items: VerificationRequestItem[] = []
-  for (const r of raw.requests) {
-    if (!isRecord(r)) continue
-    const requestId = asNonEmptyString(r.request_id)
-    const taskId = asNonEmptyString(r.task_id)
-    if (!requestId || !taskId) continue
-    const obs = isRecord(r.review_observation) ? r.review_observation : null
-    items.push({
-      requestId,
-      taskId,
-      taskTitle: asString(r.task_title, taskId),
-      submittedBy: asString(r.submitted_by, 'unknown'),
-      createdAt: typeof r.created_at === 'string' || typeof r.created_at === 'number' ? r.created_at : null,
-      completionContract: asStringArray(r.completion_contract),
-      submittedEvidence: asStringArray(r.submitted_evidence),
-      reviewState: obs ? asNonEmptyString(obs.state) : null,
-      reviewDetail: obs ? asNonEmptyString(obs.detail) : null,
-    })
+  for (const row of raw.requests) {
+    const item = decodeVerificationRequestItem(row)
+    if (item) items.push(item)
   }
   return {
     rows: items,
@@ -1272,14 +1258,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                             ? '마지막 관측 · 검토 중' : req.reviewState}</span>`}
                       </div>
                       ${req.reviewDetail && html`<div class="wk-muted-sm">${req.reviewDetail}</div>`}
-                      ${req.submittedEvidence.length > 0 && html`
-                        <div class="wk-muted-sm">
-                          증거
-                          <ul>${req.submittedEvidence.map((evidence, index) => html`
-                            <li key=${index}><${MarkdownContent} text=${evidence} /></li>
-                          `)}</ul>
-                        </div>
-                      `}
+                      <${VerificationSubmission} request=${req} />
                       ${canAdminGoal
                         ? html`
                             <input

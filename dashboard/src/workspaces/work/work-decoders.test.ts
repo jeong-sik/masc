@@ -6,7 +6,7 @@ import {
   gatePhaseLabel,
   toolApprovalTimeoutText,
 } from './inbox-tab'
-import { decodeGoalItem, decodeTaskItem, toolApprovalTimeout } from './types'
+import { decodeGoalItem, decodeTaskItem, decodeVerificationRequestItem, toolApprovalTimeout } from './types'
 
 const goalRow = (extra: Record<string, unknown>) => ({
   id: 'g1',
@@ -20,6 +20,36 @@ function decodeGoal(extra: Record<string, unknown>) {
   if (!res.ok) throw new Error(res.error)
   return res.value
 }
+
+describe('Work › submitted Task verification evidence', () => {
+  const request = { request_id: 'verification-1', task_id: 'task-1' }
+
+  it('preserves complete lists and distinguishes an omitted list from a malformed list', () => {
+    const observation = decodeVerificationRequestItem({ ...request, submitted_evidence: [], required_artifacts: ['one', 2] })!
+    expect(observation.completionContract).toEqual({ kind: 'unreported' })
+    expect(observation.requiredArtifacts.kind).toBe('unavailable')
+    expect(observation.submittedEvidence).toEqual({ kind: 'reported', lines: [] })
+  })
+
+  it('keeps a confirmed empty evidence list when the artifact projection alone failed', () => {
+    const observation = decodeVerificationRequestItem({ ...request,
+      required_artifacts: [], required_artifacts_error: 'unreadable',
+      submitted_evidence: [], submitted_evidence_error: null, evidence_projection_error: 'unreadable',
+    })!
+    expect(observation.requiredArtifacts).toEqual({ kind: 'unavailable', reason: 'unreadable' })
+    expect(observation.submittedEvidence).toEqual({ kind: 'reported', lines: [] })
+    expect(observation.evidenceProjectionError).toBeNull()
+  })
+
+  it('keeps known evidence and leaves indeterminate empty fields unknown on aggregate-only responses', () => {
+    const observation = decodeVerificationRequestItem({ ...request,
+      required_artifacts: [], submitted_evidence: ['artifact:report.txt'], evidence_projection_error: 'unreadable',
+    })!
+    expect(observation.requiredArtifacts).toEqual({ kind: 'unavailable', reason: null })
+    expect(observation.submittedEvidence).toEqual({ kind: 'reported', lines: ['artifact:report.txt'] })
+    expect(observation.evidenceProjectionError).toBe('unreadable')
+  })
+})
 
 describe('Work › Goals tree fields', () => {
   it('reads pending approvals and how long the goal has been idle', () => {

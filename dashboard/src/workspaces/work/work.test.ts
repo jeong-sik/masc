@@ -391,9 +391,18 @@ describe('workspaces/work', () => {
         })
       }
       if (url.startsWith('/api/v1/verification/requests')) {
-        // Contains ONLY an unrelated task verification — must NOT leak into goal-1!
         return jsonResponse({
           requests: [
+            {
+              request_id: 'vr-goal-task',
+              task_id: 'task-42',
+              completion_contract: ['Reopen the saved report'],
+              required_artifacts: ['report.pdf'],
+              submitted_evidence: [],
+              required_artifacts_error: null,
+              submitted_evidence_error: 'Submitted snapshot is unreadable',
+              evidence_projection_error: 'Submitted snapshot is unreadable',
+            },
             {
               request_id: 'vr-unrelated-999',
               task_id: 'other-task-999',
@@ -452,6 +461,11 @@ describe('workspaces/work', () => {
     // Unrelated verification MUST NOT appear under goal-1
     expect(container.textContent).not.toContain('Unrelated Goal Task')
     expect(container.textContent).not.toContain('vr-unrelated-999')
+    const submissions = container.querySelector('[aria-label="연결 태스크 검증 판정"]')!
+    expect(submissions.textContent).toContain('Reopen the saved report')
+    expect(submissions.textContent).toContain('report.pdf')
+    expect(submissions.textContent).toContain('Submitted snapshot is unreadable')
+    expect(submissions.textContent).not.toContain('제출된 근거 없음')
 
     const tla = container.querySelector('.tla')
     expect(tla).not.toBeNull()

@@ -82,17 +82,10 @@ let invoke_unguarded ~base_path ~principal ~(tool : Msx_tool.t) ~arguments =
     | Operator | Anonymous -> Lane_addon_call_context.actor_label principal in
   let name = Msx_tool.name tool in
   let start_time = Tool_timing.start () in
-  let asks_for_pixels = match arguments with
-    | `Assoc fields -> List.mem_assoc "pixel_response" fields || List.mem_assoc "known_pixels" fields
-    | _ -> false in
   match tool with
   | Msx_tool.Screen -> screen ~tool_name:name ~start_time ~arguments
   | Msx_tool.Step when Tool_args.get_bool arguments "include_frame" false ->
     response (Msx_worker_frame.step ~arguments)
-  | Msx_tool.Step when asks_for_pixels ->
-    response (Tool_result.make_err ~tool_name:name ~start_time
-      ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect
-      "pixel_response and known_pixels require include_frame=true")
   | Msx_tool.(Load | Eject | Save | Restore | Export_disk | Change_disk | Meta | Checkpoint_info
              | Press | Step | Step_until_change | Peek | Ram_diff) ->
     let events = ref [] in

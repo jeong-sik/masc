@@ -456,6 +456,19 @@ let transfer_storage_unavailable =
   json_error ~status:`Service_unavailable ~code:"draft_unavailable"
     "Shared draft storage is unavailable."
 
+let transfer_artifact_error_response error =
+  let json, status =
+    Server_routes_http_routes_published_artifacts.public_error_response error
+  in
+  { status; json }
+
+let transfer_open_error_response = function
+  | Store.Open_unavailable _ -> transfer_storage_unavailable
+  | Store.Open_artifact_error error -> transfer_artifact_error_response error
+  | ( Store.Open_invalid _ | Store.Html_publication | Store.Open_publication_moved _
+    | Store.Unsupported_markdown _ | Store.Open_parse_error _
+    | Store.Open_commit_uncertain ) as error -> open_error_response error
+
 let renderer_refusal_response refusal =
   let public, message =
     match refusal with
@@ -1004,13 +1017,13 @@ let import_draft
                             Published_artifact_store.publish ~base_path
                               ~author:actor pub_req
                           with
-                          | Error err -> Error (artifact_error_response err)
+                          | Error err -> Error (transfer_artifact_error_response err)
                           | Ok (art, pub_rev) ->
                             (match
                                Store.open_draft ~is_keeper ~base_path ~actor
                                  ~artifact_id:art.id ~revision:pub_rev.revision ()
                              with
-                             | Error err -> Error (open_error_response err)
+                             | Error err -> Error (transfer_open_error_response err)
                              | Ok view -> Ok (art, pub_rev, view)))
                       in
                       (match created with

@@ -706,7 +706,51 @@ let test_import_route_docx_pdf_and_normalization () =
   in
   Alcotest.(check bool) "empty pdf returns 422" true (empty_pdf.status = `Code 422);
   Alcotest.(check string) "empty pdf code" "empty_document"
-    (member "code" empty_pdf.json |> text)
+    (member "code" empty_pdf.json |> text);
+  let check_store_failure dirname ~code ~message =
+    let directory = Filename.concat (Workspace.masc_dir config) dirname in
+    let saved = directory ^ ".saved" in
+    Unix.rename directory saved;
+    Fun.protect
+      ~finally:(fun () ->
+        if Sys.file_exists directory then Sys.remove directory;
+        Unix.rename saved directory)
+      (fun () ->
+        Out_channel.with_open_bin directory (fun _ -> ());
+        let response =
+          Routes.import_draft
+            ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "Imported text" ])
+            ~is_keeper ~config ~actor:"operator"
+            ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+        in
+        Alcotest.(check bool) "import store failure returns 503" true
+          (response.status = `Service_unavailable);
+        Alcotest.(check string) "import store code" code
+          (member "code" response.json |> text);
+        Alcotest.(check string) "import store message" message
+          (member "error" response.json |> text))
+  in
+  check_store_failure Published_artifact_store.dirname
+    ~code:"artifact_unavailable" ~message:"artifact store unavailable";
+  check_store_failure Artifact_draft_store.dirname
+    ~code:"draft_unavailable" ~message:"Shared draft storage is unavailable.";
+  let id = "artifact-" ^ String.make 32 'a' in
+  let revision = 3 in
+  let json, status =
+    Server_routes_http_routes_published_artifacts.public_error_response
+      (Published_artifact_store.Commit_uncertain
+         { id; revision; message = "synthetic publication diagnostic" })
+  in
+  Alcotest.(check bool) "uncertain publication returns 503" true
+    (status = `Service_unavailable);
+  Alcotest.(check (pair string string)) "uncertain publication code and message"
+    ("artifact_commit_uncertain", "artifact store unavailable")
+    (member "code" json |> text, member "error" json |> text);
+  Alcotest.(check (pair string int)) "uncertain publication identity" (id, revision)
+    (member "id" json |> text, member "revision" json |> int_of);
+  Alcotest.(check (pair string string)) "uncertain publication recovery"
+    (Published_artifact.url ~revision id, "Read this artifact before retrying publication.")
+    (member "url" json |> text, member "recovery" json |> text)
 
 let test_stale_open_conflict_and_uninitialized_mention_isolation () =
   Eio_main.run @@ fun env ->

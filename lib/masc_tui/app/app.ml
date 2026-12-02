@@ -541,7 +541,7 @@ let msg_pace = function
   | Msg.Key_event _ | Msg.Paste_text _ | Msg.Mouse_event _
   | Msg.Terminal_focus _ | Msg.Resize _
   | Msg.Chat_stream_chunk _ | Msg.Chat_stream_done _
-  | Msg.Memory_diagram_rendered _
+  | Msg.Memory_diagram_progressed _ | Msg.Memory_diagram_rendered _
   | Msg.Attachment_uploaded _ | Msg.Inspector_image_fetched _ ->
       Frame_scheduler.Pace_interactive
   | Msg.Boot | Msg.Tick _ | Msg.Server_health_result _
@@ -782,7 +782,16 @@ let visible_harness_or_keeper_progress_interval (m : Model.t) =
     else None
 
 let visible_progress_interval (m : Model.t) =
-  if
+  let diagram_is_rendering =
+    match Memory_diagram.active_diagram m with
+    | Some { render = Knowledge_store.Diagram_rendering _; _ } -> true
+    | Some { render = Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _); _ }
+    | None -> false
+  in
+  if diagram_is_rendering && Option.is_none m.nav.overlay
+     && not (Model.is_too_small_viewport m.viewport)
+  then Some progress_elapsed_interval_ns
+  else if
     Nav.equal_workspace m.nav.workspace Nav.Infra
     && Option.is_none m.nav.overlay
     && Option.is_none (Model.active_inspector m)
@@ -1459,6 +1468,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             | Msg.Chat_stream_chunk _
             | Msg.Chat_stream_done _
             | Msg.Chat_stream_decode_warning _
+            | Msg.Memory_diagram_progressed _
             | Msg.Memory_diagram_rendered _
             | Msg.Voice_event _
             | Msg.Stream_gap _

@@ -34,6 +34,20 @@ test('protocol request confirms the renderer on success and on rendering failure
   assert.ok(bad.stderr.length > 0);
 });
 
+test('opted-in progress frames precede the existing PNG payload and stop on error', () => {
+  const good = invoke({ ...request, protocol: 2, progress: true });
+  assert.equal(good.status, 0);
+  const frames = Buffer.from([0, 1, 0, 2, 0, 3]);
+  assert.deepEqual(good.stdout.subarray(0, receipt.length + frames.length), Buffer.concat([receipt, frames]));
+  assert.deepEqual([...good.stdout.subarray(receipt.length + frames.length, receipt.length + frames.length + 8)],
+    [137, 80, 78, 71, 13, 10, 26, 10]);
+
+  const bad = invoke({ ...request, protocol: 2, progress: true, source: '<broken>' });
+  assert.equal(bad.status, 1);
+  assert.deepEqual(bad.stdout, Buffer.concat([receipt, Buffer.from([0, 1])]));
+  assert.ok(bad.stderr.length > 0);
+});
+
 test('unknown protocol versions do not produce an image or a receipt', () => {
   for (const protocol of [0, 1, '2', null]) {
     const child = invoke({ ...request, protocol });

@@ -273,7 +273,7 @@ let render_full_reading ~grid ~(rect : Rect.t) ~(theme : Theme.t)
 let active_diagram_body_rect = Memory_diagram.active_diagram_body_rect
 
 let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(lang : Say.lang) ~(diagram : Knowledge_store.memory_diagram_state) =
+    ~(lang : Say.lang) ~now ~(diagram : Knowledge_store.memory_diagram_state) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
@@ -400,10 +400,23 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
           | Some n when not (String.equal (String.trim n) "") -> draw_note n
           | Some _ | None -> ());
           draw_text_lines lines
-      | Knowledge_store.Diagram_rendering ->
+      | Knowledge_store.Diagram_rendering { phase; started_at } ->
+          let stage = match phase with
+            | Knowledge_store.Preparing_diagram ->
+                say lang ~ko:"다이어그램 준비 중" ~en:"Preparing diagram"
+            | Starting_renderer ->
+                say lang ~ko:"Pele 시작 중" ~en:"Starting Pele"
+            | Preparing_image ->
+                say lang ~ko:"이미지 원본 준비 중" ~en:"Preparing image source"
+            | Loading_fonts ->
+                say lang ~ko:"SVG와 글꼴 읽는 중" ~en:"Reading SVG and fonts"
+            | Rasterizing ->
+                say lang ~ko:"PNG 생성 중" ~en:"Creating PNG"
+          in
+          let elapsed = Float.max 0.0 (Clock.Mono.seconds_since now ~since:started_at) in
           let msg =
-            Glyph.to_utf8 Glyph.Transport_reconnecting ^ " "
-            ^ say lang ~ko:"다이어그램 렌더링 중..." ~en:"Rendering diagram..."
+            Printf.sprintf "%s %s · %.0f%s" (Glyph.to_utf8 Glyph.Transport_reconnecting)
+              stage (Float.floor elapsed) (say lang ~ko:"초" ~en:"s")
           in
           ignore
             (put_clipped ~grid ~clip:body_rect ~x:body_rect.x ~y:body_rect.y
@@ -1577,7 +1590,8 @@ let render_keeper_memory ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     | Some diagram
       when Knowledge_store.memory_diagram_matches_scope
              ~keeper_opt:(Some keeper) diagram ->
-        render_memory_diagram ~grid ~rect ~theme ~lang ~diagram
+        render_memory_diagram ~grid ~rect ~theme ~lang
+          ~now:model.freshness.last_mono ~diagram
     | Some _ | None -> (
         match k.memory_reading with
         | Some entry
@@ -1610,7 +1624,7 @@ let render_keeper_memory ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             end)
 
 let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(lang : Say.lang) ~now_unix ~(k : Knowledge_store.t) ~focused ~diff_scroll
+    ~(lang : Say.lang) ~now ~now_unix ~(k : Knowledge_store.t) ~focused ~diff_scroll
     =
   if Rect.is_empty rect then ()
   else
@@ -1619,7 +1633,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     | Some diagram
       when Knowledge_store.memory_diagram_matches_scope ~keeper_opt:None diagram
       ->
-        render_memory_diagram ~grid ~rect ~theme ~lang ~diagram
+        render_memory_diagram ~grid ~rect ~theme ~lang ~now ~diagram
     | Some _ | None -> (
     match k.memory_reading with
     | Some entry

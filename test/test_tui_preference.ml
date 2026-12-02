@@ -137,7 +137,7 @@ let full_runtime_toml =
    [tui]\nopening = \"last\"\nlast_chat_keeper = \"analyst\"\ntheme = \"monokai\"\nlanguage = \"en\"\n\
    board_sort = \"discussed\"\ncandle = \"dotted\"\nreduce_motion = true\nlift_colours = false\n\
    table_frame = true\nhints_visible = false\nhelp_hint_shown = true\ncoalesce_queued_input = true\n\
-   user_input_priority_next = true\nmidi_soundfont = \"/sf2/a.sf2\"\naudio_input_device = \"  mic  \"\n\n\
+   user_input_priority_next = true\nmidi_soundfont = \"/sf2/a.sf2\"\naudio_input_device = \"  mic  \"\npele_timeout_s = 22.5\n\n\
    [voice.stt]\ndefault_model = \"scribe_v1\"\nsend_on_stop = true\n\n\
    [[voice.stt.endpoints]]\nid = \"eleven\"\nkind = \"elevenlabs_direct\"\n"
 
@@ -146,6 +146,7 @@ let test_settings_read_as_the_terminal_read_them () =
   check bool "an absent file opens on the overview" true (absent.opening = Ok P.Overview);
   check bool "an absent file has no last chat" true (absent.last_chat_keeper = Ok None);
   check (option string) "an absent file has no theme" None absent.theme;
+  check (option (float 0.0)) "an absent timeout has no override" None absent.pele_timeout_s;
   let unreadable = P.settings_of_reading (Error "denied") in
   check bool "an unreadable file opens on the overview" true (unreadable.opening = Ok P.Overview);
   check bool "an unreadable file does not pass for no history" true
@@ -165,8 +166,23 @@ let test_settings_read_as_the_terminal_read_them () =
   check (option bool) "hints" (Some false) full.hints_visible;
   check (option bool) "send on stop through the voice section" (Some true) full.send_on_stop;
   check (option string) "a stored device is trimmed" (Some "mic") full.audio_input_device;
+  check (option (float 0.0)) "a fractional Pele deadline is read in seconds"
+    (Some 22.5) full.pele_timeout_s;
   check (option string) "a blank device is no pick" None
     (P.settings_of_reading (Ok (Some "[tui]\naudio_input_device = \"  \"\n"))).audio_input_device
+
+let test_pele_timeout_toml_values () =
+  List.iter
+    (fun (text, expected) ->
+       let settings = P.settings_of_reading (Ok (Some ("[tui]\npele_timeout_s = " ^ text ^ "\n"))) in
+       check (option (float 0.0)) text expected settings.pele_timeout_s)
+    [ "0", Some 0.0
+    ; "45", Some 45.0
+    ; "-1", None
+    ; "inf", None
+    ; "nan", None
+    ; "\"45\"", None
+    ]
 
 let contains ~sub text =
   let n = String.length sub in
@@ -205,6 +221,10 @@ let test_settings_travel_without_the_rest_of_the_file () =
        (`Assoc (("schema", `String "other/v1") :: List.remove_assoc "schema" fields));
      refused "a theme that is not a string"
        (`Assoc (("theme", `Int 1) :: List.remove_assoc "theme" fields));
+     refused "a negative Pele timeout"
+       (`Assoc (("pele_timeout_s", `Int (-1)) :: List.remove_assoc "pele_timeout_s" fields));
+     refused "a non-finite Pele timeout"
+       (`Assoc (("pele_timeout_s", `Float Float.infinity) :: List.remove_assoc "pele_timeout_s" fields));
      let reordered =
        `Assoc
          (("opening", `Assoc [ "keeper", `String "analyst"; "mode", `String "last" ])
@@ -229,6 +249,8 @@ let () =
     ; ( "settings"
       , [ test_case "settings read as the terminal read them" `Quick
             test_settings_read_as_the_terminal_read_them
+        ; test_case "only finite nonnegative Pele timeouts are accepted" `Quick
+            test_pele_timeout_toml_values
         ; test_case "settings travel without the rest of the file" `Quick
             test_settings_travel_without_the_rest_of_the_file
         ] )

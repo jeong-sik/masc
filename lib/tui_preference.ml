@@ -22,6 +22,7 @@ module Key = struct
     | User_input_priority_next
     | Midi_soundfont
     | Audio_input_device
+    | Pele_timeout_s
 
   let name = function
     | Opening -> "opening"
@@ -40,6 +41,7 @@ module Key = struct
     | User_input_priority_next -> "user_input_priority_next"
     | Midi_soundfont -> "midi_soundfont"
     | Audio_input_device -> "audio_input_device"
+    | Pele_timeout_s -> "pele_timeout_s"
 
   let doc_path key = table ^ "." ^ name key
 end
@@ -318,6 +320,7 @@ type settings =
   ; user_input_priority_next : bool option
   ; midi_soundfont : string option
   ; audio_input_device : string option
+  ; pele_timeout_s : float option
   }
 
 let string_of_doc doc key = Keeper_toml_loader.toml_string_opt doc (Key.doc_path key)
@@ -328,6 +331,13 @@ let bool_of_doc doc key = Keeper_toml_loader.toml_bool_opt doc (Key.doc_path key
 let audio_input_device_of_doc doc =
   match string_of_doc doc Key.Audio_input_device with
   | Some device when not (String.equal (String.trim device) "") -> Some (String.trim device)
+  | Some _ | None -> None
+
+let valid_pele_timeout seconds = Float.is_finite seconds && seconds >= 0.0
+
+let pele_timeout_of_doc doc =
+  match Keeper_toml_loader.toml_float_opt doc (Key.doc_path Key.Pele_timeout_s) with
+  | Some seconds when valid_pele_timeout seconds -> Some seconds
   | Some _ | None -> None
 
 (* [voice.stt].send_on_stop, read through the parser that owns the [voice]
@@ -389,6 +399,7 @@ let settings_of_reading reading =
   ; user_input_priority_next = read (fun doc -> bool_of_doc doc Key.User_input_priority_next)
   ; midi_soundfont = read (fun doc -> string_of_doc doc Key.Midi_soundfont)
   ; audio_input_device = read audio_input_device_of_doc
+  ; pele_timeout_s = read pele_timeout_of_doc
   }
 
 let read_settings ~path =
@@ -454,6 +465,8 @@ let settings_fields settings =
     ; Key.name Key.User_input_priority_next, bool_option settings.user_input_priority_next
     ; Key.name Key.Midi_soundfont, string_option settings.midi_soundfont
     ; Key.name Key.Audio_input_device, string_option settings.audio_input_device
+    ; Key.name Key.Pele_timeout_s,
+      Option.fold ~none:`Null ~some:(fun seconds -> `Float seconds) settings.pele_timeout_s
     ]
 
 let settings_to_yojson settings = `Assoc (settings_fields settings)
@@ -546,6 +559,12 @@ let settings_of_yojson json =
     let* user_input_priority_next = flag Key.User_input_priority_next in
     let* midi_soundfont = str Key.Midi_soundfont in
     let* audio_input_device = str Key.Audio_input_device in
+    let pele_timeout_field = Key.name Key.Pele_timeout_s in
+    let* pele_timeout_s = Json_decode_fields.optional_float_field json pele_timeout_field in
+    let* () =
+      if Option.fold ~none:true ~some:valid_pele_timeout pele_timeout_s then Ok ()
+      else Error (pele_timeout_field ^ " must be a finite, nonnegative number")
+    in
     Ok
       { opening
       ; last_chat_keeper
@@ -563,6 +582,7 @@ let settings_of_yojson json =
       ; user_input_priority_next
       ; midi_soundfont
       ; audio_input_device
+      ; pele_timeout_s
       }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "the settings must be an object"

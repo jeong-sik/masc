@@ -9,7 +9,7 @@ open Masc_tui_app
 
 let rendering (d : Knowledge_store.memory_diagram_state) =
   match d.render with
-  | Knowledge_store.Diagram_rendering -> true
+  | Knowledge_store.Diagram_rendering _ -> true
   | Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _) -> false
 
 let now0 = Clock.Mono.zero
@@ -1277,7 +1277,14 @@ let test_visibility_enter_refresh_and_resize () =
 
   (* Micro viewport also hides active_diagram on Keepers Memory *)
   let m_dive = model_in_keeper_memory_dive ~keeper:"alpha" in
-  let m_dive_open, _ = Update.step ~now:now0 m_dive (Msg.Key_event (key_char ".")) in
+  let m_dive_open, dive_open_cmds =
+    Update.step ~now:now0 m_dive (Msg.Key_event (key_char "."))
+  in
+  (match find_render_cmd (Cmd.flatten dive_open_cmds) with
+  | Some (Cmd.Render_memory_diagram { pele_timeout_s; _ }) ->
+      check (float 0.0) "explicit Memory render has no default deadline" 0.0
+        pele_timeout_s
+  | Some _ | None -> fail "expected a Memory render command");
   let m_micro, _ =
     Update.step ~now:now0 m_dive_open (Msg.Resize { cols = 50; rows = 14 })
   in
@@ -1412,17 +1419,30 @@ let test_visibility_enter_refresh_and_resize () =
   check bool "diagram enters Failed state" true
     (match (Option.get m_failed.knowledge.memory_diagram).render with
     | Knowledge_store.Diagram_render_failed _ -> true
-    | Knowledge_store.(Diagram_rendering | Diagram_rendered _) -> false);
+    | Knowledge_store.(Diagram_rendering _ | Diagram_rendered _) -> false);
+  let preferences =
+    match Wire_config.decode_tui_preferences (`Assoc [ "pele_timeout_s", `Float 17.5 ]) with
+    | Ok preferences -> preferences
+    | Error detail -> fail detail
+  in
+  let m_configured, _ =
+    Update.step ~now:now0 m_failed
+      (Msg.Http_reply
+         { epoch = m_failed.epoch; reply = Msg.Reply_tui_preferences (Ok preferences) })
+  in
   let m_retry, retry_cmds =
-    Update.step ~now:now0 m_failed (Msg.Key_event (key_char "r"))
+    Update.step ~now:now0 m_configured (Msg.Key_event (key_char "r"))
   in
   let d_retry = Option.get m_retry.knowledge.memory_diagram in
   check bool "[r] puts failed diagram back into Loading" true
     (rendering d_retry);
   check bool "[r] allocates fresh request_id" true
     (d_retry.request_id > req_failed);
-  check bool "[r] emits Cmd.Render_memory_diagram" true
-    (Option.is_some (find_render_cmd retry_cmds));
+  (match find_render_cmd retry_cmds with
+  | Some (Cmd.Render_memory_diagram { pele_timeout_s; _ }) ->
+      check (float 0.0) "[r] uses the newly observed deadline" 17.5
+        pele_timeout_s
+  | Some _ | None -> fail "expected a new Memory render command");
 
   (* 7d. Msg.Resize re-layouts open text/fallback diagram to new width,
          but avoids redundant Pele re-dispatch for active PNGs *)
@@ -2596,6 +2616,46 @@ let test_personal_memory_and_a_diagram_never_coexist () =
   check bool "a diagram opens again" true (drawn m);
   check bool "and drops the personal view" false (personal m)
 
+let test_progress_belongs_to_the_open_render () =
+  let model = model_in_keeper_memory_dive ~keeper:"alpha" in
+  let opened_at = Clock.Mono.after_s now0 10.0 in
+  let model, _ = Update.step ~now:opened_at model (Msg.Key_event (key_char ".")) in
+  let diagram = Option.get model.knowledge.memory_diagram in
+  let observed_at = Clock.Mono.after_s opened_at 12.0 in
+  let progress model ~epoch ~request_id phase =
+    Update.step ~now:observed_at model
+      (Msg.Memory_diagram_progressed { epoch; request_id; phase })
+    |> fst
+  in
+  let remains_in model expected =
+    match (Option.get model.Model.knowledge.memory_diagram).render with
+    | Knowledge_store.Diagram_rendering { phase; started_at } ->
+        phase = expected && Clock.Mono.equal opened_at started_at
+    | Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _) -> false
+  in
+  let epoch = model.epoch and request_id = diagram.request_id in
+  let model = progress model ~epoch:(Epoch.next epoch) ~request_id Loading_fonts in
+  let model = progress model ~epoch ~request_id:(request_id - 1) Loading_fonts in
+  check bool "stale reports leave the original phase and start time" true
+    (remains_in model Preparing_diagram);
+  let model = progress model ~epoch ~request_id Loading_fonts in
+  check bool "confirmed work advances the current render" true
+    (remains_in model Loading_fonts);
+  let model = progress model ~epoch ~request_id Preparing_image in
+  check bool "a late earlier phase cannot replace the latest phase" true
+    (remains_in model Loading_fonts);
+  let model, _ =
+    Update.step ~now:observed_at model
+      (Msg.Memory_diagram_rendered
+         { epoch; request_id; keeper = diagram.keeper; event_identity = diagram.event_identity;
+           kind = diagram.kind; mode = diagram.mode;
+           result = Ok (Knowledge_store.Diagram_text { lines = []; note = None }) })
+  in
+  let model = progress model ~epoch ~request_id Rasterizing in
+  check bool "a late phase cannot reopen a completed render" true
+    (Option.is_some
+       (Knowledge_store.memory_diagram_rendered (Option.get model.knowledge.memory_diagram)))
+
 let () =
   run "masc_tui_v2_memory_diagram_wiring"
     [
@@ -2609,6 +2669,8 @@ let () =
             `Quick test_store_diagram_keybindings_and_scope_safety;
           test_case "Cmd_executor Auto/Mermaid/Tree & Pele fallback decisions"
             `Quick test_cmd_executor_render_decisions;
+          test_case "progress advances only the open render and stops at completion"
+            `Quick test_progress_belongs_to_the_open_render;
           test_case
             "Kitty/iTerm2 graphics bounds, composer popup clear & lifecycle"
             `Quick test_graphics_overlay_lifecycle;

@@ -2,9 +2,8 @@
 
     Sends a JSON scene request on stdin and accepts PNG bytes on stdout only
     when the helper confirms [masc-pele-protocol:2\n]. Owns and removes all
-    temporary files via [Fun.protect]; enforces bounded execution timeout and
-    propagates Eio cancellation after reaping any spawned child process. Never
-    reads or writes the terminal. *)
+    temporary files via [Fun.protect] and propagates cancellation after
+    reaping any spawned child process. Never reads or writes the terminal. *)
 
 type format =
   | Mermaid
@@ -33,6 +32,10 @@ type raster = {
   height : int;
   crop : crop option;
 }
+
+type phase = Preparing | Loading_fonts | Rasterizing
+(** The helper has started the indicated stage. A protocol receipt confirms
+    [Preparing]. The later stages require a progress frame. *)
 
 type ending =
   | Exited of Unix.process_status
@@ -90,12 +93,16 @@ val process_runner :
   ?timeout_s:float ->
   ?clock:_ Eio.Time.clock ->
   ?cancelled:(unit -> bool) ->
+  ?on_progress:(phase -> unit) ->
   unit ->
   runner
 (** Direct [Unix.create_process] runner with [Unix.O_CLOEXEC] temp descriptors,
-    bounded timeout, cooperative [?cancelled] polling (killing and reaping the
+    a default timeout ([10.0] seconds), optional [0.] for a render that can run
+    until cancelled, and cooperative [?cancelled] polling (killing and reaping the
     child promptly when [cancelled ()] turns [true]), and clean kill-and-reap on
-    deadline expiry, [WSTOPPED], or [Eio.Cancel.Cancelled]. Callers running
+    deadline expiry, [WSTOPPED], or [Eio.Cancel.Cancelled]. [on_progress] observes
+    the optional progress frames in the helper's stdout while it is running.
+    Callers running
     inside an Eio event loop must pass [?clock] or dispatch onto
     {!Masc_tui_net.Worker_pool} / [Eio_unix.run_in_systhread] so blocking
     syscalls never stall the UI domain. *)
@@ -108,6 +115,7 @@ val render :
   ?timeout_s:float ->
   ?clock:_ Eio.Time.clock ->
   ?cancelled:(unit -> bool) ->
+  ?on_progress:(phase -> unit) ->
   ?raster:raster ->
   ?runner:runner ->
   scene ->
@@ -116,5 +124,8 @@ val render :
     via [runner] (default {!process_runner}), verify the
     [masc-pele-protocol:2\n] handshake, and return PNG bytes or an explicit,
     bounded, control-stripped failure diagnostic. Always removes temporary files
-    before returning. Callers inside Eio must pass [?clock] or run on a worker
+    before returning. [on_progress] requests phase frames from the helper and
+    reports each observed forward phase once. Receipt-only helpers also work.
+    [timeout_s:0.] keeps an interactive render running until completion or
+    cancellation. Callers inside Eio must pass [?clock] or run on a worker
     domain / systhread. *)

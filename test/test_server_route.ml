@@ -765,6 +765,9 @@ let test_music_studio_routes ~strict () =
   let css = asset revision "studio.css" in
   check int "public immutable asset on both listeners" 200 css.status;
   check string "serves only bundled bytes" "studio.css" css.body;
+  check int "optional CPR reader absent in older add-on" 404 (asset revision "cubase-project.mjs").status;
+  write (Filename.concat web "cubase-project.mjs") "reader";
+  check string "serves the versioned CPR reader" "reader" (asset revision "cubase-project.mjs").body;
   check int "old module import cannot mix revisions" 404 (asset (String.make 64 'b') "studio.css").status;
   check int "private command module has no asset route" 404 (asset revision "studio-command.mjs").status
 ;;

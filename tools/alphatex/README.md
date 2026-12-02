@@ -361,6 +361,23 @@ the original score bytes. MIDI export contains the performed repeat order,
 tempo and time-signature events and the added MIDI tracks. Use **MIDI** in
 the browser or `:midi PATH` in the terminal to take the arrangement to a DAW.
 
+### Cubase files
+
+Open a local `.cpr` to inspect its application version, project sections and
+tracks. The browser reads the selected file on the device. In the macOS TUI,
+press **o** in the inspector to open that same file in the registered Cubase
+application. CPR inspection is read-only. An unfamiliar arrangement layout
+can produce a partial track list.
+
+To edit the notes from a Cubase project, use **File → Export → DAWproject**
+in Cubase editions with that export, or export a Standard MIDI File. Open the
+result in Studio. Supported beat-based MIDI clips open in the piano roll with
+their track names, note timing and velocities. The original DAWproject archive
+remains available for download.
+Audio recordings and plug-ins remain in the original project. For a new song
+choose **새 MIDI 곡** in the browser or enter `:new TITLE` in the terminal. A Guitar
+Pro file is optional.
+
 ## Music library
 
 `Ctrl-L` opens the full current status and source paths in the library, phrase

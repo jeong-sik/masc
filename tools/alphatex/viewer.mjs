@@ -53,7 +53,7 @@ if (values.help) {
     + '  i chooses instrument/preset, e opens its native sound browser, l toggles repeat.\n'
     + '  --state-dir stores native selection, saved presets, renders and Lane snapshot.\n'
     + '  --sequence opens a new phrase editor; --project song.json reopens one; --project-root sets its folder.\n'
-    + '  --music opens Studio projects, phrases, arrangements and recorded takes. --studio-file PATH imports Guitar Pro or MIDI into Studio.\n'
+    + '  --music opens Studio projects, phrases, arrangements and recorded takes. --studio-file PATH opens Guitar Pro, MIDI, DAWproject or Cubase projects in Studio.\n'
     + '  --arrange opens MIDI/WAV region editing; --project also reopens saved arrangements.\n'
     + '  --midi-file song.mid imports SMF for editing/export/MIDI audition; --midi-pattern N selects an SMF2 pattern.\n'
     + '  --midi-file song.midi2 opens native MIDI2 Clip editing/export; --midi-output=ID selects native MIDI2 audition.\n'

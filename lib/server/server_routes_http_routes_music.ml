@@ -82,7 +82,7 @@ let asset _state request reqd =
   let missing () = fail request reqd `Not_found "missing" "Music asset is unavailable" in
   match String.split_on_char '/' tail, installation () with
   | [revision; name], Some (_, dir) when String.equal revision (Filename.basename dir) ->
-      (match List.assoc_opt name assets with
+      (match List.assoc_opt name (("cubase-project.mjs", "text/javascript") :: assets) with
        | None -> missing ()
        | Some content_type ->
            match Eio_unix.run_in_systhread (fun () ->

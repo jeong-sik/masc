@@ -130,10 +130,20 @@ let board_post ~query ~post_id =
   match Board.Post_id.of_string post_id with
   | Error (_ : Board.board_error) -> None
   | Ok id ->
+    let focus =
+      Option.bind (query "comment_focus") (fun raw ->
+        Result.to_option (Board.Comment_id.of_string raw))
+    in
+    let query = asked ~query post_query_names in
+    let query =
+      match focus with
+      | None -> query
+      | Some id -> ("comment_focus", [ Board.Comment_id.to_string id ]) :: query
+    in
     Some
       { shape = Record
       ; path = Printf.sprintf "%s/posts/%s" board_path (Board.Post_id.to_string id)
-      ; query = asked ~query post_query_names
+      ; query
       }
 ;;
 

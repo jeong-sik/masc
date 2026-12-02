@@ -36,11 +36,11 @@ type image = private {
   rgba : string;  (** [edge * edge * 4] bytes, rows top to bottom, straight alpha *)
 }
 
-val render : Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
+val render : ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
 (** The portrait: {!render_posed} with {!still}. Deterministic: the same
-    arguments always give the same bytes. *)
+    arguments always give the same bytes. The default illustration style is Classic. *)
 
-val render_icon : Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
+val render_icon : ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
 (** Face-centred identity thumbnail. Full outfit inspection uses [render]. *)
 
 (** {2 Motion}
@@ -67,10 +67,10 @@ val pose_at : milliseconds:int -> pose
     a moment, negative ones included. *)
 
 val render_posed :
-  Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
+  ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
 
 val render_compact_posed :
-  Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
+  ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
 (** A simpler candle silhouette for terminal mosaics at 24–40 pixels. It
     keeps the face and flame large enough to read and leaves the backdrop
     transparent. Placed pixel portraits continue to use [render_posed]. *)

@@ -10868,6 +10868,21 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands));
   Alcotest.(check bool) "observed wallet and equipment survive a trial" true
     (Observed.to_option (Work_store.wardrobe_for target preview.work) = Some (Wire_wardrobe.Ready account));
+  let style m = fst (Update.step ~now:t1 m (Msg.Key_event (char_key "S"))) in
+  let classic = style preview in
+  let gothic = style classic in
+  let gore = style gothic in
+  Alcotest.(check bool) "style key cycles independently of the trial and wallet" true
+    (classic.work.portrait_style = Some Keeper_portrait_style.Classic
+     && gothic.work.portrait_style = Some Keeper_portrait_style.Gothic
+     && gore.work.portrait_style = Some Keeper_portrait_style.Gore
+     && (style gore).work.portrait_style = None
+     && gore.work.preview_item = Some item && gore.work.wardrobe = preview.work.wardrobe);
+  Alcotest.(check bool) "stepping the outfit preserves its rendering style" true
+    ((fst (step gothic)).work.portrait_style = Some Keeper_portrait_style.Gothic);
+  Alcotest.(check bool) "another workspace cannot advance this Keeper's style" true
+    ((Work_store.cycle_wardrobe_style { target with workspace = "/other" } gothic.work).portrait_style
+     = gothic.work.portrait_style);
   let after_old_reply, _ = Update.step ~now:t2 preview (Msg.Http_reply {
     epoch = preview.epoch; reply = Msg.Reply_keeper_items { target; generation = 1; result = Ok (Wire_wardrobe.Off (Keeper_portrait_equipment.Ready account.equipment)) } }) in
   Alcotest.(check bool) "old read cannot replace displayed account" true

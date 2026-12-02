@@ -1,7 +1,8 @@
 name = "keeper_skill_validate"
 description = """
-Validate a proposed SKILL.md against the Skill package and composition rules.
-Pass either the exported artifact sha256 or draft_sha256 from a prepared draft whose recipe carried skill metadata, plus the proposed package directory identity. The draft checks its Keeper owner and frozen contracts and uses its frozen SKILL.md bytes. Returns static validation findings; it does not publish or execute the Skill."""
+Statically validate the proposed SKILL.md bytes in an exported artifact. Pass \
+its artifact sha256 and the proposed package directory name. The verdict \
+includes the digest of the bytes it checked."""
 additional_properties = false
 # 2026-09-24 측정: agent-core 레인 요청 5,047건(09-23)이 이 정의
 # 707 B 를 매번 실었고, 09-17~23 7일간 이 도구를 부른 서로 다른
@@ -13,25 +14,11 @@ defer_loading = true
 [[params]]
 name = "artifact"
 type = "string"
+required = true
 description = "The artifact sha256 string that keeper_artifact_transfer export returned for the proposed SKILL.md."
-
-[[params]]
-name = "draft_sha256"
-type = "string"
-description = "Exact digest of a prepared composition draft containing frozen skill metadata; replaces artifact."
 
 [[params]]
 name = "package_id"
 type = "string"
 required = true
 description = "Proposed Skill package directory identity."
-
-[[one_of]]
-required = ["artifact"]
-forbidden = ["draft_sha256"]
-description = "Validate an exported proposed SKILL.md."
-
-[[one_of]]
-required = ["draft_sha256"]
-forbidden = ["artifact"]
-description = "Validate the exact Skill source frozen in a composition draft."

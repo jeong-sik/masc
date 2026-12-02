@@ -7,14 +7,15 @@
 # vendor hands out (Debian, Ubuntu, Amazon Linux, RHEL, Alpine, ...).
 #
 # The build runs inside ocaml/opam containers; nothing is installed on the
-# host. The first run per architecture installs the shim's dune/yojson/base64/uuidm
-# closure into the container and caches it by architecture, base image,
-# compiler, dependency manifest and builder recipe so matching runs skip the opam step.
+# host. The first run per architecture installs dune, yojson, base64 and uuidm
+# at the versions masc.opam.locked pins (opam resolves their build-only
+# dependencies) into the container and caches it by architecture, compiler,
+# those four versions and builder recipe so matching runs skip the opam step.
 #
 # Usage:
 #   scripts/remote-ssh/build-shim.sh [--arch amd64|arm64|all] [--out DIR] [--notices]
 #   scripts/remote-ssh/build-shim.sh --arch amd64|arm64 --print-builder-config
-#     Print tag/compiler key-value lines without Docker or filesystem writes.
+#     Print tag/compiler/packages key-value lines without Docker or filesystem writes.
 #
 # Output:
 #   <out>/masc-exec-shim-linux-<arch>   (default out: dist/remote-ssh)
@@ -68,19 +69,32 @@ compiler_version="$(sed -n 's/^  (ocaml (= \([0-9.]*\)))$/\1/p' "$repo_root/dune
 case "$compiler_version" in
   '' | *[!0-9.]*) echo "build-shim: expected one exact OCaml version in dune-project" >&2; exit 1 ;;
 esac
-# Local builds and Actions use the same recipe and compiler identity. Source
-# changes rebuild the shim, but do not invalidate its prepared toolchain.
+# The opam packages the shim links, at the exact versions masc.opam.locked
+# pins for the server build. The builder installs these versions and its key
+# names them, so a release bump, which rewrites dune-project's version line,
+# reuses the prepared compiler image, and a lock change that moves one of
+# these packages prepares a new one.
+shim_packages=()
+for package in dune yojson base64 uuidm; do
+  version="$(sed -n "s/^  \"$package\" {= \"\([^\"]*\)\"}$/\1/p" "$repo_root/masc.opam.locked")"
+  case "$version" in
+    '' | *[!0-9A-Za-z.~+-]*) echo "build-shim: expected one exact $package version in masc.opam.locked" >&2; exit 1 ;;
+  esac
+  shim_packages+=("$package.$version")
+done
+packages="${shim_packages[*]}"
+# Local builds and Actions use the same recipe, compiler and package versions.
+# Source changes rebuild the shim, but do not invalidate its prepared toolchain.
 builder_recipe="$repo_root/scripts/remote-ssh/Dockerfile.shim-builder"
 recipe_hash="$(shasum -a 256 "$builder_recipe" | cut -d ' ' -f 1)"
-dependency_hash="$(shasum -a 256 "$repo_root/dune-project" | cut -d ' ' -f 1)"
-builder_key="$(printf '%s\n' "$compiler_version" "$recipe_hash" "$dependency_hash" | shasum -a 256 | cut -d ' ' -f 1)"
+builder_key="$(printf '%s\n' "$compiler_version" "$recipe_hash" "$packages" | shasum -a 256 | cut -d ' ' -f 1)"
 
 if [ "$PRINT_BUILDER_CONFIG" = true ]; then
   case "$ARCHES" in
     amd64|arm64) ;;
     *) echo "--print-builder-config requires one --arch" >&2; exit 2 ;;
   esac
-  printf 'tag=masc-shim-build:%s-%s\ncompiler=%s\ndependency_hash=%s\n' "$ARCHES" "$builder_key" "$compiler_version" "$dependency_hash"
+  printf 'tag=masc-shim-build:%s-%s\ncompiler=%s\npackages=%s\n' "$ARCHES" "$builder_key" "$compiler_version" "$packages"
   exit 0
 fi
 
@@ -109,7 +123,7 @@ prepare_builder() {
   echo "[build-shim] preparing $tag" >&2
   docker build --platform "linux/$arch" --tag "$tag" \
     --build-arg "OCAML_COMPILER=$compiler_version" \
-    --build-arg "SHIM_DEPENDENCY_HASH=$dependency_hash" - < "$builder_recipe"
+    --build-arg "SHIM_PACKAGES=$packages" - < "$builder_recipe"
 }
 
 build_one() {

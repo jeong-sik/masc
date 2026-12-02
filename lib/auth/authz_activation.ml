@@ -93,7 +93,22 @@ let asked ~base_path ~config_dir ~anonymous_mutations =
      | B.Settings_unreadable detail -> Error (Config_unreadable detail))
   | M.Boot_multi_account -> Error Already_active
   | M.Stop (M.Refuse (B.Account_mode_unreadable detail, [])) -> Error (Config_unreadable detail)
-  | M.Stop ((M.Refuse _ | M.Authorization_uncertain) as stop) ->
+  | M.Stop
+      ((M.Refuse
+          (( B.Unknown_account_mode _
+           | B.Authorization_log_unreadable _
+           | B.Rewound_before_bootstrap
+           | B.Downgraded_from_multi_account
+           | B.Reactivation_not_ready
+           | B.Rewound_after_off
+           | B.External_store_unreadable _
+           | B.Auth_disabled_in_multi_account
+           | B.Token_not_required_in_multi_account
+           | B.Anonymous_mutations_in_multi_account
+           | B.Auth_settings_unreadable_in_multi_account _
+           | B.Account_mode_unreadable _ ),
+           _)
+       | M.Authorization_uncertain) as stop) ->
     let first, rest = M.messages input stop in
     Error (Boot_stops (first, rest))
 ;;

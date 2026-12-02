@@ -155,7 +155,20 @@ let judge input =
     | Error unknown, Ok (No_event | Made_multi _ | Off_matched _) -> Error (unknown, [])
     | Error (Account_mode_unreadable _ as unreadable), Error by_log ->
       Error (by_log, [ unreadable ])
-    | Error unknown, Error by_log -> Error (unknown, [ by_log ])
+    | Error
+        (( Unknown_account_mode _
+         | Authorization_log_unreadable _
+         | Rewound_before_bootstrap
+         | Downgraded_from_multi_account
+         | Reactivation_not_ready
+         | Rewound_after_off
+         | External_store_unreadable _
+         | Auth_disabled_in_multi_account
+         | Token_not_required_in_multi_account
+         | Anonymous_mutations_in_multi_account
+         | Auth_settings_unreadable_in_multi_account _ ) as refusal),
+      Error by_log ->
+      Error (refusal, [ by_log ])
     | Ok (Asks_single_user | Asks_multi_account), Error by_log -> Error (by_log, [])
     | Ok Asks_single_user, Ok log -> single_user_row log
     | Ok Asks_multi_account, Ok log -> multi_account_row log

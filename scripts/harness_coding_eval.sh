@@ -729,9 +729,18 @@ run_one() {
       activation_mode: "manual"
     }')"
 
-  if ! call_mcp_tool 4000 "masc_keeper_up" "${create_args}" 45; then
+  local keeper_up_request_id=4000
+  if ! call_mcp_tool "${keeper_up_request_id}" "masc_keeper_up" "${create_args}" 45; then
     finish_status="transport_error"
     error_text="keeper_up: $(tool_error_text)"
+    # Keeper creation can commit its config before a later publication error.
+    # Keep the episode failed, but admit the exact assignment the server attested.
+    if printf '%s' "${LAST_TOOL_RAW}" | python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" \
+        verify-keeper-commit --request-id "${keeper_up_request_id}" --runtime-id "${runtime_id}" \
+        --runtime-config "${CONFIG_DIR}/runtime.toml" >/dev/null 2>&1; then
+      REGISTERED_ASSIGNMENTS+=(--keeper-assignment "${keeper_name}" "${runtime_id}")
+      assert_experiment_inputs >/dev/null || return 1
+    fi
   else
     REGISTERED_ASSIGNMENTS+=(--keeper-assignment "${keeper_name}" "${runtime_id}")
     assert_experiment_inputs >/dev/null || return 1

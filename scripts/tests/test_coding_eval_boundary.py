@@ -208,6 +208,85 @@ prepare_live_environment
                 with self.assertRaises(ValueError):
                     inputs.runtime_identity(runtime, owners)
 
+    def test_failed_keeper_start_admits_only_attested_assignment(self):
+        for mode, accepted in (("committed", True), ("before_commit", True), ("unknown", False),
+                               ("other_request", False), ("other_runtime", False), ("stale_revision", False)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "config").mkdir()
+                (root / "case").mkdir()
+                seed = b'[runtime.assignments]\n\n[providers.local]\nendpoint = "fixed"\n'
+                (root / "config/runtime.toml").write_bytes(seed)
+                (root / "original.toml").write_bytes(seed)
+                (root / "commit-mode").write_text(mode)
+                (root / "case/case.json").write_text(json.dumps({"id": "case", "timeout_sec": 1,
+                                                                 "prompt": "Synthetic fixture"}))
+                result = self.driver(root, '''TARGET_DIR="$2/target"
+MODE_FILE="$2/commit-mode"; ORIGINAL="$2/original.toml"
+assert_experiment_inputs() {
+  local -a inputs=("$ROOT_DIR" "$CONFIG_DIR/runtime.toml" "$ORIGINAL")
+  if [[ -n "${REGISTERED_ASSIGNMENTS[*]:-}" ]]; then inputs+=("${REGISTERED_ASSIGNMENTS[@]}"); fi
+  python3 - "${inputs[@]}" <<'PY'
+import importlib.util
+from pathlib import Path
+import sys
+
+root, live, original = map(Path, sys.argv[1:4])
+spec = importlib.util.spec_from_file_location("inputs", root / "scripts/harness/lib/coding_eval_inputs.py")
+inputs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inputs)
+admitted = [(sys.argv[i + 1], sys.argv[i + 2]) for i in range(4, len(sys.argv), 3)]
+assert inputs.runtime_identity(live, admitted) == inputs.runtime_identity(original, [])
+PY
+}
+call_mcp_tool() {
+  [[ "$2" == masc_keeper_up ]] || return 99
+  LAST_TOOL_RAW="$(python3 - "$CONFIG_DIR/runtime.toml" "$MODE_FILE" "$1" "$3" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+path, mode_file = map(Path, sys.argv[1:3])
+mode = mode_file.read_text()
+request_id, args = int(sys.argv[3]), json.loads(sys.argv[4])
+data = path.read_bytes()
+if mode != "before_commit":
+    line = f"{args['name']} = {json.dumps(args['runtime_id'])}\\n".encode()
+    path.write_bytes(data.replace(b"\\n\\n", b"\\n" + line + b"\\n", 1))
+response = {"jsonrpc": "2.0", "id": request_id, "result": {"isError": True}}
+if mode == "unknown" or mode == "before_commit":
+    print(json.dumps({"_harness_error": {"message": "fixture transport unavailable"}}))
+else:
+    committed = data if mode == "stale_revision" else path.read_bytes()
+    write = {"applied": True, "revision": {"runtime_assignment": {
+        "state": "runtime_config_present",
+        "source_revision": hashlib.sha256(b"runtime_config_source\\x00" + committed).hexdigest(),
+        "assignment": {"state": "assigned", "runtime_id":
+                       "other.model" if mode == "other_runtime" else args["runtime_id"]},
+    }}}
+    response["result"]["_meta"] = {"com.github.yousleepwhen.masc/call": {
+        "tool": "masc_keeper_up", "metadata": {"keeper_config_write": write}}}
+    if mode == "other_request":
+        response["id"] = request_id + 1
+    print(json.dumps(response))
+PY
+)"
+  return 1
+}
+tool_error_text() { printf '%s' 'fixture publication error'; }
+keeper_tool_call_names() { printf '%s' '[]'; }
+stop_keeper_best_effort() { :; }
+run_one ollama org-model "$2/case" 1
+assert_experiment_inputs
+''')
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                if accepted:
+                    receipt = json.loads((root / "out/runs.jsonl").read_text())
+                    self.assertFalse(receipt["passed"])
+                    self.assertEqual(receipt["status"], "transport_error")
+                    self.assertIsNone(receipt["input_tokens"])
+
     def identity_fixture(self, root):
         (root / "config").mkdir()
         (root / "config/runtime.toml").write_text("")
@@ -345,7 +424,8 @@ run_one ollama org-model "$2/case" 1
                 "scripts/harness_coding_eval.sh",
                 "scripts/harness/lib/coding_eval_evidence.sh", "scripts/harness/lib/coding_eval_inputs.py",
                 "scripts/harness/lib/coding_eval_sandbox.py", "scripts/harness/lib/server_bootstrap.sh",
-                "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/test_framework.sh",
+                "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/mcp_jsonrpc.sh",
+                "scripts/harness/lib/test_framework.sh", "scripts/lib/mcp_http_wire.py",
                 "scripts/harness/prompts/coding_keeper.txt", "config/runtime.toml",
                 "cases/case/case.json", "masc", "report", "runtime.toml",
             ]

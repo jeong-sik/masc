@@ -94,7 +94,7 @@ def encode(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
-def read_json(path):
+def decode_json(data, label):
     # Canonical re-encoding must not erase ambiguous source identities before
     # the report's strict decoder can inspect them. The hook sees every object,
     # including objects nested inside the experiment inputs or a receipt.
@@ -102,11 +102,38 @@ def read_json(path):
         value = {}
         for key, item in pairs:
             if key in value:
-                raise ValueError("duplicate JSON object key " + repr(key) + " in " + str(path))
+                raise ValueError("duplicate JSON object key " + repr(key) + " in " + str(label))
             value[key] = item
         return value
 
-    return json.loads(path.read_text(), object_pairs_hook=unique_object)
+    return json.loads(data, object_pairs_hook=unique_object)
+
+
+def read_json(path):
+    return decode_json(path.read_text(), path)
+
+
+def keeper_commit_matches(response, request_id, runtime_id, path):
+    try:
+        if (response["jsonrpc"] != "2.0" or type(response["id"]) is not int
+                or response["id"] != request_id or "error" in response or "_harness_error" in response):
+            return False
+        result = response["result"]
+        call = result["_meta"]["com.github.yousleepwhen.masc/call"]
+        write = call["metadata"]["keeper_config_write"]
+        revision = write["revision"]["runtime_assignment"]
+        if (result["isError"] is not True or call["tool"] != "masc_keeper_up" or write["applied"] is not True
+                or revision["state"] != "runtime_config_present"
+                or revision["assignment"] != {"state": "assigned", "runtime_id": runtime_id}):
+            return False
+        source_revision = revision["source_revision"]
+    except (KeyError, TypeError):
+        return False
+    # Match the server's domain-separated source revision for the raw TOML.
+    # The regular experiment check still validates the exact Keeper row and
+    # the original experiment digest with all admitted assignments removed.
+    with regular_input(path) as stream:
+        return source_revision == digest_bytes(b"runtime_config_source\x00" + stream.read())
 
 
 def model_identity(args):
@@ -135,7 +162,8 @@ def experiment(args):
         "scripts/harness/lib/coding_eval_inputs.py",
         "scripts/harness/lib/coding_eval_sandbox.py",
         "scripts/harness/lib/server_bootstrap.sh",
-        "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/test_framework.sh",
+        "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/mcp_jsonrpc.sh",
+        "scripts/harness/lib/test_framework.sh", "scripts/lib/mcp_http_wire.py",
         "scripts/harness/prompts/coding_keeper.txt",
     ]
     inputs = {
@@ -224,6 +252,10 @@ def main():
     freeze = commands.add_parser("freeze-executable")
     freeze.add_argument("source", type=Path)
     freeze.add_argument("destination", type=Path)
+    commit = commands.add_parser("verify-keeper-commit")
+    commit.add_argument("--request-id", type=int, required=True)
+    commit.add_argument("--runtime-id", required=True)
+    commit.add_argument("--runtime-config", type=Path, required=True)
     capture_parser = commands.add_parser("capture")
     capture_parser.add_argument("--root", required=True, type=Path)
     capture_parser.add_argument("--cases", required=True, type=Path)
@@ -258,6 +290,9 @@ def main():
     try:
         if args.command == "freeze-executable":
             freeze_executable(args.source, args.destination)
+        elif args.command == "verify-keeper-commit":
+            response = decode_json(sys.stdin.read(), "keeper_up response")
+            return 0 if keeper_commit_matches(response, args.request_id, args.runtime_id, args.runtime_config) else 1
         elif args.command == "capture":
             capture(args)
         elif args.command == "collect":

@@ -328,6 +328,19 @@ let test_editor_publishes_and_never_overwrites () =
   check bool "model can discover publish" true
     (List.mem "keeper_skill_publish" (Keeper_tool_descriptor.keeper_model_names descriptor));
   Masc_test_deps.init_unified_tool_registry ();
+  let prepare input =
+    Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
+      ~tool_name:"keeper_skill_publish" descriptor ~input
+  in
+  let draft_request =
+    `Assoc
+      [ "package_id", `String "proposed"
+      ; "draft_sha256", `String (String.make 64 'a')
+      ; "evidence", `List [ `String "memory:fact-1" ]
+      ]
+  in
+  check bool "model contract refuses draft-only publication" true
+    (Result.is_error (prepare draft_request));
   let meta =
     Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ])
     |> require "Keeper fixture"
@@ -355,7 +368,8 @@ let test_editor_publishes_and_never_overwrites () =
     | None -> fail "publish did not dispatch"
   in
   let original = instruction "proposed" in
-  let result, data = dispatch (args original) in
+  let input = prepare (args original) |> require "model can submit authored source" in
+  let result, data = dispatch input in
   if result.Keeper_tool_execution.disposition <> Tool_result.Completed ()
   then fail ("publish did not complete: " ^ Yojson.Safe.to_string data);
   check string "status" "created_and_published" (string_field "status" data);
@@ -608,9 +622,6 @@ let test_refusal_names_the_path_and_why () =
     (Server_skill_editor.error_to_string error)
     (string_field "message" data)
 ;;
-
-(* No model-generated source text is submitted here. The real draft owner,
-   canonical validator, editor, publication hook and snapshot all participate. *)
 
 let () =
   Mirage_crypto_rng_unix.use_default ();

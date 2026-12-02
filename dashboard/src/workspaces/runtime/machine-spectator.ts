@@ -149,17 +149,19 @@ export function MachineSpectator({ machine, epoch }: { machine: SpectatorMachine
 
   return html`
     <div>
-      <p role="status">${status}</p>
-      ${hasFrame && typeof canvas.current?.requestFullscreen === 'function' && html`
-        <button type="button" onClick=${() => {
-          void canvas.current?.requestFullscreen().catch(() => {
-            setStatus('전체 화면을 열지 못했습니다.')
-          })
-        }}>전체 화면</button>
-      `}
+      <div class="wka-h">
+        <span role="status" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${status}</span>
+        ${hasFrame && typeof canvas.current?.requestFullscreen === 'function' && html`
+          <button type="button" class="btn-ghost" onClick=${() => {
+            void canvas.current?.requestFullscreen().catch(() => {
+              setStatus('전체 화면을 열지 못했습니다.')
+            })
+          }}>전체 화면</button>
+        `}
+      </div>
       <canvas ref=${canvas} hidden=${!hasFrame}
         aria-label=${machine.toUpperCase() + ' 실시간 화면'}
-        style=${{ width: '100%', height: 'auto', imageRendering: 'pixelated', background: 'black' }} />
+        style=${{ width: '100%', height: 'auto', objectFit: 'contain', imageRendering: 'pixelated', background: 'black' }} />
     </div>
   `
 }

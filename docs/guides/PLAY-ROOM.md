@@ -6,8 +6,10 @@ share the same history. Sending a room message never advances either machine
 and does not take the DOS controller.
 
 In Dashboard, open **Runtime → Add-ons → 머신 관전** and choose **DOS** or
-**MSX** to watch the shared machine. For the room conversation, open a Play
-invite issued by an operator. **DOS·MSX 게임룸** opens the room page.
+**MSX** to watch the shared machine. You can also select the existing DOS or
+MSX machine in the Add-ons list and choose **실시간 관전** from its controls.
+For the room conversation, open a Play invite issued by an operator.
+**게임룸** opens the room page.
 To inspect the latest DOS image in the TUI, open
 **Runtime → Addons & Browser**, select the DOS Machine, and press Enter.
 

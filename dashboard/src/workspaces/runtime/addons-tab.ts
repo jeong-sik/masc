@@ -145,6 +145,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const canUseLocalAddons = isSingleUserMember(session)
   const [spectator, setSpectator] = useState<SpectatorMachine | null>(null)
+  const spectatorPanel = useRef<HTMLElement>(null)
+  const spectatorOpener = useRef<HTMLButtonElement | null>(null)
   // POST /api/v1/lane-addons/ask-answer uses Tool_actor CanAdmin (succeeds on loopback auth_enabled=false).
   const canAnswerAddonAsk = canUseLocalAddons && canAccessAdmin(session)
 
@@ -250,6 +252,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   useEffect(() => {
     mountedRef.current = true
     setSelectedId(null)
+    setSpectator(null)
+    spectatorOpener.current = null
     setCatalog(null)
     setPreview(null)
     setTabsByClient({})
@@ -492,24 +496,48 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
   }
 
+  const selectedMachine = selectedInstance?.addon_id === 'dos-machine' ? 'dos'
+    : selectedInstance?.addon_id === 'msx-machine' ? 'msx'
+    : null
+
+  const openSpectator = (machine: SpectatorMachine, opener: HTMLButtonElement) => {
+    spectatorOpener.current = opener
+    setSpectator(machine)
+    spectatorPanel.current?.focus()
+  }
+
+  const closeSpectator = () => {
+    setSpectator(null)
+    const opener = spectatorOpener.current
+    if (opener?.isConnected) opener.focus()
+    else spectatorPanel.current?.focus()
+    spectatorOpener.current = null
+  }
+
   const leftPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
       <div class="wka-h">
         <h3>Lane-Addons 인스턴스 (${instances.length})</h3>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-          <a class="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">DOS·MSX 게임룸</a>
           <button type="button" class="btn-ghost" onClick=${() => void loadCatalog()}>패키지 탐색</button>
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
       </div>
 
-      <section class="wka-card" aria-label="머신 관전">
-        <div class="wka-h">
+      <section class="wka-card" aria-label="머신 관전" tabIndex=${-1} ref=${spectatorPanel}>
+        <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
           <h3>머신 관전</h3>
-          <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-            <button type="button" class="btn-ghost" aria-pressed=${spectator === 'dos'} onClick=${() => setSpectator('dos')}>DOS</button>
-            <button type="button" class="btn-ghost" aria-pressed=${spectator === 'msx'} onClick=${() => setSpectator('msx')}>MSX</button>
-            ${spectator !== null && html`<button type="button" class="btn-ghost" onClick=${() => setSpectator(null)}>관전 닫기</button>`}
+          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+            <button type="button" class="btn-ghost" aria-pressed=${spectator === 'dos'} onClick=${(event: MouseEvent) => {
+              if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
+              setSpectator('dos')
+            }}>DOS</button>
+            <button type="button" class="btn-ghost" aria-pressed=${spectator === 'msx'} onClick=${(event: MouseEvent) => {
+              if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
+              setSpectator('msx')
+            }}>MSX</button>
+            ${spectator !== null && html`<button type="button" class="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
+            <a class="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
           </div>
         </div>
         ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator} machine=${spectator} epoch=${epoch} />`}
@@ -563,9 +591,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${selectedInstance && html`
         <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
-          <div class="wka-h">
+          <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
             <h3>${selectedInstance.title} 제어</h3>
-            <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+            <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+              ${selectedMachine && html`
+                <button type="button" class="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedMachine, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
+              `}
               <button type="button" class="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>
               <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleDetach(selectedInstance.instance_id)}>Detach</button>
             </div>

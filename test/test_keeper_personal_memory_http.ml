@@ -327,11 +327,49 @@ let test_folded_retraction_on_facts_route () =
   append (filler (width + 5));
   check_receipt "second fold" 2;
   let folded = read () in
-  write { folded with id_counts = None };
-  let _, raw = get ~router ~token:admin facts_path in
+  let expected_partial_error =
+    Some "older history was folded without complete retraction counts"
+  in
   let open Yojson.Safe.Util in
-  check bool "missing counters are reported" true
-    (Option.is_some (json_body raw |> member "events_read_error" |> to_string_option))
+  let check_lower_bound label =
+    let status, raw = get ~router ~token:admin facts_path in
+    check int (label ^ " status") 200 status;
+    check (option string) (label ^ " error") expected_partial_error
+      (json_body raw |> member "events_read_error" |> to_string_option)
+  in
+  write { folded with id_counts = None };
+  check_lower_bound "missing counters";
+  (* Re-compacting a legacy fold without counters stores a lower-bound counter
+     row; the facts route must still disclose incomplete retraction counts. *)
+  append (filler ((2 * width) + 5));
+  let recompacted = read () in
+  check bool "re-compacting legacy fold stores counter row" true
+    (Option.is_some recompacted.id_counts);
+  (match recompacted.id_counts with
+   | Some counts ->
+     check bool "re-compacted legacy counters remain a lower bound" true
+       counts.lower_bound
+   | None -> fail "re-compacting legacy fold did not persist id_counts");
+  check_lower_bound "re-compacted legacy fold";
+  (* If an older writer advanced folded.through_seq without advancing the stored
+     counter row, both the persisted state and a subsequent refold must still
+     disclose incomplete retraction counts over HTTP. *)
+  let boundary, tail_changes =
+    match folded.folded, folded.changes with
+    | Some boundary, _ :: tail_changes -> boundary, tail_changes
+    | None, _ | _, [] -> fail "expected folded boundary and detailed changes"
+  in
+  let behind_fold =
+    { folded with
+      folded = Some { boundary with through_seq = boundary.through_seq + 1 }
+    ; changes = tail_changes
+    }
+  in
+  write behind_fold;
+  check_lower_bound "counter row behind folded boundary";
+  let more = List.init 5 (fun i -> change ((2 * width) + 5 + i) [] []) in
+  write { behind_fold with changes = tail_changes @ more };
+  check_lower_bound "refolded behind counter row"
 ;;
 
 (* The retraction route's handler, given the body the terminal client builds.

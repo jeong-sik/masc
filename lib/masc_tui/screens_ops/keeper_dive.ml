@@ -2913,7 +2913,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       let wardrobe_h = match read with
         | Ok (Observed.Value { data; freshness; _ }) ->
             Keeper_wardrobe.draw ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
-              ~freshness grid ~rect data
+              ~portrait_style:model.work.portrait_style ~freshness grid ~rect data
         | Ok obs ->
             let h = min 2 rect.h in
             Ops_common.draw_observed_empty grid ~rect:{ rect with h } ~theme ~lang:model.lang obs

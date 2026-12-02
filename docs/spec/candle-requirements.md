@@ -181,7 +181,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | CND-API-01 | Keeper의 balance/catalog/purchase/equip/gift 도구를 제공한다. 자기 지갑 identity는 내부 턴 또는 MCP bearer의 owner Keeper에서 얻는다 | 구현. 일반 client 이름만으로 대체 불가 |
 | CND-API-02 | 공개 공급량·잔액은 정확한 십진 문자열로 전달한다. 0·없음·Disabled를 숫자0으로 합치지 않는다 | 구현 |
 | CND-API-03 | Item 읽기는 CanReadState와 workspace/존재를 검증한다. mismatch409, malformed400, 없는 Keeper404, ledger 오류503을 구별한다 | 구현 |
-| CND-API-04 | HTTP portrait는 읽기 권한·크기·preview·기대 장비를 검증한다. 기대 장비 mismatch를 ETag304보다 먼저 거절한다 | 구현 |
+| CND-API-04 | HTTP portrait는 읽기 권한·크기·화풍·preview·기대 장비를 검증한다. 기대 장비 mismatch를 ETag304보다 먼저 거절한다 | 구현 |
 | CND-API-05 | 화면용 observation과 Keeper balance 조회는 정책 append·행 복구를 하지 않는다. 변경된 HalfLifeSet은 금전·장착 writer만 발행한다 | 구현 |
 | CND-API-06 | summary/개인 계정/portrait를 한 응답의 일관된 authoritative observation으로 만든다. 서로 다른 시점의 설정·원장으로 금액과 장비를 합치지 않는다 | 구현. 전체 시스템 linearizability 보장과 다름 |
 
@@ -195,7 +195,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | keeper_candle_equip | slot=face/neck/head/hand/base/back, item=id 또는 default | 현재 equipment와 changed. 소유권 구매는 하지 않음 |
 | keeper_candle_gift | to + (amount_milli와 reason 또는 item); item에는 reason 불가 | 송수신자·이전 내역·양쪽 잔액. 두 이전 종류를 한 요청에 섞지 않음 |
 | GET /api/v1/keepers/{name}/items | 선택적 expected_workspace, CanReadState | ready/off/disabled 계정 또는 오류. ready는 account_revision/balance_milli/equipment/owned_items/catalog |
-| GET /api/v1/keepers/{name}/portrait.png | size(16–512, 기본160), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
+| GET /api/v1/keepers/{name}/portrait.png | size(16–512, 기본160), style(classic/gothic/gore, 생략하면 Keeper 이름으로 결정), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
 | masc-candle-grant | --keeper, --amount-milli, --reason, 선택적 --base DIR | 로컬 grant와 stdout 영수증. 다른 CLI의 --base-path가 아닌 --base 사용 |
 
 `masc-candle-grant`는 `bin/dune`의 별도 public executable이다. 현재 기본 binary installer의

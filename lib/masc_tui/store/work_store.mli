@@ -99,6 +99,7 @@ type t = {
   wardrobe : (Wire_wardrobe.target * Wire_wardrobe.t Observed.t) option;
   wardrobe_generation : int;
   preview_item : Keeper_portrait_item.t option;
+  portrait_style : Keeper_portrait_style.t option;
   candle_ledger : Wire_work.candle_ledger Observed.t;
   selected_index : int;
   scroll_offset : int;
@@ -171,6 +172,7 @@ val apply_asks :
 val apply_tool_approvals :
   observed_at:Clock.Mono.t -> Wire_work.held_tool_approval list -> t -> t
 val wardrobe_for : Wire_wardrobe.target -> t -> Wire_wardrobe.t Observed.t
+val cycle_wardrobe_style : Wire_wardrobe.target -> t -> t
 val step_wardrobe_preview : Wire_wardrobe.target -> Keymap.cycle_dir -> t -> t
 
 val apply_candle_ledger :

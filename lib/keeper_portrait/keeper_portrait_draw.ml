@@ -6,7 +6,10 @@
 
 open Keeper_portrait_look
 
-type rgb = { red : int; green : int; blue : int }
+module Art = Keeper_portrait_illustration
+module Style = Keeper_portrait_style
+
+type rgb = Art.rgb = { red : int; green : int; blue : int }
 type size = int
 type image = { edge : int; rgba : string }
 type pose = { flicker : float; blink : bool; bob : float }
@@ -387,7 +390,13 @@ let flames (b : body) g x y =
    core would swallow them, so they have none. *)
 let flame_core (b : body) g x y =
   if b.twin_flame then Float.infinity
-  else circle x y 0.0 (g.top -. (flame_core_rise *. g.fs)) (flame_core_radius *. g.fs)
+  else
+    let cy = g.top -. (flame_core_rise *. g.fs) in
+    (* The inner tongue follows the wick then bends away at its tip. *)
+    let pool = circle x y 0.0 cy (flame_core_radius *. g.fs) in
+    let tongue = taper x y 0.0 cy (-0.026 +. 0.40 *. g.lean) (cy -. 0.18 *. g.fs)
+        (0.052 *. g.fs) (0.004 *. g.fs) in
+    smooth_union pool tongue 0.017
 
 let pair x y bx by tx ty ra rb = Float.min (taper x y (-.bx) by (-.tx) ty ra rb) (taper x y bx by tx ty ra rb)
 
@@ -414,7 +423,21 @@ let horns (b : body) g x y =
       in
       Float.min (hook (-1.0)) (hook 1.0)
 
-let wax (b : body) g x y = rounded_box x y 0.0 g.centre_y g.w g.h b.corner
+let wax (b : body) g x y =
+  let wall = rounded_box x y 0.0 g.centre_y g.w g.h b.corner in
+  if y > g.top +. 0.04 then wall
+  else
+    (* A shallow asymmetric dip in the lip around the burning wick. *)
+    let u = x /. g.w in
+    let well = g.top +. 0.020 *. clamp01 (1.0 -. (u +. 0.12) *. (u +. 0.12)) in
+    Float.max wall (well -. y)
+
+let wicks (b : body) g x y =
+  if Float.abs (y -. g.top) > 0.085 || Float.abs x > 0.13 then Float.infinity
+  else
+    let wick dx = taper x y dx (g.top +. 0.034) (dx -. 0.014) (g.top -. 0.060) 0.014 0.009 in
+    if b.twin_flame then Float.min (wick (fst twin_offsets)) (wick (snd twin_offsets))
+    else wick 0.0
 
 (* A drip narrows to this share of its starting width at its end. *)
 let drip_end_share = 0.8
@@ -659,6 +682,7 @@ type paint =
   | Outside
   | Wax
   | Wax_drip
+  | Wick
   | Flame
   | Flame_core
   | Horn
@@ -730,11 +754,12 @@ let paint_index = function
   | Leaf -> 33
   | Pearl -> 34
   | Amber_glass -> 35
+  | Wick -> 36
 
 (* Soft marks and highlights sit on a part without an ink line round them. *)
 let quiet = function
   | Glint | Blush | Freckle -> true
-  | Outside | Wax | Wax_drip | Flame | Flame_core | Horn | Dish_metal _ | Eye | Mouth | Tooth | Frame | Lens
+  | Outside | Wax | Wax_drip | Wick | Flame | Flame_core | Horn | Dish_metal _ | Eye | Mouth | Tooth | Frame | Lens
   | Beard_hair | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal
   | Beanie_felt | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib
   | Plaster_strip | Patch | Leaf | Pearl | Amber_glass ->
@@ -743,7 +768,7 @@ let quiet = function
 (* Parts that give light keep their colour in the shade band. *)
 let emissive = function
   | Flame | Flame_core | Glint -> true
-  | Outside | Wax | Wax_drip | Horn | Dish_metal _ | Eye | Blush | Mouth | Tooth | Frame | Lens | Beard_hair
+  | Outside | Wax | Wax_drip | Wick | Horn | Dish_metal _ | Eye | Blush | Mouth | Tooth | Frame | Lens | Beard_hair
   | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal | Beanie_felt
   | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib | Plaster_strip | Patch
   | Freckle | Leaf | Pearl | Amber_glass ->
@@ -751,7 +776,7 @@ let emissive = function
 
 let outside = function
   | Outside -> true
-  | Wax | Wax_drip | Flame | Flame_core | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens
+  | Wax | Wax_drip | Wick | Flame | Flame_core | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens
   | Beard_hair | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal
   | Beanie_felt | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib
   | Plaster_strip | Patch | Freckle | Leaf | Pearl | Amber_glass ->
@@ -760,7 +785,7 @@ let outside = function
 (* The flame and its core are one light; no line between them. *)
 let flame_part = function
   | Flame | Flame_core -> true
-  | Outside | Wax | Wax_drip | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens | Beard_hair
+  | Outside | Wax | Wax_drip | Wick | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens | Beard_hair
   | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal | Beanie_felt
   | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib | Plaster_strip | Patch
   | Freckle | Leaf | Pearl | Amber_glass ->
@@ -1029,6 +1054,7 @@ let sample (b : body) (e : equipment) ~dish g x y =
     let wax_d = wax b g x y in
     let drip_d = drips b g x y in
     let flame_d = flames b g x y in
+    let wick_d = wicks b g x y in
     let horn_d = horns b g x y in
     let neck_d = neck_field e g x y in
     let head_d = head_field e g x y in
@@ -1038,7 +1064,7 @@ let sample (b : body) (e : equipment) ~dish g x y =
     let back_d = back_field e g x y in
     let foreground =
       Float.min
-        (Float.min (Float.min wax_d drip_d) (Float.min flame_d horn_d))
+        (Float.min (Float.min wax_d drip_d) (Float.min wick_d (Float.min flame_d horn_d)))
         (Float.min (Float.min neck_d head_d) (Float.min face_d (Float.min base_d hand_d)))
     in
     let silhouette = Float.min foreground back_d in
@@ -1047,6 +1073,7 @@ let sample (b : body) (e : equipment) ~dish g x y =
       else if foreground >= 0.0 then back_paint e g x y
       else if flame_d < 0.0 then if flame_core b g x y < 0.0 then Flame_core else Flame
       else if head_d < 0.0 then head_paint e g x y
+      else if wick_d < 0.0 then Wick
       else if hand_d < 0.0 then hand_paint e g x y
       else
         match face_overlay e g x y with
@@ -1130,35 +1157,10 @@ let hls_to_rgb h l s =
 
 let backdrop_colour (b : body) = hls_to_rgb b.backdrop_hue backdrop_lightness backdrop_saturation
 
-(* The same name-derived hue fixes both the sky colour and the positions of
-   its lights. Place them on the outer flanks to keep the face unobstructed. *)
-let backdrop_sampler (b : body) =
-  let radius = backdrop_share *. view_half in
-  let sky = backdrop_colour b in
-  let rim = hls_to_rgb b.backdrop_hue 0.49 0.38 in
-  let light = hls_to_rgb b.backdrop_hue 0.77 0.43 in
-  let phase = Float.sin (2.0 *. Float.pi *. b.backdrop_hue) in
-  let rim_start = (radius -. 0.023) *. (radius -. 0.023) in
-  let stars =
-    [ (-0.63, -0.31 +. (phase *. 0.14), 0.055);
-      (-0.48, -0.57 -. (phase *. 0.07), 0.025);
-      (0.61, -0.42 -. (phase *. 0.13), 0.043);
-      (0.72, -0.19 +. (phase *. 0.06), 0.025) ]
-  in
-  fun x y ->
-    let dy = y -. view_centre_y in
-    let r2 = (x *. x) +. (dy *. dy) in
-    if r2 >= radius *. radius then None
-    else if r2 > rim_start then Some rim
-    else if y < 0.0 && Float.abs x > 0.44 &&
-      List.exists (fun (cx, cy, size) ->
-        Float.abs (x -. cx) +. (0.64 *. Float.abs (y -. cy)) < size) stars
-    then Some light
-    else Some sky
-
 let paint_colour (b : body) = function
   | Outside -> backdrop_colour b
   | Wax -> wax_colour b.wax
+  | Wick -> rgb 65 43 51
   | Wax_drip -> scale_rgb (wax_colour b.wax) drip_share
   | Flame -> fst (flame_colours b.flame)
   | Flame_core -> snd (flame_colours b.flame)
@@ -1193,6 +1195,35 @@ let paint_colour (b : body) = function
   | Leaf -> rgb 110 190 119
   | Pearl -> rgb 232 240 220
   | Amber_glass -> rgb 237 153 68
+
+(* The ink and enamel are mixed once per surface, separately from the
+   coordinate-dependent glasswork, wax, engraved cuts and metal reflections. *)
+let illustrated_colour style b part =
+  let base = paint_colour b part in
+  match style with
+  | Style.Classic -> base
+  | Style.Gothic | Style.Gore ->
+    let gothic = style = Style.Gothic in
+    match part with
+    | Wax | Wax_drip -> base
+    | Wick | Eye | Mouth | Patch | Lens | Frame ->
+      if gothic then Art.mix base (rgb 24 21 51) 0.55
+      else Art.mix base (rgb 32 12 24) 0.63
+    | Flame -> if gothic then Art.mix base (rgb 155 162 255) 0.38
+      else Art.mix base (rgb 255 61 45) 0.78
+    | Flame_core | Glint | Tooth -> if gothic then rgb 255 243 208 else rgb 255 221 155
+    | Blush -> if gothic then rgb 181 128 169 else rgb 167 70 70
+    | Horn -> if gothic then Art.mix base (rgb 166 125 171) 0.46
+      else Art.mix base (rgb 90 39 48) 0.53
+    | Outside | Dish_metal _ | Beard_hair | Scarf_cloth | Bow_tie_wing | Bow_tie_knot
+    | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal | Beanie_felt | Book_cover
+    | Book_spine | Book_pages | Mug_ceramic | Mug_rim | Quill_feather | Quill_nib
+    | Plaster_strip | Freckle | Leaf | Pearl | Amber_glass -> Art.pigment style base
+
+let style_ink style b = match style with
+  | Style.Classic -> ink_rgb b
+  | Style.Gothic -> rgb 26 23 47
+  | Style.Gore -> rgb 37 19 28
 
 type palette = {
   wax_rgb : rgb;
@@ -1245,7 +1276,7 @@ let shade c =
   let f v k = int_of_float (Float.round (float_of_int v *. k)) in
   rgb (f c.red kr) (f c.green kg) (f c.blue kb)
 
-let render_with ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n : size) =
+let render_with ?(style = Style.Classic) ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n : size) =
   let g = geometry_posed ~cull b e p in
   let frame = match frame with Some frame -> frame | None -> frame_for b g frame_of n in
   let supersample = supersample_for n in
@@ -1270,8 +1301,16 @@ let render_with ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n 
   let at i j = paints.((max 0 (min (grid - 1) j) * grid) + max 0 (min (grid - 1) i)) in
   let dist i j = distance.((max 0 (min (grid - 1) j) * grid) + max 0 (min (grid - 1) i)) in
   let outline = outline_pixels *. 2.0 *. frame.half /. float_of_int n in
-  let backdrop_at = backdrop_sampler b in
-  let ink = ink_rgb b in
+  let pixel = cell *. float_of_int supersample in
+  let wax_pigment = Art.wax style ~pixel:(pixel /. g.w) in
+  let backdrop_at = Art.backdrop style ~hue:b.backdrop_hue ~sky:(backdrop_colour b)
+      ~radius:(backdrop_share *. view_half) ~rim:(hls_to_rgb b.backdrop_hue 0.49 0.38)
+      ~light:(hls_to_rgb b.backdrop_hue 0.77 0.43) ~pixel in
+  let ink = style_ink style b in
+  (* The outline and ink cuts on a print are heavier than on porcelain. *)
+  let outline = match style with
+    | Style.Classic -> outline | Style.Gothic -> outline *. 0.86 | Style.Gore -> outline *. 1.28 in
+  let colour = illustrated_colour style b in
   let lx, ly, lz = light in
   let meets p q = paint_index q <> paint_index p && (not (outside q)) && (not (quiet q)) && not (flame_part p && flame_part q) in
   let boundary i j p =
@@ -1286,15 +1325,46 @@ let render_with ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n 
     match part with
     | Outside ->
         let x = x_of i and y = y_of j in
-        backdrop_at x y
-    | Wax | Wax_drip | Flame | Flame_core | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens
+        backdrop_at x (y -. view_centre_y)
+    | Wax | Wax_drip | Wick | Flame | Flame_core | Horn | Dish_metal _ | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens
     | Beard_hair | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon | Medal_metal | Bow_ribbon | Crown_metal
     | Beanie_felt | Book_cover | Book_spine | Book_pages | Mug_ceramic | Mug_rim
     | Quill_feather | Quill_nib | Plaster_strip | Patch | Freckle | Leaf | Pearl | Amber_glass ->
         let d = dist i j in
         if d > -.outline || boundary i j part then Some ink
         else
-          let base = paint_colour b part in
+          let base = colour part in
+          let x = x_of i and y = y_of j +. lift in
+          let base = match part with
+            | Wax | Wax_drip ->
+              wax_pigment ~base ~u:(x /. g.w) ~v:((y -. g.top) /. (2.0 *. g.h))
+            | Dish_metal material ->
+              let dx = x /. (g.w +. dish_side) in
+              let dy = (y -. wax_bottom -. dish_drop +. 0.014) /. 0.038 in
+              let groove = Float.hypot dx dy in
+              let shine = clamp01 (1.0 -. Float.abs (dx +. 0.43) *. 2.2) in
+              let reflected = Art.mix base ink (0.10 +. 0.30 *. clamp01 dy) in
+              if groove > 0.91 && groove < 1.06 then
+                Art.mix reflected (rgb 255 239 192) (0.45 +. 0.50 *. shine)
+              else if groove > 1.06 && groove < 1.24 then Art.mix reflected ink 0.32
+              else
+                let lustre = match material with Oak -> 0.19 | Gilt | Silver | Jade_stone | Porcelain -> 0.61 in
+                Art.mix reflected (rgb 255 247 217) (lustre *. shine *. shine)
+            | Medal_metal | Crown_metal | Quill_nib | Pearl ->
+              let sheen = clamp01 (1.0 -. Float.abs (x +. 0.14 +. 0.21 *. y) *. 9.5) in
+              let reflected = Art.mix base ink (0.21 *. (0.5 +. 0.5 *. Float.sin (9.0 *. x))) in
+              Art.mix reflected (rgb 255 247 217) (sheen *. sheen *. 0.78)
+            | Flame ->
+              let rise = (g.top -. y) /. g.fs in
+              let hot = clamp01 ((rise -. 0.18) *. 3.1) in
+              Art.mix base (colour Flame_core) (0.53 *. hot)
+            | Horn ->
+              let ridge = Float.cos (57.0 *. y -. 15.0 *. Float.abs x) in
+              Art.mix base ink (0.15 *. clamp01 (0.4 +. ridge))
+            | Outside | Wick | Flame_core | Eye | Glint | Blush | Mouth | Tooth | Frame | Lens
+            | Beard_hair | Scarf_cloth | Bow_tie_wing | Bow_tie_knot | Medal_ribbon
+            | Bow_ribbon | Beanie_felt | Book_cover | Book_spine | Book_pages | Mug_ceramic
+            | Mug_rim | Quill_feather | Plaster_strip | Patch | Freckle | Leaf | Amber_glass -> base in
           if emissive part then Some base
           else
             let gx = dist (i + 1) j -. dist (i - 1) j and gy = dist i (j + 1) -. dist i (j - 1) in
@@ -1303,7 +1373,17 @@ let render_with ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n 
             let rim = clamp01 (1.0 +. (d /. bevel)) in
             let nz = Float.sqrt (1.0 -. (rim *. rim)) in
             let facing = (gx *. rim *. lx) +. (gy *. rim *. ly) +. (nz *. lz) in
-            Some (if facing > lit_threshold then base else shade base)
+            let surface = match style with
+              | Style.Classic -> if facing > lit_threshold then base else shade base
+              | Style.Gothic | Style.Gore ->
+                (* The paintings carry a warm side light. A continuous bevel
+                   catches it on the left and falls away into coloured ink. *)
+                let shadow = clamp01 ((0.65 -. facing) *. 1.12) in
+                let reflected = Art.mix base ink (shadow *. 0.64) in
+                let light = clamp01 ((facing -. 0.72) *. 2.9) in
+                Art.mix reflected (rgb 255 223 170) (light *. rim *. 0.40)
+            in
+            Some surface
   in
   let out = Bytes.make (n * n * 4) '\000' in
   let samples = supersample * supersample in
@@ -1333,22 +1413,23 @@ let render_with ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n 
   done;
   { edge = n; rgba = Bytes.unsafe_to_string out }
 
-let render_posed b e p n = render_with ~cull:true ~frame_of:e b e p n
-let render b e n = render_posed b e still n
+let render_posed ?style b e p n = render_with ?style ~cull:true ~frame_of:e b e p n
+let render ?style b e n = render_posed ?style b e still n
 
-let render_icon b e n =
+let render_icon ?style b e n =
   let g = geometry b in
   (* Fit the wax width and facial features, with the renderer's existing
      clearance. Peripheral outfit pieces belong to the full preview. *)
   let frame = { half = g.w +. neighbour_margin; middle_y = g.fy } in
-  render_with ~frame ~cull:true ~frame_of:e b e still n
+  render_with ?style ~frame ~cull:true ~frame_of:e b e still n
 
 (* The mosaic has only 24 samples across a Keeper's band. Sampling the full
    portrait at that size spends most of them on its round backdrop. Draw the
    candle on a 24-unit grid instead: the eyes and mouth each own whole cells,
    and the flame and horns keep their silhouette. *)
-let render_compact_posed (b : body) (e : equipment) (p : pose) (n : size) =
-  let colours = palette b in
+let render_compact_posed ?(style = Style.Classic) (b : body) (e : equipment) (p : pose) (n : size) =
+  let colour = illustrated_colour style b in
+  let wax_pigment = Art.wax style ~pixel:(24.0 /. (float_of_int n *. 7.0)) in
   let painted colour = (colour, 255) in
   let clear = (rgb 0 0 0, 0) in
   let near x y cx cy rx ry =
@@ -1362,7 +1443,7 @@ let render_compact_posed (b : body) (e : equipment) (p : pose) (n : size) =
   let dish =
     match e.base with
     | No_dish -> None
-    | Dish material -> Some (paint_colour b (Dish_metal material))
+    | Dish material -> Some (colour (Dish_metal material))
   in
   image_init n (fun ~x ~y ->
       let edge = float_of_int n in
@@ -1399,22 +1480,23 @@ let render_compact_posed (b : body) (e : equipment) (p : pose) (n : size) =
         if eye 9.0 || eye 15.0 then
           painted
             (if not p.blink && (glint 9.0 || glint 15.0)
-             then colours.glint_rgb else colours.eye_rgb)
-        else if mouth then painted colours.mouth_rgb
+             then (colour Glint) else (colour Eye))
+        else if mouth then painted (colour Mouth)
         else if b.blush && (near x y 7.3 16.3 1.0 0.75 || near x y 16.7 16.3 1.0 0.75)
-        then painted colours.blush_rgb
+        then painted (colour Blush)
         else if x < 5.8 || x >= 18.2 || y < 9.7 || y >= 19.8
-        then painted colours.ink_rgb
+        then painted (style_ink style b)
         else if (x < 7.2 && y < 12.0) || (x > 16.8 && y < 11.0)
-        then painted colours.drip_rgb
-        else painted (if x > 15.5 then shade colours.wax_rgb else colours.wax_rgb)
-      else if horn then painted colours.horn_rgb
+        then painted (colour Wax_drip)
+        else painted (wax_pigment ~base:(colour Wax) ~u:((x -. 12.0) /. 7.0)
+          ~v:((y -. 9.0) /. 11.5))
+      else if horn then painted (colour Horn)
       else if flame then
         painted
           (if near flame_x y 12.0 5.9 1.05 1.7
-           then colours.flame_core_rgb else colours.flame_rgb)
+           then (colour Flame_core) else (colour Flame))
       else if x >= 11.5 && x < 12.5 && y >= 8.0 && y < 9.6
-      then painted colours.ink_rgb
+      then painted (style_ink style b)
       else
         match dish with
         | Some metal when x >= 4.2 && x < 19.8 && y >= 20.3 && y < 22.0 ->

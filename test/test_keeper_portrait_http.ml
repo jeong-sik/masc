@@ -64,12 +64,13 @@ let answer ?(cache = Api.Cache.create ~byte_budget:roomy_budget) ?(build = a_bui
   let equipment = match equipment with
     | Some read -> read
     | None -> (fun () -> Ok (Keeper_portrait_look.equipment_of_name name)) in
-  Api.answer ~cache ~build ~name ~size ~preview ~expected_equipment:(Option.map (fun value -> Ok value) expected_equipment) ~keeper_present ~equipment ~holds_tag
+  Api.answer ~cache ~build ~name ~size ~style:None ~preview ~expected_equipment:(Option.map (fun value -> Ok value) expected_equipment) ~keeper_present ~equipment ~holds_tag
 
 let describe = function
   | Api.Png _ -> "Png"
   | Api.Not_modified tag -> "Not_modified " ^ tag
   | Api.Invalid_name -> "Invalid_name"
+  | Api.Invalid_style raw -> "Invalid_style " ^ raw
   | Api.Invalid_size raw -> "Invalid_size " ^ raw
   | Api.Invalid_preview raw -> "Invalid_preview " ^ raw
   | Api.Invalid_equipment detail -> "Invalid_equipment " ^ detail
@@ -236,7 +237,7 @@ let test_expected_equipment_precedes_tags_and_cache () =
    | other -> fail ("preview bypassed equipment authority: " ^ describe other));
   check int "preview compares the unmodified current equipment" 2 !reads;
   check int "preview mismatch cached no PNG" 0 (Api.Cache.length cache);
-  (match Api.answer ~preview:None ~cache ~build:a_build ~expected_equipment:(Some (Error "bad codec"))
+  (match Api.answer ~style:None ~preview:None ~cache ~build:a_build ~expected_equipment:(Some (Error "bad codec"))
       ~name:keeper ~size:None ~keeper_present:never_asked ~equipment ~holds_tag:holds_nothing with
    | Api.Invalid_equipment _ -> ()
    | other -> fail ("invalid expected equipment: " ^ describe other));
@@ -407,8 +408,9 @@ let header reply name =
   | Some value -> value
   | None -> fail ("missing header " ^ name)
 
-let path ?size ?expected_equipment name =
+let path ?size ?style ?expected_equipment name =
   let query = (match size with None -> [] | Some value -> ["size", [value]])
+    @ (match style with None -> [] | Some value -> ["style", [value]])
     @ (match expected_equipment with None -> [] | Some value -> ["expected_equipment", [value]]) in
   Uri.to_string (Uri.make ~path:("/api/v1/keepers/" ^ name ^ "/portrait.png") ~query ())
 
@@ -476,6 +478,23 @@ let test_router_serves_png_with_a_strong_tag () =
     check int "304 on any tag" 304 (get ~router ~if_none_match:"*" (path ~size:"72" keeper)).status;
     let other_size = get ~router ~if_none_match:tag (path ~size:"96" keeper) in
     check int "a different size is a different image" 200 other_size.status)
+
+let test_router_art_styles () =
+  with_router (fun ~config:_ router ->
+    let draw ?style ?if_none_match () = get ~router ?if_none_match (path ~size:"72" ?style keeper) in
+    let classic = draw ~style:"classic" () in
+    let gothic = draw ~style:"gothic" ~if_none_match:(header classic "etag") () in
+    let gore = draw ~style:"gore" ~if_none_match:(header gothic "etag") () in
+    List.iter (fun reply -> check int "new style has a fresh image" 200 reply.status)
+      [classic; gothic; gore];
+    check bool "style changes the returned artwork" true
+      (classic.body <> gothic.body && gothic.body <> gore.body && classic.body <> gore.body);
+    check int "Gothic validates its own cached image" 304
+      (draw ~style:"gothic" ~if_none_match:(header gothic "etag") ()).status;
+    let automatic = Keeper_portrait_style.(to_string (of_name keeper)) in
+    check int "automatic and explicit style share a tag" 304
+      (draw ~if_none_match:(header (draw ~style:automatic ()) "etag") ()).status;
+    check int "unknown style refused" 400 (draw ~style:"unknown" ()).status)
 
 let test_router_refusals () =
   with_router (fun ~config:_ router ->
@@ -1132,7 +1151,7 @@ beanie = %d
        (* Export the face-framed icon renderer alongside the full portrait so
           evidence consumers can compare like with like. *)
        let icon equipment =
-         let image = Keeper_portrait_draw.render_icon
+         let image = Keeper_portrait_draw.render_icon ~style:(Keeper_portrait_style.of_name keeper)
              (Keeper_portrait_look.body_of_name keeper) equipment
              (Option.get (Keeper_portrait_draw.size_of_int 80)) in
          require_ok Fun.id
@@ -1170,6 +1189,7 @@ let () =
       ; test_case "account identity binds facts, not natural decay" `Quick test_account_revision_binds_facts_not_decay_clock ]
     ; "router",
       [ test_case "preview preserves current equipment" `Quick test_router_preview_is_read_only
+      ; test_case "style selects the PNG and its validator" `Quick test_router_art_styles
       ; test_case "PNG with a strong tag and 304" `Quick test_router_serves_png_with_a_strong_tag
       ; test_case "400 and 404" `Quick test_router_refusals
       ; test_case "Gate operator revisions bypass shared metadata cache" `Quick test_gate_account_revision_uses_current_candle_reading

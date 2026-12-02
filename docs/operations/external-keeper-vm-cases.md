@@ -119,18 +119,42 @@ sets up the agent against CubeSandbox's E2B API and reconnects to the same
 sandbox after `pause()`.
 
 Use E2B SDK 2.67.1 and a ready Linux template. Set `E2B_API_URL` and
-`E2B_API_KEY` for the CubeSandbox deployment. The lifecycle example checks that
-the service reports one guest as paused while the other advances, then checks the original
-guest's file, RAM-resident marker, and boot ID after resume.
+`E2B_API_KEY` for the CubeSandbox deployment. Follow the deployment guide
+for the template's envd setup and HTTPS CA. The lifecycle example checks
+that the service reports one guest as paused while the other advances.
+After resume it checks the original guest's file, RAM-resident marker,
+and boot ID.
 
 ```sh
 python3 scripts/keeper-cubesandbox-resume-smoke.py \
   --template "$CUBE_TEMPLATE_ID" --output-dir "$PROOF_DIR"
 ```
 
-To use the MASC SSH harness, provision an SSH listener reachable over TCP from
-MASC and pin its host key. CubeSandbox's E2B lifecycle API manages the pause and
-resume. The SSH endpoint carries the Keeper's filesystem and shell tools.
+To include a Keeper, supply an endpoint setup command. CubeSandbox's E2B
+lifecycle API manages pause and resume. The pinned SSH endpoint carries the
+Keeper's filesystem and shell tools.
+
+```sh
+python3 scripts/keeper-cubesandbox-resume-smoke.py \
+  --template "$CUBE_TEMPLATE_ID" --output-dir "$PROOF_DIR" \
+  --keeper-endpoint-command "$CUBE_SSH_SETUP" \
+  --binary "$MASC_BIN" --ssh-bootstrap "$MASC_SSH_BOOTSTRAP" \
+  --guest-shim "$MASC_LINUX_SHIM"
+```
+
+Declare the guest's SSH port with a [repeated `--expose-port` flag](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/tutorials/template-from-image.md)
+when building the template. The setup command receives the first sandbox ID
+and a path for its endpoint TOML. It prepares SSH with a test identity,
+reads the host public key through the CubeSandbox control session, and
+gets the [assigned TCP address](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/sdk/python/cubesandbox/sandbox.py#L186-L201)
+for that sandbox. Keep the same pinned endpoint reachable after resume.
+The guest kernel must support the SSH shim's filesystem confinement.
+Give the E2B command user access to read the private Keeper workspace.
+
+Before installing the shim, the harness verifies a challenge written into
+the first guest through the control session. It checks that challenge again
+after reconnecting. The lifecycle callback checks the Keeper's proof file
+through CubeSandbox before and after resume.
 
 ## smolvm for branching a prepared guest
 

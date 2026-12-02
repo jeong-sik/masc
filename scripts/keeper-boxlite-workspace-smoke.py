@@ -159,13 +159,10 @@ def prove(args, output, home):
                           'private_home = true\n')
 
         smoke = runpy.run_path(str(Path(__file__).resolve().with_name('keeper-first-turn-smoke.py')))
-        harness_args = ['--backend', 'remote_ssh', '--binary', str(args.binary),
-                        '--ssh-bootstrap', str(args.ssh_bootstrap), '--guest-shim', str(args.guest_shim),
-                        '--ssh-endpoint-config', str(config), '--lifecycle-timeout', str(timeout),
-                        '--output-dir', str(output)]
-        if args.startup_timeout is not None:
-            harness_args.extend(['--startup-timeout', str(args.startup_timeout)])
-        result = smoke['main'](harness_args, transition=lambda path, limit: transition(box, port, path, limit))
+        result = smoke['run_ssh_workspace'](
+            args.binary, args.ssh_bootstrap, args.guest_shim, config, output,
+            startup_timeout=args.startup_timeout, lifecycle_timeout=timeout,
+            transition=lambda path, limit: transition(box, port, path, limit))
         if result:
             raise RuntimeError('Keeper failed the BoxLite workspace smoke test')
     except BaseException as error:

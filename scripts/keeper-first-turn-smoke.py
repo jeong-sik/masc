@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shlex
 import signal
 import socket
 import shutil
@@ -28,6 +29,12 @@ from typing import NamedTuple
 
 class SmokeError(RuntimeError):
     pass
+
+
+class GuestIdentity(NamedTuple):
+    boot_id: str
+    challenge_file: str
+    challenge: str
 
 
 def ledger_execution_evidence(base, keeper, tool_use_id):
@@ -663,7 +670,22 @@ def load_ssh_endpoint(path):
     return text, name, endpoint
 
 
-def prove_remote_workspace(args, fixture, base, output, server, url, token, endpoint_name, endpoint, transition):
+def confirm_ssh_guest(endpoint, expected, env, timeout):
+    known_hosts = endpoint['known_hosts_file'].replace('\\', '\\\\').replace('"', '\\"')
+    probe = shlex.join(['cat', '/proc/sys/kernel/random/boot_id', expected.challenge_file])
+    actual = command([
+        'ssh', '-F', 'none', '-T', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
+        '-o', 'IdentityAgent=none', '-o', 'ForwardAgent=no', '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'GlobalKnownHostsFile=none', '-o', f'UserKnownHostsFile="{known_hosts}"',
+        '-i', endpoint['identity_file'], '-p', str(endpoint.get('port', 22)),
+        '-l', endpoint['user'], '--', endpoint['host'], probe,
+    ], env, timeout=timeout)
+    if actual.splitlines() != [expected.boot_id, expected.challenge]:
+        raise SmokeError('the pinned SSH endpoint belongs to a different guest')
+
+
+def prove_remote_workspace(args, fixture, base, output, server, url, token, endpoint_name, endpoint, transition,
+                           expected_guest):
     keeper = args.keeper
     guest_root = strict_proof_path(endpoint['remote_root']) / keeper
     host_root = strict_proof_path(str(base)) / '.masc' / 'playground' / keeper
@@ -684,6 +706,8 @@ def prove_remote_workspace(args, fixture, base, output, server, url, token, endp
             raise SmokeError(fixture.error)
         if fixture.proof is None or strict_proof_path(fixture.proof['cwd']) != guest_root:
             raise SmokeError('Execute reported a cwd outside the declared Keeper root')
+        if expected_guest is not None and fixture.proof['boot_id'] != expected_guest.boot_id:
+            raise SmokeError('Execute reported a different guest boot ID than the lifecycle API')
         if (Path(str(host_root)) / fixture.filename).exists():
             raise SmokeError('a remote workspace write also created the file in the host playground')
         receipts = require_sandbox_receipts(base, keeper, fixture.call_id, remote_endpoint=endpoint_name)
@@ -704,6 +728,8 @@ def prove_remote_workspace(args, fixture, base, output, server, url, token, endp
                                                       args.lifecycle_timeout)
                 transition_ms = (time.monotonic() - start) * 1000
                 (output / 'between-turns.txt').write_text(lifecycle_output)
+                if expected_guest is not None:
+                    confirm_ssh_guest(endpoint, expected_guest, fixture.checkpoint_env, args.startup_timeout)
         else:
             require_checkpoint_resume(inspection, first_trace, first_evidence, fixture.checkpoint_evidence())
             if not has_transition and fixture.proof['boot_id'] != first_evidence.proof['boot_id']:
@@ -717,7 +743,7 @@ def prove_remote_workspace(args, fixture, base, output, server, url, token, endp
     print(json.dumps(receipt))
 
 
-def run(args, transition=None):
+def run(args, transition=None, expected_guest=None):
     binary = str(Path(args.binary).resolve(strict=True))
     output = Path(args.output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -808,6 +834,8 @@ def run(args, transition=None):
             if ssh:
                 bootstrap = str(Path(args.ssh_bootstrap).resolve(strict=True))
                 shim = str(Path(args.guest_shim).resolve(strict=True))
+                if expected_guest is not None:
+                    confirm_ssh_guest(ssh_endpoint, expected_guest, env, args.startup_timeout)
                 provisioned = command([bootstrap, '--base-path', str(base), '--endpoint', endpoint_name,
                                        '--shim', shim, '--keeper', keeper], env)
                 (output / 'ssh-bootstrap.txt').write_text(provisioned)
@@ -888,7 +916,7 @@ def run(args, transition=None):
                         raise SmokeError('tool approval mode was not applied')
                     if ssh:
                         prove_remote_workspace(args, fixture, base, output, server, url, token, endpoint_name,
-                                               ssh_endpoint, transition)
+                                               ssh_endpoint, transition, expected_guest)
                         return
                     chat_request(url + '/api/v1/keepers/chat/stream', token,
                         {'name': keeper, 'message': 'Run the isolated ' + args.backend + ' proof once, then report completion.',
@@ -968,7 +996,18 @@ def run(args, transition=None):
         model_server.server_close()
 
 
-def main(argv=None, *, transition=None):
+def run_ssh_workspace(binary, ssh_bootstrap, guest_shim, config, output, *, transition,
+                      startup_timeout=None, lifecycle_timeout=None, expected_guest=None):
+    args = ['--backend', 'remote_ssh', '--binary', str(binary), '--ssh-bootstrap', str(ssh_bootstrap),
+            '--guest-shim', str(guest_shim), '--ssh-endpoint-config', str(config), '--output-dir', str(output)]
+    if startup_timeout is not None:
+        args.extend(['--startup-timeout', str(startup_timeout)])
+    if lifecycle_timeout is not None:
+        args.extend(['--lifecycle-timeout', str(lifecycle_timeout)])
+    return main(args, transition=transition, expected_guest=expected_guest)
+
+
+def main(argv=None, *, transition=None, expected_guest=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--backend', choices=('docker', 'nerdctl_kata', 'remote_ssh'), default='docker')
     parser.add_argument('--guest-shim', help='Static Linux release shim (Kata also needs its .sha256 sidecar)')
@@ -1001,7 +1040,7 @@ def main(argv=None, *, transition=None):
             destination.mkdir(parents=True, exist_ok=True)
             args.output_dir = tempfile.mkdtemp(prefix='ssh-workspace-', dir=destination)
             print(f'SSH workspace evidence in {args.output_dir}', flush=True)
-        run(args, transition)
+        run(args, transition, expected_guest)
     except (SmokeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         Path(args.output_dir).mkdir(parents=True, exist_ok=True)
         (Path(args.output_dir) / 'failure.txt').write_text(str(error) + '\n')

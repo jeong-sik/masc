@@ -402,8 +402,9 @@ thinking 은 공급자 규칙에 따른다(§10.7). DeepSeek 은 `tools` 를 쓰
 | OpenAI Responses | 마지막 user 메시지 이후 reasoning 항목을 되돌려 보내라고 권고. GPT-5.6 `all_turns` | 고정 지시를 앞에, 바뀌는 것은 뒤에. 툴 정의·순서 유지, append-only. `cached_tokens` |
 | Gemini | stateless 면 thought 블록 전부 재전송, 빼면 품질 저하 | 확인 필요 |
 | Ollama cloud | 모델 규칙(DeepSeek) | 문서에 캐시 언급 없음. turn #1071 은 usage 미보고 |
+| GLM (Z.AI, 2026-12-03 확인) | 모델 행의 `preserve-thinking` 이 정한다. seed 의 GLM 행은 모두 `true` 라 끝난 턴의 thinking 도 되돌려 보낸다. `false` 는 끝난 턴의 thinking 을 빼고 요청에 `thinking.clear_thinking = true` 를 싣는다. 선언이 없으면 `clear_thinking` 을 보내지 않고 모든 assistant 메시지를 보낸 그대로 되돌려 보낸다. 기본을 바꾸지 않기로 했다(#55432) | 문서는 보존이 성능과 캐시 적중률을 높인다고 적었으나 수치는 없다. 측정(2026-11-28~12-02, 턴마다 하나 남는 요청 기록): GLM 요청 984건에서 입력 토큰 중 캐시에서 읽은 비율 85.8%, 입력 크기별 지연 p50 은 50K 미만 18.1초 · 50~100K 18.6초 · 100~150K 19.2초 · 150K 이상 16.7초라 입력이 길어져도 늘지 않는다. 987건에서 요청 속 thinking 블록 전체가 입력 바이트의 18.2%(glm-5.4)·21.7%(glm-5.3-flash)이고(끝난 턴만 따로 가르지 않았다), 그 전부가 캐시된 입력에서 빠진다고 보고 Coding Plan 공개 배율로 환산한 크레딧 절감 상한은 11.4%·13.3% 다. 캐시를 다시 쓰는 비용과 출력 크레딧은 뺐다(기록의 출력 토큰 필드가 0 이다). 품질 비교 자료는 없다 |
 
-출처: DeepSeek kv_cache·thinking_mode 가이드, Anthropic extended-thinking·context-editing·prompt-caching, OpenAI reasoning·prompt-caching·compaction 가이드, Gemini thinking 가이드. 전부 2026-09-16 확인.
+출처: DeepSeek kv_cache·thinking_mode 가이드, Anthropic extended-thinking·context-editing·prompt-caching, OpenAI reasoning·prompt-caching·compaction 가이드, Gemini thinking 가이드. 전부 2026-09-16 확인. Z.AI(GLM)는 thinking-mode·chat-completion 가이드와 Coding Plan 배율 표를 2026-12-03 에 확인했다.
 
 가장 가까운 선례는 Anthropic context editing 이다. `trigger`(상한), `keep`(남길 것), `clear_at_least`(캐시를 깰 값어치가 있을 만큼 한 번에), placeholder, `cleared_input_tokens` 보고. 다른 점은 둘이다. 그들은 도구 결과만 지우고 호출은 남기며(§7.6 개정과 같다), Librarian 이 읽은 것만 뺀다는 자격은 없다. Claude Code·Codex·Aider 의 저수위는 요약이며 §6.4 표가 그 손실을 보인다.
 

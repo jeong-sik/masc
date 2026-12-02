@@ -41,7 +41,7 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 # scripts/embed-setup.py, masc.opam.locked). A list of source extensions
 # missed those and skipped the check (#51595), so the list is of what is
 # known not to be read.
-NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/")
+NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
 # The dashboard check type-checks and tests what sits under this directory.
 DASHBOARD = "dashboard/"
 

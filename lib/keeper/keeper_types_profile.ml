@@ -709,7 +709,7 @@ let profile_snapshot_cache : (string * string, profile_snapshot_entry) Hashtbl.t
   Hashtbl.create 4
 let profile_snapshot_mu = Stdlib.Mutex.create ()
 
-let read_keeper_profile_snapshot ~base_path =
+let read_keeper_profile_snapshot_with ~after_read ~base_path =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let key = (base_path, keepers_dir) in
   let toml_paths = Keeper_types_profile_toml.keeper_toml_paths keepers_dir in
@@ -720,11 +720,13 @@ let read_keeper_profile_snapshot ~base_path =
     match toml_paths with
     | [] -> []
     | _ :: _ ->
-      let sources = Eio_guard.run_in_systhread ~label:"keeper-profile-sources" (fun () ->
-        List.map (fun path ->
-          path, Keeper_types_profile_toml.read_keeper_toml_content path) toml_paths) in
-      Eio_guard.check_if_ready ();
-      sources
+      Eio_guard.run_in_systhread_with_cancel_check ~label:"keeper-profile-sources"
+        (fun ~check ->
+          List.map (fun path ->
+            check ();
+            let contents = Keeper_types_profile_toml.read_keeper_toml_content path in
+            after_read path;
+            path, contents) toml_paths)
   in
   let cached =
     Stdlib.Mutex.protect profile_snapshot_mu (fun () ->
@@ -758,6 +760,12 @@ let read_keeper_profile_snapshot ~base_path =
         Hashtbl.replace profile_snapshot_cache key { snapshot_sources; snapshot });
     snapshot
 ;;
+
+let read_keeper_profile_snapshot = read_keeper_profile_snapshot_with ~after_read:ignore
+
+module For_testing = struct
+  let read_keeper_profile_snapshot = read_keeper_profile_snapshot_with
+end
 
 (* A snapshot holds every declaration of its keepers dir, so an in-process
    write of one declaration drops every held snapshot. Per-file parsing is

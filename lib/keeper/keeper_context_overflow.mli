@@ -6,6 +6,34 @@ val default_shrink_capacity : capacity:int -> int
     runtime-specific caller may clamp this target further to structural
     message boundaries. *)
 
+module Observation : sig
+  type t = private
+    { next_capacity_bytes : int option
+    ; floor_capacity_bytes : int option
+    }
+  (** The next structural target and floor from the same provider attempt. *)
+
+  val empty : t
+  (** A minimal-anchor start has no smaller view. *)
+
+  val resume : capacity:int -> t
+  (** The remote session was resumed without transmitting local history. A
+      halved target admits a fresh start even when local history is empty. *)
+
+  val measure_transmitted_history :
+    capacity:int ->
+    unbounded_capacity:int ->
+    measure_message_bytes:(Agent_core.Types.message -> int) ->
+    Agent_core.Types.message list ->
+    t
+  (** Measure a start's transmitted history once. When the initial capacity
+      is unbounded, the measured size supplies the starting point. *)
+
+  val retry_capacity : capacity:int -> t -> int
+  (** Choose the next target with its structural floor. If the observation
+      offers no decrease, returning the current capacity ends the retry. *)
+end
+
 val retry :
   ?shrink_capacity:
     (capacity:int -> default_capacity:int -> int) ->

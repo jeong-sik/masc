@@ -422,11 +422,39 @@ let test_memory_receipt_failure_stops_retry_with_original_refusal () =
   check int "no request follows failed receipt persistence" 1 !attempts
 ;;
 
+let test_observed_capacity_uses_one_transmitted_history () =
+  let message : Agent_core.Types.message =
+    { origin = Conversation; role = User; content = [ Text "turn" ]
+    ; name = None; tool_call_id = None; metadata = []
+    }
+  in
+  let history = List.init 6 (fun _ -> message) in
+  let observe capacity expected =
+    let measurements = ref 0 in
+    let measure_message_bytes (m : Agent_core.Types.message) =
+      incr measurements;
+      if m.origin = Conversation then 10 else 1
+    in
+    let observed = Overflow.Observation.measure_transmitted_history
+        ~capacity ~unbounded_capacity:max_int ~measure_message_bytes history in
+    check int "six occurrences and the omission preamble" 7 !measurements;
+    check (option int) "one-byte omission floor" (Some 1) observed.floor_capacity_bytes;
+    check int "next structural retry" expected
+      (Overflow.Observation.retry_capacity ~capacity observed)
+  in
+  (* At 60 transmitted bytes the half target is 30, admitting two atoms
+     plus the preamble. A declared 120-byte capacity admits five. *)
+  observe max_int 21;
+  observe 120 51
+;;
+
 let () =
   run
     "keeper_context_overflow_shrink"
     [ ( "context_overflow_shrink_sequence"
-      , [ test_case
+      , [ test_case "start measures next capacity and floor together" `Quick
+            test_observed_capacity_uses_one_transmitted_history
+        ; test_case
             "a body refusal shrinks until success"
             `Quick
             test_body_refusal_shrinks_until_success

@@ -4,6 +4,7 @@ let config_error = Keeper_official_client_host.config_error
 let internal_error = Keeper_official_client_host.internal_error
 
 module Host = Keeper_official_client_host
+module Capacity = Keeper_context_overflow.Observation
 module Session_store = Keeper_official_client_session_store
 module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
@@ -160,8 +161,7 @@ let model_input_projection_for_capacity ~input_source
     ?(commit_evicted_prefix = fun ~dropped_atoms:_ _ -> None)
     ?(minimal_anchor_only = false)
     ~capacity_bytes
-    ~observed_next_shrink_capacity_bytes
-    ~observed_floor_capacity_bytes
+    ~observed_capacity
     ?on_model_input_window_observation
     ?carried_front_seed
     ?librarian_front
@@ -187,44 +187,23 @@ let model_input_projection_for_capacity ~input_source
     let () =
       match session_mode with
       | Runtime_claude_code.Start ->
-        if minimal_anchor_only
-        then (
-          observed_next_shrink_capacity_bytes := None;
-          observed_floor_capacity_bytes := None)
-        else
-          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-            let measured =
-              Runtime_model_input_tail_window.measure_history
-                ~measure_message_bytes:measure_model_input_message_bytes windowed
-            in
-            let target_capacity_bytes =
-              if capacity_bytes = unbounded_model_input_capacity_bytes
-              then
-                Keeper_context_overflow.default_shrink_capacity
-                  ~capacity:(Runtime_model_input_tail_window.measured_bytes measured)
-              else
-                Keeper_context_overflow.default_shrink_capacity
-                  ~capacity:capacity_bytes
-            in
-            observed_next_shrink_capacity_bytes :=
-              Runtime_model_input_tail_window.next_shrink_capacity_bytes
-                ~allow_empty_history:true
-                ~target_capacity_bytes
-                measured;
-            observed_floor_capacity_bytes :=
-              Runtime_model_input_tail_window.minimum_capacity_bytes
-                measured)
+        observed_capacity :=
+          (if minimal_anchor_only
+           then Capacity.empty
+           else
+             Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+               Capacity.measure_transmitted_history
+                 ~capacity:capacity_bytes
+                 ~unbounded_capacity:unbounded_model_input_capacity_bytes
+                 ~measure_message_bytes:measure_model_input_message_bytes
+                 windowed))
       | Runtime_claude_code.Resume _ ->
         (* A Resume sent none of this range, so its overflow says nothing about
            the range's size: the vendor session it resumed is what was full.
            Mirror [Keeper_codex_runtime]: always offer the ladder's own halved
            step even with 0 local checkpoint atoms so [on_shrink_retry] resolves
            into [Restart_fresh] instead of aborting. *)
-        observed_next_shrink_capacity_bytes :=
-          Some
-            (Keeper_context_overflow.default_shrink_capacity
-               ~capacity:capacity_bytes);
-        observed_floor_capacity_bytes := None
+        observed_capacity := Capacity.resume ~capacity:capacity_bytes
     in
     Host.project_source source_projection windowed
   in
@@ -901,8 +880,7 @@ module For_testing = struct
     model_input_projection_for_capacity ~input_source
       ~session_mode:Runtime_claude_code.Start
       ~capacity_bytes
-      ~observed_next_shrink_capacity_bytes:(ref None)
-      ~observed_floor_capacity_bytes:(ref None)
+      ~observed_capacity:(ref Capacity.empty)
       ?on_model_input_window_observation
       ?carried_front_seed
       ?librarian_front
@@ -920,14 +898,12 @@ module For_testing = struct
   let observe_resume_shrink_capacity ~input_source ~capacity_bytes ~turn_start
         ~keeper_name ~runtime_id messages
     =
-    let observed_next_shrink_capacity_bytes = ref None in
-    let observed_floor_capacity_bytes = ref None in
+    let observed_capacity = ref Capacity.empty in
     let* _ =
       model_input_projection_for_capacity ~input_source
         ~session_mode:(Runtime_claude_code.Resume { session_id = "test-session" })
         ~capacity_bytes
-        ~observed_next_shrink_capacity_bytes
-        ~observed_floor_capacity_bytes
+        ~observed_capacity
         ~turn_start
         ~base_path:Keeper_registry.For_testing.unregistered_base_path
         ~keeper_name
@@ -935,7 +911,8 @@ module For_testing = struct
         None
         messages
     in
-    Ok (!observed_next_shrink_capacity_bytes, !observed_floor_capacity_bytes)
+    let observation = !observed_capacity in
+    Ok (observation.next_capacity_bytes, observation.floor_capacity_bytes)
   ;;
 end
 
@@ -2134,8 +2111,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
     Runtime_quota_window.scope_of_claude_code_home
       (Some (Runtime_official_account.home (Runtime_account_access.account account)))
   in
-  let observed_next_shrink_capacity_bytes = ref None in
-  let observed_floor_capacity_bytes = ref None in
+  let observed_capacity = ref Capacity.empty in
   let context_overflow_retry_safe = ref false in
   let rollover_anchor = ref (load_compaction_anchor ~base_path ~keeper_name) in
   let minimal_anchor_only_latched = ref false in
@@ -2191,16 +2167,9 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
           | Keeper_request_source.Completion_review -> false
           | Keeper_request_source.Keeper_history _ -> !context_overflow_retry_safe)
         ~shrink_capacity:(fun ~capacity ~default_capacity:_ ->
-          Option.value
-            !observed_next_shrink_capacity_bytes
-            ~default:capacity)
-        ~final_shrink_capacity:(fun ~capacity:_ ->
-          !observed_floor_capacity_bytes)
-        (* This runtime shrinks to the size the provider itself named
-           ([observed_next_shrink_capacity_bytes]), not to a fraction of a
-           declared request-body cap, and it charges no MASC-side reserve
-           against that size. There is no local account that could rule the
-           next size out, so the provider's own target stands. *)
+          Capacity.retry_capacity ~capacity !observed_capacity)
+        (* The measured history supplies the retry target. Claude Code
+           charges no additional local reserve against that target. *)
         ~shrink_admits_history:(fun ~capacity:_ -> true)
         ~on_shrink_retry:
           (fun ~shrink_attempt ~previous_capacity:previous_capacity_bytes ~capacity:capacity_bytes ->
@@ -2268,8 +2237,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
                    ~commit_evicted_prefix
                    ~minimal_anchor_only
                    ~capacity_bytes
-                   ~observed_next_shrink_capacity_bytes
-                   ~observed_floor_capacity_bytes
+                   ~observed_capacity
                    ?on_model_input_window_observation:
                      (observed on_model_input_window_observation)
                    ?carried_front_seed

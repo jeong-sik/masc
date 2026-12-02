@@ -288,7 +288,7 @@ Anthropic 공식 방법(Tool search tool, Custom tool search implementation):
   - `Host_state`: 호스트가 자기 저장소에서 그린 상태.
   - `Outside_text`: 다른 Keeper, 사람, 외부 서비스, 기억 원장이 쓴 글.
 - exhaustive match 로 정한다. 새 층을 더하면 컴파일러가 이 결정을 요구한다.
-- Anthropic 레인에서 `Host_state` 층은 지금처럼 system 이다. `Outside_text` 층은 이번 턴 User 입력에 싣는다.
+- Anthropic 레인에서 `Host_state` 층은 지금처럼 system 이다. `Outside_text` 층은 이번 턴 User 입력에 싣는다. Agent Core 의 `Active_goals` 는 예외다(아래 「L5 에서 정하는 것」).
 
 대가와 같이 정할 것:
 - User 자리 글은 `clear_at` 이 없어 이력에 남는다. 다음 턴부터는 캐시로 읽힌다(0.05배).
@@ -380,11 +380,12 @@ L5 에서 정하는 것:
   - `c` 가 0.1 이고 `ΔO` 가 작으면 `m` 이 8 이하인 턴은 싸진다. `m` 이 그보다 큰 턴은 비싸진다.
   - 잰 `m` 의 p50 은 Claude 레인 2~5, glm-5-3 3, openrouter deepseek 8, ollama deepseek 13 이다(§3.6). 레인별 `c` 는 확인하지 않았다.
   - 얻는 것: 모델이 도구 라운드 뒤에도 바깥 글을 본다. 바뀌지 않은 회상·mention 을 턴마다 다시 쓰지 않는다.
-- `Active_goals` 는 바깥 글이다. 그래도 Agent Core 에서는 System 관측에 둔다. `Goals_awaiting_proof` 는 호스트 상태이고 같은 자리에 둔다.
-  - #54350 이 `Active_goals` 를 System 에서 빼서 도구 결과 뒤 요청마다 User 메시지로 실었다.
+- `Active_goals` 는 바깥 글이다. 그래도 Agent Core 에서는 System 관측에 둔다(D3 의 예외, 2026-12-02, #56322). `Goals_awaiting_proof` 는 호스트 상태이고 같은 자리에 둔다.
+  - #54350 이 `Active_goals` 를 System 에서 빼서 턴의 모든 요청 끝에 User 메시지로 실었다.
   - 그 뒤 한 턴 안에서 앞 글을 되풀이한 assistant 글이 늘었다. 2026-11-19~21 에 2/14,894, 11-23~30 에 2,479/24,644 다(#56322).
   - 같은 배포에서 `keeper.md` 를 다시 썼고 compaction 도 바뀌었다(#54361). 기록만으로는 셋을 가르지 못했다.
-  - 대가: Goal 이나 증명 대기가 바뀐 턴은 System 뒤쪽 캐시를 다시 쓴다. 위 「지금 자리」의 4.3%, 첫 요청 적중 40.2% 가 그 값이다.
+  - 대가: 두 층의 바이트가 바뀐 턴은 System 의 그 절부터 뒤 이력 전체의 캐시를 다시 쓴다. 바뀌는 때는 Goal 편집·단계 변화, 이 Keeper 의 Task 잡기·놓기, Task 연결 읽기 실패, 증명 대기에 들고 날 때다.
+  - 위 「지금 자리」의 4.3%, 첫 요청 적중 40.2% 가 이 대가의 값이다.
   - User 자리로 옮기는 길은 배포 뒤 측정(#56322)을 본 뒤 다시 정한다.
 
 ### 3.5 같은 규범 목록을 두 번 싣지 않는다
@@ -472,7 +473,7 @@ L5 에서 정하는 것:
 |---|---|---|
 | D1 | 캐시 유지 시간 | 선언으로 고르고 TUI 에 손실을 보인다(§3.1, §3.2) |
 | D2 | Anthropic 도구 불러오기 | `defer_loading` + `tool_reference` 로 바꾼다(§3.3) |
-| D3 | 턴 문맥의 역할 | 쓴 사람에 따라 나눠 옮긴다. 단 Agent Core 의 Goal 두 층은 System 관측에 둔다(§3.4) |
+| D3 | 턴 문맥의 역할 | 쓴 사람에 따라 나눠 옮긴다(§3.4) |
 | D4 | 회상 본문 자리 | L5 바깥 글 구획에 사실 줄로 싣는다(§3.6, 2026-11-21) |
 | D5 | 바깥 글 메시지의 origin | 새 `Outside_context` 를 더하고 PR 을 둘로 나눈다(§3.4, 2026-11-21) |
 

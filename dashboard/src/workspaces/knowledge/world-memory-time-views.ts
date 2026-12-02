@@ -24,6 +24,8 @@ const LOCAL_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const AXIS_TIME = new Intl.DateTimeFormat(DATE_LOCALE, {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })
+const TICK_DATE = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric' })
+const TICK_TIME = new Intl.DateTimeFormat(DATE_LOCALE, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const EXACT_TIME = new Intl.DateTimeFormat(DATE_LOCALE, {
   year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
   second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
@@ -190,7 +192,7 @@ function TimeTicks({ domain }: { readonly domain: DateDomain }) {
         const date = new Date((domain.start + fraction * (domain.end - domain.start)) * 1000)
         return html`<time key=${fraction} style=${{ '--position': `${fraction * 100}%` }}
           data-align=${fraction === 0 ? 'start' : fraction === 1 ? 'end' : 'center'}
-          dateTime=${date.toISOString()}>${AXIS_TIME.format(date)}</time>`
+          dateTime=${date.toISOString()} title=${AXIS_TIME.format(date)}>${TICK_DATE.format(date)} ${TICK_TIME.format(date)}</time>`
       })}
     </div>
   `
@@ -226,6 +228,7 @@ export function WorldMemoryKeeperLanes(props: TimeViewProps) {
         <div>
           <h5>Keeper별 시간 레인</h5>
           <p>각 행은 변경을 기록한 Keeper입니다. 인접 시각의 점은 묶어서 표시합니다.</p>
+          <p class="wt-scroll-hint">옆으로 밀어 날짜를 더 볼 수 있습니다.</p>
         </div>
         <span class="wt-stamp">${LOCAL_TIME_ZONE}</span>
       </figcaption>

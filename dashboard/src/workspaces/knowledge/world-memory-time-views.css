@@ -362,7 +362,10 @@
   outline-offset: 2px;
 }
 
+.wt-title .wt-scroll-hint { display: none; }
+
 @container (max-width: 38rem) {
+  .wt-title .wt-scroll-hint { display: block; font-size: .75rem; }
   .wt-lane-row { grid-template-columns: 6.3rem minmax(0, 1fr); }
   .wt-keeper { padding-inline: 0.42rem; }
 }

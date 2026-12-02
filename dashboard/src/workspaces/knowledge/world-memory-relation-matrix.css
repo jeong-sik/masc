@@ -187,4 +187,5 @@
 
 @container (max-width: 720px) {
   .wm-matrix-body { grid-template-columns: minmax(0, 1fr); }
+  .wm-matrix-scroll thead th:not(:first-child) { min-inline-size: 6.3rem; }
 }

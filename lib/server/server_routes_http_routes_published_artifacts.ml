@@ -107,9 +107,9 @@ let capability_read handler state request reqd =
             (Some (Server_auth_context.actor_of_principal caller.Auth_gate.principal))
             request
             reqd
-        | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Player | Masc_domain.Reader)
+        | Authz_types.Principal.Human (_ : Authz_types.User_id.t), Masc_domain.Player
         | Authz_types.Principal.Service (_ : Authz_types.Service_id.t),
-          (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader) ->
+          (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player) ->
           Server_auth_gate_wrappers.respond_forbidden
             reqd
             "service and player credentials do not read member artifacts"))

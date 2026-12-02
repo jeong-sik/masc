@@ -1012,9 +1012,19 @@ let respond_agent_rate_limited ~rl_key request reqd =
     header so that token-bearing clients cannot evade per-agent limits by
     rotating their agent-name header. *)
 let agent_rl_key_of_request request =
-  let token = auth_token_from_request request in
-  let agent_name = agent_from_request request in
-  Rate_limit.agent_key_of_token_or_name ?token ?agent_name ()
+  match auth_token_from_request request with
+  | Some token ->
+    let agent_name = agent_from_request request in
+    Rate_limit.agent_key_of_token_or_name ~token ?agent_name ()
+  | None ->
+    (match Server_auth_context.current () with
+     | Some { Server_auth_context.caller; _ } ->
+       Rate_limit.agent_key_of_token_or_name
+         ~agent_name:(Server_auth_context.actor_of_principal caller.Auth_gate.principal)
+         ()
+     | None ->
+       let agent_name = agent_from_request request in
+       Rate_limit.agent_key_of_token_or_name ?agent_name ())
 
 type agent_quota = Exempt_observation | Metered_operation
 
@@ -1151,7 +1161,6 @@ type request_credential_standing =
   | Operator_credential
   | Agent_credential
   | Player_credential
-  | Reader_credential
   | No_credential
   | Unreadable_credential
 
@@ -1161,8 +1170,7 @@ let request_credential_standing ~base_path request =
     (match Server_auth_context.effective_tool_role caller with
      | Masc_domain.Admin -> Operator_credential
      | Masc_domain.Worker -> Agent_credential
-     | Masc_domain.Player -> Player_credential
-     | Masc_domain.Reader -> Reader_credential)
+     | Masc_domain.Player -> Player_credential)
   | None ->
     (match token_of_request_auth_credential (request_auth_credential_from_request request) with
      | None -> No_credential
@@ -1175,7 +1183,6 @@ let request_credential_standing ~base_path request =
          | Ok { Masc_domain.role = Masc_domain.Admin; _ } -> Operator_credential
          | Ok { Masc_domain.role = Masc_domain.Worker; _ } -> Agent_credential
          | Ok { Masc_domain.role = Masc_domain.Player; _ } -> Player_credential
-         | Ok { Masc_domain.role = Masc_domain.Reader; _ } -> Reader_credential
          (* A read failure is not an absent credential: the bearer may be
             the operator's, and answering [No_credential] demoted it to an
             unnamed caller. Only a store that failed to answer (I/O failure
@@ -1294,9 +1301,7 @@ let board_access_for_request ~base_path request =
                addressed to that person and nothing else (design D1). *)
             Masc_board_handlers.Board_access.Workspace_member
               { actor_id = credential.agent_name; owned_keeper_ids = [] }
-          | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader ->
-            (* A Reader never reaches this arm: it lacks [CanReadState], which
-               the check above refuses first. *)
+          | Masc_domain.Worker | Masc_domain.Player ->
             named credential.agent_name
         in
         Ok (reader, Some credential.agent_name)

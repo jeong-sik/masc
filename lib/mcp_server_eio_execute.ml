@@ -42,7 +42,7 @@ let lane_access_for_caller ~config
       (match owner_keeper_identity with
        | Some (keeper_name, _) -> Lane_addon_sources.Keeper keeper_name
        | None -> Lane_addon_sources.Unauthenticated)
-    | Some (Ok { Masc_domain.role = Masc_domain.Player | Masc_domain.Reader; _ })
+    | Some (Ok { Masc_domain.role = Masc_domain.Player; _ })
     | Some (Error _) ->
       Lane_addon_sources.Unauthenticated
 
@@ -79,7 +79,7 @@ let board_reader_for_caller ~config (caller : Mcp_server_eio_caller_identity.t) 
        | Masc_domain.Admin ->
          Masc_board_handlers.Board_access.Workspace_member
            { actor_id = credential.agent_name; owned_keeper_ids = [] }
-       | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader ->
+       | Masc_domain.Worker | Masc_domain.Player ->
          (match caller.owner_keeper_identity with
           | Some (name, _) -> keeper_reader name
           | None -> Masc_board_handlers.Board_access.named credential.agent_name))

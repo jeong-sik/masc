@@ -5662,9 +5662,6 @@
 
 (include stanzas/test_attachments_http_and_gc.inc)
 
-(include stanzas/test_share_config.inc)
-
-(include stanzas/test_shared_source.inc)
 
 (include stanzas/test_composable_errors.inc)
 

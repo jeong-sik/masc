@@ -39,7 +39,7 @@ let credential_expiry (credential : Masc_domain.agent_credential) =
 let next_seat_expiry ~now credentials =
   List.fold_left (fun next (credential : Masc_domain.agent_credential) ->
     match credential.role with
-      | Masc_domain.Worker | Masc_domain.Reader -> next
+      | Masc_domain.Worker -> next
       | Admin | Player ->
         match credential_expiry credential with
         | Error (Masc_domain.Credential_expiry.Invalid_timestamp stamp) ->
@@ -182,7 +182,7 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
                   match ma_role with
                   | Masc_domain.Admin | Masc_domain.Player ->
                     Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name
-                  | Masc_domain.Worker | Masc_domain.Reader -> Ok Play_participation.Connected
+                  | Masc_domain.Worker -> Ok Play_participation.Connected
                 in
                 apply_participation participation) with
               | Ok admitted -> admitted | Error _ -> false)) in

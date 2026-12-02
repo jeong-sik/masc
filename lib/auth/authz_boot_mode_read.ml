@@ -46,17 +46,15 @@ let login_clients_of (config : Masc_domain.auth_config) =
 ;;
 
 (* What config.json holds besides the settings of the judgment: the clients of
-   the login providers and the installation the members' shared records come
-   from. *)
+   the login providers. *)
 type members =
   { login_clients : login_clients
-  ; shared_source : Masc_domain.shared_source option
   }
 
-let no_members = { login_clients = no_login_clients; shared_source = None }
+let no_members = { login_clients = no_login_clients }
 
 let members_of (config : Masc_domain.auth_config) =
-  { login_clients = login_clients_of config; shared_source = config.shared_source }
+  { login_clients = login_clients_of config }
 ;;
 
 (* The file is read once, and the member and the other fields come from the
@@ -305,31 +303,24 @@ type multi_account =
   { base_path : string
   ; external_store : I.Store_path.t
   ; login_clients : login_clients
-  ; shared_source : Masc_domain.shared_source option
   }
 
 let multi_account_base_path
-      { base_path; external_store = _; login_clients = _; shared_source = _ }
+      { base_path; external_store = _; login_clients = _ }
   =
   base_path
 ;;
 
 let multi_account_external_store
-      { base_path = _; external_store; login_clients = _; shared_source = _ }
+      { base_path = _; external_store; login_clients = _ }
   =
   (external_store : I.Store_path.t :> string)
 ;;
 
 let multi_account_login_clients
-      { base_path = _; external_store = _; login_clients; shared_source = _ }
+      { base_path = _; external_store = _; login_clients }
   =
   login_clients
-;;
-
-let multi_account_shared_source
-      { base_path = _; external_store = _; login_clients = _; shared_source }
-  =
-  shared_source
 ;;
 
 type booted =
@@ -352,7 +343,6 @@ let boot ~base_path ~config_dir ~anonymous_mutations =
          { base_path
          ; external_store = path
          ; login_clients = members.login_clients
-         ; shared_source = members.shared_source
          })
   | Boot_multi_account, (Store_unreadable _ | No_store) ->
     (* The table gives Multi_account only for a store that matches the log

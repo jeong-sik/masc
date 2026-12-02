@@ -66,17 +66,6 @@
     another host fails at the provider or at the callback of the first
     login.
 
-    {b The shared source.} It is the [shared_source] member of the same
-    [config.json] ({!Authz_boot_mode_read.multi_account_shared_source}). A
-    member that {!Shared_source.of_config} refuses stops the boot
-    ({!Shared_source_refused}): a [url] that is not an [http] origin on
-    loopback with a port, or a [token_file] that is not an absolute path. The
-    boot reads no token and connects to nothing, so an installation that is
-    down does not stop it. With the member, the Board, wiki, published-artifact
-    and attachment reads of the dashboard ask that installation, media links
-    among them ({!Server_account_dashboard_bridge.add_routes}), the
-    [/auth/session] answer says so, and the boot says so in the log.
-
     {b The probes.} They are answered with no credential, to a request whose
     Host is an identity of the server ({!Server_http_ingress.serve_table}),
     and say nothing of the host or of the process.
@@ -148,10 +137,6 @@ type refusal =
       (** A login client that [config.json] names was refused. The refusal
           names the provider and what was refused
           ({!Server_account_login.refusal}). *)
-  | Shared_source_refused of Shared_source.refusal
-      (** The [shared_source] member of [config.json] was refused
-          ({!Shared_source.of_config}). The server does not go on with its own
-          records in place of the ones the operator named. *)
   | Route_of_another_kind of Server_account_table.refusal
       (** The table holds a route that is neither [Always_public] nor
           [Self_authenticated] with [Browser_session], [Person_mcp], or
@@ -222,13 +207,9 @@ val register_operator_keepers
     login routes of [login] ({!Server_login_http.add_routes}), the routes of
     a person ({!Server_login_http.add_person_routes}), the page at [/] among
     them, and the console ({!Server_account_console.add_routes}). The
-    account server registers them, and so does [masc auth preview].
-    [shared_source] is the installation whose records this server shows, as
-    {!Server_account_dashboard_bridge.add_routes} takes it; the session
-    answer says whether there is one. *)
+    account server registers them, and so does [masc auth preview]. *)
 val add_routes_of_people
-  :  shared_source:Shared_source.t option
-  -> Login_routes.t
+  :  Login_routes.t
   -> env:Eio_unix.Stdenv.base
   -> base_path:string
   -> Http_server_eio.Router.t

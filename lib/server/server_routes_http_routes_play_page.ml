@@ -1598,10 +1598,10 @@ let seat_response ~config ~name =
       let* participation =
         match Server_auth_context.current () with
         | Some { Server_auth_context.caller; _ } ->
-          (match caller.Auth_gate.role with
+          (match Server_auth_context.effective_tool_role caller with
            | Masc_domain.Admin | Masc_domain.Player ->
              Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name
-           | Masc_domain.Worker | Masc_domain.Reader -> Ok Play_participation.Connected)
+           | Masc_domain.Worker -> Ok Play_participation.Connected)
         | None -> Play_participation.current ~transaction ~base_path:config.base_path ~name
       in
       Ok (participation, controller_json ~transaction ~config ~now observation))
@@ -1671,7 +1671,7 @@ let add_routes router =
                  session_response_multi_account
                    ~config:(Mcp_server.workspace_config state)
                    ~name
-                   ~role:caller.Auth_gate.role
+                   ~role:(Server_auth_context.effective_tool_role caller)
                    body
                | None ->
                  (match auth_token_from_request request with

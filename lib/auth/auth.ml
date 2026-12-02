@@ -399,8 +399,7 @@ let pat_effect_of_permission : permission -> Authz_types.Effect.t option = funct
   | CanPlayMachine -> Some Authz_types.Effect.Use_tool
   | CanInit
   | CanReset
-  | CanAdmin
-  | CanReadShared -> None
+  | CanAdmin -> None
 ;;
 
 let authorize_permission_for_pat_binding ~agent_name ~pat_binding ~permission

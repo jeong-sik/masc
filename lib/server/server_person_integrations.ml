@@ -241,13 +241,7 @@ let start_lines ~base_path =
   | Error
       (Server_runtime_setup_actions.(
          ( Invalid_request
-         | Network_unavailable
          | Unsupported_connection
-         | Disabled_connection
-         | Credential_unavailable
-         | Discovery_failed (_ : Runtime_model_discovery.error)
-         | Save_failed (_ : Runtime_setup_batch.error)
-         | Account_refused (_ : Runtime_account_access.refusal)
          | Executable_path_unavailable (_ : Runtime_official_cli_install.path_error) )) as error) ->
     [ Printf.sprintf
         "runtime.toml was not read for what people may connect: %s"

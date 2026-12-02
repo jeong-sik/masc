@@ -1027,7 +1027,7 @@ let the_preview_follows_a_login () =
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"codex"}|});
     check_reply
       "a connect of a declared server over HTTP"
-      (refused "This connection needs its native account setup before web discovery.")
+      (refused "This integration does not use this kind of account.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"local"}|});
     check_reply
       "a connect of a malformed integration id fails before starting login"

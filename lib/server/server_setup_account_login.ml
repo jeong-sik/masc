@@ -227,10 +227,8 @@ let start ~owner ~base_path ~body request reqd =
   let target_error error =
     let open Server_runtime_setup_actions in
     let status = match error with
-      | Executable_path_unavailable _ -> status_of_error error
-      | Invalid_request | Configuration_unavailable _ | Network_unavailable
-      | Unsupported_connection | Disabled_connection | Credential_unavailable
-      | Discovery_failed _ | Save_failed _ | Account_refused _ -> `Bad_request
+      | Executable_path_unavailable (_ : Runtime_official_cli_install.path_error) -> `Service_unavailable
+      | Invalid_request | Configuration_unavailable _ | Unsupported_connection -> `Bad_request
     in
     status, error_message error
   in

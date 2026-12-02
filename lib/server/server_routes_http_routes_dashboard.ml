@@ -542,7 +542,7 @@ let add_routes ~sw ~clock router =
                       ])
                    reqd
              end) request reqd)
-  |> Server_routes_http_routes_setup.add_routes ~sw
+  |> Server_routes_http_routes_setup.add_routes
   |> Server_route.get (Server_route.Permission runtime_probe_read_permission) "/api/v1/dashboard/runtime-probe" (fun _state req reqd ->
        let force = Server_utils.bool_query_param req "force" ~default:false in
        let json = dashboard_runtime_probe_http_json ~force () in

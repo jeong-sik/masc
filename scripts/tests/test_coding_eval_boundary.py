@@ -262,7 +262,8 @@ run_one ollama org-model "$2/case" 1
             workspace = root / "candidate"
             (case / "workspace").mkdir(parents=True)
             workspace.mkdir()
-            (case / "case.json").write_text(json.dumps({"verify": "verify.sh", "test_files": ["check.sh"]}))
+            (case / "case.json").write_text(json.dumps({"verify": "verify.sh", "test_files": ["check.sh"],
+                                                       "timeout_sec": 60}))
             (case / "verify.sh").write_text('set -eu\nbash "$1/check.sh"\n')
             (case / "workspace/check.sh").write_text('set -eu\ncd "$(dirname "$0")"\npython3 candidate.py\n')
             marker = root / "host-only-marker"

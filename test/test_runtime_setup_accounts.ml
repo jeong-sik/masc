@@ -21,7 +21,7 @@ let import ~base_path =
   check int "native account requires private runtime root" 0o700 ((Unix.stat runtime_root).st_perm land 0o777);
   let credential_file = Filename.concat base_path "account.json" in
   write credential_file "fixture-selected-account";
-  Ok {Accounts.credential_file; timeout_s=123.5; catalog=`Assoc ["models",`List []]}
+  Ok {Accounts.credential_file; timeout_s=123.5}
 let create workspace = Accounts.create ~workspace ~integration_id:"antigravity" ~cli_path:"agy" ~import |> get
 let credential_file = function
   | Accounts.Antigravity_account account -> account.credential_file
@@ -29,7 +29,7 @@ let credential_file = function
 let resolve workspace reference = Accounts.resolve ~workspace ~integration_id:"antigravity" ~cli_path:"agy" reference
 
 let persisted_scope () = fixture (fun directory workspace ->
-  let reference,_ = create workspace in
+  let reference = create workspace in
   let serialized = Accounts.reference_to_string reference in
   check bool "opaque reference has no path" true (Auth.is_generated_token_shape serialized);
   let restored = Accounts.reference_of_string serialized |> get in
@@ -50,7 +50,7 @@ let persisted_scope () = fixture (fun directory workspace ->
   check bool "saved global credential survives relocation" true (Sys.file_exists (credential_file binding)))
 
 let private_manifest () = fixture (fun _ workspace ->
-  let reference,_ = create workspace in
+  let reference = create workspace in
   let binding = resolve workspace reference |> get in
   let manifest = Filename.concat (Filename.dirname (credential_file binding)) "reference.json" in
   Unix.chmod manifest 0o644;
@@ -65,7 +65,7 @@ let failed_import_cleanup () = fixture (fun directory workspace ->
   let allocated = ref None in
   let import ~base_path =
     allocated := Some base_path;
-    Ok {Accounts.credential_file=source; timeout_s=30.; catalog=`Null} in
+    Ok {Accounts.credential_file=source; timeout_s=30.} in
   (match Accounts.create ~workspace ~integration_id:"antigravity" ~cli_path:"agy" ~import with
    | Error Import_failed -> () | _ -> fail "source account outside managed home accepted");
   check string "source account unchanged" "source-fixture" (In_channel.with_open_bin source In_channel.input_all);

@@ -176,16 +176,10 @@ let needs_probe ~existing ~previous_primary ~primary selected =
    compared, the selection resolved against the text's providers and rendered. *)
 type prepared = { runtime_text : string; specs : Runtime_setup_spec.t list;
                   existing : string list; previous_primary : string option }
-let prepare ~default_lane_id ~original_text ~expected_revision ~specs ~selected =
+let prepare ~original_text ~expected_revision ~specs ~selected =
   if revision_of_text original_text <> expected_revision then Error Changed_configuration else
   let* parsed = match Runtime_toml.parse_string original_text with
     | Ok value -> Ok value | Error _ -> Error Invalid_configuration in
-  let* () = match default_lane_id with
-    | None -> Ok ()
-    | Some lane_id ->
-      if parsed.Runtime_schema.default_runtime_id = Some lane_id
-         && List.exists (fun (lane:Runtime_schema.lane_decl) -> String.equal lane.id lane_id) parsed.lane_decls
-      then Ok () else Error Invalid_selection in
   let rec resolve_specs = function
     | [] -> Ok []
     | spec :: rest ->
@@ -208,12 +202,7 @@ let prepare ~default_lane_id ~original_text ~expected_revision ~specs ~selected 
   let* () = if List.for_all (fun spec -> Runtime_setup_spec.matches_existing_selection spec parsed) specs
     then Ok () else Error Invalid_selection in
   let existing = List.map Runtime_instance.id_of_binding parsed.Runtime_schema.bindings in
-  let previous_primary = match default_lane_id with
-    | None -> parsed.Runtime_schema.default_runtime_id
-    | Some lane_id ->
-      List.find_map (fun (lane:Runtime_schema.lane_decl) ->
-        if String.equal lane.id lane_id then List.nth_opt lane.candidate_ids 0 else None)
-        parsed.lane_decls in
+  let previous_primary = parsed.Runtime_schema.default_runtime_id in
   let providers = List.map (fun (provider:Runtime_schema.provider) -> provider.id) parsed.providers in
   let bound_providers = List.filter_map (fun (binding:Runtime_schema.binding) ->
     if binding.enabled then Some binding.provider_id else None) parsed.bindings in
@@ -245,18 +234,12 @@ let prepare ~default_lane_id ~original_text ~expected_revision ~specs ~selected 
         |> Result.map_error (fun _ -> Invalid_configuration)
     | Ok _ | Error _ -> Ok text) (Ok original_text) parsed.providers in
   let runtime_text = preserved ^ (if added="" then "" else "\n" ^ added) in
-  let* runtime_text = match default_lane_id with
-    | None -> Ok runtime_text
-    | Some lane_id -> Toml_line_editor.edit_table_multiline_array runtime_text
-        ~path:(Runtime_toml_namespace.(path Runtime) ("lanes." ^ Toml_line_editor.render_key lane_id))
-        ~key:"candidates" ~values:selected
-        |> Result.map_error (fun (_ : Toml_line_editor.unclosed_value) -> Invalid_configuration) in
   Ok { runtime_text; specs; existing; previous_primary }
 
 (* The prepared text validated by a MASC child in a scratch workspace, and the
    selected runtimes probed there when [verify]: what is published, and how
    ready it was found. *)
-let stage_validated ~binary ~default_lane_id ~verify ~selected { runtime_text; specs = _; existing; previous_primary } =
+let stage_validated ~binary ~verify ~selected { runtime_text; specs = _; existing; previous_primary } =
   with_stage (fun stage ->
     let _,runtime = paths stage in
     let stage_write path text = match write path 0o600 text with
@@ -265,10 +248,8 @@ let stage_validated ~binary ~default_lane_id ~verify ~selected { runtime_text; s
     match selected with
     | [] -> Error Invalid_selection
     | primary::fallbacks ->
-      let args = match default_lane_id with
-        | Some lane_id -> ["runtime-default-set";"--base-path";stage;lane_id]
-        | None -> ["runtime-default-set";"--base-path";stage;primary;"--setup-lanes";"--setup-imp"]
-          @ List.concat_map (fun id -> ["--fallback-runtime";id]) fallbacks in
+      let args = ["runtime-default-set";"--base-path";stage;primary;"--setup-lanes";"--setup-imp"]
+        @ List.concat_map (fun id -> ["--fallback-runtime";id]) fallbacks in
       let* () = validate ~binary ~base:stage args in
       let rec probes limited = function
         | [] -> Ok (List.rev limited)
@@ -286,19 +267,18 @@ let stage_validated ~binary ~default_lane_id ~verify ~selected { runtime_text; s
           | _, _ :: _ -> Partly_checked { limited; not_rechecked }) in
       let* files = snapshot stage in Ok (content files, readiness))
 
-let receipt_of ~default_lane_id ~specs ~selected ~readiness commit =
+let receipt_of ~specs ~selected ~readiness commit =
   match selected with
   | [] -> Error Invalid_selection
   | primary::_ ->
-    let runtime_id = match default_lane_id with Some lane_id -> lane_id | None -> primary in
-    Ok {runtime_id;runtime_ids=selected;
+    Ok {runtime_id=primary;runtime_ids=selected;
       models=List.map Runtime_setup_spec.model_id specs; readiness; commit}
 
-let configure_locked ~replace_file ~pending_credentials ~default_lane_id ~binary ~base ~expected_revision ~specs ~selected ~verify =
+let configure_locked ~replace_file ~binary ~base ~expected_revision ~specs ~selected ~verify =
   let* original = snapshot base in
   let first = original in
-  let* prepared = prepare ~default_lane_id ~original_text:(content first) ~expected_revision ~specs ~selected in
-  let* (validated, readiness) = stage_validated ~binary ~default_lane_id ~verify ~selected prepared in
+  let* prepared = prepare ~original_text:(content first) ~expected_revision ~specs ~selected in
+  let* (validated, readiness) = stage_validated ~binary ~verify ~selected prepared in
   let* current = snapshot base in
   if not (same original current) then Error Changed_configuration else
   let _,runtime = paths base in
@@ -309,20 +289,17 @@ let configure_locked ~replace_file ~pending_credentials ~default_lane_id ~binary
      validated this text; the commit re-runs the same validation in-process.
      [first] keeps the file's original mode on the replacement. *)
   let* commit = Eio.Cancel.protect (fun () ->
-    let* receipt =
-      Runtime.commit_config_text_locked
-        ~replace_file:(fun path text -> replace_file path (mode first) text)
-        ~runtime_config_path:runtime validated
-      |> Result.map_error (function
-          | Runtime.Config_commit_refused reason -> Commit_refused reason
-          | Runtime.Config_commit_write_failed failure ->
-            Write_failed (Fs_compat.atomic_replace_failure_to_string failure)) in
-    List.iter Runtime_setup_credentials.retain pending_credentials;
-    Ok receipt) in
-  receipt_of ~default_lane_id ~specs:prepared.specs ~selected ~readiness
+    Runtime.commit_config_text_locked
+      ~replace_file:(fun path text -> replace_file path (mode first) text)
+      ~runtime_config_path:runtime validated
+    |> Result.map_error (function
+        | Runtime.Config_commit_refused reason -> Commit_refused reason
+        | Runtime.Config_commit_write_failed failure ->
+          Write_failed (Fs_compat.atomic_replace_failure_to_string failure))) in
+  receipt_of ~specs:prepared.specs ~selected ~readiness
     (Runtime.Config_commit_wire.of_receipt commit)
 
-let configure_with_replace_file ~with_lock ~replace_file ?(pending_credentials=[]) ?default_lane_id ~binary ~base_path ~expected_revision ~specs ~runtime_ids ~default_runtime_id ~verify () =
+let configure_with_replace_file ~with_lock ~replace_file ~binary ~base_path ~expected_revision ~specs ~runtime_ids ~default_runtime_id ~verify () =
   if runtime_ids=[] || not (List.for_all safe_id runtime_ids)
      || not (List.mem default_runtime_id runtime_ids) then Error Invalid_selection else
   io (fun () ->
@@ -331,30 +308,30 @@ let configure_with_replace_file ~with_lock ~replace_file ?(pending_credentials=[
     let selected = default_runtime_id :: List.filter ((<>) default_runtime_id) (unique runtime_ids) in
     (* Keep typed operation failures separate from the lock's string diagnostics. *)
     match with_lock ~runtime_config_path:runtime (fun () ->
-      configure_locked ~replace_file ~pending_credentials ~default_lane_id ~binary ~base ~expected_revision ~specs ~selected ~verify) with
+      configure_locked ~replace_file ~binary ~base ~expected_revision ~specs ~selected ~verify) with
     | Ok {Runtime.value=Ok receipt; warnings} ->
         Ok {receipt with commit=Runtime.Config_commit_wire.attach_lock_warnings warnings receipt.commit}
     | Ok {Runtime.value=Error error; _} -> Error error
     | Error _ -> Error Lock_unavailable)
-let configure ?pending_credentials ?default_lane_id ~binary ~base_path ~expected_revision
+let configure ~binary ~base_path ~expected_revision
     ~specs ~runtime_ids ~default_runtime_id ~verify () =
-  configure_with_replace_file ~with_lock:Runtime.with_config_lock_observed ~replace_file:write ?pending_credentials ?default_lane_id
+  configure_with_replace_file ~with_lock:Runtime.with_config_lock_observed ~replace_file:write
     ~binary ~base_path ~expected_revision ~specs ~runtime_ids ~default_runtime_id ~verify ()
 (* {!configure} for a workspace whose running server is the writer (RFC-0482
    §3.2): decided against the text the server holds, staged and validated
    here, and published by [commit]. No local lock is held; [commit] refuses a
    text that moved since [original_text]. *)
-let configure_text ?default_lane_id ~binary ~original_text ~expected_revision ~specs ~runtime_ids
+let configure_text ~binary ~original_text ~expected_revision ~specs ~runtime_ids
     ~default_runtime_id ~verify ~commit () =
   if runtime_ids=[] || not (List.for_all safe_id runtime_ids)
      || not (List.mem default_runtime_id runtime_ids) then Error Invalid_selection else
   io (fun () ->
     let binary = Unix.realpath binary in
     let selected = default_runtime_id :: List.filter ((<>) default_runtime_id) (unique runtime_ids) in
-    let* prepared = prepare ~default_lane_id ~original_text ~expected_revision ~specs ~selected in
-    let* (validated, readiness) = stage_validated ~binary ~default_lane_id ~verify ~selected prepared in
+    let* prepared = prepare ~original_text ~expected_revision ~specs ~selected in
+    let* (validated, readiness) = stage_validated ~binary ~verify ~selected prepared in
     let* committed = Eio.Cancel.protect (fun () -> commit validated) in
-    receipt_of ~default_lane_id ~specs:prepared.specs ~selected ~readiness committed)
+    receipt_of ~specs:prepared.specs ~selected ~readiness committed)
 let commit_of_answer body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error detail -> Error ("the answer is not JSON: " ^ detail)
@@ -390,11 +367,11 @@ let receipt_json receipt =
         "unverified",`List (List.map usage_limited_json (first :: rest))])
 
 module For_testing = struct
-  let configure ?release_failure ~replace_file ?pending_credentials ?default_lane_id
+  let configure ?release_failure ~replace_file
       ~binary ~base_path ~expected_revision ~specs ~runtime_ids ~default_runtime_id ~verify () =
     let with_lock = match release_failure with
       | None -> Runtime.with_config_lock_observed
       | Some release_failure -> Runtime.For_testing.with_config_lock_observed_with_release_failure ~release_failure in
-    configure_with_replace_file ~with_lock ~replace_file ?pending_credentials ?default_lane_id
+    configure_with_replace_file ~with_lock ~replace_file
       ~binary ~base_path ~expected_revision ~specs ~runtime_ids ~default_runtime_id ~verify ()
 end

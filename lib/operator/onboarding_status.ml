@@ -32,10 +32,6 @@ type t =
   ; selected_model : string option
   }
 
-type sandbox_observation =
-  | Probe_with of Sandbox_readiness.runner
-  | Not_probed
-
 let action_name = function
   | Choose_workspace -> "choose_workspace"
   | Initialize_workspace -> "initialize_workspace"
@@ -196,9 +192,6 @@ let persistence_check base_path =
 let remote_endpoint_message =
   "The declared endpoint is verified by the server; this check boots no guest and reaches no remote host."
 
-let not_probed_message =
-  "This view does not probe the service. `masc doctor` reports its state."
-
 let sandbox_check_of_entry (entry : Sandbox_readiness.entry) =
   let backend_message sentence =
     Sandbox_readiness.backend_id entry.Sandbox_readiness.backend ^ ": " ^ sentence in
@@ -223,7 +216,7 @@ let sandbox_check_of_entry (entry : Sandbox_readiness.entry) =
    The backend is the one the server boots with: a microvm profile that names
    none takes the host's runtime there, so it is probed here as well instead
    of being reported as a choice the operator still owes. *)
-let sandbox_check ~sandbox ~base_path =
+let sandbox_check ~run ~base_path =
   match Sandbox_readiness.boot_declaration ~base_path with
   | Error { Sandbox_readiness.kind = Declaration_unreadable; detail } ->
     check Sandbox Needs_setup detail [Inspect_configuration; Configure_sandbox]
@@ -232,20 +225,14 @@ let sandbox_check ~sandbox ~base_path =
   | Ok None ->
     check Sandbox Needs_setup "Choose imp's isolated workspace." [Configure_sandbox]
   | Ok (Some selection) ->
-    (match sandbox with
-     | Probe_with run ->
-       let host = Sandbox_readiness.detect_host ~run in
-       sandbox_check_of_entry
-         (Sandbox_readiness.probe ~host ~run
-            ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
-            ~require_userns:(Env_config_sandbox.Hardening.require_userns ())
-            selection.Sandbox_readiness.backend)
-     | Not_probed ->
-       check Sandbox Needs_verification
-         (Sandbox_readiness.backend_id selection.Sandbox_readiness.backend ^ ": " ^ not_probed_message)
-         [Configure_sandbox; Start_imp])
+    let host = Sandbox_readiness.detect_host ~run in
+    sandbox_check_of_entry
+      (Sandbox_readiness.probe ~host ~run
+         ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
+         ~require_userns:(Env_config_sandbox.Hardening.require_userns ())
+         selection.Sandbox_readiness.backend)
 
-let keeper_checks ~sandbox base_path =
+let keeper_checks ~run base_path =
   let path = Sandbox_readiness.imp_declaration_path ~base_path in
   if not (Sys.file_exists path) then
     [check Keeper_declaration Needs_setup "Your first Keeper, imp, has not been created."
@@ -261,7 +248,7 @@ let keeper_checks ~sandbox base_path =
   | Ok _ ->
     [check Keeper_declaration Satisfied "imp is declared. Its running state is observed separately."
        [Start_imp];
-     sandbox_check ~sandbox ~base_path]
+     sandbox_check ~run ~base_path]
 
 (* A workspace that had accounts and was turned off keeps the logins of its
    persons until the operator removes them, and the single-user server refuses
@@ -274,7 +261,7 @@ let person_homes_checks base_path =
   | Some notice, Ok _ -> [check Person_account_homes Needs_setup notice []]
   | Some notice, Error (_ : Unix.error) -> [check Person_account_homes Needs_verification notice []]
 
-let inspected ~sandbox ~base_path =
+let inspect ~run ~base_path =
   match base_path with
   | None ->
     { base_path = None; selected_runtime = None; selected_model = None;
@@ -316,14 +303,8 @@ let inspected ~sandbox ~base_path =
       let selected_runtime, selected_model, models = model_checks config_path in
       { base_path = Some base_path; selected_runtime; selected_model;
         checks = workspace_found
-          :: (models @ keeper_checks ~sandbox base_path @ [persistence_check base_path]
+          :: (models @ keeper_checks ~run base_path @ [persistence_check base_path]
               @ person_homes_checks base_path) }
-
-let inspect ~sandbox ~base_path =
-  inspected ~sandbox ~base_path
-
-let inspect_loaded ~base_path =
-  inspected ~sandbox:Not_probed ~base_path
 
 let optional_string = function None -> `Null | Some value -> `String value
 

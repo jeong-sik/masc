@@ -7183,7 +7183,22 @@ let test_p1_work_inbox_ask_approval_sync () =
         (Some "ask-1")
         (Option.map (fun (modal : Model.ask_modal) -> modal.ask.ask_id)
            m_ask.ask_modal))
-    [ "Y"; "J" ]
+    [ "Y"; "J" ];
+  let two_tools =
+    Attention.rebuild ~asks:[] ~gate_pending:[] ~goals:[] Attention.empty
+      ~tool_approvals:[ sample_tool_approval ~id:"ap-1" ~keeper:"alpha-1" ();
+                        sample_tool_approval ~id:"ap-2" ~keeper:"alpha-2" () ]
+  in
+  let selected = { m_local_inbox with attention = Attention.select_triage_index 1 two_tools } in
+  let shown_id =
+    Option.map (fun (entry : Attention.entry) -> entry.id)
+      (Model.fast_approval_strip_item selected)
+  in
+  Alcotest.(check (option string)) "Inbox strip shows the selected second tool"
+    (Some "tool:ap-2") shown_id;
+  let jumped, _ = press selected "J" in
+  Alcotest.(check (option string)) "J opens the tool shown in the Inbox strip"
+    shown_id jumped.attention.selected_id
 
 let test_p1_pulse_collapsed_company_dive_and_scroll () =
   let ks =

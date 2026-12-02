@@ -22871,8 +22871,8 @@ let test_oauth_read_lifecycle () =
   let outage = Error (Msg.Http_error { status = 503; body = "unavailable"; api_error = None }) in
   let first, _ = answer ~at:now pending outage in
   let repeated, _ = answer ~at:later first (Error (Msg.Transport Health.Stream_eof)) in
-  Alcotest.(check (option int64)) "a retryable failure reads again after the retry wait"
-    (Some (Clock.Mono.to_ns (Clock.Mono.after_s later 2.))) (deadline repeated);
+  Alcotest.(check (option int64)) "a second failure in a row reads again after twice the wait"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s later 4.))) (deadline repeated);
   Alcotest.(check int) "one incident for the outage" 1 (Incidents.count repeated.incidents);
   Alcotest.(check bool) "repeated transport errors preserve other notifications" true (first.toast = repeated.toast);
   let recovered, _ = answer ~at:later repeated (status "awaiting_consent") in
@@ -23278,52 +23278,72 @@ let test_oauth_auto_open_input_and_event_reads () =
       Alcotest.(check bool) ("settled terminal kind: " ^ kind) true
         (Keeper_context_store.is_oauth_attempt_settled kind))
     [ "unavailable"; "superseded"; "credential_publication_incomplete" ];
-  (* A failed read is retried after a short wait; five in a row stop the
-     retries but keep the login and its window's end. *)
+  (* A failed read owes another: 2 seconds after the first failure in a row,
+     then a wait that doubles up to 30 seconds, until a read answers. Only
+     the first failure in a row shows a toast. *)
   let outage_error = Msg.Http_error { status = 502; body = "bad gateway"; api_error = None } in
   let outage = Error outage_error in
   let toast_en (m : Model.t) =
     Option.map (fun (toast : Model.toast) -> Say.resolve Say.Lang_en toast.message) m.toast in
+  let next_read (m : Model.t) =
+    Keeper_context_store.next_oauth_read_deadline_ns m.keeper_context in
+  let at_ns t = Some (Clock.Mono.to_ns t) in
+  let tick ~at (m : Model.t) = Update.step ~now:at m (Msg.Tick { wall_unix = 100.0 }) in
   let m_retry, _ = attempt_reply ~at:t1 m_oauth outage in
-  Alcotest.(check (option int64)) "a failed read sets a retry"
-    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
-    (Keeper_context_store.next_oauth_read_deadline_ns m_retry.keeper_context);
-  let rec fail_n n m = if n <= 0 then m else fail_n (n - 1) (fst (attempt_reply ~at:t1 m outage)) in
-  let m_4xx = fail_n 3 m_retry in
-  Alcotest.(check (option int64)) "four failed reads in a row still retry"
-    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
-    (Keeper_context_store.next_oauth_read_deadline_ns m_4xx.keeper_context);
-  let m_5xx = fail_n 1 m_4xx in
-  Alcotest.(check (option int64)) "five failed reads stop the retries, not the window's end"
-    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t0 600.0)))
-    (Keeper_context_store.next_oauth_read_deadline_ns m_5xx.keeper_context);
-  Alcotest.(check (option string)) "the fifth failure says the retries stopped"
-    (Some "Stopped retrying the OAuth status; it is read on the next announcement or when the consent window ends, or press [L]")
-    (toast_en m_5xx);
-  let m_6xx = fail_n 1 m_5xx in
-  Alcotest.(check (option string)) "a later failure shows its own error"
+  Alcotest.(check (option int64)) "a failed read owes a read 2 seconds later"
+    (at_ns (Clock.Mono.after_s t1 2.0)) (next_read m_retry);
+  Alcotest.(check (option string)) "the first failure says so"
     (Some (Say.resolve Say.Lang_en (Msg.http_error_summary outage_error)))
-    (toast_en m_6xx);
-  let at_window_end = Clock.Mono.after_s t0 600.0 in
-  let _, window_end_cmds =
-    Update.step ~now:at_window_end m_6xx (Msg.Tick { wall_unix = 700.0 })
-  in
-  Alcotest.(check int) "the window's end still reads a login whose retries stopped" 1
-    (reads window_end_cmds);
-  let _, after_5xx_cmds =
-    Update.step ~now:t1 m_5xx
+    (toast_en m_retry);
+  let at_retry = Clock.Mono.after_s t1 2.0 in
+  let m_retrying, retry_cmds = tick ~at:at_retry m_retry in
+  Alcotest.(check int) "the retry reads once" 1 (reads retry_cmds);
+  Alcotest.(check (option int64)) "the retry spends itself, not the window's end"
+    (at_ns (Clock.Mono.after_s t0 600.0)) (next_read m_retrying);
+  let m_second, _ = attempt_reply ~at:at_retry m_retrying outage in
+  Alcotest.(check (option int64)) "the second failure in a row waits twice as long"
+    (at_ns (Clock.Mono.after_s at_retry 4.0)) (next_read m_second);
+  Alcotest.(check bool) "a retry's failure stays quiet" true (m_second.toast = m_retry.toast);
+  Alcotest.(check int) "one incident for the run of failures" 1
+    (Incidents.count m_second.incidents - Incidents.count m_oauth.incidents);
+  let _, after_failures_cmds =
+    Update.step ~now:at_retry m_second
       (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))
   in
   Alcotest.(check int) "the login is still read when the server announces a change" 1
-    (reads after_5xx_cmds);
+    (reads after_failures_cmds);
+  (* The read at the window's end fails again and again. Every failure owes
+     the next read, so the login is never left without one. *)
+  let at_window_end = Clock.Mono.after_s t0 600.0 in
+  let m_window, window_cmds = tick ~at:at_window_end m_second in
+  Alcotest.(check int) "the window's end and the overdue retry read once" 1 (reads window_cmds);
+  Alcotest.(check (option int64)) "both are spent" None (next_read m_window);
+  let m_failing =
+    List.fold_left
+      (fun ((m : Model.t), at) wait_s ->
+        let failed, _ = attempt_reply ~at m outage in
+        let due = Clock.Mono.after_s at wait_s in
+        Alcotest.(check (option int64))
+          (Printf.sprintf "a failure after the window's end owes a read %.0f seconds later" wait_s)
+          (at_ns due) (next_read failed);
+        let read, cmds = tick ~at:due failed in
+        Alcotest.(check int) "and that read is sent" 1 (reads cmds);
+        (read, due))
+      (m_window, at_window_end) [ 8.0; 16.0; 30.0; 30.0 ]
+    |> fst
+  in
   let m_recovered, _ =
-    attempt_reply ~at:t1 m_5xx
+    attempt_reply ~at:at_window_end m_failing
       (Ok { kind = "awaiting_consent"; expires_in = Some 30.0; detail = None })
   in
-  let m_after_recovery, _ = attempt_reply ~at:t1 m_recovered outage in
-  Alcotest.(check (option int64)) "a successful read resets the failure count"
-    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
-    (Keeper_context_store.next_oauth_read_deadline_ns m_after_recovery.keeper_context);
+  Alcotest.(check (option int64)) "a read that answers ends the retries"
+    (at_ns (Clock.Mono.after_s at_window_end 30.0)) (next_read m_recovered);
+  let m_after_recovery, _ = attempt_reply ~at:at_window_end m_recovered outage in
+  Alcotest.(check (option int64)) "and starts the next run of failures from 2 seconds"
+    (at_ns (Clock.Mono.after_s at_window_end 2.0)) (next_read m_after_recovery);
+  Alcotest.(check (option string)) "whose first failure says so again"
+    (Some (Say.resolve Say.Lang_en (Msg.http_error_summary outage_error)))
+    (toast_en m_after_recovery);
   let m_err404, _ =
     attempt_reply ~at:t1 m_oauth
       (Error (Msg.Http_error { status = 404; body = "not found"; api_error = None }))

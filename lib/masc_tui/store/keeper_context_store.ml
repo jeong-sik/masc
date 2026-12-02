@@ -76,6 +76,17 @@ type operator_note_writes =
 
 type note_write_settlement = Isolated_note_write | Await_note_writes | Reread_note
 
+type oauth_reads = {
+  window_end_ns : int64 option;
+  retry_at_ns : int64 option;
+  failed_reads : int;
+}
+
+type oauth_pending_login = {
+  login : Wire_keeper_context.oauth_login_result;
+  reads : oauth_reads;
+}
+
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
@@ -139,11 +150,8 @@ type keeper_state = {
   logs_scroll_offset : int;
   oauth_attached : Wire_keeper_context.oauth_attached_tools_snapshot Observed.t;
   oauth_auth_denied : bool;
-  oauth_pending_login : Wire_keeper_context.oauth_login_result option;
+  oauth_pending_login : oauth_pending_login option;
   oauth_attempt_status : Wire_keeper_context.oauth_attempt_status option;
-  oauth_window_end_ns : int64 option;
-  oauth_retry_at_ns : int64 option;
-  oauth_status_read_errors : int;
   github_identity : Wire_keeper_context.github_identity_observation Observed.t;
   github_auth_denied : bool;
   github_login : github_login_session;
@@ -220,9 +228,6 @@ let empty_keeper_state =
     oauth_auth_denied = false;
     oauth_pending_login = None;
     oauth_attempt_status = None;
-    oauth_window_end_ns = None;
-    oauth_retry_at_ns = None;
-    oauth_status_read_errors = 0;
     github_identity = Observed.unreported;
     github_auth_denied = false;
     github_login = empty_github_login;
@@ -2488,30 +2493,34 @@ let mark_oauth_denied ~at ~keeper ~reason t =
       })
     t
 
+let no_oauth_reads = { window_end_ns = None; retry_at_ns = None; failed_reads = 0 }
+
 let set_oauth_pending_login ~keeper res t =
   update_keeper ~keeper
     (fun ks ->
       {
         ks with
-        oauth_pending_login = res;
+        oauth_pending_login =
+          Option.map (fun login -> { login; reads = no_oauth_reads }) res;
         oauth_attempt_status =
           (match res with Some _ -> None | None -> ks.oauth_attempt_status);
-        oauth_window_end_ns = None;
-        oauth_retry_at_ns = None;
-        oauth_status_read_errors = 0;
       })
     t
 
-let set_oauth_attempt_status ~keeper status t =
+let update_oauth_reads ~keeper f t =
   update_keeper ~keeper
     (fun ks ->
-      {
-        ks with
-        oauth_attempt_status = status;
-        oauth_retry_at_ns = None;
-        oauth_status_read_errors = 0;
-      })
+      match ks.oauth_pending_login with
+      | Some pending ->
+          { ks with oauth_pending_login = Some { pending with reads = f pending.reads } }
+      | None -> ks)
     t
+
+(* A read that answers ends the failure run and its retry. *)
+let set_oauth_attempt_status ~keeper status t =
+  update_keeper ~keeper (fun ks -> { ks with oauth_attempt_status = status }) t
+  |> update_oauth_reads ~keeper (fun reads ->
+         { reads with retry_at_ns = None; failed_reads = 0 })
 
 let is_oauth_attempt_settled kind =
   match Wire_keeper_context.classify_oauth_attempt_kind kind with
@@ -2526,33 +2535,33 @@ let is_oauth_attempt_settled kind =
    announcement, after a reconnect that may have dropped one, at the window's
    end, and again after a failed read. *)
 let oauth_status_retry_s = 2.0
-let oauth_status_max_read_errors = 5
+let oauth_status_retry_max_s = 30.0
 
 let mono_ns_after ~now after_s = Clock.Mono.to_ns (Clock.Mono.after_s now (Float.max 0.0 after_s))
 
 let arm_oauth_window_end ~now ~keeper ~after_s t =
-  update_keeper ~keeper
-    (fun ks -> { ks with oauth_window_end_ns = Some (mono_ns_after ~now after_s) })
+  update_oauth_reads ~keeper
+    (fun reads -> { reads with window_end_ns = Some (mono_ns_after ~now after_s) })
     t
 
-let oauth_reads_exhausted (ks : keeper_state) =
-  ks.oauth_status_read_errors >= oauth_status_max_read_errors
+(* 2, 4, 8, 16, then 30 seconds. Every failure owes a read, so a login is
+   never left without one while it is pending: a read at the window's end
+   that fails is retried like any other. *)
+let oauth_retry_delay_s failed_reads =
+  Float.min oauth_status_retry_max_s (Float.ldexp oauth_status_retry_s (failed_reads - 1))
 
-(* The fifth failure in a row stops the retries only. The window's end stays,
-   so a login whose reads failed earlier is still read when its window ends. *)
 let record_oauth_read_error ~now ~keeper t =
-  update_keeper ~keeper
-    (fun ks ->
-      let ks = { ks with oauth_status_read_errors = ks.oauth_status_read_errors + 1 } in
-      { ks with
-        oauth_retry_at_ns =
-          (if oauth_reads_exhausted ks then None
-           else Some (mono_ns_after ~now oauth_status_retry_s)) })
+  update_oauth_reads ~keeper
+    (fun reads ->
+      let failed_reads = reads.failed_reads + 1 in
+      { reads with
+        failed_reads;
+        retry_at_ns = Some (mono_ns_after ~now (oauth_retry_delay_s failed_reads)) })
     t
 
 (* The earlier of the window's end and the retry; either may be absent. *)
-let next_oauth_read_ns (ks : keeper_state) =
-  match ks.oauth_window_end_ns, ks.oauth_retry_at_ns with
+let next_oauth_read_ns (reads : oauth_reads) =
+  match reads.window_end_ns, reads.retry_at_ns with
   | Some window_end, Some retry_at -> Some (Int64.min window_end retry_at)
   | (Some _ as only), None | None, (Some _ as only) -> only
   | None, None -> None
@@ -2562,9 +2571,10 @@ let pending_oauth_reads ?keeper t =
     (fun name (ks : keeper_state) acc ->
       let named = Option.fold ~none:true ~some:(String.equal name) keeper in
       match ks.oauth_pending_login with
-      | Some (Wire_keeper_context.Oauth_login_exchange ex) when named ->
+      | Some { login = Wire_keeper_context.Oauth_login_exchange ex; _ } when named ->
           (name, ex.provider, ex.attempt_id) :: acc
-      | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _) | None -> acc)
+      | Some { login = Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _; _ }
+      | None -> acc)
     t.by_keeper []
   |> List.rev
 
@@ -2573,12 +2583,13 @@ let take_due_oauth_reads ~now t =
   let due =
     String_map.fold
       (fun name (ks : keeper_state) acc ->
-        match (ks.oauth_pending_login, next_oauth_read_ns ks) with
-        | Some (Wire_keeper_context.Oauth_login_exchange ex), Some deadline
-          when Int64.compare now_ns deadline >= 0 ->
-            (name, ex.provider, ex.attempt_id) :: acc
-        | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _), _
-        | None, _ -> acc)
+        match ks.oauth_pending_login with
+        | Some { login = Wire_keeper_context.Oauth_login_exchange ex; reads } -> (
+            match next_oauth_read_ns reads with
+            | Some deadline when Int64.compare now_ns deadline >= 0 ->
+                (name, ex.provider, ex.attempt_id) :: acc
+            | Some _ | None -> acc)
+        | Some { login = Wire_keeper_context.Oauth_login_direct _; _ } | None -> acc)
       t.by_keeper []
     |> List.rev
   in
@@ -2587,11 +2598,11 @@ let take_due_oauth_reads ~now t =
     | (Some _ | None) as deadline -> deadline
   in
   let spend t (keeper, _, _) =
-    update_keeper ~keeper
-      (fun ks ->
-        { ks with
-          oauth_window_end_ns = passed ks.oauth_window_end_ns;
-          oauth_retry_at_ns = passed ks.oauth_retry_at_ns })
+    update_oauth_reads ~keeper
+      (fun reads ->
+        { reads with
+          window_end_ns = passed reads.window_end_ns;
+          retry_at_ns = passed reads.retry_at_ns })
       t
   in
   (List.fold_left spend t due, due)
@@ -2599,13 +2610,13 @@ let take_due_oauth_reads ~now t =
 let next_oauth_read_deadline_ns t =
   String_map.fold
     (fun _keeper (ks : keeper_state) acc ->
-      match (ks.oauth_pending_login, next_oauth_read_ns ks) with
-      | Some (Wire_keeper_context.Oauth_login_exchange _), Some deadline ->
-          Some (match acc with
-            | None -> deadline
-            | Some cur -> if Int64.compare deadline cur < 0 then deadline else cur)
-      | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _), _
-      | None, _ -> acc)
+      match ks.oauth_pending_login with
+      | Some { login = Wire_keeper_context.Oauth_login_exchange _; reads } -> (
+          match next_oauth_read_ns reads, acc with
+          | Some deadline, Some cur -> Some (Int64.min deadline cur)
+          | (Some _ as only), None | None, (Some _ as only) -> only
+          | None, None -> None)
+      | Some { login = Wire_keeper_context.Oauth_login_direct _; _ } | None -> acc)
     t.by_keeper None
 
 let apply_github_identity ~observed_at ~keeper obs t =
@@ -2712,9 +2723,6 @@ let clear_epoch_logins t =
           { ks with
             oauth_pending_login = None;
             oauth_attempt_status = None;
-            oauth_window_end_ns = None;
-            oauth_retry_at_ns = None;
-            oauth_status_read_errors = 0;
             github_login = { ks.github_login with running = false };
             tool_result_inflight = String_set.empty;
             operator_note = last_operator_note ks.operator_note;

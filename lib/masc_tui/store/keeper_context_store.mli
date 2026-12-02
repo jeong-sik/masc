@@ -80,6 +80,25 @@ type operator_note_writes =
 
 type note_write_settlement = Isolated_note_write | Await_note_writes | Reread_note
 
+(** When a pending login is read again without an announcement. *)
+type oauth_reads = {
+  window_end_ns : int64 option;
+      (** The end of the consent window the server named. The server does not
+          announce it, so the login is read then. *)
+  retry_at_ns : int64 option;
+      (** A read owed after a failed one. *)
+  failed_reads : int;
+      (** Failed reads in a row. Each one doubles the wait before the next,
+          up to a cap; a read that answers resets it. *)
+}
+
+(** A login in progress and its read schedule. The schedule lives in the
+    login, so a Keeper without a login has none. *)
+type oauth_pending_login = {
+  login : Wire_keeper_context.oauth_login_result;
+  reads : oauth_reads;
+}
+
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
@@ -145,14 +164,8 @@ type keeper_state = {
   logs_scroll_offset : int;
   oauth_attached : Wire_keeper_context.oauth_attached_tools_snapshot Observed.t;
   oauth_auth_denied : bool;
-  oauth_pending_login : Wire_keeper_context.oauth_login_result option;
+  oauth_pending_login : oauth_pending_login option;
   oauth_attempt_status : Wire_keeper_context.oauth_attempt_status option;
-  oauth_window_end_ns : int64 option;
-      (** The end of the consent window the server named. The server does not
-          announce it, so a pending login is read then. *)
-  oauth_retry_at_ns : int64 option;
-      (** A retry after a failed read. *)
-  oauth_status_read_errors : int;
   github_identity : Wire_keeper_context.github_identity_observation Observed.t;
   github_auth_denied : bool;
   github_login : github_login_session;
@@ -609,19 +622,17 @@ val set_oauth_pending_login :
   keeper:string -> Wire_keeper_context.oauth_login_result option -> t -> t
 val set_oauth_attempt_status :
   keeper:string -> Wire_keeper_context.oauth_attempt_status option -> t -> t
+(** Record a read that answered. It ends the run of failed reads and the
+    retry; the window's end stays. *)
 val is_oauth_attempt_settled : string -> bool
 val arm_oauth_window_end : now:Clock.Mono.t -> keeper:string -> after_s:float -> t -> t
 (** The consent window ends [after_s] seconds from [now]; the pending login is
     read then unless an announcement reads it first. *)
 
 val record_oauth_read_error : now:Clock.Mono.t -> keeper:string -> t -> t
-(** Count a failed read and retry after a short wait. The fifth failure in a
-    row sets no retry; the window's end and the pending login stay, so the
-    window's end, an announcement, a lossy reconnect or [L] still reads it. *)
-
-val oauth_reads_exhausted : keeper_state -> bool
-(** Five reads in a row have failed, so no retry is set. A successful read
-    resets the count. *)
+(** Count a failed read and owe another: 2 seconds after the first failure in
+    a row, doubling up to 30 seconds. Every failure owes one, so a pending
+    login always has a read ahead until a read answers. *)
 
 val pending_oauth_reads : ?keeper:string -> t -> (string * string * string) list
 (** [(keeper, provider, attempt_id)] of every pending login, or of [keeper]'s:

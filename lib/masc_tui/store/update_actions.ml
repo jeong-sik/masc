@@ -6835,9 +6835,10 @@ and execute_action ~now (m : Model.t) action =
         | Some code -> Some code
         | None -> (
             match ks.oauth_pending_login with
-            | Some (Wire_keeper_context.Oauth_login_exchange ex) ->
+            | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; _ } ->
                 Some ex.authorize_url
-            | Some (Wire_keeper_context.Oauth_login_direct _) | None ->
+            | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_direct _; _ }
+            | None ->
                 Some name)
       in
       let text_opt =
@@ -7475,9 +7476,12 @@ and execute_action ~now (m : Model.t) action =
                         | None -> (
                             match ks.oauth_pending_login with
                             | Some
-                                (Wire_keeper_context.Oauth_login_exchange ex) ->
+                                { Keeper_context_store.login =
+                                    Wire_keeper_context.Oauth_login_exchange ex; _ } ->
                                 Some ex.authorize_url
-                            | Some (Wire_keeper_context.Oauth_login_direct _)
+                            | Some
+                                { Keeper_context_store.login =
+                                    Wire_keeper_context.Oauth_login_direct _; _ }
                             | None ->
                                 None)
                       in
@@ -9635,7 +9639,7 @@ and execute_action ~now (m : Model.t) action =
             Keeper_context_store.get_keeper ~keeper m.keeper_context
           in
           match ks.oauth_pending_login with
-          | Some (Wire_keeper_context.Oauth_login_exchange ex) ->
+          | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; _ } ->
               ( Model.with_toast ~now ~level:Model.Toast_info
                   (Say.make
                      ~ko:("OAuth 시도 상태 조회: " ^ ex.attempt_id)
@@ -9654,7 +9658,8 @@ and execute_action ~now (m : Model.t) action =
                           };
                     };
                 ] )
-          | Some (Wire_keeper_context.Oauth_login_direct _) | None ->
+          | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_direct _; _ }
+          | None ->
               ( Model.with_toast ~now ~level:Model.Toast_info
                   (Say.make ~ko:"진행 중인 OAuth 로그인이 없습니다 ([l] 시작)"
                      ~en:"No pending OAuth attempt ([l] to start)")

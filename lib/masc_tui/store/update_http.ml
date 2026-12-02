@@ -8785,7 +8785,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id; result } ->
       let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
       (match ks.oauth_pending_login with
-      | Some (Wire_keeper_context.Oauth_login_exchange ex)
+      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; reads }
         when String.equal ex.provider provider && String.equal ex.attempt_id attempt_id ->
           let stop = Keeper_context_store.set_oauth_pending_login ~keeper None in
           (match result with
@@ -8802,7 +8802,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   m.keeper_context
               in
               (* Only an attempt awaiting consent gives seconds left; any
-                 other answer keeps the deadline already set. *)
+                 other answer keeps the window's end already set. *)
               let keeper_context =
                 if settled then stop keeper_context
                 else
@@ -8844,37 +8844,21 @@ let apply_http_reply ~now (m : Model.t) reply =
           | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
                   | Msg.Decode_error _) as err) ->
               (* A refused or unknown attempt ends the login. A retryable
-                 failure is retried until five in a row; the login stays
-                 pending either way. *)
+                 failure keeps it pending and owes another read. *)
               let retry = Msg.http_error_retryable err in
               let keeper_context =
                 if retry then Keeper_context_store.record_oauth_read_error ~now ~keeper m.keeper_context
                 else stop m.keeper_context
               in
-              let exhausted =
-                retry
-                && Keeper_context_store.oauth_reads_exhausted
-                     (Keeper_context_store.get_keeper ~keeper keeper_context)
-              in
-              (* Retries two to four stay quiet; the first failure and the one
-                 that stops the retries say so, and a failure after that shows
-                 its own error. *)
-              let stopped_now = exhausted && not (Keeper_context_store.oauth_reads_exhausted ks) in
-              if retry && (not exhausted) && ks.oauth_status_read_errors > 0 then
-                ({ m with keeper_context }, [])
+              (* The first failure in a row says so; its retries stay quiet. *)
+              if retry && reads.failed_reads > 0 then ({ m with keeper_context }, [])
               else
                 let next, cmds = err_reply ~fail:(fun m0 -> { m0 with keeper_context })
                   ~source:Health.Source_client_http ~ko:"OAuth 로그인 상태 확인"
                   ~en:"OAuth attempt status" err in
-                let toast =
-                  if stopped_now then
-                    Say.make
-                      ~ko:"OAuth 상태 재시도를 멈췄어요. 서버가 알리거나 동의 창이 끝나면 다시 읽고, [L]로 바로 확인해요"
-                      ~en:"Stopped retrying the OAuth status; it is read on the next announcement or when the consent window ends, or press [L]"
-                  else Msg.http_error_summary err
-                in
-                (Model.with_toast ~now ~level:Model.Toast_warning toast next, cmds))
-      | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _) | None ->
+                (Model.with_toast ~now ~level:Model.Toast_warning (Msg.http_error_summary err) next, cmds))
+      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _; _ }
+      | None ->
           (m, []))
   | Msg.Reply_oauth_mutation { keeper; label; result = Ok () } ->
       ( Model.with_toast ~now ~level:Model.Toast_success label m

@@ -12,7 +12,12 @@ val build_stamp_path : unit -> string option
     declaration does not certify an unbound asset tree's integrity. *)
 type bundle_freshness =
   | Fresh
-  | Mismatched of { dashboard_commit : string; binary_commit : string }
+  | Mismatched of
+      { dashboard_commit : string
+      ; binary_commit : string
+      ; dashboard_source_identity : string
+      ; binary_source_identity : string
+      }
   | Unknown_identity
 
 val bundle_freshness : unit -> bundle_freshness
@@ -100,9 +105,15 @@ val reload_dashboard_asset
 
 module For_testing : sig
   val surface_status_json :
-    ?binary_commit:string option -> Installed_dashboard.selection -> Yojson.Safe.t
+    ?binary_source:string option ->
+    ?binary_commit:string option ->
+    Installed_dashboard.selection ->
+    Yojson.Safe.t
   (** Health projection with an explicit, already selected installed authority.
-      Performs the real asset and receipt checks afresh on every call. *)
+      Performs the real asset and receipt checks afresh on every call.
+      When both [?binary_source] and [?binary_commit] are provided,
+      [?binary_source] takes precedence; otherwise [?binary_commit] is treated
+      as a clean source identity and omitting both uses [Source_identity.current]. *)
 
   val select_installed_authority :
     launch_source_root_state:Build_identity.launch_source_root_state ->

@@ -584,7 +584,68 @@ let test_surface_source_mismatch () =
       (assoc_field "dashboard_source_commit" json = Some (`String other_commit));
     check bool "embedded server source" true
       (assoc_field "binary_source_commit" json = Some (`String source_commit));
+    check bool "actual dashboard source identity" true
+      (assoc_field "dashboard_source_identity" json = Some (`String (other_commit ^ "/clean")));
+    check bool "embedded server source identity" true
+      (assoc_field "binary_source_identity" json = Some (`String (source_commit ^ "/clean")));
     check string "CI artifact action" "install_matching_ci_artifacts" (recovery_kind_of json))
+
+let clean_identity commit =
+  Yojson.Safe.to_string
+    (`Assoc
+       [ "schema", `String "masc.dashboard-build.v1"
+       ; "source_commit", `String commit
+       ; "source_identity", `String (commit ^ "/clean")
+       ])
+
+let modified_identity commit digest =
+  Yojson.Safe.to_string
+    (`Assoc
+       [ "schema", `String "masc.dashboard-build.v1"
+       ; "source_commit", `Null
+       ; "source_identity", `String (commit ^ "/modified:" ^ digest)
+       ])
+
+let test_surface_modified_source_identity () =
+  let digest_a = String.make 40 'c' in
+  let digest_b = String.make 40 'd' in
+  let modified_a = source_commit ^ "/modified:" ^ digest_a in
+  let modified_b = source_commit ^ "/modified:" ^ digest_b in
+  let health_source binary_source =
+    Web_dashboard.For_testing.surface_status_json
+      ~binary_source:(Some binary_source)
+      Installed_dashboard.Not_installed
+  in
+  with_temp_dashboard_root ~identity:(clean_identity source_commit) (fun () ->
+    let matched = health () in
+    check string "matching clean source_identity is ok" "ok" (status_of matched);
+    check string "matching clean source_identity needs no recovery" "none"
+      (recovery_kind_of matched);
+    let diff_commit = health ~binary_commit:(Some other_commit) () in
+    check string "different clean source_identity mismatches" "mismatched"
+      (status_of diff_commit);
+    check bool "clean source_identity projected on mismatch" true
+      (assoc_field "dashboard_source_identity" diff_commit
+       = Some (`String (source_commit ^ "/clean"))));
+  with_temp_dashboard_root ~identity:(modified_identity source_commit digest_a) (fun () ->
+    let matched = health_source modified_a in
+    check string "matching modified source identity is ok" "ok" (status_of matched);
+    check string "matching modified needs no recovery" "none" (recovery_kind_of matched);
+    let diff_edit = health_source modified_b in
+    check string "different modified digests mismatch" "mismatched" (status_of diff_edit);
+    check bool "dashboard modified identity projected" true
+      (assoc_field "dashboard_source_identity" diff_edit = Some (`String modified_a));
+    check bool "binary modified identity projected" true
+      (assoc_field "binary_source_identity" diff_edit = Some (`String modified_b));
+    let clean_server = health () in
+    check string "modified dashboard vs clean server at same commit mismatches" "mismatched"
+      (status_of clean_server);
+    check bool "clean server identity projected" true
+      (assoc_field "binary_source_identity" clean_server = Some (`String (source_commit ^ "/clean"))));
+  with_temp_dashboard_root ~identity:(identity source_commit) (fun () ->
+    let dirty_server = health_source modified_a in
+    check string "clean dashboard vs modified server at same commit mismatches" "mismatched"
+      (status_of dirty_server))
 
 let test_surface_unknown_identity () =
   List.iter (fun identity ->
@@ -593,7 +654,18 @@ let test_surface_unknown_identity () =
       check string "missing or invalid identity is unknown" "unknown" (status_of json);
       check string "unknown source cause" "unbound_identity_unavailable" (recovery_reason_of json)))
     [None; Some "{"; Some "{}"; Some (identity "");
-     Some {|{"schema":"masc.dashboard-build.v1","source_commit":null}|}];
+     Some {|{"schema":"masc.dashboard-build.v1","source_commit":null}|};
+     Some {|{"schema":"masc.dashboard-build.v1","source_commit":null,"source_identity":null}|};
+     Some (Printf.sprintf {|{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_identity":"%s/modified:%s"}|}
+             source_commit source_commit other_commit);
+     Some (Printf.sprintf {|{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_identity":"%s/clean"}|}
+             source_commit other_commit);
+     Some (Printf.sprintf {|{"schema":"masc.dashboard-build.v1","source_commit":null,"source_identity":"%s/clean"}|}
+             source_commit);
+     Some (Printf.sprintf {|{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_identity":null}|}
+             source_commit);
+     Some (Printf.sprintf {|{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_commit":"%s"}|}
+             source_commit source_commit)];
   with_temp_dashboard_root ~identity:(identity source_commit) (fun () ->
     check string "missing embedded server identity is unknown" "unknown"
       (status_of (health ~binary_commit:None ())))
@@ -700,6 +772,7 @@ let () =
     "source_provenance", [
       test_case "same source at different build times" `Quick test_surface_source_matches_across_build_times;
       test_case "different source commits" `Quick test_surface_source_mismatch;
+      test_case "modified source identity parity" `Quick test_surface_modified_source_identity;
       test_case "missing and malformed identity" `Quick test_surface_unknown_identity;
       test_case "missing served index" `Quick test_surface_missing_index;
       test_case "exact recovery actions require restart" `Quick test_surface_recovery_exact_states;

@@ -3,25 +3,66 @@
 # are selected together, using the exact staged binary's source declaration.
 # The release installer has its own manifest-bound publication path.
 
-# The Vite marker is only issued from a clean source checkout. Do not treat
-# a directory that belongs to some parent worktree as the source root.
-dashboard_checkout_clean_commit() {
-  local root=$1 top status
-  top=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || return 1
-  [ "$top" = "$root" ] || return 1
-  status=$(git -C "$root" status --porcelain --untracked-files=normal) || return 1
+# The Vite marker is issued from the checkout's own source identity
+# (<commit>/clean or <commit>/modified:<digest>) via lib/build_commit/probe-commit.sh.
+# Do not treat a directory that belongs to some parent worktree as the source root.
+dashboard_checkout_source_identity() {
+  local root=$1 canonical_root top probe raw line commit="" state="" digest="" status
+  canonical_root=$(CDPATH='' cd -- "$root" >/dev/null 2>&1 && pwd -P) || return 1
+  top=$(git -C "$canonical_root" rev-parse --show-toplevel 2>/dev/null) || return 1
+  top=$(CDPATH='' cd -- "$top" >/dev/null 2>&1 && pwd -P) || return 1
+  [ "$top" = "$canonical_root" ] || return 1
+  probe="$canonical_root/lib/build_commit/probe-commit.sh"
+  if [ -f "$probe" ]; then
+    raw=$(
+      CDPATH='' cd -- "$canonical_root" >/dev/null &&
+        unset MASC_BUILD_COMMIT MASC_BUILD_COMMIT_UNIX_TS MASC_BUILD_SOURCE_STATE &&
+        sh "$probe" --print-env 2>/dev/null
+    ) || return 1
+    while IFS= read -r line; do
+      case "$line" in
+        MASC_BUILD_COMMIT=*) commit=${line#MASC_BUILD_COMMIT=} ;;
+        MASC_BUILD_SOURCE_STATE=*) state=${line#MASC_BUILD_SOURCE_STATE=} ;;
+      esac
+    done <<< "$raw"
+    case "$commit" in
+      ''|*[!0123456789abcdef]*) return 1 ;;
+    esac
+    [ "${#commit}" -eq 40 ] || [ "${#commit}" -eq 64 ] || return 1
+    case "$state" in
+      clean) ;;
+      modified:*)
+        digest=${state#modified:}
+        case "$digest" in
+          ''|*[!0123456789abcdef]*) return 1 ;;
+        esac
+        [ "${#digest}" -eq 40 ] || [ "${#digest}" -eq 64 ] || return 1
+        ;;
+      *) return 1 ;;
+    esac
+    printf '%s/%s\n' "$commit" "$state"
+    return 0
+  fi
+  status=$(git -C "$canonical_root" status --porcelain --untracked-files=normal 2>/dev/null) || return 1
   [ -z "$status" ] || return 1
-  git -C "$root" rev-parse --verify HEAD
+  commit=$(git -C "$canonical_root" rev-parse --verify HEAD 2>/dev/null) || return 1
+  printf '%s/clean\n' "$commit"
 }
 
-# Print the declared source. Exit 2 means no bundle, and 1 means an existing
-# or unobservable bundle cannot prove its source.
-dashboard_bundle_commit() {
+# Print the declared source identity (<commit>/clean or <commit>/modified:<digest>).
+# Exit 2 means no bundle, and 1 means an existing or unobservable bundle cannot
+# prove its source.
+dashboard_bundle_source_identity() {
   python3 -I - "$1" "${2:-installed}" <<'PY'
 import json
 import pathlib
+import re
 import stat
 import sys
+
+OBJECT_ID = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
+IDENTITY_RE = re.compile(r"(" + OBJECT_ID + r")/(clean|modified:" + OBJECT_ID + r")")
+COMMIT_RE = re.compile(OBJECT_ID)
 
 def unique_keys(pairs):
     result = dict(pairs)
@@ -49,12 +90,28 @@ try:
         sys.exit(1)
     marker = json.loads((root / ".build-identity.json").read_text(encoding="utf-8"),
                         object_pairs_hook=unique_keys)
-    commit = marker.get("source_commit") if isinstance(marker, dict) else None
-    if (not isinstance(commit, str) or len(commit) != 40
-            or not all(c in "0123456789abcdef" for c in commit)
-            or marker.get("schema") != "masc.dashboard-build.v1"):
+    if not isinstance(marker, dict) or marker.get("schema") != "masc.dashboard-build.v1":
         sys.exit(1)
-    print(commit)
+    commit = marker.get("source_commit")
+    if "source_identity" in marker:
+        identity = marker.get("source_identity")
+        if not isinstance(identity, str):
+            sys.exit(1)
+        matched = IDENTITY_RE.fullmatch(identity)
+        if not matched:
+            sys.exit(1)
+        id_commit, id_state = matched.group(1), matched.group(2)
+        if id_state == "clean":
+            if commit != id_commit:
+                sys.exit(1)
+        else:
+            if commit is not None:
+                sys.exit(1)
+        print(identity)
+    else:
+        if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
+            sys.exit(1)
+        print(commit + "/clean")
 except (OSError, ValueError):
     sys.exit(1)
 PY
@@ -90,7 +147,7 @@ install_server_and_dashboard() {
   local assets="$prefix/assets" dest="$prefix/assets/dashboard"
   local staged_server="" staged_dashboard="" staged_assets="" backup=""
   local workspace_prepared=false made_prefix=false
-  local source="" checkout_commit="" installed_commit="" install_bundle=false
+  local source="" checkout_identity="" installed_identity="" install_bundle=false
   local checkout_status=0 installed_status=0 reservation
 
   refuse() {
@@ -150,18 +207,18 @@ install_server_and_dashboard() {
   install -m 755 "$binary" "$staged_server" ||
     refuse "could not stage the server from $binary"
 
-  installed_commit=$(dashboard_bundle_commit "$dest") || installed_status=$?
-  checkout_commit=$(dashboard_bundle_commit "$bundle" checkout) || checkout_status=$?
+  installed_identity=$(dashboard_bundle_source_identity "$dest") || installed_status=$?
+  checkout_identity=$(dashboard_bundle_source_identity "$bundle" checkout) || checkout_status=$?
   if [ "$installed_status" -eq 2 ] && [ "$checkout_status" -eq 2 ]; then
     printf '%s\n' "install-local-build: no built Dashboard; installing the server without a prefix bundle"
   else
     source=$(source_identity_of "$staged_server") ||
       refuse "the selected server has no unique source identity; the installed pair was not changed"
-    if [ -n "$installed_commit" ] && [ "$installed_commit/clean" = "$source" ]; then
+    if [ -n "$installed_identity" ] && [ "$installed_identity" = "$source" ]; then
       printf '%s\n' "install-local-build: kept Dashboard at $dest for server source $source"
     else
-      if [ -z "$checkout_commit" ] || [ "$checkout_commit/clean" != "$source" ]; then
-        refuse "no Dashboard bundle matches server source $source; the installed pair was not changed. Run scripts/build-dashboard-if-needed.sh and build the server from the same clean checkout."
+      if [ -z "$checkout_identity" ] || [ "$checkout_identity" != "$source" ]; then
+        refuse "no Dashboard bundle matches server source $source; the installed pair was not changed. Build the server and Dashboard from the same checkout state (scripts/build-dashboard-if-needed.sh), or pass --from REF for an isolated clean commit."
       fi
       install_bundle=true
     fi
@@ -182,7 +239,7 @@ install_server_and_dashboard() {
     if ! chmod 755 "$staged_dashboard" || ! cp -Rp "$bundle/." "$staged_dashboard/"; then
       refuse "could not copy the Dashboard from $bundle"
     fi
-    [ "$(dashboard_bundle_commit "$staged_dashboard")" = "$checkout_commit" ] ||
+    [ "$(dashboard_bundle_source_identity "$staged_dashboard")" = "$checkout_identity" ] ||
       refuse "the staged Dashboard does not declare the selected server source"
     if [ -e "$dest" ]; then
       reservation=$(mktemp -d "$assets/dashboard-backup-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") ||

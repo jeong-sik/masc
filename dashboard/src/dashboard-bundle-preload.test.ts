@@ -99,13 +99,21 @@ describe('dashboard production bundle preloads', () => {
     expect(builtAt).toBeLessThanOrEqual(finishedAt)
 
     const identity = JSON.parse(readFileSync(join(outDir, '.build-identity.json'), 'utf8'))
-    const git = (...args: string[]) => execFileSync('git', args, {
-      cwd: resolve(__dirname, '../..'), encoding: 'utf8',
-    }).trim()
+    const repoRoot = resolve(__dirname, '../..')
+    const probeEnv = execFileSync('sh', [join(repoRoot, 'lib/build_commit/probe-commit.sh'), '--print-env'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    let expectedCommit = ''
+    let expectedState = ''
+    for (const line of probeEnv.split(/\r?\n/)) {
+      if (line.startsWith('MASC_BUILD_COMMIT=')) expectedCommit = line.slice('MASC_BUILD_COMMIT='.length).trim()
+      if (line.startsWith('MASC_BUILD_SOURCE_STATE=')) expectedState = line.slice('MASC_BUILD_SOURCE_STATE='.length).trim()
+    }
     expect(identity).toEqual({
       schema: 'masc.dashboard-build.v1',
-      source_commit: git('status', '--porcelain', '--untracked-files=normal') === ''
-        ? git('rev-parse', 'HEAD') : null,
+      source_commit: expectedState === 'clean' ? expectedCommit : null,
+      source_identity: `${expectedCommit}/${expectedState}`,
     })
 
     const html = readFileSync(join(outDir, 'index.html'), 'utf8')

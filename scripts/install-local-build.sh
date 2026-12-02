@@ -48,12 +48,13 @@
 # scripts/install.sh places a release shim. This script only rebuilds a shim
 # from the checkout.
 #
-# A Dashboard beside the installed server must declare the same clean source
-# commit as the staged binary. The install keeps a matching bundle, installs a
-# matching checkout bundle with a backup, or stops before replacing the pair.
-# If neither location has a built bundle, a binary-only install is allowed.
-# A normal build prepares a matching Dashboard from its clean checkout.
-# --skip-build uses the existing output of build-dashboard-if-needed.sh.
+# A Dashboard beside the installed server must declare the same source identity
+# (<commit>/clean or <commit>/modified:<digest>) as the staged binary. The
+# install keeps a matching bundle, installs a matching checkout bundle with a
+# backup, or stops before replacing the pair. If neither location has a built
+# bundle, a binary-only install is allowed. A normal build prepares a matching
+# Dashboard from its checkout. --skip-build uses the existing output of
+# build-dashboard-if-needed.sh.
 #
 # Pele, the TUI's Mermaid and SVG renderer, goes with masc-tui (#47301). A
 # prefix that holds masc-pele gets this checkout's tools/pele through
@@ -739,15 +740,25 @@ if ! lock_local_install_prefix "$prefix"; then
   exit 1
 fi
 # A build we own can prepare its Dashboard in the same checkout, including
-# the detached --from worktree. Reuse a matching prefix bundle under the same
-# lock that protects its publication. The transaction still checks the
-# staged binary's declaration before replacing the pair.
+# modified local checkouts and the detached --from worktree. Reuse a matching
+# prefix bundle under the same lock that protects its publication, and skip
+# rebuilding when concurrent edits already moved the checkout past the staged
+# server. The transaction still checks the staged binary's declaration before
+# replacing the pair.
 if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
    [ -f "$repo/dashboard/package.json" ] &&
-   dashboard_commit=$(dashboard_checkout_clean_commit "$repo") &&
-   [ "$(dashboard_bundle_commit "$prefix/assets/dashboard")" != "$dashboard_commit" ]; then
-  "$repo/scripts/build-dashboard-if-needed.sh"
-  step_done "Dashboard build"
+   server_source=$(source_identity_of "$build_dir/main_eio.exe" 2>/dev/null) &&
+   [ "$(dashboard_bundle_source_identity "$prefix/assets/dashboard")" != "$server_source" ]; then
+  if checkout_source=$(dashboard_checkout_source_identity "$repo"); then
+    if [ "$checkout_source" = "$server_source" ]; then
+      "$repo/scripts/build-dashboard-if-needed.sh"
+      step_done "Dashboard build"
+    else
+      echo "install-local-build: checkout source changed during build (server: $server_source, checkout: $checkout_source); skipping Dashboard rebuild" >&2
+    fi
+  else
+    echo "install-local-build: could not determine checkout source identity; skipping Dashboard rebuild" >&2
+  fi
 fi
 install_server_and_dashboard "$repo/assets/dashboard" "$prefix" "$build_dir/main_eio.exe" prepare_server_workspace
 step_done "server, Dashboard and exec shim"

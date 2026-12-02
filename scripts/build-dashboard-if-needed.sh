@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build-dashboard-if-needed.sh — Rebuild dashboard SPA for the checkout.
-# Uses the clean commit declaration and detects changed development inputs.
+# Uses the checkout source identity and detects changed development inputs.
 # Skips when there are no sources, no pnpm/corepack, or output is current.
 
 set -euo pipefail
@@ -228,10 +228,10 @@ needs_rebuild() {
 
   # An output that is there and is not what a build of these sources writes.
   # Every reason that holds is said, so no reason hides another.
-  local invalid=0 commit
-  if commit=$(dashboard_checkout_clean_commit "$REPO_ROOT") &&
-     [ "$(dashboard_bundle_commit "$OUTPUT_DIR" checkout)" != "$commit" ]; then
-    echo "[dashboard] Generated output does not declare checkout $commit; rebuilding." >&2
+  local invalid=0 source_identity
+  if source_identity=$(dashboard_checkout_source_identity "$REPO_ROOT") &&
+     [ "$(dashboard_bundle_source_identity "$OUTPUT_DIR" checkout)" != "$source_identity" ]; then
+    echo "[dashboard] Generated output does not declare checkout $source_identity; rebuilding." >&2
     invalid=1
   fi
   if generated_index_has_remote_startup_resources; then

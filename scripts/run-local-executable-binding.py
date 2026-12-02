@@ -263,6 +263,17 @@ def decode_git_paths(raw: bytes) -> list[str]:
         raise BindingError("dashboard build input path is not UTF-8") from error
 
 
+DASHBOARD_BUILD_INPUT_PATHSPECS = (
+    "dashboard",
+    "lib/build_commit/probe-commit.sh",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "package.json",
+    "scripts/build-dashboard-if-needed.sh",
+    "scripts/run-local-executable-binding.py",
+)
+
+
 def dashboard_input_identity(source_root: Path) -> tuple[str, int, bool, str]:
     command = [
         "git",
@@ -273,12 +284,7 @@ def dashboard_input_identity(source_root: Path) -> tuple[str, int, bool, str]:
         "--others",
         "--exclude-standard",
         "--",
-        "dashboard",
-        "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-        "package.json",
-        "scripts/build-dashboard-if-needed.sh",
-        "scripts/run-local-executable-binding.py",
+        *DASHBOARD_BUILD_INPUT_PATHSPECS,
     ]
     command.insert(6, "-z")
     result = subprocess.run(command, check=True, capture_output=True)
@@ -329,12 +335,7 @@ def dashboard_input_identity(source_root: Path) -> tuple[str, int, bool, str]:
             "--quiet",
             "HEAD",
             "--",
-            "dashboard",
-            "pnpm-lock.yaml",
-            "pnpm-workspace.yaml",
-            "package.json",
-            "scripts/build-dashboard-if-needed.sh",
-            "scripts/run-local-executable-binding.py",
+            *DASHBOARD_BUILD_INPUT_PATHSPECS,
         ],
         check=False,
         capture_output=True,
@@ -351,12 +352,7 @@ def dashboard_input_identity(source_root: Path) -> tuple[str, int, bool, str]:
         "--exclude-standard",
         "-z",
         "--",
-        "dashboard",
-        "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-        "package.json",
-        "scripts/build-dashboard-if-needed.sh",
-        "scripts/run-local-executable-binding.py",
+        *DASHBOARD_BUILD_INPUT_PATHSPECS,
     ]
     untracked = subprocess.run(
         untracked_command, check=True, capture_output=True

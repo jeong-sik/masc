@@ -16,9 +16,9 @@ let dashboard_runtime_probe_cache : dashboard_runtime_probe_cache_entry option A
 
 let dashboard_runtime_probe_cache_ttl_sec = 30.0
 let dashboard_runtime_probe_force_min_refresh_sec = 10.0
-(* Metadata-probe timeout. The dashboard probe hits provider metadata endpoints
-   only ([/api/tags] for Ollama, [/models] for messages/chat — see
-   {!dashboard_runtime_probe_url}); it never sends a completion request, so there
+(* Metadata-probe timeout. The dashboard sends a GET to the provider's
+   declared healthcheck or a protocol-specific metadata endpoint. It never
+   sends a completion request, so there
    is no warm-KV inference to wait for. A dead/dropping runtime therefore fails
    fast (RST) and a slow one is bounded here. 15s matched the completion-probe
    timeout and let one unreachable runtime stall the whole dashboard for the
@@ -694,14 +694,19 @@ type dashboard_runtime_probe_target =
   | Probe_requires_cli_transport
   | Probe_native_auth
 
-let dashboard_runtime_probe_target ~(api_format : Runtime_schema.api_format) base_url =
-  match api_format with
-  | Runtime_schema.Codex_app_server_runtime
+let dashboard_runtime_probe_target (provider : Runtime_schema.provider) base_url =
+  match provider.api_format, provider.healthcheck_path with
+  | ( Runtime_schema.Codex_app_server_runtime
   | Runtime_schema.Claude_code_runtime
   | Runtime_schema.Antigravity_cli_runtime
-  | Runtime_schema.Acp_runtime -> Probe_requires_cli_transport
-  | Runtime_schema.Vertex_gemini_api -> Probe_native_auth
-  | Runtime_schema.Ollama_api ->
+  | Runtime_schema.Acp_runtime ), _ -> Probe_requires_cli_transport
+  | Runtime_schema.Vertex_gemini_api, _ -> Probe_native_auth
+  | ( Runtime_schema.Ollama_api | Runtime_schema.Messages_api
+    | Runtime_schema.Gemini_api | Runtime_schema.Chat_completions_api ), Some path ->
+    let uri = Uri.of_string (String.trim base_url) in
+    let prefix = dashboard_runtime_trim_trailing_slashes (Uri.path uri) in
+    Probe_url (Uri.with_path uri (prefix ^ path) |> Uri.to_string)
+  | Runtime_schema.Ollama_api, None ->
     let base = dashboard_runtime_trim_trailing_slashes base_url in
     Probe_url
       (if String.ends_with ~suffix:"/api/tags" base
@@ -709,10 +714,10 @@ let dashboard_runtime_probe_target ~(api_format : Runtime_schema.api_format) bas
        else if String.ends_with ~suffix:"/api" base
        then base ^ "/tags"
        else base ^ "/api/tags")
-  | Runtime_schema.Messages_api ->
+  | Runtime_schema.Messages_api, None ->
     let base = Uri.of_string (String.trim base_url) in
     Probe_url (Runtime_model_discovery.messages_model_list_uri base |> Uri.to_string)
-  | Runtime_schema.Gemini_api | Runtime_schema.Chat_completions_api ->
+  | (Runtime_schema.Gemini_api | Runtime_schema.Chat_completions_api), None ->
     Probe_url (dashboard_runtime_append_probe_path base_url ~suffix:"/models")
 ;;
 
@@ -904,7 +909,7 @@ let dashboard_runtime_provider_probe_json
   | Runtime_schema.Http endpoint_url ->
     begin match
       rt.execution,
-      dashboard_runtime_probe_target ~api_format:rt.provider.api_format endpoint_url
+      dashboard_runtime_probe_target rt.provider endpoint_url
     with
      | ( Runtime_execution.Codex_app_server _
        | Runtime_execution.Claude_code _

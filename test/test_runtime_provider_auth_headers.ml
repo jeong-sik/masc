@@ -1980,6 +1980,40 @@ let test_dashboard_runtime_probe_reachability_contracts () =
   let runtime = runtime_or_fail ~provider () in
   assert_dashboard_runtime_probe_missing_auth runtime
 
+let test_dashboard_runtime_probe_uses_declared_healthcheck () =
+  List.iter
+    (fun (endpoint, healthcheck_path, expected_url) ->
+      let provider =
+        { runpod_provider with
+          transport = Runtime_schema.Http endpoint
+        ; request_path = Some "/v1/responses"
+        ; healthcheck_path = Some healthcheck_path
+        }
+      in
+      let runtime = runtime_or_fail ~provider () in
+      let json =
+        with_dashboard_probe_http_get
+          (fun ~url ~headers ~timeout_sec:_ ->
+             check string "probe uses the declared healthcheck" expected_url url;
+             check (option string) "uses the selected HTTP credential"
+               (Some "Bearer rp-test-token")
+               (normalized_header_value "authorization" headers);
+             Ok (200, [], {|{"data":[{"id":"gpt"}]}|}))
+          (fun () ->
+             Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+               [ runtime ])
+      in
+      let open Yojson.Safe.Util in
+      let row = first_provider_probe json in
+      check bool "metadata GET reached the provider" true
+        (row |> member "reachable" |> to_bool);
+      check int "reads the model list" 1 (row |> member "model_count" |> to_int))
+    [ "https://api.openai.com", "/v1/models", "https://api.openai.com/v1/models"
+    ; ( "https://example.invalid/gateway/v1/?scope=read"
+      , "/models"
+      , "https://example.invalid/gateway/v1/models?scope=read" )
+    ]
+
 (* The probe used to send every credential as a Bearer token. A Gemini runtime
    the keepers were using fine therefore answered auth_failed on the health
    surface, because the Generative Language API reads the key from
@@ -4843,6 +4877,10 @@ let () =
             "dashboard runtime provider reachability contracts"
             `Quick
             test_dashboard_runtime_probe_reachability_contracts
+        ; test_case
+            "runtime probe uses the declared provider healthcheck"
+            `Quick
+            test_dashboard_runtime_probe_uses_declared_healthcheck
         ; test_case
             "dashboard runtime probe groups models by provider"
             `Quick

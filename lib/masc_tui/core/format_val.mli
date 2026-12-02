@@ -21,6 +21,9 @@ type cost_state =
   | Exhausted_zero
   | Unreported
 
+val format_milli_candles : int -> string
+(** A Candle amount in exact thousandths, including the currency suffix. *)
+
 val format_value : unit_kind -> float -> string
 (** Format a finite value compactly for the given unit (e.g. ["38.7k"],
     ["1.4k/s"], ["95.7%"], ["14.2ms"], ["3.9 GiB"], ["18.8B tok"], ["$40.95"],

@@ -40,7 +40,7 @@ let test_ledger_appends_announce_their_keepers () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "candle-ledger-announce-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
-    let heard = ref [] in
+    let heard = ref [] and ledger_changes = ref 0 in
     let id = "candle-ledger-announce" in
     Sse.subscribe_external ~id
       ~callback:(fun (sse : Sse.external_event) ->
@@ -50,6 +50,11 @@ let test_ledger_appends_announce_their_keepers () =
         with
         | Some kind, Some name when String.equal kind Keeper_row_broadcast.row_changed_event ->
           heard := ("row", name) :: !heard
+        | Some kind, None when String.equal kind Workspace_dataset_event.event_type ->
+          (match sse.ext_payload with
+           | `Assoc fields when Workspace_dataset_event.of_fields fields = Ok Candle_ledger ->
+               incr ledger_changes
+           | _ -> ())
         | Some kind, None when String.equal kind Keeper_row_broadcast.roster_changed_event ->
           heard := ("roster", "") :: !heard
         | (Some _ | None), (Some _ | None) -> ())
@@ -70,6 +75,7 @@ let test_ledger_appends_announce_their_keepers () =
           ; event (E.Granted { keeper = "beta"; amount_milli = 2000; reason = "seed" }) ];
         append [ event (E.Gifted { from_keeper = "alpha"; to_keeper = "beta"; amount_milli = 10; reason = "thanks" }) ];
         append [ event (E.Half_life_set Candle_decay.Off) ];
+        check int "each committed batch invalidates catalog and ledger readers" 3 !ledger_changes;
         check (list (pair string string)) "each append announces the rows it moved"
           [ "row", "alpha"; "row", "beta"; "row", "alpha"; "row", "beta"; "roster", "" ]
           (List.rev !heard)))

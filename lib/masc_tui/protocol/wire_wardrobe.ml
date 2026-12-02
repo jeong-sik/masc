@@ -1,0 +1,68 @@
+type target = { keeper : string; workspace : string }
+
+type entry = { item : Keeper_portrait_item.t; price_milli : int option }
+type account = {
+  balance_milli : int;
+  owned : Keeper_portrait_item.t list;
+  equipment : Keeper_portrait_look.equipment;
+  catalog : entry list;
+}
+type t =
+  | Off of Keeper_portrait_equipment.reading
+  | Disabled of string * Keeper_portrait_equipment.reading
+  | Ready of account
+
+open Wire_common
+open Json_decode_fields
+let ( let* ) = Result.bind
+
+let path target =
+  "/api/v1/keepers/" ^ percent_encode target.keeper ^ "/items?expected_workspace="
+  ^ percent_encode target.workspace
+
+let item id =
+  Option.to_result ~none:("unknown portrait item: " ^ id) (Keeper_portrait_item.of_id id)
+
+let milli json field =
+  let* raw = required_string_field json field in
+  match int_of_string_opt raw with
+  | Some n when n >= 0 && String.equal (string_of_int n) raw -> Ok n
+  | Some _ | None -> Error (field ^ " must be nonnegative decimal milli-Candles")
+
+let catalog_entry json =
+  let* id = required_string_field json "id" in
+  let* item = item id in
+  let* slot = required_string_field json "slot" in
+  if not (String.equal slot (Keeper_portrait_item.slot_id (Keeper_portrait_item.slot item)))
+  then Error ("incorrect slot for " ^ id)
+  else
+    let* status = required_string_field json "price_status" in
+    match status with
+    | "priced" ->
+        let* price = milli json "price_milli" in
+        Ok { item; price_milli = Some price }
+    | "unpriced" when not (has_field json "price_milli") -> Ok { item; price_milli = None }
+    | _ -> Error ("invalid price status for " ^ id)
+
+let decode target json =
+  let* keeper = required_nonblank_string json "keeper" in
+  if not (String.equal target.keeper keeper) then Error "item account belongs to another Keeper"
+  else
+    let* status = required_string_field json "status" in
+    match status with
+    | "off" ->
+        let* portrait = Keeper_portrait_equipment.reading_of_json (member "portrait" json) in
+        Ok (Off portrait)
+    | "disabled" ->
+        let* reason = required_nonblank_string json "reason" in
+        let* portrait = Keeper_portrait_equipment.reading_of_json (member "portrait" json) in
+        Ok (Disabled (reason, portrait))
+    | "ready" ->
+        let* balance_milli = milli json "balance_milli" in
+        let* owned_ids = required_string_list json "owned_items" in
+        let* owned = decode_list "owned_items" item owned_ids in
+        let* equipment = Keeper_portrait_equipment.of_json (member "equipment" json) in
+        let* rows = required_list_field json "catalog" in
+        let* catalog = decode_list "catalog" catalog_entry rows in
+        Ok (Ready { balance_milli; owned; equipment; catalog })
+    | _ -> Error ("unknown item account status: " ^ status)

@@ -49,6 +49,10 @@ let format_usd v =
   if v < 0. then Printf.sprintf "-$%.2f" (Float.abs v)
   else Printf.sprintf "$%.2f" v
 
+let format_milli_candles milli =
+  Printf.sprintf "%s%d.%03d C" (if milli < 0 then "-" else "")
+    (abs (milli / 1000)) (abs (milli mod 1000))
+
 let format_value unit_kind v =
   if not (Float.is_finite v) then Glyph.to_utf8 Glyph.Missing_unreported
   else

@@ -43,7 +43,7 @@ Candle은 Keeper가 Goal의 기여에 대해 받는 화폐다. 원장에 남은 
 | 원장 | `<base-path>/.masc/candle-ledger.jsonl`; 금전·소유·착용 사실의 단일 원천 |
 | 정책 | resolver가 선택한 config directory의 `candle.toml`. 평가는 `candle_appraise` 도구를 내보내는 Add-on(`addons/candle-appraiser/`)이 맡는다 |
 | 단위 | 1 Candle = 1000 milli-Candle. 개별 금액은 nonnegative OCaml int, 합계는 Zarith/정확한 십진 표현 |
-| 장신구 | face/neck/head/hand/base 슬롯의 정규 Item. 기본 외형은 구매 소유권이 아님 |
+| 장신구 | face/neck/head/hand/base/back 슬롯의 정규 Item. 기본 외형은 구매 소유권이 아님 |
 
 ## 2. 현재 지원 요약
 
@@ -213,7 +213,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | CND-UI-04 | workspace/token/계정 revision 변경과 오래된 요청 응답을 구별한다. 무료 구매·가격 변경도 계정 갱신을 유발한다 | Items 구현. 모든 portrait 부모 수명 경계까지의 보장은 추가 추적 필요 |
 | CND-UI-05 | 서버 PNG 캐시/ETag는 실행 바이너리·이름·크기·장비에 결속한다. Dashboard는 이전 object URL을 폐기하고 변경 장비의 이미지를 표시한다 | 구현 |
 | CND-UI-06 | 표시 잔액의 관측 시각/갱신 계약을 정한다. Fixed 정책의 시간 감쇠만으로는 account_revision이 바뀌지 않는다 | 부분/신선도 기준 결정 필요. 수동 새로고침은 있음 |
-| CND-UI-07 | 원격 TUI는 서버가 보고한 장비를 받아 로컬 렌더하고 terminal 출력·장비 캐시를 구별한다. 서버 PNG 다운로드 경로로 잘못 설명하지 않는다 | 없음. TUI는 초상화를 그리지 않는다. Keeper 화면은 잔액·감쇠와 보유 장신구 목록을 표시한다 |
+| CND-UI-07 | 원격 TUI는 서버가 보고한 장비를 받아 로컬 렌더하고 terminal 출력·장비 캐시를 구별한다. 서버 PNG 다운로드 경로로 잘못 설명하지 않는다 | Keeper의 Work & Sandbox에서 지갑과 장비를 한 번에 읽고, 공용 렌더러로 현재 착용과 미리보기를 터미널에 그린다 |
 | CND-UI-08 | Items에서 operator 구매·착용·선물·grant 버튼과 전용 정책 편집을 제공할지 결정한다 | 현재 없음/확장 후보. 현 계약은 Keeper 도구가 변경 수행 |
 | CND-UI-09 | Items는 전체·보유·구매 가능·슬롯별 탐색, 실제 착용/미리보기 비교와 가격 상한을 보존한 Keeper 요청 초안을 제공한다. 초안 준비는 거래나 전송이 아니며 기존 텍스트·첨부를 보존한다 | 구현. Dashboard의 초상화와 Candle 탭에서 필터와 착용·미리보기를 표시하고, 구매 또는 착용이 가능한 항목의 Keeper 요청 문구를 복사할 수 있다 |
 
@@ -332,7 +332,7 @@ Owed가 생겼다면 뒤의 Goal phase 저장 실패·reopen/drop과 별개로 �
 | candidates | 당시 Task 읽기 결과, 후보 Task/Keeper, Task별 동결 Keeper 인정 |
 | paid | 정산 identity, 등급·총액·실제 allocations·미배분·배분/감액 정책·모델 trace |
 | unattributed / payout_failed | 무수령 종결 근거 / 해석 불가 due 등 해당 실패 근거 |
-| purchased / equipped | 당시 구매 금액과 Item / 해당 slot의 명시 착용 또는 default |
+| purchased / equipped | 당시 구매 금액과 Item, 동시 착용 시 equipped=true / 해당 slot의 명시 착용 또는 default |
 | granted | 수신 Keeper·양의 금액·정규화 사유. 별도 발행 |
 | gifted / gifted_item | 송신/수신·금액/사유 또는 Item. 발행 없는 이전 |
 

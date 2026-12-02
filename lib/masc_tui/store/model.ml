@@ -5191,11 +5191,8 @@ let rest_live_view_observed_at m =
 
 let active_view_ssot_mode m =
   let observer_allowed = Rbac.is_allowed m.auth_session Rbac.Observer_sse in
-  let workspace_stream_allowed =
-    Rbac.is_allowed m.auth_session Rbac.Workspace_read
-  in
-  let snapshot_mode =
-    Rbac.is_authenticated m.auth_session && not workspace_stream_allowed
+  let fleet_allowed =
+    Rbac.is_allowed m.auth_session Rbac.Host_workspace_read
   in
   let blocked =
     m.freshness.server_offline
@@ -5218,37 +5215,33 @@ let active_view_ssot_mode m =
     | None ->
         false
   in
-  let view_stream_access =
+  let has_view_stream =
     match active_inspector m with
-    | Some _ -> None
+    | Some _ -> false
     | None -> (
         match m.nav.workspace with
         | Nav.Runtime -> (
             match m.runtime.active_tab with
-            | Nav.Runtime_efficiency_spend | Nav.Runtime_tools_usage ->
-                Some Rbac.Workspace_read
+            | Nav.Runtime_efficiency_spend | Nav.Runtime_tools_usage -> true
             | Nav.Runtime_quotas_credits
             | Nav.Runtime_failover_lanes
             | Nav.Runtime_fusion
             | Nav.Runtime_connectors
             | Nav.Runtime_addons_browser ->
-                None)
+                false)
         | Nav.Infra -> (
             match m.infra.active_tab with
-            | Nav.Infra_activity_logs -> Some Rbac.Admin_only
+            | Nav.Infra_activity_logs -> true
             | Nav.Infra_sandboxes | Nav.Infra_repos_changes | Nav.Infra_code ->
-                None)
-        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers -> None)
+                false)
+        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers -> false)
   in
-  let view_stream_allowed =
-    Option.fold ~none:false ~some:(Rbac.is_allowed m.auth_session)
-      view_stream_access
-  in
+  let view_stream_allowed = fleet_allowed && has_view_stream in
   let planned_count =
     if blocked then 0
     else
       (if observer_allowed then 1 else 0)
-      + (if workspace_stream_allowed then 1 else 0)
+      + (if fleet_allowed then 1 else 0)
       + if view_stream_allowed then 1 else 0
   in
   let live_count =
@@ -5256,7 +5249,7 @@ let active_view_ssot_mode m =
     else
       (if observer_allowed && is_freshness_live m.freshness.observer then 1
        else 0)
-      + (if workspace_stream_allowed && is_freshness_live m.freshness.fleet then
+      + (if fleet_allowed && is_freshness_live m.freshness.fleet then
            1
          else 0)
       +
@@ -5270,6 +5263,11 @@ let active_view_ssot_mode m =
     match m.freshness.view_stream with
     | Some f -> f
     | None -> Health.Connecting
+  in
+  let live_view ~allowed ~stream_name ~freshness =
+    if allowed || not (Rbac.is_authenticated m.auth_session) then
+      Live_sse { stream_name; freshness; live_count; planned_count }
+    else Snapshot_only { observed_at = rest_live_view_observed_at m }
   in
   let base_mode =
     match active_inspector m with
@@ -5328,13 +5326,12 @@ let active_view_ssot_mode m =
   | None -> (
       match m.nav.workspace with
       | Nav.Pulse ->
-          Live_sse
-            {
-              stream_name = "fleet+observer";
-              freshness = worse_freshness m.freshness.observer m.freshness.fleet;
-              live_count;
-              planned_count;
-            }
+          let stream_name, freshness =
+            if fleet_allowed then
+              ("fleet+observer", worse_freshness m.freshness.observer m.freshness.fleet)
+            else ("observer", m.freshness.observer)
+          in
+          live_view ~allowed:observer_allowed ~stream_name ~freshness
       | Nav.Keepers -> (
           match
             if m.nav.pane_index >= 1 || is_zoomed_active m then selected_keeper_name m
@@ -5343,13 +5340,8 @@ let active_view_ssot_mode m =
           | Some name -> (
               match m.fleet.keeper_dive_tab with
               | Nav.Keeper_chat ->
-                  Live_sse
-                    {
-                      stream_name = "fleet/stream";
-                      freshness = m.freshness.fleet;
-                      live_count;
-                      planned_count;
-                    }
+                  live_view ~allowed:fleet_allowed ~stream_name:"fleet/stream"
+                    ~freshness:m.freshness.fleet
               | Nav.Keeper_trace -> (
                   let ks =
                     Keeper_context_store.get_keeper ~keeper:name
@@ -5455,13 +5447,8 @@ let active_view_ssot_mode m =
                           ];
                     })
           | None ->
-              Live_sse
-                {
-                  stream_name = "fleet/stream";
-                  freshness = m.freshness.fleet;
-                  live_count;
-                  planned_count;
-                })
+              live_view ~allowed:fleet_allowed ~stream_name:"fleet/stream"
+                ~freshness:m.freshness.fleet)
       | Nav.Work ->
           let observed_at =
             match m.work.active_tab with
@@ -5542,21 +5529,11 @@ let active_view_ssot_mode m =
       | Nav.Runtime -> (
           match m.runtime.active_tab with
           | Nav.Runtime_efficiency_spend ->
-              Live_sse
-                {
-                  stream_name = "models/metrics";
-                  freshness = view_or_connecting;
-                  live_count;
-                  planned_count;
-                }
+              live_view ~allowed:view_stream_allowed ~stream_name:"models/metrics"
+                ~freshness:view_or_connecting
           | Nav.Runtime_tools_usage ->
-              Live_sse
-                {
-                  stream_name = "tool-metrics";
-                  freshness = view_or_connecting;
-                  live_count;
-                  planned_count;
-                }
+              live_view ~allowed:view_stream_allowed ~stream_name:"tool-metrics"
+                ~freshness:view_or_connecting
           | Nav.Runtime_quotas_credits ->
               Synced_snapshot
                 {
@@ -5616,13 +5593,8 @@ let active_view_ssot_mode m =
       | Nav.Infra -> (
           match m.infra.active_tab with
           | Nav.Infra_activity_logs ->
-              Live_sse
-                {
-                  stream_name = "logs/stream";
-                  freshness = view_or_connecting;
-                  live_count;
-                  planned_count;
-                }
+              live_view ~allowed:view_stream_allowed ~stream_name:"logs/stream"
+                ~freshness:view_or_connecting
           | Nav.Infra_sandboxes ->
               Synced_snapshot
                 {
@@ -5652,13 +5624,7 @@ let active_view_ssot_mode m =
                       ];
                 }))
   in
-  if snapshot_mode then
-    match base_mode with
-    | Live_sse _ ->
-        Snapshot_only { observed_at = rest_live_view_observed_at m }
-    | Synced_snapshot { observed_at; _ } -> Snapshot_only { observed_at }
-    | Snapshot_only _ as mode -> mode
-  else if (not observer_allowed) && Rbac.is_authenticated m.auth_session then
+  if (not observer_allowed) && Rbac.is_authenticated m.auth_session then
     match base_mode with
     | Synced_snapshot { observed_at; _ } -> Snapshot_only { observed_at }
     | (Live_sse _ | Snapshot_only _) as mode -> mode

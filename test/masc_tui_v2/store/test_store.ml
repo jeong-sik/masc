@@ -66,6 +66,13 @@ let admitted_host_admin =
     binding = { kind = Host (Host_local Local_admin); id = "local-operator" };
     auth_methods = Rbac.default_auth_methods;
   }
+let required_host_admin =
+  Rbac.Signed_in {
+    principal = { kind = Host_agent; id = "operator" };
+    role = Admin;
+    binding = { kind = Host (Host_required_bearer { effective_admin = true }); id = "operator" };
+    auth_methods = Rbac.default_auth_methods;
+  }
 let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
   {
     ok = true;
@@ -3941,7 +3948,11 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     | Some (Nav.Verification_inspector "ver-100") -> true
     | _ -> false);
   let m_sched_tab =
-    { m_work with work = Work_store.set_tab Nav.Work_schedules m_work.work }
+    {
+      m_work with
+      auth_session = required_host_admin;
+      work = Work_store.set_tab Nav.Work_schedules m_work.work;
+    }
   in
   let m_sched_modal, _ = step m_sched_tab (char_key "n") in
   Alcotest.(check bool) "[n] on Work_schedules opens Schedule_form" true
@@ -7712,7 +7723,7 @@ let test_keepers_views_request_active_schedules () =
 
 let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
   let t0 = Clock.Mono.of_ns 10_000_000_000L in
-  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:required_host_admin ~cols:140 ~rows:40 () in
   (* 1. Keeper_memory dive triggers Get_keeper_memory_os_internals *)
   let m_kmem =
     {
@@ -7909,6 +7920,31 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
         in
         { m_login_modal with inline_modal = Some { st with fields } }
   in
+  let existing_account =
+    match m_login_filled.inline_modal with
+    | None -> Alcotest.fail "expected the host login form"
+    | Some modal ->
+        let fields =
+          List.map
+            (fun (field : Model.modal_form_field) ->
+              if String.equal field.key "setup_login_account_ref" then
+                { field with value = "vibe_acp:existing" }
+              else field)
+            modal.fields
+        in
+        { m_login_filled with inline_modal = Some { modal with fields } }
+  in
+  let _, existing_account_cmds =
+    Update.step ~now:t0 existing_account (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Host login can reuse an existing account reference" true
+    (List.exists
+       (function
+         | Cmd.Http_post
+             { req = Cmd.Post_setup_login_start { account_ref = Some "vibe_acp:existing"; _ }; _ } ->
+             true
+         | _ -> false)
+       (Cmd.flatten existing_account_cmds));
   let resized, _ =
     Update.step ~now:t0 m_login_filled (Msg.Resize { cols = 136; rows = 36 })
   in
@@ -11469,7 +11505,15 @@ let test_feature_wave1_store_and_polish_nits () =
       view_stream = Some (Health.Live { last_event_ns = t0; revision = 1 });
     }
   in
-  let m_live = { m0 with freshness = live_fr } in
+  let m_live =
+    let health = { (sample_health ()) with identity_api = Wire_common.Host_shell } in
+    {
+      m0 with
+      auth_session = required_host_admin;
+      freshness = live_fr;
+      server_identity = { m0.server_identity with health = Some health };
+    }
+  in
   (match Model.active_view_ssot_mode m_live with
   | Model.Live_sse _ -> ()
   | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
@@ -18045,6 +18089,7 @@ let test_ux_sweep_12_fixes () =
   let m_sched_tab =
     {
       m_work with
+      auth_session = required_host_admin;
       work = Work_store.set_tab Nav.Work_schedules m_work.work;
       drafts = Drafts.set_active_keeper "alpha" m_work.drafts;
     }

@@ -68,10 +68,16 @@ type route_access =
   | Identity_probe
   | Workspace_read
   | Workspace_write
+  | Host_workspace_read
+  | Host_workspace_write
+  | Host_admin
   | Member_read
   | Keeper_operator_decision
   | Admin_only
   | Manage_own_provider
+  | Provider_login
+  | Infra_operator_read
+  | Artifact_catalog_read
   | Manage_own_keeper
   | Own_keeper_sandbox_read
   | Observer_sse
@@ -225,6 +231,11 @@ let requires_auth_gate = function
   | Signed_out _ | Auth_unavailable _ -> true
   | Probing_health | Probing_identity _ | Signed_in _ -> false
 
+let is_host_session = function
+  | Signed_in { binding = { kind = Host _; _ }; _ } -> true
+  | Signed_in { binding = { kind = (Session | Pat | Service_credential); _ }; _ }
+  | Probing_health | Probing_identity _ | Signed_out _ | Auth_unavailable _ -> false
+
 let decide_signed_in ~(principal : principal) ~role
     ~(binding : credential_binding) (req : route_access) =
   let workspace_access =
@@ -232,29 +243,51 @@ let decide_signed_in ~(principal : principal) ~role
     | Admin | Worker -> Allowed
     | Player -> Denied Requires_worker_or_admin
   in
+  let account_member_access =
+    match principal.kind with
+    | Human -> workspace_access
+    | Service | Host_agent -> Denied Human_credential_required
+  in
+  let admin_access =
+    match role, binding.kind with
+    | Admin, (Session | Host (Host_required_bearer { effective_admin = true })) ->
+        Allowed
+    | Admin, Pat -> Denied Pat_cannot_admin
+    | Admin, Host (Host_local _ | Host_bearer _) ->
+        Denied (Auth_required Token_required)
+    | Admin, (Service_credential | Host (Host_required_bearer { effective_admin = false }))
+    | (Worker | Player), (Session | Pat | Service_credential | Host _) ->
+        Denied Requires_admin
+  in
+  let by_router ~host ~account =
+    match binding.kind with
+    | Host _ -> host
+    | Session | Pat | Service_credential -> account
+  in
   match req with
   | Always_public | Identity_probe -> Allowed
   | Workspace_read | Workspace_write | Own_keeper_sandbox_read -> workspace_access
-  | Member_read | Manage_own_provider | Manage_own_keeper -> (
-      match binding.kind, principal.kind with
-      | Host _, Host_agent when req = Member_read -> workspace_access
-      | (Session | Pat | Service_credential), Human -> workspace_access
-      | Host _, (Human | Service | Host_agent)
-      | (Session | Pat | Service_credential), (Service | Host_agent) ->
-          Denied Human_credential_required)
-  | (Admin_only | Keeper_operator_decision) -> (
-      match (role, binding.kind) with
-      | Admin, Session -> Allowed
-      | Admin, Pat -> Denied Pat_cannot_admin
-      | Admin, Host (Host_required_bearer { effective_admin = true }) -> Allowed
-      | Admin, Host (Host_local Local_admin | Host_bearer Local_admin) ->
-          if req = Keeper_operator_decision then Allowed
-          else Denied (Auth_required Token_required)
-      | Admin, Host (Host_local No_local_admin | Host_bearer No_local_admin) ->
-          Denied (Auth_required Token_required)
-      | Admin, (Service_credential | Host (Host_required_bearer { effective_admin = false }))
-      | (Worker | Player), (Session | Pat | Service_credential | Host _) ->
-          Denied Requires_admin)
+  | Host_workspace_read | Host_workspace_write ->
+      by_router ~host:workspace_access ~account:(Denied Requires_host_runtime)
+  | Host_admin ->
+      by_router ~host:admin_access ~account:(Denied Requires_host_runtime)
+  | Infra_operator_read -> by_router ~host:workspace_access ~account:admin_access
+  | Artifact_catalog_read | Provider_login ->
+      by_router ~host:admin_access ~account:account_member_access
+  | Member_read ->
+      by_router ~account:account_member_access
+        ~host:(match principal.kind with
+          | Host_agent -> workspace_access
+          | Human | Service -> Denied Human_credential_required)
+  | Manage_own_provider | Manage_own_keeper ->
+      by_router ~host:(Denied Human_credential_required) ~account:account_member_access
+  | Admin_only -> admin_access
+  | Keeper_operator_decision -> (
+      match binding.kind with
+      | Host (Host_local Local_admin | Host_bearer Local_admin) -> (
+          match role with Admin -> Allowed | Worker | Player -> Denied Requires_admin)
+      | Host (Host_local No_local_admin | Host_bearer No_local_admin | Host_required_bearer _)
+      | Session | Pat | Service_credential -> admin_access)
   | Observer_sse -> (
       match (role, binding.kind) with
       | (Admin | Worker), (Session | Host _) -> Allowed
@@ -267,79 +300,20 @@ let decide_signed_in ~(principal : principal) ~role
       | Session | Pat | Service_credential -> Denied Requires_host_runtime)
 
 let decide (session : auth_session) (req : route_access) : access_verdict =
-  match (session, req) with
-  | ( ( Probing_health
-      | Probing_identity _
-      | Signed_out _
-      | Signed_in _
-      | Auth_unavailable _ )
-    , Always_public ) ->
-      Allowed
-  | ( Probing_health
-    , ( Identity_probe
-      | Workspace_read
-      | Workspace_write
-      | Member_read
-      | Keeper_operator_decision
-      | Admin_only
-      | Manage_own_provider
-      | Manage_own_keeper
-      | Own_keeper_sandbox_read
-      | Observer_sse
-      | Machine_play ) ) ->
-      Denied Probing_auth
-  | Probing_identity _, Identity_probe -> Allowed
-  | ( Probing_identity _
-    , ( Workspace_read
-      | Workspace_write
-      | Member_read
-      | Keeper_operator_decision
-      | Admin_only
-      | Manage_own_provider
-      | Manage_own_keeper
-      | Own_keeper_sandbox_read
-      | Observer_sse
-      | Machine_play ) ) ->
-      Denied Probing_auth
-  | ( Signed_out { reason; _ }
-    , ( Identity_probe
-      | Workspace_read
-      | Workspace_write
-      | Member_read
-      | Keeper_operator_decision
-      | Admin_only
-      | Manage_own_provider
-      | Manage_own_keeper
-      | Own_keeper_sandbox_read
-      | Observer_sse
-      | Machine_play ) ) ->
-      Denied (Auth_required reason)
-  | ( Auth_unavailable { reason }
-    , ( Identity_probe
-      | Workspace_read
-      | Workspace_write
-      | Member_read
-      | Keeper_operator_decision
-      | Admin_only
-      | Manage_own_provider
-      | Manage_own_keeper
-      | Own_keeper_sandbox_read
-      | Observer_sse
-      | Machine_play ) ) ->
-      Denied (Auth_required (Auth_unavailable reason))
-  | ( Signed_in { principal; role; binding; _ }
-    , ( Identity_probe
-      | Workspace_read
-      | Workspace_write
-      | Member_read
-      | Keeper_operator_decision
-      | Admin_only
-      | Manage_own_provider
-      | Manage_own_keeper
-      | Own_keeper_sandbox_read
-      | Observer_sse
-      | Machine_play ) ) ->
-      decide_signed_in ~principal ~role ~binding req
+  match req with
+  | Always_public -> Allowed
+  | Identity_probe | Workspace_read | Workspace_write | Host_workspace_read
+  | Host_workspace_write | Host_admin | Member_read | Keeper_operator_decision
+  | Admin_only | Manage_own_provider | Provider_login | Infra_operator_read
+  | Artifact_catalog_read | Manage_own_keeper | Own_keeper_sandbox_read
+  | Observer_sse | Machine_play -> (
+      match session with
+      | Probing_identity _ when req = Identity_probe -> Allowed
+      | Probing_health | Probing_identity _ -> Denied Probing_auth
+      | Signed_out { reason; _ } -> Denied (Auth_required reason)
+      | Auth_unavailable { reason } -> Denied (Auth_required (Auth_unavailable reason))
+      | Signed_in { principal; role; binding; _ } ->
+          decide_signed_in ~principal ~role ~binding req)
 
 let is_allowed session req =
   match decide session req with Allowed -> true | Denied _ -> false
@@ -350,10 +324,16 @@ let tracked_capabilities =
   [
     Workspace_read;
     Workspace_write;
+    Host_workspace_read;
+    Host_workspace_write;
+    Host_admin;
     Member_read;
     Keeper_operator_decision;
     Admin_only;
     Manage_own_provider;
+    Provider_login;
+    Infra_operator_read;
+    Artifact_catalog_read;
     Manage_own_keeper;
     Own_keeper_sandbox_read;
     Observer_sse;
@@ -446,6 +426,12 @@ let route_access_rank = function
   | Observer_sse -> 9
   | Machine_play -> 10
   | Keeper_operator_decision -> 11
+  | Host_workspace_read -> 12
+  | Host_workspace_write -> 13
+  | Host_admin -> 14
+  | Provider_login -> 15
+  | Infra_operator_read -> 16
+  | Artifact_catalog_read -> 17
 
 let equal_route_access a b =
   Int.equal (route_access_rank a) (route_access_rank b)
@@ -553,8 +539,8 @@ let deny_reason_say = function
         ~ko:"이 스트림은 세션 쿠키 자격 증명이 필요합니다 (PAT/서비스 토큰 불가)"
         ~en:"This stream requires a session cookie credential (PAT/service token denied)"
   | Requires_host_runtime ->
-      Say.make ~ko:"이 기능은 토큰 인증이 필수인 호스트 런타임에서 사용할 수 있습니다"
-        ~en:"This action requires a host runtime with mandatory bearer authentication"
+      Say.make ~ko:"이 기능은 호스트 런타임에서 사용할 수 있습니다"
+        ~en:"This action requires a host runtime"
 
 let auth_gate_title = function
   | Signed_out _ ->

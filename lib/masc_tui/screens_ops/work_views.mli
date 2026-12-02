@@ -8,8 +8,7 @@
        ([started_at], verification evidence, goal link status, [[x]] cancel,
        [[h]] harness overrule).
     3. [render_schedules]: Dedicated Schedules table with last wake disposition,
-       output summary, detail inspector, and [[n]] new schedule — always
-       reachable even when empty.
+       output summary, detail inspector, and [[n]] creation on host runtimes.
     4. [render_inbox]: Rapid-fire triage split (Held Tool Calls -> Keeper Asks
        -> Goal Confirmations) with Markdown preview,
        structured tool args via [Json_tree], instant [a..d] choices, and clean

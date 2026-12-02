@@ -234,9 +234,15 @@ let test_exhaustive_decision_matrix () =
       Rbac.Identity_probe;
       Rbac.Workspace_read;
       Rbac.Workspace_write;
+      Rbac.Host_workspace_read;
+      Rbac.Host_workspace_write;
+      Rbac.Host_admin;
       Rbac.Member_read;
       Rbac.Admin_only;
       Rbac.Manage_own_provider;
+      Rbac.Provider_login;
+      Rbac.Infra_operator_read;
+      Rbac.Artifact_catalog_read;
       Rbac.Manage_own_keeper;
       Rbac.Own_keeper_sandbox_read;
       Rbac.Observer_sse;
@@ -296,7 +302,8 @@ let test_exhaustive_decision_matrix () =
   List.iter
     (fun r ->
       let expected =
-        if Rbac.equal_route_access r Rbac.Machine_play then
+        if List.mem r [Rbac.Machine_play; Rbac.Host_workspace_read;
+                       Rbac.Host_workspace_write; Rbac.Host_admin] then
           Rbac.Denied Rbac.Requires_host_runtime
         else Rbac.Allowed
       in
@@ -432,46 +439,77 @@ let test_exhaustive_decision_matrix () =
 (* -------------------------------------------------------------------------- *)
 
 let test_streams_and_d4_elevations () =
-  (* Stream access tiers *)
-  Alcotest.(check bool) "Stream_observer -> Observer_sse" true
-    (Rbac.equal_route_access
-       (Subscriptions.route_access_of_stream_id Subscriptions.Stream_observer)
-       Rbac.Observer_sse);
-  Alcotest.(check bool) "Stream_fleet -> Workspace_read" true
-    (Rbac.equal_route_access
-       (Subscriptions.route_access_of_stream_id Subscriptions.Stream_fleet)
-       Rbac.Workspace_read);
-  Alcotest.(check bool) "Stream_logs -> Admin_only" true
-    (Rbac.equal_route_access
-       (Subscriptions.route_access_of_stream_id
-          (Subscriptions.Stream_logs { since_seq = None }))
-       Rbac.Admin_only);
-
-  (* Subscriptions.plan per session on Infra_activity_logs *)
-  let logs_model session =
+  let host_session ~role ~effective_admin =
+    Rbac.Signed_in
+      {
+        principal = { kind = Host_agent; id = "operator" };
+        role;
+        binding = { kind = Host (Host_required_bearer { effective_admin }); id = "operator" };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  let host_admin = host_session ~role:Rbac.Admin ~effective_admin:true in
+  let host_worker = host_session ~role:Rbac.Worker ~effective_admin:false in
+  let logs_model identity_api session =
     let m0 = Model.initial ~auth_session:session () in
     {
       m0 with
       nav = { m0.nav with workspace = Nav.Infra };
       infra = { m0.infra with active_tab = Nav.Infra_activity_logs };
+      server_identity = { m0.server_identity with health = Some (sample_health ~identity_api ()) };
     }
   in
-  Alcotest.(check int) "admin_session gets observer + fleet + logs (3 streams)" 3
-    (List.length (Subscriptions.plan (logs_model Rbac.admin_session)));
-  Alcotest.(check int) "worker_session gets observer + fleet, NO logs (2 streams)" 2
-    (List.length (Subscriptions.plan (logs_model Rbac.worker_session)));
-  Alcotest.(check bool) "worker_session excludes Stream_logs" false
-    (List.exists
-       (function Subscriptions.Stream_logs _ -> true | _ -> false)
-       (Subscriptions.plan (logs_model Rbac.worker_session)));
-  Alcotest.(check int) "admin_pat gets ONLY fleet (no observer, no logs)" 1
-    (List.length (Subscriptions.plan (logs_model Rbac.admin_pat)));
-  Alcotest.(check int) "service_worker gets ONLY fleet" 1
-    (List.length (Subscriptions.plan (logs_model Rbac.service_worker)));
-  Alcotest.(check int) "player_session gets 0 streams" 0
-    (List.length (Subscriptions.plan (logs_model Rbac.player_session)));
-  Alcotest.(check int) "Probing_health gets 0 streams" 0
-    (List.length (Subscriptions.plan (logs_model Rbac.Probing_health)));
+  let check_plan label identity session expected =
+    Alcotest.(check bool) label true
+      (Subscriptions.equal_plan expected (Subscriptions.plan (logs_model identity session)))
+  in
+  check_plan "host Worker can subscribe to Activity Logs" Wire_common.Host_shell
+    host_worker [ Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet;
+                  Subscriptions.Stream_logs { since_seq = None } ];
+  List.iter
+    (fun session ->
+      check_plan "account cookies use only the account Observer"
+        Wire_common.Account_whoami session [ Subscriptions.Stream_observer ])
+    [ Rbac.admin_session; Rbac.worker_session ];
+  List.iter
+    (fun session ->
+      check_plan "account bearer and unresolved identities have no streams"
+        Wire_common.Account_whoami session [])
+    [ Rbac.admin_pat; Rbac.service_worker; Rbac.player_session; Rbac.Probing_health ];
+  let logs = Cmd.Get_system_logs { limit = None; level = None } in
+  check_verdict "host Worker can read the log snapshot" Rbac.Allowed
+    (Rbac_policy.decide_get host_worker logs);
+  check_verdict "account Worker cannot read the log snapshot"
+    (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get Rbac.worker_session logs);
+  check_verdict "account Admin can read the log snapshot" Rbac.Allowed
+    (Rbac_policy.decide_get Rbac.admin_session logs);
+  let catalog = Cmd.Get_artifacts { generation = 1 } in
+  check_verdict "host Admin can read the published catalog" Rbac.Allowed
+    (Rbac_policy.decide_get host_admin catalog);
+  check_verdict "host Worker cannot read the published catalog"
+    (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get host_worker catalog);
+  check_verdict "account Worker can read the published catalog" Rbac.Allowed
+    (Rbac_policy.decide_get Rbac.worker_session catalog);
+  let schedule =
+    Cmd.Post_schedule_create
+      { keeper_name = "alpha"; message = "Scheduled wake"; first_due_in_sec = 60;
+        repeat = Wire_work.Repeat_once }
+  in
+  check_verdict "host Worker can create a Schedule" Rbac.Allowed
+    (Rbac_policy.decide_post host_worker schedule);
+  check_verdict "account Worker cannot create a Schedule"
+    (Rbac.Denied Rbac.Requires_host_runtime)
+    (Rbac_policy.decide_post Rbac.worker_session schedule);
+  let account_schedule = Model.initial ~auth_session:Rbac.worker_session () in
+  let account_schedule =
+    { account_schedule with nav = { account_schedule.nav with workspace = Nav.Work };
+      work = Work_store.set_tab Nav.Work_schedules account_schedule.work }
+  in
+  let after_create, _ =
+    Update.step ~now:t0 account_schedule (Msg.Key_event (char_key "n"))
+  in
+  Alcotest.(check bool) "account Schedule Create shortcut leaves the form closed"
+    true (Option.is_none after_create.inline_modal);
 
   (* D4 elevated host-affecting mutations -> Admin_only *)
   let d4_admin_posts =
@@ -637,14 +675,17 @@ let test_unified_bootstrap_and_demotion_cleanup () =
     (Rbac.is_authenticated m2.auth_session && Rbac.can_admin m2.auth_session);
   Alcotest.(check bool) "Auth_gate not open on verified session" true
     (Option.is_none m2.nav.overlay);
-  Alcotest.(check bool) "verified session schedules observer + fleet streams" true
+  Alcotest.(check bool) "verified account schedules only the account Observer" true
     (has_cmd
        (function
          | Cmd.Sync_streams { streams; _ } ->
-             List.exists (Subscriptions.equal_stream_kind Subscriptions.Stream_observer) streams
-             && List.exists (Subscriptions.equal_stream_kind Subscriptions.Stream_fleet) streams
+             Subscriptions.equal_plan [ Subscriptions.Stream_observer ] streams
          | _ -> false)
        cmds2);
+  (match Model.active_view_ssot_mode m2 with
+  | Model.Live_sse { planned_count = 1; _ } -> ()
+  | Model.Live_sse _ | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
+      Alcotest.fail "Account Pulse should count only its Observer");
 
   (* Reply_dashboard_shell never mutates auth_session *)
   let m_shell, _ =
@@ -679,13 +720,8 @@ let test_unified_bootstrap_and_demotion_cleanup () =
     (Option.is_none m_demoted.nav.overlay);
   Alcotest.(check bool) "demotion purges admin infra logs" false
     m_demoted.infra.logs_loaded;
-  Alcotest.(check bool) "demoted worker PAT Sync_streams drops Stream_observer" true
-    (has_cmd
-       (function
-         | Cmd.Sync_streams { streams; _ } ->
-             (not (List.exists (Subscriptions.equal_stream_kind Subscriptions.Stream_observer) streams))
-             && List.exists (Subscriptions.equal_stream_kind Subscriptions.Stream_fleet) streams
-         | _ -> false)
+  Alcotest.(check bool) "demoted account Worker PAT has no streams" true
+    (has_cmd (function Cmd.Sync_streams { streams = []; _ } -> true | _ -> false)
        cmds_demoted);
 
   (* SSOT mode honesty: PAT degrades Synced_snapshot to Snapshot_only; Player is Snapshot_only *)

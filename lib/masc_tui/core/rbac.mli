@@ -90,22 +90,33 @@ type route_access =
   | Workspace_write
       (** [CanAddTask] / [CanClaimTask] / [CanCompleteTask] / [CanBroadcast] /
           [CanVote]: Admin or Worker (any binding). *)
+  | Host_workspace_read
+      (** Host-only workspace reads, including Fleet and view streams. *)
+  | Host_workspace_write
+      (** Host-only workspace mutations, including Schedule creation. *)
+  | Host_admin
+      (** Host-only administration, requiring a verified mandatory Admin bearer. *)
   | Member_read
       (** Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Covers Board, Fusion runs,
           published artifacts, and keeper-scoped memory diff. Host agents use
           the host workspace role. *)
   | Keeper_operator_decision
-      (** Answer a Keeper Ask or approve or deny a held Keeper tool call.
-          In optional-token mode a verified Admin bearer needs the host
-          shell's effective-admin authority. With disabled HTTP auth the host
-          shell supplies the local Admin authority. *)
+      (** Keeper Ask and held tool decisions. An optional host bearer needs
+          effective Admin authority. Without a bearer, a host with disabled
+          HTTP auth must affirm that it admits this client's tool requests. *)
   | Admin_only
       (** [CanAdmin]: Account Admin with {!Session}, or a Host Admin with a
           required verified bearer and explicit effective-admin authority. *)
   | Manage_own_provider
       (** Account Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. *)
+  | Provider_login
+      (** Runtime provider login and its controls. Host Admin or account owner. *)
+  | Infra_operator_read
+      (** Host workspace read or account Admin for logs and sandbox inventory. *)
+  | Artifact_catalog_read
+      (** Host Admin or account member for the published-artifact catalog. *)
   | Manage_own_keeper
       (** Account Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Owner-only Person Keeper surfaces. *)
@@ -168,6 +179,9 @@ val player_session : auth_session
 val auth_methods_of_session : auth_session -> auth_methods
 val role_of_session : auth_session -> role option
 val is_authenticated : auth_session -> bool
+val is_host_session : auth_session -> bool
+(** True when the signed-in identity came from the host shell. *)
+
 val requires_auth_gate : auth_session -> bool
 val can_admin : auth_session -> bool
 

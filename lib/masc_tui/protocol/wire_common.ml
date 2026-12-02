@@ -631,6 +631,7 @@ let decode_host_identity json =
         let* agent = optional_nonblank_string auth "effective_agent" in
         let* raw_role = optional_nonblank_string auth "effective_role" in
         let* effective_admin = optional_bool_field auth "effective_admin" in
+        let* can_keeper_msg = optional_bool_field auth "can_keeper_msg" in
         match agent, raw_role with
         | Some id, Some raw_role ->
             let* role = Rbac.role_of_string raw_role in
@@ -639,9 +640,10 @@ let decode_host_identity json =
                 Rbac.Host_required_bearer { effective_admin = effective_admin = Some true }
               else
                 let local_access =
-                  (* An admitted optional bearer can carry the same Keeper decision
-                     authority as an auth-disabled host. *)
-                  if effective_admin = Some true && (not enabled || token_valid) then
+                  (* The shell evaluates the native request against the same
+                     origin policy as the Keeper decision routes. *)
+                  let admitted = token_valid || (not enabled && can_keeper_msg = Some true) in
+                  if effective_admin = Some true && admitted then
                     Rbac.Local_admin
                   else Rbac.No_local_admin
                 in

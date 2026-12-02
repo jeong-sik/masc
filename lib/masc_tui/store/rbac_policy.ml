@@ -5,13 +5,13 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   function
   | Cmd.Get_health -> Rbac.Always_public
   | Cmd.Get_host_identity | Cmd.Get_auth_whoami -> Rbac.Identity_probe
-  | Cmd.Get_auth_provider_accounts
-  | Cmd.Get_auth_integrations
-  | Cmd.Get_setup_login_status _ ->
+  | Cmd.Get_auth_provider_accounts | Cmd.Get_auth_integrations ->
       Rbac.Manage_own_provider
+  | Cmd.Get_setup_login_status _ -> Rbac.Provider_login
+  | Cmd.Get_setup_inventory -> Rbac.Host_admin
   | Cmd.Get_auth_keepers | Cmd.Get_auth_keeper_conversation _ ->
       Rbac.Manage_own_keeper
-  | Cmd.Get_artifacts _
+  | Cmd.Get_artifacts _ -> Rbac.Artifact_catalog_read
   | Cmd.Get_artifact_detail _
   | Cmd.Get_board_feed _
   | Cmd.Get_board_hearths
@@ -24,9 +24,8 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
       if Option.is_some keeper then Rbac.Member_read else Rbac.Workspace_read
   | Cmd.Get_keeper_sandbox _ | Cmd.Get_keeper_sandbox_logs _ ->
       Rbac.Own_keeper_sandbox_read
+  | Cmd.Get_sandboxes | Cmd.Get_system_logs _ -> Rbac.Infra_operator_read
   (* Admin_only reads (CanAdmin browser/local operator session) *)
-  | Cmd.Get_sandboxes
-  | Cmd.Get_system_logs _
   | Cmd.Get_config_schema _
   | Cmd.Get_standalone_lanes
   | Cmd.Get_exact_lane_runs _
@@ -52,7 +51,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_late_approval_attempts
   | Cmd.Get_artifact_checks
   | Cmd.Get_runtime_config_raw
-  | Cmd.Get_setup_inventory
   | Cmd.Get_runtime_metrics
   | Cmd.Get_lanes_inventory
   | Cmd.Get_fusion_config
@@ -155,10 +153,10 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
 
 let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   function
-  (* Own-provider management routes (Human Admin | Worker) *)
   | Cmd.Post_setup_login_start _
   | Cmd.Post_setup_login_input _
-  | Cmd.Post_setup_login_cancel _
+  | Cmd.Post_setup_login_cancel _ -> Rbac.Provider_login
+  (* Own-provider management routes (Human Admin | Worker) *)
   | Cmd.Post_ma_setup_account_key _
   | Cmd.Post_setup_account_verify _ ->
       Rbac.Manage_own_provider
@@ -173,12 +171,12 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_browser_scene _
   | Cmd.Post_browser_screenshot _ ->
       Rbac.Workspace_read
+  | Cmd.Post_schedule_create _ -> Rbac.Host_workspace_write
   (* Worker + Admin workspace mutations *)
   | Cmd.Post_goal_transition _
   | Cmd.Post_goal_upsert _
   | Cmd.Post_task_create _
   | Cmd.Post_task_transition _
-  | Cmd.Post_schedule_create _
   | Cmd.Post_board_create _
   | Cmd.Post_board_comment _
   | Cmd.Post_board_vote _
@@ -302,7 +300,8 @@ let route_access_of_work_tab : Nav.work_tab -> Rbac.route_access = function
 let route_access_of_knowledge_tab : Nav.knowledge_tab -> Rbac.route_access =
   function
   | Nav.Knowledge_wiki | Nav.Knowledge_memory -> Rbac.Workspace_read
-  | Nav.Knowledge_board | Nav.Knowledge_artifacts -> Rbac.Member_read
+  | Nav.Knowledge_board -> Rbac.Member_read
+  | Nav.Knowledge_artifacts -> Rbac.Artifact_catalog_read
 
 let route_access_of_keepers_fleet_mode :
     Nav.keepers_fleet_mode -> Rbac.route_access = function
@@ -331,7 +330,7 @@ let route_access_of_runtime_tab : Nav.runtime_tab -> Rbac.route_access =
       Rbac.Workspace_read
 
 let route_access_of_infra_tab : Nav.infra_tab -> Rbac.route_access = function
-  | Nav.Infra_sandboxes | Nav.Infra_activity_logs -> Rbac.Admin_only
+  | Nav.Infra_sandboxes | Nav.Infra_activity_logs -> Rbac.Infra_operator_read
   | Nav.Infra_repos_changes | Nav.Infra_code -> Rbac.Workspace_read
 
 let route_access_of_inspector : Nav.inspector -> Rbac.route_access = function
@@ -350,13 +349,13 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Task_transition_form _
   | Nav.Goal_upsert_form _
   | Nav.Goal_drop _
-  | Nav.Schedule_form
   | Nav.Fusion_launch_form
   | Nav.Addon_invoke_action _
   | Nav.Addon_act_form _ ->
       Rbac.Workspace_write
-  | Nav.Setup_login_start_form
-  | Nav.Setup_login_input_form _
+  | Nav.Schedule_form -> Rbac.Host_workspace_write
+  | Nav.Setup_login_start_form | Nav.Setup_login_input_form _ ->
+      Rbac.Provider_login
   | Nav.Ma_provider_login_form
   | Nav.Ma_provider_key_add_form
   | Nav.Ma_provider_key_replace_form _
@@ -633,8 +632,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Launch_fusion
   | Keymap.Interrupt_turn ->
       Rbac.Workspace_write
-  | Keymap.Account_login | Keymap.Poll_account_login ->
-      Rbac.Manage_own_provider
+  | Keymap.Account_login | Keymap.Poll_account_login -> Rbac.Provider_login
   | Keymap.Fast_approve_top
   | Keymap.Fast_deny_top
   | Keymap.Ask_select_choice _ -> Rbac.Keeper_operator_decision
@@ -693,7 +691,7 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
           match m.runtime.active_tab with
           | Nav.Runtime_quotas_credits ->
               if Option.is_some (Runtime_store.active_setup_login_id m.runtime)
-              then Rbac.Manage_own_provider
+              then Rbac.Provider_login
               else Rbac.Admin_only
           | Nav.Runtime_fusion -> Rbac.Workspace_read
           | Nav.Runtime_connectors
@@ -795,9 +793,9 @@ let create_new_access (m : Model.t) : Rbac.route_access =
           | Nav.Work -> (
               match m.work.active_tab with
               | Nav.Work_harness -> Rbac.Admin_only
+              | Nav.Work_schedules -> Rbac.Host_workspace_write
               | Nav.Work_pipeline
               | Nav.Work_tasks
-              | Nav.Work_schedules
               | Nav.Work_inbox
               | Nav.Work_candle_scorecard ->
                   Rbac.Workspace_write)
@@ -970,7 +968,7 @@ let account_login_access (m : Model.t) : Rbac.route_access =
     && Nav.equal_workspace m.nav.workspace Nav.Keepers
     && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_identity
   then Rbac.Admin_only
-  else Rbac.Manage_own_provider
+  else Rbac.Provider_login
 
 let unbind_connector_access (_m : Model.t) : Rbac.route_access =
   Rbac.Admin_only

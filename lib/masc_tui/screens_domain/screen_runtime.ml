@@ -1573,7 +1573,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
   in
   let credit_hotkey =
     match Runtime_store.active_setup_login_id rt with
-    | Some _ when Rbac.is_allowed auth_session Rbac.Manage_own_provider ->
+    | Some _ when Rbac.is_allowed auth_session Rbac.Provider_login ->
         Say.make ~ko:"[u] 사용 불가 · [e] 로그인 입력"
           ~en:"[u] Unusable · [e] Login Input"
     | Some _ | None ->

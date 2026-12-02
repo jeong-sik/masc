@@ -196,11 +196,11 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
   let infra =
     let allow_admin = Rbac.can_admin session in
     let allow_read = Rbac.is_allowed session Rbac.Workspace_read in
-    if (not allow_admin) && not allow_read then
+    if not allow_read then
       { Infra_store.empty with active_tab = m.infra.active_tab }
     else
-      let i0 =
-        if allow_admin then m.infra
+      let infra =
+        if Rbac.is_allowed session Rbac.Infra_operator_read then m.infra
         else
           {
             m.infra with
@@ -208,27 +208,18 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
             logs = [];
             logs_loaded = false;
             last_log_seq = None;
-            repo_activity = None;
           }
       in
-      if allow_read then i0
-      else
-        {
-          i0 with
-          repositories = Observed.unreported;
-          repository_pulls = Observed.unreported;
-          repository_details = Infra_store.String_map.empty;
-          code = Infra_store.empty.code;
-          file_peek = None;
-          activity_events = [];
-          activity_events_loaded = false;
-        }
+      if allow_admin then infra else { infra with repo_activity = None }
   in
   let runtime =
     let r1 =
       if Rbac.can_admin session then
         {
           m.runtime with
+          setup_inventory =
+            (if Rbac.is_host_session session then m.runtime.setup_inventory
+             else Observed.unreported);
           async_requests_auth_denied = false;
           skill_editor_sources_auth_denied = false;
           skill_editor_tools_auth_denied = false;
@@ -273,7 +264,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           browser_screenshot = Observed.unreported;
         }
     in
-    if Rbac.is_allowed session Rbac.Manage_own_provider then r2
+    if Rbac.is_allowed session Rbac.Provider_login then r2
     else
       {
         r2 with
@@ -340,11 +331,14 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       else
         {
           (Knowledge_store.clear_artifact_doc_tabs k1) with
-          artifacts = Observed.unreported;
           active_artifact_detail = Observed.unreported;
           active_artifact_detail_target = None;
           pending_artifact_revision = None;
         }
+    in
+    let k2 =
+      if Rbac.is_allowed session Rbac.Artifact_catalog_read then k2
+      else { k2 with artifacts = Observed.unreported }
     in
     if Rbac.is_allowed session Rbac.Workspace_read then k2
     else
@@ -2225,7 +2219,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( next
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_login_status { login_id } } ] )
   | Msg.Reply_setup_login_cancel
-      { login_id; result = Error (Msg.Http_error { status = 403; _ } as err) } ->
+      { login_id; result = Error (Msg.Http_error { status = 403; _ } as err) }
+    when Rbac.is_allowed m.auth_session Rbac.Manage_own_provider ->
       let detail = Msg.http_error_detail err in
       let context =
         Say.make
@@ -5981,7 +5976,8 @@ let apply_http_reply ~now (m : Model.t) reply =
         ( Model.with_toast ~now ~level:Model.Toast_error
             (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next, cmds )
   | Msg.Reply_setup_login_receipt
-      (Error (Msg.Http_error { status = 403; _ } as err)) ->
+      (Error (Msg.Http_error { status = 403; _ } as err))
+    when Rbac.is_allowed m.auth_session Rbac.Manage_own_provider ->
       let detail = Msg.http_error_detail err in
       let context = Say.make ~ko:"계정 로그인" ~en:"Account login" in
       let summary = Say.concat ~sep:": " [ context; Msg.http_error_summary err ] in

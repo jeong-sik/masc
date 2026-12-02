@@ -7770,9 +7770,9 @@ let submit_inline_modal ~now (m : Model.t) =
                 if String.equal account_ref_raw "" then None
                 else Some account_ref_raw
               in
-              if Option.is_some account_ref then
+              if Option.is_some account_ref && not (Rbac.is_host_session m.auth_session) then
                 set_modal_error
-                  "account_ref is not accepted for own-provider login — leave it blank"
+                  "Leave the account reference blank for own-provider login"
               else
                 ( close_with_inflight_toast
                     ~msg:
@@ -7788,7 +7788,7 @@ let submit_inline_modal ~now (m : Model.t) =
                           Cmd.Post_setup_login_start
                             {
                               integration_id;
-                              account_ref = None;
+                              account_ref;
                               terminal_size =
                                 Wire_runtime.clamp_setup_login_terminal_size
                                   ~rows:m.viewport.rows ~columns:m.viewport.cols;

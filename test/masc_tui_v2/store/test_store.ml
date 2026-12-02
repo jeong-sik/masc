@@ -27797,8 +27797,8 @@ let test_uncached_knowledge_jumps () =
     (Option.map
        (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
        (Knowledge_store.selected_wiki_page indexed.knowledge));
-  Alcotest.(check (list string)) "and asks for that page"
-    [ "gamma" ]
+  Alcotest.(check (list string)) "the index does not ask for the same page again"
+    []
     (List.filter_map
        (function
          | Cmd.Http_get { req = Cmd.Get_wiki_page { page }; _ } -> Some page
@@ -28107,6 +28107,12 @@ let test_wiki_body_link_follow_and_back () =
   in
   Alcotest.(check (list string)) "the fresh link requests B with an older index"
     [ "page-b" ] (requested_wiki_pages requests);
+  Alcotest.(check bool) "and refreshes the old index" true
+    (List.exists
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_index _; _ } -> true
+         | _ -> false)
+       (Cmd.flatten requests));
   Alcotest.(check (option string)) "the detail target is B" (Some "page-b")
     (Knowledge_store.selected_wiki_slug followed.knowledge);
   Alcotest.(check (option string)) "B has no summary yet" None (shown followed);

@@ -3853,9 +3853,14 @@ let apply_http_reply ~now (m : Model.t) reply =
             Knowledge_store.apply_wiki_index ~observed_at:now idx m.knowledge;
         }
       in
-      (* The index can select the initial page. An explicit jump may have
-         already asked for its detail before the index arrived. *)
-      (next, View_fetches.selected_wiki_page_fetch next)
+      let selection_changed =
+        not (Option.equal String.equal
+          (Knowledge_store.selected_wiki_slug m.knowledge)
+          (Knowledge_store.selected_wiki_slug next.knowledge))
+      in
+      (* A jump asks for its detail before the index arrives. The index only
+         starts a detail read when it selects a different page. *)
+      (next, if selection_changed then View_fetches.selected_wiki_page_fetch next else [])
   | Msg.Reply_wiki_index (Error err) ->
       read_err_reply
         ~fail:

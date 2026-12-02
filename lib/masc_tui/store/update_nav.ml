@@ -1187,28 +1187,15 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
   let drafts = m.drafts |> Drafts.set_focus false |> clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
-    let k0 =
-      m.knowledge
-      |> Knowledge_store.unpin_memory_diff_revs
-      |> Knowledge_store.close_memory_reading
-      |> Knowledge_store.close_memory_diagram
-      |> Knowledge_store.clear_pending_wiki_edit
-      |> Knowledge_store.clear_armed_vote
-      |> Knowledge_store.clear_pending_artifact_revision
-      |> close_board_recovery
-      |> Knowledge_store.select_wiki_slug ~slug
-    in
-    match (k0.pending_wiki_jump_slug, k0.wiki_index) with
-    | Some _, Observed.Value { freshness = Observed.Fresh; _ } ->
-        { k0 with wiki_index = Observed.invalidate k0.wiki_index }
-    | ( Some _
-      , ( Observed.Loading _
-        | Observed.Value { freshness = Observed.Stale; _ }
-        | Observed.Absent
-        | Observed.Unreported
-        | Observed.Failed _ ) )
-    | None, _ ->
-        k0
+    m.knowledge
+    |> Knowledge_store.unpin_memory_diff_revs
+    |> Knowledge_store.close_memory_reading
+    |> Knowledge_store.close_memory_diagram
+    |> Knowledge_store.clear_pending_wiki_edit
+    |> Knowledge_store.clear_armed_vote
+    |> Knowledge_store.clear_pending_artifact_revision
+    |> close_board_recovery
+    |> Knowledge_store.select_wiki_slug ~slug
   in
   let next0 =
     {

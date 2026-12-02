@@ -2545,6 +2545,15 @@ let select_wiki_slug ~slug t =
     | Some _ -> None
     | None -> Some slug
   in
+  let wiki_index =
+    match pending_wiki_jump_slug, base1.wiki_index with
+    | Some _, (Observed.Value { freshness = Observed.Fresh; _ } as index) ->
+        Observed.invalidate index
+    | None, _
+    | Some _, (Observed.Value { freshness = Observed.Stale; _ }
+              | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
+        base1.wiki_index
+  in
   let header_row, vis_row = visual_row_for_selection base1 ~selected_index in
   let scroll_offset =
     adjust_grouped_scroll ~scroll:base1.scroll_offset ~header_row vis_row
@@ -2556,6 +2565,7 @@ let select_wiki_slug ~slug t =
       scroll_offset;
       detail_scroll_offset = 0;
       pending_wiki_jump_slug;
+      wiki_index;
       wiki_reading = None;
     }
   in

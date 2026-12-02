@@ -9,7 +9,10 @@
 import { html } from 'htm/preact'
 import { useState } from 'preact/hooks'
 import type { Observed } from '../../core'
+import { languageTagOfPath } from '../../components/common/source-payload'
 import { classifyUnifiedDiffLine } from '../../components/common/unified-diff'
+import { codeLineContent, useCodeTokens } from '../../components/common/use-code-tokens'
+import '../../components/common/rich-code-preview.css'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatTimestampKo } from '../../lib/format-time'
 import { formatCount, splitDir, type FileWrites } from './repos-model'
@@ -24,16 +27,26 @@ const KEEPERS_SHOWN = 2
 
 export type KeeperFile = FileWrites<RepoActivityChange>
 
-/** `fromFirstHunk` drops the file header lines; the row already names the file. */
-export function DiffLines(props: { readonly patch: string; readonly maxLines: number; readonly fromFirstHunk?: boolean }) {
+/**
+ * A patch of the file at `path`, its lines lexed in that file's language.
+ * `fromFirstHunk` drops the file header lines; the row already names the file.
+ */
+export function DiffLines(props: {
+  readonly patch: string
+  readonly path: string
+  readonly maxLines: number
+  readonly fromFirstHunk?: boolean
+}) {
   const whole = props.patch.split('\n')
   const firstHunk = props.fromFirstHunk ? whole.findIndex((line) => line.startsWith('@@')) : -1
   const all = firstHunk > 0 ? whole.slice(firstHunk) : whole
   const lines = all.length > props.maxLines ? all.slice(0, props.maxLines) : all
   const cut = all.length - lines.length
+  const language = languageTagOfPath(props.path)
+  const tokens = useCodeTokens(lines.join('\n'), language === null ? null : `diff:${language}`)
   return html`
     <pre class="rp-diff">${lines.map((line, index) =>
-      html`<span key=${index} data-line=${classifyUnifiedDiffLine(line)}>${line}</span>`,
+      html`<span key=${index} data-line=${classifyUnifiedDiffLine(line)}>${codeLineContent(tokens, index, line)}</span>`,
     )}${cut > 0 && html`<span data-line="cut">… ${formatCount(cut)}줄 더 있음</span>`}</pre>
   `
 }
@@ -83,7 +96,7 @@ function FileRow(props: {
                 ${!write.succeeded && html`<${Chip} tone="bad">실패<//>`}
                 <button type="button" class="rp-textbtn" onClick=${() => props.onInspect(write)}>전체 Diff</button>
               </div>
-              <${DiffLines} patch=${props.patchOf(write)} maxLines=${DIFF_PREVIEW_LINES} fromFirstHunk />
+              <${DiffLines} patch=${props.patchOf(write)} path=${file.path} maxLines=${DIFF_PREVIEW_LINES} fromFirstHunk />
             </li>
           `)}
           ${rest > 0 && html`

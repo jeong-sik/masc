@@ -134,6 +134,9 @@ function parseBaseLanguage(raw: string): BaseCodeLanguage | null {
     case 'swift':
     case 'cs':
     case 'csharp':
+    case 'scala':
+    case 'php':
+    case 'dart':
       return 'c_like'
     case 'py':
     case 'python':

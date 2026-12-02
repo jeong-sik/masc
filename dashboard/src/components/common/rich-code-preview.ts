@@ -487,12 +487,20 @@ const CODE_FOLD_LINES = 12
 const CODE_FOLD_BYTES = 1024
 const codeEncoder = new TextEncoder()
 
-function HighlightedCodeBlock({
+/**
+ * Syntax-highlighted code with a line-number gutter, copy, wrap, and a fold
+ * past {@link CODE_FOLD_LINES} lines. `firstLine` numbers the first row
+ * (default 1); `null` leaves the gutter blank for text whose place in its
+ * file is unknown.
+ */
+export function HighlightedCodeBlock({
   source,
   rawLang,
+  firstLine = 1,
 }: {
   readonly source: string
   readonly rawLang: string
+  readonly firstLine?: number | null
 }) {
   const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
   const plainLines = useMemo(() => normalized.split('\n'), [normalized])
@@ -573,7 +581,7 @@ function HighlightedCodeBlock({
         const cls = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
         return html`
           <span key=${idx} class=${cls}>
-            <span class="rich-code-gutter" aria-hidden="true">${idx + 1}</span>
+            <span class="rich-code-gutter" aria-hidden="true">${firstLine === null ? '' : idx + firstLine}</span>
             <span class="rich-code-line">
               ${tokens && tokenClasses
                 ? tokens.map((tok, ti) => {

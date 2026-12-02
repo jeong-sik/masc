@@ -284,12 +284,13 @@
   line-height: 1.45;
 }
 
-.rp-diff span {
+/* Child combinator: a line's own token spans stay inline. */
+.rp-diff > span {
   display: block;
   color: var(--fg-2);
 }
 
-.rp-diff span[data-line="add"] { background: var(--ok-soft); color: var(--ok-fg); }
-.rp-diff span[data-line="del"] { background: var(--err-soft); color: var(--err-fg); }
-.rp-diff span[data-line="hunk"] { color: var(--info-fg); }
-.rp-diff span[data-line="cut"] { margin-top: var(--sp-1); color: var(--fg-3); }
+.rp-diff > span[data-line="add"] { background: var(--ok-soft); color: var(--ok-fg); }
+.rp-diff > span[data-line="del"] { background: var(--err-soft); color: var(--err-fg); }
+.rp-diff > span[data-line="hunk"] { color: var(--info-fg); }
+.rp-diff > span[data-line="cut"] { margin-top: var(--sp-1); color: var(--fg-3); }

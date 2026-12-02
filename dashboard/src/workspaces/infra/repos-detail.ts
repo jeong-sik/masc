@@ -146,7 +146,7 @@ export function RepoDetail(props: {
             <${Chip} tone=${change.succeeded ? 'ok' : 'bad'}>${change.succeeded ? '적용 성공' : '실패'}<//>
             ${change.turn !== null && html`<span class="rp-section-note">turn #${change.turn}</span>`}
           </div>
-          <${DiffLines} patch=${patch} maxLines=${INSPECT_DIFF_MAX_LINES} />
+          <${DiffLines} patch=${patch} path=${extractChangePath(change.location)} maxLines=${INSPECT_DIFF_MAX_LINES} />
         </div>
       `,
     })

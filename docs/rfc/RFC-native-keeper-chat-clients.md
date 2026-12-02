@@ -1,14 +1,14 @@
 ---
 rfc: "native-keeper-chat-clients"
-title: "macOS·iOS·Android 앱은 ATD 정의 하나에서 만든 타입으로 Keeper 대화를 읽는다"
+title: "macOS·iOS·Linux·Android 앱은 ATD 정의 하나에서 만든 타입으로 Keeper 대화를 읽는다"
 status: Draft
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-02
 author: claude
 related: []
 ---
 
-# macOS·iOS·Android 앱은 ATD 정의 하나에서 만든 타입으로 Keeper 대화를 읽는다
+# macOS·iOS·Linux·Android 앱은 ATD 정의 하나에서 만든 타입으로 Keeper 대화를 읽는다
 
 - 상태: 초안.
 - 계기: 2026-11-28 운영자가 macOS·iOS·Android 설치판을 빠르게 동작하게 만들고 싶다고 했다. 운영자가 정한 것은 다음과 같다.
@@ -18,19 +18,23 @@ related: []
   - 코드는 이 저장소 `apps/` 에 둔다.
   - 첫 버전은 시뮬레이터·에뮬레이터·로컬 실행에서만 쓴다.
   - 「빠르다」는 화면 반응, 앱 시작·연결, 배터리·알림, macOS 서버 자체를 뜻한다. 이 RFC 는 앞의 셋 가운데 첫 버전이 닿는 부분을 다룬다(§3).
+- 2026-12-02 운영자가 더 정했다.
+  - macOS 앱을 먼저 만든다. iOS 는 같은 SwiftUI 코드로 그 뒤에 만든다.
+  - Linux 앱도 만든다. OCaml 과 GTK 로 만든다.
+  - macOS 앱이 서버를 품는 일은 macOS 대화 앱 다음에 새 RFC 로 다룬다(§3).
 - 먼저 있는 결정:
-  - 대화 스트림은 AG-UI 모양의 SSE 다. frame 은 `type` 필드를 가진 평평한 JSON 객체다(`lib/ag_ui/ag_ui.ml:141`).
-  - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 `since_seq` 의 이벤트부터(포함) 다시 보내고, 클라이언트가 frame 위치로 거른다(RFC-agui-1-0-conformance D2). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4239-4356`).
+  - 대화 스트림은 AG-UI 모양의 SSE 다. frame 은 `type` 필드를 가진 평평한 JSON 객체다. 모양은 `lib/keeper_chat_wire/keeper_chat_wire.atd` 에 있고, 서버 타입 `Ag_ui.event` 는 그 생성 타입이다(`lib/ag_ui/ag_ui.ml:32`).
+  - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 `since_seq` 의 이벤트부터(포함) 다시 보내고, 클라이언트가 frame 위치로 거른다(RFC-agui-1-0-conformance D2). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4284-4319`).
   - `MASC_HTTP_BASE_URL` 이 loopback 이 아니면 strict auth 가 켜진다(`docs/spec/09-server-transport.md:410-412`).
   - ATD 선례: `lib/sse_event/sse_event.atd` 는 dune 의 atdgen 으로 OCaml 을 만든다. Dashboard 는 `dashboard/src/schemas/sse.ts` 에서 SSE 응답을 해석한다.
   - 성능 목표 `docs/PERFORMANCE-SLO.md`: SSE 연결 1초 미만, 이벤트 전달 P95 500ms 미만.
-- 코드 좌표는 `origin/main` `43b3fb7eb7fa` 에서 읽었다. ATD 는 이 Mac 의 opam switch `5.5.2` 에 있는 4.2.0 이다.
+- 코드 좌표는 `origin/main` `43b3fb7eb7fa` 에서 읽었다. 서버·TUI 좌표는 2026-12-02 `73b79206fb7c` 에서 다시 맞췄다. ATD 는 이 Mac 의 opam switch `5.5.2` 에 있는 4.2.0 이다.
 
 ## 읽기 전에 — 말의 뜻
 
-- **앱**: `apps/apple/` 의 SwiftUI 앱(macOS·iOS 한 타깃)과 `apps/android/` 의 Compose 앱이다.
+- **앱**: `apps/apple/` 의 SwiftUI 앱(macOS·iOS 한 타깃), `apps/linux/` 의 OCaml·GTK 앱, `apps/android/` 의 Compose 앱이다.
 - **응답 정의**: `lib/keeper_chat_wire/keeper_chat_wire.atd` 다. 첫 버전 앱이 주고받는 JSON 의 모양을 적는다. 이 RFC 가 새로 만든다.
-- **생성 타입**: 응답 정의에서 만든 코드다. OCaml 은 atdgen 이 만들고, Swift·Kotlin 은 `tools/atd-native-gen/` 이 만든다.
+- **생성 타입**: 응답 정의에서 만든 코드다. OCaml 은 atdgen 이 만들고, Swift·Kotlin 은 `tools/atd-native-gen/` 이 만든다. Linux 앱은 서버와 같은 OCaml 생성 타입을 쓴다.
 - **type-field variant**: payload 를 가진 variant 가 JSON 에서 `{"type": "<이름>", ...payload 필드}` 로 나오는 모양이다. atdgen 은 `<json adapter.ocaml="Atdgen_runtime.Json_adapter.Type_field">` 로 이 모양을 읽고 쓴다.
 
 ## 0. 요약
@@ -61,32 +65,37 @@ related: []
 
 | 하는 일 | 길 | 필요한 권한 |
 |---|---|---|
-| Keeper 목록 | `GET /api/v1/gate/keepers?detailed=true` | `channel_gate` = CanBroadcast(`tool_catalog.ml:275`) |
+| Keeper 목록 | `GET /api/v1/gate/keepers?detailed=false` | `channel_gate` = CanBroadcast(`tool_catalog.ml:275`) |
 | 지금 도는 턴·control token | `GET /api/v1/keepers/turns` | 공개 읽기 |
 | 기록 한 쪽 | `GET /api/v1/keepers/:k/chat/history/page?limit=1..400&cursor=` | 공개 읽기(strict auth 에서는 읽기 credential) |
 | 보내기와 스트림 | `POST /api/v1/keepers/chat/stream` | `masc_keeper_delegate` = CanBroadcast |
 | 도는 턴 멈추기 | `POST /api/v1/keepers/turn/interrupt` | `masc_keeper_delegate_cancel` = CanBroadcast |
 | 첨부 올리기 | `POST /api/v1/attachments` | CanBroadcast |
 | 첨부 받기 | `GET /api/v1/attachments/<id>?max_px=160\|320\|640\|1280` | CanReadState |
+| operation 하나 조회 | `GET /api/v1/keepers/:k/chat/operations/:id` | CanReadState |
 
+- Keeper 목록은 `detailed=false` 일 때 행마다 6 필드다: `name`, `status`, `phase`, `health`, `paused`, `runtime_path_rest`(`lib/keeper/keeper_tool_surface_ops.ml:431-439`). 이 route 는 `detailed` 가 없으면 `true` 로 읽으므로 앱은 `false` 를 꼭 보낸다(`lib/server/server_routes_http_routes_channel_gate.ml:654`).
 - 기록 쪽의 schema 이름은 `masc.keeper_chat_history.page.v2` 다. cursor 는 opaque 이고, 낡은 cursor 는 409 다(`lib/server/server_dashboard_http_keeper_chat_history.ml`).
-- `chat/stream` 본문은 모르는 key 를 거절한다(`server_routes_http_keeper_stream.ml:386-406`). 응답은 `retry: 1500`, 수락 frame, journal 재생, 실시간 frame 순서다. 30초 동안 조용하면 `: keepalive` 를 보낸다.
+- `chat/stream` 본문은 모르는 key 와 겹친 key 를 거절한다(`server_routes_http_keeper_stream.ml:330-358`). 응답은 `retry: 1500`, `RUN_STARTED`, journal 재생, 실시간 frame 순서다. 30초 동안 조용하면 `: keepalive` 를 보낸다.
 - `/chat/events` 는 턴의 추론 전문을 담아 CanAdmin 이다(`lib/server/server_dashboard_http_keeper_chat_operations.ml:21-24`). 앱은 이 길을 쓰지 않는다. 끊긴 답은 `since_seq` 로 이어 받는다.
-- Worker 역할은 CanInit·CanReset·CanAdmin 만 없다(`lib/types/types_auth.ml:412-484`). 표의 길은 모두 Worker bearer 로 된다.
+- Worker 역할은 CanInit·CanReset·CanAdmin 만 없다(`lib/types/types_auth.ml:505`). 표의 길은 모두 Worker bearer 로 된다.
 - `Origin` 이 없는 요청은 통과한다. `Host` 는 bind 주소나 `MASC_HTTP_BASE_URL` 과 같아야 하고, 다르면 400 `request_authority_untrusted` 다(`lib/server/server_request_authority.mli`).
 
 ### 1.2 응답 모양이 정해지는 곳
 
-- 서버: 손으로 쓴 yojson encoder 다.
-  - 기록 행: `lib/keeper/keeper_chat_projection.ml:299`
-  - AG-UI frame: `lib/ag_ui/ag_ui.ml:141-174`
-  - CUSTOM 이름 28개: `lib/server/server_keeper_chat_agui_projection.ml:53-81`
-  - `KEEPER_ATTACHMENT` payload: 같은 파일 `:140-194`
-  - 첨부 meta: `Attachment_store.meta_to_wire_json`
-- 서버 안의 frame 타입 `Ag_ui.event` 는 `event_type` 하나와 option 필드 열네 개를 가진 record 다(`lib/ag_ui/ag_ui.ml:58-77`). `TEXT_MESSAGE_CONTENT` 에 `delta` 가 없는 값도 타입으로는 만들 수 있다.
+- 서버:
+  - AG-UI frame 은 단계 1 에서 ATD 생성 타입이 됐다(`lib/keeper_chat_wire/keeper_chat_wire.atd`). CUSTOM 이름 34개도 이 파일에 있다.
+  - 나머지는 손으로 쓴 yojson encoder 다.
+    - 기록 쪽: `lib/server/server_dashboard_http_keeper_chat_history.ml:98-114`
+    - 기록 행: `Keeper_chat_projection.message_to_json`(`lib/keeper/keeper_chat_projection.ml:403`)
+    - `KEEPER_ATTACHMENT` payload: `lib/server/server_keeper_chat_agui_projection.ml:220`
+    - `KEEPER_TURN_FAILED` payload: 같은 파일 `:604`
+    - 첨부 meta: `Attachment_store.meta_to_wire_json`(`lib/attachment_store/attachment_store.ml:866`)
+    - Keeper 목록 행: `lib/keeper/keeper_tool_surface_ops.ml:431`
+  - `chat/stream` 요청 본문은 손으로 쓴 parser 가 읽는다(`server_routes_http_keeper_stream.ml:324`).
 - Dashboard: `dashboard/src/workspaces/keepers/keepers-api.ts`, `dashboard/src/api/schemas/keeper-chat-history.ts`(손으로 쓴 valibot).
-- TUI: `lib/masc_tui/protocol/wire_fleet.ml:2668`(요청), `:3172`(기록 쪽), `:3464`(CUSTOM), `:3838`(스트림 조각). 손으로 쓴 decoder 다.
-- `/api/v1/openapi.json`(`lib/transport.ml:353`)에는 대화·첨부 길이 없다.
+- TUI: `lib/masc_tui/protocol/wire_fleet.ml:2747`(요청), `:3314`(기록 쪽), `:3651`(CUSTOM), `:4030`(스트림 조각). 손으로 쓴 decoder 다.
+- `/api/v1/openapi.json`(`lib/server/server_routes_http_routes_frontend.ml:91`)에는 대화·첨부 길이 없다.
 
 ### 1.3 화면 성능
 
@@ -100,17 +109,18 @@ related: []
 
 `lib/keeper_chat_wire/keeper_chat_wire.atd` 에 다음만 둔다.
 
-- Keeper 목록 행: 앱이 그리는 필드만 둔다(§5 Q1).
+- Keeper 목록 행: `detailed=false` 의 6 필드다(§1.1).
 - 기록 쪽과 행.
 - `chat/stream` 요청 본문. `admission_intent` 를 포함한다.
 - AG-UI frame. type-field variant 이고, 이벤트 종류마다 그 종류의 필드만 가진다.
-- 첫 버전이 그리는 CUSTOM 이벤트: 수락, `KEEPER_ATTACHMENT`, 오류. 나머지는 열린 variant 로 받는다(D2).
+- 첫 버전이 그리는 CUSTOM payload: `KEEPER_ATTACHMENT`, `KEEPER_TURN_FAILED`. 나머지 CUSTOM 은 열린 variant 로 받는다(D2).
+  - 수락은 따로 frame 이 아니다. `RUN_STARTED` 의 `metadata.masc` 이고, 단계 1 에서 타입이 됐다.
 - 첨부 meta.
 
 서버는 이 파일에서 atdgen 이 만든 타입으로 쓴다.
 
 - 위 encoder 들의 손 yojson 은 지운다.
-- `Ag_ui.event` 는 생성된 sum type 으로 바꾼다. 쓰는 곳은 `lib/` 아래 10개 파일, 65군데다. 종류마다 필요한 필드가 타입으로 강제되어, `delta` 없는 `TEXT_MESSAGE_CONTENT` 는 만들 수 없게 된다.
+- `Ag_ui.event` 는 단계 1 에서 생성된 sum type 이 됐다. 종류마다 필요한 필드가 타입으로 강제되어, `delta` 없는 `TEXT_MESSAGE_CONTENT` 는 만들 수 없다.
 - wire 는 바뀌지 않는다. 표현을 바꾸기 전에 지금 encoder 가 내는 JSON 을 fixture 로 먼저 남긴다. 표현을 바꾸는 층은 그 fixture 가 그대로인지로 옛 encoder 와 새 encoder 를 비교한다.
   - 옛 encoder 를 남겨 두고 나란히 비교하지 않는다. 그러려면 새 frame 을 옛 record 로 바꾸는 이전용 코드가 생기고, 다음 층에서 바로 지워야 한다.
   - 비교 단위는 JSON 값이다. 객체 key 순서는 보지 않고, 수는 수로 비교한다. 빠진 option 은 key 가 없는 것으로 본다. 바이트는 지금처럼 transport 의 정규 JSON encoder(`Sse_wire.format_event_yojson`)가 쓴다.
@@ -141,7 +151,9 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
   - Kotlin 은 `sealed interface` 와, `"type"` 을 먼저 읽고 그 종류의 `@Serializable` record 로 읽는 `DeserializationStrategy` 다. 열린 variant 의 `Unrecognized(name, raw)` 도 이 함수가 만든다.
   - 단계 1 의 생성물은 읽기만 한다. 앱이 보내는 요청 본문은 단계 2 에서 두 언어의 쓰기와 `nullable` 을 더한다.
     - Swift: 같은 ATD 에서 쓰기 경로를 추가한다.
+    - Swift: 생성 decoder(`init(wire:)`)와 `WireValue` 는 지금 package 안에서만 보인다(`apps/apple/MascWire/Sources/JSONValue.swift:172`). 그래서 앱은 `CUSTOM` 의 `value` 를 생성 타입으로 읽지 못한다. 단계 2 에서 public 으로 연다.
     - Kotlin: record 와 enum 은 이미 쓸 수 있다. tagged sum 은 `DeserializationStrategy` 라 읽기만 하므로, 요청 본문에 들어가면 `KSerializer` 로 넓힌다.
+  - Linux 앱은 이 생성기를 쓰지 않는다. 서버와 같은 atdgen OCaml 타입으로 읽고 쓴다.
 - 열린 variant: 앱은 서버보다 늦게 업데이트되므로, 모르는 이름을 받아도 decode 가 실패하면 안 된다.
   - type-field variant 에 생성기 전용 annotation `<native open>` 을 붙이면, 생성기가 `unrecognized(name, raw)` 경우를 더한다. 앱은 이 경우를 기본값으로 바꾸지 않고 「이 앱이 모르는 이벤트」로 보인다.
   - ATD 의 `<json open_enum>` 은 payload 없는 enum 에만 쓸 수 있어 이 자리에 맞지 않는다.
@@ -162,9 +174,9 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 
 서버가 지키는 사실:
 
-- 같은 `request_id` 로 다시 POST 하면, 서버는 그 operation 을 알 때만 journal 을 `since_seq` 의 이벤트부터(포함) 다시 보낸다(`server_routes_http_keeper_stream.ml:3798-3812`, `acceptance.existing`). 새 턴은 시작하지 않는다.
+- 같은 `request_id` 로 다시 POST 하면, 서버는 그 operation 을 알 때만 journal 을 `since_seq` 의 이벤트부터(포함) 다시 보낸다(`server_routes_http_keeper_stream.ml:3834-3851`, `acceptance.existing`). 새 턴은 시작하지 않는다.
 - 서버가 모르는 operation 이면 `since_seq` 를 무시하고 처음 제출로 받는다.
-- 다시 보낸 본문의 admission 이 처음과 다르면 `Idempotency_conflict` 로 거절한다(`keeper_chat_operation_store.ml:1521-1524`, `admission_digest`).
+- 다시 보낸 본문의 admission 이 처음과 다르면 `Idempotency_conflict` 로 거절한다(`lib/keeper_chat_operations/keeper_chat_operation_store.ml:1572-1577`, `admission_digest`).
 - journal 은 운영자 보존 일수(`Server_maintenance_toml_config.resolve_retention_days`)가 지나면 서버가 시작할 때 지운다.
 - journal 쓰기가 실패한 이벤트는 실시간으로만 나가고, 더 높은 seq 뒤에 올 수 있다(`live_event_is_new` 위 주석).
 
@@ -219,7 +231,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 - 푸시 알림. APNs·FCM 발신자는 `Server_observation_input.subscribe` 에 붙일 수 있어 보이지만, 다음 RFC 에서 다룬다.
 - 기기 페어링(QR, 범위를 좁힌 token, 갱신).
 - 게시판, 리뷰, 서버 관리 화면.
-- macOS 앱이 서버를 품는 일(시작·업데이트·메뉴 막대). 서버 시작 시간은 이 RFC 밖에서 다룬다(#55235).
+- macOS 앱이 서버를 품는 일(시작·업데이트·메뉴 막대). 2026-12-02 운영자가 바란다고 했다. macOS 대화 앱(§4 단계 3) 다음에 새 RFC 로 다룬다. 서버 시작 시간은 #55235 에서 다룬다.
 - macOS 시스템 통합: 알림 센터, 메뉴 막대, 단축어(App Intents), Spotlight, 공유. 2026-11-28 운영자가 바란다고 했다. 첫 버전 대화 화면이 자리 잡은 뒤 다음 RFC 에서 다룬다.
 - 실기기 설치와 TestFlight. 이 Mac 에는 코드 서명 인증서가 없다.
 - Dashboard·TUI 를 생성 타입으로 옮기기. D1·D2 가 자리 잡은 뒤 따로 한다.
@@ -242,22 +254,37 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
    - 층 1-g: `apps/android/wire` 생성물과 어긋남 rule.
    - 확인: 대상별 `dune build --root .`, fixture 비교 테스트, 생성기 거절 테스트(모르는 annotation, 두 언어가 담지 못하는 이름), Swift·Kotlin 생성물의 fixture decode(로컬 `swift test`·`gradle :wire:test`), 기존 Dashboard·TUI 테스트 통과.
 2. **나머지 응답 모양**
-   - 대상: 기록 쪽과 행, `chat/stream` 요청 본문, 첨부 meta, 첫 버전이 그리는 CUSTOM payload(수락, `KEEPER_ATTACHMENT`, 오류), Keeper 목록 행(§5 Q1 측정 뒤).
+   - 대상: 기록 쪽과 행, `chat/stream` 요청 본문, 첨부 meta, 첫 버전이 그리는 CUSTOM payload(`KEEPER_ATTACHMENT`, `KEEPER_TURN_FAILED`), Keeper 목록 행(`detailed=false`).
    - 모양마다 단계 1 과 같은 순서로 간다. 지금 출력을 fixture 로 남기고, 서버 표현을 생성 타입으로 바꾸고, 생성물을 다시 만든다.
-   - 기록 행은 최상위 field 가 스무 개쯤이다. `blocks`·`surface`·`speaker`·`approval_lifecycle` 은 각자 encoder 가 있다. 앱이 그리지 않는 하위 값은 ATD 에서 `json` 으로 두고, 그 값을 만드는 모듈이 계속 쓴다. Dashboard·TUI 가 읽는 바이트는 바뀌지 않는다.
+   - 기록 행은 최상위 field 가 22개다(기록 쪽은 `stream_contract` 를 뺀다). `blocks`·`surface`·`speaker`·`audio`·`approval_lifecycle` 은 각자 encoder 가 있다. 앱이 그리지 않는 하위 값은 ATD 에서 `json` 으로 두고, 그 값을 만드는 모듈이 계속 쓴다. Dashboard·TUI 가 읽는 바이트는 바뀌지 않는다.
    - 요청 본문: 서버 parser 는 모양을 읽은 뒤 trim, 빈 값, 연결 문맥 조건을 본다. 생성 reader 는 모양만 읽고, 그 뒤 검사는 그대로 둔다. 거절 문구가 바뀌는지는 fixture 로 본다.
+   - 층 2-0: 이 RFC 를 2026-12-02 결정과 지금 코드에 맞춘다.
+   - 층 2-a: 생성기 쓰기. `nullable`, Swift 쓰기 경로, Kotlin tagged sum 의 `KSerializer`, Swift 생성 decoder 공개.
+   - 층 2-b: ATD 모양과, 지금 encoder 로 만든 fixture.
+   - 층 2-c: 서버 encoder 와 요청 parser 를 생성 타입으로 바꾼다. 2-b 의 fixture 는 그대로여야 한다.
+   - 층 2-d: Swift·Kotlin 생성물과 fixture decode 시험.
    - 확인: 단계 1 과 같다.
-3. **Apple 앱 v1**
-   - 확인: `xcodebuild test`(iOS 26.5 시뮬레이터, macOS), fixture decode, D4 측정.
+3. **macOS 앱 v1**
+   - 확인: `swift test`, `xcodebuild test`(macOS), fixture decode, D4 측정.
    - 실서버 확인: 로컬 서버에 Worker token 으로 붙어 보내기, 스트리밍, 끊긴 뒤 이어 받기, 이미지.
-4. **Android 앱 v1**
+   - 이 단계 다음에 macOS 앱이 서버를 품는 RFC 를 따로 연다(§3).
+4. **iOS 앱 v1**
+   - 단계 3 의 SwiftUI 코드에 iOS target 을 더한다.
+   - 확인: iOS 26.5 시뮬레이터에서 `xcodebuild test`, D4 측정, 같은 실서버 확인.
+5. **Linux 앱 v1 (OCaml + GTK3)**
+   - opam 의 OCaml GTK 바인딩은 `lablgtk3` 하나이고 GTK3 용이다. GTK4 바인딩은 opam 에 없다.
+   - `lablgtk3` 3.1.5 는 dune 3.24 에서 빌드가 깨진다(opam-repository `f7a6678`). 고치는 PR garrigue/lablgtk#195 는 아직 열려 있다.
+   - 그래서 코드를 넣기 전에 저장소 밖에서 넷을 확인한다: `lablgtk3` 빌드, 긴 목록 스크롤, Eio 와 GTK main loop 사이 frame 전달, 생성 OCaml 타입으로 fixture 읽기.
+   - 확인이 끝나면 D6(Linux 앱)을 이 RFC 에 더한다. `apps/linux/` 는 따로 opam package 로 두어, 다른 빌드와 CI 가 GTK 를 요구하지 않게 한다.
+6. **Android 앱 v1**
    - 확인: `gradle test`, 에뮬레이터 `connectedCheck`, D4 측정, 같은 실서버 확인.
 
 앱 빌드·테스트를 CI 에서 돌릴지는 운영자가 정한다(§5 Q3). 정하기 전에는 앱 PR 본문에 로컬 결과를 남긴다.
 
 ## 5. 열린 질문
 
-- **Q1. Keeper 목록 크기.** `detailed=true` 응답은 `masc_keeper_list` 도구 출력을 그대로 담는다(meta, 최근 턴, portrait). 앱 시작을 늦출 만큼 큰지 먼저 잰다. 크면 앱이 그리는 필드만 담은 목록 projection 을 따로 둔다.
+- **Q1. Keeper 목록 크기.** `detailed=true` 응답은 `masc_keeper_list` 도구 출력을 그대로 담는다(meta, 최근 턴, portrait).
+  - 2026-12-02 답: 같은 route 가 `detailed=false` 로 6 필드 행을 준다(§1.1). 앱은 이 모양을 쓰고, 목록 projection 을 따로 두지 않는다.
 - **Q2. 기록 쪽 응답 압축.** `json_value ~compress:true` 를 쓰는 route 가 있다. 기록 쪽도 쓰는지, 터널 너머에서 몇 바이트인지 잰다.
 - **Q3. 앱 CI 작업.** 헌장은 PR 마다 도는 검사를 운영자 요청 없이 늘리지 않게 한다. 앱 빌드·테스트를 CI 에서 돌리려면 운영자가 정해야 한다.
   - 정한다면 `apps/apple/**` 는 macOS runner, `apps/android/**` 는 Ubuntu runner 에서 돈다. 각 작업은 그 경로가 바뀐 PR 에서만 돈다.
@@ -270,4 +297,6 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
   - 1.0 의 HTTP SSE binding 에는 이어 받기가 없다. SSE `id:` 는 무시하라고 하고, 끊긴 스트림은 새 `runId` 로 다시 시작하게 한다(`spec/1.0/basic/transports/http-sse.md` 「No resumption」). masc 의 `id: <journal seq>` 와 `since_seq` 이어 받기(D3)는 이 binding 밖의 확장이다. 앱은 뒤로 갔다 돌아올 때 이 확장이 필요하다.
   - 1.0 schema 에서 생성한 SDK 는 TypeScript·Python·.NET 이다(`migrating-to-1-0.md`). Kotlin SDK 는 community 이고(`introduction.md`), Swift SDK 는 없다. 앱 쪽 타입은 D2 생성기가 계속 만든다.
   - 1.0 표준 이벤트와 뜻이 겹쳐 보이는 CUSTOM 이 있다. `KEEPER_THINKING_*` 와 `REASONING_*`, `KEEPER_TOOL_RESULT_READY` 와 `TOOL_CALL_RESULT`, `KEEPER_NATIVE_TOOL_*` 와 `ACTIVITY_*` 가 후보다. 뜻이 정확히 같은지는 아직 보지 않았다. 바꾸면 Dashboard·TUI 가 읽는 wire 가 바뀌므로 따로 정한다.
-  - 단계 2 의 기록 쪽을 1.0 `MESSAGES_SNAPSHOT` 모양의 projection 으로 줄 수도 있다. 메시지가 role 별 union 이고 이미지 ContentPart 가 있다. 대신 cursor 가 없고, masc 행의 `turn_ref`·delivery provenance·승인 상태는 담지 못한다. 단계 2 를 시작할 때 기록 행을 그대로 옮기는 안과 비교한다.
+  - 2026-12-02 비교: 앱은 기록 쪽을 1.0 `MESSAGES_SNAPSHOT` 으로 받지 않고, 기록 행을 그대로 옮긴다.
+    - masc 의 snapshot 은 행의 글만 담는다(`lib/server/server_keeper_chat_snapshot.ml:9-33`). 이미지, 첨부, `turn_ref`, 승인 상태가 없다. 1.0 메시지 모양은 이미지 ContentPart 를 담을 수 있지만 masc 가 채우지 않는다.
+    - AG-UI 1.0 route 는 최근 100행만 보내고, 이전 기록 cursor 와 `since_seq` 이어 받기가 없다(`lib/server/server_routes_http_agui_run.ml:14`).

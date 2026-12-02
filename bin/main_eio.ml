@@ -747,13 +747,18 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
             let force_timeout = shutdown_cfg.force_timeout_s in
             let t_shutdown_start = Unix.gettimeofday () in
             let signal_name = Masc.Shutdown.signal_name signal in
+            let log_signal =
+              match signal with
+              | Masc.Shutdown.Sigterm -> Log.Sigterm
+              | Masc.Shutdown.Sigint -> Log.Sigint
+            in
             let watchdog =
               Masc.Shutdown.start_process_deadline_watchdog_or_exit
                 ~timeout_s:force_timeout
             in
             Atomic.set shutdown_watchdog (Some watchdog);
             Log.Server.info
-              ~diagnostic_kind:(Log.External_signal signal_name)
+              ~diagnostic_kind:(Log.External_signal log_signal)
               "[MASC] Received %s, shutting down gracefully (timeout=%.0fs, hard_exit=%d)..."
               signal_name force_timeout Masc.Shutdown.process_deadline_exit_code;
             (* Phase 1: Notify SSE clients *)

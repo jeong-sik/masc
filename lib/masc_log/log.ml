@@ -50,12 +50,25 @@ let category_of_string_opt s : category option =
   | "broadcast" -> Some Broadcast
   | _ -> None
 
+type external_signal =
+  | Sigterm
+  | Sigint
+
+let external_signal_to_string = function
+  | Sigterm -> "SIGTERM"
+  | Sigint -> "SIGINT"
+
+let external_signal_of_string_opt = function
+  | "SIGTERM" -> Some Sigterm
+  | "SIGINT" -> Some Sigint
+  | _ -> None
+
 (** A closed diagnostic classification for entries a dashboard projection
-    re-reads by typed meaning instead of by log wording. Persisted on the
-    JSONL wire under ["diagnostic_kind"] when present (omitted when [None]). *)
+    re-reads by typed meaning instead of by log wording. Always persisted on
+    the JSONL wire under ["diagnostic_kind"] ([null] when [None]). *)
 type diagnostic_kind =
-  | External_signal of string  (* "SIGTERM" | "SIGINT" — set by the server signal handler *)
-  | Agent_decode_failure       (* an agent record failed to decode (workspace paths) *)
+  | External_signal of external_signal  (* set by the server signal handler *)
+  | Agent_decode_failure                (* an agent record failed to decode (workspace paths) *)
 
 type category_selector =
   | Category of category
@@ -317,6 +330,7 @@ module Ring = struct
     details : Yojson.Safe.t;
     category : category option;
     diagnostic_kind : diagnostic_kind option;
+    diagnostic_recorded : bool;
   }
 
   (** Live-window bounds of the ring: sequences in
@@ -367,6 +381,7 @@ module Ring = struct
       details = `Null;
       category = None;
       diagnostic_kind = None;
+      diagnostic_recorded = true;
     }
   (* Next sequence to hand out. A writer stores its entry in the slot first
      and raises [total] after, so a reader that sees [total = t] reads slots
@@ -503,15 +518,20 @@ module Ring = struct
     protect ~default:None (fun () -> Some (open_channel dir))
 
   let diagnostic_kind_to_json = function
-    | External_signal name ->
-        `Assoc [ ("kind", `String "external_signal"); ("signal", `String name) ]
+    | External_signal signal ->
+        `Assoc
+          [
+            ("kind", `String "external_signal");
+            ("signal", `String (external_signal_to_string signal));
+          ]
     | Agent_decode_failure ->
         `Assoc [ ("kind", `String "agent_decode_failure") ]
 
   (* Typed encoder. Exhaustive match on [level] / [source] / [diagnostic_kind]
      means adding a new variant fails to compile here until the wire format is
-     extended deliberately. ["diagnostic_kind"] is emitted only when [Some _] so
-     ordinary entries keep the baseline key set unchanged. *)
+     extended deliberately. ["diagnostic_kind"] is always emitted ([null] when
+     [None]) so live/post-upgrade rows are distinguishable on reload from
+     retained pre-upgrade JSONL rows that lack the key entirely. *)
   let entry_to_json e =
     (* The dashboard schema requires a non-empty keeper_name string, so
        [None] encodes as "system". That is also a valid Keeper name: the
@@ -529,25 +549,24 @@ module Ring = struct
       | Some c -> `String (category_to_string c)
       | None -> `Null
     in
-    let base_fields = [
-      ("seq", `Int e.seq);
-      ("ts", `String e.ts);
-      ("level", `String (level_to_string e.level));
-      ("source", `String (source_to_string e.source));
-      ("module", `String e.module_name);
-      ("keeper_name", keeper_name_json);
-      ("turn_id", turn_id_json);
-      ("message", `String e.message);
-      ("details", e.details);
-      ("category", category_json);
-    ] in
-    let fields =
-      match e.diagnostic_kind with
-      | None -> base_fields
-      | Some kind ->
-          base_fields @ [ ("diagnostic_kind", diagnostic_kind_to_json kind) ]
+    let diagnostic_kind_json = match e.diagnostic_kind with
+      | Some kind -> diagnostic_kind_to_json kind
+      | None -> `Null
     in
-    `Assoc fields
+    `Assoc
+      [
+        ("seq", `Int e.seq);
+        ("ts", `String e.ts);
+        ("level", `String (level_to_string e.level));
+        ("source", `String (source_to_string e.source));
+        ("module", `String e.module_name);
+        ("keeper_name", keeper_name_json);
+        ("turn_id", turn_id_json);
+        ("message", `String e.message);
+        ("details", e.details);
+        ("category", category_json);
+        ("diagnostic_kind", diagnostic_kind_json);
+      ]
 
   let sink_matches_path path oc =
     protect ~default:false (fun () ->
@@ -816,12 +835,15 @@ module Ring = struct
                      "field diagnostic_kind: missing field: signal")
             | Some signal_json -> (
                 match signal_json with
-                | `String name when not (String.equal (String.trim name) "") ->
-                    External_signal name
-                | `String _ ->
-                    raise
-                      (Entry_decode_error
-                         "field diagnostic_kind.signal: expected non-empty string")
+                | `String name -> (
+                    match external_signal_of_string_opt name with
+                    | Some signal -> External_signal signal
+                    | None ->
+                        raise
+                          (Entry_decode_error
+                             (Printf.sprintf
+                                "field diagnostic_kind.signal: unknown signal: %S"
+                                name)))
                 | `Null ->
                     raise
                       (Entry_decode_error
@@ -995,14 +1017,14 @@ module Ring = struct
           | Some v -> v
           | None -> `Null
         in
-        let diagnostic_kind =
+        let diagnostic_kind, diagnostic_recorded =
           match raw.raw_diagnostic_kind with
-          | None -> None
+          | None -> (None, false)
           | Some other -> (
               match other with
-              | `Null -> None
+              | `Null -> (None, true)
               | `Assoc diag_fields ->
-                  Some (diagnostic_kind_of_assoc diag_fields)
+                  (Some (diagnostic_kind_of_assoc diag_fields), true)
               | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
                   raise
                     (Entry_decode_error
@@ -1016,6 +1038,7 @@ module Ring = struct
           details;
           category;
           diagnostic_kind;
+          diagnostic_recorded;
         }
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
         raise
@@ -1263,6 +1286,7 @@ module Ring = struct
             details;
             category;
             diagnostic_kind;
+            diagnostic_recorded = true;
           } in
         buf.(idx) <- entry;
         Atomic.set total (seq + 1);
@@ -1349,6 +1373,24 @@ module Ring = struct
         | `Newest_first -> List.rev !entries
       end
     end
+
+  let unrecorded_diagnostic_count () =
+    Stdlib.Mutex.protect ring_mutex (fun () ->
+      let t = Atomic.get total in
+      if t = 0 then 0
+      else begin
+        let start = max 0 (max (Atomic.get first_seq) (t - capacity)) in
+        let upper = t - 1 in
+        if upper < start then 0
+        else begin
+          let count = ref 0 in
+          for i = start to upper do
+            let e = Array.unsafe_get buf (i mod capacity) in
+            if e.seq = i && not e.diagnostic_recorded then incr count
+          done;
+          !count
+        end
+      end)
 
   let to_json entries =
     `Assoc [

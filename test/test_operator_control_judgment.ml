@@ -454,7 +454,7 @@ let test_selected_tool_host_attention_keeps_its_strict_deadline () =
     level = Log.Error; source = Log.Structured; module_name = Failure_envelope.tool_host_log_module_name;
     keeper_name = None; turn_id = None; message = "isolated source failure";
     details = Failure_envelope.attach_to_details (`Assoc []) failure;
-    category = None; diagnostic_kind = None} in
+    category = None; diagnostic_kind = None; diagnostic_recorded = true} in
   let latest = row 2 101.0 and duplicate = row 1 100.0 in
   let observe now rows = Operator_digest.For_testing.tool_host_attention_observation ~now rows in
   let items, deadline = observe 1001.0 [latest; duplicate] in

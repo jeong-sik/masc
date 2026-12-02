@@ -851,10 +851,10 @@ let selected_wiki_page_reqs ~force (m : Model.t) =
     ->
       []
   | None, Nav.Knowledge_wiki -> (
-      match Knowledge_store.selected_wiki_page m.knowledge with
+      match Knowledge_store.selected_wiki_slug m.knowledge with
       | None -> []
-      | Some p ->
-          let page = Knowledge_store.wiki_page_for ~slug:p.slug m.knowledge in
+      | Some slug ->
+          let page = Knowledge_store.wiki_page_for ~slug m.knowledge in
           let artifact_list_req =
             match Observed.to_option page with
             | Some detail
@@ -866,7 +866,7 @@ let selected_wiki_page_reqs ~force (m : Model.t) =
                 ]
             | Some _ | None -> []
           in
-          (if needs_fetch ~force page then [ Cmd.Get_wiki_page { page = p.slug } ]
+          (if needs_fetch ~force page then [ Cmd.Get_wiki_page { page = slug } ]
            else [])
           @ artifact_list_req)
 

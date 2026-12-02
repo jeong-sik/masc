@@ -1294,9 +1294,10 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
     ~(rect : Rect.t) ~(theme : Theme.t) ~bp ~lang ~(k : Knowledge_store.t)
     ~focused =
   let sel_summary = Knowledge_store.selected_wiki_page k in
+  let slug = Knowledge_store.selected_wiki_slug k in
   let page_obs =
-    match sel_summary with
-    | Some s -> Knowledge_store.wiki_page_for ~slug:s.slug k
+    match slug with
+    | Some slug -> Knowledge_store.wiki_page_for ~slug k
     | None -> Observed.unreported
   in
   let page_detail = Observed.to_option page_obs in
@@ -1315,7 +1316,12 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                (Printf.sprintf "r%d · %s" s.revision
                   (wiki_source_badge ~lang s.source))) )
     | None, None ->
-        (Say.resolve lang (Say.make ~ko:"위키 페이지" ~en:"Wiki Page"), None)
+        let title =
+          match slug with
+          | Some slug -> slug
+          | None -> Say.resolve lang (Say.make ~ko:"위키 페이지" ~en:"Wiki Page")
+        in
+        (title, None)
   in
   let inner =
     Card.draw ~cache grid ~rect ~theme
@@ -1344,8 +1350,8 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
               | [] -> ""
               | ts -> " · #" ^ String.concat " #" ts
             in
-            (* A selected link the page no longer has, or whose target the
-               index no longer lists, is neither drawn nor followed. *)
+            (* The detail response owns link existence. The index only
+               supplies a title and summary for the destination. *)
             let link_target =
               Option.bind (Knowledge_store.selected_wiki_link ~slug:d.slug k)
                 (fun link ->
@@ -1353,7 +1359,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                     (fun (raw, target) ->
                       if String.equal raw link then Some (link, target)
                       else None)
-                    (Knowledge_store.wiki_page_links k d))
+                    (Knowledge_store.wiki_page_links d))
             in
             let selected_link = Option.map fst link_target in
             (* While a body link is selected, the subtitle says where Enter
@@ -1594,8 +1600,11 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                        ~scroll s.summary)
             | None ->
                 let content = H.pad_content ~bp inner in
-                H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang
-                  k.wiki_index))
+                match slug with
+                | Some _ ->
+                    H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang page_obs
+                | None ->
+                    H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang k.wiki_index))
 
 (* The name of a lint kind. A kind this build does not know is shown as the
    server wrote it. *)
@@ -1932,11 +1941,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     draw_wiki_preview ~show_inline_rail:frame.inline_rail ~zoomed:true
       ~scroll:k.detail_scroll_offset ~grid ~cache ~rect:main_rect ~theme ~bp
       ~lang ~k ~focused:(Model.body_has_focus model);
-    let slug =
-      Option.map
-        (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-        (Knowledge_store.selected_wiki_page k)
-    in
+    let slug = Knowledge_store.selected_wiki_slug k in
     draw_wiki_links_lint_card ~slug ~lang ~k ~cache ~rect:side_rect ~theme ~bp
       grid
   end

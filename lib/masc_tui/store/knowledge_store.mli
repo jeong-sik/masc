@@ -711,6 +711,10 @@ val board_space_effect : t -> board_space_effect
 
 val selected_wiki_page : t -> Wire_knowledge.wiki_page_summary option
 
+(** The selected detail target, including a jump the current index has yet
+    to list. [selected_wiki_page] only returns an actual index summary. *)
+val selected_wiki_slug : t -> string option
+
 val artifacts_filtered : t -> Wire_knowledge.artifact_entry list
 (** The Artifacts list rows: every artifact whose title, id or body SHA-256
     contains the filter text. *)
@@ -737,12 +741,10 @@ val select_post_by_id :
 val select_wiki_slug : slug:string -> t -> t
 (** Select [slug] on [Knowledge_wiki], clearing [filter_query] if hidden. *)
 
-val wiki_page_links : t -> Wire_knowledge.wiki_page_detail -> (string * string) list
-(** Body links the server resolved to an existing page that the loaded index
-    lists, as (target as written, page slug). The index lists readable pages
-    only, so a page the tab cannot open is left out. The target as written is
-    the hyperlink the Markdown renderer gives the link. A page embed of such a
-    page counts too, as the link {!wiki_markdown_embeds} draws for it. *)
+val wiki_page_links : Wire_knowledge.wiki_page_detail -> (string * string) list
+(** Existing page links from the detail response, as (target as written,
+    page slug). A page embed counts as the link {!wiki_markdown_embeds}
+    draws for it. *)
 
 val wiki_page_names_artifacts_by_title : Wire_knowledge.wiki_page_detail -> bool
 (** The page embeds an artifact without its own label that the store did not
@@ -751,8 +753,8 @@ val wiki_page_names_artifacts_by_title : Wire_knowledge.wiki_page_detail -> bool
 
 val wiki_markdown_embeds :
   lang:Say.lang -> t -> Wire_knowledge.wiki_page_detail -> Masc_tui_ui.Markdown.embed list
-(** How the page body shows the embeds the server found. A page embed of a
-    listed page is a link; an image is a retained image when the terminal draws
+(** How the page body shows the embeds the server found. An existing page
+    embed is a link. An image is a retained image when the terminal draws
     graphics, and its label otherwise; other embeds are muted notes. An
     artifact embed without a label is named by its title from the artifact
     list, or by its id until that list is read. Embeds the server could not
@@ -765,14 +767,13 @@ val select_wiki_link : slug:string -> string option -> t -> t
 (** Select a body link of wiki page [slug], keeping the page's trail. *)
 
 val follow_wiki_link :
-  from:string -> link:string -> target:string -> t -> t option
+  from:string -> link:string -> target:string -> t
 (** Select page [target], recording [from], its scroll and [link] on the
-    trail; [None] when the loaded index does not list [target]. *)
+    trail. The link must already have been resolved by the source detail. *)
 
 val wiki_link_back : slug:string -> t -> t option
 (** Return to the page last left by following a body link from the trail of
-    page [slug], with its scroll and link; [None] when the trail is empty or
-    the index no longer lists that page. *)
+    page [slug], with its scroll and link. [None] when the trail is empty. *)
 val select_artifact_by_id : id_or_sha:string -> t -> t
 (** Select [id_or_sha] on [Knowledge_artifacts], clearing [filter_query] if
     hidden and resetting in-document search state. *)

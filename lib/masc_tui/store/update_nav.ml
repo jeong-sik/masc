@@ -4906,18 +4906,18 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
 (* The page the selected body link of the shown wiki page goes to, when the
    server resolved that link to an existing page. *)
 let wiki_selected_link_target (k : Knowledge_store.t) =
-  match Knowledge_store.selected_wiki_page k with
+  match Knowledge_store.selected_wiki_slug k with
   | None -> None
-  | Some sel -> (
+  | Some slug -> (
       match
-        ( Knowledge_store.selected_wiki_link ~slug:sel.slug k,
-          Observed.to_option (Knowledge_store.wiki_page_for ~slug:sel.slug k) )
+        ( Knowledge_store.selected_wiki_link ~slug k,
+          Observed.to_option (Knowledge_store.wiki_page_for ~slug k) )
       with
       | Some link, Some detail ->
           List.find_map
             (fun (raw, target) ->
               if String.equal raw link then Some (link, target) else None)
-            (Knowledge_store.wiki_page_links k detail)
+            (Knowledge_store.wiki_page_links detail)
       | (Some _ | None), _ -> None)
 
 let enter_plan (m : Model.t) : enter_plan =
@@ -5080,7 +5080,7 @@ let enter_plan (m : Model.t) : enter_plan =
                 | None -> Enter_noop
               end
               else if
-                Option.is_some (Knowledge_store.selected_wiki_page m.knowledge)
+                Option.is_some (Knowledge_store.selected_wiki_slug m.knowledge)
               then Enter_toggle_zoom
               else Enter_noop
           | Nav.Knowledge_artifacts ->
@@ -5460,17 +5460,12 @@ let toggle_zoom_view (m : Model.t) : Model.t * bool * Cmd.t list =
     (next, true, View_fetches.fetches_for_current_view next)
 
 let follow_wiki_link ~link ~target (m : Model.t) =
-  match Knowledge_store.selected_wiki_page m.knowledge with
+  match Knowledge_store.selected_wiki_slug m.knowledge with
   | None -> (m, [])
-  | Some sel -> (
-      match
-        Knowledge_store.follow_wiki_link ~from:sel.slug ~link ~target
-          m.knowledge
-      with
-      | Some knowledge ->
-          let next = { m with knowledge } in
-          (next, View_fetches.fetches_for_current_view next)
-      | None -> (m, []))
+  | Some from ->
+      let knowledge = Knowledge_store.follow_wiki_link ~from ~link ~target m.knowledge in
+      let next = { m with knowledge } in
+      (next, View_fetches.fetches_for_current_view next)
 
 let dive_selected (m : Model.t) =
   match enter_plan m with
@@ -8782,9 +8777,8 @@ let wiki_preview_max_scroll ~bp ~theme ~lang (frame : Wiki_card_layout.frame)
   else
     let sel_summary = Knowledge_store.selected_wiki_page k in
     let page_detail =
-      match sel_summary with
-      | Some s -> Observed.to_option (Knowledge_store.wiki_page_for ~slug:s.slug k)
-      | None -> None
+      Option.bind (Knowledge_store.selected_wiki_slug k) (fun slug ->
+        Observed.to_option (Knowledge_store.wiki_page_for ~slug k))
     in
     let max_scroll_in ?embeds (r : Rect.t) text =
       markdown_max_scroll ~theme ~width:r.w ~height:r.h ?embeds text
@@ -10996,11 +10990,9 @@ let knowledge_detail_max_scroll (m : Model.t) =
 let step_wiki_link ~now ~delta (m : Model.t) =
   let k = m.knowledge in
   let page =
-    Option.bind (Knowledge_store.selected_wiki_page k)
-      (fun (sel : Wire_knowledge.wiki_page_summary) ->
-        Option.map
-          (fun detail -> (sel.slug, detail))
-          (Observed.to_option (Knowledge_store.wiki_page_for ~slug:sel.slug k)))
+    Option.bind (Knowledge_store.selected_wiki_slug k) (fun slug ->
+      Option.map (fun detail -> slug, detail)
+        (Observed.to_option (Knowledge_store.wiki_page_for ~slug k)))
   in
   let size =
     Option.map
@@ -11016,7 +11008,7 @@ let step_wiki_link ~now ~delta (m : Model.t) =
           ~embeds:(Knowledge_store.wiki_markdown_embeds ~lang:m.lang k detail)
           detail.body_markdown
       in
-      let page_links = Knowledge_store.wiki_page_links k detail in
+      let page_links = Knowledge_store.wiki_page_links detail in
       let links =
         Masc_tui_ui.Markdown.link_first_lines lines
         |> List.filter (fun (uri, _) ->
@@ -11068,9 +11060,8 @@ let step_wiki_link ~now ~delta (m : Model.t) =
 let wiki_link_back_knowledge (m : Model.t) =
   if not (Model.is_wiki_detail_active m) then None
   else
-    Option.bind (Knowledge_store.selected_wiki_page m.knowledge)
-      (fun (sel : Wire_knowledge.wiki_page_summary) ->
-        Knowledge_store.wiki_link_back ~slug:sel.slug m.knowledge)
+    Option.bind (Knowledge_store.selected_wiki_slug m.knowledge)
+      (fun slug -> Knowledge_store.wiki_link_back ~slug m.knowledge)
 
 let wiki_link_back_ready m = Option.is_some (wiki_link_back_knowledge m)
 
@@ -16331,14 +16322,10 @@ let finish_knowledge_doc_tab_change ~(prev : Model.t)
     match next.knowledge.active_tab with
     | Nav.Knowledge_wiki ->
         let prev_slug =
-          Option.map
-            (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-            (Knowledge_store.selected_wiki_page prev.knowledge)
+          Knowledge_store.selected_wiki_slug prev.knowledge
         in
         let next_slug =
-          Option.map
-            (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-            (Knowledge_store.selected_wiki_page next.knowledge)
+          Knowledge_store.selected_wiki_slug next.knowledge
         in
         if not (Option.equal String.equal prev_slug next_slug) then
           View_fetches.selected_wiki_page_fetch next

@@ -37,6 +37,8 @@ val browser_scope_of_fields :
 type dataset =
   | Repositories
       (** The repository catalog, read by [GET /api/v1/repositories]. *)
+  | Candle_ledger
+      (** A committed Candle ledger batch changed economy projections. *)
   | Backlog
       (** The task backlog and the Goal task links, at their commit
           boundary. The TUI's Work, Verification, Goal, Planning, tool
@@ -150,6 +152,7 @@ val event_type : string
 module Kind : sig
   type t =
     | Repositories
+    | Candle_ledger
     | Backlog
     | Verification_requests
     | Keeper_metrics

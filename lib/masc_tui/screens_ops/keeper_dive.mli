@@ -14,8 +14,8 @@
     3. [Keeper_memory]: Scoped Temporal Memory Diff Scrubber ([24h]/[7d]/[30d]/rev),
        retrieval heat ([HOT]/[WARM]/[COLD]), and Librarian writer recovery acts.
     4. [Keeper_work_sandbox]: Assigned Tasks, Schedules (with last wake
-       disposition), recent Board posts + quarantine recovery, Candle balance +
-       decay gauge, Portrait Ornaments, and Sandbox summary ([p] Probe, [o]
+       disposition), recent Board posts + quarantine recovery, Candle wardrobe with prices and
+       local outfit previews ([<]/[>]), and Sandbox summary ([p] Probe, [o]
        Infra > Sandboxes).
     5. [Keeper_config]: Scoped In-TUI Keeper Settings rendered via
        [Masc_tui_ui.Form] with masked secrets and TOML diff preview.

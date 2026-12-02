@@ -45,6 +45,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_exact_lane_run_detail _ ->
       Rbac.Bridged_token_admin
   (* Single-user Token_permission CanReadState reads (404 in MA) *)
+  | Cmd.Get_keeper_items _
   | Cmd.Get_tui_preferences
   | Cmd.Get_keeper_sandbox_logs _
   | Cmd.Get_efficiency _

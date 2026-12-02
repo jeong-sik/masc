@@ -1984,7 +1984,7 @@ type candle_event_kind =
       total_milli : int;
       allocations : candle_allocation list;
     }
-  | Candle_purchased of { keeper : string; item : string; amount_milli : int }
+  | Candle_purchased of { keeper : string; item : string; amount_milli : int; equipped : bool }
   | Candle_granted of { keeper : string; amount_milli : int; reason : string }
   | Candle_gifted of {
       from_keeper : string;
@@ -2102,7 +2102,8 @@ let decode_candle_event json =
         let* keeper = required_nonblank_string json "keeper" in
         let* item = required_nonblank_string json "item" in
         let* amount_milli = required_nonnegative_int_field json "amount_milli" in
-        Ok (Candle_purchased { keeper; item; amount_milli })
+        let* equipped = decode_bool_field_or json "equipped" ~default:false in
+        Ok (Candle_purchased { keeper; item; amount_milli; equipped })
     | "granted" ->
         let* keeper = required_nonblank_string json "keeper" in
         let* amount_milli = required_nonnegative_int_field json "amount_milli" in

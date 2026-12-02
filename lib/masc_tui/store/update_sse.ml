@@ -441,11 +441,14 @@ let apply_dataset_invalidation (m : Model.t) ds =
   | Wire_observer.Dataset_infra_sandboxes -> apply_sandbox_invalidation m
   | Wire_observer.Dataset_candle_ledger ->
       let work =
-        { m.work with candle_ledger = Observed.invalidate m.work.candle_ledger }
+        { m.work with candle_ledger = Observed.invalidate m.work.candle_ledger;
+          wardrobe = Option.map (fun (target, obs) -> target, Observed.invalidate obs) m.work.wardrobe }
       in
       let cmds =
         match ws with
         | Nav.Work -> [ get_cmd e (Cmd.Get_candle_ledger { limit = Some 50 }) ]
+        | Nav.Keepers when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
+            View_fetches.fetches_for_current_view { m with work }
         | Nav.Pulse | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
       in
       ({ m with work }, cmds)

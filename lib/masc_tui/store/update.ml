@@ -951,6 +951,14 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
                  { work with
                    gate_pending = start work.gate_pending;
                    gate_snapshot = start work.gate_snapshot }
+             | Cmd.Get_keeper_items { target; generation } ->
+                 let slot = Work_store.wardrobe_for target work in
+                 let preview_item = match work.wardrobe with
+                   | Some (held, _) when target = held -> work.preview_item
+                   | Some _ | None -> None
+                 in
+                 { work with wardrobe = Some (target, start (Observed.without_value slot));
+                             wardrobe_generation = generation; preview_item }
              | Cmd.Get_candle_ledger _ ->
                  { work with candle_ledger = start work.candle_ledger }
              | Cmd.Get_planning ->

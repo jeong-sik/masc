@@ -480,7 +480,11 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    work (Board quarantine recovery `[v]`, turn cadence, assigned Tasks, Goals,
    Schedules, Board posts, and Candle balance/equipped portrait items) and
    Sandbox (backend, network mode, agent socket, shim parity, 24h tool metrics,
-   and on-demand probe `[p]`).
+   and on-demand probe `[p]`). In the detail pane, press `<` or `>` to try
+   on the previous or next catalog item. The cycle includes the current
+   outfit. Each preview shows the slot, observed price, ownership and any
+   Candle shortfall. The terminal draws from the selected Keeper’s Items
+   response. Trying on an item changes only the local preview.
 5. **Config** (`Keeper_config`): in-place editor of Keeper TOML fields (`↑`/`↓`, `←`/`→`,
    `Enter`, `d` dry-run diff, `Ctrl+S` save, `Delete`/`Ctrl+D` remove, `/`
    filter, `e` full Settings). Works identically in both Keeper Dive and the

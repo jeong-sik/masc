@@ -649,7 +649,7 @@ type candle_event_kind =
       total_milli : int;
       allocations : candle_allocation list;
     }
-  | Candle_purchased of { keeper : string; item : string; amount_milli : int }
+  | Candle_purchased of { keeper : string; item : string; amount_milli : int; equipped : bool }
   | Candle_granted of { keeper : string; amount_milli : int; reason : string }
   | Candle_gifted of {
       from_keeper : string;

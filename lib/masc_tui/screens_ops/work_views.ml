@@ -4964,10 +4964,10 @@ let candle_event_summary ~lang = function
       , Printf.sprintf "%s · %s (%d keepers)" goal_id
           (Ops_common.format_milli_candles total_milli)
           (List.length allocations) )
-  | Wire_work.Candle_purchased { keeper; item; amount_milli } ->
+  | Wire_work.Candle_purchased { keeper; item; amount_milli; equipped } ->
       ( "purchase"
       , Theme.Status_active
-      , Printf.sprintf "%s bought %s (%s)" keeper item
+      , Printf.sprintf "%s %s %s (%s)" keeper (if equipped then "bought and equipped" else "bought") item
           (Ops_common.format_milli_candles amount_milli) )
   | Wire_work.Candle_granted { keeper; amount_milli; reason } ->
       ( "grant"
@@ -5402,8 +5402,8 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                       align = Table.Right;
                     };
                     {
-                      id = "decayed";
-                      header = Say.make ~ko:"잔액" ~en:"Decayed";
+                      id = "balance";
+                      header = Say.make ~ko:"잔액" ~en:"Balance";
                       priority = 0;
                       min_width = 9;
                       max_width = Some 12;
@@ -5446,10 +5446,10 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                                   gradient = Chart.Gradient.Ai_flow;
                                   label = None;
                                 } );
-                            ( "decayed"
+                            ( "balance"
                             , Table.text_cell ~fg:(Color.of_rgb theme.status_ai)
                                 ~attrs:Attr.bold
-                                (Ops_common.format_milli_string b.decayed_milli) );
+                                (Ops_common.format_milli_candles b.balance_milli) );
                             ( "items"
                             , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
                                 ~attrs:Attr.italic items_s );
@@ -5855,10 +5855,10 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 let d_n, t_n = keeper_score k in
                 let c_str =
                   match Ops_common.keeper_candle_milli ~model k.name with
-                  | Some (_, dec_s) ->
+                  | Some balance ->
                       Printf.sprintf "  %s %s"
                         (Glyph.to_utf8 Glyph.Ai_spark)
-                        (Ops_common.format_milli_string dec_s)
+                        (Ops_common.format_milli_candles balance)
                   | None -> ""
                 in
                 let left_s = Printf.sprintf "%d. %s" (idx + 1) k.name in

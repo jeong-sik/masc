@@ -3095,6 +3095,19 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with tool_approvals = settle_failed_read x.tool_approvals })))
         ~source:Health.Source_client_http ~ko:"도구 승인 대기 조회"
         ~en:"Tool approvals fetch" err
+  | Msg.Reply_keeper_items { target; generation; result } ->
+      (match m.work.wardrobe with
+       | Some (held, obs) when target = held && generation = m.work.wardrobe_generation
+                              && Model.wardrobe_target ~keeper:target.keeper m = Some target ->
+           let answer = match result with
+             | Ok value -> Observed.answer ~observed_at:now value
+             | Error err -> Observed.answer_failed (Msg.read_failure
+                 ~request:(Say.make ~ko:"장신구 조회" ~en:"Wardrobe") ~at:now err)
+           in
+           let obs = Observed.settle answer (Observed.without_value obs) in
+           let next = { m with work = { m.work with wardrobe = Some (held, obs) } } in
+           (next, if Observed.is_stale obs && Result.is_ok result then View_fetches.fetches_for_current_view next else [])
+       | Some _ | None -> (m, []))
   | Msg.Reply_candle_ledger (Ok ledger) ->
       ( {
           m with

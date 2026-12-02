@@ -1342,12 +1342,12 @@ export function toSandboxProfile(raw: string | null | undefined): SandboxProfile
   return normalized as SandboxProfile
 }
 
-/** What `normalizeKeeperConfig` (api/dashboard-keeper-config.ts) writes into
- *  `KeeperConfig.sandbox_profile` when the response has no such key. The server
- *  omits it whenever the keeper's profile fails to load: `keeper_config_json`
- *  still answers `200` and the body then carries `config_error` with no sandbox
- *  keys (`lib/dashboard/dashboard_http_keeper_snapshot.mli`). A reader telling
- *  the operator what the server sent has to compare against this first, or it
+/** Placeholder written into `KeeperConfig.sandbox_profile` when the response
+ *  has no such key. The server omits it whenever the keeper's profile fails to
+ *  load: `keeper_config_json` still answers `200` and the body then carries
+ *  `config_error` with no sandbox keys
+ *  (`lib/dashboard/dashboard_http_keeper_snapshot.mli`). A reader telling the
+ *  operator what the server sent has to compare against this first, or it
  *  attributes the client's own placeholder to the server. */
 export const UNKNOWN_SANDBOX_PROFILE = '(unknown sandbox_profile)'
 
@@ -1784,9 +1784,8 @@ export interface KeeperConfig {
   group?: string | null
   max_context_override: number | null
   // The server's string, unnormalized. It is not a `SandboxProfile`: when the
-  // response omits the field `normalizeKeeperConfig` writes the placeholder
-  // `UNKNOWN_SANDBOX_PROFILE` (api/dashboard-keeper-config.ts) here, and a
-  // future runtime member arrives before this bundle knows it. Anything
+  // response omits the field, a normalizer may write `UNKNOWN_SANDBOX_PROFILE`
+  // here, and a future runtime member arrives before this bundle knows it. Anything
   // telling the operator what the server sent has to compare against that
   // constant first. `'docker' | 'microvm' | 'remote_ssh' | string`
   // collapsed to `string` anyway, so the literals only looked like a contract.

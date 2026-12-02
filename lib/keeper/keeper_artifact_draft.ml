@@ -273,7 +273,8 @@ let refused_open = function
          ; "structure",
            `String (Draft_block_markdown.unsupported_structure_to_string structure)
          ])
-  | Store.Open_parse_error msg -> fail Tool_result.Workflow_rejection msg
+  | Store.Open_parse_error _ as err ->
+    fail Tool_result.Workflow_rejection (Store.open_error_message err)
   | Store.Open_artifact_error err -> refused_artifact_error err
   | Store.Open_unavailable _ -> fail Tool_result.Runtime_failure Draft.storage_unavailable_message
   | Store.Open_commit_uncertain ->
@@ -313,6 +314,8 @@ let refused_discuss = function
          ; "target", Draft.target_to_json target
          ])
   | Store.Discuss_conflict msg -> fail Tool_result.Workflow_rejection msg
+  | Store.Discuss_proposal_parse_error _ as err ->
+    fail Tool_result.Workflow_rejection (Store.discuss_error_message err)
   | Store.Discuss_anchor_unavailable state as err ->
     fail_data
       ~class_:Tool_result.Workflow_rejection

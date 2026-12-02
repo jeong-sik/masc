@@ -36,6 +36,25 @@ let is_known_keeper ~base_path name =
     in
     file_exists_safe cfg || file_exists_safe runtime
 
+type store_unavailable =
+  | Fs_read of Fs_compat.owned_regular_file_read_error
+  | Journal_admission of
+      { role : Fs_compat.owned_private_jsonl_role
+      ; error : Fs_compat.owned_regular_file_read_error
+      }
+  | Journal_tx of Fs_compat.private_jsonl_transaction_error
+  | Attachment_read of Attachment_store.get_error
+  | Store_io of string
+
+let journal_admission_message = "shared draft path is not an owned regular file"
+
+let store_unavailable_to_string = function
+  | Fs_read err -> Fs_compat.owned_regular_file_read_error_to_string err
+  | Journal_admission _ -> journal_admission_message
+  | Journal_tx err -> Fs_compat.private_jsonl_transaction_error_to_string err
+  | Attachment_read err -> Attachment_store.get_error_to_string err
+  | Store_io msg -> msg
+
 type open_error =
   | Open_invalid of string
   | Html_publication
@@ -44,13 +63,13 @@ type open_error =
       { line : int
       ; structure : Draft_block_markdown.unsupported_structure
       }
-  | Open_parse_error of string
+  | Open_parse_error of Draft_block_markdown.parse_error
   | Open_artifact_error of Artifacts.error
-  | Open_unavailable of string
+  | Open_unavailable of store_unavailable
   | Open_commit_uncertain
 
 let open_error_message = function
-  | Open_invalid msg | Open_parse_error msg | Open_unavailable msg -> msg
+  | Open_invalid msg -> msg
   | Html_publication ->
     "HTML publications are read-only and cannot be opened as a block draft"
   | Open_publication_moved { latest } ->
@@ -60,7 +79,18 @@ let open_error_message = function
   | Unsupported_markdown { line; structure } ->
     Printf.sprintf "line %d: unsupported markdown structure (%s)" line
       (Draft_block_markdown.unsupported_structure_to_string structure)
+  | Open_parse_error err ->
+    (match err with
+     | Draft_block_markdown.Invalid_body { line; error } ->
+       Printf.sprintf "line %d: %s" line
+         (Draft_block.body_error_to_string error)
+     | Draft_block_markdown.Invalid_utf8 ->
+       "published markdown is not valid UTF-8"
+     | Draft_block_markdown.Unsupported_markdown { line; structure } ->
+       Printf.sprintf "line %d: unsupported markdown structure (%s)" line
+         (Draft_block_markdown.unsupported_structure_to_string structure))
   | Open_artifact_error err -> Artifacts.error_message err
+  | Open_unavailable err -> store_unavailable_to_string err
   | Open_commit_uncertain ->
     "draft creation may have committed; read the current draft before retrying"
 
@@ -68,13 +98,14 @@ type read_error =
   | Read_invalid of string
   | Read_missing
   | Read_generation_changed of Draft.target
-  | Read_unavailable of string
+  | Read_unavailable of store_unavailable
 
 let read_error_message = function
-  | Read_invalid msg | Read_unavailable msg -> msg
+  | Read_invalid msg -> msg
   | Read_missing -> "shared draft not found"
   | Read_generation_changed _ ->
     "shared draft generation changed; reopen the document"
+  | Read_unavailable err -> store_unavailable_to_string err
 
 type thread_view =
   { thread : Discussion.thread
@@ -106,8 +137,9 @@ type discuss_error =
   | Discuss_missing
   | Discuss_generation_changed of Draft.target
   | Discuss_conflict of string
+  | Discuss_proposal_parse_error of Draft_block_markdown.parse_error
   | Discuss_anchor_unavailable of Discussion.anchor_state
-  | Discuss_unavailable of string
+  | Discuss_unavailable of store_unavailable
   | Discuss_commit_uncertain
 
 let anchor_state_message = function
@@ -119,11 +151,15 @@ let anchor_state_message = function
   | Discussion.Block_gone -> "target block was deleted"
 
 let discuss_error_message = function
-  | Discuss_invalid msg | Discuss_conflict msg | Discuss_unavailable msg -> msg
+  | Discuss_invalid msg | Discuss_conflict msg -> msg
+  | Discuss_proposal_parse_error err ->
+    "accepted proposal produced invalid markdown: "
+    ^ Draft_block_markdown.parse_error_to_string err
   | Discuss_missing -> "shared draft not found"
   | Discuss_generation_changed _ ->
     "shared draft generation changed; reopen the document"
   | Discuss_anchor_unavailable state -> anchor_state_message state
+  | Discuss_unavailable err -> store_unavailable_to_string err
   | Discuss_commit_uncertain ->
     "discussion command may have committed; read the current draft before retrying"
 
@@ -133,10 +169,18 @@ type discuss_result =
   ; replayed : bool
   }
 
+type mention_delivery_unavailable =
+  | Broadcast_error of Workspace_broadcast.broadcast_error
+  | Lookup_failed of string
+
+let mention_delivery_unavailable_to_string = function
+  | Broadcast_error err -> Workspace_broadcast.broadcast_error_to_string err
+  | Lookup_failed detail -> detail
+
 type mention_delivery_status =
   | Delivered of Workspace_broadcast.mention_delivery
   | Delivery_not_recorded
-  | Delivery_status_unavailable of string
+  | Delivery_status_unavailable of mention_delivery_unavailable
 
 let mention_delivery_status_to_json = function
   | Delivered md -> Workspace_broadcast.mention_delivery_to_yojson md
@@ -203,8 +247,7 @@ let dispatch_discussion_mentions ~config ~artifact_id ~(threads : thread_view li
                 match d.result with
                 | Ok bd -> Delivered bd.mention_delivery
                 | Error err ->
-                  Delivery_status_unavailable
-                    (Workspace_broadcast.broadcast_error_to_string err)
+                  Delivery_status_unavailable (Broadcast_error err)
               in
               receipt, status)
            deliveries)
@@ -221,11 +264,10 @@ let lookup_mention_statuses ~config ~artifact_id ~(threads : thread_view list) =
       with
       | Ok (Some d) -> Delivered d.mention_delivery
       | Ok None -> Delivery_not_recorded
-      | Error err ->
-        Delivery_status_unavailable
-          (Workspace_broadcast.broadcast_error_to_string err)
+      | Error err -> Delivery_status_unavailable (Broadcast_error err)
       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-      | exception exn -> Delivery_status_unavailable (Printexc.to_string exn)
+      | exception exn ->
+        Delivery_status_unavailable (Lookup_failed (Printexc.to_string exn))
     in
     m.request_id, mention_delivery_status_to_json status
   in
@@ -263,7 +305,7 @@ type publish_result =
   | Publish_missing
   | Publish_generation_changed of Draft.target
   | Publish_artifact_error of Artifacts.error
-  | Publish_unavailable of string
+  | Publish_unavailable of store_unavailable
 
 let valid_actor actor =
   if String.trim actor <> "" && String.is_valid_utf_8 actor then Ok ()
@@ -272,16 +314,16 @@ let valid_actor actor =
 let protect_io ~unavailable f =
   try f () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | Sys_error msg -> Error (unavailable msg)
+  | Sys_error msg -> Error (unavailable (Store_io msg))
   | Unix.Unix_error (err, op, _) ->
-    Error (unavailable (op ^ ": " ^ Unix.error_message err))
+    Error (unavailable (Store_io (op ^ ": " ^ Unix.error_message err)))
 
 let directory ~base_path =
   Fs_compat.read_owned_directory_if_present
     ~owner_uid:(Unix.geteuid ())
     ~ownership_root:base_path
     (root ~base_path)
-  |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
+  |> Result.map_error (fun err -> Fs_read err)
 
 let prepare ~base_path =
   let* _ = directory ~base_path in
@@ -292,7 +334,7 @@ let prepare ~base_path =
       ~ownership_root:base_path
       (root ~base_path)
     |> Result.map_error (fun _ ->
-      "shared draft directory could not be prepared")
+      Store_io "shared draft directory could not be prepared")
   in
   let* _ = directory ~base_path in
   Ok ()
@@ -307,33 +349,37 @@ let load_history ~base_path artifact_id =
       file
       ~after:None
     |> Result.map_error (function
-      | Fs_compat.Owned_admission_failed _
+      | Fs_compat.Owned_admission_failed { role; error } ->
+        Journal_admission { role; error }
       | Owned_private_permissions_required _ ->
-        "shared draft path is not an owned regular file"
+        Store_io journal_admission_message
       | Owned_transaction_failed err ->
-        Fs_compat.private_jsonl_transaction_error_to_string err)
+        Journal_tx err)
   in
   if Fs_compat.Private_jsonl_cursor.is_missing snapshot.cursor then
     Ok (snapshot, None)
   else
-    let* history = Draft.fold_jsonl snapshot.bytes in
+    let* history =
+      Draft.fold_jsonl snapshot.bytes
+      |> Result.map_error (fun m -> Store_io m)
+    in
     let cur = Draft.current history in
     if String.equal cur.target.artifact_id artifact_id then
       Ok (snapshot, Some history)
-    else Error "draft filename identity mismatch"
+    else Error (Store_io "draft filename identity mismatch")
 
 type append_outcome =
   | Appended
   | Retry
   | Uncertain
-  | Failed of string
+  | Failed of Fs_compat.private_jsonl_transaction_error
 
 let rec classify_append_error = function
   | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _ -> Retry
   | Rewrite_published_durability_unknown _ -> Uncertain
   | Transaction_append_failed { rollback_failures = _ :: _; _ } -> Uncertain
   | Transaction_append_failed { rollback_failures = []; _ } as err ->
-    Failed (Fs_compat.private_jsonl_transaction_error_to_string err)
+    Failed err
   | Transaction_settlement_failed
       { primary = Transaction_succeeded (Cursor_succeeded _); _ } ->
     Uncertain
@@ -341,8 +387,7 @@ let rec classify_append_error = function
        { primary = Transaction_failed inner; _ } as settlement) ->
     (match classify_append_error inner with
      | Uncertain -> Uncertain
-     | Appended | Retry | Failed _ ->
-       Failed (Fs_compat.private_jsonl_transaction_error_to_string settlement))
+     | Appended | Retry | Failed _ -> Failed settlement)
   | (Transaction_settlement_failed
        { primary =
            Transaction_succeeded
@@ -359,7 +404,7 @@ let rec classify_append_error = function
     | Invalid_transaction_suffix
     | Private_jsonl_operation_failed _
     | Rewrite_stage_failed _) as err ->
-    Failed (Fs_compat.private_jsonl_transaction_error_to_string err)
+    Failed err
 
 let notify_draft_written ~base_path ~artifact_id =
   Dashboard_observation_commit.written
@@ -466,7 +511,7 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
     match existing_before_prepare with
     | Some history ->
       build_full_view (Draft.current history)
-      |> Result.map_error (fun m -> Open_unavailable m)
+      |> Result.map_error (fun m -> Open_unavailable (Store_io m))
     | None ->
       let initial_latest = latest_rev_of art base.revision in
       let* () =
@@ -489,7 +534,7 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
         match existing with
         | Some history ->
           build_full_view (Draft.current history)
-          |> Result.map_error (fun m -> Open_unavailable m)
+          |> Result.map_error (fun m -> Open_unavailable (Store_io m))
         | None ->
           let* latest_art, latest_pub, _ =
             Artifacts.read ~base_path ~id:artifact_id ~revision:None
@@ -504,12 +549,9 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
               |> Result.map_error (function
                 | Draft_block_markdown.Unsupported_markdown { line; structure } ->
                   Unsupported_markdown { line; structure }
-                | Draft_block_markdown.Invalid_body { line; error } ->
-                  Open_parse_error
-                    (Printf.sprintf "line %d: %s" line
-                       (Draft_block.body_error_to_string error))
-                | Draft_block_markdown.Invalid_utf8 ->
-                  Open_parse_error "published markdown is not valid UTF-8")
+                | (Draft_block_markdown.Invalid_body _
+                  | Draft_block_markdown.Invalid_utf8) as err ->
+                  Open_parse_error err)
             in
             let at = Types_core.now_iso () in
             let blocks = Draft.blocks_of_doc_nodes ~actor ~at nodes in
@@ -521,7 +563,7 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
             in
             let* view =
               build_full_view (Draft.current history)
-              |> Result.map_error (fun m -> Open_unavailable m)
+              |> Result.map_error (fun m -> Open_unavailable (Store_io m))
             in
             let* () =
               check_body_size view.content
@@ -531,7 +573,7 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
              | Appended -> Ok view
              | Retry -> attempt ()
              | Uncertain -> Error Open_commit_uncertain
-             | Failed msg -> Error (Open_unavailable msg))
+             | Failed err -> Error (Open_unavailable (Journal_tx err)))
       in
       attempt ())
 
@@ -582,7 +624,7 @@ let read
          | Some delta ->
            let* threads =
              project_threads draft
-             |> Result.map_error (fun m -> Read_unavailable m)
+             |> Result.map_error (fun m -> Read_unavailable (Store_io m))
            in
            Ok
              (Delta
@@ -596,13 +638,13 @@ let read
          | None ->
            let* view =
              build_full_view ?blocks draft
-             |> Result.map_error (fun m -> Read_unavailable m)
+             |> Result.map_error (fun m -> Read_unavailable (Store_io m))
            in
            Ok (Full view))
       | Some _ | None ->
         let* view =
           build_full_view ?blocks draft
-          |> Result.map_error (fun m -> Read_unavailable m)
+          |> Result.map_error (fun m -> Read_unavailable (Store_io m))
         in
         Ok (Full view))
 
@@ -617,18 +659,18 @@ let ensure_attachments_durable ~base_path ~actor ~actor_is_keeper attachments =
         if actor_is_keeper then
           match Attachment_store.can_keeper_read store ~keeper:actor ~id_or_sha256:id with
           | Error err ->
-            Error (`Unavailable (Attachment_store.get_error_to_string err))
+            Error (`Unavailable (Attachment_read err))
           | Ok false -> Error (`Invalid (Draft.Attachment_unreadable att))
           | Ok true ->
             (match Attachment_store.promote_to_durable store ~id with
              | Error err ->
-               Error (`Unavailable (Attachment_store.get_error_to_string err))
+               Error (`Unavailable (Attachment_read err))
              | Ok None -> Error (`Invalid (Draft.Attachment_unreadable att))
              | Ok (Some _) -> loop rest)
         else
           match Attachment_store.get_meta store ~id with
           | Error err ->
-            Error (`Unavailable (Attachment_store.get_error_to_string err))
+            Error (`Unavailable (Attachment_read err))
           | Ok None -> Error (`Invalid (Draft.Attachment_unreadable att))
           | Ok (Some meta) ->
             (match meta.Attachment_store.retention with
@@ -639,7 +681,9 @@ let ensure_attachments_durable ~base_path ~actor ~actor_is_keeper attachments =
     loop attachments
 
 let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
-  let unavailable diagnostic = Draft.Unavailable (Draft.Storage_failure diagnostic) in
+  let unavailable cause =
+    Draft.Unavailable (Draft.Storage_failure (store_unavailable_to_string cause))
+  in
   match valid_actor actor with
   | Error _ -> Draft.Unavailable Draft.Invalid_actor
   | Ok () ->
@@ -648,12 +692,12 @@ let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Dr
     else
       let run () =
         match directory ~base_path with
-        | Error msg -> unavailable msg
+        | Error cause -> unavailable cause
         | Ok None -> Draft.Unavailable Draft.Draft_missing
         | Ok (Some _) ->
           let rec attempt () =
             match load_history ~base_path save.target.artifact_id with
-            | Error msg -> unavailable msg
+            | Error cause -> unavailable cause
             | Ok (_, None) -> Draft.Unavailable Draft.Draft_missing
             | Ok (snapshot, Some history) ->
               let at = Types_core.now_iso () in
@@ -661,7 +705,7 @@ let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Dr
                | `Return res -> res
                | `Commit (entry, next_history, res) ->
                  (match Draft.render_markdown (Draft.current next_history) with
-                  | Error msg -> unavailable msg
+                  | Error msg -> unavailable (Store_io msg)
                   | Ok rendered ->
                     (match check_body_size ~max_bytes rendered with
                      | Error _ -> Draft.Unavailable Draft.Body_too_large
@@ -672,7 +716,7 @@ let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Dr
                             ~base_path ~actor ~actor_is_keeper atts
                         with
                         | Error (`Invalid inv) -> Draft.Invalid inv
-                        | Error (`Unavailable msg) -> unavailable msg
+                        | Error (`Unavailable cause) -> unavailable cause
                         | Ok () ->
                           (match
                              append_entry ~base_path
@@ -682,15 +726,15 @@ let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Dr
                            | Appended -> res
                            | Retry -> attempt ()
                            | Uncertain -> Draft.Commit_uncertain
-                           | Failed msg -> unavailable msg)))))
+                           | Failed err -> unavailable (Journal_tx err))))))
           in
           attempt ()
       in
       (try run () with
        | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | Sys_error msg -> unavailable msg
+       | Sys_error msg -> unavailable (Store_io msg)
        | Unix.Unix_error (err, op, _) ->
-         unavailable (op ^ ": " ^ Unix.error_message err))
+         unavailable (Store_io (op ^ ": " ^ Unix.error_message err)))
 
 let save = save_impl ~max_bytes:Tool_blob_store.max_served_bytes
 
@@ -745,7 +789,7 @@ let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : D
         | Some event ->
           let* view =
             build_full_view draft
-            |> Result.map_error (fun m -> Discuss_unavailable m)
+            |> Result.map_error (fun m -> Discuss_unavailable (Store_io m))
           in
           Ok { view; event; replayed = true }
         | None ->
@@ -797,9 +841,7 @@ let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : D
               let* parsed_bodies =
                 Draft_block_markdown.parse_flat ~is_keeper:keeper_pred new_source
                 |> Result.map_error (fun err ->
-                  Discuss_conflict
-                    ("accepted proposal produced invalid markdown: "
-                     ^ Draft_block_markdown.parse_error_to_string err))
+                  Discuss_proposal_parse_error err)
               in
               let* new_body =
                 match parsed_bodies with
@@ -818,7 +860,7 @@ let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : D
                 | Ok () -> Ok ()
                 | Error (`Invalid inv) ->
                   Error (Discuss_invalid (Draft.invalid_to_string inv))
-                | Error (`Unavailable msg) -> Error (Discuss_unavailable msg)
+                | Error (`Unavailable err) -> Error (Discuss_unavailable err)
               in
               Ok (Some { target_block with body = new_body }, [])
           in
@@ -829,7 +871,7 @@ let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : D
           in
           let* view =
             build_full_view (Draft.current next_history)
-            |> Result.map_error (fun m -> Discuss_unavailable m)
+            |> Result.map_error (fun m -> Discuss_unavailable (Store_io m))
           in
           let* () =
             check_body_size view.content
@@ -841,7 +883,7 @@ let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : D
            | Appended -> Ok { view; event; replayed = false }
            | Retry -> attempt ()
            | Uncertain -> Error Discuss_commit_uncertain
-           | Failed msg -> Error (Discuss_unavailable msg))
+           | Failed err -> Error (Discuss_unavailable (Journal_tx err)))
       in
       attempt ())
 
@@ -1029,9 +1071,9 @@ let publish_impl
   in
   try run () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | Sys_error msg -> Publish_unavailable msg
+  | Sys_error msg -> Publish_unavailable (Store_io msg)
   | Unix.Unix_error (err, op, _) ->
-    Publish_unavailable (op ^ ": " ^ Unix.error_message err)
+    Publish_unavailable (Store_io (op ^ ": " ^ Unix.error_message err))
 
 let publish
     ~base_path
@@ -1070,7 +1112,7 @@ type export_result =
   | Export_generation_changed of Artifact_draft.target
   | Export_refused of Document_renderer.refusal
   | Export_unavailable of Document_renderer.unavailable
-  | Export_store_unavailable of string
+  | Export_store_unavailable of store_unavailable
 
 let max_export_append_retries = 5
 
@@ -1138,7 +1180,7 @@ let load_durable_media ~store att_id =
   let id = Draft_block.Attachment_id.to_string att_id in
   match Attachment_store.get_meta store ~id with
   | Error err ->
-    Error (`Store_unavailable (Attachment_store.get_error_to_string err))
+    Error (`Store_unavailable (Attachment_read err))
   | Ok None ->
     Error (`Invalid (Printf.sprintf "referenced attachment %s not found" id))
   | Ok (Some meta) ->
@@ -1150,7 +1192,7 @@ let load_durable_media ~store att_id =
         | Attachment_store.Image ->
           (match Attachment_store.get_bytes store ~id with
            | Error err ->
-             Error (`Store_unavailable (Attachment_store.get_error_to_string err))
+             Error (`Store_unavailable (Attachment_read err))
            | Ok None ->
              Error (`Invalid (Printf.sprintf "referenced attachment %s bytes missing" id))
            | Ok (Some bytes) -> Ok (`Image (id, meta, bytes)))
@@ -1626,10 +1668,10 @@ let export_draft
                           with
                           | Error err ->
                             Export_store_unavailable
-                              (Attachment_store.put_error_to_string err)
+                              (Store_io (Attachment_store.put_error_to_string err))
                           | Ok meta ->
                             (match Draft_block.Attachment_id.of_string meta.id with
-                             | Error msg -> Export_store_unavailable msg
+                             | Error msg -> Export_store_unavailable (Store_io msg)
                              | Ok attachment_id ->
                                let rec record_exported_line
                                    attempts
@@ -1649,7 +1691,7 @@ let export_draft
                                        ~actor
                                        ~at
                                    with
-                                   | Error msg -> Export_store_unavailable msg
+                                   | Error msg -> Export_store_unavailable (Store_io msg)
                                    | Ok (entry, next_history) ->
                                      (match
                                         append_entry
@@ -1682,19 +1724,19 @@ let export_draft
                                          | Error msg -> Export_store_unavailable msg)
                                       | Retry ->
                                         Export_store_unavailable
-                                          "export ledger append contended after retries"
+                                          (Store_io "export ledger append contended after retries")
                                       | Uncertain ->
                                         Export_store_unavailable
-                                          "export ledger append outcome uncertain"
-                                      | Failed msg -> Export_store_unavailable msg)
+                                          (Store_io "export ledger append outcome uncertain")
+                                      | Failed err -> Export_store_unavailable (Journal_tx err))
                                in
                                record_exported_line 0 initial_snapshot initial_history)))))
   in
   try run () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | Sys_error msg -> Export_store_unavailable msg
+  | Sys_error msg -> Export_store_unavailable (Store_io msg)
   | Unix.Unix_error (err, op, _) ->
-    Export_store_unavailable (op ^ ": " ^ Unix.error_message err)
+    Export_store_unavailable (Store_io (op ^ ": " ^ Unix.error_message err))
 
 let validate_all_files ~base_path =
   let dir = root ~base_path in

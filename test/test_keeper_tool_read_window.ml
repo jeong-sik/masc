@@ -199,6 +199,9 @@ let test_wire_limit_means_lines () =
   in
   let raw = read ~config ~meta translated in
   if not (parse_ok raw) then Alcotest.failf "expected Read ok, got: %s" raw;
+  let visible_path = Filename.concat (Keeper_sandbox.container_root meta.name) "repos/masc/sample.ml" in
+  Alcotest.(check (option string)) "Read returns its path inside the Docker mount"
+    (Some visible_path) (parse_string "path" raw);
   Alcotest.(check (option int)) "returned_lines" (Some 200) (parse_int "returned_lines" raw);
   Alcotest.(check (option int)) "next_offset" (Some 201) (parse_int "next_offset" raw);
   Alcotest.(check bool) "truncated" true (parse_bool "truncated" raw);

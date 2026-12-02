@@ -29,3 +29,8 @@ val fs_write_mode_to_string : fs_write_mode -> string
 val valid_fs_write_mode_strings : string list
 
 val fs_guidance_text : Keeper_tool_filesystem_guidance.t -> string
+
+(** Absolute path in the Docker Keeper's mounted playground. Use the admitted
+    lexical components so a write reports the directory entry it changed. *)
+val docker_path_of_confined :
+  keeper_name:string -> Keeper_alerting_path.confined_path -> string

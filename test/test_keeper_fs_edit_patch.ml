@@ -833,6 +833,9 @@ let test_overwrite_unchanged_by_patch_addition () =
       ()
   in
   Alcotest.(check bool) "ok" true (parse_ok raw);
+  let visible_path = Filename.concat (Masc.Keeper_sandbox.container_root meta.name) "new.txt" in
+  Alcotest.(check (option string)) "Write returns its path inside the Docker mount"
+    (Some visible_path) (parse raw |> Json.member "path" |> Json.to_string_option);
   Alcotest.(check string) "overwrite wrote bytes"
     "fresh" (Fs_compat.load_file path)
 

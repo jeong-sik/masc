@@ -87,6 +87,7 @@ let handle_file_write_content_with_outcome
   (* Absent, non-string and unknown modes are all rejected; see
      [Keeper_tool_write_mode.of_args] for why there is no default. *)
   let mode_result = Keeper_tool_write_mode.of_args args in
+  let visible_path = docker_path_of_confined ~keeper_name:meta.name in
   let after_gate ~confined ~target ~input continue =
     Option.iter (fun hook -> hook ()) (Eio.Fiber.get before_write_authorization_key);
     if confined_write_is_keeper_playground ~config ~meta confined
@@ -116,7 +117,7 @@ let handle_file_write_content_with_outcome
                 ~approval_id
                 ~reason
                 ~audit_receipts
-                ~context:(`Assoc [ "path", `String target ])
+                ~context:(`Assoc [ "path", `String (visible_path confined) ])
                 ()))
       | Keeper_gate.Unavailable reason ->
         Ok
@@ -124,7 +125,7 @@ let handle_file_write_content_with_outcome
              { payload =
                  error_json
                    ~fields:
-                     [ "path", `String target
+                     [ "path", `String (visible_path confined)
                      ; "error", `String "gate_unavailable"
                      ; "gate_reason"
                      , `String (Keeper_gate.unavailable_reason_to_string reason)
@@ -144,11 +145,11 @@ let handle_file_write_content_with_outcome
              (Write_authorized
                 ( authorization
                 , Write_failed
-                    { payload = error_json ~fields:[ "path", `String target ] message
+                    { payload = error_json ~fields:[ "path", `String (visible_path confined) ] message
                     ; class_ = Tool_result.Runtime_failure
                     } )))
   in
-  let protect_write ~target f =
+  let protect_write ~confined ~target f =
     try f () with
     | Eio.Cancel.Cancelled
         (Fs_compat.Capability_write_cancelled (reason, cancellation)) as e ->
@@ -198,13 +199,13 @@ let handle_file_write_content_with_outcome
       Ok
         (Write_failed
            { payload =
-               error_json ~fields:[ "path", `String target ] (Printexc.to_string e)
+               error_json ~fields:[ "path", `String (visible_path confined) ] (Printexc.to_string e)
            ; class_ = Tool_result.Runtime_failure
            })
     | Invalid_argument e | Sys_error e ->
       Ok
         (Write_failed
-           { payload = error_json ~fields:[ "path", `String target ] e
+           { payload = error_json ~fields:[ "path", `String (visible_path confined) ] e
            ; class_ = Tool_result.Runtime_failure
            })
     | Unix.Unix_error (err, _, _) ->
@@ -212,7 +213,7 @@ let handle_file_write_content_with_outcome
         (Write_failed
            { payload =
                error_json
-                 ~fields:[ "path", `String target ]
+                 ~fields:[ "path", `String (visible_path confined) ]
                  (Unix.error_message err)
            ; class_ = Tool_result.Runtime_failure
            })
@@ -229,7 +230,7 @@ let handle_file_write_content_with_outcome
     in
     after_gate ~confined ~target ~input
     @@ fun () ->
-    protect_write ~target
+    protect_write ~confined ~target
     @@ fun () ->
     let finish_write_result result =
       match result with
@@ -242,7 +243,7 @@ let handle_file_write_content_with_outcome
       observe_capability_write_error ~keeper_name:meta.name ~target error;
       Ok
         (Write_failed
-           { payload = capability_write_error_payload ~target ~created_parents error
+           { payload = capability_write_error_payload ~target:(visible_path confined) ~created_parents error
            ; class_ = Tool_result.Runtime_failure
            })
     | Error (Content_write_directory { failed_commit; created_parents }) ->
@@ -259,7 +260,7 @@ let handle_file_write_content_with_outcome
         (Write_failed
            { payload =
                created_directory_commit_payload
-                 ~target
+                 ~target:(visible_path confined)
                  ~created_parents
                  failed_commit
            ; class_ = Tool_result.Runtime_failure
@@ -271,7 +272,7 @@ let handle_file_write_content_with_outcome
         outcome;
       Ok
         (Write_failed
-           { payload = append_write_outcome_payload ~target outcome
+           { payload = append_write_outcome_payload ~target:(visible_path confined) outcome
            ; class_ = Tool_result.Runtime_failure
            })
     | Ok () ->
@@ -291,7 +292,7 @@ let handle_file_write_content_with_outcome
            { payload =
                `Assoc
                      ([ "ok", `Bool true
-                      ; "path", `String target
+                      ; "path", `String (visible_path confined)
                       ; "mode", `String mode_label
                       ; "bytes_written", `Int (String.length (content ()))
                       ]
@@ -408,7 +409,7 @@ let handle_file_write_content_with_outcome
        | Error msg ->
          Keeper_tool_execution.failure
            ~class_:Tool_result.Runtime_failure
-           (error_json ~fields:[ "path", `String target ] msg))
+           (error_json ~fields:[ "path", `String (visible_path confined) ] msg))
   in
   let handle_append () =
     match
@@ -546,7 +547,7 @@ let handle_file_write_content_with_outcome
        | Error msg ->
          Keeper_tool_execution.failure
            ~class_:Tool_result.Runtime_failure
-           (error_json ~fields:[ "path", `String target ] msg))
+           (error_json ~fields:[ "path", `String (visible_path confined) ] msg))
   in
   if String.trim path = ""
   then
@@ -624,7 +625,7 @@ let handle_file_write_content_with_outcome
                 in
                 after_gate ~confined ~target ~input
                 @@ fun () ->
-                protect_write ~target
+                protect_write ~confined ~target
                 @@ fun () ->
                 let finish_write_result result =
                   match result with
@@ -642,7 +643,7 @@ let handle_file_write_content_with_outcome
                     (Write_failed
                        { payload =
                            capability_write_error_payload
-                             ~target
+                             ~target:(visible_path confined)
                              ~created_parents
                              error
                        ; class_ = Tool_result.Runtime_failure
@@ -662,7 +663,7 @@ let handle_file_write_content_with_outcome
                     (Write_failed
                        { payload =
                            created_directory_commit_payload
-                             ~target
+                             ~target:(visible_path confined)
                              ~created_parents
                              failed_commit
                        ; class_ = Tool_result.Runtime_failure
@@ -674,7 +675,7 @@ let handle_file_write_content_with_outcome
                     outcome;
                   Ok
                     (Write_failed
-                       { payload = append_write_outcome_payload ~target outcome
+                       { payload = append_write_outcome_payload ~target:(visible_path confined) outcome
                        ; class_ = Tool_result.Runtime_failure
                        })
                 | Ok () ->
@@ -708,7 +709,7 @@ let handle_file_write_content_with_outcome
                        { payload =
                            `Assoc
                                  ([ "ok", `Bool true
-                                  ; "path", `String target
+                                  ; "path", `String (visible_path confined)
                                   ; "mode", `String "patch"
                                   ; "changed", `Bool true
                                   ; "edit_snapshots", store_edit_snapshots ~config ~keeper_name:meta.name ~before ~after:updated
@@ -749,14 +750,14 @@ let handle_file_write_content_with_outcome
                 match Keeper_tool_patch.apply operation current with
                 | Error message ->
                   Ok (Write_failed
-                    { payload = error_json ~fields:[ "path", `String target ] message
+                    { payload = error_json ~fields:[ "path", `String (visible_path confined) ] message
                     ; class_ = Tool_result.Workflow_rejection })
                 | Ok application ->
                 if String.equal current application.updated then
                   Ok (Write_unchanged
                     { payload = `Assoc
                         ([ "ok", `Bool true; "changed", `Bool false
-                         ; "path", `String target; "mode", `String "patch"
+                         ; "path", `String (visible_path confined); "mode", `String "patch"
                          ; "occurrences", `Int application.occurrence_count
                          ; "replace_all", `Bool replace_all
                          ; "bytes_written", `Int 0 ] @ via_field)
@@ -794,7 +795,7 @@ let handle_file_write_content_with_outcome
                   (Write_failed
                      { payload =
                          error_json
-                           ~fields:[ "path", `String target ]
+                           ~fields:[ "path", `String (visible_path confined) ]
                            (fs_guidance_text Patch_target_missing)
                      ; class_ = Tool_result.Workflow_rejection
                      })
@@ -877,7 +878,7 @@ let handle_file_write_content_with_outcome
                | Error msg ->
                  Keeper_tool_execution.failure
                    ~class_:Tool_result.Runtime_failure
-                   (error_json ~fields:[ "path", `String target ] msg))))
+                   (error_json ~fields:[ "path", `String (visible_path confined) ] msg))))
     | Ok Overwrite ->
       handle_atomic_content_write
         ~mode:Overwrite

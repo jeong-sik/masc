@@ -73,8 +73,8 @@ let available_cwd_hint ~config ~meta =
   let root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
   match Keeper_playground_checkouts.discover ~root with
   | Ok (Keeper_playground_checkouts.Complete []) ->
-    " no repository is materialized for this keeper yet, so the workspace root \
-     is the only cwd that exists"
+    " no repository is materialized for this keeper yet. Omit cwd to use the \
+     playground root, or name an existing directory under it."
   | Ok (Keeper_playground_checkouts.Complete checkouts) ->
     Printf.sprintf
       " available cwds: %s"
@@ -111,18 +111,18 @@ let resolve_read_file_cwd ~(config : Workspace.config) ~(meta : keeper_meta) ~cw
   | Some raw_cwd ->
     (* The same resolver names the cwd of Read, Grep and Execute:
        [Keeper_tool_shared_runtime.host_path_of_keeper_visible_path]. *)
-    let* cwd = resolve_keeper_read_path ~config ~meta ~raw_path:raw_cwd in
+    let* host_cwd = resolve_keeper_read_path ~config ~meta ~raw_path:raw_cwd in
     let cwd_refusal reason = Error (Keeper_alerting_path.caller_refusal reason) in
     (* The hint scans the host playground, so it is only offered where the
        host holds the tree. *)
-    (match cwd_existence ~meta cwd with
-     | Endpoint_decides | Host_directory -> Ok cwd
+    (match cwd_existence ~meta host_cwd with
+     | Endpoint_decides | Host_directory -> Ok host_cwd
      | Host_file ->
-       cwd_refusal (Keeper_alerting_path.Cwd_is_file { cwd })
+       cwd_refusal (Keeper_alerting_path.Cwd_is_file { cwd = raw_cwd })
      | Host_missing ->
        cwd_refusal
          (Keeper_alerting_path.Missing_cwd
-            { cwd; read_hint = Some (available_cwd_hint ~config ~meta) }))
+            { cwd = raw_cwd; read_hint = Some (available_cwd_hint ~config ~meta) }))
 ;;
 
 (* What a Read names. A remote keeper's file is either a name in its own
@@ -282,15 +282,15 @@ let handle_read_file
       (error_json refusal.message)
   | Ok (window, read_target) ->
     let target = read_file_target_path read_target in
-    (* An endpoint lane names the file the way the Keeper's own commands
-       reach it: the SSH endpoint's path or the microVM guest's. *)
-    let visible_target = match read_authority, meta.sandbox_profile with
-      | Some authority, (Remote_ssh | Micro_vm) ->
+    let visible_target = match meta.sandbox_profile, read_target, read_authority with
+      | Docker, Keeper_tree_file confined, _ ->
+        Ok (docker_path_of_confined ~keeper_name:meta.name confined)
+      | (Remote_ssh | Micro_vm), _, Some authority ->
         Keeper_sandbox_read_backend.container_path_of_host_with_authority
           ~read_authority:authority ~config ~meta ~host_path:target
-      | None, Micro_vm ->
+      | Micro_vm, _, None | Docker, Declared_endpoint_file _, _ ->
         Keeper_sandbox_read_backend.container_path_of_host ~config ~meta ~host_path:target
-      | Some _, Docker | None, (Docker | Remote_ssh) -> Ok target in
+      | Remote_ssh, _, None -> Ok target in
     (match visible_target with
      | Error detail -> Keeper_tool_execution.failure
          ~class_:Tool_result.Dependency_unavailable (error_json detail)
@@ -310,7 +310,7 @@ let handle_read_file
           ; payload =
               error_json
                 ~fields:
-                  [ "path", `String target
+                  [ "path", `String visible_target
                   ; "offset", `Int window.start_line
                   ]
                 (fs_guidance_text
@@ -349,13 +349,13 @@ let handle_read_file
     let refused failure_class message =
       Read_refused
         { failure_class
-        ; payload = error_json ~fields:[ "path", `String target ] message
+        ; payload = error_json ~fields:[ "path", `String visible_target ] message
         }
     in
     let missing_file error =
       Read_refused
         { failure_class = Tool_result.Policy_rejection
-        ; payload = missing_file_error_json ~cwd ~raw_path:(Some path) ~target ~error
+        ; payload = missing_file_error_json ~cwd ~raw_path:(Some path) ~target:visible_target ~error
         }
     in
     let run_read () =

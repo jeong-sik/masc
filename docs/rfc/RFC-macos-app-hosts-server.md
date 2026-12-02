@@ -13,6 +13,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - 상태: 초안.
 - 계기: 2026-12-02 운영자가 "macOS 버전 안에서 서버도 같이 도는가", "사용자라면 무엇이 편할까"를 물었다. `.app` 하나를 열면 서버가 뒤에서 뜨고 메뉴 막대에 상태가 보이는 모양을 제안했다. 운영자는 이 일을 macOS 대화 앱 다음 차례로 정했다(RFC-native-keeper-chat-clients §3).
 - 근거 기준: 코드는 `origin/main` `666a56dd` 에서 읽었다. Apple 문서는 2026-12-03 에 읽었다. release 크기는 v0.83.25 자산 목록(`gh release view`)이다.
+- 운영자 결정(2026-12-03): 앱의 최소판은 macOS 26 이다. HTTPS 는 켠다(D9).
 - 측정: 2026-12-03 04:00 KST, 이 Mac 의 scratchpad 에서 masc 0.83.26 로컬 빌드(`b1c54de7`)로 쟀다. 운영 서버와 다른 base path·port 를 썼고, `env -i` 로 셸 환경 변수를 뺐다. 부하 평균은 약 200 이었다. 스크립트는 PR 본문에 적는다.
 - 표시: **[사실]** 코드·문서·데이터에서 확인한 것, **[제안]** 이 RFC 가 내놓는 것, **[확인 필요]** 모르는 것.
 
@@ -20,7 +21,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 
 - 지금 macOS 사용자는 터미널에서 `install.sh` 를 돌린다. 마지막 단계의 `masc setup` 이 모델·sandbox 를 확인하고 서버를 띄운다. 로그인할 때 서버를 다시 띄우는 장치는 어느 설치 경로도 놓지 않는다.
 - 이 RFC 는 규칙 하나를 세운다. **앱은 서버에 관한 판단을 스스로 하지 않고 masc CLI 를 부른다.** 앱은 CLI 의 답을 보여 주고, 사용자가 고른 것을 CLI 에 넘긴다.
-- 규칙에서 결정 여덟이 나온다.
+- 규칙에서 결정 아홉이 나온다.
   - D1. 앱은 서버 실행 파일을 싣지 않는다. 앱과 같은 tag 를 `install.sh` 로 설치하고, base path 와 prefix 를 언제나 넘긴다.
   - D2. 앱은 `masc setup-server` 로 workspace 의 주인을 읽고, 그 답대로 붙거나 띄운다.
   - D3. 서버는 `masc restart` 가 띄운다. 이 길은 모델·sandbox 를 묻지 않는다. 서버는 앱의 자식이 아니다.
@@ -29,6 +30,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
   - D6. 업데이트는 더 새로운 tag 만 설치하고, 다시 시작은 사용자가 고른다.
   - D7. 모델과 sandbox 는 서버가 뜬 뒤에 고른다. 앱이 띄운 서버에는 셸의 환경 변수가 없다.
   - D8. 로그인할 때 시작(`SMAppService`)은 첫 버전에 넣지 않는다.
+  - D9. HTTPS 는 켠다. 같은 Mac 의 두 번째 서버는 다른 HTTPS port 를 쓴다.
 - 하지 않는 것: 앱 안에서 서버 코드를 돌리기, 설치·진단 판단을 Swift 로 다시 쓰기, 다른 Mac 배포용 서명(§3).
 
 ## 1. 지금 동작
@@ -49,7 +51,9 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - **[사실]** 서버는 시작하기 전에 base path 의 lease 파일을 kernel `lockf` 로 잡는다(`lib/server/server_startup_takeover.ml:377-387`, `:1049-1067`). 두 번째 `masc start` 는 "Base path … is locked" 를 남기고 끝난다(`:414`). 프로세스가 끝나면 lease 도 풀린다.
 - **[사실]** `masc setup-server` 는 아무것도 바꾸지 않고 주인을 알린다. 답은 여섯이다. `free`, `same_workspace`, `same_workspace_on_another_port`, `account_server`, `owner_unannounced`, `unknown_server`(`bin/masc_cli_owner_upgrade.ml:105-113`). `unknown_server` 에는 비어 있는 port 를 `suggested_port` 로 붙인다(`:115-117`). 주인을 읽지 못하면 `masc.setup_server_unread.v1` 을 내고 exit 1 로 끝난다(`:74`, `:96`).
 - **[사실]** `owner_unannounced` 는 원인이 다섯이다. 시작하는 중, 끝나는 중, 다른 port, 127.0.0.1 로 닿지 않는 주소, port 를 알리지 않는 옛 MASC 다(`lib/server/server_upgrade_preparation.ml:143-154`). 이 중 시작하는 중만 기다리면 풀린다.
-- **[사실]** 같은 Mac 에 서버가 둘 뜨면, 두 번째 서버는 HTTPS port 8938 을 잡지 못한다. `https_listener.status` 가 `bind_failed`(EADDRINUSE)였고 HTTP 는 그대로 답했다(측정). HTTPS port 는 `MASC_HTTPS_PORT` 로 바꾸고 `0` 이면 끈다(`lib/config/env_config_runtime.ml:255-272`).
+- **[사실]** 서버는 평문 8935 와 TLS 8938 두 listener 로 같은 route 를 연다. 브라우저는 TLS 위에서만 HTTP/2 를 쓴다. 그래서 dashboard 는 8938 에서만 SSE 여러 개를 한 연결로 묶는다. 평문에서는 origin 마다 연결 6개라는 HTTP/1.1 한도를 받는다(`docs/guides/https-and-http2.md:3-13`). Cloudflare Tunnel 도 HTTPS 로만 HTTP/2 origin 에 붙는다(`:55-71`).
+- **[사실]** 인증서 파일을 주지 않으면 서버는 `<base>/.masc/tls/` 에 자체 서명 쌍을 만든다(`docs/guides/https-and-http2.md:27-38`). 브라우저는 이 인증서에 경고를 띄운다(`:40`).
+- **[사실]** 같은 Mac 에 서버가 둘 뜨면, 두 번째 서버는 HTTPS port 8938 을 잡지 못한다. `https_listener.status` 가 `bind_failed`(EADDRINUSE)였고 HTTP 는 그대로 답했다(측정). HTTPS port 는 `runtime.toml` 의 `transport.https_port` 나 `MASC_HTTPS_PORT` 로 정하고, 기동할 때 한 번 읽는다(`lib/config/env_config_runtime.ml:255-272`, `lib/config/keeper_runtime_setting_registry.ml:684-688`). `masc config set KEY=VALUE` 가 `runtime.toml` 의 key 를 쓴다(`bin/main_eio.ml:2532-2560`).
 - **[사실]** 기본 주소는 `127.0.0.1:8935` 다(`lib/config/masc_network_defaults.ml:44`). base path 는 `--base-path`, `MASC_BASE_PATH`, 지금 폴더의 `.masc/config`, 기록해 둔 기본값 순으로 정한다(`lib/config/workspace_root.mli:3-11`).
 
 ### 1.3 띄우기, 준비, 상태
@@ -134,7 +138,8 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 
 - `MenuBarExtra` 하나에 다음을 둔다.
   - 상태: `/health/live` 와 `/health/ready` 의 HTTP 코드, 서버 판은 `setup-server` 의 `server_version`(§1.2, §1.3). 인증이 필요 없다. `/health` 본문은 누가 묻는지에 따라 모양이 달라서(§1.3) 읽지 않는다.
-  - 동작: 대화 창 열기, dashboard 열기(`http://127.0.0.1:<port>/`), 서버 시작·다시 시작, 서버 로그 열기(`<base>/.masc/logs/`).
+  - 동작: 대화 창 열기, dashboard 열기, 서버 시작·다시 시작, 서버 로그 열기(`<base>/.masc/logs/`).
+  - dashboard 는 HTTPS port 로 연다. HTTP/2 를 받기 위해서다(§1.2). 브라우저의 자체 서명 경고를 피하려면, 앱이 자기 창(`WKWebView`)에서 열고 그 workspace 의 `<base>/.masc/tls/server.crt` 만 믿는다. **[확인 필요]** `WKWebView` 가 이 방식으로 HTTP/2 와 SSE 를 문제 없이 쓰는지.
 - `/health/ready` 는 앱이 앞에 있을 때 몇 초마다 묻는다. 닿지 않으면 `setup-server` 로 다시 판단한다.
 
 ### D6. 업데이트
@@ -159,6 +164,13 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
   - ad-hoc 서명으로 등록되는지 문서에 없다(§1.5).
   - `KeepAlive` 와 lease 가 만나면, lease 를 못 잡고 끝난 서버를 launchd 가 계속 다시 띄울 수 있다. 코드에서 추정한 것이고 재지 않았다.
 - 재는 법: 시험용 앱 하나를 ad-hoc 서명해서 agent 를 등록하고 상태를 본다. 이 Mac 의 로그인 항목을 바꾸므로 운영자 승인을 받고 한다.
+
+### D9. HTTPS 는 켠다
+
+- 서버가 하나인 Mac 에서는 기본값(8938)을 그대로 쓴다. 앱은 HTTPS 를 끄지 않는다. 끄면 dashboard 가 HTTP/1.1 연결 한도를 받는다(§1.2).
+- 같은 Mac 에 다른 workspace 의 서버가 8938 을 쥐고 있으면, 앱이 띄운 서버의 HTTPS 는 `bind_failed` 로 남는다(§1.2). 앱은 시작 뒤 `/health` 의 `https_listener.status` 를 읽는다. 앱의 Worker 토큰은 전체 본문을 읽는다(§1.3).
+- `bind_failed` 이면 앱은 이를 알리고, 사용자가 고를 때 `masc config set --base-path <b> transport.https_port=<p>` 를 쓴 뒤 `masc restart` 한다. port 를 `runtime.toml` 에 적으므로 터미널에서 다시 띄워도 같은 port 를 쓴다.
+- **[확인 필요]** 빈 HTTPS port 를 누가 고르는지. `setup-server` 는 HTTP port 에만 `suggested_port` 를 준다(§1.2). CLI 가 HTTPS port 도 골라 주게 할지, 앱이 정해진 범위에서 고를지.
 
 ## 3. 하지 않는 것
 
@@ -187,7 +199,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 
 - **Q1. ad-hoc 서명과 `SMAppService`.** D8 의 측정 결과로 정한다.
 - **Q2. 기다리는 동안 보일 것.** `restart` 와 `setup` 은 사람이 읽는 글만 낸다. 앱이 단계를 보이려면 기계가 읽는 진행 출력이 필요한지.
-- **Q3. 최소 macOS.** runtime 묶음은 14.0 이라 적고(`scripts/package-macos-runtime.py:350`), 설치 문서는 15 이상이라 한다(`docs/INSTALL.md:74`). Apple Container 는 26 이상이다(`:110`). 앱의 최소판은 둘 중 하나로 맞춘다.
+- **Q3. 최소 macOS — 정함(2026-12-03): macOS 26.** Apple Container 의 최소판(`docs/INSTALL.md:110`)과 같다. runtime 묶음이 적은 14.0(`scripts/package-macos-runtime.py:350`)과 설치 문서의 15(`docs/INSTALL.md:74`)는 CLI 설치에 그대로 둔다.
 - **Q4. 첫 실행 base path 와 기본 기록.** 터미널 설치처럼 `~/MASC` 를 권할지(`docs/INSTALL.md:61`). 앱이 고른 workspace 를 기본으로 기록해 터미널 `masc` 도 찾게 할지(§1.1).
 - **Q5. 계정 서버.** `account_server` 인 workspace 에 앱이 Worker 토큰으로 붙어도 되는지.
-- **Q6. 한 Mac 에 서버 둘.** 앱이 운영자의 서버와 다른 workspace 를 띄우면 HTTPS port 가 부딪힌다(§1.2). 앱이 띄우는 서버는 `MASC_HTTPS_PORT=0` 으로 HTTPS 를 끌지, 다른 port 를 고를지.
+- **Q6. 한 Mac 에 서버 둘 — 정함(2026-12-03): HTTPS 는 켠다.** 두 번째 서버는 다른 HTTPS port 를 쓴다(D9). 남은 것은 빈 port 를 누가 고르는지다.

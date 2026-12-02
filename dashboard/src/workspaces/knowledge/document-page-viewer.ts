@@ -11,12 +11,15 @@
  */
 
 import { html } from 'htm/preact'
-import type { RefObject } from 'preact'
+import type { ComponentType, RefObject } from 'preact'
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import './document-page-viewer.css'
+import type { DraftImportResult } from '../../api/artifact-drafts'
 import {
   DOCUMENT_RENDERER_MISSING_MESSAGE,
   DOCUMENT_RENDERER_SETUP_COMMAND,
+  documentFormatOfFilename,
+  documentFormatOfMime,
   downloadAttachment,
   downloadDocumentRenditionPdf,
   fetchDocumentPageBlob,
@@ -33,13 +36,23 @@ import {
   formatAttachmentBytes,
 } from '../../components/attachments/validation'
 import { DocumentAttachmentCopyButtons, documentAttachmentMeta } from '../../components/attachments/document-attachment-controls'
-import { sessionEpoch } from '../../core/auth'
+import {
+  authSession,
+  canUseSingleUserTokenAdmin,
+  isReadingSharedSource,
+  isSingleUserMember,
+  sessionEpoch,
+} from '../../core/auth'
+import { navigate } from '../../routes/router'
+import { pushShellToast } from '../../shell/shell-state'
 import {
   DocumentPageViewerHost,
   activeDocumentViewer,
   closeDocumentPageViewer,
   openDocumentPageViewer,
 } from './document-page-viewer-state'
+import type { HwpEditorModalProps, HwpEditorOriginContext } from './hwp-editor-modal'
+import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
 
 export {
   DocumentPageViewerHost,
@@ -316,6 +329,10 @@ function SetupCommandBox({ command }: SetupCommandBoxProps) {
 export interface DocumentPreviewCardProps {
   readonly attachment: AttachmentRef
   readonly onOpenViewer?: (attachment: AttachmentRef) => void
+  readonly onImportedDraft?: (result: Extract<DraftImportResult, { readonly status: 'imported' }>) => void
+  readonly originContext?: HwpEditorOriginContext
+  readonly onHwpSaved?: (saved: AttachmentRef, caption: string) => void
+  readonly hwpStudioUrl?: string
   readonly fetchImpl?: typeof fetch
 }
 
@@ -325,22 +342,70 @@ type CardRenditionState =
   | { readonly kind: 'outcome'; readonly outcome: DocumentRenditionOutcome }
   | { readonly kind: 'error'; readonly message: string }
 
+type CardImportNotice =
+  | null
+  | { readonly kind: 'image_missing'; readonly message: string; readonly setupCommand: string }
+  | { readonly kind: 'error'; readonly message: string }
+
+function defaultImportTitleForAttachment(attachment: AttachmentRef): string | undefined {
+  const raw = attachment.filename?.trim()
+  if (!raw) return undefined
+  const dot = raw.lastIndexOf('.')
+  const stem = dot > 0 ? raw.slice(0, dot).trim() : raw
+  return stem || raw
+}
+
 export function DocumentPreviewCard({
   attachment,
   onOpenViewer,
+  onImportedDraft,
+  originContext,
+  onHwpSaved,
+  hwpStudioUrl,
   fetchImpl,
 }: DocumentPreviewCardProps) {
+  const session = authSession.value
+  const sharedReadOnly = isReadingSharedSource(session)
+  const canImportToDraft = canUseSingleUserTokenAdmin(session) && !sharedReadOnly
+  const docFormat = documentFormatOfMime(attachment.mime_type) ?? documentFormatOfFilename(attachment.filename)
+  const isHwpEditable = (docFormat === 'hwp' || docFormat === 'hwpx') && isSingleUserMember(session) && !sharedReadOnly
+
   const [hostRef, inView] = useInViewOnce<HTMLElement>()
-  const [state, setState] = useState<CardRenditionState>(() => (inView ? { kind: 'loading' } : { kind: 'idle' }))
+  const [state, setState] = useState<CardRenditionState>(() =>
+    !isReadingSharedSource(authSession.peek()) && inView ? { kind: 'loading' } : { kind: 'idle' },
+  )
   const [thumbUrl, setThumbUrl] = useState<string | null>(null)
   const [reloadSeq, setReloadSeq] = useState(0)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [downloadingOrig, setDownloadingOrig] = useState(false)
+  const [importingDraft, setImportingDraft] = useState(false)
+  const [importNotice, setImportNotice] = useState<CardImportNotice>(null)
+  const [hwpEditorOpen, setHwpEditorOpen] = useState(false)
+  const [hwpEditorLoading, setHwpEditorLoading] = useState(false)
+  const [hwpEditorError, setHwpEditorError] = useState<string | null>(null)
+  const [hwpStudioNotice, setHwpStudioNotice] = useState<{ readonly title: string; readonly detail: string } | null>(null)
+  const [resolvedHwpStudioUrl, setResolvedHwpStudioUrl] = useState<string | null>(null)
+  const [HwpModalComp, setHwpModalComp] = useState<ComponentType<HwpEditorModalProps> | null>(null)
   const [epoch, setEpoch] = useState(() => sessionEpoch.peek())
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => sessionEpoch.subscribe((next) => setEpoch(next)), [])
+
   useEffect(() => {
-    if (!inView) {
+    if (!isHwpEditable && hwpEditorOpen) {
+      setHwpEditorOpen(false)
+    }
+  }, [isHwpEditable, hwpEditorOpen])
+
+  useEffect(() => {
+    if (sharedReadOnly || !inView) {
       setState({ kind: 'idle' })
       setThumbUrl((prev) => {
         safeRevokeObjectUrl(prev)
@@ -387,35 +452,125 @@ export function DocumentPreviewCard({
       controller.abort()
       safeRevokeObjectUrl(activeThumbUrl)
     }
-  }, [attachment.attachment_id, attachment.url, inView, epoch, reloadSeq, fetchImpl])
+  }, [attachment.attachment_id, attachment.url, inView, epoch, reloadSeq, fetchImpl, sharedReadOnly])
 
   const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
   const displayName = attachment.filename?.trim() || attachment.attachment_id
 
   const handleOpen = useCallback(() => {
+    if (sharedReadOnly) return
     if (onOpenViewer) onOpenViewer(attachment)
     else openDocumentPageViewer(attachment)
-  }, [attachment, onOpenViewer])
+  }, [attachment, onOpenViewer, sharedReadOnly])
 
   const handleDownloadOriginal = useCallback(() => {
     setDownloadError(null)
     setDownloadingOrig(true)
     void downloadAttachment(attachment, { fetchImpl }).then((res) => {
+      if (!mountedRef.current) return
       setDownloadingOrig(false)
       if (!res.ok) setDownloadError(res.error.message)
     })
   }, [attachment, fetchImpl])
 
-  const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
+  const handleImportToDraft = useCallback(async () => {
+    const curSession = authSession.peek()
+    if (!canUseSingleUserTokenAdmin(curSession) || isReadingSharedSource(curSession) || importingDraft) {
+      return
+    }
+    setImportingDraft(true)
+    setImportNotice(null)
+    try {
+      const { importDocumentToArtifactDraft } = await import('../../api/artifact-drafts')
+      const res = await importDocumentToArtifactDraft(
+        {
+          attachment_id: attachment.attachment_id || attachment.id,
+          title: defaultImportTitleForAttachment(attachment),
+        },
+        { fetchImpl },
+      )
+      if (!mountedRef.current) return
+      if (!res.ok) {
+        setImportNotice({ kind: 'error', message: res.error.message })
+        pushShellToast(res.error.message, 'error')
+        return
+      }
+      const outcome = res.value
+      switch (outcome.status) {
+        case 'imported':
+          pushShellToast(`「${outcome.artifact.title}」 초안으로 가져왔습니다.`, 'success')
+          if (onImportedDraft) {
+            onImportedDraft(outcome)
+          } else {
+            navigate(`/knowledge/artifacts/${encodeURIComponent(outcome.artifact.id)}?open_draft=1`)
+          }
+          break
+        case 'image_missing':
+          setImportNotice({
+            kind: 'image_missing',
+            message: outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE,
+            setupCommand: outcome.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND,
+          })
+          pushShellToast(outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE, 'warning')
+          break
+        case 'attachment_not_found':
+        case 'unsupported_import_format':
+        case 'empty_document':
+        case 'document_refused':
+        case 'renderer_unavailable':
+          setImportNotice({ kind: 'error', message: outcome.message })
+          pushShellToast(outcome.message, 'error')
+          break
+      }
+    } finally {
+      if (mountedRef.current) setImportingDraft(false)
+    }
+  }, [attachment, fetchImpl, importingDraft, onImportedDraft])
+
+  const handleOpenHwpEditor = useCallback(() => {
+    const curSession = authSession.peek()
+    if (!isSingleUserMember(curSession) || isReadingSharedSource(curSession)) return
+    const resolution = resolveSameOriginHwpStudioUrl(hwpStudioUrl)
+    if (resolution.kind !== 'same_origin') {
+      setHwpEditorOpen(false)
+      setHwpEditorError(null)
+      setHwpStudioNotice(describeHwpStudioUrlRejection(resolution))
+      return
+    }
+    setHwpStudioNotice(null)
+    setHwpEditorError(null)
+    setResolvedHwpStudioUrl(resolution.studioUrl)
+    if (HwpModalComp) {
+      setHwpEditorOpen(true)
+      return
+    }
+    setHwpEditorLoading(true)
+    void import('./hwp-editor-modal')
+      .then((mod) => {
+        if (!mountedRef.current) return
+        setHwpModalComp(() => mod.HwpEditorModal)
+        setHwpEditorLoading(false)
+        setHwpEditorOpen(true)
+      })
+      .catch((cause) => {
+        if (!mountedRef.current) return
+        setHwpEditorLoading(false)
+        setHwpEditorError(
+          cause instanceof Error ? cause.message : 'HWP 편집기 모듈을 불러오지 못했습니다.',
+        )
+      })
+  }, [HwpModalComp, hwpStudioUrl])
+
+  const rendered = !sharedReadOnly && state.kind === 'outcome' && state.outcome.status === 'rendered'
     ? state.outcome.rendition
     : null
-  const refused = state.kind === 'outcome' && state.outcome.status === 'refused'
+  const refused = !sharedReadOnly && state.kind === 'outcome' && state.outcome.status === 'refused'
     ? state.outcome.refusal
     : null
-  const unavailable = state.kind === 'outcome' && state.outcome.status === 'unavailable'
+  const unavailable = !sharedReadOnly && state.kind === 'outcome' && state.outcome.status === 'unavailable'
     ? state.outcome.unavailable
     : null
-  const canOpenViewer = rendered !== null || state.kind === 'idle'
+  const canOpenViewer = !sharedReadOnly && (rendered !== null || state.kind === 'idle')
 
   return html`
     <article
@@ -423,18 +578,19 @@ export function DocumentPreviewCard({
       class="dpv-card"
       data-testid="document-preview-card"
       data-attachment-id=${attachment.attachment_id}
+      data-shared-readonly=${sharedReadOnly ? 'true' : undefined}
     >
       <div class="dpv-card-main">
         <button
           type="button"
           class="dpv-card-thumb-btn"
-          aria-label=${`${displayName} 페이지 보기`}
+          aria-label=${sharedReadOnly ? `${displayName} 공유 소스 읽기 전용 문서` : `${displayName} 페이지 보기`}
           disabled=${!canOpenViewer}
           onClick=${handleOpen}
         >
           ${thumbUrl
             ? html`<img class="dpv-card-thumb-img" src=${thumbUrl} alt=${`${displayName} 1쪽 미리보기`} />`
-            : html`<span>${state.kind === 'loading' ? '…' : badge}</span>`}
+            : html`<span>${!sharedReadOnly && state.kind === 'loading' ? '…' : badge}</span>`}
         </button>
 
         <div class="dpv-card-body">
@@ -445,15 +601,38 @@ export function DocumentPreviewCard({
 
           <div class="dpv-card-meta">
             <span>${documentAttachmentMeta(attachment)}</span>
+            ${sharedReadOnly && html`<span data-testid="dpv-shared-readonly-note">공유 소스 · 읽기 전용</span>`}
             ${rendered && html`<span>${rendered.page_count}쪽</span>`}
-            ${state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
-            ${state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
+            ${!sharedReadOnly && state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
+            ${!sharedReadOnly && state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
           </div>
 
           <div class="dpv-card-actions">
             ${canOpenViewer && html`
               <button type="button" class="dpv-btn dpv-btn--primary" onClick=${handleOpen}>
                 페이지 보기
+              </button>
+            `}
+            ${canImportToDraft && html`
+              <button
+                type="button"
+                class="dpv-btn"
+                data-testid="dpv-import-draft-btn"
+                disabled=${importingDraft}
+                onClick=${() => void handleImportToDraft()}
+              >
+                ${importingDraft ? '가져오는 중…' : '초안으로 가져오기'}
+              </button>
+            `}
+            ${isHwpEditable && html`
+              <button
+                type="button"
+                class="dpv-btn"
+                data-testid="dpv-edit-hwp-btn"
+                disabled=${hwpEditorLoading}
+                onClick=${handleOpenHwpEditor}
+              >
+                ${hwpEditorLoading ? '편집기 불러오는 중…' : 'HWP 편집'}
               </button>
             `}
             <button
@@ -465,7 +644,7 @@ export function DocumentPreviewCard({
               ${downloadingOrig ? '다운로드 중…' : '원본 다운로드'}
             </button>
             <${DocumentAttachmentCopyButtons} attachment=${attachment} buttonClass="dpv-btn" />
-            ${(state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
+            ${!sharedReadOnly && (state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
               <button
                 type="button"
                 class="dpv-btn"
@@ -500,10 +679,37 @@ export function DocumentPreviewCard({
         </div>
       `}
 
-      ${state.kind === 'error' && html`
+      ${!sharedReadOnly && state.kind === 'error' && html`
         <div class="dpv-banner dpv-banner--err" role="alert">
           <div class="dpv-banner-title">문서 변환 상태를 불러오지 못했습니다</div>
           <div class="dpv-banner-detail">${state.message}</div>
+        </div>
+      `}
+
+      ${importNotice && importNotice.kind === 'image_missing' && html`
+        <div class="dpv-banner dpv-banner--warn" role="status" data-testid="dpv-import-error">
+          <div class="dpv-banner-title">${importNotice.message}</div>
+          <${SetupCommandBox} command=${importNotice.setupCommand} />
+        </div>
+      `}
+
+      ${importNotice && importNotice.kind === 'error' && html`
+        <div class="dpv-banner dpv-banner--err" role="alert" data-testid="dpv-import-error">
+          <div class="dpv-banner-title">초안으로 가져오지 못했습니다</div>
+          <div class="dpv-banner-detail">${importNotice.message}</div>
+        </div>
+      `}
+
+      ${hwpStudioNotice && html`
+        <div class="dpv-banner dpv-banner--warn" role="status" data-testid="hwp-studio-unconfigured-notice">
+          <div class="dpv-banner-title">${hwpStudioNotice.title}</div>
+          <div class="dpv-banner-detail">${hwpStudioNotice.detail}</div>
+        </div>
+      `}
+
+      ${hwpEditorError && html`
+        <div class="dpv-banner dpv-banner--err" role="alert" data-testid="dpv-hwp-editor-error">
+          <div class="dpv-banner-detail">${hwpEditorError}</div>
         </div>
       `}
 
@@ -511,6 +717,17 @@ export function DocumentPreviewCard({
         <div class="dpv-banner dpv-banner--err" role="alert">
           <div class="dpv-banner-detail">${downloadError}</div>
         </div>
+      `}
+
+      ${hwpEditorOpen && HwpModalComp && isHwpEditable && resolvedHwpStudioUrl && html`
+        <${HwpModalComp}
+          attachment=${attachment}
+          originContext=${originContext}
+          onSaved=${onHwpSaved}
+          studioUrl=${resolvedHwpStudioUrl}
+          fetchImpl=${fetchImpl}
+          onClose=${() => setHwpEditorOpen(false)}
+        />
       `}
     </article>
   `
@@ -655,7 +872,10 @@ export function DocumentPageViewerModal({
   onClose,
   fetchImpl,
 }: DocumentPageViewerModalProps) {
-  const [state, setState] = useState<CardRenditionState>({ kind: 'loading' })
+  const sharedReadOnly = isReadingSharedSource(authSession.value)
+  const [state, setState] = useState<CardRenditionState>(() =>
+    isReadingSharedSource(authSession.peek()) ? { kind: 'idle' } : { kind: 'loading' },
+  )
   const [reloadSeq, setReloadSeq] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
   const [visiblePages, setVisiblePages] = useState<ReadonlySet<number>>(() => new Set([1]))
@@ -703,6 +923,13 @@ export function DocumentPageViewerModal({
   }, [onClose])
 
   useEffect(() => {
+    if (sharedReadOnly) {
+      setState({ kind: 'idle' })
+      setShowText(false)
+      setTextState({ kind: 'idle' })
+      setActionError(null)
+      return undefined
+    }
     const controller = new AbortController()
     setState({ kind: 'loading' })
     currentPageRef.current = 1
@@ -727,7 +954,7 @@ export function DocumentPageViewerModal({
     })
 
     return () => controller.abort()
-  }, [attachment.attachment_id, attachment.url, epoch, reloadSeq, fetchImpl])
+  }, [attachment.attachment_id, attachment.url, epoch, reloadSeq, fetchImpl, sharedReadOnly])
 
   const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
     ? state.outcome.rendition
@@ -1011,7 +1238,16 @@ export function DocumentPageViewerModal({
         `}
 
         <div class="dpv-modal-workspace">
-          ${state.kind === 'loading' && html`
+          ${sharedReadOnly && html`
+            <div class="dpv-empty-center">
+              <div class="dpv-banner dpv-banner--warn" role="status" data-testid="dpv-modal-shared-readonly">
+                <div class="dpv-banner-title">공유 소스 읽기 전용 모드입니다</div>
+                <div class="dpv-banner-detail">다른 설치의 문서는 페이지 미리보기를 생략합니다. 원본 다운로드 버튼으로 확인하세요.</div>
+              </div>
+            </div>
+          `}
+
+          ${!sharedReadOnly && state.kind === 'loading' && html`
             <div class="dpv-empty-center">
               <div class="dpv-page-placeholder">문서 페이지를 준비하는 중입니다…</div>
             </div>

@@ -7,6 +7,7 @@ import {
   type ComposerAttachmentItem,
 } from '../../components/attachments/attachment-composer'
 import { isEpochCurrent } from '../../core/auth'
+import { subscribeObserverFrames, subscribeObserverReconnect } from '../../core/observer'
 import { isUuid, randomUuid } from '../../lib/uuid'
 import {
   DISCORD_REPLY_CONTENT_LIMIT,
@@ -15,6 +16,7 @@ import {
   discordReplyBody,
   discordReplyBodyFields,
   discordVoiceSource,
+  isDiscordReplySettled,
   repeatsAttachment,
   requestDiscordReply,
   type DiscordReplyAuthority,
@@ -26,9 +28,6 @@ import {
 type Scope = { readonly authority: DiscordReplyAuthority & { epoch: number }; readonly storageKey: string }
 type Operation = { readonly id: string; readonly fingerprint: string | null }
 type Attempt = Operation & { readonly body?: DiscordReplyBody; readonly receipt?: DiscordReplyReceipt }
-
-const STATUS_INTERVAL_MS = 1500
-const AUTOMATIC_STATUS_READS = 8
 
 // A text reply hashes its text, so an operation saved before files existed
 // still matches. An attachment id names its bytes.
@@ -98,7 +97,14 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
   const [notObserved, setNotObserved] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const activeRequest = useRef<AbortController | null>(null)
-  const automaticReads = useRef(0)
+  // The operation the server's settle announcement is matched against. A send
+  // sets it before its request goes out, so an announcement that arrives
+  // before the answer to the send is not missed.
+  const operationRef = useRef<string | null>(attempt?.id ?? null)
+  // Each settle announcement for the operation, and each observer reconnect,
+  // asks for one receipt read; `readSignals` is the last one answered.
+  const [settleSignals, setSettleSignals] = useState(0)
+  const readSignals = useRef(0)
 
   useEffect(() => () => {
     activeRequest.current?.abort()
@@ -127,6 +133,7 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
         }
         admitted = { ...entry, fingerprint: actualFingerprint }
         if (isFirstSend || entry.fingerprint === null) keepOperation(currentScope.storageKey, admitted)
+        operationRef.current = admitted.id
         setAttempt(admitted)
         // An earlier "no record" answer says nothing about this send.
         setNotObserved(false)
@@ -168,23 +175,48 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
     }
   }
 
-  // Query a restored operation once. While Discord still reports sending,
-  // follow just this visible operation for a bounded period.
+  // The server announces when a reply's receipt settles. A reconnect may
+  // have dropped that announcement, so it asks for a read as well.
   useEffect(() => {
-    if (!attempt || pending || error ||
-        (attempt.receipt && attempt.receipt.state !== 'sending') ||
-        automaticReads.current >= AUTOMATIC_STATUS_READS) return
-    const timer = window.setTimeout(() => {
-      automaticReads.current++
+    const signal = () => setSettleSignals(count => count + 1)
+    const stopFrames = subscribeObserverFrames(frame => {
+      const operationId = operationRef.current
+      if (operationId !== null && isDiscordReplySettled(frame, target.keeperName, operationId)) signal()
+    })
+    const stopReconnect = subscribeObserverReconnect(signal)
+    return () => {
+      stopFrames()
+      stopReconnect()
+    }
+  }, [target.keeperName])
+
+  // A restored operation is read once. A receipt that still says sending is
+  // read again only when the server says it settled or the stream reconnects.
+  // A signal that came while nothing was sending is spent, not saved for the
+  // next operation; one that came while a send was out is read after it.
+  useEffect(() => {
+    if (!attempt) {
+      readSignals.current = settleSignals
+      return
+    }
+    if (pending || error) return
+    if (!attempt.receipt) {
       void run(scope, attempt, 'status')
-    }, attempt.receipt ? STATUS_INTERVAL_MS : 0)
-    return () => window.clearTimeout(timer)
-  }, [scope, attempt, pending, error])
+      return
+    }
+    if (attempt.receipt.state !== 'sending') {
+      readSignals.current = settleSignals
+      return
+    }
+    if (readSignals.current === settleSignals) return
+    readSignals.current = settleSignals
+    void run(scope, attempt, 'status')
+  }, [scope, attempt, pending, error, settleSignals])
 
   const newReply = () => {
     if (pending || activeRequest.current) return
     keepOperation(scope.storageKey, null)
-    automaticReads.current = 0
+    operationRef.current = null
     setAttempt(null)
     setNotObserved(false)
     setError(null)

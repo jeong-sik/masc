@@ -320,7 +320,15 @@ let prepare_files ~base_path ~keeper files =
   let* () = Keeper_discord_post_files.held ~base_path ~keeper files in
   Keeper_discord_post_files.prepare ~base_path files
 
-let dispatch ~sw ~root ~path admission send =
+(* Says that a reply's receipt settled, naming only the Keeper and the
+   operation: the receipt itself is readable by its admitting actor alone.
+   The server publishes it to the observers of [base_path]'s workspace. *)
+let announce_settled ~base_path ~keeper_name ~operation_id =
+  Dashboard_observation_commit.written ~base_path
+    ~scope:(`Operation { keeper_name; operation_id = Keeper_operation_id.to_string operation_id })
+    `Discord_reply
+
+let dispatch ~sw ~root ~base_path ~path ~operation_id admission send =
   let worker = admission.worker in
   if Option.is_some (Eio.Switch.get_error sw) then (
     unregister worker;
@@ -335,7 +343,14 @@ let dispatch ~sw ~root ~path admission send =
     try
       Eio.Fiber.fork ~sw (fun () ->
         Atomic.set started true;
-        Fun.protect ~finally:(fun () -> unregister worker) (fun () ->
+        (* Announced once the worker is gone, so a read the announcement prompts
+           sees the stored outcome, or [outcome_unknown] when storing it failed.
+           [announce_settled] does not raise. *)
+        Fun.protect
+          ~finally:(fun () ->
+            unregister worker;
+            announce_settled ~base_path ~keeper_name:admission.keeper_name ~operation_id)
+          (fun () ->
           match send () with
           | outcome -> Eio.Cancel.protect (fun () -> store outcome)
           | exception (Eio.Cancel.Cancelled _ as cancel) ->
@@ -354,7 +369,7 @@ let error status detail = status, `Assoc [field "error" detail]
 let storage_error = error `Service_unavailable unavailable
 let conflict = error `Conflict "The operation ID belongs to a different Discord reply"
 
-let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~prepare ~send json =
+let send_response ~sw ~root ~base_path ~actor ~resolve_origin ~is_current ~send json =
   match request_of_json json with
   | Error detail -> error `Bad_request detail
   | Ok request ->
@@ -377,7 +392,7 @@ let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~prepare ~send js
          (* A file that cannot be sent is refused here, so nothing is recorded
             and the operation ID can be sent again. A known operation never
             reaches this: its files are not read twice. *)
-         match prepare ~keeper:request.keeper_name request.files with
+         match prepare_files ~base_path ~keeper:request.keeper_name request.files with
          | Error detail -> error `Bad_request detail
          | Ok attachments ->
          let admission =
@@ -410,7 +425,7 @@ let send_response ~sw ~root ~actor ~resolve_origin ~is_current ~prepare ~send js
              | Error _ -> unregister admission.worker; storage_error
              | Ok (Some prior) -> unregister admission.worker; existing prior
              | Ok None ->
-               if dispatch ~sw ~root ~path admission (fun () ->
+               if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id admission (fun () ->
                     if is_current ~keeper_name:request.keeper_name ~guild_id origin
                     then send ~content:request.content ~attachments origin
                     else Refused Binding_changed)
@@ -475,9 +490,8 @@ let handle ~state request reqd make_response =
 
 let handle_send ~sw ~clock ~state ~actor request reqd =
   handle ~state request reqd (fun config json ->
-    send_response ~sw ~root:(Workspace.masc_dir config) ~actor
+    send_response ~sw ~root:(Workspace.masc_dir config) ~base_path:config.base_path ~actor
       ~resolve_origin:(observe_origin ~config) ~is_current:(binding_allows ~config)
-      ~prepare:(prepare_files ~base_path:config.base_path)
       ~send:(send_once ~clock) json)
 
 let handle_status ~state ~actor request reqd =
@@ -491,7 +505,7 @@ module For_testing = struct
          origin.channel_id, origin.message_id, origin.parent_channel_id)
       (origin_from_chat ~chat_id row)
 
-  let submit ~sw ~root ~attachments_base_path ~actor ~resolve_origin ~binding_allows ~send =
+  let submit ~sw ~root ~base_path ~actor ~resolve_origin ~binding_allows ~send =
     let resolve_origin (request : request) =
       resolve_origin ~keeper_name:request.keeper_name ~chat_id:request.chat_id
       |> Result.map (fun (channel_id, message_id, parent_channel_id) ->
@@ -504,8 +518,7 @@ module For_testing = struct
       send ~channel_id:origin.channel_id ~message_id:origin.message_id ~content ~attachments
       |> outcome_of_send
     in
-    send_response ~sw ~root ~actor ~resolve_origin ~is_current
-      ~prepare:(prepare_files ~base_path:attachments_base_path) ~send
+    send_response ~sw ~root ~base_path ~actor ~resolve_origin ~is_current ~send
 
   let status = status_response
 end

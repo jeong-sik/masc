@@ -665,7 +665,8 @@ let apply_observation_changed ~now (m : Model.t)
   | `Activity
   | `Ide_presence
   | `Ide_events
-  | `Artifact_draft ->
+  | `Artifact_draft
+  | `Discord_reply ->
       (m, [])
 
 let apply_agent_core (m : Model.t) (ev : Wire_observer.agent_core_event) =

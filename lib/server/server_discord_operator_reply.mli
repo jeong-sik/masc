@@ -7,7 +7,11 @@
     [as_voice_message] for a voice message, as in
     {!Keeper_surface_post.discord_files_of_fields}. Each file must be one the
     answered Keeper may read. A file that cannot be sent answers 400 and
-    records nothing. One reply creates one Discord message. *)
+    records nothing. One reply creates one Discord message.
+
+    When an accepted send ends, the workspace's observers get a
+    [discord_reply] observation scoped to the Keeper and the operation. It
+    carries no outcome or text; the admitting actor reads the receipt on it. *)
 
 val handle_send :
   sw:Eio.Switch.t -> clock:_ Eio.Time.clock ->
@@ -23,7 +27,7 @@ module For_testing : sig
     chat_id:string -> Keeper_chat_store.chat_message -> (string * string * string option) option
 
   val submit :
-    sw:Eio.Switch.t -> root:string -> attachments_base_path:string -> actor:string ->
+    sw:Eio.Switch.t -> root:string -> base_path:string -> actor:string ->
     resolve_origin:(keeper_name:string -> chat_id:string ->
       (string * string * string option, string) result) ->
     binding_allows:(keeper_name:string -> channel_id:string -> bool) ->

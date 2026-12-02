@@ -14,7 +14,7 @@ let components_of_topic : Sse_event.Types.dashboard_observation_topic -> compone
   | `Runtime_observables | `Scheduled_automation | `Skills | `Async_requests
   | `Skill_activations | `Published_artifacts | `Artifact_checks | `Artifact_draft
   | `Verification_requests | `Verification_specs | `Tlc_results | `Activity
-  | `Ide_events | `Gate | `Gate_tool_events | `Chat_operation -> []
+  | `Ide_events | `Gate | `Gate_tool_events | `Chat_operation | `Discord_reply -> []
 ;;
 
 let components_of_input input =

@@ -1,4 +1,5 @@
 import { authSession, canAccessAdmin } from '../../core/auth'
+import type { ObserverFrame } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiRequest } from '../../core/transport'
 import type { DashboardShellResponse } from '../../types'
@@ -134,6 +135,20 @@ function decodeReceipt(raw: unknown, target: DiscordReplyTarget, operationId: st
       break
   }
   throw new Error('Discord 전송 결과 형식을 읽을 수 없습니다.')
+}
+
+/**
+ * The server's word that this operation's receipt settled: a
+ * `discord_reply` observation scoped to `["operation", {keeper_name,
+ * operation_id}]`. It carries no outcome, so the receipt is read on it.
+ */
+export function isDiscordReplySettled(frame: ObserverFrame, keeperName: string, operationId: string): boolean {
+  const event = frame.data
+  if (!record(event) || event.type !== 'workspace_dataset_changed' || event.topic !== 'discord_reply') return false
+  const scope = event.scope
+  if (!Array.isArray(scope) || scope.length !== 2 || scope[0] !== 'operation') return false
+  const operation: unknown = scope[1]
+  return record(operation) && operation.keeper_name === keeperName && operation.operation_id === operationId
 }
 
 export function requestDiscordReply(

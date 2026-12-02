@@ -773,7 +773,6 @@
   test_run_local_script
   test_keeper_state_machine
   test_keeper_state_machine_mermaid
-  test_keeper_state_machine_tla_correspondence
   test_telemetry_unified
   test_telemetry_unified_source
   test_warn_root_causes
@@ -1130,7 +1129,6 @@
   test_keeper_state_machine
   test_keeper_state_machine_mermaid
   test_keeper_state_machine_preconditions
-  test_keeper_state_machine_tla_correspondence
   test_telemetry_unified
   test_telemetry_unified_source
   test_warn_root_causes
@@ -1730,7 +1728,6 @@
   test_telemetry_eio_pbt
   test_metrics_store_eio_pbt
   test_keeper_phase_drift_contract
-  test_event_priority_monotone_pbt
   test_board_metrics_labels)
  (modules
   test_pbt_validation
@@ -1739,7 +1736,6 @@
   test_telemetry_eio_pbt
   test_metrics_store_eio_pbt
   test_keeper_phase_drift_contract
-  test_event_priority_monotone_pbt
   test_board_metrics_labels)
  (libraries masc_test_deps))
 

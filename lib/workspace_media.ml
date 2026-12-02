@@ -15,7 +15,7 @@ let resolve_path ~base_path reference =
      | Media_alias _ ->
        Ok
          (Keeper_chat_media_store.file_path_of_token ~base_dir:base_path ~token:sha256
-          |> Option.map (fun _ -> Masc_network_defaults.media_path sha256)))
+          |> Option.map (fun _ -> Media_ref_scan.media_path sha256)))
   | Error error -> Error (Attachment_store.get_error_to_string error)
 ;;
 

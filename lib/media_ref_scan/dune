@@ -15,6 +15,4 @@
  (flags :standard)
  (libraries
   masc.attachment_store
-  ; Masc_network_defaults.media_path_prefix
-  masc.config
   masc.string_util))

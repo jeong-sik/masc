@@ -9,6 +9,14 @@
 val obsidian_media_scheme : string
 (** The scheme of an Obsidian media embed: ["media"] in [![[media:<token>]]]. *)
 
+val media_path_prefix : string
+(** ["/api/v1/media/"] — the prefix of the authenticated route serving
+    model-generated retained media by SHA-256 content token. The server
+    registers the route under it, and the scan reads media links under it. *)
+
+val media_path : string -> string
+(** [media_path token] is {!media_path_prefix} followed by [token]. *)
+
 val is_valid_media_token : string -> bool
 (** [true] iff [token] is a valid 64-char lowercase hex SHA-256 digest. *)
 

@@ -927,7 +927,7 @@ let test_wiki_page_embeds_roundtrip () =
         | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
       in
       let canonical_url = Attachment_store.url_of_id canonical.id in
-      let legacy_url = Masc_network_defaults.media_path sha in
+      let legacy_url = Media_ref_scan.media_path sha in
       let artifact = "artifact-" ^ String.make 32 'b' in
       let page_body =
         String.concat "\n"
@@ -2389,7 +2389,7 @@ let test_served_path_prefixes_match_server_routes () =
   Alcotest.(check string) "attachment path prefix" Attachment_store.url_prefix
     Masc_tui_protocol.Wire_attachment.attachment_path_prefix;
   Alcotest.(check string) "media path prefix"
-    Masc_network_defaults.media_path_prefix
+    Media_ref_scan.media_path_prefix
     Masc_tui_protocol.Wire_attachment.media_path_prefix
 
 let () =

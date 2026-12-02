@@ -1517,12 +1517,19 @@ let standing_block_reason ~now_unix (st : Wire_runtime.runtime_standing) =
     then Some Unusable_exhausted_or_resting
     else None
 
+let account_has_provider provider_id (account : Wire_runtime.account_usage) =
+  List.exists
+    (fun (p : Wire_runtime.usage_provider_ref) -> String.equal p.id provider_id)
+    account.providers
+
+let provider_used_by_sibling accounts (acct : Wire_runtime.account_usage) provider_id =
+  List.exists
+    (fun (other : Wire_runtime.account_usage) ->
+      not (String.equal other.scope_id acct.scope_id)
+      && account_has_provider provider_id other)
+    accounts
+
 let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
-  let has_provider provider_id (account : Wire_runtime.account_usage) =
-    List.exists
-      (fun (p : Wire_runtime.usage_provider_ref) -> String.equal p.id provider_id)
-      account.providers
-  in
   match Observed.to_option t.runtime_resolved with
   | None -> []
   | Some snap ->
@@ -1536,6 +1543,7 @@ let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
           (fun (a : Wire_runtime.account_usage) -> String.equal a.scope_id acct.scope_id)
           accounts
       in
+      let known_accounts = all_accounts t @ accounts in
       List.filter
         (fun (r : Wire_runtime.runtime_option) ->
           match r.quota_scope with
@@ -1544,12 +1552,8 @@ let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
                 ~some:(fun (a : Wire_runtime.account_usage) -> String.equal a.scope label)
                 snapshot_account
           | None ->
-              has_provider r.provider_id acct
-              && not (List.exists
-                        (fun (a : Wire_runtime.account_usage) ->
-                          not (String.equal a.scope_id acct.scope_id)
-                          && has_provider r.provider_id a)
-                        accounts))
+              account_has_provider r.provider_id acct
+              && not (provider_used_by_sibling known_accounts acct r.provider_id))
         snap.runtimes
 
 let credential_state_rank = function
@@ -1597,31 +1601,16 @@ let scope_24h_metrics t (acct : Wire_runtime.account_usage) =
                   (fun ids (r : Wire_runtime.runtime_option) -> String_set.add r.id ids)
                   String_set.empty resolved.runtimes
           in
+          let resolved_accounts =
+            match resolved_opt with
+            | Some { usage_windows = Some uw; _ } -> uw.accounts
+            | Some { usage_windows = None; _ } | None -> []
+          in
+          let known_accounts = all_accounts t @ resolved_accounts in
           let scope_runtime_ids =
             List.fold_left
               (fun ids (r : Wire_runtime.runtime_option) -> String_set.add r.id ids)
               String_set.empty (matching_runtimes_of t acct)
-          in
-          let all_accounts =
-            let from_usage =
-              match Observed.to_option t.usage_windows with
-              | Some uw -> uw.accounts
-              | None -> []
-            in
-            let from_resolved =
-              match resolved_opt with
-              | Some resolved -> (
-                  match resolved.usage_windows with
-                  | Some uw -> uw.accounts
-                  | None -> [])
-              | None -> []
-            in
-            from_usage @ from_resolved
-          in
-          let has_provider pid (account : Wire_runtime.account_usage) =
-            List.exists
-              (fun (p : Wire_runtime.usage_provider_ref) -> String.equal p.id pid)
-              account.providers
           in
           (* Only allow provider-prefix attribution of an unmapped 24h row
              (absent from resolved.runtimes) for legacy single-provider
@@ -1632,12 +1621,7 @@ let scope_24h_metrics t (acct : Wire_runtime.account_usage) =
             String_set.filter
               (fun pid ->
                 String.equal acct.scope ("provider:" ^ pid)
-                && (not
-                      (List.exists
-                         (fun (other : Wire_runtime.account_usage) ->
-                           (not (String.equal other.scope_id acct.scope_id))
-                           && has_provider pid other)
-                         all_accounts))
+                && not (provider_used_by_sibling known_accounts acct pid)
                 && not
                      (match resolved_opt with
                      | None -> false

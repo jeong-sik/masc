@@ -28837,6 +28837,9 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
       supports_image_output = None;
     }
   in
+  let usage : Wire_runtime.provider_usage_windows =
+    { since_unix = now_unix -. 3600.0; accounts = [ acc_team_a; acc_team_b; acc_legacy ] }
+  in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
       generated_at_iso = "2026-12-02T00:00:00Z";
@@ -28849,15 +28852,11 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
             ~quota_scope:(Some "openai:team-a");
           mk_rt ~id:"openai.team_b" ~provider_id:"openai"
             ~quota_scope:(Some "openai:team-b");
+          mk_rt ~id:"openai.unscoped" ~provider_id:"openai" ~quota_scope:None;
           mk_rt ~id:"legacy.m1" ~provider_id:"legacy" ~quota_scope:None;
         ];
       provider_admission = [];
-      usage_windows =
-        Some
-          {
-            since_unix = now_unix -. 3600.0;
-            accounts = [ acc_team_a; acc_team_b; acc_legacy ];
-          };
+      usage_windows = Some usage;
       media = None;
     }
   in
@@ -28886,7 +28885,7 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
       state = Wire_runtime.Runtime_metrics_ready;
       observed_at_unix = Some now_unix;
       window_minutes = 1440;
-      attributed_entries = 24;
+      attributed_entries = 38;
       unattributed_entries = 0;
       runtimes =
         [
@@ -28898,10 +28897,15 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
              double-counted onto either sibling openai scope. *)
           mk_row ~model_id:"openai.deleted_model" ~entry_count:9 ~error_count:0
             ~cost:4.50;
+          mk_row ~model_id:"openai.unscoped" ~entry_count:5 ~error_count:1
+            ~cost:0.20;
+          mk_row ~model_id:"legacy.m1" ~entry_count:4 ~error_count:1 ~cost:0.30;
+          mk_row ~model_id:"legacy.retired" ~entry_count:5 ~error_count:1
+            ~cost:0.50;
         ];
       hourly_buckets = [];
       fleet_cache_hit_pct = Observed.absent;
-      fleet_cost_usd = Observed.known ~observed_at:t0 5.40;
+      fleet_cost_usd = Observed.known ~observed_at:t0 6.40;
       fleet_input_tokens = 0;
       fleet_output_tokens = 0;
       fleet_cache_read_tokens = 0;
@@ -28956,7 +28960,41 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
        Alcotest.(check int) "team-b 24h errors = 3" 3 m.errors;
        Alcotest.(check (option (float 0.001))) "team-b 24h cost = $0.10"
          (Some 0.10) m.cost_usd
-   | None -> Alcotest.fail "expected scope_24h_metrics for team-b")
+   | None -> Alcotest.fail "expected scope_24h_metrics for team-b");
+  (match Runtime_store.scope_24h_metrics rt acc_legacy with
+   | Some m ->
+       Alcotest.(check int) "exclusive provider includes live and retained calls" 9 m.calls;
+       Alcotest.(check (option (float 0.001))) "exclusive provider includes retained cost"
+         (Some 0.80) m.cost_usd
+   | None -> Alcotest.fail "expected scope_24h_metrics for exclusive provider");
+  let observed_at = Clock.Mono.after_ms t0 1 in
+  let resolved_before_sibling =
+    { resolved with usage_windows = Some { usage with accounts = [ acc_team_b; acc_legacy ] } }
+  in
+  let sibling_in_usage_only =
+    rt
+    |> Runtime_store.apply_runtime_resolved ~observed_at resolved_before_sibling
+    |> Runtime_store.apply_usage_windows ~observed_at:(Clock.Mono.after_ms observed_at 1) usage
+  in
+  Alcotest.(check bool)
+    "a healthy unscoped runtime cannot mask a blocked account when its sibling is in usage"
+    true
+    (Runtime_store.account_usability ~now_unix sibling_in_usage_only acc_team_b
+     = Runtime_store.Unusable Runtime_store.Unusable_payment_refused);
+  let accounts_in_usage_only =
+    rt
+    |> Runtime_store.apply_runtime_resolved ~observed_at { resolved with usage_windows = None }
+    |> Runtime_store.apply_usage_windows ~observed_at usage
+  in
+  List.iter
+    (fun account ->
+      match Runtime_store.scope_24h_metrics accounts_in_usage_only account with
+      | Some m ->
+          Alcotest.(check int) "shared provider without a resolved scope yields no calls" 0 m.calls;
+          Alcotest.(check (option (float 0.001))) "shared provider without attribution yields no cost"
+            None m.cost_usd
+      | None -> Alcotest.fail "expected metrics snapshot for each sibling account")
+    [ acc_team_a; acc_team_b ]
 
 let () =
   Alcotest.run "masc_tui_store"

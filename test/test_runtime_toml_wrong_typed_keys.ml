@@ -121,7 +121,7 @@ let cases =
       (with_credentials
          "[providers.p.usage-read]\nshape = \"openrouter\"\nurl = \"https://example.invalid/usage\"")
       "providers.p.usage-read.shape: unknown shape \"openrouter\" — expected one of \
-       openrouter-key, zai-quota-limit, kimi-coding-usages, ollama-balance"
+       openrouter-key, zai-quota-limit, kimi-coding-usages, ollama-balance, deepseek-balance"
   ; provider_case
       "providers.p.usage-read.refresh-s integer"
       (with_credentials

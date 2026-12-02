@@ -16,6 +16,99 @@
 let string_opt_json = Json_util.string_opt_to_json
 let int_opt_json = Json_util.int_opt_to_json
 
+type credential_state =
+  | Credential_configured
+  | Credential_not_required
+  | Credential_client_managed
+  | Credential_person_scoped
+  | Credential_missing
+  | Credential_unconfigured
+
+let credential_state_to_wire = function
+  | Credential_configured -> "configured"
+  | Credential_not_required -> "not_required"
+  | Credential_client_managed -> "client_managed"
+  | Credential_person_scoped -> "person_scoped"
+  | Credential_missing -> "missing"
+  | Credential_unconfigured -> "unconfigured"
+;;
+
+let credential_state_rank = function
+  | Credential_configured -> 0
+  | Credential_person_scoped -> 1
+  | Credential_client_managed -> 2
+  | Credential_not_required -> 3
+  | Credential_missing -> 4
+  | Credential_unconfigured -> 5
+;;
+
+let runtime_credential_state (rt : Runtime_instance.t) : credential_state =
+  match rt.execution with
+  | Runtime_execution.Agent_core sealed ->
+    if Runtime_account_access.is_person_api sealed || Runtime_account_access.is_multi_account ()
+    then Credential_person_scoped
+    else (
+      match Runtime_account_access.api_credential_kind sealed with
+      | Runtime_account_access.Person_scoped -> Credential_person_scoped
+      | Runtime_account_access.External_refreshable -> Credential_client_managed
+      | Runtime_account_access.Static_present -> Credential_configured
+      | Runtime_account_access.Static_absent ->
+        (match rt.credential_admission with
+         | None -> Credential_missing
+         | Some admission ->
+           (match Runtime_credential_selection.requirement admission with
+            | Runtime_credential_selection.Not_required -> Credential_not_required
+            | Runtime_credential_selection.Unknown_provider
+            | Runtime_credential_selection.Required_undeclared
+            | Runtime_credential_selection.Required_env _
+            | Runtime_credential_selection.Required_inline
+            | Runtime_credential_selection.Required_file -> Credential_missing)))
+  | Runtime_execution.Claude_code _ ->
+    if Runtime_execution.is_person_execution rt.execution
+       || Runtime_account_access.is_multi_account ()
+    then Credential_person_scoped
+    else (
+      (* [Runtime_adapter.claude_code_execution] already validated and captured
+         [File] keys at load time via [Runtime_official_account.capture_on_key];
+         avoid re-statting the live file on every read. *)
+      match rt.provider.credentials with
+      | Some (Runtime_schema.File _) -> Credential_configured
+      | Some (Runtime_schema.Env env_key) ->
+        if Option.fold ~none:false ~some:(fun v -> String.trim v <> "") (Sys.getenv_opt env_key)
+        then Credential_configured
+        else Credential_missing
+      | Some (Runtime_schema.Inline raw) ->
+        if String.trim raw <> "" then Credential_configured else Credential_missing
+      | None -> Credential_client_managed)
+  | Runtime_execution.Codex_app_server _
+  | Runtime_execution.Antigravity_cli _
+  | Runtime_execution.Acp _ ->
+    if Runtime_execution.is_person_execution rt.execution
+       || Runtime_account_access.is_multi_account ()
+    then Credential_person_scoped
+    else (
+      match rt.provider.credentials with
+      | Some (Runtime_schema.File path) ->
+        if Result.is_ok (Runtime_api_key_file.read_file path)
+        then Credential_configured
+        else Credential_missing
+      | Some (Runtime_schema.Env env_key) ->
+        if Option.fold ~none:false ~some:(fun v -> String.trim v <> "") (Sys.getenv_opt env_key)
+        then Credential_configured
+        else Credential_missing
+      | Some (Runtime_schema.Inline raw) ->
+        if String.trim raw <> "" then Credential_configured else Credential_missing
+      | None -> Credential_client_managed)
+;;
+
+let best_credential_state (states : credential_state list) : credential_state =
+  List.fold_left
+    (fun best cur ->
+      if credential_state_rank cur < credential_state_rank best then cur else best)
+    Credential_unconfigured
+    states
+;;
+
 (* The rate limit this process holds for a runtime, and the moment the
    provider's own Retry-After ends it when that is still ahead of [now]. *)
 let runtime_rate_limit ~now observed : bool * float option =
@@ -180,6 +273,7 @@ let runtime_resolution_json ~now ~scope_label (rt : Runtime_instance.t) : Yojson
         | None -> `Null )
     ; "is_local", `Bool (Runtime_instance.is_local_runtime rt)
     ; "is_default", `Bool rt.binding.is_default
+    ; "credential_state", `String (credential_state_to_wire (runtime_credential_state rt))
     ; "quota_rest", quota_rest
     ; "quota_scope", `String quota_scope_label
     ; ( "credential_refused_at"
@@ -344,37 +438,46 @@ let usage_window_json ({ window; source; observed_at } : Usage.recorded) : Yojso
    provider keeps its [display-name] beside its id: the id is the table key a
    join needs, the name is what the operator wrote to read. *)
 let usage_scopes (runtimes : Runtime_instance.t list) =
-  let add groups scope (provider : Runtime_schema.provider) =
+  let add groups scope (provider : Runtime_schema.provider) (cred_state : credential_state) =
     let named (id, _) = String.equal id provider.id in
     let entry = provider.id, provider.display_name in
-    match List.find_opt (fun (known, _) -> Runtime_quota_window.scope_equal known scope) groups with
+    match List.find_opt (fun (known, _, _) -> Runtime_quota_window.scope_equal known scope) groups with
     | Some _ ->
       List.map
-        (fun (known, providers) ->
-           if Runtime_quota_window.scope_equal known scope && not (List.exists named providers)
-           then known, providers @ [ entry ]
-           else known, providers)
+        (fun (known, providers, states) ->
+           if Runtime_quota_window.scope_equal known scope
+           then
+             let providers =
+               if List.exists named providers then providers else providers @ [ entry ]
+             in
+             known, providers, cred_state :: states
+           else known, providers, states)
         groups
-    | None -> groups @ [ scope, [ entry ] ]
+    | None -> groups @ [ scope, [ entry ], [ cred_state ] ]
   in
   let configured =
     List.fold_left
-      (fun groups (rt : Runtime_instance.t) -> add groups (Runtime_instance.quota_scope_of_runtime rt) rt.provider)
+      (fun groups (rt : Runtime_instance.t) ->
+        add
+          groups
+          (Runtime_instance.quota_scope_of_runtime rt)
+          rt.provider
+          (runtime_credential_state rt))
       []
       runtimes
   in
   let unconfigured =
     List.filter
       (fun scope ->
-         not (List.exists (fun (known, _) -> Runtime_quota_window.scope_equal known scope) configured))
+         not (List.exists (fun (known, _, _) -> Runtime_quota_window.scope_equal known scope) configured))
       (Usage.recorded_scopes ())
     |> List.sort (fun a b ->
       String.compare (Runtime_quota_window.scope_to_string a) (Runtime_quota_window.scope_to_string b))
   in
-  configured @ List.map (fun scope -> scope, []) unconfigured
+  configured @ List.map (fun scope -> scope, [], []) unconfigured
 ;;
 
-let usage_scope_json ~scope_label (scope, providers) : Yojson.Safe.t =
+let usage_scope_json ~scope_label (scope, providers, cred_states) : Yojson.Safe.t =
   let state, windows, report_fields =
     match Usage.state ~scope with
     | Not_reported_since_start -> "not_reported_since_start", [], []
@@ -386,6 +489,7 @@ let usage_scope_json ~scope_label (scope, providers) : Yojson.Safe.t =
   `Assoc
     ([ "scope", `String (scope_label scope)
     ; "scope_id", `String (Server_provider_usage_history.scope_id scope)
+    ; "credential_state", `String (credential_state_to_wire (best_credential_state cred_states))
     ; ( "providers"
       , `List
           (List.map
@@ -416,7 +520,7 @@ let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config
      drawn from the same snapshot [scopes] was, so the missing branch is an
      invariant violation, not a reload race. *)
   let public_scope_labels =
-    List.mapi (fun index (scope, _) -> scope, Printf.sprintf "account:%d" (index + 1)) scopes
+    List.mapi (fun index (scope, _, _) -> scope, Printf.sprintf "account:%d" (index + 1)) scopes
   in
   let scope_label scope =
     match

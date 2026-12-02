@@ -5,7 +5,7 @@
 //
 // One reading per window per UTC day. The utilization fields are
 // lib/runtime/runtime_provider_usage_window.ml utilization_fields; the history
-// drops credit_retracted before it answers, so five units reach this decoder.
+// drops credit_retracted before it answers, so six units reach this decoder.
 // A reading the decoder cannot read is counted in `undecodable_points`, not
 // turned into a zero reading. A response that is not the history at all
 // throws, so the caller's request fails instead of drawing an empty chart.
@@ -23,6 +23,7 @@ export type ProviderUsageUtilization =
       readonly remaining: number
     }
   | { readonly unit: 'credit_unlimited' }
+  | { readonly unit: 'credit_overage'; readonly in_use: boolean }
 
 export interface ProviderUsageHistoryPoint {
   readonly scope_id: string
@@ -102,6 +103,8 @@ function decodeUtilization(pt: Record<string, unknown>): ProviderUsageUtilizatio
     }
     case 'credit_unlimited':
       return { unit: 'credit_unlimited' }
+    case 'credit_overage':
+      return typeof pt.in_use === 'boolean' ? { unit: 'credit_overage', in_use: pt.in_use } : null
     default:
       return null
   }

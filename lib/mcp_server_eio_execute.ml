@@ -86,7 +86,7 @@ let board_reader_for_caller ~config (caller : Mcp_server_eio_caller_identity.t) 
     | Some (Error _) -> Masc_board_handlers.Board_access.Anonymous
     | None ->
       let auth = Auth.load_auth_config config.base_path in
-      if auth.Masc_domain.enabled && auth.require_token then Masc_board_handlers.Board_access.Anonymous
+      if auth.Masc_domain.enabled then Masc_board_handlers.Board_access.Anonymous
       else Masc_board_handlers.Board_access.Operator
 ;;
 

@@ -1031,6 +1031,15 @@ function useMidiSynthPlayer(
 
 /* ─── Shared SVG Score Canvas Renderer ─── */
 
+const SCORE_SVG_SANITIZE_CONFIG = {
+  USE_PROFILES: { svg: true },
+  FORBID_TAGS: ['foreignObject', 'script', 'style'],
+}
+
+export function sanitizeScoreSvgMarkup(raw: string): string {
+  return sanitizeHtml(raw, SCORE_SVG_SANITIZE_CONFIG)
+}
+
 function ScoreSvgSurface({
   alphaTab,
   score,
@@ -1084,8 +1093,8 @@ function ScoreSvgSurface({
     const host = hostRef.current
     if (!host) return
     // AlphaTab serializes user score text into SVG; shared scores must not
-    // carry script or event-handler markup into the host page.
-    host.innerHTML = sanitizeHtml(chunks.join(''))
+    // carry script, foreignObject, style, or event-handler markup into the host page.
+    host.innerHTML = sanitizeScoreSvgMarkup(chunks.join(''))
   }, [chunks])
 
   if (renderError) {

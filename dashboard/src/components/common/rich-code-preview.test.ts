@@ -9,6 +9,7 @@ import {
   measureScoreRenderWidth,
   resolveAlphaTabThemePalette,
   resolveCssColorToRgba,
+  sanitizeScoreSvgMarkup,
 } from './alphatab-score'
 import {
   PELE_FENCE_TAGS,
@@ -109,6 +110,27 @@ describe('AlphaTex score rendering, theme palette, profile switching, diagnostic
     expect(errCard.querySelector('[role="alert"]')).not.toBeNull()
     expect(errCard.textContent).toContain('AlphaTex')
     expect(errCard.querySelector('pre code')?.textContent).toContain('not-a-number')
+  })
+
+  it('strips active SVG/HTML payloads via sanitizeScoreSvgMarkup while preserving notation elements', () => {
+    const dirty = [
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)">',
+      '<script>window.__xss = 1</script>',
+      '<style>body { display: none }</style>',
+      '<foreignObject><div onclick="alert(2)">bad</div></foreignObject>',
+      '<g><path d="M0 0 L10 10" /><text x="1" y="2">C4</text></g>',
+      '</svg>',
+    ].join('')
+    const clean = sanitizeScoreSvgMarkup(dirty)
+    const host = document.createElement('div')
+    host.innerHTML = clean
+    expect(host.querySelector('svg')).not.toBeNull()
+    expect(host.querySelector('path')).not.toBeNull()
+    expect(host.querySelector('text')?.textContent).toBe('C4')
+    expect(host.querySelector('script')).toBeNull()
+    expect(host.querySelector('style')).toBeNull()
+    expect(host.querySelector('foreignObject, foreignobject')).toBeNull()
+    expect(host.querySelector('svg')?.getAttribute('onload')).toBeNull()
   })
 
   it('parses SMF MIDI bytes in <MidiScorePlayer> and toggles inline notation without using <audio>', async () => {

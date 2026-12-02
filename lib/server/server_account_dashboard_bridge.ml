@@ -1006,15 +1006,28 @@ let handle_project_snapshot ~sw ~clock ~login ~engine_state req reqd =
 ;;
 
 let handle_candle_ledger ~login ~engine_state req reqd =
-  with_engine ~login ~engine_state ~tier:Workspace_read req reqd (fun state (_ : authorized) ->
-    let base_path = (Mcp_server.workspace_config state).base_path in
+  with_authorized ~login ~tier:Workspace_read req reqd (fun (_ : Auth_gate.request) auth ->
     let limit = Server_utils.int_query_param req "limit" ~default:100 in
     let keeper = non_empty_trimmed_param req "keeper" in
-    let result =
-      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Server_dashboard_http_candle_config.candle_ledger_json ~limit ?keeper ~base_path ())
-    in
-    respond_v2_result ~request:req reqd result)
+    match keeper with
+    | Some k when not (Keeper_config.validate_name k) ->
+      respond_json_error ~status:`Bad_request ~request:req reqd "invalid keeper name"
+    | Some k when not (can_read_keeper_sandbox ~state:auth.state auth.caller ~keeper:k) ->
+      respond_json_error ~status:`Forbidden ~request:req reqd "keeper access denied"
+    | None when not (is_admin auth.caller) ->
+      respond_json_error
+        ~status:`Forbidden
+        ~request:req
+        reqd
+        "fleet candle ledger requires admin access"
+    | Some _ | None ->
+      with_engine_after_auth ~engine_state reqd (fun state ->
+        let base_path = (Mcp_server.workspace_config state).base_path in
+        let result =
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            Server_dashboard_http_candle_config.candle_ledger_json ~limit ?keeper ~base_path ())
+        in
+        respond_v2_result ~request:req reqd result))
 ;;
 
 let handle_wiki_list ~login ~engine_state req reqd =

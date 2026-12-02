@@ -1242,8 +1242,10 @@ let board_access_for_request ~base_path request =
   let named = Masc_board_handlers.Board_access.named in
   match token_of_request_auth_credential credential with
   | None ->
+      let auth = Auth.load_auth_config base_path in
       let reader =
-        if http_auth_strict_enabled () then Masc_board_handlers.Board_access.Anonymous
+        if http_auth_strict_enabled () || auth.Masc_domain.enabled
+        then Masc_board_handlers.Board_access.Anonymous
         else Masc_board_handlers.Board_access.Operator
       in
       Ok (reader, None)

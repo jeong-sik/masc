@@ -29,7 +29,36 @@ let create ~directory = protect (fun () ->
   Ok {directory;device=info.st_dev;inode=info.st_ino;mutex=Mutex.create ();
     changed=Condition.create ();cleanup_mutex=Mutex.create ();settled=false;
     serving=true;grants=Hashtbl.create 4})
+let is_ascii_digits s =
+  let len = String.length s in
+  len > 0 &&
+  let rec loop i =
+    if i = len then true
+    else
+      match String.unsafe_get s i with
+      | '0' .. '9' -> loop (i + 1)
+      | _ -> false
+  in
+  loop 0
+let check_staged_source_location path =
+  let* ()=Requirement.canonical ~label:"upload source" path in
+  let index_dir=Filename.dirname path in
+  let batch_dir=Filename.dirname index_dir in
+  let anchor_dir=Filename.dirname batch_dir in
+  let temp_parent=Filename.dirname anchor_dir in
+  let expected_temp_root=Unix.realpath (Filename.get_temp_dir_name ()) in
+  if not (is_ascii_digits (Filename.basename index_dir))
+     || not (String.starts_with ~prefix:"masc-browser-upload-" (Filename.basename batch_dir))
+     || not (String.starts_with ~prefix:"masc-browser-uploads-" (Filename.basename anchor_dir))
+     || not (String.equal temp_parent expected_temp_root)
+  then Error "upload source is outside the browser upload staging root"
+  else
+    let* _=private_directory ~label:"upload source staging anchor" anchor_dir in
+    let* _=private_directory ~label:"upload source batch directory" batch_dir in
+    let* _=private_directory ~label:"upload source index directory" index_dir in
+    Ok ()
 let source path = protect (fun () ->
+  let* ()=check_staged_source_location path in
   let before=Unix.lstat path in
   let* ()=Requirement.check ~label:"upload source" Requirement.private_file ~path before in
   let fd=Unix.openfile path [Unix.O_RDONLY;Unix.O_CLOEXEC;Unix.O_NONBLOCK] 0 in

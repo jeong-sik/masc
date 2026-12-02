@@ -204,15 +204,36 @@ let dashboard_etag_of_body = Http.Response.etag_of_body
 
 let dashboard_index_cache_control = "no-store, max-age=0, must-revalidate"
 
+let dashboard_csp_header =
+  "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; \
+   object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+   img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; \
+   connect-src 'self' ws: wss:; worker-src 'self' blob:"
+
+let dashboard_security_headers =
+  [ ("content-security-policy", dashboard_csp_header)
+  ; ("x-frame-options", "DENY")
+  ; ("x-content-type-options", "nosniff")
+  ; ("referrer-policy", "no-referrer")
+  ]
+
+let dashboard_asset_security_headers =
+  [ ("x-frame-options", "DENY")
+  ; ("x-content-type-options", "nosniff")
+  ; ("referrer-policy", "no-referrer")
+  ]
+
 let serve_dashboard_index request reqd =
   match Web_dashboard.load_dashboard_asset "index.html" with
   | Ok { Web_dashboard.body; version = _ } ->
       Http.Response.html_cached
+        ~headers:dashboard_security_headers
         ~etag:(dashboard_etag_of_body body)
         ~request body reqd
   | Error _ ->
     Http.Response.html
       ~status:`Service_unavailable
+      ~headers:dashboard_security_headers
       "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Dashboard unavailable</title><body><p>Dashboard assets unavailable. Inspect <code>/health</code> dashboard_surface.recovery with the workspace credential.</p></body></html>"
       reqd
 
@@ -499,7 +520,7 @@ let serve_dashboard_asset ~headers ~unavailable name request reqd =
 
 let serve_dashboard_static name request reqd =
   serve_dashboard_asset
-    ~headers:[]
+    ~headers:dashboard_asset_security_headers
     ~unavailable:(fun reqd ->
       Http.Response.text
         ~status:`Service_unavailable

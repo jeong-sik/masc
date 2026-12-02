@@ -362,17 +362,15 @@ module Response = struct
       Uses zstd compression when client accepts it.
       @param etag ETag value (typically version hash)
       @param request Request to check If-None-Match and Accept-Encoding *)
-  let html_cached ?(status = `OK) ~etag ~request body reqd =
+  let html_cached ?(status = `OK) ?(headers = []) ~etag ~request body reqd =
     let etag_value = "\"" ^ etag ^ "\"" in
     (* Check If-None-Match for 304 *)
     let if_none_match = Httpun.Headers.get request.Httpun.Request.headers "if-none-match" in
     match if_none_match with
     | Some inm when String.equal inm etag_value ->
         let headers =
-          Httpun.Headers.of_rev_list [
-            ("cache-control", html_cache_control);
-            ("etag", etag_value);
-          ]
+          Httpun.Headers.of_list
+            (("etag", etag_value) :: ("cache-control", html_cache_control) :: headers)
         in
         let response = Httpun.Response.create ~headers `Not_modified in
         Http_reqd.respond_with_string reqd response ""
@@ -383,10 +381,9 @@ module Response = struct
             ~accept_encoding:(Httpun.Headers.get request.Httpun.Request.headers "accept-encoding")
             body
         in
-        let extra_headers = [
-          ("etag", etag_value);
-          ("cache-control", html_cache_control);
-        ] in
+        let extra_headers =
+          ("etag", etag_value) :: ("cache-control", html_cache_control) :: headers
+        in
         Http_reqd.respond_with_string reqd
           (response ~after_headers:extra_headers ~tail_headers:compression_headers
              ~content_type:html_content_type status final_body)

@@ -71,6 +71,25 @@ let live_route_grants_are_its_own () = Eio_main.run (fun _env ->
            check bool "an opener keeps its target and gets the copies" true
              (copies <> paths && List.for_all (fun path -> String.starts_with ~prefix:(root ^ "/uploads/") path) copies)
          | _ -> fail "the claim changed the upload's target")))))
+let rejects_paths_outside_staging_root () = Eio_main.run (fun _env ->
+  let root = private_root () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    let broker = ok (Broker.create ~directory:root) in
+    let route = B.Live_route (Some (ok (B.client_id_of_string (id "31")))) in
+    let actor = "keeper/uploader" in
+    let outside = Filename.concat root "secret-outside.txt" in
+    Out_channel.with_open_bin outside (fun out -> output_string out "private-user-file");
+    Unix.chmod outside 0o600;
+    check bool "regular 0o600 file outside staging root is rejected" true
+      (Result.is_error (Broker.stage broker ~id:(id "32") ~actor ~route ~verb:(command [outside])));
+    let non_canonical = Filename.concat (Filename.concat root "sub/..") "secret-outside.txt" in
+    check bool "non-canonical traversal path is rejected" true
+      (Result.is_error (Broker.stage broker ~id:(id "33") ~actor ~route ~verb:(command [non_canonical])));
+    let link_path = Filename.concat root "link.txt" in
+    Unix.symlink outside link_path;
+    check bool "symlink source path is rejected" true
+      (Result.is_error (Broker.stage broker ~id:(id "34") ~actor ~route ~verb:(command [link_path])))))
 let () = run "browser Addon upload ownership" ["transfer",[
   test_case "discard fences late preparation and replaced roots are retained" `Quick discard_and_replacement;
-  test_case "a live connection's grants are its own" `Quick live_route_grants_are_its_own]]
+  test_case "a live connection's grants are its own" `Quick live_route_grants_are_its_own;
+  test_case "paths outside staging root and traversal paths are rejected" `Quick rejects_paths_outside_staging_root]]

@@ -281,6 +281,7 @@ module Response : sig
       HTML. *)
   val html_cached
     :  ?status:Httpun.Status.t
+    -> ?headers:(string * string) list
     -> etag:string
     -> request:Httpun.Request.t
     -> string

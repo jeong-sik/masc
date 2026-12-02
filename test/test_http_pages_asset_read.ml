@@ -592,6 +592,136 @@ let test_dashboard_static_serves_a_replaced_asset () =
       ])
 ;;
 
+let http1_dashboard_response_with_headers ?(extra_headers = []) path =
+  let router =
+    Server_routes_http_routes_frontend.add_routes
+      (Http.Router.create ())
+  in
+  let response_buf = Buffer.create 256 in
+  let conn =
+    Httpun.Server_connection.create (fun reqd ->
+      Http.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
+  in
+  let extra =
+    extra_headers
+    |> List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v)
+    |> String.concat ""
+  in
+  let request =
+    Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%s\r\n" path extra
+  in
+  let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
+  let rec feed off =
+    let remaining = Bigstringaf.length bytes - off in
+    if remaining > 0 then begin
+      let consumed = Httpun.Server_connection.read conn bytes ~off ~len:remaining in
+      if consumed <= 0 then fail "HTTP/1 test connection made no read progress";
+      feed (off + consumed)
+    end
+  in
+  let rec flush () =
+    match Httpun.Server_connection.next_write_operation conn with
+    | `Write iovecs ->
+      let written =
+        List.fold_left
+          (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+             Buffer.add_string
+               response_buf
+               (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+             total + iov.len)
+          0
+          iovecs
+      in
+      Httpun.Server_connection.report_write_result conn (`Ok written);
+      flush ()
+    | `Yield | `Close _ -> ()
+  in
+  feed 0;
+  flush ();
+  let response = Buffer.contents response_buf in
+  let split_pos =
+    try Str.search_forward (Str.regexp_string "\r\n\r\n") response 0
+    with Not_found -> failf "invalid HTTP/1 response: %S" response
+  in
+  let head = String.sub response 0 split_pos in
+  let body = String.sub response (split_pos + 4) (String.length response - split_pos - 4) in
+  match String.split_on_char '\n' head |> List.map String.trim with
+  | status_line :: header_lines ->
+    let status =
+      match String.split_on_char ' ' status_line with
+      | _ :: code :: _ -> int_of_string code
+      | _ -> failf "invalid status line: %S" status_line
+    in
+    let headers =
+      List.filter_map
+        (fun line ->
+          match String.index_opt line ':' with
+          | None -> None
+          | Some idx ->
+            let name = String.sub line 0 idx |> String.trim |> String.lowercase_ascii in
+            let value = String.sub line (idx + 1) (String.length line - idx - 1) |> String.trim in
+            Some (name, value))
+        header_lines
+    in
+    status, headers, body
+  | [] -> failf "empty HTTP/1 response: %S" response
+;;
+
+let test_dashboard_security_headers () =
+  with_dashboard_asset_tree (fun asset_dir ->
+    let dashboard_dir = Filename.dirname asset_dir in
+    let index_path = Filename.concat dashboard_dir "index.html" in
+    write_file (Filename.concat asset_dir "bundle.js") "console.log('ok');";
+    (* 503 fallback when index.html is missing still sets security headers *)
+    let status_503, headers_503, _ = http1_dashboard_response_with_headers "/dashboard" in
+    check int "missing dashboard index is 503" 503 status_503;
+    check (option string) "503 X-Frame-Options" (Some "DENY")
+      (List.assoc_opt "x-frame-options" headers_503);
+    check (option string) "503 X-Content-Type-Options" (Some "nosniff")
+      (List.assoc_opt "x-content-type-options" headers_503);
+    check bool "503 carries CSP" true (List.mem_assoc "content-security-policy" headers_503);
+    (* 200 index.html and 304 conditional response *)
+    write_file index_path "<!doctype html><html><body>dashboard</body></html>";
+    let status_200, headers_200, _ = http1_dashboard_response_with_headers "/dashboard" in
+    check int "dashboard index is 200" 200 status_200;
+    check (option string) "200 X-Frame-Options" (Some "DENY")
+      (List.assoc_opt "x-frame-options" headers_200);
+    check (option string) "200 X-Content-Type-Options" (Some "nosniff")
+      (List.assoc_opt "x-content-type-options" headers_200);
+    check (option string) "200 Referrer-Policy" (Some "no-referrer")
+      (List.assoc_opt "referrer-policy" headers_200);
+    (match List.assoc_opt "content-security-policy" headers_200 with
+     | None -> fail "missing Content-Security-Policy header on /dashboard"
+     | Some csp ->
+       check bool "CSP denies framing" true (String_util.contains_substring csp "frame-ancestors 'none'");
+       check bool "CSP restricts script-src" true (String_util.contains_substring csp "script-src 'self'"));
+    let etag =
+      match List.assoc_opt "etag" headers_200 with
+      | Some e -> e
+      | None -> fail "missing ETag header on /dashboard"
+    in
+    let status_304, headers_304, _ =
+      http1_dashboard_response_with_headers
+        ~extra_headers:[ "If-None-Match", etag ]
+        "/dashboard"
+    in
+    check int "conditional dashboard index is 304" 304 status_304;
+    check (option string) "304 X-Frame-Options" (Some "DENY")
+      (List.assoc_opt "x-frame-options" headers_304);
+    check bool "304 carries CSP" true (List.mem_assoc "content-security-policy" headers_304);
+    (* Static asset carries nosniff + clickjacking defense *)
+    let asset_status, asset_headers, _ =
+      http1_dashboard_response_with_headers "/dashboard/assets/bundle.js"
+    in
+    check int "dashboard static asset is 200" 200 asset_status;
+    check (option string) "asset X-Frame-Options" (Some "DENY")
+      (List.assoc_opt "x-frame-options" asset_headers);
+    check (option string) "asset X-Content-Type-Options" (Some "nosniff")
+      (List.assoc_opt "x-content-type-options" asset_headers);
+    check (option string) "asset Referrer-Policy" (Some "no-referrer")
+      (List.assoc_opt "referrer-policy" asset_headers))
+;;
+
 let test_with_env_restores_missing_env_as_unset () =
   let name = "MASC_HTTP_PAGES_TEST_RESTORE_ENV" in
   unsetenv name;
@@ -632,6 +762,10 @@ let () =
             "H1/H2 serve a replaced asset"
             `Quick
             test_dashboard_static_serves_a_replaced_asset
+        ; test_case
+            "dashboard HTML and static assets carry CSP and clickjacking headers"
+            `Quick
+            test_dashboard_security_headers
         ] )
     ; ( "reload"
       , [ test_case "the held file is not read" `Quick test_reload_does_not_read_the_file_it_holds

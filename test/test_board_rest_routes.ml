@@ -2128,11 +2128,35 @@ let test_direct_board_http_readership_and_cache () =
   Dashboard_cache.invalidate_all ()
 ;;
 
+let test_unauthenticated_board_access_fails_closed_when_auth_enabled () =
+  with_loopback_http_environment @@ fun () ->
+  let base_path = Filename.temp_dir "board-auth-fail-closed-" "" in
+  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  let request = Httpun.Request.create `GET "/api/v1/board" in
+  let check_access label expected =
+    match Server_auth.board_access_for_request ~base_path request with
+    | Ok (reader, actor) ->
+      check bool (label ^ ": expected reader") true (reader = expected);
+      check (option string) (label ^ ": no actor") None actor
+    | Error error -> fail (Masc_domain.masc_error_to_string error)
+  in
+  Auth.save_auth_config base_path
+    { Masc_domain.default_auth_config with enabled = true; require_token = false };
+  check_access "auth enabled without require_token" Masc_board_handlers.Board_access.Anonymous;
+  Auth.save_auth_config base_path
+    { Masc_domain.default_auth_config with enabled = false; require_token = false };
+  check_access "auth disabled on loopback" Masc_board_handlers.Board_access.Operator;
+  Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "1") @@ fun () ->
+  check_access "strict mode without auth config" Masc_board_handlers.Board_access.Anonymous
+;;
+
 let () =
   run
     "board_rest_routes"
     [ ( "dashboard bridge"
-      , [ test_case "Direct HTTP readership, pagination and cache isolation" `Quick
+      , [ test_case "unauthenticated board access fails closed when auth enabled" `Quick
+            test_unauthenticated_board_access_fails_closed_when_auth_enabled
+        ; test_case "Direct HTTP readership, pagination and cache isolation" `Quick
             test_direct_board_http_readership_and_cache
         ; test_case
             "Board detail defaults to latest 20 and pages older comments"

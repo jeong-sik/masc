@@ -2841,6 +2841,31 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         "Admin reading any Keeper sandbox passes (503 engine_starting)"
         503
         (send admin router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/member-owned-keeper").status;
+      (* Keeper-scoped candle ledger: fleet is Admin-only, keeper param checks ownership *)
+      Alcotest.(check int)
+        "Worker reading fleet candle ledger is 403"
+        403
+        (send a_member router ~meth:"GET" ~path:"/api/v1/candle/ledger").status;
+      Alcotest.(check int)
+        "Admin reading fleet candle ledger passes RBAC (503 engine_starting)"
+        503
+        (send admin router ~meth:"GET" ~path:"/api/v1/candle/ledger").status;
+      Alcotest.(check int)
+        "Worker reading unowned Keeper candle ledger is 403"
+        403
+        (send a_member router ~meth:"GET" ~path:"/api/v1/candle/ledger?keeper=other-keeper").status;
+      Alcotest.(check int)
+        "owner Worker reading own Keeper candle ledger passes (503 engine_starting)"
+        503
+        (send a_member router ~meth:"GET" ~path:"/api/v1/candle/ledger?keeper=member-owned-keeper").status;
+      Alcotest.(check int)
+        "Admin reading any Keeper candle ledger passes (503 engine_starting)"
+        503
+        (send admin router ~meth:"GET" ~path:"/api/v1/candle/ledger?keeper=member-owned-keeper").status;
+      Alcotest.(check int)
+        "invalid Keeper name on candle ledger is 400"
+        400
+        (send admin router ~meth:"GET" ~path:"/api/v1/candle/ledger?keeper=..").status;
       (* Direct unit checks: authorize, board_reader_of, observer_event_visible_to,
          strip_single_user_auth_headers, and live revocation on principal disable. *)
       let trusted =

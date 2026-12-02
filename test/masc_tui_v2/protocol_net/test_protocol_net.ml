@@ -284,10 +284,16 @@ let test_wire_common () =
          ~effective_role:"worker" ~effective_admin:false)
       (Rbac.Host_bearer No_local_admin)
   in
+  let optional_unconfirmed_admin =
+    host_session
+      (host_shell ~enabled:true ~require_token:false ~token_present:true ~token_valid:true
+         ~effective_role:"admin" ~effective_admin:false)
+      (Rbac.Host_bearer No_local_admin)
+  in
   let optional_without_token =
     host_session
       (host_shell ~enabled:true ~require_token:false ~token_present:false ~token_valid:false
-         ~effective_role:"worker" ~effective_admin:false)
+         ~effective_role:"admin" ~effective_admin:true)
       (Rbac.Host_local No_local_admin)
   in
   let local_without_proof =
@@ -303,7 +309,7 @@ let test_wire_common () =
   List.iter (fun session ->
       Alcotest.(check bool) "Keeper decisions require proven host Admin access" false
         (Rbac.is_allowed session Rbac.Keeper_operator_decision))
-    [local_without_proof; optional_worker; optional_without_token];
+    [local_without_proof; optional_worker; optional_unconfirmed_admin; optional_without_token];
   List.iter
     (fun session ->
       Alcotest.(check bool) "host roles retain workspace and Observer access" true

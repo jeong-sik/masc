@@ -97,7 +97,9 @@ type route_access =
           the host workspace role. *)
   | Keeper_operator_decision
       (** Answer a Keeper Ask or approve or deny a held Keeper tool call.
-          A host with disabled HTTP auth requires explicit local Admin authority. *)
+          In optional-token mode a verified Admin bearer needs the host
+          shell's effective-admin authority. With disabled HTTP auth the host
+          shell supplies the local Admin authority. *)
   | Admin_only
       (** [CanAdmin]: Account Admin with {!Session}, or a Host Admin with a
           required verified bearer and explicit effective-admin authority. *)

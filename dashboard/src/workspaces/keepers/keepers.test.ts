@@ -2925,6 +2925,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
     expect(view.getByRole('region', { name: 'Keeper 런타임 진단' }).textContent)
       .toContain('Provider configuration is missing')
+    fireEvent.click(view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
 
     view.rerender(header(null))
     expect(view.getByText('idle', { exact: true })).toBeTruthy()

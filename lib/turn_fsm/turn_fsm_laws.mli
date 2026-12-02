@@ -1,0 +1,79 @@
+
+type cancel_reason =
+| Cr_supervisor_stop
+| Cr_external
+| Cr_provider_timeout
+| Cr_input_required
+
+type failure_kind =
+| Fk_runtime_unavailable
+| Fk_provider_error
+| Fk_receipt_lost
+| Fk_runtime_error
+| Fk_unexpected_exception
+
+type state_class =
+| Sc_idle
+| Sc_active
+| Sc_terminal
+
+type turn_state =
+| Ts_idle
+| Ts_phase_gating
+| Ts_runtime_routing
+| Ts_awaiting_provider
+| Ts_streaming
+| Ts_awaiting_tool_result
+| Ts_completing
+| Ts_done
+| Ts_failed of failure_kind
+| Ts_cancelled of cancel_reason
+
+type transition_action =
+| Act_start_turn
+| Act_phase_gate_skip
+| Act_phase_gate_ok
+| Act_runtime_routed
+| Act_runtime_unavailable
+| Act_provider_responded
+| Act_provider_timeout
+| Act_stream_yields_tool
+| Act_tool_returned
+| Act_tool_timeout
+| Act_stream_complete
+| Act_finish_turn
+| Act_receipt_lost
+| Act_provider_error
+| Act_generic_fail
+| Act_supervisor_requests_stop
+| Act_honor_stop_signal
+| Act_terminal_stutter
+
+type ctx_opt =
+| Ctx_omitted
+| Ctx_present of bool * bool
+
+val all_transition_actions : transition_action list
+
+val cancel_reason_eqb : cancel_reason -> cancel_reason -> bool
+
+val failure_kind_eqb : failure_kind -> failure_kind -> bool
+
+val state_class_of : turn_state -> state_class
+
+val is_idle : turn_state -> bool
+
+val is_active : turn_state -> bool
+
+val is_terminal : turn_state -> bool
+
+val not_stop_before : ctx_opt -> bool
+
+val supervisor_stop_allowed : ctx_opt -> bool
+
+val honor_stop_allowed : ctx_opt -> bool
+
+val stop_unchanged : ctx_opt -> bool
+
+val classify_transition :
+  ctx_opt -> turn_state -> turn_state -> transition_action option

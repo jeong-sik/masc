@@ -767,7 +767,7 @@ val select_wiki_link : slug:string -> string option -> t -> t
 (** Select a body link of wiki page [slug], keeping the page's trail. *)
 
 val follow_wiki_link :
-  from:string -> link:string -> target:string -> t
+  from:string -> link:string -> target:string -> t -> t
 (** Select page [target], recording [from], its scroll and [link] on the
     trail. The link must already have been resolved by the source detail. *)
 

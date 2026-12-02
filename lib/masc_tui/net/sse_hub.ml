@@ -279,6 +279,7 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
   let cursor_ref : Sse_wire.observer_cursor option Atomic.t =
     Atomic.make None
   in
+  let previous_observer_endpoint = ref None in
   let resync_without_cursor = Atomic.make false in
   let instance_id_ref : string option Atomic.t = Atomic.make None in
   if Float.is_finite spec.stale_after_s && spec.stale_after_s > 0.0 then
@@ -337,12 +338,31 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
         | Stream_spec.Fleet | Stream_spec.Model_metrics | Stream_spec.Tool_metrics_series
         | Stream_spec.Logs _ -> endpoints.default
       in
+      let requested_cursor =
+        match spec.kind with
+        | Stream_spec.Observer | Stream_spec.Host_observer ->
+            (match !previous_observer_endpoint with
+            | Some (prev : Http_client.endpoint)
+              when not (Http_client.equal_credential prev.credential ep.credential
+                        && String.equal prev.scheme ep.scheme && String.equal prev.host ep.host
+                        && Int.equal prev.port ep.port && prev.guard = ep.guard) ->
+                Atomic.set cursor_ref None;
+                Atomic.set instance_id_ref None;
+                Atomic.set revision_ref 0;
+                Atomic.set last_emitted_rev (-1);
+                Atomic.set resync_without_cursor true
+            | Some _ | None -> ());
+            previous_observer_endpoint := Some ep;
+            Atomic.get cursor_ref
+        | Stream_spec.Fleet | Stream_spec.Model_metrics | Stream_spec.Tool_metrics_series
+        | Stream_spec.Logs _ | Stream_spec.Machine _ -> None
+      in
       let stream_path = Stream_spec.path spec.kind in
       let url = Http_client.build_url ep ~path:stream_path in
       let stream_headers =
         match spec.kind with
         | Stream_spec.Observer | Stream_spec.Host_observer ->
-            Sse_wire.observer_cursor_headers (Atomic.get cursor_ref)
+            Sse_wire.observer_cursor_headers requested_cursor
         | Stream_spec.Machine _ ->
             Option.fold ~none:[]
               ~some:(fun instance -> [Sse_wire.instance_header, instance])
@@ -378,7 +398,6 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
           (match spec.kind with
           | Stream_spec.Observer | Stream_spec.Host_observer -> (
               validate_event_stream ();
-              let requested_cursor = Atomic.get cursor_ref in
               match
                 evaluate_observer_handshake ~cursor:requested_cursor
                   ~headers:resp_headers

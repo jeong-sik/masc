@@ -14,7 +14,7 @@ let center_rect ~(outer : Rect.t) ~w ~h =
 let mode_label ~(lang : Say.lang) (session : Rbac.auth_session) =
   match Rbac.account_mode_of_session session with
   | Some Rbac.Single_user ->
-      Say.resolve lang (Say.make ~ko:"Single_user (단일 사용자)" ~en:"Single_user")
+      Say.resolve lang (Say.make ~ko:"호스트 로컬 (Single_user)" ~en:"Host Local (Single_user)")
   | Some Rbac.Multi_account ->
       Say.resolve lang (Say.make ~ko:"Multi_account (다중 계정)" ~en:"Multi_account")
   | None -> Say.resolve lang (Say.make ~ko:"확인 중 (Probing)" ~en:"Probing")
@@ -380,8 +380,8 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               | Rbac.Multi_account_only_in_single_user ->
                   Say.resolve lang
                     (Say.make
-                       ~ko:"단일 사용자 모드에서는 개인 프로바이더 관리가 비활성입니다 ([4] 런타임 화면에서 로컬 설정 사용)"
-                       ~en:"Inactive in Single_user mode (manage local providers in [4] Runtime)")
+                       ~ko:"호스트 로컬 운영자 모드에서는 개인 프로바이더 관리가 비활성입니다 ([4] 런타임 화면에서 로컬 설정 사용)"
+                       ~en:"Inactive in Host Local operator mode (manage local providers in [4] Runtime)")
               | Rbac.Probing_auth
               | Rbac.Auth_required _
               | Rbac.Requires_admin

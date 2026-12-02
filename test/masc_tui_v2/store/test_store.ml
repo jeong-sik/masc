@@ -36488,5 +36488,197 @@ let () =
               Alcotest.(check (option string))
                 "select_wiki_slug preserves pending_wiki_jump_slug when open tabs exist"
                 (Some "w-unlisted") k_pending_jump.pending_wiki_jump_slug);
+          Alcotest.test_case
+            "Wave 1-3 Cmd Rbac_policy matrix across SU (Admin token/loopback, Worker, Player) & MA (Admin, Worker)"
+            `Quick
+            (fun () ->
+              let su_token_admin = Rbac.single_user_local_admin in
+              let su_loopback_admin =
+                Rbac.Single_user_local
+                  {
+                    auth_methods = Rbac.default_auth_methods;
+                    auth_enabled = false;
+                    require_token = false;
+                    token_present = false;
+                    token_valid = false;
+                    effective_agent = Some "local-admin";
+                    role = Rbac.Admin;
+                    effective_admin = true;
+                    can_keeper_msg = true;
+                    auth_error_code = None;
+                    auth_error_detail = None;
+                  }
+              in
+              let su_worker = Rbac.single_user_local_worker in
+              let su_player = Rbac.single_user_local_player in
+              let ma_admin =
+                Rbac.Multi_account_signed_in
+                  {
+                    principal = { Rbac.kind = Rbac.Human; id = "u-admin" };
+                    role = Rbac.Admin;
+                    binding = { Rbac.kind = Rbac.Session; id = "sess-admin" };
+                    auth_methods = Rbac.default_auth_methods;
+                  }
+              in
+              let ma_worker =
+                Rbac.Multi_account_signed_in
+                  {
+                    principal = { Rbac.kind = Rbac.Human; id = "u-worker" };
+                    role = Rbac.Worker;
+                    binding = { Rbac.kind = Rbac.Session; id = "sess-worker" };
+                    auth_methods = Rbac.default_auth_methods;
+                  }
+              in
+              let ma_service_worker =
+                Rbac.Multi_account_signed_in
+                  {
+                    principal = { Rbac.kind = Rbac.Service; id = "svc-1" };
+                    role = Rbac.Worker;
+                    binding =
+                      {
+                        Rbac.kind = Rbac.Service_credential;
+                        id = "svc-cred-1";
+                      };
+                    auth_methods = Rbac.default_auth_methods;
+                  }
+              in
+              let req_captures =
+                Cmd.Get_keeper_prompt_captures { keeper = "k1"; limit = Some 20 }
+              in
+              let req_capture =
+                Cmd.Get_keeper_prompt_capture
+                  { keeper = "k1"; turn_ref = "t-1" }
+              in
+              let req_diff =
+                Cmd.Get_keeper_prompt_diff
+                  { keeper = "k1"; from_ref = "t-1"; to_ref = "t-2" }
+              in
+              let req_world_mem = Cmd.Get_world_memory in
+              let req_world_diff =
+                Cmd.Get_memory_diff
+                  { keeper = None; window = Knowledge_store.Window_24h }
+              in
+              let req_keeper_diff =
+                Cmd.Get_memory_diff
+                  { keeper = Some "k1"; window = Knowledge_store.Window_24h }
+              in
+              let req_art_checks = Cmd.Get_artifact_checks in
+              let post_art_check =
+                Cmd.Post_artifact_check
+                  {
+                    expected_workspace = None;
+                    id = "art-1";
+                    revision = 1;
+                    body_sha256 = String.make 64 'a';
+                    checked = true;
+                    expected_change_id = None;
+                  }
+              in
+              let token_admin_only_gets =
+                [
+                  ("Get_keeper_prompt_captures", req_captures);
+                  ("Get_keeper_prompt_capture", req_capture);
+                  ("Get_keeper_prompt_diff", req_diff);
+                  ("Get_artifact_checks", req_art_checks);
+                ]
+              in
+              let check_get_matrix name req ~su_tok ~su_loop ~su_w ~su_p ~ma_a
+                  ~ma_w =
+                Alcotest.(check bool)
+                  (name ^ " SU token admin") su_tok
+                  (Rbac_policy.can_fetch_get su_token_admin req);
+                Alcotest.(check bool)
+                  (name ^ " SU loopback admin") su_loop
+                  (Rbac_policy.can_fetch_get su_loopback_admin req);
+                Alcotest.(check bool)
+                  (name ^ " SU worker") su_w
+                  (Rbac_policy.can_fetch_get su_worker req);
+                Alcotest.(check bool)
+                  (name ^ " SU player") su_p
+                  (Rbac_policy.can_fetch_get su_player req);
+                Alcotest.(check bool)
+                  (name ^ " MA admin") ma_a
+                  (Rbac_policy.can_fetch_get ma_admin req);
+                Alcotest.(check bool)
+                  (name ^ " MA worker") ma_w
+                  (Rbac_policy.can_fetch_get ma_worker req)
+              in
+              List.iter
+                (fun (name, req) ->
+                  check_get_matrix name req ~su_tok:true ~su_loop:false
+                    ~su_w:false ~su_p:false ~ma_a:false ~ma_w:false;
+                  Alcotest.(check bool)
+                    (name ^ " SU loopback verdict = Token_auth_not_enabled")
+                    true
+                    (Rbac.equal_access_verdict
+                       (Rbac_policy.decide_get su_loopback_admin req)
+                       (Rbac.Denied Rbac.Token_auth_not_enabled));
+                  Alcotest.(check bool)
+                    (name ^ " MA admin verdict = Single_user_only_in_multi_account")
+                    true
+                    (Rbac.equal_access_verdict
+                       (Rbac_policy.decide_get ma_admin req)
+                       (Rbac.Denied Rbac.Single_user_only_in_multi_account)))
+                token_admin_only_gets;
+              (* Post_artifact_check: Single_user_token_admin_only *)
+              Alcotest.(check bool) "Post_artifact_check SU token admin" true
+                (Rbac_policy.can_post su_token_admin post_art_check);
+              Alcotest.(check bool) "Post_artifact_check SU loopback admin"
+                false
+                (Rbac_policy.can_post su_loopback_admin post_art_check);
+              Alcotest.(check bool) "Post_artifact_check SU worker" false
+                (Rbac_policy.can_post su_worker post_art_check);
+              Alcotest.(check bool) "Post_artifact_check SU player" false
+                (Rbac_policy.can_post su_player post_art_check);
+              Alcotest.(check bool) "Post_artifact_check MA admin" false
+                (Rbac_policy.can_post ma_admin post_art_check);
+              Alcotest.(check bool) "Post_artifact_check MA worker" false
+                (Rbac_policy.can_post ma_worker post_art_check);
+              (* Get_world_memory & Get_memory_diff (world + keeper) *)
+              check_get_matrix "Get_world_memory" req_world_mem ~su_tok:true
+                ~su_loop:true ~su_w:true ~su_p:false ~ma_a:true ~ma_w:true;
+              check_get_matrix "Get_memory_diff(world)" req_world_diff
+                ~su_tok:true ~su_loop:true ~su_w:true ~su_p:false ~ma_a:true
+                ~ma_w:true;
+              check_get_matrix "Get_memory_diff(keeper)" req_keeper_diff
+                ~su_tok:true ~su_loop:true ~su_w:true ~su_p:false ~ma_a:true
+                ~ma_w:true;
+              Alcotest.(check bool)
+                "Get_memory_diff(world) allows MA service worker" true
+                (Rbac_policy.can_fetch_get ma_service_worker req_world_diff);
+              Alcotest.(check bool)
+                "Get_memory_diff(keeper) denies MA service worker (Human_credential_required)"
+                true
+                (Rbac.equal_access_verdict
+                   (Rbac_policy.decide_get ma_service_worker req_keeper_diff)
+                   (Rbac.Denied Rbac.Human_credential_required));
+              (* filter_cmds strips all disallowed Wave 1-3 Cmds in Batch *)
+              let batch =
+                [
+                  Cmd.Batch
+                    [
+                      Cmd.Http_get { epoch = Epoch.initial; req = req_captures };
+                      Cmd.Http_get { epoch = Epoch.initial; req = req_capture };
+                      Cmd.Http_get { epoch = Epoch.initial; req = req_diff };
+                      Cmd.Http_get { epoch = Epoch.initial; req = req_world_mem };
+                      Cmd.Http_get { epoch = Epoch.initial; req = req_world_diff };
+                      Cmd.Http_get { epoch = Epoch.initial; req = req_keeper_diff };
+                      Cmd.Http_get { epoch = Epoch.initial; req = req_art_checks };
+                      Cmd.Http_post { epoch = Epoch.initial; req = post_art_check };
+                    ];
+                ]
+              in
+              Alcotest.(check int)
+                "filter_cmds keeps all 8 Wave 1-3 cmds for SU token admin" 8
+                (List.length
+                   (Cmd.flatten (Rbac_policy.filter_cmds su_token_admin batch)));
+              Alcotest.(check int)
+                "filter_cmds keeps only 3 bridged memory reads for MA admin" 3
+                (List.length
+                   (Cmd.flatten (Rbac_policy.filter_cmds ma_admin batch)));
+              Alcotest.(check int)
+                "filter_cmds strips all 8 Wave 1-3 cmds for SU player" 0
+                (List.length
+                   (Cmd.flatten (Rbac_policy.filter_cmds su_player batch))));
         ] );
     ]

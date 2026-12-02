@@ -358,7 +358,7 @@ def main() -> int:
         try:
             screen = s.wait_for_any(["LOCAL ADMIN", "NO-TOK"])
             assert "LOCAL ADMIN" in screen, f"su_off missing LOCAL ADMIN badge:\n{screen}"
-            assert_not_present(screen, ["Single-user Authentication Required"], "su_off")
+            assert_not_present(screen, ["Host Operator Authentication Required"], "su_off")
             # Pressing ',' opens Settings overlay -> locked because token auth is disabled.
             s.send(b",")
             locked = s.wait_for_any(
@@ -374,7 +374,7 @@ def main() -> int:
         try:
             screen = s.wait_for_any(["LOCAL ADMIN"])
             assert "NO-TOK" not in screen, f"su_admin should not show NO-TOK:\n{screen}"
-            assert_not_present(screen, ["Single-user Authentication Required", su_tokens["admin"]], "su_admin")
+            assert_not_present(screen, ["Host Operator Authentication Required", su_tokens["admin"]], "su_admin")
             s.send(b",")
             settings = s.wait_for_any(["Settings · Configuration"], timeout=STEP_TIMEOUT_SEC)
             assert_not_present(settings, ["Admin role is required", "Requires workspace token auth enabled"], "su_admin settings")
@@ -386,7 +386,7 @@ def main() -> int:
         s = TuiPtySession(tui_bin, su_auth_base, su_auth_url, token=su_tokens["worker"], extra_env=iso_env)
         try:
             screen = s.wait_for_any(["LOCAL WORKER"])
-            assert_not_present(screen, ["Single-user Authentication Required", su_tokens["worker"]], "su_worker")
+            assert_not_present(screen, ["Host Operator Authentication Required", su_tokens["worker"]], "su_worker")
             s.send(b",")
             locked = s.wait_for_any(["Admin role is required"], timeout=STEP_TIMEOUT_SEC)
             assert "Admin role is required" in locked
@@ -409,7 +409,7 @@ def main() -> int:
     def case_su_missing_token() -> None:
         s = TuiPtySession(tui_bin, su_auth_base, su_strict_url, token=None, extra_env=iso_env)
         try:
-            screen = s.wait_for_any(["Single-user Authentication Required"])
+            screen = s.wait_for_any(["Host Operator Authentication Required"])
             assert "Token required" in screen or "Bearer token required" in screen, (
                 f"missing token gate detail unexpected:\n{screen}"
             )
@@ -421,7 +421,7 @@ def main() -> int:
         bad_tok = "invalid-tui-token-smoke-9999"
         s = TuiPtySession(tui_bin, su_auth_base, su_strict_url, token=bad_tok, extra_env=iso_env)
         try:
-            screen = s.wait_for_any(["Single-user Authentication Required"])
+            screen = s.wait_for_any(["Host Operator Authentication Required"])
             assert_not_present(screen, [bad_tok], "su_bad_token must not leak token")
             low = screen.lower()
             assert "rejected" in low or "401" in low or "invalid" in low, (
@@ -435,7 +435,7 @@ def main() -> int:
         tok = su_strict_tokens["player"]
         s = TuiPtySession(tui_bin, su_auth_base, su_strict_url, token=tok, extra_env=iso_env)
         try:
-            screen = s.wait_for_any(["Single-user Authentication Required"])
+            screen = s.wait_for_any(["Host Operator Authentication Required"])
             assert_not_present(screen, [tok], "su_strict_player must not leak token")
         finally:
             s.close_cleanly()
@@ -507,7 +507,7 @@ def main() -> int:
         worker_tok = su_strict_tokens["worker"]
         s = TuiPtySession(tui_bin, su_auth_base, su_strict_url, token=None, extra_env=iso_env)
         try:
-            s.wait_for_any(["Single-user Authentication Required"])
+            s.wait_for_any(["Host Operator Authentication Required"])
             # Enter Admin token directly inside Auth_gate via [t] -> masked input -> [Enter].
             s.send(b"t")
             editor = s.wait_for_any(["Bearer / PAT (masked):"], timeout=STEP_TIMEOUT_SEC)
@@ -518,7 +518,7 @@ def main() -> int:
             assert_not_present(masked_screen, [admin_tok], "su_auth_gate_masked_editor")
             s.send(b"\r")
             unlocked = s.wait_for_any(["LOCAL ADMIN"], timeout=BOOT_TIMEOUT_SEC)
-            assert_not_present(unlocked, [admin_tok, "Single-user Authentication Required"], "su_auth_gate_unlocked")
+            assert_not_present(unlocked, [admin_tok, "Host Operator Authentication Required"], "su_auth_gate_unlocked")
 
             # Open Account & Session overlay via Alt+A, swap to Worker token, verify immediate demotion.
             s.send(b"\x1ba")
@@ -542,16 +542,16 @@ def main() -> int:
             s.wait_for_any(["Principal:"], timeout=STEP_TIMEOUT_SEC)
             s.send(b"c")
             armed = s.wait_for_any(["Press [c] again to clear token"], timeout=STEP_TIMEOUT_SEC)
-            assert_not_present(armed, ["Single-user Authentication Required"], "su_clear_first_c_must_not_logout")
+            assert_not_present(armed, ["Host Operator Authentication Required"], "su_clear_first_c_must_not_logout")
             s.send(b"\x1b")
             cancelled = s.wait_for_absent("Press [c] again to clear token", timeout=STEP_TIMEOUT_SEC)
             assert "Principal:" in cancelled and "LOCAL WORKER" in cancelled
-            assert_not_present(cancelled, ["Single-user Authentication Required"], "su_clear_esc_must_keep_session")
+            assert_not_present(cancelled, ["Host Operator Authentication Required"], "su_clear_esc_must_keep_session")
             s.send(b"c")
             s.wait_for_any(["Press [c] again to clear token"], timeout=STEP_TIMEOUT_SEC)
             s.send(b"c")
-            cleared = s.wait_for_any(["Single-user Authentication Required"], timeout=BOOT_TIMEOUT_SEC)
-            assert "Single-user Authentication Required" in cleared
+            cleared = s.wait_for_any(["Host Operator Authentication Required"], timeout=BOOT_TIMEOUT_SEC)
+            assert "Host Operator Authentication Required" in cleared
         finally:
             s.close_cleanly()
 
@@ -616,7 +616,7 @@ def main() -> int:
         s = TuiPtySession(tui_bin, file_tok_base, su_strict_url, token=None, extra_env=iso_env)
         try:
             booted = s.wait_for_any(["LOCAL ADMIN"])
-            assert_not_present(booted, [admin_tok, "Single-user Authentication Required"], "su_file_tok_boot")
+            assert_not_present(booted, [admin_tok, "Host Operator Authentication Required"], "su_file_tok_boot")
 
             # Open Account & Session -> confirm file-backed startup default source -> swap to Worker token.
             s.send(b"\x1ba")
@@ -649,18 +649,18 @@ def main() -> int:
             s.wait_for_any(["Principal:"], timeout=STEP_TIMEOUT_SEC)
             s.send(b"c")
             armed = s.wait_for_any(["Press [c] again to clear token"], timeout=STEP_TIMEOUT_SEC)
-            assert_not_present(armed, ["Single-user Authentication Required"], "su_file_tok_first_c")
+            assert_not_present(armed, ["Host Operator Authentication Required"], "su_file_tok_first_c")
             s.send(b"\x1b")
             cancelled = s.wait_for_absent("Press [c] again to clear token", timeout=STEP_TIMEOUT_SEC)
             assert "Principal:" in cancelled and "LOCAL ADMIN" in cancelled
             s.send(b"c")
             s.wait_for_any(["Press [c] again to clear token"], timeout=STEP_TIMEOUT_SEC)
             s.send(b"c")
-            cleared = s.wait_for_any(["Single-user Authentication Required"], timeout=BOOT_TIMEOUT_SEC)
-            assert "Single-user Authentication Required" in cleared
+            cleared = s.wait_for_any(["Host Operator Authentication Required"], timeout=BOOT_TIMEOUT_SEC)
+            assert "Host Operator Authentication Required" in cleared
             s.send(b"f")
             recovered = s.wait_for_any(["LOCAL ADMIN"], timeout=BOOT_TIMEOUT_SEC)
-            assert_not_present(recovered, [admin_tok, "Single-user Authentication Required"], "su_file_tok_auth_gate_revert")
+            assert_not_present(recovered, [admin_tok, "Host Operator Authentication Required"], "su_file_tok_auth_gate_revert")
         finally:
             s.close_cleanly()
 

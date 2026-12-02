@@ -454,6 +454,115 @@ describe('WikiTab body links', () => {
     expect(container.querySelector<HTMLInputElement>('#wiki-slug')?.value).toBe('')
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value).toBe('')
   })
+
+  it('hides attachment upload controls and blocks paste/drop uploads in Multi-Account Admin (0x 404) while keeping CAS Markdown editing & WikiEmbedPicker active', async () => {
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'acc-admin',
+      email: 'admin@example.com',
+      displayName: 'Admin',
+      role: 'admin',
+      csrfToken: 'csrf-ma-admin',
+      authMethods: { google: true, github: false, dev_token: false },
+      workspaceId: 'default',
+      readsSharedSource: false,
+    }
+
+    const calledUrls: string[] = []
+    let putCalled = false
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      calledUrls.push(`${method} ${url}`)
+      if (url.startsWith('/api/v1/attachments')) {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'not_bridged' }), { status: 404 }))
+      }
+      if (url.startsWith('/api/v1/wiki?')) {
+        return Promise.resolve(jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1732430000,
+          data: {
+            pages_total: 1, pages_readable: 1, pages_unreadable: 0,
+            pages: [indexPage('page-a', 'Page A', '')],
+            unreadable_pages: [], tags: [], sources: { observation: 1 },
+            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
+          },
+        }))
+      }
+      if (url === '/api/v1/wiki/page-a' && method === 'GET') {
+        return Promise.resolve(jsonResponse(pageEnvelope('page-a', 'Initial body', [])))
+      }
+      if (url === '/api/v1/wiki/page-a' && method === 'PUT') {
+        putCalled = true
+        return Promise.resolve(jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1732430005,
+          data: {
+            page: 'page-a',
+            slug: 'page-a',
+            file: 'page-a.md',
+            revision: 2,
+            sha256: 'sha-page-a-2',
+            updated: '2026-11-24T06:00:00Z',
+          },
+        }))
+      }
+      return Promise.resolve(jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000, data: {} }))
+    }) as typeof fetch
+
+    act(() => {
+      render(
+        html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-a" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        container,
+      )
+    })
+    await settle()
+
+    const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('CAS 편집'))
+    expect(editBtn).toBeDefined()
+    act(() => editBtn!.click())
+    await settle()
+
+    // Attachment upload UI is hidden in Multi-Account Admin (POST /api/v1/attachments is unbridged)
+    expect(container.querySelector('[data-testid="wiki-editor-upload-btn"]')).toBeNull()
+    expect(container.querySelector('[data-testid="wiki-editor-file-input"]')).toBeNull()
+    expect(container.querySelector('[data-testid="upload-queue-panel"]')).toBeNull()
+    // WikiEmbedPicker & EditorFormatBar remain active
+    expect(container.querySelector('[data-testid="wiki-embed-picker-trigger"]')).not.toBeNull()
+
+    // Pasting/dropping a file must not fire POST /api/v1/attachments
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
+    const dropzone = container.querySelector<HTMLElement>('[data-testid="wiki-editor-dropzone"]')!
+    const pngFile = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'clip.png', { type: 'image/png' })
+    const pasteEv = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown }
+    Object.defineProperty(pasteEv, 'clipboardData', { value: { files: [pngFile], items: [{ kind: 'file', getAsFile: () => pngFile }] } })
+    const dropEv = new Event('drop', { bubbles: true, cancelable: true }) as Event & { dataTransfer: unknown }
+    Object.defineProperty(dropEv, 'dataTransfer', { value: { files: [pngFile], types: ['Files'] } })
+    act(() => {
+      textarea.dispatchEvent(pasteEv)
+      dropzone.dispatchEvent(dropEv)
+    })
+    await settle()
+    expect(calledUrls.some((u) => u.includes('/api/v1/attachments'))).toBe(false)
+
+    // CAS Markdown PUT save still works for Multi-Account Admin
+    act(() => {
+      textarea.value = 'Updated in MA Admin'
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+    const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('CAS 저장'))
+    expect(saveBtn).toBeDefined()
+    act(() => saveBtn!.click())
+    await settle()
+    expect(putCalled).toBe(true)
+    expect(calledUrls.some((u) => u.includes('/api/v1/attachments'))).toBe(false)
+  })
 })
 
 describe('Knowledge reading a shared source', () => {

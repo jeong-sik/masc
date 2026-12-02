@@ -1,0 +1,127 @@
+# Run Keeper tools in an external microVM
+
+Use the [SSH endpoint profile](ssh-endpoints-runbook.md) when another runtime
+owns the guest. A Keeper uses the endpoint's pinned SSH connection for
+`Read`, `Write`, `Edit`, and `Execute`. MASC keeps the model connection,
+credentials used for model calls, and conversation checkpoint on the server.
+The VM operator owns provisioning, snapshots, and guest recovery.
+
+| Workload | Runtime | Example |
+| --- | --- | --- |
+| Local agent with installed tools that must survive a restart | BoxLite | [OpenAI Agents SDK persistence example](https://github.com/boxlite-ai/boxlite_openai_agents/blob/main/examples/02_persist_resume.py) |
+| Multiple isolated workspaces on a Linux/KVM server | CubeSandbox | [Pi session pause and resume](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/examples/pi-agent-integration/resume_pi_agent.py) |
+| Host model client and one guest for built-in file and shell tools | Gondolin | [Pi tool delegation example](https://github.com/earendil-works/gondolin/blob/main/host/examples/pi-gondolin.ts) |
+| Parallel candidate runs from a prepared VM | smolvm | [Branches and checkpoints](https://www.smolmachines.com/docs/introduction/concepts/forks-and-snapshots) |
+
+## Verify a Keeper workspace over SSH
+
+Use a disposable Linux guest with Python 3, OpenSSH, a dedicated SSH account or
+key, and the architecture-matched static `masc-exec-shim` from your MASC release.
+The guest kernel must support the shim's Landlock filesystem confinement for
+effectful calls.
+Set `remote_root` on a writable guest filesystem with enough free space for the
+[SSH preflight](ssh-endpoints-runbook.md#failure-modes). Populate a dedicated
+`known_hosts_file` from the guest console or the provider's public host-key
+record. See [SSH bootstrap](ssh-endpoints-runbook.md) for account and shim
+requirements.
+
+With `ENDPOINT_TOML` pointing to a file containing one
+`[exec.ssh.endpoints.<name>]` table, run:
+
+```sh
+python3 scripts/keeper-first-turn-smoke.py \
+  --backend remote_ssh \
+  --binary "$MASC_BIN" \
+  --ssh-bootstrap "$MASC_SSH_BOOTSTRAP" \
+  --guest-shim "$MASC_LINUX_SHIM" \
+  --ssh-endpoint-config "$ENDPOINT_TOML" \
+  --output-dir "$PROOF_DIR"
+```
+
+The harness starts a temporary MASC server with a scripted loopback model. The
+first turn writes, reads, edits, and executes a Python file in the guest.
+The second turn reads and executes the edited file. The receipt records the
+guest path, boot ID, observed execution receipt, both chat durations, and the
+conversation checkpoint. Use `--between-turns /absolute/path/to/transition`
+to run a lifecycle transition after MASC checkpoints the first turn. The
+program receives the test Keeper name and must return only after the pinned
+endpoint can accept the next connection. The harness writes each run to a new
+directory. Keep the runtime's own lifecycle output with the Keeper receipt
+when verifying a snapshot or restore.
+
+## Gondolin on macOS or Linux
+
+Install `@earendil-works/gondolin@0.14.0` in a dedicated Node package
+directory and use the [runtime's system requirements](https://github.com/earendil-works/gondolin/tree/main/host).
+The runner allocates a writable guest disk, prepares Python, reads the guest's
+ED25519 public key through the SDK, then calls the shared SSH harness. The
+workspace lives on the guest disk and the runner closes the VM on exit.
+
+```sh
+node scripts/keeper-gondolin-workspace-smoke.mjs \
+  --sdk-dir "$GONDOLIN_SDK_DIR" \
+  --binary "$MASC_BIN" \
+  --ssh-bootstrap "$MASC_SSH_BOOTSTRAP" \
+  --guest-shim "$MASC_LINUX_SHIM" \
+  --output-dir "$PROOF_DIR"
+```
+
+## BoxLite for disk restore
+
+Install the [BoxLite 0.16 Python SDK](https://github.com/boxlite-ai/boxlite/releases/tag/v0.16.0)
+in a dedicated environment with a matching host architecture and Python
+version. This SDK example installs a Python package, saves a disk snapshot,
+changes the workspace, then proves the snapshot restores both the original file
+and the installed package. The restore measurement includes stopping the box,
+restoring its disk, restarting, and reading the result.
+
+```sh
+python3 scripts/keeper-boxlite-snapshot-smoke.py --output-dir "$PROOF_DIR"
+```
+
+For a Keeper endpoint, [enable guest SSH and publish a loopback port](https://github.com/boxlite-ai/boxlite/blob/v0.16.0/docs/guides/ssh.md).
+Confirm the guest kernel passes the shim's preflight. BoxLite offers a local
+[custom-kernel option](https://github.com/boxlite-ai/boxlite/blob/v0.16.0/docs/guides/custom-kernel.md)
+in its CLI and selected SDKs.
+Use the same pinned identity for a restore of that endpoint. Enroll a
+separate identity for a clone that will run alongside it.
+
+## CubeSandbox for Linux/KVM workspaces
+
+Use the [CubeSandbox bare-metal deployment guide](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/bare-metal-deploy.md)
+to prepare a Linux/KVM node and a ready template. ARM64 hosts need an
+available `/dev/kvm`; the x86-only PVM setup has its own prerequisites.
+The [Pi example](https://github.com/TencentCloud/CubeSandbox/tree/v0.8.0/examples/pi-agent-integration)
+sets up the agent against CubeSandbox's E2B API and reconnects to the same
+sandbox after `pause()`.
+
+With a ready Linux template and the E2B SDK pointed at the CubeSandbox API, run
+the lifecycle example. It pauses one guest and advances another, then checks the
+original guest's file, RAM-resident marker, and boot ID after resume.
+
+```sh
+python3 scripts/keeper-cubesandbox-resume-smoke.py \
+  --template "$CUBE_TEMPLATE_ID" --output-dir "$PROOF_DIR"
+```
+
+To use the MASC SSH harness, provision an SSH listener reachable over TCP from
+MASC and pin its host key. CubeSandbox's E2B lifecycle API manages the pause and
+resume. The SSH endpoint carries the Keeper's filesystem and shell tools.
+
+## smolvm for branching a prepared guest
+
+Use [smolvm 1.38.2](https://github.com/smol-machines/smolvm/releases/tag/v1.38.2).
+The script starts a branchable Alpine VM and creates four children from one
+checkpoint. It verifies each child's inherited and changed disk and tmpfs bytes,
+advances the live source, and restores the earlier state in a new VM. The receipt
+records separate durations for branching, saving, unpacking, and starting.
+
+```sh
+python3 scripts/keeper-smolvm-branch-smoke.py \
+  --smolvm "$SMOLVM_BIN" --output-dir "$PROOF_DIR"
+```
+
+For a Keeper endpoint, use an SSH listener in the guest with a
+[loopback-published port](https://www.smolmachines.com/docs/introduction/concepts/isolation-networking-credentials).
+Give concurrently running branches separate endpoint identities and work
+directories.

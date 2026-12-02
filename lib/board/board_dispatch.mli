@@ -334,6 +334,7 @@ val list_posts : reader:Board_access.reader ->
   ?exclude_author_filter:string ->
   ?post_kind_filter:Board.post_kind ->
   ?text_query:string ->
+  ?choose:(Board.post -> bool) ->
   ?sort_by:sort_order ->
   ?exclude_system:bool ->
   ?exclude_automation:bool ->
@@ -344,7 +345,11 @@ val list_posts : reader:Board_access.reader ->
     contains it, ignoring ASCII case, the same match as {!search}. It is
     trimmed first, and a blank one filters nothing. A text query reads every
     post rather than the Hot window, and it filters only posts the reader may
-    read, before [limit] cuts the list. *)
+    read, before [limit] cuts the list.
+
+    [choose] is asked right after the reader's access check and before every
+    other filter, so a post it refuses costs no text match and does not use up
+    [limit]. It runs under the Board lock and must not call the Board. *)
 
 val list_recent_posts_matching_author_unchecked :
   author_matches:(Board.Agent_id.t -> bool) ->
@@ -568,12 +573,15 @@ val get_agent_karma : reader:Board_access.reader -> agent_name:string -> int
 
 val list_hearths
   :  reader:Board_access.reader
+  -> ?choose:(Board.post -> bool)
   -> ?exclude_system:bool
   -> ?exclude_automation:bool
   -> unit
   -> (string * int) list
 (** Aggregates hearth counts over the same typed post-kind filter axis used by
-    [list_posts]. Omitted filters preserve the complete Board aggregate. *)
+    [list_posts]. Omitted filters preserve the complete Board aggregate. Most
+    posts first, then by name. [choose] counts only the posts it accepts, as
+    in [list_posts]: it runs under the Board lock and must not call the Board. *)
 
 type author_profile_totals =
   { post_count : int

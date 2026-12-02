@@ -240,7 +240,7 @@ function midiTracks(tracks, warnings) {
       const ch = mapping.get(note.channel)
       if (ch === 9) {
         if (!drums.has(note.pitch)) drums.set(note.pitch, [])
-        drums.get(note.pitch).push(note)
+        drums.get(note.pitch).push({ tick: note.tick, off: note.off, track: output.length })
       }
       events.push({ tick: note.tick, kind: 'channel', bytes: [0x90 | ch, note.pitch, note.velocity] },
         { tick: note.off, kind: 'channel', bytes: [0x80 | ch, note.pitch, note.release] })
@@ -260,7 +260,13 @@ function midiTracks(tracks, warnings) {
   for (const spans of drums.values()) {
     spans.sort((a, b) => a.tick - b.tick)
     for (let i = 1; i < spans.length; i++) {
-      if (spans[i].tick < spans[i - 1].off) fail('simultaneous percussion voices on the same key need separate MIDI ports')
+      const before = spans[i - 1], after = spans[i]
+      if (after.tick < before.off) fail('simultaneous percussion voices on the same key need separate MIDI ports')
+      // At the same tick the Studio transport merges SMF1 tracks in track
+      // order. A release on a later track would stop the next drum attack.
+      if (after.tick === before.off && before.track > after.track) {
+        fail('same-key drum notes meet across tracks in an ambiguous MIDI release order; put those notes on one drum track before import')
+      }
     }
   }
   if (!output.length) fail('the arrangement has no audible MIDI notes to import')

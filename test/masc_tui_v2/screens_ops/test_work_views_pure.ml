@@ -13,11 +13,11 @@ open Masc_tui_screens_ops
 open Yojson.Safe.Util
 
 let model_en =
-  Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:24
+  Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:24
     ~lang:Say.Lang_en ()
 
 let model_ko =
-  Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:24
+  Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:24
     ~lang:Say.Lang_ko ()
 
 let with_raw_json show model =
@@ -97,7 +97,7 @@ let task ?(status = Wire_work.Todo) ?(goal_link = Wire_work.Unlinked) () =
 
 let stepper_run ?(lang = Say.Lang_en) ~w ~h phase =
   let model =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:80 ~rows:8 ~lang ()
+    Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:8 ~lang ()
   in
   let theme = theme_of model in
   let grid = Cell_grid.create ~cols:80 ~rows:8 in

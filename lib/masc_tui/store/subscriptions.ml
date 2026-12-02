@@ -21,13 +21,10 @@ let is_persistent = function
 
 let route_access_of_stream_id = function
   | Stream_machine _ -> Rbac.Machine_play
-  | Stream_observer -> Rbac.Account_observer
-  | Stream_host_observer
-  | Stream_fleet
-  | Stream_model_metrics
-  | Stream_tool_metrics_series
-  | Stream_logs _ ->
-      Rbac.Single_user_read
+  | Stream_observer | Stream_host_observer -> Rbac.Observer_sse
+  | Stream_fleet | Stream_model_metrics | Stream_tool_metrics_series ->
+      Rbac.Workspace_read
+  | Stream_logs _ -> Rbac.Admin_only
 
 let equal_stream_id a b =
   match a, b with
@@ -119,12 +116,12 @@ let view_scoped_stream (m : Model.t) : stream_id option =
 let plan (m : Model.t) =
   if is_blocked_by_gate m then []
   else
-    let persistent =
-      match Rbac.account_mode_of_session m.auth_session with
-      | Some Rbac.Single_user -> [ Stream_host_observer; Stream_fleet ]
-      | Some Rbac.Multi_account -> [ Stream_observer ]
-      | None -> []
+    let observer =
+      match m.server_identity.health with
+      | Some { identity_api = Host_shell; _ } -> Stream_host_observer
+      | Some { identity_api = Account_whoami; _ } | None -> Stream_observer
     in
+    let persistent = [ observer; Stream_fleet ] in
     let raw =
       match view_scoped_stream m with
       | None -> persistent

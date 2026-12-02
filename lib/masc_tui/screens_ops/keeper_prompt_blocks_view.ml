@@ -284,7 +284,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
   in
   if Rect.is_empty body_r then ()
   else if
-    (not (Rbac.can_single_user_token_admin model.auth_session))
+    (not (Rbac.can_admin model.auth_session))
     || st.prompt_capture_auth_denied
   then
     say_lines

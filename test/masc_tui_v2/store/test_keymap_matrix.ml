@@ -291,7 +291,7 @@ let empty_wiki_lint : Wire_knowledge.wiki_index_lint =
 
 let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     ?(with_attention = true) () : Model.t =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols ~rows ~lang () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang () in
   let keepers =
     [
       mk_keeper ~name:"alpha" ~company:"platform"
@@ -2325,7 +2325,7 @@ let test_journeys_slash_palette_filter () =
     (List.length (Infra_store.filtered_repositories inf_r))
 
 let test_removed_pipeline_goal_requires_selection () =
-  let initial = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let base_path = Filename.get_temp_dir_name () in
   let workspace : Wire_common.workspace_identity =
     { instance_id = Some "fixture"; base_path;
@@ -3580,10 +3580,10 @@ let test_journeys_tab_multipane_dives_safety () =
       binary_commit = Some "abc1234";
       uptime_display = Some "10s";
       uptime_sec = Some 10.0;
+      identity_api = Wire_common.Account_whoami;
       scope = Wire_common.Public_health;
       gc = None;
       active_keepers = Some 1;
-      account_mode = Rbac.Single_user;
       auth_methods = Rbac.default_auth_methods;
     }
   in
@@ -3592,66 +3592,22 @@ let test_journeys_tab_multipane_dives_safety () =
       (Msg.Server_health_result { epoch = m_auth.epoch; result = Ok dummy_health })
   in
   Alcotest.(check bool)
-    "R13 Public /health alone keeps Auth_gate open until shell auth verifies"
+    "R13 Public /health alone keeps Auth_gate open until whoami verifies"
     true
     (Option.equal Nav.equal_overlay m_auth_probing.nav.overlay
        (Some (Nav.System_gate Nav.Auth_gate)));
-  Alcotest.(check bool) "R13 Single-user /health emits Get_dashboard_shell probe"
+  Alcotest.(check bool) "R13 /health emits Get_auth_whoami probe"
     true
     (has_cmd
        (function
-         | Cmd.Http_get { req = Cmd.Get_dashboard_shell; _ } -> true
+         | Cmd.Http_get { req = Cmd.Get_auth_whoami; _ } -> true
          | _ -> false)
        cmds_auth_probe);
-  let valid_shell : Wire_fleet.dashboard_shell =
+  let valid_whoami : Wire_common.auth_whoami =
     {
-      generated_at_unix = None;
-      project = Some "masc";
-      version = Some "0.1.0";
-      counts =
-        {
-          agents = 0;
-          tasks = 0;
-          tasks_done_24h = 0;
-          keepers = 0;
-          persisted_keepers = Observed.unreported;
-          configured_keepers = Observed.unreported;
-          total_runtimes = 0;
-        };
-      scorecard_24h =
-        {
-          tasks_done_24h = Observed.unreported;
-          tasks_done_total = Observed.unreported;
-          tasks_in_progress = Observed.unreported;
-          tasks_claimed = Observed.unreported;
-          tasks_awaiting_verification = Observed.unreported;
-          tasks_todo = Observed.unreported;
-          tasks_cancelled = Observed.unreported;
-          goals_completed_24h = Observed.unreported;
-          verifications_passed_24h = Observed.unreported;
-          verifications_rejected_24h = Observed.unreported;
-          board_posts_24h = Observed.unreported;
-          turns_24h = Observed.unreported;
-          cost_24h_usd = Observed.unreported;
-        };
-      groups = [];
-      auth =
-        Some
-          {
-            enabled = true;
-            require_token = true;
-            token_present = true;
-            token_valid = true;
-            token_agent = Some "admin";
-            requested_agent = None;
-            effective_agent = Some "admin";
-            effective_role = Some Rbac.Admin;
-            effective_admin = Some true;
-            auth_error_code = None;
-            auth_error_detail = None;
-            can_keeper_msg = true;
-            keeper_msg_error = None;
-          };
+      principal = { kind = Rbac.Human; id = "operator-admin" };
+      role = Rbac.Admin;
+      binding = { kind = Rbac.Session; id = "ses-admin" };
     }
   in
   let m_auth_ok, _ =
@@ -3659,10 +3615,10 @@ let test_journeys_tab_multipane_dives_safety () =
       (Msg.Http_reply
          {
            epoch = m_auth_probing.epoch;
-           reply = Msg.Reply_dashboard_shell (Ok valid_shell);
+           reply = Msg.Reply_auth_whoami (Ok valid_whoami);
          })
   in
-  Alcotest.(check bool) "R13 Verified dashboard shell clears Auth_gate" true
+  Alcotest.(check bool) "R13 Verified whoami clears Auth_gate" true
     (Option.is_none m_auth_ok.nav.overlay);
   let g_auth = render_full ~model:m_auth in
   let txt_auth = grid_all_text g_auth in
@@ -4810,9 +4766,34 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             });
     }
   in
+  let host_health =
+    match
+      Wire_common.decode_server_health
+        (`Assoc [ ("version", `String "0.9"); ("ready", `Bool true) ])
+    with
+    | Ok health -> health
+    | Error reason -> Alcotest.fail reason
+  in
+  let host_identity ~role ~effective_admin : Wire_common.auth_whoami =
+    {
+      principal = { kind = Host_agent; id = "viewer-host" };
+      role;
+      binding = { kind = Host (Host_required_bearer { effective_admin }); id = "viewer-host" };
+    }
+  in
   let m_ab_base =
+    let admin = host_identity ~role:Rbac.Admin ~effective_admin:true in
     {
       base with
+      server_identity = { base.server_identity with health = Some host_health };
+      auth_session =
+        Rbac.Signed_in
+          {
+            principal = admin.principal;
+            role = admin.role;
+            binding = admin.binding;
+            auth_methods = host_health.auth_methods;
+          };
       nav =
         {
           base.nav with
@@ -4838,7 +4819,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                  (function
                    | Subscriptions.Stream_machine subscription ->
                        subscription.source = source
-                   | (Subscriptions.Stream_observer | Subscriptions.Stream_host_observer | Subscriptions.Stream_fleet
+                   | (Subscriptions.Stream_observer | Subscriptions.Stream_host_observer
+                     | Subscriptions.Stream_fleet
                      | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
                      | Subscriptions.Stream_logs _) -> false)
                  streams
@@ -4900,7 +4882,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
          })
   in
   let sent_auth_probe =
-    has_cmd (function Cmd.Http_get { req = Cmd.Get_dashboard_shell; _ } -> true | _ -> false)
+    has_cmd (function Cmd.Http_get { req = Cmd.Get_host_identity; _ } -> true | _ -> false)
   in
   List.iter
     (fun status ->
@@ -4924,6 +4906,28 @@ let test_pillar2_scroll_bounds_all_surfaces () =
      && match Model.active_machine_view scope_refused with
         | Some { publication = Some Wire_machine_stream.Unavailable; _ } -> true
         | Some _ | None -> false);
+  let after_demotion, demotion_cmds =
+    Update.step ~now:t0 latest
+      (Msg.Http_reply
+         {
+           epoch = latest.epoch;
+           reply =
+             Msg.Reply_auth_whoami
+               (Ok (host_identity ~role:Rbac.Worker ~effective_admin:false));
+         })
+  in
+  Alcotest.(check bool) "a new auth epoch closes the previous machine subscription"
+    true
+    (Rbac.is_allowed after_demotion.auth_session Rbac.Machine_play
+     && Option.is_none after_demotion.runtime.machine_view
+     && has_cmd
+          (function
+            | Cmd.Sync_streams { epoch; streams } ->
+                Epoch.equal epoch after_demotion.epoch
+                && Subscriptions.equal_plan streams
+                     [ Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet ]
+            | _ -> false)
+          demotion_cmds);
   let closed, unsubscribe = step latest (mk_key Keymap.Input.Escape) in
   Alcotest.(check bool) "Escape unsubscribes and keeps the selected add-on" true
     (Option.is_none (Model.active_machine_view closed)
@@ -4931,7 +4935,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
      && has_cmd
           (function
             | Cmd.Sync_streams { streams; _ } ->
-                Subscriptions.equal_plan [Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet] streams
+                Subscriptions.equal_plan
+                  [Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet] streams
             | _ -> false)
           unsubscribe);
   let reopened, _ = step closed (mk_key Keymap.Input.Enter) in
@@ -6340,7 +6345,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
        ~count:(List.length Nav.all_knowledge_tabs)
        ~extract:(fun m -> m.knowledge.active_tab)
        ~equal:Nav.equal_knowledge_tab);
-  Alcotest.(check int) "100% of 3 Keepers fleet modes reachable via keyboard"
+  Alcotest.(check int) "100% of 4 Keepers fleet modes reachable via keyboard"
     (List.length Nav.all_keepers_fleet_modes)
     (reach_subtabs ~start_key:[ char_key "4" ]
        ~count:(List.length Nav.all_keepers_fleet_modes)
@@ -9653,7 +9658,7 @@ let test_keeper_lifecycle_keymap_matrix () =
 
 let test_p1_shortcut_and_classifier_regressions () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let step m kev = Update.step ~now:t0 m (Msg.Key_event kev) in
 
   (* 1. [d] on Keeper_memory & Knowledge_memory switches to View_diff (never Keeper_purge_confirm). *)
@@ -9759,11 +9764,31 @@ let test_p1_shortcut_and_classifier_regressions () =
        (Cmd.flatten wiki_cmds));
 
   let runtime = { m0 with nav = { m0.nav with workspace = Nav.Runtime } } in
-  let _, editor_cmds = step runtime (char_key ~ctrl:true "e") in
-  Alcotest.(check bool) "Ctrl+E from Runtime opens the server config editor" true
-    (List.exists (function
-       | Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml -> true
-       | _ -> false) (Cmd.flatten editor_cmds));
+  let opens_runtime_editor model =
+    let _, cmds = step model (char_key ~ctrl:true "e") in
+    List.exists
+      (function
+        | Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml -> true
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  let host_admin =
+    Rbac.Signed_in
+      {
+        principal = { kind = Rbac.Host_agent; id = "host-admin" };
+        role = Rbac.Admin;
+        binding =
+          {
+            kind = Rbac.Host (Rbac.Host_required_bearer { effective_admin = true });
+            id = "host-bearer";
+          };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  Alcotest.(check bool) "Ctrl+E opens the Runtime editor for a host Admin" true
+    (opens_runtime_editor { runtime with auth_session = host_admin });
+  Alcotest.(check bool) "Ctrl+E denies Runtime editing for an account Admin" false
+    (opens_runtime_editor runtime);
 
   let cases =
     Infra_store.
@@ -10286,17 +10311,17 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   Alcotest.(check int) "Keymap.collisions () = 0 with doc-tab bindings" 0
     (List.length (Keymap.collisions ()));
   Alcotest.(check bool) "RBAC allows Cycle_doc_tab Prev" true
-    (Rbac_policy.can_run_keymap_action Rbac.single_user_local_admin
+    (Rbac_policy.can_run_keymap_action Rbac.admin_session
        (Keymap.Cycle_doc_tab Keymap.Prev));
   Alcotest.(check bool) "RBAC allows Cycle_doc_tab Next" true
-    (Rbac_policy.can_run_keymap_action Rbac.single_user_local_admin
+    (Rbac_policy.can_run_keymap_action Rbac.admin_session
        (Keymap.Cycle_doc_tab Keymap.Next));
   Alcotest.(check bool) "RBAC allows Close_doc_tab" true
-    (Rbac_policy.can_run_keymap_action Rbac.single_user_local_admin
+    (Rbac_policy.can_run_keymap_action Rbac.admin_session
        Keymap.Close_doc_tab);
   (* 2. Wiki doc tabs: ( / ) cycle & fetch Get_wiki_page; w / Ctrl+W close *)
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
       ~lang:Say.Lang_en ()
   in
   let wiki_idx : Wire_knowledge.wiki_index =

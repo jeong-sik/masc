@@ -13555,6 +13555,9 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
       (Model.with_toast ~now ~level:Model.Toast_warning msg m, [])
 
 let open_schedule_form_populated (m : Model.t) =
+  match Rbac_policy.decide_inline_action m.auth_session Nav.Schedule_form with
+  | Rbac.Denied reason -> rbac_denied_nav m reason
+  | Rbac.Allowed ->
   let modal0 = Model.inline_modal_for Nav.Schedule_form in
   let keeper_default = Option.value (resolve_target_keeper m) ~default:"" in
   let fields =

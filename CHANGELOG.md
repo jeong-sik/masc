@@ -1,5 +1,67 @@
 ## [Unreleased]
 
+## [0.83.22] - 2026-12-02
+
+### Fresh state required
+
+- Shared Markdown artifact drafts switch from Yjs schema v2 to typed block schema v3 at `.masc/artifact_drafts/<artifact_id>.json`; publish or save any unpublished v2 draft edits before upgrading, then remove only legacy v2 `.masc/artifact_drafts/<artifact_id>.json` files (do not delete the whole directory after upgrade or v3 drafts will be lost) as preflight refuses legacy v2 files cleanly (#56108).
+
+### Added
+
+- Add typed `Draft_block` schema, strict `cmarkit` Markdown roundtrip codec, and pure OCaml 3-way line-level `Draft_block_diff3` merge engine in `lib/draft_block/` (#56107).
+- Add `Artifact_draft` SSE invalidation topic (`Artifact` scope), typed Keeper `@mention` delivery via `Workspace_broadcast` with delivery receipts, and HTTP routes under `/api/v1/artifact-drafts` (`open`, `get`/delta, `saves`, `discussion`, `publications`) (#56109).
+- Add collaborative block-based artifact draft editor with split preview, 3-way conflict resolution, and comment/suggestion rail with `@keeper` mention delivery receipts in Dashboard Knowledge Artifacts (#56111).
+- Add multi-document tab strip (`DocumentTabs`), unified Markdown formatting toolbar with `/` slash block menu, multi-file upload queue, and `✓ 확인됨` published-artifact check badges across Knowledge Wiki and Artifacts (#56111).
+- Keeper chat in the TUI and Dashboard shows prompt processing counts reported by Responses API providers before generated output. (#56120)
+- The terminal client shows the per-account personal memory of a Keeper (`E` on the Memory tab) and retracts one fact at a time with a reason. The screen says a retraction was not taken only when the server answers that no writer had it; every other unanswered or unclear result is shown as unconfirmed (#56124).
+- Decode multi-node memory graph wire fields (`merged_from`, World claim `category`/`scope`, and MVCC `edges`) and add pure wire-to-UI graph/chart adapters in TUI. (#56267)
+- Cycle open Keeper memory diagrams across Card, Formation Tree, Category Graph, Merge Pipeline, and Merge Metrics with `[t]`, and open World Memory graphs on `3 Knowledge > Memory`. (#56269)
+- Draw inline Category Distribution, Merge Activity Breakdown, and Merge Velocity charts inside TUI `Memory_explorer`. (#56270)
+- Add 9-format content-based document sniffing (`PDF`, `HWP`, `HWPX`, `DOC`, `DOCX`, `XLS`, `XLSX`, `PPT`, `PPTX`), encrypted document refusal, rendition wire decoders, and `Markdown.Embed_document` preview support to the TUI protocol and HTTP layers (#56303).
+- Render 9-format document page previews via `Document_graphics` in Keeper chat transcripts and Knowledge Board post detail, and add `/page <n> [target]` slash-command navigation for multi-page documents in the TUI (#56304).
+- Add bounded multi-document tabs (`Knowledge_store.doc_tab_key`, capacity 6 with FIFO eviction), compact open-tabs strip, and zero-collision `(`, `)`, `w`, and `Ctrl+W` tab navigation scoped to TUI Knowledge Wiki and Artifacts views (#56335).
+
+### Changed
+
+- Replace Yjs v2 artifact draft storage and Keeper draft tool actions with typed block v3 drafts, block-anchored comments/proposals, and 3-way diff3 merge; restrict `Tool_blob_store` scope for `keeper.artifact.draft` to `attachment_only` (#56108).
+- Cut TUI memory diagrams over to multi-node `Memory_lineage.multi_diagram` (`Pele.Graph`, `Pele.Chart`, `Pele.Svg`, adaptive Mermaid, and Formation Tree) and remove the legacy single-item `Current_snapshot` path. (#56268)
+- Remove the unused composition capability digest case and correct source references for MCP logging, provider stops and the agent-core release version. (#56315)
+
+### Removed
+
+- Remove Node.js Yjs `lib/artifact_document_engine/`, `test/artifact_document_engine/`, and `scripts/install-artifact-document.sh` (#56108).
+- The unreachable `Keeper_tool_plan` composition engine is gone, together with the functions of `Keeper_prepared_inline_files` that took a plan; only the `operation` type the Edit and Write preparation uses remains. No running code called them, so tool dispatch is unchanged (#56288).
+- Remove the `composable_output` output-schema contract from tool descriptors; the tool call ledger route evidence, receipt labels, tool search discovery fields, and the Skill editor tool list (`/api/v1/skills/editor/tools`) no longer carry it, and the sequence miner drops the gap names that looked for it (#56336).
+- Remove the unused prepared Read path: `prepare_read`, `prepared_read_scopes`, `release_prepared_read`, `read_prepared_window`, the `?prepared_read` argument of the handler, dispatch and tool runtime, the `Read` operation of the prepared file (the `operation` type is gone), and `Keeper_alerting_path.is_within_root_norm`. Ordinary Read is unchanged and Edit and Write keep their prepared path (#56338).
+
+### Fixed
+
+- TUI thinking blocks use a plain label so a byte-length estimate does not appear as a provider token count. (#56120)
+- Keeper chat stays in its current phase on empty provider frames and shows reasoning activity when the provider sends a redacted thinking block. (#56127)
+- Keep live provider prefill visible in the TUI status strip while a Keeper chat stream waits for output. (#56127)
+- Keep personal Keeper replies visible when refreshing conversation history fails, and show each reply once when history returns. (#56298)
+- Inbox에서 Keeper 답변이 기록됐는지 표시하고, 이미 답변된 질문과 철회된 질문을 구분합니다. 기록 여부가 불확실하면 초안을 남기고 질문을 다시 확인합니다. (#56301)
+- Verification captures and reviews producer evidence using the Keeper declaration in the active configuration directory (#56307).
+- Keep dated JSONL row counts tied to the file read during rotation or replacement. (#56309)
+- Official client execution and host decision logs now carry the same Keeper turn number when available (#56311).
+- The TUI starts interactive account login at its current window size, and the server opens the login PTY and terminal screen at the same dimensions. (#56312)
+- Preserve named Keeper groups and remove membership when the group field is cleared. (#56313)
+- Read current configured groups when creating, deleting or regrouping Keepers in the Dashboard. (#56313)
+- Keep each agent's current Task selection independent when several agents share a workspace. (#56314)
+- The TUI names the Keeper chat history read when the server declines its first request and displays the reason in the selected language. (#56316)
+- Schedule cancellation reports which Keeper queue or directory prevented it and which operation failed (#56317).
+- Keeper chat can recover a sent request after a lost acknowledgement when the user reopens the chat in the same Dashboard session (#56318).
+- Reject replaced Kimi session logs when reading a prompt from an existing mark. (#56319)
+- Test fixtures now share the same child-process wait when signals interrupt it. (#56320)
+- Keeper chat 에서 로컬 토큰 검증 중 첨부가 사라지던 문제를 고치고, 검증이 끝날 때까지 composer 동작을 멈추며, 비동기 Steer·음성 준비 뒤 전송 전에 세션을 다시 확인해요. 검증 제한 시간이 응답 본문까지 덮도록 했어요 (#56321).
+- Account sign-in and invitation pages ask proxies to preserve the HTML that matches their Content Security Policy. (#56325)
+- Clear a failed Keeper event drain start so another attempt can claim the worker. (#56326)
+- Report declared `domain` and `family` groups for Board, Task, and Goal tools in `/api/v1/dashboard/tools` so the TUI Tools catalog groups task tools without a task prefix under Work → Tasks and the Dashboard Tools catalog summary groups them by `board`, `tasks`, and `goals` (#56328).
+- Show recorded tool metadata in the Dashboard inspector without guessing execution scope from a tool name. (#56329)
+- The Keeper roster shows upcoming schedules separately from pending work (#56331).
+- Collapse parallel `(src, dst)` Mermaid edges into a single combined label with dashed-warning priority in `Memory_lineage`, and route unambiguous exclusive-destination fan-out edge labels onto destination branches in `Mermaid` (refusing ambiguous shared-target fan-out labels cleanly without widening unrelated diagrams). (#56334)
+- Remove filename-extension MIME fallback from TUI attachment sniffing so `Wire_attachment.sniff_attachment` and `Wire_attachment.sniff_mime` determine types strictly from byte structure, and render 9-format document badges (`DOCX`, `HWP`, `HWPX`, `PDF`, etc.) on Dashboard `<AttachmentComposer>` chips (#56337).
+
 ## [0.83.21] - 2026-12-01
 
 ### Upgrade notes

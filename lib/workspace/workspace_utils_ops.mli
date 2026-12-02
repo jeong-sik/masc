@@ -112,6 +112,13 @@ val write_encoded_json_commit_result :
 (** {!write_json_commit_result} for an already encoded document. Encoding does
     not commit anything; this call preserves the backend and mirror boundary. *)
 
+val write_encoded_json_commit_with_file_version :
+  config -> string -> encoded_json ->
+  (write_json_commit * File_version_cache.version option, string) result
+(** A version of the written primary file is available only for a
+    descriptor-backed FileSystem commit. Memory and local mirror writes
+    retain their usual routing and cannot supply a primary file version. *)
+
 (** Commit-aware write result. [Error] means the authoritative backend/local
     write did not commit. For the Memory backend, a failed filesystem mirror
     is returned as [Ok { mirror_error = Some _ }] because the backend mutation

@@ -366,14 +366,23 @@ module FileSystem = struct
      but pin its descriptor while the blocking payload write runs elsewhere.
      run_in_systhread joins the job before returning; no descriptor, rename
      or temporary-file cleanup can race an abandoned payload writer. *)
+  let write_payload ~capture_version flow content =
+    match Eio_unix.Resource.fd_opt flow with
+    | None -> Eio.Flow.copy_string content flow; None
+    | Some fd ->
+      Eio_unix.run_in_systhread ~label:"backend-save-payload" (fun () ->
+        Eio_unix.Fd.use_exn "backend-save-payload" fd (fun unix_fd ->
+          write_all_substring unix_fd content 0 (String.length content);
+          if capture_version then
+            (try Some (File_version_cache.version_of_stats (Unix.fstat unix_fd))
+             with Unix.Unix_error _ -> None)
+          else None))
+
   let save_payload path content =
     Eio.Path.with_open_out ~create:(`Or_truncate 0o644) path (fun flow ->
-      match Eio_unix.Resource.fd_opt flow with
-      | None -> Eio.Flow.copy_string content flow
-      | Some fd ->
-        Eio_unix.run_in_systhread ~label:"backend-save-payload" (fun () ->
-          Eio_unix.Fd.use_exn "backend-save-payload" fd (fun unix_fd ->
-            write_all_substring unix_fd content 0 (String.length content))))
+      ignore (write_payload ~capture_version:false flow content))
+
+  let next_replacement = Atomic.make 0
 
   (** Get value by key.
 
@@ -408,30 +417,58 @@ module FileSystem = struct
 
       The mutex inside [t] already serialises writers against each
       other; this change adds atomicity against concurrent readers. *)
-  let set t key value =
+  let set_payload ~capture_version t key value =
     with_observed_mutex ~op:"set" ~key t (fun () ->
       let* safe_key = validate_key key in
       let path_part =
         String.map (function ':' -> '/' | c -> c) safe_key
       in
       let path = Eio.Path.(t.fs / path_part) in
-      let tmp_path =
-        Eio.Path.(t.fs / (path_part ^ atomic_tmp_suffix))
+      let rec replace () =
+        (* Separate backend instances may write the same key. The version
+           receipt must identify a file only this writer supplied bytes to. *)
+        let tmp, create =
+          if capture_version then
+            let name = Printf.sprintf ".%d-%d%s" (Unix.getpid ())
+                (Atomic.fetch_and_add next_replacement 1) atomic_tmp_suffix in
+            Filename.concat (Filename.dirname path_part) name, `Exclusive 0o644
+          else path_part ^ atomic_tmp_suffix, `Or_truncate 0o644
+        in
+        let tmp_path = Eio.Path.(t.fs / tmp) in
+        let opened = ref false in
+        match
+          let version = Eio.Path.with_open_out ~create tmp_path (fun flow ->
+            opened := true;
+            write_payload ~capture_version flow value) in
+          Eio.Path.rename tmp_path path;
+          version
+        with
+        | version -> version
+        | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _)
+          when capture_version && not !opened -> replace ()
+        | exception exn ->
+          let bt = Printexc.get_raw_backtrace () in
+          if !opened then
+            Eio.Cancel.protect (fun () ->
+              try Eio.Path.unlink tmp_path with
+              | Eio.Cancel.Cancelled _ as e -> raise e
+              | cleanup -> Log.Backend.warn "backend atomic write: unlink tmp failed: %s"
+                             (Printexc.to_string cleanup));
+          Printexc.raise_with_backtrace exn bt
       in
       try
         _ensure_parent_dir ~log_errors:true path;
-        save_payload tmp_path value;
-        Eio.Path.rename tmp_path path;
+        let version = replace () in
         ki_replace t key ();
-        Ok ()
+        Ok version
       with
-      | Eio.Cancel.Cancelled _ as exn ->
-          (try Eio.Path.unlink tmp_path with Eio.Cancel.Cancelled _ as e -> raise e | exn -> Log.Backend.warn "backend atomic write: unlink tmp failed: %s" (Printexc.to_string exn));
-          raise exn
-      | exn ->
-          (try Eio.Path.unlink tmp_path with Eio.Cancel.Cancelled _ as e -> raise e | exn -> Log.Backend.warn "backend atomic write: unlink tmp failed: %s" (Printexc.to_string exn));
-          Error (IOError (Printexc.to_string exn))
-    )
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn -> Error (IOError (Printexc.to_string exn)))
+
+  let set t key value =
+    Stdlib.Result.map (fun _ -> ()) (set_payload ~capture_version:false t key value)
+
+  let set_with_file_version t key value = set_payload ~capture_version:true t key value
 
   (** Delete key *)
   let delete t key =

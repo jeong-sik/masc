@@ -109,7 +109,10 @@ val write_backlog_result :
     [last_updated] becomes the commit time. A [max_int] input revision is
     rejected before either primary or recovery is written. Failures after a
     primary commit are returned in the corresponding [Ok] fields and logged
-    explicitly. Both copies share one UTF-8-repaired encoding. Ordinary
+    explicitly. A validated FileSystem snapshot can serve the next primary
+    read when its written inode version still matches the path. Memory reads
+    use their selected backend, and opaque handoffs are decoded from disk.
+    Both copies share one UTF-8-repaired encoding. Ordinary
     snapshots use compact JSON. Retained Yojson values containing NaN or
     infinity use the original writer so their values survive a rewrite.
     The pure JSON projection and encoding use the shared CPU pool

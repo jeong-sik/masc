@@ -152,3 +152,12 @@ let load t path ~decode =
        Printexc.raise_with_backtrace exn bt)
   | exception Unix.Unix_error _ -> load_slow t path ~decode
 ;;
+
+let keep_replacement t path version value =
+  (* Reuse the reader's before/after check and slot invalidation. The value
+     supplies the decode only when the actual path names the written inode. *)
+  ignore (load t path ~decode:(fun () ->
+    match version_of_path path with
+    | Some current when same_version current version -> Ok value
+    | Some _ | None -> Error ()))
+;;

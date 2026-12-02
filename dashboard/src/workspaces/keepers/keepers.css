@@ -610,6 +610,18 @@
   gap: var(--sp-2);
 }
 
+/* The narrow roster is stacked above Chat. Open its status sheet in the
+   viewport so the scrollable diagnostics stay reachable below the header. */
+@media (max-width: 767px), (max-height: 600px) {
+  .kp-hero-top .kp-meta-popover {
+    position: fixed;
+    inset: auto var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom));
+    width: auto;
+    max-width: 26rem;
+    margin-inline: auto;
+  }
+}
+
 .kp-meta-row {
   display: flex;
   align-items: baseline;

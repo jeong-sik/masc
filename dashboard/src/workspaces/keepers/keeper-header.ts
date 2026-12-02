@@ -218,7 +218,9 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       : keeper.active_turn
         ? `실행 중 (${keeper.active_turn.lane})`
         : '유휴'
-  const statusWarning = props.turnStatus === 'failed' || Boolean(approvalModeRestoreError || actionableDisposition)
+  const statusWarning = approvalModeRestoreError ? '승인 모드 복구 오류'
+    : props.turnStatus === 'failed' ? '턴 상태 조회 실패'
+    : actionableDisposition ? `조치: ${actionableDisposition}` : null
   const metaTriggerClass = approvalMode === 'yolo'
     ? 'kp-meta-trigger kp-meta-trigger--bad'
     : statusWarning
@@ -371,7 +373,11 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 popoverClassName="kp-meta-popover"
                 role="dialog"
                 ariaLabel="Keeper 런타임 상태 세부정보"
-                triggerTitle=${`Phase: ${keeper.phase} · Runtime: ${keeper.runtime_id}`}
+                triggerTitle=${[
+                  `Phase: ${keeper.phase}`, `Runtime: ${keeper.runtime_id}`,
+                  approvalMode === 'yolo' ? '도구 승인: YOLO (자동 통과)' : null,
+                  statusWarning,
+                ].filter(Boolean).join(' · ')}
               >
                 <div class="kp-meta-row">
                   <span class="kp-meta-key">Phase</span>

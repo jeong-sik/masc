@@ -145,7 +145,7 @@ val resolve_retry_after : body:string -> header:float option -> float option
     [error.error_type], [error.status], [error.metadata.error_type],
     [error.details[].reason], and nested JSON [error.metadata.raw]), never from
     free-form prose messages. *)
-type error_signals =
+type error_signals = Provider_wire_boundary.error_signals =
   { codes : string list
   ; types : string list
   ; statuses : string list

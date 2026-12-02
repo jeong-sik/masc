@@ -17,6 +17,7 @@
   responses_stream
   openai_stream
   model_catalog_embedded
+  vendor_error_catalog_embedded
   provider_http_codec
   tool_result_projection
   responses_function_call
@@ -86,3 +87,13 @@
    (run
     model_catalog_embed_gen/model_catalog_embed_gen.exe
     %{dep:../../models.toml}))))
+
+(rule
+ (target vendor_error_catalog_embedded.ml)
+ (deps ../../vendor_errors.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run
+    model_catalog_embed_gen/model_catalog_embed_gen.exe
+    %{dep:../../vendor_errors.toml}))))

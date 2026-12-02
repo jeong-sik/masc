@@ -648,9 +648,9 @@ let resolve_or_create
 
 let mentions_cached_content text =
   let lower = String.lowercase_ascii text in
-  Agent_core_strings.contains_substring ~haystack:lower ~needle:"cachedcontent"
-  || Agent_core_strings.contains_substring ~haystack:lower ~needle:"cached_content"
-  || Agent_core_strings.contains_substring ~haystack:lower ~needle:"cached content"
+  List.exists
+    (fun needle -> Agent_core_strings.contains_substring ~haystack:lower ~needle)
+    (Vendor_error_catalog.gemini_cached_content_markers ())
 ;;
 
 let inspect_rpc_fields err_obj =

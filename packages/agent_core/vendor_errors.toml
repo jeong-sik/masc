@@ -1,0 +1,389 @@
+# External Vendor API Error Wire Signal Catalog
+#
+# Single declarative source of truth for external LLM provider wire error codes,
+# types, gRPC statuses, detail reasons, exact machine wire tokens, Z.AI/GLM
+# numeric error classes, and Gemini cachedContent markers.
+#
+# Embedded at compile time into [Llm_provider.Vendor_error_catalog] via
+# [packages/agent_core/lib/llm_provider/dune].
+#
+# Provenance references:
+# - OpenAI API errors: https://platform.openai.com/docs/guides/error-codes
+# - Anthropic Messages API errors: https://platform.claude.com/docs/en/api/errors
+# - Google / Gemini / Vertex AI gRPC & ErrorInfo:
+#     https://cloud.google.com/apis/design/errors
+#     https://ai.google.dev/gemini-api/docs/troubleshooting
+#     https://ai.google.dev/gemini-api/docs/caching
+# - Mistral API error codes (2303 billing_api_budget_exhausted):
+#     https://docs.mistral.ai/api/
+# - Z.AI / ZhipuAI GLM API error codes (1000..1321, 500, 1261):
+#     https://docs.z.ai/api-reference/api-code
+#     https://docs.bigmodel.cn/
+# - OpenRouter error codes & metadata.raw upstream passthrough:
+#     https://openrouter.ai/docs/api-reference/errors
+# - OpenCode Go usage-limit error type (GoUsageLimitError)
+# - llama.cpp server error type (exceed_context_size_error)
+# - Muse ACP MSP TurnErrorKind (contextOverflow; observed on muse acp 1.4.25)
+#
+# Invariants enforced fail-closed by [Vendor_error_catalog.parse_toml]:
+# - Every required section and list must exist and be non-empty.
+# - No blank, leading/trailing-whitespace, or duplicate items within a list.
+# - All 6 semantic structured error classes are pairwise disjoint.
+# - Every [machine_wire_tokens] entry is exact-case matched on ASCII word
+#   boundaries (ordinary English prose words such as "forbidden",
+#   "unauthorized", "unavailable" are deliberately excluded) and maps to its
+#   owning class's structured matcher.
+# - All 6 [glm] code classes are mutually disjoint and stay isolated to the
+#   GLM codec ([Backend_glm]), never leaking into provider-neutral tables.
+
+[context_overflow]
+# HTTP 400/422 structured refusal tables (exact case-sensitive wire match,
+# preserving strict HTTP backend classification invariance).
+# - OpenAI Chat/Responses: "context_length_exceeded", "string_above_max_length"
+# - Anthropic / OpenAI-compat: "model_context_window_exceeded", "request_too_large"
+# - llama.cpp server: "exceed_context_size_error"
+# - Numeric provider overflow code: "3200"
+http_codes = [
+  "context_length_exceeded",
+  "string_above_max_length",
+  "model_context_window_exceeded",
+  "3200",
+]
+
+http_types = [
+  "context_length_exceeded",
+  "exceed_context_size_error",
+  "request_too_large",
+]
+
+http_reasons = [
+  "CONTEXT_LENGTH_EXCEEDED",
+  "PROMPT_TOO_LONG",
+]
+
+# Status-optional structured JSON / ACP / CLI classifier tables
+# (codes/types matched ASCII lowercase; reasons matched ASCII UPPERCASE).
+structured_codes = [
+  "context_overflow",
+  "context_length_exceeded",
+  "context_window_exceeded",
+  "string_above_max_length",
+  "model_context_window_exceeded",
+  "model_context_length_exceeded",
+  "prompt_too_long",
+  "max_tokens_exceeded",
+  "request_too_large",
+  "invalid_argument_prompt_too_long",
+  "3200",
+]
+
+# Includes Muse ACP MSP TurnErrorKind "contextOverflow" (normalized lowercase).
+structured_types = [
+  "contextoverflow",
+  "context_overflow",
+  "context_length_exceeded",
+  "context_window_exceeded",
+  "exceed_context_size_error",
+  "request_too_large",
+  "max_tokens_exceeded",
+  "prompt_too_long",
+]
+
+structured_reasons = [
+  "CONTEXT_OVERFLOW",
+  "CONTEXT_LENGTH_EXCEEDED",
+  "CONTEXT_WINDOW_EXCEEDED",
+  "PROMPT_TOO_LONG",
+  "MAX_TOKENS_EXCEEDED",
+]
+
+# Exact case-sensitive ASCII-boundary machine wire tokens for plain-text RPC/CLI errors.
+machine_wire_tokens = [
+  "contextOverflow",
+  "CONTEXT_OVERFLOW",
+  "context_length_exceeded",
+  "CONTEXT_LENGTH_EXCEEDED",
+  "context_window_exceeded",
+  "CONTEXT_WINDOW_EXCEEDED",
+  "model_context_window_exceeded",
+  "model_context_length_exceeded",
+  "max_tokens_exceeded",
+  "MAX_TOKENS_EXCEEDED",
+  "prompt_too_long",
+  "PROMPT_TOO_LONG",
+  "request_too_large",
+  "REQUEST_TOO_LARGE",
+  "exceed_context_size_error",
+  "string_above_max_length",
+  "invalid_argument_prompt_too_long",
+]
+
+[account_quota]
+# HTTP 400/403/422/429 explicit account quota / billing exhaustion tables
+# (exact case-sensitive wire match).
+# - OpenAI: "insufficient_quota", "billing_hard_limit_reached"
+# - Anthropic: "credit_balance_too_low", "billing_error"
+# - OpenRouter: "key_limit_exceeded"
+# - Mistral API: "2303" (billing_api_budget_exhausted)
+# - OpenCode Go: "GoUsageLimitError"
+# - Google Cloud / Vertex ErrorInfo: "QUOTA_EXCEEDED", "BILLING_DISABLED"
+http_codes = [
+  "insufficient_quota",
+  "billing_hard_limit_reached",
+  "credit_balance_too_low",
+  "key_limit_exceeded",
+  "quota_exceeded",
+  "usage_limit_exceeded",
+  "2303",
+]
+
+http_types = [
+  "insufficient_quota",
+  "billing_error",
+  "quota_exceeded",
+  "key_limit_exceeded",
+  "usage_limit_exceeded",
+  "GoUsageLimitError",
+]
+
+http_reasons = [
+  "QUOTA_EXCEEDED",
+  "BILLING_DISABLED",
+]
+
+# Status-optional structured JSON / ACP / CLI classifier tables
+# (codes/types matched ASCII lowercase; reasons matched ASCII UPPERCASE).
+structured_codes = [
+  "exceeded_current_quota_error",
+  "insufficient_quota",
+  "billing_hard_limit_reached",
+  "billing_api_budget_exhausted",
+  "billing_disabled",
+  "credit_balance_too_low",
+  "insufficient_balance",
+  "payment_required",
+  "key_limit_exceeded",
+  "quota_exceeded",
+  "usage_limit_exceeded",
+  "2303",
+]
+
+structured_types = [
+  "exceeded_current_quota_error",
+  "insufficient_quota",
+  "billing_error",
+  "billing_hard_limit_reached",
+  "billing_api_budget_exhausted",
+  "insufficient_balance",
+  "insufficient_balance_error",
+  "payment_required",
+  "quota_exceeded",
+  "key_limit_exceeded",
+  "usage_limit_exceeded",
+  "gousagelimiterror",
+]
+
+structured_reasons = [
+  "QUOTA_EXCEEDED",
+  "QUOTA_EXHAUSTED",
+  "BILLING_DISABLED",
+]
+
+machine_wire_tokens = [
+  "exceeded_current_quota_error",
+  "insufficient_quota",
+  "quota_exceeded",
+  "QUOTA_EXCEEDED",
+  "usage_limit_exceeded",
+  "billing_error",
+  "billing_hard_limit_reached",
+  "billing_api_budget_exhausted",
+  "billing_disabled",
+  "BILLING_DISABLED",
+  "credit_balance_too_low",
+  "insufficient_balance",
+  "insufficient_balance_error",
+  "payment_required",
+  "PAYMENT_REQUIRED",
+  "key_limit_exceeded",
+  "GoUsageLimitError",
+]
+
+# Exact contiguous key=VALUE wire reason pairs (Google / Antigravity CLI).
+# Key is matched ASCII case-insensitively; VALUE is matched case-sensitively.
+key_value_reasons = [
+  "reason=QUOTA_EXHAUSTED",
+]
+
+[rate_limit]
+# Transient rate-limit signals (Google gRPC RESOURCE_EXHAUSTED, OpenAI
+# rate_limit_exceeded, Anthropic rate_limit_error, HTTP too_many_requests).
+structured_tokens = [
+  "resource_exhausted",
+  "rate_limit_exceeded",
+  "rate_limit_error",
+  "too_many_requests",
+]
+
+machine_wire_tokens = [
+  "RESOURCE_EXHAUSTED",
+  "resource_exhausted",
+  "rate_limit_exceeded",
+  "rate_limit_error",
+  "too_many_requests",
+  "TOO_MANY_REQUESTS",
+]
+
+[auth_error]
+# Authentication failures (Google gRPC UNAUTHENTICATED, Anthropic
+# authentication_error, OpenAI invalid_api_key).
+# "unauthorized" is intentionally omitted from machine_wire_tokens to avoid
+# matching ordinary English prose.
+structured_tokens = [
+  "unauthenticated",
+  "authentication_error",
+  "invalid_authentication_error",
+  "invalid_api_key",
+  "unauthorized",
+]
+
+machine_wire_tokens = [
+  "UNAUTHENTICATED",
+  "invalid_api_key",
+  "authentication_error",
+  "invalid_authentication_error",
+]
+
+[authorization_error]
+# Authorization / permission failures (Google gRPC PERMISSION_DENIED,
+# Anthropic permission_error, OAuth access_denied).
+# "forbidden" is intentionally omitted from machine_wire_tokens to avoid
+# matching ordinary English prose.
+structured_tokens = [
+  "permission_denied",
+  "permission_error",
+  "forbidden",
+  "access_denied",
+]
+
+machine_wire_tokens = [
+  "PERMISSION_DENIED",
+  "permission_error",
+  "access_denied",
+]
+
+[provider_unavailable]
+# Transient upstream server / overload failures (Anthropic overloaded_error /
+# api_error, Google gRPC UNAVAILABLE / DEADLINE_EXCEEDED, HTTP 5xx tokens).
+# "unavailable" is intentionally omitted from machine_wire_tokens to avoid
+# matching ordinary English prose.
+structured_tokens = [
+  "overloaded_error",
+  "api_error",
+  "server_error",
+  "service_unavailable",
+  "internal_error",
+  "internal_server_error",
+  "bad_gateway",
+  "gateway_timeout",
+  "unavailable",
+  "deadline_exceeded",
+]
+
+machine_wire_tokens = [
+  "api_error",
+  "internal_error",
+  "overloaded_error",
+  "service_unavailable",
+  "SERVICE_UNAVAILABLE",
+  "DEADLINE_EXCEEDED",
+  "internal_server_error",
+  "bad_gateway",
+  "gateway_timeout",
+  "server_error",
+]
+
+[glm]
+# Z.AI / ZhipuAI GLM numeric error code classification
+# Ref: https://docs.z.ai/api-reference/api-code and https://docs.bigmodel.cn/
+# (checked 2026-11-06).
+# Kept strictly scoped to [Backend_glm] so numeric Z.AI codes never collide
+# with other providers' numeric error spaces.
+
+# 1000-1004, 1100-1120, 1220: auth / account credential errors
+auth_error = [
+  "1000",
+  "1001",
+  "1002",
+  "1003",
+  "1004",
+  "1100",
+  "1110",
+  "1111",
+  "1112",
+  "1120",
+  "1220",
+]
+
+# 1302, 1303, 1305, 1312: transient rate / concurrency / load limits
+rate_limited = [
+  "1302",
+  "1303",
+  "1305",
+  "1312",
+]
+
+# 1113: account arrears; 1308, 1310: spent usage window;
+# 1309, 1311, 1313, 1314: subscription / expired enterprise plan;
+# 1316-1321: spent 5-hour or 7-day usage window extra usage cannot cover
+quota_exceeded = [
+  "1113",
+  "1308",
+  "1309",
+  "1310",
+  "1311",
+  "1313",
+  "1314",
+  "1316",
+  "1317",
+  "1318",
+  "1319",
+  "1320",
+  "1321",
+]
+
+# 1230, 1234, 500: upstream server errors
+server_error = [
+  "1230",
+  "1234",
+  "500",
+]
+
+# 1200-1215, 1231: parameter/request errors; 1300: policy block; 1301: unsafe content
+invalid_request = [
+  "1300",
+  "1301",
+  "1200",
+  "1210",
+  "1211",
+  "1212",
+  "1213",
+  "1214",
+  "1215",
+  "1231",
+]
+
+# 1261: "Prompt exceeds max length" (context-window overflow)
+context_overflow = [
+  "1261",
+]
+
+[gemini_cached_content]
+# Google Gemini / Vertex AI explicit cachedContents invalidation markers
+# matched against lowercased RPC detail/field/message text on HTTP 400/403.
+# Ref: https://ai.google.dev/gemini-api/docs/caching
+markers = [
+  "cachedcontent",
+  "cached_content",
+  "cached content",
+]

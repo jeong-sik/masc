@@ -1,7 +1,7 @@
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, describe, expect, it } from 'vitest'
-import { groupMembers, groupWaitingRows, KeeperWaitingStrip } from './keeper-waiting-strip'
+import { compactWaitingPreviewText, groupMembers, groupWaitingRows, KeeperWaitingStrip } from './keeper-waiting-strip'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
 
 function row(
@@ -144,5 +144,25 @@ describe('KeeperWaitingStrip', () => {
     root.querySelector('details')!.open = true
     region.focus()
     expect(document.activeElement).toBe(region)
+  })
+
+  it('shortens standalone raw kmsg hex and UUID IDs in the 1-line collapsed summary without corrupting hyphen-attached tokens', () => {
+    expect(compactWaitingPreviewText('kmsg-3eaadf3614a39bbead227330958bddc1 (즉시) 외 3건'))
+      .toBe('kmsg-3eaadf36… (즉시) 외 3건')
+    // Dashboard-minted UUID operation IDs
+    expect(compactWaitingPreviewText('kmsg-3eaadf36-14a3-4bbe-ad22-7330958bddc1 (즉시)'))
+      .toBe('kmsg-3eaadf36… (즉시)')
+    // Hyphen-attached tokens must NOT be corrupted mid-token
+    expect(compactWaitingPreviewText('foo-kmsg-3eaadf3614a39bbead227330958bddc1'))
+      .toBe('foo-kmsg-3eaadf3614a39bbead227330958bddc1')
+    expect(compactWaitingPreviewText('kmsg-3eaadf3614a39bbead227330958bddc1-retry'))
+      .toBe('kmsg-3eaadf3614a39bbead227330958bddc1-retry')
+    const root = mount([
+      row('event_queue_pending', 'keeper_msg', 'kmsg-3eaadf3614a39bbead227330958bddc1 (즉시)', 500),
+      row('event_queue_pending', 'keeper_msg', 'kmsg-9999999914a39bbead227330958bddc2 (즉시)', 600),
+    ])
+    expect(root.querySelector('.kp-block-preview')?.textContent).toContain('kmsg-3eaadf36…')
+    expect(root.querySelector('[data-testid="chat-waiting-groups"]')?.textContent)
+      .toContain('kmsg-3eaadf3614a39bbead227330958bddc1')
   })
 })

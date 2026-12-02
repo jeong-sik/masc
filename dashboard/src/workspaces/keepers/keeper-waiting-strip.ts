@@ -94,6 +94,14 @@ function ageLabel(since: number | null, nowUnix: number): string | null {
   return `${formatElapsedCompact(Math.max(0, nowUnix - since))} 전부터`
 }
 
+/** Shorten standalone raw `kmsg-` hex or UUID message IDs in the 1-line collapsed summary. */
+export function compactWaitingPreviewText(text: string): string {
+  return text.replace(
+    /(?<![A-Za-z0-9_-])(kmsg-[0-9a-f]{8})(?:[0-9a-f]{8,}|(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![A-Za-z0-9_-])/gi,
+    '$1…',
+  )
+}
+
 export function KeeperWaitingStrip(props: {
   readonly inventory: KeeperWaitingInventoryData
   readonly nowUnix: number
@@ -104,7 +112,9 @@ export function KeeperWaitingStrip(props: {
   const unlisted = Math.max(0, total - inventory.rows.length)
   const preview = groups
     .slice(0, 3)
-    .map((group) => (group.sharedWhat !== null ? `${group.sharedWhat} ${group.rows.length}건` : groupLabel(group)))
+    .map((group) => compactWaitingPreviewText(
+      group.sharedWhat !== null ? `${group.sharedWhat} ${group.rows.length}건` : groupLabel(group),
+    ))
     .join(' · ')
   return html`
     <details class="kp-waiting-strip" data-testid="chat-waiting-strip">

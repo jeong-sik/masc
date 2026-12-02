@@ -188,8 +188,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(endpoints[0]?.textContent).toContain('Use strict OKLCH tokens')
     expect(endpoints[1]?.textContent).toContain('Synthesized multi-node')
     endpoints[0]!.click()
-    await vi.waitFor(() =>
-      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-1'))
+    await vi.waitFor(() => {
+      const inspector = container.querySelector('[data-testid="mg-inspector"]')
+      expect(inspector?.textContent).toContain('wf-1')
+      expect(document.activeElement).toBe(inspector?.querySelector('.mg-inspector-claim'))
+    })
   })
 
   it('combines public World Memory scopes while retaining related claims', async () => {

@@ -1,7 +1,8 @@
 type t = Agent_core.Types.message
 
 let rec equal_json (left : Yojson.Safe.t) (right : Yojson.Safe.t) =
-  match left, right with
+  left == right
+  || match left, right with
   | `Null, `Null -> true
   | `Bool left, `Bool right -> Bool.equal left right
   | `Int left, `Int right -> Int.equal left right
@@ -31,7 +32,8 @@ let reasoning_detail_wire_equal
 ;;
 
 let rec content_block_wire_equal left right =
-  match left, right with
+  left == right
+  || match left, right with
   | ( Agent_core.Types.ReasoningDetails { details = left; _ }
     , Agent_core.Types.ReasoningDetails { details = right; _ } ) ->
     List.equal reasoning_detail_wire_equal left right
@@ -72,11 +74,13 @@ let metadata_wire_equal left right =
 
 (* The structural comparison covers every message field. Compare embedded JSON
    as well because [Stdlib.compare] equates the two signed zeros and all NaNs. *)
+let json_fields_equal (left : t) (right : t) =
+  (left.content == right.content || List.equal content_block_wire_equal left.content right.content)
+  && (left.metadata == right.metadata || metadata_wire_equal left.metadata right.metadata)
+;;
+
 let equal (left : t) (right : t) =
-  left == right
-  || (Agent_core.Types.Message_value.equal left right
-      && List.equal content_block_wire_equal left.content right.content
-      && metadata_wire_equal left.metadata right.metadata)
+  left == right || (Agent_core.Types.Message_value.equal left right && json_fields_equal left right)
 ;;
 
 let hash = Agent_core.Types.Message_value.hash

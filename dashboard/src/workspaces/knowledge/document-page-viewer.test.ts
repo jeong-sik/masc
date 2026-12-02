@@ -1036,6 +1036,34 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
     })
   })
 
+  it('opens the existing artifact when import published it before draft opening failed', async () => {
+    resetRouterForTests('/knowledge/wiki')
+    setLocalAdmin('admin-tok')
+    const artifactId = `artifact-${'4'.repeat(32)}`
+    const importRequest = vi.fn(() => new Response(JSON.stringify({
+      error: 'Shared draft storage is unavailable.',
+      code: 'draft_unavailable',
+      artifact_id: artifactId,
+      revision: 1,
+      artifact: { id: artifactId, revision: 1, title: '발행된 설계서', format: 'markdown' },
+    }), { status: 503, headers: { 'Content-Type': 'application/json' } }))
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) =>
+      String(input).endsWith('/api/v1/artifact-drafts/imports') && init?.method === 'POST'
+        ? importRequest()
+        : new Response(null, { status: 404 }),
+    )
+
+    const view = render(html`<${DocumentPreviewCard} attachment=${makeDocAttachment()} fetchImpl=${fetchMock} />`)
+    fireEvent.click(await view.findByTestId('dpv-import-draft-btn'))
+
+    const recover = await view.findByRole('button', { name: '발행된 문서에서 초안 열기' })
+    expect(view.queryByTestId('dpv-import-draft-btn')).toBeNull()
+    fireEvent.click(recover)
+    expect(currentRoute.value.path).toBe(`/knowledge/artifacts/${artifactId}`)
+    expect(currentRoute.value.query.open_draft).toBe('1')
+    expect(importRequest).toHaveBeenCalledTimes(1)
+  })
+
   it('lazily loads hwp-editor-modal only when clicking 「HWP 편집」 on an HWPX card', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     setSingleUserToken('member-tok')

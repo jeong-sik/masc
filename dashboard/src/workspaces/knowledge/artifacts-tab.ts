@@ -17,7 +17,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   importDocumentToArtifactDraft,
   type DraftFullView,
-  type DraftImportResult,
+  type PublishedArtifactSummary,
 } from '../../api/artifact-drafts'
 import {
   DOCUMENT_FORMAT_EXTENSIONS,
@@ -154,22 +154,19 @@ type ImportDraftNotice =
   | { readonly kind: 'image_missing'; readonly message: string; readonly setupCommand: string }
   | { readonly kind: 'error'; readonly message: string }
 
-function toPublishedArtifactItemFromImport(
-  outcome: Extract<DraftImportResult, { readonly status: 'imported' }>,
-): PublishedArtifactItem {
-  const a = outcome.artifact
+function toPublishedArtifactItemFromImport(artifact: PublishedArtifactSummary): PublishedArtifactItem {
   return {
-    id: a.id,
-    revision: a.revision,
-    title: a.title,
-    summary: a.summary,
-    format: a.format,
-    author: a.author,
-    createdAt: a.created_at,
-    sha256: a.sha256,
-    bytes: a.bytes,
-    taskId: a.task_id,
-    goalId: a.goal_id,
+    id: artifact.id,
+    revision: artifact.revision,
+    title: artifact.title,
+    summary: artifact.summary,
+    format: artifact.format,
+    author: artifact.author,
+    createdAt: artifact.created_at,
+    sha256: artifact.sha256,
+    bytes: artifact.bytes,
+    taskId: artifact.task_id,
+    goalId: artifact.goal_id,
   }
 }
 
@@ -568,14 +565,14 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     `
   }
 
-  const handleImportedDraftResult = useCallback(
-    (outcome: Extract<DraftImportResult, { readonly status: 'imported' }>) => {
-      const item = toPublishedArtifactItemFromImport(outcome)
+  const openImportedArtifact = useCallback(
+    (artifact: PublishedArtifactSummary, draft?: DraftFullView) => {
+      const item = toPublishedArtifactItemFromImport(artifact)
       setBundle((prev) => ({
         ...prev,
         artifacts: [item, ...prev.artifacts.filter((a) => a.id !== item.id)],
       }))
-      setImportedDraftsById((prev) => ({ ...prev, [item.id]: outcome.draft }))
+      if (draft) setImportedDraftsById((prev) => ({ ...prev, [item.id]: draft }))
       openArtifactTab(item.id)
       setEditingDraftIds((prev) => ({ ...prev, [item.id]: true }))
       setShowImportPanel(false)
@@ -613,7 +610,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         switch (outcome.status) {
           case 'imported':
             pushShellToast(`「${outcome.artifact.title}」 초안으로 가져왔습니다.`, 'success')
-            handleImportedDraftResult(outcome)
+            openImportedArtifact(outcome.artifact, outcome.draft)
+            break
+          case 'draft_open_failed':
+            pushShellToast(`발행된 「${outcome.artifact.title}」에서 초안을 다시 엽니다.`, 'warning')
+            openImportedArtifact(outcome.artifact)
             break
           case 'image_missing':
             setImportNotice({
@@ -636,7 +637,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         if (mountedRef.current) setImportingDoc(false)
       }
     },
-    [handleImportedDraftResult],
+    [openImportedArtifact],
   )
 
   const handleImportFileChange = useCallback(

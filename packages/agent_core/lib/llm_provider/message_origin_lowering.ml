@@ -190,7 +190,12 @@ let keep_placed_turn_scoped_contexts policy indexed_messages =
 ;;
 
 let drop_expired_turn_scoped_contexts policy messages =
-  List.map snd (keep_placed_turn_scoped_contexts policy (List.mapi (fun index message -> index, message) messages))
+  let source_indices, messages =
+    List.mapi (fun index message -> index, message) messages
+    |> keep_placed_turn_scoped_contexts policy
+    |> List.split
+  in
+  {messages; source_indices}
 ;;
 
 let lower policy messages =
@@ -215,12 +220,9 @@ let lower policy messages =
        transmitted carrier as history: a role rewritten here would be stored.
        A spent group — one the composition cannot place inside its own turn —
        lowers away before validation, so a leftover row refuses no request. *)
-    let kept = keep_placed_turn_scoped_contexts policy
-        (List.mapi (fun index message -> index, message) messages) in
-    let messages = List.map snd kept in
-    Result.map (fun () ->
-      {messages; source_indices=List.map fst kept})
-      (validate_turn_scoped_contexts policy messages)
+    let lowered = drop_expired_turn_scoped_contexts policy messages in
+    Result.map (fun () -> lowered)
+      (validate_turn_scoped_contexts policy lowered.messages)
   | Initial_system_native_tools | Initial_system_tool_response_media ->
     let latest_caller =
       List.fold_left (fun latest (index, (message : _ Types.message_with)) ->

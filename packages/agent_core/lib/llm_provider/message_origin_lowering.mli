@@ -110,6 +110,10 @@ val validate_turn_scoped_contexts : policy -> Types.message list -> (unit, error
     that scope: a later user message already cleared such a row, so a request
     sends it nowhere instead of refusing, and one leftover row cannot stop a
     lane's every retry (#49549). Groups the wire can carry keep their place,
-    so the current turn's carrier and answered history rows survive. Other
-    policies return the list unchanged. *)
-val drop_expired_turn_scoped_contexts : policy -> 'source Types.message_with list -> 'source Types.message_with list
+    so the current turn's carrier and answered history rows survive. The
+    result carries each surviving message's original input coordinate. Other
+    policies keep every message and its coordinate. *)
+val drop_expired_turn_scoped_contexts
+  :  policy
+  -> 'source Types.message_with list
+  -> 'source lowered

@@ -798,35 +798,12 @@ let observe_spent_context_lowered ~stage ~before ~after =
    fold itself spends — an assistant removal that leaves a row unanswerable —
    lowers away after the fold, in the wrapper below and at the serializer's
    own boundary, so every reader sees the transcript the wire sends (#49549). *)
-let drop_expired_turn_scoped_contexts_with_indices policy projected_messages =
-  let tagged =
-    List.mapi
-      (fun index (msg : Types.message) ->
-         { msg with
-           metadata = ("__masc_projected_index", `Int index) :: msg.metadata
-         })
-      projected_messages
-  in
-  let lowered_tagged =
-    Message_origin_lowering.drop_expired_turn_scoped_contexts policy tagged
-  in
-  let projected_arr = Array.of_list projected_messages in
-  let indices =
-    List.map
-      (fun (msg : Types.message) ->
-         match msg.metadata with
-         | ("__masc_projected_index", `Int idx) :: _ -> idx
-         | _ -> invalid_arg "Backend_anthropic: missing projected index tag")
-      lowered_tagged
-  in
-  List.map (Array.get projected_arr) indices, Array.of_list indices
-;;
-
 let merged_prefix_history ~policy ~tools (config : Provider_config.t) projected_messages =
   let projected_messages = project_tool_references ~config ~tools projected_messages in
-  let lowered, lowered_to_projected =
-    drop_expired_turn_scoped_contexts_with_indices policy projected_messages
+  let { Message_origin_lowering.messages = lowered; source_indices } =
+    Message_origin_lowering.drop_expired_turn_scoped_contexts policy projected_messages
   in
+  let lowered_to_projected = Array.of_list source_indices in
   observe_spent_context_lowered ~stage:"pre_merge"
     ~before:(List.length projected_messages) ~after:(List.length lowered);
   let merged =
@@ -856,7 +833,7 @@ let prefix_bound_history ~policy ~tools (config : Provider_config.t) projected_m
      row that is not representable as system text, or one wearing an
      assistant or tool role. *)
   let actual_messages =
-    Message_origin_lowering.drop_expired_turn_scoped_contexts policy actual_messages
+    (Message_origin_lowering.drop_expired_turn_scoped_contexts policy actual_messages).messages
   in
   Result.map (fun () -> merged, verdict)
     (Message_origin_lowering.validate_turn_scoped_contexts policy actual_messages)
@@ -989,7 +966,7 @@ let build_request_payload
      validation below still fails on real corruption, like a context row that
      is not representable as system text. *)
   let lowered =
-    Message_origin_lowering.drop_expired_turn_scoped_contexts policy messages
+    (Message_origin_lowering.drop_expired_turn_scoped_contexts policy messages).messages
   in
   observe_spent_context_lowered ~stage:"post_fold"
     ~before:(List.length messages) ~after:(List.length lowered);

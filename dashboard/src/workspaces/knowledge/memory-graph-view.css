@@ -14,6 +14,7 @@
   border-radius: var(--r-md, 10px);
   padding: 0.9rem 1rem;
   min-width: 0;
+  container-type: inline-size;
 }
 
 .kp-scroll-pane > .uplot-host,
@@ -198,7 +199,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-@media (min-width: 1050px) {
+@container (min-width: 1050px) {
   .mg-content--interactive {
     grid-template-columns: minmax(0, 1fr) clamp(16rem, 26%, 21rem);
     align-items: start;
@@ -241,6 +242,11 @@
 
 .mg-stage-svg.is-panning {
   cursor: grabbing;
+}
+
+.mg-stage-svg:focus-visible {
+  outline: 2px solid var(--brass-1);
+  outline-offset: -2px;
 }
 
 /* SVG semantic tokens */

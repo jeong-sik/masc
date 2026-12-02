@@ -114,6 +114,7 @@ describe('memory-graph-model', () => {
       categoryFilter: 'constraint',
       invalidations: [
         { memoryId: 'sha256:inv00001', claim: 'Unrelated broken fact', missingPremiseIds: ['sha256:dead0000'] },
+        { memoryId: 'sha256:inv00002', claim: 'Related broken fact', missingPremiseIds: ['sha256:0000prev'] },
       ],
     })
 
@@ -124,7 +125,8 @@ describe('memory-graph-model', () => {
     expect(premiseNode?.status).toBe('retained')
     expect(premiseNode?.fullClaim).toBe(BASE_FACTS[0]!.claim)
     expect(filtered.nodes.some((node) => node.rawId === 'sha256:0000prev')).toBe(true)
-    expect(filtered.clusters.some((c) => c.id === 'cat:__invalidated')).toBe(false)
+    expect(filtered.nodes.filter((node) => node.status === 'invalidated').map((node) => node.rawId))
+      .toEqual(['sha256:inv00002'])
   })
 
   it('builds Keeper merge pipeline and respects chart-brushing time filter', () => {

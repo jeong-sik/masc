@@ -354,6 +354,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const dragOrigin = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
   const shellRef = useRef<HTMLElement | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const inspectorRef = useRef<HTMLElement>(null)
   const claimRef = useRef<HTMLParagraphElement>(null)
   const focusInspectorRef = useRef(false)
   const primaryGraph = useMemo(() => layoutMemoryDependencies(props.primaryLayout), [props.primaryLayout])
@@ -471,6 +472,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     centerNode(node, scale)
   }
   useLayoutEffect(() => {
+    if (inspectorRef.current) inspectorRef.current.scrollTop = 0
     if (focusInspectorRef.current) {
       focusInspectorRef.current = false
       claimRef.current?.focus({ preventScroll: true })
@@ -502,6 +504,22 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const handlePointerUp = () => {
     dragOrigin.current = null
     setPanning(false)
+  }
+
+  const handleCanvasKey = (event: KeyboardEvent) => {
+    if (event.target !== event.currentTarget) return
+    const stepX = viewport.w / 3
+    const stepY = viewport.h / 3
+    const offsets = {
+      ArrowLeft: [stepX, 0],
+      ArrowRight: [-stepX, 0],
+      ArrowUp: [0, stepY],
+      ArrowDown: [0, -stepY],
+    } as const
+    if (!Object.hasOwn(offsets, event.key)) return
+    const [x, y] = offsets[event.key as keyof typeof offsets]
+    event.preventDefault()
+    setPan((current) => ({ x: current.x + x, y: current.y + y }))
   }
 
   const handleWheel = (e: WheelEvent) => {
@@ -684,6 +702,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   class=${`mg-stage-svg ${panning ? 'is-panning' : ''}`}
                   viewBox=${`0 0 ${viewport.w} ${viewport.h}`}
                   data-testid="mg-svg-canvas"
+                  role="group"
+                  aria-label="기억 지도. 방향키로 이동"
+                  tabindex="0"
+                  onKeyDown=${handleCanvasKey}
                   onPointerDown=${handlePointerDown}
                   onPointerMove=${handlePointerMove}
                   onPointerUp=${handlePointerUp}
@@ -828,12 +850,15 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <${FormationTreePane}
           layout=${activeSourceLayout}
           selectedId=${selectedNodeId}
-          onSelectNode=${(nid: string) => setSelectedNodeId(nid)}
+          onSelectNode=${(nid: string) => {
+            const node = nodeById.get(nid)
+            if (node) followNode(node)
+          }}
         />
       `}
 
       ${selectedNode ? html`
-        <aside class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
+        <aside ref=${inspectorRef} class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
           <div class="mg-inspector-head">
             <div class="mg-inspector-meta">
               <strong class="mono">${selectedNode.tag}</strong>

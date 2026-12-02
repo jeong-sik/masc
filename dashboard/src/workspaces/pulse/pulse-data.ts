@@ -13,12 +13,15 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
 import { batch } from '@preact/signals'
 import { ok, type Result } from '../../lib/result'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
+import { isAdminLockedForSession } from '../../routes/router'
 import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
 import { decodeKeeperAsksWire, decodeToolApprovalsWire } from '../../api/hitl-decoders'
 import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
 import { decodeKeeperApprovalQueueState } from '../../lib/gate-observation-state'
 import { decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
+import { decodeRuntimeMetrics24h, type RuntimeMetrics24hSnapshot } from '../runtime/quota-scope-view'
+import { loadRuntimeResolved, type RuntimeResolvedPayload } from '../runtime/types'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { timeWindowProviderDays, type TimeWindow } from '../../core/time-window'
 import type {
@@ -429,6 +432,8 @@ export const PULSE_CACHE_KEYS = {
   keepers: 'pulse:keepers',
   costs: 'pulse:costs:24h',
   usage: (win: TimeWindow) => `pulse:usage:${win}`,
+  runtimeResolved: 'runtime:resolved',
+  runtimeMetrics24h: 'runtime:metrics:24h',
   approvals: 'pulse:approvals',
   asks: 'pulse:asks',
   goals: 'pulse:goals',
@@ -446,6 +451,8 @@ export interface PulseLoadBundle {
   readonly keepers: Observed<readonly PulseKeeperRow[]>
   readonly costs: Observed<readonly PulseKeeperCostRow[]>
   readonly usage: Observed<PulseProviderUsageSnapshot>
+  readonly runtimeResolved: Observed<RuntimeResolvedPayload>
+  readonly runtimeMetrics24h: Observed<RuntimeMetrics24hSnapshot>
   readonly approvals: Observed<readonly PulseApprovalItem[]>
   readonly asks: Observed<readonly PulseAskItem[]>
   readonly goals: Observed<PulseGoalsSnapshot>
@@ -455,7 +462,10 @@ export interface PulseLoadBundle {
 }
 
 export function readPulseBundle(win: TimeWindow): PulseLoadBundle {
-  const isMultiAccount = authSession.value.kind === 'multi_account_signed_in'
+  const session = authSession.value
+  const isMultiAccount = session.kind === 'multi_account_signed_in'
+  const canReadRuntimeMetrics =
+    session.kind === 'single_user_local' && !isAdminLockedForSession('admin', session)
   return {
     shell: resourceCache.observe<PulseShellSnapshot>(PULSE_CACHE_KEYS.shell).value,
     keepers: isMultiAccount
@@ -467,6 +477,10 @@ export function readPulseBundle(win: TimeWindow): PulseLoadBundle {
     usage: isMultiAccount
       ? observedAbsent<PulseProviderUsageSnapshot>('multi_account_unbridged')
       : resourceCache.observe<PulseProviderUsageSnapshot>(PULSE_CACHE_KEYS.usage(win)).value,
+    runtimeResolved: resourceCache.observe<RuntimeResolvedPayload>(PULSE_CACHE_KEYS.runtimeResolved).value,
+    runtimeMetrics24h: canReadRuntimeMetrics
+      ? resourceCache.observe<RuntimeMetrics24hSnapshot>(PULSE_CACHE_KEYS.runtimeMetrics24h).value
+      : observedAbsent<RuntimeMetrics24hSnapshot>(isMultiAccount ? 'multi_account_unbridged' : 'admin_locked'),
     approvals: isMultiAccount
       ? observedAbsent<readonly PulseApprovalItem[]>('multi_account_unbridged')
       : resourceCache.observe<readonly PulseApprovalItem[]>(PULSE_CACHE_KEYS.approvals).value,
@@ -485,6 +499,8 @@ const PULSE_RESOURCE_TOPICS = {
   keepers: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'keeper_turn_complete', 'provider_standing', 'keeper_turn', 'keeper_lifecycle'],
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
   usage: ['provider', 'provider_standing', 'provider_usage', 'quota'],
+  runtimeResolved: ['runtime', 'runtime_resolved', 'provider_usage', 'provider_standing', 'quota', 'config'],
+  runtimeMetrics24h: ['runtime_metrics', 'model_metrics', 'telemetry'],
   approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_turn'],
   asks: ['keeper_ask', 'keeper_asks_changed', 'ask'],
   goals: ['goal', 'goals', 'goal_projection_changed', 'verification_requests', 'task'],
@@ -498,6 +514,8 @@ export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.keepers,
   ...PULSE_RESOURCE_TOPICS.costs,
   ...PULSE_RESOURCE_TOPICS.usage,
+  ...PULSE_RESOURCE_TOPICS.runtimeResolved,
+  ...PULSE_RESOURCE_TOPICS.runtimeMetrics24h,
   ...PULSE_RESOURCE_TOPICS.approvals,
   ...PULSE_RESOURCE_TOPICS.asks,
   ...PULSE_RESOURCE_TOPICS.goals,
@@ -514,6 +532,8 @@ export async function loadPulseBundle(
   if (!canAccessMemberWorkspace(cur)) return
   const usageDays = timeWindowProviderDays(win)
   const isMultiAccount = cur.kind === 'multi_account_signed_in'
+  const canReadRuntimeMetrics =
+    cur.kind === 'single_user_local' && !isAdminLockedForSession('admin', cur)
 
   const tasks = batch(() => [
     resourceCache.fetch<PulseShellSnapshot>(
@@ -542,6 +562,18 @@ export async function loadPulseBundle(
           (signal) => wrapResult(apiGet(`/api/v1/dashboard/provider-usage-history?days=${usageDays}`, { signal, decode: decodeProviderUsage })),
           { ttlMs: 60_000, topics: PULSE_RESOURCE_TOPICS.usage, reason },
         ),
+    resourceCache.fetch<RuntimeResolvedPayload>(
+      PULSE_CACHE_KEYS.runtimeResolved,
+      (signal) => wrapResult(loadRuntimeResolved(signal)),
+      { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.runtimeResolved, reason, retainOnRetryableError: true },
+    ),
+    canReadRuntimeMetrics
+      ? resourceCache.fetch<RuntimeMetrics24hSnapshot>(
+          PULSE_CACHE_KEYS.runtimeMetrics24h,
+          (signal) => wrapResult(apiGet('/api/v1/runtime/metrics', { signal, decode: decodeRuntimeMetrics24h })),
+          { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.runtimeMetrics24h, reason },
+        )
+      : Promise.resolve(observedAbsent<RuntimeMetrics24hSnapshot>(isMultiAccount ? 'multi_account_unbridged' : 'admin_locked')),
     isMultiAccount
       ? Promise.resolve(observedAbsent<readonly PulseApprovalItem[]>('multi_account_unbridged'))
       : resourceCache.fetch<readonly PulseApprovalItem[]>(

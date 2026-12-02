@@ -107,6 +107,7 @@ const RuntimeResolutionSchema = object({
   is_default: boolean(),
   credential_state: optional(RuntimeCredentialStateSchema),
   quota_rest: nullable(RuntimeQuotaRestSchema),
+  quota_scope: optional(nullable(string())),
   capabilities: optional(nullable(RuntimeCapabilitiesSchema)),
   supports_image_input: optional(boolean()),
   supports_image_output: optional(boolean()),

@@ -204,6 +204,7 @@ export interface EnrichedQuotaScope {
   readonly windowBurns: readonly WindowBurnAnalysis[]
   readonly primaryCutoffBurn: WindowBurnAnalysis | null
   readonly history: ScopeHistorySummary | null
+  readonly scopeRuntimes: readonly RuntimeResolution[]
   readonly impact: ScopeImpactSummary
 }
 
@@ -786,6 +787,7 @@ export function enrichQuotaScopes(params: {
       windowBurns,
       primaryCutoffBurn,
       history: summarizeScopeHistory(scope, history),
+      scopeRuntimes,
       impact: computeScopeImpact(scope, runtimes, lanes, assignments),
     }
   })

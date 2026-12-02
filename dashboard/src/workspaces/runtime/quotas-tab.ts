@@ -1160,9 +1160,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const openScopeDetail = (item: EnrichedQuotaScope) => {
-    const { scope, classification, calls24h, windowBurns, history, impact } = item
-    const providerIds = new Set(scope.providers.map((p) => p.id))
-    const scopeRuntimes = (resolvedData?.runtimes ?? []).filter((rt) => providerIds.has(rt.provider_id))
+    const { scope, classification, calls24h, windowBurns, history, impact, scopeRuntimes } = item
     const badge = scopeBadgeSpec(item)
 
     props.onInspect({
@@ -1456,11 +1454,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const renderScopeCard = (item: EnrichedQuotaScope) => {
     const { scope, maxPct: pct, primaryProviderId: pid, displayName: name, accountLines: accounts } = item
 
-    const scopeProviderIds = new Set(scope.providers.map((p) => p.id))
     let scopeVision = false
     let scopeImageGen = false
-    for (const rt of resolvedData?.runtimes ?? []) {
-      if (!scopeProviderIds.has(rt.provider_id)) continue
+    for (const rt of item.scopeRuntimes) {
       const caps = resolveRuntimeMediaCapabilities(rt)
       if (caps.visionInput) scopeVision = true
       if (caps.imageOutput) scopeImageGen = true
@@ -1471,7 +1467,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     // this card is another fact, and the two side by side read as one. A rest
     // that is over on this page's clock is one the panel calls released until
     // the next read drops it, so the card does not call it paused.
-    const restSummary = scopeQuotaRestSummary(scope, resolvedData?.runtimes ?? [], nowUnix)
+    const restSummary = scopeQuotaRestSummary(scope, item.scopeRuntimes, nowUnix)
     const restMeta = restSummary !== null ? quotaRestCauseMeta(restSummary.rest.cause) : null
     const partialRestSuffix =
       restSummary !== null && restSummary.totalCount > 1 && restSummary.restingCount < restSummary.totalCount

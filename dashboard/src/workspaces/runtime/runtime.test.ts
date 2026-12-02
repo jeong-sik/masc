@@ -2976,7 +2976,7 @@ describe('workspaces/runtime', () => {
   it('says on the usage card of a resting account that it is paused and why, and on no other card', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     // A runtime names its provider in words; `provider_id` is what a scope lists.
-    const runtimeRow = (id: string, providerId: string, quotaRest: unknown) => ({
+    const runtimeRow = (id: string, providerId: string, quotaRest: unknown, quotaScope?: string) => ({
       id,
       provider: `Provider of ${id}`,
       provider_id: providerId,
@@ -2987,6 +2987,7 @@ describe('workspaces/runtime', () => {
       is_local: false,
       is_default: false,
       quota_rest: quotaRest,
+      quota_scope: quotaScope,
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -2996,20 +2997,20 @@ describe('workspaces/runtime', () => {
           default_route: 'default',
           default_runtime: null,
           runtimes: [
-            runtimeRow('quota.one', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }),
+            runtimeRow('quota.one', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }, 'account:1'),
             // A second runtime of the same provider carries the same rest.
-            runtimeRow('quota.two', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }),
+            runtimeRow('quota.two', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }, 'account:1'),
             runtimeRow('payment.one', 'payment_plan', { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 }),
             runtimeRow('spent.one', 'spent_plan', null),
-            // Read before its end and over since: the panel calls it released.
-            runtimeRow('over.one', 'over_plan', { cause: 'usage_read', reset_stated: true, until: nowSec - 5 }),
+            // The same provider has a separate account whose rest already ended.
+            runtimeRow('over.one', 'quota_plan', { cause: 'usage_read', reset_stated: true, until: nowSec - 5 }, 'account:4'),
           ],
           lanes: [],
           assignments: [],
           provider_usage_windows: [
             { scope: 'account:1', providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }], state: 'not_reported_since_start', windows: [] },
             { scope: 'account:2', providers: [{ id: 'payment_plan', display_name: 'Payment Plan' }], state: 'not_reported_since_start', windows: [] },
-            { scope: 'account:4', providers: [{ id: 'over_plan', display_name: 'Over Plan' }], state: 'not_reported_since_start', windows: [] },
+            { scope: 'account:4', providers: [{ id: 'quota_plan', display_name: 'Over Plan' }], state: 'not_reported_since_start', windows: [] },
             // In Tier 1 by its usage, not by a rest.
             {
               scope: 'account:3',
@@ -3040,13 +3041,15 @@ describe('workspaces/runtime', () => {
       container,
     )
 
+    const cardFor = (name: string) => [...container.querySelectorAll('[data-testid^="quota-scope-card-"]')]
+      .find((card) => card.textContent?.includes(name))
     // Over Plan (whose rest already ended) is immediately visible; the 3 still-blocked/spent plans
     // start hidden under the unusable disclosure.
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="quota-scope-card-over_plan"]')).not.toBeNull()
+      expect(cardFor('Over Plan')).toBeDefined()
       expect(container.querySelector('[data-testid="quota-toggle-unusable"]')).not.toBeNull()
     })
-    expect(container.querySelector('[data-testid="quota-scope-card-quota_plan"]')).toBeNull()
+    expect(cardFor('Quota Plan')).toBeUndefined()
 
     const expandUnusable = container.querySelector('[data-testid="quota-toggle-unusable"]') as HTMLButtonElement
     expandUnusable.click()
@@ -3054,8 +3057,7 @@ describe('workspaces/runtime', () => {
 
     const cards = [...container.querySelectorAll('[data-testid^="quota-scope-card-"]')]
     expect(cards).toHaveLength(4)
-    const restLineOf = (name: string) => cards
-      .find((card) => card.textContent?.includes(name))
+    const restLineOf = (name: string) => cardFor(name)
       ?.querySelector('[data-testid="quota-card-rest"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? null
     // The words are the paused panel's words for the cause.
     expect(restLineOf('Quota Plan')).toBe('일시 중지 · 한도 초과')

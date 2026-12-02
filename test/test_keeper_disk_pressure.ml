@@ -160,7 +160,15 @@ let test_reading_changes_when_a_reader_would_show_it () =
   differ "an ENOSPC failure"
     (reading (used_share 40.0)) (reading ~enospc_observations:1 (used_share 40.0));
   differ "a failed probe"
-    (reading (used_share 40.0)) (reading (Disk.Probe_error "statvfs: EIO"))
+    (reading (used_share 40.0)) (reading (Disk.Probe_error "statvfs: EIO"));
+  (* The server ends the ENOSPC window by its own clock and readers take its
+     word, so the end of the window must change the reading. *)
+  let at now =
+    Disk.reading_of_snapshot ~now ~enospc_observations:1 ~last_enospc_ts:(Some 1_000.0)
+      (used_share 40.0)
+  in
+  differ "the end of the ENOSPC window"
+    (at 1_100.0) (at (1_000.0 +. Disk.enospc_recent_window_sec +. 1.0))
 ;;
 
 let test_observer_announces_a_changed_reading_once () =
@@ -171,7 +179,7 @@ let test_observer_announces_a_changed_reading_once () =
   let announced = ref 0 in
   Eio.Fiber.first
     (fun () ->
-      Host_disk_observer.watch ~clock ~read:(fun () -> !current) ~announce:(fun () ->
+      Host_disk_observer.watch ~clock ~period:30.0 ~read:(fun () -> !current) ~announce:(fun () ->
         incr announced))
     (fun () ->
       let next_reading () =

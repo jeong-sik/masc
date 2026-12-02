@@ -1,6 +1,6 @@
-let watch ~clock ~read ~announce =
+let watch ~clock ~period ~read ~announce =
   let rec loop previous =
-    Eio.Time.sleep clock (Keeper_disk_pressure.snapshot_ttl_sec ());
+    Eio.Time.sleep clock period;
     let current = read () in
     if not (Keeper_disk_pressure.equal_reading previous current) then announce ();
     loop current
@@ -9,6 +9,9 @@ let watch ~clock ~read ~announce =
 ;;
 
 let install ~state ~sw ~clock =
+  (* Read once here so a malformed value stops the boot instead of the
+     observer fiber later. *)
+  let period = Keeper_disk_pressure.snapshot_ttl_sec () in
   Server_observation_refresh.install_scoped ~state ~sw
     ~install:(fun ~scope ~sw ~is_current ->
       let config = scope.Mcp_server.config in
@@ -19,6 +22,10 @@ let install ~state ~sw ~clock =
           Dashboard_observation_commit.written ~base_path:config.base_path
             ~scope:`Workspace `Host_disk
       in
-      Eio.Fiber.fork ~sw (fun () ->
-        watch ~clock ~read:(fun () -> Keeper_disk_pressure.reading ~masc_root ()) ~announce))
+      Server_bootstrap_loops_fiber.fork_logged_fiber ~sw
+        ~on_error:(Server_bootstrap_loops_fiber.log_server_fiber_crash "host disk observer")
+        (fun () ->
+          watch ~clock ~period
+            ~read:(fun () -> Keeper_disk_pressure.reading ~masc_root ())
+            ~announce))
 ;;

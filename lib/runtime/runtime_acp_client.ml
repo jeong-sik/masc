@@ -2122,6 +2122,20 @@ let parse_capabilities result_json =
   }
 ;;
 
+let parse_initialize_result = function
+  | `Assoc fields as result_json ->
+    (match List.filter (fun (key, _) -> String.equal key "protocolVersion") fields with
+     | [ _, `Int selected ] when Int.equal selected protocol_version ->
+       Ok (parse_capabilities result_json)
+     | [ _, `Int selected ] ->
+       Error (Printf.sprintf "agent selected ACP version %d (client supports %d)"
+                selected protocol_version)
+     | [] -> Error "initialize result is missing protocolVersion"
+     | [ _ ] -> Error "protocolVersion must be a supported integer"
+     | _ :: _ :: _ -> Error "initialize result contains duplicate protocolVersion fields")
+  | _ -> Error "initialize result must be an object"
+;;
+
 let parse_session_modes result_json =
   let modes_obj = json_field "modes" result_json in
   let current_mode_id = Option.bind modes_obj (json_string_opt "currentModeId") in
@@ -4024,14 +4038,13 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
               ] )
         ]
     in
-    let init_decoder = { decode = (fun json -> Ok (parse_capabilities json)) } in
     let init_result =
       try
         rpc_call_decoded
           t
           ~method_name:"initialize"
           ~params:init_params
-          ~decoder:init_decoder
+          ~decoder:{ decode = parse_initialize_result }
       with
       | Eio.Cancel.Cancelled _ as exn ->
         Eio.Cancel.protect (fun () -> close t);

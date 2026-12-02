@@ -909,7 +909,10 @@ val start
   -> unit
   -> (t, error) result
 (** Spawn the persistent ACP CLI child under [sw], register cleanup on [sw],
-    and complete the ACP v1 [initialize] handshake. When [fs] is supplied, the
+    and complete the ACP v1 [initialize] handshake. The agent must select the
+    supported integer [protocolVersion]. A malformed or incompatible version
+    closes the child and returns a [Protocol_error] at [initialize] before its
+    capabilities are recorded. When [fs] is supplied, the
     child's working directory is resolved directly via [fs / config.cwd]
     without requiring a global [Eio_context]. When [native_posture] is
     supplied, Antigravity [settings.json] enforces posture-specific write,

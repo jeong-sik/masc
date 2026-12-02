@@ -17,6 +17,7 @@
 - Show schedule creation and edit times, latest runs and failures, and add exact create, edit, cancel, and single-record deletion controls in Dashboard (#56466).
 - `masc share show` prints what the `[share]` table of `runtime.toml` would show, before the server restarts to use it. For each chosen Board hearth it counts the public, unlisted and internal posts that the shared routes show, their comments and attachments, and the Direct posts that stay unshown, and it says whether a sub-board has the slug. Each chosen wiki page and artifact is reported as found, missing or unreadable. The command exits with 1 when a hearth shows nothing, a page or an artifact is missing, or the table does not read. It asks the running server, which reads the table from the file as it is now and says when it still holds another one (`GET /api/v1/share/preview`, `CanAdmin`) (#56511).
 - Navigate Dashboard workspaces and lists with arrow keys, open items with Enter, and return from details with Escape (#56533).
+- Add an external microVM guide and runnable Keeper workspace, snapshot, pause and branch checks (#56473).
 
 ### Changed
 
@@ -35,6 +36,7 @@
 - Run each Keeper cadence, sandbox ownership and agent lifecycle round-trip case once in its test executable. (#56552)
 - Keep the next retry capacity and its floor together for every Claude Code and Antigravity Keeper attempt, using the same transmitted history measurement. (#56553)
 - **Keeper**: Told Keepers in the prompts that they end the turn when only a wait remains and that the completion notice arrives as a new turn. One sentence was added to two lines of `keeper.md` and to the autonomous wake text, which grows from 398 B to 561 B (limit 2048 B). An operator-set `autonomous.wake_prompt` keeps its own text (#56569).
+- Wrap inner typed store and parse errors inside `Artifact_draft_store` (`store_unavailable`, `mention_delivery_unavailable`, `Draft_block_markdown.parse_error`) and migrate `server_routes_http_routes_artifact_drafts` onto `Server_refusal.Code.Draft` and `Json_decode_fields.Typed` (#56410).
 
 ### Removed
 
@@ -69,6 +71,10 @@
 - `/health` no longer reports an installed Dashboard as `ok` after its files break: the reading follows the release receipt and executable, and a cached response is not reused once the reading changes (#56565).
 - `scripts/remote-ssh/build-shim.sh` no longer prepares a new 3 GB exec shim builder image for every release version bump. The image installs dune, yojson, base64 and uuidm at the versions `masc.opam.locked` pins and is keyed on those versions, the compiler and the recipe instead of the whole `dune-project` (#56574).
 - `scripts/install-local-build.sh` refuses a checkout that moved since `main_eio.exe` was built before it runs Docker for the guest exec shim, instead of refusing the built shim after the image and shim builds. The refusal gives the `--from origin/main` command with the operator's other options (#56575).
+- ACP clients now require the agent to select protocol version 1 before a session starts. An incompatible reply closes the connection and reports the initialization error. (#56430)
+- Resetting the configuration directories now discards a concurrent cold lookup that read the old Keeper and prompt paths. (#56431)
+- Keeper usage, provider admission and Setup group Claude Code host quotas by the configured key file when one is selected. (#56432)
+- Reuse a verified SSH host pin during repeated Keeper endpoint bootstrap (#56472).
 
 ### Performance
 

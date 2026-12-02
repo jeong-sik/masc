@@ -32,6 +32,7 @@ type classifier_input = {
   term : string option;
   colorterm : string option;
   terminfo_rgb : bool option;
+  terminfo_tc : bool;
   terminfo_colors : int option;
 }
 
@@ -42,7 +43,7 @@ let term_is_usable = function
   | None -> false
 
 let classify_stdout_color_level
-    { is_tty; term; colorterm; terminfo_rgb; terminfo_colors } =
+    { is_tty; term; colorterm; terminfo_rgb; terminfo_tc; terminfo_colors } =
   let colorterm_is_truecolor =
     match colorterm with
     | Some value ->
@@ -50,24 +51,25 @@ let classify_stdout_color_level
         String.equal lc "truecolor" || String.equal lc "24bit"
     | None -> false
   in
-  let terminfo_is_truecolor =
+  let terminfo_rgb_is_truecolor =
     match terminfo_rgb, terminfo_colors with
     | Some true, Some colors -> colors >= 16_777_216
     | (Some false | None), _ | Some true, None -> false
   in
   if not is_tty || not (term_is_usable term) then Unknown
-  else if colorterm_is_truecolor || terminfo_is_truecolor then True_color
+  else if colorterm_is_truecolor || terminfo_tc || terminfo_rgb_is_truecolor then
+    True_color
   else
     match terminfo_colors with
     | Some colors when colors >= 256 -> Ansi256
     | Some colors when colors >= 16 -> Ansi16
     | Some _ | None -> Unknown
 
-external native_terminfo_capabilities_raw : string -> int * int
+external native_terminfo_capabilities_raw : string -> int * bool * int
   = "masc_tui_v2_palette_terminfo_capabilities"
 
 let native_terminfo_capabilities term =
-  let rgb, colors = native_terminfo_capabilities_raw term in
+  let rgb, tc, colors = native_terminfo_capabilities_raw term in
   let terminfo_rgb =
     match rgb with
     | 0 -> Some false
@@ -75,7 +77,7 @@ let native_terminfo_capabilities term =
     | _ -> None
   in
   let terminfo_colors = if colors >= 0 then Some colors else None in
-  (terminfo_rgb, terminfo_colors)
+  (terminfo_rgb, tc, terminfo_colors)
 
 let detect_stdout_color_level () =
   let is_tty =
@@ -84,10 +86,10 @@ let detect_stdout_color_level () =
     | exception Unix.Unix_error _ -> false
   in
   let term = Sys.getenv_opt "TERM" in
-  let terminfo_rgb, terminfo_colors =
+  let terminfo_rgb, terminfo_tc, terminfo_colors =
     match is_tty, term with
     | true, Some t when term_is_usable (Some t) -> native_terminfo_capabilities t
-    | true, (Some _ | None) | false, _ -> (None, None)
+    | true, (Some _ | None) | false, _ -> (None, false, None)
   in
   classify_stdout_color_level
     {
@@ -95,6 +97,7 @@ let detect_stdout_color_level () =
       term;
       colorterm = Sys.getenv_opt "COLORTERM";
       terminfo_rgb;
+      terminfo_tc;
       terminfo_colors;
     }
 

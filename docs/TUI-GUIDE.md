@@ -883,8 +883,9 @@ set in the environment, it is sent as a bearer token; otherwise the TUI reads
 
 - Interactive TTY `stdin` and `stdout`, and `TERM` other than `dumb` (otherwise
   `masc-tui` exits with code `2`).
-- Color depth is auto-detected from `COLORTERM` (`truecolor` / `24bit`) and
-  terminfo (`Truecolor`, `Ansi256`, or `Ansi16`).
+- The TUI uses Truecolor when `COLORTERM` is `truecolor` or `24bit` or
+  terminfo advertises 24-bit color. This includes Ghostty's terminfo `Tc`
+  flag. Other terminals use the indexed color depth reported by terminfo.
 - Synchronized output (CSI 2026), bracketed paste, and Kitty keyboard protocol
   are negotiated cleanly and torn down on exit or `$EDITOR` handoff.
 - Exit signals (`SIGINT`, `SIGTERM`) restore terminal raw mode, alt-screen, and

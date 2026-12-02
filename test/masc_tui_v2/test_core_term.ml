@@ -575,6 +575,23 @@ let test_input_decoder () =
   Alcotest.(check (option string)) "IME ㄱ -> r" (Some "r")
     (Ime.single_latin_key "ㄱ")
 
+let test_terminfo_truecolor () =
+  let input : Palette.classifier_input =
+    {
+      is_tty = true;
+      term = Some "xterm-ghostty";
+      colorterm = None;
+      terminfo_rgb = Some false;
+      terminfo_tc = true;
+      terminfo_colors = Some 256;
+    }
+  in
+  Alcotest.(check bool) "Tc selects direct color" true
+    (Palette.classify_stdout_color_level input = Palette.True_color);
+  Alcotest.(check bool) "256 indexed colors without direct color" true
+    (Palette.classify_stdout_color_level { input with terminfo_tc = false }
+    = Palette.Ansi256)
+
 (* ---- (e) Every preset keeps its own text floors (Theme.text_floors) and >= 4.5:1 for status, accent and gradients across ALL 4 surfaces ---- *)
 let test_theme_contrast () =
   (* Midnight calm selection and palette anchors *)
@@ -1307,6 +1324,8 @@ let () =
         ] );
       ( "theme",
         [
+          Alcotest.test_case "terminfo Tc enables Truecolor" `Quick
+            test_terminfo_truecolor;
           Alcotest.test_case "WCAG/Oklab >= 4.5:1 across all presets" `Quick test_theme_contrast;
         ] );
       ( "core_contracts",

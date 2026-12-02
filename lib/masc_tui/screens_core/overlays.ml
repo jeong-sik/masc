@@ -1012,16 +1012,19 @@ let draw_theme_preview grid ~(rect : Rect.t) ~lang ~(theme : Theme.t)
     Style.make ~bg:(Color.of_rgb preview.selection_bg)
       ~fg:(Color.of_rgb preview.selection_fg) ~attrs:Attr.bold ()
   in
+  let status_label = Typography.primary ~bg:card preview in
+  let status_sample label tone =
+    (label, status_label, Some (Typography.status ~bg:card preview tone))
+  in
   let samples =
     [
-      (Say.make ~ko:"본문" ~en:"Text", Typography.primary ~bg:canvas preview);
-      (Say.make ~ko:"선택" ~en:"Selected", selected);
-      ( Say.make ~ko:"정상" ~en:"OK",
-        Typography.status ~bg:card preview Theme.Status_ok );
-      ( Say.make ~ko:"주의" ~en:"Warn",
-        Typography.status ~bg:card preview Theme.Status_attention );
-      ( Say.make ~ko:"실패" ~en:"Failed",
-        Typography.status ~bg:card preview Theme.Status_critical );
+      ( Say.make ~ko:"본문" ~en:"Text",
+        Typography.primary ~bg:canvas preview,
+        None );
+      (Say.make ~ko:"선택" ~en:"Selected", selected, None);
+      status_sample (Say.make ~ko:"정상" ~en:"OK") Theme.Status_ok;
+      status_sample (Say.make ~ko:"주의" ~en:"Warn") Theme.Status_attention;
+      status_sample (Say.make ~ko:"실패" ~en:"Failed") Theme.Status_critical;
     ]
   in
   let caption = Say.resolve lang (Say.make ~ko:"미리보기" ~en:"Preview") ^ "  " in
@@ -1030,11 +1033,17 @@ let draw_theme_preview grid ~(rect : Rect.t) ~lang ~(theme : Theme.t)
     + Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:rect.y
         ~style:(Typography.structure ~bg theme) caption
   in
-  let draw_sample x (label, style) =
+  let draw_sample x (label, style, swatch) =
     let text = " " ^ Say.resolve lang label ^ " " in
     let width = Grapheme.display_width text in
     if x + width > Rect.right rect then x
-    else x + Cell_grid.put_text ~clip:rect grid ~x ~y:rect.y ~style text + 1
+    else
+      let advance = Cell_grid.put_text ~clip:rect grid ~x ~y:rect.y ~style text in
+      Option.iter
+        (fun style ->
+          Cell_grid.put_glyph ~clip:rect grid ~x ~y:rect.y ~style Glyph.Live_healthy)
+        swatch;
+      x + advance + 1
   in
   ignore (List.fold_left draw_sample x samples)
 

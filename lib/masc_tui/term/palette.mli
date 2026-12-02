@@ -24,13 +24,15 @@ type classifier_input = {
   term : string option;
   colorterm : string option;
   terminfo_rgb : bool option;
+  terminfo_tc : bool;  (** Terminfo explicitly advertises 24-bit color via [Tc]. *)
   terminfo_colors : int option;
 }
 
 val classify_stdout_color_level : classifier_input -> stdout_color_level
-(** Pure color-depth classifier. Precedence: usable TTY/TERM, exact
-    case-insensitive [COLORTERM=truecolor] or native RGB with >= 16,777,216
-    colors, >= 256 colors, >= 16 colors, else [Unknown]. *)
+(** Pure color-depth classifier. On a usable TTY, use Truecolor for
+    [COLORTERM=truecolor] or [24bit] (case-insensitive), terminfo [Tc], or
+    terminfo [RGB] with at least 16,777,216 colors. Otherwise use the
+    advertised indexed color count, or [Unknown] when unreported. *)
 
 val stdout_color_level : unit -> stdout_color_level
 (** Process-local stdout capability (probed once via terminfo/env). *)

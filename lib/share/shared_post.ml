@@ -68,21 +68,6 @@ let of_post config ~reactions (post : Board.post) =
 let id t = t.id
 let attachment_ids t = t.attachment_ids
 
-let hearth_counts config posts =
-  let add counts post =
-    match chosen_hearth config post with
-    | None -> counts
-    | Some hearth ->
-      let so_far = Option.value (List.assoc_opt hearth counts) ~default:0 in
-      (hearth, so_far + 1) :: List.remove_assoc hearth counts
-  in
-  List.fold_left add [] posts
-  |> List.sort (fun (name_a, count_a) (name_b, count_b) ->
-    match Int.compare count_b count_a with
-    | 0 -> String.compare name_a name_b
-    | by_count -> by_count)
-;;
-
 let to_yojson ~attachment_meta t : Yojson.Safe.t =
   `Assoc
     [ "id", `String t.id

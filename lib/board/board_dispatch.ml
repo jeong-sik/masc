@@ -703,7 +703,7 @@ let find_post_by_run_id ~reader ~run_id =
   | Some _ | None -> None
 
 let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclude_author_filter
-    ?post_kind_filter ?text_query
+    ?post_kind_filter ?text_query ?choose
     ?(sort_by = Hot) ?(exclude_system = false) ?(exclude_automation = false)
     ?(limit = 50) () =
   let store = backend () in
@@ -728,6 +728,9 @@ let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclu
       in
       let matches_post (post : Board.post) =
         Board_access.can_read ~reader post
+        && (match choose with
+            | None -> true
+            | Some choose -> choose post)
         && (match visibility_filter with
             | None -> true
             | Some visibility -> post.visibility = visibility)
@@ -1311,12 +1314,21 @@ let find_attachment_listing ~reader ~choose ~attachment_id =
        | Ok () -> Ok None
        | Error error -> Error (Board.Read_source_unavailable error)))
 
-let list_hearths ~reader ?(exclude_system = false) ?(exclude_automation = false) () =
+let list_hearths ~reader ?choose ?(exclude_system = false) ?(exclude_automation = false) () =
   let store = backend () in
+  (* [list_posts] sweeps expired posts before it reads. Without the same
+     sweep a count could include a post that the list no longer shows. *)
+  Board_core_persist.maybe_sweep store;
+  let chosen (post : Board.post) =
+    match choose with
+    | None -> true
+    | Some choose -> choose post
+  in
   Board.with_lock store (fun () ->
     let counts : (string, int ref) Hashtbl.t = Hashtbl.create 32 in
     Hashtbl.iter (fun _ (post : Board.post) ->
       if Board_access.can_read ~reader post
+         && chosen post
          && Board.post_matches_filters ~exclude_system ~exclude_automation post then
         match post.hearth with
         | None -> ()

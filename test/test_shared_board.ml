@@ -434,6 +434,54 @@ let test_a_large_offset_is_not_cut () =
   check bool "no further page past the largest offset" false (has_more largest)
 ;;
 
+(* The fixture's posts that were not chosen are its newest ones. A read that
+   counted them against the page would stop before the first chosen post, and
+   one that stopped at the page edge would miss the post [has_more] asks
+   about. *)
+let test_posts_that_were_not_chosen_do_not_use_up_the_page () =
+  let fixture = make_fixture () in
+  let page query = json_of (posts_answer ~query:("?sort_by=recent&" ^ query) chosen) in
+  let has_more json = Yojson.Safe.Util.to_bool (member "has_more" json) in
+  let first = page "limit=1" in
+  check (list string) "the newest chosen post" [ id_of fixture.internal_open ] (listed_ids first);
+  check bool "more chosen posts follow" true (has_more first);
+  let last = page "limit=1&offset=2" in
+  check (list string) "the oldest chosen post" [ id_of fixture.public_open ] (listed_ids last);
+  check bool "and none after it" false (has_more last);
+  check bool "a page that ends on the last chosen post" false (has_more (page "limit=3"));
+  check bool "a page one short of it" true (has_more (page "limit=2"))
+;;
+
+(* Choosing inside the Board gives the list that cutting the whole list would
+   give, in every order the Board has. *)
+let test_choosing_in_the_board_equals_cutting_its_whole_list () =
+  let (_ : fixture) = make_fixture () in
+  let reader = Masc_board_handlers.Board_access.Anonymous in
+  let choose = Shared_post.selected chosen in
+  List.iter
+    (fun (name, sort_by) ->
+       let whole =
+         Board_dispatch.list_posts ~reader ~sort_by ~limit:max_int ()
+         |> List.filter choose
+         |> List.map id_of
+       in
+       check bool (name ^ ": the fixture has chosen posts to cut") true (whole <> []);
+       List.iter
+         (fun limit ->
+            check
+              (list string)
+              (Printf.sprintf "%s, limit %d" name limit)
+              (List.filteri (fun index _ -> index < limit) whole)
+              (List.map id_of (Board_dispatch.list_posts ~reader ~choose ~sort_by ~limit ())))
+         [ 1; 2; 3; 10 ])
+    [ "hot", Board_dispatch.Hot
+    ; "recent", Board_dispatch.Recent
+    ; "updated", Board_dispatch.Updated
+    ; "trending", Board_dispatch.Trending
+    ; "discussed", Board_dispatch.Discussed
+    ]
+;;
+
 let test_a_search_reaches_chosen_posts_only () =
   let fixture = make_fixture () in
   check
@@ -668,6 +716,10 @@ let () =
             (with_board test_signal_filter_runs_before_shared_pagination)
         ; test_case "a large offset is not cut" `Quick
             (with_board test_a_large_offset_is_not_cut)
+        ; test_case "posts that were not chosen do not use up the page" `Quick
+            (with_board test_posts_that_were_not_chosen_do_not_use_up_the_page)
+        ; test_case "choosing in the Board equals cutting its whole list" `Quick
+            (with_board test_choosing_in_the_board_equals_cutting_its_whole_list)
         ; test_case "a search reaches the chosen posts only" `Quick
             (with_board test_a_search_reaches_chosen_posts_only)
         ] )

@@ -3,7 +3,7 @@
 
 package masc.wire.generated
 
-import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -15,14 +15,43 @@ import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonUnquotedLiteral
+import kotlinx.serialization.json.jsonObject
 
-/** The Json the wire types decode with. Unknown keys are ignored: every
+/** The Json for wire values. Unknown keys are ignored: every tagged
     payload carries "type", and a newer server may add fields. */
 val WireJson: Json = Json { ignoreUnknownKeys = true }
+
+private fun taggedPayload(name: String, fields: JsonObject): JsonObject =
+    JsonObject(mapOf("type" to JsonPrimitive(name)) + fields)
+
+// kotlinx.serialization normally converts unquoted numbers through Long or Double.
+// Use raw literals for JSON number tokens so opaque values keep their precision.
+private val jsonNumber = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?""")
+
+@OptIn(ExperimentalSerializationApi::class)
+private fun JsonElement.withRawNumberTokens(): JsonElement = when (this) {
+    is JsonArray -> JsonArray(map { it.withRawNumberTokens() })
+    is JsonObject -> JsonObject(mapValues { (_, value) -> value.withRawNumberTokens() })
+    is JsonPrimitive -> if (!isString && jsonNumber.matches(content)) JsonUnquotedLiteral(content) else this
+}
+
+private object WireJsonElementSerializer : KSerializer<JsonElement> {
+    private val delegate = JsonElement.serializer()
+    override val descriptor: SerialDescriptor = delegate.descriptor
+
+    override fun deserialize(decoder: Decoder): JsonElement = delegate.deserialize(decoder)
+
+    override fun serialize(encoder: Encoder, value: JsonElement) {
+        delegate.serialize(encoder, value.withRawNumberTokens())
+    }
+}
 
 @Serializable
 enum class Role {
@@ -473,16 +502,17 @@ object CustomNameSerializer : KSerializer<CustomName> {
 data class Custom(
     @SerialName("timestamp") val timestamp: Long,
     @SerialName("name") val name: CustomName,
-    @SerialName("value") val value: JsonElement,
+    @SerialName("value") val value: @Serializable(with = WireJsonElementSerializer::class) JsonElement,
     @SerialName("metadata") val metadata: FrameMetadata,
 )
 
 @Serializable
 data class MessagesSnapshot(
     @SerialName("timestamp") val timestamp: Long,
-    @SerialName("messages") val messages: List<JsonElement>,
+    @SerialName("messages") val messages: List<@Serializable(with = WireJsonElementSerializer::class) JsonElement>,
 )
 
+@Serializable(with = FrameSerializer::class)
 sealed interface Frame {
     data class RunStarted(val value: masc.wire.generated.RunStarted) : Frame
     data class RunFinished(val value: masc.wire.generated.RunFinished) : Frame
@@ -501,12 +531,11 @@ sealed interface Frame {
     data class MessagesSnapshot(val value: masc.wire.generated.MessagesSnapshot) : Frame
     data class Custom(val value: masc.wire.generated.Custom) : Frame
 
-    /** A kind this client does not know yet, with the whole frame. */
+    /** A kind this client does not know yet. Encoding writes its original frame. */
     data class Unrecognized(val name: String, val raw: JsonElement) : Frame
 }
 
-/** Reads a Frame from JSON: "type" first, then the record of that kind. */
-object FrameDeserializer : DeserializationStrategy<Frame> {
+object FrameSerializer : KSerializer<Frame> {
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("masc.wire.generated.Frame")
 
     override fun deserialize(decoder: Decoder): Frame {
@@ -535,5 +564,62 @@ object FrameDeserializer : DeserializationStrategy<Frame> {
             "CUSTOM" -> Frame.Custom(WireJson.decodeFromJsonElement(Custom.serializer(), element))
             else -> Frame.Unrecognized(tag, element)
         }
+    }
+
+    override fun serialize(encoder: Encoder, value: Frame) {
+        val output = encoder as? JsonEncoder
+            ?: throw SerializationException("Frame encodes to JSON only")
+        val element = when (value) {
+            is Frame.RunStarted -> taggedPayload(
+                "RUN_STARTED", WireJson.encodeToJsonElement(RunStarted.serializer(), value.value).jsonObject,
+            )
+            is Frame.RunFinished -> taggedPayload(
+                "RUN_FINISHED", WireJson.encodeToJsonElement(RunFinished.serializer(), value.value).jsonObject,
+            )
+            is Frame.RunError -> taggedPayload(
+                "RUN_ERROR", WireJson.encodeToJsonElement(RunError.serializer(), value.value).jsonObject,
+            )
+            is Frame.TextMessageStart -> taggedPayload(
+                "TEXT_MESSAGE_START", WireJson.encodeToJsonElement(TextMessageStart.serializer(), value.value).jsonObject,
+            )
+            is Frame.TextMessageContent -> taggedPayload(
+                "TEXT_MESSAGE_CONTENT", WireJson.encodeToJsonElement(TextMessageContent.serializer(), value.value).jsonObject,
+            )
+            is Frame.TextMessageEnd -> taggedPayload(
+                "TEXT_MESSAGE_END", WireJson.encodeToJsonElement(TextMessageEnd.serializer(), value.value).jsonObject,
+            )
+            is Frame.ReasoningStart -> taggedPayload(
+                "REASONING_START", WireJson.encodeToJsonElement(ReasoningBoundary.serializer(), value.value).jsonObject,
+            )
+            is Frame.ReasoningMessageStart -> taggedPayload(
+                "REASONING_MESSAGE_START", WireJson.encodeToJsonElement(ReasoningMessageStart.serializer(), value.value).jsonObject,
+            )
+            is Frame.ReasoningMessageContent -> taggedPayload(
+                "REASONING_MESSAGE_CONTENT", WireJson.encodeToJsonElement(ReasoningMessageContent.serializer(), value.value).jsonObject,
+            )
+            is Frame.ReasoningMessageEnd -> taggedPayload(
+                "REASONING_MESSAGE_END", WireJson.encodeToJsonElement(ReasoningBoundary.serializer(), value.value).jsonObject,
+            )
+            is Frame.ReasoningEnd -> taggedPayload(
+                "REASONING_END", WireJson.encodeToJsonElement(ReasoningBoundary.serializer(), value.value).jsonObject,
+            )
+            is Frame.ToolCallStart -> taggedPayload(
+                "TOOL_CALL_START", WireJson.encodeToJsonElement(ToolCallStart.serializer(), value.value).jsonObject,
+            )
+            is Frame.ToolCallArgs -> taggedPayload(
+                "TOOL_CALL_ARGS", WireJson.encodeToJsonElement(ToolCallArgs.serializer(), value.value).jsonObject,
+            )
+            is Frame.ToolCallEnd -> taggedPayload(
+                "TOOL_CALL_END", WireJson.encodeToJsonElement(ToolCallEnd.serializer(), value.value).jsonObject,
+            )
+            is Frame.MessagesSnapshot -> taggedPayload(
+                "MESSAGES_SNAPSHOT", WireJson.encodeToJsonElement(MessagesSnapshot.serializer(), value.value).jsonObject,
+            )
+            is Frame.Custom -> taggedPayload(
+                "CUSTOM", WireJson.encodeToJsonElement(Custom.serializer(), value.value).jsonObject,
+            )
+            is Frame.Unrecognized -> value.raw.withRawNumberTokens()
+        }
+        output.encodeJsonElement(element)
     }
 }

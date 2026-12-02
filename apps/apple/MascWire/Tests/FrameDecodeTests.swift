@@ -72,6 +72,13 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     }
 }
 
+@Test func serverFramesRoundTripThroughTheWriter() throws {
+    for item in try fixture() {
+        let decoded = try Frame.decode(item.frame.encode())
+        #expect(decoded == item.frame, "\(item.name)")
+    }
+}
+
 @Test func fieldsCarryTheirWireValues() throws {
     let cases = try fixture()
 
@@ -269,6 +276,8 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
         .string("FUTURE_KIND"), .number("9007199254740992"), .number("9007199254740993"),
         .string("before\0after")
     ])
+    let written = try JSONValue.parse(frame.encode())
+    #expect(written == raw)
 }
 
 @Test func malformedJSONAndAmbiguousKnownFieldsAreRejected() {
@@ -295,4 +304,6 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     let different = try decode(prefix + "9007199254740992" + suffix)
     #expect(first == second)
     #expect(first != different)
+    let written = try Frame.decode(first.encode())
+    #expect(written == first)
 }

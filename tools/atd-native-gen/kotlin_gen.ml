@@ -2,14 +2,15 @@
 
    - Record: a @Serializable data class; each property carries its wire
      name in @SerialName. Optional fields are nullable with default null,
-     so an absent key reads as null.
+     so an absent key reads as null and a default value is omitted.
+     ATD nullable fields have no default and write an explicit null.
    - Closed enum: an enum class with @SerialName entries. An unknown name
      fails to decode.
    - Open enum: a sealed interface with one data object per name plus
      Unrecognized(wireName); <Name>Serializer reads and writes the name.
-   - Tagged sum: a sealed interface with one wrapper per kind, read by
-     <Name>Deserializer, which reads "type" first. When open, an unknown
-     kind becomes Unrecognized(name, raw) instead of an error.
+   - Tagged sum: a sealed interface with one wrapper per kind.
+     <Name>Serializer reads and writes a flat object with a "type" tag.
+     When open, an unknown kind round-trips as Unrecognized(name, raw).
 
    Payloads are decoded with WireJson, which ignores unknown keys: every
    payload carries "type", and a newer server may add fields. *)
@@ -21,12 +22,13 @@ let scalar = function
   | Int -> "Long"
   | Float -> "Double"
   | Bool -> "Boolean"
-  | Json -> "JsonElement"
+  | Json -> "@Serializable(with = WireJsonElementSerializer::class) JsonElement"
 
 let rec ty = function
   | Scalar s -> scalar s
   | Ref name -> Naming.upper_camel name
   | List item -> "List<" ^ ty item ^ ">"
+  | Nullable item -> ty item ^ "?"
 
 (* A package is dot-separated lowercase names that are not Kotlin
    keywords. *)
@@ -47,31 +49,46 @@ let valid_package package =
 
 let kotlinx name = "kotlinx.serialization." ^ name
 
-let imports defs =
-  let rec ty_json = function
-    | Scalar Json -> true
-    | Scalar (String | Int | Float | Bool) | Ref _ -> false
-    | List item -> ty_json item
-  in
+let rec contains_json = function
+  | Scalar Json -> true
+  | Scalar (String | Int | Float | Bool) | Ref _ -> false
+  | List item | Nullable item -> contains_json item
+
+let record_uses_json = function
+  | Record { fields; _ } -> List.exists (fun field -> contains_json field.ty) fields
+  | Enum _ | Tagged _ -> false
+
+let is_open_tagged = function
+  | Tagged { openness = Open; _ } -> true
+  | Record _ | Enum _ | Tagged { openness = Closed; _ } -> false
+
+let imports ~json_fields ~raw_numbers defs =
   let of_def = function
     | Record { fields = []; _ } -> [ "Serializable" ]
-    | Record { fields; _ } ->
-      [ "Serializable"; "SerialName" ]
-      @ if List.exists (fun (field : field) -> ty_json field.ty) fields then [ "json.JsonElement" ] else []
+    | Record _ -> [ "Serializable"; "SerialName" ]
     | Enum { openness = Closed; _ } -> [ "Serializable"; "SerialName" ]
     | Enum { openness = Open; _ } ->
       [ "Serializable"; "KSerializer"; "descriptors.PrimitiveKind"
       ; "descriptors.PrimitiveSerialDescriptor"; "descriptors.SerialDescriptor"
       ; "encoding.Decoder"; "encoding.Encoder" ]
-    | Tagged { openness; _ } ->
-      [ "DeserializationStrategy"; "SerializationException"; "descriptors.SerialDescriptor"
-      ; "descriptors.buildClassSerialDescriptor"; "encoding.Decoder"; "json.Json"
-      ; "json.JsonDecoder"; "json.JsonObject"; "json.JsonPrimitive" ]
-      @ (match openness with
-         | Open -> [ "json.JsonElement" ]
-         | Closed -> [])
+    | Tagged _ ->
+      [ "Serializable"; "KSerializer"; "SerializationException"; "descriptors.SerialDescriptor"
+      ; "descriptors.buildClassSerialDescriptor"; "encoding.Decoder"; "encoding.Encoder"; "json.Json"
+      ; "json.JsonDecoder"; "json.JsonEncoder"; "json.JsonObject"; "json.JsonPrimitive"; "json.jsonObject" ]
   in
-  List.sort_uniq compare (List.map kotlinx (List.concat_map of_def defs))
+  let names = List.concat_map of_def defs in
+  let names =
+    if json_fields then
+      [ "KSerializer"; "descriptors.SerialDescriptor"; "encoding.Decoder"; "encoding.Encoder" ] @ names
+    else names
+  in
+  let names =
+    if raw_numbers then
+      [ "ExperimentalSerializationApi"; "json.JsonArray"; "json.JsonElement"; "json.JsonObject"
+      ; "json.JsonPrimitive"; "json.JsonUnquotedLiteral" ] @ names
+    else names
+  in
+  List.sort_uniq compare (List.map kotlinx names)
 
 let record buffer ~name ~fields =
   let p fmt = Printf.bprintf buffer fmt in
@@ -130,6 +147,7 @@ let enum buffer ~package ~name ~cases ~openness =
 let tagged buffer ~package ~name ~cases ~openness =
   let p fmt = Printf.bprintf buffer fmt in
   let kotlin_name = Naming.upper_camel name in
+  p "@Serializable(with = %sSerializer::class)\n" kotlin_name;
   p "sealed interface %s {\n" kotlin_name;
   List.iter
     (fun case ->
@@ -138,13 +156,11 @@ let tagged buffer ~package ~name ~cases ~openness =
     cases;
   (match openness with
    | Open ->
-     p "\n    /** A kind this client does not know yet, with the whole frame. */\n";
+     p "\n    /** A kind this client does not know yet. Encoding writes its original frame. */\n";
      p "    data class Unrecognized(val name: String, val raw: JsonElement) : %s\n" kotlin_name
    | Closed -> ());
   p "}\n\n";
-  p "/** Reads a %s from JSON: %s first, then the record of that kind. */\n"
-    kotlin_name (Naming.quoted type_field_wire_name);
-  p "object %sDeserializer : DeserializationStrategy<%s> {\n" kotlin_name kotlin_name;
+  p "object %sSerializer : KSerializer<%s> {\n" kotlin_name kotlin_name;
   p "    override val descriptor: SerialDescriptor = buildClassSerialDescriptor(\"%s.%s\")\n\n"
     package kotlin_name;
   p "    override fun deserialize(decoder: Decoder): %s {\n" kotlin_name;
@@ -166,22 +182,65 @@ let tagged buffer ~package ~name ~cases ~openness =
    | Open -> p "            else -> %s.Unrecognized(tag, element)\n" kotlin_name
    | Closed -> p "            else -> throw SerializationException(\"unknown type $tag\")\n");
   p "        }\n";
+  p "    }\n\n";
+  p "    override fun serialize(encoder: Encoder, value: %s) {\n" kotlin_name;
+  p "        val output = encoder as? JsonEncoder\n";
+  p "            ?: throw SerializationException(\"%s encodes to JSON only\")\n" kotlin_name;
+  p "        val element = when (value) {\n";
+  List.iter
+    (fun case ->
+      p "            is %s.%s -> taggedPayload(\n" kotlin_name (Naming.upper_camel case.tag_name);
+      p "                %s, WireJson.encodeToJsonElement(%s.serializer(), value.value).jsonObject,\n"
+        (Naming.quoted case.tag_json) (Naming.upper_camel case.payload);
+      p "            )\n")
+    cases;
+  (match openness with
+   | Open -> p "            is %s.Unrecognized -> value.raw.withRawNumberTokens()\n" kotlin_name
+   | Closed -> ());
+  p "        }\n";
+  p "        output.encodeJsonElement(element)\n";
   p "    }\n";
   p "}\n"
+
+let raw_json_helpers buffer ~json_fields =
+  let p fmt = Printf.bprintf buffer fmt in
+  p "\n// kotlinx.serialization normally converts unquoted numbers through Long or Double.\n";
+  p "// Use raw literals for JSON number tokens so opaque values keep their precision.\n";
+  p "private val jsonNumber = Regex(\"\"\"-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?\"\"\")\n\n";
+  p "@OptIn(ExperimentalSerializationApi::class)\n";
+  p "private fun JsonElement.withRawNumberTokens(): JsonElement = when (this) {\n";
+  p "    is JsonArray -> JsonArray(map { it.withRawNumberTokens() })\n";
+  p "    is JsonObject -> JsonObject(mapValues { (_, value) -> value.withRawNumberTokens() })\n";
+  p "    is JsonPrimitive -> if (!isString && jsonNumber.matches(content)) JsonUnquotedLiteral(content) else this\n";
+  p "}\n";
+  if json_fields then (
+    p "\nprivate object WireJsonElementSerializer : KSerializer<JsonElement> {\n";
+    p "    private val delegate = JsonElement.serializer()\n";
+    p "    override val descriptor: SerialDescriptor = delegate.descriptor\n\n";
+    p "    override fun deserialize(decoder: Decoder): JsonElement = delegate.deserialize(decoder)\n\n";
+    p "    override fun serialize(encoder: Encoder, value: JsonElement) {\n";
+    p "        delegate.serialize(encoder, value.withRawNumberTokens())\n";
+    p "    }\n";
+    p "}\n")
 
 let emit ~source ~package defs =
   let buffer = Buffer.create 16384 in
   let p fmt = Printf.bprintf buffer fmt in
+  let json_fields = List.exists record_uses_json defs in
+  let raw_numbers = json_fields || List.exists is_open_tagged defs in
   p "// Generated by tools/atd-native-gen from %s. Do not edit.\n" source;
   p "// To regenerate: dune build @check, then dune promote.\n\n";
   p "package %s\n\n" package;
-  List.iter (fun import -> p "import %s\n" import) (imports defs);
+  List.iter (fun import -> p "import %s\n" import) (imports ~json_fields ~raw_numbers defs);
   if List.exists (function Tagged _ -> true | Record _ | Enum _ -> false) defs
   then (
-    p "\n/** The Json the wire types decode with. Unknown keys are ignored: every\n";
+    p "\n/** The Json for wire values. Unknown keys are ignored: every tagged\n";
     p "    payload carries %s, and a newer server may add fields. */\n"
       (Naming.quoted type_field_wire_name);
-    p "val WireJson: Json = Json { ignoreUnknownKeys = true }\n");
+    p "val WireJson: Json = Json { ignoreUnknownKeys = true }\n\n";
+    p "private fun taggedPayload(name: String, fields: JsonObject): JsonObject =\n";
+    p "    JsonObject(mapOf(%s to JsonPrimitive(name)) + fields)\n" (Naming.quoted type_field_wire_name));
+  if raw_numbers then raw_json_helpers buffer ~json_fields;
   List.iter
     (fun def ->
       Buffer.add_char buffer '\n';

@@ -71,7 +71,8 @@ let refusals =
 type t = [ A of r ] <json adapter.ocaml="My.Adapter">|}, "adapter My.Adapter"
   ; "another language's annotation", {|type t = { x <python name="y"> : int }|}, "<python name>"
   ; "an unknown json annotation", {|type t = { x : int } <json keep_nulls>|}, "<json keep_nulls>"
-  ; "nullable", "type t = { x : int nullable }", "nullable"
+  ; "nullable nested directly inside nullable", "type t = { x : int nullable nullable }", "single JSON null"
+  ; "optional field with a nullable value", "type t = { ?x : int nullable option }", "keep_nulls"
   ; "a wire name that needs escaping", {|type t = { x <json name="x-y"> : int }|}, "wire name"
   ; "a payload that is not named", "type r = { x : int }\ntype t = [ A of r list ] " ^ type_field, "named record"
   ; "a payload that is not a record", "type e = [ A | B ]\ntype t = [ X of e ] " ^ type_field, "not a record"
@@ -98,14 +99,17 @@ type payload = { inherit base; value : int }
 type t = [ Event of payload ] |} ^ type_field,
     "uses the reserved wire tag"
   ; "two fields that become one name", "type t = { run_id : int; run__id : int }", "both become runId"
+  ; "a field named after the Swift writer", "type t = { encode : int }", "Swift encode()"
   ; "two types that become one name", "type a_b = { x : int }\ntype a__b = { x : int }", "both become AB"
   ; "a type the generated Swift names", "type double = { x : int }", "already names"
   ; "a type that shadows the Swift standard library", "type swift = { x : int }", "generated Swift"
   ; "an open case named unrecognized", "type t = [ A | Unrecognized ] <native open>", "<native open> adds"
-  ; "a field that holds a tagged sum", "type r = { x : int }\ntype t = [ A of r ] " ^ type_field ^ "\ntype u = { f : t }", "a tagged sum"
   ; "a field that becomes a Kotlin keyword", "type t = { val : int }", "a Kotlin keyword"
   ; "a type the generated Kotlin names", "type wire_json = { x : int }", "generated Kotlin"
   ; "a type that becomes a Kotlin helper's name", "type x = [ A | B ] <native open>\ntype x_serializer = { y : int }", "both become XSerializer"
+  ; "a type that becomes a Kotlin tagged serializer's name",
+    "type x = [ A of r ] " ^ type_field ^ "\ntype r = { y : int }\ntype x_serializer = { y : int }",
+    "both become XSerializer"
   ]
 
 let names defs = List.map Native_ir.def_name defs
@@ -124,6 +128,34 @@ let test_inherited_and_referenced_is_written () =
   match Native_ir.of_module (load_string text) with
   | Error message -> Alcotest.fail message
   | Ok defs -> Alcotest.(check (list string)) "base is written" [ "base"; "t"; "u" ] (names defs)
+
+let test_nullable_and_optional_are_distinct () =
+  let atd =
+    load_string
+      ({|type base = { value : string }
+type payload = { inherit base }
+type intent = [ Send of payload ] |} ^ type_field ^
+       {|
+type request = {
+  target <json name="targetId"> : string nullable;
+  ?hint : string option;
+  intents : intent nullable list;
+  body : base nullable;
+}|})
+  in
+  match Native_ir.of_module atd with
+  | Error message -> Alcotest.fail message
+  | Ok defs ->
+    (match find_def "request" defs with
+     | Some (Record { fields =
+         [ { json_name = "targetId"; ty = Nullable (Scalar String); optional = false; _ }
+         ; { name = "hint"; ty = Scalar String; optional = true; _ }
+         ; { name = "intents"; ty = List (Nullable (Ref "intent")); optional = false; _ }
+         ; { name = "body"; ty = Nullable (Ref "base"); optional = false; _ }
+         ]; _ }) -> ()
+     | _ -> Alcotest.fail "nullable values and optional fields lost their wire distinction");
+    Alcotest.(check (list string)) "base is still referenced through nullable"
+      [ "base"; "payload"; "intent"; "request" ] (names defs)
 
 (* The [masc.] prefix of CUSTOM names: the dot stays in the wire name and
    the case keeps the ATD constructor's name. *)
@@ -162,6 +194,8 @@ let () =
     [ "wire", [ Alcotest.test_case "keeper_chat_wire.atd is taken" `Quick test_wire_is_taken ]
     ; "refused", List.map refusal_case refusals
     ; "names", [ Alcotest.test_case "a dotted wire name is taken" `Quick test_dotted_wire_name_is_taken ]
+    ; "nullable", [ Alcotest.test_case "explicit null and omission are distinct" `Quick
+                      test_nullable_and_optional_are_distinct ]
     ; ( "inherit"
       , [ Alcotest.test_case "inherit-only is not written" `Quick test_inherit_only_is_not_written
         ; Alcotest.test_case "inherited and referenced is written" `Quick

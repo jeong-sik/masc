@@ -162,44 +162,58 @@ public struct JSONValue: @unchecked Sendable, Equatable {
     }
 
     func optional<T: WireValue>(_ key: String) throws(WireDecodingError) -> T? {
-        guard let value = try field(key) else { return nil }
-        if withExtendedLifetime(value.document, { yyjson_is_null(value.node) }) { return nil }
+        guard let value = try field(key), !value.isNull else { return nil }
         do { return try T(wire: value) } catch { throw .invalidField(key, error) }
+    }
+
+    fileprivate var isNull: Bool {
+        withExtendedLifetime(document) { yyjson_is_null(node) }
+    }
+
+    func copy(into target: Swift.UnsafeMutablePointer<yyjson_mut_doc>) -> Swift.UnsafeMutablePointer<yyjson_mut_val>? {
+        withExtendedLifetime(document) { yyjson_val_mut_copy(target, node) }
     }
 }
 
 /// The generated ATD projections read from the same JSON document.
-protocol WireValue {
+public protocol WireValue {
     init(wire: JSONValue) throws(WireDecodingError)
 }
 
+public extension WireValue {
+    /// Decode one UTF-8 JSON document.
+    static func decode(_ data: Data) throws(WireDecodingError) -> Self {
+        try Self(wire: JSONValue.parse(data))
+    }
+}
+
 extension JSONValue: WireValue {
-    init(wire: JSONValue) { self = wire }
+    public init(wire: JSONValue) { self = wire }
 }
 
 extension String: WireValue {
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         guard case .string(let value) = wire.kind else { throw .expectedString }
         self = value
     }
 }
 
 extension Bool: WireValue {
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         guard case .bool(let value) = wire.kind else { throw .expectedBoolean }
         self = value
     }
 }
 
 extension Int: WireValue {
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         guard case .number(let token) = wire.kind, let value = Int(token) else { throw .expectedInteger }
         self = value
     }
 }
 
 extension Double: WireValue {
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         guard case .number(let token) = wire.kind, let value = Double(token), value.isFinite else {
             throw .expectedFiniteNumber
         }
@@ -208,12 +222,18 @@ extension Double: WireValue {
 }
 
 extension Swift.Array: WireValue where Element: WireValue {
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         guard case .array(let values) = wire.kind else { throw .expectedArray }
         self = []
         reserveCapacity(values.count)
         for value in values {
             append(try Element(wire: value))
         }
+    }
+}
+
+extension Swift.Optional: WireValue where Wrapped: WireValue {
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        self = wire.isNull ? .none : .some(try Wrapped(wire: wire))
     }
 }

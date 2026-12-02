@@ -17,6 +17,7 @@ type ty =
   | Scalar of scalar
   | Ref of string  (** a record or sum defined in the same file *)
   | List of ty
+  | Nullable of ty  (** a value or explicit JSON null *)
 
 type field =
   { name : string
@@ -130,10 +131,15 @@ let rec ty ~json_aliases (expr : A.type_expr) =
     let* () = check_annot loc ~allowed:[] annot in
     let* item = ty ~json_aliases item in
     Ok (List item)
+  | Nullable (loc, item, annot) ->
+    let* () = check_annot loc ~allowed:[] annot in
+    let* item = ty ~json_aliases item in
+    (match item with
+     | Nullable _ -> fail loc "nested nullable values share a single JSON null"
+     | Scalar _ | Ref _ | List _ -> Ok (Nullable item))
   | Option (loc, _, _) -> fail loc "option is written only as an optional field (?x : t option)"
   | Sum (loc, _, _) | Record (loc, _, _) -> fail loc "inline sums and records are not written; name them"
   | Tuple (loc, _, _) -> fail loc "tuples are not written"
-  | Nullable (loc, _, _) -> fail loc "nullable is not written"
   | Shared (loc, _, _) | Wrap (loc, _, _) -> fail loc "shared and wrap are not written"
   | Tvar (loc, name) -> fail loc "type variable '%s is not written" name
 
@@ -152,7 +158,10 @@ let field ~json_aliases (field : A.field) =
         | Option (option_loc, inner, option_annot) ->
           let* () = check_annot option_loc ~allowed:[] option_annot in
           let* ty = ty ~json_aliases inner in
-          Ok { name; json_name; ty; optional = true }
+          (match ty with
+           | Nullable _ ->
+             fail loc "optional field %s cannot preserve explicit null without <json keep_nulls>" name
+           | Scalar _ | Ref _ | List _ -> Ok { name; json_name; ty; optional = true })
         | Name _ | Sum _ | Record _ | Tuple _ | List _ | Nullable _ | Shared _ | Wrap _ | Tvar _ ->
           fail loc "optional field %s must have type t option" name)
      | With_default -> fail loc "default field ~%s is not written" name)
@@ -232,38 +241,6 @@ let records defs =
       | Enum _ | Tagged _ -> None)
     defs
 
-(* A tagged sum is read from a whole JSON value ("type" first), so the
-   emitters write it as a top-level type only. A field that holds one is
-   refused rather than written as something that does not decode. *)
-let check_fields defs =
-  let tagged =
-    List.filter_map
-      (function
-        | Tagged { name; _ } -> Some name
-        | Record _ | Enum _ -> None)
-      defs
-  in
-  let rec holds = function
-    | Scalar _ -> None
-    | Ref name -> if List.mem name tagged then Some name else None
-    | List item -> holds item
-  in
-  all
-    (List.concat_map
-       (function
-         | Record { name; fields } ->
-           List.map
-             (fun (field : field) ->
-               match holds field.ty with
-               | None -> Ok ()
-               | Some sum ->
-                 Error
-                   (Printf.sprintf "%s.%s holds %s, a tagged sum; only a top-level value is written"
-                      name field.name sum))
-             fields
-         | Enum _ | Tagged _ -> [])
-       defs)
-
 let check_payloads defs =
   let records = records defs in
   all
@@ -314,15 +291,16 @@ let kotlin_keywords =
    which swiftc refuses as type names. *)
 let swift_taken_types =
   [ "String"; "Int"; "Double"; "Bool"; "Data"; "JSONValue"; "WireValue"; "WireDecodingError"
-  ; "Swift"; "Equatable"; "Sendable"; "Self"; "Any"
+  ; "WireWritable"; "WireWriter"; "WireEncodingError"; "Swift"; "Equatable"; "Sendable"; "Self"; "Any"
   ]
 
 (* Type names the generated Kotlin already uses. *)
 let kotlin_taken_types =
-  [ "String"; "Long"; "Double"; "Boolean"; "List"; "Json"; "JsonElement"; "JsonObject"
-  ; "JsonPrimitive"; "JsonDecoder"; "Serializable"; "SerialName"; "KSerializer"
-  ; "DeserializationStrategy"; "SerializationException"; "SerialDescriptor"; "PrimitiveKind"
-  ; "PrimitiveSerialDescriptor"; "Decoder"; "Encoder"; "WireJson"
+  [ "String"; "Long"; "Double"; "Boolean"; "List"; "Json"; "JsonArray"; "JsonElement"; "JsonObject"
+  ; "JsonPrimitive"; "JsonDecoder"; "JsonEncoder"; "Serializable"; "SerialName"; "KSerializer"
+  ; "SerializationException"; "SerialDescriptor"; "PrimitiveKind"
+  ; "PrimitiveSerialDescriptor"; "Decoder"; "Encoder"; "WireJson"; "WireJsonElementSerializer"
+  ; "ExperimentalSerializationApi"; "JsonUnquotedLiteral"; "OptIn"; "Regex"
   ]
 
 let def_name = function
@@ -330,8 +308,8 @@ let def_name = function
 
 (* Top-level names the Kotlin emitter adds for a definition. *)
 let kotlin_helpers = function
-  | Enum { name; openness = Open; _ } -> [ Naming.upper_camel name ^ "Serializer" ]
-  | Tagged { name; _ } -> [ Naming.upper_camel name ^ "Deserializer" ]
+  | Enum { name; openness = Open; _ } | Tagged { name; _ } ->
+    [ Naming.upper_camel name ^ "Serializer" ]
   | Enum { openness = Closed; _ } | Record _ -> []
 
 (* [atd_names] become [native] names; two ATD names must not become one. *)
@@ -371,6 +349,11 @@ let not_taken (atd, native) =
     Error (Printf.sprintf "type %s becomes %s, which the generated %s already names" atd native language)
   | None -> Ok ()
 
+let not_swift_encoder ~what (atd, native) =
+  if String.equal native "encode" then
+    Error (Printf.sprintf "%s %s conflicts with the generated Swift encode() method" what atd)
+  else Ok ()
+
 let case_names ~owner ~openness names =
   let what = "case of " ^ owner in
   let pairs = List.map (fun name -> name, Naming.lower_camel name) names in
@@ -403,6 +386,7 @@ let check_names defs =
              let pairs = List.map (fun (field : field) -> field.name, Naming.lower_camel field.name) fields in
              let* () = distinct ~what pairs in
              let* _ = all (List.map (not_keyword ~what ~kotlin:true) pairs) in
+             let* _ = all (List.map (not_swift_encoder ~what) pairs) in
              Ok ()
            | Enum { name; cases; openness } ->
              let* () =
@@ -453,7 +437,7 @@ let referenced defs =
   let rec refs = function
     | Scalar _ -> []
     | Ref name -> [ name ]
-    | List item -> refs item
+    | List item | Nullable item -> refs item
   in
   List.concat_map
     (function
@@ -482,7 +466,6 @@ let of_module (atd : A.module_) =
   in
   let* defs = all (List.map (def ~json_aliases) other_defs) in
   let* _ = check_payloads defs in
-  let* _ = check_fields defs in
   let referenced = referenced defs in
   let defs =
     List.filter

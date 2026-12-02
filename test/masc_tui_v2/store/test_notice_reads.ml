@@ -104,10 +104,10 @@ let test_start_up_reads_runtime_resolved_on_every_workspace () =
            (View_fetches.bootstrap_fetches (on_workspace ws))))
     Nav.all_workspaces
 
-(* Layer 2. The server changes the model metrics only on the inputs that also
-   send model_metrics, and its own model metrics stream sends a new value only
-   then. telemetry goes out on every agent-core event, five times as often in
-   the measured minute, and each re-read was 114.7 KB. *)
+(* Layer 2. The server sends model_metrics with each write that changes the
+   model metrics, and when a row leaves the 24-hour window. telemetry goes out
+   on every agent-core event, five times as often in the measured minute, and
+   each re-read was 114.7 KB. *)
 let observe topic (m : Model.t) =
   Update.step ~now:t0 m
     (Msg.Sse_event

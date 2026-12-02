@@ -501,9 +501,9 @@ let apply_observation_changed (m : Model.t)
   | `Runtime_resolved ->
       apply_dataset_invalidation m Wire_observer.Dataset_runtime_config
   | `Model_metrics ->
-      (* The server sends model_metrics with every input that changes the
-         model metrics, and its model metrics stream sends a new value only
-         then. *)
+      (* The server sends model_metrics with each write that changes the
+         model metrics, and when a row leaves the 24-hour window this slot
+         reads (Server_dashboard_snapshot_sources). *)
       let runtime =
         {
           (invalidate_efficiency_and_runtime_metrics m.runtime) with

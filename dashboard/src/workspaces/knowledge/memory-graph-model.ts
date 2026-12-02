@@ -695,7 +695,7 @@ export function buildKeeperCategoryGraphLayout(input: {
     const isUnknownBasis = f.basis.kind === 'unknown'
     const mergeBadge = f.mergedFrom.length > 0 ? ` · ⊕${f.mergedFrom.length}` : ''
     const revBadge = f.revisedFrom.length > 0 ? ` · ~${f.revisedFrom.length}` : ''
-    const originText = f.origin ?? '미상'
+    const originText = truncateText(f.origin ?? '미상', 18)
     return {
       id: `node:${f.memoryId}`,
       rawId: f.memoryId,
@@ -704,7 +704,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       category: catLabel,
       tag,
       title: truncateText(f.claim, 68),
-      subtitle: `${shortMemoryId(f.memoryId)} · ${originText}${f.retrievedCount > 0 ? ` · ${f.retrievedCount}x` : ''}`,
+      subtitle: `${shortMemoryId(f.memoryId)} · ${originText}`,
       fullClaim: f.claim,
       status: isDerived ? 'derived' : 'retained',
       tone: isUnknownBasis ? 'warn' : isDerived ? 'info' : 'ok',
@@ -1366,7 +1366,13 @@ export function buildWorldSynthesisGraphLayout(input: {
 }
 
 function escapeMermaid(text: string): string {
-  return text.replace(/[\r\n\t]+/g, ' ').replace(/"/g, "'").trim()
+  return text
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/"/g, "'")
+    .replace(/[<>]/g, ' ')
+    .replace(/[|]/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 export function generateMemoryMermaid(layout: MemoryGraphLayout): string {
@@ -1389,17 +1395,31 @@ export function generateMemoryMermaid(layout: MemoryGraphLayout): string {
     grouped.set(cid, arr)
   }
 
+  const formatNodeLine = (n: GraphNodeBox, indent: string): string => {
+    const mid = idToMermaid.get(n.id)!
+    const label = escapeMermaid(`${n.tag} · ${n.badge}: ${truncateText(n.fullClaim, 46)}`)
+    return n.kind === 'event' ? `${indent}${mid}["${label}"]` : `${indent}${mid}("${label}")`
+  }
+
+  const emittedClusterIds = new Set<string>()
   layout.clusters.forEach((c, ci) => {
+    emittedClusterIds.add(c.id)
     const members = grouped.get(c.id) ?? []
     if (members.length === 0) return
     lines.push(`  subgraph C${ci}["${escapeMermaid(c.label)} (${members.length})"]`)
     for (const n of members) {
-      const mid = idToMermaid.get(n.id)!
-      const label = escapeMermaid(`[${n.tag} · ${n.badge}] ${truncateText(n.fullClaim, 46)}`)
-      lines.push(n.kind === 'event' ? `    ${mid}["${label}"]` : `    ${mid}("${label}")`)
+      lines.push(formatNodeLine(n, '    '))
     }
     lines.push('  end')
   })
+
+  // Emit any unclustered nodes (`clusterId === null` or cluster absent) so edges never dangle
+  for (const [cid, members] of grouped.entries()) {
+    if (emittedClusterIds.has(cid)) continue
+    for (const n of members) {
+      lines.push(formatNodeLine(n, '  '))
+    }
+  }
 
   for (const e of layout.edges) {
     const src = idToMermaid.get(e.fromId)

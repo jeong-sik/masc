@@ -14,6 +14,8 @@ import {
   PELE_FENCE_TAGS,
   RichCodePreviewCard,
   enhanceRichCode,
+  injectPeleThemeIntoSvg,
+  isValidSvgDocument,
   resolvePeleThemeVars,
   richCodeKind,
 } from './rich-code-preview'
@@ -164,7 +166,53 @@ describe('Pele 33-type diagram support & theme variables', () => {
     }
   })
 
-  it('renders a Pele diagram with injected theme vars, lightbox zoom, and explicit error banner on invalid syntax', async () => {
+  it('merges Pele theme vars into an existing root <svg style="..."> without duplicating the XML style attribute', () => {
+    const peleStyleSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 86 160" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff)"><rect width="10" height="10"/></svg>'
+    const merged = injectPeleThemeIntoSvg(peleStyleSvg, {
+      '--pele-fg': '#ebe6dd',
+      '--pele-bg': '#1b1a18',
+    })
+    const openTag = merged.match(/^<svg\b[^>]*>/)?.[0] ?? ''
+    expect(openTag.match(/\bstyle=/g)).toHaveLength(1)
+    expect(openTag).toContain('max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--pele-fg:#ebe6dd;--pele-bg:#1b1a18')
+    const parsed = new DOMParser().parseFromString(merged, 'image/svg+xml')
+    expect(parsed.querySelector('parsererror')).toBeNull()
+
+    // Also injects xmlns and style cleanly when missing on root <svg>
+    const bareSvg = '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'
+    const bareMerged = injectPeleThemeIntoSvg(bareSvg, { '--pele-fg': '#111' })
+    const bareOpenTag = bareMerged.match(/^<svg\b[^>]*>/)?.[0] ?? ''
+    expect(bareOpenTag).toContain('xmlns="http://www.w3.org/2000/svg"')
+    expect(bareOpenTag.match(/\bstyle=/g)).toHaveLength(1)
+    expect(new DOMParser().parseFromString(bareMerged, 'image/svg+xml').querySelector('parsererror')).toBeNull()
+
+    // Handles XML prolog, comments mentioning <svg>, attribute text containing style=/xmlns=, and XML-escapes values
+    const complexSvg = '<?xml version="1.0" encoding="UTF-8"?>\n<!-- <svg style="wrong" xmlns="http://wrong"> -->\n<svg data-note="a&gt;b style=&quot;fake&quot; xmlns=&quot;fake&quot;" data-style="keep" data-xmlns="custom" style=\'max-width:100%;\'><rect width="4" height="4"/></svg>'
+    const complexMerged = injectPeleThemeIntoSvg(complexSvg, {
+      '--pele-fg': '#111',
+      '--pele-note': 'a&b<c>"\'',
+    })
+    const complexDoc = new DOMParser().parseFromString(complexMerged, 'image/svg+xml')
+    expect(complexDoc.querySelector('parsererror')).toBeNull()
+    const complexRoot = complexDoc.documentElement
+    expect(complexRoot.localName).toBe('svg')
+    expect(complexRoot.namespaceURI).toBe('http://www.w3.org/2000/svg')
+    expect(complexRoot.firstElementChild?.namespaceURI).toBe('http://www.w3.org/2000/svg')
+    expect(complexRoot.getAttribute('xmlns')).toBe('http://www.w3.org/2000/svg')
+    expect(complexRoot.getAttribute('data-style')).toBe('keep')
+    expect(complexRoot.getAttribute('data-xmlns')).toBe('custom')
+    expect(complexRoot.getAttribute('data-note')).toBe('a>b style="fake" xmlns="fake"')
+    expect(complexRoot.getAttribute('style')).toBe('max-width:100%;--pele-fg:#111;--pele-note:a&b<c>"\'')
+
+    // Rejects malformed XML, non-SVG roots, and foreign XML namespaces
+    expect(isValidSvgDocument('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>')).toBe(true)
+    expect(isValidSvgDocument('<div>not svg</div>')).toBe(false)
+    expect(isValidSvgDocument('<figure><svg xmlns="http://www.w3.org/2000/svg"/></figure>')).toBe(false)
+    expect(isValidSvgDocument('<svg xmlns="urn:unrelated"/>')).toBe(false)
+    expect(isValidSvgDocument('<svg><unclosed></svg>')).toBe(false)
+  })
+
+  it('renders a Pele diagram with injected theme vars, valid single-style XML SVG, lightbox zoom, and explicit error banner on invalid syntax', async () => {
     const view = render(html`
       <${RichCodePreviewCard}
         kind="diagram"
@@ -177,6 +225,9 @@ describe('Pele 33-type diagram support & theme variables', () => {
       const img = view.container.querySelector('img.rich-code-diagram-img') as HTMLImageElement | null
       expect(img).not.toBeNull()
       const decodedSvg = decodeURIComponent(img!.src.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''))
+      const openTag = decodedSvg.match(/^<svg\b[^>]*>/)?.[0] ?? ''
+      expect(openTag.match(/\bstyle=/g)).toHaveLength(1)
+      expect(new DOMParser().parseFromString(decodedSvg, 'image/svg+xml').querySelector('parsererror')).toBeNull()
       expect(decodedSvg).toContain('--pele-accent:')
       expect(decodedSvg).toContain('--pele-series-1:')
       expect(decodedSvg).toContain('--pele-series-8:')

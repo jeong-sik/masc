@@ -63,6 +63,116 @@ export interface UPlotChartProps {
 
 const MIN_BRUSH_DRAG_PX = 4
 
+function chartDataBounds(data: uPlot.AlignedData): { readonly min: number; readonly max: number } | null {
+  const xs = data[0]
+  if (!xs || xs.length < 2) return null
+  const min = xs[0]!
+  const max = xs[xs.length - 1]!
+  return Number.isFinite(min) && Number.isFinite(max) && max > min ? { min, max } : null
+}
+
+export interface ChartWheelScaleInput {
+  readonly min: number
+  readonly max: number
+  readonly dataMin: number
+  readonly dataMax: number
+  readonly deltaX: number
+  readonly deltaY: number
+  readonly deltaMode: number
+  readonly ctrlOrMeta: boolean
+  readonly shiftKey: boolean
+  readonly cursorRatio: number
+  readonly plotWidth: number
+}
+
+export interface ChartWheelScaleResult {
+  readonly kind: 'zoom' | 'pan' | 'ignore'
+  readonly min: number
+  readonly max: number
+  readonly zoomed: boolean
+}
+
+function normalizeWheelPx(raw: number, deltaMode: number): number {
+  if (!Number.isFinite(raw)) return 0
+  if (deltaMode === 1) return raw * 16
+  if (deltaMode === 2) return raw * 240
+  return raw
+}
+
+/**
+ * Pure smooth wheel / trackpad gesture transform for time-series `UPlotChart`.
+ * - Pinch / Ctrl+Wheel (`ctrlOrMeta`): continuous cursor-anchored exponential x-zoom.
+ * - Horizontal trackpad swipe (`|dx| > |dy| * 1.1` or `shiftKey`): smooth x-pan when zoomed.
+ * - Normal vertical wheel: returns `kind: 'ignore'` so page scrolling stays native.
+ */
+export function computeChartWheelScale(input: ChartWheelScaleInput): ChartWheelScaleResult {
+  const { min, max, dataMin, dataMax, deltaMode, ctrlOrMeta, shiftKey, plotWidth } = input
+  const fullSpan = dataMax - dataMin
+  const curSpan = max - min
+  if (!Number.isFinite(fullSpan) || fullSpan <= 0 || !Number.isFinite(curSpan) || curSpan <= 0) {
+    return { kind: 'ignore', min, max, zoomed: false }
+  }
+
+  const dx = normalizeWheelPx(input.deltaX, deltaMode)
+  const dy = normalizeWheelPx(input.deltaY, deltaMode)
+  const minSpan = Math.min(fullSpan, Math.max(1e-3, fullSpan * 0.02))
+
+  if (ctrlOrMeta) {
+    if (Math.abs(dy) < 0.01) return { kind: 'ignore', min, max, zoomed: curSpan < fullSpan - 1e-6 }
+    const factor = Math.min(1.4, Math.max(0.7, Math.exp(dy * 0.0055)))
+    const nextSpan = Math.min(fullSpan, Math.max(minSpan, curSpan * factor))
+    const ratio = Math.min(1, Math.max(0, Number.isFinite(input.cursorRatio) ? input.cursorRatio : 0.5))
+    const anchor = min + curSpan * ratio
+    let nextMin = anchor - nextSpan * ratio
+    let nextMax = nextMin + nextSpan
+    if (nextMin < dataMin) {
+      nextMin = dataMin
+      nextMax = Math.min(dataMax, nextMin + nextSpan)
+    }
+    if (nextMax > dataMax) {
+      nextMax = dataMax
+      nextMin = Math.max(dataMin, nextMax - nextSpan)
+    }
+    const zoomed = nextMax - nextMin < fullSpan - 1e-6
+    return { kind: 'zoom', min: zoomed ? nextMin : dataMin, max: zoomed ? nextMax : dataMax, zoomed }
+  }
+
+  const horizontalDominant = Math.abs(dx) > Math.abs(dy) * 1.1
+  if (!shiftKey && !horizontalDominant) {
+    return { kind: 'ignore', min, max, zoomed: curSpan < fullSpan - 1e-6 }
+  }
+
+  const isZoomed = curSpan < fullSpan - 1e-6
+  if (!isZoomed) {
+    return { kind: 'ignore', min: dataMin, max: dataMax, zoomed: false }
+  }
+
+  const panPx = shiftKey && Math.abs(dx) < Math.abs(dy) ? dy : dx
+  const widthPx = Math.max(120, plotWidth)
+  const shiftSec = (panPx / widthPx) * curSpan
+  let nextMin = min + shiftSec
+  let nextMax = max + shiftSec
+  if (nextMin < dataMin) {
+    nextMin = dataMin
+    nextMax = Math.min(dataMax, dataMin + curSpan)
+  }
+  if (nextMax > dataMax) {
+    nextMax = dataMax
+    nextMin = Math.max(dataMin, dataMax - curSpan)
+  }
+  return { kind: 'pan', min: nextMin, max: nextMax, zoomed: true }
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof document !== 'undefined' && document.documentElement.getAttribute('data-reduce-motion') === 'on') {
+    return true
+  }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  }
+  return false
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
@@ -157,6 +267,10 @@ export function UPlotChart(props: UPlotChartProps) {
   dataRef.current = props.data
   const [themeRevision, setThemeRevision] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [isZoomed, setIsZoomed] = useState(false)
+  const wheelRafRef = useRef<number | null>(null)
+  const targetScaleRef = useRef<{ min: number; max: number } | null>(null)
+  const isZoomedRef = useRef(false)
 
   const height = props.height ?? 220
   const brushingEnabled = typeof props.onBrushRange === 'function'
@@ -171,7 +285,7 @@ export function UPlotChart(props: UPlotChartProps) {
     })
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-contrast'],
+      attributeFilter: ['data-theme', 'data-contrast', 'data-theme-preset', 'data-accent'],
     })
     return () => observer.disconnect()
   }, [])
@@ -182,6 +296,7 @@ export function UPlotChart(props: UPlotChartProps) {
 
     let disposed = false
     let resizeObserver: ResizeObserver | null = null
+    let detachWheel: (() => void) | null = null
 
     const init = async () => {
       try {
@@ -229,6 +344,31 @@ export function UPlotChart(props: UPlotChartProps) {
           }),
         ]
 
+        const cancelWheelRaf = () => {
+          if (wheelRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(wheelRafRef.current)
+            wheelRafRef.current = null
+          }
+        }
+
+        const syncZoomStateFromPlot = (u: uPlot) => {
+          const bounds = chartDataBounds(u.data)
+          const curMin = u.scales.x?.min
+          const curMax = u.scales.x?.max
+          const zoomed = bounds !== null
+            && curMin !== undefined
+            && curMax !== undefined
+            && (curMax - curMin) < (bounds.max - bounds.min) * 0.995
+          if (!zoomed) {
+            cancelWheelRaf()
+            targetScaleRef.current = null
+          }
+          if (isZoomedRef.current !== zoomed) {
+            isZoomedRef.current = zoomed
+            setIsZoomed(zoomed)
+          }
+        }
+
         const opts: uPlot.Options = {
           width,
           height,
@@ -261,6 +401,11 @@ export function UPlotChart(props: UPlotChartProps) {
           hooks: {
             setData: [reserveLegend],
             setSeries: [reflectLegendToggle],
+            setScale: [
+              (u, scaleKey) => {
+                if (scaleKey === 'x') syncZoomStateFromPlot(u)
+              },
+            ],
             ...(brushingEnabled
               ? {
                   setSelect: [
@@ -295,6 +440,119 @@ export function UPlotChart(props: UPlotChartProps) {
         makeLegendTogglesReachable(plot)
         setLoadError(null)
 
+        const overEl = plot.over
+        if (overEl) {
+          const applyScaleImmediate = (range: { min: number; max: number }) => {
+            plot.setScale('x', range)
+            // Keep pixel-positioned brush overlay aligned (clear stale box after x-scale change)
+            if (plot.select.width > 0) {
+              plot.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false)
+            }
+          }
+
+          const applyScaleSmooth = (nextMin: number, nextMax: number, zoomed: boolean, smoothLerp: boolean) => {
+            targetScaleRef.current = { min: nextMin, max: nextMax }
+            if (isZoomedRef.current !== zoomed) {
+              isZoomedRef.current = zoomed
+              setIsZoomed(zoomed)
+            }
+
+            if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+              cancelWheelRaf()
+              targetScaleRef.current = null
+              applyScaleImmediate({ min: nextMin, max: nextMax })
+              return
+            }
+
+            if (!smoothLerp) {
+              if (wheelRafRef.current !== null) return
+              wheelRafRef.current = requestAnimationFrame(() => {
+                wheelRafRef.current = null
+                const target = targetScaleRef.current
+                targetScaleRef.current = null
+                if (target && plotRef.current === plot) {
+                  applyScaleImmediate(target)
+                }
+              })
+              return
+            }
+
+            if (wheelRafRef.current !== null) return
+            const step = () => {
+              wheelRafRef.current = null
+              const target = targetScaleRef.current
+              if (!target || plotRef.current !== plot) return
+              const curMin = plot.scales.x?.min
+              const curMax = plot.scales.x?.max
+              if (curMin === undefined || curMax === undefined) {
+                targetScaleRef.current = null
+                applyScaleImmediate(target)
+                return
+              }
+              const span = Math.max(1e-6, target.max - target.min)
+              const errMin = target.min - curMin
+              const errMax = target.max - curMax
+              if (Math.abs(errMin) <= span * 0.002 && Math.abs(errMax) <= span * 0.002) {
+                targetScaleRef.current = null
+                applyScaleImmediate(target)
+                return
+              }
+              const alpha = 0.34
+              applyScaleImmediate({
+                min: curMin + errMin * alpha,
+                max: curMax + errMax * alpha,
+              })
+              wheelRafRef.current = requestAnimationFrame(step)
+            }
+            wheelRafRef.current = requestAnimationFrame(step)
+          }
+
+          const onWheel = (e: WheelEvent) => {
+            const bounds = chartDataBounds(plot.data)
+            if (!bounds) return
+            const activeTarget = wheelRafRef.current !== null ? targetScaleRef.current : null
+            const curMin = activeTarget?.min ?? plot.scales.x?.min ?? bounds.min
+            const curMax = activeTarget?.max ?? plot.scales.x?.max ?? bounds.max
+            const rect = overEl.getBoundingClientRect()
+            const plotWidth = rect.width > 0 ? rect.width : plot.bbox.width / (window.devicePixelRatio || 1)
+            const cursorRatio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5
+            const next = computeChartWheelScale({
+              min: curMin,
+              max: curMax,
+              dataMin: bounds.min,
+              dataMax: bounds.max,
+              deltaX: e.deltaX,
+              deltaY: e.deltaY,
+              deltaMode: e.deltaMode,
+              ctrlOrMeta: e.ctrlKey || e.metaKey,
+              shiftKey: e.shiftKey,
+              cursorRatio,
+              plotWidth,
+            })
+            if (next.kind === 'ignore') return
+            e.preventDefault()
+            applyScaleSmooth(next.min, next.max, next.zoomed, next.kind === 'pan')
+          }
+
+          const onDblClick = () => {
+            const bounds = chartDataBounds(plot.data)
+            if (!bounds || !isZoomedRef.current) return
+            cancelWheelRaf()
+            targetScaleRef.current = null
+            isZoomedRef.current = false
+            setIsZoomed(false)
+            applyScaleImmediate(bounds)
+          }
+
+          overEl.addEventListener('wheel', onWheel, { passive: false })
+          overEl.addEventListener('dblclick', onDblClick)
+          detachWheel = () => {
+            cancelWheelRaf()
+            overEl.removeEventListener('wheel', onWheel)
+            overEl.removeEventListener('dblclick', onDblClick)
+          }
+        }
+
         if (typeof ResizeObserver !== 'undefined') {
           resizeObserver = new ResizeObserver((entries) => {
             const entry = entries[0]
@@ -317,6 +575,12 @@ export function UPlotChart(props: UPlotChartProps) {
 
     return () => {
       disposed = true
+      detachWheel?.()
+      targetScaleRef.current = null
+      if (isZoomedRef.current) {
+        isZoomedRef.current = false
+        setIsZoomed(false)
+      }
       resizeObserver?.disconnect()
       plotRef.current?.destroy()
       plotRef.current = null
@@ -325,9 +589,36 @@ export function UPlotChart(props: UPlotChartProps) {
 
   // Fast-path data update without tearing down canvas
   useEffect(() => {
-    if (plotRef.current && hasPoints) {
-      plotRef.current.setData(props.data)
+    const plot = plotRef.current
+    if (!plot || !hasPoints) return
+    if (wheelRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(wheelRafRef.current)
+      wheelRafRef.current = null
     }
+    const currentScale =
+      plot.scales.x?.min !== undefined && plot.scales.x?.max !== undefined
+        ? { min: plot.scales.x.min, max: plot.scales.x.max }
+        : null
+    const previous = isZoomedRef.current ? (targetScaleRef.current ?? currentScale) : null
+    const bounds = chartDataBounds(props.data)
+    if (previous && bounds) {
+      const min = Math.max(previous.min, bounds.min)
+      const max = Math.min(previous.max, bounds.max)
+      if (min < max && (max - min) < (bounds.max - bounds.min) * 0.995) {
+        targetScaleRef.current = null
+        plot.batch(() => {
+          plot.setData(props.data)
+          plot.setScale('x', { min, max })
+        })
+        return
+      }
+    }
+    targetScaleRef.current = null
+    if (isZoomedRef.current) {
+      isZoomedRef.current = false
+      setIsZoomed(false)
+    }
+    plot.setData(props.data)
   }, [props.data, hasPoints])
 
   // Clear canvas drag-selection box when parent clears brushRange
@@ -342,12 +633,43 @@ export function UPlotChart(props: UPlotChartProps) {
     props.onBrushRange?.(null)
   }
 
+  const resetZoom = () => {
+    if (wheelRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(wheelRafRef.current)
+      wheelRafRef.current = null
+    }
+    targetScaleRef.current = null
+    isZoomedRef.current = false
+    setIsZoomed(false)
+    const plot = plotRef.current
+    if (!plot) return
+    const bounds = chartDataBounds(plot.data)
+    if (!bounds) return
+    plot.setScale('x', bounds)
+    if (plot.select.width > 0) {
+      plot.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false)
+    }
+  }
+
   return html`
     <section class=${`uplot-host ${props.className ?? ''}`.trim()} aria-label=${props.title ?? 'Telemetry chart'}>
-      ${(props.title || props.subtitle || props.brushRange || brushingEnabled) && html`
+      ${(props.title || props.subtitle || props.brushRange || brushingEnabled || isZoomed) && html`
         <header class="uplot-header">
           ${props.title && html`<h3 class="uplot-title">${props.title}</h3>`}
           <div class="uplot-header-meta">
+            ${isZoomed && html`
+              <span class="uplot-zoom-pill" data-testid="uplot-zoom-active">
+                <span>확대됨</span>
+                <button
+                  type="button"
+                  class="btn-ghost uplot-brush-clear"
+                  data-testid="uplot-zoom-reset"
+                  onClick=${resetZoom}
+                >
+                  초기화
+                </button>
+              </span>
+            `}
             ${props.brushRange && html`
               <span class="uplot-brush-pill" data-testid="uplot-brush-active">
                 <span class="mono">범위: ${formatBrushRangeLabel(props.brushRange)}</span>

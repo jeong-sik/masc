@@ -766,6 +766,8 @@ let block_conflict_to_json (c : block_conflict) =
     ; "reason", conflict_reason_to_json c.reason
     ]
 
+let storage_unavailable_message = "Shared draft storage is unavailable."
+
 let save_result_to_json = function
   | Saved { rev; blocks; merged } ->
     `Assoc
@@ -794,8 +796,8 @@ let save_result_to_json = function
       ; "detail", invalid_to_json reason
       ; "message", `String (invalid_to_string reason)
       ]
-  | Unavailable message ->
-    `Assoc [ "status", `String "unavailable"; "message", `String message ]
+  | Unavailable _ ->
+    `Assoc [ "status", `String "unavailable"; "message", `String storage_unavailable_message ]
   | Commit_uncertain -> `Assoc [ "status", `String "commit_uncertain" ]
 
 let delta_to_json (d : delta) =

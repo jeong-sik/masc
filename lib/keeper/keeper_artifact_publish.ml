@@ -37,12 +37,12 @@ let handle_with_manifest ~persist_manifest ~base_path ~author ~args =
     | Error (Published_artifact_store.Conflict _ as error) ->
       fail Tool_result.Workflow_rejection (Published_artifact_store.error_message error)
     | Error (Published_artifact_store.Unavailable _ as error) ->
-      fail Tool_result.Runtime_failure (Published_artifact_store.error_message error)
-    | Error (Published_artifact_store.Commit_uncertain { id; revision; message }) ->
+      fail Tool_result.Runtime_failure (Published_artifact_store.public_error_message error)
+    | Error (Published_artifact_store.Commit_uncertain { id; revision; message = _ } as error) ->
       let recovery = "Read this artifact revision before retrying publication; the write may have committed." in
       Keeper_tool_execution.failure_data ~class_:Tool_result.Runtime_failure
         ~effect_disposition:Tool_result.Effect_outcome_unknown
-        ~message:(message ^ ". " ^ recovery)
+        ~message:(Published_artifact_store.public_error_message error)
         (`Assoc ["error", `String "commit_uncertain";
                  "id", `String id; "revision", `Int revision;
                  "url", `String (Published_artifact.url ~revision id);

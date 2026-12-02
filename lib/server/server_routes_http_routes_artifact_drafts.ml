@@ -18,6 +18,10 @@ let json_error ~status ~code ?(extra = []) message =
       `Assoc (("error", `String message) :: ("code", `String code) :: extra)
   }
 
+let draft_unavailable =
+  json_error ~status:`Service_unavailable ~code:"draft_unavailable"
+    Draft.storage_unavailable_message
+
 let ok json = { status = `OK; json }
 
 let default_is_keeper ~config name =
@@ -149,8 +153,7 @@ let open_error_response = function
   | Store.Open_parse_error msg ->
     json_error ~status:(`Code 422) ~code:"invalid_markdown_body" msg
   | Store.Open_artifact_error err -> artifact_error_response err
-  | Store.Open_unavailable msg ->
-    json_error ~status:`Service_unavailable ~code:"draft_unavailable" msg
+  | Store.Open_unavailable _ -> draft_unavailable
   | Store.Open_commit_uncertain ->
     json_error ~status:`Service_unavailable ~code:"draft_commit_uncertain"
       (Store.open_error_message Store.Open_commit_uncertain)
@@ -165,8 +168,7 @@ let read_error_response = function
     json_error ~status:`Conflict ~code:"draft_generation_changed"
       ~extra:[ "target", Draft.target_to_json target ]
       (Store.read_error_message err)
-  | Store.Read_unavailable msg ->
-    json_error ~status:`Service_unavailable ~code:"draft_unavailable" msg
+  | Store.Read_unavailable _ -> draft_unavailable
 
 let discuss_error_response = function
   | Store.Discuss_invalid msg ->
@@ -184,8 +186,7 @@ let discuss_error_response = function
     json_error ~status:`Conflict ~code:"draft_anchor_unavailable"
       ~extra:[ "anchor_state", Discussion.anchor_state_to_json state ]
       (Store.discuss_error_message err)
-  | Store.Discuss_unavailable msg ->
-    json_error ~status:`Service_unavailable ~code:"draft_unavailable" msg
+  | Store.Discuss_unavailable _ -> draft_unavailable
   | Store.Discuss_commit_uncertain ->
     json_error ~status:`Service_unavailable ~code:"draft_commit_uncertain"
       (Store.discuss_error_message Store.Discuss_commit_uncertain)
@@ -449,8 +450,7 @@ let publish ~config ~actor ~artifact_id ~body =
                ]
              "shared draft generation changed; reopen the document"
          | Store.Publish_artifact_error err -> artifact_error_response err
-         | Store.Publish_unavailable msg ->
-           json_error ~status:`Service_unavailable ~code:"draft_unavailable" msg)
+         | Store.Publish_unavailable _ -> draft_unavailable)
 
 let transfer_storage_unavailable =
   json_error ~status:`Service_unavailable ~code:"draft_unavailable"

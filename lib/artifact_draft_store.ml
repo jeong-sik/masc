@@ -145,10 +145,10 @@ let mention_delivery_status_to_json = function
       [ "kind", `String "not_recorded"
       ; "reason", `String "no delivery record found"
       ]
-  | Delivery_status_unavailable detail ->
+  | Delivery_status_unavailable _ ->
     `Assoc
       [ "kind", `String "lookup_unavailable"
-      ; "reason", `String detail
+      ; "reason", `String "Mention delivery status is unavailable."
       ]
 
 let format_comment_mention_body ~artifact_id ~thread_id ~block_id ~body_text =

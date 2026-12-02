@@ -17,6 +17,11 @@ let error_message = function
   | Conflict { expected; actual } ->
     Printf.sprintf "artifact changed: expected revision %d, current revision %d" expected actual
 
+let public_error_message = function
+  | Unavailable _ -> "Artifact storage is unavailable."
+  | Commit_uncertain _ -> "Artifact publication may have committed. Read the revision before retrying."
+  | (Invalid _ | Missing | Conflict _) as error -> error_message error
+
 let dirname = "published_artifacts"
 
 let root ~base_path =

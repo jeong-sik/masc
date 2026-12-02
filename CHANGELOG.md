@@ -1,5 +1,50 @@
 ## [Unreleased]
 
+## [0.83.24] - 2026-12-02
+This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/masc/blob/v0.83.23/CHANGELOG.md#08323---2026-12-02). That version was tagged without a GitHub Release. Its changes include inline workspace images in the TUI and on-demand Keeper runtime diagnostics in the Dashboard. The counts below cover the additional v0.83.24 entries.
+
+### Changed
+
+- Wire `pruneSchedules` into the Work Schedules tab with Admin capability and shared-source gating, replace single-user-only phrasing with host/capability copy, and remove the unused `dashboard.ts` barrel plus 11 dead dashboard API modules tracked in #56181 (#56360).
+- Mount an on-demand Pulse Server Observability Diagnostics disclosure for the 5 bridged bootstrap/execution/telemetry surfaces, remove the remaining 6 unreached #56181 dashboard API modules together with their 6 uncalled HTTP routes, and clear all #56181 entries from `check-unreached-modules.mjs` (#56361).
+- Delegate shared pending-turn labels in `Drafts.tx_state_label` to `Masc_tui_ui.Composer.pending_tx_label` as the single source of truth (#56396).
+- Admitting one new Keeper event now retains existing queue entries and their ordering without rebuilding every selection. (#56434)
+
+### Fixed
+
+- Add HTTP regression coverage on the Keeper memory facts route for lower-bound retraction count disclosure after re-compacting counterless legacy folds and when stored counter rows lag behind `folded.through_seq` (#56081).
+- Discord·Slack 트리거 정책 테스트의 실패-audit 케이스가 #56282 이후 typed "Fs_compat.Append_io_error" 를 잡지 못해 main Test 가 빨개지던 문제를 고쳐요 (#56370). 파라미터 commit 이후 audit append 실패는 여전히 예외로 표면되고 상태는 유지됩니다.
+- Official-client `Completion_review` runs now disable arrived-stimuli projection and Codex outbox wakeups instead of reading Keeper readership metadata from disposable scratch workspaces, preventing spurious `task-351 guard` errors and `arrived stimuli unavailable` warnings on every review tool call (#56372).
+- Keeper chat journal audit now joins `Role.Tool` rows written under a `Batch_bound` leader's `execution_id`, resumed continuation delivery keys (`Operation_checkpoint` / `Operation_native`), or `Tool_transcript_committed` keys without allowing a batch leader's terminal row to mask a missing member terminal row, fixing false-positive `Tool_rows` audit mismatches on interrupted batched or resumed turns (#56373).
+- Kimi `/coding/v1/usages` decoding now treats a proto3-omitted zero `booster_wallet.balance.amount` as no booster credit without logging a warning when `amountLeft` is also absent or zero, while still warning and preserving plan windows when `amountLeft` is positive with a missing or zero `amount` (#56374).
+- Claude Code result handling now skips the unattributed-usage warning when a pre-model refusal reports all-zero token counts (`input`, `output`, `cache_creation`, `cache_read`) with no assistant message, while continuing to warn with all four token counts whenever any token count is non-zero (#56375).
+- HTTP/1.1 and HTTP/2 request error handlers and `Keeper_heartbeat_loop` keepalive metadata lookups now log `Eio.Cancel.Cancelled` and `Keeper_owner_registry.Inventory_stopping` at debug instead of `ERROR`, eliminating spurious error bursts during graceful shutdown while preserving error logging for real failures (#56376).
+- Follow resolved Wiki links in the TUI while the page index catches up (#56378).
+- Update `test_initial_system_control_lowering` in `test_provider_agnostic_reasoning_replay` to expect trailing `System_context` user slots and dropped `Historical_system_context` under initial-system lowering (#56382).
+- Single and batch Task creation both store an integral JSON priority such as `2.0` as 2. Omitting priority uses 3, and an invalid priority rejects the batch before any task is stored (#56408).
+- Dashboard builds, linting and tests install patched dependency versions for the open dashboard lockfile security advisories (#56424).
+- Prepare the Keeper sandbox image and enable real Docker execution on `minimal=true` targeted `Test` workflow runs when any requested suite requires the sandbox image, while keeping non-sandbox minimal runs Docker-free (#56383).
+- Draft imports and exports report actionable failure categories while keeping storage paths and renderer diagnostics private (#56443).
+- Remove dead top-level `masc.KEEPER_ATTACHMENT` and `masc.KEEPER_MEDIA_DELTA` `type` branches from the TUI chat stream decoder (canonical AG-UI `CUSTOM` envelopes remain supported) and clarify the `#55822` upgrade note so operators refresh pre-upgrade Dashboard tabs (#56397).
+- Inspect the active uncached jumped Board post and its thread comments' raster images when pressing `[M]` in Knowledge > Board instead of falling back to the feed list selection (#56398).
+- TUI config schema와 per-field group metadata를 하나의 응답(Reply_config_schema)으로 원자적 적용해, 같은 target의 두 번째 응답에서 사라진 그룹이 복원되거나 늦은 다른 target 응답이 현재 선택을 덮는 문제를 해결 (#56427, #53658).
+- The glossary Lane entry now matches `Standalone_lane.t`: the closed type has seven constructors, not six. `Workspace_memory_curator` (added by #54088) is listed, with its `None` `lane_of_standalone` mapping and the `keeps_run_records` = false note shared with `Librarian_memory` (#56453).
+- Notify TUI observers when rows age out of the 24-hour model metrics window, even when no new metrics are written (#56446).
+- The signed-in account event stream now reports its workspace instance and replay outcome. Reconnecting dashboards resume missed events from the same workspace and refresh after a workspace replacement or a replay gap (#56429).
+- Keeper chat keeps queue actions readable beside long requests and wraps their group onto the next line in narrow panes (#56391).
+- Keeper status details on narrow and short screens keep the final diagnostic row reachable, chat composers let queued actions scroll into view, and the status control describes approval warnings (#56394).
+
+### Added
+
+- Keep the Discord channel to guild relation across restarts. Each relation Discord names is appended to `channel_guilds.jsonl` beside the binding store, one append per guild's channel list, so a Keeper bound to a server can post to its channels right after a restart. Connector status reports read failures, and the next registry access retries the read so appends can resume after repair (#56351).
+- Pick a Discord server from a list in the Dashboard bind form, and choose the `user_only` trigger with a Discord user id. The list comes from the read-authenticated connector names route, and a list that cannot be read or is cut short still leaves the server id field working. The form sends `user_only:<id>` and does not submit without an id (#56353).
+- Add the closed 5-format collaborative draft export pipeline (`docx`, `pptx`, `pdf`, `xlsx`, `hwpx`), Pandoc/LibreOffice/RHWP container `export` worker with host `Media_format.detect` verification, pure pre-checks for table-free XLSX and unsupported HWPX images, and durable `Exported` draft journal ledger entries (#56358).
+- Expose draft export ledger history and HTTP routes `POST /api/v1/artifact-drafts/<id>/exports` and `POST /api/v1/artifact-drafts/imports` for exporting collaborative drafts and importing document attachments into new editable Markdown drafts without modifying originals (#56359).
+- Add Dashboard collaborative draft export (`DOCX`, `PPTX`, `PDF`, `XLSX`, `HWPX`) and document import UI (`artifact-drafts.ts`, `unified-doc-editor.ts`, `artifacts-tab.ts`), and gate Knowledge Artifacts check/draft/import actions on `canUseSingleUserTokenAdmin` to eliminate 404 requests on multi-account and shared-source sessions (#56364).
+- Add lazy-loaded `@rhwp/editor@0.9.1` HWP/HWPX editing modal (`0 B` initial bundle delta) and gate `DocumentPreviewCard`/`DocumentPageViewerModal` against `/rendition` 404 requests when reading shared sources (#56365).
+- Dashboard Board post detail now draws typed `attachments` entries of kind `youtube` (shared `YoutubeEmbedCard` behind the strict URL parser — nothing is requested from YouTube before play, and a URL the parser rejects stays a link card) and `video` (`<video controls playsInline>` with `preload="none"` for URL sources, stored bytes loaded on request like audio, no waveform for video), while `masc_board_post.toml`'s dashboard description names both kinds and multi-account installations keep the cannot-play note (#56380).
+- Coding evaluation reports show Keeper input and output tokens per solved episode together with coverage across successful and failed runs. (#56435)
+
 ## [0.83.23] - 2026-12-02
 
 ### Added

@@ -22,7 +22,7 @@ import {
 } from './types'
 
 export type QuotaScopeFilter = 'usable' | 'credits' | 'healthy_sub' | 'api_ready' | 'unusable' | 'all'
-export type QuotaScopeSort = 'default' | 'util_desc' | 'util_asc' | 'reset_soon' | 'calls_desc' | 'name'
+export type QuotaScopeSort = 'default' | 'util_desc' | 'util_asc' | 'reset_soon' | 'name'
 export type QuotaGroupKey = 'credits' | 'healthy_sub' | 'api_ready' | 'unusable'
 
 export type UnusableReason =
@@ -34,7 +34,7 @@ export type UnusableReason =
 
 export type ApiUnreportedKind =
   | 'local_runtime'
-  | 'no_balance_api'
+  | 'balance_unreported'
   | 'client_managed'
   | 'person_scoped'
   | 'spend_only'
@@ -66,8 +66,8 @@ export function apiUnreportedBadgeLabel(kind: ApiUnreportedKind): string {
   switch (kind) {
     case 'local_runtime':
       return '로컬 실행'
-    case 'no_balance_api':
-      return '잔액 API 미제공'
+    case 'balance_unreported':
+      return '잔액 미확인'
     case 'client_managed':
       return '클라이언트 로그인 · 미보고'
     case 'person_scoped':
@@ -81,8 +81,8 @@ export function apiUnreportedDescription(kind: ApiUnreportedKind): string {
   switch (kind) {
     case 'local_runtime':
       return '로컬 서버에서 직접 실행되는 런타임입니다 (원격 크레딧·할당량 없음).'
-    case 'no_balance_api':
-      return 'API 키가 설정되어 호출 가능하지만, 이 제공자는 남은 크레딧 잔액 API를 제공하지 않습니다.'
+    case 'balance_unreported':
+      return '조회된 잔액 정보가 없습니다.'
     case 'client_managed':
       return '클라이언트 OAuth/CLI 로그인을 사용합니다. 첫 호출 또는 폴링 이후 사용량 창이 표시됩니다.'
     case 'person_scoped':
@@ -135,7 +135,7 @@ export type RuntimeMetrics24hSnapshot =
       readonly reason: string
     }
 
-export interface ScopeCallSummary {
+interface RuntimeCallSummary {
   readonly calls: number
   readonly success: number
   readonly errors: number
@@ -193,14 +193,12 @@ export interface EnrichedQuotaScope {
   readonly creditFlags: readonly string[]
   readonly creditHighlights: readonly string[]
   readonly apiUnreportedKind: ApiUnreportedKind | null
-  readonly hasBalanceApiNote: boolean
   readonly isLocalOnly: boolean
   readonly isResting: boolean
   readonly maxPct: number | null
   readonly soonestResetSec: number | null
   readonly classification: ReturnType<typeof classifyQuotaScope>
   readonly accountLines: readonly string[]
-  readonly calls24h: ScopeCallSummary | null
   readonly windowBurns: readonly WindowBurnAnalysis[]
   readonly primaryCutoffBurn: WindowBurnAnalysis | null
   readonly history: ScopeHistorySummary | null
@@ -423,53 +421,23 @@ function providersUniqueToScope(
   return exclusiveProviderIds
 }
 
-export function aggregateScopeCalls(
-  scope: ProviderUsageScope,
-  resolvedRuntimes: readonly RuntimeResolution[],
+/** Decision records carry the executed runtime ID. Its account binding can change. */
+export function summarizeRuntimeCalls(
   metrics: RuntimeMetrics24hSnapshot | null,
-  allScopes?: readonly ProviderUsageScope[],
-): ScopeCallSummary | null {
+): RuntimeCallSummary | null {
   if (!metrics || metrics.state !== 'ready') return null
-  const providerIds = new Set(scope.providers.map((p) => p.id))
-  if (providerIds.size === 0) return null
-
-  const runtimeById = new Map<string, RuntimeResolution>()
-  for (const rt of resolvedRuntimes) {
-    runtimeById.set(rt.id, rt)
-  }
-
-  const exclusiveProviderIds = providersUniqueToScope(scope, resolvedRuntimes, allScopes)
-
-  const matched: RuntimeCallMetricRow[] = []
-  for (const row of metrics.runtimes) {
-    const mappedRuntime = runtimeById.get(row.runtime_id)
-    if (mappedRuntime !== undefined) {
-      if (runtimeMatchesQuotaScope(mappedRuntime, scope, exclusiveProviderIds)) {
-        matched.push(row)
-      }
-      continue
-    }
-    // Retained rows can only belong to an exclusive legacy provider scope.
-    for (const pid of exclusiveProviderIds) {
-      if (scope.scope !== `provider:${pid}`) continue
-      if (row.runtime_id.startsWith(`${pid}.`) || row.runtime_id.startsWith(`${pid}:`)) {
-        matched.push(row)
-        break
-      }
-    }
-  }
-
-  matched.sort((a, b) => (b.entry_count - a.entry_count) || a.runtime_id.localeCompare(b.runtime_id))
+  const runtimes = [...metrics.runtimes]
+    .sort((a, b) => (b.entry_count - a.entry_count) || a.runtime_id.localeCompare(b.runtime_id))
   return {
-    calls: matched.reduce((acc, r) => acc + r.entry_count, 0),
-    success: matched.reduce((acc, r) => acc + r.success_count, 0),
-    errors: matched.reduce((acc, r) => acc + r.error_count, 0),
-    toolCalls: matched.reduce((acc, r) => acc + r.total_tool_calls, 0),
-    inputTokens: sumOptionalNumbers(matched.map((r) => r.total_input_tokens)),
-    outputTokens: sumOptionalNumbers(matched.map((r) => r.total_output_tokens)),
-    cacheReadTokens: sumOptionalNumbers(matched.map((r) => r.total_cache_read_tokens)),
-    costUsd: sumOptionalNumbers(matched.map((r) => r.total_cost_usd)),
-    runtimes: matched,
+    calls: runtimes.reduce((acc, r) => acc + r.entry_count, 0),
+    success: runtimes.reduce((acc, r) => acc + r.success_count, 0),
+    errors: runtimes.reduce((acc, r) => acc + r.error_count, 0),
+    toolCalls: runtimes.reduce((acc, r) => acc + r.total_tool_calls, 0),
+    inputTokens: sumOptionalNumbers(runtimes.map((r) => r.total_input_tokens)),
+    outputTokens: sumOptionalNumbers(runtimes.map((r) => r.total_output_tokens)),
+    cacheReadTokens: sumOptionalNumbers(runtimes.map((r) => r.total_cache_read_tokens)),
+    costUsd: sumOptionalNumbers(runtimes.map((r) => r.total_cost_usd)),
+    runtimes,
   }
 }
 
@@ -684,7 +652,7 @@ function resolveApiUnreportedKind(params: {
   if (isLocalOnly) return 'local_runtime'
   if (credentialState === 'client_managed') return 'client_managed'
   if (credentialState === 'person_scoped') return 'person_scoped'
-  return 'no_balance_api'
+  return 'balance_unreported'
 }
 
 function usabilityToGroup(usability: ScopeUsability): QuotaGroupKey {
@@ -738,7 +706,6 @@ export function enrichQuotaScopes(params: {
   readonly runtimes: readonly RuntimeResolution[]
   readonly lanes: readonly RuntimeLaneSnapshot[]
   readonly assignments: readonly RuntimeAssignment[]
-  readonly metrics24h: RuntimeMetrics24hSnapshot | null
   readonly history: ProviderUsageHistoryResponse | null
   readonly nowUnix: number
 }): readonly EnrichedQuotaScope[] {
@@ -749,7 +716,6 @@ export function enrichQuotaScopes(params: {
     runtimes,
     lanes,
     assignments,
-    metrics24h,
     history,
     nowUnix,
   } = params
@@ -784,7 +750,6 @@ export function enrichQuotaScopes(params: {
       credentialState,
       isLocalOnly,
     })
-    const hasBalanceApiNote = apiUnreportedKind === 'no_balance_api'
 
     const displayName = scope.providers.length > 0
       ? scope.providers.map((p) => p.display_name || p.id).join(' · ')
@@ -812,14 +777,12 @@ export function enrichQuotaScopes(params: {
       creditFlags,
       creditHighlights,
       apiUnreportedKind,
-      hasBalanceApiNote,
       isLocalOnly,
       isResting,
       maxPct,
       soonestResetSec: soonestFutureReset(scope, nowUnix),
       classification,
       accountLines,
-      calls24h: aggregateScopeCalls(scope, runtimes, metrics24h, scopes),
       windowBurns,
       primaryCutoffBurn,
       history: summarizeScopeHistory(scope, history),
@@ -886,8 +849,7 @@ export function compareDefaultQuotaScopeOrder(a: EnrichedQuotaScope, b: Enriched
     case 'healthy_sub':
       return compareNullableAsc(a.maxPct, b.maxPct) || a.displayName.localeCompare(b.displayName)
     case 'api_ready':
-      return compareNullableDesc(a.calls24h?.calls ?? null, b.calls24h?.calls ?? null)
-        || a.displayName.localeCompare(b.displayName)
+      return a.displayName.localeCompare(b.displayName)
     case 'unusable':
       return compareNullableAsc(a.soonestResetSec, b.soonestResetSec)
         || a.displayName.localeCompare(b.displayName)
@@ -906,9 +868,6 @@ export function compareQuotaScopes(
       return compareNullableAsc(a.maxPct, b.maxPct) || a.displayName.localeCompare(b.displayName)
     case 'reset_soon':
       return compareNullableAsc(a.soonestResetSec, b.soonestResetSec) || a.displayName.localeCompare(b.displayName)
-    case 'calls_desc':
-      return compareNullableDesc(a.calls24h?.calls ?? null, b.calls24h?.calls ?? null)
-        || a.displayName.localeCompare(b.displayName)
     case 'name':
       return a.displayName.localeCompare(b.displayName) || a.scope.scope.localeCompare(b.scope.scope)
     case 'default':

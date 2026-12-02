@@ -877,6 +877,9 @@ let fetches_for_workspace ~force (m : Model.t) =
       |> add_if (needs_fetch ~force m.fleet.shell) Cmd.Get_dashboard_shell
       |> add_if (needs_fetch ~force m.fleet.keepers) Cmd.Get_keepers_roster
       |> add_if
+           (needs_fetch ~force m.runtime.runtime_resolved)
+           Cmd.Get_runtime_resolved
+      |> add_if
            (needs_fetch ~force m.knowledge.board)
            (Cmd.Get_board_feed
               {

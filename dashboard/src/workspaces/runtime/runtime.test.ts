@@ -643,21 +643,23 @@ describe('workspaces/runtime', () => {
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="quota-scope-controls"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="quota-scope-card-codex_b"]')?.textContent).toContain('24h 호출 20회')
+      const metrics = container.querySelector('[data-testid="quota-runtime-metrics"]')
+      expect(metrics?.textContent).toContain('codex_b.gpt')
+      expect(metrics?.textContent).toContain('55회')
     })
 
     // Usable scopes render above the fold; exhausted Claude Sub is hidden behind unusable disclosure by default
     expect(container.querySelector('[data-testid="quota-section-healthy-sub"]')!.textContent).toContain('사용 가능한 구독 할당량')
-    expect(container.querySelector('[data-testid="quota-section-api-ready"]')!.textContent).toContain('잔액 API 미제공')
+    expect(container.querySelector('[data-testid="quota-section-api-ready"]')!.textContent).toContain('잔액 미확인')
     expect(container.querySelector('[data-testid="quota-scope-card-claude_sub"]')).toBeNull()
 
-    // Expand unusable disclosure -> reveals Claude Sub with cutoff elapsed, 24h call count, and history
+    // Expand unusable disclosure -> reveals Claude Sub with cutoff elapsed and history
     const toggleUnusable = container.querySelector('[data-testid="quota-toggle-unusable"]') as HTMLButtonElement
     toggleUnusable.click()
     await flushUi(10)
     const claudeCard = container.querySelector('[data-testid="quota-scope-card-claude_sub"]')!
     expect(claudeCard.textContent).toContain('창 시작 후 1시간 42분 시점에 마지막 소진 관측')
-    expect(claudeCard.textContent).toContain('24h 호출 35회 · 오류 3')
+    expect(claudeCard.textContent).not.toContain('24h 호출')
     expect(claudeCard.textContent).toContain('최근 7일 소진 1일')
 
     // Filter to healthy_sub -> shows only Codex Account B in unified list
@@ -683,7 +685,7 @@ describe('workspaces/runtime', () => {
       'quota-scope-card-vibe_acp',
     ])
 
-    // Click 상세 보기 -> opens inspect drawer with cutoff timing, 24h stats, history, and affected keepers
+    // Open the account drawer with cutoff timing, history, and affected keepers.
     const detailBtn = container.querySelector('[data-testid="quota-detail-btn-claude_sub"]') as HTMLButtonElement
     detailBtn.click()
     expect(onInspect).toHaveBeenCalledTimes(1)

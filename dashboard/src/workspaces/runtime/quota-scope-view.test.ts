@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  aggregateScopeCalls,
+  summarizeRuntimeCalls,
   analyzeWindowBurn,
   computeScopeImpact,
   countQuotaFilters,
@@ -96,7 +96,7 @@ describe('quota-scope-view', () => {
     expect(tooEarly.projectedTotalSec).toBeNull()
   })
 
-  it('decodes /api/v1/runtime/metrics honestly and aggregates 24h calls per scope', () => {
+  it('decodes runtime metrics and aggregates 24-hour calls by runtime ID', () => {
     expect(decodeRuntimeMetrics24h({}).state).toBe('unavailable')
     expect(decodeRuntimeMetrics24h({ history: { state: 'unavailable', decision_read: { cause: 'directory_unavailable' } } })).toEqual({
       state: 'unavailable',
@@ -155,29 +155,15 @@ describe('quota-scope-view', () => {
     })
     expect(decoded.state).toBe('ready')
 
-    const runtimes: RuntimeResolution[] = [
-      {
-        id: 'claude_a.sonnet',
-        provider: 'Claude · A',
-        provider_id: 'claude_a',
-        model: 'sonnet',
-        effective_max_context: 200_000,
-        max_context_source: 'capability',
-        max_output_tokens: null,
-        is_local: false,
-        is_default: false,
-        quota_rest: null,
-      },
-    ]
-    const summary = aggregateScopeCalls(makeScope(), runtimes, decoded)
+    const summary = summarizeRuntimeCalls(decoded)
     expect(summary).not.toBeNull()
-    expect(summary!.calls).toBe(40)
-    expect(summary!.success).toBe(38)
+    expect(summary!.calls).toBe(45)
+    expect(summary!.success).toBe(43)
     expect(summary!.errors).toBe(2)
-    expect(summary!.toolCalls).toBe(58)
+    expect(summary!.toolCalls).toBe(60)
     expect(summary!.inputTokens).toBe(140_000)
     expect(summary!.cacheReadTokens).toBe(90_000)
-    expect(summary!.runtimes.map((r) => r.runtime_id)).toEqual(['claude_a.sonnet', 'claude_a.haiku'])
+    expect(summary!.runtimes.map((r) => r.runtime_id)).toEqual(['claude_a.sonnet', 'claude_a.haiku', 'glm.glm-5-4'])
   })
 
   it('summarizes scope history exhausted days and peak utilization', () => {
@@ -257,19 +243,6 @@ describe('quota-scope-view', () => {
         windows: [],
       }),
     ]
-    const metrics24h = decodeRuntimeMetrics24h({
-      history: {
-        state: 'ready',
-        window_minutes: 1440,
-        observed_at: NOW,
-        attributed_entries: 90,
-        unattributed_entries: 0,
-        runtimes: [
-          { runtime_id: 'glm.glm-5-4', entry_count: 70, success_count: 65, error_count: 5, total_tool_calls: 10 },
-          { runtime_id: 'codex_b.gpt', entry_count: 20, success_count: 20, error_count: 0, total_tool_calls: 4 },
-        ],
-      },
-    })
     const lanes: RuntimeLaneSnapshot[] = [
       { id: 'pool-a', declared: true, runtime_ids: ['codex_b.gpt', 'glm.glm-5-4'] },
     ]
@@ -301,7 +274,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes,
       assignments,
-      metrics24h,
       history: null,
       nowUnix: NOW,
     })
@@ -330,11 +302,6 @@ describe('quota-scope-view', () => {
     expect(
       filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'reset_soon', query: '' }).map((i) => i.primaryProviderId),
     ).toEqual(['codex_b', 'glm', 'claude_exhausted', 'vibe'])
-
-    // 24h calls descending
-    expect(
-      filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'calls_desc', query: '' }).map((i) => i.primaryProviderId),
-    ).toEqual(['glm', 'codex_b', 'claude_exhausted', 'vibe'])
 
     // Search matches account email and impacted keeper name
     expect(
@@ -470,7 +437,6 @@ describe('quota-scope-view', () => {
       runtimes: [],
       lanes: [],
       assignments: [],
-      metrics24h: null,
       history: null,
       nowUnix: NOW,
     })
@@ -484,7 +450,7 @@ describe('quota-scope-view', () => {
     expect(byId.get('openrouter')!.creditHighlights).toEqual(['$74.75 / $100.00'])
     expect(byId.get('claude_overage')!.usability).toEqual({ kind: 'usable_overage', inUse: true })
     expect(byId.get('openai')!.usability).toEqual({ kind: 'usable_api_unreported' })
-    expect(byId.get('openai')!.hasBalanceApiNote).toBe(true)
+    expect(byId.get('openai')!.apiUnreportedKind).toBe('balance_unreported')
     expect(byId.get('xai')!.usability).toEqual({ kind: 'unusable', reason: 'missing_credential' })
     expect(byId.get('openrouter_empty')!.usability).toEqual({ kind: 'unusable', reason: 'exhausted_resting' })
 
@@ -790,7 +756,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      metrics24h: null,
       history: null,
       nowUnix: NOW,
     })
@@ -805,11 +770,8 @@ describe('quota-scope-view', () => {
     expect(byId.get('kimi_spent')!.usability).toEqual({ kind: 'unusable', reason: 'exhausted_resting' })
     expect(byId.get('ollama_reset')!.isUsable).toBe(true)
     expect(byId.get('local_token')!.isLocalOnly).toBe(true)
-    expect(byId.get('local_token')!.hasBalanceApiNote).toBe(false)
     expect(byId.get('cli_unrep')!.apiUnreportedKind).toBe('client_managed')
-    expect(byId.get('cli_unrep')!.hasBalanceApiNote).toBe(false)
     expect(byId.get('person_unrep')!.apiUnreportedKind).toBe('person_scoped')
-    expect(byId.get('person_unrep')!.hasBalanceApiNote).toBe(false)
     expect(byId.get('mixed_bad')!.usability).toEqual({ kind: 'unusable', reason: 'missing_credential' })
     expect(byId.get('auth_refused')!.usability).toEqual({ kind: 'unusable', reason: 'credential_refused' })
     expect(byId.get('expired_rest')!.isUsable).toBe(true)
@@ -878,43 +840,6 @@ describe('quota-scope-view', () => {
       }),
     ]
 
-    const metrics24h = decodeRuntimeMetrics24h({
-      history: {
-        state: 'ready',
-        window_minutes: 1440,
-        observed_at: NOW,
-        attributed_entries: 15,
-        unattributed_entries: 0,
-        runtimes: [
-          {
-            runtime_id: 'openai.gpt5_team_a',
-            entry_count: 12,
-            success_count: 12,
-            error_count: 0,
-            total_tool_calls: 0,
-            total_input_tokens: 1000,
-            total_output_tokens: 100,
-            total_cache_read_tokens: null,
-            total_cost_usd: 1.2,
-            p50_latency_ms: 500,
-            p95_latency_ms: 900,
-          },
-          {
-            runtime_id: 'openai.gpt5_team_b',
-            entry_count: 3,
-            success_count: 0,
-            error_count: 3,
-            total_tool_calls: 0,
-            total_input_tokens: 200,
-            total_output_tokens: 0,
-            total_cache_read_tokens: null,
-            total_cost_usd: 0,
-            p50_latency_ms: 400,
-            p95_latency_ms: 700,
-          },
-        ],
-      },
-    })
 
     const enriched = enrichQuotaScopes({
       scopes,
@@ -923,7 +848,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      metrics24h,
       history: null,
       nowUnix: NOW,
     })
@@ -934,18 +858,16 @@ describe('quota-scope-view', () => {
     expect(teamA.isUsable).toBe(true)
     expect(teamA.usability).toEqual({ kind: 'usable_api_unreported' })
     expect(teamA.impact.runtimeIds).toEqual(['openai.gpt5_team_a'])
-    expect(teamA.calls24h?.calls).toBe(12)
 
     expect(teamB.isUsable).toBe(false)
     expect(teamB.usability).toEqual({ kind: 'unusable', reason: 'payment_refused' })
     expect(teamB.impact.runtimeIds).toEqual(['openai.gpt5_team_b'])
-    expect(teamB.calls24h?.calls).toBe(3)
     expect(teamC.scopeRuntimes).toEqual([])
     expect(teamC.isResting).toBe(false)
     expect(teamC.usability).toEqual({ kind: 'usable_api_unreported' })
   })
 
-  it('excludes unmapped 24h metric rows and rows without scope labels instead of double-counting across sibling scopes of the same provider', () => {
+  it('retains runtime totals once after an account rebind, including retired runtimes', () => {
     const runtimes: RuntimeResolution[] = [
       {
         id: 'openai.gpt5_a',
@@ -1032,8 +954,6 @@ describe('quota-scope-view', () => {
             p95_latency_ms: 700,
           },
           {
-            // Removed/renamed runtime absent from resolvedRuntimes: must NOT be
-            // attributed to either sibling account scope.
             runtime_id: 'openai.deleted_model',
             entry_count: 10,
             success_count: 10,
@@ -1057,26 +977,22 @@ describe('quota-scope-view', () => {
       },
     })
 
-    const enriched = enrichQuotaScopes({
+    const rebound = enrichQuotaScopes({
       scopes,
       restingProviders: new Set(),
       accountEmails: new Map(),
-      runtimes,
+      runtimes: runtimes.map((rt) => rt.id === 'openai.gpt5_a' ? { ...rt, quota_scope: 'account:2' } : rt),
       lanes: [],
       assignments: [],
-      metrics24h,
       history: null,
       nowUnix: NOW,
     })
-    const acct1 = enriched.find((s) => s.scope.scope === 'account:1')!
-    const acct2 = enriched.find((s) => s.scope.scope === 'account:2')!
-
-    expect(acct1.calls24h?.calls).toBe(10)
-    expect(acct1.calls24h?.costUsd).toBeCloseTo(1.0)
-    expect(acct1.calls24h?.runtimes.map((r) => r.runtime_id)).toEqual(['openai.gpt5_a'])
-
-    expect(acct2.calls24h?.calls).toBe(4)
-    expect(acct2.calls24h?.costUsd).toBeCloseTo(0.4)
-    expect(acct2.calls24h?.runtimes.map((r) => r.runtime_id)).toEqual(['openai.gpt5_b'])
+    expect(rebound.map((item) => item.scopeRuntimes.map((rt) => rt.id)))
+      .toEqual([[], ['openai.gpt5_a', 'openai.gpt5_b']])
+    const summary = summarizeRuntimeCalls(metrics24h)
+    expect(summary?.calls).toBe(29)
+    expect(summary?.costUsd).toBeCloseTo(7.2)
+    expect(summary?.runtimes.map((row) => row.runtime_id))
+      .toEqual(['openai.deleted_model', 'openai.gpt5_a', 'openai.unscoped', 'openai.gpt5_b'])
   })
 })

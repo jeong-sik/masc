@@ -306,10 +306,15 @@ let apply_dataset_invalidation (m : Model.t) ds =
       let config =
         { m.config with schema = Observed.invalidate m.config.schema }
       in
+      let view_cmds =
+        match ws with
+        | Nav.Pulse | Nav.Runtime -> [ get_cmd e Cmd.Get_runtime_resolved ]
+        | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+      in
       let cmds =
         match m.nav.overlay with
         | Some (Nav.Settings _) ->
-            [ get_cmd e (Cmd.Get_config_schema config.target) ]
+            get_cmd e (Cmd.Get_config_schema config.target) :: view_cmds
         | Some
             ( Nav.Palette
             | Nav.Account
@@ -319,11 +324,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
             | Nav.Ask_answer
             | Nav.Help
             | Nav.System_gate _ )
-        | None -> (
-            match ws with
-            | Nav.Runtime -> [ get_cmd e Cmd.Get_runtime_resolved ]
-            | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra ->
-                [])
+        | None -> view_cmds
       in
       ({ m with runtime; config }, cmds)
   | Wire_observer.Dataset_provider_usage | Wire_observer.Dataset_provider_standing
@@ -343,9 +344,8 @@ let apply_dataset_invalidation (m : Model.t) ds =
               get_cmd e Cmd.Get_runtime_resolved;
               get_cmd e (Cmd.Get_provider_usage { days = 7 });
             ]
-        | Nav.Keepers -> [ get_cmd e Cmd.Get_runtime_resolved ]
-        (* Pulse draws nothing from runtime/resolved. *)
-        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra -> []
+        | Nav.Pulse | Nav.Keepers -> [ get_cmd e Cmd.Get_runtime_resolved ]
+        | Nav.Work | Nav.Knowledge | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
   | Wire_observer.Dataset_runtime_probe ->

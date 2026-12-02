@@ -84,6 +84,7 @@ import {
   type QuotaScopeFilter,
   type QuotaScopeSort,
   type RuntimeMetrics24hSnapshot,
+  summarizeRuntimeCalls,
 } from './quota-scope-view'
 import { keyConnectableRows, personConnectRows, PersonConnectList } from './person-connect'
 import {
@@ -275,7 +276,6 @@ const QUOTA_SORT_OPTIONS: readonly { readonly value: QuotaScopeSort; readonly la
   { value: 'util_asc', label: '여유 많은순 (사용률 낮은순)' },
   { value: 'util_desc', label: '사용률 높은순' },
   { value: 'reset_soon', label: '리셋 임박순' },
-  { value: 'calls_desc', label: '24시간 호출 많은순' },
   { value: 'name', label: '이름순' },
 ]
 
@@ -551,6 +551,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const historyData: ProviderUsageHistoryResponse | null =
     historyObs.kind === 'value' ? historyObs.data : null
 
+  const calls24h = summarizeRuntimeCalls(metrics24hData)
+
   const enrichedScopes = useMemo(
     () => enrichQuotaScopes({
       scopes: resolvedData?.provider_usage_windows ?? [],
@@ -559,11 +561,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
       runtimes: resolvedData?.runtimes ?? [],
       lanes: resolvedData?.lanes ?? [],
       assignments: resolvedData?.assignments ?? [],
-      metrics24h: metrics24hData,
       history: historyData,
       nowUnix,
     }),
-    [resolvedData, restingProviders, accountEmails, metrics24hData, historyData, nowUnix],
+    [resolvedData, restingProviders, accountEmails, historyData, nowUnix],
   )
 
   const filterCounts = useMemo(() => countQuotaFilters(enrichedScopes), [enrichedScopes])
@@ -1160,7 +1161,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const openScopeDetail = (item: EnrichedQuotaScope) => {
-    const { scope, classification, calls24h, windowBurns, history, impact, scopeRuntimes } = item
+    const { scope, classification, windowBurns, history, impact, scopeRuntimes } = item
     const badge = scopeBadgeSpec(item)
 
     props.onInspect({
@@ -1173,7 +1174,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
         usability: item.usability,
         classification,
         creditHighlights: item.creditHighlights,
-        calls24h,
         windowBurns,
         history,
         impact,
@@ -1324,68 +1324,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
                       ※ 소진 경과는 창 추정 시작 시각(리셋 시각 − 창 길이)부터 마지막 소진 관측 시각 기준입니다.
                     </div>
                   </div>
-                `}
-          </section>
-
-          <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-            <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>최근 24시간 호출 · 토큰 · 관측 비용</h4>
-            ${calls24h === null
-              ? html`<div class="dtable-absent">24시간 런타임 호출 통계를 읽지 못했습니다 (호스트 운영자 관리자 세션에서 제공).</div>`
-              : html`
-                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 'var(--sp-2)' }}>
-                    <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                      <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>24h 호출</div>
-                      <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>${calls24h.calls}회</div>
-                    </div>
-                    <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                      <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>성공 / 오류</div>
-                      <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600, color: calls24h.errors > 0 ? 'var(--err-fg)' : 'var(--ok-fg)' }}>
-                        ${calls24h.success} / ${calls24h.errors}
-                      </div>
-                    </div>
-                    <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                      <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>툴 호출</div>
-                      <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>${calls24h.toolCalls}회</div>
-                    </div>
-                    <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                      <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>24h 관측 비용</div>
-                      <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>
-                        ${calls24h.costUsd !== null ? formatUsd(calls24h.costUsd) : '미보고'}
-                      </div>
-                    </div>
-                    <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                      <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>입력 / 출력 토큰</div>
-                      <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>
-                        ${calls24h.inputTokens !== null ? formatCompactNumber(calls24h.inputTokens) : '미보고'} / ${calls24h.outputTokens !== null ? formatCompactNumber(calls24h.outputTokens) : '미보고'}
-                      </div>
-                    </div>
-                  </div>
-                  ${calls24h.runtimes.length > 0 && html`
-                    <div style=${{ overflowX: 'auto' }}>
-                      <table class="dtable" style=${{ width: '100%', fontSize: 'var(--fs-11)' }}>
-                        <thead>
-                          <tr>
-                            <th>런타임</th>
-                            <th>호출</th>
-                            <th>성공/오류</th>
-                            <th>p50 / p95</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          ${calls24h.runtimes.map((rt) => html`
-                            <tr key=${rt.runtime_id}>
-                              <td class="mono">${rt.runtime_id}</td>
-                              <td class="mono tnum">${rt.entry_count}</td>
-                              <td class="mono tnum">${rt.success_count} / ${rt.error_count}</td>
-                              <td class="mono tnum">
-                                ${rt.p50_latency_ms !== null ? `${Math.round(rt.p50_latency_ms)}ms` : '—'} / ${rt.p95_latency_ms !== null ? `${Math.round(rt.p95_latency_ms)}ms` : '—'}
-                              </td>
-                            </tr>
-                          `)}
-                        </tbody>
-                      </table>
-                    </div>
-                  `}
                 `}
           </section>
 
@@ -1606,12 +1544,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   : item.apiUnreportedKind !== null
                     ? apiUnreportedDescription(item.apiUnreportedKind)
                     : scope.state === 'reported_no_windows'
-                      ? '창 정보 없음 (제공자 미제공)'
+                      ? '할당량 창 보고 없음'
                       : '서버 시작 이후 미보고'}
               </div>
             `}
 
-        ${(cutoffBurn !== null || item.calls24h !== null || (item.history !== null && item.history.observedDays > 0)) && html`
+        ${(cutoffBurn !== null || (item.history !== null && item.history.observedDays > 0)) && html`
           <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', fontSize: 'var(--fs-11)' }}>
             ${cutoffBurn !== null && cutoffBurn.elapsedSinceStartSec !== null && html`
               <span
@@ -1627,20 +1565,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 }}
               >
                 ⏱ ${cutoffBurn.label} 창 · 창 시작 후 ${formatDurationKo(cutoffBurn.elapsedSinceStartSec)} 시점에 마지막 소진 관측
-              </span>
-            `}
-            ${item.calls24h !== null && html`
-              <span
-                class="mono tnum"
-                style=${{
-                  padding: '2px 6px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-2)',
-                  border: '1px solid var(--line-1)',
-                  color: 'var(--fg-2)',
-                }}
-              >
-                24h 호출 ${item.calls24h.calls}회${item.calls24h.errors > 0 ? ` · 오류 ${item.calls24h.errors}` : ''}${item.calls24h.costUsd !== null && item.calls24h.costUsd > 0 ? ` · ${formatUsd(item.calls24h.costUsd)}` : ''}
               </span>
             `}
             ${item.history !== null && item.history.observedDays > 0 && html`
@@ -2268,7 +2192,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
               ${groupedScopes.apiReady.length > 0 && html`
                 <div data-testid="quota-section-api-ready">
                   <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-                    호출 가능 · 잔액 API 미제공 / 로컬 (${groupedScopes.apiReady.length})
+                    호출 가능 · 잔액 미확인 또는 로컬 (${groupedScopes.apiReady.length})
                   </h2>
                   <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
                     ${groupedScopes.apiReady.map(renderScopeCard)}
@@ -2304,6 +2228,73 @@ export function QuotasTab(props: WorkspaceViewProps) {
               `}
             `}
       </section>
+
+      ${isSingleUserLocal && !adminLocked && html`
+        <section class="wka-card" data-testid="quota-runtime-metrics" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>최근 24시간 · 런타임별 호출, 토큰, 관측 비용</h4>
+          ${calls24h === null
+            ? html`<div class="dtable-absent">24시간 런타임 호출 통계를 읽을 수 없습니다.</div>`
+            : html`
+                ${metrics24hData?.state === 'ready' && metrics24hData.unattributedEntries > 0 && html`
+                  <p class="dtable-absent">런타임을 확인할 수 없는 기록 ${metrics24hData.unattributedEntries}건</p>
+                `}
+                <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 'var(--sp-2)' }}>
+                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>24h 호출</div>
+                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>${calls24h.calls}회</div>
+                  </div>
+                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>성공 / 오류</div>
+                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600, color: calls24h.errors > 0 ? 'var(--err-fg)' : 'var(--ok-fg)' }}>
+                      ${calls24h.success} / ${calls24h.errors}
+                    </div>
+                  </div>
+                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>툴 호출</div>
+                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>${calls24h.toolCalls}회</div>
+                  </div>
+                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>24h 관측 비용</div>
+                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>
+                      ${calls24h.costUsd !== null ? formatUsd(calls24h.costUsd) : '미보고'}
+                    </div>
+                  </div>
+                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>입력 / 출력 토큰</div>
+                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>
+                      ${calls24h.inputTokens !== null ? formatCompactNumber(calls24h.inputTokens) : '미보고'} / ${calls24h.outputTokens !== null ? formatCompactNumber(calls24h.outputTokens) : '미보고'}
+                    </div>
+                  </div>
+                </div>
+                ${calls24h.runtimes.length > 0 && html`
+                  <div style=${{ overflowX: 'auto' }}>
+                    <table class="dtable" style=${{ width: '100%', fontSize: 'var(--fs-11)' }}>
+                      <thead>
+                        <tr>
+                          <th>런타임</th>
+                          <th>호출</th>
+                          <th>성공/오류</th>
+                          <th>p50 / p95</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${calls24h.runtimes.map((rt) => html`
+                          <tr key=${rt.runtime_id}>
+                            <td class="mono">${rt.runtime_id}</td>
+                            <td class="mono tnum">${rt.entry_count}</td>
+                            <td class="mono tnum">${rt.success_count} / ${rt.error_count}</td>
+                            <td class="mono tnum">
+                              ${rt.p50_latency_ms !== null ? `${Math.round(rt.p50_latency_ms)}ms` : '—'} / ${rt.p95_latency_ms !== null ? `${Math.round(rt.p95_latency_ms)}ms` : '—'}
+                            </td>
+                          </tr>
+                        `)}
+                      </tbody>
+                    </table>
+                  </div>
+                `}
+              `}
+        </section>
+      `}
 
       ${pausedSummary.restingCount > 0 && html`
         <section

@@ -684,12 +684,14 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           {
             scope = "anthropic";
             scope_id = "anth-main";
+            credential_state = None;
             providers = [ { id = "anthropic"; display_name = "Anthropic" } ];
             state =
               Wire_runtime.Account_reported
                 [
                   {
                     limit_id = Some "5h";
+                    source = None;
                     kind = Wire_runtime.Window_five_hour;
                     role = Wire_runtime.Role_gates_model_calls;
                     utilization = Wire_runtime.Util_percent 35;
@@ -698,6 +700,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   };
                   {
                     limit_id = Some "7d";
+                    source = None;
                     kind = Wire_runtime.Window_seven_day;
                     role = Wire_runtime.Role_gates_model_calls;
                     utilization = Wire_runtime.Util_percent 55;
@@ -710,12 +713,14 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           {
             scope = "openai";
             scope_id = "oai-credits";
+            credential_state = None;
             providers = [ { id = "openai"; display_name = "OpenAI" } ];
             state =
               Wire_runtime.Account_reported
                 [
                   {
                     limit_id = Some "credits";
+                    source = None;
                     kind = Wire_runtime.Window_provider_label "Credits";
                     role = Wire_runtime.Role_gates_model_calls;
                     utilization =
@@ -755,10 +760,13 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             id = "claude-sonnet-4";
             provider_id = "anthropic";
             provider = "anthropic";
+            quota_scope = None;
             model = Some "claude-sonnet-4";
             declared_reasoning_effort = None;
             transport = Some "https";
+            is_local = false;
             is_default = true;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -766,10 +774,13 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             id = "gpt-5";
             provider_id = "openai";
             provider = "openai";
+            quota_scope = None;
             model = Some "gpt-5";
             declared_reasoning_effort = None;
             transport = Some "https";
+            is_local = false;
             is_default = false;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -2604,6 +2615,7 @@ let test_journeys_tab_multipane_dives_safety () =
               {
                 scope = "anthropic";
                 scope_id = Printf.sprintf "anth-%02d" i;
+                credential_state = None;
                 providers =
                   [
                     {
@@ -2616,6 +2628,7 @@ let test_journeys_tab_multipane_dives_safety () =
                     [
                       {
                         limit_id = Some "5h";
+                        source = None;
                         kind = Wire_runtime.Window_five_hour;
                         role = Wire_runtime.Role_gates_model_calls;
                         utilization = Wire_runtime.Util_percent (10 + (i mod 80));
@@ -5110,6 +5123,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         {
           scope = Printf.sprintf "qprov-%02d" i;
           scope_id = Printf.sprintf "qacct-%02d" i;
+          credential_state = None;
           providers =
             [
               {
@@ -5122,6 +5136,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
               [
                 {
                   limit_id = Some "5h";
+                  source = None;
                   kind = Wire_runtime.Window_five_hour;
                   role = Wire_runtime.Role_gates_model_calls;
                   utilization = Wire_runtime.Util_percent (90 - (i * 3));

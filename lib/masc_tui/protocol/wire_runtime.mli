@@ -117,6 +117,10 @@ type usage_window_role =
   | Role_counts_other_use
   | Role_unclassified_limit
 
+type usage_window_source =
+  | Antigravity_usage
+  | Other_usage of string
+
 type usage_utilization =
   | Util_fraction of float
   | Util_percent of int
@@ -134,6 +138,7 @@ type usage_window = {
   limit_id : string option;
   kind : usage_window_kind;
   role : usage_window_role;
+  source : usage_window_source option;
   utilization : usage_utilization;
   resets_at_unix : float option;
   observed_at_unix : float;
@@ -144,6 +149,14 @@ type account_usage_state =
   | Account_reported_no_windows of { observed_at_unix : float; source : string }
   | Account_reported of usage_window list
 
+type credential_state =
+  | Credential_configured
+  | Credential_not_required
+  | Credential_client_managed
+  | Credential_person_scoped
+  | Credential_missing
+  | Credential_unconfigured
+
 type usage_provider_ref = {
   id : string;
   display_name : string;
@@ -152,6 +165,7 @@ type usage_provider_ref = {
 type account_usage = {
   scope : string;
   scope_id : string;
+  credential_state : credential_state option;
   providers : usage_provider_ref list;
   state : account_usage_state;
   cost_state : Format_val.cost_state;
@@ -162,15 +176,30 @@ type provider_usage_windows = {
   accounts : account_usage list;
 }
 
+val is_display_only_booster_credit : usage_window -> bool
+(** [true] for Kimi Coding's auxiliary [booster credit balance] wallet row
+    ([Role_counts_other_use]), which is displayed beside gating plan limits
+    and does not bypass a spent gating plan window. *)
+
+val spent_gating_windows :
+  is_spent:(usage_window -> bool) -> usage_window list -> usage_window list
+(** Windows whose depletion gates this account. An Antigravity report lists
+    alternatives, so its windows only gate the account when every one is spent. *)
+
 val classify_account_cost_state : account_usage_state -> Format_val.cost_state
 (** Classify account billing/quota state strictly into {!Format_val.cost_state}:
-    - Subscription window ([Util_fraction]/[Util_percent]/[Util_credit_unlimited]/
-      [Util_credit_overage]) maps to [Subscription_zero] (["$0 Sub"]).
-    - Positive API credit balance wins over zero-balance rows in other currencies
-      (e.g. DeepSeek multi-currency) and maps to [Amount remaining]; all-zero
-      balances with no active subscription map to [Exhausted_zero] (["$0 Exhausted"]).
-    - [Util_usd] maps to [Amount used] (or [Exhausted_zero] if [limit = Some l]
-      and [used >= l]).
+    - An explicit gating [Util_usd] cap reached ([used >= limit]) maps to
+      [Exhausted_zero] (["$0 Exhausted"]).
+    - Positive API credit balance wins over zero-balance rows in other
+      currencies (e.g. DeepSeek multi-currency) and over spent plan windows,
+      mapping to [Credit_amount { remaining; total; currency }].
+    - [Util_credit_unlimited] maps to [Subscription_zero] (["$0 Sub"]);
+      [Util_credit_overage { in_use }] maps to [Overage { in_use }] when in use
+      or when no active plan window remains, otherwise [Subscription_zero].
+    - All-zero credit balances with no active subscription map to
+      [Exhausted_zero] (["$0 Exhausted"]).
+    - Unspent [Util_usd] maps to [Amount used]; subscription windows map to
+      [Subscription_zero] (["$0 Sub"]).
     - [Account_not_reported_since_start] / [Account_reported_no_windows] /
       [Util_credit_retracted] map to [Unreported] (["? Unreported"]). *)
 
@@ -399,10 +428,13 @@ type runtime_option = {
   id : string;
   provider_id : string;
   provider : string;
+  quota_scope : string option;
   model : string option;
   declared_reasoning_effort : string option;
   transport : string option;
+  is_local : bool;
   is_default : bool;
+  credential_state : credential_state option;
   supports_image_input : bool option;
   supports_image_output : bool option;
 }

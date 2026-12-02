@@ -164,7 +164,7 @@ let sandbox_detail_fetch ?keeper (m : Model.t) =
     | None -> (
         match m.nav.workspace with
         | Nav.Keepers
-          when (not (Rbac.is_multi_account m.auth_session))
+          when (not (Model.is_personal_keepers_mode m))
                && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                     Nav.Keeper_work_sandbox ->
             Option.map
@@ -1130,7 +1130,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                   }))
           @ keeper_scoped_reqs)
   | Nav.Keepers ->
-      if Rbac.is_multi_account m.auth_session then
+      if Model.is_personal_keepers_mode m then
         let pk = m.personal_keepers in
         let keepers_allowed =
           Rbac.is_allowed m.auth_session Rbac.Multi_account_own_keeper
@@ -1857,7 +1857,7 @@ let chat_tab_shown ~keeper (m : Model.t) =
   match Model.active_inspector m with
   | Some _ -> false
   | None ->
-      (not (Rbac.is_multi_account m.auth_session))
+      (not (Model.is_personal_keepers_mode m))
       && Nav.equal_workspace m.nav.workspace Nav.Keepers
       && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_chat
       && Option.equal String.equal (Model.selected_keeper_name m) (Some keeper)
@@ -1875,7 +1875,7 @@ let active_chat_keeper (m : Model.t) =
   | Some _ -> None
   | None ->
       if
-        (not (Rbac.is_multi_account m.auth_session))
+        (not (Model.is_personal_keepers_mode m))
         && Nav.equal_workspace m.nav.workspace Nav.Keepers
         && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_chat
       then Model.selected_keeper_name m

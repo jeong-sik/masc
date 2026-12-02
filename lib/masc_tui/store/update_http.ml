@@ -1512,7 +1512,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let next = { m with personal_keepers } in
       let follow_cmds =
         if
-          Rbac.is_multi_account next.auth_session
+          Model.is_personal_keepers_mode next
           && Nav.equal_workspace next.nav.workspace Nav.Keepers
           && Option.is_none next.nav.overlay
         then View_fetches.fetches_for_current_view next

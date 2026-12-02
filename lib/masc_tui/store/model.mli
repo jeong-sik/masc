@@ -658,6 +658,11 @@ val target_keeper_for_lifecycle : t -> string option
     and [Ctrl+K] palette): on [4 Keepers], yields [None] when a collapsed
     company header is focused on unzoomed [pane 0], else the selected keeper
     (including split [pane 1] and zoomed preview), else {!target_keeper}. *)
+val is_personal_keepers_mode : t -> bool
+(** [true] iff [fleet.fleet_mode = Nav.Fleet_personal], selecting the caller's
+    own Personal Keepers surface ([/api/v1/auth/keepers*]) instead of the
+    Operator Fleet surface on [4 Keepers]. *)
+
 val is_in_keeper_chat : t -> bool
 val uses_keeper_split : width:int -> t -> bool
 val is_keeper_config_active : t -> bool

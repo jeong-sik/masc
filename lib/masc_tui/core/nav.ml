@@ -24,6 +24,7 @@ type keepers_fleet_mode =
   | Fleet_companies
   | Fleet_attention
   | Fleet_pulse_wall
+  | Fleet_personal
 
 type runtime_tab =
   | Runtime_quotas_credits
@@ -299,22 +300,25 @@ let prev_knowledge_tab = function
   | Knowledge_memory -> Knowledge_artifacts
 
 let all_keepers_fleet_modes =
-  [ Fleet_companies; Fleet_attention; Fleet_pulse_wall ]
+  [ Fleet_companies; Fleet_attention; Fleet_pulse_wall; Fleet_personal ]
 
 let keepers_fleet_mode_label = function
   | Fleet_companies -> Say.make ~ko:"회사별" ~en:"Companies"
   | Fleet_attention -> Say.make ~ko:"확인 우선" ~en:"Attention"
   | Fleet_pulse_wall -> Say.make ~ko:"24h 펄스" ~en:"24h Wall"
+  | Fleet_personal -> Say.make ~ko:"개인 키퍼" ~en:"Personal"
 
 let next_keepers_fleet_mode = function
   | Fleet_companies -> Fleet_attention
   | Fleet_attention -> Fleet_pulse_wall
-  | Fleet_pulse_wall -> Fleet_companies
+  | Fleet_pulse_wall -> Fleet_personal
+  | Fleet_personal -> Fleet_companies
 
 let prev_keepers_fleet_mode = function
-  | Fleet_companies -> Fleet_pulse_wall
+  | Fleet_companies -> Fleet_personal
   | Fleet_attention -> Fleet_companies
   | Fleet_pulse_wall -> Fleet_attention
+  | Fleet_personal -> Fleet_pulse_wall
 
 let all_runtime_tabs =
   [
@@ -490,6 +494,7 @@ let keepers_fleet_mode_index = function
   | Fleet_companies -> 0
   | Fleet_attention -> 1
   | Fleet_pulse_wall -> 2
+  | Fleet_personal -> 3
 
 let equal_keepers_fleet_mode a b =
   Int.equal (keepers_fleet_mode_index a) (keepers_fleet_mode_index b)

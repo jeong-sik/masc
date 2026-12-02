@@ -908,14 +908,14 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const searchMatches = useMemo(() => {
     const q = nodeQuery.trim().toLowerCase()
-    if (!q) return [] as GraphNodeBox[]
+    if (!q || isAtlas) return [] as GraphNodeBox[]
     return activeSourceLayout.nodes.filter((n) =>
       n.fullClaim.toLowerCase().includes(q)
       || n.category.toLowerCase().includes(q)
       || n.tag.toLowerCase().includes(q)
       || n.rawId.toLowerCase().includes(q),
     )
-  }, [activeSourceLayout.nodes, nodeQuery])
+  }, [activeSourceLayout.nodes, isAtlas, nodeQuery])
 
   const searchMatchIds = useMemo(
     () => (searchMatches.length > 0 ? new Set(searchMatches.map((n) => n.id)) : null),
@@ -1152,10 +1152,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     origin.lastX = e.clientX
     origin.lastY = e.clientY
     origin.lastT = now
-    dragPan.current = clampPanToLayout({
+    const nextPan = {
       x: origin.pan.x + dx * origin.scaleX,
       y: origin.pan.y + dy * origin.scaleY,
-    }, zoomRef.current, activeGraphLayout)
+    }
+    dragPan.current = isAtlas ? nextPan : clampPanToLayout(nextPan, zoomRef.current, activeGraphLayout)
     if (dragFrame.current === null) dragFrame.current = requestAnimationFrame(flushDragPan)
   }
 
@@ -1163,15 +1164,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     const origin = dragOrigin.current
     if (!origin || e.pointerId !== origin.id) return
     if (origin.moving && e.type === 'pointerup') {
-      dragPan.current = clampPanToLayout({
+      const nextPan = {
         x: origin.pan.x + (e.clientX - origin.x) * origin.scaleX,
         y: origin.pan.y + (e.clientY - origin.y) * origin.scaleY,
-      }, zoomRef.current, activeGraphLayout)
+      }
+      dragPan.current = isAtlas ? nextPan : clampPanToLayout(nextPan, zoomRef.current, activeGraphLayout)
     }
     dragOrigin.current = null
     flushDragPan()
     setPanning(false)
-    if (origin.moving && e.type === 'pointerup' && performance.now() - origin.lastT < 90) {
+    if (!isAtlas && origin.moving && e.type === 'pointerup' && performance.now() - origin.lastT < 90) {
       startPanInertia(clamp(origin.vx, -28, 28), clamp(origin.vy, -28, 28))
     }
   }
@@ -1392,7 +1394,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           `}
 
           <div class="mg-zoom-bar" role="group" aria-label="그래프 탐색 및 확대/축소">
-            <div class="mg-node-search">
+            ${!isAtlas && html`<div class="mg-node-search">
               <input
                 type="search"
                 class="mg-search-input"
@@ -1428,7 +1430,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   <button type="button" class="mg-zoom-btn" aria-label="다음 일치 노드" onClick=${() => stepSearchMatch(1)}>›</button>
                 `}
               `}
-            </div>
+            </div>`}
             ${isAtlas && html`
               <button type="button" class="mg-zoom-btn" ref=${directoryToggleRef} aria-expanded=${showTerritories}
                 aria-controls=${showTerritories ? `${prefix}-territory-directory` : undefined}

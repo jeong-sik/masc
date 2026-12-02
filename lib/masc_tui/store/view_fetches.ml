@@ -2028,7 +2028,10 @@ let bootstrap_fetches (m : Model.t) =
     @ fetches_for_inspector ~force:true m
     @ fetches_for_overlay ~force:true m
   in
-  dedup_reqs (core_reqs @ view_reqs)
+  let needs_turns =
+    Option.is_some m.fleet.turns_scope_since && needs_fetch ~force:false m.fleet.turns
+  in
+  dedup_reqs (add_if needs_turns Cmd.Get_keeper_turns (core_reqs @ view_reqs))
   |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
   |> Rbac_policy.filter_cmds m.auth_session
 

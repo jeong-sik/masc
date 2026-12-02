@@ -1325,7 +1325,11 @@ let apply_sse_event ~now (m : Model.t) = function
         | Some _ as owner -> owner
         | None -> Fleet_store.roster_observer_instance_id m.fleet in
       let instance_changed =
-        Option.exists (fun previous -> not (String.equal previous instance_id)) previous_owner in
+        match hs.handshake.replay with
+        | Reset Instance_changed -> true
+        | Fresh | Resumed | Resumed_after_gap _ | Reset _ ->
+            Option.exists (fun previous -> not (String.equal previous instance_id)) previous_owner
+      in
       let observer_version, observer_commit =
         match hs.identity with
         | Some id -> (Some id.version, id.binary_commit)
@@ -1344,8 +1348,12 @@ let apply_sse_event ~now (m : Model.t) = function
       in
       let next = { m with server_identity } in
       if hs.needs_cold_resync || instance_changed then
-        let fleet = Fleet_store.clear_turn_preview_updates next.fleet in
-        let fleet = if instance_changed then Fleet_store.clear_roster_read_order fleet else fleet in
+        let fleet =
+          if instance_changed then
+            next.fleet |> Fleet_store.clear_roster_read_order
+            |> Fleet_store.clear_turns_scope ~since:now
+          else Fleet_store.clear_turn_preview_updates next.fleet
+        in
         let fleet = await_roster ~now fleet in
         let next =
           { next with fleet; infra = Infra_store.forget_log_cursor next.infra }

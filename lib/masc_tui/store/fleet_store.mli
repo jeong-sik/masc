@@ -137,6 +137,8 @@ type t = {
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
       (** Roster rows whose effective meta did not read, from the last roster. *)
   turns : Wire_fleet.keeper_turn_row list Observed.t;
+  turns_scope_since : Clock.Mono.t option;
+      (** The last Observer ownership boundary for in-flight turn reads. *)
   turns_background_refresh : bool;
       (** The last turn snapshot remains presentable through a connected
           background refresh. Command authority still depends on [turns]. *)
@@ -376,6 +378,9 @@ val observe_turn_preview :
 val clear_turn_preview_updates : t -> t
 (** [turn_preview_updates] revisions are meaningful within one observer
     process and workspace. *)
+val clear_turns_scope : since:Clock.Mono.t -> t -> t
+(** Drops current-turn data owned by the previous Observer instance. *)
+val current_turns_scope : started_at:Clock.Mono.t -> t -> bool
 val apply_fleet_stream_event :
   observed_at:Clock.Mono.t -> Wire_fleet.fleet_stream_event -> t -> t
 val apply_heartbeat :

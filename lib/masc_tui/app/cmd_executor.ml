@@ -1416,14 +1416,16 @@ let rec execute_get t ~epoch req =
         | Cmd.Get_keeper_turns ->
             (* A failed read must settle the reducer's in-flight reservation. *)
             let result =
-              match fetch_and_decode_get t ~path ~decode:Wire_fleet.decode_keeper_turns with
+              match fetch_and_decode_get t ~path ~decode:(fun json ->
+                Result.map (fun rows -> rows, Wire_fleet.roster_observer_instance_id json)
+                  (Wire_fleet.decode_keeper_turns json)) with
               | result -> result
               | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
               | exception (Io_domain.Closed as ex) -> raise ex
               | exception ex ->
                   Error (Msg.Transport (Health.Other_io (Printexc.to_string ex)))
             in
-            Msg.Http_reply { epoch; reply = Msg.Reply_keeper_turns result }
+            Msg.Http_reply { epoch; reply = Msg.Reply_keeper_turns { started_at = requested_at; result } }
         | Cmd.Get_keeper_turn_records { keeper; _ } ->
             let result =
               fetch_and_decode_get t ~path

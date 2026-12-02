@@ -455,6 +455,62 @@ let test_roster_owner_changes () =
   Alcotest.(check (list string)) "unbound roster re-reads fleet-wide" [Cmd.get_request_path Cmd.Get_keepers_roster]
     (roster_requests cmds)
 
+let test_turns_stay_with_roster_owner () =
+  let t1 = Clock.Mono.after_ms t0 1 in
+  let t2 = Clock.Mono.after_ms t0 2 in
+  let rows token : Wire_fleet.keeper_turn_row list =
+    [{ keeper_name = "alpha"; chat_control_token = Some token;
+       state = Turn_active
+         { lane = Lane_proactive; turn_ref = None; started_at_unix = 100.0;
+           interrupt_token = token; preview_observed_through = None; preview = None } }]
+  in
+  let turns started_at owner token =
+    Msg.Reply_keeper_turns { started_at; result = Ok (rows token, Some owner) }
+  in
+  let active (m : Model.t) =
+    Fleet_store.active_turn_for ~keeper:"alpha" m.fleet
+    |> Option.map (fun (turn : Wire_fleet.active_turn) -> turn.interrupt_token)
+  in
+  let control (m : Model.t) = Fleet_store.chat_control_token_for ~keeper:"alpha" m.fleet in
+  let before, _ = receive (on_workspace Nav.Pulse)
+    (roster_response t0 (roster_body ~total:1 [keeper_record "alpha" "old"])) in
+  let before, _ = receive before (turns t0 "roster-owner" "old-turn") in
+  Alcotest.(check (option string)) "the old turn was visible" (Some "old-turn") (active before);
+  let event =
+    Msg.Sse_observer_handshake
+      { handshake = { instance_id = "new-owner"; replay = Fresh };
+        identity = None; needs_cold_resync = false }
+  in
+  let next, cmds = Update.step ~now:t1 before (Msg.Sse_event { epoch = before.epoch; event }) in
+  Alcotest.(check int) "the new Observer reads turns from Pulse" 1
+    (List.length (List.filter (function
+       | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
+       | _ -> false) (Cmd.flatten cmds)));
+  Alcotest.(check (option string)) "the previous turn is gone at the boundary" None (active next);
+  Alcotest.(check (option string)) "the previous control token is gone" None (control next);
+  let before_roster, _ = receive (on_workspace Nav.Pulse) (turns t0 "roster-owner" "old-turn") in
+  let reset =
+    Msg.Sse_observer_handshake
+      { handshake = { instance_id = "new-owner"; replay = Reset Instance_changed };
+        identity = None; needs_cold_resync = true }
+  in
+  let reset, _ = Update.step ~now:t1 before_roster (Msg.Sse_event { epoch = before_roster.epoch; event = reset }) in
+  Alcotest.(check (option string)) "an explicit reset clears turns even before a roster was read" None (active reset);
+  let receive_now (m : Model.t) reply =
+    Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply })
+  in
+  let next, _ = receive_now next (turns t0 "roster-owner" "delayed-turn") in
+  Alcotest.(check bool) "the delayed reply leaves the new read pending" true
+    (Observed.is_loading next.fleet.turns);
+  let next, _ = receive_now next
+    (roster_response t2 (roster_body ~owner:"new-owner" ~total:1 [keeper_record "alpha" "new"])) in
+  Alcotest.(check (option string)) "same name in the new roster has no old turn" None (active next);
+  let fresh, _ = receive_now next (turns t2 "new-owner" "new-turn") in
+  Alcotest.(check (option string)) "the new roster gets its own turn" (Some "new-turn") (active fresh);
+  let wrong, _ = receive_now next (turns t2 "roster-owner" "foreign-turn") in
+  Alcotest.(check bool) "a mismatching current response requires a handshake" false (Epoch.equal next.epoch wrong.epoch);
+  Alcotest.(check (option string)) "the other Observer supplies no turn" None (active wrong)
+
 let test_full_roster_owns_the_displayed_page () =
   let t n = Clock.Mono.after_ms t0 n in
   let m, _ = receive (on_workspace Nav.Pulse)
@@ -496,6 +552,7 @@ let () =
           Alcotest.test_case "crossed answers keep newer readable and unreadable rows" `Quick
             test_older_roster_and_newer_named_answers;
           Alcotest.test_case "rows stay with the workspace that supplied the roster" `Quick test_roster_owner_changes;
+          Alcotest.test_case "active turns follow the Observer ownership boundary" `Quick test_turns_stay_with_roster_owner;
           Alcotest.test_case "row extras and workspace Candle follow request order" `Quick test_named_row_updates_extras_and_supply;
           Alcotest.test_case "older administrator answers cannot restore balances" `Quick test_gate_candle_projection_changes;
           Alcotest.test_case "legacy full answers only retain supplied balances" `Quick test_unscoped_gate_uses_only_the_balances_it_supplies;

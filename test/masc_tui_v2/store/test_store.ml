@@ -56,6 +56,9 @@ let roster_of keepers : Wire_fleet.keepers_roster = { keepers; unreadable = [] }
 let roster_reply ?(started_at = t0) ?extras result =
   Msg.Reply_keepers_roster { started_at; result = Result.map (fun roster -> roster, extras, Some "roster-owner") result }
 
+let turns_reply ?(started_at = t0) result =
+  Msg.Reply_keeper_turns { started_at; result = Result.map (fun rows -> rows, None) result }
+
 let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
   {
     ok = true;
@@ -1125,7 +1128,7 @@ let test_workspace_mismatch_recovery () =
           { status; body = Yojson.Safe.to_string refused_json; api_error = Some api_error }
       | Error detail -> Alcotest.fail detail
     in
-    let reply = Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Error refusal) } in
+    let reply = Msg.Http_reply { epoch = e1; reply = turns_reply (Error refusal) } in
     let refused, refused_cmds = Update.step ~now:t0 m0 reply in
     Alcotest.(check bool) "source refusal preserves the workspace epoch" true
       (Epoch.equal refused.epoch e1);
@@ -1165,7 +1168,7 @@ let test_workspace_mismatch_recovery () =
        Alcotest.fail "existing turns and their refusal must both survive");
     let recovered, _ =
       Update.step ~now:t1 retained
-        (Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Ok []) })
+        (Msg.Http_reply { epoch = e1; reply = turns_reply (Ok []) })
     in
     Alcotest.(check bool) "a successful read replaces the refusal" true
       (match recovered.fleet.turns with
@@ -19837,7 +19840,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   in
   let reply_step model rows =
     Update.step ~now:t2 model
-      (Msg.Http_reply { epoch = model.epoch; reply = Msg.Reply_keeper_turns (Ok rows) })
+      (Msg.Http_reply { epoch = model.epoch; reply = turns_reply ~started_at:t2 (Ok rows) })
   in
   let reply model rows = fst (reply_step model rows) in
   let active model name = Fleet_store.active_turn_for ~keeper:name model.Model.fleet in
@@ -19978,7 +19981,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let fail model =
     Update.step ~now:t2 model
       (Msg.Http_reply { epoch = model.Model.epoch; reply =
-          Msg.Reply_keeper_turns (Error (Msg.Transport Health.Timeout)) })
+          turns_reply ~started_at:t2 (Error (Msg.Transport Health.Timeout)) })
   in
   let failed, _ = fail rereading in
   let retrying, retry_cmds = refresh failed in
@@ -20196,7 +20199,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
          {
            epoch = m_esc_int.epoch;
            reply =
-             Msg.Reply_keeper_turns
+             turns_reply ~started_at:t2
                (Ok
                   [
                     {

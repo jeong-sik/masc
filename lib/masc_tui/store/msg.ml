@@ -288,7 +288,10 @@ type http_reply =
   | Reply_execution_enrichments of
       (Wire_fleet.execution_keeper_enrichment list
       * Wire_fleet.candle_observation option)
-  | Reply_keeper_turns of (Wire_fleet.keeper_turn_row list, http_error) result
+  | Reply_keeper_turns of {
+      started_at : Clock.Mono.t;
+      result : (Wire_fleet.keeper_turn_row list * string option, http_error) result;
+    }
   | Reply_keeper_turn_records of {
       keeper : string;
       result : (Wire_fleet.keeper_turn_records, http_error) result;

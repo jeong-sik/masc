@@ -6,7 +6,8 @@ let handle_workspace_mismatch ~now ~expected ~observed ~message (m : Model.t) =
     {
       m with
       infra = Infra_store.clear_sandbox_observations m.infra;
-      fleet = { m.fleet with sandbox_profiles = Fleet_store.String_map.empty };
+      fleet = Fleet_store.clear_turns_scope ~since:now
+        { m.fleet with sandbox_profiles = Fleet_store.String_map.empty };
     }
   in
   let exp_s = match expected with Some s -> s | None -> "?" in
@@ -1153,6 +1154,10 @@ let apply_http_reply ~now (m : Model.t) reply =
     if m.fleet.turns_refresh_queued && Epoch.equal next.Model.epoch m.epoch then
       (next, Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns } :: cmds)
     else (next, cmds)
+  in
+  let expected_keeper_observer = match m.server_identity.observer_instance_id with
+    | Some _ as owner -> owner
+    | None -> Fleet_store.roster_observer_instance_id m.fleet
   in
   let roster_updated (fleet : Fleet_store.t) =
     let runtime =
@@ -2333,12 +2338,9 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_keepers_roster { started_at; _ }
       when not (Fleet_store.current_roster_read ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keepers_roster { started_at; result = Ok (roster, extras, observer_instance_id) } ->
-      let expected = match m.server_identity.observer_instance_id with
-        | Some _ as owner -> owner
-        | None -> Fleet_store.roster_observer_instance_id m.fleet in
-      (match expected, observer_instance_id with
+      (match expected_keeper_observer, observer_instance_id with
        | Some previous, Some observed when not (String.equal previous observed) ->
-           handle_workspace_mismatch ~now ~expected ~observed:observer_instance_id
+           handle_workspace_mismatch ~now ~expected:expected_keeper_observer ~observed:observer_instance_id
              ~message:"Keeper roster workspace changed" m
        | None, (Some _ | None) | Some _, (Some _ | None) ->
            roster_updated (Fleet_store.observe_roster ~observer_instance_id
@@ -2380,12 +2382,19 @@ let apply_http_reply ~now (m : Model.t) reply =
         |> Model.sync_effective_scorecard ~now
       in
       (next, [])
-  | Msg.Reply_keeper_turns (Ok rows) ->
-      (* The Owner slot may be idle while this client's operation still has
-         unread chunks. Its stream and journal settle the exact request. *)
-      continue_turn_refresh
-        ({ m with fleet = Fleet_store.apply_turns ~observed_at:now rows m.fleet }, [])
-  | Msg.Reply_keeper_turns (Error err) ->
+  | Msg.Reply_keeper_turns { started_at; _ }
+      when not (Fleet_store.current_turns_scope ~started_at m.fleet) -> (m, [])
+  | Msg.Reply_keeper_turns { result = Ok (rows, observer_instance_id); _ } ->
+      (match expected_keeper_observer, observer_instance_id with
+       | Some previous, Some observed when not (String.equal previous observed) ->
+           handle_workspace_mismatch ~now ~expected:expected_keeper_observer ~observed:observer_instance_id
+             ~message:"Keeper turns workspace changed" m
+       | None, (Some _ | None) | Some _, (Some _ | None) ->
+           (* The Owner slot may be idle while this client's operation still has
+              unread chunks. Its stream and journal settle the exact request. *)
+           continue_turn_refresh
+             ({ m with fleet = Fleet_store.apply_turns ~observed_at:now rows m.fleet }, []))
+  | Msg.Reply_keeper_turns { result = Error err; _ } ->
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->

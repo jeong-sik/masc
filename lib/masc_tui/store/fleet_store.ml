@@ -166,6 +166,7 @@ type t = {
   roster_read_order : roster_read_order;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
   turns : Wire_fleet.keeper_turn_row list Observed.t;
+  turns_scope_since : Clock.Mono.t option;
   turns_background_refresh : bool;
   turns_pending_lifecycle : String_set.t;
   turns_refresh_queued : bool;
@@ -217,6 +218,7 @@ let empty =
     roster_read_order = empty_roster_read_order;
     unreadable_keepers = [];
     turns = Observed.unreported;
+    turns_scope_since = None;
     turns_background_refresh = false;
     turns_pending_lifecycle = String_set.empty;
     turns_refresh_queued = false;
@@ -1230,6 +1232,31 @@ let observe_turn_preview ~keeper (update : Wire_fleet.turn_preview_update) t =
 
 let clear_turn_preview_updates t =
   { t with turn_preview_updates = String_map.empty }
+
+let clear_turns_scope ~since t =
+  let keepers =
+    Observed.map
+      (List.map (fun (keeper : Wire_fleet.keeper_summary) -> { keeper with active_turn = None }))
+      t.keepers
+  in
+  { t with
+    keepers;
+    turns = Observed.unreported;
+    turns_scope_since = Some since;
+    turns_background_refresh = false;
+    turns_pending_lifecycle = String_set.empty;
+    turns_refresh_queued = false;
+    turn_preview_updates = String_map.empty;
+    interrupting_turn_tokens = String_map.empty;
+    esc_attempted_turn_tokens = String_map.empty;
+    chat_control_tokens = String_map.empty;
+    turn_pulses = String_map.empty;
+  }
+
+let current_turns_scope ~started_at t =
+  Option.fold ~none:true
+    ~some:(fun since -> Clock.Mono.compare started_at since >= 0)
+    t.turns_scope_since
 
 let roster_keeper_with_turn t (keeper : Wire_fleet.keeper_summary) =
   match Observed.to_option t.turns with

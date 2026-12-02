@@ -29,6 +29,7 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - TUI config schema와 per-field group metadata를 하나의 응답(Reply_config_schema)으로 원자적 적용해, 같은 target의 두 번째 응답에서 사라진 그룹이 복원되거나 늦은 다른 target 응답이 현재 선택을 덮는 문제를 해결 (#56427, #53658).
 - The glossary Lane entry now matches `Standalone_lane.t`: the closed type has seven constructors, not six. `Workspace_memory_curator` (added by #54088) is listed, with its `None` `lane_of_standalone` mapping and the `keeps_run_records` = false note shared with `Librarian_memory` (#56453).
 - Notify TUI observers when rows age out of the 24-hour model metrics window, even when no new metrics are written (#56446).
+- The signed-in account event stream now reports its workspace instance and replay outcome. Reconnecting dashboards resume missed events from the same workspace and refresh after a workspace replacement or a replay gap (#56429).
 
 ### Added
 

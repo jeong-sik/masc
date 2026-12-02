@@ -463,8 +463,11 @@ Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
 
 ### `[providers.<id>.healthcheck]`, `.headers`, `.usage-read`, `.capabilities`
 
-- `healthcheck.path` (absolute) is provider-owned metadata for install/setup
-  probes; runtime startup does not use it for admission.
+- `healthcheck.path` starts with `/`. Install and runtime reachability probes
+  append it to the configured HTTP endpoint path. For example, an endpoint of
+  `https://api.openai.com` with `healthcheck.path = "/v1/models"` probes
+  `https://api.openai.com/v1/models`. Runtime startup does not use this path for
+  admission.
 - `headers` injects fixed non-auth HTTP headers per request (e.g.
   OpenRouter's `HTTP-Referer`), on Keeper turns and exact-output slots alike;
   an exact request writes its own `Content-Type` and `Content-Length`. `authorization`, `x-api-key`, `api-key` and

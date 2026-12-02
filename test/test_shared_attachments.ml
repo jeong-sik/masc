@@ -315,6 +315,11 @@ let test_a_board_that_does_not_read_whole base_path =
   found "a post that lists it" chosen ~base_path on_post;
   found "a comment row that did load" chosen ~base_path on_comment;
   unreadable "nothing that loaded lists it" chosen ~base_path unlisted.id;
+  unreadable
+    "an id the store never held answers the same, so the status does not tell which files exist"
+    chosen
+    ~base_path
+    ("att_" ^ String.make 64 'a');
   refused
     "with no hearth chosen the Board is not searched"
     (config_of "[share]\nwiki_pages = [\"chosen-page\"]\n")
@@ -340,11 +345,15 @@ let test_a_chosen_page_that_does_not_read base_path =
   found "a post lists it" chosen ~base_path on_post
 ;;
 
-let test_with_nothing_chosen_nothing_is_read base_path =
+let test_the_store_is_read_only_for_what_a_chosen_record_points_at base_path =
   let meta = put ~base_path ~retention:Attachment_store.Durable "broken-metadata" in
   corrupt_metadata ~base_path meta;
   refused "nothing is chosen" Share_config.empty ~base_path meta.id;
-  unreadable "the metadata is read" chosen ~base_path meta.id
+  refused "nothing chosen points at it, so its metadata is not read" chosen ~base_path meta.id;
+  ignore
+    (post ~hearth:"open" ~visibility:Board.Public ~attachment_ids:[ meta.id ] "Open post"
+     : Board.post);
+  unreadable "a chosen post points at it, so its metadata is read" chosen ~base_path meta.id
 ;;
 
 let () =
@@ -377,9 +386,9 @@ let () =
             `Quick
             (with_base test_a_chosen_page_that_does_not_read)
         ; test_case
-            "with nothing chosen nothing is read"
+            "the store is read only for what a chosen record points at"
             `Quick
-            (with_base test_with_nothing_chosen_nothing_is_read)
+            (with_base test_the_store_is_read_only_for_what_a_chosen_record_points_at)
         ] )
     ]
 ;;

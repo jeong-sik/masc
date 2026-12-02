@@ -58,9 +58,9 @@ type absence =
   | Not_listed (* Everything that could point at it was read. *)
   | Not_all_read (* Something that did not read could point at it. *)
 
-(* The chosen post or comment that points at the attachment. With no hearth
+(* The chosen post or comment that lists the attachment [id]. With no hearth
    chosen no post is, so the Board is not searched. *)
-let board_attachment config (meta : Attachment_store.meta) =
+let board_record config ~id =
   match Share_config.board_hearths config with
   | [] -> Error Not_listed
   | _ :: _ ->
@@ -78,13 +78,9 @@ let board_attachment config (meta : Attachment_store.meta) =
        Board_dispatch.find_attachment_listing
          ~reader
          ~choose:(Shared_post.selected config)
-         ~attachment_id:meta.id
+         ~attachment_id:id
      with
-     | Ok listing ->
-       Option.to_result
-         ~none:Not_listed
-         (Option.bind (Option.bind listing record_of) (fun record ->
-            Shared_attachment.of_meta record meta))
+     | Ok listing -> Option.to_result ~none:Not_listed (Option.bind listing record_of)
      | Error error ->
        Log.Server.warn
          "shared attachments: the Board does not read whole: %s"
@@ -93,7 +89,7 @@ let board_attachment config (meta : Attachment_store.meta) =
 ;;
 
 (* The first chosen wiki page that embeds the attachment. *)
-let wiki_attachment config ~base_path meta =
+let wiki_record config ~base_path ~id ~sha256 =
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Server_shared_wiki_http.chosen_pages config ~base_path)
@@ -103,7 +99,9 @@ let wiki_attachment config ~base_path meta =
     Option.to_result
       ~none:(if unread then Not_all_read else Not_listed)
       (List.find_map
-         (fun page -> Shared_attachment.of_meta (Shared_attachment.Wiki_page page) meta)
+         (fun page ->
+            let record = Shared_attachment.Wiki_page page in
+            if Shared_attachment.points_at record ~id ~sha256 then Some record else None)
          readable)
 ;;
 
@@ -115,22 +113,32 @@ let nothing_chosen config =
   | _ :: _, _ | [], _ :: _ -> false
 ;;
 
-let find config ~base_path ~id =
-  let* sha256 =
-    Result.map_error (fun (_ : string) -> not_found) (Attachment_store.parse_id id)
-  in
-  let* () = if nothing_chosen config then Error not_found else Ok () in
-  let* meta = durable_meta ~base_path ~sha256 in
-  match board_attachment config meta with
-  | Ok shared -> Ok shared
+(* The chosen record that points at the attachment, from the Board and then
+   from the chosen wiki pages. The id decides, and the store is not asked, so
+   the answer and its cost do not depend on whether the store holds the
+   attachment. A record that was found answers even when something else did not
+   read; with none found, what did not read could point at it. *)
+let pointing_record config ~base_path ~id ~sha256 =
+  match board_record config ~id with
+  | Ok record -> Ok record
   | Error board ->
-    (match wiki_attachment config ~base_path meta with
-     | Ok shared -> Ok shared
+    (match wiki_record config ~base_path ~id ~sha256 with
+     | Ok record -> Ok record
      | Error wiki ->
        (match board, wiki with
         | Not_listed, Not_listed -> Error not_found
         | Not_all_read, (Not_listed | Not_all_read) | Not_listed, Not_all_read ->
           Error unavailable))
+;;
+
+let find config ~base_path ~id =
+  let* sha256 =
+    Result.map_error (fun (_ : string) -> not_found) (Attachment_store.parse_id id)
+  in
+  let* () = if nothing_chosen config then Error not_found else Ok () in
+  let* record = pointing_record config ~base_path ~id ~sha256 in
+  let* meta = durable_meta ~base_path ~sha256 in
+  Option.to_result ~none:not_found (Shared_attachment.of_meta record meta)
 ;;
 
 (* Routes. *)

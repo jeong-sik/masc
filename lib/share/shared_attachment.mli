@@ -14,9 +14,14 @@ type record =
 
 type t
 
+val points_at : record -> id:string -> sha256:string -> bool
+(** The one decision about pointing: a post or a comment points at the
+    attachment [id] ([att_<sha256>]) by that id in [attachment_ids], a wiki page
+    by [sha256] in [media_refs]. It reads no store, so a route asks it before it
+    reads the metadata of an attachment. *)
+
 val of_meta : record -> Attachment_store.meta -> t option
-(** [None] unless [record] points at the attachment of [meta] and [meta] is
-    [Durable]. A post or a comment points at it by its id in
-    [attachment_ids], a wiki page by its digest in [media_refs]. *)
+(** [None] unless [record] {!points_at} the attachment of [meta] and [meta] is
+    [Durable]. *)
 
 val meta : t -> Attachment_store.meta

@@ -2579,6 +2579,43 @@ let config_cmd =
     (Cmd.info "config" ~doc:"Write the workspace configuration.")
     [ config_set_cmd ]
 
+(* [masc share show]. The behaviour is in Masc_cli_share_show; this is the
+   argument table. *)
+let share_show_cmd =
+  Cmd.v
+    (Cmd.info
+       "show"
+       ~doc:"Show what the [share] table of runtime.toml would show."
+       ~man:
+         [ `S Manpage.s_description
+         ; `P
+             "Asks the server that holds the workspace what the [share] table of \
+              runtime.toml chooses, before an account server reads it. For each \
+              hearth it counts the public, unlisted and internal posts that are \
+              shown, with their comments and attachments; direct posts are counted \
+              and never shown. Each wiki page and artifact is reported as found, \
+              missing or unreadable."
+         ; `P
+             "The table is read from the file as it is now, so this works before \
+              the server restarts to use a new one, and the answer says when the \
+              server still holds another table. The command exits with 1 when a \
+              hearth shows nothing, a page or an artifact is missing or unreadable, \
+              or the table does not read. It needs a server that holds the \
+              workspace and the sign-in masc login keeps."
+         ])
+    Term.(
+      const (fun base_path port agent ->
+        let base_path = Env_config.normalize_masc_base_path_input base_path in
+        Masc_cli_share_show.run ~base_path ~port ~agent)
+      $ base_path
+      $ port
+      $ login_agent)
+
+let share_cmd =
+  Cmd.group
+    (Cmd.info "share" ~doc:"See what this installation shares with an account server.")
+    [ share_show_cmd ]
+
 (* A probe is a call of the operator. As a host tool it
    publishes its access after its own judgment, and the client starts only on
    an account that access allows (plan D2-5 for Claude Code, D2-6 for Codex). *)
@@ -3914,6 +3951,7 @@ let cmd =
     ; voice_local_setup_cmd
     ; web_search_setup_cmd
     ; config_cmd
+    ; share_cmd
     ; Masc_cli_model_catalog.runtime_model_list_cmd
     ; runtime_codex_models_cmd
     ; runtime_account_login_cmd

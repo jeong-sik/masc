@@ -3347,7 +3347,8 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             let status =
               if Model.is_zoomed_active model then
                 Option.bind (Work_store.schedule_history_for sc model.work) Observed.to_option
-                |> Option.fold ~none:sc.status ~some:(fun history -> history.request.status)
+                |> Option.fold ~none:sc.status
+                     ~some:(fun (history : Wire_work.schedule_history) -> history.request.status)
               else sc.status
             in
             let g, tok, lbl = schedule_badge status in

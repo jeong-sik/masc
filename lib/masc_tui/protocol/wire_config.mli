@@ -61,7 +61,7 @@ type provenance =
   | Prov_keeper
   | Prov_env_override
 
-type reload_scope =
+type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn
   | Restart_required
@@ -138,8 +138,6 @@ type field_entity_meta = {
   sub_group : string option;
 }
 
-val reload_scope_of_string : string -> reload_scope option
-val reload_scope_to_string : reload_scope -> string
 val decode_config_schema : Yojson.Safe.t -> (config_schema, string) result
 (** Strictly enforces secret redaction: any field marked [secret = true] or
     [type = "secret"] MUST carry a structured [{ kind = "secret_state"; ... }]

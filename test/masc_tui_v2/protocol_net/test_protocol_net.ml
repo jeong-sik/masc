@@ -1561,19 +1561,24 @@ let test_wire_config () =
   in
   Alcotest.(check bool) "set_string_array uses key 'value'" true
     (Wire_common.has_field (List.hd ops_list) "value");
-  let patch_resp =
-    expect_ok "patch response"
-      (Wire_config.decode_patch_response
-         (parse_json
-            {|{
+  let receipt =
+    parse_json
+      {|{
               "applied": false, "dry_run": true, "target": "keepers/wkbl-growth.toml",
               "changed": true, "before_sha256": "a19d4e7f", "new_sha256": "bbccdd",
               "snapshot_id": null, "reload_scope": "next_turn",
               "unified_diff": "--- a\n+++ b\n@@ -1,1 +1,1 @@\n-old\n+new",
               "diff_hunks": [{ "old_start": 1, "old_count": 1, "new_start": 1, "new_count": 1, "header": "@@ -1,1 +1,1 @@", "lines": ["-old", "+new"] }],
               "validation_warnings": []
-            }|}))
+            }|}
   in
+  let patch_resp = expect_ok "patch response" (Wire_config.decode_patch_response receipt) in
+  let fields = Yojson.Safe.Util.to_assoc receipt in
+  let unsupported =
+    `Assoc (("reload_scope", `String "live_applied") :: List.remove_assoc "reload_scope" fields)
+  in
+  ignore (expect_err "receipt cannot promise an unsupported reload scope"
+            (Wire_config.decode_patch_response unsupported) : string);
   Alcotest.(check int) "1 diff hunk" 1 (List.length patch_resp.diff_hunks);
   Alcotest.(check bool) "unified_diff non-empty" true (String.length patch_resp.unified_diff > 0)
 

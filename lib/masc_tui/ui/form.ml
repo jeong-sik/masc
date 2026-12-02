@@ -16,7 +16,7 @@ type provenance =
   | Prov_env of string
   | Prov_tui_pref
 
-type reload_scope =
+type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn
   | Restart_required
@@ -114,13 +114,7 @@ let equal_provenance a b =
     _ ->
       false
 
-let reload_scope_rank = function
-  | Hot_reload -> 0
-  | Next_turn -> 1
-  | Restart_required -> 2
-
-let equal_reload_scope a b =
-  Int.equal (reload_scope_rank a) (reload_scope_rank b)
+let equal_reload_scope (a : reload_scope) b = a = b
 
 let equal_field_value a b =
   match (a, b) with

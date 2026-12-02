@@ -533,23 +533,12 @@ let provenance_to_string = function
   | Prov_env_override -> "env_override"
 ;;
 
-type reload_scope =
+type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn
   | Restart_required
 
-let reload_scope_to_string = function
-  | Hot_reload -> "hot_reload"
-  | Next_turn -> "next_turn"
-  | Restart_required -> "restart_required"
-;;
-
-let max_reload_scope a b =
-  match a, b with
-  | Restart_required, _ | _, Restart_required -> Restart_required
-  | Next_turn, _ | _, Next_turn -> Next_turn
-  | Hot_reload, Hot_reload -> Hot_reload
-;;
+let reload_scope_to_string = Shared_types.Config_reload_scope.to_string
 
 let reload_scope_of_registry = function
   | Registry.Next_turn -> Next_turn
@@ -2632,7 +2621,7 @@ let reload_scope_for_ops ?known_provider_ids ~target ops =
             | "name" -> Restart_required
             | _ -> Next_turn)
        in
-       max_reload_scope acc step)
+       Shared_types.Config_reload_scope.combine acc step)
     Hot_reload
     ops
 ;;

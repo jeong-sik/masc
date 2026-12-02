@@ -492,16 +492,6 @@ let form_provenance_of_wire ~target ~env = function
   | Wire_config.Prov_env_override ->
       Form.Prov_env (match env with Some e -> e | None -> "ENV")
 
-let form_reload_of_wire = function
-  | Wire_config.Hot_reload -> Form.Hot_reload
-  | Wire_config.Next_turn -> Form.Next_turn
-  | Wire_config.Restart_required -> Form.Restart_required
-
-let reload_token_of_form = function
-  | Form.Hot_reload -> Theme.Status_ok
-  | Form.Next_turn -> Theme.Status_active
-  | Form.Restart_required -> Theme.Status_attention
-
 let summarize_structured_json ~lang : Yojson.Safe.t -> string = function
   | `Assoc kvs -> Say.resolve lang (Say.Common.keys_summary (List.length kvs))
   | `List xs -> Say.resolve lang (Say.Common.items_summary (List.length xs))
@@ -782,7 +772,7 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
     Form.make_field ~key:f.full_key ~label:leaf_label
       ?help:(Option.map Say.literal f.description)
       ~provenance
-      ~reload_scope:(form_reload_of_wire f.reload_scope)
+      ~reload_scope:f.reload_scope
       ~validators ~read_only:(not f.writable || f.secret) initial
   in
   let updated = { base with value } in
@@ -993,7 +983,7 @@ let grouped_exception_chip ~lang ~(theme : Theme.t) ~bg
               Some
                 ( Say.resolve lang (Form.reload_scope_label f.reload_scope),
                   Typography.status ~bg theme
-                    (reload_token_of_form f.reload_scope) )
+                    (Form.reload_scope_token f.reload_scope) )
             else None)
 
 let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
@@ -1062,7 +1052,7 @@ let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
           (Cell_grid.put_text ~clip:row1 grid ~x:!cx ~y:(rect.y + 1)
              ~style:
                (Typography.status ~bg:bg_hdr theme
-                  (reload_token_of_form hdr.reload_scope))
+                  (Form.reload_scope_token hdr.reload_scope))
              scope_s)
       end
     end;
@@ -1699,7 +1689,7 @@ let render_dry_run_pane ?(scroll = 0) grid ~(rect : Rect.t) ~(theme : Theme.t)
     | Config_store.Dry_run_ready resp ->
         let rel =
           Say.resolve lang
-            (Form.reload_scope_label (form_reload_of_wire resp.reload_scope))
+            (Form.reload_scope_label resp.reload_scope)
         in
         put (Typography.status ~bg ~bold:true theme Theme.Status_ok)
           (Say.resolve lang
@@ -1861,7 +1851,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
           in
           let rel =
             Say.resolve lang
-              (Form.reload_scope_label (form_reload_of_wire resp.reload_scope))
+              (Form.reload_scope_label resp.reload_scope)
           in
           Some
             ( Typography.status ~bg ~bold:true theme Theme.Status_ok,
@@ -1937,7 +1927,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
             canonical_prefix = Some sec.subtitle;
             provenance =
               section_base_provenance ~target:model.config.target sec;
-            reload_scope = form_reload_of_wire sec.reload_scope;
+            reload_scope = sec.reload_scope;
           }
       | None ->
           if Nav.equal_settings_tab model.config.active_tab Nav.Settings_general_ui

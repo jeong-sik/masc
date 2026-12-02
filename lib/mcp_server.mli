@@ -206,6 +206,15 @@ val workspace_scope_replaced : workspace_scope -> unit Eio.Promise.t
     notification are separate steps. A stream must bind and validate its own
     scope evidence across publication and consumption. *)
 
+val remember_model_metrics_24h_deadline : workspace_scope -> at:float -> unit
+(** Carry a served REST window's next expiry for this epoch, independently of
+    metric cursor caching and bucket size. *)
+
+val settle_model_metrics_24h_deadlines :
+  workspace_scope -> now:float -> previous_warmer_deadline:float option -> bool
+(** After a successful warmer sample at [now], consume a crossed REST deadline
+    or prior warmer deadline and return whether to publish one notice. *)
+
 val workspace_config : server_state -> Workspace.config
 (** Current workspace configuration. *)
 

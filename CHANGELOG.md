@@ -7,6 +7,7 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 
 - Wire `pruneSchedules` into the Work Schedules tab with Admin capability and shared-source gating, replace single-user-only phrasing with host/capability copy, and remove the unused `dashboard.ts` barrel plus 11 dead dashboard API modules tracked in #56181 (#56360).
 - Mount an on-demand Pulse Server Observability Diagnostics disclosure for the 5 bridged bootstrap/execution/telemetry surfaces, remove the remaining 6 unreached #56181 dashboard API modules together with their 6 uncalled HTTP routes, and clear all #56181 entries from `check-unreached-modules.mjs` (#56361).
+- Delegate shared pending-turn labels in `Drafts.tx_state_label` to `Masc_tui_ui.Composer.pending_tx_label` as the single source of truth (#56396).
 
 ### Fixed
 
@@ -23,6 +24,10 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - Dashboard builds, linting and tests install patched dependency versions for the open dashboard lockfile security advisories (#56424).
 - Prepare the Keeper sandbox image and enable real Docker execution on `minimal=true` targeted `Test` workflow runs when any requested suite requires the sandbox image, while keeping non-sandbox minimal runs Docker-free (#56383).
 - Draft imports and exports report actionable failure categories while keeping storage paths and renderer diagnostics private (#56443).
+- Remove dead top-level `masc.KEEPER_ATTACHMENT` and `masc.KEEPER_MEDIA_DELTA` `type` branches from the TUI chat stream decoder (canonical AG-UI `CUSTOM` envelopes remain supported) and clarify the `#55822` upgrade note so operators refresh pre-upgrade Dashboard tabs (#56397).
+- Inspect the active uncached jumped Board post and its thread comments' raster images when pressing `[M]` in Knowledge > Board instead of falling back to the feed list selection (#56398).
+- TUI config schema와 per-field group metadata를 하나의 응답(Reply_config_schema)으로 원자적 적용해, 같은 target의 두 번째 응답에서 사라진 그룹이 복원되거나 늦은 다른 target 응답이 현재 선택을 덮는 문제를 해결 (#56427, #53658).
+- The glossary Lane entry now matches `Standalone_lane.t`: the closed type has seven constructors, not six. `Workspace_memory_curator` (added by #54088) is listed, with its `None` `lane_of_standalone` mapping and the `keeps_run_records` = false note shared with `Librarian_memory` (#56453).
 
 ### Added
 

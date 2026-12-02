@@ -1,5 +1,6 @@
 import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
+import { isStringArray } from '../../lib/type-guards'
 /**
  * Work Workspace (`2 Work`) — Shared Props, Closed-Sum Wire Types, Decoders & Safe Formatters.
  *
@@ -807,16 +808,57 @@ export function decodeGoalConfirmation(
   })
 }
 
+export type VerificationLines =
+  | { readonly kind: 'reported'; readonly lines: readonly string[] }
+  | { readonly kind: 'unreported' }
+  | { readonly kind: 'unavailable'; readonly reason: string | null }
+
+function decodeVerificationLines(raw: unknown, error?: unknown, aggregateError?: string | null): VerificationLines {
+  if (error != null) return { kind: 'unavailable', reason: asNonEmptyString(error) }
+  if (raw == null) return { kind: 'unreported' }
+  if (!isStringArray(raw)) {
+    return { kind: 'unavailable', reason: '목록의 형식이 잘못되었습니다.' }
+  }
+  // Earlier servers reported one error for both lists and returned [] for a failed read.
+  if (raw.length === 0 && error === undefined && aggregateError) return { kind: 'unavailable', reason: null }
+  return { kind: 'reported', lines: raw }
+}
+
 export interface VerificationRequestItem {
   readonly requestId: string
   readonly taskId: string
   readonly taskTitle: string
   readonly submittedBy: string
   readonly createdAt: string | number | null
-  readonly completionContract: readonly string[]
-  readonly submittedEvidence: readonly string[]
+  readonly completionContract: VerificationLines
+  readonly requiredArtifacts: VerificationLines
+  readonly submittedEvidence: VerificationLines
+  readonly evidenceProjectionError: string | null
   readonly reviewState: string | null
   readonly reviewDetail: string | null
+}
+
+export function decodeVerificationRequestItem(raw: unknown): VerificationRequestItem | null {
+  if (!isRecord(raw)) return null
+  const requestId = asNonEmptyString(raw.request_id)
+  const taskId = asNonEmptyString(raw.task_id)
+  if (!requestId || !taskId) return null
+  const review = isRecord(raw.review_observation) ? raw.review_observation : null
+  const aggregateError = asNonEmptyString(raw.evidence_projection_error)
+  return {
+    requestId,
+    taskId,
+    taskTitle: asString(raw.task_title, taskId),
+    submittedBy: asString(raw.submitted_by, 'unknown'),
+    createdAt: typeof raw.created_at === 'string' || typeof raw.created_at === 'number' ? raw.created_at : null,
+    completionContract: decodeVerificationLines(raw.completion_contract),
+    requiredArtifacts: decodeVerificationLines(raw.required_artifacts, raw.required_artifacts_error, aggregateError),
+    submittedEvidence: decodeVerificationLines(raw.submitted_evidence, raw.submitted_evidence_error, aggregateError),
+    evidenceProjectionError: raw.required_artifacts_error === undefined || raw.submitted_evidence_error === undefined
+      ? aggregateError : null,
+    reviewState: review ? asNonEmptyString(review.state) : null,
+    reviewDetail: review ? asNonEmptyString(review.detail) : null,
+  }
 }
 
 // ── 2. Tasks & Schedules Closed-Sum Types & Reconciled Counters ───────────

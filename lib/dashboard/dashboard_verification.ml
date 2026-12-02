@@ -219,6 +219,8 @@ let request_to_json (req : V.verification_request) : Yojson.Safe.t =
      `List (List.map (fun s -> `String s) required_artifacts));
     ("submitted_evidence",
      `List (List.map (fun s -> `String s) submitted_evidence));
+    ("required_artifacts_error", Json_util.string_opt_to_json required_artifacts_error);
+    ("submitted_evidence_error", Json_util.string_opt_to_json submitted_evidence_error);
     ("evidence_projection_error",
      Json_util.string_opt_to_json evidence_projection_error);
   ]

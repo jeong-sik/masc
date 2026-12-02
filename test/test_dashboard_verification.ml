@@ -367,11 +367,11 @@ let test_requests_json_carries_the_task_title () =
    and a kind this module never writes. The first two must project; the third
    must fail the whole array rather than silently drop one item. *)
 let test_requests_json_snapshot_projection_edges () =
-  let row_for ~task_id items =
+  let row_for ?(required_artifacts = `List []) ~task_id items =
     with_temp_base_path (fun base_path ->
       let output =
         `Assoc [
-          ("required_artifacts", `List []);
+          ("required_artifacts", required_artifacts);
           ("submitted_evidence", `List items);
         ]
       in
@@ -395,6 +395,13 @@ let test_requests_json_snapshot_projection_edges () =
   let empty = row_for ~task_id:"task-empty-evidence" [] in
   Alcotest.(check (list string)) "empty snapshot projects empty" [] (evidence empty);
   Alcotest.(check (option string)) "empty snapshot is not an error" None (error empty);
+  let partial = row_for ~required_artifacts:(`Int 7) ~task_id:"task-partial" [] in
+  Alcotest.(check string) "the required artifacts carry their own read failure"
+    "malformed current-schema field \"required_artifacts\": expected an array of strings"
+    (Yojson.Safe.Util.to_string (member "required_artifacts_error" partial));
+  Alcotest.(check bool) "the empty submission evidence has an explicit successful read"
+    true (List.assoc_opt "submitted_evidence_error" (Yojson.Safe.Util.to_assoc partial) = Some `Null);
+  Alcotest.(check (list string)) "the confirmed empty list remains available" [] (evidence partial);
   let no_ref =
     row_for ~task_id:"task-invalid-reference"
       [ `Assoc [
@@ -431,7 +438,11 @@ let test_requests_json_snapshot_projection_edges () =
   Alcotest.(check bool)
     "artifact missing payload metadata fails the array"
     true
-    (error artifact_without_payload <> None)
+    (error artifact_without_payload <> None);
+  Alcotest.(check bool) "the failure belongs only to the submitted evidence"
+    true (List.assoc_opt "required_artifacts_error" (Yojson.Safe.Util.to_assoc artifact_without_payload) = Some `Null
+          && member "submitted_evidence_error" artifact_without_payload
+             = member "evidence_projection_error" artifact_without_payload)
 
 let test_requests_json_surfaces_evidence_projection_error () =
   with_temp_base_path (fun base_path ->

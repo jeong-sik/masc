@@ -134,6 +134,29 @@
   color: var(--fg-2);
 }
 
+.wk-verification-submission {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-13);
+}
+
+.wk-verification-submission dt {
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.wk-verification-submission dd,
+.wk-verification-submission ul {
+  margin: 0;
+}
+
+.wk-verification-submission ul {
+  padding-inline-start: 1.25em;
+}
+
 .wk-caption-inline {
   margin-left: var(--sp-2);
   font-size: var(--fs-12);

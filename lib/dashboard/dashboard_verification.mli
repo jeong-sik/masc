@@ -57,6 +57,9 @@ val requests_json :
 (** Defaults to [All_requests] at [offset] 0, which is what callers predating
     the view parameter asked for. Carries [total], [offset], [returned] and
     [truncated] so a reader can page without deriving the boundary.
+    Each row carries [required_artifacts_error] and [submitted_evidence_error].
+    A null error means the corresponding list was read, including a known
+    empty list. A string explains why that field could not be projected.
 
     Paging is by offset into a newest-first list, so a submission that lands
     between two page reads shifts every later row down by one and the reader

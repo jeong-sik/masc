@@ -134,6 +134,7 @@ type usage_read_shape =
   | Zai_quota_limit
   | Kimi_coding_usages
   | Ollama_balance
+  | Deepseek_balance
 [@@deriving show, eq]
 
 val all_usage_read_shapes : usage_read_shape list

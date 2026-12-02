@@ -39,6 +39,7 @@ module Source_map = Map.Make (struct
       | Ollama_balance_read -> 7
       | Antigravity_usage_read -> 8
       | Muse_usage_read -> 9
+      | Deepseek_balance_read -> 10
     let compare a b = Int.compare (source_rank a) (source_rank b)
   end)
 
@@ -46,17 +47,22 @@ type t =
   { windows : recorded Window_map.t
   ; snapshots : float Source_map.t
   ; retracted_at : float Source_map.t
+  ; claude_overage_order : float Window_map.t
   }
+
+type apply_result = No_change | Ordering_only | Accepted of report
 
 let empty =
   { windows = Window_map.empty
   ; snapshots = Source_map.empty
   ; retracted_at = Source_map.empty
+  ; claude_overage_order = Window_map.empty
   }
 
 let report_shape = function
   | Openrouter_key_read | Openrouter_credits_read | Zai_quota_limit_read | Kimi_coding_usages_read
-  | Ollama_balance_read | Antigravity_usage_read | Muse_usage_read -> Complete_snapshot
+  | Ollama_balance_read | Deepseek_balance_read | Antigravity_usage_read | Muse_usage_read ->
+    Complete_snapshot
   | Claude_code_rate_limit_event | Codex_account_rate_limits_updated
   | Codex_account_rate_limits_read -> Sparse_update
 ;;
@@ -66,13 +72,14 @@ let key (window : window) = window.limit_id, window.kind
 let is_retraction (window : window) =
   match window.utilization with
   | Credit_retracted -> true
-  | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited -> false
+  | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited | Credit_overage _ ->
+    false
 ;;
 
 let is_codex_source = function
   | Codex_account_rate_limits_updated | Codex_account_rate_limits_read -> true
   | Claude_code_rate_limit_event | Openrouter_key_read | Openrouter_credits_read
-  | Zai_quota_limit_read | Kimi_coding_usages_read | Ollama_balance_read
+  | Zai_quota_limit_read | Kimi_coding_usages_read | Ollama_balance_read | Deepseek_balance_read
   | Antigravity_usage_read | Muse_usage_read -> false
 ;;
 
@@ -80,41 +87,81 @@ let same_retraction_scope source held_source =
   source = held_source || (is_codex_source source && is_codex_source held_source)
 ;;
 
+let remember_claude_overage_order ~observed_at windows observations =
+  let order =
+    List.fold_left
+      (fun order window ->
+        let key = key window in
+        match Window_map.find_opt key order with
+        | Some at when Float.compare at observed_at >= 0 -> order
+        | Some _ | None -> Window_map.add key observed_at order)
+      observations.claude_overage_order
+      windows
+  in
+  if order == observations.claude_overage_order then observations, No_change
+  else { observations with claude_overage_order = order }, Ordering_only
+;;
+
+let precedes_claude_overage_rejection ~observed_at source (window : window) observations =
+  source = Claude_code_rate_limit_event
+  && (match window.utilization with
+      | Credit_overage _ ->
+        Option.exists (fun at -> Float.compare at observed_at >= 0)
+          (Window_map.find_opt (key window) observations.claude_overage_order)
+      | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited
+      | Credit_retracted -> false)
+;;
+
 let apply_report ~observed_at (report : report) observations =
   let shape = report_shape report.source in
   match shape, report.windows with
-  | Sparse_update, [] -> observations, None
+  | Sparse_update, [] -> observations, No_change
   | (Complete_snapshot | Sparse_update), reported_windows ->
     (match Source_map.find_opt report.source observations.snapshots with
-     | Some at when at >= observed_at -> observations, None
+     | Some at when at >= observed_at -> observations, No_change
      | Some _ | None ->
-       let observations =
+       let order_only, observations =
          match shape with
          | Sparse_update ->
            let retractions = List.filter is_retraction reported_windows in
-           let windows =
-             Window_map.filter
-               (fun held_key (held : recorded) ->
-                 not
-                   (same_retraction_scope report.source held.source
-                    && held.observed_at < observed_at
-                    && List.exists
-                         (fun window -> Window_key.compare held_key (key window) = 0)
-                         retractions))
+           let windows, removed_any =
+             Window_map.fold
+               (fun held_key (held : recorded) (acc, removed) ->
+                 let retracted =
+                   same_retraction_scope report.source held.source
+                   && held.observed_at < observed_at
+                   && List.exists
+                        (fun window -> Window_key.compare held_key (key window) = 0)
+                        retractions
+                 in
+                 if retracted
+                 then acc, (removed || not (is_retraction held.window))
+                 else Window_map.add held_key held acc, removed)
                observations.windows
+               (Window_map.empty, false)
            in
-           let retracted_at =
-             if retractions = []
-             then observations.retracted_at
-             else (
-               let next_at =
-                 match Source_map.find_opt report.source observations.retracted_at with
-                 | Some prev when Float.compare prev observed_at >= 0 -> prev
-                 | Some _ | None -> observed_at
-               in
-               Source_map.add report.source next_at observations.retracted_at)
-           in
-           { observations with windows; retracted_at }
+           (* A first Claude rejection records only event ordering. A first
+              Codex credit retraction is a durable observation. *)
+           if report.source = Claude_code_rate_limit_event
+              && not removed_any
+              && List.for_all is_retraction reported_windows
+           then true, observations
+           else (
+             let record_retraction =
+               removed_any || (retractions <> [] && is_codex_source report.source)
+             in
+             let retracted_at =
+               if not record_retraction
+               then observations.retracted_at
+               else (
+                 let next_at =
+                   match Source_map.find_opt report.source observations.retracted_at with
+                   | Some prev when Float.compare prev observed_at >= 0 -> prev
+                   | Some _ | None -> observed_at
+                 in
+                 Source_map.add report.source next_at observations.retracted_at)
+             in
+             false, { observations with windows; retracted_at })
          | Complete_snapshot ->
            let windows =
              Window_map.filter
@@ -128,32 +175,38 @@ let apply_report ~observed_at (report : report) observations =
                             reported_windows)))
                observations.windows
            in
-           { observations with
-             windows
-           ; snapshots = Source_map.add report.source observed_at observations.snapshots
-           }
+           ( false
+           , { observations with
+               windows
+             ; snapshots = Source_map.add report.source observed_at observations.snapshots
+             } )
        in
-       (* Fold in wire order so a duplicate observes the first occurrence's
-          timestamp and is refused like any other equal-time update. *)
-       let windows, accepted_rev =
-         List.fold_left
-           (fun (windows, accepted) window ->
-             let key = key window in
-             match Window_map.find_opt key windows with
-             | Some held when Float.compare held.observed_at observed_at >= 0 ->
-               windows, accepted
-             | Some _ | None ->
-               ( Window_map.add key { window; source = report.source; observed_at } windows
-               , window :: accepted ))
-           (observations.windows, [])
-           reported_windows
-       in
-       let accepted =
-         match shape, List.rev accepted_rev with
-         | Sparse_update, [] -> None
-         | (Complete_snapshot | Sparse_update), windows -> Some { report with windows }
-       in
-       { observations with windows }, accepted)
+       if order_only
+       then remember_claude_overage_order ~observed_at reported_windows observations
+       else (
+         (* Fold in wire order so a duplicate observes the first occurrence's
+            timestamp and is refused like any other equal-time update. *)
+         let windows, accepted_rev =
+           List.fold_left
+             (fun (windows, accepted) window ->
+               let key = key window in
+               if precedes_claude_overage_rejection ~observed_at report.source window observations
+               then windows, accepted
+               else match Window_map.find_opt key windows with
+               | Some held when Float.compare held.observed_at observed_at >= 0 ->
+                 windows, accepted
+               | Some _ | None ->
+                 ( Window_map.add key { window; source = report.source; observed_at } windows
+                 , window :: accepted ))
+             (observations.windows, [])
+             reported_windows
+         in
+         let accepted =
+           match shape, List.rev accepted_rev with
+           | Sparse_update, [] -> No_change
+           | (Complete_snapshot | Sparse_update), windows -> Accepted { report with windows }
+         in
+         { observations with windows }, accepted))
 ;;
 
 let recorded_windows observations =

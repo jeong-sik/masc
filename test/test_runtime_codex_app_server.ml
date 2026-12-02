@@ -2206,7 +2206,8 @@ let test_rate_limits_read_without_turn () =
                  | Duration_minutes m -> string_of_int (Runtime_provider_usage_window.Positive_minutes.to_int m) | Provider_label l -> l)
               , (match w.utilization with
                  | Percent p -> p
-                 | Fraction _ | Usd _ | Credit_balance _ | Credit_unlimited | Credit_retracted -> -1) ))
+                 | Fraction _ | Usd _ | Credit_balance _ | Credit_unlimited | Credit_overage _
+                 | Credit_retracted -> -1) ))
             report.windows
         in
         check (list (triple string string int)) "every bucket, keyed"

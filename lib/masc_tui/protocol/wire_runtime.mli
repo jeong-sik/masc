@@ -127,6 +127,7 @@ type usage_utilization =
       remaining : float;
     }
   | Util_credit_unlimited
+  | Util_credit_overage of { in_use : bool }
   | Util_credit_retracted
 
 type usage_window = {
@@ -163,10 +164,11 @@ type provider_usage_windows = {
 
 val classify_account_cost_state : account_usage_state -> Format_val.cost_state
 (** Classify account billing/quota state strictly into {!Format_val.cost_state}:
-    - Subscription window ([Util_fraction]/[Util_percent]/[Util_credit_unlimited])
-      maps to [Subscription_zero] (["$0 Sub"]).
-    - API credit balance with [remaining <= 0.0] maps to [Exhausted_zero]
-      (["$0 Exhausted"]); positive remaining maps to [Amount remaining].
+    - Subscription window ([Util_fraction]/[Util_percent]/[Util_credit_unlimited]/
+      [Util_credit_overage]) maps to [Subscription_zero] (["$0 Sub"]).
+    - Positive API credit balance wins over zero-balance rows in other currencies
+      (e.g. DeepSeek multi-currency) and maps to [Amount remaining]; all-zero
+      balances with no active subscription map to [Exhausted_zero] (["$0 Exhausted"]).
     - [Util_usd] maps to [Amount used] (or [Exhausted_zero] if [limit = Some l]
       and [used >= l]).
     - [Account_not_reported_since_start] / [Account_reported_no_windows] /

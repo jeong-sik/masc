@@ -1295,7 +1295,8 @@ let max_subscription_pct (acc : Wire_runtime.account_usage) =
             match w.utilization with
             | Wire_runtime.Util_fraction f -> f *. 100.0
             | Wire_runtime.Util_percent p -> Float.of_int p
-            | Wire_runtime.Util_credit_unlimited -> 0.0
+            | Wire_runtime.Util_credit_unlimited
+            | Wire_runtime.Util_credit_overage _ -> 0.0
             | Wire_runtime.Util_usd _
             | Wire_runtime.Util_credit_balance _
             | Wire_runtime.Util_credit_retracted ->
@@ -1326,6 +1327,7 @@ let credit_remaining_ratio (acc : Wire_runtime.account_usage) =
           | Wire_runtime.Util_fraction _
           | Wire_runtime.Util_percent _
           | Wire_runtime.Util_credit_unlimited
+          | Wire_runtime.Util_credit_overage _
           | Wire_runtime.Util_credit_retracted ->
               None)
         windows
@@ -2339,7 +2341,8 @@ let subscription_window_count t =
                 match w.utilization with
                 | Wire_runtime.Util_fraction _
                 | Wire_runtime.Util_percent _
-                | Wire_runtime.Util_credit_unlimited ->
+                | Wire_runtime.Util_credit_unlimited
+                | Wire_runtime.Util_credit_overage _ ->
                     n + 1
                 | Wire_runtime.Util_usd _
                 | Wire_runtime.Util_credit_balance _

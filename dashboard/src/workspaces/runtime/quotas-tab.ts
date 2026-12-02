@@ -142,6 +142,7 @@ export function buildUsageHistoryChartData(
         }
         break
       case 'credit_unlimited':
+      case 'credit_overage':
         break
     }
 
@@ -232,6 +233,8 @@ function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
       return `${u.remaining.toFixed(2)} ${u.currency}`
     case 'credit_unlimited':
       return '무제한 구독'
+    case 'credit_overage':
+      return u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성'
   }
 }
 
@@ -1413,6 +1416,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
                     barPct = u.limit && u.limit > 0 ? Math.min(100, (u.value / u.limit) * 100) : 0
                   } else if (u.unit === 'credit_unlimited') {
                     labelVal = '무제한 구독'
+                  } else if (u.unit === 'credit_overage') {
+                    labelVal = u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성'
                   }
                   const fillColor = barPct >= 95
                     ? 'var(--err)'

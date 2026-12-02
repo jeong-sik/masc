@@ -1,13 +1,286 @@
-(** Server_refusal — the body a refused HTTP request answers with.
+(** Server_refusal — the closed typed HTTP refusal & error-code registry.
 
-    [{"error": sentence}], with ["code": code] when a client branches on the
-    refusal, then any fields that route adds. [error] is always the sentence a
-    person reads: the TUI shows it after the status
-    ([Tui_decode.http_status_error]) and the dashboard prints it. A client that
-    acts on a refusal reads [code], never the sentence. *)
+    Every wire body has the shape [{"error": sentence}], with ["code": code]
+    when a client branches on the refusal, followed by any extra route fields.
+    [error] is always the sentence a person reads: the TUI shows it after the
+    status ([Tui_decode.http_status_error]) and the dashboard prints it. A
+    client that acts on a refusal reads [code], never the sentence.
+
+    All wire [code] strings are defined in the closed {!Code} catalog with no
+    free-form string escape hatch so dashboard/TUI contracts cannot silently
+    drift. *)
+
+module Code : sig
+  type workspace =
+    | Invalid_workspace_precondition
+    | Workspace_precondition_failed
+    | Workspace_mismatch
+    | Server_booting
+    | Invalid_workspace_file_save
+    | Workspace_unavailable
+    | Invalid_path
+    | Workspace_file_changed
+    | Workspace_file_too_large
+    | Workspace_file_unavailable
+    | Workspace_file_read_failed
+    | Workspace_file_save_unavailable
+    | Workspace_file_save_uncertain
+    | Workspace_file_save_failed
+
+  type artifact =
+    | Invalid_artifact_request
+    | Artifact_not_found
+    | Artifact_revision_conflict
+    | Artifact_unavailable
+    | Artifact_commit_uncertain
+    | Invalid_artifact_share
+    | Artifact_share_operation_reused
+    | Artifact_share_unavailable
+    | Artifact_share_commit_uncertain
+    | Invalid_artifact_check
+    | Artifact_check_conflict
+    | Artifact_check_unavailable
+    | Artifact_check_commit_uncertain
+    | Shared_artifacts_unavailable
+    | Share_config_invalid
+
+  type draft =
+    | Invalid_draft_open
+    | Invalid_draft_read
+    | Invalid_draft_save
+    | Invalid_draft_discussion
+    | Invalid_draft_publish
+    | Invalid_draft_export
+    | Invalid_draft_import
+    | Html_publication
+    | Publication_moved
+    | Unsupported_markdown
+    | Invalid_markdown_body
+    | Draft_not_found
+    | Draft_route_not_found
+    | Draft_generation_changed
+    | Draft_discussion_conflict
+    | Draft_anchor_unavailable
+    | Draft_unavailable
+    | Draft_commit_uncertain
+    | Base_uncertain
+    | No_table
+    | Unsupported_hwpx_export
+    | Unsupported_import_format
+    | Attachment_not_found
+    | Empty_document
+    | Document_refused
+    | Image_missing
+    | Renderer_unavailable
+
+  type play =
+    | Name_taken
+    | Keepers_unreadable
+    | Not_saved
+    | Credentials_unreadable
+    | Invalid_credential_expiry
+    | No_such_invite
+    | Release_failed
+    | Not_an_invite
+    | Not_deleted
+    | Credential_unreadable
+    | Credential_identity_mismatch
+    | Machine_unavailable
+    | Credential_changed
+    | Not_a_seat
+    | Participation_unavailable
+    | No_machine
+    | Encode_failed
+    | Capture_failed
+    | Screen_failed
+    | Layout_invalid
+    | No_layout
+    | Program_changed
+    | Unbound
+    | Guide_unrendered
+    | Skill_not_found
+    | Skills_unpublished
+    | Skills_not_configured
+    | Skills_source_unavailable
+    | Skills_unreadable
+    | References_unreadable
+    | Reference_too_large
+    | Reference_unreadable
+    | Invalid_play_observation
+    | Play_bearer_required
+    | Invalid_play_credential
+    | Invalid_room_request
+    | Room_message_conflict
+    | Room_unavailable
+
+  type repository =
+    | Repository_catalog_unavailable
+    | Repository_not_found
+    | Repository_ambiguous
+    | Repository_has_no_codebase
+    | Repository_unknown
+    | Repository_missing
+
+  type lane_addon =
+    | Machine_observation_unavailable
+
+  type ide =
+    | Invalid_codebase
+    | Missing_ide_scope
+    | Invalid_file_path
+    | Tool_activity_unavailable
+    | Invalid_ask
+    | Ask_store_unavailable
+    | Lsp_process_manager_unavailable
+    | Keeper_unknown
+    | Playground_missing
+
+  type attachment =
+    | Attachment_unreadable
+    | Document_renderer_unavailable
+    | Empty_upload
+    | Forbidden_ephemeral_scope
+    | Invalid_id
+    | Invalid_max_px
+    | Invalid_multipart
+    | Invalid_page_number
+    | Invalid_query
+    | Missing_id
+    | Not_a_document
+    | Not_an_image
+    | Page_out_of_range
+    | Payload_too_large
+    | Pdf_text_not_served
+    | Transform_failed
+    | Truncated_upload
+    | Upload_read_failed
+
+  type hitl =
+    | Approval_not_found
+    | Journal_corrupt
+    | Journal_unavailable
+    | Queue_unavailable
+    | Rearmed_start_blocked
+    | Status_conflict
+
+  type memory_cleanup =
+    | Duplicate_source_reference
+    | Empty_source_references
+    | Invalid_expected_snapshot_sha256
+    | Invalid_keeper_name
+    | Invalid_source_reference
+    | Source_reference_not_current
+    | Working_context_not_found
+    | Working_context_store_unavailable
+
+  type key_account =
+    | Account_call_running
+    | Configuration_unavailable
+    | Files_not_reached
+    | Home_not_removed
+    | Integration_takes_no_key
+    | Key_not_removed
+    | Key_not_stored
+    | Not_a_key_account
+    | Not_a_key
+    | Registration_not_recorded
+    | Registration_refused
+    | Removal_left
+    | Removal_not_recorded
+    | Removal_refused
+    | Replacement_not_recorded
+    | Replacement_refused
+    | Unknown_account
+    | Unknown_integration
+
+  type shared_board =
+    | Shared_board_unavailable
+    | Invalid_board_comment_page
+
+  type t =
+    | Invalid_request
+    | Invalid_json
+    | Not_found
+    | Conflict
+    | Not_ready
+    | Validation_error
+    | Service_unavailable
+    | Internal_error
+    | Keeper_boot_phase_conflict
+    | Auth of Masc_domain.Auth_error_code.t
+    | Workspace of workspace
+    | Artifact of artifact
+    | Draft of draft
+    | Play of play
+    | Repository of repository
+    | Lane_addon of lane_addon
+    | Ide of ide
+    | Attachment of attachment
+    | Hitl of hitl
+    | Memory_cleanup of memory_cleanup
+    | Key_account of key_account
+    | Shared_board of shared_board
+
+  val to_string : t -> string
+  (** Stable lowercase snake_case wire string consumed by Dashboard and TUI. *)
+
+  val default_status : t -> Httpun.Status.t
+  (** Default HTTP error status for this refusal code. Callers may override
+      with [~status] on {!make} when a specific route uses a different status. *)
+
+  val all : t list
+  (** Every registered refusal code, guaranteed unique on {!to_string}. *)
+end
+
+type t =
+  { status : Httpun.Status.t
+  ; code : Code.t option
+  ; message : string
+  ; fields : (string * Yojson.Safe.t) list
+  }
+
+val make :
+  ?status:Httpun.Status.t ->
+  ?fields:(string * Yojson.Safe.t) list ->
+  Code.t ->
+  string ->
+  t
+(** Build a coded HTTP refusal. Uses {!Code.default_status} when [status] is
+    omitted. *)
+
+val message_only :
+  status:Httpun.Status.t ->
+  ?fields:(string * Yojson.Safe.t) list ->
+  string ->
+  t
+(** Build a refusal without a ["code"] wire field, preserving routes whose JSON
+    contract is [{"error": ...}] (plus any optional [fields]). *)
+
+val of_masc_error : Masc_domain.masc_error -> t
+(** Project a typed {!Masc_domain.masc_error} onto an HTTP refusal whose status
+    matches {!Masc_domain.code} and whose [fields] surface structured
+    diagnostics (such as [field], [store], or [key]/[attempts]) when present. *)
+
+val of_decode_error : ?code:Code.t -> Json_decode_fields.decode_error -> t
+(** Project a structured {!Json_decode_fields.decode_error} onto a 400 refusal.
+    Defaults to {!Code.Invalid_json} for syntax errors and
+    {!Code.Invalid_request} for structural/field errors unless [code] is
+    supplied. *)
+
+val expected_workspace : Workspace.expected_workspace_error -> t
+(** Structured refusal for a failed [expected_workspace] precondition. *)
+
+val to_json : t -> Yojson.Safe.t
+(** Render [t] as [{"error": message, "code": ..., ...fields}], omitting
+    ["code"] when [t.code] is [None]. *)
+
+val to_status_and_json : t -> Httpun.Status.t * Yojson.Safe.t
+(** [(t.status, to_json t)]. *)
 
 val json :
-  ?code:string -> ?fields:(string * Yojson.Safe.t) list -> string -> Yojson.Safe.t
+  ?code:Code.t -> ?fields:(string * Yojson.Safe.t) list -> string -> Yojson.Safe.t
+(** Render a refusal JSON body directly from an optional typed {!Code.t} and
+    human-readable sentence. *)
 
 val expected_workspace_error :
   Workspace.expected_workspace_error -> [> `Bad_request | `Conflict ] * Yojson.Safe.t

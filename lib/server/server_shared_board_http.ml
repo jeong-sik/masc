@@ -10,24 +10,30 @@ type response = Httpun.Status.t * Yojson.Safe.t
 let reader = Masc_board_handlers.Board_access.Anonymous
 
 let error_response status code message : response =
-  status, `Assoc [ "error", `String message; "code", `String code ]
+  status, Server_refusal.json ~code message
 ;;
 
-let not_found = error_response `Not_found "not_found" "Not found."
+let not_found = error_response `Not_found Server_refusal.Code.Not_found "Not found."
 
 let unavailable =
-  error_response `Service_unavailable "shared_board_unavailable" "The Board cannot be read."
+  error_response
+    `Service_unavailable
+    Server_refusal.Code.(Shared_board Shared_board_unavailable)
+    "The Board cannot be read."
 ;;
 
 let share_config_invalid =
   error_response
     `Service_unavailable
-    "share_config_invalid"
+    Server_refusal.Code.(Artifact Share_config_invalid)
     "The share settings of this installation cannot be read."
 ;;
 
 let invalid_comment_page message =
-  error_response `Bad_request "invalid_board_comment_page" message
+  error_response
+    `Bad_request
+    Server_refusal.Code.(Shared_board Invalid_board_comment_page)
+    message
 ;;
 
 let of_read_error : Board.board_read_error -> response = function

@@ -52,12 +52,12 @@ let public_base () =
   | None ->
     Error
       ( `Conflict
-      , Server_refusal.json ~code:"not_ready"
+      , Server_refusal.json ~code:Server_refusal.Code.Not_ready
           "MASC_HTTP_BASE_URL is not set, so there is no address to join at" )
   | Some base when not (Play_invite.is_http_public_base_url base) ->
     Error
       ( `Conflict
-      , Server_refusal.json ~code:"not_ready"
+      , Server_refusal.json ~code:Server_refusal.Code.Not_ready
           "MASC_HTTP_BASE_URL is not an http(s) base URL, so there is no address to join at" )
   | Some base -> Ok base
 
@@ -68,7 +68,7 @@ let guide_response () =
     (match guide ~base ~skills:(current_skills ()) with
      | Ok text -> Ok text
      | Error message ->
-       Error (`Internal_server_error, Server_refusal.json ~code:"guide_unrendered" message))
+       Error (`Internal_server_error, Server_refusal.json ~code:Server_refusal.Code.(Play Guide_unrendered) message))
 
 (* A guide stays unavailable, not absent, while it cannot be read now: no
    snapshot yet, no machine attached, a Skill configuration not in effect, an
@@ -84,36 +84,39 @@ let skill_response ~base ~catalog path =
     Log.DosLog.warn "play skill references unreadable: %s" detail;
     Ok body
   | Server_play_skills.Not_found ->
-    refuse `Not_found "skill_not_found" "no game guide or reference file has this name"
+    refuse `Not_found Server_refusal.Code.(Play Skill_not_found) "no game guide or reference file has this name"
   | Unavailable unavailable ->
     log_unavailable (Error unavailable);
     (match unavailable with
      | Skills_unpublished ->
-       refuse `Service_unavailable "skills_unpublished"
+       refuse `Service_unavailable Server_refusal.Code.(Play Skills_unpublished)
          "this server has not published its Skill catalog yet"
      | Machine_not_attached ->
-       refuse `Service_unavailable "machine_unavailable" "no DOS machine add-on is attached"
+       refuse `Service_unavailable Server_refusal.Code.(Play Machine_unavailable)
+         "no DOS machine add-on is attached"
      | Skills_not_in_effect ->
-       refuse `Service_unavailable "skills_not_configured"
+       refuse `Service_unavailable Server_refusal.Code.(Play Skills_not_configured)
          "this server's Skill configuration is not in effect"
      | Source_unavailable _ ->
-       refuse `Service_unavailable "skills_source_unavailable"
+       refuse `Service_unavailable Server_refusal.Code.(Play Skills_source_unavailable)
          "the DOS machine add-on's Skills cannot be read right now"
      | Catalog_unreadable _ ->
-       refuse `Internal_server_error "skills_unreadable" "this server could not read its Skill catalog")
+       refuse `Internal_server_error Server_refusal.Code.(Play Skills_unreadable)
+         "this server could not read its Skill catalog")
   | References_unreadable detail ->
     Log.DosLog.warn "play skill references unreadable: %s" detail;
-    refuse `Service_unavailable "references_unreadable"
+    refuse `Service_unavailable Server_refusal.Code.(Play References_unreadable)
       "this guide's reference files cannot be read right now"
   (* The add-on ships a file over the workspace's resource read bound; a
      Keeper's keeper_skill refuses the same file. *)
   | Reference_too_large { file; bytes; max_bytes } ->
-    refuse `Internal_server_error "reference_too_large"
+    refuse `Internal_server_error Server_refusal.Code.(Play Reference_too_large)
       (Printf.sprintf "%s is %d bytes, over this server's %d-byte Skill resource read bound"
          file bytes max_bytes)
   | Reference_unreadable detail ->
     Log.DosLog.warn "play skill reference unreadable: %s" detail;
-    refuse `Service_unavailable "reference_unreadable" "this reference file cannot be read right now"
+    refuse `Service_unavailable Server_refusal.Code.(Play Reference_unreadable)
+      "this reference file cannot be read right now"
 
 let markdown_headers = [ ("cache-control", "no-store"); ("x-content-type-options", "nosniff") ]
 

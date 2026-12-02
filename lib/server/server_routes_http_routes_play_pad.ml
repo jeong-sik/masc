@@ -22,18 +22,21 @@ type loaded =
 
 (* The layout and program identity come from one worker screen observation. *)
 let current_layout ~config =
-  let failure status code message = Refused (status, Server_refusal.json ~code message) in
+  let failure ?fields code message =
+    let status, json = Server_refusal.to_status_and_json (Server_refusal.make ?fields code message) in
+    Refused (status, json) in
   match Machine_addon_host.call_shared ~config ~principal:Lane_addon_call_context.Anonymous
       ~name:"masc_dos_screen" ~arguments:(`Assoc ["include_pad", `Bool true; "include_frame", `Bool false]) with
   | Error (Lane_addon_runtime.Unavailable message | Lane_addon_runtime.Outcome_unknown message
       | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) ->
-      failure `Service_unavailable "machine_unavailable" message
+      failure Server_refusal.Code.(Play Machine_unavailable) message
   | Ok result when result.Mcp_protocol.Mcp_types.is_error = Some true ->
       let message = Agent_core.Mcp.text_of_tool_result result in
       (match Machine_controller_contract.screen_error_of_meta result._meta with
-       | Some Machine_controller_contract.Screen_no_machine -> failure `Conflict "no_machine" message
+       | Some Machine_controller_contract.Screen_no_machine ->
+           failure Server_refusal.Code.(Play No_machine) message
        | Some (Machine_controller_contract.Screen_capture_failed | Machine_controller_contract.Screen_encode_failed) | None ->
-           failure `Internal_server_error "screen_failed" message)
+           failure Server_refusal.Code.(Play Screen_failed) message)
   | Ok result ->
       let pad = match result.structured_content with
         | Some (`Assoc fields) -> List.assoc_opt "pad" fields | _ -> None in
@@ -45,21 +48,23 @@ let current_layout ~config =
                 | Some json ->
                     (match Machine_pad_layout.of_json json with
                      | Ok (saves_name, source, layout) -> Layout {saves_name;source;layout}
-                     | Error message -> failure `Internal_server_error "layout_invalid" message)
-                | None -> failure `Internal_server_error "layout_invalid" "worker omitted pad layout")
+                     | Error message -> failure Server_refusal.Code.(Play Layout_invalid) message)
+                | None -> failure Server_refusal.Code.(Play Layout_invalid) "worker omitted pad layout")
            | Some (`String "missing") ->
                (match List.assoc_opt "saves_name" fields with
-                | Some (`String saves_name) -> Refused (`Not_found,
-                    Server_refusal.json ~code:"no_layout" ~fields:["saves_name", `String saves_name]
-                      ("no pad layout for " ^ saves_name ^ "; the keyboard and text box still work"))
-                | _ -> failure `Internal_server_error "layout_invalid" "worker omitted program identity")
-           | Some (`String "no_machine") -> failure `Conflict "no_machine" "no DOS program is loaded"
+                | Some (`String saves_name) ->
+                    failure ~fields:["saves_name", `String saves_name]
+                      Server_refusal.Code.(Play No_layout)
+                      ("no pad layout for " ^ saves_name ^ "; the keyboard and text box still work")
+                | _ -> failure Server_refusal.Code.(Play Layout_invalid) "worker omitted program identity")
+           | Some (`String "no_machine") ->
+               failure Server_refusal.Code.(Play No_machine) "no DOS program is loaded"
            | Some (`String "invalid") ->
                (match List.assoc_opt "message" fields with
-                | Some (`String message) -> failure `Internal_server_error "layout_invalid" message
-                | _ -> failure `Internal_server_error "layout_invalid" "invalid worker pad layout")
-           | _ -> failure `Internal_server_error "layout_invalid" "unknown worker pad result")
-      | _ -> failure `Internal_server_error "layout_invalid" "worker omitted pad information"
+                | Some (`String message) -> failure Server_refusal.Code.(Play Layout_invalid) message
+                | _ -> failure Server_refusal.Code.(Play Layout_invalid) "invalid worker pad layout")
+           | _ -> failure Server_refusal.Code.(Play Layout_invalid) "unknown worker pad result")
+      | _ -> failure Server_refusal.Code.(Play Layout_invalid) "worker omitted pad information"
 
 let layout_json = Machine_pad_layout.to_json
 
@@ -96,22 +101,25 @@ let decode_press body =
    above has let the lock go and a load can land before the keys do. *)
 let press_response ~config ~who ~body =
   match decode_press body with
-  | Error message -> `Bad_request, Server_refusal.json ~code:"invalid_request" message
+  | Error message ->
+    Server_refusal.to_status_and_json (Server_refusal.make Server_refusal.Code.Invalid_request message)
   | Ok (button, read_for) ->
     (match current_layout ~config with
      | Refused (status, json) -> status, json
      | Layout { saves_name; layout; _ } ->
        if not (String.equal saves_name read_for) then
-         ( `Conflict
-         , Server_refusal.json ~code:"program_changed" ~fields:[ ("saves_name", `String saves_name) ]
-             (Printf.sprintf "the pad was read for %s and %s is loaded now; nothing was pressed"
-                read_for saves_name) )
+         Server_refusal.to_status_and_json
+           (Server_refusal.make
+              ~fields:[ ("saves_name", `String saves_name) ]
+              Server_refusal.Code.(Play Program_changed)
+              (Printf.sprintf "the pad was read for %s and %s is loaded now; nothing was pressed"
+                 read_for saves_name))
        else
          (match Machine_pad_layout.binding layout button with
           | None ->
-            ( `Bad_request
-            , Server_refusal.json ~code:"unbound"
-                (Printf.sprintf "%s does nothing in the %s layout" (Machine_pad_layout.button_to_string button) saves_name) )
+            Server_refusal.to_status_and_json
+              (Server_refusal.make Server_refusal.Code.(Play Unbound)
+                 (Printf.sprintf "%s does nothing in the %s layout" (Machine_pad_layout.button_to_string button) saves_name))
           | Some { Machine_pad_layout.keys; _ } ->
             let status, json = Server_routes_http_routes_dos.press_into ~config ~who ~saves_name ~keys in
             ((status :> Httpun.Status.t), json)))

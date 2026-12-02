@@ -6,46 +6,56 @@ module Share = Published_artifact_share
 type response = { status : Httpun.Status.t; json : Yojson.Safe.t }
 type read_result = Private | Response of response
 
+let refusal_pair refusal =
+  let status, body = Server_refusal.to_status_and_json refusal in
+  body, status
+
 let error_response error =
-  let status, code, extra = match error with
-    | Store.Invalid _ -> `Bad_request, "invalid_artifact_request", []
-    | Store.Missing -> `Not_found, "artifact_not_found", []
+  let code, fields = match error with
+    | Store.Invalid _ -> Server_refusal.Code.(Artifact Invalid_artifact_request), []
+    | Store.Missing -> Server_refusal.Code.(Artifact Artifact_not_found), []
     | Store.Conflict { expected; actual } ->
-      `Conflict, "artifact_revision_conflict", ["expected_revision", `Int expected; "current_revision", `Int actual]
-    | Store.Unavailable _ -> `Service_unavailable, "artifact_unavailable", []
+      Server_refusal.Code.(Artifact Artifact_revision_conflict),
+      ["expected_revision", `Int expected; "current_revision", `Int actual]
+    | Store.Unavailable _ -> Server_refusal.Code.(Artifact Artifact_unavailable), []
     | Store.Commit_uncertain { id; revision; message = _ } ->
-      `Service_unavailable, "artifact_commit_uncertain",
+      Server_refusal.Code.(Artifact Artifact_commit_uncertain),
       ["id", `String id; "revision", `Int revision;
        "url", `String (Published_artifact.url ~revision id);
        "recovery", `String "Read this artifact before retrying publication."] in
-  `Assoc (("error", `String (Store.error_message error)) :: ("code", `String code) :: extra), status
+  refusal_pair (Server_refusal.make ~fields code (Store.error_message error))
 
 let share_error_response error =
-  let status, code, extra = match error with
-    | Store.Share_invalid _ -> `Bad_request, "invalid_artifact_share", []
-    | Store.Share_missing -> `Not_found, "artifact_not_found", []
-    | Store.Share_operation_reused -> `Conflict, "artifact_share_operation_reused", []
-    | Store.Share_unavailable _ -> `Service_unavailable, "artifact_share_unavailable", []
+  let code, fields = match error with
+    | Store.Share_invalid _ -> Server_refusal.Code.(Artifact Invalid_artifact_share), []
+    | Store.Share_missing -> Server_refusal.Code.(Artifact Artifact_not_found), []
+    | Store.Share_operation_reused ->
+      Server_refusal.Code.(Artifact Artifact_share_operation_reused), []
+    | Store.Share_unavailable _ -> Server_refusal.Code.(Artifact Artifact_share_unavailable), []
     | Store.Share_commit_uncertain receipt ->
-      `Service_unavailable, "artifact_share_commit_uncertain",
+      Server_refusal.Code.(Artifact Artifact_share_commit_uncertain),
       ["attempted_receipt", Share.receipt_to_json receipt;
        "recovery", `String "Retry the identical operation for its settled result."] in
-  `Assoc (("error", `String (Store.share_error_message error)) :: ("code", `String code) :: extra), status
+  refusal_pair (Server_refusal.make ~fields code (Store.share_error_message error))
 
 let check_error_response error =
   let module Checks = Published_artifact_check_store in
-  let response status code extra =
-    `Assoc (("error", `String (Checks.error_message error)) :: ("code", `String code) :: extra), status in
+  let response ?(fields = []) code =
+    refusal_pair (Server_refusal.make ~fields code (Checks.error_message error)) in
   match error with
   | Checks.Artifact_error error -> error_response error
-  | Checks.Invalid _ -> response `Bad_request "invalid_artifact_check" []
-  | Conflict current -> response `Conflict "artifact_check_conflict"
-        ["current_check", Option.fold ~none:`Null
-          ~some:Published_artifact_check.to_json current]
-  | Unavailable _ -> response `Service_unavailable "artifact_check_unavailable" []
-  | Commit_uncertain check -> response `Service_unavailable "artifact_check_commit_uncertain"
-        ["attempted_check", Published_artifact_check.to_json check;
-         "recovery", `String "Refresh artifact checks before retrying."]
+  | Checks.Invalid _ -> response Server_refusal.Code.(Artifact Invalid_artifact_check)
+  | Conflict current ->
+    response
+      ~fields:["current_check", Option.fold ~none:`Null
+        ~some:Published_artifact_check.to_json current]
+      Server_refusal.Code.(Artifact Artifact_check_conflict)
+  | Unavailable _ -> response Server_refusal.Code.(Artifact Artifact_check_unavailable)
+  | Commit_uncertain check ->
+    response
+      ~fields:["attempted_check", Published_artifact_check.to_json check;
+               "recovery", `String "Refresh artifact checks before retrying."]
+      Server_refusal.Code.(Artifact Artifact_check_commit_uncertain)
 
 let validate_body_workspace ~config json =
   match Workspace.validate_expected_workspace ~config json with
@@ -82,8 +92,9 @@ let decode_share_request ~config ~body =
       Error (error_response (Store.Invalid "invalid JSON body")) in
   let* () = match json with
     | `Assoc fields when List.length (List.filter (fun (name, _) -> String.equal name "expected_workspace") fields) = 1 -> Ok ()
-    | _ -> Error (Server_refusal.json ~code:"invalid_workspace_precondition"
-        "expected_workspace is required for a share change", `Bad_request) in
+    | _ -> Error (refusal_pair (Server_refusal.make
+        Server_refusal.Code.(Workspace Invalid_workspace_precondition)
+        "expected_workspace is required for a share change")) in
   let* json = validate_body_workspace ~config json in
   match json with
   | `Assoc fields ->

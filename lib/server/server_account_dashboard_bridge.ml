@@ -336,7 +336,7 @@ let respond_json_error ?(status = `Bad_request) ~request reqd message =
   Http.Response.json_value
     ~status
     ~request
-    (`Assoc [ "ok", `Bool false; "error", `String message ])
+    (Server_refusal.json ~fields:[ "ok", `Bool false ] message)
     reqd
 ;;
 

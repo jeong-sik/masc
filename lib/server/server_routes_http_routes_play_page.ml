@@ -1580,6 +1580,9 @@ let controller_json ~transaction ~config ~now = function
       [ "machine", `Bool true; "controller", nullable_json controller
       ; "controller_recoverable", `Bool recoverable; "saves_name", nullable_json saves_name ]
 
+let refuse code message =
+  Server_refusal.to_status_and_json (Server_refusal.make code message)
+
 (* Every guest page reads the seat every few seconds and again on each
    machine activity, so it reads only the caller's participation and the
    observed holder. The handoff roster reads every credential and each
@@ -1587,7 +1590,7 @@ let controller_json ~transaction ~config ~now = function
    when a player opens the handoff selector. *)
 let seat_response ~config ~name =
   match seat_observation ~config with
-  | Error detail -> `Service_unavailable, Server_refusal.json ~code:"machine_unavailable" detail
+  | Error detail -> refuse Server_refusal.Code.(Play Machine_unavailable) detail
   | Ok observation ->
     let snapshot = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
       let now = Time_compat.now () in
@@ -1597,7 +1600,7 @@ let seat_response ~config ~name =
       |> Result.map_error Masc_domain.masc_error_to_string |> Result.join in
     (match snapshot with
      | Error detail ->
-       `Service_unavailable, Server_refusal.json ~code:"keepers_unreadable" detail
+       refuse Server_refusal.Code.(Play Keepers_unreadable) detail
      | Ok (participation, controller) ->
        `OK
        , `Assoc
@@ -1606,7 +1609,7 @@ let seat_response ~config ~name =
 
 let participants_response ~config =
   match Play_seat.hand_to config ~now:(Time_compat.now ()) with
-  | Error detail -> `Service_unavailable, Server_refusal.json ~code:"keepers_unreadable" detail
+  | Error detail -> refuse Server_refusal.Code.(Play Keepers_unreadable) detail
   | Ok participants ->
     `OK, `Assoc [ ("participants", `List (List.map (fun p -> `String p) participants)) ]
 
@@ -1616,18 +1619,18 @@ let session_response ~config ~name ~token body =
     | _ -> Error "expected exactly {connected: boolean}"
     with Yojson.Json_error _ -> Error "session body is not JSON" in
   match decoded with
-  | Error detail -> `Bad_request, Server_refusal.json ~code:"invalid_request" detail
+  | Error detail -> refuse Server_refusal.Code.Invalid_request detail
   | Ok connected ->
     let participation = if connected then Play_participation.Connected else Departed in
     (match Keeper_dos_controller.set_participation ~config ~who:name ~token participation with
      | Ok () -> `OK, `Assoc ["ok", `Bool true; "connected", `Bool connected]
      | Error Keeper_dos_controller.Credential_changed ->
-       `Unauthorized, Server_refusal.json ~code:"credential_changed" "the invitation is no longer current"
+       refuse Server_refusal.Code.(Play Credential_changed) "the invitation is no longer current"
      | Error Keeper_dos_controller.Not_a_seat ->
-       `Forbidden, Server_refusal.json ~code:"not_a_seat"
+       refuse Server_refusal.Code.(Play Not_a_seat)
          "a Worker credential is an agent's MCP client, not a play seat"
      | Error (Keeper_dos_controller.Participation_unavailable detail) ->
-       `Service_unavailable, Server_refusal.json ~code:"participation_unavailable" detail)
+       refuse Server_refusal.Code.(Play Participation_unavailable) detail)
 
 let add_routes router =
   router
@@ -1643,5 +1646,8 @@ let add_routes router =
            Http.Request.read_body_async reqd (fun body ->
              let status, json = match auth_token_from_request request with
                | Some token -> session_response ~config:(Mcp_server.workspace_config state) ~name ~token body
-               | None -> `Unauthorized, Server_refusal.json ~code:"missing_token" "a bearer is required" in
+               | None ->
+                 refuse
+                   Server_refusal.Code.(Auth Masc_domain.Auth_error_code.Missing_token)
+                   "a bearer is required" in
              respond_json_value_with_cors ~status request reqd json))

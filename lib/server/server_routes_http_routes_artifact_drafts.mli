@@ -1,11 +1,15 @@
 (** HTTP routes for shared Markdown artifact block drafts (RFC
-    workspace-documents-are-written-together §4.2–§4.4):
+    workspace-documents-are-written-together §4.2–§4.4 & §4.7):
     - [POST /api/v1/artifact-drafts] — open (or return existing) draft
+    - [POST /api/v1/artifact-drafts/imports] — extract text from a document
+      attachment into a new Markdown artifact and open its shared draft
     - [GET /api/v1/artifact-drafts/<id>?generation=&since=] — read full or delta
     - [POST /api/v1/artifact-drafts/<id>/saves] — atomic block save batch
     - [POST /api/v1/artifact-drafts/<id>/discussion] — anchored comment/proposal
       command with typed Keeper [@mention] fanout
-    - [POST /api/v1/artifact-drafts/<id>/publications] — publish draft revision *)
+    - [POST /api/v1/artifact-drafts/<id>/publications] — publish draft revision
+    - [POST /api/v1/artifact-drafts/<id>/exports] — export draft snapshot to
+      DOCX/PPTX/PDF/XLSX/HWPX and record durable attachment in draft ledger *)
 
 type response =
   { status : Httpun.Status.t
@@ -51,5 +55,33 @@ val publish :
   artifact_id:string ->
   body:string ->
   response
+
+val export_draft :
+  ?runner:Document_renderer.runner ->
+  config:Workspace.config ->
+  actor:string ->
+  artifact_id:string ->
+  body:string ->
+  unit ->
+  response
+
+val import_draft :
+  ?runner:Document_renderer.runner ->
+  ?pdf_extractor:(base_path:string -> bytes:string -> (string list, Verification_pdf_inspection.error) result) ->
+  ?is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
+  config:Workspace.config ->
+  actor:string ->
+  body:string ->
+  unit ->
+  response
+
+val normalize_imported_markdown :
+  is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
+  string ->
+  (string, [ `Empty | `Invalid_utf8 ]) result
+(** Normalize extracted document text into valid {!Draft_block_markdown}
+    without dropping content: preserves valid headings/lists/tables directly,
+    clamps [####+] headings to [H3], escapes raw HTML hazards, and falls back
+    losslessly when extracted text contains unbalanced markup. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

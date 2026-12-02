@@ -834,13 +834,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const searchMatches = useMemo(() => {
     const q = nodeQuery.trim().toLowerCase()
     if (!q) return [] as GraphNodeBox[]
-    return activeGraphLayout.nodes.filter((n) =>
+    return activeSourceLayout.nodes.filter((n) =>
       n.fullClaim.toLowerCase().includes(q)
       || n.category.toLowerCase().includes(q)
       || n.tag.toLowerCase().includes(q)
       || n.rawId.toLowerCase().includes(q),
     )
-  }, [activeGraphLayout.nodes, nodeQuery])
+  }, [activeSourceLayout.nodes, nodeQuery])
 
   const searchMatchIds = useMemo(
     () => (searchMatches.length > 0 ? new Set(searchMatches.map((n) => n.id)) : null),
@@ -853,7 +853,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       ? (delta >= 0 ? 0 : searchMatches.length - 1)
       : (matchCursor + delta + searchMatches.length) % searchMatches.length
     setMatchCursor(nextIdx)
-    const target = searchMatches[nextIdx]
+    const hit = searchMatches[nextIdx]
+    const target = hit && nodeById.get(hit.id)
     if (target) {
       setSelectedNodeId(target.id)
       centerNode(target, Math.max(zoomRef.current, READABLE_ZOOM))

@@ -184,8 +184,9 @@ let test_frontend_transport_routes_present () =
    on their connection's domain. *)
 let test_router_ws_get_registers_ws_route () =
   let handler ~upgrade:_ _req _reqd = () in
-  let routes = Router.create () |> Server_route.ws_get "/ws" handler in
-  match Router.resolve routes (Httpun.Request.create `GET "/ws") with
+  let path = Server_auth.ide_lsp_upgrade_path in
+  let routes = Router.create () |> Server_route.ws_get path handler in
+  match Router.resolve routes (Httpun.Request.create `GET path) with
   | `Matched route ->
     (match route.handler with
      | Router.Ws _ -> ()

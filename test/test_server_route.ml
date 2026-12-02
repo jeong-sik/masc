@@ -135,7 +135,7 @@ let test_method_and_kind () =
 let test_ws_get_records_the_upgrade_reason () =
   let route =
     single_route
-      (Server_route.ws_get "/ws" (fun ~upgrade:_ _request _reqd -> ()) (Router.create ()))
+      (Server_route.ws_get Server_auth.ide_lsp_upgrade_path (fun ~upgrade:_ _request _reqd -> ()) (Router.create ()))
   in
   check
     string

@@ -651,6 +651,17 @@ val get_sub_board : reader:Board_access.reader ->
 val list_sub_boards : reader:Board_access.reader -> unit ->
   (Board.sub_board list, Board.board_error) result
 
+val get_sub_board_uncounted :
+  sub_board_id:string -> (Board.sub_board, Board.board_error) Result.t
+(** {!get_sub_board} without a reader and without the count: [post_count] is 0
+    and no post is read. {!get_sub_board} counts the posts a reader can read
+    over the whole Board, so a caller that counts a chosen subset of the posts
+    itself, as the shared routes do, takes this one and counts once. *)
+
+val list_sub_boards_uncounted : unit -> (Board.sub_board list, Board.board_error) result
+(** {!list_sub_boards} without a reader and without the count, in the same
+    order: [post_count] is 0 and no post is read. *)
+
 val delete_sub_board :
   authorization:Board.sub_board_deletion_authorization ->
   sub_board_id:string ->

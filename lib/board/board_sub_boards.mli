@@ -35,10 +35,20 @@ val create_sub_board :
 val get_sub_board :
   store -> sub_board_id:string -> (sub_board, board_error) result
 
+val read_uncounted_sub_board :
+  store -> sub_board_id:string -> (sub_board, board_error) result
+(** {!get_sub_board} that does not count posts: [post_count] is 0. The count is
+    a pass over every post of the Board, so a caller that needs one counts the
+    posts it shows and does not pay for the rest. *)
+
 val list_sub_boards : store -> sub_board list
 (** Best-effort display only; cannot establish policy completeness. *)
 
 val read_sub_boards : store -> (sub_board list, board_error) result
+
+val read_uncounted_sub_boards : store -> (sub_board list, board_error) result
+(** {!read_sub_boards} that does not count posts: [post_count] is 0, and the
+    rows keep the order of {!read_sub_boards}. *)
 
 val update_sub_board :
   store ->

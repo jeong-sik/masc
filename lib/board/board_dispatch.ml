@@ -1545,6 +1545,12 @@ let list_sub_boards ~reader () =
     List.map (fun (board : Board.sub_board) ->
       { board with post_count = (match List.assoc_opt board.slug counts with None -> 0 | Some count -> count) }) boards)
 
+let get_sub_board_uncounted ~sub_board_id =
+  Board.read_uncounted_sub_board (backend ()) ~sub_board_id
+
+let list_sub_boards_uncounted () =
+  Board.read_uncounted_sub_boards (backend ())
+
 let delete_sub_board ~authorization ~sub_board_id =
   let store = backend () in
   match Board.delete_sub_board store ~authorization ~sub_board_id with

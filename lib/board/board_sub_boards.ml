@@ -164,32 +164,50 @@ let update_sub_board
         updated)))
 ;;
 
+(* The row that [sub_board_id] names, as an id and else as a slug. *)
+let find_sub_board_unlocked store ~sub_board_id : (sub_board, board_error) Result.t =
+  let absent () =
+    Error (Invalid_id (Printf.sprintf "Sub-board not found: %s" sub_board_id))
+  in
+  match Hashtbl.find_opt store.sub_boards sub_board_id with
+  | Some sb -> Ok sb
+  | None ->
+    (match Hashtbl.find_opt store.sub_boards_by_slug sub_board_id with
+     | Some id ->
+       (match Hashtbl.find_opt store.sub_boards id with
+        | Some sb -> Ok sb
+        | None -> absent ())
+     | None -> absent ())
+;;
+
 let get_sub_board store ~sub_board_id : (sub_board, board_error) Result.t =
   with_persist_lock store (fun () ->
     with_lock store (fun () ->
       let* () = Board_sub_boards_source.require_readable store in
-      match Hashtbl.find_opt store.sub_boards sub_board_id with
-      | Some sb -> Ok (sub_board_with_post_count_unlocked store sb)
-      | None ->
-        (* fallback: try slug *)
-        (match Hashtbl.find_opt store.sub_boards_by_slug sub_board_id with
-         | Some id ->
-           (match Hashtbl.find_opt store.sub_boards id with
-            | Some sb -> Ok (sub_board_with_post_count_unlocked store sb)
-            | None ->
-              Error (Invalid_id (Printf.sprintf "Sub-board not found: %s" sub_board_id)))
-         | None ->
-           Error (Invalid_id (Printf.sprintf "Sub-board not found: %s" sub_board_id)))))
+      let* sb = find_sub_board_unlocked store ~sub_board_id in
+      Ok (sub_board_with_post_count_unlocked store sb)))
+;;
+
+(* A row as stored: the count of its posts is a read of every post, and it is
+   filled in only where a caller asks for it. *)
+let uncounted (sb : sub_board) = { sb with post_count = 0 }
+
+let read_uncounted_sub_board store ~sub_board_id : (sub_board, board_error) Result.t =
+  with_persist_lock store (fun () ->
+    with_lock store (fun () ->
+      let* () = Board_sub_boards_source.require_readable store in
+      Result.map uncounted (find_sub_board_unlocked store ~sub_board_id)))
+;;
+
+let sub_boards_unlocked store : sub_board list =
+  Hashtbl.fold (fun _ sb acc -> sb :: acc) store.sub_boards []
+  |> List.sort (fun (a : sub_board) (b : sub_board) ->
+    compare a.created_at b.created_at)
 ;;
 
 let list_sub_boards_unlocked store : sub_board list =
   let counts = sub_board_post_counts_unlocked store in
-  Hashtbl.fold
-    (fun _ sb acc -> sub_board_with_post_count counts sb :: acc)
-    store.sub_boards
-    []
-  |> List.sort (fun (a : sub_board) (b : sub_board) ->
-    compare a.created_at b.created_at)
+  List.map (sub_board_with_post_count counts) (sub_boards_unlocked store)
 ;;
 
 let list_sub_boards store : sub_board list =
@@ -201,6 +219,13 @@ let read_sub_boards store =
     with_lock store (fun () ->
       let* () = Board_sub_boards_source.require_readable store in
       Ok (list_sub_boards_unlocked store)))
+;;
+
+let read_uncounted_sub_boards store =
+  with_persist_lock store (fun () ->
+    with_lock store (fun () ->
+      let* () = Board_sub_boards_source.require_readable store in
+      Ok (List.map uncounted (sub_boards_unlocked store))))
 ;;
 
 let delete_sub_board = Board_deletion.delete_sub_board

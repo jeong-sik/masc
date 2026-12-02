@@ -607,12 +607,22 @@ val create_sub_board
 (** Resolves a sub-board by its ID or slug. *)
 val get_sub_board : store -> sub_board_id:string -> (sub_board, board_error) Result.t
 
+val read_uncounted_sub_board :
+  store -> sub_board_id:string -> (sub_board, board_error) Result.t
+(** {!get_sub_board} that does not count posts: [post_count] is 0. The count is
+    a pass over every post of the Board, so a caller that needs one counts the
+    posts it shows and does not pay for the rest. *)
+
 (** Best-effort display rows, sorted by [created_at]. This is not a complete
     policy query or permission evidence. *)
 val list_sub_boards : store -> sub_board list
 
 val read_sub_boards : store -> (sub_board list, board_error) result
 (** Capture policy completeness and rows under one persistence interval. *)
+
+val read_uncounted_sub_boards : store -> (sub_board list, board_error) result
+(** {!read_sub_boards} that does not count posts: [post_count] is 0, and the
+    rows keep the order of {!read_sub_boards}. *)
 
 (** Durably record the original board and affected post IDs, then remove policy
     and unlink only those posts. Pending outcomes retain their owned recovery. *)

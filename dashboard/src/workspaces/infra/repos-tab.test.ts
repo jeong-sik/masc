@@ -4,12 +4,12 @@ import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
-  extractObserverTopics,
-  observerFrame,
   resetAuthStateForTests,
   resetObserverStateForTests,
   resourceCache,
 } from '../../core'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { startObserverStream } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { InfraWorkspace } from './index'
@@ -558,7 +558,7 @@ describe('workspaces/infra repos tab', () => {
   // The server announces `repositories` when a clone ends. The list is read
   // again on that event, and no timer reads it while the clone runs.
   it('reads a clone\'s end from the repositories event, not from a timer', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     let gammaStatus = 'cloning'
     const seen = stubServer((url) => (url.pathname === '/api/v1/repositories'
       ? jsonResponse({
@@ -577,17 +577,29 @@ describe('workspaces/infra repos tab', () => {
     await act(async () => { vi.advanceTimersByTime(60_000) })
     expect(listReads()).toBe(1)
 
-    gammaStatus = 'active'
-    const ended = observerFrame(
-      'message',
-      JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'repositories', ts_unix: NOW_SEC }),
-    )
-    // The read starts from the effect that sees the entry go stale, which runs
-    // when `act` is over, so the wait comes after it.
-    await act(() => { resourceCache.invalidateTopics(extractObserverTopics(ended)) })
-    await listAnswered(2)
-    await settled()
-    expect(repoLine('gamma')?.textContent).not.toContain('가져오는 중')
+    // The observer starts after the minute, so its own idle timer does not
+    // reconnect inside the advanced time.
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = startObserverStream({ fetchImpl: async () =>
+      new Response(new ReadableStream<Uint8Array>({ start: c => { controller = c } }),
+        { headers: observerHeaders }) })
+    try {
+      await act(async () => { await vi.waitFor(() => { expect(controller).toBeDefined() }) })
+      const readsBeforeEnd = listReads()
+      gammaStatus = 'active'
+      // The read starts from the effect that sees the entry go stale, which
+      // runs when `act` is over, so the wait comes after it.
+      await act(() => {
+        controller.enqueue(new TextEncoder().encode(
+          'data: {"type":"workspace_dataset_changed","dataset":"repositories"}\n\n'))
+      })
+      await listAnswered(readsBeforeEnd + 1)
+      await settled()
+      expect(repoLine('gamma')?.textContent).not.toContain('가져오는 중')
+    } finally {
+      controller.close()
+      await stream
+    }
   })
 
   it('reads the clone of another repository only when it is selected', async () => {

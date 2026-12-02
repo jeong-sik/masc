@@ -15,6 +15,8 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   (* Bridged Workspace_read (SU Public_read/CanReadState + MA Workspace_read) *)
   | Cmd.Get_planning
   | Cmd.Get_schedules _
+  | Cmd.Get_schedule_page _
+  | Cmd.Get_schedule_history _
   | Cmd.Get_candle_ledger _
   | Cmd.Get_wiki_index _
   | Cmd.Get_wiki_page _

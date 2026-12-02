@@ -1080,6 +1080,9 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
       (* A post-save readback must be able to complete ahead of an older
          passive Context read in the same Keeper and epoch. *)
       None, Key_read (epoch, path, requested_at)
+  | Cmd.Get_schedule_page { generation; _ }
+  | Cmd.Get_schedule_history { generation; _ } ->
+      scoped (Printf.sprintf "#schedule-%d" generation)
   | Cmd.Get_tool_series _ -> scoped "#tool-series"
   | Cmd.Get_tool_series_filtered _ -> scoped "#tool-series-filtered"
   | Cmd.Get_planning | Cmd.Get_verifications _ | Cmd.Get_asks _
@@ -1502,6 +1505,12 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_work.decode_schedules_snapshot)
             in
             Msg.Http_reply { epoch; reply }
+        | Cmd.Get_schedule_page query ->
+            let result = fetch_and_decode_get t ~path ~decode:Wire_work.decode_schedule_page in
+            Msg.Http_reply { epoch; reply = Msg.Reply_schedule_page (query, result) }
+        | Cmd.Get_schedule_history query ->
+            let result = fetch_and_decode_get t ~path ~decode:(Wire_work.decode_schedule_history query) in
+            Msg.Http_reply { epoch; reply = Msg.Reply_schedule_history (query, result) }
         | Cmd.Get_asks _ ->
             let reply =
               Msg.Reply_asks

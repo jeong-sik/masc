@@ -398,6 +398,43 @@ type wake_disposition =
   | Wake_running
   | Wake_never
 
+type schedule_turn_result =
+  | Turn_completed | Turn_checkpointed | Turn_input_required | Turn_cancelled
+  | Turn_skipped | Turn_failed | Turn_rested
+
+type schedule_reaction_stage =
+  | Reaction_arrived | Reaction_started | Reaction_finished
+  | Reaction_acked | Reaction_cancelled | Reaction_conflict | Reaction_unobserved
+
+type schedule_reaction = {
+  stage : schedule_reaction_stage;
+  outcome : schedule_turn_result option;
+  turn_started_at : float option;
+  turn_finished_at : float option;
+  acked_at : float option;
+  cancelled_at : float option;
+  reason : string option;
+}
+
+type schedule_payload_text = Schedule_prompt of string | Schedule_action of string
+
+type schedule_run = {
+  planned_at : float option;
+  dispatch_started_at : float option;
+  dispatch_finished_at : float option;
+  dispatch : wake_disposition;
+  reaction : schedule_reaction option;
+}
+
+type schedule_observation = {
+  requested_at : float option;
+  scheduled_by : string option;
+  payload_text : schedule_payload_text option;
+  last_run : schedule_run option;
+  pending_in_queue : bool;
+  hold_reason : string option;
+}
+
 type schedule_row = {
   schedule_instance_id : string;
   schedule_id : string;
@@ -414,7 +451,47 @@ type schedule_row = {
   payload_summary : string option;
   last_wake_unix : float option;
   last_disposition : wake_disposition;
+  observation : schedule_observation option;
 }
+
+type schedule_page_query = {
+  active_only : bool;
+  keeper : string option;
+  cursor : string option;
+  generation : int;
+}
+
+type schedule_history_query = {
+  schedule_id : string;
+  instance_id : string;
+  generation : int;
+}
+
+type schedule_page = {
+  rows : schedule_row list;
+  next_cursor : string option;
+  total : int option;
+  active : int option;
+  due : int option;
+  delivered : int option;
+  dispatch_failed : int option;
+}
+
+type schedule_history = {
+  request : schedule_row;
+  runs : schedule_run list;
+  retention : int option;
+}
+
+
+val schedule_page_path : schedule_page_query -> string
+val schedule_history_path : schedule_history_query -> string
+
+val decode_schedule_page : Yojson.Safe.t -> (schedule_page, string) result
+val decode_schedule_history :
+  schedule_history_query -> Yojson.Safe.t -> (schedule_history, string) result
+(** The exact lookup and every returned run must belong to the selected
+    schedule instance. *)
 
 val decode_schedules_snapshot :
   Yojson.Safe.t -> (schedule_row list * string option, string) result

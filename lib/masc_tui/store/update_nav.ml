@@ -5037,7 +5037,9 @@ let enter_plan (m : Model.t) : enter_plan =
                 match Work_store.selected_task m.work with
                 | Some _ -> Enter_toggle_zoom
                 | None -> Enter_noop)
-          | Nav.Work_schedules -> Enter_noop
+          | Nav.Work_schedules ->
+              if m.nav.zoomed || Option.is_some (Work_store.selected_schedule m.work)
+              then Enter_toggle_zoom else Enter_noop
           | Nav.Work_inbox -> (
               if
                 Work_store.equal_inbox_subview m.work.inbox_subview
@@ -5396,7 +5398,12 @@ let unzoom_view (m : Model.t) : Model.t =
   { m0 with nav = { m0.nav with pane_index = restored } }
 
 let toggle_zoom_view (m : Model.t) : Model.t * bool * Cmd.t list =
-  if not (Model.can_zoom_current_view m) then
+  let missing_schedule =
+    Nav.equal_workspace m.nav.workspace Nav.Work
+    && Nav.equal_work_tab m.work.active_tab Nav.Work_schedules
+    && Option.is_none (Work_store.selected_schedule m.work)
+  in
+  if missing_schedule || not (Model.can_zoom_current_view m) then
     if m.nav.zoomed then (unzoom_view m, false, [])
     else (m, false, [])
   else if m.nav.zoomed then (unzoom_view m, false, [])
@@ -5421,7 +5428,15 @@ let toggle_zoom_view (m : Model.t) : Model.t * bool * Cmd.t list =
         match m.work.active_tab with
         | Nav.Work_pipeline -> Work_store.reset_goal_dive_state m.work
         | Nav.Work_tasks -> Work_store.reset_task_dive_scroll m.work
-        | Nav.Work_schedules
+        | Nav.Work_schedules ->
+            (match Work_store.selected_schedule m.work with
+            | None -> m.work
+            | Some row ->
+                let read query =
+                  Cmd.read_of_get ~epoch:m.epoch ~now:m.freshness.last_mono
+                    (Cmd.Get_schedule_history query)
+                in
+                Work_store.start_schedule_history ~read row m.work)
         | Nav.Work_inbox
         | Nav.Work_candle_scorecard
         | Nav.Work_harness ->
@@ -11544,53 +11559,31 @@ let work_detail_max_scroll (m : Model.t) =
                   markdown_max_scroll ~theme ~width:content.w ~height:md_h
                     (Chat_transcript.rewrite_masc_links_for_markdown desc)))
   | Nav.Work_schedules -> (
-      match Work_store.selected_schedule m.work with
+      match Work_store.schedule_detail_row ~history:zoomed m.work with
       | None -> 0
-      | Some sc -> (
-          match sc.payload_summary with
-          | None -> 0
-          | Some s when String.equal (String.trim s) "" -> 0
-          | Some summary_txt ->
-              let detail_rect =
-                if zoomed then br
-                else if br.w >= 96 then
-                  let ratio =
-                    Model.effective_split_ratio_for_width ~total_w:br.w
-                      ~base:0.60 m
-                  in
-                  match
-                    Masc_tui_ui.Layout.split_h_bp bp br
-                      [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
-                  with
-                  | [ _; r ] -> r
-                  | _ -> Rect.empty
-                else
-                  match
-                    Masc_tui_ui.Layout.split_v_bp bp br
-                      [ Masc_tui_ui.Layout.Ratio 0.58; Masc_tui_ui.Layout.Flex 1 ]
-                  with
-                  | [ _; b ] -> b
-                  | _ -> Rect.empty
-              in
-              let d_inner = ui_card_inner detail_rect in
-              let content = ops_pad_content ~bp d_inner in
-              if Rect.is_empty content then 0
-              else
-                let band_rows =
-                  if d_inner.h >= 6 then
-                    2 + if d_inner.h >= 10 then 1 else 0
-                  else 0
-                in
-                let meta_rows =
-                  band_rows + 3 + if Option.is_some sc.last_wake_unix then 1 else 0
-                in
-                let rem = max 0 (content.h - meta_rows) in
-                if rem < 3 then 0
-                else
-                  let md_h = rem - 1 in
-                  let theme = Theme.of_preset m.theme_preset in
-                  markdown_max_scroll ~theme ~width:content.w ~height:md_h
-                    summary_txt))
+      | Some row ->
+          let detail_rect =
+            if zoomed then br
+            else if br.w >= 96 then
+              let ratio = Model.effective_split_ratio_for_width ~total_w:br.w ~base:0.60 m in
+              match Masc_tui_ui.Layout.split_h_bp bp br
+                      [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ] with
+              | [ _; r ] -> r
+              | _ -> Rect.empty
+            else
+              match Masc_tui_ui.Layout.split_v_bp bp br
+                      [ Masc_tui_ui.Layout.Ratio 0.58; Masc_tui_ui.Layout.Flex 1 ] with
+              | [ _; b ] -> b
+              | _ -> Rect.empty
+          in
+          let content = ops_pad_content ~bp (ui_card_inner detail_rect) in
+          if Rect.is_empty content then 0
+          else
+            let lines =
+              Schedule_view_model.lines ~lang:m.lang ~tz_offset_sec:m.tz_offset_sec
+                ~width:content.w ~show_history:zoomed row m.work
+            in
+            max 0 (List.length lines - content.h))
   | Nav.Work_candle_scorecard -> (
       match Observed.to_option m.work.candle_ledger with
       | None -> 0
@@ -15320,19 +15313,33 @@ let apply_move (m : Model.t) dir =
                           ({ m with work; nav }, [])
                     | Nav.Work_schedules ->
                         let eff_pane = if zoomed_work then 1 else pane_index in
-                        let eff_delta =
-                          if eff_pane = 1 then scroll_delta dir else delta
+                        let page =
+                          if eff_pane <> 0 then None
+                          else
+                            match dir with
+                            | Keymap.Page_up when m.work.selected_index <= 0 ->
+                                Work_store.step_schedule_page `Previous m.work
+                            | Keymap.Page_down
+                              when m.work.selected_index >= List.length (Work_store.filtered_schedules m.work) - 1 ->
+                                Work_store.step_schedule_page `Next m.work
+                            | Keymap.Page_up | Keymap.Page_down
+                            | Keymap.Up | Keymap.Down | Keymap.Left | Keymap.Right
+                            | Keymap.Home | Keymap.End -> None
                         in
-                        let max_detail_scroll =
-                          if eff_pane = 1 then Some (work_detail_max_scroll m)
-                          else None
-                        in
-                        let work =
-                          Work_store.move_selection ~pane_index:eff_pane
-                            ~viewport_rows ?max_detail_scroll ~delta:eff_delta
-                            m.work
-                        in
-                        ({ m with work }, [])
+                        (match page with
+                        | Some work ->
+                            let next = { m with work } in
+                            (next, View_fetches.fetches_for_current_view next)
+                        | None ->
+                            let eff_delta = if eff_pane = 1 then scroll_delta dir else delta in
+                            let max_detail_scroll =
+                              if eff_pane = 1 then Some (work_detail_max_scroll m) else None
+                            in
+                            let work =
+                              Work_store.move_selection ~pane_index:eff_pane
+                                ~viewport_rows ?max_detail_scroll ~delta:eff_delta m.work
+                            in
+                            ({ m with work }, []))
                     | Nav.Work_pipeline ->
                         if Model.is_work_goal_zoomed m then (
                           if

@@ -936,6 +936,14 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
             (* Eta-expanded so each slot keeps its own element type. *)
             let start obs = Observed.reserve read obs in
             (match req with
+             | Cmd.Get_schedule_page query
+               when Int.equal query.generation work.schedule_query.generation ->
+                 { work with schedule_page = start work.schedule_page }
+             | Cmd.Get_schedule_history query ->
+                 (match work.schedule_history with
+                 | Some (current, row, view) when Int.equal current.generation query.generation ->
+                     { work with schedule_history = Some (current, row, start view) }
+                 | Some _ | None -> work)
              | Cmd.Get_asks { keeper = None; include_resolved = false } ->
                  { work with asks = start work.asks }
              | Cmd.Get_tool_approvals ->

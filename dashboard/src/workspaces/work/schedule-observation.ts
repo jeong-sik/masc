@@ -1,0 +1,251 @@
+import { asNonEmptyString, asSafeInt, asStringArray, isRecord } from './types'
+
+const schedulePath = '/api/v1/dashboard/scheduled-automation'
+
+export function schedulePagePath(activeOnly: boolean, keeper: string, cursor?: string | null): string {
+  const params = new URLSearchParams({ active_only: String(activeOnly) })
+  if (keeper) params.set('payload_target', 'keeper:' + keeper)
+  if (cursor) params.set('cursor', cursor)
+  return schedulePath + '?' + params
+}
+
+export function scheduleDetailPath(scheduleId: string): string {
+  return schedulePath + '?' + new URLSearchParams({ schedule_id: scheduleId })
+}
+
+function timestamp(raw: unknown, seconds: unknown): string | null {
+  const parsed = typeof raw === 'string' ? Date.parse(raw) : NaN
+  const ms = Number.isFinite(parsed) ? parsed : typeof seconds === 'number' ? seconds * 1000 : NaN
+  const date = new Date(ms)
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null
+}
+
+const dateFormat = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short' })
+const dateTimeFormat = new Intl.DateTimeFormat('sv-SE', {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+  hourCycle: 'h23', timeZoneName: 'shortOffset',
+})
+
+export function scheduleDate(at: string | null): string | null {
+  return at === null ? null : dateFormat.format(new Date(at))
+}
+
+export function scheduleTime(at: string): string {
+  return dateTimeFormat.format(new Date(at))
+}
+
+interface ScheduleReaction {
+  readonly status: string | null
+  readonly turnStartedAt: string | null
+  readonly turnFinishedAt: string | null
+  readonly ackAt: string | null
+  readonly cancelledAt: string | null
+  readonly outcome: string | null
+  readonly reason: string | null
+}
+
+export interface ScheduleRun {
+  readonly attemptId: string | null
+  readonly status: string | null
+  readonly dueAt: string | null
+  readonly dispatchStartedAt: string | null
+  readonly dispatchFinishedAt: string | null
+  readonly receipt: string | null
+  readonly reaction: ScheduleReaction | null
+  readonly error: string | null
+}
+
+export interface ScheduleRow {
+  readonly scheduleId: string
+  readonly scheduleInstanceId: string | null
+  readonly status: string | null
+  readonly dueAt: string | null
+  readonly nextDueAt: string | null
+  readonly requestedAt: string | null
+  readonly requestedBy: string | null
+  readonly recurrence: string | null
+  readonly keeperName: string | null
+  readonly target: string | null
+  readonly summary: string | null
+  readonly message: string | null
+  readonly action: unknown
+  readonly lastWake: ScheduleRun | null
+  readonly queueStatus: string | null
+  readonly hold: { readonly kind: string; readonly at: string | null } | null
+}
+
+export function scheduleKey(row: ScheduleRow): string {
+  return row.scheduleInstanceId ?? row.scheduleId
+}
+
+interface ScheduleCounts {
+  readonly active: number | null
+  readonly due: number | null
+  readonly delivered: number | null
+  readonly dispatchFailed: number | null
+}
+
+export type ScheduleProjection =
+  | { readonly state: 'available'; readonly rows: readonly ScheduleRow[]; readonly totalCount: number;
+      readonly truncated: boolean; readonly nextCursor: string | null; readonly keeperTargets: readonly string[];
+      readonly counts: ScheduleCounts }
+  | { readonly state: 'unavailable'; readonly reason: string }
+
+export interface ScheduleDetail {
+  readonly request: ScheduleRow
+  readonly wakes: readonly ScheduleRun[]
+  readonly retention: number | null
+}
+
+function readReaction(raw: unknown): ScheduleReaction | null {
+  if (!isRecord(raw)) return null
+  return {
+    status: asNonEmptyString(raw.projection_status),
+    turnStartedAt: timestamp(raw.turn_started_recorded_at_iso, raw.turn_started_recorded_at),
+    turnFinishedAt: timestamp(raw.turn_finished_recorded_at_iso, raw.turn_finished_recorded_at),
+    ackAt: timestamp(raw.event_queue_ack_recorded_at_iso, raw.event_queue_ack_recorded_at),
+    cancelledAt: timestamp(raw.event_queue_cancelled_recorded_at_iso, raw.event_queue_cancelled_recorded_at),
+    outcome: asNonEmptyString(raw.turn_finished_disposition),
+    reason: asNonEmptyString(raw.reason),
+  }
+}
+
+function readRun(raw: Record<string, unknown>, reaction: unknown, receipt: unknown): ScheduleRun {
+  return {
+    attemptId: asNonEmptyString(raw.attempt_id),
+    status: asNonEmptyString(raw.status),
+    dueAt: timestamp(raw.due_at_iso, raw.due_at),
+    dispatchStartedAt: timestamp(raw.started_at_iso, raw.started_at),
+    dispatchFinishedAt: timestamp(raw.finished_at_iso, raw.finished_at),
+    receipt: isRecord(receipt) ? asNonEmptyString(receipt.kind) : null,
+    reaction: readReaction(reaction),
+    error: asNonEmptyString(raw.error),
+  }
+}
+
+function readSchedule(r: unknown): ScheduleRow | null {
+  if (!isRecord(r)) return null
+  const scheduleId = asNonEmptyString(r.schedule_id)
+  if (!scheduleId) return null
+  const payload = isRecord(r.payload) ? r.payload : null
+  const body = isRecord(payload?.body) ? payload.body : null
+  const actor = isRecord(r.scheduled_by) ? r.scheduled_by : null
+  const hold = isRecord(r.runner_hold) ? r.runner_hold : null
+  const holdKind = isRecord(hold?.reason) ? asNonEmptyString(hold.reason.kind) : null
+  return {
+    scheduleId,
+    scheduleInstanceId: asNonEmptyString(r.schedule_instance_id),
+    status: asNonEmptyString(r.status),
+    dueAt: timestamp(r.due_at_iso, r.due_at),
+    nextDueAt: timestamp(r.next_due_at_iso, r.next_due_at),
+    requestedAt: timestamp(r.requested_at_iso, r.requested_at),
+    requestedBy: asNonEmptyString(actor?.id),
+    recurrence: asNonEmptyString(r.recurrence_summary) ?? asNonEmptyString(r.recurrence_kind),
+    keeperName: asNonEmptyString(r.payload_keeper_name),
+    target: asNonEmptyString(r.payload_target),
+    summary: asNonEmptyString(r.payload_summary),
+    message: payload?.kind === 'masc.keeper_wake' && typeof body?.message === 'string' ? body.message : null,
+    action: payload?.kind === 'masc.lane_act' ? body?.action : undefined,
+    lastWake: isRecord(r.last_wake) ? readRun(r.last_wake, r.keeper_reaction_evidence, r.dispatch_receipt) : null,
+    queueStatus: isRecord(r.keeper_queue_evidence) ? asNonEmptyString(r.keeper_queue_evidence.projection_status) : null,
+    hold: holdKind ? { kind: holdKind, at: timestamp(hold?.observed_at_iso, hold?.observed_at) } : null,
+  }
+}
+
+export function decodeSchedulesResponse(raw: unknown): ScheduleProjection {
+  if (!isRecord(raw)) return { state: 'unavailable', reason: '예약 목록 응답 형식이 잘못되었습니다.' }
+  const error = asNonEmptyString(raw.schedule_store_read_error) ?? asNonEmptyString(raw.cursor_error)
+  if (error) return { state: 'unavailable', reason: error }
+  if (raw.schedule_store_known === false || raw.status !== 'ok' || !Array.isArray(raw.requests)) {
+    return { state: 'unavailable', reason: '예약 원장을 읽지 못했습니다.' }
+  }
+  const rows = raw.requests.map(readSchedule).filter((r): r is ScheduleRow => r !== null)
+  const fsm = isRecord(raw.fsm) ? raw.fsm : null
+  const counts = isRecord(raw.counts) ? raw.counts : null
+  const wakes = isRecord(raw.wake_counts) ? raw.wake_counts : null
+  return {
+    state: 'available', rows, totalCount: asSafeInt(raw.request_count) ?? rows.length,
+    truncated: raw.truncated === true, nextCursor: asNonEmptyString(raw.next_cursor),
+    keeperTargets: Array.isArray(raw.keeper_targets)
+      ? asStringArray(raw.keeper_targets)
+      : rows.flatMap((row) => row.keeperName === null ? [] : [row.keeperName]),
+    counts: {
+      active: asSafeInt(fsm?.active_count), due: asSafeInt(counts?.due),
+      delivered: asSafeInt(wakes?.succeeded), dispatchFailed: asSafeInt(wakes?.failed),
+    },
+  }
+}
+
+export function decodeScheduleDetail(raw: unknown, scheduleId: string, instanceId: string): ScheduleDetail {
+  if (!isRecord(raw)) throw new Error('회차 원장 응답 형식이 잘못되었습니다.')
+  if (raw.status === 'not_found') throw new Error('이 예약은 현재 원장에 없습니다. 목록을 다시 읽어 주세요.')
+  if (raw.status !== 'found') throw new Error(asNonEmptyString(raw.reason) ?? '회차 원장을 읽지 못했습니다.')
+  const request = readSchedule(raw.request)
+  if (raw.schedule_id !== scheduleId || request?.scheduleId !== scheduleId || request.scheduleInstanceId !== instanceId) {
+    throw new Error('예약이 바뀌었습니다. 목록을 다시 읽어 주세요.')
+  }
+  if (!Array.isArray(raw.wakes)) throw new Error('응답에 회차 원장이 없습니다.')
+  const wakes = raw.wakes.map((wake, index) => {
+    if (!isRecord(wake) || wake.schedule_id !== scheduleId || wake.schedule_instance_id !== instanceId) {
+      throw new Error('회차의 예약 식별자가 일치하지 않습니다.')
+    }
+    // The request's latest observation still supplies the reaction on servers
+    // that publish only raw history rows.
+    const run = readRun(wake, wake.keeper_reaction_evidence, wake.dispatch_receipt)
+    return index === 0 && wake.keeper_reaction_evidence === undefined && request.lastWake
+      ? { ...run, reaction: request.lastWake.reaction, receipt: request.lastWake.receipt }
+      : run
+  })
+  return { request, wakes, retention: asSafeInt(raw.wake_retention_per_schedule) }
+}
+
+type Tone = 'idle' | 'info' | 'ok' | 'warn' | 'err'
+export type ScheduleLabel = readonly [text: string, tone: Tone]
+
+export function scheduleStatus(status: string | null): ScheduleLabel {
+  switch (status) {
+    case 'scheduled': return ['예정', 'idle']
+    case 'due': return ['예정 시각 도달', 'warn']
+    case 'running': return ['전달 시도 중', 'info']
+    case 'succeeded': return ['전달 성공', 'ok']
+    case 'failed': return ['전달 실패', 'err']
+    case 'cancelled': return ['취소', 'idle']
+    case 'expired': return ['만료', 'idle']
+    default: return ['상태 미확인', 'idle']
+  }
+}
+
+export function turnOutcome(outcome: string | null): string {
+  switch (outcome) {
+    case 'completed': return '턴 완료'
+    case 'checkpointed': return '체크포인트 저장'
+    case 'input_required': return '입력 대기'
+    case 'cancelled': return '턴 취소'
+    case 'skipped': return '턴 건너뜀'
+    case 'failed': return '턴 실패'
+    case 'rested': return '런타임 휴식'
+    default: return '턴 종료'
+  }
+}
+
+export function runStatus(run: ScheduleRun | null, queueStatus?: string | null): ScheduleLabel {
+  if (run === null) return ['회차 기록 없음', 'idle']
+  if (run.status === 'failed' || run.status === 'running') return scheduleStatus(run.status)
+  switch (run.reaction?.status) {
+    case 'matched_consumed_ack': return ['큐 처리 확인', 'ok']
+    case 'matched_terminal_cancelled': return ['큐에서 취소', 'idle']
+    case 'matched_turn_finished':
+      return [turnOutcome(run.reaction.outcome), run.reaction.outcome === 'failed' ? 'err' : 'info']
+    case 'matched_turn_started': return ['턴 시작 관측', 'info']
+    case 'conflicting_terminal_evidence': return ['종료 기록 충돌', 'warn']
+  }
+  if (queueStatus === 'matched_pending') return ['Keeper 큐 대기', 'warn']
+  if (queueStatus === 'matched_terminal_completed') return ['큐 처리 확인', 'ok']
+  if (queueStatus === 'matched_terminal_cancelled' || queueStatus === 'withdrawn_at_cancel'
+      || queueStatus === 'retained_terminal_wake') return ['큐에서 취소', 'idle']
+  if (run.receipt === 'masc.lane_act.handed_over') return ['Lane 인계', 'info']
+  if (run.receipt === 'masc.keeper_receipt.delivered') return ['예약 영수증 전달', 'info']
+  if (run.status === 'succeeded') return ['전달 성공 · 턴 확인 전', 'info']
+  return ['회차 상태 미확인', 'idle']
+}

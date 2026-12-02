@@ -7889,6 +7889,25 @@ and execute_action ~now (m : Model.t) action =
                       (next, View_fetches.fetches_for_current_view next)
                     else (m, [])
                 | None -> (m, []))
+            | Nav.Work
+              when Nav.equal_work_tab m.work.active_tab Nav.Work_schedules
+                   && not (Model.is_zoomed_active m) ->
+                let keeper =
+                  match m.work.schedule_query.keeper with
+                  | Some _ -> None
+                  | None ->
+                      Option.bind (Work_store.selected_schedule m.work)
+                        (fun row -> row.payload_keeper_name)
+                in
+                if Option.equal String.equal keeper m.work.schedule_query.keeper
+                then (m, [])
+                else
+                  let work =
+                    Work_store.update_schedule_scope
+                      ~active_only:m.work.schedule_query.active_only ~keeper m.work
+                  in
+                  let next = { m with work } in
+                  (next, View_fetches.fetches_for_current_view next)
             | Nav.Runtime
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_tools_usage ->
@@ -7952,6 +7971,14 @@ and execute_action ~now (m : Model.t) action =
                     (m, [])
                 | None -> (
                     match m.nav.workspace with
+                    | Nav.Work
+                      when Nav.equal_work_tab m.work.active_tab Nav.Work_schedules
+                           && not (Model.is_zoomed_active m) ->
+                        let work = Work_store.update_schedule_scope
+                            ~active_only:(not m.work.schedule_query.active_only)
+                            ~keeper:m.work.schedule_query.keeper m.work in
+                        let next = { m with work } in
+                        (next, View_fetches.fetches_for_current_view next)
                     | Nav.Work
                       when Nav.equal_work_tab m.work.active_tab Nav.Work_tasks
                            && not (Model.is_work_task_zoomed m) ->

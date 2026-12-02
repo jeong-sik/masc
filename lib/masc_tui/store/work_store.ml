@@ -79,6 +79,11 @@ type t = {
   verification_tlc_results : Wire_work.verification_tlc_results Observed.t;
   verification_dive_tab : verification_dive_tab;
   schedules : (Wire_work.schedule_row list * string option) Observed.t;
+  schedule_query : Wire_work.schedule_page_query;
+  schedule_previous : string option list;
+  schedule_page : Wire_work.schedule_page Observed.t;
+  schedule_history_generation : int;
+  schedule_history : (Wire_work.schedule_history_query * Wire_work.schedule_row * Wire_work.schedule_history Observed.t) option;
   asks : Wire_work.ask_row list Observed.t;
   tool_approvals : Wire_work.held_tool_approval list Observed.t;
   gate_pending : Wire_work.gate_pending list Observed.t;
@@ -139,6 +144,11 @@ let empty =
     verification_tlc_results = Observed.unreported;
     verification_dive_tab = Verif_tab_evidence;
     schedules = Observed.unreported;
+    schedule_query = { active_only = true; keeper = None; cursor = None; generation = 0 };
+    schedule_previous = [];
+    schedule_page = Observed.unreported;
+    schedule_history_generation = 0;
+    schedule_history = None;
     asks = Observed.unreported;
     tool_approvals = Observed.unreported;
     gate_pending = Observed.unreported;
@@ -774,9 +784,69 @@ let filtered_verifications t =
         || contains_ci ~needle:q v.submitted_by)
       all
 
+let schedule_rows t =
+  match t.schedule_page with
+  | Observed.Value { data; _ } -> data.rows
+  | Observed.Unreported when t.schedule_query.active_only
+                              && Option.is_none t.schedule_query.keeper
+                              && Option.is_none t.schedule_query.cursor ->
+      schedules_list t
+  | Observed.Unreported | Observed.Absent | Observed.Loading _ | Observed.Failed _ -> []
+
+let change_schedule_page (query : Wire_work.schedule_page_query) previous t =
+  { t with
+    schedule_query = { query with generation = t.schedule_query.generation + 1 };
+    schedule_previous = previous;
+    schedule_page = Observed.unreported;
+    schedule_history = None;
+    selected_index = 0;
+    schedules_scroll_offset = 0;
+    detail_scroll_offset = 0 }
+
+let update_schedule_scope ~active_only ~keeper t =
+  change_schedule_page { t.schedule_query with active_only; keeper; cursor = None } [] t
+
+let step_schedule_page direction t =
+  match direction with
+  | `Next ->
+      (match t.schedule_page with
+      | Observed.Value { data = { next_cursor = Some cursor; _ }; freshness = Fresh; _ } ->
+          Some (change_schedule_page { t.schedule_query with cursor = Some cursor }
+                  (t.schedule_query.cursor :: t.schedule_previous) t)
+      | Observed.Value { freshness = Stale; _ }
+      | Observed.Value { data = { next_cursor = None; _ }; freshness = Fresh; _ }
+      | Observed.Unreported | Observed.Absent | Observed.Loading _ | Observed.Failed _ -> None)
+  | `Previous ->
+      (match t.schedule_previous with
+      | [] -> None
+      | cursor :: rest -> Some (change_schedule_page { t.schedule_query with cursor } rest t))
+
+let start_schedule_history ~read (row : Wire_work.schedule_row) t =
+  let generation = t.schedule_history_generation + 1 in
+  let query : Wire_work.schedule_history_query =
+    { schedule_id = row.schedule_id; instance_id = row.schedule_instance_id; generation }
+  in
+  { t with
+    schedule_history_generation = generation;
+    schedule_history = Some (query, row, Observed.reserve (read query) Observed.unreported);
+    detail_scroll_offset = 0 }
+
+let schedule_history_for (row : Wire_work.schedule_row) t =
+  match t.schedule_history with
+  | Some (query, _, view)
+    when String.equal row.schedule_id query.schedule_id
+         && String.equal row.schedule_instance_id query.instance_id -> Some view
+  | Some _ | None -> None
+
+let invalidate_schedule_observations t =
+  { t with
+    schedule_page = Observed.invalidate t.schedule_page;
+    schedule_history =
+      Option.map (fun (query, row, view) -> query, row, Observed.invalidate view) t.schedule_history }
+
 let filtered_schedules t =
   let q_low = String.lowercase_ascii (String.trim t.filter_query) in
-  let all = schedules_list t in
+  let all = schedule_rows t in
   if String.equal q_low "" then all
   else
     List.filter
@@ -920,6 +990,11 @@ let selected_verification t =
 let selected_schedule t =
   let ss = filtered_schedules t in
   if t.selected_index < 0 then None else List.nth_opt ss t.selected_index
+
+let schedule_detail_row ~history t =
+  match history, t.schedule_history with
+  | true, Some (_, row, _) -> Some row
+  | (true, None | false, _) -> selected_schedule t
 
 let selected_open_ask t =
   let xs = open_asks t in
@@ -1476,6 +1551,8 @@ let mark_stale_all t =
     verification_specs = Observed.invalidate t.verification_specs;
     verification_tlc_results = Observed.invalidate t.verification_tlc_results;
     schedules = Observed.invalidate t.schedules;
+    schedule_page = Observed.invalidate t.schedule_page;
+    schedule_history = Option.map (fun (query, row, view) -> query, row, Observed.invalidate view) t.schedule_history;
     asks = Observed.invalidate t.asks;
     tool_approvals = Observed.invalidate t.tool_approvals;
     gate_pending = Observed.invalidate t.gate_pending;

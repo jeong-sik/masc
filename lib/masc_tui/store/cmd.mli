@@ -41,6 +41,8 @@ type get_request =
       offset : int;
     }
   | Get_schedules of { cursor : string option }
+  | Get_schedule_page of Wire_work.schedule_page_query
+  | Get_schedule_history of Wire_work.schedule_history_query
   | Get_asks of { keeper : string option; include_resolved : bool }
   | Get_tool_approvals
   | Get_gate_pending

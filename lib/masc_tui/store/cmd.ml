@@ -35,6 +35,8 @@ type get_request =
       offset : int;
     }
   | Get_schedules of { cursor : string option }
+  | Get_schedule_page of Wire_work.schedule_page_query
+  | Get_schedule_history of Wire_work.schedule_history_query
   | Get_asks of { keeper : string option; include_resolved : bool }
   | Get_tool_approvals
   | Get_gate_pending
@@ -767,6 +769,8 @@ let get_request_path = function
       let view_str = match view with `Pending -> "awaiting" | `All -> "all" in
       Wire_work.verification_requests_path ~view:view_str ~limit ~offset
   | Get_schedules { cursor } -> Wire_work.schedules_path ?cursor ()
+  | Get_schedule_page query -> Wire_work.schedule_page_path query
+  | Get_schedule_history query -> Wire_work.schedule_history_path query
   | Get_asks { keeper; include_resolved } ->
       Wire_work.keeper_asks_path ?keeper ~include_resolved ()
   | Get_tool_approvals -> Wire_work.keeper_tool_approvals_path
@@ -1696,6 +1700,8 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_keeper_turn_flow _
   | Get_keeper_checkpoints _
   | Get_tool_quality _
+  | Get_schedule_page _
+  | Get_schedule_history _
   | Get_gate_tool_events _ ->
       heavy_timeout_sec
 

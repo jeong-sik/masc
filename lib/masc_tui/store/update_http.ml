@@ -3012,6 +3012,52 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with schedules = settle_failed_read x.schedules })))
         ~source:Health.Source_client_http ~ko:"일정 조회"
         ~en:"Schedules fetch" err
+  | Msg.Reply_schedule_page (query, result) ->
+      if not (Int.equal query.generation m.work.schedule_query.generation) then (m, [])
+      else
+        (match result with
+        | Ok page ->
+            let current = Work_store.selected_schedule m.work in
+            let work =
+              { m.work with schedule_page =
+                  Observed.settle (Observed.answer ~observed_at:now page) m.work.schedule_page }
+            in
+            if not (Nav.equal_work_tab work.active_tab Nav.Work_schedules
+                    && Nav.equal_workspace m.nav.workspace Nav.Work)
+            then ({ m with work }, [])
+            else
+              let rows = Work_store.filtered_schedules work in
+              let index =
+                Option.bind current (fun (row : Wire_work.schedule_row) ->
+                    List.find_index
+                      (fun (candidate : Wire_work.schedule_row) ->
+                        String.equal row.schedule_instance_id candidate.schedule_instance_id)
+                      rows)
+                |> Option.value ~default:(min work.selected_index (max 0 (List.length rows - 1)))
+              in
+              ({ m with work = { work with selected_index = index } }, [])
+        | Error err ->
+            read_err_reply
+              ~fail:(fun { settle_failed_read } ->
+                on_work (fun (x : Work_store.t) ->
+                    { x with schedule_page = settle_failed_read x.schedule_page }))
+              ~source:Health.Source_client_http ~ko:"예약 원장 조회"
+              ~en:"Schedule ledger fetch" err)
+  | Msg.Reply_schedule_history (query, result) ->
+      (match m.work.schedule_history with
+      | Some (current, row, view) when Int.equal current.generation query.generation ->
+          (match result with
+          | Ok history ->
+              let view = Observed.settle (Observed.answer ~observed_at:now history) view in
+              ({ m with work = { m.work with schedule_history = Some (current, row, view) } }, [])
+          | Error err ->
+              read_err_reply
+                ~fail:(fun { settle_failed_read } ->
+                  on_work (fun (x : Work_store.t) ->
+                      { x with schedule_history = Some (current, row, settle_failed_read view) }))
+                ~source:Health.Source_client_http ~ko:"회차 원장 조회"
+                ~en:"Schedule run history fetch" err)
+      | Some _ | None -> (m, []))
   | Msg.Reply_asks (Ok asks) ->
       let work = Work_store.apply_asks ~observed_at:now asks m.work in
       (Model.rebuild_attention { m with work }, [])

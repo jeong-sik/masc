@@ -1222,6 +1222,18 @@ message. A checkpoint keeps unfinished requests pending; completion
 acknowledges the requests admitted to that turn. An arrival preview alone
 does not acknowledge a request.
 
+Open **Work → Tasks → Schedules** in Dashboard. Select a Keeper, then choose
+the upcoming list or the retained ledger. Selecting a schedule opens its
+recorded request time, prompt and run timeline. Dispatch counts cover the
+selected schedule instances. The current page also shows how many of its
+latest runs have a recorded Keeper turn outcome.
+
+In TUI, open **Work → Schedules**. Press **w** to scope the list to the
+selected row's Keeper or clear that scope. **v** switches between upcoming
+schedules and the retained ledger. **PgUp** and **PgDn** move to another
+page at the list boundary. **Enter** opens the selected schedule's run
+ledger. The times shown in both clients include the date and UTC offset.
+
 To investigate a delayed Job, inspect the exact schedule lookup at
 `/api/v1/dashboard/scheduled-automation?schedule_id=<id>`:
 

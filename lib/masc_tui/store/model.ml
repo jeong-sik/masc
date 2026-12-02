@@ -5432,7 +5432,10 @@ let active_view_ssot_mode m =
                     observed_at_opt m.work.verifications;
                   ]
             | Nav.Work_tasks -> observed_at_opt m.work.planning
-            | Nav.Work_schedules -> observed_at_opt m.work.schedules
+            | Nav.Work_schedules ->
+                if is_zoomed_active m then
+                  Option.bind m.work.schedule_history (fun (_, _, view) -> observed_at_opt view)
+                else observed_at_opt m.work.schedule_page
             | Nav.Work_inbox ->
                 latest_observed_at
                   [

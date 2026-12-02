@@ -666,6 +666,7 @@ describe('workspaces/work', () => {
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({
           schedule_store_known: true,
+          status: 'ok',
           requests: [{ schedule_id: 'sched-ready', payload_summary: 'Observed schedule' }],
         })
       }

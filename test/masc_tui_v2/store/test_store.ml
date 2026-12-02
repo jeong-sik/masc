@@ -159,6 +159,8 @@ let has_get_health cmds =
               | Cmd.Get_planning
               | Cmd.Get_verifications _
               | Cmd.Get_schedules _
+              | Cmd.Get_schedule_page _
+              | Cmd.Get_schedule_history _
               | Cmd.Get_asks _
               | Cmd.Get_tool_approvals
               | Cmd.Get_gate_pending
@@ -5955,6 +5957,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       payload_summary = None;
       last_wake_unix = None;
       last_disposition = Wire_work.Wake_never;
+      observation = None;
     }
   in
   let w_ts =
@@ -7477,6 +7480,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
       payload_summary = None;
       last_wake_unix = None;
       last_disposition = Wire_work.Wake_never;
+      observation = None;
     }
   in
   let w0 =
@@ -15790,6 +15794,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       payload_summary = Some long_desc;
       last_wake_unix = None;
       last_disposition = Wire_work.Wake_never;
+      observation = None;
     }
   in
   let m_scheds =

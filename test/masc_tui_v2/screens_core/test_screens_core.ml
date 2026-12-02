@@ -407,6 +407,7 @@ let populated_model ~cols ~rows ~lang =
         payload_summary = Some "PR patrol sweep";
         last_wake_unix = Some (now_unix -. 3000.0);
         last_disposition = Wire_work.Wake_succeeded;
+        observation = None;
       };
       {
         schedule_instance_id = "si-2";
@@ -424,6 +425,7 @@ let populated_model ~cols ~rows ~lang =
         payload_summary = Some "Daily campaign digest";
         last_wake_unix = Some (now_unix -. 600.0);
         last_disposition = Wire_work.Wake_failed (Some "provider timeout");
+        observation = None;
       };
     ]
   in

@@ -1326,6 +1326,43 @@ type wake_disposition =
   | Wake_running
   | Wake_never
 
+type schedule_turn_result =
+  | Turn_completed | Turn_checkpointed | Turn_input_required | Turn_cancelled
+  | Turn_skipped | Turn_failed | Turn_rested
+
+type schedule_reaction_stage =
+  | Reaction_arrived | Reaction_started | Reaction_finished
+  | Reaction_acked | Reaction_cancelled | Reaction_conflict | Reaction_unobserved
+
+type schedule_reaction = {
+  stage : schedule_reaction_stage;
+  outcome : schedule_turn_result option;
+  turn_started_at : float option;
+  turn_finished_at : float option;
+  acked_at : float option;
+  cancelled_at : float option;
+  reason : string option;
+}
+
+type schedule_payload_text = Schedule_prompt of string | Schedule_action of string
+
+type schedule_run = {
+  planned_at : float option;
+  dispatch_started_at : float option;
+  dispatch_finished_at : float option;
+  dispatch : wake_disposition;
+  reaction : schedule_reaction option;
+}
+
+type schedule_observation = {
+  requested_at : float option;
+  scheduled_by : string option;
+  payload_text : schedule_payload_text option;
+  last_run : schedule_run option;
+  pending_in_queue : bool;
+  hold_reason : string option;
+}
+
 type schedule_row = {
   schedule_instance_id : string;
   schedule_id : string;
@@ -1342,7 +1379,50 @@ type schedule_row = {
   payload_summary : string option;
   last_wake_unix : float option;
   last_disposition : wake_disposition;
+  observation : schedule_observation option;
 }
+
+type schedule_page_query = {
+  active_only : bool;
+  keeper : string option;
+  cursor : string option;
+  generation : int;
+}
+
+type schedule_history_query = {
+  schedule_id : string;
+  instance_id : string;
+  generation : int;
+}
+
+type schedule_page = {
+  rows : schedule_row list;
+  next_cursor : string option;
+  total : int option;
+  active : int option;
+  due : int option;
+  delivered : int option;
+  dispatch_failed : int option;
+}
+
+type schedule_history = {
+  request : schedule_row;
+  runs : schedule_run list;
+  retention : int option;
+}
+
+let schedule_page_path (query : schedule_page_query) =
+  let parts =
+    [ Some ("active_only=" ^ string_of_bool query.active_only);
+      Option.map (fun keeper -> "payload_target=" ^ percent_encode ("keeper:" ^ keeper))
+        query.keeper;
+      Option.map (fun cursor -> "cursor=" ^ percent_encode cursor) query.cursor ]
+  in
+  "/api/v1/dashboard/scheduled-automation?" ^ String.concat "&" (List.filter_map Fun.id parts)
+
+let schedule_history_path (query : schedule_history_query) =
+  "/api/v1/dashboard/scheduled-automation?schedule_id=" ^ percent_encode query.schedule_id
+
 
 let schedule_status_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
@@ -1355,29 +1435,100 @@ let schedule_status_of_string raw =
   | "expired" -> Some Sched_expired
   | _ -> None
 
-let decode_last_wake json =
-  match optional_object_field json "last_wake" with
-  | Error _ as err -> err
-  | Ok None -> Ok (None, Wake_never)
-  | Ok (Some wake) ->
-      let* ts =
-        match decode_optional_timestamp_unix wake "finished_at" with
-        | Ok (Some _ as v) -> Ok v
-        | Ok None -> decode_optional_timestamp_unix wake "started_at"
-        | Error _ as err -> err
-      in
-      (* [detail] is the consumer's receipt object (e.g. the keeper wake
-         enqueue record), not a reason string, so it is not read here. *)
-      let* error = optional_nonblank_string wake "error" in
-      let* status = required_nonblank_string wake "status" in
-      let* disp =
+let decode_schedule_reaction json =
+  let* value = optional_object_field json "keeper_reaction_evidence" in
+  match value with
+  | None -> Ok None
+  | Some evidence ->
+      let* status = required_nonblank_string evidence "projection_status" in
+      let stage =
         match status with
-        | "succeeded" -> Ok Wake_succeeded
-        | "running" -> Ok Wake_running
-        | "failed" -> Ok (Wake_failed error)
-        | other -> Error (Printf.sprintf "unknown schedule wake status %S" other)
+        | "matched_stimulus" -> Reaction_arrived
+        | "matched_turn_started" -> Reaction_started
+        | "matched_turn_finished" -> Reaction_finished
+        | "matched_consumed_ack" -> Reaction_acked
+        | "matched_terminal_cancelled" -> Reaction_cancelled
+        | "conflicting_terminal_evidence" -> Reaction_conflict
+        | _ -> Reaction_unobserved
       in
-      Ok (ts, disp)
+      let* disposition = optional_nonblank_string evidence "turn_finished_disposition" in
+      let outcome =
+        match disposition with
+        | Some "completed" -> Some Turn_completed
+        | Some "checkpointed" -> Some Turn_checkpointed
+        | Some "input_required" -> Some Turn_input_required
+        | Some "cancelled" -> Some Turn_cancelled
+        | Some "skipped" -> Some Turn_skipped
+        | Some "failed" -> Some Turn_failed
+        | Some "rested" -> Some Turn_rested
+        | Some _ | None -> None
+      in
+      let* turn_started_at = decode_optional_timestamp_unix evidence "turn_started_recorded_at" in
+      let* turn_finished_at = decode_optional_timestamp_unix evidence "turn_finished_recorded_at" in
+      let* acked_at = decode_optional_timestamp_unix evidence "event_queue_ack_recorded_at" in
+      let* cancelled_at = decode_optional_timestamp_unix evidence "event_queue_cancelled_recorded_at" in
+      let* reason = optional_nonblank_string evidence "reason" in
+      Ok (Some { stage; outcome; turn_started_at; turn_finished_at; acked_at; cancelled_at; reason })
+
+let decode_schedule_run ~reaction wake =
+  let* planned_at = decode_optional_timestamp_unix wake "due_at" in
+  let* dispatch_started_at = decode_optional_timestamp_unix wake "started_at" in
+  let* dispatch_finished_at = decode_optional_timestamp_unix wake "finished_at" in
+  let* error = optional_nonblank_string wake "error" in
+  let* status = required_nonblank_string wake "status" in
+  let* dispatch =
+    match status with
+    | "succeeded" -> Ok Wake_succeeded
+    | "running" -> Ok Wake_running
+    | "failed" -> Ok (Wake_failed error)
+    | other -> Error (Printf.sprintf "unknown schedule wake status %S" other)
+  in
+  Ok { planned_at; dispatch_started_at; dispatch_finished_at; dispatch; reaction }
+
+let decode_schedule_observation ~payload_kind json =
+  let* requested_at = decode_optional_timestamp_unix json "requested_at" in
+  let* actor = optional_object_field json "scheduled_by" in
+  let* scheduled_by =
+    match actor with None -> Ok None | Some actor -> optional_nonblank_string actor "id"
+  in
+  let open Yojson.Safe.Util in
+  let* payload_text =
+    match payload_kind, json |> member "payload" with
+    | Some "masc.keeper_wake", (`Assoc _ as payload) ->
+        let* body = optional_object_field payload "body" in
+        (match body with
+        | None -> Ok None
+        | Some body -> optional_string_field body "message" |> Result.map (Option.map (fun text -> Schedule_prompt text)))
+    | Some "masc.lane_act", (`Assoc _ as payload) ->
+        (match payload |> member "body" with
+        | `Assoc fields ->
+            Ok (List.assoc_opt "action" fields |> Option.map (fun a -> Schedule_action (Yojson.Safe.pretty_to_string a)))
+        | _ -> Ok None)
+    | (Some _ | None), _ -> Ok None
+  in
+  let* wake = optional_object_field json "last_wake" in
+  let* last_run =
+    match wake with
+    | None -> Ok None
+    | Some wake ->
+        let* reaction = decode_schedule_reaction json in
+        decode_schedule_run ~reaction wake |> Result.map Option.some
+  in
+  let pending_in_queue =
+    match json |> member "keeper_queue_evidence" with
+    | `Assoc fields -> List.assoc_opt "projection_status" fields = Some (`String "matched_pending")
+    | _ -> false
+  in
+  let hold_reason =
+    match json |> member "runner_hold" with
+    | `Assoc fields ->
+        (match List.assoc_opt "reason" fields with
+         | Some (`Assoc reason) ->
+             (match List.assoc_opt "kind" reason with Some (`String s) -> Some s | _ -> None)
+         | _ -> None)
+    | _ -> None
+  in
+  Ok { requested_at; scheduled_by; payload_text; last_run; pending_in_queue; hold_reason }
 
 let decode_schedule_row json =
   let* schedule_instance_id =
@@ -1397,7 +1548,14 @@ let decode_schedule_row json =
     optional_nonblank_string json "payload_keeper_name"
   in
   let* payload_summary = optional_nonblank_string json "payload_summary" in
-  let* last_wake_unix, last_disposition = decode_last_wake json in
+  let* observation = decode_schedule_observation ~payload_kind json in
+  let last_wake_unix, last_disposition =
+    match observation.last_run with
+    | None -> None, Wake_never
+    | Some run -> (match run.dispatch_finished_at with
+        | Some _ as finished -> finished
+        | None -> run.dispatch_started_at), run.dispatch
+  in
   Ok
     {
       schedule_instance_id;
@@ -1415,12 +1573,13 @@ let decode_schedule_row json =
       payload_summary;
       last_wake_unix;
       last_disposition;
+      observation = Some observation;
     }
 
 (* The server answers 200 for an unreadable store and for a rejected cursor,
    each with an empty [requests] list (Server_dashboard_schedule_projection).
    An empty list there is not "no schedules", so it is a failed read. *)
-let decode_schedules_snapshot json =
+let decode_schedule_page json =
   let* _, body = unwrap_v2_or_raw json in
   let* status = required_nonblank_string body "status" in
   match status with
@@ -1428,7 +1587,18 @@ let decode_schedules_snapshot json =
       let* items = required_list_field body "requests" in
       let* rows = decode_list "requests" decode_schedule_row items in
       let* next_cursor = optional_nonblank_string body "next_cursor" in
-      Ok (rows, next_cursor)
+      let* total = optional_int_field body "request_count" in
+      let* fsm = optional_object_field body "fsm" in
+      let* counts = optional_object_field body "counts" in
+      let* wakes = optional_object_field body "wake_counts" in
+      let count source field =
+        match source with None -> Ok None | Some source -> optional_int_field source field
+      in
+      let* active = count fsm "active_count" in
+      let* due = count counts "due" in
+      let* delivered = count wakes "succeeded" in
+      let* dispatch_failed = count wakes "failed" in
+      Ok { rows; next_cursor; total; active; due; delivered; dispatch_failed }
   | "unknown" ->
       let* reason = required_nonblank_string body "schedule_store_read_error" in
       Error reason
@@ -1436,6 +1606,47 @@ let decode_schedules_snapshot json =
       let* reason = required_nonblank_string body "cursor_error" in
       Error ("schedule cursor rejected: " ^ reason)
   | other -> Error (Printf.sprintf "unknown scheduled-automation status %S" other)
+
+let decode_schedules_snapshot json =
+  decode_schedule_page json |> Result.map (fun page -> page.rows, page.next_cursor)
+
+let decode_schedule_history (query : schedule_history_query) json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* status = required_nonblank_string body "status" in
+  match status with
+  | "not_found" -> Error "schedule is no longer in the ledger"
+  | "unavailable" | "invalid_id" ->
+      let* reason = required_nonblank_string body "reason" in
+      Error reason
+  | "found" ->
+      let* echoed = required_nonblank_string body "schedule_id" in
+      let* row = required_object_field body "request" in
+      let* request = decode_schedule_row row in
+      if not (String.equal echoed query.schedule_id
+              && String.equal request.schedule_id query.schedule_id
+              && String.equal request.schedule_instance_id query.instance_id)
+      then Error "schedule changed; refresh the schedule list"
+      else
+        let* raw_runs = required_list_field body "wakes" in
+        let* retention = optional_int_field body "wake_retention_per_schedule" in
+        let decode_run raw =
+          let* schedule_id = required_nonblank_string raw "schedule_id" in
+          let* instance_id = required_nonblank_string raw "schedule_instance_id" in
+          if not (String.equal schedule_id query.schedule_id && String.equal instance_id query.instance_id)
+          then Error "schedule run belongs to a different schedule instance"
+          else
+            let* reaction = decode_schedule_reaction raw in
+            decode_schedule_run ~reaction raw
+        in
+        let* runs = decode_list "wakes" decode_run raw_runs in
+        let runs =
+          match runs, Option.bind request.observation (fun o -> o.last_run) with
+          | ({ reaction = None; _ } as first) :: rest, Some latest ->
+              { first with reaction = latest.reaction } :: rest
+          | _ -> runs
+        in
+        Ok { request; runs; retention }
+  | other -> Error (Printf.sprintf "unknown exact schedule status %S" other)
 
 type schedule_repeat =
   | Repeat_once

@@ -1,6 +1,7 @@
 module U = Yojson.Safe.Util
 module Store = Channel_gate_binding_store
 module Discord_binding = Channel_gate_discord_binding
+module Guild_registry = Channel_gate_discord_guild_registry
 
 type binding = Store.binding = {
   channel_id : string;
@@ -123,25 +124,21 @@ let unregister_thread ~thread_id =
 (* Channel→guild registry. A server row covers the channels of its guild, and
    Discord names a channel's guild only on the messages and channel lists it
    sends, so the relation is kept from those: a message seen at ingress and a
-   guild's channel list read by the directory refresh. Module-level mutable
-   state, same pattern as the thread registry. A restart empties it until the
-   next refresh, and a channel Discord never named stays uncovered. *)
-let channel_guild_table : (string, string) Hashtbl.t = Hashtbl.create 64
-let channel_guild_table_mu = Eio.Mutex.create ()
+   guild's channel list read by the directory refresh. The registry is a cache
+   file beside the binding store that a restart reads back; a channel Discord
+   never named stays uncovered. *)
+let guild_registry_path () =
+  Filename.concat (Filename.dirname (binding_store_path ())) Guild_registry.filename
+
+let guild_registry = Guild_registry.create ~path:guild_registry_path
 
 let register_channel_guild ~channel_id ~guild_id =
-  let channel_id = String.trim channel_id in
-  let guild_id = String.trim guild_id in
-  if channel_id <> "" && guild_id <> "" then
-    Eio.Mutex.use_rw ~protect:true channel_guild_table_mu
-    @@ fun () -> Hashtbl.replace channel_guild_table channel_id guild_id
+  Guild_registry.register guild_registry ~channel_id ~guild_id
 
-let guild_of_channel ~channel_id =
-  let channel_id = String.trim channel_id in
-  if channel_id = "" then None
-  else
-    Eio.Mutex.use_ro channel_guild_table_mu
-    @@ fun () -> Hashtbl.find_opt channel_guild_table channel_id
+let register_guild_channels ~guild_id ~channel_ids =
+  Guild_registry.register_guild guild_registry ~guild_id ~channel_ids
+
+let guild_of_channel ~channel_id = Guild_registry.find guild_registry ~channel_id
 
 (* A thread is in its parent's guild when no message named it yet. *)
 let server_covers ~servers ~channel_id =
@@ -322,9 +319,13 @@ let read_status ~audit_limit =
     | Awaiting_hello | Identifying | Resuming | Connected _
     | Reconnect_pending _ -> ""
   in
+  let registry_error =
+    Option.map Guild_registry.error_to_string (Guild_registry.fault guild_registry)
+  in
   let error =
     [ (if String.equal gateway_error "" then None else Some gateway_error)
     ; binding_error
+    ; registry_error
     ]
     |> List.filter_map Fun.id
     |> String.concat "; "

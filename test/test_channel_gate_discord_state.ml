@@ -2,6 +2,7 @@ open Alcotest
 
 module Discord_state = Channel_gate_discord_state
 module Discord_binding = Channel_gate_discord_binding
+module Guild_registry = Channel_gate_discord_guild_registry
 module U = Yojson.Safe.Util
 module Registry_test_connector_a = struct
   let connector_id = "registry-test-connector"
@@ -629,11 +630,32 @@ let test_recorded_thread_without_registry () =
         check (option string) "conflicting live topology refuses the reply"
           None (Result.get_ok (current_keeper ())))))
 
+let registry_file dir = Filename.concat dir Guild_registry.filename
+
+let registry_lines path =
+  Fs_compat.load_file path
+  |> String.split_on_char '\n'
+  |> List.filter (fun line -> not (String.equal line ""))
+
+let registered = function
+  | Ok () -> ()
+  | Error error -> fail (Guild_registry.error_to_string error)
+
+let check_readable label registry =
+  match Guild_registry.fault registry with
+  | None -> ()
+  | Some error -> fail (label ^ ": " ^ Guild_registry.error_to_string error)
+
 (* A server row covers a channel once Discord has named its guild, and a thread
    whose own guild is not known follows its parent. *)
 let test_server_covers_follows_the_registered_guild () =
-  Discord_state.register_channel_guild ~channel_id:"cover-channel-1" ~guild_id:"cover-guild-1";
-  Discord_state.register_channel_guild ~channel_id:"cover-channel-2" ~guild_id:"cover-guild-2";
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir (fun () ->
+  let register channel_id guild_id =
+    registered (Discord_state.register_channel_guild ~channel_id ~guild_id)
+  in
+  register "cover-channel-1" "cover-guild-1";
+  register "cover-channel-2" "cover-guild-2";
   Discord_state.register_thread ~thread_id:"cover-thread-1" ~parent_channel_id:"cover-channel-1";
   let covers channel_id =
     Discord_state.server_covers ~servers:[ "cover-guild-1" ] ~channel_id
@@ -644,11 +666,252 @@ let test_server_covers_follows_the_registered_guild () =
   check bool "a thread follows its parent" true (covers "cover-thread-1");
   check bool "no bound server covers nothing" false
     (Discord_state.server_covers ~servers:[] ~channel_id:"cover-channel-1");
-  Discord_state.register_channel_guild ~channel_id:"cover-channel-1" ~guild_id:"cover-guild-2";
+  register "cover-channel-1" "cover-guild-2";
   check bool "the latest guild wins" false (covers "cover-channel-1");
-  Discord_state.register_channel_guild ~channel_id:"  " ~guild_id:"cover-guild-1";
-  check (option string) "a blank id is not kept" None
-    (Discord_state.guild_of_channel ~channel_id:"")
+  let lines = List.length (registry_lines (registry_file dir)) in
+  register "  " "cover-guild-1";
+  register "cover-channel-3" " ";
+  check int "a blank id adds no line" lines
+    (List.length (registry_lines (registry_file dir))))
+
+(* What a new process sees: the same file read by a registry that has not
+   touched it yet. *)
+let new_process path = Guild_registry.create ~path:(fun () -> path)
+
+let test_registry_is_read_back_by_a_new_process () =
+  with_temp_dir @@ fun dir ->
+  let path = registry_file dir in
+  check_readable "a missing file is not an error" (new_process path);
+  let before = new_process path in
+  registered (Guild_registry.register before ~channel_id:"c1" ~guild_id:"g1");
+  registered (Guild_registry.register before ~channel_id:"c2" ~guild_id:"g2");
+  let after = new_process path in
+  check (option string) "first channel" (Some "g1") (Guild_registry.find after ~channel_id:"c1");
+  check (option string) "second channel" (Some "g2") (Guild_registry.find after ~channel_id:"c2");
+  check (option string) "a channel never named" None (Guild_registry.find after ~channel_id:"c3");
+  check_readable "a file this registry wrote reads back" after
+
+let test_registry_writes_a_new_or_changed_relation_once () =
+  with_temp_dir @@ fun dir ->
+  let path = registry_file dir in
+  let registry = new_process path in
+  let register channel_id guild_id =
+    registered (Guild_registry.register registry ~channel_id ~guild_id)
+  in
+  register "c1" "g1";
+  register "c1" "g1";
+  register " c1 " " g1 ";
+  register "c2" "g2";
+  check int "a repeated relation adds no line" 2 (List.length (registry_lines path));
+  register "c1" "g9";
+  check int "a changed relation adds one line" 3 (List.length (registry_lines path));
+  register "" "g1";
+  register "c3" "  ";
+  check int "a blank id adds no line" 3 (List.length (registry_lines path));
+  check (option string) "the latest line wins after a restart" (Some "g9")
+    (Guild_registry.find (new_process path) ~channel_id:"c1")
+
+let test_registry_follows_its_path () =
+  with_temp_dir @@ fun dir ->
+  let first = Filename.concat dir "first.jsonl" in
+  let second = Filename.concat dir "second.jsonl" in
+  let current = ref first in
+  let registry = Guild_registry.create ~path:(fun () -> !current) in
+  registered (Guild_registry.register registry ~channel_id:"c1" ~guild_id:"g1");
+  current := second;
+  check (option string) "another file has not heard of it" None
+    (Guild_registry.find registry ~channel_id:"c1");
+  current := first;
+  check (option string) "the first file still has it" (Some "g1")
+    (Guild_registry.find registry ~channel_id:"c1")
+
+let good_row = {|{"channel_id":"c1","guild_id":"g1"}|}
+
+(* A file that cannot be read is refused row by row and never written to. *)
+let test_registry_refuses_a_row_it_did_not_write () =
+  let invalid_at line expected_error = function
+    | Some (Guild_registry.Row_invalid { line = got; error; _ }) ->
+      check int "the line that was refused" line got;
+      check bool "the reason" true (expected_error error)
+    | Some (Read_failed _ | Append_failed _) | None -> fail "expected a refused row"
+  in
+  List.iter
+    (fun (label, content, expected_error) ->
+       with_temp_dir @@ fun dir ->
+       let path = registry_file dir in
+       Fs_compat.save_file path content;
+       let registry = new_process path in
+       invalid_at 2 expected_error (Guild_registry.fault registry);
+       check (option string) (label ^ ": the rows before it do not count") None
+         (Guild_registry.find registry ~channel_id:"c1");
+       (match Guild_registry.register registry ~channel_id:"c9" ~guild_id:"g9" with
+        | Error error -> invalid_at 2 expected_error (Some error)
+        | Ok () -> fail (label ^ ": a refused file took a new line"));
+       check string (label ^ ": the file is left as it was") content (Fs_compat.load_file path);
+       check (option string) (label ^ ": this process still knows what it was told")
+         (Some "g9") (Guild_registry.find registry ~channel_id:"c9"))
+    [ ( "not json"
+      , good_row ^ "\n{not-json\n"
+      , (function Guild_registry.Not_json _ -> true | _ -> false) )
+    ; ( "blank line"
+      , good_row ^ "\n\n"
+      , (function Guild_registry.Not_json _ -> true | _ -> false) )
+    ; ( "not an object"
+      , good_row ^ "\n[]\n"
+      , (function Guild_registry.Not_object -> true | _ -> false) )
+    ; ( "missing field"
+      , good_row ^ "\n" ^ {|{"channel_id":"c2"}|} ^ "\n"
+      , (function Guild_registry.Missing_field "guild_id" -> true | _ -> false) )
+    ; ( "unknown field"
+      , good_row ^ "\n" ^ {|{"channel_id":"c2","guild_id":"g2","name":"x"}|} ^ "\n"
+      , (function Guild_registry.Unexpected_field "name" -> true | _ -> false) )
+    ; ( "repeated field"
+      , good_row ^ "\n" ^ {|{"channel_id":"c2","channel_id":"c3","guild_id":"g2"}|} ^ "\n"
+      , (function Guild_registry.Unexpected_field "channel_id" -> true | _ -> false) )
+    ; ( "surrounding whitespace"
+      , good_row ^ "\n" ^ {|{"channel_id":" c2","guild_id":"g2"}|} ^ "\n"
+      , (function Guild_registry.Non_canonical_field "channel_id" -> true | _ -> false) )
+    ; ( "blank id"
+      , good_row ^ "\n" ^ {|{"channel_id":"c2","guild_id":""}|} ^ "\n"
+      , (function Guild_registry.Blank_field "guild_id" -> true | _ -> false) )
+    ; ( "not a string"
+      , good_row ^ "\n" ^ {|{"channel_id":"c2","guild_id":7}|} ^ "\n"
+      , (function Guild_registry.Not_string "guild_id" -> true | _ -> false) )
+    ]
+
+(* A write a crash cut short is no row: it neither fails the read nor survives
+   the next write. *)
+let test_registry_ignores_a_torn_final_write () =
+  with_temp_dir @@ fun dir ->
+  let path = registry_file dir in
+  Fs_compat.save_file path (good_row ^ "\n" ^ {|{"channel_id":"c2","guild_i|});
+  let registry = new_process path in
+  check_readable "the read does not fail" registry;
+  check (option string) "the whole row is read" (Some "g1")
+    (Guild_registry.find registry ~channel_id:"c1");
+  check (option string) "the torn row is not" None (Guild_registry.find registry ~channel_id:"c2");
+  registered (Guild_registry.register registry ~channel_id:"c3" ~guild_id:"g3");
+  let after = new_process path in
+  check_readable "the file reads back after the next write" after;
+  check (option string) "the whole row survives" (Some "g1") (Guild_registry.find after ~channel_id:"c1");
+  check (option string) "the new row" (Some "g3") (Guild_registry.find after ~channel_id:"c3");
+  check (option string) "the torn row is gone" None (Guild_registry.find after ~channel_id:"c2")
+
+let append_failed = function
+  | Error (Guild_registry.Append_failed _) -> ()
+  | Error (Read_failed _ | Row_invalid _) | Ok () -> fail "expected a failed append"
+
+(* A write that failed is not forgotten: the relation stays known here, the
+   status says why, and each time the relation is named the write is tried
+   again until the file holds it. A directory in the file's place fails the
+   append and clears when the directory goes. *)
+let test_registry_tries_a_failed_write_again () =
+  with_temp_dir @@ fun dir ->
+  let path = registry_file dir in
+  let registry = new_process path in
+  check_readable "a missing file is readable" registry;
+  Unix.mkdir path 0o700;
+  append_failed (Guild_registry.register registry ~channel_id:"c1" ~guild_id:"g1");
+  check (option string) "the relation is known here all the same" (Some "g1")
+    (Guild_registry.find registry ~channel_id:"c1");
+  append_failed (Guild_registry.register registry ~channel_id:"c1" ~guild_id:"g1");
+  (match Guild_registry.fault registry with
+   | Some (Guild_registry.Append_failed _) -> ()
+   | Some (Read_failed _ | Row_invalid _) | None -> fail "the failed append is not reported");
+  Unix.rmdir path;
+  registered (Guild_registry.register registry ~channel_id:"c2" ~guild_id:"g2");
+  (match Guild_registry.fault registry with
+   | Some (Guild_registry.Append_failed _) -> ()
+   | Some (Read_failed _ | Row_invalid _) | None ->
+     fail "a write of another relation does not clear the failed one");
+  registered (Guild_registry.register registry ~channel_id:"c1" ~guild_id:"g1");
+  check_readable "the failed relation was written" registry;
+  let after = new_process path in
+  check (option string) "the retried relation is on file" (Some "g1")
+    (Guild_registry.find after ~channel_id:"c1");
+  check (option string) "the other relation is on file" (Some "g2")
+    (Guild_registry.find after ~channel_id:"c2")
+
+(* A file that cannot be read at all is refused each time, and nothing is
+   written to it. *)
+let test_registry_refuses_a_file_it_cannot_read () =
+  with_temp_dir @@ fun dir ->
+  let path = registry_file dir in
+  Unix.mkdir path 0o700;
+  let registry = new_process path in
+  (match Guild_registry.fault registry with
+   | Some (Guild_registry.Read_failed { path = named; _ }) ->
+     check string "the error names the file" path named
+   | Some (Row_invalid _ | Append_failed _) | None -> fail "expected an unreadable file");
+  let refused () =
+    match Guild_registry.register registry ~channel_id:"c1" ~guild_id:"g1" with
+    | Error (Guild_registry.Read_failed _) -> ()
+    | Error (Row_invalid _ | Append_failed _) | Ok () -> fail "expected the read failure"
+  in
+  refused ();
+  refused ();
+  check (option string) "the relation is known here" (Some "g1")
+    (Guild_registry.find registry ~channel_id:"c1")
+
+(* A guild's channel list is one call: the lines it adds are the relations the
+   file lacks, each once. *)
+let test_registry_writes_a_guilds_channels_together () =
+  with_temp_dir @@ fun dir ->
+  let path = registry_file dir in
+  let registry = new_process path in
+  registered
+    (Guild_registry.register_guild registry ~guild_id:"g1"
+       ~channel_ids:[ "c1"; " c2 "; ""; "c1" ]);
+  check int "a blank id and a repeat add no line" 2 (List.length (registry_lines path));
+  registered
+    (Guild_registry.register_guild registry ~guild_id:"g1" ~channel_ids:[ "c1"; "c2"; "c3" ]);
+  check int "only the channel the file lacks is added" 3 (List.length (registry_lines path));
+  registered (Guild_registry.register_guild registry ~guild_id:"g1" ~channel_ids:[]);
+  check int "an empty list writes nothing" 3 (List.length (registry_lines path));
+  let after = new_process path in
+  List.iter
+    (fun channel_id ->
+       check (option string) channel_id (Some "g1") (Guild_registry.find after ~channel_id))
+    [ "c1"; "c2"; "c3" ]
+
+(* Fibers that name the same relation at once write it once: the check and the
+   append are one step under the lock, which an append that yields to the
+   scheduler would otherwise open. *)
+let test_registry_serialises_fibers_naming_one_relation () =
+  with_temp_dir @@ fun dir ->
+  let path = registry_file dir in
+  let registry = new_process path in
+  (* The suite runs under Eio_main.run, so these are fibers of that loop. *)
+  Eio.Fiber.all
+    (List.init 8 (fun index () ->
+       registered (Guild_registry.register registry ~channel_id:"shared" ~guild_id:"g1");
+       registered
+         (Guild_registry.register registry
+            ~channel_id:(Printf.sprintf "own-%d" index)
+            ~guild_id:"g1")));
+  check int "the shared relation once and each other relation once" 9
+    (List.length (registry_lines path));
+  check_readable "the file reads back" (new_process path)
+
+(* A cache the connector cannot read still lets the connector run, and says so
+   where the operator reads its state. *)
+let test_unreadable_registry_shows_in_the_connector_status () =
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir (fun () ->
+  with_env "DISCORD_BOT_TOKEN" (Some "token") (fun () ->
+    let path = registry_file dir in
+    Fs_compat.save_file path "{not-json\n";
+    let json = Discord_state.status_json () in
+    let error = json |> U.member "error" |> U.to_string in
+    check bool "the error names the file" true (String_util.contains_substring error path);
+    check bool "the bindings are still readable" true
+      (json |> U.member "available" |> U.to_bool);
+    (match Discord_state.register_channel_guild ~channel_id:"c1" ~guild_id:"g1" with
+     | Error (Guild_registry.Row_invalid _) -> ()
+     | Error (Read_failed _ | Append_failed _) | Ok () ->
+       fail "the refused file should be the error");
+    check (option string) "the relation is known all the same" (Some "g1")
+      (Discord_state.guild_of_channel ~channel_id:"c1")))
 
 let test_thread_registry_round_trip () =
   let suffix = Printf.sprintf "%d-%06d" (Unix.getpid ()) !temp_dir_counter in
@@ -794,6 +1057,29 @@ let () =
             test_thread_registry_round_trip;
           test_case "a server covers the channels of its guild" `Quick
             test_server_covers_follows_the_registered_guild;
+        ] );
+      ( "guild_registry",
+        [
+          test_case "a new process reads the relations back" `Quick
+            test_registry_is_read_back_by_a_new_process;
+          test_case "a new or changed relation is written once" `Quick
+            test_registry_writes_a_new_or_changed_relation_once;
+          test_case "each path has its own relations" `Quick
+            test_registry_follows_its_path;
+          test_case "a row it did not write refuses the file" `Quick
+            test_registry_refuses_a_row_it_did_not_write;
+          test_case "a torn final write is not a row" `Quick
+            test_registry_ignores_a_torn_final_write;
+          test_case "a failed write is tried again" `Quick
+            test_registry_tries_a_failed_write_again;
+          test_case "a file that cannot be read is refused each time" `Quick
+            test_registry_refuses_a_file_it_cannot_read;
+          test_case "a guild's channels are written together" `Quick
+            test_registry_writes_a_guilds_channels_together;
+          test_case "fibers naming one relation write it once" `Quick
+            test_registry_serialises_fibers_naming_one_relation;
+          test_case "an unreadable file shows in the connector status" `Quick
+            test_unreadable_registry_shows_in_the_connector_status;
         ] );
       ( "message_chunks",
         [

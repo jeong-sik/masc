@@ -412,10 +412,19 @@ let refresh_discord_directory_once ~clock ~base_dir ~token =
          (match discord_channel_directory_entries json with
           | Ok entries ->
             remember ~scope:Keeper_connector_names.Channel channels entries;
-            List.iter
-              (fun (channel_id, _name) ->
-                 State.register_channel_guild ~channel_id ~guild_id)
-              entries
+            (* One append per guild: the relations the file lacks go in as one
+               write, and a file that refuses them refuses the guild once. *)
+            (match
+               State.register_guild_channels ~guild_id
+                 ~channel_ids:(List.map fst entries)
+             with
+             | Ok () -> ()
+             | Error error ->
+               errors := "channel_guilds" :: !errors;
+               Log.Server.warn
+                 "Discord directory could not keep channel guild rows guild=%s: %s"
+                 guild_id
+                 (Channel_gate_discord_guild_registry.error_to_string error))
           | Error detail ->
             errors := "channels" :: !errors;
             Log.Server.warn "Discord directory channels rejected guild=%s: %s"
@@ -618,6 +627,23 @@ let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
         "discord external attention record failed (channel=%s keeper=%s): %s"
         channel_id keeper_name error;
       None
+
+(* The relation is known to this process even when the cache file refuses it,
+   so ingress goes on. The refusal is logged each time the channel is named
+   until the file takes the relation, which is how long the operator has to fix
+   the file. *)
+let remember_channel_guild ~channel_id guild_id =
+  Option.iter
+    (fun guild_id ->
+       match State.register_channel_guild ~channel_id ~guild_id with
+       | Ok () -> ()
+       | Error error ->
+         Log.Server.warn
+           "Discord channel guild row not kept channel=%s guild=%s: %s"
+           channel_id
+           guild_id
+           (Channel_gate_discord_guild_registry.error_to_string error))
+    guild_id
 
 let log_binding_lookup_failure ~channel_id error =
   let detail =
@@ -1163,9 +1189,7 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_
       ; attachments
       ; mention_user_ids = _
       } ->
-    Option.iter
-      (fun guild_id -> State.register_channel_guild ~channel_id ~guild_id)
-      guild_id;
+    remember_channel_guild ~channel_id guild_id;
     (match State.resolve_keeper_for_channel_result ~channel_id ~guild_id with
      | Error error ->
        log_binding_lookup_failure ~channel_id error;
@@ -1257,9 +1281,7 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_
       ; message_author_id
       ; bot_user_id
       } ->
-    Option.iter
-      (fun guild_id -> State.register_channel_guild ~channel_id ~guild_id)
-      guild_id;
+    remember_channel_guild ~channel_id guild_id;
     (match State.resolve_keeper_for_channel_result ~channel_id ~guild_id with
      | Error error ->
        log_binding_lookup_failure ~channel_id error;

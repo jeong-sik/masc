@@ -113,3 +113,24 @@ test('a limit below the 44-byte header refuses even an empty render and writes n
     assert.equal(statSync(path).size, 44)
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
+
+test('--midi-file with --audio synthesizes a read-only WAV without a terminal or library flags', () => {
+  const { directory, run: midiRun } = exportScore(directory => ['--export-midi', join(directory, 'riff.mid')])
+  try {
+    assert.equal(midiRun.status, 0, midiRun.stderr)
+    const midiPath = join(directory, 'riff.mid')
+    const wavPath = join(directory, 'riff.wav')
+    const audioRun = spawnSync(process.execPath, [viewer, '--midi-file', midiPath, '--audio', wavPath], { encoding: 'utf8' })
+    assert.equal(audioRun.status, 0, audioRun.stderr)
+    assert.ok(JSON.parse(audioRun.stdout).durationMs > 0)
+    const wav = readFileSync(wavPath)
+    assert.equal(wav.subarray(0, 4).toString('latin1'), 'RIFF')
+    assert.equal(wav.subarray(8, 12).toString('latin1'), 'WAVE')
+    const refused = spawnSync(process.execPath,
+      [viewer, '--midi-file', midiPath, '--audio', join(directory, 'blocked.wav'), '--project-root', join(directory, 'projects')],
+      { encoding: 'utf8' })
+    assert.equal(refused.status, 1)
+    assert.match(refused.stderr, /Read-only MIDI audio export cannot be combined/)
+    assert.equal(existsSync(join(directory, 'blocked.wav')), false)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})

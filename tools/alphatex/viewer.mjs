@@ -88,6 +88,23 @@ try {
   } else if (values.arrange) {
     const { viewArrangement } = await import('./arrangement-tui.mjs')
     await viewArrangement({ root: values['project-root'], output: values.output, midiOutput: values['midi-output'], stateDirectory: values['state-dir'] })
+  } else if (values['midi-file'] && values.audio) {
+    if (positionals.length || [values.bundle, values.sequence, values.arrange, values.project,
+      values['studio-file'], values.record, values.session, values.devices, values.check,
+      values.render, values['export-midi'], values['project-root'], values['session-root']].some(Boolean)) {
+      throw new Error('Read-only MIDI audio export cannot be combined with editor or library flags')
+    }
+    const limit = values['audio-max-bytes']
+    const audioMaxBytes = limit === undefined ? undefined : Number(limit)
+    if (audioMaxBytes !== undefined && !(Number.isSafeInteger(audioMaxBytes) && audioMaxBytes > 0)) {
+      throw new Error(`--audio-max-bytes must be a positive integer, not ${limit}`)
+    }
+    const { engineVersion } = await import('./engine.mjs')
+    const { exportMidiWave } = await import('./audio.mjs')
+    const pattern = values['midi-pattern'] === undefined ? undefined : Number(values['midi-pattern']) - 1
+    const rendered = exportMidiWave(readFileSync(values['midi-file']), values.audio,
+      { soundfontPath: values.soundfont, pattern, maxBytes: audioMaxBytes })
+    console.log(JSON.stringify({ engine: 'alphaTab', version: engineVersion, durationMs: rendered.durationMs }))
   } else if (values.sequence || values.project || values['midi-file']) {
     const { viewSequencer } = await import('./sequencer-tui.mjs')
     const initialDocument = values['midi-file'] ? (await import('./midi-import.mjs')).importMidiDocument(readFileSync(values['midi-file']), { name: basename(values['midi-file']) }) : undefined

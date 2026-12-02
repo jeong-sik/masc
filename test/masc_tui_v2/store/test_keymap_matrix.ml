@@ -4991,7 +4991,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   Alcotest.(check bool) "An unrelated manual attachment cannot open the editor" false
     (opens_studio (music_model { music_row with config_declaration_id = None }));
   Alcotest.(check bool) "Worker cannot enter the operator's Studio" false
-    (opens_studio { studio with auth_session = Rbac.single_user_local_worker });
+    (opens_studio { studio with auth_session = Rbac.worker_session });
   let retained_addons =
     {
       many_addons with

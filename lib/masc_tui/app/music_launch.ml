@@ -83,6 +83,9 @@ let args ~base_path launch =
         string_of_int height;
       ]
 
+let midi_audio_args ~midi_path ~wav_path =
+  [ "--midi-file"; midi_path; "--audio"; wav_path ]
+
 let is_regular_file path =
   match Unix.stat path with
   | { Unix.st_kind = Unix.S_REG; _ } -> true
@@ -192,7 +195,7 @@ let replay_stderr text =
     | () -> ()
     | exception Sys_error _ -> ())
 
-let spawn ~executable ~args ~stderr_path =
+let spawn_with_stdio ~stdin_fd ~stdout_fd ~executable ~args ~stderr_path =
   let flags = [ Unix.O_WRONLY; Unix.O_TRUNC; Unix.O_CLOEXEC ] in
   match Unix.openfile stderr_path flags 0o600 with
   | exception Unix.Unix_error (error, fn, _) ->
@@ -204,7 +207,7 @@ let spawn ~executable ~args ~stderr_path =
           match
             Unix.create_process executable
               (Array.of_list (executable :: args))
-              Unix.stdin Unix.stdout stderr_fd
+              stdin_fd stdout_fd stderr_fd
           with
           | exception Unix.Unix_error (error, fn, _) ->
               Error (unix_error_message error fn)
@@ -217,7 +220,7 @@ let rec wait child =
   | exception Unix.Unix_error (error, fn, _) ->
       Error (unix_error_message error fn)
 
-let run ~executable args =
+let run_with_stdio ~stdin_fd ~stdout_fd ~executable args =
   match Filename.temp_file "masc-alphatex-" ".err" with
   | exception Sys_error detail -> Error detail
   | stderr_path ->
@@ -225,7 +228,10 @@ let run ~executable args =
         ~finally:(fun () -> remove_quietly stderr_path)
         (fun () ->
           let outcome =
-            Result.bind (spawn ~executable ~args ~stderr_path) wait
+            Result.bind
+              (spawn_with_stdio ~stdin_fd ~stdout_fd ~executable ~args
+                 ~stderr_path)
+              wait
           in
           let text = read_stderr stderr_path in
           replay_stderr text;
@@ -242,3 +248,20 @@ let run ~executable args =
                 (with_detail
                    (Printf.sprintf "%s ended on signal %d" executable_name signal)
                    text))
+
+let run ~executable args =
+  run_with_stdio ~stdin_fd:Unix.stdin ~stdout_fd:Unix.stdout ~executable args
+
+let render_midi_wav ~executable ~midi_path ~wav_path =
+  if not (is_regular_file midi_path) then
+    Error (Printf.sprintf "MIDI file not found: %s" midi_path)
+  else
+    match Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0o600 with
+    | exception Unix.Unix_error (error, fn, _) ->
+        Error (unix_error_message error fn)
+    | devnull ->
+        Fun.protect
+          ~finally:(fun () -> close_quietly devnull)
+          (fun () ->
+            run_with_stdio ~stdin_fd:devnull ~stdout_fd:devnull ~executable
+              (midi_audio_args ~midi_path ~wav_path))

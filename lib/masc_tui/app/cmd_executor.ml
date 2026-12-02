@@ -443,8 +443,6 @@ type t = {
   pending_runtime_editor : (bool -> unit) option Atomic.t;
   runtime_editor_busy : bool Atomic.t;
   runtime_editor_draft : runtime_editor_draft option Atomic.t;
-  pending_midi_temp_mu : Stdlib.Mutex.t;
-  pending_midi_temp : string option ref;
   wiki_editor_gen : int Atomic.t;
   editor_active : bool Atomic.t;
   in_flight_gets_mu : Stdlib.Mutex.t;
@@ -672,37 +670,6 @@ let detect_in_tmux () =
 let remove_midi_temp_quietly path =
   try Sys.remove path with Sys_error _ -> ()
 
-let clear_pending_midi_temp_slot ~mu ~slot =
-  let prev =
-    Stdlib.Mutex.protect mu (fun () ->
-        let cur = !slot in
-        slot := None;
-        cur)
-  in
-  Option.iter remove_midi_temp_quietly prev
-
-let clear_pending_midi_temp t =
-  clear_pending_midi_temp_slot ~mu:t.pending_midi_temp_mu
-    ~slot:t.pending_midi_temp
-
-let set_pending_midi_temp t next =
-  let prev =
-    Stdlib.Mutex.protect t.pending_midi_temp_mu (fun () ->
-        let cur = !(t.pending_midi_temp) in
-        t.pending_midi_temp := next;
-        cur)
-  in
-  match prev, next with
-  | Some p, Some n when String.equal p n -> ()
-  | Some p, (Some _ | None) -> remove_midi_temp_quietly p
-  | None, (Some _ | None) -> ()
-
-let take_pending_midi_temp_if_matching t path =
-  Stdlib.Mutex.protect t.pending_midi_temp_mu (fun () ->
-      match !(t.pending_midi_temp) with
-      | Some cur when String.equal cur path -> t.pending_midi_temp := None
-      | Some _ | None -> ())
-
 let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     ?voice_backend ?in_tmux ?term_program
     ?(editor_handoff = noop_editor_handoff) ?(on_editor_ready = fun () -> ())
@@ -729,8 +696,6 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let active_memory_diagram_cancel = Atomic.make None in
   let pending_editor = Atomic.make None in
   let pending_runtime_editor = Atomic.make None in
-  let pending_midi_temp_mu = Stdlib.Mutex.create () in
-  let pending_midi_temp = ref None in
   let wiki_editor_gen = Atomic.make 0 in
   let editor_active = Atomic.make false in
   let in_flight_gets_mu = Stdlib.Mutex.create () in
@@ -770,8 +735,6 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
       ignore (Atomic.fetch_and_add wiki_editor_gen 1 : int);
       ignore (Atomic.exchange pending_editor None : pending_editor option);
       Atomic.set pending_runtime_editor None;
-      clear_pending_midi_temp_slot ~mu:pending_midi_temp_mu
-        ~slot:pending_midi_temp;
       match Atomic.exchange active_memory_diagram_cancel None with
       | Some flag -> Atomic.set flag true
       | None -> ());
@@ -803,8 +766,6 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     pending_runtime_editor;
     runtime_editor_busy = Atomic.make false;
     runtime_editor_draft = Atomic.make None;
-    pending_midi_temp_mu;
-    pending_midi_temp;
     wiki_editor_gen;
     editor_active;
     in_flight_gets_mu;
@@ -4828,14 +4789,13 @@ let open_music_lane t ~selected program =
   else if not (Atomic.get t.editor_active) then begin
     let generation = Atomic.fetch_and_add t.wiki_editor_gen 1 + 1 in
     ignore (Atomic.exchange t.pending_editor None : pending_editor option);
-    clear_pending_midi_temp t;
     let endpoint = Atomic.get t.endpoint in
     let current () =
       let actual = Atomic.get t.endpoint in
       not (Atomic.get t.closed) && not (Atomic.get t.editor_active)
       && Atomic.get t.wiki_editor_gen = generation
       && Epoch.equal (Atomic.get t.stream_epoch) epoch
-      && Option.equal String.equal actual.bearer_token endpoint.bearer_token
+      && Http_client.equal_credential actual.credential endpoint.credential
       && actual.guard = endpoint.guard in
     fork_safe t (fun () ->
       match fetch_and_decode_get_with_endpoint ~timeout_sec:(Cmd.timeout_sec_for_get Cmd.Get_lane_addons)
@@ -5047,7 +5007,6 @@ let execute_editor_escape_hatch t target =
       else
         let my_gen = Atomic.fetch_and_add t.wiki_editor_gen 1 + 1 in
         ignore (Atomic.exchange t.pending_editor None : pending_editor option);
-        clear_pending_midi_temp t;
         let path = Wire_knowledge.wiki_page_path ~page in
         let is_still_current () =
           (not (Atomic.get t.closed))
@@ -5554,7 +5513,6 @@ let rec execute t = function
       if not (Epoch.equal (Atomic.get t.stream_epoch) epoch) then begin
         ignore (Atomic.fetch_and_add t.wiki_editor_gen 1 : int);
         ignore (Atomic.exchange t.pending_editor None : pending_editor option);
-        clear_pending_midi_temp t;
         ignore
           (Sse_hub.sync_streams t.sse_hub ~on_event [] : (Sse_hub.sync_diff, string) result)
       end;
@@ -6098,28 +6056,78 @@ let rec execute t = function
                          ~ko:(Printf.sprintf "외부 플레이어로 열기: %s" shown)
                          ~en:(Printf.sprintf "Opened in external player: %s" shown))
                     (Ok ())
-              | Ok (Media_player.Handoff_alphatex midi_path) ->
-                  let launch () =
-                    if temp_cleanup then
-                      take_pending_midi_temp_if_matching t midi_path;
-                    Fun.protect
-                      ~finally:(fun () ->
-                        if temp_cleanup then remove_midi_temp_quietly midi_path)
-                      (fun () ->
-                        execute_local_terminal_program t
-                          (Cmd.Music_import_midi midi_path))
+              | Ok (Media_player.Handoff_alphatex midi_path) -> (
+                  let rendered =
+                    Eio_unix.run_in_systhread (fun () ->
+                        Fun.protect
+                          ~finally:(fun () ->
+                            if temp_cleanup then
+                              remove_midi_temp_quietly midi_path)
+                          (fun () ->
+                            match Music_launch.executable () with
+                            | Error detail -> Error detail
+                            | Ok executable -> (
+                                match Filename.temp_dir "masc-midi-play-" "" with
+                                | exception Sys_error detail -> Error detail
+                                | wav_dir -> (
+                                    let wav_path =
+                                      Filename.concat wav_dir "playback.wav"
+                                    in
+                                    let remove_wav_dir () =
+                                      remove_midi_temp_quietly wav_path;
+                                      (try Unix.rmdir wav_dir
+                                       with Unix.Unix_error _ -> ())
+                                    in
+                                    match
+                                      Music_launch.render_midi_wav ~executable
+                                        ~midi_path ~wav_path
+                                    with
+                                    | Error detail ->
+                                        remove_wav_dir ();
+                                        Error detail
+                                    | Ok () ->
+                                        if Atomic.get t.closed then (
+                                          remove_wav_dir ();
+                                          Error "playback cancelled")
+                                        else (
+                                          match
+                                            Media_player.play_file t.media_player
+                                              ~base_path:t.cli.base_path
+                                              ~temp_cleanup:true
+                                              ~mime_type:"audio/wav" ~label
+                                              ~path:wav_path ()
+                                          with
+                                          | Ok outcome -> Ok outcome
+                                          | Error detail ->
+                                              remove_wav_dir ();
+                                              Error detail)))))
                   in
-                  ignore
-                    (Atomic.exchange t.pending_editor (Some (Local_editor launch))
-                      : pending_editor option);
-                  set_pending_midi_temp t
-                    (if temp_cleanup then Some midi_path else None);
-                  if Atomic.get t.closed then (
-                    ignore
-                      (Atomic.exchange t.pending_editor None
-                        : pending_editor option);
-                    clear_pending_midi_temp t)
-                  else t.on_editor_ready ()
+                  match rendered with
+                  | Ok (Media_player.Playing shown) ->
+                      emit_play_ack
+                        ~toast_label:
+                          (Say.make
+                             ~ko:(Printf.sprintf "재생 중: %s (/stop 으로 중지)" shown)
+                             ~en:(Printf.sprintf "Playing: %s (/stop to stop)" shown))
+                        (Ok ())
+                  | Ok (Media_player.Opened_external shown) ->
+                      emit_play_ack
+                        ~toast_label:
+                          (Say.make
+                             ~ko:(Printf.sprintf "외부 플레이어로 열기: %s" shown)
+                             ~en:(Printf.sprintf "Opened in external player: %s" shown))
+                        (Ok ())
+                  | Ok (Media_player.Handoff_alphatex _) ->
+                      emit_play_ack
+                        ~toast_label:(Say.make ~ko:"미디어 재생" ~en:"Play media")
+                        (Error
+                           (Msg.Transport
+                              (Health.Other_io
+                                 "unexpected MIDI handoff for synthesized WAV")))
+                  | Error detail ->
+                      emit_play_ack
+                        ~toast_label:(Say.make ~ko:"미디어 재생" ~en:"Play media")
+                        (Error (Msg.Transport (Health.Other_io detail))))
               | Error detail ->
                   emit_play_ack
                     ~toast_label:(Say.make ~ko:"미디어 재생" ~en:"Play media")
@@ -6190,7 +6198,6 @@ let shutdown ?(preserve_owned_server = false) t =
   Atomic.set t.closed true;
   ignore (Atomic.fetch_and_add t.wiki_editor_gen 1 : int);
   ignore (Atomic.exchange t.pending_editor None : pending_editor option);
-  clear_pending_midi_temp t;
   cancel_active_memory_diagram t;
   Media_player.shutdown t.media_player;
   Voice_runner.stop t.voice_runner;

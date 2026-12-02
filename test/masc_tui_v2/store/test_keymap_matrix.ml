@@ -4874,6 +4874,42 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     (match Model.active_machine_view unavailable with
     | Some { publication = Some Wire_machine_stream.Unavailable; _ } -> true
     | Some _ | None -> false);
+  let refuse status model =
+    Update.step ~now:t0 model
+      (Msg.Sse_freshness
+         {
+           epoch = model.Model.epoch;
+           stream = Subscriptions.Stream_machine original_view.subscription;
+           freshness =
+             Health.Reconnecting
+               { last_live_ns = None; attempt = 1; reason = Health.Http_status status };
+         })
+  in
+  let sent_auth_probe =
+    has_cmd (function Cmd.Http_get { req = Cmd.Get_dashboard_shell; _ } -> true | _ -> false)
+  in
+  List.iter
+    (fun status ->
+      let denied, recheck = refuse status latest in
+      Alcotest.(check bool)
+        (Printf.sprintf "machine %d leaves the session to the canonical auth probe" status)
+        true
+        (Rbac.equal_auth_session latest.auth_session denied.auth_session
+         && sent_auth_probe recheck);
+      Alcotest.(check bool)
+        (Printf.sprintf "machine %d clears the visible frame" status)
+        true
+        (match Model.active_machine_view denied with
+        | Some { publication = Some Wire_machine_stream.Unavailable; _ } -> true
+        | Some _ | None -> false))
+    [ 401; 403 ];
+  let scope_refused, scope_cmds = refuse 409 latest in
+  Alcotest.(check bool) "machine instance refusal is local to the stream" true
+    (Rbac.equal_auth_session latest.auth_session scope_refused.auth_session
+     && not (sent_auth_probe scope_cmds)
+     && match Model.active_machine_view scope_refused with
+        | Some { publication = Some Wire_machine_stream.Unavailable; _ } -> true
+        | Some _ | None -> false);
   let closed, unsubscribe = step latest (mk_key Keymap.Input.Escape) in
   Alcotest.(check bool) "Escape unsubscribes and keeps the selected add-on" true
     (Option.is_none (Model.active_machine_view closed)
@@ -4890,6 +4926,14 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     (match Model.active_machine_view delayed with
     | Some { publication = None; _ } -> true
     | Some _ | None -> false);
+  let delayed_denial, stale_recheck = refuse 401 reopened in
+  Alcotest.(check bool) "a closed machine subscription cannot invalidate the reopened view"
+    true
+    (Rbac.equal_auth_session reopened.auth_session delayed_denial.auth_session
+     && not (sent_auth_probe stale_recheck)
+     && match Model.active_machine_view delayed_denial with
+        | Some { publication = None; _ } -> true
+        | Some _ | None -> false);
   let unfocused, _ =
     Update_nav.dive_selected
       { m_ab_base with nav = { m_ab_base.nav with filter_focused = true } }

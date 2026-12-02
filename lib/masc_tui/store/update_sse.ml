@@ -1384,6 +1384,18 @@ let apply_sse_event ~now (m : Model.t) = function
       ({ m with infra }, [])
 
 let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
+  let current_view_stream =
+    Option.equal Subscriptions.equal_stream_kind
+      (Subscriptions.view_scoped_stream m) (Some stream)
+  in
+  let machine_view_refused =
+    match stream with
+    | Subscriptions.Stream_machine _ ->
+        Wire_machine_stream.is_access_refusal freshness
+    | Subscriptions.Stream_observer | Subscriptions.Stream_fleet
+    | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
+    | Subscriptions.Stream_logs _ -> false
+  in
   let local =
     match stream with
     | Subscriptions.Stream_observer ->
@@ -1394,13 +1406,10 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
     | Subscriptions.Stream_tool_metrics_series
     | Subscriptions.Stream_logs _
     | Subscriptions.Stream_machine _ ->
-        if Option.equal Subscriptions.equal_stream_kind
-             (Subscriptions.view_scoped_stream m) (Some stream)
-        then
+        if current_view_stream then
           let runtime =
             match stream with
-            | Subscriptions.Stream_machine subscription
-              when Wire_machine_stream.is_access_refusal freshness ->
+            | Subscriptions.Stream_machine subscription when machine_view_refused ->
                 Runtime_store.apply_machine_publication
                   ~subscription Wire_machine_stream.Unavailable m.runtime
             | Subscriptions.Stream_observer | Subscriptions.Stream_fleet
@@ -1412,6 +1421,13 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
         else m
   in
   match freshness with
+  | ( Health.Reconnecting { reason = Health.Http_status (401 | 403); _ }
+    | Health.Disconnected { reason = Health.Http_status (401 | 403); _ } )
+    when machine_view_refused ->
+      (* The viewer's bearer requirement can differ from the dashboard
+         session. Let the canonical auth probe decide the session. *)
+      if current_view_stream then Update_http.maybe_recheck_auth ~now local
+      else (local, [])
   | Health.Workspace_mismatch { expected_instance; observed_instance } ->
       (* The current epoch's rejection applies to the workspace even when the
          operator has already left the tab that detected it. *)

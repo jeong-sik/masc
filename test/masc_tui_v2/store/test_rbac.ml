@@ -371,6 +371,11 @@ let test_core_parsers_and_projection () =
     (Rbac.equal_access_verdict
        (Rbac.decide auth_off Rbac.Single_user_token_read)
        (Rbac.Denied Rbac.Token_auth_not_enabled));
+  Alcotest.(check bool) "auth off denies Machine_play with Token_auth_not_enabled"
+    true
+    (Rbac.equal_access_verdict
+       (Rbac.decide auth_off Rbac.Machine_play)
+       (Rbac.Denied Rbac.Token_auth_not_enabled));
   Alcotest.(check bool) "auth off does not satisfy can_admin (Token_permission CanAdmin)"
     false (Rbac.can_admin auth_off);
   Alcotest.(check bool) "auth off does not satisfy Token_permission CanAdmin"
@@ -390,6 +395,8 @@ let test_core_parsers_and_projection () =
     (Rbac.can_admin tok_admin
      && Rbac.can_single_user_token_admin tok_admin
      && Rbac.is_allowed tok_admin Rbac.Single_user_token_read);
+  Alcotest.(check bool) "a validated player bearer may watch machines" true
+    (Rbac.is_allowed Rbac.single_user_local_player Rbac.Machine_play);
 
   (* Optional token without valid token: Token_permission routes require require_token && token_valid *)
   let optional_no_token =
@@ -406,6 +413,8 @@ let test_core_parsers_and_projection () =
     false (Rbac.can_admin optional_no_token);
   Alcotest.(check bool) "optional-token without token cannot run Single_user_token_read"
     false (Rbac.is_allowed optional_no_token Rbac.Single_user_token_read);
+  Alcotest.(check bool) "optional-token without token cannot watch machines"
+    false (Rbac.is_allowed optional_no_token Rbac.Machine_play);
   Alcotest.(check bool) "optional-token without token allows Su_read_ma_admin"
     true (Rbac.is_allowed optional_no_token Rbac.Su_read_ma_admin);
 

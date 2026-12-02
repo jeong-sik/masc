@@ -359,8 +359,8 @@ let is_single_user = function
   | Auth_unavailable { mode = Some Multi_account | None; _ } ->
       false
 
-let decide_single_user ~auth_enabled ~require_token ~token_valid ~role
-    ~effective_admin (req : route_access) =
+let decide_single_user ~auth_enabled ~require_token ~token_present ~token_valid
+    ~role ~effective_admin (req : route_access) =
   let has_worker_or_admin =
     match role with Admin | Worker -> true | Player -> false
   in
@@ -391,7 +391,10 @@ let decide_single_user ~auth_enabled ~require_token ~token_valid ~role
         Denied Token_auth_not_enabled
       else if not has_worker_or_admin then Denied Requires_worker_or_admin
       else Denied (Auth_required Token_required)
-  | Machine_play -> Allowed
+  | Machine_play ->
+      if (not auth_enabled) || not require_token then Denied Token_auth_not_enabled
+      else if token_present && token_valid then Allowed
+      else Denied (Auth_required Token_required)
   | Single_user_role_admin -> (
       match role with
       | Admin -> if effective_admin then Allowed else Denied Requires_admin
@@ -572,7 +575,15 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Machine_play ) ) ->
       Denied (Auth_required (Auth_unavailable reason))
   | ( Single_user_local
-        { auth_enabled; require_token; token_valid; role; effective_admin; _ }
+        {
+          auth_enabled;
+          require_token;
+          token_present;
+          token_valid;
+          role;
+          effective_admin;
+          _;
+        }
     , ( Single_user_shell_probe
       | Multi_account_whoami_probe
       | Workspace_read
@@ -591,8 +602,8 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Own_keeper_sandbox_read
       | Memory_diff_read _
       | Machine_play ) ) ->
-      decide_single_user ~auth_enabled ~require_token ~token_valid ~role
-        ~effective_admin req
+      decide_single_user ~auth_enabled ~require_token ~token_present ~token_valid
+        ~role ~effective_admin req
   | ( Multi_account_signed_in { principal; role; binding; _ }
     , ( Single_user_shell_probe
       | Multi_account_whoami_probe

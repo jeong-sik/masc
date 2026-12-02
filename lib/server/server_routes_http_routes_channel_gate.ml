@@ -430,10 +430,8 @@ let gate_keeper_ctx ?config ~sw ~clock state =
 let keeper_exists ~config keeper_name =
   Keeper_status_detail.keeper_exists_config ~config keeper_name
 
-let keeper_tool_response ~(config : Workspace.config) ~project ~sw ~clock state ~tool_name ~args =
-  match
-    Keeper_tool_surface.dispatch (gate_keeper_ctx ~config ~sw ~clock state) ~name:tool_name ~args
-  with
+let keeper_tool_response ~project ~tool_name (result : Keeper_tool_surface.tool_result option) =
+  match result with
   | Some (Tool_result.Completed output) -> (
       try
         (* Both Keeper read tools already produce structured data. Rendering
@@ -462,14 +460,13 @@ type gate_tool_worker_result =
   | Gate_tool_prepared of Server_cached_read_http.prepared_http
   | Gate_tool_error of Httpun.Status.t * string
 
-let compute_gate_tool_result ~config ~project ~kind ~sw ~clock state ~tool_name ~args =
+let compute_gate_tool_result ~config ~kind ~sw ~clock ~tool_name ~read =
   Server_dashboard_http_runtime_support.run_dashboard_compute
     ~mode:Server_dashboard_http_runtime_support.Offloaded_readonly
     ~sw ~clock ~config ~kind ~name:__FUNCTION__
     (fun ~config ~sw ->
-      let status, json =
-        keeper_tool_response ~config ~project ~sw ~clock state ~tool_name ~args
-      in
+      let project, result = read ~config ~sw in
+      let status, json = keeper_tool_response ~project ~tool_name result in
       match status with
       | `OK -> Gate_tool_prepared (Server_cached_read_http.prepare_json json)
       | other -> Gate_tool_error (other, Yojson.Safe.to_string json))
@@ -492,7 +489,10 @@ let respond_keeper_tool_json ?config ?(project = Fun.id) ?(kind = Pool_work.Cpu)
      runtime processes. The response stays on the request's own domain without
      a second CPU-pool compression hop. *)
   let result =
-    compute_gate_tool_result ~config ~project ~kind ~sw ~clock state ~tool_name ~args
+    compute_gate_tool_result ~config ~kind ~sw ~clock ~tool_name
+      ~read:(fun ~config ~sw ->
+        project, Keeper_tool_surface.dispatch (gate_keeper_ctx ~config ~sw ~clock state)
+          ~name:tool_name ~args)
   in
   respond_gate_tool_result request reqd result
 
@@ -595,8 +595,10 @@ let keeper_list_max_limit = 200
     bound. [name] narrows the roster to that Keeper's row, or to no row when
     it is not listed; that read never uses the list cache and is not cut by
     [limit]. A [name] that is not one Keeper name answers 400. *)
-let handle_gate_keepers ~sw ~clock state request reqd =
-  let config = Mcp_server.workspace_config state in
+let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
+  let scope = Mcp_server.workspace_scope state in
+  let config = scope.config in
+  let instance = Server_observer_scope.instance_id scope in
   let expected_fields =
     Uri.query (Uri.of_string request.Httpun.Request.target)
     |> List.concat_map (fun (key, values) ->
@@ -664,16 +666,28 @@ let handle_gate_keepers ~sw ~clock state request reqd =
       (authorize_token_bound_permission_request ~base_path:config.base_path
          ~permission:Masc_domain.CanAdmin request)
   in
-  let project =
-    if is_admin then Dashboard_projection_cache.with_current_gate_keeper_observations ~config
-    else Fun.id
+  let read ~(config : Workspace.config) ~sw:_ =
+    (* One worker owns this observation. Failures, portraits, accounts and
+       the decay basis must all describe the same ledger read. *)
+    let candle = if is_admin then Some (lazy (read_candle ~base_path:config.base_path)) else None in
+    let project roster =
+      let roster = match candle with
+        | None -> roster
+        | Some observed -> Dashboard_projection_cache.with_current_gate_keeper_observations
+            ~config ~candle:(Lazy.force observed) roster in
+      match roster with
+      | `Assoc fields -> `Assoc (("observer_instance_id", `String instance) :: fields)
+      | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other -> other
+    in
+    project, Some (Keeper_tool_surface.observer_list ?candle ~instance ~config args)
+  in
+  let compute () =
+    compute_gate_tool_result ~config ~kind:Pool_work.Cpu ~sw ~clock ~tool_name:"masc_keeper_list" ~read
   in
   if fresh || Option.is_some named then
-    respond_keeper_tool_json ~config ~project
-      ~sw ~clock state request reqd
-      ~tool_name:"masc_keeper_list" ~args
+    respond_gate_tool_result request reqd (compute ())
   else
-    let key = config.base_path, limit, detailed, is_admin in
+    let key = instance, limit, detailed, is_admin in
     let now = Time_compat.now () in
     let stamp_before = current_gate_keepers_stamp ~config in
     let hit =
@@ -693,10 +707,7 @@ let handle_gate_keepers ~sw ~clock state request reqd =
       Server_cached_read_http.respond_prepared
         ~extra_headers:(admitted_cors_headers request) ~request reqd prepared
     | None ->
-      let result =
-        compute_gate_tool_result ~config ~project ~kind:Pool_work.Cpu
-          ~sw ~clock state ~tool_name:"masc_keeper_list" ~args
-      in
+      let result = compute () in
       (match result with
        | Gate_tool_prepared prepared ->
          let now_after = Time_compat.now () in
@@ -1018,6 +1029,14 @@ let handle_gate_connector_unbind _state request reqd =
           ~connector
 
 (** Register all gate routes on the router. *)
+let add_gate_keeper_route ~read_candle ~sw ~clock =
+  Server_route.get (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/keepers"
+    (handle_gate_keepers ~read_candle ~sw ~clock)
+
+module Gate_roster_for_testing = struct
+  let add_route = add_gate_keeper_route
+end
+
 let add_routes ~sw ~clock router =
   router
   |> Server_route.post (Server_route.Tool_actor { tool_name = "channel_gate" }) "/api/v1/gate/message" (fun state _submitted_by request reqd ->
@@ -1048,9 +1067,7 @@ let add_routes ~sw ~clock router =
          handle_gate_events state request reqd
        )
 
-  |> Server_route.get (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/keepers" (fun state request reqd ->
-         handle_gate_keepers ~sw ~clock state request reqd
-       )
+  |> add_gate_keeper_route ~read_candle:(Candle_observe.read ~now:Time_compat.now) ~sw ~clock
 
   |> Server_route.get (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/keeper-status" (fun state request reqd ->
          handle_gate_keeper_status_by_name ~sw ~clock state request reqd

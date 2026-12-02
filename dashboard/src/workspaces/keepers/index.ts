@@ -15,15 +15,20 @@ import { Suspense } from 'preact/compat'
 import { computed, useSignal, type ReadonlySignal } from '@preact/signals'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { authSession, currentSessionEpoch, isSingleUserMember, sessionEpoch } from '../../core/auth'
-import { extractObserverTopics, markViewSynced, observerConnected, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { extractObserverTopics, keeperRosterSources, markViewSynced, observerConnected, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { resourceCache } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
 import {
-  KEEPER_ROSTER_OBSERVER_TOPICS,
-  loadKeeperRoster,
+  keeperRowName,
+  loadKeeperRosterSource,
+  type KeeperRosterSource,
+  type KeeperRosterRead,
+  type KeeperListing,
+  sameKeeperListingScope,
   parseKeeperTurnPreviewEvent,
   readKeeperRosterSources,
 } from './keepers-api'
@@ -153,23 +158,19 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }, [epoch, mobile, props.entityId])
 
   const { roster: listing, turns } = readKeeperRosterSources()
-  const roster = useMemo(() => {
-    if (listing.kind !== 'value' || turns.kind !== 'value') return listing
-    return {
-      ...listing,
-      data: listing.data.map((keeper) => {
-        const turn = turns.data.get(keeper.name)
-        return turn
-          ? {
-              ...keeper,
-              active_turn: turn.active,
-              chat_control_token: turn.chat_control_token,
-              waiting_summary: turn.waiting,
-            }
-          : keeper
-      }),
-    }
-  }, [listing, turns])
+  const listedRows = listing.kind === 'value' ? listing.data.rows : null
+  const turnRows = turns.kind === 'value' ? turns.data : null
+  const joinedRows = useMemo(() => listedRows && turnRows && listedRows.map((keeper) => {
+    const turn = turnRows.get(keeper.name)
+    return turn ? {
+      ...keeper,
+      active_turn: turn.active,
+      chat_control_token: turn.chat_control_token,
+      waiting_summary: turn.waiting,
+    } : keeper
+  }), [listedRows, turnRows])
+  const roster = useMemo(() => listing.kind === 'value'
+    ? { ...listing, data: joinedRows ?? listing.data.rows } : listing, [listing, joinedRows])
   // The merged roster carries the listing's read time, so the running-turn
   // rows' own read time and freshness travel beside it.
   const turnsObservation = turns.kind === 'value'
@@ -185,7 +186,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     min: 200,
     max: 440,
   })
-  const rosterRead = useRef<ReturnType<typeof loadKeeperRoster> | null>(null)
+  const reads = useRef<Record<KeeperRosterSource, Promise<KeeperRosterRead> | null>>({ listing: null, turns: null })
   const activeTab: KeeperEntityTab = parseKeeperEntityTab(props.entityTab)
 
   useEffect(() => {
@@ -194,60 +195,101 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     }
   }, [props.entityId])
 
-  const refreshRoster = useCallback(async (reason: 'mount' | 'sse' | 'manual') => {
-    if (!isSingleUserMember(authSession.peek())) return
+  const refreshSource = useCallback(async (
+    source: KeeperRosterSource, reason: 'mount' | 'manual' | 'sse', name: string | null = null,
+  ) => {
+    if (!isSingleUserMember(authSession.peek())) return 'settled' as const
     const startEpoch = currentSessionEpoch()
-    // Wait for any superseded read before starting a replacement snapshot.
-    if (reason === 'sse' && rosterRead.current) await rosterRead.current
-    if (currentSessionEpoch() !== startEpoch) return
-    const read = loadKeeperRoster(reason)
-    rosterRead.current = read
-    await read
-    if (rosterRead.current === read) rosterRead.current = null
-    if (currentSessionEpoch() !== startEpoch) return
-    markViewSynced()
+    const read = loadKeeperRosterSource(source, reason, name)
+    reads.current[source] = read
+    const outcome = await read.finally(() => {
+      if (reads.current[source] === read) reads.current[source] = null
+    })
+    if (currentSessionEpoch() === startEpoch && !reads.current.listing && !reads.current.turns) markViewSynced()
+    return outcome
   }, [])
+  const refreshRoster = useCallback((reason: 'mount' | 'manual') =>
+    Promise.all([refreshSource('listing', reason), refreshSource('turns', reason)]), [refreshSource])
 
   useEffect(() => {
     if (!isSingleUser) return
     void refreshRoster('mount')
-    // The roster and header name each runtime's account from this read.
     void loadSetupInventory('mount')
   }, [epoch, isSingleUser, refreshRoster])
 
   useEffect(() => {
     if (!isSingleUser) return
-    let timer: ReturnType<typeof setTimeout> | null = null
-    let pending = false
-    let running = false
     let disposed = false
-    let membershipChanged = false
-    const schedule = () => {
-      if (disposed) return
-      pending = true
-      if (running || timer !== null) return
-      timer = setTimeout(() => {
-        timer = null
-        pending = false
-        if (membershipChanged) {
-          membershipChanged = false
-          setGroupsRevision((revision) => revision + 1)
-        }
+    const current = () => !disposed && currentSessionEpoch() === epoch
+    // Each source waits only for its own outstanding request. Frames delivered
+    // together fold into one read; changes arriving during it get a fresh read.
+    const queueSource = (source: KeeperRosterSource, load: (name: string | null) => Promise<unknown>) => {
+      let running = false
+      let pending: { name: string | null } | null = null
+      return (name: string | null = null) => {
+        pending = { name: pending === null || pending.name === name ? name : null }
+        if (running) return
         running = true
-        void refreshRoster('sse').finally(() => {
-          running = false
-          if (pending) schedule()
+        queueMicrotask(async () => {
+          try {
+            while (current() && pending !== null) {
+              if (reads.current[source]) await reads.current[source]
+              if (!current()) return
+              const target = pending.name
+              pending = null
+              await load(target)
+            }
+          } finally {
+            running = false
+          }
         })
-      }, 450)
+      }
+    }
+    const turns = queueSource('turns', async () => {
+      if (await refreshSource('turns', 'sse') === 'scope_changed' && current()) refreshGroups()
+    })
+    const list = queueSource('listing', async (name) => {
+      const before = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
+      const outcome = await refreshSource('listing', 'sse', name)
+      if (!current()) return
+      if (outcome === 'scope_changed') {
+        refreshGroups()
+        return
+      }
+      const after = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
+      if (before?.kind !== 'value' || after?.kind !== 'value') return
+      if (!sameKeeperListingScope(before.data, after.data)) {
+        refreshGroups()
+      } else if (before.data.rows.length !== after.data.rows.length
+        || before.data.rows.some((row, i) => row.name !== after.data.rows[i]?.name)) {
+        // A row signal can introduce/remove a Keeper, including at the page boundary.
+        // Its control token and waiting inventory come from the turns census.
+        resourceCache.invalidateKey(keeperRosterSources.turns)
+        turns()
+      }
+    })
+    let groupsScheduled = false
+    const refreshGroups = () => {
+      if (groupsScheduled) return
+      groupsScheduled = true
+      queueMicrotask(() => {
+        groupsScheduled = false
+        if (current()) setGroupsRevision(revision => revision + 1)
+      })
     }
     const refreshMembership = () => {
-      membershipChanged = true
-      schedule()
+      resourceCache.invalidateKey(keeperRosterSources.listing)
+      resourceCache.invalidateKey(keeperRosterSources.turns)
+      refreshGroups()
+      list()
+      turns()
     }
     const unsub = subscribeObserverFrames((frame) => {
       const topics = extractObserverTopics(frame)
-      if (topics.includes('keeper_roster_changed')) refreshMembership()
-      else if (topics.some((topic) => KEEPER_ROSTER_OBSERVER_TOPICS.includes(topic))) schedule()
+      if (topics.includes(keeperRosterSources.listing)) list()
+      else if (topics.includes('keeper_row_changed')) list(keeperRowName(frame.data))
+      if (topics.includes(keeperRosterSources.turns)) turns()
+      if (topics.includes('keeper_roster_changed')) refreshGroups()
     })
     const unsubResync = subscribeObserverResync(refreshMembership)
     const unsubReconnect = subscribeObserverReconnect(refreshMembership)
@@ -262,9 +304,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       unsubResync()
       unsubReconnect()
       unsubConnection()
-      if (timer) clearTimeout(timer)
     }
-  }, [isSingleUser, refreshRoster])
+  }, [epoch, isSingleUser, refreshSource])
 
   // The turns snapshot is read again only when a turn begins or ends. What a
   // turn does in between arrives here. A preview is kept across a gap in the

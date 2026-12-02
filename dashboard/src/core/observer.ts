@@ -87,17 +87,24 @@ let cancelRetry: (() => void) | null = null
 let reconnectAttempt = 0
 let retryDelayMs: number | null = null
 
+// The two HTTP sources joined by the Keeper view. Only wire topics that can
+// change a source invalidate its cache, including while the view is unmounted.
+export const keeperRosterSources = { listing: 'keepers:roster', turns: 'keepers:turns' } as const
+
 const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  keeper: [keeperRosterSources.listing, keeperRosterSources.turns],
+  keeper_lifecycle: [keeperRosterSources.listing, keeperRosterSources.turns],
+  keeper_turn: [keeperRosterSources.listing, keeperRosterSources.turns],
   keeper_row_changed: ['keeper', 'keeper_lifecycle', 'shell'],
-  keeper_roster_changed: ['keeper', 'keeper_lifecycle', 'shell'],
+  keeper_roster_changed: ['keeper', 'keeper_lifecycle', 'shell', keeperRosterSources.listing, keeperRosterSources.turns],
   // Preview frames carry one Owner's observation. A lifecycle change invalidates the Fleet slots.
-  keeper_turn_changed: ['keeper', 'keeper_turn', 'shell'],
-  keeper_turn_complete: ['keeper', 'keeper_turn', 'cost', 'shell'],
-  keeper_turn_succeeded: ['keeper', 'keeper_turn'],
-  keeper_turns: ['keeper', 'keeper_turn', 'cost', 'shell'],
+  keeper_turn_changed: ['keeper', 'keeper_turn', 'shell', keeperRosterSources.turns],
+  keeper_turn_complete: ['keeper', 'keeper_turn', 'cost', 'shell', keeperRosterSources.listing, keeperRosterSources.turns],
+  keeper_turn_succeeded: ['keeper', 'keeper_turn', keeperRosterSources.listing, keeperRosterSources.turns],
+  keeper_turns: ['keeper', 'keeper_turn', 'cost', 'shell', keeperRosterSources.turns],
   keeper_memory_health: ['keeper', 'memory'],
-  keeper_waiting_inventory_changed: ['keeper', 'keeper_turn', 'tool_approval', 'approval'],
-  keeper_tool_approval_waits_changed: ['tool_approval', 'approval', 'keeper_turn'],
+  keeper_waiting_inventory_changed: ['keeper', 'keeper_turn', 'tool_approval', 'approval', keeperRosterSources.turns],
+  keeper_tool_approval_waits_changed: ['tool_approval', 'approval', 'keeper_turn', keeperRosterSources.turns],
   keeper_tool_approval_mode_changed: ['keeper', 'tool_approval', 'approval'],
   keeper_asks_changed: ['keeper_ask', 'ask'],
   'approval:pending': ['approval', 'tool_approval', 'gate'],
@@ -108,7 +115,7 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   scheduled_automation_changed: ['schedules', 'task', 'tasks'],
   scheduled_automation: ['schedules', 'task', 'tasks'],
   goal_projection_changed: ['goal', 'goals', 'task', 'tasks', 'shell'],
-  provider_standing: ['provider', 'quota', 'keeper'],
+  provider_standing: ['provider', 'quota', 'keeper', keeperRosterSources.listing],
   provider_usage: ['provider', 'quota'],
   verification_requests: ['verification', 'goal', 'goals', 'task', 'tasks'],
   board: ['board', 'board_post', 'board_comment'],
@@ -126,7 +133,7 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   backlog: ['task', 'tasks', 'goal', 'goals', 'shell'],
   tasks: ['task', 'tasks', 'shell'],
   goals: ['goal', 'goals', 'shell'],
-  keepers: ['keeper', 'keeper_lifecycle', 'shell'],
+  keepers: ['keeper', 'keeper_lifecycle', 'shell', keeperRosterSources.listing, keeperRosterSources.turns],
   schedules: ['schedules', 'task', 'tasks'],
   runtime_resolved: ['runtime', 'provider_usage', 'config'],
   runtime_probe: ['runtime_probe', 'runtime'],

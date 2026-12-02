@@ -25,9 +25,11 @@ val with_current_keeper_observations :
     server incarnation. *)
 
 val with_current_gate_keeper_observations :
+  ?candle:Candle_observe.t ->
   config:Workspace_utils.config -> Yojson.Safe.t -> Yojson.Safe.t
 (** Add operator-only Candle observations to a Gate roster after CanAdmin
-    authorization. Retain the Gate schema without execution sequence fields. *)
+    authorization. Supply the request's [candle] when the roster already
+    observed it. Retain the Gate schema without execution sequence fields. *)
 
 val get_or_compute_snapshot_json :
   config:Workspace_utils.config ->

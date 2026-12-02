@@ -171,9 +171,11 @@ let read_keeper_census_and_waiting config =
 (* Share the read before submitting to the executor. A request that arrives
    after the worker starts needs a new observation: a source may already
    have been read before the event that caused the new request. Those callers
-   share one trailing read, which starts after the current job settles. *)
-let rec read_waiting_inventory ~name (config : Workspace.config) =
-  let key = config.base_path, config.workspace_path in
+   share one trailing read, which starts after the current job settles. Each
+   scope owns its queue, even when a replacement reuses its directories. *)
+let rec read_waiting_inventory ~name (scope : Mcp_server.workspace_scope) =
+  let key = scope.epoch in
+  let config = scope.config in
   let action =
     Mutex.protect waiting_inventory_lock (fun () ->
       match Hashtbl.find_opt waiting_inventory_reads key with
@@ -192,7 +194,7 @@ let rec read_waiting_inventory ~name (config : Workspace.config) =
     (match Eio.Promise.await flight.outcome with
      | Observed snapshot -> snapshot
      | Failed (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
-     | Released -> read_waiting_inventory ~name config)
+     | Released -> read_waiting_inventory ~name scope)
   | `Own (flight, previous) ->
     let finish outcome =
       Mutex.protect waiting_inventory_lock (fun () ->
@@ -227,7 +229,7 @@ let rec read_waiting_inventory ~name (config : Workspace.config) =
        snapshot
      | None ->
        finish Released;
-       read_waiting_inventory ~name config
+       read_waiting_inventory ~name scope
      | exception exn ->
        let backtrace = Printexc.get_raw_backtrace () in
        finish (if Eio.Fiber.is_cancelled () then Released else Failed (exn, backtrace));
@@ -245,8 +247,9 @@ let rec read_waiting_inventory ~name (config : Workspace.config) =
    badge exactly when the store is broken. *)
 let handle_keeper_turns_list state request reqd =
   let preparation_details_for = Server_utils.query_param request "preparation_details_for" in
-  let config = Mcp_server.workspace_config state in
-  match read_waiting_inventory ~name:__FUNCTION__ config with
+  let scope = Mcp_server.workspace_scope state in
+  let config = scope.config in
+  match read_waiting_inventory ~name:__FUNCTION__ scope with
   | Error detail ->
     respond_json_value_with_cors ~status:`Internal_server_error request reqd
       (`Assoc
@@ -322,6 +325,7 @@ let handle_keeper_turns_list state request reqd =
     respond_json_value_with_cors ~status:`OK request reqd
       (`Assoc
          [ ("schema", `String "masc.keeper_turns.v1")
+         ; ("observer_instance_id", `String (Server_observer_scope.instance_id scope))
          ; ("keepers", `List (List.map row (List.sort String.compare keeper_names)))
          ; ("waiting_errors", `List waiting_errors)
          ])

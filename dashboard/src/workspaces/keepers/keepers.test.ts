@@ -6,10 +6,11 @@ import { runFinished, runStarted, turnStarted } from '../../test-support/keeper-
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { html } from 'htm/preact'
+import { effect } from '@preact/signals'
 import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/preact'
 import { formatObserved, observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
+import { keeperRosterSources, observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { setStoredToken } from '../../lib/dashboard-bearer'
 import { canFetchPortraitForSession, resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { navigate, resetRouterForTests } from '../../routes/router'
@@ -26,6 +27,7 @@ import {
   decodeKeeperRoster,
   enqueueKeeperChat,
   fetchKeeperChatHistoryPageApi,
+  fetchKeeperControlToken,
   fetchKeeperSandboxApi,
   fetchKeeperProviderInputApi,
   fetchKeeperTurnRecordsApi,
@@ -35,6 +37,7 @@ import {
   formatContextDetail,
   isKeeperPathResting,
   loadKeeperRoster,
+  loadKeeperRosterSource,
   readKeeperRosterSources,
   observeRosterContextPct,
   parseOrdinaryMemoryBranch,
@@ -485,6 +488,423 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     resetPortraitCacheForTests()
     resetShellStateForTests()
     vi.restoreAllMocks()
+  })
+
+  it('reads only the changed Keeper source, coalesces a burst, and reconciles a removed row', async () => {
+    const alpha = makeRosterKeeper({ name: 'alpha' })
+    const beta = makeRosterKeeper({ name: 'beta' })
+    let rows = [alpha, beta]
+    let scope = 'workspace-a'
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    let release!: () => void
+    const holdRow = new Promise<void>(resolve => { release = resolve })
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/mcp') {
+        return new Response(new ReadableStream({ start: controller => { observer = controller } }), { headers: observerHeaders })
+      }
+      if (url.pathname === '/api/v1/gate/keepers') {
+        const name = url.searchParams.get('name')
+        requests.push(name ?? (url.searchParams.has('fresh') ? 'fresh listing' : 'listing'))
+        if (name) await holdRow
+        return Response.json({ observer_instance_id: scope, keepers: name ? rows.filter(row => row.name === name) : rows })
+      }
+      if (url.pathname === '/api/v1/keepers/turns') requests.push('turns')
+      return Response.json({ keepers: [], rows: [], operations: [], messages: [] })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const emit = (...events: { type: string; name: string }[]) => observer.enqueue(new TextEncoder().encode(
+      events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''),
+    ))
+    try {
+      const heading = () => view.container.querySelector('.kp-hero-name')?.textContent
+      await waitFor(() => expect(heading()).toBe('alpha'))
+      requests.length = 0
+      const rowChange = { type: 'keeper_row_changed', name: 'alpha' }
+      emit(rowChange, rowChange)
+      await waitFor(() => expect(requests).toEqual(['alpha']))
+      emit({ type: 'keeper_waiting_inventory_changed', name: 'beta' })
+      await waitFor(() => expect(requests).toEqual(['alpha', 'turns']))
+      rows = [{ ...alpha, health: 'refreshed' }, beta]
+      release()
+      await waitFor(() => expect(view.container.querySelector('.kp-hero')?.textContent).toContain('refreshed'))
+      expect(requests).toEqual(['alpha', 'turns'])
+
+      requests.length = 0
+      emit(rowChange, { type: 'keeper_row_changed', name: 'beta' })
+      await waitFor(() => expect(requests).toEqual(['fresh listing']))
+      await waitFor(() => expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', stale: false }))
+      // Names overlap after the server replaces its workspace. Throw away the
+      // old inventory and join the new full list even when the named row exists.
+      scope = 'workspace-b'
+      rows = [{ ...alpha, health: 'replacement' }, makeRosterKeeper({ name: 'gamma' })]
+      requests.length = 0
+      emit(rowChange)
+      await waitFor(() => expect(view.container.querySelector('.kp-hero')?.textContent).toContain('replacement'))
+      await waitFor(() => expect([...requests].sort()).toEqual(['alpha', 'fresh listing', 'turns']))
+      rows = [beta]
+      requests.length = 0
+      emit(rowChange)
+      await waitFor(() => expect(heading()).toBeUndefined())
+      await waitFor(() => expect([...requests].sort()).toEqual(['alpha', 'fresh listing', 'turns']))
+    } finally {
+      release()
+      observer.close()
+      await stream
+    }
+  })
+
+  it.each(['workspace', 'Candle access'])('recovers a shared row read across remount after %s changes', async (change) => {
+    let workspace = 'a'
+    let admin = true
+    let release!: () => void
+    const holdRow = new Promise<void>(resolve => { release = resolve })
+    let releaseFull!: () => void
+    const holdFull = new Promise<void>(resolve => { releaseFull = resolve })
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/mcp') {
+        return new Response(new ReadableStream({ start: controller => { observer = controller } }), { headers: observerHeaders })
+      }
+      if (url.pathname === '/api/v1/gate/keepers') {
+        const name = url.searchParams.get('name')
+        const fresh = url.searchParams.has('fresh')
+        requests.push(name ?? (fresh ? 'fresh' : 'full'))
+        if (name) await holdRow
+        if (fresh) await holdFull
+        const alpha = makeRosterKeeper({ name: 'alpha', candle_balance_milli: admin ? '12000' : null })
+        const beta = makeRosterKeeper({ name: 'beta', candle_balance_milli: admin ? '34000' : null })
+        const rows = workspace === 'a' ? [alpha, beta] : [alpha]
+        return Response.json({ observer_instance_id: workspace, ...(admin ? { candle: {} } : {}),
+          keepers: name ? rows.filter(row => row.name === name) : rows })
+      }
+      if (url.pathname === '/api/v1/keepers/turns') {
+        requests.push('turns')
+        return Response.json({ observer_instance_id: workspace, keepers: [
+          { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: workspace },
+        ] })
+      }
+      return Response.json({ keepers: [], rows: [], operations: [], messages: [] })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const mount = () => render(html`<${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const first = mount()
+    try {
+      await waitFor(() => expect(first.container.querySelector('.kp-hero-name')?.textContent).toBe('alpha'))
+      requests.length = 0
+      observer.enqueue(new TextEncoder().encode('data: {"type":"keeper_row_changed","name":"alpha"}\n\n'))
+      await waitFor(() => expect(requests).toEqual(['alpha']))
+      first.unmount()
+      const second = mount()
+      await waitFor(() => expect(second.container.querySelector('.kp-hero-name')?.textContent).toBe('alpha'))
+      if (change === 'workspace') workspace = 'b'
+      else admin = false
+      release()
+      await waitFor(() => expect(requests).toContain('fresh'))
+      expect(readKeeperRosterSources().roster.kind).not.toBe('value')
+      releaseFull()
+      await waitFor(() => {
+        const { roster, turns } = readKeeperRosterSources()
+        expect(roster.kind === 'value' && roster.data.observerInstance).toBe(workspace)
+        expect(roster.kind === 'value' && roster.data.hasCandleProjection).toBe(admin)
+        expect(roster.kind === 'value' && roster.data.rows.map(row => row.candle_balance_milli)).toEqual(
+          admin ? ['12000'] : [null, null])
+        expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe(workspace)
+      })
+      expect(requests.filter(request => request === 'fresh')).toHaveLength(1)
+    } finally {
+      release()
+      releaseFull()
+      observer.close()
+      await stream
+    }
+  })
+
+  it.each([
+    'same', 'replaced', 'failed', 'row unavailable', 'row absent',
+  ] as const)('settles the Steer control read before submitting (%s)', async scenario => {
+    let workspace = 'old'
+    let submitting = false
+    let release!: () => void
+    const full = new Promise<void>(resolve => { release = resolve })
+    const requests: string[] = []
+    const writes: Record<string, unknown>[] = []
+    const alpha = makeRosterKeeper({ name: 'alpha', chat_control_token: null })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/keepers') {
+        requests.push('listing')
+        if (workspace === 'new') await full
+        return Response.json({ observer_instance_id: workspace, keepers: [alpha] })
+      }
+      if (url.pathname === '/api/v1/keepers/turns') {
+        requests.push('turns')
+        if (submitting && scenario === 'failed') return Response.json({}, { status: 503 })
+        const status = submitting && scenario === 'row unavailable' ? 'unavailable' : 'ok'
+        const rows = submitting && scenario === 'row absent' ? [] : [
+          { keeper_name: 'alpha', status, turn: null, chat_control_token: workspace === 'new' ? 'new-token' : null },
+        ]
+        return Response.json({ observer_instance_id: workspace, keepers: rows })
+      }
+      if (init?.method === 'POST') {
+        writes.push(JSON.parse(String(init.body)))
+        return new Response(`data: ${JSON.stringify(runFinished())}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.pathname.endsWith('/chat/operations')) return Response.json(queuedOperations())
+      return Response.json({ messages: [], rows: [], has_more: false, next_cursor: null })
+    }))
+    await loadKeeperRoster('manual')
+    const view = render(html`<${KeeperChatTab} keeper=${alpha} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    requests.length = 0
+    submitting = true
+    if (scenario === 'replaced' || scenario === 'failed') workspace = 'new'
+    fireEvent.input(input, { target: { value: 'intent from old workspace' } })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    try {
+      if (scenario === 'replaced') {
+        await waitFor(() => expect(requests).toEqual(['turns', 'listing']))
+        expect(readKeeperRosterSources().turns.kind).not.toBe('value')
+        release()
+        await view.findByText('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        const { roster, turns } = readKeeperRosterSources()
+        expect(roster.kind === 'value' && roster.data.observerInstance).toBe('new')
+        expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('new-token')
+        expect(writes).toEqual([])
+        expect(input.value).toBe('intent from old workspace')
+        expect(requests).toEqual(['turns', 'listing'])
+      } else if (scenario === 'same') {
+        await waitFor(() => expect(writes).toHaveLength(1))
+        expect(writes[0]!.admission_intent).toBeUndefined()
+        expect(requests).toEqual(['turns'])
+      } else {
+        await view.findByText('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        expect(writes).toEqual([])
+        expect(input.value).toBe('intent from old workspace')
+        expect(requests).toEqual(['turns'])
+      }
+    } finally {
+      release()
+    }
+  })
+
+  it.each([null, 'scoped'])('binds Steer to its initial listing with turns instance %s', async instance => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ...(instance ? { observer_instance_id: instance } : {}),
+      keepers: [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: 'token' }],
+    })))
+    const token = await fetchKeeperControlToken('alpha')
+    expect(token).toEqual(instance ? { ok: false, error: 'workspace_unconfirmed' } : { ok: true, value: 'token' })
+  })
+
+  it('settles the newest workspace observed while the replacement listing is still pending', async () => {
+    let workspace = 'A'
+    let release!: () => void
+    const secondListing = new Promise<void>(resolve => { release = resolve })
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const listing = new URL(String(input), 'http://localhost').pathname === '/api/v1/gate/keepers'
+      const instance = workspace
+      requests.push((listing ? 'listing ' : 'turns ') + instance)
+      if (listing && instance === 'B') await secondListing
+      return Response.json({ observer_instance_id: instance, keepers: listing
+        ? [makeRosterKeeper({ name: 'alpha', runtime_id: instance })]
+        : [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: instance }] })
+    }))
+    await loadKeeperRoster('manual')
+    workspace = 'B'
+    const recovering = loadKeeperRosterSource('turns', 'manual')
+    try {
+      await waitFor(() => expect(requests).toContain('listing B'))
+      workspace = 'C'
+      await loadKeeperRosterSource('turns', 'manual')
+      expect(readKeeperRosterSources().roster.kind).not.toBe('value')
+    } finally {
+      release()
+      await recovering
+    }
+    const { roster, turns } = readKeeperRosterSources()
+    expect(roster.kind === 'value' && roster.data.observerInstance).toBe('C')
+    expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('C')
+    expect(requests).toEqual(['listing A', 'turns A', 'turns B', 'listing B', 'turns C', 'listing C'])
+  })
+
+  it('drops a previous workspace roster when a concurrent refresh fails', async () => {
+    let workspace = 'old'
+    let listingReads = 0
+    let turnReads = 0
+    let release!: () => void
+    const pendingListing = new Promise<void>(resolve => { release = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/keepers') {
+        listingReads += 1
+        if (workspace === 'old') {
+          return Response.json({ observer_instance_id: workspace, candle: {},
+            keepers: [makeRosterKeeper({ name: 'previous' })] })
+        }
+        if (listingReads === 2) await pendingListing
+        return Response.json({ error: 'storage unavailable' }, { status: 503 })
+      }
+      turnReads += 1
+      return Response.json({ observer_instance_id: workspace, keepers: [] })
+    }))
+
+    await loadKeeperRoster('manual')
+    workspace = 'new'
+    const refresh = loadKeeperRoster('manual')
+    try {
+      await waitFor(() => expect(turnReads).toBe(2))
+    } finally {
+      release()
+      await refresh
+    }
+
+    expect(readKeeperRosterSources().roster.kind).toBe('failed')
+  })
+
+  it('keeps a newer workspace roster when a previous workspace turn read settles late', async () => {
+    let listingReads = 0
+    let release!: () => void
+    const previousTurns = new Promise<void>(resolve => { release = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/keepers') {
+        listingReads += 1
+        return Response.json({ observer_instance_id: 'new',
+          keepers: [makeRosterKeeper({ name: 'current' })] })
+      }
+      await previousTurns
+      return Response.json({ observer_instance_id: 'old', keepers: [] })
+    }))
+
+    const turns = loadKeeperRosterSource('turns', 'manual')
+    try {
+      await loadKeeperRosterSource('listing', 'manual')
+    } finally {
+      release()
+      await turns
+    }
+
+    const roster = readKeeperRosterSources().roster
+    expect(roster.kind === 'value' && roster.data.observerInstance).toBe('new')
+    expect(listingReads).toBe(1)
+  })
+
+  it.each([
+    ['listing', 200], ['turns', 200], ['listing', 503], ['turns', 503],
+  ] as const)('hides the late old %s on first mount and settles a %i recovery', async (older, status) => {
+    const other = older === 'listing' ? 'turns' : 'listing'
+    let workspace = 'old'
+    const requests = { listing: 0, turns: 0 }
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      const source = url.pathname === '/api/v1/gate/keepers' ? 'listing' : 'turns'
+      const instance = workspace
+      requests[source] += 1
+      if (source === older && requests[source] === 1) await held
+      if (source === older && requests[source] === 2 && status === 503) return Response.json({}, { status })
+      return Response.json({ observer_instance_id: instance, keepers: source === 'listing'
+        ? [makeRosterKeeper({ name: 'alpha', runtime_id: instance })]
+        : [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: instance }] })
+    }))
+    const presented = new Set<string>()
+    const dispose = effect(() => {
+      const { roster, turns } = readKeeperRosterSources()
+      if (roster.kind === 'value') presented.add(roster.data.rows[0]!.runtime_id)
+      if (turns.kind === 'value') presented.add(turns.data.get('alpha')!.chat_control_token!)
+    })
+    const oldRead = loadKeeperRosterSource(older, 'manual')
+    try {
+      await waitFor(() => expect(requests[older]).toBe(1))
+      workspace = 'new'
+      await loadKeeperRosterSource(other, 'manual')
+    } finally {
+      release()
+      try { await oldRead } finally { dispose() }
+    }
+    const { roster, turns } = readKeeperRosterSources()
+    expect(presented.has('old')).toBe(false)
+    if (status === 503) {
+      expect((older === 'listing' ? roster : turns).kind).toBe('failed')
+    } else {
+      expect(roster.kind === 'value' && roster.data.observerInstance).toBe('new')
+      expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('new')
+    }
+    expect(requests).toEqual({ [older]: 2, [other]: 1 })
+  })
+
+  it.each([
+    { delayed: 'listing', previousOwner: 'listing', wantedTurnReads: 1 },
+    { delayed: 'listing', previousOwner: 'turns', wantedTurnReads: 2 },
+    { delayed: 'turns', previousOwner: 'turns', wantedTurnReads: 2 },
+  ])('reconciles first roster reads with delayed $delayed and old $previousOwner', async ({
+    delayed, previousOwner, wantedTurnReads,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let listingReads = 0
+    let turnReads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/keepers') {
+        const initial = ++listingReads === 1
+        const scope = initial && previousOwner === 'listing' ? 'old' : 'new'
+        if (initial && delayed === 'listing') await held
+        return Response.json({ observer_instance_id: scope, keepers: [makeRosterKeeper({ name: 'alpha', runtime_id: scope })] })
+      }
+      const initial = ++turnReads === 1
+      const scope = initial && previousOwner === 'turns' ? 'old' : 'new'
+      if (initial && delayed === 'turns') await held
+      return Response.json({ observer_instance_id: scope, keepers: [
+        { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: scope },
+      ] })
+    }))
+    const read = loadKeeperRoster('manual')
+    try {
+      const settled = delayed === 'listing' ? keeperRosterSources.turns : keeperRosterSources.listing
+      await waitFor(() => expect(resourceCache.peek(settled)?.kind).toBe('value'))
+      expect(readKeeperRosterSources().turns.kind).not.toBe('value')
+      release()
+      await read
+      const { roster, turns } = readKeeperRosterSources()
+      expect(roster.kind === 'value' && roster.data.rows[0]?.runtime_id).toBe('new')
+      expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('new')
+      expect(listingReads).toBe(2)
+      expect(turnReads).toBe(wantedTurnReads)
+    } finally {
+      release()
+    }
+  })
+
+  it.each(['listing', 'third'])('stops when recovery reports %s and the turns owner disagrees', async confirmed => {
+    let listingReads = 0
+    let turnReads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const listing = new URL(String(input), 'http://localhost').pathname === '/api/v1/gate/keepers'
+      if (listing) {
+        const scope = ++listingReads === 1 ? 'listing' : confirmed
+        return Response.json({ observer_instance_id: scope, keepers: [makeRosterKeeper({ name: 'alpha' })] })
+      }
+      turnReads += 1
+      return Response.json({ observer_instance_id: 'turns', keepers: [
+        { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: 'foreign' },
+      ] })
+    }))
+    await loadKeeperRoster('manual')
+    const { roster, turns } = readKeeperRosterSources()
+    expect(roster.kind).toBe(confirmed === 'listing' ? 'value' : 'failed')
+    expect(turns.kind).not.toBe('value')
+    expect(listingReads).toBe(2)
+    expect(turnReads).toBe(confirmed === 'listing' ? 2 : 1)
   })
 
   it('keeps the same observed turn working during a background reread', async () => {

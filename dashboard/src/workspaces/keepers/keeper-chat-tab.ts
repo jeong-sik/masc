@@ -10,6 +10,7 @@
  * - Opens the Debug Companion on demand (`⌘.`).
  */
 
+import { ok } from '../../lib/result'
 import type { WorkspaceInspectPayload } from '../types'
 import { html } from 'htm/preact'
 import { ErrorBoundary } from '../../components/common/error-boundary'
@@ -2534,16 +2535,20 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 
     // Resolve the Steer control token BEFORE touching the stream slot. Without
     // a token a Steer is only a queued message, and it must not abort the
-    // running turn's live stream or take over its slot bookkeeping. While a
-    // turn runs, refuse and keep the draft; with nothing running it is an
-    // ordinary send.
+    // running turn's live stream or take over its slot bookkeeping. Only a
+    // confirmed workspace can fall back to an ordinary send when idle.
     let steerToken: string | null = null
     if (intent === 'steer') {
-      steerToken = controlToken ?? (await fetchKeeperControlToken(targetKeeper))
+      const control = controlToken === null ? await fetchKeeperControlToken(targetKeeper) : ok(controlToken)
       if (localTokenVerificationPending.peek()) return
       if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
         return
       }
+      if (!control.ok) {
+        setHistoryError('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        return
+      }
+      steerToken = control.value
       if (steerToken) {
         setControlToken(steerToken)
       } else if (sendingRef.current) {

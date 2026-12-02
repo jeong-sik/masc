@@ -314,7 +314,8 @@ let rec remove_tree path =
   | _ -> Unix.unlink path
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 
-let with_router ?(install_owners = false) f =
+let with_router ?(install_owners = false)
+    ?(add_gate_routes = Server_routes_http_routes_channel_gate.add_routes) f =
   let base_path = Filename.temp_dir "keeper-portrait-http" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
@@ -342,7 +343,7 @@ let with_router ?(install_owners = false) f =
       end;
       let router = Server_routes_http_routes_dashboard.add_routes ~sw
         ~clock:(Eio.Stdenv.clock env) (Http.Router.create ())
-        |> Server_routes_http_routes_channel_gate.add_routes ~sw
+        |> add_gate_routes ~sw
           ~clock:(Eio.Stdenv.clock env) in
       f ~config router)
 
@@ -494,6 +495,62 @@ let token_for config ~agent_name role =
   | Ok (token, _) -> token
   | Error error -> fail (Masc_domain.masc_error_to_string error)
 
+let test_gate_uses_one_candle_observation_per_admin_response () =
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
+  let reads = Atomic.make 0 in
+  let read_candle ~base_path =
+    let observed = Candle_observe.read ~now:Time_compat.now ~base_path in
+    if Atomic.fetch_and_add reads 1 = 0 then (
+      let path = Config_dir_resolver.candle_toml_path_for_base_path ~base_path in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun oc -> output_string oc "[broken\n"));
+    observed
+  in
+  let add_gate_routes =
+    Server_routes_http_routes_channel_gate.Gate_roster_for_testing.add_route ~read_candle
+  in
+  with_router ~add_gate_routes (fun ~config router ->
+    Auth.save_auth_config config.Workspace.base_path
+      { Masc_domain.default_auth_config with enabled = true; require_token = true };
+    let operator = token_for config ~agent_name:"gate-operator" Masc_domain.Admin in
+    let worker = token_for config ~agent_name:"gate-worker" Masc_domain.Worker in
+    let url = "/api/v1/gate/keepers?detailed=true&fresh=true" in
+    let check_observation response ~status ~portrait =
+      check int "discovery returned the roster" 200 response.status;
+      let open Yojson.Safe.Util in
+      let json = Yojson.Safe.from_string response.body in
+      check string "Candle status" status (json |> member "candle" |> member "status" |> to_string);
+      let row = List.hd (json |> member "keepers" |> to_list) in
+      check string "portrait uses the same observation" portrait
+        (row |> member "portrait" |> member "state" |> to_string)
+    in
+    let first = get ~router ~token:operator url in
+    check_observation first ~status:"off" ~portrait:"ready";
+    check int "one capture despite the policy edit" 1 (Atomic.get reads);
+    let second = get ~router ~token:operator ~if_none_match:(header first "etag") url in
+    check_observation second ~status:"disabled" ~portrait:"unavailable";
+    check int "next request reads the changed policy once" 2 (Atomic.get reads);
+    let unchanged = get ~router ~token:operator ~if_none_match:(header second "etag") url in
+    check int "same fresh observation keeps its ETag" 304 unchanged.status;
+    let read_metadata_cache () =
+      let candle = lazy (Candle_observe.read ~now:Time_compat.now ~base_path:config.base_path) in
+      (match Keeper_tool_surface.observer_list ~candle ~instance:"candle-test"
+               ~config (`Assoc ["detailed", `Bool true]) with
+       | Tool_result.Completed _ -> ()
+       | (Tool_result.Failed _ | Tool_result.Deferred _) as error -> fail (Tool_result.message error));
+      check bool "the row forces this request's observation" true (Lazy.is_val candle)
+    in
+    read_metadata_cache ();
+    read_metadata_cache ();
+    let shared = get ~router ~token:worker url in
+    check int "worker can read the shared roster" 200 shared.status;
+    check bool "worker does not receive account data" true
+      (Json_util.assoc_member_opt "candle" (Yojson.Safe.from_string shared.body) = None);
+    check int "worker never opens an admin observation" 3 (Atomic.get reads);
+    let rejected = get ~router ~token:operator "/api/v1/gate/keepers?fresh=invalid" in
+    check int "invalid request is rejected" 400 rejected.status;
+    check int "refusal never opens an observation" 3 (Atomic.get reads))
+
 let test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace () =
   Masc_test_deps.with_process_env "MASC_KEEPER_LIST_CACHE_TTL_S" (Some "3600") @@ fun () ->
   Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "1") @@ fun () ->
@@ -556,14 +613,19 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
       let url name =
         "/api/v1/gate/keepers?detailed=true&name="
         ^ Uri.pct_encode ~component:`Query_value name in
+      let scope response =
+        Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "observer_instance_id" |> to_string) in
+      let whole () = get ~router ~token:worker "/api/v1/gate/keepers?detailed=true" in
+      let current = whole () in
+      check int "the whole roster is read and cached" 200 current.status;
+      let instance = scope current in
       let one_row ~token name =
         let response = get ~router ~token (url name) in
+        check string "a named row belongs to the scope of the listing" instance (scope response);
         check int "authorized named read succeeds" 200 response.status;
         match Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "keepers" |> to_list) with
         | [ row ] -> row
         | rows -> failf "expected one row for %s, got %d" name (List.length rows) in
-      check int "the whole roster is read and cached" 200
-        (get ~router ~token:worker "/api/v1/gate/keepers?detailed=true").status;
       let added = "named-roster-new-keeper" in
       let meta = require_ok Fun.id
         (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String added ])) in
@@ -580,6 +642,23 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
       check bool "an operator named read carries the account revision" true
         (Json_util.assoc_member_opt "candle_account_revision" (one_row ~token:operator added) <> None);
       check int "a named read still requires a read token" 401 (get ~router (url added)).status;
+      let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
+      require_ok Mcp_server.workspace_switch_error_to_string (Mcp_server.set_workspace_config state config);
+      let operator_list = get ~router ~token:operator "/api/v1/gate/keepers?detailed=true" in
+      check bool "the replacement operator's full listing carries Candle" true
+        (Json_util.assoc_member_opt "candle" (Yojson.Safe.from_string operator_list.body) <> None);
+      let new_roster = whole () in
+      let replacement = scope new_roster in
+      check string "turns and roster belong to the same replacement" replacement
+        (scope (get ~router ~token:worker "/api/v1/keepers/turns"));
+      check bool "replacing the workspace at the same path retires the cached roster" false (String.equal instance replacement);
+      let json = Yojson.Safe.from_string new_roster.body in
+      let row = Yojson.Safe.Util.(json |> member "keepers" |> to_list)
+                |> List.find_opt (fun keeper -> Json_util.assoc_string_opt "name" keeper = Some added) in
+      let row = match row with Some row -> row | None -> fail "replacement returned the old cached rows" in
+      check bool "the replacement worker listing retains read-only authority" true
+        (Json_util.assoc_member_opt "candle" json = None && Json_util.assoc_member_opt "candle_account_revision" row = None);
+      check string "new named rows belong to the new listing" replacement (scope (get ~router ~token:worker (url added)));
       List.iter (fun suffix ->
         check int ("a malformed name is refused: " ^ suffix) 400
           (get ~router ~token:worker ("/api/v1/gate/keepers?" ^ suffix)).status)
@@ -1173,6 +1252,8 @@ let () =
       ; test_case "PNG with a strong tag and 304" `Quick test_router_serves_png_with_a_strong_tag
       ; test_case "400 and 404" `Quick test_router_refusals
       ; test_case "Gate operator revisions bypass shared metadata cache" `Quick test_gate_account_revision_uses_current_candle_reading
+      ; test_case "Gate uses one Candle observation per admin response" `Quick
+          test_gate_uses_one_candle_observation_per_admin_response
       ; test_case "a named Gate roster read keeps auth and Candle projection" `Quick
           test_gate_named_roster_reads_one_keeper_with_auth
       ; test_case "fresh Gate roster keeps cache, auth and workspace boundaries" `Quick

@@ -365,7 +365,8 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     fireEvent.input(text, { target: { value: '첨부와 함께 전송할 메시지' } })
     let finishControlLookup!: (token: string) => void
     const controlLookup = new Promise<string>((resolve) => { finishControlLookup = resolve })
-    const fetchControl = vi.spyOn(keepersApi, 'fetchKeeperControlToken').mockReturnValueOnce(controlLookup)
+    const fetchControl = vi.spyOn(keepersApi, 'fetchKeeperControlToken')
+      .mockImplementationOnce(async () => ({ ok: true, value: await controlLookup }))
     fireEvent.keyDown(text, { key: 'Enter', metaKey: true })
     expect(fetchControl).toHaveBeenCalledOnce()
     const verification = verifyAndApplySingleUserToken('candidate-token', { fetchImpl: () => health })

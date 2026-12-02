@@ -395,20 +395,25 @@ export class ResourceCache {
     return count
   }
 
+  private clearEntry(entry: CacheEntry<unknown>): void {
+    entry.abortController?.abort('cache_cleared')
+    entry.abortController = null
+    entry.inFlight = null
+    entry.updatedAt = 0
+    entry.invalidated = true
+    entry.invalidationGen += 1
+    if (entry.state.peek().kind !== 'loading') entry.state.value = observedLoading()
+  }
+
+  clearKey(key: string): void {
+    const entry = this.entries.get(key)
+    if (entry) this.clearEntry(entry)
+  }
+
   clearAll(): void {
     if (this.entries.size === 0) return
     batch(() => {
-      for (const entry of this.entries.values()) {
-        entry.abortController?.abort('cache_cleared')
-        entry.abortController = null
-        entry.inFlight = null
-        entry.updatedAt = 0
-        entry.invalidated = true
-        entry.invalidationGen += 1
-        if (entry.state.peek().kind !== 'loading') {
-          entry.state.value = observedLoading()
-        }
-      }
+      for (const entry of this.entries.values()) this.clearEntry(entry)
     })
   }
 

@@ -17,9 +17,9 @@
     costs the same whether or not the store holds it: the store cannot be used
     to learn which files exist. Any id starts a walk over every post and
     comment, so the Board search runs on a worker, off the domain that serves
-    requests. When nothing that read points at the attachment
-    but something that did not read could, a Board source that is not complete,
-    a chosen page or the wiki's page list, the answer is 503 and not 404. *)
+    requests. When nothing that read points at the attachment but something
+    that did not read could (a Board source that is not complete, a chosen page
+    or the wiki's page list), the answer is 503 and not 404. *)
 
 type response = Server_shared_http.response
 

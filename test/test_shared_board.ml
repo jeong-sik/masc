@@ -649,10 +649,9 @@ let break_posts_source () =
 ;;
 
 (* With a posts source that did not load whole the Board cannot say that a post
-   is absent, and the route does not serve a post it did load: every id that is
-   an id answers 503, the same for a chosen post, a post that was not chosen and
-   an id nobody wrote. An id that is not an id is refused before the source is
-   asked. *)
+   is absent, and the route does not serve a post it did load: every well-formed
+   id answers 503, the same for a chosen post, a post that was not chosen and an
+   id nobody wrote. A malformed id is refused before the source is asked. *)
 let test_a_posts_source_that_did_not_read_whole_answers_503_for_every_id () =
   let fixture = make_fixture () in
   let post_id = id_of fixture.public_open in

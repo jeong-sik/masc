@@ -2466,6 +2466,207 @@ let test_wave2_html_doc_renderer () =
   Alcotest.(check bool) "script-only HTML renders honest empty notice" true
     (contains ~needle:"No visible HTML content" empty_joined)
 
+let test_html_doc_workspace_media_parser_and_anchors () =
+  let module H = Masc_tui_ui.Html_doc in
+  let hex64_a = String.make 64 'a' in
+  let hex64_mixed =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  in
+  let att_canonical = "/api/v1/attachments/att_" ^ hex64_a in
+  let media_sha_canonical = "/api/v1/media/" ^ hex64_mixed in
+  let media_att_canonical = "/api/v1/media/att_" ^ hex64_a in
+  let valid_cases =
+    [
+      (att_canonical, att_canonical);
+      (att_canonical ^ "?max_px=640", att_canonical);
+      (att_canonical ^ "?max_px=240&format=png", att_canonical);
+      (att_canonical ^ "?download=0&poster=1", att_canonical);
+      ("./api/v1/attachments/att_" ^ hex64_a, att_canonical);
+      ("api/v1/attachments/att_" ^ hex64_a ^ "?max_px=512", att_canonical);
+      (media_sha_canonical, media_sha_canonical);
+      ("./api/v1/media/" ^ hex64_mixed, media_sha_canonical);
+      ("api/v1/media/" ^ hex64_mixed ^ "?format=png", media_sha_canonical);
+      (media_att_canonical, media_att_canonical);
+      ("./api/v1/media/att_" ^ hex64_a, media_att_canonical);
+      ("  " ^ att_canonical ^ "  ", att_canonical);
+    ]
+  in
+  List.iter
+    (fun (raw, expected) ->
+      Alcotest.(check (option string))
+        ("accepts canonical workspace src: " ^ raw)
+        (Some expected)
+        (H.normalize_workspace_media_src raw);
+      Alcotest.(check bool)
+        ("parse_image_source yields Workspace_media for " ^ raw)
+        true
+        (H.equal_image_source (H.parse_image_source raw)
+           (H.Workspace_media { path = expected })))
+    valid_cases;
+
+  let data_src = "data:image/png;base64,AAAA" in
+  Alcotest.(check bool) "data:image/png;base64 parses as Embedded_data" true
+    (H.equal_image_source (H.parse_image_source data_src)
+       (H.Embedded_data { mime = "image/png"; bytes_len = 4 }));
+
+  let rejected_external_or_malformed =
+    [
+      "https://example.com/a.png";
+      "https://example.com" ^ att_canonical;
+      "http://127.0.0.1:8935" ^ media_sha_canonical;
+      "//evil.invalid" ^ media_sha_canonical;
+      "../api/v1/attachments/att_" ^ hex64_a;
+      "/api/v1/attachments/../media/" ^ hex64_a;
+      "/api/v1/attachments/att_" ^ String.make 64 'A';
+      "/api/v1/attachments/att_" ^ String.make 63 'a';
+      "/api/v1/attachments/att_" ^ String.make 65 'a';
+      "/api/v1/attachments/" ^ hex64_a;
+      att_canonical ^ "/meta";
+      "/api/v1/media/" ^ String.make 63 'b';
+      "/api/v1/media/" ^ String.make 64 'F';
+      "/api/v1/media/att_" ^ String.make 63 'a';
+      "/api/v1/media/tok_not_hex";
+      att_canonical ^ "?";
+      att_canonical ^ "?max_px=0";
+      att_canonical ^ "?max_px=-10";
+      att_canonical ^ "?max_px=0640";
+      att_canonical ^ "?max_px=abc";
+      att_canonical ^ "?max_px=999999";
+      att_canonical ^ "?format=jpeg";
+      att_canonical ^ "?max_px=640&evil=1";
+      media_sha_canonical ^ "#frag";
+      "/api/v1/media/" ^ String.make 32 'a' ^ " " ^ String.make 31 'a';
+      "/api/v1/media/\\.." ^ hex64_a;
+    ]
+  in
+  List.iter
+    (fun raw ->
+      Alcotest.(check (option string))
+        ("rejects unsafe src: " ^ raw)
+        None
+        (H.normalize_workspace_media_src raw);
+      Alcotest.(check bool)
+        ("parse_image_source fails closed for " ^ raw)
+        true
+        (H.equal_image_source (H.parse_image_source raw)
+           (H.Unavailable "external image source; use open in browser")))
+    rejected_external_or_malformed;
+
+  List.iter
+    (fun empty_raw ->
+      Alcotest.(check (option string))
+        "empty src rejected by normalize_workspace_media_src" None
+        (H.normalize_workspace_media_src empty_raw);
+      Alcotest.(check bool) "empty src yields image has no source" true
+        (H.equal_image_source (H.parse_image_source empty_raw)
+           (H.Unavailable "image has no source")))
+    [ ""; "   "; "\t\n" ];
+
+  (* Project alt text extraction & mixed valid/rejected <img> handling *)
+  let html =
+    Printf.sprintf
+      {|<html><body>
+          <p>Lead</p>
+          <img alt="Architecture   Diagram" src="%s?max_px=640" />
+          <img alt="   " src="./api/v1/media/%s" />
+          <img src="api/v1/media/att_%s" />
+          <img alt="External" src="https://evil.example/x.png" />
+          <img alt="Missing" />
+          <img alt="InlineData" src="data:image/png;base64,BBBB" />
+        </body></html>|}
+      att_canonical hex64_mixed hex64_a
+  in
+  let (doc : H.document) = H.project html in
+  Alcotest.(check int) "project collects all 6 images" 6
+    (List.length doc.images);
+  let check_img idx expected_label expected_src =
+    let (img : H.image) = List.nth doc.images idx in
+    Alcotest.(check string)
+      (Printf.sprintf "image[%d] alt label" idx)
+      expected_label img.label;
+    Alcotest.(check bool)
+      (Printf.sprintf "image[%d] source" idx)
+      true
+      (H.equal_image_source img.source expected_src)
+  in
+  check_img 0 "Architecture Diagram" (H.Workspace_media { path = att_canonical });
+  check_img 1 "Image" (H.Workspace_media { path = media_sha_canonical });
+  check_img 2 "Image" (H.Workspace_media { path = media_att_canonical });
+  check_img 3 "External"
+    (H.Unavailable "external image source; use open in browser");
+  check_img 4 "Missing" (H.Unavailable "image has no source");
+  check_img 5 "InlineData"
+    (H.Embedded_data { mime = "image/png"; bytes_len = 4 });
+
+  (* Anchors and Cell_grid placement registration with viewport clipping *)
+  let theme = Theme.default in
+  let single_html =
+    Printf.sprintf
+      "<html><body><p>Header</p><img alt=\"Chart\" src=\"%s\" /><img alt=\"Ext\" src=\"https://example.invalid/x.png\" /></body></html>"
+      att_canonical
+  in
+  let lines = H.render_lines ~theme ~width:60 ~lang:Say.Lang_en single_html in
+  let anchors = H.workspace_image_anchors lines in
+  Alcotest.(check int) "exactly 1 workspace image anchor" 1
+    (List.length anchors);
+  let (anchor : H.workspace_image_anchor) = List.hd anchors in
+  Alcotest.(check string) "anchor canonical path" att_canonical anchor.path;
+  Alcotest.(check int) "anchor row height matches default"
+    H.default_workspace_image_rows anchor.rows;
+
+  let narrow_lines =
+    H.render_lines ~theme ~width:(H.min_workspace_image_width - 1)
+      ~lang:Say.Lang_en single_html
+  in
+  Alcotest.(check int) "narrow viewport reserves 0 workspace image anchors" 0
+    (List.length (H.workspace_image_anchors narrow_lines));
+
+  let g_full = Cell_grid.create ~cols:64 ~rows:24 in
+  ignore
+    (H.draw g_full ~rect:(Rect.make ~x:2 ~y:1 ~w:60 ~h:20) ~theme
+       ~lang:Say.Lang_en single_html);
+  let full_placements = Cell_grid.document_placements g_full in
+  (match full_placements with
+  | [ { Cell_grid.image; rect } ] -> (
+      match image with
+      | Cell_grid.Retained_image { path; mime_type } ->
+          Alcotest.(check (option string)) "placement mime_type is None" None
+            mime_type;
+          Alcotest.(check string) "placement path matches workspace src"
+            att_canonical path;
+          Alcotest.(check int) "placement x" 2 rect.x;
+          Alcotest.(check int) "placement y" (1 + anchor.start_line) rect.y;
+          Alcotest.(check int) "placement w" 60 rect.w;
+          Alcotest.(check int) "placement h" H.default_workspace_image_rows
+            rect.h
+      | Cell_grid.Mermaid _
+      | Cell_grid.Pele_scene _
+      | Cell_grid.Embedded_png _
+      | Cell_grid.Retained_png _ ->
+          Alcotest.fail "expected Retained_image placement")
+  | [] | _ :: _ :: _ ->
+      Alcotest.fail
+        (Printf.sprintf "expected 1 Retained_image placement, got %d"
+           (List.length full_placements)));
+
+  (* Partial top scroll clips placement out so graphics never bleed past rect.y *)
+  let g_top_clip = Cell_grid.create ~cols:64 ~rows:24 in
+  ignore
+    (H.draw g_top_clip ~rect:(Rect.make ~x:2 ~y:1 ~w:60 ~h:20) ~theme
+       ~lang:Say.Lang_en ~scroll:(anchor.start_line + 1) ~clamp_scroll:false
+       single_html);
+  Alcotest.(check int) "top-scrolled partial image registers 0 placements" 0
+    (List.length (Cell_grid.document_placements g_top_clip));
+
+  (* Partial bottom viewport clip omits placement so graphics never bleed below rect *)
+  let g_bot_clip = Cell_grid.create ~cols:64 ~rows:24 in
+  ignore
+    (H.draw g_bot_clip
+       ~rect:(Rect.make ~x:2 ~y:1 ~w:60 ~h:(anchor.start_line + 2))
+       ~theme ~lang:Say.Lang_en single_html);
+  Alcotest.(check int) "bottom-clipped partial image registers 0 placements" 0
+    (List.length (Cell_grid.document_placements g_bot_clip))
+
 let test_markdown_parse_inline_linear_unmatched_delimiters () =
   let theme = Theme.default in
   let sample =
@@ -2964,6 +3165,9 @@ let () =
             `Quick test_rich_media_callouts_code_blocks_and_json_copy;
           Alcotest.test_case "Wave 2: Html_doc strips script/style/hidden, aligns tables & search highlights"
             `Quick test_wave2_html_doc_renderer;
+          Alcotest.test_case
+            "Html_doc Workspace_media strict parser, normalization & Cell_grid anchors"
+            `Quick test_html_doc_workspace_media_parser_and_anchors;
         ] );
       ( "form_and_composer",
         [

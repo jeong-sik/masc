@@ -27783,7 +27783,16 @@ let test_uncached_knowledge_jumps () =
       lint;
     }
   in
-  let wiki_jumped, _ = Update_nav.jump_to_knowledge_wiki (on_board Observed.absent) "gamma" in
+  let wiki_jumped, jump_cmds =
+    Update_nav.jump_to_knowledge_wiki (on_board Observed.absent) "gamma"
+  in
+  Alcotest.(check (list string)) "the jump asks for its target before the index arrives"
+    [ "gamma" ]
+    (List.filter_map
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_page { page }; _ } -> Some page
+         | _ -> None)
+       (Cmd.flatten jump_cmds));
   Alcotest.(check (option string)) "the jump keeps the slug the index does not list yet"
     (Some "gamma") wiki_jumped.knowledge.pending_wiki_jump_slug;
   let indexed, index_cmds =
@@ -27795,8 +27804,8 @@ let test_uncached_knowledge_jumps () =
     (Option.map
        (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
        (Knowledge_store.selected_wiki_page indexed.knowledge));
-  Alcotest.(check (list string)) "and asks for that page"
-    [ "gamma" ]
+  Alcotest.(check (list string)) "the index does not ask for the same page again"
+    []
     (List.filter_map
        (function
          | Cmd.Http_get { req = Cmd.Get_wiki_page { page }; _ } -> Some page
@@ -27920,18 +27929,16 @@ let test_wiki_body_link_follow_and_back () =
   let link text slug exists raw : Wire_knowledge.wiki_outgoing_link =
     { text; target = Wire_knowledge.Link_page { slug; exists }; raw; line = 1 }
   in
-  (* The links sit below a screenful of text; page-locked exists on disk but
-     the index does not list it (an unreadable page). *)
+  (* The links sit below a screenful of text. *)
   let filler =
     String.concat "\n\n" (List.init 60 (fun i -> Printf.sprintf "Line %d." i))
   in
   let page_a =
     page "page-a"
       (filler
-     ^ "\n\nSee [B](page-b.md), [locked](page-locked.md) and [gone](page-gone.md).")
+     ^ "\n\nSee [B](page-b.md) and [gone](page-gone.md).")
       [
         link "B" "page-b" true "page-b.md";
-        link "locked" "page-locked" true "page-locked.md";
         link "gone" "page-gone" false "page-gone.md";
       ]
   in
@@ -28043,7 +28050,7 @@ let test_wiki_body_link_follow_and_back () =
   Alcotest.(check bool) "> scrolls the link into view" true
     (m1.knowledge.detail_scroll_offset > 0);
   let m2, _ = step m1 (char_key ">") in
-  Alcotest.(check (option string)) "links to missing or unlisted pages are not selectable"
+  Alcotest.(check (option string)) "links to missing pages are not selectable"
     (Some "page-b.md") (link_of m2 "page-a");
   let m3, _ = step m2 (key Keymap.Input.Enter) in
   Alcotest.(check (option string)) "Enter opens the linked page" (Some "page-b")
@@ -28085,7 +28092,70 @@ let test_wiki_body_link_follow_and_back () =
     (Some "page-a.md") (link_of m7 "page-b");
   let m8, _ = step m7 (key Keymap.Input.Enter) in
   Alcotest.(check (option string)) "Enter opens the embedded page" (Some "page-a")
-    (shown m8)
+    (shown m8);
+  let stale_index =
+    { idx with pages_total = 1; pages_readable = 1; pages = [ summary page_a ] }
+  in
+  let stale =
+    {
+      m1 with
+      knowledge =
+        m1.knowledge
+        |> Knowledge_store.apply_wiki_index ~observed_at:t0 stale_index
+        |> Knowledge_store.set_wiki_page ~slug:"page-b" Observed.unreported;
+    }
+  in
+  let followed, requests = step stale (key Keymap.Input.Enter) in
+  let requested_wiki_pages commands =
+    Cmd.flatten commands
+    |> List.filter_map (function
+      | Cmd.Http_get { req = Cmd.Get_wiki_page { page }; _ } -> Some page
+      | _ -> None)
+  in
+  Alcotest.(check (list string)) "the fresh link requests B with an older index"
+    [ "page-b" ] (requested_wiki_pages requests);
+  Alcotest.(check bool) "and refreshes the old index" true
+    (List.exists
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_index _; _ } -> true
+         | _ -> false)
+       (Cmd.flatten requests));
+  Alcotest.(check (option string)) "the detail target is B" (Some "page-b")
+    (Knowledge_store.selected_wiki_slug followed.knowledge);
+  Alcotest.(check (option string)) "B has no summary yet" None (shown followed);
+  let still_stale, index_requests =
+    Update.step ~now:t0 followed
+      (Msg.Http_reply
+         { epoch = followed.epoch; reply = Msg.Reply_wiki_index (Ok stale_index) })
+  in
+  Alcotest.(check (option string)) "an index that still lacks B preserves the detail target"
+    (Some "page-b") (Knowledge_store.selected_wiki_slug still_stale.knowledge);
+  Alcotest.(check (list string)) "the pending detail read is not reissued"
+    [] (requested_wiki_pages index_requests);
+  let loaded, _ =
+    Update.step ~now:t0 still_stale
+      (Msg.Http_reply
+         {
+           epoch = still_stale.epoch;
+           reply = Msg.Reply_wiki_page { page = "page-b"; result = Ok page_b };
+         })
+  in
+  Alcotest.(check (option string)) "the selected detail can be read before the index lists B"
+    (Some page_b.body_markdown)
+    (Option.map
+       (fun (detail : Wire_knowledge.wiki_page_detail) -> detail.body_markdown)
+       (Observed.to_option (Knowledge_store.wiki_page_for ~slug:"page-b" loaded.knowledge)));
+  let back, _ = step loaded (key Keymap.Input.Escape) in
+  Alcotest.(check (option string)) "Esc follows the trail while B is still unlisted"
+    (Some "page-a") (shown back);
+  let reconciled, _ =
+    Update.step ~now:t0 loaded
+      (Msg.Http_reply { epoch = loaded.epoch; reply = Msg.Reply_wiki_index (Ok idx) })
+  in
+  Alcotest.(check (option string)) "the index catches up to the open page"
+    (Some "page-b") (shown reconciled);
+  Alcotest.(check (option string)) "the jump no longer needs reconciliation" None
+    reconciled.knowledge.pending_wiki_jump_slug
 
 (* The GET paths a command list sends. Every other command sends no GET. *)
 let rec sent_get_paths (cmd : Cmd.t) =
@@ -36295,9 +36365,7 @@ let () =
               check_tabs "move_selection pane 0 opens w2" [ "w2" ]
                 (open_doc_tabs_for Nav.Knowledge_wiki k_moved);
               let k_followed =
-                match follow_wiki_link ~from:"w2" ~link:"w4.md" ~target:"w4" k_moved with
-                | Some k -> k
-                | None -> Alcotest.fail "follow_wiki_link to listed w4 failed"
+                follow_wiki_link ~from:"w2" ~link:"w4.md" ~target:"w4" k_moved
               in
               check_tabs "follow_wiki_link records w4" [ "w2"; "w4" ]
                 (open_doc_tabs_for Nav.Knowledge_wiki k_followed);

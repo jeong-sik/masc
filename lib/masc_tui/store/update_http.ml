@@ -3853,9 +3853,14 @@ let apply_http_reply ~now (m : Model.t) reply =
             Knowledge_store.apply_wiki_index ~observed_at:now idx m.knowledge;
         }
       in
-      (* Until the index lands no page is selected, so the Wiki tab's fetch
-         list could not name one. Ask for the page the index selected. *)
-      (next, View_fetches.selected_wiki_page_fetch next)
+      let selection_changed =
+        not (Option.equal String.equal
+          (Knowledge_store.selected_wiki_slug m.knowledge)
+          (Knowledge_store.selected_wiki_slug next.knowledge))
+      in
+      (* A jump asks for its detail before the index arrives. The index only
+         starts a detail read when it selects a different page. *)
+      (next, if selection_changed then View_fetches.selected_wiki_page_fetch next else [])
   | Msg.Reply_wiki_index (Error err) ->
       read_err_reply
         ~fail:
@@ -3890,9 +3895,8 @@ let apply_http_reply ~now (m : Model.t) reply =
          be asked for. Another page landing leaves the selected page's own
          read alone: it may still be in flight. *)
       let landed_selected =
-        match Knowledge_store.selected_wiki_page next.knowledge with
-        | Some selected -> String.equal selected.slug page
-        | None -> false
+        Option.equal String.equal
+          (Knowledge_store.selected_wiki_slug next.knowledge) (Some page)
       in
       (next, if landed_selected then View_fetches.selected_wiki_page_fetch next else [])
   | Msg.Reply_wiki_page { page; result = Error err } ->

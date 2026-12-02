@@ -4690,9 +4690,8 @@ let is_viewing_wiki_slug ~slug m =
       Nav.equal_workspace m.nav.workspace Nav.Knowledge
       && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_wiki
       &&
-      match Knowledge_store.selected_wiki_page m.knowledge with
-      | Some entry -> String.equal entry.slug slug
-      | None -> false)
+      Option.equal String.equal
+        (Knowledge_store.selected_wiki_slug m.knowledge) (Some slug))
 
 let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
   let modal : inline_modal_state =
@@ -5462,11 +5461,9 @@ let active_view_ssot_mode m =
                 }
           | Nav.Knowledge_wiki ->
               let page_obs =
-                match Knowledge_store.selected_wiki_page m.knowledge with
-                | Some s ->
-                    observed_at_opt
-                      (Knowledge_store.wiki_page_for ~slug:s.slug m.knowledge)
-                | None -> None
+                Option.bind (Knowledge_store.selected_wiki_slug m.knowledge)
+                  (fun slug ->
+                    observed_at_opt (Knowledge_store.wiki_page_for ~slug m.knowledge))
               in
               Synced_snapshot
                 {

@@ -7022,12 +7022,12 @@ and execute_action ~now (m : Model.t) action =
                                    ~post_id:p.id m.knowledge)
                             else Some p.body)
                     | Nav.Knowledge_wiki -> (
-                        match Knowledge_store.selected_wiki_page m.knowledge with
+                        match Knowledge_store.selected_wiki_slug m.knowledge with
                         | None -> None
-                        | Some sel -> (
+                        | Some slug -> (
                             match
                               Observed.to_option
-                                (Knowledge_store.wiki_page_for ~slug:sel.slug
+                                (Knowledge_store.wiki_page_for ~slug
                                    m.knowledge)
                             with
                             | Some detail
@@ -7036,7 +7036,7 @@ and execute_action ~now (m : Model.t) action =
                                         (String.trim detail.body_markdown) "")
                               ->
                                 Some detail.body_markdown
-                            | Some _ | None -> Some sel.slug))
+                            | Some _ | None -> Some slug))
                     | Nav.Knowledge_artifacts -> None
                     | Nav.Knowledge_memory -> (
                         match Observed.to_option m.knowledge.world_memory with
@@ -7436,10 +7436,10 @@ and execute_action ~now (m : Model.t) action =
                       | Some a -> export_and_open_artifact a
                       | None -> open_url_or_notice None)
                   | Nav.Knowledge_wiki -> (
-                      match Knowledge_store.selected_wiki_page m.knowledge with
-                      | Some sel ->
+                      match Knowledge_store.selected_wiki_slug m.knowledge with
+                      | Some slug ->
                           open_url_or_notice
-                            (wiki_external_url ~expected_slug:sel.slug ())
+                            (wiki_external_url ~expected_slug:slug ())
                       | None -> open_url_or_notice None)
                   | Nav.Knowledge_board ->
                       let url_opt =
@@ -9266,8 +9266,8 @@ and execute_action ~now (m : Model.t) action =
                   && Nav.equal_knowledge_tab m.knowledge.active_tab
                        Nav.Knowledge_wiki
                 then
-                  match Knowledge_store.selected_wiki_page m.knowledge with
-                  | Some p -> open_wiki_edit_modal ~now m ~slug:p.slug
+                  match Knowledge_store.selected_wiki_slug m.knowledge with
+                  | Some slug -> open_wiki_edit_modal ~now m ~slug
                   | None -> (m, [])
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Keepers
@@ -10063,9 +10063,7 @@ and execute_action ~now (m : Model.t) action =
                   && Nav.equal_knowledge_tab m.knowledge.active_tab
                        Nav.Knowledge_wiki
                 then
-                  Option.map
-                    (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-                    (Knowledge_store.selected_wiki_page m.knowledge)
+                  Knowledge_store.selected_wiki_slug m.knowledge
                 else None
           in
           match wiki_slug with

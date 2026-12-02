@@ -882,8 +882,18 @@ let board_space_effect t =
   | None -> Board_space_toggle_signal_only
 
 let selected_wiki_page t =
-  let ps = wiki_display_pages t in
-  List.nth_opt ps (clamp_index (List.length ps) t.selected_index)
+  if Option.is_some t.pending_wiki_jump_slug then None
+  else
+    let pages = wiki_display_pages t in
+    List.nth_opt pages (clamp_index (List.length pages) t.selected_index)
+
+let selected_wiki_slug t =
+  match t.pending_wiki_jump_slug with
+  | Some _ as target -> target
+  | None ->
+      Option.map
+        (fun (page : Wire_knowledge.wiki_page_summary) -> page.slug)
+        (selected_wiki_page t)
 
 let index_of_post_id id (posts : Wire_knowledge.board_post list) =
   let rec find i = function
@@ -2163,13 +2173,7 @@ let mark_thread_failed ?target ~at ~reason ~retryable t =
 let apply_wiki_index ~observed_at idx t =
   let on_wiki = Nav.equal_knowledge_tab t.active_tab Nav.Knowledge_wiki in
   let was_unloaded = Option.is_none (Observed.to_option t.wiki_index) in
-  let prev_slug =
-    if on_wiki then
-      Option.map
-        (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-        (selected_wiki_page t)
-    else None
-  in
+  let prev_slug = if on_wiki then selected_wiki_slug t else None in
   let next =
     {
       t with
@@ -2199,27 +2203,16 @@ let apply_wiki_index ~observed_at idx t =
     let scroll_offset =
       adjust_grouped_scroll ~scroll:next.scroll_offset ~header_row vis_row
     in
-    let next_slug =
-      Option.map
-        (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-        (List.nth_opt display selected_index)
-    in
-    let detail_scroll_offset =
+    let pending_wiki_jump_slug =
       match jumped with
-      | Some _ -> 0
-      | None ->
-          if Option.equal String.equal prev_slug next_slug then
-            next.detail_scroll_offset
-          else 0
+      | Some _ -> None
+      | None -> next.pending_wiki_jump_slug
     in
+    let updated = { next with selected_index; scroll_offset; pending_wiki_jump_slug } in
     let updated =
-      {
-        next with
-        selected_index;
-        scroll_offset;
-        detail_scroll_offset;
-        pending_wiki_jump_slug = None;
-      }
+      if Option.equal String.equal prev_slug (selected_wiki_slug updated)
+      then updated
+      else { updated with detail_scroll_offset = 0 }
     in
     let should_record =
       Option.is_some jumped
@@ -2229,6 +2222,7 @@ let apply_wiki_index ~observed_at idx t =
       match selected_wiki_page updated with
       | Some p -> record_doc_tab (Tab_wiki p.slug) updated
       | None -> updated
+    else if Option.is_some pending_wiki_jump_slug then updated
     else
       match active_doc_tab_for Nav.Knowledge_wiki updated with
       | Some (Tab_wiki slug) ->
@@ -2551,6 +2545,15 @@ let select_wiki_slug ~slug t =
     | Some _ -> None
     | None -> Some slug
   in
+  let wiki_index =
+    match pending_wiki_jump_slug, base1.wiki_index with
+    | Some _, (Observed.Value { freshness = Observed.Fresh; _ } as index) ->
+        Observed.invalidate index
+    | None, _
+    | Some _, (Observed.Value { freshness = Observed.Stale; _ }
+              | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
+        base1.wiki_index
+  in
   let header_row, vis_row = visual_row_for_selection base1 ~selected_index in
   let scroll_offset =
     adjust_grouped_scroll ~scroll:base1.scroll_offset ~header_row vis_row
@@ -2562,6 +2565,7 @@ let select_wiki_slug ~slug t =
       scroll_offset;
       detail_scroll_offset = 0;
       pending_wiki_jump_slug;
+      wiki_index;
       wiki_reading = None;
     }
   in
@@ -2569,24 +2573,16 @@ let select_wiki_slug ~slug t =
     record_doc_tab (Tab_wiki slug) updated
   else sync_active_doc_tab_to_selection updated
 
-let wiki_index_lists ~slug t =
-  match Observed.to_option t.wiki_index with
-  | Some idx ->
-      List.exists
-        (fun (p : Wire_knowledge.wiki_page_summary) -> String.equal p.slug slug)
-        idx.pages
-  | None -> false
-
 (* A page embed is drawn as a link written the way a body link to that page
    is, so picking, following and the subtitle treat both alike. *)
 let wiki_embed_uri slug = slug ^ ".md"
 
-let wiki_page_links t (detail : Wire_knowledge.wiki_page_detail) =
+let wiki_page_links (detail : Wire_knowledge.wiki_page_detail) =
   List.filter_map
     (fun (link : Wire_knowledge.wiki_outgoing_link) ->
       match link.target with
       | Wire_knowledge.Link_page { slug; exists = true } ->
-          if wiki_index_lists ~slug t then Some (link.raw, slug) else None
+          Some (link.raw, slug)
       | Wire_knowledge.Link_page { exists = false; _ }
       | Wire_knowledge.Link_own_file _
       | Wire_knowledge.Link_external _
@@ -2597,7 +2593,7 @@ let wiki_page_links t (detail : Wire_knowledge.wiki_page_detail) =
   @ List.filter_map
       (fun (embed : Wire_knowledge.wiki_embed) ->
         match embed.target with
-        | Wire_knowledge.Embed_wiki { slug; exists = true } when wiki_index_lists ~slug t ->
+        | Wire_knowledge.Embed_wiki { slug; exists = true } ->
             Some (wiki_embed_uri slug, slug)
         | Wire_knowledge.Embed_wiki _
         | Wire_knowledge.Embed_media _
@@ -2654,7 +2650,7 @@ let wiki_markdown_embeds ~lang t (detail : Wire_knowledge.wiki_page_detail) =
     (fun (embed : Wire_knowledge.wiki_embed) ->
       let shown : Masc_tui_ui.Markdown.embed_shown option =
         match embed.target with
-        | Wire_knowledge.Embed_wiki { slug; exists = true } when wiki_index_lists ~slug t ->
+        | Wire_knowledge.Embed_wiki { slug; exists = true } ->
             let label =
               match embed.label with
               | Some label -> label
@@ -2726,11 +2722,6 @@ let select_wiki_link ~slug link t =
     wiki_reading = Some { reading_page = slug; selected_link = link; trail };
   }
 
-(* [select_wiki_slug] clears [filter_query], the list's only filter, when it
-   hides the slug, so a slug the index lists is always selected. *)
-let select_listed_wiki_slug ~slug t =
-  if wiki_index_lists ~slug t then Some (select_wiki_slug ~slug t) else None
-
 let follow_wiki_link ~from ~link ~target t =
   let stop =
     {
@@ -2740,33 +2731,29 @@ let follow_wiki_link ~from ~link ~target t =
     }
   in
   let trail = stop :: wiki_trail ~slug:from t in
-  Option.map
-    (fun next ->
-      {
-        next with
-        wiki_reading =
-          Some { reading_page = target; selected_link = None; trail };
-      })
-    (select_listed_wiki_slug ~slug:target t)
+  let next = select_wiki_slug ~slug:target t in
+  {
+    next with
+    wiki_reading = Some { reading_page = target; selected_link = None; trail };
+  }
 
 let wiki_link_back ~slug t =
   match wiki_trail ~slug t with
   | [] -> None
   | stop :: trail ->
-      Option.map
-        (fun next ->
-          {
-            next with
-            detail_scroll_offset = stop.stop_scroll;
-            wiki_reading =
-              Some
-                {
-                  reading_page = stop.stop_page;
-                  selected_link = stop.stop_link;
-                  trail;
-                };
-          })
-        (select_listed_wiki_slug ~slug:stop.stop_page t)
+      let next = select_wiki_slug ~slug:stop.stop_page t in
+      Some
+        {
+          next with
+          detail_scroll_offset = stop.stop_scroll;
+          wiki_reading =
+            Some
+              {
+                reading_page = stop.stop_page;
+                selected_link = stop.stop_link;
+                trail;
+              };
+        }
 
 let select_artifact_by_id ~id_or_sha t =
   let base0 = set_tab_raw Nav.Knowledge_artifacts t in
@@ -3527,12 +3514,12 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                   | None -> 0)
               | Nav.Knowledge_wiki -> (
                   let body_opt =
-                    Option.bind (selected_wiki_page t)
-                      (fun (s : Wire_knowledge.wiki_page_summary) ->
+                    Option.bind (selected_wiki_slug t)
+                      (fun slug ->
                         Option.map
                           (fun (p : Wire_knowledge.wiki_page_detail) ->
                             p.body_markdown)
-                          (Observed.to_option (wiki_page_for ~slug:s.slug t)))
+                          (Observed.to_option (wiki_page_for ~slug t)))
                   in
                   match body_opt with
                   | Some body ->
@@ -3563,7 +3550,10 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
           adjust_grouped_scroll ?viewport_rows ~scroll:t.scroll_offset
             ~header_row vis_row
         in
-        let same_selection = Int.equal selected_index t.selected_index in
+        let same_selection =
+          Int.equal selected_index t.selected_index
+          && (delta = 0 || len = 0 || Option.is_none t.pending_wiki_jump_slug)
+        in
         let detail_scroll_offset =
           if same_selection then t.detail_scroll_offset else 0
         in
@@ -3681,6 +3671,8 @@ let set_filter filter_query t =
     filter_query;
     armed_vote = None;
     pending_artifact_revision = None;
+    pending_wiki_jump_slug = None;
+    wiki_reading = None;
     selected_index = 0;
     scroll_offset = 0;
     diff_scroll_offset = 0;

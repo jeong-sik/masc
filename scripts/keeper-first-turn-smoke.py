@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Installed MASC -> fixture model -> actual Docker/Kata tool -> canonical checkpoint.
+"""Installed MASC -> fixture model -> actual sandbox tools -> canonical checkpoint.
 
-Requires an already-built image in the selected runtime store. Never builds code or
-images. The model is scripted: this proves wiring and persistence, not quality.
-Evidence survives in --output-dir; temporary workspace and owned containers do not.
+Uses a prepared image or a disposable Linux SSH endpoint. The scripted model
+checks tool routing and persistence. Evidence survives in --output-dir.
 """
 import argparse
+from contextlib import suppress
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shlex
+import signal
 import socket
 import shutil
 import subprocess
@@ -21,11 +23,18 @@ import tomllib
 import urllib.error
 import urllib.request
 import uuid
+from types import SimpleNamespace
 from typing import NamedTuple
 
 
 class SmokeError(RuntimeError):
     pass
+
+
+class GuestIdentity(NamedTuple):
+    boot_id: str
+    challenge_file: str
+    challenge: str
 
 
 def ledger_execution_evidence(base, keeper, tool_use_id):
@@ -89,10 +98,7 @@ class ModelFixture:
 
     def reply(self, request):
         with self.lock:
-            self.requests.append(request)
-            (self.output / 'model-requests.json').write_text(json.dumps(self.requests, indent=2))
-            if request.get('model') != 'deepseek-v4.1-flash':
-                raise SmokeError('unexpected auxiliary model request: ' + str(request.get('model')))
+            self.record(request)
             messages = request.get('messages', [])
             results = [m for m in messages if m.get('role') == 'tool'
                        and m.get('tool_call_id') == self.call_id]
@@ -129,10 +135,19 @@ class ModelFixture:
                     'id': self.call_id, 'type': 'function', 'function': {
                         'name': self.tool_name, 'arguments': json.dumps(args)}}]}
                 finish = 'tool_calls'
-            return {'id': 'fixture-' + str(len(self.requests)), 'object': 'chat.completion',
-                    'model': 'deepseek-v4.1-flash', 'choices': [{'index': 0, 'message': message,
-                    'finish_reason': finish}], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1,
-                                                        'total_tokens': 2}}
+            return self.completion(message, finish)
+
+    def record(self, request):
+        self.requests.append(request)
+        (self.output / 'model-requests.json').write_text(json.dumps(self.requests, indent=2))
+        if request.get('model') != 'deepseek-v4.1-flash':
+            raise SmokeError('unexpected auxiliary model request: ' + str(request.get('model')))
+
+    def completion(self, message, finish):
+        return {'id': 'fixture-' + str(len(self.requests)), 'object': 'chat.completion',
+                'model': 'deepseek-v4.1-flash', 'choices': [{'index': 0, 'message': message,
+                'finish_reason': finish}], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1,
+                                                    'total_tokens': 2}}
 
     def serve(self):
         fixture = self
@@ -176,6 +191,77 @@ class ModelFixture:
         return server
 
 
+class RemoteWorkspaceFixture(ModelFixture):
+    """Exercise the same Keeper work tree using both files and shell tools."""
+
+    def __init__(self, marker, output):
+        super().__init__(marker, output)
+        self.filename = 'keeper-workspace-proof.py'
+        self.original = (
+            'import json, os, socket, sys\n'
+            'from pathlib import Path\n'
+            'state = "written"\n'
+            'assert state == sys.argv[1]\n'
+            f'print(json.dumps(dict(marker={marker!r}, cwd=os.getcwd(),'
+            ' hostname=socket.gethostname(), uid=os.getuid(), state=state,'
+            ' boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip())))\n'
+        )
+        self.edited = self.original.replace('state = "written"', 'state = "edited"', 1)
+
+    def begin_turn(self, turn):
+        self.final = f'WORKSPACE_{turn.upper()}_COMPLETE_{self.marker}'
+        self.call_id = f'workspace-{turn}-execute'
+        self.tool_name = 'Execute'
+        self.proof = None
+        self.discovery_calls = set()
+        read = {'file_path': self.filename}
+        execute = {'argv': ['python3', self.filename, 'edited'], 'intent': 'request_effect'}
+        self.steps = [
+            ('Write', {**read, 'content': self.original}, {'bytes_written': len(self.original)}),
+            ('Read', read, {'content': self.original}),
+            ('Edit', {**read, 'old_string': 'state = "written"',
+                      'new_string': 'state = "edited"'}, {'changed': True, 'occurrences': 1}),
+        ] if turn == 'write' else [('Read', read, {'content': self.edited})]
+        self.steps.append(('Execute', execute, None))
+        self.turn = turn
+
+    def checkpoint_evidence(self):
+        return SimpleNamespace(call_id=self.call_id, tool_name=self.tool_name,
+                               marker=self.marker, proof=self.proof, final=self.final)
+
+    def tool_call(self, call_id, name, args):
+        return self.completion({'role': 'assistant', 'content': None, 'tool_calls': [
+            {'id': call_id, 'type': 'function',
+             'function': {'name': name, 'arguments': json.dumps(args)}}]}, 'tool_calls')
+
+    def reply(self, request):
+        with self.lock:
+            self.record(request)
+            results = {m['tool_call_id']: m.get('content') for m in request.get('messages', [])
+                       if m.get('role') == 'tool' and isinstance(m.get('tool_call_id'), str)}
+            offered = {t.get('function', {}).get('name') for t in request.get('tools', [])}
+            for index, (name, args, expected) in enumerate(self.steps):
+                call_id = self.call_id if name == 'Execute' else f'workspace-{self.turn}-{index}'
+                if call_id not in results:
+                    if name in offered:
+                        return self.tool_call(call_id, name, args)
+                    if name in self.discovery_calls or 'keeper_tool_search' not in offered:
+                        raise SmokeError(f'the Keeper did not offer {name} during {self.turn}')
+                    self.discovery_calls.add(name)
+                    return self.tool_call(call_id + '-discover', 'keeper_tool_search', {'names': [name]})
+                result = results[call_id]
+                if expected is None:
+                    self.proof = proof_from(result, self.marker)
+                    if not self.proof or self.proof.get('state') != 'edited' or not self.proof.get('boot_id'):
+                        raise SmokeError(f'Execute did not observe the edited guest file during {self.turn}')
+                else:
+                    if not any(obj.get('ok') is True and obj.get('via') == 'remote_ssh'
+                               and all(obj.get(key) == value for key, value in expected.items())
+                               for obj in objects(result)):
+                        raise SmokeError(f'{name} did not return the expected SSH workspace evidence')
+            return self.completion({'role': 'assistant', 'content': self.final}, 'stop')
+
+
 def command(argv, env, timeout=90):
     try:
         result = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout,
@@ -185,6 +271,26 @@ def command(argv, env, timeout=90):
     if result.returncode:
         raise SmokeError(f'{argv[0]} {argv[1]} exited {result.returncode}: {result.stderr}\n{result.stdout}')
     return result.stdout
+
+
+def lifecycle_hook(path, keeper, env, timeout):
+    path = Path(path).resolve(strict=True)
+    with subprocess.Popen([path, keeper], env=env, cwd=env['MASC_BASE_PATH'],
+                          text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True) as child:
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+            # A vendor CLI child may still hold the VM state lock after the hook exits.
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            if isinstance(error, KeyboardInterrupt):
+                raise
+            raise SmokeError(f'lifecycle hook {path} timed out after {timeout}s; '
+                             f'stdout={error.stdout!r}; stderr={error.stderr!r}') from error
+        if child.returncode:
+            raise SmokeError(f'lifecycle hook {path} exited {child.returncode}: {stderr}\n{stdout}')
+        return stdout
 
 
 def request(url, token=None, body=None, timeout=30):
@@ -416,6 +522,24 @@ def stop_server(server):
             server.wait()
 
 
+def require_sandbox_receipts(base, keeper, tool_use_id, *, remote_endpoint=None):
+    evidence = ledger_execution_evidence(base, keeper, tool_use_id)
+    route = {'via': evidence.get('via'), 'remote_endpoint': evidence.get('remote_endpoint'),
+             'tool_use_id': tool_use_id}
+    if remote_endpoint is not None and (
+            route['via'], route['remote_endpoint']) != ('remote_ssh', remote_endpoint):
+        raise SmokeError(f'Execute ledger did not record the declared SSH endpoint {remote_endpoint}')
+    shim = evidence.get('shim_execution_evidence') or {}
+    receipts = shim.get('receipts', []) if shim.get('status') == 'recorded' else []
+    if not any(entry.get('status') == 'observed'
+               and entry.get('receipt', {}).get('boundary') == 'sandbox_applied'
+               and (remote_endpoint is None or entry.get('receipt', {}).get('mode') == 'effect')
+               and entry.get('outcome') == {'exit': 0, 'signal': None, 'timed_out': False, 'shim_error': False}
+               for entry in receipts):
+        raise SmokeError('Execute has no successful shim sandbox receipt in the ledger')
+    return receipts, route
+
+
 def strict_proof_path(value: str) -> PurePosixPath:
     if not isinstance(value, str) or not value or "\x00" in value:
         raise SmokeError('proof path must be a nonempty path string')
@@ -489,14 +613,7 @@ def kata_proof(args, fixture, base, output, runtime_env, server):
         raise SmokeError('guest release shim mount is not read-only')
     if Path(shim_mount['source']).resolve() != base / '.masc/microvm/shim':
         raise SmokeError('guest did not mount this workspace release shim')
-    shim = ledger_execution_evidence(base, args.keeper, fixture.call_id).get(
-        'shim_execution_evidence') or {}
-    receipts = shim.get('receipts', []) if shim.get('status') == 'recorded' else []
-    if not any(entry.get('status') == 'observed'
-               and entry.get('receipt', {}).get('boundary') == 'sandbox_applied'
-               and entry.get('outcome') == {'exit': 0, 'signal': None, 'timed_out': False, 'shim_error': False}
-               for entry in receipts):
-        raise SmokeError('actual Execute call has no successful shim execution receipt in the ledger')
+    receipts, _ = require_sandbox_receipts(base, args.keeper, fixture.call_id)
     (output / 'shim-execution-receipts.json').write_text(json.dumps(receipts, indent=2))
     projection = kata_path_projection(base, args.keeper, work_mount['destination'])
     proof_path = str(projection.guest_cwd(fixture.proof['cwd']) / fixture.filename)
@@ -535,16 +652,113 @@ def kata_proof(args, fixture, base, output, runtime_env, server):
     return ids[0], checkpoint, data
 
 
-def run(args):
+def load_ssh_endpoint(path):
+    text = Path(path).read_text()
+    config = tomllib.loads(text)
+    node = config
+    for key in ('exec', 'ssh', 'endpoints'):
+        if not isinstance(node, dict) or set(node) != {key}:
+            raise SmokeError('SSH config must contain one endpoint table and its fields')
+        node = node[key]
+    if not isinstance(node, dict) or len(node) != 1:
+        raise SmokeError('SSH config must contain one endpoint table and its fields')
+    name, endpoint = next(iter(node.items()))
+    if not isinstance(endpoint, dict):
+        raise SmokeError('SSH config requires an endpoint table')
+    for key in ('identity_file', 'known_hosts_file'):
+        value = endpoint.get(key)
+        if not isinstance(value, str) or not Path(value).is_absolute() or not Path(value).is_file():
+            raise SmokeError(f'the SSH fixture needs an existing absolute {key}')
+    return text, name, endpoint
+
+
+def confirm_ssh_guest(endpoint, expected, env, timeout):
+    known_hosts = endpoint['known_hosts_file'].replace('\\', '\\\\').replace('"', '\\"')
+    probe = shlex.join(['cat', '/proc/sys/kernel/random/boot_id', expected.challenge_file])
+    actual = command([
+        'ssh', '-F', 'none', '-T', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
+        '-o', 'IdentityAgent=none', '-o', 'ForwardAgent=no', '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'GlobalKnownHostsFile=none', '-o', f'UserKnownHostsFile="{known_hosts}"',
+        '-i', endpoint['identity_file'], '-p', str(endpoint.get('port', 22)),
+        '-l', endpoint['user'], '--', endpoint['host'], probe,
+    ], env, timeout=timeout)
+    if actual.splitlines() != [expected.boot_id, expected.challenge]:
+        raise SmokeError('the pinned SSH endpoint belongs to a different guest')
+
+
+def prove_remote_workspace(args, fixture, base, output, server, url, token, endpoint_name, endpoint, transition,
+                           expected_guest):
+    keeper = args.keeper
+    guest_root = strict_proof_path(endpoint['remote_root']) / keeper
+    host_root = strict_proof_path(str(base)) / '.masc' / 'playground' / keeper
+    proof_turns = {}
+    first_evidence = None
+    first_trace = None
+    transition_ms = None
+    has_transition = transition is not None or args.between_turns is not None
+    for turn in ('write', 'resume'):
+        fixture.begin_turn(turn)
+        start = time.monotonic()
+        chat_request(url + '/api/v1/keepers/chat/stream', token,
+            {'name': keeper, 'message': f'Run the SSH workspace {turn} turn.',
+             'request_id': f'workspace-{turn}-{fixture.marker}'}, output / f'{turn}-chat-stream.txt',
+            expected_reply=fixture.final)
+        elapsed_ms = (time.monotonic() - start) * 1000
+        if fixture.error:
+            raise SmokeError(fixture.error)
+        if fixture.proof is None or strict_proof_path(fixture.proof['cwd']) != guest_root:
+            raise SmokeError('Execute reported a cwd outside the declared Keeper root')
+        if expected_guest is not None and fixture.proof['boot_id'] != expected_guest.boot_id:
+            raise SmokeError('Execute reported a different guest boot ID than the lifecycle API')
+        if (Path(str(host_root)) / fixture.filename).exists():
+            raise SmokeError('a remote workspace write also created the file in the host playground')
+        receipts, route = require_sandbox_receipts(
+            base, keeper, fixture.call_id, remote_endpoint=endpoint_name)
+        _, inspection = wait_until(f'canonical checkpoint after {turn}',
+                                   lambda remaining: checkpoint_proof(base, fixture, remaining), server)
+        (output / f'{turn}-checkpoint-inspection.json').write_text(json.dumps(inspection, indent=2))
+        proof_turns[turn] = {'chat_ms': elapsed_ms, 'guest': fixture.proof, 'execution_route': route,
+                             'shim_receipts': receipts, 'checkpoint': inspection['reference']}
+        if first_evidence is None:
+            first_evidence = fixture.checkpoint_evidence()
+            first_trace = inspection['trace_id']
+            if has_transition:
+                start = time.monotonic()
+                if transition is not None:
+                    lifecycle_output = transition(guest_root / fixture.filename, args.lifecycle_timeout)
+                else:
+                    lifecycle_output = lifecycle_hook(args.between_turns, keeper, fixture.checkpoint_env,
+                                                      args.lifecycle_timeout)
+                transition_ms = (time.monotonic() - start) * 1000
+                (output / 'between-turns.txt').write_text(lifecycle_output)
+                if expected_guest is not None:
+                    confirm_ssh_guest(endpoint, expected_guest, fixture.checkpoint_env, args.startup_timeout)
+        else:
+            require_checkpoint_resume(inspection, first_trace, first_evidence, fixture.checkpoint_evidence())
+            if not has_transition and fixture.proof['boot_id'] != first_evidence.proof['boot_id']:
+                raise SmokeError('the guest rebooted between consecutive turns')
+    receipt = {'schema': 'masc.ssh_workspace_continuity.v1', 'result': 'PASS',
+               'binary_sha256': fixture.checkpoint_binary_sha256,
+               'binary_commit': pinned_binary_commit(fixture), 'keeper': keeper,
+               'backend': 'remote_ssh', 'trace_id': first_trace,
+               'between_turns_ms': transition_ms, 'turns': proof_turns}
+    (output / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    print(json.dumps(receipt))
+
+
+def run(args, transition=None, expected_guest=None):
     binary = str(Path(args.binary).resolve(strict=True))
     output = Path(args.output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
     marker = uuid.uuid4().hex
     keeper = 'first-turn-' + marker[:12]
     args.keeper = keeper
-    runtime = 'docker' if args.backend == 'docker' else 'nerdctl'
-    profile = 'docker' if args.backend == 'docker' else 'microvm'
-    fixture = ModelFixture(marker, output)
+    ssh = args.backend == 'remote_ssh'
+    runtime, profile = {'docker': ('docker', 'docker'), 'nerdctl_kata': ('nerdctl', 'microvm'),
+                        'remote_ssh': (None, 'remote_ssh')}[args.backend]
+    ssh_config, endpoint_name, ssh_endpoint = (
+        load_ssh_endpoint(args.ssh_endpoint_config) if ssh else (None, None, None))
+    fixture = RemoteWorkspaceFixture(marker, output) if ssh else ModelFixture(marker, output)
     fixture.checkpoint_binary = binary
     fixture.checkpoint_binary_sha256 = file_sha256(binary)
     fixture.checkpoint_keeper = keeper
@@ -562,7 +776,7 @@ def run(args):
             if not docker_host:
                 contexts = json.loads(command(['docker', 'context', 'inspect'], docker_env))
                 docker_host = contexts[0]['Endpoints']['docker']['Host']
-        else:
+        elif args.backend == 'nerdctl_kata':
             if os.getuid() <= 0:
                 raise SmokeError('installed Kata acceptance must run as a nonroot host user')
             if not args.guest_shim:
@@ -577,8 +791,13 @@ def run(args):
             base = Path(directory).resolve()
             home = base / 'home'
             home.mkdir()
-            env = {k: v for k, v in os.environ.items()
-                   if k in ('PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG')}
+            if ssh:
+                (home / '.ssh').mkdir(mode=0o700)
+            allowed_env = {'PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST',
+                           'DOCKER_CONTEXT', 'DOCKER_CONFIG'}
+            if ssh:
+                allowed_env.add('MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB')
+            env = {k: v for k, v in os.environ.items() if k in allowed_env}
             env.pop('DOCKER_CONTEXT', None)
             env.pop('DOCKER_CONFIG', None)
             if docker_host:
@@ -589,9 +808,9 @@ def run(args):
             command([binary, 'init', '--base-path', str(base)], env)
             # A Keeper names a catalog image; this host's catalog makes the
             # image under test the build `base` starts from.
-            store = 'docker' if args.backend == 'docker' else 'nerdctl_kata'
-            (base / '.masc' / 'config' / 'sandbox-image-builds.toml').write_text(
-                f'[images.base.{store}]\nreference = "{args.image}"\n')
+            if not ssh:
+                (base / '.masc' / 'config' / 'sandbox-image-builds.toml').write_text(
+                    f'[images.base.{args.backend}]\nreference = "{args.image}"\n')
             if args.backend == 'nerdctl_kata':
                 source = Path(args.guest_shim).resolve(strict=True)
                 actual = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -608,13 +827,21 @@ def run(args):
             # Reuse the checked release startup contracts, including mandatory
             # exact-output lanes; only endpoint and transport streaming differ.
             fixtures = Path(__file__).resolve().parent / 'fixtures/release-evidence'
-            endpoint = f'http://127.0.0.1:{model_server.server_port}/v1'
+            model_endpoint = f'http://127.0.0.1:{model_server.server_port}/v1'
             content = (fixtures / 'runtime.toml').read_text()
             if 'http://127.0.0.1:9/v1' not in content:
                 raise SmokeError('release runtime fixture endpoint contract changed')
-            content = content.replace('http://127.0.0.1:9/v1', endpoint)
+            content = content.replace('http://127.0.0.1:9/v1', model_endpoint)
             content = content.replace('streaming = true', 'streaming = false')
-            (config / 'runtime.toml').write_text(content)
+            (config / 'runtime.toml').write_text(content if not ssh else content + '\n' + ssh_config)
+            if ssh:
+                bootstrap = str(Path(args.ssh_bootstrap).resolve(strict=True))
+                shim = str(Path(args.guest_shim).resolve(strict=True))
+                if expected_guest is not None:
+                    confirm_ssh_guest(ssh_endpoint, expected_guest, env, args.startup_timeout)
+                provisioned = command([bootstrap, '--base-path', str(base), '--endpoint', endpoint_name,
+                                       '--shim', shim, '--keeper', keeper], env)
+                (output / 'ssh-bootstrap.txt').write_text(provisioned)
             keepers = config / 'keepers'
             keepers.mkdir(exist_ok=True)
             if sorted(path.name for path in keepers.iterdir()) != ['imp.toml']:
@@ -641,36 +868,43 @@ def run(args):
                             return snapshot if snapshot.get('startup', {}).get('state_ready') is True else None
                         except (urllib.error.URLError, TimeoutError):
                             return None
-                    healthy = wait_until('isolated server health', health, server)
+                    healthy = wait_until('isolated server health', health, server, timeout=args.startup_timeout)
                     actual_base = healthy.get('paths', {}).get('effective_base_path')
                     if actual_base != str(base):
                         raise SmokeError(f'health base path mismatch: {actual_base!r}')
                     if healthy.get('build', {}).get('executable_sha256') != fixture.checkpoint_binary_sha256:
                         raise SmokeError('server health names another executable')
                     (output / 'health.json').write_text(json.dumps(healthy, indent=2))
-                    try:
-                        creation = command([binary, 'keeper-create', '--base-path', str(base),
-                            '--host', '127.0.0.1', '--port', str(port), '--agent', 'first-turn-admin',
-                            '--name', keeper, '--sandbox-profile', profile, '--sandbox-image', 'base',
-                            '--network-mode', 'none',
-                            *(['--microvm-backend', 'nerdctl_kata'] if args.backend == 'nerdctl_kata' else []),
-                            '--no-skills', '--activation-mode', 'manual', '--instructions',
-                            'Execute the isolated first-turn proof and report its actual result.'], env)
-                    except SmokeError as error:
-                        # Diagnostic only: do not turn a broken installed CLI
-                        # into a passing acceptance by silently bypassing it.
+                    up_url = url + '/api/v1/keepers/' + keeper + '/up'
+                    manifest = {'name': keeper, 'sandbox_profile': profile,
+                                'skills': {'names': []}, 'activation_mode': 'manual',
+                                'instructions': 'Execute the isolated first-turn proof and report its actual result.'}
+                    if ssh:
+                        creation = request(up_url, token,
+                            {**manifest, 'remote_endpoint': endpoint_name, 'network_mode': 'inherit'},
+                            timeout=args.startup_timeout).decode()
+                    else:
+                        profile_args = ['--sandbox-image', 'base', '--network-mode', 'none']
+                        if args.backend == 'nerdctl_kata':
+                            profile_args.extend(['--microvm-backend', 'nerdctl_kata'])
                         try:
-                            direct = request(url + '/api/v1/keepers/' + keeper + '/up', token,
-                                {'name': keeper, 'sandbox_profile': profile, 'sandbox_image': 'base',
-                                 'network_mode': 'none',
-                                 **({'microvm_backend': 'nerdctl_kata'} if args.backend == 'nerdctl_kata' else {}),
-                                 'skills': {'names': []}, 'activation_mode': 'manual', 'instructions': 'Isolated first-turn proof.'}, timeout=15)
-                            (output / 'direct-up-diagnostic.json').write_bytes(direct)
-                        except (urllib.error.URLError, TimeoutError) as diagnostic_error:
-                            detail = (diagnostic_error.read().decode() if isinstance(diagnostic_error, urllib.error.HTTPError)
-                                      else str(diagnostic_error))
-                            (output / 'direct-up-diagnostic.txt').write_text(detail)
-                        raise error
+                            creation = command([binary, 'keeper-create', '--base-path', str(base),
+                                '--host', '127.0.0.1', '--port', str(port), '--agent', 'first-turn-admin',
+                                '--name', keeper, '--sandbox-profile', profile, *profile_args,
+                                '--no-skills', '--activation-mode', 'manual', '--instructions', manifest['instructions']], env)
+                        except SmokeError:
+                            # This is an installed CLI acceptance for Docker and Kata.
+                            try:
+                                direct = request(up_url, token,
+                                    {**manifest, 'sandbox_image': 'base', 'network_mode': 'none',
+                                     **({'microvm_backend': 'nerdctl_kata'} if args.backend == 'nerdctl_kata' else {})},
+                                    timeout=15)
+                                (output / 'direct-up-diagnostic.json').write_bytes(direct)
+                            except (urllib.error.URLError, TimeoutError) as diagnostic_error:
+                                detail = (diagnostic_error.read().decode()
+                                          if isinstance(diagnostic_error, urllib.error.HTTPError) else str(diagnostic_error))
+                                (output / 'direct-up-diagnostic.txt').write_text(detail)
+                            raise
                     (output / 'keeper-create.txt').write_text(creation)
                     # Only this disposable workspace is affected. The proof
                     # tests execution wiring, not the approval judge model.
@@ -683,6 +917,10 @@ def run(args):
                                                    {'name': keeper, 'mode': 'yolo'}))
                     if tool_mode.get('keeper') != keeper or tool_mode.get('mode') != 'yolo':
                         raise SmokeError('tool approval mode was not applied')
+                    if ssh:
+                        prove_remote_workspace(args, fixture, base, output, server, url, token, endpoint_name,
+                                               ssh_endpoint, transition, expected_guest)
+                        return
                     chat_request(url + '/api/v1/keepers/chat/stream', token,
                         {'name': keeper, 'message': 'Run the isolated ' + args.backend + ' proof once, then report completion.',
                          'request_id': 'kmsg-' + marker}, output / 'chat-stream.txt',
@@ -745,10 +983,12 @@ def run(args):
                     print(json.dumps(receipt))
                 finally:
                     stop_server(server)
-                    ids = command([runtime, 'ps', '-aq', '--filter', 'label=masc.mcp.keeper=' + keeper], docker_env).split()
-                    owned = list(set(owned + ids))
-                    if owned:
-                        command([runtime, 'rm', '-fv' if runtime == 'docker' else '-f', *owned], docker_env)
+                    if runtime is not None:
+                        ids = command([runtime, 'ps', '-aq', '--filter',
+                                       'label=masc.mcp.keeper=' + keeper], docker_env).split()
+                        owned = list(set(owned + ids))
+                        if owned:
+                            command([runtime, 'rm', '-fv' if runtime == 'docker' else '-f', *owned], docker_env)
                     if owned_volumes:
                         existing_volumes = command([runtime, 'volume', 'ls', '--format', '{{.Name}}'], docker_env).splitlines()
                         for volume in owned_volumes:
@@ -759,16 +999,51 @@ def run(args):
         model_server.server_close()
 
 
-def main():
+def run_ssh_workspace(binary, ssh_bootstrap, guest_shim, config, output, *, transition,
+                      startup_timeout=None, lifecycle_timeout=None, expected_guest=None):
+    args = ['--backend', 'remote_ssh', '--binary', str(binary), '--ssh-bootstrap', str(ssh_bootstrap),
+            '--guest-shim', str(guest_shim), '--ssh-endpoint-config', str(config), '--output-dir', str(output)]
+    if startup_timeout is not None:
+        args.extend(['--startup-timeout', str(startup_timeout)])
+    if lifecycle_timeout is not None:
+        args.extend(['--lifecycle-timeout', str(lifecycle_timeout)])
+    return main(args, transition=transition, expected_guest=expected_guest)
+
+
+def main(argv=None, *, transition=None, expected_guest=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--backend', choices=('docker', 'nerdctl_kata'), default='docker')
-    parser.add_argument('--guest-shim', help='Installed release shim with adjacent .sha256 sidecar (Kata)')
+    parser.add_argument('--backend', choices=('docker', 'nerdctl_kata', 'remote_ssh'), default='docker')
+    parser.add_argument('--guest-shim', help='Static Linux release shim (Kata also needs its .sha256 sidecar)')
     parser.add_argument('--binary', required=True)
-    parser.add_argument('--image', required=True)
+    parser.add_argument('--image', help='Existing image in the Docker or Kata store')
+    parser.add_argument('--ssh-endpoint-config', help='TOML snippet for one disposable SSH endpoint')
+    parser.add_argument('--ssh-bootstrap', help='Installed masc-exec-ssh-bootstrap from the same release')
+    parser.add_argument('--between-turns', help='Optional executable that receives the Keeper name '
+                        'and performs a guest lifecycle operation between the two SSH turns')
+    parser.add_argument('--startup-timeout', type=int, default=60,
+                        help='Seconds to wait for server readiness and SSH Keeper provisioning (default 60)')
+    parser.add_argument('--lifecycle-timeout', type=int, default=90,
+                        help='Seconds the between-turn lifecycle hook may run (default 90)')
     parser.add_argument('--output-dir', required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.startup_timeout <= 0:
+        parser.error('--startup-timeout must be positive')
+    if args.lifecycle_timeout <= 0:
+        parser.error('--lifecycle-timeout must be positive')
+    if args.backend == 'remote_ssh':
+        if not (args.ssh_endpoint_config and args.ssh_bootstrap and args.guest_shim) or args.image:
+            parser.error('remote_ssh requires --ssh-endpoint-config, --ssh-bootstrap and --guest-shim')
+        if args.between_turns and transition is not None:
+            parser.error('provide one lifecycle transition')
+    elif not args.image or args.ssh_endpoint_config or args.ssh_bootstrap or args.between_turns or transition is not None:
+        parser.error('Docker and Kata require --image and use no SSH fixture options')
     try:
-        run(args)
+        if args.backend == 'remote_ssh':
+            destination = Path(args.output_dir).resolve()
+            destination.mkdir(parents=True, exist_ok=True)
+            args.output_dir = tempfile.mkdtemp(prefix='ssh-workspace-', dir=destination)
+            print(f'SSH workspace evidence in {args.output_dir}', flush=True)
+        run(args, transition, expected_guest)
     except (SmokeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         Path(args.output_dir).mkdir(parents=True, exist_ok=True)
         (Path(args.output_dir) / 'failure.txt').write_text(str(error) + '\n')

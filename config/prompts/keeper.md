@@ -70,13 +70,13 @@ Board에서 Keeper끼리 의견을 나누며, 유용한 글에는 +1 Vote, 반�
 </workspace>
 
 ### current_task.skills (vars: skill_surfaces)
-- Exact Skill catalog rows selected by this task: {{skill_surfaces}}. An `unavailable` row is not callable and carries the diagnostic. Call an `instruction` row's `tool_name` with `reference.identity` as `identity` and `reference.content_revision` as `content_revision`, or a `composition` row's `tool_name`, only when that tool is present in the current attempt's tool schema; a runtime may suppress all tools.
+- Exact Skill catalog rows selected by this task: {{skill_surfaces}}. An `unavailable` row is not callable and carries the diagnostic. Call an `instruction` row's `tool_name` with `reference.identity` as `identity` and `reference.content_revision` as `content_revision`, only when that tool is present in the current attempt's tool schema; a runtime may suppress all tools.
 
 ### held_task.skills_heading
 ### Skills Named by Tasks You Hold
 
 ### held_task.skills (vars: task_id, skill_surfaces)
-- {{task_id}} (held by you) names exact Skill catalog rows: {{skill_surfaces}}. An `unavailable` row is not callable and carries the diagnostic. Call an `instruction` row's `tool_name` with `reference.identity` as `identity` and `reference.content_revision` as `content_revision`, or a `composition` row's `tool_name`, only when that tool is present in the current attempt's tool schema; a runtime may suppress all tools.
+- {{task_id}} (held by you) names exact Skill catalog rows: {{skill_surfaces}}. An `unavailable` row is not callable and carries the diagnostic. Call an `instruction` row's `tool_name` with `reference.identity` as `identity` and `reference.content_revision` as `content_revision`, only when that tool is present in the current attempt's tool schema; a runtime may suppress all tools.
 
 ### skills.unavailable_diagnostic
 exact executable Skill projection is unavailable

@@ -651,6 +651,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const inertiaRafRef = useRef<number | null>(null)
   const wheelRafRef = useRef<number | null>(null)
   const wheelIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const inspectorRef = useRef<HTMLElement>(null)
   const claimRef = useRef<HTMLParagraphElement>(null)
   const focusInspectorRef = useRef(false)
   const primaryGraph = useMemo(() => layoutMemoryDependencies(props.primaryLayout), [props.primaryLayout])
@@ -818,6 +819,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     centerNode(node, Math.max(zoomRef.current, READABLE_ZOOM))
   }
   useLayoutEffect(() => {
+    if (inspectorRef.current) inspectorRef.current.scrollTop = 0
     if (focusInspectorRef.current) {
       focusInspectorRef.current = false
       claimRef.current?.focus({ preventScroll: true })
@@ -1125,16 +1127,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       fitToView(false)
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
-      applyPanImmediate(clampPanToLayout({ x: panRef.current.x + KEYBOARD_PAN_STEP, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
+      applyPanImmediate(clampPanToLayout({ x: panRef.current.x + viewport.w / 3, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'ArrowRight') {
       e.preventDefault()
-      applyPanImmediate(clampPanToLayout({ x: panRef.current.x - KEYBOARD_PAN_STEP, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
+      applyPanImmediate(clampPanToLayout({ x: panRef.current.x - viewport.w / 3, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y + KEYBOARD_PAN_STEP }, zoomRef.current, activeGraphLayout))
+      applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y + viewport.h / 3 }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y - KEYBOARD_PAN_STEP }, zoomRef.current, activeGraphLayout))
+      applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y - viewport.h / 3 }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'Escape' && selectedNodeId !== null) {
       e.preventDefault()
       setSelectedNodeId(null)
@@ -1327,15 +1329,17 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 class="mg-stage-wrap"
                 ref=${stageRef}
                 role="region"
-                tabIndex=${0}
                 aria-label="메모리 그래프 캔버스 — 스와이프로 이동, 핀치 또는 ⌘+휠로 확대/축소"
-                onKeyDown=${handleStageKeyDown}
               >
                 <svg
                   ref=${stageSvgRef}
                   class=${`mg-stage-svg ${panning ? 'is-panning' : ''}`}
                   viewBox=${`0 0 ${viewport.w} ${viewport.h}`}
                   data-testid="mg-svg-canvas"
+                  role="group"
+                  aria-label="기억 지도. 방향키로 이동"
+                  tabindex="0"
+                  onKeyDown=${handleStageKeyDown}
                   onPointerDown=${handlePointerDown}
                   onPointerMove=${handlePointerMove}
                   onPointerUp=${handlePointerUp}
@@ -1499,12 +1503,15 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <${FormationTreePane}
           layout=${activeSourceLayout}
           selectedId=${selectedNodeId}
-          onSelectNode=${(nid: string) => setSelectedNodeId(nid)}
+          onSelectNode=${(nid: string) => {
+            const node = nodeById.get(nid)
+            if (node) followNode(node)
+          }}
         />
       `}
 
       ${selectedNode ? html`
-        <aside class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
+        <aside ref=${inspectorRef} class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
           <div class="mg-inspector-head">
             <div class="mg-inspector-meta">
               <strong class="mono">${selectedNode.tag}</strong>

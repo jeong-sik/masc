@@ -97,7 +97,9 @@ val board_reader_of
   -> Masc_board_handlers.Board_access.reader
 
 (** Whether [caller] may read Keeper-scoped memory diffs for [keeper]:
-    strictly requires that [caller] owns [keeper] in [state]. *)
+    for [Operator] Keepers requires [Admin]; for [Person] Keepers strictly
+    requires that [caller] owns [keeper] in [state] (even [Admin] is denied);
+    for unregistered names returns [false]. *)
 val can_read_keeper_memory
   :  state:Authz_state.t
   -> Auth_gate.authenticated
@@ -105,7 +107,9 @@ val can_read_keeper_memory
   -> bool
 
 (** Whether [caller] may read Keeper-scoped sandbox telemetry for [keeper]:
-    permits [Admin] or the owner of [keeper] in [state]. *)
+    for [Operator] Keepers requires [Admin]; for [Person] Keepers permits
+    [Admin] or the owner of [keeper] in [state]; for unregistered names
+    returns [false]. *)
 val can_read_keeper_sandbox
   :  state:Authz_state.t
   -> Auth_gate.authenticated

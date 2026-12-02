@@ -1872,6 +1872,130 @@ let test_single_user_decoded_person_caller_is_refused () =
       true
       (err = Keeper_turn_driver.account_refused Runtime_account_access.Off_person_home)
 
+let test_55931_rbac_fixture_coexistence () =
+  let open Masc in
+  Masc_test_rbac_fixture.with_fixture_eio ~operator_keepers:[ "op-fleet" ] (fun fx ->
+    Masc_test_rbac_fixture.create_person_keeper
+      fx
+      ~owner:fx.worker_user_id
+      ~keeper_id:"keeper-worker"
+      ~engine_name:"kp-worker";
+    (* Operator Keeper resolves to Fleet_keeper_turn with no person_caller and refuses person_caller. *)
+    (match
+       Keeper_agent_run.resolve_turn_walk_owner
+         ~keeper_name:"op-fleet"
+         ~turn_kind:Turn_record.Direct
+         ~wake_reason:None
+         ~person_caller:None
+     with
+     | Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }) ->
+       Alcotest.(check string) "Operator Keeper resolves to Fleet_keeper_turn" "op-fleet" keeper_name
+     | Ok _ | Error _ -> Alcotest.fail "expected Fleet_keeper_turn for registered Operator Keeper");
+    (* Person Keeper resolves to Person_keeper_turn for its owner, refuses non-owner. *)
+    let worker_caller : Keeper_chat_operation_payload.person_caller =
+      { user_id = fx.worker_user_id; stored_scope = Authz_types.Authorization_scope.all }
+    in
+    let admin_caller : Keeper_chat_operation_payload.person_caller =
+      { user_id = fx.admin_user_id; stored_scope = Authz_types.Authorization_scope.all }
+    in
+    (match
+       Keeper_agent_run.resolve_turn_walk_owner
+         ~keeper_name:"kp-worker"
+         ~turn_kind:Turn_record.Direct
+         ~wake_reason:None
+         ~person_caller:(Some worker_caller)
+     with
+     | Ok (Keeper_turn_driver.Person_keeper_turn { owner; engine_name; _ }) ->
+       Alcotest.(check bool) "owner matches worker" true (Authz_types.User_id.equal owner fx.worker_user_id);
+       Alcotest.(check string) "engine_name matches" "kp-worker" engine_name
+     | Ok _ | Error _ -> Alcotest.fail "expected Person_keeper_turn for owner");
+    (match
+       Keeper_agent_run.resolve_turn_walk_owner
+         ~keeper_name:"kp-worker"
+         ~turn_kind:Turn_record.Direct
+         ~wake_reason:None
+         ~person_caller:(Some admin_caller)
+     with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "Admin must not drive another user's Person Keeper");
+    (match
+       Keeper_agent_run.resolve_turn_walk_owner
+         ~keeper_name:"unregistered-keeper"
+         ~turn_kind:Turn_record.Direct
+         ~wake_reason:None
+         ~person_caller:None
+     with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "unregistered keeper must fail closed");
+    (* Host client & native-tool isolation between Operator and Person Keepers. *)
+    let op_req =
+      Runtime_account_access.Operator_keeper_turn
+        { keeper_name = "op-fleet"; runtime_id = "host.model" }
+    in
+    let worker_keeper_id =
+      match Authz_types.Keeper_id.of_string "keeper-worker" with
+      | Ok id -> id
+      | Error err -> Alcotest.fail (Authz_id.error_to_string err)
+    in
+    let person_req =
+      Runtime_account_access.Keeper_turn
+        { owner = fx.worker_user_id
+        ; keeper_id = worker_keeper_id
+        ; channel = Authz_types.Channel.Direct
+        ; stored_scope = Authz_types.Authorization_scope.all
+        ; pat = Authz_types.Pat_binding.Not_pat
+        ; runtime_id = "host.model"
+        }
+    in
+    Alcotest.(check bool)
+      "Operator Keeper authorized for host Antigravity"
+      true
+      (Result.is_ok (Keeper_turn_account.authorize_host op_req Runtime_account_access.Antigravity));
+    Alcotest.(check bool)
+      "Person Keeper REFUSED host Antigravity"
+      true
+      (Result.is_error (Keeper_turn_account.authorize_host person_req Runtime_account_access.Antigravity));
+    (* No .masc/accounts directory exists yet -> Operator Keeper MAY use Native_full;
+       Person Keeper is STILL refused Native_full. *)
+    Alcotest.(check bool)
+      "Operator Keeper allowed Native_full when no person homes remain"
+      true
+      (Result.is_ok
+         (Runtime_account_access.authorize_native_for op_req Runtime_native_tools.Native_full));
+    Alcotest.(check bool)
+      "Person Keeper ALWAYS refused Native_full even when no person homes exist"
+      true
+      (match Runtime_account_access.authorize_native_for person_req Runtime_native_tools.Native_full with
+       | Error (Runtime_account_access.Native_tools_reach_other_homes Runtime_native_tools.Native_full) -> true
+       | Ok () | Error _ -> false);
+    (* Creating .masc/accounts flips Operator Keeper Native_full to fail-closed. *)
+    Fs_compat.mkdir_p (Filename.concat (Common.masc_dir_from_base_path ~base_path:fx.base_path) "accounts");
+    Alcotest.(check bool)
+      "Operator Keeper refused Native_full once .masc/accounts exists"
+      true
+      (match Runtime_account_access.authorize_native_for op_req Runtime_native_tools.Native_full with
+       | Error (Runtime_account_access.Native_tools_reach_person_homes Runtime_native_tools.Native_full) -> true
+       | Ok () | Error _ -> false);
+    (* Exercise fixture header builders (no Cookie+Authorization mixing). *)
+    let admin_unsafe = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    Alcotest.(check bool)
+      "admin unsafe headers carry Cookie, Origin, CSRF, and no Authorization"
+      true
+      (List.mem_assoc "cookie" admin_unsafe
+       && List.mem_assoc "origin" admin_unsafe
+       && List.mem_assoc Authz_browser_request.csrf_header admin_unsafe
+       && not (List.mem_assoc "authorization" admin_unsafe));
+    let pat_hdrs = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let svc_hdrs = Masc_test_rbac_fixture.service_headers fx.service_credential in
+    let play_hdrs = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+    Alcotest.(check bool)
+      "bearer fixture builders produce Authorization headers only"
+      true
+      (List.for_all
+         (fun hdrs -> List.mem_assoc "authorization" hdrs && not (List.mem_assoc "cookie" hdrs))
+         [ pat_hdrs; svc_hdrs; play_hdrs ]))
+;;
+
 let () =
   Alcotest.run "keeper_turn_driver_accept"
     [
@@ -2025,5 +2149,9 @@ let () =
             "single-user refuses unconditionally decoded person_caller"
             `Quick
             test_single_user_decoded_person_caller_is_refused;
+          Alcotest.test_case
+            "#55931 concurrent Operator + Person Keepers and RBAC fixture"
+            `Quick
+            test_55931_rbac_fixture_coexistence;
         ] );
     ]

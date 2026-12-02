@@ -3701,7 +3701,7 @@ let run_turn ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
        the server process can read, and a multi-account process allows none
        (plan D3c). Judged before anything starts. *)
     let* () =
-      Runtime_account_access.authorize_native config.native
+      Runtime_account_access.authorize_native_for_account account config.native
       |> Result.map_error (fun refusal ->
         Invalid_config (Runtime_account_access.native_refusal_to_string refusal))
     in

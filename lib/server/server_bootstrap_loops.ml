@@ -2075,13 +2075,14 @@ let start_keeper_loops_owned
                   "boot_reconcile: skipping keeper %s because its authz owner is disabled"
                   name;
                 Keeper_runtime.stop_keepalive ~base_path:config.base_path name
-              | Runtime_account_access.Unknown_person_keeper
+              | Runtime_account_access.Unregistered_keeper
               | Runtime_account_access.Authz_uncertain ->
                 Log.Keeper.warn
                   "boot_reconcile: skipping keeper %s (not actively admitted by authz)"
                   name;
                 Keeper_runtime.stop_keepalive ~base_path:config.base_path name
               | Runtime_account_access.Operator_mode
+              | Runtime_account_access.Registered_operator_keeper
               | Runtime_account_access.Active_person_keeper _ -> ())
            configured);
       let bootable_names = Keeper_runtime.bootable_keeper_names config in

@@ -246,8 +246,9 @@ let keeper_definition_paths folder =
      | None -> not_read "expected a directory")
 ;;
 
-(* The account engine currently runs only person Keepers. The migration
-   inventory is a separate preflight and grants no startup authority. *)
+(* Every TOML under keepers/ must be registered in authz.jsonl either as a
+   Person Keeper or as an Operator Keeper (#55931). Unregistered TOMLs on an
+   already-bootstrapped workspace stay fail-closed. *)
 let no_keeper_definition ~base_path ~(authz_state : Authz_state.t) =
   let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let* paths = keeper_definition_paths folder in
@@ -256,8 +257,8 @@ let no_keeper_definition ~base_path ~(authz_state : Authz_state.t) =
     | None -> false
     | Some name ->
       (match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers name with
-       | Some (Authz_keeper_state.Person _) -> true
-       | Some Authz_keeper_state.Operator | None -> false)
+       | Some (Authz_keeper_state.Person _) | Some Authz_keeper_state.Operator -> true
+       | None -> false)
   in
   match List.filter (fun path -> not (named path)) paths |> List.map Filename.basename with
   | [] -> Ok ()

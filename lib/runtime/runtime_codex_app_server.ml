@@ -3483,7 +3483,7 @@ let run_turn ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error
     (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
        (plan D3c). Judged before anything starts. *)
-    match Runtime_account_access.authorize_native config.native with
+    match Runtime_account_access.authorize_native_for_account account config.native with
     | Error refusal ->
       Error (Invalid_config (Runtime_account_access.native_refusal_to_string refusal))
     | Ok () ->

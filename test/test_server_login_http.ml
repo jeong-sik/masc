@@ -2999,6 +2999,168 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            [ "type", `String "keeper_tool_call"
            ; "keeper_name", `String "member-owned-keeper"
            ]);
+      (* D4 / #55931: lane_addons keeper visibility for a Person Keeper is Owner-only (Admin denied). *)
+      check_sse
+        "lane_addons Person keeper visibility is Owner-only"
+        ~admin_sees:false
+        ~worker_sees:true
+        (`Assoc
+           [ "type", `String "workspace_dataset_changed"
+           ; "dataset", `String "lane_addons"
+           ; "visibility", `Assoc [ "kind", `String "keeper"; "keeper", `String "member-owned-keeper" ]
+           ]);
+      (* Register an Operator Keeper and check dual-ownership (#55931 / D4) across memory,
+         sandbox, board_reader_of, lane_addons, and private SSE events. *)
+      let op_engine =
+        match Engine_name.of_string "op-fleet-keeper" with
+        | Ok name -> name
+        | Error err -> Alcotest.fail (Authz_id.error_to_string err)
+      in
+      (match Authz_keeper.register_operator t.routes.R.zone ~author:Authz_records.Author.Local_operator op_engine with
+       | Ok () -> ()
+       | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
+      let trusted_with_op =
+        match Z.read t.routes.R.zone with
+        | Ok trusted -> trusted
+        | Error uncertain -> Alcotest.fail (Z.uncertain_detail uncertain)
+      in
+      let state_with_op = (trusted_with_op :> Z.snapshot).Z.state in
+      Alcotest.(check bool)
+        "Admin can read Operator keeper memory"
+        true
+        (Server_account_dashboard_bridge.can_read_keeper_memory
+           ~state:state_with_op
+           admin_auth.Server_account_dashboard_bridge.caller
+           ~keeper:"op-fleet-keeper");
+      Alcotest.(check bool)
+        "Worker cannot read Operator keeper memory"
+        false
+        (Server_account_dashboard_bridge.can_read_keeper_memory
+           ~state:state_with_op
+           member_auth.Server_account_dashboard_bridge.caller
+           ~keeper:"op-fleet-keeper");
+      Alcotest.(check bool)
+        "Admin DENIED Person keeper memory (D4)"
+        false
+        (Server_account_dashboard_bridge.can_read_keeper_memory
+           ~state:state_with_op
+           admin_auth.Server_account_dashboard_bridge.caller
+           ~keeper:"member-owned-keeper");
+      Alcotest.(check bool)
+        "Admin can read BOTH Operator and Person keeper sandbox (D4)"
+        true
+        (Server_account_dashboard_bridge.can_read_keeper_sandbox
+           ~state:state_with_op
+           admin_auth.Server_account_dashboard_bridge.caller
+           ~keeper:"op-fleet-keeper"
+         && Server_account_dashboard_bridge.can_read_keeper_sandbox
+              ~state:state_with_op
+              admin_auth.Server_account_dashboard_bridge.caller
+              ~keeper:"member-owned-keeper");
+      Alcotest.(check bool)
+        "Worker DENIED Operator keeper sandbox"
+        false
+        (Server_account_dashboard_bridge.can_read_keeper_sandbox
+           ~state:state_with_op
+           member_auth.Server_account_dashboard_bridge.caller
+           ~keeper:"op-fleet-keeper");
+      Alcotest.(check bool)
+        "Operator keeper private SSE visible to Admin and hidden from Worker"
+        true
+        (Server_account_dashboard_bridge.observer_event_visible_to
+           ~state:state_with_op
+           admin_auth.Server_account_dashboard_bridge.caller
+           (`Assoc [ "type", `String "keeper_chat_appended"; "name", `String "op-fleet-keeper" ])
+         && not
+              (Server_account_dashboard_bridge.observer_event_visible_to
+                 ~state:state_with_op
+                 member_auth.Server_account_dashboard_bridge.caller
+                 (`Assoc [ "type", `String "keeper_chat_appended"; "name", `String "op-fleet-keeper" ])));
+      (match
+         Server_account_dashboard_bridge.board_reader_of
+           ~state:state_with_op
+           admin_auth.Server_account_dashboard_bridge.caller
+       with
+       | Masc_board_handlers.Board_access.Workspace_member { actor_id = _; owned_keeper_ids } ->
+         Alcotest.(check (list string))
+           "Admin Workspace_member includes Operator keepers and NEVER another person's keeper"
+           [ "op-fleet-keeper" ]
+           owned_keeper_ids
+       | Masc_board_handlers.Board_access.Anonymous
+       | Masc_board_handlers.Board_access.Named _
+       | Masc_board_handlers.Board_access.Operator ->
+         Alcotest.fail "Admin must remain Workspace_member");
+      (* Security invariant: Admin PAT never grants Admin privileges (Operator Keeper memory,
+         Operator/foreign-Person Keeper sandbox, Operator Keeper board membership, or operator SSE). *)
+      let admin_pat_req =
+        { Masc.Auth_gate.credentials =
+            { Authz_credential_presentation.authorization = [ "Bearer " ^ read_pat ]
+            ; internal_token = []
+            ; session_cookies = []
+            ; query_credential = false
+            }
+        ; method_ = Q.Safe
+        ; origin = Q.No_origin
+        ; csrf = None
+        }
+      in
+      let admin_pat_auth =
+        match
+          Server_account_dashboard_bridge.authorize
+            trusted_with_op
+            ~now_ms:start_ms
+            Server_account_dashboard_bridge.Workspace_read
+            admin_pat_req
+        with
+        | Error answer -> Alcotest.failf "Admin PAT Workspace_read refused: %s" answer.R.body
+        | Ok auth -> auth
+      in
+      Alcotest.(check bool)
+        "Admin PAT DENIED Operator keeper memory"
+        false
+        (Server_account_dashboard_bridge.can_read_keeper_memory
+           ~state:state_with_op
+           admin_pat_auth.Server_account_dashboard_bridge.caller
+           ~keeper:"op-fleet-keeper");
+      Alcotest.(check bool)
+        "Admin PAT DENIED Operator keeper sandbox"
+        false
+        (Server_account_dashboard_bridge.can_read_keeper_sandbox
+           ~state:state_with_op
+           admin_pat_auth.Server_account_dashboard_bridge.caller
+           ~keeper:"op-fleet-keeper");
+      Alcotest.(check bool)
+        "Admin PAT DENIED foreign Person keeper sandbox"
+        false
+        (Server_account_dashboard_bridge.can_read_keeper_sandbox
+           ~state:state_with_op
+           admin_pat_auth.Server_account_dashboard_bridge.caller
+           ~keeper:"member-owned-keeper");
+      Alcotest.(check bool)
+        "Admin PAT DENIED operator lane_addons SSE visibility"
+        false
+        (Server_account_dashboard_bridge.observer_event_visible_to
+           ~state:state_with_op
+           admin_pat_auth.Server_account_dashboard_bridge.caller
+           (`Assoc
+              [ "type", `String "workspace_dataset_changed"
+              ; "dataset", `String "lane_addons"
+              ; "visibility", `Assoc [ "kind", `String "operator" ]
+              ]));
+      (match
+         Server_account_dashboard_bridge.board_reader_of
+           ~state:state_with_op
+           admin_pat_auth.Server_account_dashboard_bridge.caller
+       with
+       | Masc_board_handlers.Board_access.Workspace_member { actor_id = _; owned_keeper_ids } ->
+         Alcotest.(check (list string))
+           "Admin PAT Workspace_member must NOT include Operator keepers"
+           []
+           owned_keeper_ids
+       | Masc_board_handlers.Board_access.Anonymous
+       | Masc_board_handlers.Board_access.Named _
+       | Masc_board_handlers.Board_access.Operator ->
+         Alcotest.fail "Admin PAT must remain Workspace_member");
       check_sse
         "unknown SSE event fails closed"
         ~admin_sees:false
@@ -3196,6 +3358,18 @@ let account_observer_retires_with_workspace () =
           | Ok handshake -> handshake
           | Error detail -> Alcotest.fail detail
         in
+        Alcotest.(check bool)
+          "non-empty observer instance_id"
+          true
+          (String.trim handshake.instance_id <> "");
+        (match Sse_wire.decode_observer_identity reply.headers with
+         | Ok (Some { Sse_wire.version; _ }) ->
+           Alcotest.(check string)
+             "observer identity advertises Build_version"
+             Build_version.current
+             version
+         | Ok None -> Alcotest.fail "observer response missing identity headers"
+         | Error detail -> Alcotest.failf "observer identity headers invalid: %s" detail);
         handshake, output, drain
       in
       let replace_workspace () =

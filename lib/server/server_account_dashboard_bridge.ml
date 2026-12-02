@@ -82,9 +82,12 @@ let authorize (trusted : Authz_zone.trusted) ~now_ms tier (request : Auth_gate.r
 ;;
 
 let is_admin (caller : Auth_gate.authenticated) =
-  match caller.Auth_gate.role with
-  | Masc_domain.Admin -> true
-  | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader -> false
+  match caller.Auth_gate.role, caller.Auth_gate.pat_binding with
+  | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat -> true
+  | Masc_domain.Admin, Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)
+  | (Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader),
+    (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)) ->
+    false
 ;;
 
 let actor_of_principal = function
@@ -101,19 +104,50 @@ let owned_keeper_names ~state (caller : Auth_gate.authenticated) =
   | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> []
 ;;
 
+let operator_keeper_names ~state =
+  Authz_keeper_state.operator_engine_names state.Authz_state.keepers
+  |> List.map Authz_types.Engine_name.to_string
+;;
+
 let board_reader_of ~state (caller : Auth_gate.authenticated) =
+  let owned = owned_keeper_names ~state caller in
+  let visible_keepers =
+    if is_admin caller then List.sort_uniq String.compare (owned @ operator_keeper_names ~state)
+    else owned
+  in
   Masc_board_handlers.Board_access.Workspace_member
     { actor_id = actor_of_principal caller.Auth_gate.principal
-    ; owned_keeper_ids = owned_keeper_names ~state caller
+    ; owned_keeper_ids = visible_keepers
     }
 ;;
 
+let caller_owns_person_keeper (caller : Auth_gate.authenticated) owner =
+  match caller.Auth_gate.principal with
+  | Authz_types.Principal.Human user_id -> Authz_types.User_id.equal user_id owner
+  | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> false
+;;
+
+(* D4 / #55931: private Keeper reads (memory, keeper-scoped addons, private SSE
+   streams) are Admin-only for Operator Keepers and Owner-only (Admin DENIED)
+   for Person Keepers. Unregistered names fail closed. *)
+let can_read_keeper_private ~state caller ~keeper =
+  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
+  | Some Authz_keeper_state.Operator -> is_admin caller
+  | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
+    caller_owns_person_keeper caller owner
+  | None -> false
+;;
+
 let can_read_keeper_memory ~state caller ~keeper =
-  List.mem keeper (owned_keeper_names ~state caller)
+  can_read_keeper_private ~state caller ~keeper
 ;;
 
 let can_read_keeper_sandbox ~state caller ~keeper =
-  is_admin caller || List.mem keeper (owned_keeper_names ~state caller)
+  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
+  | Some Authz_keeper_state.Operator -> is_admin caller
+  | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
+    is_admin caller || caller_owns_person_keeper caller owner
+  | None -> false
 ;;
 
 let non_empty_string_field name = function
@@ -145,7 +179,7 @@ let lane_addons_visibility_permitted ~state caller payload =
         | Some "operator" -> is_admin caller
         | Some "keeper" ->
           (match non_empty_string_field "keeper" vis with
-           | Some keeper -> is_admin caller || List.mem keeper (owned_keeper_names ~state caller)
+           | Some keeper -> can_read_keeper_private ~state caller ~keeper
            | None -> false)
         | Some _ | None -> false)
      | Some _ | None -> false)
@@ -215,7 +249,7 @@ let observer_event_visible_to ~state caller payload =
         | "keeper_handoff"
         | "keeper_guardrail" ) ->
       (match event_keeper_name_of payload with
-       | Some keeper -> List.mem keeper (owned_keeper_names ~state caller)
+       | Some keeper -> can_read_keeper_private ~state caller ~keeper
        | None -> false)
     | Some
         ( "operator_snapshot"
@@ -401,8 +435,10 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
            let is_current () = Server_observer_scope.stream_is_current owner in
            let handshake, cursor =
              Sse_wire.negotiate_observer
-               ~instance_id:observer_instance_id ~current_event_id:(Sse.current_id ())
-               ~headers:(Httpun.Headers.to_list request.headers) ~last_event_id:last_event_id_opt
+               ~instance_id:observer_instance_id
+               ~current_event_id:(Sse.current_id ())
+               ~headers:(Httpun.Headers.to_list request.headers)
+               ~last_event_id:last_event_id_opt
            in
            let active_auth () =
              if not (is_current ()) then None
@@ -445,8 +481,14 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                let headers =
                  Httpun.Headers.of_list
                    (Server_sse_headers.stream Private_no_store
-                    @ Server_observer_scope.replay_headers handshake (Option.map snd replay))
+                    @ Server_observer_scope.replay_headers handshake (Option.map snd replay)
+                    @ Sse_wire.observer_identity_headers
+                        { Sse_wire.version = Build_version.current
+                        ; binary_commit = Build_identity.embedded_commit
+                        })
                in
+               (* A quiet stream asks again whether its reader may still read: a
+                  keepalive while it may, the end once it may not. *)
                let response =
                  Server_sse_response.respond
                    ~sw ~clock

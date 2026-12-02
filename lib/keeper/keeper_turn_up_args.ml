@@ -396,12 +396,13 @@ let parse
     match
       match Runtime_account_access.engine_keeper_admission name with
       | Runtime_account_access.Operator_mode
-      | Runtime_account_access.Active_person_keeper _ -> Ok ()
+      | Runtime_account_access.Registered_operator_keeper -> Ok false
+      | Runtime_account_access.Active_person_keeper _ -> Ok true
       | Runtime_account_access.Owner_disabled _ ->
         Error
           (tool_result_error ~class_:Tool_result.Policy_rejection
              "[person_keeper_owner_disabled] keeper owner is disabled in authz.jsonl")
-      | Runtime_account_access.Unknown_person_keeper ->
+      | Runtime_account_access.Unregistered_keeper ->
         Error
           (tool_result_error ~class_:Tool_result.Policy_rejection
              "[person_keeper_not_registered] keeper is not registered in authz.jsonl")
@@ -411,7 +412,7 @@ let parse
              "[person_keeper_authz_uncertain] multi-account authorization zone is uncertain")
     with
     | Error result -> Error result
-    | Ok () ->
+    | Ok is_person_keeper ->
     match validate_no_unknown_keys args with
     | Error result -> Error result
     | Ok () ->
@@ -530,7 +531,7 @@ let parse
       else profile_defaults.native_tool_posture
     in
     let multi_account_tools_error =
-      if not (Runtime_account_access.is_multi_account ())
+      if not is_person_keeper
       then None
       else if effective_masc_tools_enabled = Some true
       then
@@ -548,12 +549,12 @@ let parse
       Error (tool_result_error ~class_:Tool_result.Policy_rejection detail)
     | None ->
     let masc_tools_enabled_present, masc_tools_enabled_opt =
-      if Runtime_account_access.is_multi_account () && effective_masc_tools_enabled = None
+      if is_person_keeper && effective_masc_tools_enabled = None
       then true, Some false
       else masc_tools_enabled_present, masc_tools_enabled_opt
     in
     let native_tool_posture_present, native_tool_posture_opt =
-      if Runtime_account_access.is_multi_account () && effective_native_posture = None
+      if is_person_keeper && effective_native_posture = None
       then true, Some Runtime_native_tools.Native_none
       else native_tool_posture_present, native_tool_posture_opt
     in

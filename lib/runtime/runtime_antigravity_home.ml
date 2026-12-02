@@ -1153,7 +1153,7 @@ let prepare_native_tools t ~posture ~workspace ~additional_workspaces =
      turn in place and starts nothing: every caller of
      [Runtime_antigravity.run_turn] prepares the tools of its turn here first. *)
   let* () =
-    Runtime_account_access.authorize_native posture
+    Runtime_account_access.authorize_native_for Runtime_account_access.Operator_call posture
     |> Result.map_error (fun refusal -> Native_tools_refused refusal)
   in
   let* cwd = prepare_native_workspace t ~workspace in

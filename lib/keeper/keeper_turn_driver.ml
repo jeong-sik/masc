@@ -3095,7 +3095,8 @@ let run_named
           official_model_input_observation hooks
         in
         let run_antigravity ~initial_messages () =
-          match Keeper_turn_account.authorize_host Runtime_account_access.Antigravity with
+          let request = account_request walk_owner ~runtime_id:attempt_runtime_id in
+          match Keeper_turn_account.authorize_host request Runtime_account_access.Antigravity with
           | Error error ->
             Keeper_official_client_attempt.refused_before_dispatch error
           | Ok host ->
@@ -3229,8 +3230,9 @@ let run_named
           official_model_input_observation hooks
         in
         let run_acp () =
+          let request = account_request walk_owner ~runtime_id:attempt_runtime_id in
           match
-            ( Keeper_turn_account.authorize_host (Runtime_account_access.Acp_client config.driver)
+            ( Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
             , Keeper_turn_driver_try_provider.input_limit_of_runtime (Some runtime) )
           with
           | Error error, (Some _ | None) ->

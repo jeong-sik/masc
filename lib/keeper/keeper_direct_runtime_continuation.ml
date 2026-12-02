@@ -32,13 +32,17 @@ let current_assignment keeper_name =
   match Runtime.runtime_id_for_keeper keeper_name with
   | Some assignment -> assignment
   | None ->
-    if Runtime.is_multi_account ()
-    then ""
-    else Runtime.get_default_route ()
+    (match Runtime_account_access.engine_keeper_admission keeper_name with
+     | Runtime_account_access.Operator_mode
+     | Runtime_account_access.Registered_operator_keeper -> Runtime.get_default_route ()
+     | Runtime_account_access.Active_person_keeper _
+     | Runtime_account_access.Owner_disabled _
+     | Runtime_account_access.Unregistered_keeper
+     | Runtime_account_access.Authz_uncertain -> "")
 
 let rebase_retry ~keeper_name (retry : Semantic.runtime_retry) =
   let assignment_id = current_assignment keeper_name in
-  match Runtime.resolve_assignment assignment_id with
+  match Runtime.resolve_assignment_for_keeper ~keeper_name assignment_id with
   | `Missing -> Error "current direct retry assignment is unavailable"
   | `Unavailable missing -> Error (Runtime.missing_catalog_model_to_string missing)
   | `Lane lane ->
@@ -53,7 +57,7 @@ let restore_retry ~keeper_name (retry : Semantic.runtime_retry) =
   if not (String.equal (current_assignment keeper_name) retry.assignment_id)
   then rebase_retry ~keeper_name retry
   else
-    match Runtime.resolve_assignment retry.assignment_id with
+    match Runtime.resolve_assignment_for_keeper ~keeper_name retry.assignment_id with
     | `Missing -> Error "saved direct retry assignment is unavailable"
     | `Unavailable missing -> Error (Runtime.missing_catalog_model_to_string missing)
     | `Lane lane ->

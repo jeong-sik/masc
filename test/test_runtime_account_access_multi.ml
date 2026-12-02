@@ -636,45 +636,86 @@ let test_multi_account () =
         refused "another spelling of her home" (own alice ()) (captured link) (function
           | Access.Not_the_account_home _ -> true
           | _ -> false);
-        (* A host client starts on an account of the host, which a
-           multi-account process shares with no person (plan D3b). An API
-           provider of the runtime table sends with the credential its
-           operator declared, an account of the host too (plan D4), and so
-           do the requests outside the table (plan D4b). *)
+        (* #55931: concurrent Operator + Person Keepers in Multi_account.
+           Host accounts are STRICTLY DENIED to Person Keeper turns and
+           Own_account calls, and denied to unregistered/spoofed Operator keeper
+           turns; registered Operator Keepers and Operator_call are allowed on
+           host accounts while remaining strictly isolated from Person homes and
+           Person runtimes. *)
+        let op_keeper_name = "op-keeper-55931" in
+        (match
+           Authz_keeper.register_operator
+             zone
+             ~author:Authz_records.Author.Local_operator
+             (get (Engine_name.of_string op_keeper_name))
+         with
+         | Ok () -> ()
+         | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
+        let op_turn =
+          Access.Operator_keeper_turn
+            { keeper_name = op_keeper_name; runtime_id = "operator.first" }
+        in
+        let op_home = Filename.concat root "operator-claude-home" in
+        Fs_compat.mkdir_p op_home;
+        let op_account = captured op_home in
+        allowed "registered Operator Keeper on operator home" op_turn op_account;
+        allowed "Operator_call on operator home" Access.Operator_call op_account;
+        refused
+          "registered Operator Keeper on Person home"
+          op_turn
+          alice_account
+          (function
+            | Access.Operator_cannot_use_person_home -> true
+            | _ -> false);
+        refused
+          "registered Operator Keeper on Person runtime"
+          (Access.Operator_keeper_turn
+             { keeper_name = op_keeper_name; runtime_id = Runtime_id.to_string alice.runtime })
+          op_account
+          (function
+            | Access.Operator_cannot_use_person_runtime id -> Runtime_id.equal id alice.runtime
+            | _ -> false);
         List.iter
           (fun client ->
-            match client, Access.authorize_host client with
-            | ( ( Access.Antigravity
-                | Access.Acp_client _
-                | Access.Api_provider
-                | Access.Files_api
-                | Access.Replacement_catalog
-                | Access.Web_search
-                | Access.Systemone_cloud
-                | Access.Voice_endpoint )
-              , Ok (_ : Access.host_account) ) -> Alcotest.fail "a host client was allowed"
-            | Access.Antigravity, Error (Access.Host_account Access.Antigravity) -> ()
-            | Access.Acp_client d1, Error (Access.Host_account (Access.Acp_client d2))
-              when Runtime_acp_client.equal_driver d1 d2 -> ()
-            | Access.Api_provider, Error (Access.Host_account Access.Api_provider)
-            | Access.Files_api, Error (Access.Host_account Access.Files_api)
-            | Access.Replacement_catalog, Error (Access.Host_account Access.Replacement_catalog)
-            | Access.Web_search, Error (Access.Host_account Access.Web_search)
-            | Access.Systemone_cloud, Error (Access.Host_account Access.Systemone_cloud)
-            | Access.Voice_endpoint, Error (Access.Host_account Access.Voice_endpoint)
-              -> ()
-            | ( ( Access.Antigravity
-                | Access.Acp_client _
-                | Access.Api_provider
-                | Access.Files_api
-                | Access.Replacement_catalog
-                | Access.Web_search
-                | Access.Systemone_cloud
-                | Access.Voice_endpoint )
-              , Error refusal ) ->
-              Alcotest.failf
-                "a host client was refused for another reason: %s"
-                (Access.refusal_to_string refusal))
+            (match Access.authorize_host client with
+             | Ok (_ : Access.host_account) ->
+               Alcotest.fail "request-blind authorize_host allowed a host client in Multi_account"
+             | Error (Access.Host_account refused_client) when refused_client = client -> ()
+             | Error refusal ->
+               Alcotest.failf
+                 "request-blind authorize_host refused for another reason: %s"
+                 (Access.refusal_to_string refusal));
+            List.iter
+              (fun (label, req) ->
+                match Access.authorize_host_for req client with
+                | Ok (_ : Access.host_account) ->
+                  Alcotest.failf "%s was allowed a host client" label
+                | Error (Access.Host_account refused_client) when refused_client = client -> ()
+                | Error refusal ->
+                  Alcotest.failf
+                    "%s refused for another reason: %s"
+                    label
+                    (Access.refusal_to_string refusal))
+              [ "Person Keeper turn", turn alice (); "Person Own_account", own alice () ];
+            (match
+               Access.authorize_host_for
+                 (Access.Operator_keeper_turn
+                    { keeper_name = alice.keeper; runtime_id = "operator.first" })
+                 client
+             with
+             | Error (Access.No_operator_keeper name) when String.equal name alice.keeper -> ()
+             | Error refusal ->
+               Alcotest.failf
+                 "unregistered operator host request refused for another reason: %s"
+                 (Access.refusal_to_string refusal)
+             | Ok (_ : Access.host_account) ->
+               Alcotest.fail "unregistered operator keeper got host access");
+            (match Access.authorize_host_for op_turn client with
+             | Ok (_ : Access.host_account) -> ()
+             | Error refusal ->
+               Alcotest.failf
+                 "registered Operator Keeper refused host client: %s"
+                 (Access.refusal_to_string refusal)))
           Access.
             [ Antigravity
             ; Acp_client Runtime_acp_client.Antigravity
@@ -691,11 +732,34 @@ let test_multi_account () =
         (match Access.host_access () with
          | Error Access.Host_not_shared -> ()
          | Error Access.Host_unpublished -> Alcotest.fail "the multi-account access was not published"
-         | Ok (_ : Access.host_account) -> Alcotest.fail "the accounts of the host were shared");
-        (* An API runtime of the table is sealed. A sender takes its config
-           only through the access, which refuses it here; a reader sees the
-           declaration without the credential; and a verification, a real
-           sender, ends refused with nothing sent to the endpoint. *)
+         | Ok (_ : Access.host_account) ->
+           Alcotest.fail "request-blind host_access shared host accounts in Multi_account");
+        List.iter
+          (fun (label, req) ->
+            match Access.host_access_for req with
+            | Error Access.Host_not_shared -> ()
+            | Error Access.Host_unpublished ->
+              Alcotest.failf "%s: multi-account access was not published" label
+            | Ok (_ : Access.host_account) ->
+              Alcotest.failf "%s was granted host_access_for" label)
+          [ "Person Keeper turn", turn alice ()
+          ; "Person Own_account", own alice ()
+          ; ( "unregistered Operator Keeper"
+            , Access.Operator_keeper_turn
+                { keeper_name = alice.keeper; runtime_id = "operator.first" } )
+          ];
+        List.iter
+          (fun (label, req) ->
+            match Access.host_access_for req with
+            | Ok (_ : Access.host_account) -> ()
+            | Error Access.Host_unpublished ->
+              Alcotest.failf "%s: multi-account access was not published" label
+            | Error Access.Host_not_shared ->
+              Alcotest.failf "%s was refused host_access_for" label)
+          [ "registered Operator Keeper", op_turn; "Operator_call", Access.Operator_call ];
+        (* An API runtime of the table is sealed. A Person turn or Own_account is
+           strictly refused on Host_api (0 TCP connections), while a registered
+           Operator Keeper or Operator_call is authorized on Host_api. *)
         Eio.Switch.run (fun sw ->
           let connections = Atomic.make 0 in
           let listening =
@@ -725,14 +789,20 @@ let test_multi_account () =
             | Runtime_execution.Antigravity_cli _
             | Runtime_execution.Acp _ -> Alcotest.fail "the API runtime fixture is not Agent Core"
           in
-          (match Access.authorize_api sealed with
+          (match Access.authorize_api_for (turn alice ()) sealed with
            | Error (Access.Host_account Access.Api_provider) -> ()
            | Error refusal ->
              Alcotest.failf
-               "an API provider was refused for another reason: %s"
+               "Person turn on Host_api refused for another reason: %s"
                (Access.refusal_to_string refusal)
            | Ok (_ : Llm_provider.Provider_config.t) ->
-             Alcotest.fail "an API provider was allowed");
+             Alcotest.fail "Person turn was allowed Host_api");
+          (match Access.authorize_api_for op_turn sealed with
+           | Ok (_ : Llm_provider.Provider_config.t) -> ()
+           | Error refusal ->
+             Alcotest.failf
+               "registered Operator Keeper refused Host_api: %s"
+               (Access.refusal_to_string refusal));
           Alcotest.(check string)
             "a reader of the declaration sees no credential"
             ""
@@ -743,19 +813,21 @@ let test_multi_account () =
               ~sw
               ~private_dir:(Filename.temp_dir ~temp_dir:root "verify-" "")
               ~timeout_s:5.
-              ~account_request:Access.Operator_call
+              ~account_request:(own alice ())
               runtime
           in
           (match verified.Runtime_verification.failure with
            | Some failure ->
              Alcotest.(check string)
-               "the verification is refused for the account"
+               "Person verification of Host API runtime is refused for the account"
                "account_not_authorized"
                (Runtime_verification.failure_code failure)
-           | None -> Alcotest.fail "the verification of an API runtime ran");
+           | None -> Alcotest.fail "Person verification of a Host API runtime ran");
+          (* Outside the table (plan D4b). Request-blind host-key callers stay
+             closed in Multi_account so no Person Keeper turn can reach host
+             credentials through them. *)
           (* The Files API of masc_file_* is called with DEEPSEEK_API_KEY. The
-             tool is refused before it reads the key, so the refusal comes
-             though no key is set here. *)
+             request-blind tool handler stays refused before reading the key. *)
           let files =
             with_env "DEEPSEEK_API_KEY" "" (fun () ->
               Eio_context.with_test_env
@@ -779,8 +851,7 @@ let test_multi_account () =
                 | Some _ | None -> None)
            | _ -> Alcotest.fail "the Files API answered no JSON object");
           (* A full replacement catalog carries its own providers and their
-             credentials, so its registry build is refused before the file is
-             read. *)
+             credentials, so its request-blind registry build stays refused. *)
           let replacement =
             with_env
               Runtime.agent_core_model_catalog_env_var_name
@@ -795,14 +866,12 @@ let test_multi_account () =
                (Access.refusal_to_string refusal)
            | Ok (_ : Runtime.exact_output_catalog) ->
              Alcotest.fail "the replacement catalog was allowed");
-          (* The TypeSafe AI lane sends with the key each destination names,
-             an account of the host (plan D4c). With the key set, every gate
-             switched on and the local endpoint as the destination, the lane
-             and its gates give no destination, and the readings an operator
-             sees name the reason. *)
+          (* TypeSafe AI gates: request-blind lane_destinations and Person
+             Keepers are refused with Host_account_not_shared, while registered
+             Operator Keepers are admitted via host_access_for. *)
           let jev_key_variable = "MASC_TEST_D4C_JEV_KEY" in
           let found_policy = Runtime_typesafeai_policy.current () in
-          let lane, gates, health =
+          let lane, person_gates, health, op_gate =
             with_env jev_key_variable "jev-key" (fun () ->
               Runtime_typesafeai_policy.publish
                 { Runtime_schema.default_typesafeai with
@@ -818,12 +887,13 @@ let test_multi_account () =
                 ~finally:(fun () -> Runtime_typesafeai_policy.publish found_policy)
                 (fun () ->
                   ( Masc.Typesafeai_config.lane_destinations ()
-                  , [ ( "Board attention"
-                      , Masc.Typesafeai_config.board_attention_destinations ~keeper_id:"reader" )
-                    ; ( "context review"
-                      , Masc.Typesafeai_config.context_review_destinations ~keeper_id:"reader" )
+                  , [ ( "Person Board attention"
+                      , Masc.Typesafeai_config.board_attention_destinations ~keeper_id:"kp-alice" )
+                    ; ( "Person context review"
+                      , Masc.Typesafeai_config.context_review_destinations ~keeper_id:"kp-alice" )
                     ]
-                  , Server_typesafeai_health.health_json () )))
+                  , Server_typesafeai_health.health_json ()
+                  , Masc.Typesafeai_config.board_attention_destinations ~keeper_id:op_keeper_name )))
           in
           List.iter
             (fun (label, destinations) ->
@@ -836,9 +906,9 @@ let test_multi_account () =
                   (Masc.Typesafeai_config.unavailable_reason_to_string reason)
               | Ok (_ : Masc.Typesafeai_config.destinations) ->
                 Alcotest.failf "%s was given a destination with the key of the host" label)
-            (("the lane", lane) :: gates);
+            (("the request-blind lane", lane) :: person_gates);
           Alcotest.(check (option string))
-            "the health of the lane names the reason"
+            "the health of the request-blind lane names the reason"
             (Some "host_account_not_shared")
             (match health with
              | `Assoc fields ->
@@ -846,31 +916,44 @@ let test_multi_account () =
                 | Some (`String reason) -> Some reason
                 | Some _ | None -> None)
              | _ -> None);
+          (match op_gate with
+           | Ok (_ : Masc.Typesafeai_config.destinations) -> ()
+           | Error reason ->
+             Alcotest.failf
+               "Operator Keeper Board attention refused: %s"
+               (Masc.Typesafeai_config.unavailable_reason_to_string reason));
           (* MASC tools that send with a key of the host (plan D4d). Web
-             search is given only a provider with a key, so it ends refused
-             before a provider is asked. The cloud backend of SystemOne and a
-             voice endpoint that names a key, here the local endpoint, end
-             refused before they read the key. *)
-          let web_search, addon_search =
+             search (direct handle, keeper enrichment path, and Lane Add-on
+             runner) refuses host-key providers before any network request;
+             SystemOne cloud and Voice endpoints do the same. *)
+          let web_search, keeper_web_search, addon_search =
             with_env "MASC_WEB_SEARCH_PROVIDER_ORDER" "brave" (fun () ->
               with_env "BRAVE_SEARCH_API_KEY" "brave-key" (fun () ->
                 ( Masc.Tool_misc_web_search.handle
                     ~tool_name:"masc_web_search"
                     ~start_time:(Tool_timing.start ())
                     (`Assoc [ "query", `String "multi-account" ])
+                , Masc.Tool_misc_web_enrichment.handle
+                    ~base_path
+                    ~tool_name:"masc_web_search"
+                    ~start_time:(Tool_timing.start ())
+                    (`Assoc [ "query", `String "person-keeper-web-search" ])
                 , Masc.Tool_misc_web_search.addon_search_runner
                     ~query:"multi-account"
                     ~limit:None )))
           in
           let web_refusal = Access.refusal_to_string (Access.Host_account Access.Web_search) in
-          Alcotest.(check bool)
-            "web search is refused as a policy"
-            true
-            (Tool_result.failure_class web_search = Some Tool_result.Policy_rejection);
-          Alcotest.(check bool)
-            "web search names the refusal"
-            true
-            (String.starts_with ~prefix:web_refusal (Tool_result.message web_search));
+          List.iter
+            (fun (label, result) ->
+              Alcotest.(check bool)
+                (label ^ " is refused as a policy")
+                true
+                (Tool_result.failure_class result = Some Tool_result.Policy_rejection);
+              Alcotest.(check bool)
+                (label ^ " names the refusal")
+                true
+                (String.starts_with ~prefix:web_refusal (Tool_result.message result)))
+            [ "web search", web_search; "keeper masc_web_search", keeper_web_search ];
           (match addon_search with
            | Error message ->
              Alcotest.(check bool)
@@ -936,6 +1019,26 @@ let test_multi_account () =
            | Error message -> Alcotest.(check string) "speech is refused" voice_refusal message
            | Ok (_ : int) -> Alcotest.fail "speech was synthesized");
           Alcotest.(check int) "the endpoint saw no connection" 0 (Atomic.get connections));
+        (* Native tools (#55931): Person Keeper always refuses Native_read/Native_full
+           with Native_tools_reach_other_homes; Operator Keeper refuses with
+           Native_tools_reach_person_homes while .masc/accounts exists. *)
+        List.iter
+          (fun posture ->
+            (match Access.authorize_native_for (turn alice ()) posture with
+             | Error (Access.Native_tools_reach_other_homes _) -> ()
+             | Error refusal ->
+               Alcotest.failf
+                 "Person native refused for another reason: %s"
+                 (Access.native_refusal_to_string refusal)
+             | Ok () -> Alcotest.fail "Person turn allowed native tools");
+            (match Access.authorize_native_for op_turn posture with
+             | Error (Access.Native_tools_reach_person_homes _) -> ()
+             | Error refusal ->
+               Alcotest.failf
+                 "Operator native with person homes refused for another reason: %s"
+                 (Access.native_refusal_to_string refusal)
+             | Ok () -> Alcotest.fail "Operator turn allowed native tools beside person homes"))
+          Runtime_native_tools.[ Native_read; Native_full ];
         (* A native tool runs as the user of the server process and reaches
            the account homes of other people, so a model turn runs here only
            without native tools (plan D3c). *)
@@ -1035,6 +1138,31 @@ let test_multi_account () =
         let on_its_key = captured_on_key frank_key.home ~key_file:key_of_frank in
         allowed "a key account, on the key of its records" (own frank_key ()) on_its_key;
         allowed "a turn on a key account, on the key of its records" (turn frank_key ()) on_its_key;
+        (* Operator Keeper and Operator_call with an Operator home + Person key
+           file under .masc/accounts are strictly refused, both before capture
+           and at authorization time. *)
+        (match Access.check_key_file_before_capture key_of_frank with
+         | Error Access.Operator_cannot_use_person_home -> ()
+         | Error refusal ->
+           Alcotest.failf
+             "check_key_file_before_capture refused person key for another reason: %s"
+             (Access.refusal_to_string refusal)
+         | Ok () -> Alcotest.fail "check_key_file_before_capture allowed a person key file");
+        let op_on_person_key = captured_on_key op_home ~key_file:key_of_frank in
+        refused
+          "registered Operator Keeper on Operator home with Person key file"
+          op_turn
+          op_on_person_key
+          (function
+            | Access.Operator_cannot_use_person_home -> true
+            | _ -> false);
+        refused
+          "Operator_call on Operator home with Person key file"
+          Access.Operator_call
+          op_on_person_key
+          (function
+            | Access.No_operator -> true
+            | _ -> false);
         let without_key = captured frank_key.home in
         refused "a key account, on no key" (own frank_key ()) without_key (not_the_key_of frank_key);
         refused "a turn on a key account, on no key" (turn frank_key ()) without_key (not_the_key_of frank_key);

@@ -225,8 +225,14 @@ type refusal =
   | Not_published  (** The process has not published its access. *)
   | No_operator  (** An operator call in a multi-account process. *)
   | No_operator_keeper of string
-      (** A turn of a Keeper of the operator, by its name, in a multi-account
-          process. *)
+      (** A turn of a Keeper of the operator, by its name, that is not
+          registered as an Operator Keeper in [authz.jsonl]. *)
+  | Operator_cannot_use_person_home
+      (** An operator Keeper or operator call tried to use a home under
+          [.masc/accounts]. *)
+  | Operator_cannot_use_person_runtime of Authz_types.Runtime_id.t
+      (** An operator Keeper tried to use a Runtime registered to a person in
+          [authz.jsonl]. *)
   | Zone_uncertain of Authz_zone.uncertain
       (** A file of the authorization zone is stopped, or the files disagree
           ({!Authz_zone.read}): nothing is decided on its state, so no client
@@ -375,6 +381,7 @@ val person_keeper_of_engine_name
 
 type engine_keeper_admission =
   | Operator_mode
+  | Registered_operator_keeper
   | Active_person_keeper of
       { owner : Authz_types.User_id.t
       ; keeper_id : Authz_types.Keeper_id.t
@@ -384,32 +391,54 @@ type engine_keeper_admission =
       { owner : Authz_types.User_id.t
       ; keeper_id : Authz_types.Keeper_id.t
       }
-  | Unknown_person_keeper
+  | Unregistered_keeper
   | Authz_uncertain
 
 val engine_keeper_admission : string -> engine_keeper_admission
 (** Classify whether [engine_name] may boot/run keepalive/be driven by
-    [keeper_up]. In [Single_user] (or unpublished) mode returns [Operator_mode].
-    In [Multi_account] mode checks [Authz_keeper_state] and requires an
-    active principal in [Authz_principal_state]. *)
+    [keeper_up]. In [Single_user] (or test operator) mode returns
+    [Operator_mode]. In [Multi_account] mode checks [Authz_keeper_state]:
+    registered [Operator] Keepers yield [Registered_operator_keeper],
+    [Person] Keepers require an active unheld owner in [Authz_principal_state],
+    and unregistered names yield [Unregistered_keeper]. *)
 
 val active_authz_keeper_names : unit -> string list
-(** Engine names of Keepers registered in [Authz_keeper_state] whose owner is
-    currently active. Empty outside [Multi_account] or when the zone is
-    uncertain. *)
+(** Engine names of Keepers registered in [Authz_keeper_state] that are
+    currently admissible: active person keepers plus registered Operator
+    Keepers. Empty outside [Multi_account] or when the zone is uncertain. *)
 
 (** Why the accounts of the host are not allowed. *)
 type host_refusal =
   | Host_unpublished  (** The process has not published its access. *)
-  | Host_not_shared  (** A multi-account process shares no account of its host. *)
+  | Host_not_shared  (** The process cannot share host accounts for this caller. *)
 
-(** Allows the accounts of the host in a single-user process. The decision
-    does not depend on who asks or for which client: phase 1 shares them with
-    nobody in a multi-account process. *)
+(** Request-blind check for the accounts of the host. Succeeds in a
+    single-user or test-operator process; fails closed with {!Host_not_shared}
+    in a multi-account process so context-free callers cannot spend operator
+    host credentials on behalf of a person. Explicit operator callers use
+    {!host_access_for}. *)
 val host_access : unit -> (host_account, host_refusal) result
 
-(** {!host_access} for a start of [client]: a refusal is {!Not_published} or
-    {!Host_account} naming [client]. *)
+(** Authorizes the accounts of the host for [request]. [Keeper_turn] and
+    [Own_account] are ALWAYS refused with {!Host_not_shared}.
+    [Operator_keeper_turn] requires the keeper to be registered as [Operator]
+    in [authz.jsonl] and the runtime not to belong to a person.
+    [Operator_call] succeeds in a single-user, test-operator, or trusted
+    multi-account process. *)
+val host_access_for : request -> (host_account, host_refusal) result
+
+(** Authorizes a host client for [request]. [Keeper_turn] and [Own_account]
+    are ALWAYS refused with {!Host_account}. [Operator_keeper_turn] requires
+    the keeper to be registered as [Operator] in [authz.jsonl] and the
+    runtime not to belong to a person. [Operator_call] succeeds in a
+    single-user, test-operator, or trusted multi-account process. *)
+val authorize_host_for : request -> host_client -> (host_account, refusal) result
+
+(** Request-blind host-client authorization. Succeeds in a single-user or
+    test-operator process; fails closed with {!Host_account} in a
+    multi-account process so context-free callers cannot spend operator host
+    credentials on behalf of a person. Explicit operator callers use
+    {!authorize_host_for}. *)
 val authorize_host : host_client -> (host_account, refusal) result
 
 (** {1 API providers}
@@ -535,6 +564,37 @@ val native_refusal_to_string : native_refusal -> string
     read at each call, and the client starts after the answer: a directory
     that appears between the two is seen by the next turn, not by this
     one. *)
+(** Whether a model turn may run with the native tools of [posture] for
+    [request]. {!Runtime_native_tools.Native_none} runs once access is
+    published. In [Multi_account] mode:
+    - [Keeper_turn] and [Own_account] ALWAYS refuse [Native_read]/[Native_full]
+      with {!Native_tools_reach_other_homes}.
+    - [Operator_keeper_turn] (for a registered [Operator] Keeper) and
+      [Operator_call] allow [Native_read]/[Native_full] only when
+      {!Runtime_account_home_layout.persons_remain} returns [Ok false]. *)
+val authorize_native_for
+  :  request
+  -> Runtime_native_tools.posture
+  -> (unit, native_refusal) result
+
+(** Native-tool decision tied to an already-{!authorized} official account:
+    person accounts always refuse [Native_read]/[Native_full]; operator/host
+    accounts check {!Runtime_account_home_layout.persons_remain}. *)
+val authorize_native_for_account
+  :  _ authorized
+  -> Runtime_native_tools.posture
+  -> (unit, native_refusal) result
+
+(** Native-tool decision for a host-only CLI client (such as Antigravity):
+    checks {!Runtime_account_home_layout.persons_remain}. *)
+val authorize_native_for_host
+  :  host_account
+  -> Runtime_native_tools.posture
+  -> (unit, native_refusal) result
+
+(** Request-blind native-tool decision. Fails closed with
+    {!Native_tools_reach_other_homes} in [Multi_account] mode for
+    [Native_read]/[Native_full]. *)
 val authorize_native : Runtime_native_tools.posture -> (unit, native_refusal) result
 
 (** What the operator of a single-user workspace is told before any turn
@@ -545,3 +605,16 @@ val authorize_native : Runtime_native_tools.posture -> (unit, native_refusal) re
     say it, so the state is known before a Keeper turn is refused. It reads
     nothing and judges no turn. *)
 val person_homes_notice : (bool, Unix.error) result -> string option
+
+(** Test-only helpers strictly guarded by {!Host_config.is_test_mode}.
+    Calling either function in a production binary raises [Invalid_argument]. *)
+module For_testing : sig
+  (** Publishes an operator-only test access for non-HTTP unit test
+      executables (allows operator keeper turns and host accounts, refuses
+      person [Keeper_turn]/[Own_account] and [.masc/accounts] homes). *)
+  val publish_test_operator_access : base_path:string -> (unit, publish_error) result
+
+  (** Temporarily overrides the published process access for the dynamic
+      extent of [f], restoring the previous state in [Fun.protect ~finally]. *)
+  val with_published : t -> (unit -> 'a) -> 'a
+end

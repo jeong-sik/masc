@@ -473,14 +473,34 @@ let resolve_turn_walk_owner
       ~(person_caller : Keeper_chat_operation_payload.person_caller option)
   : (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
   =
-  match Runtime_account_access.current () with
-  | None | Some (Runtime_account_access.Single_user _) ->
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Operator_mode ->
+    (match person_caller with
+     | Some _ ->
+       Error (Keeper_turn_driver.account_refused Runtime_account_access.Off_person_home)
+     | None -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }))
+  | Runtime_account_access.Registered_operator_keeper ->
     (match person_caller with
      | Some _ ->
        Error
-         (Keeper_turn_driver.account_refused Runtime_account_access.Off_person_home)
+         (Keeper_turn_driver.account_refused
+            (Runtime_account_access.No_operator_keeper keeper_name))
      | None -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }))
-  | Some (Runtime_account_access.Multi_account _) ->
+  | Runtime_account_access.Owner_disabled _ ->
+    Error
+      (Keeper_turn_driver.account_refused
+         (Runtime_account_access.Turn_refused
+            (Authz_keeper_turn.Denied (Authz_decision.Principal_inactive Authz_decision.Owner))))
+  | Runtime_account_access.Unregistered_keeper ->
+    Error
+      (Keeper_turn_driver.account_refused
+         (Runtime_account_access.No_operator_keeper keeper_name))
+  | Runtime_account_access.Authz_uncertain ->
+    Error
+      (Keeper_turn_driver.account_refused
+         (Runtime_account_access.Turn_refused
+            (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
+  | Runtime_account_access.Active_person_keeper { owner; keeper_id; runtime_assigned = _ } ->
     let channel_and_caller =
       match turn_kind, wake_reason, person_caller with
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), Some caller ->
@@ -512,25 +532,22 @@ let resolve_turn_walk_owner
     (match channel_and_caller with
      | Error _ as err -> err
      | Ok (channel, stored_scope, expected_owner) ->
-       (match Runtime_account_access.person_keeper_of_engine_name keeper_name with
-        | Error refusal -> Error (Keeper_turn_driver.account_refused refusal)
-        | Ok (owner, keeper_id) ->
-          (match expected_owner with
-           | Some caller_id when not (Authz_types.User_id.equal owner caller_id) ->
-             Error
-               (Keeper_turn_driver.account_refused
-                  (Runtime_account_access.Turn_refused
-                     (Authz_keeper_turn.Denied Authz_decision.Invocation_not_allowed)))
-           | Some _ | None ->
-             Ok
-               (Keeper_turn_driver.Person_keeper_turn
-                  { owner
-                  ; keeper_id
-                  ; engine_name = keeper_name
-                  ; channel
-                  ; stored_scope
-                  ; pat = Authz_types.Pat_binding.Not_pat
-                  }))))
+       (match expected_owner with
+        | Some caller_id when not (Authz_types.User_id.equal owner caller_id) ->
+          Error
+            (Keeper_turn_driver.account_refused
+               (Runtime_account_access.Turn_refused
+                  (Authz_keeper_turn.Denied Authz_decision.Invocation_not_allowed)))
+        | Some _ | None ->
+          Ok
+            (Keeper_turn_driver.Person_keeper_turn
+               { owner
+               ; keeper_id
+               ; engine_name = keeper_name
+               ; channel
+               ; stored_scope
+               ; pat = Authz_types.Pat_binding.Not_pat
+               })))
 ;;
 
 (** Run a single keeper turn via Agent_core.Agent.run().

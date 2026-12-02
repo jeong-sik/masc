@@ -113,11 +113,21 @@ let with_owner ~(workspace : Keeper_working_context_signal.workspace) ~keeper_na
   | Owner_projection { stopping = true; _ } -> ()
 ;;
 
+let is_operator_keeper_or_single_user keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Operator_mode
+  | Runtime_account_access.Registered_operator_keeper -> true
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper
+  | Runtime_account_access.Authz_uncertain -> false
+;;
+
 let run_for_workspace ~(workspace : Keeper_working_context_signal.workspace) ~keeper_name ~keeper_id =
   let state =
-    if Runtime_account_access.is_multi_account ()
-    then Env_config.KeeperMemoryOs.Disabled
-    else Env_config.KeeperMemoryOs.librarian_config_state ()
+    if is_operator_keeper_or_single_user keeper_name
+    then Env_config.KeeperMemoryOs.librarian_config_state ()
+    else Env_config.KeeperMemoryOs.Disabled
   in
   match state with
   | Disabled | Invalid -> ()
@@ -230,7 +240,7 @@ let gate = Prompt_gate.create ()
 
 let install () =
   Keeper_working_context_signal.install_scoped (fun ~workspace ~keeper_name ->
-    if Runtime_account_access.is_multi_account ()
+    if not (is_operator_keeper_or_single_user keeper_name)
     then ()
     else (
       match Env_config.KeeperMemoryOs.librarian_config_state () with

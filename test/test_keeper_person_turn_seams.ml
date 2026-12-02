@@ -1233,14 +1233,24 @@ streaming = true
                    (runtime_assigned = Some alice.runtime_id)
                | _ -> Alcotest.fail "expected Active_person_keeper for alice");
               Alcotest.(check bool)
-                "unregistered keeper yields Unknown_person_keeper"
+                "unregistered keeper yields Unregistered_keeper"
                 true
-                (Access.engine_keeper_admission "unregistered-keeper" = Access.Unknown_person_keeper);
+                (Access.engine_keeper_admission "unregistered-keeper" = Access.Unregistered_keeper);
+              let op_name = get (Engine_name.of_string "op-fleet-seam") in
+              (match Authz_keeper.register_operator zone ~author:Authz_records.Author.Local_operator op_name with
+               | Ok () -> ()
+               | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
+              Alcotest.(check bool)
+                "registered Operator keeper yields Registered_operator_keeper"
+                true
+                (Access.engine_keeper_admission "op-fleet-seam" = Access.Registered_operator_keeper);
               let active_names = Access.active_authz_keeper_names () in
               Alcotest.(check bool) "active_authz_keeper_names includes alice" true
                 (List.mem alice.engine_name active_names);
               Alcotest.(check bool) "active_authz_keeper_names includes bob" true
                 (List.mem bob.engine_name active_names);
+              Alcotest.(check bool) "active_authz_keeper_names includes registered operator keeper" true
+                (List.mem "op-fleet-seam" active_names);
               let cfg = Masc.Workspace.default_config base_path in
               Unix.putenv "MASC_CONFIG_DIR" "";
               let keepers_dir =

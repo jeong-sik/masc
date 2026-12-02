@@ -370,15 +370,25 @@ let effective_meta_result ~base_path (meta : keeper_meta) : (keeper_meta, string
    runtime. The id is opaque here; only the AGENT_CORE adapter parses it. *)
 (* The same route as [runtime_id_of_meta], or [None] while no runtime is
    loaded, for a reader that must not fail then. *)
+let is_operator_keeper_or_single_user keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Operator_mode
+  | Runtime_account_access.Registered_operator_keeper -> true
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper
+  | Runtime_account_access.Authz_uncertain -> false
+;;
+
 let runtime_route_of_keeper_name keeper_name =
   match Runtime.runtime_id_for_keeper keeper_name with
   | Some runtime_id when String.trim runtime_id <> "" -> Some (String.trim runtime_id)
   | Some _ | None ->
-    if Runtime.is_multi_account ()
-    then None
-    else
+    if is_operator_keeper_or_single_user keeper_name
+    then
       let route, _, _ = Runtime.get_default_route_and_runtimes () in
       route
+    else None
 ;;
 
 let runtime_id_of_meta (meta : keeper_meta) =
@@ -390,15 +400,15 @@ let runtime_id_of_meta (meta : keeper_meta) =
      declared lane, and a keeper with no assignment walks that lane's
      candidates the same way an assigned one does. *)
   | Some _ | None ->
-    if Runtime.is_multi_account ()
-    then ""
-    else Runtime.get_default_route ()
+    if is_operator_keeper_or_single_user meta.name
+    then Runtime.get_default_route ()
+    else ""
 ;;
 
 let effective_masc_tools_enabled (meta : keeper_meta) =
-  if Runtime.is_multi_account ()
-  then false
-  else Option.value ~default:true meta.masc_tools_enabled
+  if is_operator_keeper_or_single_user meta.name
+  then Option.value ~default:true meta.masc_tools_enabled
+  else false
 ;;
 
 let proactive_cycle_outcome_to_string = function

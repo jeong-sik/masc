@@ -66,11 +66,11 @@ let unarmed_destinations () =
    key in one named variable with the default table is enough to opt in. A
    process that does not share the accounts of its host sends nothing with
    their keys, whatever the table says. *)
-let lane_destinations () =
+let lane_destinations_with access =
   if not (policy ()).Runtime_schema.lane_enabled
   then Error Lane_disabled
   else (
-    match Runtime_account_access.host_access () with
+    match access with
     | Error Runtime_account_access.Host_unpublished -> Error Access_unpublished
     | Error Runtime_account_access.Host_not_shared -> Error Host_account_not_shared
     | Ok host ->
@@ -79,6 +79,8 @@ let lane_destinations () =
        | [] -> Error No_armed_destination
        | first :: rest -> Ok (first, rest)))
 ;;
+
+let lane_destinations () = lane_destinations_with (Runtime_account_access.host_access ())
 
 let is_enabled () = Result.is_ok (lane_destinations ())
 
@@ -105,7 +107,18 @@ let gate_destinations ~keeper_id ~switched_on ~off =
   then Error off
   else if is_excluded ~keeper_id
   then Error Keeper_excluded
-  else lane_destinations ()
+  else (
+    match Runtime_account_access.engine_keeper_admission keeper_id with
+    | Runtime_account_access.Operator_mode
+    | Runtime_account_access.Registered_operator_keeper ->
+      lane_destinations_with
+        (Runtime_account_access.host_access_for
+           (Runtime_account_access.Operator_keeper_turn
+              { keeper_name = keeper_id; runtime_id = "" }))
+    | Runtime_account_access.Active_person_keeper _
+    | Runtime_account_access.Owner_disabled _
+    | Runtime_account_access.Unregistered_keeper
+    | Runtime_account_access.Authz_uncertain -> Error Host_account_not_shared)
 ;;
 
 let board_attention_destinations ~keeper_id =

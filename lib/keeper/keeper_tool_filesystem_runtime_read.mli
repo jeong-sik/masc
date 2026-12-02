@@ -14,17 +14,13 @@
     containment check to the first kind.
     [read_authority_for_call] captures the read authority of a remote_ssh
     keeper that has none, and [read_sandbox_raw_prefix] reads the first bytes
-    of a file through the sandbox backend. [prepare_read] prepares the file of
-    a shared-mount keeper, [read_prepared_window] reads a line window from it
-    and [release_prepared_read] releases it.
-    [handle_read_file_with_preparation] runs one Read for a read authority and
-    a prepared file and returns its tool outcome.
-    [handle_read_file_with_outcome], [handle_read_file_with_authority] and
-    [handle_prepared_read_file_with_outcome] fix those two arguments.
+    of a file through the sandbox backend.
+    [handle_read_file] runs one Read for a read authority and returns its tool
+    outcome. [handle_read_file_with_outcome] and
+    [handle_read_file_with_authority] fix that argument.
     [Keeper_tool_filesystem_runtime] includes this module. *)
 open Keeper_meta_contract
 open Keeper_tool_read_window
-open Keeper_tool_filesystem_runtime_shared
 
 val read_file_default_max_bytes : int
 
@@ -62,15 +58,6 @@ val read_sandbox_raw_prefix :
   path:string -> ?cwd:string -> max_bytes:int -> unit ->
   (string, Keeper_sandbox_read_backend.read_error) result
 
-val prepare_read :
-  sw:Eio.Switch.t -> config:Workspace.config ->
-  meta:keeper_meta -> args:Yojson.Safe.t ->
-  (prepared_read option, string) result
-
-val prepared_read_scopes : prepared_read -> Agent_core.Tool_contract.Resource_scope.t list
-
-val release_prepared_read : prepared_read -> unit
-
 val handle_read_file_with_outcome :
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
   config:Workspace.config ->
@@ -83,8 +70,3 @@ val handle_read_file_with_authority :
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
   config:Workspace.config -> meta:keeper_meta ->
   args:Yojson.Safe.t -> Keeper_tool_execution.t
-
-val handle_prepared_read_file_with_outcome :
-  prepared_read:prepared_read -> config:Workspace.config ->
-  meta:keeper_meta -> args:Yojson.Safe.t ->
-  Keeper_tool_execution.t

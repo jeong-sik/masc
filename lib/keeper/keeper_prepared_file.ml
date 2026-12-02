@@ -2,8 +2,6 @@ open Result.Syntax
 
 module Scope = Agent_core.Tool_contract.Resource_scope
 
-type operation = Read | Edit
-
 type identity = { device : int64; inode : int64 }
 type directory =
   { capability : Eio.Fs.dir_ty Eio.Path.t
@@ -21,8 +19,7 @@ type owner =
   }
 
 type t =
-  { operation : operation
-  ; owner : owner
+  { owner : owner
   ; args : Yojson.Safe.t
   ; root : Eio.Fs.dir_ty Eio.Path.t
   ; root_path : string
@@ -217,8 +214,7 @@ let validate_directory ~root directory =
         (Ok ()) directory.native_chain
 ;;
 
-let prepare ~sw ~operation ~config ~meta ~args ~confined =
-  let target_access = match operation with Read -> Scope.Read | Edit -> Scope.Write in
+let prepare ~sw ~config ~meta ~args ~confined =
   match Fs_compat.get_fs_opt (),
         split_leaf (Keeper_alerting_path.confined_relative_components confined),
         split_leaf (Keeper_alerting_path.confined_endpoint_components confined) with
@@ -237,7 +233,7 @@ let prepare ~sw ~operation ~config ~meta ~args ~confined =
       let relative = Keeper_alerting_path.confined_root_relative_path confined in
       let root = if String.equal relative "." then anchor else open_dir Eio.Path.(anchor / relative) in
       let* () = Keeper_alerting_path.verify_confined_root_capability confined root in
-      let* target = inspect_directory ~sw:(Held_switch.switch held) ~fs ~access:target_access ~leaf root parent_components in
+      let* target = inspect_directory ~sw:(Held_switch.switch held) ~fs ~access:Scope.Write ~leaf root parent_components in
       let* source = inspect_directory ~sw:(Held_switch.switch held) ~fs ~access:Scope.Read ~leaf:source_leaf root source_components in
       match target, source with
       | Some target, Some source ->
@@ -245,9 +241,9 @@ let prepare ~sw ~operation ~config ~meta ~args ~confined =
         if source_stat.kind <> `Regular_file then Ok None
         else
           let target_stat = Eio.Path.stat ~follow:false Eio.Path.(target.capability / leaf) in
-          let* target_object_scope = object_scope ~access:target_access target target_stat in
+          let* target_object_scope = object_scope ~access:Scope.Write target target_stat in
           let* source_object_scope = object_scope ~access:Scope.Read source source_stat in
-          Ok (Some { operation; owner = owner ~config ~meta; args; root
+          Ok (Some { owner = owner ~config ~meta; args; root
                    ; root_path = Keeper_alerting_path.confined_root confined
                    ; target; leaf; source; source_leaf; target_object_scope; source_object_scope
                    ; released; release_resources = release_partial })
@@ -277,9 +273,8 @@ let scopes prepared =
 ;;
 let release prepared = prepared.release_resources ()
 
-let with_parents ~operation ~config ~meta ~args ~confined prepared continue =
+let with_parents ~config ~meta ~args ~confined prepared continue =
   if Atomic.get prepared.released then Error "prepared file resources were released"
-  else if operation <> prepared.operation then Error "prepared file operation changed"
   else if not (equal_owner prepared.owner (owner ~config ~meta) && Yojson.Safe.equal args prepared.args)
   then Error "prepared file belongs to a different owner or input"
   else if not (String.equal prepared.root_path (Keeper_alerting_path.confined_root confined)
@@ -291,11 +286,6 @@ let with_parents ~operation ~config ~meta ~args ~confined prepared continue =
       let endpoint = split_leaf (Keeper_alerting_path.confined_endpoint_components confined) in
       if endpoint = Some (prepared.source.components, prepared.source_leaf) then
         Ok (prepared.source, prepared.source_leaf)
-      else if operation = Read && endpoint = Some (prepared.target.components, prepared.leaf) then
-        (* A preceding atomic Edit may replace a symlink with the regular
-           entry the Read already claimed. That exact entry remains bound to
-           its pinned parent; a redirect to any other new source is refused. *)
-        Ok (prepared.target, prepared.leaf)
       else Error "prepared file confined source changed"
     in
     let validation =

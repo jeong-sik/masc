@@ -17,11 +17,9 @@ type runtime_state = string
 
 
 type invariant_key =
-  | Invariant_event_priority_monotone
   | Invariant_phase_derivation_agreement
 
 type invariants_check = {
-  event_priority_monotone : bool;
   phase_derivation_agreement : bool;
 }
 
@@ -86,7 +84,6 @@ type snapshot = {
   ktc_turn_phase : Keeper_registry.packed_turn_phase;
   kdp_decision : Keeper_registry.packed_decision_stage;
   kcl_runtime_state : runtime_state;
-  shared_measurement : Keeper_state_machine.context_actions option;
   invariants : invariants_check;
   conditions : Keeper_state_machine.conditions;
   is_live : bool;
@@ -152,7 +149,6 @@ let runtime_state_to_string (s : runtime_state) = s
 
 
 let invariant_key_to_string = function
-  | Invariant_event_priority_monotone -> "EventPriorityMonotone"
   | Invariant_phase_derivation_agreement -> "PhaseDerivationAgreement"
 
 (* Derivation from registry entry *)
@@ -160,7 +156,7 @@ let invariant_key_to_string = function
 let live_turn_observation (entry : Keeper_registry.registry_entry) =
   match entry.phase with
   | Keeper_state_machine.Offline | Stopped | Crashed | Restarting -> None
-  | Running | Failing | Draining | Paused -> entry.current_turn_observation
+  | Running | Draining | Paused -> entry.current_turn_observation
 
 (* Exhaustive on [Keeper_state_machine.phase]: maps the raw Keeper phase
    to the turn phase projection when
@@ -175,7 +171,6 @@ let live_turn_phase (entry : Keeper_registry.registry_entry) =
        | Keeper_state_machine.Draining ->
            Keeper_registry.Packed Turn_finalizing
        | Keeper_state_machine.Running
-       | Keeper_state_machine.Failing
        | Keeper_state_machine.Offline
        | Keeper_state_machine.Paused
        | Keeper_state_machine.Stopped
@@ -200,11 +195,6 @@ let live_runtime_state (entry : Keeper_registry.registry_entry) =
      | Keeper_registry.Packed Turn_exhausted -> "exhausted")
   | None -> "idle"
 
-let live_measurement (entry : Keeper_registry.registry_entry) =
-  match live_turn_observation entry with
-  | Some { measurement = Some measurement; _ } -> Some measurement.tm_context_actions
-  | _ -> None
-
 (* Run-state classification (#16, 38-bug campaign PR-5). Exhaustive on
    [Keeper_state_machine.phase]: a future phase addition must be classified
    here explicitly rather than silently inheriting a catch-all arm. *)
@@ -226,7 +216,7 @@ let run_state_of_entry (entry : Keeper_registry.registry_entry) ~last_skip
           rs_queue_depth = Keeper_event_queue.length (Atomic.get entry.event_queue);
           rs_last_skip = last_skip;
         }
-    | Offline | Failing | Draining | Paused | Stopped | Crashed | Restarting ->
+    | Offline | Draining | Paused | Stopped | Crashed | Restarting ->
       Suspended entry.phase
 
 let run_state_to_json (rs : run_state) : Yojson.Safe.t =
@@ -259,30 +249,6 @@ let run_state_to_json (rs : run_state) : Yojson.Safe.t =
 
 (* Invariants *)
 
-type event_priority_state = {
-  ep_measurement_bind_count : int;
-  ep_has_measurement : bool;
-  ep_has_pending_measurement : bool;
-}
-
-let check_event_priority_monotone_pure
-    (state : event_priority_state)
-    : bool =
-  state.ep_measurement_bind_count <= 1
-  && not (state.ep_has_measurement && state.ep_has_pending_measurement)
-
-let check_event_priority_monotone
-    (entry : Keeper_registry.registry_entry)
-    : bool =
-  match entry.current_turn_observation with
-  | None -> true
-  | Some obs ->
-      check_event_priority_monotone_pure {
-        ep_measurement_bind_count = obs.measurement_bind_count;
-        ep_has_measurement = Option.is_some obs.measurement;
-        ep_has_pending_measurement = Option.is_some entry.pending_turn_measurement;
-      }
-
 let check_phase_derivation_agreement
     (entry : Keeper_registry.registry_entry)
     : bool =
@@ -290,7 +256,6 @@ let check_phase_derivation_agreement
 
 let compute_invariants (entry : Keeper_registry.registry_entry) : invariants_check =
   {
-    event_priority_monotone = check_event_priority_monotone entry;
     phase_derivation_agreement = check_phase_derivation_agreement entry;
   }
 
@@ -307,7 +272,6 @@ let bump_invariant_violations ~(keeper_name : string) (inv : invariants_check) =
         ]
         ()
   in
-  bump Invariant_event_priority_monotone inv.event_priority_monotone;
   bump Invariant_phase_derivation_agreement inv.phase_derivation_agreement
 
 (* Public API *)
@@ -342,7 +306,6 @@ let observe
   let turn_phase = live_turn_phase entry in
   let decision_stage = live_decision_stage entry in
   let runtime_state = live_runtime_state entry in
-  let measurement = live_measurement entry in
   let invariants = compute_invariants entry in
   bump_invariant_violations ~keeper_name:entry.name invariants;
   let last_skip =
@@ -359,7 +322,6 @@ let observe
     ktc_turn_phase = turn_phase;
     kdp_decision = decision_stage;
     kcl_runtime_state = runtime_state;
-    shared_measurement = measurement;
     invariants;
     conditions = entry.conditions;
     is_live;
@@ -419,15 +381,8 @@ let observe
 
 let invariants_to_json (inv : invariants_check) : Yojson.Safe.t =
   `Assoc [
-    "event_priority_monotone", `Bool inv.event_priority_monotone;
     "phase_derivation_agreement", `Bool inv.phase_derivation_agreement;
   ]
-
-let measurement_to_json (m : Keeper_state_machine.context_actions) : Yojson.Safe.t =
-  `Assoc
-    [
-      "handoff", `Bool m.handoff;
-    ]
 
 type phase_condition_row = {
   key : string;
@@ -460,9 +415,6 @@ let phase_condition_rows (c : Keeper_state_machine.conditions) : phase_condition
     row "paused_operator" "Paused: explicit operator pause" 8
       c.operator_paused
       Keeper_state_machine.Paused;
-    row "failing_unhealthy" "Failing: heartbeat or turn unhealthy" 12
-      ((not c.heartbeat_healthy) || not c.turn_healthy)
-      Keeper_state_machine.Failing;
     row "running_fiber_alive" "Running: fiber alive" 13
       c.fiber_alive
       Keeper_state_machine.Running;
@@ -524,14 +476,6 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
     "runtime", `Assoc [
       "state", `String (runtime_state_to_string s.kcl_runtime_state);
     ];
-    "measurement", (match s.shared_measurement with
-      | Some m -> `Assoc [
-          "captured", `Bool true;
-          "context_actions", measurement_to_json m;
-        ]
-      | None -> `Assoc [
-          "captured", `Bool false;
-        ]);
     "invariants", invariants_to_json s.invariants;
     "phase_diagnosis", phase_diagnosis_to_json
       ~current_phase:s.phase s.conditions;

@@ -33,7 +33,6 @@ type runtime_state = string
 
 (** Named composite invariants, one variant per {!invariants_check} field. *)
 type invariant_key =
-  | Invariant_event_priority_monotone
   | Invariant_phase_derivation_agreement
 
 (** Composite-level safety invariants.
@@ -41,30 +40,8 @@ type invariant_key =
     snapshot. A [false] value signals a composite-level safety violation
     that the dashboard should surface to the operator. *)
 type invariants_check = {
-  event_priority_monotone : bool;
   phase_derivation_agreement : bool;
 }
-
-(** {2 Pure invariant predicate}
-
-    The measurement predicate below is also used by [observe]. Phase
-    agreement is computed directly from the registry entry. Observation
-    records a metric for each violated invariant without changing lifecycle
-    state. *)
-
-(** Minimal state extracted from {!Keeper_registry.registry_entry} for
-    the [EventPriorityMonotone] invariant. Separating this type allows
-    QCheck property tests to exercise the predicate without constructing
-    a full registry entry (~20 fields). *)
-type event_priority_state = {
-  ep_measurement_bind_count : int;
-  ep_has_measurement : bool;
-  ep_has_pending_measurement : bool;
-}
-
-(** Pure predicate for [EventPriorityMonotone]: at most one measurement
-    binding per turn, and a live measurement excludes a pending one. *)
-val check_event_priority_monotone_pure : event_priority_state -> bool
 
 (** Frozen outcome of the most recently completed turn.
     Surfaces terminal data ([Done]/[Guard_ok]/...) without
@@ -178,12 +155,10 @@ type snapshot = {
       (** Raw Keeper lifecycle phase. Previously
           collapsed to a 7-state projection for dashboard brevity; now exposed
           raw so the fleet matrix renders every state with its own chip colour.
-          The lifecycle alphabet matches
-          [specs/keeper-state-machine/KeeperStateMachine.tla] exactly. *)
+          The lifecycle alphabet is [Keeper_state_machine.phase]. *)
   ktc_turn_phase : Keeper_registry.packed_turn_phase;
   kdp_decision : Keeper_registry.packed_decision_stage;
   kcl_runtime_state : runtime_state;
-  shared_measurement : Keeper_state_machine.context_actions option;
   invariants : invariants_check;
   conditions : Keeper_state_machine.conditions;
       (** Raw observable conditions that derive [raw_phase]. Exposed for

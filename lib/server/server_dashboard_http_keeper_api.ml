@@ -187,12 +187,7 @@ let offline_keeper_composite_json ~config name (m : Keeper_meta_contract.keeper_
     ; "turn_phase", `String "idle"
     ; "decision", `Assoc [ "stage", `String "idle" ]
     ; "runtime", `Assoc [ "state", `String "offline" ]
-    ; "measurement", `Assoc [ "captured", `Bool false ]
-    ; ( "invariants"
-      , `Assoc
-          [ "event_priority_monotone", `Bool true
-          ; "phase_derivation_agreement", `Bool true
-          ] )
+    ; "invariants", `Assoc [ "phase_derivation_agreement", `Bool true ]
     ; "is_live", `Bool false
     ; "live_turn", `Null
     ; "last_outcome", `Null

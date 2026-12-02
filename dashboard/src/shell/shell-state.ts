@@ -496,6 +496,12 @@ const UNCHECKED_BUILD_CONNECTION_INFO: BuildConnectionInfo = {
 }
 
 export const buildConnectionInfo = signal<BuildConnectionInfo>({ ...UNCHECKED_BUILD_CONNECTION_INFO })
+let buildConnectionProbeVersion = 0
+
+function clearBuildConnectionInfo(): void {
+  buildConnectionProbeVersion += 1
+  buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -568,6 +574,7 @@ export function formatSourceIdentity(identity: string | null): string | null {
  *  status stay null. When that read fails, the bootstrap body stands. */
 export async function probeBuildConnectionInfo(opts: { readonly force?: boolean } = {}): Promise<void> {
   const startEpoch = currentSessionEpoch()
+  const probeVersion = ++buildConnectionProbeVersion
   const reused = opts.force ? null : consumeBootstrapHealthPayload(startEpoch)
   let parsed = parseHealthRecord(reused)
   if (reused === null || parsed.status === null) {
@@ -576,7 +583,7 @@ export async function probeBuildConnectionInfo(opts: { readonly force?: boolean 
     } catch { /* non-fatal diagnostic probe */ }
   }
 
-  if (!isEpochCurrent(startEpoch)) return
+  if (probeVersion !== buildConnectionProbeVersion || !isEpochCurrent(startEpoch)) return
   buildConnectionInfo.value = {
     ...parsed,
     mismatched: parsed.status === 'mismatched',
@@ -1428,7 +1435,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
       // Another session's credential read what the pair was. It says nothing
       // about what this one may read.
-      buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
+      clearBuildConnectionInfo()
     })
     if (canAccessMemberWorkspace(authSession.peek())) {
       void refreshPendingHitl(fetchImpl)
@@ -1447,7 +1454,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       if (!canAccessMemberWorkspace(session)) {
         pendingGoalConfirmations.value = []
         hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
-        buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
+        clearBuildConnectionInfo()
       }
     })
   })
@@ -1499,6 +1506,6 @@ export function resetShellStateForTests(): void {
     hitlLoading.value = false
     hostDiskObservation.value = null
     toastsSignal.value = []
-    buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
+    clearBuildConnectionInfo()
   })
 }

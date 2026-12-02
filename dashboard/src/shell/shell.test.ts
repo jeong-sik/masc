@@ -2058,6 +2058,71 @@ describe('Proposal A+ Shell components', () => {
       } finally { stopObserving() }
     })
 
+    it('discards a delayed build reply after a same-epoch shell credential refusal', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      setSingleUserToken('existing-bearer-token')
+      const epoch = sessionEpoch.peek()
+      let resolveHealth: ((response: Response) => void) | undefined
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === '/health'
+          ? new Promise<Response>((resolve) => { resolveHealth = resolve })
+          : hitlJson({ error: 'unexpected' }, 500)))
+      const stopObserving = installShellObservers()
+      try {
+        const oldProbe = probeBuildConnectionInfo({ force: true })
+        await waitFor(() => expect(resolveHealth).toBeDefined())
+        const session = await bootstrapAuthSession({
+          fetchImpl: async (input) => String(input) === '/health'
+            ? healthJson()
+            : hitlJson({ error: 'authorization required' }, 401),
+        })
+        expect(session.kind).toBe('single_user_auth_required')
+        expect(sessionEpoch.peek()).toBe(epoch)
+        resolveHealth?.(healthJson({
+          status: 'mismatched',
+          binary_source_identity: SERVER_IDENTITY,
+          dashboard_source_identity: BUNDLE_IDENTITY,
+        }))
+        await oldProbe
+        expect(buildConnectionInfo.value).toMatchObject({
+          serverSourceIdentity: null,
+          bundleSourceIdentity: null,
+          mismatched: false,
+        })
+      } finally { stopObserving() }
+    })
+
+    it('keeps the newer build probe when an earlier reply arrives late', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: false,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      const replies: ((response: Response) => void)[] = []
+      vi.stubGlobal('fetch', vi.fn(async () =>
+        new Promise<Response>((resolve) => { replies.push(resolve) })))
+      const older = probeBuildConnectionInfo({ force: true })
+      const newer = probeBuildConnectionInfo({ force: true })
+      await waitFor(() => expect(replies).toHaveLength(2))
+      replies[1]!(healthJson({ status: 'ok', binary_source_identity: SERVER_IDENTITY }))
+      await newer
+      replies[0]!(healthJson({
+        status: 'mismatched',
+        binary_source_identity: SERVER_IDENTITY,
+        dashboard_source_identity: BUNDLE_IDENTITY,
+      }))
+      await older
+      expect(buildConnectionInfo.value).toMatchObject({ status: 'ok', mismatched: false })
+    })
+
     it('keeps identities and status null but keeps the version when the /health read is anonymous', async () => {
       authSession.value = {
         kind: 'single_user_local',

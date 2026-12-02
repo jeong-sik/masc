@@ -58,6 +58,7 @@ import {
   diskPressureSummary,
   formatInboxBadge,
   formatInboxPendingCount,
+  formatSourceIdentity,
   inboxPendingCount,
   inboxUncheckedSources,
   isMobileViewport,
@@ -452,7 +453,9 @@ function ProvenancePill(): VNode {
     }
   }, [open])
 
-  const provLabel = `연결 상태: ${resolved}${buildInfo.mismatched ? ' (빌드 커밋 불일치)' : ''}`
+  const provLabel = `연결 상태: ${resolved}${buildInfo.mismatched ? ' (소스 불일치)' : ''}`
+  const serverBuild = formatSourceIdentity(buildInfo.serverSourceIdentity)
+  const bundleBuild = formatSourceIdentity(buildInfo.bundleSourceIdentity)
 
   return html`
     <div class="ap-prov-wrap" ref=${wrapRef}>
@@ -469,7 +472,7 @@ function ProvenancePill(): VNode {
         onClick=${() => {
           const next = !open
           setOpen(next)
-          if (next) void probeBuildConnectionInfo(undefined, { force: true })
+          if (next) void probeBuildConnectionInfo({ force: true })
         }}
       >
         <span class=${`ap-prov-glyph${meta.tone === 'live' ? ' is-live' : ''}`} aria-hidden="true">
@@ -477,7 +480,7 @@ function ProvenancePill(): VNode {
         </span>
         <span class="ap-prov-label">${resolved}</span>
         ${buildInfo.mismatched && html`
-          <span class="ap-prov-drift-dot" title="서버와 대시보드 빌드 커밋이 다릅니다" aria-hidden="true">•</span>
+          <span class="ap-prov-drift-dot" title="서버와 대시보드 번들이 다른 소스에서 나왔어요" aria-hidden="true">•</span>
         `}
       </button>
 
@@ -490,12 +493,12 @@ function ProvenancePill(): VNode {
             <div><dt>Last-Event-ID</dt><dd>${lastEventId ?? '없음'}</dd></div>
             <div><dt>Session Epoch</dt><dd>${String(epoch)}</dd></div>
             <div><dt>Server Version</dt><dd>${buildInfo.version ?? '미보고'}</dd></div>
-            <div><dt>Server Commit</dt><dd>${buildInfo.serverCommit?.slice(0, 10) ?? '미보고'}</dd></div>
-            <div><dt>Bundle Commit</dt><dd>${buildInfo.bundleCommit?.slice(0, 10) ?? '미보고'}</dd></div>
+            <div><dt>Server Build</dt><dd title=${buildInfo.serverSourceIdentity ?? undefined}>${serverBuild ?? '미보고'}</dd></div>
+            <div><dt>Bundle Build</dt><dd title=${buildInfo.bundleSourceIdentity ?? undefined}>${bundleBuild ?? '미보고'}</dd></div>
           </dl>
           ${buildInfo.mismatched && html`
             <div class="ap-prov-mismatch" role="status">
-              서버 빌드 커밋과 대시보드 번들이 다릅니다. 새로고침하거나 번들을 다시 빌드하세요.
+              서버와 대시보드 번들이 다른 소스에서 나왔어요. 새로고침해도 같으면 scripts/install-local-build.sh 로 둘을 같은 커밋에서 다시 설치하세요.
             </div>
           `}
           <div class="ap-prov-actions">
@@ -504,7 +507,7 @@ function ProvenancePill(): VNode {
               class="btn-ghost"
               onClick=${() => {
                 void startObserverStream()
-                void probeBuildConnectionInfo(undefined, { force: true })
+                void probeBuildConnectionInfo({ force: true })
               }}
             >
               <${ShellIcon} name="refresh" size=${13} />

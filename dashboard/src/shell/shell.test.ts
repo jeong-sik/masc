@@ -6,11 +6,13 @@ import { act, fireEvent, waitFor } from '@testing-library/preact'
 import {
   activeWorkspaceId,
   authSession,
+  bootstrapAuthSession,
   bumpSessionEpoch,
   registerWorkspaceTargets,
   resetAuthStateForTests,
   selectWorkspace,
   sessionEpoch,
+  setSingleUserToken,
 } from '../core/auth'
 import {
   observerConnected,
@@ -33,6 +35,7 @@ import { NavRail } from './nav-rail'
 import { QueueContextOverlayBody } from './queue-context-overlay'
 import {
   activeOverlay,
+  buildConnectionInfo,
   hitlSourceStatus,
   hitlLoading,
   commandPaletteOpen,
@@ -51,6 +54,7 @@ import {
   pendingGateApprovals,
   pendingGoalConfirmations,
   pendingVerifications,
+  probeBuildConnectionInfo,
   pushShellToast,
   railExpanded,
   recordIncident,
@@ -1758,5 +1762,203 @@ describe('Proposal A+ Shell components', () => {
     expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-carried'])
     expect(pendingGoalConfirmations.value.map((g) => g.goalId)).toEqual(['goal-1'])
     expect(fetchedUrls.filter((u) => u.includes('/api/v1/keepers/tool-approvals')).length).toBe(2)
+  })
+
+  describe('provenance build probe', () => {
+    const SERVER_IDENTITY = 'd5ca3fa9b36ce20c19d6f2d809154409de5b7cc0/clean'
+    const BUNDLE_IDENTITY = `0123456789abcdef0123456789abcdef01234567/modified:${'a'.repeat(64)}`
+
+    function healthJson(dashboardSurface?: Record<string, unknown>): Response {
+      return hitlJson({ version: '0.83.21', ...(dashboardSurface ? { dashboard_surface: dashboardSurface } : {}) })
+    }
+
+    function popoverRow(label: string): { readonly value: string | null; readonly title: string | null } {
+      const dt = [...container.querySelectorAll('.ap-prov-popover dt')].find((el) => el.textContent === label)
+      const dd = dt?.nextElementSibling ?? null
+      return { value: dd?.textContent ?? null, title: dd?.getAttribute('title') ?? null }
+    }
+
+    async function openProvenancePopover(): Promise<HTMLButtonElement> {
+      await act(async () => {
+        render(h(TopBar, {}), container)
+      })
+      const provBtn = container.querySelector('[data-testid="provenance-pill"]') as HTMLButtonElement
+      await act(async () => {
+        fireEvent.click(provBtn)
+      })
+      await waitFor(() => expect(container.querySelector('.ap-prov-popover')).not.toBeNull())
+      // Opening the popover forces a probe; `checkedAt` is set on every way it can end.
+      await waitFor(() => expect(buildConnectionInfo.value.checkedAt).not.toBeNull())
+      return provBtn
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('shows both source identities and lights the drift dot when the server reports a mismatched pair', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      setSingleUserToken('test-bearer-token')
+      const healthInits: RequestInit[] = []
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        healthInits.push(init ?? {})
+        return healthJson({
+          schema: 'masc.dashboard_surface.v1',
+          status: 'mismatched',
+          binary_source_identity: SERVER_IDENTITY,
+          dashboard_source_identity: BUNDLE_IDENTITY,
+        })
+      }))
+
+      const provBtn = await openProvenancePopover()
+
+      // The probe goes through the API client, so the session credential travels with it.
+      expect(healthInits).toHaveLength(1)
+      expect((healthInits[0]?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer test-bearer-token')
+      expect(buildConnectionInfo.value).toMatchObject({
+        version: '0.83.21',
+        serverSourceIdentity: SERVER_IDENTITY,
+        bundleSourceIdentity: BUNDLE_IDENTITY,
+        status: 'mismatched',
+        mismatched: true,
+      })
+      await waitFor(() => expect(provBtn.querySelector('.ap-prov-drift-dot')).not.toBeNull())
+      expect(provBtn.getAttribute('title')).toBe('연결 상태: SNAPSHOT (소스 불일치)')
+      expect(popoverRow('Server Version')).toEqual({ value: '0.83.21', title: null })
+      expect(popoverRow('Server Build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
+      expect(popoverRow('Bundle Build')).toEqual({ value: '0123456789 modified', title: BUNDLE_IDENTITY })
+      expect(container.querySelector('.ap-prov-mismatch')?.textContent).toContain('scripts/install-local-build.sh')
+    })
+
+    it('shows both builds without the drift dot when the server reports the pair as ok', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
+        String(input) === '/health'
+          ? healthJson({
+            schema: 'masc.dashboard_surface.v1',
+            status: 'ok',
+            binary_source_identity: SERVER_IDENTITY,
+            dashboard_source_identity: SERVER_IDENTITY,
+          })
+          : hitlJson({ error: 'unexpected' }, 500)
+      )))
+
+      const provBtn = await openProvenancePopover()
+
+      expect(buildConnectionInfo.value).toMatchObject({
+        version: '0.83.21',
+        serverSourceIdentity: SERVER_IDENTITY,
+        bundleSourceIdentity: SERVER_IDENTITY,
+        status: 'ok',
+        mismatched: false,
+      })
+      expect(provBtn.querySelector('.ap-prov-drift-dot')).toBeNull()
+      expect(provBtn.getAttribute('title')).toBe('연결 상태: SNAPSHOT')
+      expect(popoverRow('Server Build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
+      expect(popoverRow('Bundle Build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
+      expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
+    })
+
+    it('keeps identities and status null but keeps the version when the /health read is anonymous', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: false,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      const healthInits: RequestInit[] = []
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        healthInits.push(init ?? {})
+        return healthJson()
+      }))
+
+      const provBtn = await openProvenancePopover()
+
+      expect(healthInits).toHaveLength(1)
+      expect((healthInits[0]?.headers as Record<string, string> | undefined)?.Authorization).toBeUndefined()
+      expect(buildConnectionInfo.value).toMatchObject({
+        version: '0.83.21',
+        serverSourceIdentity: null,
+        bundleSourceIdentity: null,
+        status: null,
+        mismatched: false,
+      })
+      expect(provBtn.querySelector('.ap-prov-drift-dot')).toBeNull()
+      expect(provBtn.getAttribute('title')).toBe('연결 상태: SNAPSHOT')
+      expect(popoverRow('Server Version')).toEqual({ value: '0.83.21', title: null })
+      expect(popoverRow('Server Build')).toEqual({ value: '미보고', title: null })
+      expect(popoverRow('Bundle Build')).toEqual({ value: '미보고', title: null })
+      expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
+    })
+
+    it('falls back to the bootstrap /health payload for the version when the credentialed read fails', async () => {
+      let healthReads = 0
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        healthReads += 1
+        return healthReads === 1 ? healthJson() : hitlJson({ error: 'unauthorized' }, 401)
+      }))
+
+      await act(async () => {
+        await bootstrapAuthSession({ probeShell: false })
+      })
+      await act(async () => {
+        await probeBuildConnectionInfo()
+      })
+
+      expect(healthReads).toBe(2)
+      expect(buildConnectionInfo.value).toMatchObject({
+        version: '0.83.21',
+        serverSourceIdentity: null,
+        bundleSourceIdentity: null,
+        status: null,
+        mismatched: false,
+      })
+    })
+
+    it('does not read /health again when the bootstrap payload already carries dashboard_surface', async () => {
+      let healthReads = 0
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        healthReads += 1
+        return healthJson({
+          schema: 'masc.dashboard_surface.v1',
+          status: 'ok',
+          binary_source_identity: SERVER_IDENTITY,
+          dashboard_source_identity: SERVER_IDENTITY,
+        })
+      }))
+
+      await act(async () => {
+        await bootstrapAuthSession({ probeShell: false })
+      })
+      await act(async () => {
+        await probeBuildConnectionInfo()
+      })
+
+      expect(healthReads).toBe(1)
+      expect(buildConnectionInfo.value).toMatchObject({
+        version: '0.83.21',
+        serverSourceIdentity: SERVER_IDENTITY,
+        bundleSourceIdentity: SERVER_IDENTITY,
+        status: 'ok',
+        mismatched: false,
+      })
+    })
   })
 })

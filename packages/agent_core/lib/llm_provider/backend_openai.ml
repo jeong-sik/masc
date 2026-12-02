@@ -1341,11 +1341,11 @@ let%test "build_request emits reasoning_effort for Openai reasoning models" =
   && json |> member "enable_thinking" = `Null
 ;;
 
-let%test "build_request omits thinking request fields for latest native Kimi" =
+let%test "build_request omits thinking request fields for native Kimi" =
   let config =
     Provider_config.make
       ~kind:Kimi
-      ~model_id:"kimi-k2.7-code"
+      ~model_id:"kimi-for-coding"
       ~base_url:"https://api.moonshot.ai/v1"
       ~enable_thinking:false
       ()
@@ -1379,28 +1379,28 @@ let%test "build_request omits thinking params for No_thinking_control" =
 ;;
 
 let%test "max_tokens clamped to capability ceiling when caller exceeds cap" =
-  (* glm-4-flash has max_output_tokens = Some 4_096 in for_model_id.
-     When caller requests 8_000, backend must clamp to 4_096 to
-     avoid server 400 rejection. Regression guard for S07. *)
+  (* glm-5 on the glm provider has max_output_tokens = Some 128_000 in
+     models.toml. When caller requests 200_000, backend must clamp to 128_000
+     to avoid server 400 rejection. Regression guard for S07. *)
   let config =
     Provider_config.make
       ~kind:Provider_config.Glm
-      ~model_id:"glm-4-flash"
+      ~model_id:"glm-5"
       ~base_url:"https://api.z.ai/api/paas/v4"
-      ~max_tokens:8_000
+      ~max_tokens:200_000
       ()
   in
   let body = build_request ~config ~messages:[] () in
   let json = Yojson.Safe.from_string body in
   let open Yojson.Safe.Util in
-  json |> member "max_tokens" |> to_int = 4_096
+  json |> member "max_tokens" |> to_int = 128_000
 ;;
 
 let%test "max_tokens passed through when within capability cap" =
   let config =
     Provider_config.make
       ~kind:Provider_config.Glm
-      ~model_id:"glm-4-flash"
+      ~model_id:"glm-5"
       ~base_url:"https://api.z.ai/api/paas/v4"
       ~max_tokens:2_000
       ()
@@ -1413,7 +1413,7 @@ let%test "max_tokens passed through when within capability cap" =
 
 let%test "max_tokens omitted on caller None even when the catalog declares a cap" =
   (* #2517: the catalog cap is a validation ceiling, not a request
-     default. glm-4-flash declares max_output_tokens = Some 4_096, but a
+     default. glm-5 declares max_output_tokens = Some 128_000, but a
      caller that sends None wants the provider's own default policy — the
      field must be absent from the wire, not populated with the ceiling
      (on GLM the context window bounds input + reasoning + output jointly,
@@ -1421,7 +1421,7 @@ let%test "max_tokens omitted on caller None even when the catalog declares a cap
   let config =
     Provider_config.make
       ~kind:Provider_config.Glm
-      ~model_id:"glm-4-flash"
+      ~model_id:"glm-5"
       ~base_url:"https://api.z.ai/api/paas/v4"
       ()
   in

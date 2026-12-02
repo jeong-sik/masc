@@ -806,6 +806,19 @@ function decodeTurnRecordRow(raw: unknown): TurnRecordRow | null {
   }
 }
 
+export function decodeTurnRecordLookup(
+  raw: unknown, keeper: string, turnRef: string,
+): TurnRecordEntry | null {
+  if (!isRecord(raw) || !hasExactKeys(raw, ['keeper', 'turn_ref', 'count', 'skipped_rows', 'source', 'entries'])
+    || raw.keeper !== keeper || raw.turn_ref !== turnRef || raw.source !== 'turn_record'
+    || raw.count !== 1 || decodeNonNegativeSafeInteger(raw.skipped_rows) === null
+    || !Array.isArray(raw.entries) || raw.entries.length !== 1) return null
+  const row = decodeTurnRecordRow(raw.entries[0])
+  return row?.diff_vs_prev === null && row.record.keeper === keeper && row.record.turn_ref === turnRef
+    ? row.record
+    : null
+}
+
 function decodeMemoryOsDerivation(raw: unknown): MemoryOsDerivation | null {
   if (!isRecord(raw) || !hasExactKeys(raw, ['rule_id', 'premise_ids'])) return null
   const rule_id = decodeExactNonEmptyString(raw.rule_id)

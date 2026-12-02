@@ -4,10 +4,11 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  */
 
 import { html } from 'htm/preact'
+import { Fragment } from 'preact'
 import { lazy, Suspense } from 'preact/compat'
 import { isWaitingUnavailable } from './turn-context'
 import { KeeperTurnElapsed } from './turn-elapsed'
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { authSession } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, type Observed } from '../../core/resource-cache'
@@ -98,6 +99,15 @@ export function KeeperRoster(props: KeeperRosterProps) {
   const [mode, setMode] = useState<RosterMode>('companies')
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
+  const createButtonRef = useRef<HTMLButtonElement>(null)
+
+  const closeCreate = () => {
+    setCreateOpen(false)
+    const opener = createButtonRef.current
+    if (opener?.getClientRects().length === 0) {
+      opener.closest('.kp-root')?.querySelector<HTMLElement>('.kp-stage')?.focus({ preventScroll: true })
+    }
+  }
 
   useEffect(() => {
     if (adminLocked && createOpen) setCreateOpen(false)
@@ -118,6 +128,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
     : null
 
   return html`
+    <${Fragment}>
     <aside class="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
       <div class="kp-roster-head">
         <div class="kp-roster-top">
@@ -133,6 +144,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
           </h2>
           ${!adminLocked && html`
             <button
+              ref=${createButtonRef}
               type="button"
               class="btn-primary"
               onClick=${() => setCreateOpen(true)}
@@ -315,18 +327,19 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 }}
               />
             `}
+    </aside>
 
       ${!adminLocked && createOpen && html`
         <${Suspense} fallback=${null}>
           <${LazyCreateKeeperModal}
-            onClose=${() => setCreateOpen(false)}
+            onClose=${closeCreate}
             onCreated=${(name: string) => {
-              setCreateOpen(false)
+              closeCreate()
               props.onCreatedKeeper(name)
             }}
           />
         <//>
       `}
-    </aside>
+    <//>
   `
 }

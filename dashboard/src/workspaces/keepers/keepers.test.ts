@@ -638,6 +638,30 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(stage)
   })
 
+  it('keeps Keeper creation available and returns focus to details when the roster is hidden', async () => {
+    const keeper = makeRosterKeeper()
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
+      return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
+    }))
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const opener = view.getByRole('button', { name: '+ Create Keeper' })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = await view.findByRole('dialog', { name: '새 Keeper 생성' })
+    expect(dialog.closest('.kp-roster')).toBeNull()
+    expect(dialog.closest('[data-keeper-pane="detail"]')).not.toBeNull()
+    const name = within(dialog).getByRole('textbox', { name: 'Keeper Name (필수)' })
+    await waitFor(() => expect(document.activeElement).toBe(name))
+
+    // The mobile media query hides the opener while the dialog stays mounted.
+    vi.spyOn(opener, 'getClientRects').mockReturnValue(document.createElement('div').getClientRects())
+    vi.spyOn(opener, 'focus').mockImplementation(() => {})
+    fireEvent.keyDown(name, { key: 'Escape' })
+    await waitFor(() => expect(view.queryByRole('dialog', { name: '새 Keeper 생성' })).toBeNull())
+    expect(document.activeElement).toBe(view.getByRole('region', { name: 'Keeper 워크스페이스' }))
+  })
+
   it('retains the mounted Keeper chat and draft on a retryable roster refresh failure', async () => {
     const keeper = makeRosterKeeper()
     let status = 200
@@ -5294,11 +5318,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       entries,
     }
     const requestedEndpoints: string[] = []
+    let oldestOutsideWindow = false
+    let oldestRetained = true
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requestedEndpoints.push(url)
-      const json = (data: unknown) =>
-        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      const json = (data: unknown, status = 200) =>
+        new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) {
         return json({
           messages: [
@@ -5311,7 +5337,19 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         })
       }
       if (url.includes('/chat/operations')) return json(queuedOperations())
-      if (url.includes('/turn-records')) return json(canonicalTurns)
+      if (url.includes('/turn-records')) {
+        const exactTurnRef = new URL(url, 'http://localhost').searchParams.get('turn_ref')
+        if (exactTurnRef === 'trace-c#1') {
+          if (!oldestRetained) return json({ error: { message: 'Turn record absent' } }, 404)
+          return json({
+            keeper: keeper.name, turn_ref: exactTurnRef, source: 'turn_record',
+            count: 1, skipped_rows: 0, entries: [entries[2]],
+          })
+        }
+        return oldestOutsideWindow
+          ? json({ ...canonicalTurns, count: 2, entries: entries.slice(0, 2) })
+          : json(canonicalTurns)
+      }
       return json({ rows: [] })
     })
     vi.stubGlobal('fetch', mockFetch)
@@ -5325,13 +5363,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(pills[1]!.textContent?.trim()).toBe('Cache 60% · 턴')
     })
 
-    // Clicking non-latest Turn #1 pill opens Debug Companion directly on Context focused on #1 without firing wasted Trace reads
+    // The companion's later recent read no longer includes the exact turn named by the badge.
+    oldestOutsideWindow = true
     fireEvent.click(chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
     const contextTab = await chat.findByRole('tab', { name: 'Context' })
     await waitFor(() => {
       expect(contextTab.getAttribute('aria-selected')).toBe('true')
       expect(chat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
     })
+    expect(requestedEndpoints).toContain(`/api/v1/keepers/${encodeURIComponent(keeper.name)}/turn-records?turn_ref=trace-c%231`)
     expect(requestedEndpoints.some((u) => u.includes('/tool-calls') || u.includes('/raw-traces'))).toBe(false)
 
     // Closing and reopening via ⌘. opens the default Trace tab (not hijacked by stale focusTurn)
@@ -5353,12 +5393,20 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       authMethods: { google: false, github: false, dev_token: false },
       workspaceId: 'default',
     }
+    oldestOutsideWindow = false
     const workerChat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')).toHaveLength(2))
+    oldestOutsideWindow = true
     fireEvent.click(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
     await waitFor(() => {
       expect(workerChat.getByRole('tab', { name: 'Context' }).getAttribute('aria-selected')).toBe('true')
       expect(workerChat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
+    })
+    oldestRetained = false
+    fireEvent.click(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
+    await waitFor(() => {
+      expect(workerChat.container.textContent).toContain('선택한 턴 기록이 없습니다')
+      expect(workerChat.container.textContent).not.toContain('Prompt Cache (4-Segment) · #')
     })
     workerChat.unmount()
   })

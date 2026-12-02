@@ -16,3 +16,8 @@ let fs_write_mode_to_string = Keeper_tool_write_mode.to_string
 let valid_fs_write_mode_strings = Keeper_tool_write_mode.valid_strings
 
 let fs_guidance_text = Keeper_tool_filesystem_guidance.text
+
+let docker_path_of_confined ~keeper_name confined =
+  List.fold_left Filename.concat (Keeper_sandbox.container_root keeper_name)
+    (Keeper_alerting_path.confined_relative_components confined)
+;;

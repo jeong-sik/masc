@@ -632,8 +632,16 @@ let test_cwd_rejection_names_the_materialized_repos () =
   let error = Option.value (parse_string "error" raw) ~default:raw in
   let contains needle = String_util.contains_substring error needle in
   Alcotest.(check bool) "names the cwd vocabulary" true (contains "repos/masc");
-  Alcotest.(check bool) "still says why it failed" true
-    (contains "cwd_not_directory")
+  Alcotest.(check bool) "identifies the missing cwd as the Keeper supplied it" true
+    (String.starts_with ~prefix:"cwd_not_directory: workspace/yousleepwhen/masc (" error);
+  let file_cwd = "repos/masc/README.md" in
+  let refused_file =
+    handle_read_file ~turn_sandbox_factory:None ~config ~meta
+      ~args:(`Assoc [ "cwd", `String file_cwd; "path", `String "README.md" ])
+  in
+  Alcotest.(check (option string)) "identifies a file supplied as cwd"
+    (Some ("cwd_not_directory: " ^ file_cwd ^ " (path_is_file_not_directory)"))
+    (parse_string "error" refused_file)
 ;;
 
 let test_cwd_rejection_says_when_nothing_is_materialized () =

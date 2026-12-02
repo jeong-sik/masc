@@ -25,6 +25,7 @@ import {
   generateMemoryMermaid,
   shortMemoryId,
   toneForCategory,
+  type GraphBounds,
   type GraphClusterBox,
   type GraphEdgePath,
   type GraphNodeBox,
@@ -79,6 +80,7 @@ const CANVAS_OVERSCAN = 80
 const ATLAS_DETAIL_ZOOM = 0.58
 const ATLAS_COMPACT_WIDTH = 650
 const ATLAS_LABEL_MIN_ZOOM = 0.24
+const ATLAS_EDGE_LABEL_BASELINE = -5
 
 interface Pan { readonly x: number; readonly y: number }
 
@@ -153,6 +155,13 @@ function relationLabel(edge: GraphEdgePath): string {
     case 'activity_unconfirmed': return '관계 미확인'
     default: return edge.kind
   }
+}
+
+function atlasEdgeLabelBounds({ labelX, labelY }: GraphEdgePath, text: string): GraphBounds {
+  // Reserve space for 10.5px glyphs and the text halo in world coordinates.
+  const halfWidth = text.length * 6 + 3
+  const baseline = labelY + ATLAS_EDGE_LABEL_BASELINE
+  return { left: labelX - halfWidth, top: baseline - 14, right: labelX + halfWidth, bottom: baseline + 5 }
 }
 
 function splitNodeTitleLines(text: string, maxChars = 34): readonly [string, string] {
@@ -1642,6 +1651,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     ${!atlasOverview && visibleScene.edges.map((edge) => {
                       const isActive = selectedNode !== null && (edge.fromId === selectedNode.id || edge.toId === selectedNode.id)
                       const isDimmed = selectedNode !== null && !isActive
+                      const label = !isDependencyMap || isActive ? edge.label : ''
+                      const displayLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label
+                      const showLabel = displayLabel && (!isAtlas
+                        || !sceneIndex?.visibleNodes(atlasEdgeLabelBounds(edge, displayLabel)).length)
                       return html`
                         <g key=${edge.id} data-testid="mg-edge">
                           <path
@@ -1650,12 +1663,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                             stroke-dasharray=${edge.dashed ? '6 4' : undefined}
                             marker-end=${edge.kind === 'contradicts' ? undefined : `url(#mg-arrow-${prefix}-${edge.tone})`}
                           />
-                          ${edge.label && (!isDependencyMap || isActive) && html`
+                          ${showLabel && html`
                             <g transform=${`translate(${edge.labelX}, ${edge.labelY})`} opacity=${isDimmed ? 0.25 : 1}>
                               ${!isAtlas && html`<rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />`}
-                              <text x="0" y=${isAtlas ? -5 : 3} text-anchor="middle"
+                              <text x="0" y=${isAtlas ? ATLAS_EDGE_LABEL_BASELINE : 3} text-anchor="middle"
                                 class=${isAtlas ? 'mg-atlas-edge-label' : 'mg-edge-pill-text'}>
-                                ${edge.label.length > 14 ? `${edge.label.slice(0, 13)}…` : edge.label}
+                                ${displayLabel}
                               </text>
                             </g>
                           `}

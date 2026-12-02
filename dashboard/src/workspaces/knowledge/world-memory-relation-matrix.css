@@ -15,8 +15,7 @@
 
 .wm-matrix-heading p,
 .wm-matrix-key,
-.wm-matrix-conflicts,
-.wm-matrix-instruction {
+.wm-matrix-conflicts {
   margin: 0.45rem 0 0;
   color: var(--fg-2);
   font-size: 0.84rem;

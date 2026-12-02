@@ -932,7 +932,7 @@ describe('quota-scope-view', () => {
     expect(teamB.calls24h?.calls).toBe(3)
   })
 
-  it('excludes unmapped 24h metric rows instead of double-counting across sibling scopes of the same provider', () => {
+  it('excludes unmapped 24h metric rows and rows without scope labels instead of double-counting across sibling scopes of the same provider', () => {
     const runtimes: RuntimeResolution[] = [
       {
         id: 'openai.gpt5_a',
@@ -963,6 +963,7 @@ describe('quota-scope-view', () => {
         quota_scope: 'account:2',
       },
     ]
+    runtimes.push({ ...runtimes[0]!, id: 'openai.unscoped', quota_scope: undefined })
 
     const scopes: ProviderUsageScope[] = [
       makeScope({
@@ -988,7 +989,7 @@ describe('quota-scope-view', () => {
         state: 'ready',
         window_minutes: 1440,
         observed_at: NOW,
-        attributed_entries: 24,
+        attributed_entries: 29,
         unattributed_entries: 0,
         runtimes: [
           {
@@ -1031,6 +1032,13 @@ describe('quota-scope-view', () => {
             total_cost_usd: 5.0,
             p50_latency_ms: 600,
             p95_latency_ms: 1000,
+          },
+          {
+            runtime_id: 'openai.unscoped',
+            entry_count: 5,
+            success_count: 5,
+            error_count: 0,
+            total_cost_usd: 0.8,
           },
         ],
       },

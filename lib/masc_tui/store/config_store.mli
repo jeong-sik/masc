@@ -139,12 +139,6 @@ val apply_schema :
     ({!Wire_config.Hot_reload} for live-applied preferences;
     {!Wire_config.Restart_required} for startup-only [tui.opening]) and
     syncing live preference values. *)
-val apply_schema_meta :
-  target:Wire_config.config_target ->
-  (string * Wire_config.field_entity_meta) list ->
-  t ->
-  t
-
 val sync_live_tui_values :
   ?theme_preset:Theme.preset ->
   ?lang:Say.lang ->
@@ -189,8 +183,8 @@ val field_label : lang:Say.lang -> Wire_config.schema_field -> string
     [full_key]). *)
 
 val field_sub_group : t -> Wire_config.schema_field -> string option
-(** Sub-group identifier honoring server-supplied [sub_group] metadata first,
-    falling back to quote-aware {!Wire_config.field_sub_group}. *)
+(** A server-classified field keeps its declared sub-group, including [None].
+    Fields without server group metadata use {!Wire_config.field_sub_group}. *)
 
 val visible_fields : t -> Wire_config.schema_field list
 val keeper_visible_fields : ?lang:Say.lang -> t -> Wire_config.schema_field list

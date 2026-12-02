@@ -2100,6 +2100,9 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_config_schema target ->
+            (* One HTTP response is applied as one UI event: the schema body and
+               its per-field group metadata travel together in a single reply,
+               so a later response for the same target replaces both wholesale. *)
             let res =
               fetch_and_decode_get t ~path
                 ~decode:Wire_config.decode_config_schema_with_meta
@@ -2107,18 +2110,9 @@ let rec execute_get t ~epoch req =
             let reply =
               match res with
               | Ok (schema, meta) ->
-                  if meta <> [] then
-                    Ui_bus.publish_snapshot t.bus
-                      ~key:(Key_get (epoch, path ^ "#meta"))
-                      (Msg.Http_reply
-                         {
-                           epoch;
-                           reply =
-                             Msg.Reply_config_schema_meta
-                               { target = schema.target; meta };
-                         });
-                  Msg.Reply_config_schema { target; result = Ok schema }
-              | Error err -> Msg.Reply_config_schema { target; result = Error err }
+                  Msg.Reply_config_schema { target; meta; result = Ok schema }
+              | Error err ->
+                  Msg.Reply_config_schema { target; meta = []; result = Error err }
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_fusion_run_detail { run_id } ->

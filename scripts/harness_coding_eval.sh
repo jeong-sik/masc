@@ -791,7 +791,7 @@ run_one() {
       fi
     fi
     local message request_json
-    message="$(printf '%s\n\nWorkspace directory (relative to your working root): workspace\nRun the check inside that directory.' \
+    message="$(printf '%s\n\nThe case files are under workspace/ in your Keeper working root. For file tools, use workspace/<file> from the root. For shell commands, use cwd=workspace and filenames relative to it.' \
       "${prompt}")"
     if [[ "${finish_status}" == "ok" ]]; then
       if ! call_mcp_tool 4100 "masc_keeper_msg" \

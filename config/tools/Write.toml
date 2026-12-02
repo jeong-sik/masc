@@ -9,7 +9,7 @@ name = "file_path"
 type = "string"
 role = "path"
 required = true
-description = "Absolute or sandbox-relative file path. Parent directories are created as needed."
+description = "Absolute path or a path relative to the Keeper workspace root. Include the subdirectory when writing there. Write has no cwd argument and does not inherit the cwd of a previous tool call."
 
 [[params]]
 name = "content"

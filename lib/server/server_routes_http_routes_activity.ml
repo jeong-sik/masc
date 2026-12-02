@@ -232,7 +232,7 @@ let handle_schedule_write_request
       if ok then schedule_write_success_status schedule_tool else `Bad_request
     in
     respond_json_value_with_cors ~status request reqd
-      (activity_result_json ~ok ~message)
+      (activity_result_json_with_data ~ok ~message ~data:(Tool_result.data result))
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

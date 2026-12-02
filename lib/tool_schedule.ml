@@ -1135,15 +1135,15 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
        that switched the row to another delivery in between would otherwise
        have its key overwritten under a wait that already names it. *)
     let* delivery = plain (Schedule_payload_projection.delivery_of_payload payload) in
-    let expected_instance_id = match target with
-      | New_row _ -> None
+    let* expected_instance_id = match target with
+      | New_row _ -> Ok None
       | Stored_row { stored; _ } ->
-        (match watch, delivery with
-         | Some _, Schedule_supported_kinds.Keeper_wake_to_queue
-         | Some _, Schedule_supported_kinds.Keeper_wake_to_receipt
-         | None, Schedule_supported_kinds.Keeper_wake_to_receipt ->
-           Some stored.schedule_instance_id
-         | None, Schedule_supported_kinds.Keeper_wake_to_queue -> None)
+        let* observed = strict_string args "expected_schedule_instance_id" in
+        (match observed, watch, delivery with
+         | Some _, _, _ -> Ok observed
+         | None, Some _, _ | None, None, Schedule_supported_kinds.Keeper_wake_to_receipt ->
+           Ok (Some stored.schedule_instance_id)
+         | None, None, Schedule_supported_kinds.Keeper_wake_to_queue -> Ok None)
     in
     let* requested_at =
       let* given = strict_number args "requested_at_unix" in
@@ -1631,14 +1631,16 @@ let handle_cancel ~tool_name ~start_time ctx args =
     in
     let* () = refuse_other_actor ~actor:cancelled_by ~prefix:"cancelled_by" args in
     let* _stored = authorize_row_change ctx ~schedule_id in
+    let* expected_instance_id = strict_string args "expected_schedule_instance_id" in
     let* authority = mutation_authority ctx in
-    Ok (schedule_id, reason, cancelled_by, authority)
+    Ok (schedule_id, reason, cancelled_by, authority, expected_instance_id)
   in
   match result with
   | Error refusal -> refusal_result ~tool_name ~start_time refusal
-  | Ok (schedule_id, reason, cancelled_by, authority) ->
+  | Ok (schedule_id, reason, cancelled_by, authority, expected_instance_id) ->
     (match
        Schedule_service.cancel
+         ?expected_instance_id
          ctx.config
          ~authority
          ~schedule_id

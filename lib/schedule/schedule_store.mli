@@ -295,6 +295,7 @@ val update_request :
     {!Not_schedule_owner} and never learns the stored instance id. *)
 
 val cancel_request :
+  ?expected_instance_id:string ->
   Workspace_utils.config ->
   authority:mutation_authority ->
   schedule_id:string ->
@@ -312,7 +313,8 @@ val cancel_request :
     no schedule ledger change is written; earlier queue withdrawals remain
     durable. [Running] and terminal requests are
     [Transition_refused]. Current-row ownership is checked before the
-    withdrawal callback or any write; an unauthorized request has no effects. *)
+    withdrawal callback or any write; an unauthorized request has no effects.
+    If supplied, [expected_instance_id] also has to match before any withdrawal. *)
 
 val refresh_due :
   Workspace_utils.config ->
@@ -461,10 +463,13 @@ val cancel_matching :
     rejected, and before any schedule row turns [Cancelled]. *)
 
 val prune_completed :
+  ?selection:(string * string) ->
   Workspace_utils.config ->
   (state * int, store_error) result
 (** Deletes terminal schedule requests and wake-delivery records with no
-    remaining schedule. If neither changes, no ledger write is made. *)
+    remaining schedule. A [selection] restricts this to an exact terminal
+    [(schedule_id, schedule_instance_id)] and that schedule's wakes.
+    If neither changes, no ledger write is made. *)
 
 val append_note :
   Workspace_utils.config ->

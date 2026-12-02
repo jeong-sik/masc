@@ -905,6 +905,19 @@ let schedule_request_dashboard_json
     ; "scheduled_by", Schedule_domain.actor_to_yojson request.scheduled_by
     ; "requested_at", `Float request.requested_at
     ; "requested_at_iso", unix_iso_json request.requested_at
+    ; "created_at", (match request.created_at with None -> `Null | Some ts -> `Float ts)
+    ; "created_at_iso", unix_iso_option_json request.created_at
+    ; "edited_at", (match request.edited_at with None -> `Null | Some ts -> `Float ts)
+    ; "edited_at_iso", unix_iso_option_json request.edited_at
+    ; "cancelled_at_iso", unix_iso_option_json request.cancelled_at
+    ; ( "cancellation"
+      , match request.cancellation with
+        | None -> `Null
+        | Some cancellation ->
+          `Assoc
+            [ "cancelled_by", Schedule_domain.actor_to_yojson cancellation.cancelled_by
+            ; "reason", `String cancellation.reason
+            ] )
     ; "due_at", `Float request.due_at
     ; "due_at_iso", unix_iso_json request.due_at
     ; ( "next_due_at"
@@ -1576,9 +1589,18 @@ let scheduled_automation_exact_lookup_json config ~now ~schedule_id:raw_schedule
               ~schedule_id:request.schedule_id
           in
           let last_wake = List.nth_opt wakes 0 in
+          let prior_wakes =
+            List.concat_map
+              (fun schedule_instance_id ->
+                 Schedule_store.wakes_for_schedule_instance state ~schedule_instance_id ~schedule_id)
+              request.prior_instance_ids
+            |> List.stable_sort
+                 (fun (a : Schedule_domain.wake_record) (b : Schedule_domain.wake_record) ->
+                    Float.compare b.started_at a.started_at)
+          in
           let evidence_snapshot =
             schedule_evidence_snapshot ~config
-              ~additional_reaction_wakes:(List.map Option.some wakes) [ last_wake ]
+              ~additional_reaction_wakes:(List.map Option.some (wakes @ prior_wakes)) [ last_wake ]
           in
           let request_json =
             schedule_request_dashboard_json
@@ -1604,6 +1626,7 @@ let scheduled_automation_exact_lookup_json config ~now ~schedule_id:raw_schedule
             Found
             [ "request", request_json
             ; "wakes", `List (List.map wake_json wakes)
+            ; "prior_wakes", `List (List.map wake_json prior_wakes)
             ; "wake_count", `Int (List.length wakes)
             ; ( "wake_retention_per_schedule"
               , `Int Schedule_store.terminal_wakes_retained_per_schedule )

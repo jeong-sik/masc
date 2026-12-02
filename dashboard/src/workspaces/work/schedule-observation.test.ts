@@ -1,10 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
-import { decodeScheduleDetail, decodeSchedulesResponse, schedulePagePath } from './schedule-observation'
+import { decodeScheduleDetail, decodeSchedulesResponse, schedulePagePath, scheduleRunFailure } from './schedule-observation'
 
 describe('schedule observations', () => {
   const scheduleId = lookup.schedule_id
   const instanceId = lookup.request.schedule_instance_id
+
+  it('keeps earlier definitions separate and excludes cancelled deliveries from failures', () => {
+    const wake = lookup.wakes[0]!
+    const earlier = {
+      ...wake, schedule_instance_id: 'previous-instance', status: 'failed',
+      settlement_kind: 'cancelled_schedule', keeper_reaction_evidence: null,
+    }
+    const detail = decodeScheduleDetail({ ...lookup, prior_wakes: [earlier] }, scheduleId, instanceId)
+    expect(detail.request.createdAt).toBe('1970-01-01T00:01:41.000Z')
+    expect(detail.wakes).toHaveLength(1)
+    expect(detail.priorWakes).toHaveLength(1)
+    expect(scheduleRunFailure(detail.priorWakes[0]!)).toBeNull()
+    expect(() => decodeScheduleDetail({ ...lookup, prior_wakes: [{ ...earlier, schedule_id: 'other' }] },
+      scheduleId, instanceId)).toThrow('이전 회차의 예약 식별자가 일치하지 않습니다.')
+  })
 
   it('keeps each attempt attached to its own turn record', () => {
     const wake = lookup.wakes[0]!

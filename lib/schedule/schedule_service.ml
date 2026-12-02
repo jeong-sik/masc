@@ -121,17 +121,18 @@ let update
   |> map_store
 ;;
 
-let cancel config ~authority ~schedule_id ~cancelled_by ~reason ~withdraw_queued_wakes =
+let cancel ?expected_instance_id config ~authority ~schedule_id ~cancelled_by ~reason ~withdraw_queued_wakes =
   let* cancellation =
     Schedule_domain.make_cancellation ~cancelled_by ~reason
     |> Result.map_error (fun msg -> Invalid_request msg)
   in
-  Schedule_store.cancel_request config ~authority ~schedule_id ~cancellation ~withdraw_queued_wakes
+  Schedule_store.cancel_request ?expected_instance_id config ~authority ~schedule_id
+    ~cancellation ~withdraw_queued_wakes
   |> map_store
 ;;
 
-let prune config =
-  match Schedule_store.prune_completed config with
+let prune ?selection config =
+  match Schedule_store.prune_completed ?selection config with
   | Error err -> Error (Store_error err)
   | Ok (state, count) -> Ok (state, count)
 ;;

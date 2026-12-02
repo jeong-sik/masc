@@ -275,7 +275,7 @@ let store_error_to_string = function
     Printf.sprintf "schedule %s running attempt authority unavailable: %s" schedule_id reason
   | Stale_instance { schedule_id; expected; found } ->
     Printf.sprintf
-      "schedule %s is now instance %s; the update was built from instance %s"
+      "schedule %s is now instance %s; this action refers to instance %s"
       schedule_id
       found
       expected
@@ -1496,6 +1496,9 @@ let insert_request config ~runner_tick_sec (request : Schedule_domain.schedule_r
       let* () = validate_initial_request request in
       let* () = interval_fires_as_declared ~runner_tick_sec request in
       let* () = expiry_reaches_first_due ~runner_tick_sec request in
+      let request =
+        { request with created_at = Some (now ()); edited_at = None; prior_instance_ids = [] }
+      in
       let schedules = request :: state.schedules in
       let next_state =
         bump_state state ~schedules ~wakes:state.wakes
@@ -1532,6 +1535,14 @@ let changed_due_not_past ~now ~(current : schedule_request) (request : schedule_
 
 type timing_update = Replace_timing | Keep_timing | Keep_recurrence
 
+let check_expected_instance expected (request : schedule_request) =
+  match expected with
+  | Some expected when not (String.equal expected request.schedule_instance_id) ->
+    Error (Stale_instance
+      { schedule_id = request.schedule_id; expected; found = request.schedule_instance_id })
+  | Some _ | None -> Ok ()
+;;
+
 (* Only the locked row establishes who scheduled this id. For replacement
    ownership, the target comes from the proposed payload but the scheduler
    still comes from [current], never a stale request supplied by the caller. *)
@@ -1562,17 +1573,7 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
       let* () = authorize_mutation authority ~current ~target:request in
       (* After authorization, so a caller that may not change the row does not
          learn which instance it holds. *)
-      let* () =
-        match expected_instance_id with
-        | Some expected when not (String.equal expected current.schedule_instance_id) ->
-          Error
-            (Stale_instance
-               { schedule_id = request.schedule_id
-               ; expected
-               ; found = current.schedule_instance_id
-               })
-        | Some _ | None -> Ok ()
-      in
+      let* () = check_expected_instance expected_instance_id current in
       if Schedule_domain.modify_allowed current.status
       then (
         let request = { request with
@@ -1599,6 +1600,21 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
         let* () = changed_due_not_past ~now ~current request in
         let* () = interval_fires_as_declared ~runner_tick_sec request in
         let* () = expiry_reaches_first_due ~runner_tick_sec request in
+        let known_instances = current.schedule_instance_id :: current.prior_instance_ids in
+        let prior_instance_ids =
+          state.wakes
+          |> List.filter_map (fun (wake : wake_record) ->
+               if String.equal wake.schedule_id current.schedule_id
+                  && List.mem wake.schedule_instance_id known_instances
+               then Some wake.schedule_instance_id
+               else None)
+          |> List.sort_uniq String.compare
+        in
+        let request =
+          { request with created_at = current.created_at
+          ; edited_at = Some (Unix.gettimeofday ())
+          ; prior_instance_ids }
+        in
         let schedules = replace_schedule state.schedules request in
         let next_state = bump_state state ~schedules ~wakes:state.wakes in
         let* () = write_state config next_state in
@@ -1616,13 +1632,14 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
    A ledger write that fails after the withdrawal also leaves the
    row active; the withdrawn occurrence stays cancelled in the queue, with the
    queue's own cancellation receipt, and the next occurrence fires as due. *)
-let cancel_request config ~authority ~schedule_id ~cancellation ~withdraw_queued_wakes =
+let cancel_request ?expected_instance_id config ~authority ~schedule_id ~cancellation ~withdraw_queued_wakes =
   with_observed_mutation config (fun write_state ->
     let* state = load_for_mutation config in
     match find_schedule state ~schedule_id with
     | None -> Error Schedule_not_found
     | Some request ->
       let* () = authorize_mutation authority ~current:request ~target:request in
+      let* () = check_expected_instance expected_instance_id request in
       (match request.status with
        | Running | Succeeded | Failed | Cancelled | Expired ->
          Error (transition_refused state request ~attempted:Cancel_schedule)
@@ -2125,16 +2142,21 @@ let fail_due_candidate ?attempted_at config ~now ~(candidate : schedule_request)
         Ok updated)
 ;;
 
-let prune_completed config =
+let prune_completed ?selection config =
   with_observed_mutation config (fun write_state ->
     let* state = load_for_mutation config in
     let before_count = List.length state.schedules in
     let schedules =
       List.filter
         (fun (request : schedule_request) ->
-           match request.status with
-           | Scheduled | Due | Running -> true
-           | Succeeded | Failed | Cancelled | Expired -> false)
+           let selected =
+             match selection with
+             | None -> true
+             | Some (schedule_id, instance_id) ->
+               String.equal request.schedule_id schedule_id
+               && String.equal request.schedule_instance_id instance_id
+           in
+           not (selected && Schedule_domain.is_terminal request.status))
         state.schedules
     in
     let after_count = List.length schedules in
@@ -2148,7 +2170,10 @@ let prune_completed config =
     let wakes =
       List.filter
         (fun (wake : wake_record) ->
-           Schedule_id_set.mem wake.schedule_id remaining_ids)
+           match selection with
+           | None -> Schedule_id_set.mem wake.schedule_id remaining_ids
+           | Some (schedule_id, _) ->
+             pruned_count = 0 || not (String.equal wake.schedule_id schedule_id))
         state.wakes
     in
     if pruned_count = 0 && List.length wakes = List.length state.wakes

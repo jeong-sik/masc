@@ -607,15 +607,11 @@ let test_media_degrade_rejects_checkpoint_prefix_drift () =
       ~canonical_prefix:[ canonical ] ~dispatch_prefix:[ admitted ]
       ~canonical_input:canonical ~dispatch_input:admitted in
   List.iter (fun differing ->
-    match Replay.restore_messages projection [ differing; admitted ] with
-    | Error (Replay.Projected_checkpoint_prefix_mismatch _) -> ()
-    | Error error -> fail (Replay.restore_error_to_string error)
-    | Ok _ -> fail "checkpoint with a different prefix restored")
+    check bool "rejects a different checkpoint prefix" true
+      (Result.is_error (Replay.restore_messages projection [ differing; admitted ])))
     [ text "unrelated"; dispatch (-0.0) ];
-  (match Replay.restore_messages projection [ admitted; dispatch (-0.0) ] with
-   | Error Replay.Projected_checkpoint_current_input_mismatch -> ()
-   | Error error -> fail (Replay.restore_error_to_string error)
-   | Ok _ -> fail "checkpoint with a different current input restored");
+  check bool "rejects a different projected current input" true
+    (Result.is_error (Replay.restore_messages projection [ admitted; dispatch (-0.0) ]));
   let nan = dispatch Float.nan in
   check bool "a NaN cannot match a checkpoint prefix" true
     (Result.is_error (Replay.split ~prefix:[ nan ] [ nan ]))

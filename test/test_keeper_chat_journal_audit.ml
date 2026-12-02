@@ -326,6 +326,128 @@ let test_audit_reply_followed_by_settled_failure () =
     Alcotest.(check verdict) "reply text and accepted failure agree independently"
       Audit.Match (Audit.audit_operation ~base_dir ~keeper_name ~operation_id))
 
+let operation_id_of s =
+  match Masc.Keeper_owner.Chat_operation.Operation_id.of_string s with
+  | Ok id -> id
+  | Error detail -> Alcotest.fail detail
+
+let test_audit_batched_follower_interrupted_after_tools () =
+  let base_dir = temp_base_path "keeper-chat-audit-batch-follower" in
+  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+    let keeper_name = "batch-follower-keeper" in
+    let follower_op = "kmsg-follower-1" in
+    let leader_op = "kmsg-leader-1" in
+    let follower_key = delivery_key_of follower_op in
+    let leader_key = delivery_key_of leader_op in
+    let require = function Ok _ -> () | Error detail -> Alcotest.fail detail in
+    (* Both batch members persist their own accepted user and settled failure
+       rows; shared tool rows are written once under the batch execution leader
+       with no [turn_ref] when the turn ends before a reply. *)
+    require (Store.append_user_message_once ~base_dir ~keeper_name ~delivery_key:follower_key ~content:"follow" ());
+    require (Store.append_user_message_once ~base_dir ~keeper_name ~delivery_key:leader_key ~content:"lead" ());
+    require
+      (Store.append_tool_calls_once
+         ~base_dir
+         ~keeper_name
+         ~delivery_key:leader_key
+         ~tool_calls:
+           [ { Store.call_id = "tc-1"
+             ; execution_id = Some execution_id
+             ; call_name = "Execute"
+             ; args = "{}"
+             }
+           ]
+         ());
+    require
+      (Store.append_settled_failure_once
+         ~base_dir
+         ~keeper_name
+         ~delivery_key:leader_key
+         ~content:"Keeper request failed: the server restarted before this request finished."
+         ~route:(lazy Store.Row_route.none)
+         ());
+    let follower_events =
+      [ E.Run_started { run_id = "keeper-operation-run-" ^ follower_op; thread_id = "keeper:" ^ keeper_name }
+      ; E.Batch_bound { operation_id = operation_id_of follower_op; execution_id = operation_id_of leader_op }
+      ; E.Text_message_start { message_id = "keeper-operation-message-" ^ follower_op; role = E.Assistant }
+      ; E.Tool_result_ready { occurrence; tool_call_id = Some "tc-1"; execution_id; is_error = None }
+      ; E.Event_error { message = "the server restarted before this request finished." }
+      ]
+    in
+    write_journal ~base_dir ~keeper_name ~operation_id:follower_op follower_events;
+    (* Without the follower's own settled failure row, the batch leader's
+       failure row must NOT mask the missing follower terminal outcome. *)
+    Alcotest.(check verdict)
+      "leader terminal failure does not mask missing follower failure"
+      (Audit.Mismatch [ Audit.Terminal_outcome ])
+      (Audit.audit_operation ~base_dir ~keeper_name ~operation_id:follower_op);
+    require
+      (Store.append_settled_failure_once
+         ~base_dir
+         ~keeper_name
+         ~delivery_key:follower_key
+         ~content:"Keeper request failed: the server restarted before this request finished."
+         ~route:(lazy Store.Row_route.none)
+         ());
+    Alcotest.(check verdict)
+      "batched follower joins shared batch execution tool rows without Reply_details"
+      Audit.Match
+      (Audit.audit_operation ~base_dir ~keeper_name ~operation_id:follower_op))
+
+let test_audit_resumed_operation_native_tool_rows () =
+  let base_dir = temp_base_path "keeper-chat-audit-resumed-native" in
+  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+    let keeper_name = "resumed-keeper" in
+    let op_str = "kmsg-resumed-1" in
+    let op_req =
+      match Delivery.Request_id.of_string op_str with
+      | Ok id -> id
+      | Error detail -> Alcotest.fail detail
+    in
+    let cont_req =
+      match Delivery.Request_id.of_string "cont-sha-1" with
+      | Ok id -> id
+      | Error detail -> Alcotest.fail detail
+    in
+    let op_key = Delivery.Operation op_req in
+    let native_tool_key =
+      Delivery.Operation_native { operation_id = op_req; continuation_id = cont_req }
+    in
+    let require = function Ok _ -> () | Error detail -> Alcotest.fail detail in
+    require (Store.append_user_message_once ~base_dir ~keeper_name ~delivery_key:op_key ~content:"retry" ());
+    require
+      (Store.append_tool_calls_once
+         ~base_dir
+         ~keeper_name
+         ~delivery_key:native_tool_key
+         ~tool_calls:
+           [ { Store.call_id = "tc-1"
+             ; execution_id = Some execution_id
+             ; call_name = "Execute"
+             ; args = "{}"
+             }
+           ]
+         ());
+    require
+      (Store.append_settled_failure_once
+         ~base_dir
+         ~keeper_name
+         ~delivery_key:op_key
+         ~content:"Keeper request failed: resumed attempt failed"
+         ~route:(lazy Store.Row_route.none)
+         ());
+    let events =
+      [ E.Run_started { run_id = "run-resumed"; thread_id = "keeper:" ^ keeper_name }
+      ; E.Tool_result_ready { occurrence; tool_call_id = Some "tc-1"; execution_id; is_error = None }
+      ; E.Event_error { message = "resumed attempt failed" }
+      ]
+    in
+    write_journal ~base_dir ~keeper_name ~operation_id:op_str events;
+    Alcotest.(check verdict)
+      "resumed operation joins Operation_native tool rows without Reply_details"
+      Audit.Match
+      (Audit.audit_operation ~base_dir ~keeper_name ~operation_id:op_str))
+
 let test_audit_operation_missing_journal () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-missing" in
   Fun.protect
@@ -659,6 +781,14 @@ let () =
             test_audit_operation_match
         ; Alcotest.test_case "reply followed by settled failure remains consistent" `Quick
             test_audit_reply_followed_by_settled_failure
+        ; Alcotest.test_case
+            "batched follower joins shared batch execution tool rows without masking missing follower failure"
+            `Quick
+            test_audit_batched_follower_interrupted_after_tools
+        ; Alcotest.test_case
+            "resumed operation joins Operation_native tool rows without Reply_details"
+            `Quick
+            test_audit_resumed_operation_native_tool_rows
         ; Alcotest.test_case
             "missing journal is Journal_missing"
             `Quick

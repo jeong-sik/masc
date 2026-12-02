@@ -194,6 +194,12 @@ val read_recent :
   unit ->
   (Yojson.Safe.t list, read_error) result
 
+val latest_rows_by_keeper :
+  base_path:string -> (string -> (Yojson.Safe.t list, read_error) result)
+(** Advance the store once for a fleet observation. The returned reader selects
+    zero or one row for each Keeper from that same index, applying exactly the
+    refusal boundary of a single {!read_recent} with [n = 1]. *)
+
 val day_string_of_ts : float -> string
 
 type resolved_history =

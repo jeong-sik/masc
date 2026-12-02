@@ -136,6 +136,12 @@ val load_keeper_declaration_for_base_path :
     by that name too, refused under both. *)
 type keeper_profile_snapshot
 val read_keeper_profile_snapshot : base_path:string -> keeper_profile_snapshot
+
+module For_testing : sig
+  val read_keeper_profile_snapshot :
+    after_read:(string -> unit) -> base_path:string -> keeper_profile_snapshot
+end
+
 val snapshot_configured_keeper_names : keeper_profile_snapshot -> string list
 val snapshot_keeper_declaration :
   keeper_profile_snapshot -> string -> (keeper_declaration, keeper_toml_load_error) result

@@ -431,26 +431,38 @@ let test_a_read_sees_rows_appended_before_it () =
   let answered = Atomic.make 0 in
   Eio_main.run @@ fun env ->
   let domain_mgr = Eio.Stdenv.domain_mgr env in
+  let first_append, notify_append = Eio.Promise.create () in
+  let first_read, notify_read = Eio.Promise.create () in
+  let append () =
+    append_lines file [ row "alpha" ];
+    Atomic.set published !serial
+  in
   let write () =
-    for _ = 1 to appends do
-      append_lines file [ row "alpha" ];
-      Atomic.set published !serial
-    done;
+    append ();
+    Eio.Promise.resolve notify_append ();
+    (* Establish an interleaving even if the writer's domain is scheduled
+       long before the readers. The remaining appends race their reads. *)
+    Eio.Promise.await first_read;
+    for _ = 2 to appends do append () done;
     Atomic.set writing false
   in
+  let read_once () =
+    let before = Atomic.get published in
+    match Audit.read_recent ~base_path ~keeper_name:"alpha" ~n:1 () with
+    | Ok [ newest ] ->
+      Atomic.incr answered;
+      (match serial_of newest with
+       | Some serial when serial >= before -> ()
+       | Some _ | None -> Atomic.incr stale)
+    | Ok [] -> if before > 0 then Atomic.incr stale
+    | Ok (_ :: _ :: _) -> Atomic.incr stale
+    | Error _ -> ()
+  in
   let read () =
-    while Atomic.get writing do
-      let before = Atomic.get published in
-      match Audit.read_recent ~base_path ~keeper_name:"alpha" ~n:1 () with
-      | Ok [ newest ] ->
-        Atomic.incr answered;
-        (match serial_of newest with
-         | Some serial when serial >= before -> ()
-         | Some _ | None -> Atomic.incr stale)
-      | Ok [] -> if before > 0 then Atomic.incr stale
-      | Ok (_ :: _ :: _) -> Atomic.incr stale
-      | Error _ -> ()
-    done
+    Eio.Promise.await first_append;
+    read_once ();
+    ignore (Eio.Promise.try_resolve notify_read ());
+    while Atomic.get writing do read_once () done
   in
   Eio.Fiber.all
     ((fun () -> Eio.Domain_manager.run domain_mgr write)
@@ -808,6 +820,25 @@ let test_cancelled_run_and_run_after_wake_waiters () =
     | Error _, Error _ -> ()
 ;;
 
+let test_fleet_read_shares_one_store_observation () =
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  let path = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
+  let alpha = row "alpha" and beta = row "beta" in
+  append_lines path [alpha; "{"; beta];
+  let first = Audit.latest_rows_by_keeper ~base_path in
+  let refused = Audit.read_recent ~base_path ~keeper_name:"alpha" ~n:1 () in
+  check bool "unreadable older match" true (Result.is_error refused);
+  let latest = row "alpha" in
+  append_lines path [latest];
+  let next = Audit.latest_rows_by_keeper ~base_path in
+  check bool "first observation retains alpha's refusal" true (first "alpha" = refused);
+  check bool "beta's newer row precedes the refusal" true
+    (first "beta" = Ok [Yojson.Safe.from_string beta]);
+  check bool "new observation includes the append" true
+    (next "alpha" = Ok [Yojson.Safe.from_string latest])
+;;
+
 let test_bounds () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
@@ -852,6 +883,7 @@ let () =
             test_worker_arrival_with_running_and_queued_does_not_deadlock
         ; test_case "cancelled Run and Run_after wake waiters" `Quick
             test_cancelled_run_and_run_after_wake_waiters
+        ; test_case "one store observation per fleet" `Quick test_fleet_read_shares_one_store_observation
         ; test_case "bounds" `Quick test_bounds
         ] )
     ]

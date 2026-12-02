@@ -17,9 +17,6 @@ let conditions_to_json (c : conditions) =
   `Assoc
     [ "launch_pending", `Bool c.launch_pending
     ; "fiber_alive", `Bool c.fiber_alive
-    ; "heartbeat_healthy", `Bool c.heartbeat_healthy
-    ; "turn_healthy", `Bool c.turn_healthy
-    ; "context_handoff_needed", `Bool c.context_handoff_needed
     ; "operator_paused", `Bool c.operator_paused
     ; "stop_requested", `Bool c.stop_requested
     ; "restart_requested", `Bool c.restart_requested
@@ -30,22 +27,6 @@ let conditions_to_json (c : conditions) =
 let event_to_json (ev : event) : Yojson.Safe.t =
   let obj typ fields = `Assoc (("type", `String typ) :: fields) in
   match ev with
-  | Heartbeat_ok -> obj "heartbeat_ok" []
-  | Heartbeat_failed r ->
-    obj "heartbeat_failed" [ "consecutive", `Int r.consecutive ]
-  | Turn_succeeded -> obj "turn_succeeded" []
-  | Turn_failed r ->
-    obj "turn_failed" [ "consecutive", `Int r.consecutive ]
-  | Context_measured r ->
-    obj
-      "context_measured"
-      [ "context_ratio", `Float r.context_ratio
-      ; "message_count", `Int r.message_count
-      ; "token_count", `Int r.token_count
-      ; ( "context_actions"
-        , `Assoc
-            [ "handoff", `Bool r.context_actions.handoff ] )
-      ]
   | Operator_pause -> obj "operator_pause" []
   | Operator_resume -> obj "operator_resume" []
   | Stop_requested -> obj "stop_requested" []

@@ -5515,7 +5515,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         let mode_str =
           match Rbac.account_mode_of_session model.auth_session with
           | Some Rbac.Single_user ->
-              Say.resolve lang (Say.make ~ko:"단일 사용자" ~en:"single-user")
+              Say.resolve lang (Say.make ~ko:"호스트 로컬" ~en:"host local")
           | Some Rbac.Multi_account ->
               Say.resolve lang (Say.make ~ko:"다중 계정" ~en:"multi-account")
           | None ->

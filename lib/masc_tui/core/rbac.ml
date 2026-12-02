@@ -1110,8 +1110,8 @@ let deny_reason_say = function
         ~en:"Player role cannot access workspace views or mutations"
   | Single_user_only_in_multi_account ->
       Say.make
-        ~ko:"단일 사용자 서버 전용 기능입니다 (다중 계정 서버에서 미지원)"
-        ~en:"Available only on single-user servers (not served in multi-account mode)"
+        ~ko:"호스트 서버 런타임 전용 기능입니다 (계정 서버에서 미지원)"
+        ~en:"Available only on host runtime servers (not served on account servers)"
   | Multi_account_only_in_single_user ->
       Say.make
         ~ko:"다중 계정 서버 전용 경로입니다"
@@ -1119,7 +1119,7 @@ let deny_reason_say = function
 
 let auth_gate_title = function
   | Single_user_auth_required _ ->
-      Say.make ~ko:"단일 사용자 인증 필요" ~en:"Single-user Authentication Required"
+      Say.make ~ko:"호스트 운영자 인증 필요" ~en:"Host Operator Authentication Required"
   | Multi_account_signed_out _ ->
       Say.make ~ko:"다중 계정 로그인 필요" ~en:"Multi-account Sign-in Required"
   | Auth_unavailable _ ->
@@ -1305,12 +1305,12 @@ let capability_rows_of_session session =
   in
   [
     mk "can_read" ~ko:"워크스페이스 조회" ~en:"Workspace read" Workspace_read;
-    mk "can_write" ~ko:"단일 사용자 쓰기" ~en:"Single-user write"
+    mk "can_write" ~ko:"호스트 운영 쓰기" ~en:"Host operator write"
       Single_user_write;
     mk "can_admin" ~ko:"브리지 관리자" ~en:"Bridged admin" Bridged_token_admin;
     mk "can_token_read" ~ko:"토큰 상태 조회" ~en:"Token state read"
       Single_user_token_read;
-    mk "can_token_admin" ~ko:"단일 사용자 토큰 관리자" ~en:"Single-user token admin"
+    mk "can_token_admin" ~ko:"호스트 토큰 관리자" ~en:"Host token admin"
       Single_user_token_admin_only;
     mk "can_manage_own_provider" ~ko:"개인 프로바이더 관리"
       ~en:"Manage own provider" Own_provider_manage;
@@ -1333,6 +1333,6 @@ let short_deny_reason_say = function
   | Requires_worker_or_admin ->
       Say.make ~ko:"Worker/Admin 필요" ~en:"worker/admin required"
   | Single_user_only_in_multi_account ->
-      Say.make ~ko:"단일 사용자 전용" ~en:"single-user only"
+      Say.make ~ko:"호스트 전용" ~en:"host runtime only"
   | Multi_account_only_in_single_user ->
       Say.make ~ko:"다중 계정 전용" ~en:"multi-account only"

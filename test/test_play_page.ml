@@ -217,11 +217,10 @@ let hello_com = "\xb4\x09\xba\x11\x01\xcd\x21\xb4\x00\xcd\x16\x09\xc0\x74\xf8\xc
 
 let test_the_page_is_public_and_self_contained () =
   with_dir "play-page-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Eio_main.run (fun env ->
       Masc_test_deps.init_eio_clock env;
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun _fx ->
       let get () = dispatch_get ~state ~target:Server_auth.play_page_path ~token:None in
       let first = get () in
       check int "the page needs no bearer" 200 (status_of first);
@@ -261,17 +260,16 @@ let test_the_page_is_public_and_self_contained () =
         (contains ~sub:(Printf.sprintf "href=\"%s\"" Masc.Play_invite.agent_guide_path) body);
       let second_head, _ = split_response (get ()) in
       check bool "every response has its own nonce" true
-        (header "content-security-policy" second_head <> Some csp)))
+        (header "content-security-policy" second_head <> Some csp))))
 
 let public_base = "https://play.example"
 
 let test_the_guide_names_this_servers_doors () =
   with_dir "play-guide-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Eio_main.run (fun env ->
       Masc_test_deps.init_eio_clock env;
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun _fx ->
       let get () = dispatch_get ~state ~target:Masc.Play_invite.agent_guide_path ~token:None in
       Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" None (fun () ->
         let response = get () in
@@ -310,17 +308,16 @@ let test_the_guide_names_this_servers_doors () =
               (contains ~sub:(Printf.sprintf "`POST %s%s`" public_base path) body);
             check bool ("the arguments of " ^ schema.name) true
               (contains ~sub:(Yojson.Safe.pretty_to_string schema.input_schema) body))
-          Server_routes_http_routes_dos.moves)))
+          Server_routes_http_routes_dos.moves))))
 
 let test_the_guide_over_h2 () =
   with_dir "play-guide-h2-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Server_auth.publish_server_state state;
     Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
       Eio_main.run (fun env ->
         Masc_test_deps.init_eio_clock env;
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun _fx ->
         Eio.Switch.run (fun sw ->
           let trust_policy =
             match Server_request_authority.make_trust_policy
@@ -341,29 +338,28 @@ let test_the_guide_over_h2 () =
               (`Tcp (Eio.Net.Ipaddr.V4.loopback, 54321)) h2_reqd
           in
           let get target = exchange_h2 ~handler target in
-          Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "1") (fun () ->
-            Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" None (fun () ->
-              let reply = get Masc.Play_invite.agent_guide_path in
-              check int "H2 reports missing public address" 409 reply.h2_status;
-              let json = Yojson.Safe.from_string reply.h2_body in
-              check bool "H2 refusal code" true
-                (member "code" json = Some (`String "not_ready"));
-              check bool "H2 readable refusal" true
-                (member "error" json = Some (`String
-                  "MASC_HTTP_BASE_URL is not set, so there is no address to join at")));
-            Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some public_base) (fun () ->
-              let reply = get Masc.Play_invite.agent_guide_path in
-              check int "H2 guide is public even with strict auth" 200 reply.h2_status;
-              List.iter (fun (name, value) ->
-                check (option string) name (Some value) (H2.Headers.get reply.h2_headers name))
-                [ "content-type", "text/markdown; charset=utf-8"
-                ; "cache-control", "no-store"
-                ; "x-content-type-options", "nosniff" ];
-              (match Guide.guide ~base:public_base ~skills:(Guide.current_skills ()) with
-               | Ok expected -> check string "same rendered guide" expected reply.h2_body
-               | Error reason -> fail reason);
-              check int "guide suffix is not another public guide" 404
-                (get (Masc.Play_invite.agent_guide_path ^ "/x")).h2_status))))))
+          Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" None (fun () ->
+            let reply = get Masc.Play_invite.agent_guide_path in
+            check int "H2 reports missing public address" 409 reply.h2_status;
+            let json = Yojson.Safe.from_string reply.h2_body in
+            check bool "H2 refusal code" true
+              (member "code" json = Some (`String "not_ready"));
+            check bool "H2 readable refusal" true
+              (member "error" json = Some (`String
+                "MASC_HTTP_BASE_URL is not set, so there is no address to join at")));
+          Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some public_base) (fun () ->
+            let reply = get Masc.Play_invite.agent_guide_path in
+            check int "H2 guide is public even with strict auth" 200 reply.h2_status;
+            List.iter (fun (name, value) ->
+              check (option string) name (Some value) (H2.Headers.get reply.h2_headers name))
+              [ "content-type", "text/markdown; charset=utf-8"
+              ; "cache-control", "no-store"
+              ; "x-content-type-options", "nosniff" ];
+            (match Guide.guide ~base:public_base ~skills:(Guide.current_skills ()) with
+             | Ok expected -> check string "same rendered guide" expected reply.h2_body
+             | Error reason -> fail reason);
+            check int "guide suffix is not another public guide" 404
+              (get (Masc.Play_invite.agent_guide_path ^ "/x")).h2_status))))))
 
 let with_dos_worker ~env ~sw ~base_path f =
   let config = Masc.Workspace.default_config base_path in
@@ -406,7 +402,7 @@ let test_the_seat () =
       { Masc_domain.default_auth_config with enabled = true; require_token = true };
     let _operator = token_for base_path ~agent_name:"operator" ~role:Masc_domain.Admin in
     let _worker = token_for base_path ~agent_name:"codex" ~role:Masc_domain.Worker in
-    let player = token_for base_path ~agent_name:"minsu" ~role:Masc_domain.Player in
+    let _legacy_player = token_for base_path ~agent_name:"minsu" ~role:Masc_domain.Player in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     let programs = Filename.concat (Common.masc_dir_from_base_path ~base_path) "dos/programs" in
     Fs_compat.mkdir_p programs;
@@ -422,6 +418,11 @@ let test_the_seat () =
       Eio.Switch.run (fun sw ->
       Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
         ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+      let player =
+        Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"minsu"
+        |> Authz_credential_token.Player_credential.to_string
+      in
       Masc.Lane_addon_runtime.For_testing.reset ();
       let seat token = dispatch_get ~state ~target:Page.seat_path ~token in
       let participants token = dispatch_get ~state ~target:Page.participants_path ~token in
@@ -470,7 +471,7 @@ let test_the_seat () =
         check bool "worker inventory name identifies the pad" true
           (member "saves_name" answer = Some (`String "game.com"));
         detach ();
-        check int "detached worker cannot publish a seat" 503 (status_of (seat (Some player))))))))))
+        check int "detached worker cannot publish a seat" 503 (status_of (seat (Some player)))))))))))
 
 let test_expired_credentials_are_not_seats () =
   with_dir "play-seat-expiry-" (fun base_path ->
@@ -492,7 +493,7 @@ let test_explicit_departure_and_same_link_reconnect () =
   with_dir "play-participation-http-" (fun base_path ->
     Auth.save_auth_config base_path
       { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let token = token_for base_path ~agent_name:"minsu" ~role:Masc_domain.Player in
+    let _legacy_token = token_for base_path ~agent_name:"minsu" ~role:Masc_domain.Player in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Eio_main.run (fun env ->
       Masc_test_deps.init_eio_clock env;
@@ -501,6 +502,11 @@ let test_explicit_departure_and_same_link_reconnect () =
       Eio.Switch.run (fun sw ->
       Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
         ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+      let token =
+        Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"minsu"
+        |> Authz_credential_token.Player_credential.to_string
+      in
       Masc.Lane_addon_runtime.For_testing.reset ();
       (* The seat read comes from the attached DOS worker and is 503 without
          one (test_the_seat); attendance itself needs no worker. *)
@@ -522,7 +528,7 @@ let test_explicit_departure_and_same_link_reconnect () =
       let connected = read () in
       check bool "reconnect restores eligibility" true (member "participants" (roster ()) = Some (`List [`String "minsu"]));
       check bool "reconnect does not take a controller" true (member "controller" connected = Some `Null);
-      detach ()))))))
+      detach ())))))))
 
 let test_ineligible_participation_does_not_hide_active_seats () =
   with_dir "play-ineligible-participation-" (fun base_path ->
@@ -552,22 +558,26 @@ let test_ineligible_participation_does_not_hide_active_seats () =
 
 let test_observation_requires_a_scoped_bearer () =
   with_dir "play-observation-auth-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let token = token_for base_path ~agent_name:"minsu" ~role:Masc_domain.Player in
     (* This router fixture has no connection switch or clock. A correctly
        admitted Player reaches readiness, rather than the Admin observer gate. *)
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Eio_main.run (fun env ->
       Masc_test_deps.init_eio_clock env;
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+      let token =
+        Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"minsu"
+        |> Authz_credential_token.Player_credential.to_string
+      in
       let get suffix bearer = dispatch_get ~state ~target:(Events.path ^ suffix) ~token:bearer |> status_of in
       check int "anonymous observation is refused" 401 (get "?machine=dos" None);
       check int "an invalid bearer is refused" 401 (get "?machine=dos" (Some "invalid"));
       check int "a Player is admitted without generic observer authority" 503 (get "?machine=dos" (Some token));
+      check int "query token is rejected before route query check" 401
+        (get "?machine=dos&token=must-not-be-used" (Some token));
       List.iter (fun suffix -> check int suffix 400 (get suffix (Some token)))
         [ ""; "?machine=unknown"; "?machine=dos&machine=msx"
-        ; "?machine=dos&token=must-not-be-used"; "?machine=dos&scope=admin"
-        ; "?machine=dos&client_id=bad%20client" ]))
+        ; "?machine=dos&scope=admin"
+        ; "?machine=dos&client_id=bad%20client" ])))
 
 let test_observation_invalidates_only_its_public_read_models () =
   let changed fields = Events.change_of_payload ~machine:Machine_lane.Dos (`Assoc fields) in

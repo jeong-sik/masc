@@ -38,23 +38,16 @@ let with_gateway ?https_port ?(on_routes = fun _ -> ()) ?(with_runtime = fun ~en
     Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
       ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
       (fun () ->
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
         let state = Masc.Mcp_server.For_testing.create_state ~base_path in
         ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
-        Auth.save_auth_config base_path
-          { Masc_domain.default_auth_config with enabled = true; require_token = true };
         let player =
-          match Auth.create_token base_path ~agent_name:"guest" ~role:Masc_domain.Player with
-          | Ok (token, _) -> token
-          | Error error -> fail (Masc_domain.masc_error_to_string error)
+          Authz_credential_token.Player_credential.to_string fx.player_credential
         in
-        (* A Player holds only CanPlayMachine (#39707): strict Public_read
+        (* A Player holds only CanPlayMachine (D2): strict Public_read
            paths demand CanReadState, so positive read assertions use this
-           Worker token while Player assertions lock the designed refusal. *)
-        let reader =
-          match Auth.create_token base_path ~agent_name:"reader" ~role:Masc_domain.Worker with
-          | Ok (token, _) -> token
-          | Error error -> fail (Masc_domain.masc_error_to_string error)
-        in
+           Worker PAT while Player assertions lock the designed refusal. *)
+        let reader = Authz_credential_token.Pat.to_string fx.worker_pat in
         Server_auth.For_testing.restore_server_state (Some state);
         let trust_policy =
           match
@@ -83,7 +76,7 @@ let with_gateway ?https_port ?(on_routes = fun _ -> ()) ?(with_runtime = fun ~en
         Fun.protect ~finally:(fun () ->
           closing := true;
           Eio.Flow.shutdown client_flow `All) (fun () -> with_runtime ~env ~sw (fun () -> run ~player ~reader client));
-        Eio.Promise.await_exn server))
+        Eio.Promise.await_exn server)))
 
 let request_with_headers ?token ?(extra_headers = []) ?(scheme = "http")
     ?(authority = "localhost:8935") ~meth client path =
@@ -123,18 +116,6 @@ let status ?token ~meth client path = fst (request ?token ~meth client path)
 
 let production ~sw ~clock = Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock
 
-let strict value run =
-  Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" value run
-
-(* The three inputs strict auth is read from, pinned together: the health
-   route answers by posture, so a setting inherited from the shell must not
-   decide which body a test sees. *)
-let health_posture ~strict run =
-  Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT"
-    (Some (if strict then "true" else "false")) @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_HOST" (Some "127.0.0.1") @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some "http://127.0.0.1:8935") run
-
 (* The IDE LSP route is an HTTP/1.1 upgrade and RFC 8441 CONNECT is not
    offered, so HTTP/2 answers it 426. *)
 let test_upgrade_only_lsp_route_is_unavailable_on_h2 () =
@@ -143,20 +124,20 @@ let test_upgrade_only_lsp_route_is_unavailable_on_h2 () =
       check int "the upgrade-only LSP route is unavailable on h2" 426
         (status ~meth:`GET client "/api/v1/ide/lsp"))
 
-(* A route registered as [Public_read] asks for a credential under strict auth
-   on HTTP/2 as on HTTP/1.1. *)
+(* A route registered as [Public_read] asks for a credential under unified
+   Auth_gate RBAC on HTTP/2 as on HTTP/1.1. *)
 let test_public_read_follows_the_router () =
-  with_gateway ~make_routes:production (fun ~player:_ ~reader:_ client ->
-    strict None (fun () ->
-      check int "agent card, default config" 200
-        (status ~meth:`GET client "/.well-known/agent.json"));
-    strict (Some "1") (fun () ->
-      check int "agent card, strict config" 401
-        (status ~meth:`GET client "/.well-known/agent.json");
-      check int "agent-card.json, strict config" 401
-        (status ~meth:`GET client "/.well-known/agent-card.json");
-      check int "a route that is Always_public stays open" 200
-        (status ~meth:`GET client "/health")))
+  with_gateway ~make_routes:production (fun ~player ~reader client ->
+    check int "agent card requires a credential" 401
+      (status ~meth:`GET client "/.well-known/agent.json");
+    check int "agent-card.json requires a credential" 401
+      (status ~meth:`GET client "/.well-known/agent-card.json");
+    check int "agent card admits Worker reader" 200
+      (status ~token:reader ~meth:`GET client "/.well-known/agent.json");
+    check int "agent card denies Player" 403
+      (status ~token:player ~meth:`GET client "/.well-known/agent.json");
+    check int "a route that is Always_public stays open" 200
+      (status ~meth:`GET client "/health"))
 
 let test_token_permission_follows_the_router () =
   with_gateway ~make_routes:production (fun ~player ~reader:_ client ->
@@ -663,7 +644,6 @@ let test_a_cut_request_body_reaches_no_route () =
 
 let test_fusion_workspace_admission () =
   with_gateway ~make_routes:production (fun ~player ~reader client ->
-    strict None (fun () ->
       let state = match Server_auth.For_testing.snapshot_server_state () with
         | Some state -> state | None -> fail "fixture server has no workspace" in
       let config = Masc.Mcp_server.workspace_config state in
@@ -673,8 +653,7 @@ let test_fusion_workspace_admission () =
       let expected = [ "expected_base_path", [ base ]; "expected_masc_root", [ root ] ] in
       let foreign = [ "expected_base_path", [ base ^ "/foreign" ]; "expected_masc_root", [ root ] ] in
       let receipt = Masc.Workspace.read_precondition_admission_header in
-      (* Fusion runs are read through [Server_auth.with_board_access]
-         (#50387): a token needs CanReadState, which a Player lacks. *)
+      (* Fusion runs require CanReadState, which a Player lacks (D2). *)
       let read_as token path fields = request_with_headers ~token ~meth:`GET client (target path fields) in
       let read = read_as reader in
       Masc.Board.reset_global_for_test ();
@@ -707,7 +686,10 @@ let test_fusion_workspace_admission () =
       check bool "unbound list is not attested" false (List.mem receipt headers);
       let board = "/api/v1/board/" ^ Masc.Board.Post_id.to_string post.id ^ "?format=flat" in
       let board_target fields = Uri.with_query (Uri.of_string board) (("format", ["flat"]) :: fields) |> Uri.to_string in
-      let read_board fields = request_with_headers ~meth:`GET client (board_target fields) in
+      let read_board_anon fields = request_with_headers ~meth:`GET client (board_target fields) in
+      let read_board fields = request_with_headers ~token:reader ~meth:`GET client (board_target fields) in
+      let code, _, _ = read_board_anon expected in
+      check int "anonymous Board read requires authentication" 401 code;
       let code, headers, _ = read_board expected in
       check int "bound Board original is readable" 200 code;
       check bool "bound Board original attests workspace" true (List.mem receipt headers);
@@ -715,18 +697,14 @@ let test_fusion_workspace_admission () =
       check int "foreign Board original is refused before lookup" 409 code;
       check bool "foreign Board original has no receipt" false (List.mem receipt headers);
       let code, _, _ = read_as player board expected in
-      check int "optional reaction actor still rejects the Player token" 403 code;
+      check int "Player is denied on Board read" 403 code;
       let code, _, _ = read_as player board foreign in
-      check int "foreign workspace is refused before reaction auth, as on HTTP/1.1" 409 code;
-      strict (Some "1") (fun () ->
-        let code, _, _ = read_board expected in
-        check int "strict mode still requires authentication" 401 code)))
+      check int "Player is denied before workspace check on Board read" 403 code)
 
 
 let test_goal_tree_bound_read_bypasses_stale_cache () =
   let captured_routes = ref None in
-  with_gateway ~on_routes:(fun routes -> captured_routes := Some routes) ~make_routes:production (fun ~player ~reader:_ client ->
-    strict None (fun () ->
+  with_gateway ~on_routes:(fun routes -> captured_routes := Some routes) ~make_routes:production (fun ~player ~reader client ->
       let state = match Server_auth.For_testing.snapshot_server_state () with
         | Some state -> state | None -> fail "fixture server has no workspace" in
       let config = Masc.Mcp_server.workspace_config state in
@@ -734,7 +712,9 @@ let test_goal_tree_bound_read_bypasses_stale_cache () =
       let root = Unix.realpath (Masc.Workspace.masc_dir config) in
       let target base_path = Uri.with_query (Uri.of_string "/api/v1/dashboard/goals")
           [ "expected_base_path", [ base_path ]; "expected_masc_root", [ root ] ] |> Uri.to_string in
-      let code, headers, _ = request_with_headers ~token:player ~meth:`GET client "/api/v1/dashboard/goals" in
+      let code, _, _ = request_with_headers ~token:player ~meth:`GET client "/api/v1/dashboard/goals" in
+      check int "Player is denied on Goal tree" 403 code;
+      let code, headers, _ = request_with_headers ~token:reader ~meth:`GET client "/api/v1/dashboard/goals" in
       check int "unbound cache can be primed" 200 code;
       check bool "unbound read does not claim a direct observation" false
         (List.mem Masc.Server_utils.goal_tree_direct_read_header headers);
@@ -753,7 +733,7 @@ let test_goal_tree_bound_read_bypasses_stale_cache () =
             Masc.Http_server_eio.Router.dispatch routes (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))) in
         let request = Printf.sprintf
             "GET %s HTTP/1.0\r\nHost: localhost:8935\r\nAuthorization: Bearer %s\r\nIf-None-Match: *\r\n%s\r\n"
-            path player accept_encoding in
+            path reader accept_encoding in
         let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
         ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
         let rec drain () = match Httpun.Server_connection.next_write_operation conn with
@@ -802,7 +782,7 @@ let test_goal_tree_bound_read_bypasses_stale_cache () =
         (String_util.contains_substring h1_foreign " 409 "
          && not (String_util.contains_substring h1_foreign "x-masc-goal-tree-read: direct-v1")
          && not (String_util.contains_substring h1_foreign "content-encoding: zstd"));
-      let code, headers, body = request_with_headers ~token:player
+      let code, headers, body = request_with_headers ~token:reader
           ~extra_headers:[ "if-none-match", "*"; "origin", "http://localhost:8935" ]
           ~meth:`GET client (target base) in
       check int "bound read succeeds" 200 code;
@@ -817,25 +797,25 @@ let test_goal_tree_bound_read_bypasses_stale_cache () =
       let tree = Yojson.Safe.Util.(body |> Yojson.Safe.from_string |> member "tree" |> to_list) in
       check bool "bound response reads the committed Goal" true
         (List.exists (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string) = goal.id) tree);
-      let code, headers, compressed = request_with_headers ~token:player
+      let code, headers, compressed = request_with_headers ~token:reader
           ~extra_headers:[ "accept-encoding", "gzip" ] ~meth:`GET client (target base) in
       check int "compressed bound read succeeds" 200 code;
       check bool "H2 negotiates gzip" true (List.mem ("content-encoding", "gzip") headers);
       check bool "gzip body is smaller than the identity representation" true
         (String.length compressed < String.length body);
-      let code, headers, _ = request_with_headers ~token:player
+      let code, headers, _ = request_with_headers ~token:reader
           ~extra_headers:[ "accept-encoding", "zstd;q=0, *;q=1" ] ~meth:`GET client (target base) in
       check int "wildcard bound read succeeds" 200 code;
       check bool "H2 wildcard does not re-enable forbidden zstd" true
         (List.mem ("content-encoding", "gzip") headers && not (List.mem ("content-encoding", "zstd") headers));
       List.iter (fun extra_headers ->
-        let code, headers, _ = request_with_headers ~token:player ~extra_headers ~meth:`GET client (target base) in
+        let code, headers, _ = request_with_headers ~token:reader ~extra_headers ~meth:`GET client (target base) in
         check int "repeated-field bound read succeeds" 200 code;
         check bool "H2 combines repeated encoding fields" true
           (List.mem ("content-encoding", "gzip") headers && not (List.mem ("content-encoding", "zstd") headers)))
         [ [ "accept-encoding", "zstd;q=0"; "accept-encoding", "*;q=1" ];
           [ "accept-encoding", "*;q=1"; "accept-encoding", "zstd;q=0" ] ];
-      let code, headers, _ = request_with_headers ~token:player
+      let code, headers, _ = request_with_headers ~token:reader
           ~extra_headers:[ "accept-encoding", "zstd;q=0"; "accept-encoding", "*;q=1" ]
           ~meth:`GET client (target (base ^ "/foreign")) in
       check int "foreign workspace is refused" 409 code;
@@ -843,15 +823,14 @@ let test_goal_tree_bound_read_bypasses_stale_cache () =
         (List.mem Masc.Server_utils.goal_tree_direct_read_header headers);
       check bool "H2 refusal honors repeated encoding fields" false
         (List.mem ("content-encoding", "zstd") headers);
-      strict (Some "1") (fun () ->
-        let code, headers, _ = request_with_headers ~meth:`GET client (target base) in
-        check int "strict authentication is still required" 401 code;
-        check bool "authentication refusal has no direct-read receipt" false
-          (List.mem Masc.Server_utils.goal_tree_direct_read_header headers));
+      let code, headers, _ = request_with_headers ~meth:`GET client (target base) in
+      check int "authentication is required" 401 code;
+      check bool "authentication refusal has no direct-read receipt" false
+        (List.mem Masc.Server_utils.goal_tree_direct_read_header headers);
       let old_scope = Masc.Mcp_server.workspace_scope state in
       Masc.Mcp_server.set_workspace_config state config |> Result.get_ok;
       check bool "same-path replacement invalidates the captured scope" false
-        (Server_dashboard_http.goal_tree_scope_current state old_scope)))
+        (Server_dashboard_http.goal_tree_scope_current state old_scope))
 
 let test_bound_goal_timeout_answers_while_read_pool_is_busy () =
   let routes = ref None in
@@ -881,7 +860,7 @@ let test_bound_goal_timeout_answers_while_read_pool_is_busy () =
               Eio.Promise.resolve release_worker ();
               Eio.Promise.await_exn blocker)) run)))) in
   with_gateway ~on_routes:(fun value -> routes := Some value) ~with_runtime ~make_routes:production
-    (fun ~player ~reader:_ client -> strict None (fun () ->
+    (fun ~player:_ ~reader client ->
       let env, sw, clock = match !runtime with
         | Some runtime -> runtime | None -> fail "fixture runtime missing" in
       let routes = match !routes with Some routes -> routes | None -> fail "fixture routes missing" in
@@ -903,7 +882,7 @@ let test_bound_goal_timeout_answers_while_read_pool_is_busy () =
         after_expiry ();
         Eio.Promise.await_exn pending in
       let status, headers, _ = read_with_timeout (fun () ->
-        request_with_headers ~token:player
+        request_with_headers ~token:reader
           ~extra_headers:["accept-encoding", "zstd;q=0"; "accept-encoding", "*;q=1"] ~meth:`GET client target) in
       check int "H2 sends timeout before the worker is released" 504 status;
       check bool "H2 timeout uses the negotiated encoding" true
@@ -917,7 +896,7 @@ let test_bound_goal_timeout_answers_while_read_pool_is_busy () =
             Masc.Http_server_eio.Router.dispatch routes (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))) in
         let request = Printf.sprintf
           "GET %s HTTP/1.0\r\nHost: localhost:8935\r\nAuthorization: Bearer %s\r\nAccept-Encoding: zstd;q=0\r\nAccept-Encoding: *;q=1\r\n%s\r\n"
-          path player origin in
+          path reader origin in
         let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
         ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
         let rec drain () = match Httpun.Server_connection.next_write_operation conn with
@@ -947,7 +926,7 @@ let test_bound_goal_timeout_answers_while_read_pool_is_busy () =
          && not (String_util.contains_substring foreign "content-encoding: zstd"));
       let replace_scope () = Masc.Mcp_server.set_workspace_config state config |> Result.get_ok in
       let status, headers, _ = read_with_timeout ~after_expiry:replace_scope (fun () ->
-        request_with_headers ~token:player ~extra_headers:["accept-encoding", "zstd;q=0";
+        request_with_headers ~token:reader ~extra_headers:["accept-encoding", "zstd;q=0";
           "accept-encoding", "*;q=1"; "origin", "https://attacker.invalid"]
           ~meth:`GET client target) in
       check int "H2 refuses a scope changed during a read" 409 status;
@@ -965,31 +944,29 @@ let test_bound_goal_timeout_answers_while_read_pool_is_busy () =
       check bool "H1 changed-scope refusal honors repeated encoding fields" false
         (String_util.contains_substring h1 "content-encoding: zstd");
       check bool "H1 refusal does not reflect an untrusted origin" false
-        (String_util.contains_substring h1 "access-control-allow-origin:")))
+        (String_util.contains_substring h1 "access-control-allow-origin:"))
 
 (* The listener a health body names is the protocol the request came on.
    This exchange is HTTP/2, so the body says so; the table's handler once
    answered "http/1.1" for both protocols. *)
 let test_health_names_the_h2_listener () =
-  health_posture ~strict:false @@ fun () ->
-  with_gateway ~make_routes:production (fun ~player:_ ~reader:_ client ->
-    let code, body = request ~meth:`GET client "/health" in
+  with_gateway ~make_routes:production (fun ~player:_ ~reader client ->
+    let code, body = request ~token:reader ~meth:`GET client "/health" in
     check int "health answers" 200 code;
     check string "the body names h2" "h2"
       Yojson.Safe.Util.(
         Yojson.Safe.from_string body |> member "protocol" |> member "listener" |> to_string))
 
 (* HTTP/2 runs the same table, so the health route splits its requesters the
-   same way: without a credential under strict auth the public probe, a
-   verified reader the body that names the listener, and a credential that
-   may not read state its refusal. *)
+   same way: without a credential the public probe, a verified reader the
+   body that names the listener, and a credential that may not read state its
+   refusal. *)
 let test_health_over_h2_follows_the_same_split () =
-  health_posture ~strict:true @@ fun () ->
   with_gateway ~make_routes:production (fun ~player ~reader client ->
     let code, body = request ~meth:`GET client "/health" in
     check int "no credential is answered" 200 code;
     check (list string) "with the public probe and no other key"
-      [ "auth_methods"; "live"; "phase"; "ready"; "server"; "version" ]
+      [ "account_mode"; "auth_methods"; "server"; "version" ]
       (Yojson.Safe.from_string body |> Yojson.Safe.Util.keys |> List.sort String.compare);
     let code, body = request ~token:reader ~meth:`GET client "/health" in
     check int "a reader is answered" 200 code;
@@ -1005,7 +982,6 @@ let test_health_over_h2_follows_the_same_split () =
    the public probe nor the reader's body goes out with it.
    [test_server_runtime_bootstrap] reads the same over HTTP/1.1. *)
 let test_other_methods_carry_no_health_body () =
-  health_posture ~strict:true @@ fun () ->
   with_gateway ~make_routes:production (fun ~player:_ ~reader client ->
     let code, body = request ~meth:`OPTIONS client Server_health_paths.health in
     check int "OPTIONS is answered" 204 code;

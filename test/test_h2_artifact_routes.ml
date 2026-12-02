@@ -39,10 +39,6 @@ let rec remove_tree path = match (Unix.lstat path).Unix.st_kind with
     Unix.rmdir path
   | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
 
-let token base_path ~actor ~role = match Auth.create_token base_path ~agent_name:actor ~role with
-  | Ok (token, _) -> token
-  | Error error -> fail (Masc_domain.masc_error_to_string error)
-
 let with_gateway ?resources run =
   let base_path = Filename.temp_dir "h2-artifacts-" "" |> Unix.realpath in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -59,13 +55,18 @@ let with_gateway ?resources run =
         Eio.Switch.run (fun sw ->
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
             ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+              Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
                 let state = Masc.Mcp_server.For_testing.create_state ~base_path in
                 ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
-                Auth.save_auth_config base_path
-                  { Masc_domain.default_auth_config with enabled = true; require_token = true };
-                let worker = token base_path ~actor:"worker" ~role:Masc_domain.Worker in
-                let player = token base_path ~actor:"player" ~role:Masc_domain.Player in
-                let admin = token base_path ~actor:"admin" ~role:Masc_domain.Admin in
+                let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+                let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+                let admin =
+                  Masc_test_rbac_fixture.admin_headers
+                    ~origin:"http://localhost:8935"
+                    ~unsafe:true
+                    fx
+                in
+                let admin_actor = Masc_test_rbac_fixture.admin_actor fx in
                 Server_auth.publish_server_state state;
                 (match Masc.Server_startup_state.mark_state_ready () with
                  | Ok () -> () | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
@@ -92,10 +93,23 @@ let with_gateway ?resources run =
                   ~error_handler:(fun _ -> if not !closing then fail "H2 connection failed") client_flow in
                 let gateway = { client; router; state; authority; next_stream = 1 } in
                 Fun.protect ~finally:(fun () -> closing := true; Eio.Flow.shutdown client_flow `All) (fun () ->
-                  run ~base_path ~worker ~player ~admin gateway);
-                Eio.Promise.await_exn server)))))
+                  run ~base_path ~worker ~player ~admin ~admin_actor gateway);
+                Eio.Promise.await_exn server))))))
 
-let auth_headers = function None -> [] | Some token -> ["authorization", "Bearer " ^ token]
+let merge_auth_headers ~auth ~headers =
+  let has_origin =
+    List.exists
+      (fun (k, _) -> String.equal (String.lowercase_ascii k) "origin")
+      headers
+  in
+  let filtered_auth =
+    if has_origin
+    then List.filter (fun (k, _) -> not (String.equal (String.lowercase_ascii k) "origin")) auth
+    else auth
+  in
+  filtered_auth @ headers
+
+let invalid_auth = [ "authorization", "Bearer invalid" ]
 let split_h1 wire =
   let rec boundary at =
     if at + 4 > String.length wire then failf "no H1 response boundary: %S" wire
@@ -163,15 +177,15 @@ let h2_request gateway ~meth ~path ~headers ~body =
   H2.Body.Writer.flush writer (fun _ -> H2.Body.Writer.close writer);
   match Eio.Promise.await result with Ok reply -> reply | Error () -> fail "H2 stream failed"
 
-let request transport gateway ?token ?(headers = []) ?(meth = `GET) ?(body = "") path =
-  let headers = auth_headers token @ headers in
+let request transport gateway ?(auth = []) ?(headers = []) ?(meth = `GET) ?(body = "") path =
+  let headers = merge_auth_headers ~auth ~headers in
   match transport with
   | H1 -> h1_request gateway ~meth ~path ~headers ~body
   | H2 -> h2_request gateway ~meth ~path ~headers ~body
 
-let both gateway ?token ?headers ?meth ?body path =
-  request H1 gateway ?token ?headers ?meth ?body path,
-  request H2 gateway ?token ?headers ?meth ?body path
+let both gateway ?auth ?headers ?meth ?body path =
+  request H1 gateway ?auth ?headers ?meth ?body path,
+  request H2 gateway ?auth ?headers ?meth ?body path
 let pair_status label expected (h1, h2) =
   check_status (label ^ " H1") expected h1; check_status (label ^ " H2") expected h2
 let pair_code label expected (h1, h2) =
@@ -187,25 +201,25 @@ let checks = "/api/v1/published-artifact-checks"
 let shares = "/api/v1/published-artifact-shares"
 
 let test_schedule_workspace_read_h1_h2 () =
-  with_gateway (fun ~base_path ~worker:_ ~player:_ ~admin gateway ->
+  with_gateway (fun ~base_path ~worker:_ ~player:_ ~admin ~admin_actor:_ gateway ->
     let root = Filename.concat base_path ".masc" in
     let endpoint = "/api/v1/dashboard/scheduled-automation" in
     let query base root = "?expected_base_path=" ^ Uri.pct_encode base
       ^ "&expected_masc_root=" ^ Uri.pct_encode root in
-    let matched = both gateway ~token:admin (endpoint ^ query base_path root) in
+    let matched = both gateway ~auth:admin (endpoint ^ query base_path root) in
     pair_status "matching schedule workspace" 200 matched;
     List.iter (fun reply ->
       check (option string) "schedule read attests its workspace"
         (Some "matched-v1") (header "x-masc-workspace-read" reply))
       [fst matched; snd matched];
     pair_status "foreign schedule workspace" 409
-      (both gateway ~token:admin (endpoint ^ query "/foreign-workspace" root));
+      (both gateway ~auth:admin (endpoint ^ query "/foreign-workspace" root));
     pair_status "partial schedule workspace" 400
-      (both gateway ~token:admin
+      (both gateway ~auth:admin
          (endpoint ^ "?expected_base_path=" ^ Uri.pct_encode base_path)))
 
 let test_goal_planning_workspace_read_h1_h2 () =
-  with_gateway (fun ~base_path ~worker:_ ~player:_ ~admin gateway ->
+  with_gateway (fun ~base_path ~worker:_ ~player:_ ~admin ~admin_actor:_ gateway ->
     let config = Masc.Workspace.default_config base_path in
     let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config
       ~title:"Workspace-bound planning" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
@@ -214,7 +228,7 @@ let test_goal_planning_workspace_read_h1_h2 () =
     let endpoint = "/api/v1/dashboard/planning" in
     let query base root = "?expected_base_path=" ^ Uri.pct_encode base
       ^ "&expected_masc_root=" ^ Uri.pct_encode root in
-    let bound_h1, bound_h2 = both gateway ~token:admin (endpoint ^ query base_path root) in
+    let bound_h1, bound_h2 = both gateway ~auth:admin (endpoint ^ query base_path root) in
     pair_status "matching planning workspace" 200 (bound_h1, bound_h2);
     List.iter (fun reply ->
       let receipts = List.filter_map (fun (key, value) ->
@@ -226,36 +240,36 @@ let test_goal_planning_workspace_read_h1_h2 () =
         check bool "planning includes the workspace's Goal" true
           (List.exists (fun item -> member "id" item = `String goal.id) goals)
       | _ -> fail "planning response did not contain the Goal list") [bound_h1; bound_h2];
-    let unbound_h1, unbound_h2 = both gateway ~token:admin endpoint in
+    let unbound_h1, unbound_h2 = both gateway ~auth:admin endpoint in
     pair_status "unbound planning" 200 (unbound_h1, unbound_h2);
     List.iter (fun reply ->
       check (option string) "unbound read has no admission receipt" None
         (header "x-masc-workspace-read" reply)) [unbound_h1; unbound_h2];
-    let wrong = both gateway ~token:admin (endpoint ^ query base_path (root ^ "-other")) in
+    let wrong = both gateway ~auth:admin (endpoint ^ query base_path (root ^ "-other")) in
     pair_status "foreign planning workspace" 409 wrong;
     pair_code "foreign planning workspace" "workspace_precondition_failed" wrong;
-    let incomplete = both gateway ~token:admin
+    let incomplete = both gateway ~auth:admin
       (endpoint ^ "?expected_base_path=" ^ Uri.pct_encode base_path) in
     pair_status "partial planning workspace" 400 incomplete;
     pair_code "partial planning workspace" "invalid_workspace_precondition" incomplete;
-    let duplicate = both gateway ~token:admin
+    let duplicate = both gateway ~auth:admin
       (endpoint ^ query base_path root ^ "&expected_base_path=" ^ Uri.pct_encode base_path) in
     pair_status "duplicate planning workspace" 400 duplicate;
     pair_code "duplicate planning workspace" "invalid_workspace_precondition" duplicate)
 
 let test_goal_candle_access_and_fresh_read () =
-  with_gateway (fun ~base_path ~worker ~player:_ ~admin gateway ->
+  with_gateway (fun ~base_path ~worker ~player:_ ~admin ~admin_actor:_ gateway ->
     let root = Filename.concat base_path ".masc" in
     let path = "/api/v1/dashboard/goals/candle?goal_id=goal-1&expected_base_path="
       ^ Uri.pct_encode base_path ^ "&expected_masc_root=" ^ Uri.pct_encode root in
     pair_status "anonymous Candle" 401 (both gateway path);
-    pair_status "worker Candle" 403 (both gateway ~token:worker path);
+    pair_status "worker Candle" 403 (both gateway ~auth:worker path);
     pair_status "unbound Candle" 400
-      (both gateway ~token:admin "/api/v1/dashboard/goals/candle?goal_id=goal-1");
+      (both gateway ~auth:admin "/api/v1/dashboard/goals/candle?goal_id=goal-1");
     let wrong = "/api/v1/dashboard/goals/candle?goal_id=goal-1&expected_base_path="
       ^ Uri.pct_encode base_path ^ "&expected_masc_root=" ^ Uri.pct_encode (root ^ "-other") in
-    pair_status "wrong workspace Candle" 409 (both gateway ~token:admin wrong);
-    let first_h1, first_h2 = both gateway ~token:admin path in
+    pair_status "wrong workspace Candle" 409 (both gateway ~auth:admin wrong);
+    let first_h1, first_h2 = both gateway ~auth:admin path in
     List.iter (fun reply ->
       check_status "admin Candle" 200 reply;
       check (option string) "workspace admission receipt" (Some "matched-v1") (header "x-masc-workspace-read" reply);
@@ -272,7 +286,7 @@ let test_goal_candle_access_and_fresh_read () =
       (header "x-masc-execution-publication-epoch" first_h1) (header "x-masc-execution-publication-epoch" first_h2);
     let ledger = Filename.concat root "candle-ledger.jsonl" in
     Out_channel.with_open_bin ledger (fun channel -> Out_channel.output_string channel "{\"broken\":true}\n");
-    let after_h1, after_h2 = both gateway ~token:admin ~headers:["if-none-match", "*"] path in
+    let after_h1, after_h2 = both gateway ~auth:admin ~headers:["if-none-match", "*"] path in
     List.iter (fun reply ->
       check_status "fresh read after ledger corruption" 200 reply;
       check string "corrupt ledger is unavailable" "unavailable" (member "ledger" (json reply) |> field_string "state");
@@ -280,7 +294,7 @@ let test_goal_candle_access_and_fresh_read () =
       [after_h1; after_h2])
 
 let test_goal_confirmation_h1_h2 () =
-  with_gateway (fun ~base_path ~worker ~player ~admin gateway ->
+  with_gateway (fun ~base_path ~worker ~player ~admin ~admin_actor gateway ->
     (* The process may have its own Candle config outside this test workspace.
        An empty existing config directory makes this fixture deterministically Off. *)
     Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some base_path) @@ fun () ->
@@ -309,25 +323,25 @@ let test_goal_confirmation_h1_h2 () =
       ^ "&expected_base_path=" ^ Uri.pct_encode base_path
       ^ "&expected_masc_root=" ^ Uri.pct_encode root in
     let endpoint = "/api/v1/goals/confirmation" in
-    List.iter (fun (label, token, expected) ->
-      pair_status (label ^ " GET") expected (both gateway ?token path);
-      pair_status (label ^ " POST") expected (both gateway ?token ~meth:`POST ~body:"{}" endpoint))
-      ["anonymous", None, 401; "invalid token", Some "invalid", 401;
-       "worker", Some worker, 403; "player", Some player, 403];
+    List.iter (fun (label, auth, expected) ->
+      pair_status (label ^ " GET") expected (both gateway ~auth path);
+      pair_status (label ^ " POST") expected (both gateway ~auth ~meth:`POST ~body:"{}" endpoint))
+      ["anonymous", [], 401; "invalid token", invalid_auth, 401;
+       "worker", worker, 403; "player", player, 403];
     let wrong_workspace = "/api/v1/goals/confirmation?goal_id=" ^ Uri.pct_encode goal.id
       ^ "&expected_base_path=" ^ Uri.pct_encode base_path
       ^ "&expected_masc_root=" ^ Uri.pct_encode (root ^ "-other") in
-    pair_status "wrong workspace" 409 (both gateway ~token:admin wrong_workspace);
+    pair_status "wrong workspace" 409 (both gateway ~auth:admin wrong_workspace);
     pair_status "partial workspace" 400
-      (both gateway ~token:admin (endpoint ^ "?expected_base_path=" ^ Uri.pct_encode base_path));
-    pair_status "missing goal" 400 (both gateway ~token:admin endpoint);
+      (both gateway ~auth:admin (endpoint ^ "?expected_base_path=" ^ Uri.pct_encode base_path));
+    pair_status "missing goal" 400 (both gateway ~auth:admin endpoint);
     pair_status "unsupported method" 405 (both gateway ~meth:`PUT endpoint);
     List.iter (fun payload ->
-      let h1, h2 = both gateway ~token:admin ~meth:`POST ~body:payload endpoint in
+      let h1, h2 = both gateway ~auth:admin ~meth:`POST ~body:payload endpoint in
       pair_status "invalid confirmation body" 400 (h1, h2);
       check_json "same body refusal" (json h1) (json h2))
       ["{"; "{}"; "{\"goal_id\":\"x\",\"goal_id\":\"y\"}"];
-    let h1, h2 = both gateway ~token:admin ~headers:["origin", "http://localhost:8935"] path in
+    let h1, h2 = both gateway ~auth:admin ~headers:["origin", "http://localhost:8935"] path in
     pair_status "proof read" 200 (h1, h2);
     check_json "same proof on both transports" (json h1) (json h2);
     List.iter (fun reply ->
@@ -341,27 +355,27 @@ let test_goal_confirmation_h1_h2 () =
         (header "x-masc-runtime-instance-id" reply);
       check bool "proof has execution epoch" true
         (Option.is_some (header "x-masc-execution-publication-epoch" reply));
-      check string "proof is attributed to authenticated operator" "admin"
+      check string "proof is attributed to authenticated operator" admin_actor
         (field_string "inspection_operator_id" (json reply))) [h1; h2];
-    let conditional_h1, conditional_h2 = both gateway ~token:admin ~headers:["if-none-match", "*"] path in
+    let conditional_h1, conditional_h2 = both gateway ~auth:admin ~headers:["if-none-match", "*"] path in
     pair_status "confirmation always returns current proof" 200 (conditional_h1, conditional_h2);
     check_json "conditional H1 still returns the proof" (json h1) (json conditional_h1);
     check_json "conditional H2 still returns the proof" (json h2) (json conditional_h2);
     let foreign_headers = ["origin", "https://untrusted.example"] in
-    let foreign_h1, foreign_h2 = both gateway ~token:admin ~headers:foreign_headers path in
-    pair_status "foreign-origin proof response" 200 (foreign_h1, foreign_h2);
+    let foreign_h1, foreign_h2 = both gateway ~auth:admin ~headers:foreign_headers path in
+    pair_status "foreign-origin session proof refused" 403 (foreign_h1, foreign_h2);
     List.iter (fun reply ->
       check (option string) "foreign origin cannot read proof" None
         (header "access-control-allow-origin" reply);
       check (option string) "foreign origin is not granted credentials" None
         (header "access-control-allow-credentials" reply)) [foreign_h1; foreign_h2];
-    let rejected_h1, rejected_h2 = both gateway ~token:admin ~headers:foreign_headers
+    let rejected_h1, rejected_h2 = both gateway ~auth:admin ~headers:foreign_headers
       ~meth:`POST ~body:"{}" endpoint in
-    pair_status "foreign-origin confirmation refusal" 400 (rejected_h1, rejected_h2);
+    pair_status "foreign-origin confirmation refusal" 403 (rejected_h1, rejected_h2);
     List.iter (fun reply ->
       check (option string) "foreign origin cannot read refusal" None
         (header "access-control-allow-origin" reply)) [rejected_h1; rejected_h2];
-    let payload ?(operator = "admin") ?(workspace_root = root) ?(run = "transport-test-run")
+    let payload ?(operator = admin_actor) ?(workspace_root = root) ?(run = "transport-test-run")
         ?(instance = Masc.Build_identity.runtime_instance_id) () =
       body ["goal_id", `String goal.id; "criterion_revision", `String goal.criterion_revision;
         "request_id", `String request_id; "verification_run_id", `String run;
@@ -369,7 +383,7 @@ let test_goal_confirmation_h1_h2 () =
         "expected_runtime_instance_id", `String instance;
         "expected_workspace", `Assoc ["base_path", `String base_path; "masc_root", `String workspace_root]] in
     List.iter (fun (label, invalid) ->
-      let h1, h2 = both gateway ~token:admin ~meth:`POST ~body:invalid endpoint in
+      let h1, h2 = both gateway ~auth:admin ~meth:`POST ~body:invalid endpoint in
       pair_status label 400 (h1, h2);
       check_json (label ^ " same refusal") (json h1) (json h2))
       ["different operator", payload ~operator:"someone-else" ();
@@ -385,30 +399,30 @@ let test_goal_confirmation_h1_h2 () =
       | Ok () -> () | Error _ -> fail "could not select fixture workspace" in
     select memory;
     Fun.protect ~finally:(fun () -> select config) (fun () ->
-      let get_h1, get_h2 = both gateway ~token:admin path in
+      let get_h1, get_h2 = both gateway ~auth:admin path in
       pair_status "Memory proof GET" 503 (get_h1, get_h2);
       check_json "Memory GET has the same response" (json get_h1) (json get_h2);
-      let post_h1, post_h2 = both gateway ~token:admin ~meth:`POST ~body:(payload ()) endpoint in
+      let post_h1, post_h2 = both gateway ~auth:admin ~meth:`POST ~body:(payload ()) endpoint in
       pair_status "Memory proof POST" 503 (post_h1, post_h2);
       check_json "Memory POST has the same response" (json post_h1) (json post_h2);
       pair_status "Memory malformed POST remains 400" 400
-        (both gateway ~token:admin ~meth:`POST ~body:"{}" endpoint));
+        (both gateway ~auth:admin ~meth:`POST ~body:"{}" endpoint));
     check string "Memory confirmation leaves proof untouched" primary_before (Fs_compat.load_file primary);
     check string "Memory confirmation leaves Goal untouched" goal_before (Fs_compat.load_file goal_path);
-    let still_pending = request H2 gateway ~token:admin path in
+    let still_pending = request H2 gateway ~auth:admin path in
     check string "refusals did not confirm" "awaiting_confirmation"
       (member "goal" (json still_pending) |> field_string "phase");
     let allowed_origin = ["origin", "http://localhost:8935"] in
-    let first = request H2 gateway ~token:admin ~headers:allowed_origin ~meth:`POST ~body:(payload ()) endpoint in
+    let first = request H2 gateway ~auth:admin ~headers:allowed_origin ~meth:`POST ~body:(payload ()) endpoint in
     check_status "H2 confirmation" 200 first;
     check string "H2 completed the proof" "completed" (member "goal" (json first) |> field_string "phase");
-    let repeated = request H1 gateway ~token:admin ~headers:allowed_origin ~meth:`POST ~body:(payload ()) endpoint in
+    let repeated = request H1 gateway ~auth:admin ~headers:allowed_origin ~meth:`POST ~body:(payload ()) endpoint in
     check_status "H1 same proof retry" 200 repeated;
     List.iter (fun reply ->
       check (option string) "allowed origin survives deferred POST body" (Some "http://localhost:8935")
         (header "access-control-allow-origin" reply)) [first; repeated];
     check_json "retry keeps original confirmation over either transport" (json first) (json repeated);
-    let after_h1, after_h2 = both gateway ~token:admin path in
+    let after_h1, after_h2 = both gateway ~auth:admin path in
     check_json "both transports read same persisted completion" (json after_h1) (json after_h2);
     check string "persisted completion" "completed" (member "goal" (json after_h2) |> field_string "phase");
     Fs_compat.save_file (Goal_store.goals_path config) "unreadable primary";
@@ -418,72 +432,64 @@ let test_goal_confirmation_h1_h2 () =
       check_json (label ^ " same unavailable envelope") (json h1) (json h2);
       check string (label ^ " identifies Goal store") "goal_store_unavailable"
         (field_string "error_code" (json h2)))
-      ["unavailable read", both gateway ~token:admin path;
-       "unavailable write", both gateway ~token:admin ~meth:`POST ~body:(payload ()) endpoint])
+      ["unavailable read", both gateway ~auth:admin path;
+       "unavailable write", both gateway ~auth:admin ~meth:`POST ~body:(payload ()) endpoint])
 
-let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~player ~admin gateway ->
-  let created = request H2 gateway ~token:admin ~meth:`POST ~body:(publication_body "version one") list in
+let test_access_and_preconditions () = with_gateway (fun ~base_path:_ ~worker ~player ~admin ~admin_actor gateway ->
+  let created = request H2 gateway ~auth:admin ~meth:`POST ~body:(publication_body "version one") list in
   check_status "Admin publishes over H2" 201 created;
   let artifact = member "artifact" (json created) in
   let id = field_string "id" artifact in
   let digest = member "body" artifact |> member "_blob" |> field_string "sha256" in
-  check string "publication records token-bound actor" "admin" (field_string "author" artifact);
+  check string "publication records authenticated actor" admin_actor (field_string "author" artifact);
   let doc = list ^ "/" ^ id in
-  List.iter (fun (label, token, expected) ->
-    pair_status label expected (both gateway ?token list);
-    pair_status (label ^ " checks") expected (both gateway ?token checks))
-    ["Admin", Some admin, 200; "Worker", Some worker, 403; "Player", Some player, 403; "anonymous", None, 401; "invalid token", Some "invalid", 401];
-  List.iter (fun (label, token, expected) -> pair_status label expected (both gateway ?token doc))
-    ["private Admin", Some admin, 200; "private Worker", Some worker, 403; "private Player", Some player, 403;
-     "private anonymous", None, 401; "private invalid token", Some "invalid", 401];
-  let h1, h2 = both gateway ~token:admin doc in
+  List.iter (fun (label, auth, expected) ->
+    pair_status label expected (both gateway ~auth list);
+    pair_status (label ^ " checks") expected (both gateway ~auth checks))
+    ["Admin", admin, 200; "Worker", worker, 403; "Player", player, 403; "anonymous", [], 401; "invalid token", invalid_auth, 401];
+  List.iter (fun (label, auth, expected) -> pair_status label expected (both gateway ~auth doc))
+    ["private Admin", admin, 200; "private Worker", worker, 403; "private Player", player, 403;
+     "private anonymous", [], 401; "private invalid token", invalid_auth, 401];
+  let h1, h2 = both gateway ~auth:admin doc in
   check_json "same exact source and metadata over both transports" (json h1) (json h2);
   List.iter (fun reply -> check (option string) "private no-store" (Some "private, no-store") (header "cache-control" reply)) [h1; h2];
   let etag = match header "etag" h1 with Some value -> value | None -> fail "H1 omitted its JSON validator" in
   check (option string) "same JSON validator over H2" (Some etag) (header "etag" h2);
-  let cached_h1, cached_h2 = both gateway ~token:admin ~headers:["if-none-match", etag] doc in
+  let cached_h1, cached_h2 = both gateway ~auth:admin ~headers:["if-none-match", etag] doc in
   List.iter (fun reply ->
     check_status "matching validator returns 304" 304 reply;
     check string "304 contains no body" "" reply.body;
     check (option string) "304 retains validator" (Some etag) (header "etag" reply);
     check (option string) "304 remains private no-store" (Some "private, no-store") (header "cache-control" reply))
     [cached_h1; cached_h2];
-  (* A token is metered per agent: [Env_config.Rate_bucket.agent_burst]
-     requests at once, refilled over time. As one operator this case sends
-     more than that and was answered 429 whenever it ran fast enough. The
-     requests that are refused before they reach a store therefore go out as
-     two further Admins, so no operator reaches the burst however fast the
-     case runs. *)
-  let parser_admin = token base_path ~actor:"parser-admin" ~role:Masc_domain.Admin in
-  let refused_admin = token base_path ~actor:"refused-admin" ~role:Masc_domain.Admin in
   let write_paths = [list] in
   List.iter (fun path ->
-    List.iter (fun (label, token, expected) ->
-      pair_status (path ^ " " ^ label) expected (both gateway ?token ~meth:`POST ~body:"{}" path))
-      ["Admin reaches parser", Some parser_admin, 400; "Worker", Some worker, 403; "Player", Some player, 403;
-       "anonymous", None, 401; "invalid", Some "invalid", 401]) write_paths;
+    List.iter (fun (label, auth, expected) ->
+      pair_status (path ^ " " ^ label) expected (both gateway ~auth ~meth:`POST ~body:"{}" path))
+      ["Admin reaches parser", admin, 400; "Worker", worker, 403; "Player", player, 403;
+       "anonymous", [], 401; "invalid", invalid_auth, 401]) write_paths;
   List.iter (fun path ->
-    List.iter (fun (label, token, expected) ->
-      pair_status (path ^ " " ^ label) expected (both gateway ?token ~meth:`POST ~body:"{}" path))
-      ["Worker", Some worker, 403; "Player", Some player, 403;
-       "anonymous", None, 401; "Admin reaches parser", Some parser_admin, 400]) [checks; shares];
+    List.iter (fun (label, auth, expected) ->
+      pair_status (path ^ " " ^ label) expected (both gateway ~auth ~meth:`POST ~body:"{}" path))
+      ["Worker", worker, 403; "Player", player, 403;
+       "anonymous", [], 401; "Admin reaches parser", admin, 400]) [checks; shares];
   let expected = match Server_workspace_precondition.served_workspace () with
     | Some value -> value | None -> fail "workspace unavailable" in
   let h2_headers = ["x-masc-expected-base-path", expected.base_path; "x-masc-expected-masc-root", expected.masc_root] in
   let foreign_headers = ["x-masc-expected-base-path", "/foreign-workspace"; "x-masc-expected-masc-root", expected.masc_root] in
   let update = publication_body ~id ~revision:1 "foreign write must not commit" in
-  let blocked = both gateway ~token:admin ~meth:`POST ~headers:foreign_headers ~body:update list in
+  let blocked = both gateway ~auth:admin ~meth:`POST ~headers:foreign_headers ~body:update list in
   pair_status "header blocks write before dispatch" 409 blocked;
   pair_code "header workspace refusal" "workspace_precondition_failed" blocked;
-  let incomplete = both gateway ~token:admin ~meth:`POST
+  let incomplete = both gateway ~auth:admin ~meth:`POST
     ~headers:["x-masc-expected-base-path", expected.base_path] ~body:update list in
   pair_status "incomplete workspace headers" 400 incomplete;
   let encode = Uri.pct_encode ~component:`Query_value in
   let query base root = "?expected_base_path=" ^ encode base ^ "&expected_masc_root=" ^ encode root in
   let raw = "/api/v1/artifact-bytes/" ^ digest in
-  let raw_unbound = both gateway ~token:admin raw in
+  let raw_unbound = both gateway ~auth:admin raw in
   pair_status "unbound original bytes" 200 raw_unbound;
-  let raw_matched = both gateway ~token:admin (raw ^ query expected.base_path expected.masc_root) in
+  let raw_matched = both gateway ~auth:admin (raw ^ query expected.base_path expected.masc_root) in
   pair_status "workspace-bound original bytes" 200 raw_matched;
   List.iter (fun reply ->
     check string "workspace-bound original bytes are exact" "version one" reply.body;
@@ -492,34 +498,32 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
   List.iter (fun reply ->
     check (option string) "unbound bytes carry no workspace receipt" None
       (header "x-masc-workspace-read" reply)) [fst raw_unbound; snd raw_unbound];
-  let raw_foreign = both gateway ~token:admin (raw ^ query "/foreign-workspace" expected.masc_root) in
+  let raw_foreign = both gateway ~auth:admin (raw ^ query "/foreign-workspace" expected.masc_root) in
   pair_status "foreign workspace cannot read original bytes" 409 raw_foreign;
   List.iter (fun reply ->
     check bool "refusal excludes original bytes" false (String.equal reply.body "version one");
     check (option string) "refusal carries no workspace receipt" None
       (header "x-masc-workspace-read" reply)) [fst raw_foreign; snd raw_foreign];
   pair_status "incomplete original-byte workspace" 400
-    (both gateway ~token:admin (raw ^ "?expected_base_path=" ^ encode expected.base_path));
+    (both gateway ~auth:admin (raw ^ "?expected_base_path=" ^ encode expected.base_path));
   pair_status "original bytes still require Admin" 403
-    (both gateway ~token:worker (raw ^ query expected.base_path expected.masc_root));
-  let matched_h1, matched_h2 = both gateway ~token:admin (doc ^ query expected.base_path expected.masc_root) in
+    (both gateway ~auth:worker (raw ^ query expected.base_path expected.masc_root));
+  let matched_h1, matched_h2 = both gateway ~auth:admin (doc ^ query expected.base_path expected.masc_root) in
   List.iter (fun reply ->
     check_status "matching GET workspace" 200 reply;
     check (option string) "matching GET receipt" (Some "matched-v1") (header "x-masc-workspace-read" reply);
     check string "foreign write had no effect" "version one" (field_string "content" (json reply))) [matched_h1; matched_h2];
-  let matched_304_h1, matched_304_h2 = both gateway ~token:admin ~headers:["if-none-match", etag]
+  let matched_304_h1, matched_304_h2 = both gateway ~auth:admin ~headers:["if-none-match", etag]
     (doc ^ query expected.base_path expected.masc_root) in
   List.iter (fun reply ->
     check_status "matching workspace conditional GET" 304 reply;
     check (option string) "304 retains workspace admission receipt" (Some "matched-v1")
       (header "x-masc-workspace-read" reply)) [matched_304_h1; matched_304_h2];
-  let foreign_query = both gateway ~token:admin (doc ^ query "/foreign-workspace" expected.masc_root) in
+  let foreign_query = both gateway ~auth:admin (doc ^ query "/foreign-workspace" expected.masc_root) in
   pair_status "GET query blocks wrong workspace" 409 foreign_query;
   pair_code "GET workspace refusal" "workspace_precondition_failed" foreign_query;
-  (* This test executable starts with an unconfigured HTTP auth policy.
-     Install the same explicit loopback development Origin used by the
-     authority tests and restore that initial state even on failure. *)
   let dev_origin = "http://localhost:4173" in
+  let same_origin = "http://localhost:8935" in
   let dev_config = match Server_auth_config.resolve
       { allow_anonymous_mutations = None; loopback_dev_mutation_origins = Some dev_origin } with
     | Ok config -> config | Error error -> fail (Server_auth_config.resolve_error_to_string error) in
@@ -542,16 +546,16 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
     List.iter (fun reply ->
       check (option string) "untrusted preflight does not gain CORS admission" None
         (header "access-control-allow-origin" reply)) [denied_h1; denied_h2];
-    let bound_h1, bound_h2 = both gateway ~token:admin ~headers:["origin", dev_origin]
+    let bound_h1, bound_h2 = both gateway ~auth:admin ~headers:["origin", same_origin]
       (doc ^ query expected.base_path expected.masc_root) in
     List.iter (fun reply ->
-      check_status "allowed development Origin reads a bound document" 200 reply;
+      check_status "same-origin session reads a bound document" 200 reply;
       check bool "bound response exposes workspace admission" true
         (header_has_token "access-control-expose-headers" "x-masc-workspace-read" reply))
       [bound_h1; bound_h2];
     let check_ingress_refusal label ~status ~code ~retry_after headers =
       List.iter (fun (origin, allowed) ->
-        let replies = both gateway ~token:refused_admin ~meth:`POST ~body:update
+        let replies = both gateway ~auth:admin ~meth:`POST ~body:update
           ~headers:(("origin", origin) :: headers) list in
         pair_status label status replies;
         pair_code label code replies;
@@ -576,51 +580,50 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
       check_ingress_refusal "workspace admission while booting" ~status:503
         ~code:"server_booting" ~retry_after:(Some "1") h2_headers);
     List.iter (fun path ->
-      let h1, h2 = both gateway ~token:admin ~headers:["origin", dev_origin]
+      let h1, h2 = both gateway ~auth:admin ~headers:["origin", same_origin]
         (path ^ query "/foreign-workspace" expected.masc_root) in
-      pair_status "allowed development Origin receives workspace refusal" 409 (h1, h2);
+      pair_status "same-origin session receives workspace refusal" 409 (h1, h2);
       pair_code "same workspace refusal code" "workspace_precondition_failed" (h1, h2);
       List.iter (fun reply ->
-        check (option string) "409 preserves allowed development Origin" (Some dev_origin)
+        check (option string) "409 preserves same Origin" (Some same_origin)
           (header "access-control-allow-origin" reply);
         check (option string) "409 preserves allowed credentials" (Some "true")
           (header "access-control-allow-credentials" reply);
         check bool "409 varies by Origin" true (header_has_token "vary" "origin" reply)) [h1; h2])
       [doc; list; checks];
-    let h1, h2 = both gateway ~token:admin ~headers:["origin", "https://untrusted.example"]
+    let h1, h2 = both gateway ~auth:admin ~headers:["origin", "https://untrusted.example"]
       (doc ^ query "/foreign-workspace" expected.masc_root) in
-    pair_status "untrusted Origin still receives workspace refusal" 409 (h1, h2);
+    pair_status "untrusted cross-origin session is refused 403 before workspace check" 403 (h1, h2);
     List.iter (fun reply ->
-      check (option string) "409 does not reflect an untrusted Origin" None
-        (header "access-control-allow-origin" reply);
-      check bool "untrusted 409 varies by Origin" true (header_has_token "vary" "origin" reply)) [h1; h2]);
+      check (option string) "403 does not reflect an untrusted Origin" None
+        (header "access-control-allow-origin" reply)) [h1; h2]);
   List.iter (fun path ->
     pair_status "workspace query also guards catalog and check reads" 409
-      (both gateway ~token:admin (path ^ query "/foreign-workspace" expected.masc_root)))
+      (both gateway ~auth:admin (path ^ query "/foreign-workspace" expected.masc_root)))
     [list; checks];
-  let incomplete_query = both gateway ~token:admin (doc ^ "?expected_base_path=" ^ encode expected.base_path) in
+  let incomplete_query = both gateway ~auth:admin (doc ^ "?expected_base_path=" ^ encode expected.base_path) in
   pair_status "incomplete GET workspace query" 400 incomplete_query;
   let foreign_workspace = `Assoc ["base_path", `String "/foreign-workspace"; "masc_root", `String expected.masc_root] in
   let with_foreign body_text = match Yojson.Safe.from_string body_text with
     | `Assoc fields -> body (("expected_workspace", foreign_workspace) :: fields)
     | _ -> fail "expected test object" in
   List.iter (fun (path, text) ->
-    let rejected = both gateway ~token:refused_admin ~meth:`POST ~body:(with_foreign text) path in
+    let rejected = both gateway ~auth:admin ~meth:`POST ~body:(with_foreign text) path in
     pair_status "body workspace rejects mutation on both transports" 409 rejected;
     pair_code "body workspace rejection code" "workspace_precondition_failed" rejected)
     [list, update];
   let check_body = body ["id", `String id; "revision", `Int 1; "body_sha256", `String digest;
     "checked", `Bool true; "expected_change_id", `Null] in
-  let denied_check = request H2 gateway ~token:worker ~meth:`POST ~body:check_body checks in
+  let denied_check = request H2 gateway ~auth:worker ~meth:`POST ~body:check_body checks in
   check_status "Worker cannot change shared check" 403 denied_check;
   pair_status "foreign workspace cannot change shared check" 409
-    (both gateway ~token:admin ~meth:`POST ~headers:foreign_headers ~body:check_body checks);
-  let checks_before = request H2 gateway ~token:admin checks |> json |> member "checks" |> Yojson.Safe.Util.to_list in
+    (both gateway ~auth:admin ~meth:`POST ~headers:foreign_headers ~body:check_body checks);
+  let checks_before = request H2 gateway ~auth:admin checks |> json |> member "checks" |> Yojson.Safe.Util.to_list in
   check int "rejected check did not mutate inventory" 0 (List.length checks_before);
-  let set_check = request H2 gateway ~token:admin ~meth:`POST ~headers:h2_headers ~body:check_body checks in
+  let set_check = request H2 gateway ~auth:admin ~meth:`POST ~headers:h2_headers ~body:check_body checks in
   check_status "Admin may confirm exact revision" 200 set_check;
-  check string "authenticated check actor" "admin" (member "check" (json set_check) |> field_string "changed_by");
-  let h1, h2 = both gateway ~token:admin checks in
+  check string "authenticated check actor" admin_actor (member "check" (json set_check) |> field_string "changed_by");
+  let h1, h2 = both gateway ~auth:admin checks in
   check_json "same checked version over H1 and H2" (json h1) (json h2);
   let workspace = `Assoc ["base_path", `String expected.base_path; "masc_root", `String expected.masc_root] in
   let share_body = body ["id", `String id; "shared", `Bool true;
@@ -630,41 +633,40 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
   let foreign_share_body = match Yojson.Safe.from_string share_body with
     | `Assoc fields -> body (("expected_workspace", foreign_workspace) :: List.remove_assoc "expected_workspace" fields)
     | _ -> fail "expected share object" in
-  let foreign_share = both gateway ~token:admin ~meth:`POST ~body:foreign_share_body shares in
+  let foreign_share = both gateway ~auth:admin ~meth:`POST ~body:foreign_share_body shares in
   pair_status "foreign body workspace cannot enable sharing" 409 foreign_share;
   pair_code "foreign share body refusal" "workspace_precondition_failed" foreign_share;
   let legacy_share_body = body ["id", `String id; "shared", `Bool true] in
   pair_status "legacy sharing mutation has no version or workspace witness" 400
-    (both gateway ~token:admin ~meth:`POST ~body:legacy_share_body shares);
-  check_status "Worker cannot enable external sharing" 403 (request H2 gateway ~token:worker ~meth:`POST ~body:share_body shares);
+    (both gateway ~auth:admin ~meth:`POST ~body:legacy_share_body shares);
+  check_status "Worker cannot enable external sharing" 403 (request H2 gateway ~auth:worker ~meth:`POST ~body:share_body shares);
   pair_status "foreign workspace cannot enable sharing" 409
-    (both gateway ~token:admin ~meth:`POST ~headers:foreign_headers ~body:share_body shares);
+    (both gateway ~auth:admin ~meth:`POST ~headers:foreign_headers ~body:share_body shares);
   pair_status "rejected share leaves document private" 401 (both gateway doc);
-  let shared = request H2 gateway ~token:admin ~meth:`POST ~body:share_body shares in
+  let shared = request H2 gateway ~auth:admin ~meth:`POST ~body:share_body shares in
   check_status "Admin enables external sharing" 200 shared;
-  let replay_share = request H1 gateway ~token:admin ~meth:`POST ~body:share_body shares in
+  let replay_share = request H1 gateway ~auth:admin ~meth:`POST ~body:share_body shares in
   check_status "same sharing operation replays on H1" 200 replay_share;
   check_json "sharing receipt survives transport change" (json shared) (json replay_share);
   let conflict_body = match Yojson.Safe.from_string share_body with
     | `Assoc fields -> body (("operation_id", `String "019f0000-0000-7000-8000-000000000003") :: List.remove_assoc "operation_id" fields)
     | _ -> fail "expected share object" in
-  let conflict_h2 = request H2 gateway ~token:admin ~meth:`POST ~body:conflict_body shares in
+  let conflict_h2 = request H2 gateway ~auth:admin ~meth:`POST ~body:conflict_body shares in
   check_status "stale sharing version conflicts on H2" 409 conflict_h2;
-  let conflict_h1 = request H1 gateway ~token:admin ~meth:`POST ~body:conflict_body shares in
+  let conflict_h1 = request H1 gateway ~auth:admin ~meth:`POST ~body:conflict_body shares in
   check_status "same conflict operation replays on H1" 409 conflict_h1;
   check_json "conflict receipt survives transport change" (json conflict_h2) (json conflict_h1);
   pair_status "explicit shared link is public" 200 (both gateway doc);
-  let same_origin = "http://localhost:8935" in
   let origin_headers = ["origin", same_origin] in
-  let origin_publication = request H1 gateway ~token:admin ~headers:origin_headers ~meth:`POST
+  let origin_publication = request H1 gateway ~auth:admin ~headers:origin_headers ~meth:`POST
     ~body:(publication_body "origin split body") list in
   check_status "H1 split-body publication with Origin succeeds" 201 origin_publication;
   check (option string) "H1 delayed publication retains admitted Origin" (Some same_origin)
     (header "access-control-allow-origin" origin_publication);
   let origin_id = member "artifact" (json origin_publication) |> field_string "id" in
-  let origin_readback = request H2 gateway ~token:admin (list ^ "/" ^ origin_id) in
+  let origin_readback = request H2 gateway ~auth:admin (list ^ "/" ^ origin_id) in
   check string "H2 reads H1 split-body publication" "origin split body" (field_string "content" (json origin_readback));
-  let origin_share = request H1 gateway ~token:admin ~headers:origin_headers ~meth:`POST ~body:share_body shares in
+  let origin_share = request H1 gateway ~auth:admin ~headers:origin_headers ~meth:`POST ~body:share_body shares in
   check_status "H1 split-body share with Origin succeeds" 200 origin_share;
   check (option string) "H1 delayed share retains admitted Origin" (Some same_origin)
     (header "access-control-allow-origin" origin_share);
@@ -679,30 +681,30 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
     check (option string) "untrusted browser origin cannot read via CORS" None (header "access-control-allow-origin" reply);
     check bool "origin-sensitive response varies by origin" true (header_has_token "vary" "origin" reply))
     [refused_h1; refused_h2];
-  pair_status "Player credential is not anonymous" 403 (both gateway ~token:player doc);
-  pair_status "invalid credential is not anonymous" 401 (both gateway ~token:"invalid" doc);
+  pair_status "Player credential is not anonymous" 403 (both gateway ~auth:player doc);
+  pair_status "invalid credential is not anonymous" 401 (both gateway ~auth:invalid_auth doc);
   pair_status "external sharing never exposes catalog" 401 (both gateway list);
-  let revised = request H2 gateway ~token:admin ~meth:`POST ~headers:h2_headers
+  let revised = request H2 gateway ~auth:admin ~meth:`POST ~headers:h2_headers
     ~body:(publication_body ~id ~revision:1 "version two") list in
   check_status "Admin publishes next revision" 201 revised;
   check int "version increment" 2 (member "artifact" (json revised) |> field_int "revision");
-  let h1, h2 = both gateway ~token:admin doc in
+  let h1, h2 = both gateway ~auth:admin doc in
   check_json "same latest version over H1 and H2" (json h1) (json h2);
   check string "read back exact published source" "version two" (field_string "content" (json h2));
-  let stale = both gateway ~token:admin ~meth:`POST ~body:(publication_body ~id ~revision:1 "stale") list in
+  let stale = both gateway ~auth:admin ~meth:`POST ~body:(publication_body ~id ~revision:1 "stale") list in
   pair_status "stale CAS rejected" 409 stale;
   pair_code "stale CAS code" "artifact_revision_conflict" stale;
   let large_source = String.make (2 * 65535 + 17) 'q' in
-  let large = request H2 gateway ~token:admin ~meth:`POST
+  let large = request H2 gateway ~auth:admin ~meth:`POST
     ~body:(publication_body ~id ~revision:2 large_source) list in
   check_status "body larger than initial H2 window publishes completely" 201 large;
-  let h1, h2 = both gateway ~token:admin doc in
+  let h1, h2 = both gateway ~auth:admin doc in
   check string "H1 reads every posted byte" large_source (field_string "content" (json h1));
   check string "H2 reads every posted byte" large_source (field_string "content" (json h2));
   let oversize = String.make (Http.Request.max_body_bytes + 1) 'x' in
-  let rejected = both gateway ~token:admin ~meth:`POST ~body:oversize list in
+  let rejected = both gateway ~auth:admin ~meth:`POST ~body:oversize list in
   pair_status "oversize body rejected by both transports" 413 rejected;
-  let h1, h2 = both gateway ~token:admin doc in
+  let h1, h2 = both gateway ~auth:admin doc in
   check string "oversize request did not mutate H1 readback" large_source (field_string "content" (json h1));
   check string "oversize request did not mutate H2 readback" large_source (field_string "content" (json h2)))
 
@@ -712,21 +714,21 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
    not draw on that capacity. *)
 let test_write_commits_before_response_capacity_refusal () =
   let resources = Masc.Http_h2_response_ledger.create ~max_pending_bytes:1 in
-  with_gateway ~resources (fun ~base_path:_ ~worker:_ ~player:_ ~admin gateway ->
+  with_gateway ~resources (fun ~base_path:_ ~worker:_ ~player:_ ~admin ~admin_actor:_ gateway ->
     let source = String.make (32 * 1024) 's' in
-    let created = request H1 gateway ~token:admin ~meth:`POST ~body:(publication_body source) list in
+    let created = request H1 gateway ~auth:admin ~meth:`POST ~body:(publication_body source) list in
     check_status "setup publishes without using H2 response budget" 201 created;
     let id = member "artifact" (json created) |> field_string "id" in
-    let limited = request H2 gateway ~token:admin (list ^ "/" ^ id) in
+    let limited = request H2 gateway ~auth:admin (list ^ "/" ^ id) in
     check_status "oversized ordinary response is an explicit refusal" 503 limited;
     check string "capacity refusal is not a short successful document" "" limited.body;
-    let unchanged = request H1 gateway ~token:admin (list ^ "/" ^ id) in
+    let unchanged = request H1 gateway ~auth:admin (list ^ "/" ^ id) in
     check string "capacity refusal leaves the publication intact" source (field_string "content" (json unchanged));
-    let uncertain = request H2 gateway ~token:admin ~meth:`POST
+    let uncertain = request H2 gateway ~auth:admin ~meth:`POST
       ~body:(publication_body ~id ~revision:1 "committed before response capacity failed") list in
     check_status "response capacity may fail after publication commits" 503 uncertain;
     check string "post-commit 503 does not invent a receipt" "" uncertain.body;
-    let recovered = request H1 gateway ~token:admin (list ^ "/" ^ id) in
+    let recovered = request H1 gateway ~auth:admin (list ^ "/" ^ id) in
     check_status "H1 can recover publication after H2 503" 200 recovered;
     check int "publication committed despite H2 503" 2 (member "artifact" (json recovered) |> field_int "revision");
     check string "readback recovers exact committed content" "committed before response capacity failed"
@@ -739,12 +741,12 @@ let test_write_commits_before_response_capacity_refusal () =
       "operation_id", `String "019f0000-0000-7000-8000-000000000002"; "expected_version", `Int 0;
       "expected_artifact_revision", `Int 2; "expected_artifact_sha256", `String digest;
       "expected_workspace", `Assoc ["base_path", `String expected.base_path; "masc_root", `String expected.masc_root]] in
-    let uncertain_share = request H2 gateway ~token:admin ~meth:`POST ~body:share_body shares in
+    let uncertain_share = request H2 gateway ~auth:admin ~meth:`POST ~body:share_body shares in
     check_status "sharing may commit before H2 capacity refusal" 503 uncertain_share;
-    let recovered_share = request H1 gateway ~token:admin ~meth:`POST ~body:share_body shares in
+    let recovered_share = request H1 gateway ~auth:admin ~meth:`POST ~body:share_body shares in
     check_status "identical H1 operation recovers sharing receipt" 200 recovered_share;
     check string "recovered sharing operation was applied" "applied" (member "receipt" (json recovered_share) |> field_string "outcome");
-    let replay_share = request H1 gateway ~token:admin ~meth:`POST ~body:share_body shares in
+    let replay_share = request H1 gateway ~auth:admin ~meth:`POST ~body:share_body shares in
     check_json "share replay preserves receipt" (json recovered_share) (json replay_share))
 
 let () =

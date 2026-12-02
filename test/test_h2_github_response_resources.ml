@@ -28,7 +28,7 @@ let rec remove_tree path =
   | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
     Unix.unlink path
 
-let request ~meth ~token client path =
+let request ~meth ~auth_headers client path =
   let headers, publish_headers = Eio.Promise.create () in
   let finished, finish = Eio.Promise.create () in
   let stream_error, publish_error = Eio.Promise.create () in
@@ -39,9 +39,7 @@ let request ~meth ~token client path =
   let writer = H2_eio.Client.request client ~flush_headers_immediately:true
     (H2.Request.create ~scheme:"http" meth path
        ~headers:(H2.Headers.of_list
-         [ ":authority", "localhost:8935"
-         ; "authorization", "Bearer " ^ token
-         ]))
+         ((":authority", "localhost:8935") :: auth_headers)))
     ~error_handler:(fun error ->
       (* Aborted EOF can settle [finished] before the typed stream reset is
          delivered. Retain both independently, as the actual client does. *)
@@ -126,12 +124,15 @@ let with_gateway capacity run =
                 | One_byte_short -> frame_bytes - 1
               in
               let resources = Resources.create ~max_pending_bytes in
-              Auth.save_auth_config base_path
-                {Masc_domain.default_auth_config with enabled=true; require_token=true};
-              let token = match Auth.create_token base_path ~agent_name:"operator"
-                  ~role:Masc_domain.Admin with
-                | Ok (token, _) -> token
-                | Error error -> fail (Masc_domain.masc_error_to_string error)
+              Masc_test_rbac_fixture.with_fixture
+                ~base_path
+                ~operator_keepers:[ keeper_name ]
+                (fun fx ->
+              let auth_headers =
+                Masc_test_rbac_fixture.admin_headers
+                  ~origin:"http://localhost:8935"
+                  ~unsafe:true
+                  fx
               in
               Server_auth.For_testing.restore_server_state (Some state);
               let trust_policy = Server_request_authority.make_trust_policy
@@ -176,18 +177,18 @@ let with_gateway capacity run =
                   closing := true;
                   Eio.Flow.shutdown client_flow `All)
                 (fun () ->
-                  run ~client ~token ~keeper_name ~expected_event ~resources ~streams
+                  run ~client ~auth_headers ~keeper_name ~expected_event ~resources ~streams
                     ~login_closed ~sibling_closed;
                   check int "gateway contains the adapter failure" 0 (List.length !escaped);
                   check int "connection has no error" 0 !connection_errors;
                   check bool "invalid config entry stays untouched" true
                     ((Unix.lstat blocked_path).Unix.st_kind = Unix.S_REG));
-              Eio.Promise.await_exn server)))))
+              Eio.Promise.await_exn server))))))
 
 let test_login_error_event capacity =
-  with_gateway capacity (fun ~client ~token ~keeper_name ~expected_event ~resources ~streams
+  with_gateway capacity (fun ~client ~auth_headers ~keeper_name ~expected_event ~resources ~streams
       ~login_closed ~sibling_closed ->
-    let login = request ~meth:`POST ~token client
+    let login = request ~meth:`POST ~auth_headers client
       ("/api/v1/keepers/" ^ keeper_name ^ "/github-login") in
     let response = Eio.Promise.await login.headers in
     check int "actual GitHub route opened the stream" 200
@@ -218,7 +219,7 @@ let test_login_error_event capacity =
     check bool "same H2 connection still answers PING" true
       (match Eio.Promise.await (H2_eio.Client.ping client) with
        | Ok () -> true | Error `EOF -> false);
-    let sibling = request ~meth:`GET ~token client "/sibling" in
+    let sibling = request ~meth:`GET ~auth_headers client "/sibling" in
     let response = Eio.Promise.await sibling.headers in
     check int "sibling status after login" 200 (H2.Status.to_code response.status);
     (match Eio.Promise.await sibling.finished with

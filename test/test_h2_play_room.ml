@@ -19,33 +19,33 @@ let with_gateway run =
     Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
       ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
       (fun () ->
-        let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-        ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
-        Auth.save_auth_config base_path
-          { Masc_domain.default_auth_config with enabled = true; require_token = true };
-        let token = match Auth.create_token base_path ~agent_name:"guest" ~role:Masc_domain.Player with
-          | Ok (token, _) -> token
-          | Error error -> fail (Masc_domain.masc_error_to_string error) in
-        Server_auth.For_testing.restore_server_state (Some state);
-        let trust_policy = match Server_request_authority.make_trust_policy
-          ~bind_host:"localhost" ~bind_port:8935 ~https_port:None ~explicit_base_url:None with
-          | Ok policy -> policy
-          | Error error -> fail (Server_request_authority.trust_policy_error_to_string error) in
-        let handler = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
-        let server_flow, client_flow = Eio_unix.Net.socketpair_stream ~sw () in
-        let server = Eio.Fiber.fork_promise ~sw (fun () ->
-          Eio.Switch.run @@ fun conn_sw ->
-          Server_bootstrap_http.serve_h2_connection ~clock:(Eio.Stdenv.clock env) ~sw:conn_sw
-            ~h2_request_handler:handler
-            ~h2_error_handler:(Server_h2_gateway.make_error_handler ())
-            (`Tcp (Eio.Net.Ipaddr.V4.loopback, 54321)) server_flow) in
-        let closing = ref false in
-        let client = H2_eio.Client.create_connection ~sw
-          ~error_handler:(fun _ -> if not !closing then fail "H2 connection error") client_flow in
-        Fun.protect ~finally:(fun () ->
-          closing := true;
-          Eio.Flow.shutdown client_flow `All) (fun () -> run ~base_path ~token client);
-        Eio.Promise.await_exn server))
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+          let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+          ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
+          let token =
+            Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"guest"
+            |> Authz_credential_token.Player_credential.to_string
+          in
+          Server_auth.For_testing.restore_server_state (Some state);
+          let trust_policy = match Server_request_authority.make_trust_policy
+            ~bind_host:"localhost" ~bind_port:8935 ~https_port:None ~explicit_base_url:None with
+            | Ok policy -> policy
+            | Error error -> fail (Server_request_authority.trust_policy_error_to_string error) in
+          let handler = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
+          let server_flow, client_flow = Eio_unix.Net.socketpair_stream ~sw () in
+          let server = Eio.Fiber.fork_promise ~sw (fun () ->
+            Eio.Switch.run @@ fun conn_sw ->
+            Server_bootstrap_http.serve_h2_connection ~clock:(Eio.Stdenv.clock env) ~sw:conn_sw
+              ~h2_request_handler:handler
+              ~h2_error_handler:(Server_h2_gateway.make_error_handler ())
+              (`Tcp (Eio.Net.Ipaddr.V4.loopback, 54321)) server_flow) in
+          let closing = ref false in
+          let client = H2_eio.Client.create_connection ~sw
+            ~error_handler:(fun _ -> if not !closing then fail "H2 connection error") client_flow in
+          Fun.protect ~finally:(fun () ->
+            closing := true;
+            Eio.Flow.shutdown client_flow `All) (fun () -> run ~base_path ~token client);
+          Eio.Promise.await_exn server)))
 
 let request ?token ?(body = "") ~meth client path =
   let result, resolve = Eio.Promise.create () in

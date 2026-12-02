@@ -235,7 +235,7 @@ let detached_history () =
    | [{state=Inventory.Package_state {declaration=Some (Invalid _);instances=[]};_}] -> ()
    | _ -> fail "existing declaration remains while detached history is not an active worker")
 
-let http_read ~sw ~clock ~state token =
+let http_read ~sw ~clock ~state auth_headers =
   let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok value -> value | Error `Malformed -> fail "fixture authority" in
   Server_request_authority.with_current authority (fun () ->
@@ -245,9 +245,13 @@ let http_read ~sw ~clock ~state token =
       let output = Buffer.create 1024 in
       let connection = Httpun.Server_connection.create (fun reqd ->
         Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+      let extra =
+        String.concat ""
+          (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) auth_headers)
+      in
       let request = Printf.sprintf
         "GET /api/v1/lanes HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\n%s\r\n"
-        (match token with None -> "" | Some token -> "Authorization: Bearer " ^ token ^ "\r\n") in
+        extra in
       let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
       ignore (Httpun.Server_connection.read_eof connection bytes ~off:0 ~len:(Bigstringaf.length bytes));
       let rec flush () = match Httpun.Server_connection.next_write_operation connection with
@@ -259,22 +263,20 @@ let http_read ~sw ~clock ~state token =
         | `Yield | `Close _ -> () in
       flush (); Buffer.contents output))
 let operator_route () = with_fixture (fun env sw config root _directory ->
-  Auth.save_auth_config root {Masc_domain.default_auth_config with enabled=true; require_token=true};
-  let token name role = match Auth.create_token root ~agent_name:name ~role with
-    | Ok (token,_) -> token | Error e -> fail (Masc_domain.masc_error_to_string e) in
-  let admin = token "inventory-operator" Masc_domain.Admin in
-  let worker = token "inventory-reader" Masc_domain.Worker in
+  Masc_test_rbac_fixture.with_fixture ~base_path:root (fun fx ->
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
   let state = Mcp_server.For_testing.create_state ~base_path:root in
-  let get token = http_read ~sw ~clock:(Eio.Stdenv.clock env) ~state token in
+  let get auth_headers = http_read ~sw ~clock:(Eio.Stdenv.clock env) ~state auth_headers in
   let status response = match String.split_on_char ' ' response with
     | _::code::_ -> int_of_string code | _ -> fail "missing HTTP status" in
-  check int "anonymous inventory refused" 401 (status (get None));
-  check int "read-only worker cannot read operator paths" 403 (status (get (Some worker)));
+  check int "anonymous inventory refused" 401 (status (get []));
+  check int "read-only worker cannot read operator paths" 403 (status (get worker));
   let before = files root in
-  let response = get (Some admin) in
+  let response = get admin in
   check int "operator inventory available" 200 (status response);
   check bool "admin GET does not construct the package manager" false (Addon.inventory ~config).owner_present;
-  check bool "HTTP inventory leaves workspace bytes unchanged" true (before=files root))
+  check bool "HTTP inventory leaves workspace bytes unchanged" true (before=files root)))
 
 let machine_publication_reads_worker_observation () =
   let row : Lane_addon_types.row = {id="worker/screen";lane_id="worker/dos/screen";
@@ -308,7 +310,7 @@ let machine_wire_preserves_both_readings () =
       [Machine_configuration.Enabled,"on";Disabled,"off";Unobserved,"unobserved"])
     [Machine_lane.Msx;Dos]
 
-let h2_read ~sw ~clock ~state token =
+let h2_read ~sw ~clock ~state auth_headers =
   let trust_policy = match Server_request_authority.make_trust_policy
     ~bind_host:"127.0.0.1" ~bind_port:8935 ~https_port:None ~explicit_base_url:None with
     | Ok value -> value | Error error -> fail (Server_request_authority.trust_policy_error_to_string error) in
@@ -327,7 +329,7 @@ let h2_read ~sw ~clock ~state token =
         Eio.Promise.resolve resolve (Error "H2 connection failed")) client_flow in
     Fun.protect ~finally:(fun () -> Eio.Flow.shutdown client_flow `All; Eio.Promise.await_exn server) (fun () ->
       let headers = [":authority","127.0.0.1:8935";"origin","http://127.0.0.1:8935"]
-        @ (match token with None -> [] | Some token -> ["authorization","Bearer " ^ token]) in
+        @ auth_headers in
       let request = H2.Request.create ~scheme:"http" ~headers:(H2.Headers.of_list headers) `GET "/api/v1/lanes" in
       let writer = H2_eio.Client.request client ~flush_headers_immediately:true request
         ~error_handler:(fun _ -> if not (Eio.Promise.is_resolved reply) then
@@ -343,25 +345,23 @@ let h2_read ~sw ~clock ~state token =
       | Ok response -> response | Error error -> fail error))
 
 let h2_operator_route () = with_fixture (fun env sw config root _directory ->
-  Auth.save_auth_config root {Masc_domain.default_auth_config with enabled=true; require_token=true};
-  let token name role = match Auth.create_token root ~agent_name:name ~role with
-    | Ok (token,_) -> token | Error e -> fail (Masc_domain.masc_error_to_string e) in
-  let admin = token "h2-inventory-admin" Masc_domain.Admin in
-  let worker = token "h2-inventory-worker" Masc_domain.Worker in
+  Masc_test_rbac_fixture.with_fixture ~base_path:root (fun fx ->
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
   let state = Mcp_server.For_testing.create_state ~base_path:root in
-  let get token = h2_read ~sw ~clock:(Eio.Stdenv.clock env) ~state token in
+  let get auth_headers = h2_read ~sw ~clock:(Eio.Stdenv.clock env) ~state auth_headers in
   let before = files root in
-  let status,body = get (Some admin) in
+  let status,body = get admin in
   check int "H2 admin inventory is registered" 200 status;
   let json = Yojson.Safe.from_string body in
   check string "same common projection schema" "masc.lane-inventory/v1" (text "schema" json);
   check (list string) "H2 projects all builtin rows"
     (List.map (fun id -> Lane_id.to_wire (Lane_id.Builtin id)) Lane_id.all_of_builtin)
     (List.map (text "id") (values "rows" json));
-  check int "H2 anonymous refused" 401 (fst (get None));
-  check int "H2 worker cannot read operator inventory" 403 (fst (get (Some worker)));
+  check int "H2 anonymous refused" 401 (fst (get []));
+  check int "H2 worker cannot read operator inventory" 403 (fst (get worker));
   check bool "H2 read leaves package manager unconstructed" false (Addon.inventory ~config).owner_present;
-  check bool "H2 read leaves workspace bytes unchanged" true (before=files root))
+  check bool "H2 read leaves workspace bytes unchanged" true (before=files root)))
 
 let retained_binding config id incarnation configuration =
   let masc = Workspace.masc_dir config in

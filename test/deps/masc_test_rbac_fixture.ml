@@ -13,6 +13,7 @@ type t =
   ; workspace_id : Workspace_id.t
   ; admin_user_id : User_id.t
   ; admin_session : Authz_browser_session.Cookie.t
+  ; admin_pat : Authz_credential_token.Pat.t
   ; worker_user_id : User_id.t
   ; worker_session : Authz_browser_session.Cookie.t
   ; player_user_id : User_id.t
@@ -80,12 +81,7 @@ let ptime_of_ms ms =
   | None -> failwith "Masc_test_rbac_fixture: timestamp outside Ptime range"
 ;;
 
-let fresh_draw () =
-  let counter = ref 0 in
-  fun () ->
-    incr counter;
-    Printf.sprintf "%032x%032x" !counter (Random_id.hex ~bytes:8 |> Hashtbl.hash)
-;;
+let fresh_draw () = fun () -> Random_id.hex ~bytes:32
 
 let admit_user
       zone
@@ -183,15 +179,21 @@ let create_person_keeper t ~owner ~keeper_id ~engine_name =
          (Authz_keeper.error_detail err))
 ;;
 
-let with_fixture ?(now_ms = fun () -> default_now_ms) ?(operator_keepers = []) f =
+let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keepers = []) f =
   let root = Filename.temp_dir "masc-rbac-fixture-" "" in
   Fun.protect
     ~finally:(fun () -> remove_tree root)
     (fun () ->
-      let base_path = Filename.concat root "base" in
+      let base_path =
+        match base_path with
+        | Some path -> path
+        | None ->
+          let path = Filename.concat root "base" in
+          Unix.mkdir path 0o700;
+          path
+      in
       let config_dir = Filename.concat root "config" in
       let store_path = Filename.concat (Filename.concat root "store") "external.jsonl" in
-      Unix.mkdir base_path 0o700;
       let workspace_id = get_id ~label:"workspace" (Workspace_id.of_string "workspace-test") in
       (match
          Authz_bootstrap.fresh_bootstrap
@@ -274,11 +276,11 @@ let with_fixture ?(now_ms = fun () -> default_now_ms) ?(operator_keepers = []) f
       let admin_session = issue_session zone ~user_id:admin_user_id ~draw in
       let worker_session = issue_session zone ~user_id:worker_user_id ~draw in
       let player_session = issue_session zone ~user_id:player_user_id ~draw in
-      let worker_pat =
+      let issue_pat ~label user_id =
         match
           Authz_pat.issue
             zone
-            ~user_id:worker_user_id
+            ~user_id
             ~draw
             ~scope:Authorization_scope.all
             ~expires_at_ms:(Some (now_ms () + (24 * 60 * 60 * 1000)))
@@ -287,9 +289,12 @@ let with_fixture ?(now_ms = fun () -> default_now_ms) ?(operator_keepers = []) f
         | Error err ->
           failwith
             (Printf.sprintf
-               "Masc_test_rbac_fixture: pat issue failed: %s"
+               "Masc_test_rbac_fixture: %s pat issue failed: %s"
+               label
                (Authz_pat.error_to_string err))
       in
+      let admin_pat = issue_pat ~label:"admin" admin_user_id in
+      let worker_pat = issue_pat ~label:"worker" worker_user_id in
       let service_credential =
         match
           Authz_service_credential.issue
@@ -344,6 +349,7 @@ let with_fixture ?(now_ms = fun () -> default_now_ms) ?(operator_keepers = []) f
         ; workspace_id
         ; admin_user_id
         ; admin_session
+        ; admin_pat
         ; worker_user_id
         ; worker_session
         ; player_user_id
@@ -362,22 +368,29 @@ let with_fixture ?(now_ms = fun () -> default_now_ms) ?(operator_keepers = []) f
       Runtime_account_access.For_testing.with_published access (fun () -> f fixture))
 ;;
 
-let with_fixture_eio ?now_ms ?operator_keepers f =
+let with_fixture_eio ?base_path ?now_ms ?operator_keepers f =
   let sigchld_before = Sys.signal Sys.sigchld Sys.Signal_default in
   Fun.protect
     ~finally:(fun () -> Sys.set_signal Sys.sigchld sigchld_before)
-    (fun () -> Eio_main.run (fun _env -> with_fixture ?now_ms ?operator_keepers f))
+    (fun () -> Eio_main.run (fun _env -> with_fixture ?base_path ?now_ms ?operator_keepers f))
 ;;
 
-let session_headers ?(origin = default_origin) ?(unsafe = false) cookie =
-  let base =
-    [ "cookie", Authz_browser_request.session_cookie ^ "=" ^ Authz_browser_session.Cookie.to_value cookie
-    ; "origin", origin
-    ]
+let session_headers ?origin ?(unsafe = false) cookie =
+  let cookie_hdr =
+    "cookie", Authz_browser_request.session_cookie ^ "=" ^ Authz_browser_session.Cookie.to_value cookie
   in
-  if unsafe
-  then base @ [ Authz_browser_request.csrf_header, Authz_browser_session.csrf_token cookie ]
-  else base
+  let origin_hdrs =
+    match origin, unsafe with
+    | Some o, (true | false) -> [ "origin", o ]
+    | None, true -> [ "origin", default_origin ]
+    | None, false -> []
+  in
+  let csrf_hdrs =
+    if unsafe
+    then [ Authz_browser_request.csrf_header, Authz_browser_session.csrf_token cookie ]
+    else []
+  in
+  (cookie_hdr :: origin_hdrs) @ csrf_hdrs
 ;;
 
 let admin_headers ?origin ?unsafe t = session_headers ?origin ?unsafe t.admin_session
@@ -394,4 +407,27 @@ let service_headers cred =
 
 let player_credential_headers cred =
   [ "authorization", "Bearer " ^ Authz_credential_token.Player_credential.to_string cred ]
+;;
+
+let admin_actor t = User_id.to_string t.admin_user_id
+let worker_actor t = User_id.to_string t.worker_user_id
+
+let issue_player_credential t ~player_name =
+  let draw = fresh_draw () in
+  let author = Author.Authenticated (Principal.Human t.admin_user_id) in
+  let player_name = get_id ~label:"player_name" (Player_name.of_string player_name) in
+  match
+    Authz_player_credential.issue
+      t.zone
+      ~author
+      ~player_name
+      ~expires_at_ms:(t.now_ms () + (24 * 60 * 60 * 1000))
+      ~draw
+  with
+  | Ok cred -> cred
+  | Error err ->
+    failwith
+      (Printf.sprintf
+         "Masc_test_rbac_fixture: issue_player_credential failed: %s"
+         (Authz_player_credential.error_to_string err))
 ;;

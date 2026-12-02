@@ -49,50 +49,56 @@ let with_workspace f =
       f env sw state config store))
 
 (* Content fixtures exercise the GET subroute; authorization cases pass the
-   actual dashboard router to cross its token-bound permission middleware. *)
-let get ?router ?token state target =
-  let output = Buffer.create 1024 in
-  let connection = Httpun.Server_connection.create (fun reqd ->
-    let req = Httpun.Reqd.request reqd in
-    let reqd = Http_reqd.of_httpun reqd in
-    match router with
-    | Some router -> Http_server_eio.Router.dispatch router req reqd
-    | None -> Api.handle_keeper_get_subroutes state req req reqd)
+   actual dashboard router to cross its Auth_gate permission middleware. *)
+let get ?router ?(headers = []) state target =
+  let authority =
+    match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+    | Ok authority -> authority
+    | Error `Malformed -> Alcotest.fail "invalid fixture authority"
   in
-  let authorization = match token with
-    | None -> ""
-    | Some token -> "Authorization: Bearer " ^ token ^ "\r\n" in
-  let wire = "GET " ^ target ^ " HTTP/1.1\r\nHost: localhost\r\n" ^ authorization ^ "\r\n" in
-  let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
-  ignore (Httpun.Server_connection.read_eof connection input ~off:0
-            ~len:(Bigstringaf.length input));
-  let rec drain () =
-    match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-      let bytes = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-        Buffer.add_string output
-          (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-        total + iov.len) 0 iovecs in
-      Httpun.Server_connection.report_write_result connection (`Ok bytes);
-      drain ()
-    | `Yield | `Close _ -> ()
-  in
-  drain ();
-  let wire = Buffer.contents output in
-  let lines = String.split_on_char '\n' wire in
-  let status = match lines with
-    | first :: _ ->
-      (match String.split_on_char ' ' first with
-       | _ :: code :: _ -> int_of_string code
-       | _ -> Alcotest.fail "invalid HTTP status line")
-    | [] -> Alcotest.fail "missing HTTP response"
-  in
-  let rec body = function
-    | "\r" :: rest -> String.concat "\n" rest
-    | _ :: rest -> body rest
-    | [] -> Alcotest.fail "missing HTTP header boundary"
-  in
-  status, Yojson.Safe.from_string (body lines)
+  Server_request_authority.with_current authority (fun () ->
+    let output = Buffer.create 1024 in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      let req = Httpun.Reqd.request reqd in
+      let reqd = Http_reqd.of_httpun reqd in
+      match router with
+      | Some router -> Http_server_eio.Router.dispatch router req reqd
+      | None -> Api.handle_keeper_get_subroutes state req req reqd)
+    in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
+    in
+    let wire = "GET " ^ target ^ " HTTP/1.1\r\nHost: localhost:8935\r\n" ^ extra_headers ^ "\r\n" in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0
+              ~len:(Bigstringaf.length input));
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let bytes = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+          Buffer.add_string output
+            (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+          total + iov.len) 0 iovecs in
+        Httpun.Server_connection.report_write_result connection (`Ok bytes);
+        drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    let wire = Buffer.contents output in
+    let lines = String.split_on_char '\n' wire in
+    let status = match lines with
+      | first :: _ ->
+        (match String.split_on_char ' ' first with
+         | _ :: code :: _ -> int_of_string code
+         | _ -> Alcotest.fail "invalid HTTP status line")
+      | [] -> Alcotest.fail "missing HTTP response"
+    in
+    let rec body = function
+      | "\r" :: rest -> String.concat "\n" rest
+      | _ :: rest -> body rest
+      | [] -> Alcotest.fail "missing HTTP header boundary"
+    in
+    status, Yojson.Safe.from_string (body lines))
 
 let target keeper id =
   Uri.make ~path:("/api/v1/keepers/" ^ keeper ^ "/tool-calls")
@@ -232,85 +238,102 @@ let test_store_failure_is_unavailable () =
 
 let test_raw_io_routes_require_admin () =
   with_workspace (fun env sw state config store ->
-    Auth.save_auth_config config.base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let token agent_name role =
-      match Auth.create_token config.base_path ~agent_name ~role with
-      | Ok (raw, _) -> raw
-      | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error) in
-    let worker = token "lookup-worker" Masc_domain.Worker in
-    let admin = token "lookup-admin" Masc_domain.Admin in
-    let saved = Server_auth.For_testing.snapshot_server_state () in
-    Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state saved);
-    Server_auth.publish_server_state state;
-    let router = Server_routes_http_routes_dashboard.add_routes
-      ~sw ~clock:(Eio.Stdenv.clock env) (Http_server_eio.Router.create ()) in
-    let secret = "operator-only retained Read or Shell output" in
-    (* Exact lookup opens the supplied ledger directly; the ordinary tail
-       reads the startup-initialized log store. Point both at this fixture. *)
-    Keeper_tool_call_log.init ~base_path:config.base_path ();
-    Eio.Switch.on_release sw Keeper_tool_call_log.reset_for_testing;
-    append store (row ~keeper:"editor" ~execution_id:"protected"
-      ~ts:(Unix.gettimeofday ()) ~output:secret);
-    List.iter (fun path ->
-      let anonymous, _ = get ~router state path in
-      let denied, denied_body = get ~router ~token:worker state path in
-      let allowed, body = get ~router ~token:admin state path in
-      Alcotest.(check int) "anonymous denied" 401 anonymous;
-      Alcotest.(check int) "Worker denied" 403 denied;
-      Alcotest.(check bool) "denied response withholds raw I/O" false
-        (String_util.contains_substring (Yojson.Safe.to_string denied_body) secret);
-      Alcotest.(check int) "Admin allowed" 200 allowed;
-      Alcotest.(check bool) "Admin receives retained raw I/O" true
-        (String_util.contains_substring (Yojson.Safe.to_string body) secret))
-      [ target "editor" "protected"; batch_target "editor" [ "protected" ]
-      ; "/api/v1/keepers/editor/tool-calls?limit=200" ];
-    let trace_id="trace-protected-original" in
-    let turn_ref=Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
-    append store (`Assoc ["ts",`Float (Unix.gettimeofday ());
-      "record_kind",`String "tool_call";"keeper",`String "editor";
-      "agent_name",`String "editor";"execution_id",`String "protected-original";
-      "trace_id",`String trace_id;"session_id",`String trace_id;
-      "keeper_turn_id",`Int 1;"turn",`Int 0;"planned_index",`Int 0;
-      "turn_kind",`String "direct";"tool",`String "Execute";
-      "tool_use_id",`String "provider-original";
-      "tool_observation",Tool_observation.to_yojson
-        {attribution=Agent_observation.Pathless;turn_ref;declared_progress=None}]);
-    let original_target expected_base expected_root = Uri.make
-      ~path:"/api/v1/keepers/editor/tool-result"
-      ~query:["execution_id",["protected-original"];
-        "expected_base_path",[expected_base];
-        "expected_masc_root",[expected_root]] ()
-      |> Uri.to_string in
-    (* Match the canonical pair advertised by the server. macOS temporary
-       directories can be reached through /var while realpath uses /private/var. *)
-    let expected_base=Unix.realpath config.base_path in
-    let expected_root=Unix.realpath (Workspace.masc_dir config) in
-    let original_path=original_target expected_base expected_root in
-    let anonymous,_=get ~router state original_path in
-    let worker_status,_=get ~router ~token:worker state original_path in
-    let admin_status,body=get ~router ~token:admin state original_path in
-    Alcotest.(check int) "original source denies anonymous reads" 401 anonymous;
-    Alcotest.(check int) "original source denies Worker reads" 403 worker_status;
-    Alcotest.(check int) "workspace-bound Admin original read is accepted" 200 admin_status;
-    (match Keeper_tool_result_page.of_json ~keeper:"editor"
-        ~execution_id:"protected-original" body with
-     | Ok Pending -> ()
-     | Ok (Unavailable _ | Page _) | Error _ -> Alcotest.fail "unpublished original turn must remain pending");
-    List.iter (fun path ->
-      let wrong_status,wrong_body=get ~router ~token:admin state path in
-      Alcotest.(check int) "original read cannot cross workspace precondition" 409 wrong_status;
-      Alcotest.(check string) "workspace conflict comes from common middleware"
-        "workspace_precondition_failed" (wrong_body |> member "code" |> to_string))
-      [ original_target (Filename.concat expected_base "different-workspace") expected_root
-      ; original_target expected_base (Filename.concat expected_root "different-root") ];
-    Alcotest.(check bool) "safe chat history does not acquire raw-record permission" true
-      (Api.keeper_get_permission "/api/v1/keepers/editor/chat/history" = None);
-    let safe_status, safe_body = get ~router ~token:worker state
-      "/api/v1/keepers/editor/chat/history" in
-    Alcotest.(check int) "Worker retains safe chat history access" 200 safe_status;
-    Alcotest.(check bool) "safe history does not return raw ledger output" false
-      (String_util.contains_substring (Yojson.Safe.to_string safe_body) secret))
+    Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path ~operator_keepers:[ "editor" ]
+      (fun fx ->
+        Masc_test_rbac_fixture.create_person_keeper
+          fx
+          ~owner:fx.worker_user_id
+          ~keeper_id:"worker-editor"
+          ~engine_name:"worker-editor";
+        write_offline_meta config "worker-editor";
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let admin = Masc_test_rbac_fixture.admin_headers fx in
+        let saved = Server_auth.For_testing.snapshot_server_state () in
+        Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state saved);
+        Server_auth.publish_server_state state;
+        let router = Server_routes_http_routes_dashboard.add_routes
+          ~sw ~clock:(Eio.Stdenv.clock env) (Http_server_eio.Router.create ()) in
+        let secret = "operator-only retained Read or Shell output" in
+        (* Exact lookup opens the supplied ledger directly; the ordinary tail
+           reads the startup-initialized log store. Point both at this fixture. *)
+        Keeper_tool_call_log.init ~base_path:config.base_path ();
+        Eio.Switch.on_release sw Keeper_tool_call_log.reset_for_testing;
+        append store (row ~keeper:"editor" ~execution_id:"protected"
+          ~ts:(Unix.gettimeofday ()) ~output:secret);
+        List.iter (fun path ->
+          let anonymous, _ = get ~router state path in
+          let denied, denied_body = get ~router ~headers:worker state path in
+          let allowed, body = get ~router ~headers:admin state path in
+          Alcotest.(check int) "anonymous denied" 401 anonymous;
+          Alcotest.(check int) "Worker denied" 403 denied;
+          Alcotest.(check bool) "denied response withholds raw I/O" false
+            (String_util.contains_substring (Yojson.Safe.to_string denied_body) secret);
+          Alcotest.(check int) "Admin allowed" 200 allowed;
+          Alcotest.(check bool) "Admin receives retained raw I/O" true
+            (String_util.contains_substring (Yojson.Safe.to_string body) secret))
+          [ target "editor" "protected"; batch_target "editor" [ "protected" ]
+          ; "/api/v1/keepers/editor/tool-calls?limit=200" ];
+        let trace_id="trace-protected-original" in
+        let turn_ref=Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
+        append store (`Assoc ["ts",`Float (Unix.gettimeofday ());
+          "record_kind",`String "tool_call";"keeper",`String "editor";
+          "agent_name",`String "editor";"execution_id",`String "protected-original";
+          "trace_id",`String trace_id;"session_id",`String trace_id;
+          "keeper_turn_id",`Int 1;"turn",`Int 0;"planned_index",`Int 0;
+          "turn_kind",`String "direct";"tool",`String "Execute";
+          "tool_use_id",`String "provider-original";
+          "tool_observation",Tool_observation.to_yojson
+            {attribution=Agent_observation.Pathless;turn_ref;declared_progress=None}]);
+        let original_target expected_base expected_root = Uri.make
+          ~path:"/api/v1/keepers/editor/tool-result"
+          ~query:["execution_id",["protected-original"];
+            "expected_base_path",[expected_base];
+            "expected_masc_root",[expected_root]] ()
+          |> Uri.to_string in
+        (* Match the canonical pair advertised by the server. macOS temporary
+           directories can be reached through /var while realpath uses /private/var. *)
+        let expected_base=Unix.realpath config.base_path in
+        let expected_root=Unix.realpath (Workspace.masc_dir config) in
+        let original_path=original_target expected_base expected_root in
+        let anonymous,_=get ~router state original_path in
+        let worker_status,_=get ~router ~headers:worker state original_path in
+        let admin_status,body=get ~router ~headers:admin state original_path in
+        Alcotest.(check int) "original source denies anonymous reads" 401 anonymous;
+        Alcotest.(check int) "original source denies Worker reads" 403 worker_status;
+        Alcotest.(check int) "workspace-bound Admin original read is accepted" 200 admin_status;
+        (match Keeper_tool_result_page.of_json ~keeper:"editor"
+            ~execution_id:"protected-original" body with
+         | Ok Pending -> ()
+         | Ok (Unavailable _ | Page _) | Error _ -> Alcotest.fail "unpublished original turn must remain pending");
+        List.iter (fun path ->
+          let wrong_status,wrong_body=get ~router ~headers:admin state path in
+          Alcotest.(check int) "original read cannot cross workspace precondition" 409 wrong_status;
+          Alcotest.(check string) "workspace conflict comes from common middleware"
+            "workspace_precondition_failed" (wrong_body |> member "code" |> to_string))
+          [ original_target (Filename.concat expected_base "different-workspace") expected_root
+          ; original_target expected_base (Filename.concat expected_root "different-root") ];
+        Alcotest.(check bool) "safe chat history does not acquire raw-record permission" true
+          (Api.keeper_get_permission "/api/v1/keepers/editor/chat/history" = None);
+        let worker_on_operator_status, _ = get ~router ~headers:worker state
+          "/api/v1/keepers/editor/chat/history" in
+        Alcotest.(check int) "Worker denied private chat history of Operator Keeper (D4)" 403
+          worker_on_operator_status;
+        let admin_safe_status, admin_safe_body = get ~router ~headers:admin state
+          "/api/v1/keepers/editor/chat/history" in
+        Alcotest.(check int) "Admin retains safe chat history of Operator Keeper" 200
+          admin_safe_status;
+        Alcotest.(check bool) "safe history does not return raw ledger output" false
+          (String_util.contains_substring (Yojson.Safe.to_string admin_safe_body) secret);
+        let owner_safe_status, owner_safe_body = get ~router ~headers:worker state
+          "/api/v1/keepers/worker-editor/chat/history" in
+        Alcotest.(check int) "Worker retains safe chat history of own Person Keeper (D4)" 200
+          owner_safe_status;
+        Alcotest.(check bool) "own Person Keeper history does not leak raw ledger output" false
+          (String_util.contains_substring (Yojson.Safe.to_string owner_safe_body) secret);
+        let admin_on_person_status, _ = get ~router ~headers:admin state
+          "/api/v1/keepers/worker-editor/chat/history" in
+        Alcotest.(check int) "Admin denied private chat history of Person Keeper (D4)" 403
+          admin_on_person_status))
 
 (* How long the history request is given to answer while the only executor
    worker is busy. Encoded on the serving fiber it answers within a few

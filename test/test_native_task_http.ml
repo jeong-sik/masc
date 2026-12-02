@@ -16,32 +16,38 @@ let rec remove_tree path =
 
 let require_ok error = function Ok value -> value | Error value -> fail (error value)
 
-let http ~router ?token ~meth ~path ?(body = "") () =
-  let output = Buffer.create 1024 in
-  let connection = Httpun.Server_connection.create (fun reqd ->
-    Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
-  let authorization = match token with
-    | None -> "" | Some token -> "Authorization: Bearer " ^ token ^ "\r\n" in
-  let raw_request = Printf.sprintf
-    "%s %s HTTP/1.1\r\nHost: x\r\n%sX-Masc-Agent: spoofed-header-actor\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
-    meth path authorization (String.length body) body in
-  let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
-  ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
-  let rec drain () = match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-      let bytes = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-        Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-        total + iov.len) 0 iovecs in
-      Httpun.Server_connection.report_write_result connection (`Ok bytes); drain ()
-    | `Yield | `Close _ -> () in
-  drain ();
-  let raw = Buffer.contents output in
-  let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
-  let rec body_offset index =
-    if index + 4 > String.length raw then fail ("no HTTP body: " ^ raw)
-    else if String.sub raw index 4 = "\r\n\r\n" then index + 4 else body_offset (index + 1) in
-  let offset = body_offset 0 in
-  status, Yojson.Safe.from_string (String.sub raw offset (String.length raw - offset))
+let http ~router ?(headers = []) ~meth ~path ?(body = "") () =
+  let authority =
+    require_ok (fun `Malformed -> "invalid authority")
+      (Server_request_authority.of_host_port ~host:"localhost" ~port:8935)
+  in
+  Server_request_authority.with_current authority (fun () ->
+    let output = Buffer.create 1024 in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+    let extra =
+      String.concat "" (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers)
+    in
+    let raw_request = Printf.sprintf
+      "%s %s HTTP/1.1\r\nHost: localhost:8935\r\n%sX-Masc-Agent: spoofed-header-actor\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      meth path extra (String.length body) body in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let rec drain () = match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let bytes = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+          Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+          total + iov.len) 0 iovecs in
+        Httpun.Server_connection.report_write_result connection (`Ok bytes); drain ()
+      | `Yield | `Close _ -> () in
+    drain ();
+    let raw = Buffer.contents output in
+    let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
+    let rec body_offset index =
+      if index + 4 > String.length raw then fail ("no HTTP body: " ^ raw)
+      else if String.sub raw index 4 = "\r\n\r\n" then index + 4 else body_offset (index + 1) in
+    let offset = body_offset 0 in
+    status, Yojson.Safe.from_string (String.sub raw offset (String.length raw - offset)))
 ;;
 
 let wire_response ~handler ~headers target =
@@ -107,16 +113,14 @@ let with_fixture f =
     Fs_compat.clear_fs (); remove_tree base_path) (fun () ->
     Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let longest = String.make Keeper_id.Keeper_name.max_length 'a' in
+    Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:["alpha"; longest] (fun fx ->
     let state = Mcp_server.For_testing.create_state ~base_path in
     let config = Mcp_server.workspace_config state in
     ignore (Workspace.init config ~agent_name:None);
     Server_auth.For_testing.restore_server_state (Some state);
-    Auth.save_auth_config base_path
-      {Masc_domain.default_auth_config with enabled=true; require_token=true};
-    let token agent_name role = fst (require_ok Masc_domain.masc_error_to_string
-      (Auth.create_token base_path ~agent_name ~role)) in
-    let admin = token "task-admin" Masc_domain.Admin in
-    let worker = token "task-worker" Masc_domain.Worker in
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
+    let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     let router = Server_routes_http_routes_dashboard.add_routes ~sw
       ~clock:(Eio.Stdenv.clock env) (Http.Router.create ()) in
     let trust_policy = require_ok Server_request_authority.trust_policy_error_to_string
@@ -129,13 +133,10 @@ let with_fixture f =
         ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
         ~request:(H2.Reqd.request h2_reqd) h2_reqd)
       (`Tcp (Eio.Net.Ipaddr.V4.loopback, 54321)) h2_reqd in
-    let h1 headers path =
-      let token = List.assoc_opt "authorization" headers |> Option.map (fun value ->
-        String.sub value 7 (String.length value-7)) in
-      http ~router ?token ~meth:"GET" ~path () in
+    let h1 headers path = http ~router ~headers ~meth:"GET" ~path () in
     let h2 headers path = let status, _, body = wire_response ~handler ~headers path in
       status, Yojson.Safe.from_string body in
-    f ~base_path ~state ~admin ~worker ["H1",h1;"H2",h2])
+    f ~base_path ~state ~admin ~worker ["H1",h1;"H2",h2]))
 
 let test_authenticated_routes () = with_fixture (fun ~base_path ~state:_ ~admin ~worker protocols ->
   let prefix = "/api/v1/keepers/alpha/native-tasks/" in
@@ -145,8 +146,8 @@ let test_authenticated_routes () = with_fixture (fun ~base_path ~state:_ ~admin 
       List.iter (fun (headers,expected) ->
         let status,_ = send headers path in check int (name ^ " authorization") expected status)
         [[],401;["authorization","Bearer invalid"],401;
-         ["authorization","Bearer " ^ worker],403]) [prefix ^ "receivers";prefix ^ "hints";records];
-    let headers = ["authorization","Bearer " ^ admin] in
+         worker,403]) [prefix ^ "receivers";prefix ^ "hints";records];
+    let headers = admin in
     let hint_status,hint_body=send headers (prefix ^ "hints") in
     check int (name ^ " authenticated hints") 200 hint_status;
     let hint_decoded=require_ok Read.decode_error_to_string (Read.of_json hint_body) in
@@ -222,9 +223,9 @@ let test_authenticated_routes () = with_fixture (fun ~base_path ~state:_ ~admin 
   let path = Keeper_native_task_journal.path reader in
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun out -> output_string out "not a database");
-  List.iter (fun (name,send) -> let status,_ = send ["authorization","Bearer " ^ admin] records in
+  List.iter (fun (name,send) -> let status,_ = send admin records in
     check int (name ^ " corrupt storage unavailable") 503 status;
-    let _, body = send ["authorization","Bearer " ^ admin] (prefix ^ "receivers") in
+    let _, body = send admin (prefix ^ "receivers") in
     let decoded = require_ok Read.decode_error_to_string (Read.of_json body) in
     let inventory = require_ok Read.decode_error_to_string
         (Read.receivers_of_response ~keeper_name:"alpha" decoded) in
@@ -285,9 +286,9 @@ let test_child_authenticated_routes () =
           let status, _ = send headers path in
           check int (name ^ " Child token permission") expected status)
           [[],401; ["authorization","Bearer invalid"],401;
-           ["authorization","Bearer " ^ worker],403])
+           worker,403])
         [prefix ^ "receivers"; prefix ^ "hints"; records];
-      let headers = ["authorization","Bearer " ^ admin] in
+      let headers = admin in
       let status, body = send headers records in
       check int (name ^ " missing Child store is a refusal") 404 status;
       let decoded = require_ok Child_read.decode_error_to_string (Child_read.of_json body) in
@@ -322,11 +323,8 @@ let test_child_authenticated_routes () =
         ["receivers"; "hints"];
       let overlong = String.make (Keeper_id.Keeper_name.max_length + 1) 'a' in
       List.iter (fun endpoint ->
-        let status, body = send headers ("/api/v1/keepers/" ^ overlong ^ "/child-content/" ^ endpoint) in
-        check int (name ^ " overlong Child keeper name refused before storage") 400 status;
-        (match Child_read.of_json body with
-         | Ok (Child_read.Failure {error=Child_read.Invalid_keeper;_}) -> ()
-         | Ok _ | Error _ -> fail "overlong Child keeper name reached journal I/O"))
+        let status, _ = send headers ("/api/v1/keepers/" ^ overlong ^ "/child-content/" ^ endpoint) in
+        check int (name ^ " unregistered overlong Child keeper name refused before storage") 403 status)
         ["receivers"; "hints";
          "records?receiver_generation=receiver&session_id=session&client_uuid=client"];
       let longest = String.make Keeper_id.Keeper_name.max_length 'a' in

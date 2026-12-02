@@ -25,7 +25,7 @@ let equal_bus_key a b =
   | Key_machine _, (Key_get _ | Key_freshness _ | Key_read _) -> false
 
 let stream_kind_tag = function
-  | Subscriptions.Stream_observer -> 0
+  | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer -> 0
   | Subscriptions.Stream_fleet -> 1
   | Subscriptions.Stream_model_metrics -> 2
   | Subscriptions.Stream_tool_metrics_series -> 3
@@ -50,6 +50,7 @@ let create_bus ?stream_capacity ?on_wake () =
 let local_operator_session_filename = "local-operator.session"
 let local_operator_key_filename = "local-operator.key"
 let local_operator_pat_filename = "local-operator.pat"
+let host_admin_token_filename = "admin.token"
 
 let local_operator_session_path ~base_path =
   Filename.concat
@@ -111,9 +112,12 @@ let allow_local_credential_discovery (cli : Cli_args.config) =
   is_local_host cli.host && ((not cli.url_explicit) || cli.base_path_explicit)
 
 type credential_source =
-  | Credential_explicit
-  | Credential_discovered_local
-  | Credential_none
+  | Credential_explicit of Http_client.credential
+  | Credential_discovered_local of Http_client.credential
+
+let credential_value = function
+  | Credential_explicit credential | Credential_discovered_local credential ->
+      credential
 
 let credential_of_bearer_opt tok =
   match Option.bind tok nonblank_trimmed with
@@ -127,42 +131,44 @@ let load_disk_local_credential ~base_path =
          ~filename:local_operator_session_filename)
       Http_client.session_cookie_of_raw_value
   with
-  | Some cred -> (cred, Credential_discovered_local)
+  | Some cred -> cred
   | None -> (
       match
         read_local_auth_file ~base_path ~filename:local_operator_pat_filename
       with
-      | Some pat -> (Http_client.Bearer_token pat, Credential_discovered_local)
-      | None -> (Http_client.No_credential, Credential_none))
+      | Some pat -> Http_client.Bearer_token pat
+      | None -> Http_client.No_credential)
 
 let load_local_credential ?(getenv = Sys.getenv_opt) ~base_path () =
   match Option.bind (getenv "MASC_TOKEN") nonblank_trimmed with
   | Some env_tok -> Http_client.Bearer_token env_tok
-  | None -> fst (load_disk_local_credential ~base_path)
+  | None -> load_disk_local_credential ~base_path
 
 let resolve_startup_credential ?(getenv = Sys.getenv_opt) ?credential
     ?bearer_token (cli : Cli_args.config) =
   match credential with
-  | Some cred -> (cred, Credential_explicit)
+  | Some cred -> Credential_explicit cred
   | None -> (
       match bearer_token with
-      | Some tok_opt -> (credential_of_bearer_opt tok_opt, Credential_explicit)
+      | Some tok_opt -> Credential_explicit (credential_of_bearer_opt tok_opt)
       | None -> (
           match Option.bind cli.token nonblank_trimmed with
-          | Some cli_tok -> (Http_client.Bearer_token cli_tok, Credential_explicit)
+          | Some cli_tok -> Credential_explicit (Http_client.Bearer_token cli_tok)
           | None -> (
               match Option.bind (getenv "MASC_TOKEN") nonblank_trimmed with
               | Some env_tok ->
-                  (Http_client.Bearer_token env_tok, Credential_explicit)
+                  Credential_explicit (Http_client.Bearer_token env_tok)
               | None ->
-                  if allow_local_credential_discovery cli then
-                    load_disk_local_credential ~base_path:cli.base_path
-                  else (Http_client.No_credential, Credential_none))))
+                  Credential_discovered_local
+                    (if allow_local_credential_discovery cli then
+                       load_disk_local_credential ~base_path:cli.base_path
+                     else Http_client.No_credential))))
 
 let endpoint_of_cli ?(getenv = Sys.getenv_opt) ?credential ?bearer_token
     (cli : Cli_args.config) =
-  let cred, _source =
-    resolve_startup_credential ~getenv ?credential ?bearer_token cli
+  let cred =
+    credential_value
+      (resolve_startup_credential ~getenv ?credential ?bearer_token cli)
   in
   Http_client.make_endpoint ~scheme:cli.scheme ~host:cli.host ~port:cli.port
     ~credential:cred ()
@@ -245,6 +251,7 @@ let chat_stream_header_timeout_sec = 45.0
 
 let stream_spec_of_id = function
   | Subscriptions.Stream_observer -> Sse_hub.Stream_spec.default_observer
+  | Subscriptions.Stream_host_observer -> Sse_hub.Stream_spec.host_observer
   | Subscriptions.Stream_fleet -> Sse_hub.Stream_spec.default_fleet
   | Subscriptions.Stream_model_metrics -> Sse_hub.Stream_spec.model_metrics
   | Subscriptions.Stream_tool_metrics_series ->
@@ -255,6 +262,7 @@ let stream_spec_of_id = function
 
 let stream_id_of_kind = function
   | Sse_hub.Stream_spec.Observer -> Subscriptions.Stream_observer
+  | Sse_hub.Stream_spec.Host_observer -> Subscriptions.Stream_host_observer
   | Sse_hub.Stream_spec.Fleet -> Subscriptions.Stream_fleet
   | Sse_hub.Stream_spec.Model_metrics -> Subscriptions.Stream_model_metrics
   | Sse_hub.Stream_spec.Tool_metrics_series ->
@@ -398,8 +406,12 @@ type t = {
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   cli : Cli_args.config;
   bus : bus;
-  credential_source : credential_source Atomic.t;
   endpoint_mu : Stdlib.Mutex.t;
+  mutable account_credential : credential_source;
+  mutable discovered_host_credential : Http_client.credential option;
+  (** [Some] after host health has selected the host identity API, even when
+      token discovery produced [No_credential]. Protected by [endpoint_mu]. *)
+  mutable identity_health_epoch : Epoch.t;
   endpoint : Http_client.endpoint Atomic.t;
   stream_epoch : Epoch.t Atomic.t;
   owned_server : Masc_server_lifecycle.owned_server option Atomic.t;
@@ -499,7 +511,8 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
              separate freshness slot may be drained before that stale raster. *)
           [ receipt;
             machine_publication_message ~epoch subscription Wire_machine_stream.Unavailable ]
-      | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Fleet
+      | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Host_observer
+      | Sse_hub.Stream_spec.Fleet
       | Sse_hub.Stream_spec.Model_metrics | Sse_hub.Stream_spec.Tool_metrics_series
       | Sse_hub.Stream_spec.Logs _ | Sse_hub.Stream_spec.Machine _ ->
           [ receipt ])
@@ -587,7 +600,8 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
           | Error reason ->
               machine_publication_message ~epoch subscription Wire_machine_stream.Unavailable
               :: skipped_stream_frame ~epoch ("machine stream: " ^ reason))
-      | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Fleet -> [])
+      | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Host_observer
+      | Sse_hub.Stream_spec.Fleet -> [])
 
 let worker_decode_threshold_bytes = 4096
 
@@ -683,14 +697,13 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   in
   Eio.Switch.check sw;
   let clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
-  let initial_cred, initial_source =
+  let account_credential =
     resolve_startup_credential ?credential ?bearer_token cli
   in
   let initial_ep =
     Http_client.make_endpoint ~scheme:cli.scheme ~host:cli.host ~port:cli.port
-      ~credential:initial_cred ()
+      ~credential:(credential_value account_credential) ()
   in
-  let credential_source = Atomic.make initial_source in
   let endpoint_mu = Stdlib.Mutex.create () in
   let endpoint = Atomic.make initial_ep in
   let stream_epoch = Atomic.make Epoch.initial in
@@ -706,6 +719,10 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let mcp_tools_list_in_flight = Atomic.make false in
   let skill_read_in_flight = Atomic.make None in
   let sse_hub = Sse_hub.create ~io ~clock ~endpoint:initial_ep in
+  Sse_hub.update_endpoint
+    ~host_endpoint:(
+      Http_client.with_credential initial_ep Http_client.No_credential)
+    sse_hub initial_ep;
   let backend =
     match voice_backend with
     | Some b -> b
@@ -746,8 +763,10 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     clock;
     cli;
     bus;
-    credential_source;
     endpoint_mu;
+    account_credential;
+    discovered_host_credential = None;
+    identity_health_epoch = Epoch.initial;
     endpoint;
     stream_epoch;
     owned_server;
@@ -774,6 +793,50 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
 
 let current_endpoint t = Atomic.get t.endpoint
 
+let with_account_credential_locked t ep =
+  Http_client.with_credential ep (credential_value t.account_credential)
+
+let account_endpoint t =
+  Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+      with_account_credential_locked t (current_endpoint t))
+
+let host_endpoint t =
+  Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+      Option.map (fun _ -> current_endpoint t) t.discovered_host_credential)
+
+let publish_endpoints_locked t ep =
+  let account_observer_endpoint = with_account_credential_locked t ep in
+  let endpoint =
+    match t.account_credential, t.discovered_host_credential with
+    | Credential_discovered_local _, Some host ->
+        Http_client.with_credential ep host
+    | Credential_explicit (Http_client.Session_cookie _), Some _ ->
+        Http_client.with_credential ep Http_client.No_credential
+    | Credential_explicit (Http_client.Bearer_token _ | Http_client.No_credential), Some _
+    | Credential_explicit _, None
+    | Credential_discovered_local _, None -> account_observer_endpoint
+  in
+  let host_stream_endpoint =
+    match t.discovered_host_credential with
+    | Some _ -> endpoint
+    | None -> Http_client.with_credential ep Http_client.No_credential
+  in
+  Atomic.set t.endpoint endpoint;
+  Sse_hub.update_endpoint ~account_observer_endpoint ~host_endpoint:host_stream_endpoint
+    t.sse_hub endpoint
+
+let apply_health_credential t ~epoch credential =
+  Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+      if Epoch.compare epoch t.identity_health_epoch < 0
+         || Epoch.compare epoch (Atomic.get t.stream_epoch) < 0
+      then false
+      else begin
+        t.identity_health_epoch <- epoch;
+        t.discovered_host_credential <- credential;
+        publish_endpoints_locked t (current_endpoint t);
+        true
+      end)
+
 let clear_in_flight_gets t =
   Stdlib.Mutex.lock t.in_flight_gets_mu;
   Fun.protect
@@ -781,76 +844,70 @@ let clear_in_flight_gets t =
     (fun () -> Hashtbl.clear t.in_flight_gets)
 
 let set_bearer_token t (tok : string option) =
-  let next_cred = credential_of_bearer_opt tok in
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      Atomic.set t.credential_source Credential_explicit;
-      let cur = Atomic.get t.endpoint in
-      let next_ep = Http_client.with_credential cur next_cred in
-      Atomic.set t.endpoint next_ep;
-      Sse_hub.update_endpoint t.sse_hub next_ep);
+      t.account_credential <- Credential_explicit (credential_of_bearer_opt tok);
+      publish_endpoints_locked t (current_endpoint t));
   clear_in_flight_gets t
 
+let discovers_local_credentials t =
+  allow_local_credential_discovery t.cli
+  && Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+         match t.account_credential with
+         | Credential_explicit _ -> false
+         | Credential_discovered_local _ -> true)
+
 let refresh_discovered_credential t =
-  match Atomic.get t.credential_source with
-  | Credential_explicit -> ()
-  | Credential_discovered_local | Credential_none ->
-      if allow_local_credential_discovery t.cli then
-        let fresh_cred, fresh_source =
-          Eio_unix.run_in_systhread (fun () ->
-              match Option.bind (Sys.getenv_opt "MASC_TOKEN") nonblank_trimmed with
-              | Some env_tok ->
-                  (Http_client.Bearer_token env_tok, Credential_explicit)
-              | None -> load_disk_local_credential ~base_path:t.cli.base_path)
-        in
-        Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-            match Atomic.get t.credential_source with
-            | Credential_explicit -> ()
-            | Credential_discovered_local | Credential_none ->
-                Atomic.set t.credential_source fresh_source;
-                let cur = Atomic.get t.endpoint in
-                if not (Http_client.equal_credential cur.credential fresh_cred)
-                then begin
-                  let next_ep = Http_client.with_credential cur fresh_cred in
-                  Atomic.set t.endpoint next_ep;
-                  Sse_hub.update_endpoint t.sse_hub next_ep
-                end)
+  if discovers_local_credentials t then
+    let fresh =
+      Eio_unix.run_in_systhread (fun () -> resolve_startup_credential t.cli)
+    in
+    Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+        match t.account_credential with
+        | Credential_explicit _ -> ()
+        | Credential_discovered_local _ ->
+            t.account_credential <- fresh;
+            publish_endpoints_locked t (current_endpoint t))
+
+let discover_host_credential t =
+  if discovers_local_credentials t then
+    Eio_unix.run_in_systhread (fun () ->
+        read_local_auth_file ~base_path:t.cli.base_path
+          ~filename:host_admin_token_filename
+        |> credential_of_bearer_opt)
+  else Http_client.No_credential
+
+let with_local_account_credential t fn =
+  Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+      match t.account_credential, t.discovered_host_credential with
+      | Credential_explicit _, (Some _ | None) ->
+          Error "explicit credential override active"
+      | Credential_discovered_local _, Some _ ->
+          Error "account local-login is unavailable on the host identity API"
+      | Credential_discovered_local _, None -> fn ())
 
 let refresh_local_session_via_login t =
   if not (allow_local_credential_discovery t.cli) then
     Error "local credential discovery disabled"
   else
-    match Atomic.get t.credential_source with
-    | Credential_explicit -> Error "explicit credential override active"
-    | Credential_discovered_local | Credential_none -> (
-        let cur_ep = Atomic.get t.endpoint in
+    match with_local_account_credential t (fun () -> Ok (current_endpoint t)) with
+    | Error _ as err -> err
+    | Ok cur_ep -> (
         match
           try_local_login_refresh ~io:t.io ~clock:t.clock
             ~base_path:t.cli.base_path cur_ep
         with
         | Error _ as err -> err
         | Ok fresh_cred ->
-            Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-                match Atomic.get t.credential_source with
-                | Credential_explicit ->
-                    Error "explicit credential override active"
-                | Credential_discovered_local | Credential_none ->
-                    Atomic.set t.credential_source Credential_discovered_local;
-                    let cur = Atomic.get t.endpoint in
-                    let next_ep = Http_client.with_credential cur fresh_cred in
-                    Atomic.set t.endpoint next_ep;
-                    Sse_hub.update_endpoint t.sse_hub next_ep;
-                    Ok fresh_cred))
+            with_local_account_credential t (fun () ->
+                t.account_credential <- Credential_discovered_local fresh_cred;
+                publish_endpoints_locked t (current_endpoint t);
+                Ok fresh_cred))
 
 let reset_bearer_token_to_default t =
-  let fresh_cred, fresh_source =
-    resolve_startup_credential t.cli
-  in
+  let fresh = resolve_startup_credential t.cli in
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      Atomic.set t.credential_source fresh_source;
-      let cur = Atomic.get t.endpoint in
-      let next_ep = Http_client.with_credential cur fresh_cred in
-      Atomic.set t.endpoint next_ep;
-      Sse_hub.update_endpoint t.sse_hub next_ep);
+      t.account_credential <- fresh;
+      publish_endpoints_locked t (current_endpoint t));
   clear_in_flight_gets t
 let has_pending_editor t = Option.is_some (Atomic.get t.pending_editor)
 
@@ -866,9 +923,7 @@ let update_workspace_guard t ~instance_id ~workspace_sha256 =
     { expected_instance = instance_id; expected_workspace = workspace_sha256 }
   in
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      let next_ep = Http_client.with_guard (Atomic.get t.endpoint) guard in
-      Atomic.set t.endpoint next_ep;
-      Sse_hub.update_endpoint t.sse_hub next_ep)
+      publish_endpoints_locked t (Http_client.with_guard (current_endpoint t) guard))
 
 let run_cpu_if_large t ~name ~bytes work =
   if bytes > worker_decode_threshold_bytes then
@@ -1209,6 +1264,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
       in
       Some base, snapshot_key
   | Cmd.Get_health
+  | Cmd.Get_host_identity
   | Cmd.Get_auth_whoami
   | Cmd.Get_auth_provider_accounts
   | Cmd.Get_auth_integrations
@@ -1394,14 +1450,15 @@ let rec execute_get t ~epoch req =
         match req with
         | Cmd.Get_health ->
             refresh_discovered_credential t;
-            let ep = Atomic.get t.endpoint in
+            let ep = account_endpoint t in
+            let fetch_health probe_ep =
+              fetch_and_decode_get_with_endpoint ~timeout_sec t probe_ep
+                ~path ~decode:Wire_common.decode_server_health
+            in
             let auth_rejected = ref false in
-            let result =
+            let initial =
               fetch_health_with_anon_fallback ep ~fetch:(fun probe_ep ->
-                  let r =
-                    fetch_and_decode_get_with_endpoint ~timeout_sec t probe_ep
-                      ~path ~decode:Wire_common.decode_server_health
-                  in
+                  let r = fetch_health probe_ep in
                   (match r with
                   | Error (Msg.Http_error { status = (401 | 403); _ })
                     when Http_client.has_credential probe_ep ->
@@ -1415,35 +1472,72 @@ let rec execute_get t ~epoch req =
                       ());
                   r)
             in
+            let host_credential, result =
+              match initial with
+              | Ok { identity_api = Wire_common.Host_shell; scope; _ } ->
+                  let credential = discover_host_credential t in
+                  let result =
+                    match scope, credential with
+                    | Wire_common.Public_health, Http_client.Bearer_token _ ->
+                        (* Only an authenticated host probe provides the
+                           workspace guard for subsequent requests. *)
+                        (match fetch_health (Http_client.with_credential ep credential) with
+                        | Error (Msg.Http_error { status = (401 | 403); _ }) -> initial
+                        | (Ok _ | Error _) as response -> response)
+                    | Wire_common.Full_health _, _
+                    | Wire_common.Public_health,
+                      (Http_client.No_credential | Http_client.Session_cookie _) ->
+                        initial
+                  in
+                  (Some credential, result)
+              | Ok { identity_api = Wire_common.Account_whoami; _ } | Error _ ->
+                  (None, initial)
+            in
             (match result with
-            | Ok _
-              when (!auth_rejected || not (Http_client.has_credential ep))
-                   && allow_local_credential_discovery t.cli -> (
-                match Atomic.get t.credential_source with
-                | Credential_explicit -> ()
-                | Credential_discovered_local | Credential_none ->
-                    ignore
-                      (refresh_local_session_via_login t
-                        : (Http_client.credential, string) result))
-            | Ok _ | Error _ -> ());
+            | Ok { identity_api = Wire_common.Host_shell; _ } ->
+                ignore (apply_health_credential t ~epoch host_credential : bool)
+            | Ok { identity_api = Wire_common.Account_whoami; _ } ->
+                if apply_health_credential t ~epoch None
+                   && (!auth_rejected || not (Http_client.has_credential ep))
+                then
+                  ignore
+                    (refresh_local_session_via_login t
+                      : (Http_client.credential, string) result)
+            | Error _ -> ());
             Msg.Server_health_result { epoch; result }
+        | Cmd.Get_host_identity ->
+            let missing_identity =
+              Error
+                (Msg.Http_error
+                   { status = 401; body = "Host identity is absent"; api_error = None })
+            in
+            let result =
+              match host_endpoint t with
+              | None -> missing_identity
+              | Some ep -> (
+                  match
+                    fetch_and_decode_get_with_endpoint ~timeout_sec t ep ~path
+                      ~decode:Wire_common.decode_host_identity
+                  with
+                  | Ok (Some identity) -> Ok identity
+                  | Ok None -> missing_identity
+                  | Error _ as err -> err)
+            in
+            Msg.Http_reply { epoch; reply = Msg.Reply_auth_whoami result }
         | Cmd.Get_auth_whoami ->
+            let whoami () =
+              fetch_and_decode_get_with_endpoint ~timeout_sec t (account_endpoint t)
+                ~path ~decode:Wire_common.decode_auth_whoami
+            in
             let initial =
-              fetch_and_decode_get t ~path
-                ~decode:Wire_common.decode_auth_whoami
+              whoami ()
             in
             let final_result =
               match initial with
-              | Error (Msg.Http_error { status = 401; _ })
-                when allow_local_credential_discovery t.cli -> (
-                  match Atomic.get t.credential_source with
-                  | Credential_explicit -> initial
-                  | Credential_discovered_local | Credential_none -> (
-                      match refresh_local_session_via_login t with
-                      | Ok _ ->
-                          fetch_and_decode_get t ~path
-                            ~decode:Wire_common.decode_auth_whoami
-                      | Error _ -> initial))
+              | Error (Msg.Http_error { status = 401; _ }) -> (
+                  match refresh_local_session_via_login t with
+                  | Ok _ -> whoami ()
+                  | Error _ -> initial)
               | Ok _
               | Error
                   ( Msg.Http_error _
@@ -4905,20 +4999,6 @@ let execute_start_local_server t =
                     ~attempts:40 ~sleep
                 with
                 | Masc_server_lifecycle.Ready ->
-                    (* Reload local-operator.session (or refresh via loopback
-                       local-login when absent) whenever no explicit token
-                       override was supplied. *)
-                    refresh_discovered_credential t;
-                    (if
-                       allow_local_credential_discovery t.cli
-                       && not (Http_client.has_credential (Atomic.get t.endpoint))
-                     then
-                       match Atomic.get t.credential_source with
-                       | Credential_explicit -> ()
-                       | Credential_discovered_local | Credential_none ->
-                           ignore
-                             (refresh_local_session_via_login t
-                               : (Http_client.credential, string) result));
                     Ui_bus.publish_stream_receipt t.bus (Msg.Server_start_result (Ok ()))
                 | Masc_server_lifecycle.Server_exited report ->
                     ignore (Atomic.exchange t.owned_server None : _ option);

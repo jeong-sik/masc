@@ -4,6 +4,7 @@ open Masc_tui_protocol
 module Stream_spec = struct
   type kind =
     | Observer
+    | Host_observer
     | Fleet
     | Model_metrics
     | Tool_metrics_series
@@ -17,7 +18,7 @@ module Stream_spec = struct
   }
 
   let id = function
-    | Observer -> "observer"
+    | Observer | Host_observer -> "observer"
     | Fleet -> "fleet"
     | Model_metrics -> "model_metrics"
     | Tool_metrics_series -> "tool_metrics_series"
@@ -26,6 +27,7 @@ module Stream_spec = struct
 
   let path = function
     | Observer -> Wire_observer.observer_stream_path
+    | Host_observer -> Wire_observer.host_observer_stream_path
     | Fleet -> Wire_fleet.fleet_stream_path
     | Model_metrics -> Wire_runtime.models_metrics_stream_path
     | Tool_metrics_series -> "/api/v1/tool-metrics/series/stream"
@@ -33,18 +35,20 @@ module Stream_spec = struct
     | Machine subscription -> Wire_machine_stream.path subscription.source
 
   let is_persistent = function
-    | Observer | Fleet -> true
+    | Observer | Host_observer | Fleet -> true
     | Model_metrics | Tool_metrics_series | Logs _ | Machine _ -> false
 
   let equal_kind a b =
     match (a, b) with
     | Observer, Observer -> true
+    | Host_observer, Host_observer -> true
     | Fleet, Fleet -> true
     | Model_metrics, Model_metrics -> true
     | Tool_metrics_series, Tool_metrics_series -> true
     | Logs x, Logs y -> Option.equal Int.equal x.since_seq y.since_seq
     | Machine x, Machine y -> Wire_machine_stream.equal_subscription x y
-    | (Observer | Fleet | Model_metrics | Tool_metrics_series | Logs _ | Machine _), _ ->
+    | ( Observer | Host_observer | Fleet | Model_metrics | Tool_metrics_series
+      | Logs _ | Machine _ ), _ ->
         false
 
   let equal a b =
@@ -54,6 +58,8 @@ module Stream_spec = struct
 
   let default_observer =
     { kind = Observer; stale_after_s = 65.0; idle_timeout_s = 90.0 }
+
+  let host_observer = { default_observer with kind = Host_observer }
 
   let default_fleet =
     { kind = Fleet; stale_after_s = 65.0; idle_timeout_s = 90.0 }
@@ -100,7 +106,12 @@ let validate_desired desired =
       0 deduped
   in
   let view_count = List.length deduped - persistent_count in
-  if persistent_count > max_persistent_streams then
+  let includes kind =
+    List.exists (fun (s : Stream_spec.t) -> Stream_spec.equal_kind s.kind kind) deduped
+  in
+  if includes Stream_spec.Observer && includes Stream_spec.Host_observer then
+    Error "requested both account and host observer streams"
+  else if persistent_count > max_persistent_streams then
     Error
       (Printf.sprintf "requested %d persistent streams (max %d)"
          persistent_count max_persistent_streams)
@@ -178,10 +189,16 @@ type active_entry = {
   on_event : hub_event -> unit;
 }
 
+type endpoints = {
+  default : Http_client.endpoint;
+  account_observer : Http_client.endpoint;
+  host : Http_client.endpoint;
+}
+
 type t = {
   io : Io_domain.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
-  endpoint : Http_client.endpoint Atomic.t;
+  endpoints : endpoints Atomic.t;
   next_gen : int Atomic.t;
   mu : Eio.Mutex.t;
   mutable active : active_entry list;
@@ -191,13 +208,19 @@ let create ~io ~clock ~endpoint =
   {
     io;
     clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t);
-    endpoint = Atomic.make endpoint;
+    endpoints =
+      Atomic.make
+        { default = endpoint; account_observer = endpoint; host = endpoint };
     next_gen = Atomic.make 0;
     mu = Eio.Mutex.create ();
     active = [];
   }
 
-let update_endpoint t ep = Atomic.set t.endpoint ep
+let update_endpoint ?account_observer_endpoint ?host_endpoint t endpoint =
+  Atomic.set t.endpoints
+    { default = endpoint;
+      account_observer = Option.value ~default:endpoint account_observer_endpoint;
+      host = Option.value ~default:endpoint host_endpoint }
 
 exception Handshake_rejected of handshake_outcome
 
@@ -211,7 +234,7 @@ let dispatch_frame ~emit (spec : Stream_spec.t)
     ~(cursor_ref : Sse_wire.observer_cursor option Atomic.t)
     ~(instance_id_ref : string option Atomic.t) (name, (frame : Sse_wire.frame)) =
   match spec.kind with
-  | Stream_spec.Observer ->
+  | Stream_spec.Observer | Stream_spec.Host_observer ->
       let delivery = Wire_observer.decode_frame frame in
       (match (delivery.cursor, Atomic.get instance_id_ref) with
       | Some event_id, Some instance_id ->
@@ -306,12 +329,19 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
             (Health.Live { last_event_ns = now; revision = rev })
         end
       in
-      let ep = Atomic.get t.endpoint in
+      let endpoints = Atomic.get t.endpoints in
+      let ep =
+        match spec.kind with
+        | Stream_spec.Observer -> endpoints.account_observer
+        | Stream_spec.Host_observer | Stream_spec.Machine _ -> endpoints.host
+        | Stream_spec.Fleet | Stream_spec.Model_metrics | Stream_spec.Tool_metrics_series
+        | Stream_spec.Logs _ -> endpoints.default
+      in
       let stream_path = Stream_spec.path spec.kind in
       let url = Http_client.build_url ep ~path:stream_path in
       let stream_headers =
         match spec.kind with
-        | Stream_spec.Observer ->
+        | Stream_spec.Observer | Stream_spec.Host_observer ->
             Sse_wire.observer_cursor_headers (Atomic.get cursor_ref)
         | Stream_spec.Machine _ ->
             Option.fold ~none:[]
@@ -331,7 +361,8 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
         ref
           (match spec.kind with
           | Stream_spec.Machine _ -> true
-          | Stream_spec.Observer | Stream_spec.Fleet | Stream_spec.Model_metrics
+          | Stream_spec.Observer | Stream_spec.Host_observer
+          | Stream_spec.Fleet | Stream_spec.Model_metrics
           | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ -> false)
       in
       let exception Stream_closed_by_server in
@@ -345,7 +376,7 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
            | Error message -> raise (Handshake_rejected (Handshake_invalid message))
           in
           (match spec.kind with
-          | Stream_spec.Observer -> (
+          | Stream_spec.Observer | Stream_spec.Host_observer -> (
               validate_event_stream ();
               let requested_cursor = Atomic.get cursor_ref in
               match
@@ -466,7 +497,8 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
           | Ok _ ->
               (match spec.kind with
               | Stream_spec.Machine _ when resp.status = 409 -> refuse_machine_scope ()
-              | Stream_spec.Observer | Stream_spec.Fleet | Stream_spec.Model_metrics
+              | Stream_spec.Observer | Stream_spec.Host_observer
+              | Stream_spec.Fleet | Stream_spec.Model_metrics
               | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ | Stream_spec.Machine _ ->
                   schedule_reconnect (Health.Http_status resp.status)))
       | `Result (Ok (Masc_http_client.Pool.Streamed _)) ->

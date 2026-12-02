@@ -58,9 +58,12 @@ val apply_auth_session_transition :
     demotion / identity-switch cleanup (epoch bump, modal/editor teardown,
     restricted cache purge, and SSE stream resync). *)
 
+val reset_identity_for_protocol_change : Model.t -> Model.t
+(** Invalidate replies and clear scoped state before probing a different identity API. *)
+
 val maybe_recheck_auth : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
-(** Issue a throttled background session re-probe ([Get_auth_whoami]) after an
-    unexpected 403/401 on an authenticated session. *)
+(** Re-probe the current server identity after an unexpected 403/401 on an
+    authenticated session, subject to a cooldown. *)
 
 val apply_http_reply :
   now:Clock.Mono.t -> Model.t -> Msg.http_reply -> Model.t * Cmd.t list

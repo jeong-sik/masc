@@ -57,11 +57,12 @@ val load_local_credential :
     Never raises on missing, symlinked, or unreadable files. *)
 
 val allow_local_credential_discovery : Cli_args.config -> bool
-(** [true] iff auto-discovering local operator credentials
-    ([<base_path>/.masc/auth/local-operator.{session,key,pat}]) is permitted
+(** [true] iff auto-discovering local credentials under
+    [<base_path>/.masc/auth/] is permitted
     for [cli]: requires {!is_local_host} [cli.host], and refuses explicit
     [--url] targets unless [--base-path] was also explicitly supplied. Never
-    gates explicit [--token] or [$MASC_TOKEN]. *)
+    gates explicit [--token] or [$MASC_TOKEN]. Discovery of [admin.token]
+    additionally requires a host identity API in the health response. *)
 
 val endpoint_of_cli :
   ?getenv:(string -> string option) ->
@@ -306,14 +307,13 @@ val current_endpoint : t -> Http_client.endpoint
 val set_bearer_token : t -> string option -> unit
 (** Replace ([Some tok]) or clear ([None]) the runtime bearer credential on
     [t]'s endpoint and {!Sse_hub}, pinning explicit credential override so
-    subsequent [/health] or [/whoami] probes never reload local operator
-    session files over the runtime selection. *)
+    subsequent identity and health probes preserve the runtime selection. *)
 val reset_bearer_token_to_default : t -> unit
 (** Clear explicit credential override, reload the default CLI/env/local
     operator credential ([--token] / [$MASC_TOKEN] /
     [.masc/auth/local-operator.session] / [.masc/auth/local-operator.pat]),
     update [t]'s endpoint and {!Sse_hub}, and drop stale in-flight GET dedup
-    entries. *)
+    entries. The health probe refreshes the discovered host credential. *)
 val update_workspace_guard :
   t -> instance_id:string option -> workspace_sha256:string option -> unit
 

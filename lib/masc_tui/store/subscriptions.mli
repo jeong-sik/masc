@@ -1,11 +1,12 @@
 (** Pure declarative SSE subscription planner matching {!Sse_hub.Stream_spec}.
 
-    Guarantees at most 2 persistent streams ({!Stream_observer} +
+    Guarantees at most 2 persistent streams (one observer and one
     {!Stream_fleet}) plus at most 1 view-scoped stream across every workspace,
     sub-tab, dive, and overlay — zero idle polling. *)
 
 type stream_id =
   | Stream_observer
+  | Stream_host_observer
   | Stream_fleet
   | Stream_model_metrics
   | Stream_tool_metrics_series
@@ -38,5 +39,5 @@ val view_scoped_stream : Model.t -> stream_id option
 val plan : Model.t -> stream_id list
 (** Compute the exact bounded set of active GET SSE streams for [model].
     Returns [[]] while waiting for authentication, server startup, or active
-    workspace-mismatch re-handshake; otherwise returns
-    [[Stream_observer; Stream_fleet]] plus at most 1 view-scoped stream. *)
+    workspace-mismatch re-handshake. Otherwise, it selects the authorized
+    observer for the current server protocol, Fleet, and at most 1 view-scoped stream. *)

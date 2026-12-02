@@ -426,6 +426,10 @@ let draw_locked_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (Say.make
                  ~ko:"실시간 옵저버 이벤트 스트림은 세션 쿠키가 필요합니다 ([f]로 로컬 세션 복원)."
                  ~en:"Live observer SSE requires a session cookie (press [f] to reload local session).")
+        | Rbac.Requires_host_machine ->
+            Say.resolve lang
+              (Say.make ~ko:"토큰 인증이 필수인 호스트 런타임에 연결하세요."
+                 ~en:"Connect to a host runtime that requires bearer authentication.")
         | Rbac.Requires_admin ->
             Say.resolve lang
               (Say.make

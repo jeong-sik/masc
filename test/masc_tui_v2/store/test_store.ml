@@ -64,6 +64,7 @@ let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
     binary_commit = Some "abc1234";
     uptime_display = Some "2h";
     uptime_sec = Some 7200.0;
+    identity_api = Wire_common.Account_whoami;
     scope =
       Wire_common.Full_health
         {
@@ -142,7 +143,8 @@ let has_get_health cmds =
       | Cmd.Http_get
           {
             req =
-              ( Cmd.Get_auth_whoami
+              ( Cmd.Get_host_identity
+              | Cmd.Get_auth_whoami
               | Cmd.Get_auth_provider_accounts
               | Cmd.Get_auth_integrations
               | Cmd.Get_auth_keepers

@@ -1392,13 +1392,14 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
     match stream with
     | Subscriptions.Stream_machine _ ->
         Wire_machine_stream.is_access_refusal freshness
-    | Subscriptions.Stream_observer | Subscriptions.Stream_fleet
+    | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer
+    | Subscriptions.Stream_fleet
     | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
     | Subscriptions.Stream_logs _ -> false
   in
   let local =
     match stream with
-    | Subscriptions.Stream_observer ->
+    | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer ->
         { m with freshness = { m.freshness with observer = freshness } }
     | Subscriptions.Stream_fleet ->
         { m with freshness = { m.freshness with fleet = freshness } }
@@ -1412,7 +1413,8 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
             | Subscriptions.Stream_machine subscription when machine_view_refused ->
                 Runtime_store.apply_machine_publication
                   ~subscription Wire_machine_stream.Unavailable m.runtime
-            | Subscriptions.Stream_observer | Subscriptions.Stream_fleet
+            | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer
+            | Subscriptions.Stream_fleet
             | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
             | Subscriptions.Stream_logs _ | Subscriptions.Stream_machine _ ->
                 m.runtime

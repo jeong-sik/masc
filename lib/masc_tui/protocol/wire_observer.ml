@@ -4,6 +4,7 @@ open Wire_common
 let ( let* ) = Result.bind
 
 let observer_stream_path = "/api/v1/auth/events"
+let host_observer_stream_path = "/mcp?sse_kind=observer"
 
 type handshake_result = {
   handshake : Sse_wire.observer_handshake;

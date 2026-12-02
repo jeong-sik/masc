@@ -552,6 +552,25 @@ let test_parent_swap_and_input_or_owner_change_do_not_write () =
   check string "retained original remains untouched" "original" (read (Filename.concat retained "file"))
 ;;
 
+let test_symlink_retarget_to_another_directory_cannot_write () =
+  fixture @@ fun _env sw config meta recovery root ->
+  let first = Filename.concat root "first-source/file" in
+  let second = Filename.concat root "second-source/file" in
+  let link = Filename.concat root "links/entry" in
+  write first "before first";
+  write second "before second";
+  Fs_compat.mkdir_p (Filename.dirname link);
+  Unix.symlink "../first-source/file" link;
+  let input = args link "before" "after" in
+  let prepared = prepare sw config meta input in
+  Unix.unlink link;
+  Unix.symlink "../second-source/file" link;
+  consume config meta recovery (Some prepared) input |> failed;
+  check string "prepared source stays untouched" "before first" (read first);
+  check string "retargeted source stays untouched" "before second" (read second);
+  check string "the retargeted link is left in place" "../second-source/file" (Unix.readlink link)
+;;
+
 let test_preparation_preserves_containment_under_manual_gate () =
   fixture @@ fun _env sw config meta recovery _root ->
   Keeper_approval_queue.For_testing.reset_runtime_state ();
@@ -638,62 +657,8 @@ let test_release_closes_the_pinned_directories () =
   check int "release closes every pinned descriptor" before after
 ;;
 
-let test_prepared_read_rejects_changed_authority_and_keeps_line_window () =
-  fixture @@ fun _env sw config meta _recovery root ->
-  let absent = {meta with name = "absent-reader"} in
-  let absent_root = Keeper_sandbox.host_root_abs_of_meta ~config absent in
-  check bool "fixture starts without the other Keeper tree" false (Sys.file_exists absent_root);
-  (match FS.prepare_read ~sw ~config ~meta:absent ~args:(`Assoc ["path", `String "missing"]) with
-   | Ok (Some _) -> fail "a missing tree produced a file preparation"
-   | Ok None | Error _ -> ());
-  check bool "Read preparation creates no sandbox bundle" false (Sys.file_exists absent_root);
-  let path = Filename.concat root "read-window/file" in
-  write path "one\ntwo\nthree\n";
-  let input = `Assoc ["path", `String path; "offset", `Int 2; "limit", `Int 1] in
-  let prepared = match FS.prepare_read ~sw ~config ~meta ~args:input with
-    | Ok (Some value) -> value
-    | Ok None -> fail "owned regular Read was not prepared"
-    | Error detail -> fail detail in
-  let consume meta args = FS.handle_prepared_read_file_with_outcome
-      ~prepared_read:prepared ~config ~meta ~args in
-  let changed = {meta with name = "another-owner"} in
-  consume changed input |> failed;
-  consume meta (`Assoc ["path", `String path]) |> failed;
-  let result = consume meta input in
-  completed result;
-  check string "line-based Read contract survives preparation" "two\n"
-    Yojson.Safe.Util.(Yojson.Safe.from_string result.raw_output |> member "content" |> to_string);
-  let other = Filename.concat root "read-window/other" in
-  write other "unclaimed bytes";
-  Unix.unlink path;
-  Unix.symlink "other" path;
-  consume meta input |> failed;
-  Unix.unlink path;
-  write path "one\ntwo\nthree\n";
-  FS.release_prepared_read prepared;
-  consume meta input |> failed
-;;
-
-let test_prepared_read_skips_a_long_line_and_stops_at_eof () =
-  fixture @@ fun _env sw config meta _recovery root ->
-  let path = Filename.concat root "read-window/long-line" in
-  write path (String.make (Tool_shard_limits.read_file_max_max_bytes + 1) 'x' ^ "\nwanted\n");
-  List.iter (fun (offset, expected) ->
-    let input = `Assoc ["path", `String path; "offset", `Int offset; "limit", `Int 1] in
-    let prepared = match FS.prepare_read ~sw ~config ~meta ~args:input with
-      | Ok (Some value) -> value
-      | Ok None -> fail "long-line regular Read was not prepared"
-      | Error detail -> fail detail in
-    let result = FS.handle_prepared_read_file_with_outcome ~prepared_read:prepared ~config ~meta ~args:input in
-    completed result;
-    check string "line skipping streams past the buffer bound and terminates at EOF" expected
-      Yojson.Safe.Util.(Yojson.Safe.from_string result.raw_output |> member "content" |> to_string);
-    FS.release_prepared_read prepared)
-    [2, "wanted\n"; max_int, ""]
-;;
-
 let () = run "prepared actual file resources"
-  ["prepared Write and actual recipes", [
+  ["prepared Write", [
     test_case "prepared future writes consume current predecessor state" `Quick
       test_prepared_missing_parent_writes_recompute_after_predecessor;
     test_case "missing parent writes retain their claimed physical ancestor" `Quick
@@ -707,6 +672,7 @@ let () = run "prepared actual file resources"
     test_case "directory aliases retain planned order" `Quick test_directory_alias_keeps_patch_order;
     test_case "distinct entries in nested directories overlap" `Quick test_distinct_entries_under_nested_parents_overlap;
     test_case "changed owner input or parent cannot write" `Quick test_parent_swap_and_input_or_owner_change_do_not_write;
+    test_case "symlink retargeted to another directory cannot write" `Quick test_symlink_retarget_to_another_directory_cannot_write;
     test_case "Manual Gate retains the same containment and playground authority" `Quick test_preparation_preserves_containment_under_manual_gate;
     test_case "caller cancellation releases prepared Edit" `Quick test_cancelled_prepared_edit_releases_for_a_later_call;
     test_case "untransferred preparation releases without an effect" `Quick test_untransferred_preparation_releases_without_effect;
@@ -724,10 +690,4 @@ let () = run "prepared actual file resources"
         test_public_edits_overlap_through_handler_and_bridge;
       test_case "public conflicting patches consume predecessor bytes" `Quick test_public_conflicting_edits_keep_current_bytes;
       test_case "public Edit with unavailable source stays Serial" `Quick test_public_edits_without_source_stay_serial
-];
-    "task recipes and original file producers", [];
-    "prepared Read", [
-      test_case "prepared Read streams a long line and terminates large offsets at EOF" `Quick
-        test_prepared_read_skips_a_long_line_and_stops_at_eof;
-      test_case "prepared Read retains owner input release and line-window semantics" `Quick
-        test_prepared_read_rejects_changed_authority_and_keeps_line_window]]
+]]

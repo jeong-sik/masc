@@ -158,13 +158,6 @@ let relative_components_under
   else None
 ;;
 
-let is_within_root_norm ~(root_norm : string) (path : string) : bool =
-  let normalized = normalize_path_for_check path |> strip_trailing_slashes in
-  match absolute_path_components root_norm, absolute_path_components normalized with
-  | Some root, Some target -> Option.is_some (relative_components_under ~root ~target)
-  | None, _ | _, None -> false
-;;
-
 type confined_path =
   { root : string
   ; root_identity : resource_identity option

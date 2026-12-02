@@ -806,7 +806,7 @@ let handle_file_write_content_with_outcome
                 let with_parents consume =
                   match prepared_edit with
                   | Some prepared ->
-                    Keeper_prepared_file.with_parents ~operation:Edit ~config ~meta ~args ~confined prepared consume
+                    Keeper_prepared_file.with_parents ~config ~meta ~args ~confined prepared consume
                   | None ->
                     with_confined_write_parent confined
                     @@ fun ~root_dir ~parent_dir ~parent_components ~missing_parents ~leaf ->
@@ -986,7 +986,7 @@ let prepare_edit ~sw ~config ~(meta : Keeper_meta_contract.keeper_meta) ~args =
      | Error (refusal : Keeper_alerting_path.path_refusal) ->
        Error (Edit_path_refused refusal)
      | Ok confined ->
-       Keeper_prepared_file.prepare ~sw ~operation:Edit ~config ~meta ~args ~confined
+       Keeper_prepared_file.prepare ~sw ~config ~meta ~args ~confined
        |> Result.map_error (fun message -> Edit_resource_unavailable message))
   | Endpoint_owned, _ | Shared_mount, (Ok (Overwrite | Append) | Error _) -> Ok None
 ;;

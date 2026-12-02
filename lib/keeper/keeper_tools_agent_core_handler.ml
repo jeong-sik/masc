@@ -8,6 +8,10 @@
 
 open Keeper_tools_agent_core_handler_telemetry
 
+type prepared_file =
+  | Prepared_edit of Keeper_tool_filesystem_runtime.prepared_edit
+  | Prepared_write of Keeper_tool_filesystem_runtime.prepared_write
+
 let make_keeper_tool_handler_with_authority
       ~capability_authority
       ~(name : string)
@@ -46,20 +50,16 @@ let make_keeper_tool_handler_with_authority
     | Some d -> d.Keeper_tool_descriptor.runtime_handler = expected
     | None -> false
   in
-  let prepared_read, prepared_edit, prepared_write =
+  let prepared_edit, prepared_write =
     match prepared_file with
-    | None -> None, None, None
-    | Some (Keeper_prepared_inline_files.Read read) ->
-      if has_handler Keeper_tool_descriptor.Tool_read_file
-      then Some read, None, None
-      else invalid_arg "prepared Read requires its canonical Read descriptor"
-    | Some (Keeper_prepared_inline_files.Edit edit) ->
+    | None -> None, None
+    | Some (Prepared_edit edit) ->
       if has_handler Keeper_tool_descriptor.Tool_edit_file
-      then None, Some edit, None
+      then Some edit, None
       else invalid_arg "prepared Edit requires its canonical Edit descriptor"
-    | Some (Keeper_prepared_inline_files.Write write) ->
+    | Some (Prepared_write write) ->
       if has_handler Keeper_tool_descriptor.Tool_write_file
-      then None, None, Some write
+      then None, Some write
       else invalid_arg "prepared Write requires its canonical Write descriptor"
   in
   let input_schema =
@@ -279,7 +279,6 @@ let make_keeper_tool_handler_with_authority
                 ~ctx_snapshot
                 ~keeper_turn_id:call_keeper_turn_id
                 ?source_context:call_source_context
-                ?prepared_read
                 ?prepared_edit
                 ?prepared_write
                 ?turn_sandbox_factory

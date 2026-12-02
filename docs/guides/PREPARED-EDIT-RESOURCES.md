@@ -1,4 +1,4 @@
-# Existing-file Read/Edit resources
+# Existing-file Edit/Write resources
 
 `Keeper_tool_filesystem_runtime.prepare_edit` resolves already-translated local
 Patch arguments and pins existing target/source parent directory capabilities
@@ -23,8 +23,8 @@ Gate, sandbox containment, external-resource lease, publication recovery,
 patch application, snapshots and effect evidence remain on the execution path.
 A different input, Task/trace or parent cannot spend this preparation.
 
-The frozen public Keeper bundle registers resource admission for canonical Edit
-descriptors. It translates the model input through the descriptor's existing
+The frozen public Keeper bundle registers resource admission for canonical Edit and
+Write descriptors. It translates the model input through the descriptor's existing
 policy and requires the original Keeper, Task, trace and turn source. Missing
 source or unavailable preparation retains ordinary Serial execution, including
 its validation and failure observation. No tool name or provider-supplied path
@@ -40,32 +40,17 @@ call context. Physical call receipts still commit through the ordinary hooks.
 The feature suite `test_keeper_prepared_edit` covers actual filesystem/SDK
 scenarios: disjoint Edit authorization boundaries overlap, conflicting patches
 consume predecessor bytes, directory aliases and ancestor directories retain order, changed input/owner
-or parent cannot write, Manual Gate retains containment and the existing internal
+or parent, or a symlink retargeted to another directory, cannot write, Manual Gate retains containment and the existing internal
 playground authorization, and caller cancellation leaves no effect and permits
 a later call. Public bundle scenarios additionally exercise actual hooks and
 physical Task/trace/execution receipts, conflicting public patches and missing
 source admission. Execution evidence must name the tested head and scenario;
 authored source and parse-only checks do not prove execution.
 
-`prepare_read` binds existing regular files in the Keeper's own shared-mount
-tree without reading content or initializing its sandbox bundle. Extra read
-roots and endpoint-owned trees keep their ordinary backend and admission.
-Prepared Reads carry only read claims and execute through the pinned owned
-directory capabilities; they never fall back to a process or endpoint after
-accepting that preparation. Current owner, exact input, selected backend,
-confinement, parents and physical ancestry are revalidated before opening.
-Line offsets, line limits, byte bounds and continuation fields use the same
-Read projection. The returned `via` is `owned_capability`.
-
 The shared implementation is `Keeper_prepared_file`. The opaque operation
-(`Keeper_prepared_inline_files.operation`) travels through Handler and runtime
-dispatch. The frozen public bundle prepares Edit and Write operations only.
+(`Keeper_tools_agent_core_handler.prepared_file`) travels through Handler and
+runtime dispatch. The frozen public bundle prepares Edit and Write operations.
 Gate and publication recovery remain on the Edit consumer.
-
-Direct `prepare_read` scenarios in `test_keeper_prepared_edit` cover prepared
-Read owner/input/release and line-window behavior, and streaming past a line
-larger than the Read byte bound or reaching EOF before a large offset. These
-scenarios are authored source until executed for the reported head.
 
 No general Bash,
 endpoint write, Async admission, cross-process exclusion or measured model

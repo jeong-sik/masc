@@ -282,7 +282,6 @@ let execute_keeper_tool_descriptor_with_authority
           Keeper_publication_recovery_availability.turn_context)
       ~(ctx_work : working_context)
       ?source_context
-      ?prepared_read
       ?prepared_edit
       ?prepared_write
       ?turn_sandbox_factory
@@ -344,7 +343,7 @@ let execute_keeper_tool_descriptor_with_authority
         ~capability_authority
         ()
     in
-    (match Keeper_tool_runtime.handle ?prepared_read ?prepared_edit ?prepared_write context ~descriptor ~args:input with
+    (match Keeper_tool_runtime.handle ?prepared_edit ?prepared_write context ~descriptor ~args:input with
      | Some execution -> execution
      | None ->
        descriptor_route_invariant_error
@@ -381,7 +380,6 @@ let execute_keeper_tool_call_with_authority
           Keeper_publication_recovery_availability.turn_context)
       ~(ctx_work : working_context)
       ?source_context
-      ?prepared_read
       ?prepared_edit
       ?prepared_write
       ?turn_sandbox_factory
@@ -454,7 +452,6 @@ let execute_keeper_tool_call_with_authority
            Descriptor_route
              ( descriptor
              , Keeper_tool_runtime.handle
-                 ?prepared_read
                  ?prepared_edit
                  ?prepared_write
                  keeper_tool_runtime_context

@@ -1,8 +1,8 @@
 (** The names that the read path and the write path of
     [Keeper_tool_filesystem_runtime] share.
 
-    [fs_write_mode] is [Keeper_tool_write_mode.t]. [prepared_edit],
-    [prepared_read] and [prepared_write] are the handles of a prepared file.
+    [fs_write_mode] is [Keeper_tool_write_mode.t]. [prepared_edit]
+    and [prepared_write] are the handles of a prepared file.
     [edit_preparation_error] says why an edit could not be prepared.
     [fs_write_mode_to_string] and [valid_fs_write_mode_strings] name the write
     modes, and [fs_guidance_text] renders a guidance value as the text of a
@@ -17,8 +17,6 @@ type fs_write_mode = Keeper_tool_write_mode.t =
   | Patch
 
 type prepared_edit = Keeper_prepared_file.t
-
-type prepared_read = Keeper_prepared_file.t
 
 type prepared_write = Keeper_prepared_file.Write.t
 

@@ -34,7 +34,6 @@ val execute_keeper_tool_descriptor_for_capability_surface_with_outcome
        Keeper_publication_recovery_availability.turn_context
   -> ctx_work:working_context
   -> ?source_context:Keeper_tool_call_log_context.turn_context
-  -> ?prepared_read:Keeper_tool_filesystem_runtime.prepared_read
   -> ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit
   -> ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write
   -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
@@ -66,7 +65,6 @@ val execute_keeper_tool_call_for_capability_surface_with_outcome
        Keeper_publication_recovery_availability.turn_context
   -> ctx_work:working_context
   -> ?source_context:Keeper_tool_call_log_context.turn_context
-  -> ?prepared_read:Keeper_tool_filesystem_runtime.prepared_read
   -> ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit
   -> ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write
   -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
@@ -96,7 +94,6 @@ module Compatibility : sig
          Keeper_publication_recovery_availability.turn_context
     -> ctx_work:working_context
     -> ?source_context:Keeper_tool_call_log_context.turn_context
-    -> ?prepared_read:Keeper_tool_filesystem_runtime.prepared_read
     -> ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit
     -> ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write
     -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
@@ -125,7 +122,6 @@ module Compatibility : sig
          Keeper_publication_recovery_availability.turn_context
     -> ctx_work:working_context
     -> ?source_context:Keeper_tool_call_log_context.turn_context
-    -> ?prepared_read:Keeper_tool_filesystem_runtime.prepared_read
     -> ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit
     -> ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write
     -> ?turn_sandbox_factory:Keeper_sandbox_factory.t

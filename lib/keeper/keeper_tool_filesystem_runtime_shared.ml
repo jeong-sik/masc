@@ -6,7 +6,6 @@ type fs_write_mode = Keeper_tool_write_mode.t =
   | Patch
 
 type prepared_edit = Keeper_prepared_file.t
-type prepared_read = Keeper_prepared_file.t
 type prepared_write = Keeper_prepared_file.Write.t
 
 type edit_preparation_error =

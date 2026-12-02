@@ -64,8 +64,8 @@ lane.
 Registered tool descriptors and typed schemas are the tool-surface SSOT. Tool
 names, command strings, repositories, vendors, and credential kinds are not
 reclassified inside Keeper lifecycle code. When a turn emits multiple tool
-calls, producer-prepared resource-bound wave scheduling (`Read` / `Edit` /
-`Write` and inline `Skill` recipes) groups non-conflicting operations into
+calls, producer-prepared resource-bound wave scheduling (`Edit` and
+`Write`) groups non-conflicting operations into
 deterministic parallel waves while serializing conflicting resource footprints.
 
 Objective invariants stay at their natural boundary: typed arguments,

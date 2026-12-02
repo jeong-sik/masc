@@ -59,7 +59,7 @@ retain barriers. Ordinary tool failure results permit later batches, while hook,
 observer, and durability failures stop them after preserving already completed
 siblings.
 
-MASC `Read`, `Edit`, `Write`, and inline `Skill` recipes integrate with this
+MASC `Edit` and `Write` integrate with this
 mechanism by supplying translated-path and pinned-capability resource claims
 while preserving Gate authorization and exact filesystem validation. Async
 admission, durable effect replay, and cross-process resource exclusion remain

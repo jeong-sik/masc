@@ -248,78 +248,8 @@ let read_sandbox_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~meta 
     ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read ()) ()
 ;;
 
-let prepared_read_confined ~config ~(meta : Keeper_meta_contract.keeper_meta) ~args ~target =
-  match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile with
-  | Endpoint_owned -> Ok None
-  | Shared_mount ->
-    let root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-    if not (Keeper_alerting_path.is_within_root_norm
-              ~root_norm:(Keeper_alerting_path.normalize_path_for_check_stripped root) target)
-    then Ok None
-    else
-      let* _ = read_line_window_of_args args in
-      Keeper_alerting_path.resolve_keeper_confined_path ~config ~sandbox_roots:[root]
-        ~endpoint:Keeper_alerting_path.Follow_referent ~raw_path:target
-      |> Result.map Option.some
-      |> Result.map_error (fun rejection ->
-        (Keeper_alerting_path.refusal_of_rejection rejection).message)
-;;
-
-let prepare_read ~sw ~config ~meta ~args =
-  let path = Safe_ops.json_string ~default:"" "path" args in
-  let* target = resolve_read_file_target ~read_authority:None ~config ~meta ~args ~raw_path:path ()
-    |> Result.map_error (fun (Read_path_error refusal) -> refusal.message) in
-  let* () = check_read_file_target ~config ~meta target
-    |> Result.map_error (fun (refusal : Keeper_alerting_path.path_refusal) -> refusal.message) in
-  let* confined = prepared_read_confined ~config ~meta ~args ~target:(read_file_target_path target) in
-  match confined with
-  | None -> Ok None
-  | Some confined ->
-    Keeper_prepared_file.prepare ~sw ~operation:Read ~config ~meta ~args ~confined
-;;
-
-let prepared_read_scopes = Keeper_prepared_file.scopes
-let release_prepared_read = Keeper_prepared_file.release
-
-let read_prepared_window ~config ~meta ~args ~target ~window ~max_bytes prepared =
-  let* confined = prepared_read_confined ~config ~meta ~args ~target in
-  match confined with
-  | None -> Error "prepared Read no longer belongs to the Keeper's shared-mount tree"
-  | Some confined ->
-    Keeper_prepared_file.with_parents ~operation:Read ~config ~meta ~args ~confined prepared
-      (fun ~parent_dir:_ ~parent_components:_ ~leaf:_ ~source_parent_dir ~source_leaf ->
-        Eio.Switch.run @@ fun sw ->
-        let file = Eio.Path.open_in ~sw Eio.Path.(source_parent_dir / source_leaf) in
-        if (Eio.File.stat file).kind <> `Regular_file then Error "prepared Read source is not a regular file"
-        else
-          let reader = Eio.Buf_read.of_flow ~max_size:read_file_max_max_bytes file in
-          let rec skip_lines remaining =
-            if remaining > 0 then begin
-              Eio.Buf_read.skip_while (fun c -> c <> '\n') reader;
-              match Eio.Buf_read.peek_char reader with
-              | None -> ()
-              | Some _ -> Eio.Buf_read.char '\n' reader; skip_lines (remaining - 1)
-            end
-          in
-          skip_lines (window.Keeper_tool_read_window.start_line - 1);
-          let output = Buffer.create (min max_bytes (Eio.Buf_read.buffered_bytes reader)) in
-          let rec take remaining =
-            if remaining > 0 then
-              match Eio.Buf_read.peek_char reader with
-              | None -> ()
-              | Some _ ->
-                let count = min remaining (Eio.Buf_read.buffered_bytes reader) in
-                Buffer.add_string output (Cstruct.to_string ~len:count (Eio.Buf_read.peek reader));
-                Eio.Buf_read.consume reader count;
-                take (remaining - count)
-          in
-          take max_bytes;
-          Ok (Buffer.contents output))
-;;
-
-let handle_read_file_with_preparation
+let handle_read_file
       ~read_authority
-      ~prepared_read
       ~(turn_sandbox_factory : Keeper_sandbox_factory.t option)
       ~(config : Workspace.config)
       ~(meta : Keeper_meta_contract.keeper_meta)
@@ -413,9 +343,7 @@ let handle_read_file_with_preparation
                ; "content", `String slice.window_content
                ]
                @ optional_fields
-               @ [ "via", `String (match prepared_read with
-                    | None -> Keeper_sandbox_read_runner.backend_via ~meta
-                    | Some _ -> "owned_capability") ])
+               @ [ "via", `String (Keeper_sandbox_read_runner.backend_via ~meta) ])
           }
     in
     let refused failure_class message =
@@ -440,17 +368,8 @@ let handle_read_file_with_preparation
       | Error (refusal : Keeper_alerting_path.path_refusal) ->
         refused refusal.failure_class refusal.message
       | Ok () ->
-        (match prepared_read with
-         | Some prepared ->
-           (match read_prepared_window ~config ~meta ~args ~target ~window ~max_bytes prepared with
-            | Ok body -> payload_of_slice ~scan_complete:(String.length body < max_bytes) body
-            | Error detail -> refused Tool_result.Policy_rejection detail)
-         | None ->
-        (* Unprepared reads retain the sandbox backend and its mount
-           restrictions. Prepared shared-mount reads above instead retain
-           capabilities confined to this Keeper's own physical tree. *)
-        (* Default-cwd initialization belongs to ordinary execution, rather
-           than resolution that a resource preparation may also perform. *)
+        (* Default-cwd initialization belongs to execution, not to path
+           resolution. *)
         if Option.is_none cwd then
           ignore (Keeper_alerting_path.ensure_sandbox_bundle ~config ~meta);
         let timeout_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read () in
@@ -478,7 +397,7 @@ let handle_read_file_with_preparation
          | Error (Keeper_sandbox_read_backend.Read_failed detail) ->
            refused Tool_result.Runtime_failure detail
          | Ok body ->
-           payload_of_slice ~scan_complete:(String.length body < max_bytes) body))
+           payload_of_slice ~scan_complete:(String.length body < max_bytes) body)
     in
     (match run_read () with
      | Read_succeeded { payload; returned_lines } ->
@@ -496,19 +415,9 @@ let handle_read_file_with_preparation
 ;;
 
 let handle_read_file_with_outcome ~turn_sandbox_factory ~config ~meta ~args =
-  handle_read_file_with_preparation ~read_authority:None ~prepared_read:None ~turn_sandbox_factory ~config ~meta ~args
+  handle_read_file ~read_authority:None ~turn_sandbox_factory ~config ~meta ~args
 ;;
 
 let handle_read_file_with_authority ~read_authority ~turn_sandbox_factory ~config ~meta ~args =
-  handle_read_file_with_preparation ~read_authority:(Some read_authority)
-    ~prepared_read:None ~turn_sandbox_factory ~config ~meta ~args
-;;
-
-let handle_prepared_read_file_with_outcome ~prepared_read ~config ~meta ~args =
-  match handle_read_file_with_preparation ~read_authority:None ~prepared_read:(Some prepared_read)
-      ~turn_sandbox_factory:None ~config ~meta ~args with
-  | result -> result
-  | exception (Eio.Io _ as error) ->
-    Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
-      (error_json (Printexc.to_string error))
+  handle_read_file ~read_authority:(Some read_authority) ~turn_sandbox_factory ~config ~meta ~args
 ;;

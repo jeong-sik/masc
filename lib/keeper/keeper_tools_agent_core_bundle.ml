@@ -659,14 +659,14 @@ let make_tool_bundle_for_descriptors_with_policy
                             | Error _ | Ok None -> None
                             | Ok (Some edit) ->
                               Some
-                                ( Keeper_prepared_inline_files.Edit edit
+                                ( Keeper_tools_agent_core_handler.Prepared_edit edit
                                 , Keeper_tool_filesystem_runtime.prepared_edit_scopes edit ))
                          | `Write ->
                            (match Keeper_tool_filesystem_runtime.prepare_write ~sw ~config ~meta ~args with
                             | Error _ | Ok None -> None
                             | Ok (Some write) ->
                               Some
-                                ( Keeper_prepared_inline_files.Write write
+                                ( Keeper_tools_agent_core_handler.Prepared_write write
                                 , Keeper_tool_filesystem_runtime.prepared_write_scopes write ))
                        in
                        (* The ordinary Serial path retains real validation/path

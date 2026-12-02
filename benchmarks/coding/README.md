@@ -89,6 +89,12 @@ read, or opaque blob reference cannot establish exposure. Source-bound
 verification also requires an observed change for the declared source and a
 new claim bound to the current file digest.
 
+At startup the server synchronizes managed prompts and tool definitions from its
+binary. `effective-managed-assets.json` records the on-disk asset hashes after
+that synchronization, any differences from the requested source configuration,
+and the experiment digest. The driver checks it during admission, grading,
+reporting and resume.
+
 Each run has an `evidence.json`, an `experiment_digest`, a `memory_mode` and
 per-stage grading receipts containing the captured input hashes, image ID,
 isolation declaration and exit code. The runner rebuilds `runs.jsonl` from

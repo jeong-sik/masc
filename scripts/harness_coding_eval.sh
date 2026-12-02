@@ -256,10 +256,17 @@ experiment_inputs() {
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" "${arguments[@]}" "$@"
 }
 
+managed_asset_receipt() {
+  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" managed-assets \
+    --runtime "${CONFIG_DIR}" --experiment "${OUT_DIR}/experiment.json" \
+    --out "${OUT_DIR}/effective-managed-assets.json" "$@"
+}
+
 assert_experiment_inputs() {
   local observed
   observed="$(experiment_inputs --check)" || return 1
-  [[ "${observed}" == "${EXPERIMENT_DIGEST}" ]]
+  [[ "${observed}" == "${EXPERIMENT_DIGEST}" ]] || return 1
+  managed_asset_receipt --check
 }
 
 # All stages use one captured candidate and fresh isolated Docker graders.
@@ -920,6 +927,7 @@ main() {
   prepare_live_environment
   EXPERIMENT_DIGEST="$(experiment_inputs)" || exit 1
   start_live_server
+  managed_asset_receipt || exit 1
   assert_experiment_inputs >/dev/null || exit 1
 
   local case_dirs

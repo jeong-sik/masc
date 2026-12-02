@@ -454,6 +454,33 @@ run_one ollama org-model "$2/case" 1
                 sandbox.prepare_snapshot(ROOT / "benchmarks/coding/cases/l1-node-sum", candidate, root / "snapshot")
             self.assertEqual(marker.read_text(), "unchanged")
 
+    def test_server_synced_assets_are_bound_without_claiming_the_checkout_bytes_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            managed = root / "runtime"
+            for domain in ("prompts", "tools", "mcp"):
+                (managed / domain).mkdir(parents=True)
+            prompt = managed / "prompts/keeper.md"
+            prompt.write_text("older bytes from the executable")
+            source_hash = hashlib.sha256(b"requested checkout prompt").hexdigest()
+            experiment = root / "experiment.json"
+            experiment.write_text(json.dumps({"experiment_digest": "experiment",
+                "inputs": {"source_config": [{"path": "prompts/keeper.md", "sha256": source_hash}]}}))
+            out = root / "effective-managed-assets.json"
+            inputs.capture_managed_assets(managed, experiment, out, False)
+            differences = json.loads(out.read_text())["differences_from_source"]
+            self.assertEqual(differences, {"prompts/keeper.md": {"source_sha256": source_hash,
+                "effective_sha256": hashlib.sha256(prompt.read_bytes()).hexdigest()}})
+            inputs.capture_managed_assets(managed, experiment, out, True)
+            prompt.write_text("changed after the observation")
+            with self.assertRaisesRegex(ValueError, "differ"):
+                inputs.capture_managed_assets(managed, experiment, out, True)
+            out.unlink()
+            (root / "runs/existing").mkdir(parents=True)
+            (root / "runs/existing/evidence.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "previous episodes"):
+                inputs.capture_managed_assets(managed, experiment, out, False)
+
     def test_frozen_resume_rejects_changed_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "repo"

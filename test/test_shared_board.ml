@@ -660,7 +660,24 @@ let test_a_sub_board_is_shown_when_its_slug_is_chosen () =
   check int "the other sub-board by id" 404
     (status_of (Server_shared_board_http.sub_board chosen ~sub_board_id:(id closed_board)));
   check int "an id nobody made" 404
-    (status_of (Server_shared_board_http.sub_board chosen ~sub_board_id:"sb-nobody"))
+    (status_of (Server_shared_board_http.sub_board chosen ~sub_board_id:"sb-nobody"));
+  check int "the chosen sub-board by slug" 200
+    (status_of (Server_shared_board_http.sub_board chosen ~sub_board_id:"open"));
+  check int "the other sub-board by slug" 404
+    (status_of (Server_shared_board_http.sub_board chosen ~sub_board_id:"closed"))
+;;
+
+let test_no_sub_board_is_shown_when_none_has_a_chosen_slug () =
+  let (_ : fixture) = make_fixture () in
+  let open_board = create_sub_board ~slug:"open" ~name:"Open board" in
+  let elsewhere = config_of "[share]\nboard_hearths = [\"elsewhere\"]\n" in
+  check int "the list is empty" 0
+    (List.length (list_of "sub_boards" (json_of (Server_shared_board_http.sub_boards elsewhere))));
+  check int "a sub-board that was not chosen is not found" 404
+    (status_of
+       (Server_shared_board_http.sub_board
+          elsewhere
+          ~sub_board_id:(Board.Sub_board_id.to_string open_board.id)))
 ;;
 
 (* ---- the whole answer ---- *)
@@ -738,6 +755,8 @@ let () =
             (with_board test_hearths_count_chosen_posts_only)
         ; test_case "a sub-board is shown when its slug is chosen" `Quick
             (with_board test_a_sub_board_is_shown_when_its_slug_is_chosen)
+        ; test_case "no sub-board is shown when none has a chosen slug" `Quick
+            (with_board test_no_sub_board_is_shown_when_none_has_a_chosen_slug)
         ] )
     ; ( "whole answers"
       , [ test_case "no answer names what was not chosen" `Quick

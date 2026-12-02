@@ -3355,6 +3355,54 @@ let test_sub_board_post_count_projection () =
   | None -> Alcotest.fail "counted sub-board missing from list"
   | Some sb -> Alcotest.(check int) "listed post_count" 2 sb.Board.post_count
 
+(* The uncounted reads find the same rows by the same names and leave the posts
+   alone, while the counted reads of the same Board still count. *)
+let test_uncounted_sub_board_reads_do_not_count_posts () =
+  let operator = Masc_board_handlers.Board_access.Operator in
+  ignore
+    (Board_dispatch.create_sub_board ~reader:operator ~slug:"uncounted" ~name:"Uncounted"
+       ~description:"" ~owner:"agent-owner" ());
+  ignore
+    (Board_dispatch.create_sub_board ~reader:operator ~slug:"second" ~name:"Second"
+       ~description:"" ~owner:"agent-owner" ());
+  List.iter
+    (fun content ->
+       ignore
+         (Board_dispatch.create_post ~author:"agent-a" ~content
+            ~post_kind:Board.Human_post ~hearth:"uncounted" ()))
+    [ "one"; "two" ];
+  let slug_of (board : Board.sub_board) = board.Board.slug in
+  let id_of (board : Board.sub_board) = Board.Sub_board_id.to_string board.Board.id in
+  let by_slug =
+    match Board_dispatch.get_sub_board_uncounted ~sub_board_id:"uncounted" with
+    | Ok board -> board
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  Alcotest.(check string) "found by its slug" "uncounted" (slug_of by_slug);
+  Alcotest.(check int) "no post is counted" 0 by_slug.Board.post_count;
+  (match Board_dispatch.get_sub_board_uncounted ~sub_board_id:(id_of by_slug) with
+   | Ok by_id -> Alcotest.(check string) "found by its id" "uncounted" (slug_of by_id)
+   | Error e -> Alcotest.fail (Board.show_board_error e));
+  (match Board_dispatch.get_sub_board_uncounted ~sub_board_id:"nobody" with
+   | Error (Board.Invalid_id _) -> ()
+   | Error e -> Alcotest.fail ("another error: " ^ Board.show_board_error e)
+   | Ok _ -> Alcotest.fail "a sub-board nobody made was found");
+  let uncounted = Result.get_ok (Board_dispatch.list_sub_boards_uncounted ()) in
+  let counted = Result.get_ok (Board_dispatch.list_sub_boards ~reader:operator ()) in
+  Alcotest.(check (list string))
+    "the same rows in the same order"
+    (List.map slug_of counted)
+    (List.map slug_of uncounted);
+  Alcotest.(check (list int))
+    "no row carries a count"
+    (List.map (fun _ -> 0) uncounted)
+    (List.map (fun (board : Board.sub_board) -> board.Board.post_count) uncounted);
+  Alcotest.(check (list int))
+    "the counted read counts the same Board"
+    [ 2; 0 ]
+    (List.map (fun (board : Board.sub_board) -> board.Board.post_count) counted
+     |> List.sort (fun left right -> Int.compare right left))
+
 (** {1 Test Runner} *)
 
 (* #50878: the process environment names one workspace and the caller asks for
@@ -3963,6 +4011,8 @@ let () =
       Alcotest.test_case "owner-only comment policy" `Quick (with_eio test_sub_board_owner_only_comment_policy);
       Alcotest.test_case "open sub-board allows non-member comment" `Quick (with_eio test_sub_board_open_comment_policy_allows_anyone);
       Alcotest.test_case "derived post count" `Quick (with_eio test_sub_board_post_count_projection);
+      Alcotest.test_case "uncounted reads do not count posts" `Quick
+        (with_eio test_uncounted_sub_board_reads_do_not_count_posts);
       Alcotest.test_case "update" `Quick (with_eio test_sub_board_update);
       Alcotest.test_case "delete clears orphan hearth" `Quick (with_eio test_sub_board_delete_clears_orphan_hearth);
     ];

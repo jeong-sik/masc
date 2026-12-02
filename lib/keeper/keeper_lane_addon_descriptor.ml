@@ -1,12 +1,5 @@
-(* Weak keys retain neither unowned export data nor turn descriptors. The
-   mutex protects only non-yielding weak-table operations across domains. *)
-module Issued = Weak.Make (struct
-  type t = Keeper_tool_descriptor.t
-  let equal left right = left == right
-  let hash descriptor = Hashtbl.hash descriptor.Keeper_tool_descriptor.id
-end)
-
-let issued = Issued.create 16
+(* Ephemeron keys retain neither unowned export data nor turn descriptors. The
+   mutex protects only non-yielding ephemeron-table operations across domains. *)
 module Export_key = struct
   type t = Lane_addon_tool_export.t
   let equal left right = left == right
@@ -16,13 +9,10 @@ end
 
 module Descriptors = Ephemeron.K1.Make (Export_key)
 let descriptors : Keeper_tool_descriptor.t Descriptors.t = Descriptors.create 0
-let issued_mutex = Mutex.create ()
-let with_issued f =
-  Mutex.lock issued_mutex;
-  Fun.protect ~finally:(fun () -> Mutex.unlock issued_mutex) f
-
-let is_canonical descriptor =
-  with_issued (fun () -> Issued.mem issued descriptor)
+let descriptors_mutex = Mutex.create ()
+let with_descriptors f =
+  Mutex.lock descriptors_mutex;
+  Fun.protect ~finally:(fun () -> Mutex.unlock descriptors_mutex) f
 
 (** Dynamic descriptors carry a frozen owner/schema export. Runtime dispatch
     revalidates that generation instead of resolving by a Tool name alone. *)
@@ -59,13 +49,12 @@ let make (export : Lane_addon_tool_export.t) : Keeper_tool_descriptor.t =
   descriptor
 
 let create export =
-  with_issued (fun () ->
+  with_descriptors (fun () ->
     match Descriptors.find_opt descriptors export with
     | Some descriptor -> descriptor
     | None ->
       Descriptors.clean descriptors;
       let descriptor = make export in
-      Issued.add issued descriptor;
       Descriptors.add descriptors export descriptor;
       descriptor)
 ;;

@@ -1975,9 +1975,8 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   check bool "repeated live inventories retain the same owned export" true (handle == observed_again);
   check bool "repeated Keeper observations retain the same actual descriptor" true
     (descriptor == Keeper_lane_addon_descriptor.create observed_again);
-  check bool "cached descriptor remains canonical and Serial" true
-    (Keeper_lane_addon_descriptor.is_canonical descriptor
-     && descriptor.execution = Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Serial);
+  check bool "cached descriptor remains Serial" true
+    (descriptor.execution = Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Serial);
   let call handle = Runtime.call_exported_tool ~config ~access ~reserved:[] ~export:handle ~arguments:(`Assoc []) in
   let unrelated_owner = Lane_addon_tool_export.create_owner ~instance_id:handle.instance_id in
   let unrelated = Lane_addon_tool_export.create ~owner:unrelated_owner ~tool:handle.tool in

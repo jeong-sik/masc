@@ -401,8 +401,8 @@ let search_hit_line (hit : Keeper_artifact_search.hit) =
   else Printf.sprintf "%d\t%s" hit.offset hit.text
 ;;
 
-(* Same fields as a page, so a result that goes through the declared output
-   schema reads like one. [match_count] and [skipped_lines] are the additions. *)
+(* Same fields as a page, so a search result reads like one. [match_count] and
+   [skipped_lines] are the additions. *)
 let search_to_json
       (search : search)
       ~total_bytes

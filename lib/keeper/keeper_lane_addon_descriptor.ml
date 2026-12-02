@@ -40,7 +40,6 @@ let make (export : Lane_addon_tool_export.t) : Keeper_tool_descriptor.t =
   ; description = Option.value ~default:"" tool.description
   ; input_schema = tool.input_schema
   ; model_output_projection = Tool_output.default_model_projection
-  ; composable_output = Opaque_output
   ; execution = Ordinary Serial
   ; tool_kind = Atomic_tool
   ; policy = { readonly_of_input = (fun _ -> None); readonly_hint = None;

@@ -262,7 +262,6 @@ let test_authoring_tools_keep_canonical_names_and_contracts () =
   let tools = Editor.authoring_tools_to_yojson descriptors |> member "tools" |> to_list in
   let lane = List.find (fun row -> row |> member "name" |> to_string = "keeper_lane_status") tools in
   check string "declaration concurrency is visible" "concurrent" (lane |> member "execution" |> to_string);
-  check string "composable output is distinguished from opaque output" "json" (lane |> member "output" |> member "kind" |> to_string);
   check string "input contract is an actual schema" "object" (lane |> member "input_schema" |> member "type" |> to_string);
   let names = List.map (fun row -> row |> member "name" |> to_string) tools in
   check bool "operator-only garbage collection is not suggested as a plan leaf" false

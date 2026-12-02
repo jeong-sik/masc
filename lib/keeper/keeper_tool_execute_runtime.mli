@@ -3,7 +3,7 @@
 
 (** The member of an Execute payload that holds the milliseconds the call took.
     {!Keeper_execute_background} writes it into its start result under this
-    name, since the Execute output schema requires it. *)
+    name, as a finished Execute payload does. *)
 val execution_time_field : string
 
 (** The answer of an Execute payload for the repeat guard: the payload without

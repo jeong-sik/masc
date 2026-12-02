@@ -52,7 +52,6 @@ def fixture_call(
         "runtime_contract": runtime_contract,
         "route_evidence": {
             "descriptor_id": f"descriptor.{tool}",
-            "composable_output": {"kind": "json", "schema": {"type": "object"}},
         },
         "execution_id": f"exec-{tool}{suffix}",
         "tool_use_id": f"use-{tool}{suffix}",
@@ -233,7 +232,6 @@ class ToolCallSequenceMinerTest(unittest.TestCase):
             truncated["output"] = "prefix...(truncated)"
             truncated["truncated_to"] = 4000
             truncated["result_bytes"] = 5000
-            truncated["route_evidence"]["composable_output"] = {"kind": "opaque"}
 
             blob = fixture_call("blob", 2.0)
             blob["output"] = {"_blob": {"sha256": "a" * 64, "bytes": 12}}
@@ -252,7 +250,6 @@ class ToolCallSequenceMinerTest(unittest.TestCase):
 
             self.assertEqual(gaps["truncated_input"], 1)
             self.assertEqual(gaps["truncated_output"], 1)
-            self.assertEqual(gaps["opaque_output"], 1)
             self.assertEqual(gaps["blob_only_output"], 1)
             self.assertEqual(gaps["missing_descriptor"], 1)
             self.assertEqual(gaps["missing_execution_id"], 1)

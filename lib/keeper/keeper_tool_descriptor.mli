@@ -66,13 +66,6 @@ type tool_kind =
   | Composition_tool
   | Async_composition_tool
 
-(** Descriptor-owned output schema. [Json_output] carries the JSON schema of the
-    tool result. No production code checks a result against it; route evidence,
-    discovery and the Skill editor export it unchanged. *)
-type composable_output =
-  | Opaque_output
-  | Json_output of { schema : Yojson.Safe.t }
-
 type identity_validation =
   | Validate_once_before_translation
   | Validate_once_after_translation
@@ -184,7 +177,6 @@ type t =
   ; description : string
   ; input_schema : Yojson.Safe.t
   ; model_output_projection : Tool_output.model_projection
-  ; composable_output : composable_output
   ; execution : execution
   ; tool_kind : tool_kind
   ; policy : policy

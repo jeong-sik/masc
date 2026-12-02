@@ -38,11 +38,10 @@ val defer
     the run, returns a [started] result carrying the [request_id], and calls
     [run] on a server worker with a sandbox factory of the worker's own. The
     factory is created with [config] and [meta] as they are at the call and is
-    cleaned up when the worker ends, as the async composition worker does.
+    cleaned up when the worker ends.
 
-    The started result has the members the Execute output schema requires
-    ([status] with a [kind] of [started], [typed], the call time), so a
-    composition plan node that sets [run_in_background] completes with it.
+    The started result carries [status] with a [kind] of [started], [typed]
+    and the call time, as a finished Execute payload does.
 
     Nothing starts, and the result is a failure, when the Keeper's runtime route
     cannot receive tool-result receipts, when the server-lifetime switch is not

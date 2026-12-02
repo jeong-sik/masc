@@ -74,41 +74,86 @@ let test_code_catalog_invariants () =
 
 let test_preregistered_draft_and_ssot_codes () =
   let expected_draft_codes =
-    [ C.Invalid_draft_open, "invalid_draft_open"
-    ; C.Invalid_draft_read, "invalid_draft_read"
-    ; C.Invalid_draft_save, "invalid_draft_save"
-    ; C.Invalid_draft_discussion, "invalid_draft_discussion"
-    ; C.Invalid_draft_publish, "invalid_draft_publish"
-    ; C.Invalid_draft_export, "invalid_draft_export"
-    ; C.Invalid_draft_import, "invalid_draft_import"
-    ; C.Html_publication, "html_publication"
-    ; C.Publication_moved, "publication_moved"
-    ; C.Unsupported_markdown, "unsupported_markdown"
-    ; C.Invalid_markdown_body, "invalid_markdown_body"
-    ; C.Draft_not_found, "draft_not_found"
-    ; C.Draft_route_not_found, "draft_route_not_found"
-    ; C.Draft_generation_changed, "draft_generation_changed"
-    ; C.Draft_discussion_conflict, "draft_discussion_conflict"
-    ; C.Draft_anchor_unavailable, "draft_anchor_unavailable"
-    ; C.Draft_unavailable, "draft_unavailable"
-    ; C.Draft_commit_uncertain, "draft_commit_uncertain"
-    ; C.Base_uncertain, "base_uncertain"
-    ; C.No_table, "no_table"
-    ; C.Unsupported_hwpx_export, "unsupported_hwpx_export"
-    ; C.Unsupported_import_format, "unsupported_import_format"
-    ; C.Attachment_not_found, "attachment_not_found"
-    ; C.Empty_document, "empty_document"
-    ; C.Document_refused, "document_refused"
-    ; C.Image_missing, "image_missing"
-    ; C.Renderer_unavailable, "renderer_unavailable"
+    [ C.Invalid_draft_open, "invalid_draft_open", `Bad_request
+    ; C.Invalid_draft_read, "invalid_draft_read", `Bad_request
+    ; C.Invalid_draft_save, "invalid_draft_save", `Bad_request
+    ; C.Invalid_draft_discussion, "invalid_draft_discussion", `Bad_request
+    ; C.Invalid_draft_publish, "invalid_draft_publish", `Bad_request
+    ; C.Invalid_draft_export, "invalid_draft_export", `Bad_request
+    ; C.Invalid_draft_import, "invalid_draft_import", `Bad_request
+    ; C.Html_publication, "html_publication", `Code 422
+    ; C.Publication_moved, "publication_moved", `Conflict
+    ; C.Unsupported_markdown, "unsupported_markdown", `Code 422
+    ; C.Invalid_markdown_body, "invalid_markdown_body", `Code 422
+    ; C.Draft_not_found, "draft_not_found", `Not_found
+    ; C.Draft_route_not_found, "draft_route_not_found", `Not_found
+    ; C.Draft_generation_changed, "draft_generation_changed", `Conflict
+    ; C.Draft_discussion_conflict, "draft_discussion_conflict", `Conflict
+    ; C.Draft_anchor_unavailable, "draft_anchor_unavailable", `Conflict
+    ; C.Draft_unavailable, "draft_unavailable", `Service_unavailable
+    ; C.Draft_commit_uncertain, "draft_commit_uncertain", `Service_unavailable
+    ; C.Base_uncertain, "base_uncertain", `Service_unavailable
+    ; C.No_table, "no_table", `Code 422
+    ; C.Unsupported_hwpx_export, "unsupported_hwpx_export", `Code 422
+    ; C.Unsupported_import_format, "unsupported_import_format", `Code 422
+    ; C.Attachment_not_found, "attachment_not_found", `Not_found
+    ; C.Empty_document, "empty_document", `Code 422
+    ; C.Document_refused, "document_refused", `Code 422
+    ; C.Image_missing, "image_missing", `Service_unavailable
+    ; C.Renderer_unavailable, "renderer_unavailable", `Service_unavailable
     ]
   in
   List.iter
-    (fun (draft_code, wire) ->
+    (fun (draft_code, wire, expected_status) ->
        let code = C.Draft draft_code in
        check string ("draft code " ^ wire) wire (C.to_string code);
+       check
+         int
+         ("draft default_status " ^ wire)
+         (Httpun.Status.to_code expected_status)
+         (Httpun.Status.to_code (C.default_status code));
        check bool ("draft code in Code.all: " ^ wire) true (List.mem code C.all))
     expected_draft_codes;
+  let draft_in_all =
+    List.filter
+      (function
+        | C.Draft _ -> true
+        | C.Invalid_request
+        | C.Invalid_json
+        | C.Not_found
+        | C.Conflict
+        | C.Revision_conflict
+        | C.Not_ready
+        | C.Validation_error
+        | C.Service_unavailable
+        | C.Internal_error
+        | C.Keeper_boot_phase_conflict
+        | C.Auth _
+        | C.Workspace _
+        | C.Artifact _
+        | C.Play _
+        | C.Repository _
+        | C.Lane_addon _
+        | C.Ide _
+        | C.Attachment _
+        | C.Hitl _
+        | C.Memory_cleanup _
+        | C.Memory_act _
+        | C.Key_account _
+        | C.Preview_keeper _
+        | C.Shared_board _
+        | C.Keeper_read _
+        | C.Observer _
+        | C.Runtime_config _
+        | C.Diagnostics _
+        | C.Skill_editor _ -> false)
+      C.all
+  in
+  check
+    int
+    "every Code.draft variant checked for wire string and default_status"
+    (List.length draft_in_all)
+    (List.length expected_draft_codes);
   check
     string
     "keeper_boot_phase_conflict matches Keeper_boot_refusal SSOT"
@@ -134,7 +179,74 @@ let test_preregistered_draft_and_ssot_codes () =
          (Masc_domain.Auth_error_code.to_string auth)
          (C.to_string code);
        check bool "Auth in Code.all" true (List.mem code C.all))
-    auth_codes
+    auth_codes;
+  let preview_conversation_failures =
+    [ Server_keeper_conversation.Not_signed_in, C.Not_signed_in, 409
+    ; Server_keeper_conversation.Key_refused, C.Key_refused, 409
+    ; Server_keeper_conversation.No_quota, C.No_quota, 429
+    ; Server_keeper_conversation.Silent, C.Silent, 504
+    ; Server_keeper_conversation.Not_started, C.Not_started, 503
+    ; Server_keeper_conversation.Configuration_refused, C.Configuration_refused, 500
+    ; Server_keeper_conversation.No_answer, C.No_answer, 502
+    ]
+  in
+  List.iter
+    (fun (failure, preview_code, expected_http) ->
+       let code = C.Preview_keeper preview_code in
+       let wire = Server_keeper_conversation.failure_to_string failure in
+       check string ("preview failure wire parity: " ^ wire) wire (C.to_string code);
+       check
+         int
+         ("preview failure default_status: " ^ wire)
+         expected_http
+         (Httpun.Status.to_code (C.default_status code));
+       check bool ("preview failure in Code.all: " ^ wire) true (List.mem code C.all))
+    preview_conversation_failures;
+  let swept_spot_checks =
+    [ C.Revision_conflict, "revision_conflict", 409
+    ; C.Attachment C.Shared_attachment_unavailable, "shared_attachment_unavailable", 503
+    ; C.Attachment C.Forbidden_mime, "forbidden_mime", 415
+    ; C.Hitl C.Late_approval_journal_unavailable, "late_approval_journal_unavailable", 503
+    ; C.Hitl C.Journal_corrupt, "journal_corrupt", 503
+    ; C.Memory_cleanup C.Memory_unwritable, "memory_unwritable", 503
+    ; C.Memory_cleanup C.Snapshot_conflict, "snapshot_conflict", 409
+    ; C.Memory_act C.Turn_log_stopped_on_line, "turn_log_stopped_on_line", 409
+    ; C.Memory_act C.No_writer_in_process, "no_writer_in_process", 503
+    ; C.Key_account C.Account_not_removed, "account_not_removed", 503
+    ; C.Key_account C.Key_missing, "key_missing", 409
+    ; C.Key_account C.Key_unreadable, "key_unreadable", 409
+    ; C.Shared_board C.Unsupported_board_post_response_format
+    , "unsupported_board_post_response_format"
+    , 400
+    ; C.Keeper_read C.Keeper_efficiency_unavailable, "keeper_efficiency_unavailable", 503
+    ; C.Keeper_read C.Tool_call_store_unavailable, "tool_call_store_unavailable", 503
+    ; C.Keeper_read C.Turn_record_not_found, "turn_record_not_found", 404
+    ; C.Keeper_read C.Keeper_event_queue_audit_unavailable
+    , "keeper_event_queue_audit_unavailable"
+    , 503
+    ; C.Keeper_read C.Metrics_projection_invalid, "metrics_projection_invalid", 503
+    ; C.Observer C.Observer_instance_required, "observer_instance_required", 400
+    ; C.Observer C.Observer_instance_changed, "observer_instance_changed", 409
+    ; C.Runtime_config C.Runtime_assignment_revision_conflict
+    , "runtime_assignment_revision_conflict"
+    , 409
+    ; C.Diagnostics C.Invalid_memprof_query, "invalid_memprof_query", 400
+    ; C.Diagnostics C.Memprof_unknown_site, "memprof_unknown_site", 404
+    ; C.Skill_editor C.Source_read_only, "source_read_only", 403
+    ; C.Skill_editor C.Source_too_large, "source_too_large", 413
+    ; C.Skill_editor C.Recovery_required, "recovery_required", 409
+    ]
+  in
+  List.iter
+    (fun (code, wire, expected_http) ->
+       check string ("swept code " ^ wire) wire (C.to_string code);
+       check
+         int
+         ("swept default_status " ^ wire)
+         expected_http
+         (Httpun.Status.to_code (C.default_status code));
+       check bool ("swept code in Code.all: " ^ wire) true (List.mem code C.all))
+    swept_spot_checks
 ;;
 
 let test_json_wire_shapes () =
@@ -193,7 +305,12 @@ let test_json_wire_shapes () =
        [ "error", `String "bad body"
        ; "code", `String "invalid_request"
        ])
-    (R.json ~code:C.Invalid_request "bad body")
+    (R.json ~code:C.Invalid_request "bad body");
+  check
+    json_testable
+    "code_field helper"
+    (`Assoc [ "ok", `Bool false; "code", `String "revision_conflict" ])
+    (`Assoc [ "ok", `Bool false; R.code_field C.Revision_conflict ])
 ;;
 
 let test_of_masc_error () =

@@ -1160,10 +1160,9 @@ let add_routes ~sw ~clock router =
              ~status:`Service_unavailable
              ~compress:true
              ~request:req
-             (`Assoc
-                [ "error", `String detail
-                ; "code", `String "tool_call_store_unavailable"
-                ])
+             (Server_refusal.json
+                ~code:Server_refusal.Code.(Keeper_read Tool_call_store_unavailable)
+                detail)
              reqd
        )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/diagnostics/memprof" (fun _state _agent_name req reqd ->

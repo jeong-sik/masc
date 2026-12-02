@@ -53,14 +53,17 @@ let admit_stream ~state (request : Httpun.Request.t) =
 
 let refuse_stream error reqd =
   let status, code, detail = match error with
-    | Instance_required -> `Bad_request, "observer_instance_required",
+    | Instance_required ->
+        `Bad_request, Server_refusal.Code.(Observer Observer_instance_required),
         "A native query requires its original observer instance"
-    | Instance_ambiguous -> `Bad_request, "observer_instance_ambiguous",
+    | Instance_ambiguous ->
+        `Bad_request, Server_refusal.Code.(Observer Observer_instance_ambiguous),
         "The observer instance must occur exactly once"
-    | Instance_changed -> `Conflict, "observer_instance_changed",
+    | Instance_changed ->
+        `Conflict, Server_refusal.Code.(Observer Observer_instance_changed),
         "The original observer workspace has been replaced" in
   Http_server_eio.Response.json_value ~status
-    (`Assoc ["error", `String detail; "code", `String code]) reqd
+    (Server_refusal.json ~code detail) reqd
 ;;
 
 let read_if_current ~state ~expected_instances ~read =

@@ -139,26 +139,34 @@ module Code : sig
     | Attachment_unreadable
     | Document_renderer_unavailable
     | Empty_upload
+    | Encrypted_document
     | Forbidden_ephemeral_scope
+    | Forbidden_mime
     | Invalid_id
+    | Invalid_keeper
     | Invalid_max_px
     | Invalid_multipart
     | Invalid_page_number
     | Invalid_query
+    | Mime_mismatch
     | Missing_id
     | Not_a_document
     | Not_an_image
     | Page_out_of_range
     | Payload_too_large
     | Pdf_text_not_served
+    | Shared_attachment_unavailable
+    | Store_io_failed
     | Transform_failed
     | Truncated_upload
+    | Unsupported_format
     | Upload_read_failed
 
   type hitl =
     | Approval_not_found
     | Journal_corrupt
     | Journal_unavailable
+    | Late_approval_journal_unavailable
     | Queue_unavailable
     | Rearmed_start_blocked
     | Status_conflict
@@ -169,18 +177,38 @@ module Code : sig
     | Invalid_expected_snapshot_sha256
     | Invalid_keeper_name
     | Invalid_source_reference
+    | Memory_unwritable
+    | Snapshot_conflict
     | Source_reference_not_current
     | Working_context_not_found
     | Working_context_store_unavailable
 
+  type memory_act =
+    | Nothing_to_resume
+    | Not_stopped
+    | Snapshot_mismatch
+    | Snapshot_unreadable
+    | Not_replaced
+    | Turn_log_unread
+    | Not_the_head
+    | Not_the_faulted_line
+    | Turn_log_stopped_on_line
+    | Content_unread
+    | Store_stopped
+    | Keeper_not_registered
+    | No_writer_in_process
+
   type key_account =
     | Account_call_running
+    | Account_not_removed
     | Configuration_unavailable
     | Files_not_reached
     | Home_not_removed
     | Integration_takes_no_key
+    | Key_missing
     | Key_not_removed
     | Key_not_stored
+    | Key_unreadable
     | Not_a_key_account
     | Not_a_key
     | Registration_not_recorded
@@ -193,15 +221,96 @@ module Code : sig
     | Unknown_account
     | Unknown_integration
 
+  type preview_keeper =
+    | Message_too_long
+    | Message_blank
+    | Runtime_not_supported
+    | Account_runtime_invalid
+    | Turn_refused
+    | Native_tools_refused
+    | Deletion_refused
+    | Unknown_keeper
+    | Unknown_conversation
+    | Keeper_has_no_runtime
+    | Conversation_changed
+    | Conversation_on_other_subscription
+    | Runtime_reassigned
+    | Not_signed_in
+    | Key_refused
+    | No_quota
+    | Silent
+    | Not_started
+    | Configuration_refused
+    | No_answer
+    | Answer_unrecorded
+    | Conversation_row_not_understood
+    | Conversation_row_half_written
+    | Conversation_record_unavailable
+    | Conversation_not_deleted
+    | Server_unavailable
+
   type shared_board =
     | Shared_board_unavailable
     | Invalid_board_comment_page
+    | Unsupported_board_post_response_format
+
+  type keeper_read =
+    | Keeper_efficiency_invalid_month
+    | Keeper_efficiency_invalid_active_only
+    | Keeper_efficiency_unavailable
+    | Tool_call_store_unavailable
+    | Tool_call_not_found
+    | Tool_call_ambiguous
+    | Invalid_execution_id
+    | Invalid_execution_query
+    | Invalid_execution_ids
+    | Turn_record_unavailable
+    | Turn_record_not_found
+    | Invalid_turn_ref
+    | Keeper_event_queue_audit_unavailable
+    | Invalid_metrics_limit
+    | Metrics_store_unavailable
+    | Metrics_projection_invalid
+
+  type observer =
+    | Observer_instance_required
+    | Observer_instance_ambiguous
+    | Observer_instance_changed
+
+  type runtime_config =
+    | Runtime_assignment_revision_conflict
+
+  type diagnostics =
+    | Invalid_memprof_query
+    | Memprof_instance_changed
+    | Memprof_profile_changed
+    | Memprof_unknown_site
+
+  type skill_editor =
+    | Invalid_workspace
+    | Snapshot_not_registered
+    | Snapshot_uninitialized
+    | Reference_not_current
+    | Source_not_ready
+    | Source_file_missing
+    | Source_read_failed
+    | Source_path_rejected
+    | Source_read_only
+    | Confirmation_required
+    | Package_already_exists
+    | Invalid_package_id
+    | Source_too_large
+    | Validation_failed
+    | Write_failed
+    | Quarantine_failed
+    | Recovery_required
 
   type t =
     | Invalid_request
     | Invalid_json
     | Not_found
     | Conflict
+    | Revision_conflict
     | Not_ready
     | Validation_error
     | Service_unavailable
@@ -218,8 +327,15 @@ module Code : sig
     | Attachment of attachment
     | Hitl of hitl
     | Memory_cleanup of memory_cleanup
+    | Memory_act of memory_act
     | Key_account of key_account
+    | Preview_keeper of preview_keeper
     | Shared_board of shared_board
+    | Keeper_read of keeper_read
+    | Observer of observer
+    | Runtime_config of runtime_config
+    | Diagnostics of diagnostics
+    | Skill_editor of skill_editor
 
   val to_string : t -> string
   (** Stable lowercase snake_case wire string consumed by Dashboard and TUI. *)
@@ -276,6 +392,11 @@ val to_json : t -> Yojson.Safe.t
 
 val to_status_and_json : t -> Httpun.Status.t * Yojson.Safe.t
 (** [(t.status, to_json t)]. *)
+
+val code_field : Code.t -> string * Yojson.Safe.t
+(** Render the [("code", `String (Code.to_string code))] JSON member for
+    refusal envelopes whose wire shape orders keys differently (for example
+    [{"ok": false, "code": ..., "error": ...}]) or omits ["error"]. *)
 
 val json :
   ?code:Code.t -> ?fields:(string * Yojson.Safe.t) list -> string -> Yojson.Safe.t

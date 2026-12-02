@@ -15,11 +15,11 @@ let error_status = function
 
 let error_json error =
   let code = match error with
-    | Invalid_query -> "invalid_memprof_query"
-    | Instance_changed -> "memprof_instance_changed"
-    | Profile_changed -> "memprof_profile_changed"
-    | Unknown_site -> "memprof_unknown_site" in
-  `Assoc ["error", `String code; "code", `String code]
+    | Invalid_query -> Server_refusal.Code.(Diagnostics Invalid_memprof_query)
+    | Instance_changed -> Server_refusal.Code.(Diagnostics Memprof_instance_changed)
+    | Profile_changed -> Server_refusal.Code.(Diagnostics Memprof_profile_changed)
+    | Unknown_site -> Server_refusal.Code.(Diagnostics Memprof_unknown_site) in
+  Server_refusal.json ~code (Server_refusal.Code.to_string code)
 
 let values query name =
   List.concat_map (fun (key, values) -> if String.equal key name then values else []) query

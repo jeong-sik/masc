@@ -207,14 +207,14 @@ let respond request reqd ?(status = `OK) json =
     reqd
 ;;
 
-let respond_error request reqd ~status ~code detail =
+let respond_error request reqd ~status ~(code : Server_refusal.Code.t) detail =
   respond
     request
     reqd
     ~status
     (`Assoc
        [ "ok", `Bool false
-       ; "code", `String code
+       ; Server_refusal.code_field code
        ; "error", `String detail
        ])
 ;;
@@ -296,7 +296,8 @@ let status_of_unwritable : Unwritable.memory_unwritable -> Httpun.Status.t = fun
 let handle_current_memory state ~actor request reqd keeper_name body =
   match parse_current_memory_request body with
   | Error detail ->
-    respond_error request reqd ~status:`Bad_request ~code:"invalid_request" detail
+    respond_error request reqd ~status:`Bad_request
+      ~code:Server_refusal.Code.Invalid_request detail
   | Ok parsed ->
     let config = Mcp_server.workspace_config state in
     let outcome =
@@ -332,7 +333,7 @@ let handle_current_memory state ~actor request reqd keeper_name body =
          ~status:(status_of_unwritable why)
          (`Assoc
             [ "ok", `Bool false
-            ; "code", `String "memory_unwritable"
+            ; Server_refusal.code_field Server_refusal.Code.(Memory_cleanup Memory_unwritable)
             ; "unwritable", `String (Unwritable.memory_unwritable_to_string why)
             ; "keeper", `String keeper_name
             ; "plan_id", `String parsed.plan_id
@@ -344,7 +345,8 @@ let handle_current_memory state ~actor request reqd keeper_name body =
 let handle_working_context state ~actor request reqd keeper_name body =
   match parse_working_context_request body with
   | Error detail ->
-    respond_error request reqd ~status:`Bad_request ~code:"invalid_request" detail
+    respond_error request reqd ~status:`Bad_request
+      ~code:Server_refusal.Code.Invalid_request detail
   | Ok parsed ->
     let config = Mcp_server.workspace_config state in
     let keepers_dir =
@@ -419,21 +421,23 @@ let handle_working_context state ~actor request reqd keeper_name body =
                ]))
      | Error Context.Retract_sources_empty ->
        respond_error request reqd ~status:`Bad_request
-         ~code:"empty_source_references" "source_references must be non-empty"
+         ~code:Server_refusal.Code.(Memory_cleanup Empty_source_references)
+         "source_references must be non-empty"
      | Error (Context.Retract_source_reference_empty { index }) ->
        respond_error request reqd ~status:`Bad_request
-         ~code:"invalid_source_reference"
+         ~code:Server_refusal.Code.(Memory_cleanup Invalid_source_reference)
          (Printf.sprintf "source_references[%d] is empty or untrimmed" index)
      | Error (Context.Retract_source_reference_duplicate reference) ->
        respond_error request reqd ~status:`Bad_request
-         ~code:"duplicate_source_reference"
+         ~code:Server_refusal.Code.(Memory_cleanup Duplicate_source_reference)
          ("duplicate source reference: " ^ reference)
      | Error Context.Retract_snapshot_not_found ->
        respond_error request reqd ~status:`Not_found
-         ~code:"working_context_not_found" "working context snapshot not found"
+         ~code:Server_refusal.Code.(Memory_cleanup Working_context_not_found)
+         "working context snapshot not found"
      | Error Context.Retract_snapshot_sha256_invalid ->
        respond_error request reqd ~status:`Bad_request
-         ~code:"invalid_expected_snapshot_sha256"
+         ~code:Server_refusal.Code.(Memory_cleanup Invalid_expected_snapshot_sha256)
          "expected_snapshot_sha256 is invalid"
      | Error
          (Context.Retract_snapshot_conflict
@@ -454,7 +458,7 @@ let handle_working_context state ~actor request reqd keeper_name body =
          ~status:`Conflict
          (`Assoc
             [ "ok", `Bool false
-            ; "code", `String "snapshot_conflict"
+            ; Server_refusal.code_field Server_refusal.Code.(Memory_cleanup Snapshot_conflict)
             ; "expected_generation", `String expected_generation
             ; "expected_revision", `Int expected_revision
             ; "expected_snapshot_sha256", `String expected_snapshot_sha256
@@ -467,11 +471,11 @@ let handle_working_context state ~actor request reqd keeper_name body =
             ])
      | Error (Context.Retract_source_not_found reference) ->
        respond_error request reqd ~status:`Conflict
-         ~code:"source_reference_not_current"
+         ~code:Server_refusal.Code.(Memory_cleanup Source_reference_not_current)
          ("source reference is not current: " ^ reference)
      | Error (Context.Retract_sources_persistence_failed detail) ->
        respond_error request reqd ~status:`Service_unavailable
-         ~code:"working_context_store_unavailable" detail)
+         ~code:Server_refusal.Code.(Memory_cleanup Working_context_store_unavailable) detail)
 ;;
 
 let handle_post state ~actor request reqd target body =
@@ -482,7 +486,7 @@ let handle_post state ~actor request reqd target body =
   if not (Keeper_config.validate_name keeper_name)
   then
     respond_error request reqd ~status:`Bad_request
-      ~code:"invalid_keeper_name" "invalid keeper name"
+      ~code:Server_refusal.Code.(Memory_cleanup Invalid_keeper_name) "invalid keeper name"
   else
     match target with
     | Current_memory keeper_name ->

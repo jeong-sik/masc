@@ -252,22 +252,29 @@ let store_fields = function
 ;;
 
 let refusal_fields : Librarian_machine.act_refusal -> (string * Yojson.Safe.t) list = function
-  | Nothing_to_resume -> [ "code", `String "nothing_to_resume" ]
-  | Not_stopped -> [ "code", `String "not_stopped" ]
-  | Snapshot_mismatch -> [ "code", `String "snapshot_mismatch" ]
-  | Snapshot_unreadable -> [ "code", `String "snapshot_unreadable" ]
-  | Not_replaced -> [ "code", `String "not_replaced" ]
-  | Turn_log_unread -> [ "code", `String "turn_log_unread" ]
+  | Nothing_to_resume ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Nothing_to_resume) ]
+  | Not_stopped ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Not_stopped) ]
+  | Snapshot_mismatch ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Snapshot_mismatch) ]
+  | Snapshot_unreadable ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Snapshot_unreadable) ]
+  | Not_replaced ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Not_replaced) ]
+  | Turn_log_unread ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Turn_log_unread) ]
   | Not_the_head { now } ->
-    [ "code", `String "not_the_head"
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Not_the_head)
     ; ( "now"
       , match now with
         | Some target -> target_json target
         | None -> `Null )
     ]
-  | Not_the_faulted_line -> [ "code", `String "not_the_faulted_line" ]
+  | Not_the_faulted_line ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Not_the_faulted_line) ]
   | Turn_log_stopped_on_line ->
-    [ "code", `String "turn_log_stopped_on_line"
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Turn_log_stopped_on_line)
     ; ( "operator_action"
       , `String
           "The Keeper's turn log grows no more while this line is in its tail, so no \
@@ -275,9 +282,12 @@ let refusal_fields : Librarian_machine.act_refusal -> (string * Yojson.Safe.t) l
            file, start the server, then send restart_reading (RFC \
            librarian-call-only-proposes §18.5)." )
     ]
-  | Content_unread -> [ "code", `String "content_unread" ]
-  | Act_unavailable (Store_stopped stop) -> ("code", `String "store_stopped") :: stop_fields stop
-  | Act_unavailable Keeper_retired -> [ "code", `String "keeper_not_registered" ]
+  | Content_unread ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Content_unread) ]
+  | Act_unavailable (Store_stopped stop) ->
+    Server_refusal.code_field Server_refusal.Code.(Memory_act Store_stopped) :: stop_fields stop
+  | Act_unavailable Keeper_retired ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act Keeper_not_registered) ]
 ;;
 
 let respond request reqd ~status fields =
@@ -293,7 +303,10 @@ let handle_post state ~actor request reqd keeper_name body =
   match parse body with
   | Error detail ->
     respond request reqd ~status:`Bad_request
-      [ "ok", `Bool false; "code", `String "invalid_request"; "error", `String detail ]
+      [ "ok", `Bool false
+      ; Server_refusal.code_field Server_refusal.Code.Invalid_request
+      ; "error", `String detail
+      ]
   | Ok action ->
     let config = Mcp_server.workspace_config state in
     let named = [ "keeper", `String keeper_name; "action", `String (action_name action) ] in
@@ -310,5 +323,6 @@ let handle_post state ~actor request reqd keeper_name body =
          ((("ok", `Bool false) :: named) @ refusal_fields refusal)
      | No_writers ->
        respond request reqd ~status:`Service_unavailable
-         ((("ok", `Bool false) :: named) @ [ "code", `String "no_writer_in_process" ]))
+         ((("ok", `Bool false) :: named)
+          @ [ Server_refusal.code_field Server_refusal.Code.(Memory_act No_writer_in_process) ]))
 ;;

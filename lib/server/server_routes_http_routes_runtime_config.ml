@@ -118,16 +118,21 @@ let handle_runtime_config_raw_post state agent_name req reqd body_str =
           Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd msg
         | Error (Runtime.Config_source_conflict current) ->
           Http.Response.json_value ~status:`Conflict ~request:req
-            (`Assoc
-              [ "error", `String "runtime configuration changed; reload before saving"
-              ; "code", `String "revision_conflict"
-              ; "current", `Assoc
-                  [ "source_path", `String current.path
-                  ; "source_text", `String current.source_text
-                  ; "source_revision", `String
-                      (Runtime.config_source_revision_to_string current.source_revision)
-                  ]
-              ]) reqd
+            (Server_refusal.json
+               ~code:Server_refusal.Code.Revision_conflict
+               ~fields:
+                 [ ( "current"
+                   , `Assoc
+                       [ "source_path", `String current.path
+                       ; "source_text", `String current.source_text
+                       ; ( "source_revision"
+                         , `String
+                             (Runtime.config_source_revision_to_string
+                                current.source_revision) )
+                       ] )
+                 ]
+               "runtime configuration changed; reload before saving")
+            reqd
         | Ok receipt ->
           respond_runtime_config_commit state agent_name
             ~operation:Runtime_config_raw_save ~receipt req reqd))
@@ -163,7 +168,9 @@ let handle_runtime_assignment_post_with ~set_assignment state agent_name req req
             [ "ok", `Bool false
             ; ( "error"
               , `Assoc
-                  [ "code", `String "runtime_assignment_revision_conflict"
+                  [ Server_refusal.code_field
+                      Server_refusal.Code.(
+                        Runtime_config Runtime_assignment_revision_conflict)
                   ; "expected", Runtime.keeper_assignment_revision_to_yojson expected
                   ; "observed", Runtime.keeper_assignment_revision_to_yojson observed
                   ] )

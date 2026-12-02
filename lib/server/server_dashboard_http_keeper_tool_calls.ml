@@ -19,10 +19,7 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
   let batch_parameters =
     List.filter (fun (name, _) -> String.equal name "execution_ids") query
   in
-  let error status code detail =
-    Some
-      (status, `Assoc [ "error", `String detail; "code", `String code ])
-  in
+  let error status code detail = Some (status, Server_refusal.json ~code detail) in
   let lookup execution_ids =
     let store = Dated_jsonl.open_store
         (Dated_jsonl.Store.at (Workspace.dated_store_root config)
@@ -33,12 +30,18 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
   | [] -> None
   | [ _, [ execution_id ] ] when String.trim execution_id <> "" ->
     if not (Keeper_config.validate_name keeper_name) then
-      error `Bad_request "invalid_keeper_name" "invalid keeper name"
+      error `Bad_request
+        Server_refusal.Code.(Memory_cleanup Invalid_keeper_name)
+        "invalid keeper name"
     else
       (match lookup [ execution_id ] with
-       | Error detail -> error `Service_unavailable "tool_call_store_unavailable" detail
+       | Error detail ->
+         error `Service_unavailable
+           Server_refusal.Code.(Keeper_read Tool_call_store_unavailable)
+           detail
        | Ok [] ->
-         error `Not_found "tool_call_not_found"
+         error `Not_found
+           Server_refusal.Code.(Keeper_read Tool_call_not_found)
            "No tool call with this execution ID exists for this keeper"
        | Ok [ row ] ->
          Some
@@ -49,16 +52,19 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
               ; "entry", Keeper_tool_definition_source.annotate_row row
               ])
        | Ok (_ :: _ :: _) ->
-         error `Conflict "tool_call_ambiguous"
+         error `Conflict
+           Server_refusal.Code.(Keeper_read Tool_call_ambiguous)
            "Multiple authoritative tool calls share this execution ID")
   | _ ->
-    error `Bad_request "invalid_execution_id"
+    error `Bad_request
+      Server_refusal.Code.(Keeper_read Invalid_execution_id)
       "execution_id must occur exactly once with a non-blank value"
   in
   match batch_parameters, execution_parameters with
   | [], _ -> single ()
   | _ :: _, _ :: _ ->
-    error `Bad_request "invalid_execution_query"
+    error `Bad_request
+      Server_refusal.Code.(Keeper_read Invalid_execution_query)
       "execution_id and execution_ids cannot be combined"
   | [ _, [ encoded ] ], [] ->
     let max_execution_ids_batch = 200 in
@@ -78,13 +84,20 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
       | exception Yojson.Json_error _ -> None
     in
     (match ids with
-     | None -> error `Bad_request "invalid_execution_ids"
+     | None ->
+       error `Bad_request
+         Server_refusal.Code.(Keeper_read Invalid_execution_ids)
          "execution_ids must be a JSON array of up to 200 distinct non-blank strings"
      | Some _ when not (Keeper_config.validate_name keeper_name) ->
-       error `Bad_request "invalid_keeper_name" "invalid keeper name"
+       error `Bad_request
+         Server_refusal.Code.(Memory_cleanup Invalid_keeper_name)
+         "invalid keeper name"
      | Some execution_ids ->
        (match lookup execution_ids with
-        | Error detail -> error `Service_unavailable "tool_call_store_unavailable" detail
+        | Error detail ->
+          error `Service_unavailable
+            Server_refusal.Code.(Keeper_read Tool_call_store_unavailable)
+            detail
         | Ok rows ->
           Some (`OK, `Assoc
             [ "keeper", `String keeper_name
@@ -92,7 +105,8 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
             ; "entries", `List (List.map Keeper_tool_definition_source.annotate_row rows)
             ])))
   | (_ :: _ :: _ | [ _, ([] | _ :: _ :: _) ]), [] ->
-    error `Bad_request "invalid_execution_ids"
+    error `Bad_request
+      Server_refusal.Code.(Keeper_read Invalid_execution_ids)
       "execution_ids must occur exactly once with one JSON array"
 ;;
 
@@ -104,7 +118,8 @@ let tool_call_store_unavailable_json ~keeper_name detail =
   `Assoc
     [ "keeper", `String keeper_name
     ; "error", `String detail
-    ; "code", `String "tool_call_store_unavailable"
+    ; Server_refusal.code_field
+        Server_refusal.Code.(Keeper_read Tool_call_store_unavailable)
     ]
 ;;
 

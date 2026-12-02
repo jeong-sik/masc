@@ -3151,18 +3151,11 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                                                let cur_rt_sha = Env.sha256_hex cur_rt in
                                                if not (String.equal cur_rt_sha rt_before_sha)
                                                then
-                                                 Error
-                                                   ( `Conflict
-                                                   , `Assoc
-                                                       [ ( "error"
-                                                         , `Assoc
-                                                             [ "code", `String "conflict_cas"
-                                                             ; ( "message"
-                                                               , `String
-                                                                   "runtime.toml changed concurrently during keeper assignment patch; reload and retry" )
-                                                             ] )
-                                                       ; "current_runtime_sha256", `String cur_rt_sha
-                                                       ] )
+                                                 error_result
+                                                   ~extra:
+                                                     [ "current_runtime_sha256", `String cur_rt_sha ]
+                                                   Env.Conflict_cas
+                                                   "runtime.toml changed concurrently during keeper assignment patch; reload and retry"
                                                else (
                                                  match
                                                    Toml_line_editor.edit_table_scalar

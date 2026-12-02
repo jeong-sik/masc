@@ -12,9 +12,16 @@ module Replacement = Server_key_account_replacement
 let path = "/api/v1/setup/accounts/key"
 let entry_prefix = path ^ "/"
 
-let refused status ~code sentence = R.json status [ "error", `String sentence; "code", `String code ]
+let refused status ~(code : Server_refusal.Code.t) sentence =
+  R.json status [ "error", `String sentence; Server_refusal.code_field code ]
+;;
 
-let unknown_account = refused R.Not_found_404 ~code:"unknown_account" "No key account of yours has this id."
+let unknown_account =
+  refused
+    R.Not_found_404
+    ~code:Server_refusal.Code.(Key_account Unknown_account)
+    "No key account of yours has this id."
+;;
 
 (* A record the zone did not take, and what is answered for it.
 
@@ -39,22 +46,25 @@ let removal_error person : Purge.error -> R.answer = function
   | Purge.Not_a_key_account ->
     refused
       R.Bad_request_400
-      ~code:"not_a_key_account"
+      ~code:Server_refusal.Code.(Key_account Not_a_key_account)
       "This account holds a login. Only an account that holds a key is removed here."
   | Purge.Account_busy ->
     refused
       R.Conflict_409
-      ~code:"account_call_running"
+      ~code:Server_refusal.Code.(Key_account Account_call_running)
       "A call of this account is running. Try again when it ends."
   | Purge.Not_started (Authz_purge.Refused (Authz_purge_state.User_not_active _)) ->
-    refused R.Forbidden_403 ~code:"removal_refused" "Your account is not active, so it removes no account."
+    refused
+      R.Forbidden_403
+      ~code:Server_refusal.Code.(Key_account Removal_refused)
+      "Your account is not active, so it removes no account."
   | Purge.Not_started (Authz_purge.Commit_failed (_ : Authz_zone.error)) ->
     not_taken
       person
       ~asked_again:
         (refused
            R.Service_unavailable_503
-           ~code:"removal_not_recorded"
+           ~code:Server_refusal.Code.(Key_account Removal_not_recorded)
            "The removal could not be recorded, and nothing was removed. Ask again to remove it.")
   | Purge.Not_started
       ( Authz_purge.Body_not_built (_ : Authz_body.error)
@@ -72,7 +82,7 @@ let removal_error person : Purge.error -> R.answer = function
        a second removal of it out. The body is two ids. *)
     refused
       R.Internal_error_500
-      ~code:"internal_error"
+      ~code:Server_refusal.Code.Internal_error
       "The removal was refused for a reason this server does not expect."
   | Purge.Not_ended (_ : Authz_purge.error) ->
     not_taken
@@ -80,18 +90,18 @@ let removal_error person : Purge.error -> R.answer = function
       ~asked_again:
         (refused
            R.Service_unavailable_503
-           ~code:"removal_not_recorded"
+           ~code:Server_refusal.Code.(Key_account Removal_not_recorded)
            "The end of the removal could not be recorded. Ask again to finish it.")
   | Purge.Files_not_removed Authz_purge_event.Key_not_removed ->
     refused
       R.Service_unavailable_503
-      ~code:"key_not_removed"
+      ~code:Server_refusal.Code.(Key_account Key_not_removed)
       "The key of this account could not be removed from this server. Nothing uses the account. \
        Ask again to remove it."
   | Purge.Files_not_removed Authz_purge_event.Home_not_removed ->
     refused
       R.Service_unavailable_503
-      ~code:"home_not_removed"
+      ~code:Server_refusal.Code.(Key_account Home_not_removed)
       "The key of this account was removed from this server, and its other files were not. Ask \
        again to remove them."
 ;;
@@ -115,14 +125,14 @@ type request =
 let invalid_request =
   refused
     R.Bad_request_400
-    ~code:"invalid_request"
+    ~code:Server_refusal.Code.Invalid_request
     {|The body is {"integration_id": ..., "key": ...}: these two members, each a string, and integration_id an id.|}
 ;;
 
 let not_a_key =
   refused
     R.Bad_request_400
-    ~code:"not_a_key"
+    ~code:Server_refusal.Code.(Key_account Not_a_key)
     "The key is one value: not empty, with no control character in it, and no JSON document."
 ;;
 
@@ -150,7 +160,7 @@ let request_of_body body =
 let takes_no_key =
   refused
     R.Bad_request_400
-    ~code:"integration_takes_no_key"
+    ~code:Server_refusal.Code.(Key_account Integration_takes_no_key)
     "This integration takes no API key."
 ;;
 
@@ -175,7 +185,7 @@ let key_target config ~integration_id =
     Error
       (refused
          R.Bad_request_400
-         ~code:"unknown_integration"
+         ~code:Server_refusal.Code.(Key_account Unknown_integration)
          "This workspace declares no provider of this id.")
   | Some provider when http_takes_key provider -> Ok Runtime_key_account_files.No_home
   | Some (_ : Runtime_schema.provider) ->
@@ -194,21 +204,21 @@ let key_target config ~integration_id =
 let not_recorded =
   refused
     R.Service_unavailable_503
-    ~code:"registration_not_recorded"
+    ~code:Server_refusal.Code.(Key_account Registration_not_recorded)
     "The registration could not be recorded, and nothing of the key was stored. Send the key again."
 ;;
 
 let registration_refused =
   refused
     R.Forbidden_403
-    ~code:"registration_refused"
+    ~code:Server_refusal.Code.(Key_account Registration_refused)
     "Your account is not active, or an action that restricts it has not finished, so it registers no key."
 ;;
 
 let unexpected =
   refused
     R.Internal_error_500
-    ~code:"internal_error"
+    ~code:Server_refusal.Code.Internal_error
     "The registration was refused for a reason this server does not expect. Nothing of the key was \
      stored."
 ;;
@@ -325,7 +335,7 @@ let registration_error person : Registration.error -> R.answer = function
   | Registration.Files_not_made ->
     refused
       R.Service_unavailable_503
-      ~code:"key_not_stored"
+      ~code:Server_refusal.Code.(Key_account Key_not_stored)
       "The key could not be stored on this server, and nothing of it stays here. Send the key again."
   | Registration.Account_stays { provider_account_id; removal = (_ : Purge.error) } ->
     (* The person removes the account by its id, so the answer gives it. *)
@@ -335,7 +345,7 @@ let registration_error person : Registration.error -> R.answer = function
         , `String
             "The key could not be stored on this server, and the account that was recorded for it \
              could not be removed. Remove this account, and send the key again." )
-      ; "code", `String "account_not_removed"
+      ; Server_refusal.code_field Server_refusal.Code.(Key_account Account_not_removed)
       ; "provider_account_id", `String (Authz_types.Provider_account_id.to_string provider_account_id)
       ]
 ;;
@@ -348,7 +358,7 @@ let register ~person ~base_path ~body =
      | Error (_ : Server_runtime_setup_actions.error) ->
        refused
          R.Service_unavailable_503
-         ~code:"configuration_unavailable"
+         ~code:Server_refusal.Code.(Key_account Configuration_unavailable)
          "The providers of this workspace could not be read, so no key was taken."
      | Ok config ->
        (match key_target config ~integration_id with
@@ -367,7 +377,10 @@ let register ~person ~base_path ~body =
 (* ---- replacement ---- *)
 
 let replacement_invalid_request =
-  refused R.Bad_request_400 ~code:"invalid_request" {|The body is {"key": ...}: this one member, a string.|}
+  refused
+    R.Bad_request_400
+    ~code:Server_refusal.Code.Invalid_request
+    {|The body is {"key": ...}: this one member, a string.|}
 ;;
 
 (* The body holds the key, as that of a registration does: it is read here
@@ -385,14 +398,14 @@ let replacement_key_of_body body =
 let replacement_refused =
   refused
     R.Forbidden_403
-    ~code:"replacement_refused"
+    ~code:Server_refusal.Code.(Key_account Replacement_refused)
     "Your account is not active, or an action that restricts it has not finished, so it replaces no key."
 ;;
 
 let replacement_not_recorded =
   refused
     R.Service_unavailable_503
-    ~code:"replacement_not_recorded"
+    ~code:Server_refusal.Code.(Key_account Replacement_not_recorded)
     "The replacement could not be recorded, and the key of the account was not changed. Send the key \
      again."
 ;;
@@ -404,7 +417,7 @@ let replacement_not_recorded =
 let files_not_reached =
   refused
     R.Service_unavailable_503
-    ~code:"files_not_reached"
+    ~code:Server_refusal.Code.(Key_account Files_not_reached)
     "This server could not use the folder of this account. Nothing was recorded, and the key of the \
      account was not changed. If the answer stays the same, tell the person who runs this server."
 ;;
@@ -412,7 +425,7 @@ let files_not_reached =
 let replacement_unexpected =
   refused
     R.Internal_error_500
-    ~code:"internal_error"
+    ~code:Server_refusal.Code.Internal_error
     "The replacement was refused for a reason this server does not expect. The key of the account was \
      not changed."
 ;;
@@ -426,12 +439,12 @@ let replacement_refusal : Accounts.refusal -> R.answer = function
   | Accounts.Not_a_key_account (_ : Authz_types.Provider_account_id.t) ->
     refused
       R.Bad_request_400
-      ~code:"not_a_key_account"
+      ~code:Server_refusal.Code.(Key_account Not_a_key_account)
       "This account holds a login. Only the key of an account that holds a key is replaced here."
   | Accounts.Removal_stopped (_ : Authz_types.Provider_account_id.t) ->
     refused
       R.Conflict_409
-      ~code:"removal_left"
+      ~code:Server_refusal.Code.(Key_account Removal_left)
       "A removal of this account did not go through, so its key is not replaced. Remove the account."
   | Accounts.User_not_active (_ : Authz_types.User_id.t) -> replacement_refused
   | Accounts.Already_linked (_ : Authz_types.Provider_account_id.t)
@@ -451,7 +464,7 @@ let replacement_error person : Replacement.error -> R.answer = function
   | Replacement.Account_busy ->
     refused
       R.Conflict_409
-      ~code:"account_call_running"
+      ~code:Server_refusal.Code.(Key_account Account_call_running)
       "A call of this account is running. Try again when it ends."
   | Replacement.Files_not_reached -> files_not_reached
   | Replacement.Not_recorded error ->
@@ -467,7 +480,7 @@ let replacement_error person : Replacement.error -> R.answer = function
   | Replacement.Key_not_stored ->
     refused
       R.Service_unavailable_503
-      ~code:"key_not_stored"
+      ~code:Server_refusal.Code.(Key_account Key_not_stored)
       "The replacement was recorded, and the new key could not be stored on this server. The key the \
        account had is not used any more. Send the key again."
 ;;

@@ -305,26 +305,35 @@ let source_not_ready_to_yojson reason =
       | Recovery_directory_missing { path } -> [ "path", `String path ]))
 ;;
 
-let error_code = function
-  | Invalid_workspace -> "invalid_workspace"
-  | Snapshot_not_registered -> "snapshot_not_registered"
-  | Snapshot_uninitialized -> "snapshot_uninitialized"
-  | Reference_not_current -> "reference_not_current"
-  | Source_not_ready _ -> "source_not_ready"
-  | Source_file_missing -> "source_file_missing"
-  | Source_read_failed -> "source_read_failed"
-  | Source_path_rejected _ -> "source_path_rejected"
-  | Source_read_only -> "source_read_only"
-  | Confirmation_required -> "confirmation_required"
-  | Package_already_exists -> "package_already_exists"
-  | Invalid_package_id _ -> "invalid_package_id"
-  | Revision_conflict _ | Delete_revision_conflict _ -> "revision_conflict"
-  | Source_too_large _ -> "source_too_large"
-  | Validation_failed _ -> "validation_failed"
-  | Write_failed _ -> "write_failed"
-  | Quarantine_failed _ -> "quarantine_failed"
-  | Recovery_required _ -> "recovery_required"
+let error_refusal_code = function
+  | Invalid_workspace -> Server_refusal.Code.(Skill_editor Invalid_workspace)
+  | Snapshot_not_registered ->
+    Server_refusal.Code.(Skill_editor Snapshot_not_registered)
+  | Snapshot_uninitialized ->
+    Server_refusal.Code.(Skill_editor Snapshot_uninitialized)
+  | Reference_not_current ->
+    Server_refusal.Code.(Skill_editor Reference_not_current)
+  | Source_not_ready _ -> Server_refusal.Code.(Skill_editor Source_not_ready)
+  | Source_file_missing -> Server_refusal.Code.(Skill_editor Source_file_missing)
+  | Source_read_failed -> Server_refusal.Code.(Skill_editor Source_read_failed)
+  | Source_path_rejected _ ->
+    Server_refusal.Code.(Skill_editor Source_path_rejected)
+  | Source_read_only -> Server_refusal.Code.(Skill_editor Source_read_only)
+  | Confirmation_required ->
+    Server_refusal.Code.(Skill_editor Confirmation_required)
+  | Package_already_exists ->
+    Server_refusal.Code.(Skill_editor Package_already_exists)
+  | Invalid_package_id _ -> Server_refusal.Code.(Skill_editor Invalid_package_id)
+  | Revision_conflict _ | Delete_revision_conflict _ ->
+    Server_refusal.Code.Revision_conflict
+  | Source_too_large _ -> Server_refusal.Code.(Skill_editor Source_too_large)
+  | Validation_failed _ -> Server_refusal.Code.(Skill_editor Validation_failed)
+  | Write_failed _ -> Server_refusal.Code.(Skill_editor Write_failed)
+  | Quarantine_failed _ -> Server_refusal.Code.(Skill_editor Quarantine_failed)
+  | Recovery_required _ -> Server_refusal.Code.(Skill_editor Recovery_required)
 ;;
+
+let error_code error = Server_refusal.Code.to_string (error_refusal_code error)
 
 let error_to_string = function
   | Invalid_workspace -> "Skill workspace is invalid"
@@ -1427,7 +1436,7 @@ let delete_outcome_to_yojson = function
 let error_to_yojson error =
   `Assoc
     ([ "ok", `Bool false
-     ; "code", `String (error_code error)
+     ; Server_refusal.code_field (error_refusal_code error)
      ; "error", `String (error_to_string error)
      ]
      @ match error with

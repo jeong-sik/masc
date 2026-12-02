@@ -45,14 +45,14 @@ let respond request reqd ?(status = `OK) json =
     reqd
 ;;
 
-let respond_error request reqd ~status ~code detail =
+let respond_error request reqd ~status ~(code : Server_refusal.Code.t) detail =
   respond
     request
     reqd
     ~status
     (`Assoc
        [ "ok", `Bool false
-       ; "code", `String code
+       ; Server_refusal.code_field code
        ; "error", `String detail
        ; "approval_id", `Null
        ])
@@ -377,22 +377,25 @@ let ack_json ~base_path ~approval_id ~keeper_name ~consume_id =
 let handle_post state ~actor ~approval_id request reqd body =
   let base_path = (Mcp_server.workspace_config state).base_path in  match parse_json body with
   | Error detail ->
-    respond_error request reqd ~status:`Bad_request ~code:"invalid_request" detail
+    respond_error request reqd ~status:`Bad_request
+      ~code:Server_refusal.Code.Invalid_request detail
   | Ok json -> (
     match object_fields "recover request" json with
     | Error detail ->
-      respond_error request reqd ~status:`Bad_request ~code:"invalid_request" detail
+      respond_error request reqd ~status:`Bad_request
+        ~code:Server_refusal.Code.Invalid_request detail
     | Ok fields -> (
       match List.assoc_opt "action" fields with
       | Some (`String "rearm") -> (
         match parse_rearm_fields fields with
         | Error detail ->
-          respond_error request reqd ~status:`Bad_request ~code:"invalid_request" detail
+          respond_error request reqd ~status:`Bad_request
+            ~code:Server_refusal.Code.Invalid_request detail
         | Ok parsed ->
           if not (String.equal parsed.id approval_id)
           then
             respond_error request reqd ~status:`Bad_request
-              ~code:"invalid_request"
+              ~code:Server_refusal.Code.Invalid_request
               "recover request.id must match the path approval id"
           else
             match
@@ -411,35 +414,40 @@ let handle_post state ~actor ~approval_id request reqd body =
             with
             | Ok json -> respond request reqd json
             | Error (`Status_conflict, detail) ->
-              respond_error request reqd ~status:`Conflict ~code:"status_conflict" detail
+              respond_error request reqd ~status:`Conflict
+                ~code:Server_refusal.Code.(Hitl Status_conflict) detail
             | Error (`Rearmed_start_blocked, detail) ->
               respond_error request reqd ~status:`Conflict
-                ~code:"rearmed_start_blocked" detail
+                ~code:Server_refusal.Code.(Hitl Rearmed_start_blocked) detail
             | Error (`Not_found, detail) ->
               respond_error request reqd ~status:`Not_found
-                ~code:"approval_not_found" detail
+                ~code:Server_refusal.Code.(Hitl Approval_not_found) detail
             | Error (`Unavailable, detail) ->
               respond_error request reqd ~status:`Service_unavailable
-                ~code:"queue_unavailable" detail)
+                ~code:Server_refusal.Code.(Hitl Queue_unavailable) detail)
       | Some (`String "ack_uncertain") -> (
         match parse_ack_fields fields with
         | Error detail ->
-          respond_error request reqd ~status:`Bad_request ~code:"invalid_request" detail
+          respond_error request reqd ~status:`Bad_request
+            ~code:Server_refusal.Code.Invalid_request detail
         | Ok (keeper_name, consume_id) ->
           match ack_json ~base_path ~approval_id ~keeper_name ~consume_id with
           | Ok json -> respond request reqd json
           | Error (`Status_conflict, detail) ->
-            respond_error request reqd ~status:`Conflict ~code:"status_conflict" detail
+            respond_error request reqd ~status:`Conflict
+              ~code:Server_refusal.Code.(Hitl Status_conflict) detail
           | Error (`Unavailable, detail) ->
             respond_error request reqd ~status:`Service_unavailable
-              ~code:"journal_unavailable" detail)
+              ~code:Server_refusal.Code.(Hitl Journal_unavailable) detail)
       | Some action ->
-        respond_error request reqd ~status:`Bad_request ~code:"invalid_request"
+        respond_error request reqd ~status:`Bad_request
+          ~code:Server_refusal.Code.Invalid_request
           (Printf.sprintf
              "recover request.action must be \"rearm\" or \"ack_uncertain\", got %s"
              (Yojson.Safe.to_string action))
       | None ->
-        respond_error request reqd ~status:`Bad_request ~code:"invalid_request"
+        respond_error request reqd ~status:`Bad_request
+          ~code:Server_refusal.Code.Invalid_request
           "recover request.action is required"))
 
 let uncertain_path = "/api/v1/keepers/hitl/late-approval-attempts"
@@ -462,14 +470,14 @@ let handle_journal_restore state request reqd =
               ; "detail", `String "late approval journal restored" ])
   | Some (Keeper_late_approval.Corrupt_journal detail) ->
     respond_error request reqd ~status:`Service_unavailable
-      ~code:"journal_corrupt"
+      ~code:Server_refusal.Code.(Hitl Journal_corrupt)
       (Printf.sprintf
          "the journal still fails validation and stays fenced: move it \
           aside (losing that row's evidence) and restore again; detail: %s"
          detail)
   | Some (Keeper_late_approval.Journal_unavailable detail) ->
     respond_error request reqd ~status:`Service_unavailable
-      ~code:"journal_unavailable"
+      ~code:Server_refusal.Code.(Hitl Journal_unavailable)
       (Printf.sprintf
          "the journal is still unavailable; the fence stands until the \
           medium is readable again: %s"
@@ -479,7 +487,11 @@ let uncertain_response state =
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   match Keeper_late_approval.uncertain_attempts (Keeper_late_approval.shared ()) ~base_path with
   | Error (Keeper_late_approval.Corrupt_journal _ | Journal_unavailable _) ->
-      `Service_unavailable, `Assoc ["ok", `Bool false; "code", `String "late_approval_journal_unavailable"]
+      `Service_unavailable,
+      `Assoc
+        [ "ok", `Bool false
+        ; Server_refusal.code_field Server_refusal.Code.(Hitl Late_approval_journal_unavailable)
+        ]
   | Ok attempts -> `OK, `Assoc ["ok", `Bool true;
       "attempts", `List (List.map (fun (a : Keeper_late_approval.uncertain_attempt) -> `Assoc
         ["consume_id", `String a.consume_id; "keeper_name", `String a.keeper_name;

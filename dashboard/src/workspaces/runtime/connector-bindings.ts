@@ -3,19 +3,28 @@
 // each row has a stance; every other connector binds one channel id.
 
 import { html } from 'htm/preact'
+import type { GateConnectorNameMapping, GateConnectorNames } from '../../api/schemas/gate-connector-names'
 import type { GateConnectorBinding, GateConnectorRow, GateConnectorTarget } from '../../api/schemas/gate-connectors'
+import type { Observed } from '../../core/resource-cache'
 
 export type TargetKind = GateConnectorTarget['target_kind']
 export type Unmentioned = GateConnectorTarget['unmentioned']
 
-// '' inherits the connector's trigger policy. `user_only:<id>` is not offered:
-// it needs a user id the form has no field for.
-export const TRIGGER_CHOICES: readonly { readonly value: string; readonly label: string }[] = [
+// '' inherits the connector's trigger policy. `user_only` is sent as
+// `user_only:<id>`, so the form asks for the id beside it.
+export type TriggerChoice = '' | 'mention_only' | 'mention_or_thread' | 'all' | 'user_only'
+
+export const TRIGGER_CHOICES: readonly { readonly value: TriggerChoice; readonly label: string }[] = [
   { value: '', label: '커넥터 설정을 따름' },
   { value: 'mention_only', label: 'mention_only' },
   { value: 'mention_or_thread', label: 'mention_or_thread' },
   { value: 'all', label: 'all' },
+  { value: 'user_only', label: 'user_only (한 사람만)' },
 ]
+
+function triggerChoiceOf(value: string): TriggerChoice | null {
+  return TRIGGER_CHOICES.find((choice) => choice.value === value)?.value ?? null
+}
 
 // Per value: what the form offers and what a bound row says it does with a
 // message that does not mention the Keeper.
@@ -32,7 +41,9 @@ export interface BindForm {
   readonly targetKind: TargetKind
   readonly targetId: string
   readonly keeperName: string
-  readonly trigger: string
+  readonly trigger: TriggerChoice
+  // The Discord user id of `user_only`; unread under any other choice.
+  readonly triggerUserId: string
   readonly unmentioned: Unmentioned
 }
 
@@ -44,13 +55,30 @@ export function emptyBindForm(row: Pick<GateConnectorRow, 'connector_id' | 'targ
     targetId: '',
     keeperName: '',
     trigger: '',
+    triggerUserId: '',
     // The server's default for a new binding.
     unmentioned: 'passive',
   }
 }
 
 export function canSubmitBind(form: BindForm): boolean {
+  if (form.trigger === 'user_only' && form.triggerUserId.trim() === '') return false
   return form.targetId.trim() !== '' && form.keeperName.trim() !== ''
+}
+
+// The trigger as the server reads it, or null when the row inherits the
+// connector's policy.
+function triggerWire(form: BindForm): string | null {
+  switch (form.trigger) {
+    case '':
+      return null
+    case 'user_only':
+      return `user_only:${form.triggerUserId.trim()}`
+    case 'mention_only':
+    case 'mention_or_thread':
+    case 'all':
+      return form.trigger
+  }
 }
 
 // A connector without targets takes the channel body it always took.
@@ -64,8 +92,37 @@ export function bindRequestBody(form: BindForm): Record<string, string> {
     keeper_name,
     unmentioned: form.unmentioned,
   }
-  if (form.trigger !== '') body.trigger = form.trigger
+  const trigger = triggerWire(form)
+  if (trigger !== null) body.trigger = trigger
   return body
+}
+
+// What the server picker offers. `truncated` is the route saying that its page
+// did not reach the end of the list.
+export type ServerChoices =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'read'; readonly servers: readonly GateConnectorNameMapping[]; readonly truncated: boolean }
+  | { readonly kind: 'unreadable'; readonly error: string }
+
+// The largest page the route gives (`min 500` in handle_gate_connector_names).
+const SERVER_LIST_LIMIT = 500
+
+export function connectorServersPath(connectorId: string): string {
+  return `/api/v1/gate/connector/names?name=${encodeURIComponent(connectorId)}&scope=server&limit=${SERVER_LIST_LIMIT}`
+}
+
+export function serverChoicesOf(observed: Observed<GateConnectorNames>): ServerChoices {
+  switch (observed.kind) {
+    case 'loading':
+      return { kind: 'loading' }
+    case 'value':
+      return { kind: 'read', servers: observed.data.mappings, truncated: observed.data.has_more }
+    case 'failed':
+      return { kind: 'unreadable', error: observed.error.message }
+    case 'absent':
+    case 'unreported':
+      return { kind: 'unreadable', error: observed.reason ?? '서버 목록 응답이 없음' }
+  }
 }
 
 // The keeper shown on the row goes along, so the server refuses (409) when the
@@ -92,9 +149,27 @@ const INPUT_STYLE = {
   borderRadius: 'var(--radius-sm)',
 }
 
+// Why the picker is missing or incomplete. The id field takes any server id in
+// every case, so this only says what the list could not give.
+function ServerListNote({ servers }: { readonly servers: ServerChoices }) {
+  const style = { flexBasis: '100%', fontSize: 'var(--fs-11)' }
+  switch (servers.kind) {
+    case 'loading':
+      return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>서버 목록 불러오는 중… 서버 id 를 직접 입력해도 됩니다.</span>`
+    case 'unreadable':
+      return html`<span class="ap-error" role="alert" style=${style}>서버 목록을 읽지 못함: ${servers.error}. 서버 id 를 직접 입력하세요.</span>`
+    case 'read':
+      if (servers.servers.length === 0) return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>읽은 서버가 없음. 서버 id 를 직접 입력하세요.</span>`
+      if (servers.truncated) return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>목록은 앞의 ${servers.servers.length}개만 불러옴. 없는 서버는 서버 id 를 직접 입력하세요.</span>`
+      return null
+  }
+}
+
 export function ConnectorBindForm(
-  { form, onChange, onSubmit, onCancel }: {
+  { form, servers, onChange, onSubmit, onCancel }: {
     readonly form: BindForm
+    // Read only for a Discord form that binds a server.
+    readonly servers: ServerChoices
     readonly onChange: (next: BindForm) => void
     readonly onSubmit: (ev: Event) => void
     readonly onCancel: () => void
@@ -124,17 +199,35 @@ export function ConnectorBindForm(
           <option value="server">서버 전체</option>
         </select>
       `}
+      ${form.withTargets && form.targetKind === 'server' && servers.kind === 'read' && servers.servers.length > 0 && html`
+        <select
+          aria-label="서버 선택"
+          value=${servers.servers.find((server) => server.id === form.targetId.trim())?.id ?? ''}
+          onChange=${(e: Event) => {
+            const id = (e.target as HTMLSelectElement).value
+            if (id !== '') onChange({ ...form, targetId: id })
+          }}
+          style=${INPUT_STYLE}
+        >
+          <option value="">서버 고르기…</option>
+          ${servers.servers.map((server) => html`<option key=${server.id} value=${server.id}>${server.name} (${server.id})</option>`)}
+        </select>
+      `}
       ${text(form.targetId, form.targetKind === 'server' ? 'server(guild) id' : 'channel_id', (targetId) => ({ ...form, targetId }))}
       ${text(form.keeperName, 'keeper_name', (keeperName) => ({ ...form, keeperName }))}
       ${form.withTargets && html`
         <select
           aria-label="트리거"
           value=${form.trigger}
-          onChange=${(e: Event) => onChange({ ...form, trigger: (e.target as HTMLSelectElement).value })}
+          onChange=${(e: Event) => {
+            const trigger = triggerChoiceOf((e.target as HTMLSelectElement).value)
+            if (trigger !== null) onChange({ ...form, trigger })
+          }}
           style=${INPUT_STYLE}
         >
           ${TRIGGER_CHOICES.map((choice) => html`<option key=${choice.value} value=${choice.value}>${choice.label}</option>`)}
         </select>
+        ${form.trigger === 'user_only' && text(form.triggerUserId, 'Discord user id', (triggerUserId) => ({ ...form, triggerUserId }))}
         <select
           aria-label="멘션 없는 글"
           value=${form.unmentioned}
@@ -146,6 +239,7 @@ export function ConnectorBindForm(
       `}
       <button type="submit" class="btn-primary" disabled=${!canSubmitBind(form)}>바인딩</button>
       <button type="button" class="btn-ghost" onClick=${onCancel}>취소</button>
+      ${form.withTargets && form.targetKind === 'server' && html`<${ServerListNote} servers=${servers} />`}
     </form>
   `
 }

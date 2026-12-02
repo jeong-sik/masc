@@ -10,8 +10,9 @@ val report_shape : source -> report_shape
 val apply_report : observed_at:float -> report -> t -> t * report option
 (** Return the next observations and the report accepted for the durable sink.
     [None] means no report was accepted: an empty sparse update, a report
-    behind its source's complete snapshot, or a sparse update with no newer
-    windows. Complete empty reports are accepted and retain their timestamp.
+    behind its source's complete snapshot, a sparse update with no newer
+    windows, or a lone Claude overage retraction with no matching overage.
+    Complete empty reports are accepted and retain their timestamp.
     Accepted windows retain input order; the first duplicate key wins. *)
 
 val recorded_windows : t -> recorded list

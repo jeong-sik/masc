@@ -166,8 +166,8 @@ val decode_claude_rate_limit_event : Yojson.Safe.t -> (report, decode_error) res
     {!Five_hour} and {!Seven_day}; any other key is kept as {!Provider_label}.
     Optional [overageStatus] (["allowed"] / ["allowed_warning"]) emits a
     {!Counts_other_use} {!Credit_overage} row beside the plan windows;
-    ["rejected"] or malformed overage retracts a previously held overage row
-    when [unifiedWindows] is present without rejecting plan windows. *)
+    ["rejected"] or malformed overage emits a retraction without rejecting
+    plan windows, including when the event has no plan windows. *)
 
 val decode_codex_rate_limits_updated : Yojson.Safe.t -> (report, decode_error) result
 (** The [params] of an [account/rateLimits/updated] notification.  A null or
@@ -375,7 +375,8 @@ val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> 
     Codex reads allow absent windows, so they merge only stated values.
     An older or equal observation cannot replace a window or restore one
     removed by a newer complete report. Empty complete reports retain their
-    observation time; empty sparse updates change nothing.
+    observation time; empty sparse updates change nothing. A lone Claude
+    overage retraction is a no-op when the scope has no matching overage.
 
     An accepted report from a source with a {!gate_coverage} also rests the
     scope in {!Runtime_quota_window} when {!scope_room} over that source's

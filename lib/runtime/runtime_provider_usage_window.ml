@@ -262,19 +262,7 @@ let decode_claude_rate_limit_event json =
       let* entries = fields_at ~path unified in
       map_result (claude_window ~path) entries
   in
-  (* Do not emit a lone retraction when an event carries no [unifiedWindows]
-     (for example a bare rejected-overage diagnostic frame), so scopes that
-     never reported windows remain [Not_reported_since_start] and no spurious
-     usage event is emitted. *)
-  let overage =
-    match claude_overage_row ~path info_fields with
-    | None -> None
-    | Some ({ utilization; _ } as row) ->
-      (match utilization with
-       | Credit_retracted -> if List.is_empty windows then None else Some row
-       | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited
-       | Credit_overage _ -> Some row)
-  in
+  let overage = claude_overage_row ~path info_fields in
   Ok { source = Claude_code_rate_limit_event; windows = windows @ Option.to_list overage }
 ;;
 
@@ -1597,10 +1585,9 @@ let record ~scope ~observed_at (report : report) =
         | None -> Observations.empty
       in
       let next, accepted = Observations.apply_report ~observed_at report observations in
-      (* When [accepted] is [None], [next] is [observations] unchanged; writing
-         unconditionally keeps a single table update path. *)
-      Hashtbl.replace table scope next;
-      Option.map (fun accepted -> accepted, next) accepted)
+      Option.map (fun accepted ->
+        Hashtbl.replace table scope next;
+        accepted, next) accepted)
     in
     Option.iter (fun (accepted, observations) ->
       Option.iter

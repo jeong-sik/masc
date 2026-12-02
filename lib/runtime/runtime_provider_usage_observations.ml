@@ -83,9 +83,26 @@ let same_retraction_scope source held_source =
   source = held_source || (is_codex_source source && is_codex_source held_source)
 ;;
 
+let has_claude_overage (observations : t) window =
+  match Window_map.find_opt (key window) observations.windows with
+  | Some held when held.source = Claude_code_rate_limit_event ->
+    (match held.window.utilization with
+     | Credit_overage _ -> true
+     | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited
+     | Credit_retracted -> false)
+  | Some _ | None -> false
+;;
+
 let apply_report ~observed_at (report : report) observations =
   let shape = report_shape report.source in
-  match shape, report.windows with
+  let reported_windows =
+    match report.windows with
+    | [ window ] when report.source = Claude_code_rate_limit_event
+                    && is_retraction window && not (has_claude_overage observations window) ->
+      []
+    | [] | _ :: _ -> report.windows
+  in
+  match shape, reported_windows with
   | Sparse_update, [] -> observations, None
   | (Complete_snapshot | Sparse_update), reported_windows ->
     (match Source_map.find_opt report.source observations.snapshots with

@@ -1111,7 +1111,8 @@ let test_deepseek_balance () =
 ;;
 
 let test_claude_overage_status () =
-  check (list string) "rejected overage without unifiedWindows emits no spurious retraction" []
+  check (list string) "rejected overage without unifiedWindows emits a retraction"
+    [ "limit=- label \"overage credits\" credit_retracted resets=- role=other" ]
     (decoded_windows Usage.decode_claude_rate_limit_event ~source:"claude_code.rate_limit_event"
        {|{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","overageStatus":"rejected"}}|});
   check (list string) "allowed overage emits credit_overage beside unifiedWindows"
@@ -1143,10 +1144,6 @@ let test_claude_overage_status () =
     decode_ok (Usage.decode_claude_rate_limit_event (Yojson.Safe.from_string
       {|{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","overageStatus":"allowed","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1790187000}}}}|}))
   in
-  let disabled =
-    decode_ok (Usage.decode_claude_rate_limit_event (Yojson.Safe.from_string
-      {|{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.6,"resetsAt":1790187000}}}}|}))
-  in
   Usage.record ~scope ~observed_at:200.0 active;
   (match Usage.state ~scope with
    | Usage.Reported (first, rest) ->
@@ -1164,7 +1161,7 @@ let test_claude_overage_status () =
      check bool "overage recorded when allowed" true has_overage
    | Usage.Reported_no_windows _ | Usage.Not_reported_since_start ->
      fail "expected reported windows with overage");
-  Usage.record ~scope ~observed_at:201.0 disabled;
+  Usage.record ~scope ~observed_at:201.0 bare_rejected;
   (match Usage.state ~scope with
    | Usage.Reported (first, rest) ->
      let has_overage =
@@ -1177,9 +1174,26 @@ let test_claude_overage_status () =
            | Usage.Credit_retracted -> false)
          (first :: rest)
      in
-     check bool "overage retracted when rejected" false has_overage
+     check bool "overage retracted by a standalone rejection" false has_overage;
+     check (list string) "the rejection leaves the prior plan window intact"
+       [ "limit=- five_hour fraction 0.5 resets=1790187000 role=gates" ]
+       (List.map (fun (r : Usage.recorded) -> window_to_string r.window) (first :: rest))
    | Usage.Reported_no_windows _ | Usage.Not_reported_since_start ->
-     fail "expected five_hour window to stand after overage retraction")
+     fail "expected five_hour window to stand after overage retraction");
+  let overage_only_scope =
+    Runtime_quota_window.scope_of_credential ~provider_id:"claude_overage_only" None
+  in
+  let allowed_warning =
+    decode_ok (Usage.decode_claude_rate_limit_event (Yojson.Safe.from_string
+      {|{"type":"rate_limit_event","rate_limit_info":{"overageStatus":"allowed_warning","isUsingOverage":true}}|}))
+  in
+  Usage.record ~scope:overage_only_scope ~observed_at:200.0 allowed_warning;
+  Usage.record ~scope:overage_only_scope ~observed_at:201.0 bare_rejected;
+  match Usage.state ~scope:overage_only_scope with
+  | Usage.Reported_no_windows { source = Usage.Claude_code_rate_limit_event; observed_at } ->
+    check (float 0.0) "overage-only scope retains the actual retraction time" 201.0 observed_at
+  | Usage.Reported_no_windows _ | Usage.Reported _ | Usage.Not_reported_since_start ->
+    fail "expected bare rejection to clear the only held overage"
 ;;
 
 let test_resolved_credential_state () =

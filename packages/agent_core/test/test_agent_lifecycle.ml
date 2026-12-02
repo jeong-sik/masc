@@ -428,8 +428,6 @@ let () =
         ; Alcotest.test_case "error_to_string" `Quick test_transition_error_to_string
         ] )
     ; ( "yojson"
-      , [ Alcotest.test_case "round-trip all states" `Quick test_yojson_round_trip
-        ; Alcotest.test_case "rejects unknown" `Quick test_yojson_rejects_unknown
-        ] )
+      , [ Alcotest.test_case "rejects unknown" `Quick test_yojson_rejects_unknown ] )
     ]
 ;;

@@ -28,6 +28,11 @@ val dispatch :
   args:Yojson.Safe.t ->
   tool_result option
 
+(** Read the Keeper list for an HTTP observer's captured workspace. Its
+    projection cache belongs to that instance, including after a replacement
+    at the same filesystem path. *)
+val observer_list : instance:string -> config:Workspace.config -> Yojson.Safe.t -> tool_result
+
 (** Internal async-message entry point for adapters whose authenticated
     submission principal differs from the target turn's [ctx.agent_name].
     [submitted_by] is trusted boundary context, never model input. It names

@@ -430,10 +430,8 @@ let gate_keeper_ctx ?config ~sw ~clock state =
 let keeper_exists ~config keeper_name =
   Keeper_status_detail.keeper_exists_config ~config keeper_name
 
-let keeper_tool_response ~(config : Workspace.config) ~project ~sw ~clock state ~tool_name ~args =
-  match
-    Keeper_tool_surface.dispatch (gate_keeper_ctx ~config ~sw ~clock state) ~name:tool_name ~args
-  with
+let keeper_tool_response ~project ~tool_name (result : Keeper_tool_surface.tool_result option) =
+  match result with
   | Some (Tool_result.Completed output) -> (
       try
         (* Both Keeper read tools already produce structured data. Rendering
@@ -462,13 +460,13 @@ type gate_tool_worker_result =
   | Gate_tool_prepared of Server_cached_read_http.prepared_http
   | Gate_tool_error of Httpun.Status.t * string
 
-let compute_gate_tool_result ~config ~project ~kind ~sw ~clock state ~tool_name ~args =
+let compute_gate_tool_result ~config ~project ~kind ~sw ~clock ~tool_name ~read =
   Server_dashboard_http_runtime_support.run_dashboard_compute
     ~mode:Server_dashboard_http_runtime_support.Offloaded_readonly
     ~sw ~clock ~config ~kind ~name:__FUNCTION__
     (fun ~config ~sw ->
       let status, json =
-        keeper_tool_response ~config ~project ~sw ~clock state ~tool_name ~args
+        keeper_tool_response ~project ~tool_name (read ~config ~sw)
       in
       match status with
       | `OK -> Gate_tool_prepared (Server_cached_read_http.prepare_json json)
@@ -492,7 +490,10 @@ let respond_keeper_tool_json ?config ?(project = Fun.id) ?(kind = Pool_work.Cpu)
      runtime processes. The response stays on the request's own domain without
      a second CPU-pool compression hop. *)
   let result =
-    compute_gate_tool_result ~config ~project ~kind ~sw ~clock state ~tool_name ~args
+    compute_gate_tool_result ~config ~project ~kind ~sw ~clock ~tool_name
+      ~read:(fun ~config ~sw ->
+        Keeper_tool_surface.dispatch (gate_keeper_ctx ~config ~sw ~clock state)
+          ~name:tool_name ~args)
   in
   respond_gate_tool_result request reqd result
 
@@ -701,7 +702,8 @@ let handle_gate_keepers ~sw ~clock state request reqd =
     | None ->
       let result =
         compute_gate_tool_result ~config ~project ~kind:Pool_work.Cpu
-          ~sw ~clock state ~tool_name:"masc_keeper_list" ~args
+          ~sw ~clock ~tool_name:"masc_keeper_list"
+          ~read:(fun ~config ~sw:_ -> Some (Keeper_tool_surface.observer_list ~instance ~config args))
       in
       (match result with
        | Gate_tool_prepared prepared ->

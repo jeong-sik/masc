@@ -205,8 +205,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     const outcome = await read.finally(() => {
       if (reads.current[source] === read) reads.current[source] = null
     })
-    if (outcome === 'settled' && currentSessionEpoch() === startEpoch
-      && !reads.current.listing && !reads.current.turns) markViewSynced()
+    if (currentSessionEpoch() === startEpoch && !reads.current.listing && !reads.current.turns) markViewSynced()
     return outcome
   }, [])
   const refreshRoster = useCallback((reason: 'mount' | 'manual') =>
@@ -246,26 +245,26 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         })
       }
     }
-    const turns = queueSource('turns', () => refreshSource('turns', 'sse'))
+    const turns = queueSource('turns', async () => {
+      if (await refreshSource('turns', 'sse') === 'scope_changed' && current()) refreshGroups()
+    })
     const list = queueSource('listing', async (name) => {
       const before = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
       const outcome = await refreshSource('listing', 'sse', name)
       if (!current()) return
       if (outcome === 'scope_changed') {
-        resourceCache.clearKey(keeperRosterSources.turns)
-        refreshMembership()
+        refreshGroups()
         return
       }
       const after = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
-      if (before?.kind === 'value' && after?.kind === 'value' && (
-        !sameKeeperListingScope(before.data, after.data)
-        || before.data.rows.length !== after.data.rows.length
-        || before.data.rows.some((row, i) => row.name !== after.data.rows[i]?.name)
-      )) {
+      if (before?.kind !== 'value' || after?.kind !== 'value') return
+      if (!sameKeeperListingScope(before.data, after.data)) {
+        refreshGroups()
+      } else if (before.data.rows.length !== after.data.rows.length
+        || before.data.rows.some((row, i) => row.name !== after.data.rows[i]?.name)) {
         // A row signal can introduce/remove a Keeper, including at the page boundary.
         // Its control token and waiting inventory come from the turns census.
-        if (sameKeeperListingScope(before.data, after.data)) resourceCache.invalidateKey(keeperRosterSources.turns)
-        else resourceCache.clearKey(keeperRosterSources.turns)
+        resourceCache.invalidateKey(keeperRosterSources.turns)
         turns()
       }
     })

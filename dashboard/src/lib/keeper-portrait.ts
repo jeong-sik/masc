@@ -1,16 +1,26 @@
-// Wire vocabulary mirrors Keeper_portrait_item; the parity test reads its
-// actual constructor-to-id mappings so adding equipment cannot silently drift.
 export const EQUIPMENT_IDS = {
-  face: ['bare_face', 'glasses', 'shades', 'eye_patch', 'plaster', 'freckles', 'beard'],
-  neck: ['bare_neck', 'scarf', 'bow_tie', 'medal'],
-  head: ['bare_head', 'bow', 'crown', 'beanie'],
-  hand: ['empty_hand', 'book', 'mug', 'quill'],
-  base: ['no_dish', 'dish_gilt', 'dish_silver', 'dish_oak'],
+  face: ['bare_face', 'glasses', 'shades', 'eye_patch', 'plaster', 'freckles', 'beard', 'monocle'],
+  neck: ['bare_neck', 'scarf', 'bow_tie', 'medal', 'pearl_collar'],
+  head: ['bare_head', 'bow', 'crown', 'beanie', 'beret', 'sprout'],
+  hand: ['empty_hand', 'book', 'mug', 'quill', 'lantern', 'hourglass'],
+  base: ['no_dish', 'dish_gilt', 'dish_silver', 'dish_oak', 'dish_jade', 'dish_porcelain'],
+  back: ['bare_back', 'leaf_wings', 'moth_wings', 'satchel'],
 } as const
+
+export type PortraitSlot = keyof typeof EQUIPMENT_IDS
+export const PORTRAIT_SLOTS = Object.keys(EQUIPMENT_IDS) as PortraitSlot[]
+
+export function isPortraitSlot(value: unknown): value is PortraitSlot {
+  return typeof value === 'string' && Object.hasOwn(EQUIPMENT_IDS, value)
+}
 
 export type KeeperEquipment = {
   readonly [Slot in keyof typeof EQUIPMENT_IDS]: typeof EQUIPMENT_IDS[Slot][number]
 }
+export function isPortraitItem(slot: PortraitSlot, value: unknown): value is KeeperEquipment[PortraitSlot] {
+  return value !== EQUIPMENT_IDS[slot][0] && member<string>(EQUIPMENT_IDS[slot], value)
+}
+
 export type KeeperPortraitReading =
   | { readonly state: 'ready'; readonly equipment: KeeperEquipment }
   | { readonly state: 'unavailable'; readonly reason: string }
@@ -25,10 +35,8 @@ function member<Id extends string>(ids: readonly Id[], value: unknown): value is
   return typeof value === 'string' && ids.some(id => id === value)
 }
 export function isKeeperEquipment(value: unknown): value is KeeperEquipment {
-  return record(value) && fields(value, ['face', 'neck', 'head', 'hand', 'base'])
-    && member(EQUIPMENT_IDS.face, value.face) && member(EQUIPMENT_IDS.neck, value.neck)
-    && member(EQUIPMENT_IDS.head, value.head) && member(EQUIPMENT_IDS.hand, value.hand)
-    && member(EQUIPMENT_IDS.base, value.base)
+  return record(value) && fields(value, PORTRAIT_SLOTS)
+    && PORTRAIT_SLOTS.every(slot => member<string>(EQUIPMENT_IDS[slot], value[slot]))
 }
 
 /** A malformed portrait is not a producer-declared unavailable row. */
@@ -51,5 +59,5 @@ export function readKeeperPortrait(value: unknown): KeeperPortraitReading {
     : Object.freeze({ state: 'unavailable', reason: value.reason })
 }
 export function keeperEquipmentKey(equipment: KeeperEquipment): string {
-  return JSON.stringify([equipment.face, equipment.neck, equipment.head, equipment.hand, equipment.base])
+  return JSON.stringify(PORTRAIT_SLOTS.map(slot => equipment[slot]))
 }

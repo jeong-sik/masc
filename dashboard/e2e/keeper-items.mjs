@@ -1,3 +1,4 @@
+import { EQUIPMENT_IDS } from '../src/lib/keeper-portrait.ts'
 import { chromium } from 'playwright'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -6,13 +7,7 @@ const fixtureUrl = process.env.KEEPER_ITEMS_FIXTURE_URL
 if (!fixtureUrl) throw new Error('KEEPER_ITEMS_FIXTURE_URL is required')
 const artifactDir = process.env.KEEPER_ITEMS_ARTIFACT_DIR ?? '/tmp'
 await mkdir(artifactDir, { recursive: true })
-const catalog = Object.entries({
-  face: ['glasses', 'shades', 'eye_patch', 'plaster', 'freckles', 'beard'],
-  neck: ['scarf', 'bow_tie', 'medal'],
-  head: ['bow', 'crown', 'beanie'],
-  hand: ['book', 'mug', 'quill'],
-  base: ['dish_gilt', 'dish_silver', 'dish_oak'],
-}).flatMap(([slot, ids]) => ids.map(id => ({
+const catalog = Object.entries(EQUIPMENT_IDS).flatMap(([slot, ids]) => ids.slice(1).map(id => ({
   id, slot, price_status: ['crown', 'glasses'].includes(id) ? 'priced' : 'unpriced',
   ...(id === 'crown' ? { price_milli: '200' } : id === 'glasses' ? { price_milli: '0' } : {}),
 })))
@@ -69,7 +64,7 @@ try {
   await page.goto(fixtureUrl)
   await page.getByText('0.800 Candle').waitFor()
   if (await page.getByText('착용 중').count() !== 1) throw new Error('equipped marker missing')
-  if (await page.getByText('가격 미설정').count() !== 16) throw new Error('unpriced catalog missing')
+  if (await page.getByText('가격 미설정').count() !== catalog.filter(item => item.price_status === 'unpriced').length) throw new Error('unpriced catalog missing')
   if (errors.length > 0) throw new Error(`browser errors: ${errors.join(' | ')}`)
   await capture('keeper-items-desktop')
   // Preview is a separate picture request. Its failure must remain explicit,
@@ -79,7 +74,7 @@ try {
   await page.getByRole('alert').filter({ hasText: '미리보기 그림을 불러오지 못했습니다' }).waitFor()
   await page.getByText('미리보기 · beanie', { exact: true }).waitFor()
   await page.getByText('0.800 Candle', { exact: true }).waitFor()
-  await page.getByText('보유 1 / 18개', { exact: true }).waitFor()
+  await page.getByText(`보유 1 / ${catalog.length}개`, { exact: true }).waitFor()
   if (!portraitRequests.slice(previewRequestStart).some(request => request.preview === 'beanie')) {
     throw new Error('selected beanie preview was not sent to the portrait endpoint')
   }
@@ -90,7 +85,7 @@ try {
   await page.getByText('현재 착용 모습', { exact: true }).waitFor()
   if (await page.getByRole('alert').count()) throw new Error('restoring the observed outfit retained preview failure')
   if (await page.getByText('미리보기 · beanie', { exact: true }).count()) throw new Error('restoring the observed outfit retained selection')
-  await page.getByText('보유 1 / 18개', { exact: true }).waitFor()
+  await page.getByText(`보유 1 / ${catalog.length}개`, { exact: true }).waitFor()
   await page.getByTestId('keeper-portrait-loading').waitFor()
   // The status label changes synchronously; the held network response must
   // still leave the portrait loading and cannot already show its fallback.
@@ -124,7 +119,7 @@ try {
   await capture('keeper-items-loading')
   release()
   releaseResponse = null
-  await page.getByText('보유 2 / 18개').waitFor()
+  await page.getByText(`보유 2 / ${catalog.length}개`).waitFor()
   await page.getByText('0.800 Candle').waitFor()
   await capture('keeper-items-free-purchase')
 
@@ -146,7 +141,7 @@ try {
   await capture('keeper-items-unavailable')
   failed = false
   await page.getByRole('button', { name: '새로고침', exact: true }).click()
-  await page.getByText('보유 2 / 18개').waitFor()
+  await page.getByText(`보유 2 / ${catalog.length}개`).waitFor()
   if (await page.getByRole('alert').count()) throw new Error('recovery retained error')
   await capture('keeper-items-recovered')
   if (requests.length !== 5) throw new Error(`expected five account reads, got ${requests.length}`)

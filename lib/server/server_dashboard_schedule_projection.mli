@@ -27,6 +27,7 @@ val scheduled_automation_dashboard_json :
     scoped page cannot be read as the fleet's. [active_only] (default [false])
     narrows the same parts to the schedules that are not terminal, and the
     response echoes it in [active_only_selector]; the two selectors combine.
+    Scoped wake counts and signals use the selected schedule instances.
     The fleet page caps at 20 rows with active ones first; narrowed pages use
     their own limit. An unscoped page also lists the distinct [keeper_targets]
     in its selection, including targets beyond the current page. A page

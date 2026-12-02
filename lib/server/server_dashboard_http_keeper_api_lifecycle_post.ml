@@ -470,8 +470,7 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
          | Some entry
            when entry.conditions.fiber_alive
                 && not entry.conditions.stop_requested
-                && (entry.phase = Keeper_state_machine.Running
-                    || entry.phase = Keeper_state_machine.Failing) ->
+                && entry.phase = Keeper_state_machine.Running ->
            (* Dashboard boot is an idempotent lifecycle action.  If a keeper
               is already live, do not send it through masc_keeper_up's update
               path: that path intentionally stop/starts changed keepers, and
@@ -570,7 +569,6 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                           ( Keeper_state_machine.Paused
                           | Keeper_state_machine.Offline
                           | Keeper_state_machine.Running
-                          | Keeper_state_machine.Failing
                           | Keeper_state_machine.Draining
                           | Keeper_state_machine.Stopped
                           | Keeper_state_machine.Crashed

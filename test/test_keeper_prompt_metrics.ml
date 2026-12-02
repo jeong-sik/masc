@@ -887,9 +887,8 @@ let test_provider_content_of_transmitted_handles_outside_context_carriers () =
 (* End-to-end projection attribution through [Keeper_run_prompt.assemble_request_context]
    -> [Keeper_context_assembly.split_outside_context] -> [Agent_core.Agent_turn.prepare_messages]
    -> [Keeper_context_assembly.split_request_context_presence] -> [provider_content_of_transmitted]
-   -> [build_ctx_segments]: verifies a post-tool Outside_context-only round built
-   from caller-supplied Outside_text blocks, a pre-tool dual-carrier round, and an
-   empty/whitespace-only round. *)
+   -> [build_ctx_segments]: verifies the exact live post-tool Outside_context-only
+   round, pre-tool dual-carrier round, and empty/whitespace-only round. *)
 let test_split_outside_context_end_to_end_attribution () =
   let system =
     Masc.Keeper_turn_system.resend
@@ -931,8 +930,8 @@ let test_split_outside_context_end_to_end_attribution () =
       ~prompt_context_present:presence.system_context_present
       ~messages:prepared
   in
-  (* 1. Post-tool round with only caller-supplied Outside_text blocks (Active_goals + Arrived_stimuli). *)
-  let goal_text = "## Active goals\n- goal-outside-only" in
+  (* 1. Post-tool round with only Outside_text blocks (Operator_note + Arrived_stimuli). *)
+  let note_text = "## Operator note\n- note-outside-only" in
   let stimuli_text = "## Arrived stimuli\n- ping" in
   let post_tool_assembly =
     KRP.assemble_request_context
@@ -943,7 +942,7 @@ let test_split_outside_context_end_to_end_attribution () =
       ~dynamic_context_partition:None
       ~existing_extra_system_context:None
       ~blocks:
-        [ Prompt_block_id.Active_goals, goal_text
+        [ Prompt_block_id.Operator_note, note_text
         ; Prompt_block_id.Arrived_stimuli, stimuli_text
         ]
   in
@@ -979,15 +978,15 @@ let test_split_outside_context_end_to_end_attribution () =
        List.assoc_opt key segments
        |> Option.map (fun (s : KAPM.prompt_segment_metrics) -> s.KAPM.bytes)
      in
-     check (option int) "Active_goals attributed once via prompt_blocks"
-       (Some (String.length goal_text))
-       (bytes (Turn_record.Prompt_block Prompt_block_id.Active_goals));
+     check (option int) "Operator_note attributed once via prompt_blocks"
+       (Some (String.length note_text))
+       (bytes (Turn_record.Prompt_block Prompt_block_id.Operator_note));
      check (option int) "Arrived_stimuli attributed once via prompt_blocks"
        (Some (String.length stimuli_text))
        (bytes (Turn_record.Prompt_block Prompt_block_id.Arrived_stimuli));
      check (option int) "Outside_context is not double-counted in Message_system"
        None (bytes Turn_record.Message_system));
-  (* 2. Pre-tool round with both Host_state (Temporal_summary) and caller-supplied Outside_text (Active_goals). *)
+  (* 2. Pre-tool round with both Host_state (Temporal_summary) and Outside_text (Operator_note). *)
   let dual_assembly =
     KRP.assemble_request_context
       ~checkpoint_owner:Runtime_execution.Masc_agent_core
@@ -998,7 +997,7 @@ let test_split_outside_context_end_to_end_attribution () =
       ~existing_extra_system_context:None
       ~blocks:
         [ Prompt_block_id.Temporal_summary, "[Temporal] now=2026-11-22T01:00Z"
-        ; Prompt_block_id.Active_goals, goal_text
+        ; Prompt_block_id.Operator_note, note_text
         ]
   in
   let host_ctx2, out_ctx2, presence2, prepared2, content2 =

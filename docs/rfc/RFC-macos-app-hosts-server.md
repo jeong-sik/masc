@@ -13,6 +13,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - 상태: 초안.
 - 계기: 2026-12-02 운영자가 "macOS 버전 안에서 서버도 같이 도는가", "사용자라면 무엇이 편할까"를 물었다. `.app` 하나를 열면 서버가 뒤에서 뜨고 메뉴 막대에 상태가 보이는 모양을 제안했다. 운영자는 이 일을 macOS 대화 앱 다음 차례로 정했다(RFC-native-keeper-chat-clients §3).
 - 근거 기준: 코드는 `origin/main` `666a56dd` 에서 읽었다. Apple 문서는 2026-12-03 에 읽었다. release 크기는 v0.83.25 자산 목록(`gh release view`)이다.
+- 측정: 2026-12-03 04:00 KST, 이 Mac 의 scratchpad 에서 masc 0.83.26 로컬 빌드(`b1c54de7`)로 쟀다. 운영 서버와 다른 base path·port 를 썼고, `env -i` 로 셸 환경 변수를 뺐다. 부하 평균은 약 200 이었다. 스크립트는 PR 본문에 적는다.
 - 표시: **[사실]** 코드·문서·데이터에서 확인한 것, **[제안]** 이 RFC 가 내놓는 것, **[확인 필요]** 모르는 것.
 
 ## 0. 요약
@@ -48,6 +49,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - **[사실]** 서버는 시작하기 전에 base path 의 lease 파일을 kernel `lockf` 로 잡는다(`lib/server/server_startup_takeover.ml:377-387`, `:1049-1067`). 두 번째 `masc start` 는 "Base path … is locked" 를 남기고 끝난다(`:414`). 프로세스가 끝나면 lease 도 풀린다.
 - **[사실]** `masc setup-server` 는 아무것도 바꾸지 않고 주인을 알린다. 답은 여섯이다. `free`, `same_workspace`, `same_workspace_on_another_port`, `account_server`, `owner_unannounced`, `unknown_server`(`bin/masc_cli_owner_upgrade.ml:105-113`). `unknown_server` 에는 비어 있는 port 를 `suggested_port` 로 붙인다(`:115-117`). 주인을 읽지 못하면 `masc.setup_server_unread.v1` 을 내고 exit 1 로 끝난다(`:74`, `:96`).
 - **[사실]** `owner_unannounced` 는 원인이 다섯이다. 시작하는 중, 끝나는 중, 다른 port, 127.0.0.1 로 닿지 않는 주소, port 를 알리지 않는 옛 MASC 다(`lib/server/server_upgrade_preparation.ml:143-154`). 이 중 시작하는 중만 기다리면 풀린다.
+- **[사실]** 같은 Mac 에 서버가 둘 뜨면, 두 번째 서버는 HTTPS port 8938 을 잡지 못한다. `https_listener.status` 가 `bind_failed`(EADDRINUSE)였고 HTTP 는 그대로 답했다(측정). HTTPS port 는 `MASC_HTTPS_PORT` 로 바꾸고 `0` 이면 끈다(`lib/config/env_config_runtime.ml:255-272`).
 - **[사실]** 기본 주소는 `127.0.0.1:8935` 다(`lib/config/masc_network_defaults.ml:44`). base path 는 `--base-path`, `MASC_BASE_PATH`, 지금 폴더의 `.masc/config`, 기록해 둔 기본값 순으로 정한다(`lib/config/workspace_root.mli:3-11`).
 
 ### 1.3 띄우기, 준비, 상태
@@ -55,9 +57,11 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - **[사실]** `masc setup` 은 이 순서로 간다. 모델 확인(`bin/masc_cli_setup.ml:417`), sandbox 확인(`:418-431`), 서버 띄우기나 다시 쓰기(`:432`, `prepare_server` 는 `:233-375`), sandbox 선택 저장(`:440`), imp 시작(`:444`). 새로 설치한 workspace 에는 모델도 sandbox 도 없다(`config/keepers-default/imp.toml:4-10`). 그래서 새 workspace 의 `masc setup --no-tui` 는 서버를 띄우기 전에 멈춘다.
 - **[사실]** `masc setup` 은 자기가 띄운 서버를, 뒤 단계가 실패하면 멈춘다(`bin/masc_cli_setup.ml:386-392`). 끝까지 가면 서버를 남긴다(`:463-466`). 준비 확인은 0.2초마다 `/health/ready` 를 묻고 60초에서 멈춘다(`:321-327`).
 - **[사실]** `masc restart` 는 lease 주인이 없고 port 가 비어 있으면 서버를 새로 띄운다(`bin/masc_cli_restart.ml:157-161`, `:384-388`). 모델이나 sandbox 는 묻지 않는다. 띄우는 실행 파일은 `restart` 를 부른 실행 파일 자신이다(`:410-412`). 준비 확인에 기한이 없다(RFC-server-exit-status-is-recorded-by-its-parent §1.1).
+- **[사실]** 측정: `masc init --config-only` 만 한 workspace 에서, 모델과 셸 환경 변수 없이 `masc restart` 가 exit 0 으로 끝났다. 21.1초 뒤 ready 였고 `/health/ready` 는 200 이었다. `setup-server` 답은 `free` 에서 `same_workspace`(`server_version` 포함)로 바뀌었다.
 - **[사실]** 두 명령 모두 서버에 자기 환경을 그대로 넘긴다(`bin/masc_cli_setup.ml:263-266`, `bin/masc_cli_restart.ml:424`). 모델 자격 증명이 환경 변수 방식이면, 없을 때 "Set this variable in the shell that starts MASC" 로 끝난다(`bin/main_eio.ml:3569-3571`). 자격 증명은 환경 변수(`Env`)나 파일(`File`)로 적는다(`lib/runtime/runtime_schema.mli:38-39`).
 - **[사실]** 서버는 `runtime.toml` 을 고치는 관리자 route 를 연다(`lib/server/server_routes_http_routes_runtime_config.ml:487-640`). 모델 설정을 이어 가는 `POST /api/v1/runtime/setup/resume` 도 있다(`:630`). dashboard 가 이 route 를 부른다(`dashboard/src/api/dashboard-runtime.ts`).
-- **[사실]** `/health` 는 인증 없이 열린다(`lib/server/server_routes_http_routes_frontend.ml:38`). 익명 응답은 `version`, `live`, `ready`, `phase` 를 담는다(`lib/server/server_health_public.ml:3-7`). `/health/ready` 는 준비 전이면 503 이다(`lib/server/server_routes_http_runtime.mli:378-380`).
+- **[사실]** `/health` 는 인증 없이 열린다(`lib/server/server_routes_http_routes_frontend.ml:38`). 누가 전체 본문을 읽는지는 `board_access_for_request` 판정 하나로 정한다. 익명이면 `version`, `live`, `ready`, `phase` 만 담은 공개 본문이다(`lib/server/server_routes_http_runtime.ml:2147-2171`, `lib/server/server_health_public.ml:3-7`). 측정: 127.0.0.1 에서 토큰 없이 물었을 때는 전체 본문이 왔고, 위 네 key 는 맨 위에 없었다.
+- **[사실]** `/health/live` 와 `/health/ready` 는 본문 대신 HTTP 코드로 답한다. `/health/ready` 는 준비 전이면 503 이다(`lib/server/server_routes_http_runtime.mli:378-380`).
 - **[사실]** `masc login` 은 서버 없이 로컬에서 bearer token 을 만들어 `<base>/.masc/auth/<agent>.token` 에 쓴다(`bin/main_eio.ml:1656-1662`). `--client-env` 는 꼭 줘야 한다(`:285-296`). 인증이 꺼진 workspace 에서 관리자가 아닌 로그인을 먼저 하면, 인증이 켜지고 첫 관리자는 생기지 않는다(`lib/auth/auth_credential_token.ml:545-559`).
 
 ### 1.4 멈추기와 업데이트
@@ -123,14 +127,15 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - 순서를 지키는 이유: 인증이 꺼진 workspace 에서 Worker 로그인을 먼저 하면 인증이 켜지고 첫 관리자가 생기지 않는다(§1.3).
 - 앱은 토큰 파일 경로만 user defaults 에 남긴다. 단계 3a 의 연결 화면과 같은 방식이다. 대화에는 Worker 권한으로 충분하다(RFC-native-keeper-chat-clients D3).
 - 같은 agent 이름으로 다시 로그인하면 앞 토큰이 바뀐다. 앱은 401 을 받으면 토큰 파일을 다시 읽는다.
+- 측정: 새 workspace 에 서버를 띄운 뒤 1번, 2번 순서로 부르니 둘 다 exit 0 이었다. `masc-app` 토큰으로 Keeper 목록을 읽으면 200, 토큰 없이 읽으면 401 이었다.
 - **[확인 필요]** 1번이 `Auth_login.ensure_local_operator` 와 같은 결과를 내는지. 만료 없는 토큰과 만료 있는 토큰 중 무엇을 쓸지.
 
 ### D5. 메뉴 막대
 
 - `MenuBarExtra` 하나에 다음을 둔다.
-  - 상태: `/health` 의 `live`, `ready`, `phase`, `version`(§1.3). 인증이 필요 없다.
+  - 상태: `/health/live` 와 `/health/ready` 의 HTTP 코드, 서버 판은 `setup-server` 의 `server_version`(§1.2, §1.3). 인증이 필요 없다. `/health` 본문은 누가 묻는지에 따라 모양이 달라서(§1.3) 읽지 않는다.
   - 동작: 대화 창 열기, dashboard 열기(`http://127.0.0.1:<port>/`), 서버 시작·다시 시작, 서버 로그 열기(`<base>/.masc/logs/`).
-- `/health` 는 앱이 앞에 있을 때 몇 초마다 묻는다. 서버가 없으면 `setup-server` 로 다시 판단한다.
+- `/health/ready` 는 앱이 앞에 있을 때 몇 초마다 묻는다. 닿지 않으면 `setup-server` 로 다시 판단한다.
 
 ### D6. 업데이트
 
@@ -185,3 +190,4 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - **Q3. 최소 macOS.** runtime 묶음은 14.0 이라 적고(`scripts/package-macos-runtime.py:350`), 설치 문서는 15 이상이라 한다(`docs/INSTALL.md:74`). Apple Container 는 26 이상이다(`:110`). 앱의 최소판은 둘 중 하나로 맞춘다.
 - **Q4. 첫 실행 base path 와 기본 기록.** 터미널 설치처럼 `~/MASC` 를 권할지(`docs/INSTALL.md:61`). 앱이 고른 workspace 를 기본으로 기록해 터미널 `masc` 도 찾게 할지(§1.1).
 - **Q5. 계정 서버.** `account_server` 인 workspace 에 앱이 Worker 토큰으로 붙어도 되는지.
+- **Q6. 한 Mac 에 서버 둘.** 앱이 운영자의 서버와 다른 workspace 를 띄우면 HTTPS port 가 부딪힌다(§1.2). 앱이 띄우는 서버는 `MASC_HTTPS_PORT=0` 으로 HTTPS 를 끌지, 다른 port 를 고를지.

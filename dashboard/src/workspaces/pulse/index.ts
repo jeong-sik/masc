@@ -41,6 +41,7 @@ import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
 import { loadPulseBundle, PULSE_OBSERVER_TOPICS, readPulseBundle } from './pulse-data'
+import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import {
   buildAttentionQueue,
   buildCompanyFleetGroups,
@@ -218,6 +219,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     keepers: useLateRead(bundle.keepers),
     board: useLateRead(bundle.board),
     goals: useLateRead(bundle.goals),
+    runtimeResolved: useLateRead(bundle.runtimeResolved),
   }
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
@@ -394,6 +396,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           ? '확인 중'
           : `${attentionItems.length}건`
 
+  const runtimeUsage = useMemo(() => {
+    if (bundle.runtimeResolved.kind !== 'value') return null
+    return buildPulseRuntimeUsage({
+      resolved: bundle.runtimeResolved.data,
+      metrics24h: bundle.runtimeMetrics24h.kind === 'value' ? bundle.runtimeMetrics24h.data : null,
+      nowSec,
+    })
+  }, [bundle.runtimeResolved, bundle.runtimeMetrics24h, nowSec])
+
   const worldMemory = bundle.worldMemory.kind === 'value' ? bundle.worldMemory.data : null
 
   return html`
@@ -435,6 +446,78 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             </button>
           `
         })}
+      </section>
+
+      <!-- Available Runtimes · Usage & Balance Strip (unusable runtimes hidden by default) -->
+      <section class="pulse-card" data-testid="pulse-runtime-usage" aria-label="사용 가능한 런타임 사용량 및 잔액">
+        <div class="pulse-card-head">
+          <div class="pulse-card-title-group">
+            <h2>Available Runtimes · Usage & Balance</h2>
+            <${PulseReadWarning} observation=${bundle.runtimeResolved} late=${late.runtimeResolved} />
+          </div>
+          <div class="pulse-header-meta">
+            ${runtimeUsage !== null && html`
+              <span class="pulse-pill" data-tone=${runtimeUsage.usableCount > 0 ? 'ok' : 'warn'}>
+                사용 가능 ${runtimeUsage.usableCount}
+              </span>
+              ${runtimeUsage.creditTotalEntries.map((entry) => html`
+                <span key=${entry.currency} class="pulse-pill" data-tone="info">
+                  ${entry.formatted}
+                </span>
+              `)}
+              ${runtimeUsage.hiddenUnusableCount > 0 && html`
+                <span class="pulse-pill" data-testid="pulse-runtime-hidden-count">
+                  사용 불가 ${runtimeUsage.hiddenUnusableCount}개 숨김
+                </span>
+              `}
+            `}
+            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/runtime/quotas')}>
+              Runtime Quotas →
+            </button>
+          </div>
+        </div>
+        ${bundle.runtimeResolved.kind === 'loading'
+          ? html`<div class="pulse-empty">사용 가능한 런타임 현황 불러오는 중…</div>`
+          : bundle.runtimeResolved.kind === 'failed'
+            ? html`<div class="ap-error" role="alert">런타임 현황 조회 실패: ${bundle.runtimeResolved.error.message}</div>`
+            : runtimeUsage === null
+              ? html`<div class="pulse-empty">${formatObserved(bundle.runtimeResolved)}</div>`
+              : runtimeUsage.items.length === 0
+                ? html`
+                    <div class="pulse-empty">
+                      ${runtimeUsage.hiddenUnusableCount > 0
+                        ? `현재 바로 사용할 수 있는 런타임이 없습니다 (사용 불가 ${runtimeUsage.hiddenUnusableCount}개 숨김 — Runtime Quotas에서 확인).`
+                        : '등록된 런타임 사용량 스코프가 없습니다.'}
+                    </div>
+                  `
+                : html`
+                    <div class="pulse-rt-grid">
+                      ${runtimeUsage.items.map((rt) => html`
+                        <button
+                          key=${rt.key}
+                          type="button"
+                          class="pulse-rt-tile"
+                          data-testid=${`pulse-rt-tile-${rt.providerId}`}
+                          title=${`${rt.name} · ${rt.primaryBadge} · ${rt.detailText}`}
+                          onClick=${() => props.onNavigate('/runtime/quotas')}
+                        >
+                          <div class="pulse-rt-head">
+                            <span class="pulse-rt-name">${rt.name}</span>
+                            <span class="pulse-pill" data-tone=${rt.tone}>${rt.primaryBadge}</span>
+                          </div>
+                          ${rt.usagePct !== null && html`
+                            <progress
+                              class="pulse-rt-bar"
+                              data-tone=${rt.barTone}
+                              max="100"
+                              value=${rt.usagePct}
+                            />
+                          `}
+                          <span class="pulse-rt-meta">${rt.detailText}</span>
+                        </button>
+                      `)}
+                    </div>
+                  `}
       </section>
 
       <div class="pulse-grid">

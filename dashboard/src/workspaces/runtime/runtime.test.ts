@@ -455,7 +455,7 @@ describe('workspaces/runtime', () => {
     )
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="provider-usage-unavailable"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="quota-tier-3"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="quota-unusable-disclosure"]')).not.toBeNull()
     })
 
     // Verify days=14 clamp on 30d window
@@ -467,21 +467,20 @@ describe('workspaces/runtime', () => {
     expect(unavail).not.toBeNull()
     expect(unavail!.textContent).toContain('usage history sqlite store disabled')
 
-    // Verify 3-tier partition rendering: Tier 1 & Tier 2 visible, Tier 3 collapsed by default
-    expect(container.querySelector('[data-testid="quota-tier-1"]')!.textContent).toContain('$0 Exhausted')
-    expect(container.querySelector('[data-testid="quota-tier-2"]')!.textContent).toContain('$0 Sub')
-    const tier3 = container.querySelector('[data-testid="quota-tier-3"]')!
-    expect(tier3.textContent).not.toContain('Ollama Local')
+    // Usable scopes render immediately; exhausted/unusable scopes are collapsed by default
+    expect(container.querySelector('[data-testid="quota-section-healthy-sub"]')!.textContent).toContain('$0 Sub')
+    expect(container.querySelector('[data-testid="quota-section-api-ready"]')!.textContent).toContain('Ollama Local')
+    expect(container.querySelector('[data-testid="quota-section-unusable"]')).toBeNull()
 
-    // Click expand on Tier 3 -> reveals unreported account
-    const toggleBtn = tier3.querySelector('button[aria-expanded]') as HTMLButtonElement
+    // Click expand on unusable disclosure -> reveals $0 Exhausted account
+    const toggleBtn = container.querySelector('[data-testid="quota-toggle-unusable"]') as HTMLButtonElement
     toggleBtn.click()
     await flushUi(10)
-    expect(tier3.textContent).toContain('Ollama Local')
-    expect(tier3.textContent).toContain('? Unreported')
+    const unusableSection = container.querySelector('[data-testid="quota-section-unusable"]')!
+    expect(unusableSection.textContent).toContain('$0 Exhausted')
 
     // Verify 1-click Open Config Key remediation navigates to /settings?key=providers.<id>
-    const openKeyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    const openKeyBtn = Array.from(unusableSection.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Open Config Key'),
     )
     expect(openKeyBtn).toBeDefined()
@@ -644,16 +643,18 @@ describe('workspaces/runtime', () => {
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="quota-scope-controls"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="quota-scope-card-claude_sub"]')?.textContent).toContain('24h 호출 35회')
+      expect(container.querySelector('[data-testid="quota-scope-card-codex_b"]')?.textContent).toContain('24h 호출 20회')
     })
 
-    // Replaces confusing Tier 1/2/3 labels with intuitive Korean section names
-    expect(container.querySelector('[data-testid="quota-tier-1"]')!.textContent).toContain('주의 필요')
-    expect(container.querySelector('[data-testid="quota-tier-1"]')!.textContent).not.toContain('Tier 1')
-    expect(container.querySelector('[data-testid="quota-tier-2"]')!.textContent).toContain('정상 활성 구독')
-    expect(container.querySelector('[data-testid="quota-tier-3"]')!.textContent).toContain('사용량 미보고')
+    // Usable scopes render above the fold; exhausted Claude Sub is hidden behind unusable disclosure by default
+    expect(container.querySelector('[data-testid="quota-section-healthy-sub"]')!.textContent).toContain('사용 가능한 구독 할당량')
+    expect(container.querySelector('[data-testid="quota-section-api-ready"]')!.textContent).toContain('잔액 API 미제공')
+    expect(container.querySelector('[data-testid="quota-scope-card-claude_sub"]')).toBeNull()
 
-    // Shows cutoff elapsed duration and 24h call count on card
+    // Expand unusable disclosure -> reveals Claude Sub with cutoff elapsed, 24h call count, and history
+    const toggleUnusable = container.querySelector('[data-testid="quota-toggle-unusable"]') as HTMLButtonElement
+    toggleUnusable.click()
+    await flushUi(10)
     const claudeCard = container.querySelector('[data-testid="quota-scope-card-claude_sub"]')!
     expect(claudeCard.textContent).toContain('창 시작 후 1시간 42분 시점에 마지막 소진 관측')
     expect(claudeCard.textContent).toContain('24h 호출 35회 · 오류 3')
@@ -667,9 +668,9 @@ describe('workspaces/runtime', () => {
     expect(filteredList.textContent).toContain('Codex Account B')
     expect(filteredList.textContent).not.toContain('Claude Sub')
 
-    // Reset filter and sort by util_asc -> Codex (20%) appears before Claude (100%)
-    const resetBtn = container.querySelector('[data-testid="quota-controls-reset"]') as HTMLButtonElement
-    resetBtn.click()
+    // Switch filter to 'all' and sort by util_asc -> Codex (20%) appears before Claude (100%)
+    const allBtn = container.querySelector('[data-testid="quota-filter-all"]') as HTMLButtonElement
+    allBtn.click()
     await flushUi(10)
     const sortSelect = container.querySelector('[data-testid="quota-sort-select"]') as HTMLSelectElement
     sortSelect.value = 'util_asc'
@@ -2975,7 +2976,7 @@ describe('workspaces/runtime', () => {
   it('says on the usage card of a resting account that it is paused and why, and on no other card', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     // A runtime names its provider in words; `provider_id` is what a scope lists.
-    const runtimeRow = (id: string, providerId: string, quotaRest: unknown) => ({
+    const runtimeRow = (id: string, providerId: string, quotaRest: unknown, quotaScope?: string) => ({
       id,
       provider: `Provider of ${id}`,
       provider_id: providerId,
@@ -2986,6 +2987,7 @@ describe('workspaces/runtime', () => {
       is_local: false,
       is_default: false,
       quota_rest: quotaRest,
+      quota_scope: quotaScope,
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -2995,20 +2997,20 @@ describe('workspaces/runtime', () => {
           default_route: 'default',
           default_runtime: null,
           runtimes: [
-            runtimeRow('quota.one', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }),
+            runtimeRow('quota.one', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }, 'account:1'),
             // A second runtime of the same provider carries the same rest.
-            runtimeRow('quota.two', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }),
+            runtimeRow('quota.two', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }, 'account:1'),
             runtimeRow('payment.one', 'payment_plan', { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 }),
             runtimeRow('spent.one', 'spent_plan', null),
-            // Read before its end and over since: the panel calls it released.
-            runtimeRow('over.one', 'over_plan', { cause: 'usage_read', reset_stated: true, until: nowSec - 5 }),
+            // The same provider has a separate account whose rest already ended.
+            runtimeRow('over.one', 'quota_plan', { cause: 'usage_read', reset_stated: true, until: nowSec - 5 }, 'account:4'),
           ],
           lanes: [],
           assignments: [],
           provider_usage_windows: [
             { scope: 'account:1', providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }], state: 'not_reported_since_start', windows: [] },
             { scope: 'account:2', providers: [{ id: 'payment_plan', display_name: 'Payment Plan' }], state: 'not_reported_since_start', windows: [] },
-            { scope: 'account:4', providers: [{ id: 'over_plan', display_name: 'Over Plan' }], state: 'not_reported_since_start', windows: [] },
+            { scope: 'account:4', providers: [{ id: 'quota_plan', display_name: 'Over Plan' }], state: 'not_reported_since_start', windows: [] },
             // In Tier 1 by its usage, not by a rest.
             {
               scope: 'account:3',
@@ -3039,19 +3041,29 @@ describe('workspaces/runtime', () => {
       container,
     )
 
-    const cards = await vi.waitFor(() => {
-      const found = [...container.querySelectorAll('[data-testid="quota-tier-1"] article')]
-      expect(found).toHaveLength(4)
-      return found
-    })
-    const restLineOf = (name: string) => cards
+    const cardFor = (name: string) => [...container.querySelectorAll('[data-testid^="quota-scope-card-"]')]
       .find((card) => card.textContent?.includes(name))
+    // Over Plan (whose rest already ended) is immediately visible; the 3 still-blocked/spent plans
+    // start hidden under the unusable disclosure.
+    await vi.waitFor(() => {
+      expect(cardFor('Over Plan')).toBeDefined()
+      expect(container.querySelector('[data-testid="quota-toggle-unusable"]')).not.toBeNull()
+    })
+    expect(cardFor('Quota Plan')).toBeUndefined()
+
+    const expandUnusable = container.querySelector('[data-testid="quota-toggle-unusable"]') as HTMLButtonElement
+    expandUnusable.click()
+    await flushUi(10)
+
+    const cards = [...container.querySelectorAll('[data-testid^="quota-scope-card-"]')]
+    expect(cards).toHaveLength(4)
+    const restLineOf = (name: string) => cardFor(name)
       ?.querySelector('[data-testid="quota-card-rest"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? null
     // The words are the paused panel's words for the cause.
     expect(restLineOf('Quota Plan')).toBe('일시 중지 · 한도 초과')
     expect(restLineOf('Payment Plan')).toBe('일시 중지 · 결제 거절')
     expect(restLineOf('Spent Plan')).toBeNull()
-    // The card of the rest that is over is still among them, and says nothing of a pause.
+    // The card of the rest that is over says nothing of a pause.
     expect(cards.some((card) => card.textContent?.includes('Over Plan'))).toBe(true)
     expect(restLineOf('Over Plan')).toBeNull()
     // The open panel says of that rest, next to its label, that the time has passed,

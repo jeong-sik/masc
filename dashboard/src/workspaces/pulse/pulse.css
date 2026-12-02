@@ -660,3 +660,105 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
+
+/* Available Runtimes · Usage & Balance Strip */
+.pulse-rt-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.pulse-rt-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+
+.pulse-rt-tile:hover {
+  border-color: var(--line-2);
+  background: var(--bg-3);
+}
+
+.pulse-rt-tile:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.pulse-rt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.pulse-rt-name {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pulse-rt-bar {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--bg-3);
+  overflow: hidden;
+}
+
+.pulse-rt-bar::-webkit-progress-bar {
+  background: var(--bg-3);
+  border-radius: var(--radius-pill);
+}
+
+.pulse-rt-bar::-webkit-progress-value {
+  background: var(--ok);
+  border-radius: var(--radius-pill);
+}
+
+.pulse-rt-bar[data-tone="warn"]::-webkit-progress-value {
+  background: var(--warn);
+}
+
+.pulse-rt-bar[data-tone="bad"]::-webkit-progress-value {
+  background: var(--err);
+}
+
+.pulse-rt-bar::-moz-progress-bar {
+  background: var(--ok);
+  border-radius: var(--radius-pill);
+}
+
+.pulse-rt-bar[data-tone="warn"]::-moz-progress-bar {
+  background: var(--warn);
+}
+
+.pulse-rt-bar[data-tone="bad"]::-moz-progress-bar {
+  background: var(--err);
+}
+
+.pulse-rt-meta {
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums slashed-zero;
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

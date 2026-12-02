@@ -203,6 +203,19 @@ let test_signed_zero_json_is_not_memoized_as_the_same_wire () =
   in
   let positive = tool_use (`Assoc [ "value", `Float 0.0 ]) in
   let negative = tool_use (`Assoc [ "value", `Float (-0.0) ]) in
+  let module Attempt = Masc.Keeper_turn_driver_try_provider.For_testing in
+  let media = Agent_core.History.Memory_store.create () in
+  let to_wire = Attempt.memoize_wire_message media in
+  let measure = Attempt.memoize_message_measurement payload_bytes in
+  let body = function
+    | Ok wire -> Yojson.Safe.to_string (Agent_core.Llm_provider.Api_common.message_to_json wire)
+    | Error error -> Alcotest.fail (Agent_core.Error.to_string (Agent_core.Error.Media error))
+  in
+  List.iter (fun message ->
+    check string "cached conversion matches the uncached provider body"
+      (body (Agent_core.History.to_wire_message media message)) (body (to_wire message));
+    check int "cached measurement matches this message" (payload_bytes message) (measure message))
+    [ positive; negative; positive ];
   check_messages
     "signed zero changes provider bytes"
     ~previous:[ positive ]

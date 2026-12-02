@@ -159,7 +159,7 @@ def experiment(args):
     scripts = [
         "scripts/harness_coding_eval.sh",
         "scripts/harness/lib/coding_eval_evidence.sh",
-        "scripts/harness/lib/coding_eval_inputs.py",
+        "scripts/harness/lib/coding_eval_inputs.py", "scripts/harness/lib/coding_eval_memory.py",
         "scripts/harness/lib/coding_eval_sandbox.py",
         "scripts/harness/lib/server_bootstrap.sh",
         "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/mcp_jsonrpc.sh",
@@ -217,6 +217,35 @@ def capture(args):
             raise ValueError("existing run evidence has no bound experiment manifest")
         write_new(args.out, encode(current))
     print(current["experiment_digest"])
+
+
+def capture_managed_assets(runtime, experiment_path, out, check):
+    manifest = read_json(experiment_path)
+    domains = ("prompts", "tools", "mcp")
+    requested = {row["path"]: row["sha256"] for row in manifest["inputs"]["source_config"]
+                 if row["path"].partition("/")[0] in domains}
+    effective = {}
+    for domain in domains:
+        directory = runtime / domain
+        if not directory.is_dir() or directory.is_symlink():
+            raise ValueError("missing managed asset directory: " + str(directory))
+        for row in tree_identity(directory):
+            if row["path"] != "managed-assets.json":
+                effective[f'{domain}/{row["path"]}'] = row["sha256"]
+    differences = {name: {"source_sha256": requested.get(name), "effective_sha256": effective.get(name)}
+                   for name in sorted(requested.keys() | effective.keys())
+                   if requested.get(name) != effective.get(name)}
+    current = {"experiment_digest": manifest["experiment_digest"],
+               "effective_sha256": effective, "differences_from_source": differences}
+    if out.exists() or out.is_symlink():
+        if out.is_symlink() or read_json(out) != current:
+            raise ValueError("effective managed assets differ from the frozen run")
+    elif check:
+        raise ValueError("effective managed asset receipt is missing")
+    else:
+        if list((out.parent / "runs").glob("*/evidence.json")):
+            raise ValueError("cannot attach unobserved managed assets to previous episodes")
+        write_new(out, encode(current))
 
 
 def collect(args):
@@ -286,6 +315,11 @@ def main():
         if command == "check-receipt":
             identity_parser.add_argument("--receipt", required=True, type=Path)
             identity_parser.add_argument("--run-id", required=True)
+    assets = commands.add_parser("managed-assets")
+    assets.add_argument("--runtime", type=Path, required=True)
+    assets.add_argument("--experiment", type=Path, required=True)
+    assets.add_argument("--out", type=Path, required=True)
+    assets.add_argument("--check", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "freeze-executable":
@@ -293,6 +327,8 @@ def main():
         elif args.command == "verify-keeper-commit":
             response = decode_json(sys.stdin.read(), "keeper_up response")
             return 0 if keeper_commit_matches(response, args.request_id, args.runtime_id, args.runtime_config) else 1
+        elif args.command == "managed-assets":
+            capture_managed_assets(args.runtime, args.experiment, args.out, args.check)
         elif args.command == "capture":
             capture(args)
         elif args.command == "collect":

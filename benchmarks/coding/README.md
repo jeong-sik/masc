@@ -79,6 +79,22 @@ provider, model, case, repeat index, experiment digest and memory mode; names
 that differ only in punctuation remain independent. A resumed receipt must
 match every original identity field with the correct JSON type.
 
+For a memory case the isolated Keeper imports the stale ordinary snapshot before
+its first boot. The fixture uses the production Memory OS fact constructor and
+codec. A filtered run imports the replacement computed with that same codec.
+The task asks the Keeper to retrieve previous memory about the setting and
+compare it with the live file. The runner checks the admitted turn's recall
+block or actual current-memory search response. A digest, tool name, failed
+read, or opaque blob reference cannot establish exposure. Source-bound
+verification also requires an observed change for the declared source and a
+new claim bound to the current file digest.
+
+At startup the server synchronizes managed prompts and tool definitions from its
+binary. `effective-managed-assets.json` records the on-disk asset hashes after
+that synchronization, any differences from the requested source configuration,
+and the experiment digest. The driver checks it during admission, grading,
+reporting and resume.
+
 Each run has an `evidence.json`, an `experiment_digest`, a `memory_mode` and
 per-stage grading receipts containing the captured input hashes, image ID,
 isolation declaration and exit code. The runner rebuilds `runs.jsonl` from

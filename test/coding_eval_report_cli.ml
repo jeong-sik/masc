@@ -17,7 +17,7 @@ let write_file path contents =
     (fun () -> output_string channel contents)
 ;;
 
-let () =
+let report () =
   let cases_dir = ref "" in
   let runs_path = ref "" in
   let out_dir = ref "" in
@@ -52,4 +52,16 @@ let () =
             (Filename.concat !out_dir "report.json")
             (Yojson.Safe.pretty_to_string (Coding_eval_report.report_json report));
           print_string rendered))
+;;
+
+let () =
+  let seed trace timestamp previous =
+    match Coding_eval_memory_fixture.emit ~trace ~timestamp ~previous with
+    | Ok () -> ()
+    | Error reason -> prerr_endline ("coding eval memory fixture: " ^ reason); exit 1
+  in
+  match Array.to_list Sys.argv with
+  | [_; "memory-snapshot"; trace; timestamp] -> seed trace timestamp None
+  | [_; "memory-snapshot"; trace; timestamp; previous] -> seed trace timestamp (Some previous)
+  | _ -> report ()
 ;;

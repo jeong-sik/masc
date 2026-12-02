@@ -31,6 +31,7 @@ def load(name):
 
 sandbox = load("coding_eval_sandbox")
 inputs = load("coding_eval_inputs")
+memory = load("coding_eval_memory")
 DOCKER_IMAGE = None
 
 
@@ -63,6 +64,45 @@ class CodingBoundary(unittest.TestCase):
                 self.assertFalse(receipt["passed"])
                 self.assertEqual(tuple(receipt[k] for k in ("input_tokens", "output_tokens", "cost_usd")), expected)
                 self.assertEqual(receipt["usage_scope"], "settled_keeper_turn" if expected[0] is not None else None)
+
+    def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def write(name, value):
+                (root / name).write_text(json.dumps(value))
+            stale = "the previous setting"
+            write("memory.json", {"claims": [stale]})
+            write("msg-submit.json", {"operation_id": "kmsg-own"})
+            write("operation-final.json", {"operation_id": "kmsg-own", "outcome_ref": "turn#1"})
+            write("last-prompt.json", {"keeper": "case", "trace_id": "turn", "turn_ref": "turn#1",
+                  "blocks": [{"id": "memory_os_recall", "text": "one stored claim"}], "assembled": ""})
+            call = {"worker_run_id": "runner", "session_id": "turn",
+                    "tool_name": "keeper_memory_search", "tool_use_id": "call"}
+            body = {"query": "setting", "source": "current",
+                    "matches": [{"text": stale, "store": "current_memory_snapshot"}]}
+            start = {**call, "seq": 1, "record_type": "tool_execution_started", "tool_input": {"query": "setting"}}
+            finish = {**call, "seq": 2, "record_type": "tool_execution_finished", "tool_error": False,
+                      "tool_result": json.dumps(body)}
+            response = {**call, "seq": 3, "record_type": "assistant_block"}
+            def events(*rows):
+                (root / "trace.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            def verify(mode="seeded"):
+                return memory.verify(root, root, "case", root, mode)
+            events(start, finish, response)
+            self.assertEqual(verify()["memory_search_call_ids"], ["call"])
+            for change in ({"session_id": "other"}, {"worker_run_id": "other"}, {"tool_error": True},
+                           {"tool_use_id": "other"}, {"tool_result": "[masc:blob hidden]"}):
+                with self.subTest(change=change):
+                    events(start, {**finish, **change}, response)
+                    with self.assertRaises(ValueError):
+                        verify()
+            events(start, finish)
+            with self.assertRaises(ValueError):
+                verify()
+            events(start, finish, response)
+            write("operation-final.json", {"operation_id": "kmsg-other", "outcome_ref": "turn#1"})
+            with self.assertRaises(ValueError):
+                verify()
 
     def driver(self, root, script):
         setup = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:org/model,ollama:org-model --out "$2/out" --memory-mode off
@@ -414,6 +454,33 @@ run_one ollama org-model "$2/case" 1
                 sandbox.prepare_snapshot(ROOT / "benchmarks/coding/cases/l1-node-sum", candidate, root / "snapshot")
             self.assertEqual(marker.read_text(), "unchanged")
 
+    def test_server_synced_assets_are_bound_without_claiming_the_checkout_bytes_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            managed = root / "runtime"
+            for domain in ("prompts", "tools", "mcp"):
+                (managed / domain).mkdir(parents=True)
+            prompt = managed / "prompts/keeper.md"
+            prompt.write_text("older bytes from the executable")
+            source_hash = hashlib.sha256(b"requested checkout prompt").hexdigest()
+            experiment = root / "experiment.json"
+            experiment.write_text(json.dumps({"experiment_digest": "experiment",
+                "inputs": {"source_config": [{"path": "prompts/keeper.md", "sha256": source_hash}]}}))
+            out = root / "effective-managed-assets.json"
+            inputs.capture_managed_assets(managed, experiment, out, False)
+            differences = json.loads(out.read_text())["differences_from_source"]
+            self.assertEqual(differences, {"prompts/keeper.md": {"source_sha256": source_hash,
+                "effective_sha256": hashlib.sha256(prompt.read_bytes()).hexdigest()}})
+            inputs.capture_managed_assets(managed, experiment, out, True)
+            prompt.write_text("changed after the observation")
+            with self.assertRaisesRegex(ValueError, "differ"):
+                inputs.capture_managed_assets(managed, experiment, out, True)
+            out.unlink()
+            (root / "runs/existing").mkdir(parents=True)
+            (root / "runs/existing/evidence.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "previous episodes"):
+                inputs.capture_managed_assets(managed, experiment, out, False)
+
     def test_frozen_resume_rejects_changed_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "repo"
@@ -423,7 +490,8 @@ run_one ollama org-model "$2/case" 1
             script_paths = [
                 "scripts/harness_coding_eval.sh",
                 "scripts/harness/lib/coding_eval_evidence.sh", "scripts/harness/lib/coding_eval_inputs.py",
-                "scripts/harness/lib/coding_eval_sandbox.py", "scripts/harness/lib/server_bootstrap.sh",
+                "scripts/harness/lib/coding_eval_sandbox.py", "scripts/harness/lib/coding_eval_memory.py",
+                "scripts/harness/lib/server_bootstrap.sh",
                 "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/mcp_jsonrpc.sh",
                 "scripts/harness/lib/test_framework.sh", "scripts/lib/mcp_http_wire.py",
                 "scripts/harness/prompts/coding_keeper.txt", "config/runtime.toml",
@@ -442,7 +510,7 @@ run_one ollama org-model "$2/case" 1
             inputs.capture(args)
             args.check = True
             inputs.capture(args)
-            for relative in ("cases/case/case.json", "config/runtime.toml", "runtime.toml", "masc", "scripts/harness/prompts/coding_keeper.txt"):
+            for relative in ("cases/case/case.json", "config/runtime.toml", "runtime.toml", "masc", "scripts/harness/prompts/coding_keeper.txt", "scripts/harness/lib/coding_eval_memory.py"):
                 with self.subTest(changed_input=relative):
                     path = root / relative
                     original = path.read_bytes()

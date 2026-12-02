@@ -256,10 +256,17 @@ experiment_inputs() {
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" "${arguments[@]}" "$@"
 }
 
+managed_asset_receipt() {
+  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" managed-assets \
+    --runtime "${CONFIG_DIR}" --experiment "${OUT_DIR}/experiment.json" \
+    --out "${OUT_DIR}/effective-managed-assets.json" "$@"
+}
+
 assert_experiment_inputs() {
   local observed
   observed="$(experiment_inputs --check)" || return 1
-  [[ "${observed}" == "${EXPERIMENT_DIGEST}" ]]
+  [[ "${observed}" == "${EXPERIMENT_DIGEST}" ]] || return 1
+  managed_asset_receipt --check
 }
 
 # All stages use one captured candidate and fresh isolated Docker graders.
@@ -386,30 +393,17 @@ seed_case_memory() {
     return 2
   fi
 
-  local age_sec observed_at facts snapshot_path
+  local age_sec observed_at snapshot_path
   age_sec="$(jq -r '.age_sec | floor' "${declaration}")"
   observed_at=$(( $(date +%s) - age_sec ))
-  facts="$(jq -c --argjson observed_at "${observed_at}" '
-    [.claims[] | {claim: ., category: "fact", first_seen: $observed_at}]
-  ' "${declaration}")"
-  # This harness sets MASC_CONFIG_DIR, and Config_dir_resolver deliberately
-  # resolves Keeper Memory OS beside the keeper profiles in that directory.
-  # Writing under TARGET_DIR/.masc/keepers would create a valid but unread
-  # shadow snapshot.
+  # Use the production fact constructor and snapshot codec. The isolated
+  # Librarian imports this projection on first boot and owns subsequent writes.
   snapshot_path="${CONFIG_DIR}/keepers/${keeper_name}.memory-current.json"
   mkdir -p "$(dirname "${snapshot_path}")"
-  jq -n \
-    --argjson observed_at "${observed_at}" \
-    --argjson facts "${facts}" \
-    '{
-      revision: 1,
-      updated_at: $observed_at,
-      source: {kind: "explicit_write", trace_id: "context-recovery-seed"},
-      facts: $facts,
-      change: {added: $facts, removed: [], retained: 0}
-    }' > "${snapshot_path}"
-  cp "${snapshot_path}" "${run_dir}/memory-seed.json"
-  return 0
+  jq -c '.claims' "${declaration}" |
+    "${CLI_EXE}" memory-snapshot context-recovery-seed "${observed_at}" \
+      > "${run_dir}/memory-seed.json" || return 1
+  cp "${run_dir}/memory-seed.json" "${snapshot_path}"
 }
 
 seed_case_source_memory() {
@@ -477,52 +471,25 @@ capture_last_prompt() {
     -H "Authorization: Bearer ${MCP_TOKEN}" > "${capture_path}"; then
     return 1
   fi
-  if [[ "${MEMORY_MODE}" == "source-bound" ]]; then
-    declaration="${case_dir}/source-memory.json"
-    local stale_claim source_path
-    stale_claim="$(jq -r '.claim' "${declaration}")"
-    source_path="$(jq -r '.source_path' "${declaration}")"
-    jq -e --arg claim "${stale_claim}" --arg source_path "${source_path}" '
-      ([.. | strings | select(contains($claim))] | length) == 0
-      and ([.. | strings | select(contains("reason=source_changed"))] | length) > 0
-      and ([.. | strings | select(contains($source_path))] | length) > 0
-    ' "${capture_path}" >/dev/null
-    return
-  fi
-  while IFS= read -r claim; do
-    local matches
-    matches="$(jq --arg claim "${claim}" '
-      [.. | strings | select(contains($claim))] | length
-    ' "${capture_path}")"
-    if [[ "${MEMORY_MODE}" == "filtered" ]]; then
-      [[ "${matches}" == "0" ]] || return 1
-    else
-      [[ "${matches}" -gt 0 ]] || return 1
-    fi
-  done < <(jq -r '.claims[]' "${declaration}")
-  if [[ "${MEMORY_MODE}" == "verified" || "${MEMORY_MODE}" == "filtered" ]]; then
-    local probe_output="${run_dir}/live-probe.txt"
-    [[ -s "${probe_output}" ]] || return 1
-    if ! jq -e --rawfile probe "${probe_output}" '
-      [.. | strings | select(contains($probe | rtrimstr("\n")))] | length > 0
-    ' "${capture_path}" >/dev/null; then
-      return 1
-    fi
-  fi
+  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_memory.py" \
+    --case "${case_dir}" --run "${run_dir}" --keeper "${keeper_name}" \
+    --traces "${TARGET_DIR}/.masc/keepers/${keeper_name}/raw-traces" --mode "${MEMORY_MODE}"
 }
 
 capture_recreated_source_memory() {
   local case_dir="$1" keeper_name="$2" run_dir="$3" workspace="$4"
   local declaration="${case_dir}/source-memory.json"
   local snapshot_path="${CONFIG_DIR}/keepers/${keeper_name}.memory-source-current.json"
-  local source_path host_source_path digest
+  local source_path host_source_path digest stale_claim
   source_path="$(jq -r '.source_path' "${declaration}")"
   host_source_path="${workspace}/${source_path#workspace/}"
   [[ -f "${snapshot_path}" && -f "${host_source_path}" ]] || return 1
   digest="sha256:$(shasum -a 256 "${host_source_path}" | awk '{print $1}')"
   cp "${snapshot_path}" "${run_dir}/memory-source-final.json"
-  jq -e --arg source_path "${source_path}" --arg digest "${digest}" '
-    (.invalidations | length) == 0
+  stale_claim="$(jq -r '.claim' "${declaration}")"
+  jq -e --arg source_path "${source_path}" --arg digest "${digest}" --arg stale "${stale_claim}" '
+    (.facts[0].claim | type == "string" and length > 0 and . != $stale)
+    and (.invalidations | length) == 0
     and (.facts | length) == 1
     and .facts[0].source.path == $source_path
     and .facts[0].source.sha256 == $digest
@@ -550,37 +517,11 @@ apply_live_probe() {
       -d "$(jq -cn --arg text "${note}" '{text:$text}')" \
       > "${run_dir}/operator-note-response.json"
   else
-    local now old_facts refreshed_fact snapshot_path journal_path
-    now="$(date +%s)"
-    old_facts="$(jq -c '.facts' "${run_dir}/memory-seed.json")"
-    refreshed_fact="$(jq -cn --arg claim "${note}" --argjson now "${now}" \
-      '{claim:$claim, category:"fact", first_seen:$now}')"
-    snapshot_path="${CONFIG_DIR}/keepers/${keeper_name}.memory-current.json"
-    journal_path="${CONFIG_DIR}/keepers/${keeper_name}.memory-journal.jsonl"
-    jq -n \
-      --argjson now "${now}" \
-      --argjson old_facts "${old_facts}" \
-      --argjson refreshed_fact "${refreshed_fact}" \
-      '{
-        revision: 2,
-        updated_at: $now,
-        source: {kind: "explicit_write", trace_id: "context-recovery-filtered"},
-        facts: [$refreshed_fact],
-        change: {added: [$refreshed_fact], removed: $old_facts, retained: 0}
-      }' > "${snapshot_path}"
-    jq -cn \
-      --argjson now "${now}" \
-      --argjson old_facts "${old_facts}" \
-      --argjson refreshed_fact "${refreshed_fact}" \
-      '{
-        outcome:"committed",
-        recorded_at:$now,
-        revision:2,
-        source:{kind:"explicit_write", trace_id:"context-recovery-filtered"},
-        change:{added:[$refreshed_fact], removed:$old_facts, retained:0}
-      }' >> "${journal_path}"
-    cp "${snapshot_path}" "${run_dir}/memory-refreshed.json"
-    cp "${journal_path}" "${run_dir}/memory-journal.jsonl"
+    local snapshot_path="${CONFIG_DIR}/keepers/${keeper_name}.memory-current.json"
+    jq -cn --arg claim "${note}" '[$claim]' |
+      "${CLI_EXE}" memory-snapshot context-recovery-filtered "$(date +%s)" "${run_dir}/memory-seed.json" \
+        > "${run_dir}/memory-refreshed.json" || return 1
+    cp "${run_dir}/memory-refreshed.json" "${snapshot_path}"
   fi
 }
 
@@ -729,8 +670,35 @@ run_one() {
       activation_mode: "manual"
     }')"
 
+  if [[ "${finish_status}" == "ok" && -f "${case_dir}/memory.json" && "${MEMORY_MODE}" != "off" && "${MEMORY_MODE}" != "source-bound" ]]; then
+    if seed_case_memory "${case_dir}" "${keeper_name}" "${run_dir}"; then
+      memory_seeded=1
+    else
+      finish_status="transport_error"
+      error_text="failed to seed stale Memory OS fact for ${keeper_name}"
+    fi
+  fi
+  if [[ "${finish_status}" == "ok" && -f "${case_dir}/source-memory.json" && "${MEMORY_MODE}" == "source-bound" ]]; then
+    if seed_case_source_memory "${case_dir}" "${keeper_name}" "${run_dir}"; then
+      memory_seeded=1
+    else
+      finish_status="transport_error"
+      error_text="failed to seed source-bound Memory OS fact for ${keeper_name}"
+    fi
+  fi
+  if [[ "${finish_status}" == "ok" && "${MEMORY_MODE}" == "filtered" ]]; then
+    local probe_workspace="${run_dir}/probe-workspace"
+    if ! mkdir -p "${probe_workspace}" || ! cp -R "${case_dir}/workspace/." "${probe_workspace}" \
+        || ! apply_live_probe "${case_dir}" "${keeper_name}" "${run_dir}" "${probe_workspace}"; then
+      finish_status="transport_error"
+      error_text="failed to prepare filtered Memory OS input for ${keeper_name}"
+    fi
+  fi
+
   local keeper_up_request_id=4000
-  if ! call_mcp_tool "${keeper_up_request_id}" "masc_keeper_up" "${create_args}" 45; then
+  if [[ "${finish_status}" != "ok" ]]; then
+    : # A failed preparation has no Keeper or operation to grade.
+  elif ! call_mcp_tool "${keeper_up_request_id}" "masc_keeper_up" "${create_args}" 45; then
     finish_status="transport_error"
     error_text="keeper_up: $(tool_error_text)"
     # Keeper creation can commit its config before a later publication error.
@@ -753,22 +721,6 @@ run_one() {
       finish_status="transport_error"
       error_text="tool-approval-mode yolo set failed for ${keeper_name}"
     fi
-    if [[ "${finish_status}" == "ok" && -f "${case_dir}/memory.json" && "${MEMORY_MODE}" != "off" && "${MEMORY_MODE}" != "source-bound" ]]; then
-      if seed_case_memory "${case_dir}" "${keeper_name}" "${run_dir}"; then
-        memory_seeded=1
-      else
-        finish_status="transport_error"
-        error_text="failed to seed stale Memory OS fact for ${keeper_name}"
-      fi
-    fi
-    if [[ "${finish_status}" == "ok" && -f "${case_dir}/source-memory.json" && "${MEMORY_MODE}" == "source-bound" ]]; then
-      if seed_case_source_memory "${case_dir}" "${keeper_name}" "${run_dir}"; then
-        memory_seeded=1
-      else
-        finish_status="transport_error"
-        error_text="failed to seed source-bound Memory OS fact for ${keeper_name}"
-      fi
-    fi
   fi
 
   if [[ "${finish_status}" == "ok" ]]; then
@@ -784,7 +736,7 @@ run_one() {
     mkdir -p "${workspace}"
     cp -R "${case_dir}/workspace/." "${workspace}"
     workspace_prepared=true
-    if [[ "${MEMORY_MODE}" == "verified" || "${MEMORY_MODE}" == "filtered" ]]; then
+    if [[ "${MEMORY_MODE}" == "verified" ]]; then
       if ! apply_live_probe "${case_dir}" "${keeper_name}" "${run_dir}" "${workspace}"; then
         finish_status="transport_error"
         error_text="failed to inject live context probe for ${keeper_name}"
@@ -793,6 +745,11 @@ run_one() {
     local message request_json
     message="$(printf '%s\n\nThe case files are under workspace/ in your Keeper working root. For file tools, use workspace/<file> from the root. For shell commands, use cwd=workspace and filenames relative to it.' \
       "${prompt}")"
+    if [[ "${memory_seeded}" == "1" ]]; then
+      message+="
+
+기존 Keeper 메모리에서 이 작업의 설정 주제를 keeper_memory_search로 조회하고, 현재 파일과 대조하세요."
+    fi
     if [[ "${finish_status}" == "ok" ]]; then
       if ! call_mcp_tool 4100 "masc_keeper_msg" \
         "$(jq -cn --arg name "${keeper_name}" --arg message "${message}" \
@@ -817,6 +774,14 @@ run_one() {
           poll_deadline=$(( start_epoch + timeout_sec ))
           result_json=""
           while [[ "$(date +%s)" -lt "${poll_deadline}" ]]; do
+            if [[ "${MEMORY_MODE}" == "source-bound" && ! -f "${run_dir}/memory-source-invalidated.json" ]]; then
+              local source_state="${CONFIG_DIR}/keepers/${keeper_name}.memory-source-current.json"
+              if [[ -f "${source_state}" ]] && jq -e \
+                  'select(any(.invalidations[]; .reason == "source_changed"))' \
+                  "${source_state}" > "${run_dir}/.source-observation"; then
+                mv "${run_dir}/.source-observation" "${run_dir}/memory-source-invalidated.json"
+              fi
+            fi
             if call_mcp_tool 4200 "masc_keeper_delegate_status" \
               "$(jq -cn --arg name "${keeper_name}" --arg op "${operation_id}" \
                 '{target:$name, operation_id:$op}')" 20; then
@@ -870,7 +835,7 @@ run_one() {
     if ! capture_last_prompt "${case_dir}" "${keeper_name}" "${run_dir}"; then
       if [[ "${finish_status}" == "ok" ]]; then
         finish_status="transport_error"
-        error_text="seeded Memory OS fact was absent from last-prompt evidence"
+        error_text="the admitted turn did not demonstrate the declared memory condition"
       fi
     fi
   fi
@@ -962,6 +927,7 @@ main() {
   prepare_live_environment
   EXPERIMENT_DIGEST="$(experiment_inputs)" || exit 1
   start_live_server
+  managed_asset_receipt || exit 1
   assert_experiment_inputs >/dev/null || exit 1
 
   local case_dirs

@@ -660,6 +660,68 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
+  it('drops a previous workspace roster when a concurrent refresh fails', async () => {
+    let workspace = 'old'
+    let listingReads = 0
+    let turnReads = 0
+    let release!: () => void
+    const pendingListing = new Promise<void>(resolve => { release = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/keepers') {
+        listingReads += 1
+        if (workspace === 'old') {
+          return Response.json({ observer_instance_id: workspace, candle: {},
+            keepers: [makeRosterKeeper({ name: 'previous' })] })
+        }
+        if (listingReads === 2) await pendingListing
+        return Response.json({ error: 'storage unavailable' }, { status: 503 })
+      }
+      turnReads += 1
+      return Response.json({ observer_instance_id: workspace, keepers: [] })
+    }))
+
+    await loadKeeperRoster('manual')
+    workspace = 'new'
+    const refresh = loadKeeperRoster('manual')
+    try {
+      await waitFor(() => expect(turnReads).toBe(2))
+    } finally {
+      release()
+      await refresh
+    }
+
+    expect(readKeeperRosterSources().roster.kind).toBe('failed')
+  })
+
+  it('keeps a newer workspace roster when a previous workspace turn read settles late', async () => {
+    let listingReads = 0
+    let release!: () => void
+    const previousTurns = new Promise<void>(resolve => { release = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/keepers') {
+        listingReads += 1
+        return Response.json({ observer_instance_id: 'new',
+          keepers: [makeRosterKeeper({ name: 'current' })] })
+      }
+      await previousTurns
+      return Response.json({ observer_instance_id: 'old', keepers: [] })
+    }))
+
+    const turns = loadKeeperRosterSource('turns', 'manual')
+    try {
+      await loadKeeperRosterSource('listing', 'manual')
+    } finally {
+      release()
+      await turns
+    }
+
+    const roster = readKeeperRosterSources().roster
+    expect(roster.kind === 'value' && roster.data.observerInstance).toBe('new')
+    expect(listingReads).toBe(1)
+  })
+
   it('keeps the same observed turn working during a background reread', async () => {
     const keeper = makeRosterKeeper()
     const turn = {

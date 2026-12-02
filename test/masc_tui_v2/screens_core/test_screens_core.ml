@@ -684,10 +684,13 @@ let populated_model ~cols ~rows ~lang =
             id = "claude-sonnet";
             provider_id = "anthropic";
             provider = "anthropic";
+            quota_scope = None;
             model = Some "claude-sonnet-4";
             declared_reasoning_effort = None;
             transport = Some "http";
+            is_local = false;
             is_default = true;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -695,10 +698,13 @@ let populated_model ~cols ~rows ~lang =
             id = "glm-5-3";
             provider_id = "zai";
             provider = "zai";
+            quota_scope = None;
             model = Some "glm-5.3-flash";
             declared_reasoning_effort = None;
             transport = Some "http";
+            is_local = false;
             is_default = false;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };

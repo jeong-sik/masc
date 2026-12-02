@@ -1068,10 +1068,13 @@ let test_ui_capability_badges_and_board_attachments () =
             id = "claude.sonnet";
             provider_id = "anthropic";
             provider = "anthropic";
+            quota_scope = None;
             model = Some "claude-sonnet-4-6";
             declared_reasoning_effort = None;
             transport = Some "http";
+            is_local = false;
             is_default = true;
+            credential_state = None;
             supports_image_input = Some true;
             supports_image_output = Some false;
           };
@@ -1079,10 +1082,13 @@ let test_ui_capability_badges_and_board_attachments () =
             id = "gemini.img";
             provider_id = "gemini";
             provider = "gemini";
+            quota_scope = None;
             model = Some "gemini-3-pro-image";
             declared_reasoning_effort = None;
             transport = Some "http";
+            is_local = false;
             is_default = false;
+            credential_state = None;
             supports_image_input = Some true;
             supports_image_output = Some true;
           };

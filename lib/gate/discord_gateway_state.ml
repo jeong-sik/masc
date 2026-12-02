@@ -786,7 +786,13 @@ let decode_reaction_add ~bot_user_id ~payload =
     match assoc_opt "emoji" payload with
     | None -> None
     | Some emoji_json ->
-        let name = field_string_opt "name" emoji_json in
+        (* A blank name names no emoji: the store refuses a reaction row
+           without one, so it is refused here like a name Discord leaves out. *)
+        let name =
+          match field_string_opt "name" emoji_json with
+          | Some name when String.trim name <> "" -> Some name
+          | Some _ | None -> None
+        in
         let id = field_string_opt "id" emoji_json in
         (match name, id with
          | Some n, None -> Some n
@@ -819,7 +825,7 @@ let decode_reaction_add ~bot_user_id ~payload =
   | _ ->
       Error
         "MESSAGE_REACTION_ADD payload: missing channel_id / message_id / \
-         user_id / emoji.name"
+         user_id / non-blank emoji.name"
 
 let decode_thread_create ~payload =
   let thread_id = field_string_opt "id" payload in

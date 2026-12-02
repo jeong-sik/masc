@@ -1177,6 +1177,31 @@ let test_decode_reaction_add_custom_emoji () =
   | Ok _ -> fail "expected emoji=\"partyparrot:7777\" for custom emoji"
   | Error msg -> fail msg
 
+(* The store refuses a reaction row with a blank emoji, so a blank name can
+   only end as a failed write. Reading it as undecodable puts it where a name
+   Discord leaves out (a deleted custom emoji) already is. *)
+let test_decode_reaction_add_blank_emoji_name_is_refused () =
+  List.iter
+    (fun (emoji_name, emoji_id) ->
+      let payload =
+        reaction_add_payload
+          ~channel_id:"CH1"
+          ~message_id:"MSG1"
+          ~user_id:"USER1"
+          ~emoji_name
+          ?emoji_id
+          ()
+      in
+      match
+        S.decode_dispatch
+          ~bot_user_id:None
+          ~event_name:"MESSAGE_REACTION_ADD"
+          ~payload
+      with
+      | Error _ -> ()
+      | Ok _ -> failf "decoded a reaction whose emoji name is %S" emoji_name)
+    [ "", None; "  ", None; "", Some "7777" ]
+
 (* Drive into Connected with the given policy + bot user id, then
    feed a dispatch frame and inspect whether an Emit_event was
    produced. Returns true iff some Emit_event _ was in the effects. *)
@@ -2780,6 +2805,8 @@ let () =
             test_decode_reaction_add_unicode
         ; test_case "MESSAGE_REACTION_ADD custom emoji => name:id" `Quick
             test_decode_reaction_add_custom_emoji
+        ; test_case "MESSAGE_REACTION_ADD blank emoji name is refused" `Quick
+            test_decode_reaction_add_blank_emoji_name_is_refused
         ; test_case "server reaction names the account and the author" `Quick
             test_decode_reaction_add_server_fields
         ] )

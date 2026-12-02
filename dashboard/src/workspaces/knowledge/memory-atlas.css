@@ -1,36 +1,39 @@
 .mg-shell--atlas {
-  --atlas-pink: oklch(74% 0.18 22);
-  --atlas-gold: oklch(86% 0.14 85);
-  --atlas-lime: oklch(86% 0.15 132);
-  --atlas-blue: oklch(81% 0.15 229);
-  --atlas-lilac: oklch(79% 0.14 300);
-  --atlas-paper: oklch(97% 0.015 244);
-  --atlas-ink: oklch(15% 0.04 267);
-  --atlas-accent: color-mix(in oklch, var(--info-fg) 73%, var(--fg-1));
-  padding: clamp(0.8rem, 2.4vw, 1.75rem);
-  border-radius: calc(var(--r-md, 10px) * 1.5);
-  background: linear-gradient(132deg, color-mix(in oklch, var(--info-fg) 6%, var(--bg-2)), var(--bg-2) 43%);
+  --atlas-surface: color-mix(in oklch, var(--bg-1) 83%, var(--bg-2));
+  --atlas-elevated: color-mix(in oklch, var(--fg-1) 3%, var(--atlas-surface));
+  --atlas-ink: var(--fg-1);
+  --atlas-rule: color-mix(in oklch, var(--fg-1) 18%, var(--atlas-surface));
+  --atlas-blue: color-mix(in oklch, var(--info-fg) 67%, var(--fg-1));
+  --atlas-lime: color-mix(in oklch, var(--ok-fg) 68%, var(--fg-1));
+  --atlas-gold: color-mix(in oklch, var(--brass-1) 70%, var(--fg-1));
+  --atlas-pink: color-mix(in oklch, var(--err-fg) 84%, var(--fg-1));
+  --atlas-lilac: color-mix(in oklch, var(--stalled-fg) 74%, var(--fg-1));
+  padding: clamp(0.68rem, 2.2vw, 1.65rem);
+  border-radius: var(--r-md, 10px);
+  background: var(--bg-2);
 }
 
 .mg-shell--atlas .mg-title {
-  font-size: clamp(1.6rem, 4cqi, 2.65rem);
-  line-height: 1.07;
-  letter-spacing: -0.045em;
-  font-weight: 680;
+  font-size: clamp(1.55rem, 3cqi, 2.4rem);
+  line-height: 1.16;
+  letter-spacing: -0.042em;
+  font-weight: 650;
 }
 
-.mg-shell--atlas .mg-heading {
-  gap: 0.42rem;
-}
+.mg-shell--atlas .mg-heading { gap: 0.3rem; }
+.mg-shell--atlas .mg-heading .mg-subtitle { font-family: inherit; }
 
 .mg-atlas-caption {
   align-self: center;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 0.48rem;
   font-size: 0.78rem;
   color: var(--fg-2);
 }
+
+.mg-atlas-zoom-hint { margin-inline-start: 0.3rem; color: var(--fg-2); }
 
 .mg-atlas-caption strong {
   font: 650 0.93rem var(--font-mono);
@@ -45,35 +48,15 @@
 
 .mg-shell--atlas .mg-cat-chip[aria-expanded='true'] {
   color: var(--fg-1);
-  background: color-mix(in oklch, var(--info-fg) 12%, var(--bg-1));
-  border-color: var(--atlas-accent);
+  background: var(--atlas-elevated);
+  border-color: var(--atlas-rule);
 }
 
 .mg-shell--atlas .mg-stage-wrap {
-  --bg-1: var(--atlas-ink);
-  --bg-2: oklch(23% 0.05 264);
-  --bg-3: oklch(31% 0.056 257);
-  --fg-1: var(--atlas-paper);
-  --fg-2: oklch(83% 0.037 246);
-  --fg-3: oklch(76% 0.059 237);
-  --line-1: oklch(36% 0.057 260);
-  --line-2: oklch(42% 0.055 254);
-  --ok-fg: var(--atlas-lime);
-  --info-fg: var(--atlas-blue);
-  --warn-fg: var(--atlas-gold);
-  --brass-1: var(--atlas-gold);
-  --err-fg: var(--atlas-pink);
-  --stalled-fg: var(--atlas-lilac);
-  border-color: var(--line-2);
-  border-radius: calc(var(--r-md, 10px) * 1.25);
-  height: clamp(430px, 65svh, 740px);
-  background:
-    linear-gradient(90deg, oklch(78% 0.08 230 / 0.065) 1px, transparent 1px),
-    linear-gradient(oklch(78% 0.08 230 / 0.065) 1px, transparent 1px),
-    radial-gradient(ellipse at 14% 6%, oklch(29% 0.078 244 / 0.8), transparent 55%),
-    radial-gradient(ellipse at 95% 95%, oklch(24% 0.083 303 / 0.66), transparent 65%),
-    var(--atlas-ink);
-  background-size: 32px 32px, 32px 32px, auto, auto, auto;
+  border-color: var(--atlas-rule);
+  border-radius: var(--r-md, 10px);
+  height: clamp(430px, 62svh, 700px);
+  background: var(--atlas-surface);
 }
 
 .mg-atlas-territory { --territory: var(--atlas-blue); }
@@ -85,58 +68,58 @@
 .mg-atlas-territory--stalled { --territory: var(--atlas-lilac); }
 
 .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 9%, var(--atlas-ink));
-  fill-opacity: 0.87;
-  stroke: color-mix(in oklch, var(--territory) 53%, var(--atlas-ink));
+  fill: var(--atlas-elevated);
+  stroke: var(--atlas-rule);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
+}
+
+.mg-atlas-territory.is-compressed .mg-atlas-territory-box {
+  fill: color-mix(in oklch, var(--territory) 16%, var(--atlas-surface));
+  stroke: none;
 }
 
 .mg-atlas-territory[role='button'] { cursor: zoom-in; }
 .mg-atlas-territory[role='button']:hover .mg-atlas-territory-box,
 .mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 20%, var(--atlas-ink));
+  fill: color-mix(in oklch, var(--territory) 10%, var(--atlas-surface));
   stroke: var(--territory);
-  stroke-width: 2;
+  stroke-width: 1.5;
 }
 
 .mg-atlas-territory-title {
-  fill: var(--atlas-paper);
+  fill: var(--atlas-ink);
   font-size: 19px;
   font-weight: 660;
   letter-spacing: -0.02em;
 }
 
 .mg-atlas-territory-count {
-  fill: var(--territory);
+  fill: var(--fg-2);
   font: 600 12px var(--font-mono);
 }
 
-.mg-atlas-territory-datum,
 .mg-atlas-territory-rule {
   fill: none;
-  stroke: var(--territory);
+  stroke: var(--atlas-rule);
   vector-effect: non-scaling-stroke;
 }
-
-.mg-atlas-territory-datum { stroke-width: 1.4; }
-.mg-atlas-territory-rule { opacity: 0.26; }
 
 .mg-atlas-overview { pointer-events: none; }
 .mg-atlas-overview-links {
   stroke: currentColor;
   stroke-width: 0.5px;
   fill: none;
-  opacity: 0.38;
+  opacity: 0.66;
   vector-effect: non-scaling-stroke;
 }
 
 .mg-atlas-overview-marks {
-  stroke: var(--territory);
-  stroke-width: 1.35px;
+  stroke: color-mix(in oklch, var(--territory) 68%, var(--fg-2));
+  stroke-width: 1px;
   stroke-linecap: round;
   fill: none;
-  opacity: 0.88;
+  opacity: 0.77;
   vector-effect: non-scaling-stroke;
 }
 
@@ -145,7 +128,18 @@
 .mg-shell--atlas .mg-node-title { font-size: 14px; font-weight: 620; }
 .mg-shell--atlas .mg-node-tag { letter-spacing: 0.03em; }
 .mg-shell--atlas .mg-node.is-dimmed { opacity: 0.46; }
-.mg-shell--atlas .mg-node-rect { vector-effect: non-scaling-stroke; }
+.mg-shell--atlas .mg-node-rect {
+  fill: var(--atlas-surface);
+  stroke: var(--atlas-rule);
+  vector-effect: non-scaling-stroke;
+}
+.mg-shell--atlas .mg-node.is-selected .mg-node-rect {
+  fill: color-mix(in oklch, var(--atlas-blue) 12%, var(--atlas-surface));
+  stroke: var(--atlas-blue);
+}
+.mg-shell--atlas .mg-edge--info { color: var(--atlas-blue); stroke: var(--atlas-blue); }
+.mg-shell--atlas .mg-edge--brass { color: var(--atlas-gold); stroke: var(--atlas-gold); }
+.mg-shell--atlas .mg-edge--err { color: var(--atlas-pink); stroke: var(--atlas-pink); }
 .mg-shell--atlas .mg-edge-path { opacity: 0.7; }
 .mg-shell--atlas .mg-edge-path.is-active { opacity: 1; }
 .mg-shell--atlas .mg-edge-path.is-dimmed { opacity: 0.26; }
@@ -160,16 +154,16 @@
 .mg-atlas-line {
   display: inline-block;
   width: 1.1rem;
-  border-block-start: 2px solid var(--info-fg);
+  border-block-start: 2px solid var(--atlas-blue);
 }
 
-.mg-atlas-line--gold { border-color: var(--brass-1); }
-.mg-atlas-line--conflict { border-color: var(--err-fg); border-block-start-style: dashed; }
+.mg-atlas-line--gold { border-color: var(--atlas-gold); }
+.mg-atlas-line--conflict { border-color: var(--atlas-pink); border-block-start-style: dashed; }
 .mg-atlas-line--people {
   width: 0.61rem;
   height: 0.61rem;
   margin-inline-end: 0.29rem;
-  border: 1px solid var(--stalled-fg);
+  border: 1px solid var(--atlas-lilac);
   border-radius: 50%;
   position: relative;
 }
@@ -178,60 +172,133 @@
   position: absolute;
   inset: -1px;
   transform: translateX(52%);
-  border: 1px solid var(--stalled-fg);
+  border: 1px solid var(--atlas-lilac);
   border-radius: 50%;
 }
 
-.mg-atlas-directory {
-  display: grid;
-  gap: 0.55rem;
-  padding: 0.2rem;
-}
-
-.mg-atlas-search {
-  width: min(100%, 24rem);
-  border: 1px solid var(--line-1);
-  border-radius: var(--r-sm, 8px);
-  color: var(--fg-1);
-  background: var(--bg-1);
-  padding: 0.58rem 0.75rem;
-  font: inherit;
-}
-
-.mg-atlas-directory-results {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
-  align-content: start;
-  gap: 0.4rem;
-  max-height: 15rem;
+.mg-atlas-index-wrap {
+  height: 100%;
   overflow-y: auto;
-  padding: 0.1rem;
 }
 
-.mg-atlas-stop {
+.mg-atlas-index {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(1rem, 3cqi, 2.6rem);
+  padding: clamp(0.92rem, 4cqi, 3.15rem);
+}
+
+.mg-atlas-index-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+
+.mg-atlas-index-heading {
+  margin: 0;
+  color: var(--atlas-ink);
+  font-size: clamp(1.42rem, 3.5cqi, 2.55rem);
+  font-weight: 620;
+  letter-spacing: -0.055em;
+  line-height: 1.13;
+}
+
+.mg-atlas-index-tools, .mg-atlas-index-pages {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
-  justify-content: space-between;
-  text-align: start;
-  min-width: 0;
-  padding: 0.5rem 0.66rem;
-  background: var(--bg-1);
+  gap: 0.42rem;
+}
+
+.mg-atlas-index-search, .mg-atlas-index-show-map, .mg-atlas-index-page {
+  border: 1px solid var(--atlas-rule);
+  border-radius: var(--r-sm, 8px);
   color: var(--fg-1);
-  border: 1px solid var(--line-1);
-  border-inline-start: 3px solid color-mix(in oklch, var(--territory, var(--atlas-blue)) 60%, var(--line-1));
-  border-radius: 0.35rem;
+  background: var(--atlas-surface);
+  min-height: 2.38rem;
+  padding-inline: 0.68rem;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.mg-atlas-index-search { flex: 1; width: min(100%, 14rem); min-width: 0; }
+.mg-atlas-index-show-map, .mg-atlas-index-page { cursor: pointer; white-space: nowrap; }
+.mg-atlas-index-show-map:hover, .mg-atlas-index-page:hover { background: var(--atlas-elevated); }
+.mg-atlas-index-page[aria-disabled='true'] { color: var(--fg-3); cursor: default; }
+
+.mg-atlas-index-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-block-start: 1px solid var(--atlas-rule);
+}
+
+.mg-atlas-index-list > li {
+  min-width: 0;
+  display: flex;
+  border-block-end: 1px solid var(--atlas-rule);
+}
+
+.mg-atlas-index-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  justify-items: start;
+  gap: 0.45rem;
+  text-align: start;
+  width: 100%;
+  min-width: 0;
+  min-height: 6rem;
+  padding: 0.85rem 1rem;
+  border: 0;
+  border-inline-start: 2px solid transparent;
+  color: var(--atlas-ink);
+  background: transparent;
+  font: inherit;
   cursor: pointer;
 }
 
-.mg-atlas-stop span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mg-atlas-stop small { flex: none; color: var(--fg-2); font-family: var(--font-mono); }
-.mg-atlas-stop:hover { border-color: var(--atlas-accent); }
+.mg-atlas-index-item:hover, .mg-atlas-index-item:focus-visible {
+  border-inline-start-color: var(--territory, var(--atlas-blue));
+  background: var(--atlas-elevated);
+}
+.mg-atlas-index-item:focus-visible { outline-offset: -3px; }
+.mg-atlas-index-title {
+  grid-column: 1;
+  font-size: clamp(1rem, 1.86cqi, 1.48rem);
+  line-height: 1.24;
+  font-weight: 640;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.mg-atlas-index-count { grid-column: 1; }
+.mg-atlas-index-open {
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+  color: color-mix(in oklch, var(--territory, var(--atlas-blue)) 72%, var(--fg-2));
+  font-size: 0.9rem;
+}
+.mg-atlas-index-count, .mg-atlas-index-range, .mg-atlas-index-empty {
+  color: var(--fg-2);
+  font-size: 0.79rem;
+  font-variant-numeric: tabular-nums;
+}
+.mg-atlas-index-range { margin-inline-end: auto; }
+.mg-atlas-index-empty { margin: 0; padding-block: 1rem; border-block: 1px solid var(--atlas-rule); }
 
 @container (min-width: 1050px) {
   .mg-shell--atlas .mg-content--interactive > .mg-inspector {
-    max-height: clamp(430px, 65svh, 740px);
+    max-height: clamp(430px, 62svh, 700px);
   }
+}
+
+@container (max-width: 800px) {
+  .mg-atlas-index-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @container (max-width: 560px) {
@@ -239,6 +306,17 @@
   .mg-shell--atlas .mg-segmented { width: 100%; }
   .mg-shell--atlas .mg-seg-btn { flex: 1; justify-content: center; padding-inline: 0.25rem; }
   .mg-shell--atlas .mg-zoom-bar { flex-wrap: wrap; }
+  .mg-atlas-index { justify-content: flex-start; }
+  .mg-atlas-index-tools { width: 100%; }
+  .mg-atlas-index-list { grid-template-columns: minmax(0, 1fr); }
+  .mg-atlas-index-item {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    min-height: 2.8rem;
+    padding: 0.56rem 0.44rem;
+  }
+  .mg-atlas-index-count { grid-column: 2; }
+  .mg-atlas-index-open { grid-area: 1 / 3; font-size: 0.76rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

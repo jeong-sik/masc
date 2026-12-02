@@ -107,7 +107,10 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
       ~flush_headers_immediately:true reqd
       (Httpun.Response.create ~headers:(Httpun.Headers.of_list
         (Http_server_eio.Response.scoped_headers () @
-         Server_sse_headers.stream Private_no_store)) `OK) in
+         Server_sse_headers.stream Private_no_store @
+         [ Server_mcp_transport_http_headers.observer_idle_timeout_header,
+           string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms ]))
+        `OK) in
   Server_sse_response.serve ~sw response (fun () ->
     Eio.Switch.run (fun connection ->
       let stopped, stop = Eio.Promise.create () in

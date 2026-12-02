@@ -2,6 +2,7 @@ import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { apiGet } from '../../core'
 import { getSingleUserToken, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
+import { readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import { isJsonRecord } from '../../lib/wire-decode'
 
@@ -133,7 +134,7 @@ export function MachineSpectator({ machine, epoch }: { machine: SpectatorMachine
             retryAttempt = 0
             void refresh()
           }
-        }, { signal })
+        }, { signal, idleTimeoutMs: readObserverIdleTimeout(response.headers) })
       } catch {
         if (!current()) return
       }

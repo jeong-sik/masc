@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, waitFor } from '@testing-library/preact'
+import { act, cleanup, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, expect, it, vi } from 'vitest'
+import { OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { MachineSpectator } from './machine-spectator'
 
 const { apiGet } = vi.hoisted(() => ({ apiGet: vi.fn() }))
@@ -16,8 +17,46 @@ vi.mock('../../core/auth', () => ({
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   apiGet.mockReset()
+})
+
+it('cancels a silent Play stream and reconnects after the server-advertised idle deadline', async () => {
+  vi.useFakeTimers()
+  const cancel = vi.fn()
+  const body = new ReadableStream<Uint8Array>({
+    start: controller => controller.enqueue(
+      new TextEncoder().encode('event: play\ndata: {"change":"snapshot"}\n\n'),
+    ),
+    cancel,
+  })
+  const headers = { 'Content-Type': 'text/event-stream', [OBSERVER_IDLE_TIMEOUT_HEADER]: '300' }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(body, { headers }))
+    .mockImplementationOnce(() => new Response(new ReadableStream<Uint8Array>(), { headers }))
+  vi.stubGlobal('fetch', fetchMock)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    putImageData: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  apiGet.mockResolvedValue({
+    ok: true,
+    value: { kind: 'changed', cursor: { count: 1, incarnation: 'worker-1' }, width: 1, height: 1, rgb: '/wAA' },
+  })
+
+  const view = render(html`<${MachineSpectator} machine="dos" epoch=${1} />`)
+  await act(async () => { await vi.advanceTimersByTimeAsync(299) })
+  expect(view.getByRole('status').textContent).toBe('실시간 관전')
+  expect(cancel).not.toHaveBeenCalled()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(view.getByRole('status').textContent).toContain('다시 연결하는 중')
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+  expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
 it.each(['dos', 'msx'] as const)('draws successive %s frames and closes on unmount', async (machine) => {

@@ -1013,16 +1013,12 @@ let actionable_approval_item (m : Model.t) =
     | Some _ | None -> None
   else Model.fast_approval_strip_item m
 
-let approval_item_access (entry : Attention.entry option) =
-  match entry with
-  | Some { payload = Payload_ask _ | Payload_tool_approval _; _ } ->
-      Rbac.Keeper_operator_decision
-  | Some { payload = Payload_gate _ | Payload_goal_confirmation _; _ } | None ->
-      Rbac.Admin_only
-
 let fast_approval_target m =
   let entry = actionable_approval_item m in
-  entry, approval_item_access entry
+  let access =
+    Option.fold ~none:Rbac.Admin_only ~some:Model.fast_approval_entry_access entry
+  in
+  entry, access
 
 let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
     Rbac.route_access =

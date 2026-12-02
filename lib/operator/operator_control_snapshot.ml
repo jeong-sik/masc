@@ -94,9 +94,6 @@ let with_keeper_slot ~sem ~name f =
          raise exn)
 ;;
 
-let keeper_runtime_trust_observation =
-  Operator_control_snapshot_trust.keeper_runtime_trust_observation_with_profile_snapshot
-
 let earlier_deadline left right = match left, right with
   | None, deadline | deadline, None -> deadline
   | Some left, Some right -> Some (Float.min left right)
@@ -164,6 +161,9 @@ let keepers_json
      _keeper_snapshot_max_concurrency fibers run simultaneously.
      Without this cap, 9+ keepers doing concurrent file I/O + JSON
      construction can cause memory spikes during dashboard refresh. *)
+  let keeper_runtime_trust_observation =
+    Operator_control_snapshot_trust.fleet_reader ~profile_snapshot ~read_policy ~config
+  in
   let n = List.length names in
   let results = Array.make n Keeper_gone in
   Eio.Fiber.all
@@ -251,7 +251,7 @@ let keepers_json
                     let runtime_trust_observation =
                       let t_trust = Time_compat.now () in
                       let result =
-                        keeper_runtime_trust_observation ~profile_snapshot ~read_policy ~config ~meta
+                        keeper_runtime_trust_observation ~meta
                       in
                       dt_trust := Time_compat.now () -. t_trust;
                       result
@@ -388,7 +388,7 @@ let keepers_json
                     let runtime_trust_observation =
                       let t_trust = Time_compat.now () in
                       let result =
-                        keeper_runtime_trust_observation ~profile_snapshot ~read_policy ~config ~meta
+                        keeper_runtime_trust_observation ~meta
                       in
                       dt_trust := Time_compat.now () -. t_trust;
                       result

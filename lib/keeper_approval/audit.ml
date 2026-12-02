@@ -1000,27 +1000,32 @@ let rec current_recent_index ~base_path store =
        Printexc.raise_with_backtrace exn backtrace)
 ;;
 
+let capture_recent_index ~base_path =
+  Result.bind (get_audit_store ~base_path ()) (current_recent_index ~base_path)
+;;
+
+let select_recent captured ~keeper_name ~n =
+  Result.bind captured (fun (index, refused) ->
+    Audit_recent_index.select index ~refused ~keeper_name ~n)
+  |> Result.map_error (fun detail -> ({ stage = Read_recent; detail } : read_error))
+;;
+
+let latest_rows_by_keeper ~base_path =
+  let captured = capture_recent_index ~base_path in
+  fun name -> select_recent captured ~keeper_name:(Some name) ~n:1
+;;
+
 let read_recent ~base_path ?keeper_name ?(n = 20) ()
   : (Yojson.Safe.t list, read_error) result
   =
-  let refused detail = Error ({ stage = Read_recent; detail } : read_error) in
   if n <= 0
   then Ok []
   else if n > read_recent_max_rows
   then
-    refused
-      (Printf.sprintf "n=%d is above the %d newest rows read_recent keeps" n
-         read_recent_max_rows)
-  else (
-    match get_audit_store ~base_path () with
-    | Error detail -> refused detail
-    | Ok store ->
-      (match current_recent_index ~base_path store with
-       | Error detail -> refused detail
-       | Ok (index, refused_at) ->
-         (match Audit_recent_index.select index ~refused:refused_at ~keeper_name ~n with
-          | Ok rows -> Ok rows
-          | Error detail -> refused detail)))
+    Error { stage = Read_recent; detail =
+      Printf.sprintf "n=%d is above the %d newest rows read_recent keeps" n
+        read_recent_max_rows }
+  else select_recent (capture_recent_index ~base_path) ~keeper_name ~n
 ;;
 
 let resolved_history_event json =

@@ -713,8 +713,19 @@ let read_keeper_profile_snapshot ~base_path =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let key = (base_path, keepers_dir) in
   let toml_paths = Keeper_types_profile_toml.keeper_toml_paths keepers_dir in
-  let snapshot_sources = List.map (fun path ->
-    path, Keeper_types_profile_toml.read_keeper_toml_content path) toml_paths in
+  (* Capture the exact bytes of the fleet in one blocking job. Submitting a
+     separate filesystem job per declaration makes this read wait in the
+     system-thread queue once per Keeper under load. *)
+  let snapshot_sources =
+    match toml_paths with
+    | [] -> []
+    | _ :: _ ->
+      let sources = Eio_guard.run_in_systhread ~label:"keeper-profile-sources" (fun () ->
+        List.map (fun path ->
+          path, Keeper_types_profile_toml.read_keeper_toml_content path) toml_paths) in
+      Eio_guard.check_if_ready ();
+      sources
+  in
   let cached =
     Stdlib.Mutex.protect profile_snapshot_mu (fun () ->
       Hashtbl.find_opt profile_snapshot_cache key)

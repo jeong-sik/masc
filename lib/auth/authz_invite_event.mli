@@ -28,10 +28,13 @@ type role =
   | Admin
       (** The person who consumes the invitation becomes an Admin in the same
           record (plan B3c). *)
+  | Player
+      (** An external guest invited solely to play the shared machine (D2).
+          Holds only [CanPlayMachine] and is denied all workspace state. *)
 
 val roles : role list
 
-(** The label on disk: [member] or [admin]. *)
+(** The label on disk: [member], [admin], or [player]. *)
 val role_label : role -> string
 
 val role_of_label : string -> role option

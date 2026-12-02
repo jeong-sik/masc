@@ -18,6 +18,7 @@ module Cookie = struct
     ; secret : string
     }
 
+  let secret_digest t = Authz_session_event.Secret_digest.of_secret t.secret
   let session_id t = t.session_id
   let to_value t = Session_id.to_string t.session_id ^ "." ^ t.secret
 

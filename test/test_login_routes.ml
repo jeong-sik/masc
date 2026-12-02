@@ -763,6 +763,178 @@ let the_page_escapes_its_path () =
     Alcotest.(check bool) "not raw" false (contains ~sub:"b='x'" back.body))
 ;;
 
+let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
+  Eio_main.run (fun _env ->
+    let root = Filename.temp_dir "login-routes-local-" "" in
+    Fun.protect
+      ~finally:(fun () -> remove_tree root)
+      (fun () ->
+        let base = Filename.concat root "base" in
+        Unix.mkdir base 0o700;
+        let config_dir = Filename.concat root "config" in
+        let clock = ref start_ms in
+        let now_ms () = !clock in
+        let bootstrapped =
+          match
+            Authz_activation.auto_bootstrap
+              ~base_path:base
+              ~config_dir:(Some config_dir)
+              ~external_store:None
+              ~operator_keepers:[]
+              ~anonymous_mutations:false
+              ~now_ms
+          with
+          | Ok result -> result
+          | Error error ->
+            Alcotest.failf "auto_bootstrap failed: %s" (Authz_activation.auto_bootstrap_error_to_string error)
+        in
+        let log_path = Authz_log.path_of_base_path ~base_path:base in
+        let zone =
+          match Z.open_at_start ~now_ms ~log_path ~store_path:bootstrapped.Authz_activation.external_store with
+          | Ok zone -> zone
+          | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
+        in
+        let fresh = ref 0 in
+        let unreachable ~url ~headers:_ = Alcotest.failf "unexpected network call to %s" url in
+        let routes =
+          { R.zone
+          ; transactions = T.create ()
+          ; google = None
+          ; github = None
+          ; get = unreachable
+          ; post = (fun ~url ~headers ~body:_ -> unreachable ~url ~headers)
+          ; now = (fun () -> instant_of_ms !clock)
+          ; draw =
+              (fun () ->
+                incr fresh;
+                Printf.sprintf "%064x" !fresh)
+          }
+        in
+        let key =
+          String.trim (In_channel.with_open_bin bootstrapped.Authz_activation.key_path In_channel.input_all)
+        in
+        let valid_body = Printf.sprintf {|{"key":%S}|} key in
+        let json_ct = Some "application/json; charset=utf-8" in
+        Alcotest.(check bool)
+          "local_operator_available is true after auto_bootstrap"
+          true
+          (R.local_operator_available routes ~base_path:base);
+        (* Non-loopback peer is strictly refused. *)
+        Alcotest.(check int)
+          "non-loopback refused 403"
+          403
+          (code
+             (R.local_login
+                routes
+                ~base_path:base
+                ~is_loopback_peer:false
+                ~origin:Q.No_origin
+                ~content_type:json_ct
+                ~session_cookie:Q.No_cookie
+                ~body:valid_body));
+        (* Cross-origin browser request refused. *)
+        Alcotest.(check int)
+          "Other_origin refused 403"
+          403
+          (code
+             (R.local_login
+                routes
+                ~base_path:base
+                ~is_loopback_peer:true
+                ~origin:Q.Other_origin
+                ~content_type:json_ct
+                ~session_cookie:Q.No_cookie
+                ~body:valid_body));
+        (* Non-JSON Content-Type refused. *)
+        Alcotest.(check int)
+          "non-JSON content-type refused 400"
+          400
+          (code
+             (R.local_login
+                routes
+                ~base_path:base
+                ~is_loopback_peer:true
+                ~origin:Q.Same_origin
+                ~content_type:(Some "text/plain")
+                ~session_cookie:Q.No_cookie
+                ~body:valid_body));
+        (* Wrong key refused 401. *)
+        Alcotest.(check int)
+          "wrong key refused 401"
+          401
+          (code
+             (R.local_login
+                routes
+                ~base_path:base
+                ~is_loopback_peer:true
+                ~origin:Q.Same_origin
+                ~content_type:json_ct
+                ~session_cookie:Q.No_cookie
+                ~body:(Printf.sprintf {|{"key":%S}|} (String.make 64 '0'))));
+        (* Valid loopback request returns 200 with HttpOnly Set-Cookie ONLY. *)
+        let ok =
+          R.local_login
+            routes
+            ~base_path:base
+            ~is_loopback_peer:true
+            ~origin:Q.Same_origin
+            ~content_type:json_ct
+            ~session_cookie:Q.No_cookie
+            ~body:valid_body
+        in
+        Alcotest.(check int) "loopback valid key returns 200" 200 (code ok);
+        let set_cookies = headers "set-cookie" ok in
+        Alcotest.(check int) "one Set-Cookie header" 1 (List.length set_cookies);
+        let raw_header = List.hd set_cookies in
+        Alcotest.(check bool) "Set-Cookie has HttpOnly" true (contains ~sub:"HttpOnly" raw_header);
+        let session_value =
+          match cookie_set ~name:Q.session_cookie ok with
+          | Some value when value <> "" -> value
+          | Some _ | None -> Alcotest.failf "missing session cookie in %S" raw_header
+        in
+        (* Security invariant: raw session cookie NEVER appears in JSON body. *)
+        Alcotest.(check bool) "cookie not in JSON body" false (contains ~sub:session_value ok.R.body);
+        (match Yojson.Safe.from_string ok.R.body with
+         | `Assoc fields ->
+           Alcotest.(check (list string))
+             "JSON body contains only user_id, expires_at_ms, csrf_token"
+             [ "csrf_token"; "expires_at_ms"; "user_id" ]
+             (List.sort String.compare (List.map fst fields))
+         | _ -> Alcotest.failf "local_login body is not JSON object: %S" ok.R.body);
+        (* Returned cookie works against GET /auth/session for the Local_operator Admin. *)
+        let b = { session = Some session_value; transaction = None } in
+        let sess = R.session routes ~reads_shared_source:false (request ~method_:Q.Safe b) in
+        Alcotest.(check int) "session endpoint returns 200" 200 (code sess);
+        Alcotest.(check string)
+          "session user_id matches Local_operator"
+          (User_id.to_string bootstrapped.Authz_activation.user_id)
+          (string_member "user_id" sess);
+        Alcotest.(check bool)
+          "Local_operator is an active Admin"
+          true
+          (Authz_principal_state.is_admin
+             (Z.snapshot zone).Z.state.Authz_state.principals
+             bootstrapped.Authz_activation.user_id);
+        (* Removing local-operator.key disables local_login with 404 and flips discovery to false. *)
+        Sys.remove bootstrapped.Authz_activation.key_path;
+        Alcotest.(check bool)
+          "local_operator_available is false when key is removed"
+          false
+          (R.local_operator_available routes ~base_path:base);
+        Alcotest.(check int)
+          "missing key returns 404"
+          404
+          (code
+             (R.local_login
+                routes
+                ~base_path:base
+                ~is_loopback_peer:true
+                ~origin:Q.No_origin
+                ~content_type:json_ct
+                ~session_cookie:Q.No_cookie
+                ~body:valid_body))))
+;;
+
 let () =
   Alcotest.run
     "login_routes"
@@ -770,6 +942,10 @@ let () =
       , [ Alcotest.test_case "Google, then sign out" `Quick a_google_sign_in_gives_a_session_until_the_sign_out
         ; Alcotest.test_case "a new sign-in" `Quick a_new_sign_in_ends_the_session_of_the_browser
         ; Alcotest.test_case "the page escapes its path" `Quick the_page_escapes_its_path
+        ; Alcotest.test_case
+            "local-login exchanges key for HttpOnly cookie only on loopback"
+            `Quick
+            local_login_exchanges_key_for_httponly_cookie_only_on_loopback
         ] )
     ; ( "refused"
       , [ Alcotest.test_case "start" `Quick a_start_that_is_refused

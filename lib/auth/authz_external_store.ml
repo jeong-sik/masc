@@ -261,6 +261,8 @@ let subject_text = function
   | Subject.Pat id -> {|{"type":"pat","id":|} ^ literal (Pat_id.to_string id) ^ "}"
   | Subject.Service_credential id ->
     {|{"type":"service_credential","id":|} ^ literal (Service_credential_id.to_string id) ^ "}"
+  | Subject.Player_credential id ->
+    {|{"type":"player_credential","id":|} ^ literal (Player_credential_id.to_string id) ^ "}"
   | Subject.Invite id -> {|{"type":"invite","id":|} ^ literal (Invite_id.to_string id) ^ "}"
   | Subject.Registration id ->
     {|{"type":"registration","id":|} ^ literal (Registration_id.to_string id) ^ "}"
@@ -347,6 +349,10 @@ let subject_of_json = function
     Option.map
       (fun id -> Subject.Service_credential id)
       (Result.to_option (Service_credential_id.of_string id))
+  | `Assoc [ ("type", `String "player_credential"); ("id", `String id) ] ->
+    Option.map
+      (fun id -> Subject.Player_credential id)
+      (Result.to_option (Player_credential_id.of_string id))
   | `Assoc [ ("type", `String "invite"); ("id", `String id) ] ->
     Option.map (fun id -> Subject.Invite id) (Result.to_option (Invite_id.of_string id))
   | `Assoc [ ("type", `String "registration"); ("id", `String id) ] ->

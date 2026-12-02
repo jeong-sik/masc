@@ -72,6 +72,7 @@ let other_kinds =
       && kind <> K.Runtime
       && kind <> K.Keeper
       && kind <> K.Operator_keeper
+      && kind <> K.Player_credential
       && kind <> K.Purge
       && kind <> K.Internal_service_credential)
     K.all
@@ -2267,7 +2268,105 @@ let test_operator_keeper_ownership () =
     "operator Keeper record cannot make a person Keeper"
     state
     wrong_kind
-    (S.Keeper_unreadable Ke.Wrong_record_kind)
+    (S.Keeper_unreadable Ke.Wrong_record_kind);
+  (* D3: an authenticated active Admin may also commit Operator_registered,
+     while a non-Admin Member cannot. *)
+  let admin_register =
+    keeper_record ~author:(human user) (Ke.Operator_registered third_engine_name)
+  in
+  let by_admin = applied_change "Admin registers an operator Keeper" state admin_register None in
+  Alcotest.(check bool)
+    "Admin-registered operator Keeper has Operator owner"
+    true
+    (Ks.engine_owner by_admin.S.keepers (Authz_types.Engine_name.to_string third_engine_name)
+     = Some Ks.Operator);
+  let bob_is_member =
+    applied_change
+      "revoke bob admin"
+      state
+      (admin_record ~by:user ~user_id:bob)
+      (Some "revoke of principal:human:user-2")
+  in
+  let member_register =
+    keeper_record ~author:(human bob) (Ke.Operator_registered third_engine_name)
+  in
+  refused_as
+    "non-Admin Member cannot register an operator Keeper"
+    bob_is_member
+    member_register
+    (S.Keeper (Ks.Not_a_keeper_author (human bob)))
+;;
+
+module Pc = Authz_player_credential_event
+module Pcs = Authz_player_credential_state
+
+let first_player_credential =
+  id_of_string Authz_types.Player_credential_id.of_string "play-1"
+;;
+
+let first_player_name = id_of_string Authz_types.Player_name.of_string "minsu"
+
+let player_credential_record ~author event =
+  match Pc.to_body event with
+  | Error _ -> Alcotest.fail "fixture player credential body refused"
+  | Ok body -> record_by ~author K.Player_credential body
+;;
+
+let test_player_credentials_and_their_intents () =
+  let state = two_admins () in
+  let issued_event =
+    Pc.Issued
+      { credential_id = first_player_credential
+      ; player_name = first_player_name
+      ; secret_digest = digest_of Authz_credential_token.Player_credential.Digest.of_hex
+      ; expires_at_ms = at_ms + 60_000
+      }
+  in
+  let issued =
+    applied_change
+      "Admin issues a Player credential"
+      state
+      (player_credential_record ~author:(human user) issued_event)
+      None
+  in
+  let acts s ~now_ms =
+    match Pcs.find_active s.S.player_credentials first_player_credential ~now_ms with
+    | Ok (_ : Pcs.credential) -> "acts"
+    | Error Pcs.Ended -> "revoked"
+    | Error Pcs.Expired -> "expired"
+    | Error Pcs.Unknown -> "unknown"
+  in
+  Alcotest.(check string) "active before expiry" "acts" (acts issued ~now_ms:at_ms);
+  Alcotest.(check string) "expired at expiry" "expired" (acts issued ~now_ms:(at_ms + 60_000));
+  let revoked =
+    applied_change
+      "Admin revokes the Player credential"
+      issued
+      (player_credential_record
+         ~author:Authz_records.Author.Local_operator
+         (Pc.Revoked { credential_id = first_player_credential }))
+      (Some "revoke of player_credential:play-1")
+  in
+  Alcotest.(check string) "revoked" "revoked" (acts revoked ~now_ms:at_ms);
+  refused_as
+    "revoked twice"
+    revoked
+    (player_credential_record
+       ~author:(human user)
+       (Pc.Revoked { credential_id = first_player_credential }))
+    (S.Player_credential (Pcs.Already_revoked first_player_credential));
+  let bob_is_member =
+    applied_change
+      "revoke bob admin"
+      state
+      (admin_record ~by:user ~user_id:bob)
+      (Some "revoke of principal:human:user-2")
+  in
+  refused_as
+    "Member cannot issue a Player credential"
+    bob_is_member
+    (player_credential_record ~author:(human bob) issued_event)
+    (S.Player_credential (Pcs.Author_is_not_an_admin (Authz_types.Principal.Human bob)))
 ;;
 
 module Pg = Authz_purge_event
@@ -2802,6 +2901,10 @@ let () =
             "Service credentials and their intents"
             `Quick
             test_service_credentials_and_their_intents
+        ; Alcotest.test_case
+            "Player credentials and their intents"
+            `Quick
+            test_player_credentials_and_their_intents
         ] )
     ; ( "provider accounts"
       , [ Alcotest.test_case "linked by their owner" `Quick test_provider_accounts

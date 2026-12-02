@@ -10,6 +10,7 @@ module E = Authz_invite_event
 module Login = Authz_login
 module Z = Authz_zone
 module P = Authz_pat
+module Pc = Authz_player_credential
 module Sc = Authz_service_credential
 module T = Authz_credential_token
 
@@ -196,7 +197,12 @@ let pat_acts t token =
 let pat_of text =
   match T.read text with
   | T.Pat_token token -> token
-  | T.Service_credential_token _ | T.Pat_malformed | T.Service_credential_malformed | T.No_prefix ->
+  | T.Service_credential_token _
+  | T.Player_credential_token _
+  | T.Pat_malformed
+  | T.Service_credential_malformed
+  | T.Player_credential_malformed
+  | T.No_prefix ->
     Alcotest.failf "%S is not a PAT" text
 ;;
 
@@ -281,7 +287,12 @@ let a_service_credential_acts_until_it_is_revoked () =
     let wrong =
       match T.read ("msvc_cred-1." ^ String.make 64 '0') with
       | T.Service_credential_token token -> token
-      | T.Pat_token _ | T.Pat_malformed | T.Service_credential_malformed | T.No_prefix ->
+      | T.Pat_token _
+      | T.Player_credential_token _
+      | T.Pat_malformed
+      | T.Service_credential_malformed
+      | T.Player_credential_malformed
+      | T.No_prefix ->
         Alcotest.fail "the fixture is not a Service credential"
     in
     Alcotest.(check string)
@@ -336,6 +347,84 @@ let a_stopped_zone_lets_no_token_act () =
       (service_acts t credential))
 ;;
 
+let player_acts t token =
+  in_trusted t (fun trusted ->
+    match Pc.authenticate trusted ~now_ms:!(t.clock) token with
+    | Ok { Pc.player_name; credential_id; expires_at_ms } ->
+      Printf.sprintf
+        "acts as %s with %s until %d"
+        (Player_name.to_string player_name)
+        (Player_credential_id.to_string credential_id)
+        expires_at_ms
+    | Error refusal -> Pc.refusal_to_string refusal)
+;;
+
+let a_player_credential_acts_until_it_ends () =
+  with_installation (fun t ->
+    let player_name = get (Player_name.of_string "minsu") in
+    let expires_at_ms = start_ms + 60_000 in
+    let token =
+      match
+        Pc.issue
+          t.zone
+          ~author:(Author.Authenticated (Principal.Human t.admin))
+          ~player_name
+          ~expires_at_ms
+          ~draw:(drawing [ "play-1" ])
+      with
+      | Ok token -> token
+      | Error error -> Alcotest.failf "no player credential was issued: %s" (Pc.error_to_string error)
+    in
+    Alcotest.(check string)
+      "acts"
+      (Printf.sprintf "acts as minsu with play-1 until %d" expires_at_ms)
+      (player_acts t token);
+    let text = T.Player_credential.to_string token in
+    Alcotest.(check bool)
+      "the log holds no secret"
+      false
+      (contains ~sub:(secret_of text) (read_file t.log_path));
+    let wrong =
+      match T.read ("mplay_play-1." ^ String.make 64 '0') with
+      | T.Player_credential_token token -> token
+      | T.Pat_token _
+      | T.Service_credential_token _
+      | T.Pat_malformed
+      | T.Service_credential_malformed
+      | T.Player_credential_malformed
+      | T.No_prefix -> Alcotest.fail "the fixture is not a Player credential"
+    in
+    Alcotest.(check string)
+      "another secret"
+      (Pc.refusal_to_string Pc.Secret_differs)
+      (player_acts t wrong);
+    t.clock := expires_at_ms;
+    Alcotest.(check string) "at its expiry" (Pc.refusal_to_string Pc.Expired) (player_acts t token);
+    t.clock := start_ms;
+    let member_id = member t in
+    (match
+       Pc.issue
+         t.zone
+         ~author:(Author.Authenticated (Principal.Human member_id))
+         ~player_name
+         ~expires_at_ms
+         ~draw:(drawing [ "play-2" ])
+     with
+     | Error (Pc.Commit_failed (Z.Refused (Authz_state.Player_credential (Authz_player_credential_state.Author_is_not_an_admin _)))) -> ()
+     | Ok (_ : T.Player_credential.t) -> Alcotest.fail "a non-Admin Member issued a Player credential"
+     | Error error -> Alcotest.failf "unexpected refusal: %s" (Pc.error_to_string error));
+    (match Pc.revoke t.zone ~author:Author.Local_operator (T.Player_credential.id token) with
+     | Ok () -> ()
+     | Error error -> Alcotest.failf "revoke refused: %s" (Pc.error_to_string error));
+    Alcotest.(check string) "revoked" (Pc.refusal_to_string Pc.Ended) (player_acts t token);
+    Alcotest.(check bool)
+      "the revoke is an intent on the player credential"
+      true
+      (contains
+         ~sub:{|"event":"revoke","subject":{"type":"player_credential","id":"play-1"}|}
+         (read_file t.store_path)))
+;;
+
 let () =
   Alcotest.run
     "authz_credential_auth"
@@ -345,6 +434,10 @@ let () =
             "a Service credential acts until it is revoked"
             `Quick
             a_service_credential_acts_until_it_is_revoked
+        ; Alcotest.test_case
+            "a Player credential acts until it ends"
+            `Quick
+            a_player_credential_acts_until_it_ends
         ; Alcotest.test_case "a stopped zone" `Quick a_stopped_zone_lets_no_token_act
         ] )
     ]

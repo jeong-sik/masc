@@ -191,8 +191,10 @@ let issued (answer : R.answer) =
        Alcotest.(check string) "the token names its PAT" pat_id (Pat_id.to_string (Token.Pat.id token));
        pat_id, token
      | Token.Service_credential_token _
+     | Token.Player_credential_token _
      | Token.Pat_malformed
      | Token.Service_credential_malformed
+     | Token.Player_credential_malformed
      | Token.No_prefix -> Alcotest.failf "the token of %s is not a PAT token" pat_id)
   | _ -> Alcotest.failf "no PAT in %S" answer.body
 ;;

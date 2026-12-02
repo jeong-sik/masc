@@ -2762,7 +2762,13 @@ let test_track_a_scorecard_and_capabilities () =
        List.length fs = 6
        && (not (List.mem_assoc "account_mode" fs))
        && (match List.assoc_opt "auth_methods" fs with
-           | Some (`Assoc [ ("google", `Bool false); ("github", `Bool false); ("dev_token", `Bool true) ])
+           | Some
+               (`Assoc
+                   [ ("google", `Bool false)
+                   ; ("github", `Bool false)
+                   ; ("local_operator", `Bool false)
+                   ; ("dev_token", `Bool true)
+                   ])
              -> true
            | _ -> false)
      | _ -> false);
@@ -2779,7 +2785,13 @@ let test_track_a_scorecard_and_capabilities () =
      | `Assoc fs ->
        (not (List.mem_assoc "account_mode" fs))
        && (match List.assoc_opt "auth_methods" fs with
-           | Some (`Assoc [ ("google", `Bool false); ("github", `Bool false); ("dev_token", `Bool false) ])
+           | Some
+               (`Assoc
+                   [ ("google", `Bool false)
+                   ; ("github", `Bool false)
+                   ; ("local_operator", `Bool false)
+                   ; ("dev_token", `Bool false)
+                   ])
              -> true
            | _ -> false)
      | _ -> false);

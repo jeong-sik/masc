@@ -34,6 +34,7 @@ type t =
   ; memberships : membership User_map.t
   ; by_namespace : User_id.t Namespace_map.t
   ; admins : User_id.Set.t
+  ; players : User_id.Set.t
   ; granters : User_id.t User_map.t
   ; deleted : User_id.Set.t
   ; deleted_identities : unit Identity.Map.t
@@ -45,6 +46,7 @@ let empty =
   ; memberships = User_map.empty
   ; by_namespace = Namespace_map.empty
   ; admins = User_id.Set.empty
+  ; players = User_id.Set.empty
   ; granters = User_map.empty
   ; deleted = User_id.Set.empty
   ; deleted_identities = Identity.Map.empty
@@ -69,6 +71,8 @@ let is_active t user_id =
 
 let has_admin_assignment t user_id = User_id.Set.mem user_id t.admins
 let is_admin t user_id = has_admin_assignment t user_id && is_active t user_id
+let has_player_assignment t user_id = User_id.Set.mem user_id t.players
+let is_player t user_id = has_player_assignment t user_id && is_active t user_id
 
 (* Design 5.1-5: an installation with Admins keeps one that acts. An Admin that
    is held writes nothing (design 8.3), so it does not act. *)
@@ -180,10 +184,11 @@ let admit
          Error (Workspace_differs { given; workspace_id })
        | false, None, Some holder -> Error (Namespace_taken { namespace; user_id = holder })
        | false, None, None ->
-         let admins =
+         let admins, players =
            match role with
-           | Authz_invite_event.Admin -> User_id.Set.add user_id t.admins
-           | Authz_invite_event.Member -> t.admins
+           | Authz_invite_event.Admin -> User_id.Set.add user_id t.admins, t.players
+           | Authz_invite_event.Player -> t.admins, User_id.Set.add user_id t.players
+           | Authz_invite_event.Member -> t.admins, t.players
          in
          let principals =
            { by_id = User_map.add user_id { identity; status = Active } t.by_id
@@ -195,6 +200,7 @@ let admit
                  t.memberships
            ; by_namespace = Namespace_map.add namespace user_id t.by_namespace
            ; admins
+           ; players
            ; granters = t.granters
            ; deleted = t.deleted
            ; deleted_identities = t.deleted_identities
@@ -243,6 +249,7 @@ type grant_refusal =
   | No_principal_to_grant of User_id.t
   | Grantee_held of User_id.t
   | Grantee_disabled of User_id.t
+  | Grantee_is_player of User_id.t
   | Already_an_admin of User_id.t
 
 let grant_refusal_to_string = function
@@ -255,6 +262,8 @@ let grant_refusal_to_string = function
       (User_id.to_string user_id)
   | Grantee_disabled user_id ->
     Printf.sprintf "%s is disabled, so it is given no Admin assignment" (User_id.to_string user_id)
+  | Grantee_is_player user_id ->
+    Printf.sprintf "%s is a Player guest, so it is given no Admin assignment" (User_id.to_string user_id)
   | Already_an_admin user_id -> Printf.sprintf "%s has an Admin assignment already" (User_id.to_string user_id)
 ;;
 
@@ -270,7 +279,9 @@ let grant_admin t ~author ~held ~user_id =
          match status with
          | Disabled -> Error (Grantee_disabled user_id)
          | Active ->
-           if User_id.Set.mem user_id t.admins
+           if User_id.Set.mem user_id t.players
+           then Error (Grantee_is_player user_id)
+           else if User_id.Set.mem user_id t.admins
            then Error (Already_an_admin user_id)
            else
              Ok
@@ -347,6 +358,7 @@ let apply_event t ~author ~held (event : Authz_principal_event.t) =
         ; by_identity = Identity.Map.remove identity t.by_identity
         ; memberships = User_map.remove user_id t.memberships
         ; admins = User_id.Set.remove user_id t.admins
+        ; players = User_id.Set.remove user_id t.players
         ; granters = User_map.remove user_id t.granters
         ; deleted = User_id.Set.add user_id t.deleted
         ; deleted_identities = Identity.Map.add identity () t.deleted_identities

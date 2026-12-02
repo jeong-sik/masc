@@ -46,6 +46,14 @@ val assign
   -> runtime_id:Authz_types.Runtime_id.t
   -> (unit, error) result
 
+(** Registers [engine_name] as an operator Keeper (D3). [author] must be
+    [Author.Local_operator] or an active Admin [Human]. *)
+val register_operator
+  :  Authz_zone.t
+  -> author:Authz_records.Author.t
+  -> Authz_types.Engine_name.t
+  -> (unit, error) result
+
 (** The Keepers the person owns, in the order of their ids. *)
 val owned
   :  Authz_state.t

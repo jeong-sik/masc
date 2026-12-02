@@ -268,6 +268,8 @@ let state_refusal : S.refusal -> state_refusal = function
   | S.Session _
   | S.Service_credential_unreadable _
   | S.Service_credential _
+  | S.Player_credential_unreadable _
+  | S.Player_credential _
   | S.Runtime_unreadable _
   | S.Runtime _
   | S.Keeper_unreadable _

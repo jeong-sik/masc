@@ -169,7 +169,7 @@ let an_activation_writes_the_bootstrap_and_one_admin_invitation () =
            true
            (match found.Authz_invite_state.role with
             | E.Admin -> true
-            | E.Member -> false);
+            | E.Member | E.Player -> false);
          Alcotest.(check bool)
            "open"
            true
@@ -312,6 +312,378 @@ let nothing_is_written_after_off () =
     Alcotest.(check string) "the store is as it was" store (read_file dirs.store))
 ;;
 
+let engine_name_exn name =
+  match Authz_types.Engine_name.of_string name with
+  | Ok value -> value
+  | Error err -> Alcotest.failf "bad engine name %S: %s" name (Authz_id.error_to_string err)
+;;
+
+let auto_error_name : A.auto_bootstrap_error -> string = function
+  | A.Auto_already_active -> "Auto_already_active"
+  | A.Auto_turned_off -> "Auto_turned_off"
+  | A.Auto_refused _ -> "Auto_refused"
+  | A.Auto_default_store_invalid _ -> "Auto_default_store_invalid"
+  | A.Auto_workspace_id_not_built _ -> "Auto_workspace_id_not_built"
+  | A.Auto_bootstrap_failed (Authz_bootstrap.External_store_path_invalid { problem = Authz_bootstrap.Inside_base_path; _ }) ->
+    "Inside_base_path"
+  | A.Auto_bootstrap_failed _ -> "Auto_bootstrap_failed"
+  | A.Auto_bootstrap_partial { step; _ } ->
+    "Auto_bootstrap_partial:" ^ A.auto_bootstrap_step_to_string step
+;;
+
+let check_auto_refused label expected result =
+  match result with
+  | Ok (_ : A.auto_bootstrapped) -> Alcotest.failf "%s: auto_bootstrap succeeded" label
+  | Error error -> Alcotest.(check string) label expected (auto_error_name error)
+;;
+
+let auto_bootstrap_bootstraps_fresh_workspace_with_local_operator () =
+  with_dirs (fun dirs ->
+    let keepers = [ engine_name_exn "sangsu"; engine_name_exn "ani"; engine_name_exn "sangsu" ] in
+    match
+      A.auto_bootstrap
+        ~base_path:dirs.base
+        ~config_dir:(Some dirs.config)
+        ~external_store:None
+        ~operator_keepers:keepers
+        ~anonymous_mutations:false
+        ~now_ms
+    with
+    | Error error ->
+      Alcotest.failf "auto_bootstrap refused: %s" (A.auto_bootstrap_error_to_string error)
+    | Ok result ->
+      Alcotest.(check (list string))
+        "deduplicated operator keepers enrolled"
+        [ "ani"; "sangsu" ]
+        (List.map Authz_types.Engine_name.to_string result.A.operator_keepers);
+      let key_perm = (Unix.stat result.A.key_path).Unix.st_perm land 0o777 in
+      let sess_perm = (Unix.stat result.A.session_path).Unix.st_perm land 0o777 in
+      Alcotest.(check int) "key file is 0600" 0o600 key_perm;
+      Alcotest.(check int) "session file is 0600" 0o600 sess_perm;
+      let key = String.trim (read_file result.A.key_path) in
+      Alcotest.(check bool) "key is 64 lowercase hex" true (Authz_local_operator.is_valid_key key);
+      (match Authz_local_operator.verify_key ~base_path:dirs.base key with
+       | Ok () -> ()
+       | Error err -> Alcotest.failf "key did not verify: %s" (Authz_local_operator.verify_error_to_string err));
+      Alcotest.(check bool)
+        "key secret is not written to authz log"
+        false
+        (contains ~sub:key (read_file (log_path dirs)));
+      let cookie =
+        match Authz_local_operator.read_session ~base_path:dirs.base with
+        | Ok cookie -> cookie
+        | Error err ->
+          Alcotest.failf "session file unreadable: %s" (Authz_local_operator.session_read_error_to_string err)
+      in
+      (match Z.open_at_start ~now_ms ~log_path:(log_path dirs) ~store_path:result.A.external_store with
+       | Error err -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string err)
+       | Ok zone ->
+         (match Z.read zone with
+          | Error err -> Alcotest.failf "zone uncertain: %s" (Z.uncertain_to_string err)
+          | Ok trusted ->
+            let state = (trusted :> Z.snapshot).Z.state in
+            Alcotest.(check bool)
+              "Local_operator is active Admin"
+              true
+              (Authz_principal_state.is_admin state.Authz_state.principals result.A.user_id);
+            Alcotest.(check (option string))
+              "Local_operator identity bound"
+              (Some (Authz_types.User_id.to_string result.A.user_id))
+              (Option.map
+                 Authz_types.User_id.to_string
+                 (Authz_principal_state.find_identity
+                    state.Authz_state.principals
+                    Authz_external_identity.local_operator));
+            Alcotest.(check bool)
+              "operator keepers registered"
+              true
+              (Authz_keeper_state.engine_owner state.Authz_state.keepers "sangsu"
+               = Some Authz_keeper_state.Operator
+               && Authz_keeper_state.engine_owner state.Authz_state.keepers "ani"
+                  = Some Authz_keeper_state.Operator);
+            (match Authz_browser_session.authenticate trusted ~now_ms:at_ms cookie with
+             | Ok { Authz_browser_session.user_id; _ } ->
+               Alcotest.(check bool)
+                 "session belongs to Local_operator"
+                 true
+                 (Authz_types.User_id.equal user_id result.A.user_id)
+             | Error refusal ->
+               Alcotest.failf
+                 "session refused: %s"
+                 (Authz_browser_session.refusal_to_string refusal))));
+      check_auto_refused
+        "second auto_bootstrap is refused as already active"
+        "Auto_already_active"
+        (A.auto_bootstrap
+           ~base_path:dirs.base
+           ~config_dir:(Some dirs.config)
+           ~external_store:None
+           ~operator_keepers:[]
+           ~anonymous_mutations:false
+           ~now_ms))
+;;
+
+let must show = function
+  | Ok value -> value
+  | Error error -> Alcotest.fail (show error)
+;;
+
+let current_installation dirs =
+  match
+    Authz_boot_mode_read.boot
+      ~base_path:dirs.base
+      ~config_dir:(Some dirs.config)
+      ~anonymous_mutations:false
+  with
+  | Ok (Authz_boot_mode_read.Multi_account booted) -> booted
+  | Ok (Authz_boot_mode_read.Single_user _) | Error _ ->
+    Alcotest.fail "expected the committed installation"
+;;
+
+let credential_write_retry () =
+  with_dirs (fun dirs ->
+    let local_key = Authz_local_operator.key_path ~base_path:dirs.base in
+    Fs_compat.mkdir_p (Filename.dirname local_key);
+    Unix.chmod (Filename.dirname local_key) 0o700;
+    Unix.mkdir local_key 0o700;
+    let start () =
+      A.auto_bootstrap
+        ~base_path:dirs.base
+        ~config_dir:(Some dirs.config)
+        ~external_store:None
+        ~operator_keepers:[]
+        ~anonymous_mutations:false
+        ~now_ms
+    in
+    check_auto_refused
+      "credential write is refused"
+      "Auto_bootstrap_partial:write_local_operator_key"
+      (start ());
+    Unix.rmdir local_key;
+    let result = must A.auto_bootstrap_error_to_string (start ()) in
+    Alcotest.(check bool)
+      "ordinary retry creates the initial credential"
+      true
+      (Sys.file_exists result.session_path))
+;;
+
+let with_pending_initial_invite dirs f =
+  ask_for_multi_account dirs;
+  let base_path = dirs.base in
+  let lifetime = 86_400_000 in
+  let module Plan = Authz_initial_operator in
+  let p, key, cookie =
+    must
+      Fun.id
+      (Plan.create ~expires:(at_ms + lifetime) ~keepers:[ engine_name_exn "ani" ])
+  in
+  let workspace_id = must Fun.id (Plan.workspace_id p) in
+  let local = must Authz_local_operator.write_error_to_string in
+  ignore (local (Authz_local_operator.write_key ~base_path key) : string);
+  ignore (local (Authz_local_operator.write_session ~base_path cookie) : string);
+  must
+    Authz_local_operator.write_error_to_string
+    (Authz_local_operator.write_initial_setup ~base_path (Plan.encode p));
+  ignore
+    (must
+       Authz_bootstrap.error_to_string
+       (Authz_bootstrap.fresh_bootstrap
+          { base_path
+          ; config_dir = Some dirs.config
+          ; external_store = dirs.store
+          ; workspace_id
+          ; now_ms
+          })
+     : Authz_bootstrap.completed);
+  let open_zone now_ms =
+    must
+      Z.open_error_to_string
+      (Z.open_at_start ~now_ms ~log_path:(log_path dirs) ~store_path:dirs.store)
+  in
+  let records = must Fun.id (Plan.records p) in
+  let initial = List.nth records 1 in
+  ignore (must Z.error_detail (Z.commit (open_zone now_ms) initial) : Z.committed);
+  f ~base_path ~lifetime ~plan:p ~cookie ~open_zone ~initial
+;;
+
+let revoked_or_missing_initial_credential () =
+  with_dirs (fun dirs ->
+    with_pending_initial_invite
+      dirs
+      (fun ~base_path ~lifetime:_ ~plan:_ ~cookie:_ ~open_zone ~initial ->
+         let booted = current_installation dirs in
+         let key_path = Authz_local_operator.key_path ~base_path in
+         let key = String.trim (read_file key_path) in
+         Sys.remove key_path;
+         let before = read_file (log_path dirs) in
+         Alcotest.(check bool)
+           "no recovery from a missing key"
+           true
+           (Result.is_error (A.resume_initial_operator ~booted ~now_ms));
+         Alcotest.(check string) "no grant appended" before (read_file (log_path dirs));
+         ignore
+           (must
+              Authz_local_operator.write_error_to_string
+              (Authz_local_operator.write_key ~base_path key)
+            : string);
+         let invite =
+           must
+             Authz_invite_event.error_to_string
+             (Authz_invite_event.of_body initial.Z.body)
+         in
+         let body =
+           must
+             Authz_body.error_to_string
+             (Authz_invite_event.to_body
+                (Revoked { invite_id = Authz_invite_event.invite_id invite }))
+         in
+         ignore
+           (must
+              Z.error_detail
+              (Z.commit
+                 (open_zone now_ms)
+                 { author = Local_operator; kind = Invite; body })
+            : Z.committed);
+         let before = read_file (log_path dirs) in
+         Alcotest.(check bool)
+           "no recovery from a revoked enrollment"
+           true
+           (Result.is_error (A.resume_initial_operator ~booted ~now_ms));
+         Alcotest.(check string)
+           "no replacement after revocation"
+           before
+           (read_file (log_path dirs))))
+;;
+
+let resume_initial_admission () =
+  with_dirs (fun dirs ->
+    with_pending_initial_invite
+      dirs
+      (fun ~base_path ~lifetime ~plan:p ~cookie ~open_zone ~initial:_ ->
+         let module Plan = Authz_initial_operator in
+         let later () = at_ms + (2 * lifetime) in
+         let booted = current_installation dirs in
+         must Fun.id (A.resume_initial_operator ~booted ~now_ms:later);
+         let zone = open_zone later in
+         let snapshot = must (fun _ -> "zone uncertain") (Z.read zone) in
+         let auth =
+           must
+             Authz_browser_session.refusal_to_string
+             (Authz_browser_session.authenticate snapshot ~now_ms:(later ()) cookie)
+         in
+         Alcotest.(check bool)
+           "original credential acts as the planned operator"
+           true
+           (Authz_types.User_id.equal (Plan.user_id p) auth.user_id);
+         Alcotest.(check bool)
+           "the existing principal has the admin role"
+           true
+           (Authz_principal_state.is_admin
+              (snapshot :> Z.snapshot).state.principals
+              (Plan.user_id p));
+         Alcotest.(check bool)
+           "operator keeper is registered"
+           true
+           (Authz_keeper_state.engine_owner (snapshot :> Z.snapshot).state.keepers "ani"
+            = Some Authz_keeper_state.Operator);
+         let original_key = read_file (Authz_local_operator.key_path ~base_path) in
+         must
+           Authz_browser_session.error_to_string
+           (Authz_browser_session.sign_out
+              zone
+              ~user_id:(Plan.user_id p)
+              (Authz_browser_session.Cookie.session_id cookie));
+         let revoked_log = read_file (log_path dirs) in
+         must
+           Authz_local_operator.write_error_to_string
+           (Authz_local_operator.write_initial_setup ~base_path (Plan.encode p));
+         must Fun.id (A.resume_initial_operator ~booted ~now_ms:later);
+         Alcotest.(check string)
+           "a stale plan preserves signout"
+           revoked_log
+           (read_file (log_path dirs));
+         Alcotest.(check string)
+           "operator key did not rotate"
+           original_key
+           (read_file (Authz_local_operator.key_path ~base_path))))
+;;
+
+let manual_activation_does_not_adopt_initial_plan () =
+  with_dirs (fun dirs ->
+    ask_for_multi_account dirs;
+    ignore (activated_exn dirs : A.activated);
+    let prior = read_file (log_path dirs) in
+    let p, _, _ =
+      must Fun.id (Authz_initial_operator.create ~expires:(at_ms + 86400000) ~keepers:[])
+    in
+    must
+      Authz_local_operator.write_error_to_string
+      (Authz_local_operator.write_initial_setup
+         ~base_path:dirs.base
+         (Authz_initial_operator.encode p));
+    Alcotest.(check bool)
+      "manual activation cannot adopt unrelated plan"
+      true
+      (Result.is_error
+         (A.resume_initial_operator ~booted:(current_installation dirs) ~now_ms));
+    Alcotest.(check string) "manual history unchanged" prior (read_file (log_path dirs)))
+;;
+
+let auto_bootstrap_fails_closed_when_store_inside_base_path_or_not_fresh () =
+  with_dirs (fun dirs ->
+    let nested_config = Filename.concat dirs.base ".config/masc" in
+    check_auto_refused
+      "base_path containing config_dir (e.g. $HOME) fails closed"
+      "Inside_base_path"
+      (A.auto_bootstrap
+         ~base_path:dirs.base
+         ~config_dir:(Some nested_config)
+         ~external_store:None
+         ~operator_keepers:[]
+         ~anonymous_mutations:false
+         ~now_ms);
+    Alcotest.(check bool) "no log written" false (Sys.file_exists (log_path dirs));
+    check_auto_refused
+      "anonymous_mutations refused"
+      "Auto_refused"
+      (A.auto_bootstrap
+         ~base_path:dirs.base
+         ~config_dir:(Some dirs.config)
+         ~external_store:None
+         ~operator_keepers:[]
+         ~anonymous_mutations:true
+         ~now_ms);
+    (* After activation + log deletion, store still holds history -> Rewound_before_bootstrap *)
+    ask_for_multi_account dirs;
+    let (_ : A.activated) = activated_exn dirs in
+    Sys.remove (log_path dirs);
+    check_auto_refused
+      "missing log with populated external store fails closed"
+      "Auto_refused"
+      (A.auto_bootstrap
+         ~base_path:dirs.base
+         ~config_dir:(Some dirs.config)
+         ~external_store:None
+         ~operator_keepers:[]
+         ~anonymous_mutations:false
+         ~now_ms);
+    (* P1 symlink check: a symlink at <base_path>/.masc/auth pointing to a same-UID
+       directory must be rejected by both write_key and verify_key. *)
+    let alt_base = Filename.concat (Filename.dirname dirs.base) "alt-symlink-base" in
+    let alt_target = Filename.concat (Filename.dirname dirs.base) "alt-symlink-target" in
+    Unix.mkdir alt_base 0o700;
+    Unix.mkdir alt_target 0o700;
+    Unix.mkdir (Filename.concat alt_base ".masc") 0o700;
+    Unix.symlink alt_target (Filename.concat (Filename.concat alt_base ".masc") "auth");
+    let candidate_key = Authz_local_operator.draw_key () in
+    (match Authz_local_operator.write_key ~base_path:alt_base candidate_key with
+     | Error (Authz_local_operator.Directory_unusable _) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "write_key followed a symlink at .masc/auth");
+    (match Authz_local_operator.verify_key ~base_path:alt_base candidate_key with
+     | Error (Authz_local_operator.Key_unreadable _) -> ()
+     | Ok () | Error _ -> Alcotest.fail "verify_key followed a symlink at .masc/auth"))
+;;
+
 let () =
   Alcotest.run
     "authz_activation"
@@ -320,6 +692,18 @@ let () =
             "the bootstrap and one Admin invitation"
             `Quick
             an_activation_writes_the_bootstrap_and_one_admin_invitation
+        ; Alcotest.test_case
+            "auto_bootstrap provisions Local_operator, keepers, and 0600 files"
+            `Quick
+            auto_bootstrap_bootstraps_fresh_workspace_with_local_operator
+        ; Alcotest.test_case "retry a failed first credential write" `Quick credential_write_retry
+        ; Alcotest.test_case "resume the enrolled operator after the initial invite deadline" `Quick resume_initial_admission
+        ; Alcotest.test_case "missing credential or revoked enrollment cannot grant" `Quick revoked_or_missing_initial_credential
+        ; Alcotest.test_case "manual activation cannot adopt an initial plan" `Quick manual_activation_does_not_adopt_initial_plan
+        ; Alcotest.test_case
+            "auto_bootstrap fails closed on $HOME / non-fresh workspaces"
+            `Quick
+            auto_bootstrap_fails_closed_when_store_inside_base_path_or_not_fresh
         ] )
     ; ( "refusals"
       , [ Alcotest.test_case

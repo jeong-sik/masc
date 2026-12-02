@@ -9,6 +9,7 @@ type binding =
   | Session of Session_id.t
   | Pat of Pat_id.t
   | Service_credential of Service_credential_id.t
+  | Player_credential of Player_credential_id.t
 
 type authenticated =
   { principal : Principal.t
@@ -32,6 +33,7 @@ type reason =
   | Session_refused of Authz_browser_request.refusal
   | Pat_refused of Authz_pat.refusal
   | Service_credential_refused of Authz_service_credential.refusal
+  | Player_credential_refused of Authz_player_credential.refusal
   | Permission_denied of Masc_domain.permission
   | Pat_admin_permission of Masc_domain.permission
   | Pat_scope_lacks of
@@ -41,8 +43,10 @@ type reason =
   | Unregistered_tool of string
   | Not_served_in_multi_account of Route_access.self_authenticated_reason
   | Service_owns_no_provider of Service_id.t
+  | Player_owns_no_provider
   | Pat_scope_lacks_own_provider
   | Service_owns_no_keeper of Service_id.t
+  | Player_owns_no_keeper
   | Pat_scope_lacks_own_keeper
 
 let is_unauthenticated = function
@@ -53,7 +57,8 @@ let is_unauthenticated = function
   | Legacy_credential_forbidden
   | Mcp_oauth_token_not_bound
   | Pat_refused _
-  | Service_credential_refused _ -> true
+  | Service_credential_refused _
+  | Player_credential_refused _ -> true
   | Session_refused refusal -> Authz_browser_request.is_unauthenticated refusal
   | Permission_denied _
   | Pat_admin_permission _
@@ -61,8 +66,10 @@ let is_unauthenticated = function
   | Unregistered_tool _
   | Not_served_in_multi_account _
   | Service_owns_no_provider _
+  | Player_owns_no_provider
   | Pat_scope_lacks_own_provider
   | Service_owns_no_keeper _
+  | Player_owns_no_keeper
   | Pat_scope_lacks_own_keeper -> false
 ;;
 
@@ -87,6 +94,7 @@ let reason_to_string = function
   | Session_refused refusal -> Authz_browser_request.refusal_to_string refusal
   | Pat_refused refusal -> Authz_pat.refusal_to_string refusal
   | Service_credential_refused refusal -> Authz_service_credential.refusal_to_string refusal
+  | Player_credential_refused refusal -> Authz_player_credential.refusal_to_string refusal
   | Permission_denied permission ->
     "the principal does not hold " ^ Masc_domain.permission_to_string permission
   | Pat_admin_permission permission ->
@@ -103,12 +111,14 @@ let reason_to_string = function
     Printf.sprintf
       "the service %s manages no provider account: a person links their own"
       (Service_id.to_string service_id)
+  | Player_owns_no_provider -> "a Player guest cannot manage provider accounts"
   | Pat_scope_lacks_own_provider ->
     "the scope of the PAT does not allow " ^ Effect.to_string Effect.Manage_own_provider
   | Service_owns_no_keeper service_id ->
     Printf.sprintf
       "the service %s manages no Keeper: a person makes their own"
       (Service_id.to_string service_id)
+  | Player_owns_no_keeper -> "a Player guest cannot manage Keepers"
   | Pat_scope_lacks_own_keeper ->
     "the scope of the PAT does not allow " ^ Effect.to_string Effect.Manage_own_keeper
 ;;
@@ -165,6 +175,8 @@ let role_of state = function
   | Principal.Human user_id ->
     if Authz_principal_state.is_admin state.Authz_state.principals user_id
     then Masc_domain.Admin
+    else if Authz_principal_state.is_player state.Authz_state.principals user_id
+    then Masc_domain.Player
     else Masc_domain.Worker
   | Principal.Service _ -> Masc_domain.Worker
 ;;
@@ -226,6 +238,21 @@ let authenticate trusted ~now_ms request : (authenticated option, reason) result
                (Principal.Service service_id)
                (Service_credential credential_id)
                Pat_binding.Not_pat)))
+  | Presentation.Player_credential token ->
+    (match Authz_player_credential.authenticate trusted ~now_ms token with
+     | Error refusal -> Error (Player_credential_refused refusal)
+     | Ok { Authz_player_credential.player_name; credential_id; expires_at_ms = _ } ->
+       (match Service_id.of_string (Player_name.to_string player_name) with
+        | Ok service_id ->
+          Ok
+            (Some
+               { principal = Principal.Service service_id
+               ; binding = Player_credential credential_id
+               ; pat_binding = Pat_binding.Not_pat
+               ; role = Masc_domain.Player
+               })
+        | Error (_ : Authz_id.error) ->
+          Error (Player_credential_refused Authz_player_credential.Unknown)))
   | Presentation.Mcp_oauth_token -> Error Mcp_oauth_token_not_bound
   | Presentation.Legacy_bearer -> Error Legacy_credential_forbidden
   | Presentation.Query_credential -> Error Query_credential
@@ -267,12 +294,20 @@ let holds (who : authenticated) permission =
 (* Every active person manages what is their own, whatever their role: the
    account they link (design 5.4-5) and the Keeper they make (design 4.3).
    An Admin links none and makes none for another (design 4.2). *)
-let owns ~effect_ ~service_refused ~scope_lacks (who : authenticated) =
-  match who.principal, who.pat_binding with
-  | Principal.Service service_id, (Pat_binding.Not_pat | Pat_binding.Pat _) ->
-    Error (service_refused service_id)
-  | Principal.Human _, Pat_binding.Not_pat -> Ok (Authenticated who)
-  | Principal.Human _, Pat_binding.Pat { Pat_scope.scope; expires_at = _ } ->
+let owns ~effect_ ~service_refused ~player_refused ~scope_lacks (who : authenticated) =
+  match who.principal, who.role, who.pat_binding with
+  | ( (Principal.Human _ | Principal.Service _)
+    , Masc_domain.Player
+    , (Pat_binding.Not_pat | Pat_binding.Pat _) ) -> Error player_refused
+  | ( Principal.Service service_id
+    , (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Reader)
+    , (Pat_binding.Not_pat | Pat_binding.Pat _) ) -> Error (service_refused service_id)
+  | ( Principal.Human _
+    , (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Reader)
+    , Pat_binding.Not_pat ) -> Ok (Authenticated who)
+  | ( Principal.Human _
+    , (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Reader)
+    , Pat_binding.Pat { Pat_scope.scope; expires_at = _ } ) ->
     if Effect_scope.mem effect_ scope.Authorization_scope.allowed_effects
     then Ok (Authenticated who)
     else Error scope_lacks
@@ -282,6 +317,7 @@ let owns_provider =
   owns
     ~effect_:Effect.Manage_own_provider
     ~service_refused:(fun service_id -> Service_owns_no_provider service_id)
+    ~player_refused:Player_owns_no_provider
     ~scope_lacks:Pat_scope_lacks_own_provider
 ;;
 
@@ -289,6 +325,7 @@ let owns_keeper =
   owns
     ~effect_:Effect.Manage_own_keeper
     ~service_refused:(fun service_id -> Service_owns_no_keeper service_id)
+    ~player_refused:Player_owns_no_keeper
     ~scope_lacks:Pat_scope_lacks_own_keeper
 ;;
 

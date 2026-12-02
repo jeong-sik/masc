@@ -107,11 +107,20 @@ module Service_credential = Make (struct
     let digest_label = "masc-authz-service-credential-secret-v1\n"
   end)
 
+module Player_credential = Make (struct
+    module Id = Authz_types.Player_credential_id
+
+    let prefix = "mplay_"
+    let digest_label = "masc-authz-player-credential-secret-v1\n"
+  end)
+
 type reading =
   | Pat_token of Pat.t
   | Service_credential_token of Service_credential.t
+  | Player_credential_token of Player_credential.t
   | Pat_malformed
   | Service_credential_malformed
+  | Player_credential_malformed
   | No_prefix
 
 let after ~prefix text =
@@ -129,5 +138,10 @@ let read text =
     match Service_credential.of_string (after ~prefix:Service_credential.prefix text) with
     | Some token -> Service_credential_token token
     | None -> Service_credential_malformed)
+  else if String.starts_with ~prefix:Player_credential.prefix text
+  then (
+    match Player_credential.of_string (after ~prefix:Player_credential.prefix text) with
+    | Some token -> Player_credential_token token
+    | None -> Player_credential_malformed)
   else No_prefix
 ;;

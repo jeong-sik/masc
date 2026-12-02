@@ -240,6 +240,7 @@ let a_request_that_is_refused () =
       (fun (label, body) -> check label (A.register t.routes (request admin) ~body) 400)
       [ "not JSON", "{"
       ; "another provider", {|{"provider":"gitlab","id":1}|}
+      ; "local_operator is OCaml-only", {|{"provider":"local_operator"}|}
       ; "another member", {|{"provider":"github","user_id":1,"login":"someone"}|}
       ; "a user id that is not one", {|{"provider":"github","user_id":0}|}
       ; "an empty sub", {|{"provider":"google","sub":""}|}

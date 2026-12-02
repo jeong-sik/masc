@@ -59,6 +59,7 @@ type t = private
   ; sessions : Authz_session_state.t  (** Plan C3. *)
   ; pats : Authz_pat_state.t  (** Plan C4. *)
   ; service_credentials : Authz_service_credential_state.t  (** Plan C4. *)
+  ; player_credentials : Authz_player_credential_state.t  (** D2. *)
   ; provider_accounts : Authz_provider_account_state.t  (** Plan D1-1. *)
   ; runtimes : Authz_runtime_state.t  (** Plan D1. *)
   ; keepers : Authz_keeper_state.t  (** Plan D1-5. *)
@@ -222,6 +223,8 @@ type refusal =
   | Pat of Authz_pat_state.refusal
   | Service_credential_unreadable of Authz_service_credential_event.error
   | Service_credential of Authz_service_credential_state.refusal
+  | Player_credential_unreadable of Authz_player_credential_event.error
+  | Player_credential of Authz_player_credential_state.refusal
   | Provider_account_unreadable of Authz_provider_account_event.error
   | Provider_account of Authz_provider_account_state.refusal
   | Runtime_unreadable of Authz_runtime_event.error

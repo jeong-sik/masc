@@ -14,6 +14,7 @@ let reads_as () =
     [ "nothing", none, "no credential"
     ; "a PAT", bearer ("mpat_pat-1." ^ secret), "a scoped PAT"
     ; "a Service credential", bearer ("msvc_cred-1." ^ secret), "a Service credential"
+    ; "a Player credential", bearer ("mplay_play-1." ^ secret), "a Player credential"
     ; "the scheme in any case", { none with P.authorization = [ "bEARER mpat_pat-1." ^ secret ] }, "a scoped PAT"
     ; "blanks around the token", { none with P.authorization = [ "Bearer  mpat_pat-1." ^ secret ^ " " ] }, "a scoped PAT"
     ; "an OAuth access token", bearer ("mat_" ^ secret), "an MCP OAuth token"
@@ -27,6 +28,7 @@ let reads_as () =
     ; "a query credential", { none with P.query_credential = true }, "a query credential"
     ; "a broken PAT", bearer "mpat_pat-1.short", P.unreadable_to_string P.Malformed_pat
     ; "a broken Service credential", bearer "msvc_", P.unreadable_to_string P.Malformed_service_credential
+    ; "a broken Player credential", bearer "mplay_", P.unreadable_to_string P.Malformed_player_credential
     ; "Basic", { none with P.authorization = [ "Basic dXNlcjpwdw==" ] }, P.unreadable_to_string P.Not_a_bearer
     ; "Bearer and no token", { none with P.authorization = [ "Bearer   " ] }, P.unreadable_to_string P.Not_a_bearer
     ; "a bad cookie", { none with P.session_cookies = [ "session-1" ] }, P.unreadable_to_string P.Not_a_session_cookie

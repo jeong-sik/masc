@@ -120,11 +120,20 @@ val serialized_origin_matches_authority :
 (** Exact scheme/normalized-host/effective-port equality against the admitted
     request context.  Loopback aliases are deliberately not collapsed. *)
 
-val with_current : authority -> (unit -> 'a) -> 'a
-(** Bind an admitted authority to the current Eio request fiber. *)
+val is_loopback_sockaddr : Eio.Net.Sockaddr.stream -> bool
+(** Whether a connected peer socket address is loopback ([127.0.0.0/8], [::1],
+    IPv4-mapped loopback [::ffff:127.0.0.0/8], or a local Unix domain socket). *)
+
+val with_current : ?peer_is_loopback:bool -> authority -> (unit -> 'a) -> 'a
+(** Bind an admitted authority (and optional loopback-peer flag) to the current
+    Eio request fiber. *)
 
 val current : unit -> authority option
 val current_exn : unit -> authority
 (** Return the request-fiber authority or raise
     {!Unbound_request_authority}.  There is intentionally no raw-header or
     configured-host fallback. *)
+
+val current_peer_is_loopback : unit -> bool
+(** Whether the current request fiber was admitted from a loopback peer socket.
+    Fails closed ([false]) when unbound. *)

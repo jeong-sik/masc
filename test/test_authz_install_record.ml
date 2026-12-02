@@ -551,6 +551,31 @@ let error_texts_name_the_file () =
      | Ok _ -> Alcotest.fail "a record in a directory others can write was read"))
 ;;
 
+let default_external_store_path_stays_under_config_dir () =
+  with_dirs (fun dirs ->
+    let other_base = Filename.concat dirs.root "other-base" in
+    Unix.mkdir other_base 0o700;
+    let first_rec = record_of (locate_in dirs ~base_path:dirs.base) in
+    let second_rec = record_of (locate_in dirs ~base_path:other_base) in
+    let path_of record =
+      match I.default_external_store_path record with
+      | Ok store -> (store : I.Store_path.t :> string)
+      | Error problem -> Alcotest.failf "default store path rejected: %s" (describe_problem problem)
+    in
+    let first = path_of first_rec in
+    let second = path_of second_rec in
+    Alcotest.(check string) "deterministic for the same base_path" first (path_of first_rec);
+    Alcotest.(check bool) "distinct per base_path" false (String.equal first second);
+    let base_name = Filename.basename first in
+    Alcotest.(check bool) "starts with authz-hw-" true (String.starts_with ~prefix:"authz-hw-" base_name);
+    Alcotest.(check bool) "ends with .jsonl" true (String.ends_with ~suffix:".jsonl" base_name);
+    Alcotest.(check int)
+      "16-hex hash in filename"
+      (String.length "authz-hw-" + 16 + String.length ".jsonl")
+      (String.length base_name);
+    Alcotest.(check string) "lives under authz-stores" "authz-stores" (Filename.basename (Filename.dirname first)))
+;;
+
 let () =
   Alcotest.run
     "authz_install_record"
@@ -561,6 +586,7 @@ let () =
         ; Alcotest.test_case "two base paths" `Quick two_base_paths_have_two_records
         ; Alcotest.test_case "same directory name" `Quick same_directory_name_under_two_parents
         ; Alcotest.test_case "relative config directory" `Quick relative_config_dir_is_refused
+        ; Alcotest.test_case "default external store path" `Quick default_external_store_path_stays_under_config_dir
         ] )
     ; ( "read and write"
       , [ Alcotest.test_case "missing record" `Quick missing_record

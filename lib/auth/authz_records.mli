@@ -110,6 +110,7 @@ module Subject : sig
     | Session of Session_id.t
     | Pat of Pat_id.t
     | Service_credential of Service_credential_id.t
+    | Player_credential of Player_credential_id.t
     | Invite of Invite_id.t
     | Registration of Registration_id.t
     | Policy of Policy_id.t

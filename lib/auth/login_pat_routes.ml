@@ -99,6 +99,8 @@ let state_answer ~text = function
   | S.Session _
   | S.Service_credential_unreadable _
   | S.Service_credential _
+  | S.Player_credential_unreadable _
+  | S.Player_credential _
   | S.Provider_account_unreadable _
   | S.Provider_account _
   | S.Runtime_unreadable _
@@ -135,22 +137,27 @@ let failed error =
   refused status text
 ;;
 
+let player_pat_refused = "a Player guest cannot manage personal access tokens"
+
 let issue (t : R.t) request ~body =
-  match R.acting t request with
+  match R.acting_reading t request with
   | Error answer -> answer
-  | Ok ((_ : Authz_browser_session.Cookie.t), { Authz_browser_session.user_id; _ }) ->
-    (match issue_request ~now_ms:(ms_of (t.R.now ())) body with
-     | Error text -> refused R.Bad_request_400 text
-     | Ok (scope, expires_at_ms) ->
-       (match Authz_pat.issue t.R.zone ~user_id ~draw:t.R.draw ~scope ~expires_at_ms with
-        | Error error -> failed error
-        | Ok token ->
-          R.json
-            R.Ok_200
-            [ ( "pat_id"
-              , `String (Authz_types.Pat_id.to_string (Authz_credential_token.Pat.id token)) )
-            ; "token", `String (Authz_credential_token.Pat.to_string token)
-            ]))
+  | Ok ({ Authz_browser_session.user_id; _ }, state) ->
+    if Authz_principal_state.has_player_assignment state.S.principals user_id
+    then refused R.Forbidden_403 player_pat_refused
+    else (
+      match issue_request ~now_ms:(ms_of (t.R.now ())) body with
+      | Error text -> refused R.Bad_request_400 text
+      | Ok (scope, expires_at_ms) ->
+        (match Authz_pat.issue t.R.zone ~user_id ~draw:t.R.draw ~scope ~expires_at_ms with
+         | Error error -> failed error
+         | Ok token ->
+           R.json
+             R.Ok_200
+             [ ( "pat_id"
+               , `String (Authz_types.Pat_id.to_string (Authz_credential_token.Pat.id token)) )
+             ; "token", `String (Authz_credential_token.Pat.to_string token)
+             ]))
 ;;
 
 (* [find_active] decides, so the expiry rule stays in one place. A listed id
@@ -184,8 +191,11 @@ let listed ~now_ms pats (pat_id, { State.scope; expires_at_ms; issued_at_ms; _ }
 let list ?(expected_user = R.expected_user_of_values []) (t : R.t) request =
   let read =
     let* ({ Authz_browser_session.user_id; _ }, state) = R.acting_reading t request in
-    let* () = R.require_expected_user expected_user user_id in
-    Ok (user_id, state)
+    if Authz_principal_state.has_player_assignment state.S.principals user_id
+    then Error (refused R.Forbidden_403 player_pat_refused)
+    else
+      let* () = R.require_expected_user expected_user user_id in
+      Ok (user_id, state)
   in
   match read with
   | Error answer -> answer
@@ -208,13 +218,17 @@ let list ?(expected_user = R.expected_user_of_values []) (t : R.t) request =
 ;;
 
 let revoke (t : R.t) request ~pat_id =
-  match R.acting t request with
+  match R.acting_reading t request with
   | Error answer -> answer
-  | Ok ((_ : Authz_browser_session.Cookie.t), { Authz_browser_session.user_id; _ }) ->
-    (match Authz_types.Pat_id.of_string pat_id with
-     | Error error -> refused R.Bad_request_400 ("the PAT id is refused: " ^ Authz_id.error_to_string error)
-     | Ok pat_id ->
-       (match Authz_pat.revoke t.R.zone ~user_id pat_id with
-        | Ok () -> { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" }
-        | Error error -> failed error))
+  | Ok ({ Authz_browser_session.user_id; _ }, state) ->
+    if Authz_principal_state.has_player_assignment state.S.principals user_id
+    then refused R.Forbidden_403 player_pat_refused
+    else (
+      match Authz_types.Pat_id.of_string pat_id with
+      | Error error ->
+        refused R.Bad_request_400 ("the PAT id is refused: " ^ Authz_id.error_to_string error)
+      | Ok pat_id ->
+        (match Authz_pat.revoke t.R.zone ~user_id pat_id with
+         | Ok () -> { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" }
+         | Error error -> failed error))
 ;;

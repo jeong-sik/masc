@@ -14,7 +14,12 @@ let identity_of_body body =
     (match Authz_body.of_yojson json with
      | Error error -> Error (Authz_body.error_to_string error)
      | Ok body ->
-       Result.map_error Authz_external_identity.body_error_to_string (Authz_external_identity.of_body body))
+       (match Authz_external_identity.of_body body with
+        | Error error -> Error (Authz_external_identity.body_error_to_string error)
+        | Ok Authz_external_identity.Local_operator ->
+          Error "local_operator is a host-local identity and cannot be registered on the allowlist"
+        | Ok ((Authz_external_identity.Google _ | Authz_external_identity.Github _) as identity) ->
+          Ok identity))
 ;;
 
 let registration_status = function
@@ -68,6 +73,8 @@ let state_status = function
   | S.Pat _
   | S.Service_credential_unreadable _
   | S.Service_credential _
+  | S.Player_credential_unreadable _
+  | S.Player_credential _
   | S.Provider_account_unreadable _
   | S.Provider_account _
   | S.Runtime_unreadable _

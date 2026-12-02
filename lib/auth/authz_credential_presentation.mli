@@ -33,6 +33,7 @@ type unreadable =
   | Not_a_bearer  (** An [Authorization] field that is not [Bearer] and a token. *)
   | Malformed_pat  (** A bearer with the PAT prefix whose rest is not a PAT. *)
   | Malformed_service_credential  (** The same, for the Service credential prefix. *)
+  | Malformed_player_credential  (** The same, for the Player credential prefix. *)
   | Not_a_session_cookie  (** A session cookie whose value is not one. *)
 
 type t =
@@ -40,6 +41,7 @@ type t =
   | Session of Authz_browser_session.Cookie.t
   | Pat of Authz_credential_token.Pat.t
   | Service_credential of Authz_credential_token.Service_credential.t
+  | Player_credential of Authz_credential_token.Player_credential.t
   | Mcp_oauth_token
       (** A bearer with the [mat_] prefix of an MCP OAuth access token. It is
           refused until the layer that binds it to a session (plan C5). *)

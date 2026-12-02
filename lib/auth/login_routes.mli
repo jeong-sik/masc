@@ -129,6 +129,35 @@ val logout : t -> Authz_browser_request.request -> answer
     [shared_source]); the dashboard then hides what it does not show. *)
 val session : t -> reads_shared_source:bool -> Authz_browser_request.request -> answer
 
+(** ["/api/v1/auth/local-login"]. *)
+val local_login_path : string
+
+(** Whether loopback local-operator login is currently enabled for [base_path]:
+    [local-operator.key] is present and the [Local_operator] principal is an
+    active Admin with no pending revocation in the current zone snapshot. *)
+val local_operator_available : t -> base_path:string -> bool
+
+(** [POST /api/v1/auth/local-login]. Loopback-only session exchange backed by
+    owner-checked [0600] [<base_path>/.masc/auth/local-operator.key].
+
+    Requires [is_loopback_peer = true], [origin <> Other_origin],
+    [Content-Type: application/json], JSON body [{"key": "<64 lowercase hex>"}],
+    constant-time key verification via {!Authz_local_operator.verify_key}, and
+    an active Admin [Local_operator] principal with no pending revocation in
+    {!Authz_zone.read}.
+
+    Emits the raw session cookie ONLY in the [HttpOnly] [Set-Cookie] header,
+    NEVER in the JSON body ([{"user_id", "expires_at_ms", "csrf_token"}]). *)
+val local_login
+  :  t
+  -> base_path:string
+  -> is_loopback_peer:bool
+  -> origin:Authz_browser_request.origin
+  -> content_type:string option
+  -> session_cookie:Authz_browser_request.session_cookies
+  -> body:string
+  -> answer
+
 (** For the other routes a browser session calls (the allowlist of plan
     C3-9): the session that [request] acts through, and its cookie, or the
     JSON refusal that {!session} would give, a 401, a 403 or a 503. *)

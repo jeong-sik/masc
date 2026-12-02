@@ -18,6 +18,7 @@ module Cookie : sig
   type t
 
   val session_id : t -> Authz_types.Session_id.t
+  val secret_digest : t -> Authz_session_event.Secret_digest.t
 
   (** [<session id>.<secret>]. The secret is the last 64 characters, so an id
       with a [.] in it reads back. *)

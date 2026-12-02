@@ -34,6 +34,8 @@ let member state (user_id, (principal : P.principal)) =
     let role =
       if P.has_admin_assignment state.S.principals user_id
       then Authz_invite_event.Admin
+      else if P.has_player_assignment state.S.principals user_id
+      then Authz_invite_event.Player
       else Authz_invite_event.Member
     in
     Ok
@@ -88,6 +90,7 @@ let grant_status = function
   | P.No_principal_to_grant (_ : Authz_types.User_id.t) -> R.Not_found_404
   | P.Grantee_held (_ : Authz_types.User_id.t)
   | P.Grantee_disabled (_ : Authz_types.User_id.t)
+  | P.Grantee_is_player (_ : Authz_types.User_id.t)
   | P.Already_an_admin (_ : Authz_types.User_id.t) -> R.Conflict_409
 ;;
 
@@ -131,6 +134,8 @@ let state_status = function
   | S.Pat _
   | S.Service_credential_unreadable _
   | S.Service_credential _
+  | S.Player_credential_unreadable _
+  | S.Player_credential _
   | S.Provider_account_unreadable _
   | S.Provider_account _
   | S.Runtime_unreadable _

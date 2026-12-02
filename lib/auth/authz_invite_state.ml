@@ -146,7 +146,7 @@ let apply t ~(author : Author.t) ~is_admin (event : E.t) =
   match author, event with
   | Author.Local_operator, E.Issued { invite_id; token_digest; expires_at_ms; role = E.Admin } ->
     issue t ~issuer:Local_operator_issued ~invite_id ~token_digest ~expires_at_ms ~role:E.Admin
-  | Author.Local_operator, E.Issued { role = E.Member; _ } ->
+  | Author.Local_operator, E.Issued { role = E.Member | E.Player; _ } ->
     Error Local_operator_invites_only_admins
   | Author.Local_operator, E.Revoked { invite_id } -> revoke t ~invite_id
   | Author.Authenticated (Principal.Human id), E.Issued { invite_id; token_digest; expires_at_ms; role }

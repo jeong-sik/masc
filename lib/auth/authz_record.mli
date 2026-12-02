@@ -54,6 +54,10 @@ module Kind : sig
     | Internal_service_credential
       (** A Service credential is issued or revoked (design 5.3, plan C4). The
           body is that of {!Authz_service_credential_event}. *)
+    | Player_credential
+      (** An external guest Player credential is issued or revoked (D2). Holds
+          only [CanPlayMachine] and expires. The body is that of
+          {!Authz_player_credential_event}. *)
     | Permission_revocation
     | Trigger_evidence
     | Lease_terminal_evidence
@@ -99,7 +103,8 @@ module Kind : sig
           their Runtimes (design 4.3, plan D1-5). The body is that of
           {!Authz_keeper_event}. *)
     | Operator_keeper
-      (** The local operator registers an operator Keeper engine name. *)
+      (** The local operator or an active Admin registers an operator Keeper
+          engine name (D3). *)
     | Purge
       (** A person starts the purge of what they own, and the system
           maintenance ends it once it has deleted that, or failed to (design
@@ -136,7 +141,12 @@ end
     is, a [Provider_account] record: the person who links the account, and a
     [Runtime] record: the person who makes the Runtime. A [Keeper] record
     is written by the person who makes or assigns their Keeper. An
-    [Operator_keeper] record is written only by the local operator.
+    [Operator_keeper] record is written by the local operator or an
+    authenticated [Human] (whose Admin role {!Authz_keeper_state} checks); a
+    [Service] principal never writes one. A [Player_credential] record is
+    written by the local operator or an authenticated [Human] (whose Admin
+    role {!Authz_player_credential_state} checks); a [Service] principal never
+    writes one.
     An [Internal_service_credential] record is written by the local
     operator: the host CLI issues and revokes the credentials of the services
     the host starts (user decision 2026-11-07). A [Purge] record is written by

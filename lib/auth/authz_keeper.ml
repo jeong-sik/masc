@@ -25,28 +25,31 @@ let error_detail = function
 
 (* What {!Authz_state} does with the record, on the state of the zone now, so
    a refusal comes back as a refusal of a Keeper. The commit decides again. *)
-let check (state : Authz_state.t) ~user_id event =
+let check (state : Authz_state.t) ~author event =
   Authz_keeper_state.apply
     state.Authz_state.keepers
-    ~author:(author_of user_id)
+    ~author
     ~is_active:(Authz_principal_state.is_active state.Authz_state.principals)
+    ~is_admin:(Authz_principal_state.is_admin state.Authz_state.principals)
     ~runtime_owner:(Authz_runtime_state.owner state.Authz_state.runtimes)
     event
   |> Result.map (fun (_ : Authz_keeper_state.t) -> ())
 ;;
 
-let write zone ~user_id event =
-  match check (Authz_zone.snapshot zone).Authz_zone.state ~user_id event with
+let write_as zone ~author event =
+  match check (Authz_zone.snapshot zone).Authz_zone.state ~author event with
   | Error refusal -> Error (Refused refusal)
   | Ok () ->
     (match Authz_keeper_event.to_body event with
      | Error error -> Error (Body_not_built error)
      | Ok body ->
-       let draft = { Authz_zone.author = author_of user_id; kind = Authz_record.Kind.Keeper; body } in
+       let draft = { Authz_zone.author; kind = Authz_keeper_event.record_kind event; body } in
        (match Authz_zone.commit zone draft with
         | Ok (_ : Authz_zone.committed) -> Ok ()
         | Error error -> Error (Commit_failed error)))
 ;;
+
+let write zone ~user_id event = write_as zone ~author:(author_of user_id) event
 
 let make zone ~user_id ~keeper_id ~turn_scope ~draw ~draw_engine_name =
   let* engine_name =
@@ -65,6 +68,10 @@ let make zone ~user_id ~keeper_id ~turn_scope ~draw ~draw_engine_name =
 
 let assign zone ~user_id ~keeper_id ~runtime_id =
   write zone ~user_id (Authz_keeper_event.Assigned { keeper_id; runtime_id })
+;;
+
+let register_operator zone ~author engine_name =
+  write_as zone ~author (Authz_keeper_event.Operator_registered engine_name)
 ;;
 
 let owned (state : Authz_state.t) user_id =

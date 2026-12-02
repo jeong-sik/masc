@@ -7,15 +7,17 @@ let ( let* ) = Result.bind
 type role =
   | Member
   | Admin
+  | Player
 
 (* [role_label] names every constructor, so the compiler stops at a new one.
    [roles] is what a label is read back through: a constructor that is missing
    from it is written and then read as [Unknown_role]. *)
-let roles = [ Member; Admin ]
+let roles = [ Member; Admin; Player ]
 
 let role_label = function
   | Member -> "member"
   | Admin -> "admin"
+  | Player -> "player"
 ;;
 
 let role_of_label label = List.find_opt (fun role -> String.equal (role_label role) label) roles

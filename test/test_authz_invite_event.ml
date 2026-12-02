@@ -49,17 +49,18 @@ let to_body_exn t =
 let ordinal = function
   | I.Member -> 0
   | I.Admin -> 1
+  | I.Player -> 2
 ;;
 
 let roles_are_all_listed () =
   let sorted roles = List.sort Int.compare (List.map ordinal roles) in
-  Alcotest.(check (list int)) "roles names every role once" [ 0; 1 ] (sorted I.roles)
+  Alcotest.(check (list int)) "roles names every role once" [ 0; 1; 2 ] (sorted I.roles)
 ;;
 
 (* The words that name a role on disk. Renaming one orphans every record
    written with it. *)
 let role_labels_are_the_names_on_disk () =
-  Alcotest.(check (list string)) "labels" [ "member"; "admin" ] (List.map I.role_label I.roles);
+  Alcotest.(check (list string)) "labels" [ "member"; "admin"; "player" ] (List.map I.role_label I.roles);
   List.iter
     (fun role ->
       match I.role_of_label (I.role_label role) with

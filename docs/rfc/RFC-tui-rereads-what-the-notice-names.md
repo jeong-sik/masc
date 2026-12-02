@@ -25,7 +25,7 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 셋 다 알림이 말한 것보다 넓게 읽어요.
 
 - 알림은 「Keeper alpha 가 바뀌었다」고 말해요. TUI 는 31명 목록 전체를 읽어요.
-- 서버의 모델 지표 stream 은 `model_metrics` 알림만 바뀜으로 봐요. TUI 는 그보다 다섯 배 잦은 `telemetry` 에도 읽어요.
+- 측정 당시 TUI 는 모델 지표를 `model_metrics` 외에 그보다 다섯 배 잦은 `telemetry` 에도 다시 읽었어요.
 - Pulse 화면은 runtime/resolved 에서 runtime 개수 하나만 써요. 그 숫자도 24시간 턴 수가 없을 때만 보여요.
 
 제안은 세 층이고, 층마다 PR 하나예요.
@@ -73,8 +73,8 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 
 - 서버는 agent-core 사건(시작·도구 호출·도구 끝·턴 끝 등)마다 `telemetry` 를 보내요(`server_dashboard_observation_broadcast.ml:48-60`).
 - 모델 지표 자료를 바꾸는 입력은 `model_metrics` 도 같이 보내요. `Telemetry_sample`, `Keeper_metrics`, `Runtime_metrics`, `Keeper_costs` 예요(같은 파일 53, 61-63, 75행).
-- 서버의 모델 지표 stream 도 `model_metrics` 알림에만 새 값을 보내요(`server_model_metrics_stream.ml:246-252`).
-- TUI 는 `telemetry`·`attribution`·`runtime_observables` 에도 모델 지표를 stale 로 만들고 다시 읽어요(`update_sse.ml:492-523`).
+- 서버의 모델 지표 stream 은 `model_metrics` 알림과 조회 창의 만료 시각에 다시 읽어요(`server_model_metrics_stream.ml` 의 `wait`).
+- 측정 당시 TUI 는 `telemetry`·`attribution`·`runtime_observables` 에도 모델 지표를 stale 로 만들고 다시 읽었어요. 새 쓰기 없이 행이 24시간 창을 벗어나는 경우에는 별도 `model_metrics` 알림이 없었어요.
 
 ### 2.3 Keeper 목록
 
@@ -108,6 +108,7 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 
 - `telemetry`·`attribution`·`runtime_observables` 는 모델 지표 칸을 stale 로 만들지 않고, 다시 읽지도 않는다.
 - `model_metrics` 는 지금처럼 칸을 stale 로 만들고, Pulse·Runtime 화면이면 다시 읽는다.
+- 서버의 24시간 갱신 작업은 직전 읽기에서 확인한 만료 시각을 지난 값을 읽으면 workspace 범위의 `model_metrics` 알림을 보낸다. 비용 합계가 같거나 없더라도 알린다. 캐시를 유지하기 위해 만료 시각 전에 한 읽기는 알림을 만들지 않는다.
 - `efficiency`·`runtime_metrics` 칸의 규칙은 바꾸지 않는다. 이 둘이 어느 알림으로 바뀌는지는 이 RFC 에서 재지 않았다.
 
 ### 3.3 3층: Keeper 범위 알림은 그 Keeper 한 줄만 읽는다
@@ -182,7 +183,7 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 
 Pulse 에서 모델 지표 stream(`/api/v1/models/metrics/stream`)을 열기:
 
-- 장점: 서버가 `model_metrics` 때만 보내요. 2층과 기준이 같아요.
+- 장점: 서버가 `model_metrics` 알림과 조회 창의 만료 시각에 새 값을 보내요.
 - 단점: 연결이 하나 늘고, 한 번에 114 KB 는 그대로예요. 읽는 양은 2층과 비슷해요.
 
 알림 뒤 Keeper 목록 읽기에서 `fresh=true` 를 빼고 서버의 2초 캐시를 쓰기:

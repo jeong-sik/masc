@@ -458,7 +458,7 @@ export function normalizeBoardAttachments(raw: unknown): BoardAttachmentDecode[]
 }
 
 export interface BoardTypedMedia {
-  readonly kind: 'audio' | 'midi'
+  readonly kind: 'audio' | 'midi' | 'video' | 'youtube'
   readonly label: string
   readonly source:
     | { readonly kind: 'url'; readonly url: string }
@@ -467,10 +467,13 @@ export interface BoardTypedMedia {
 
 function typedMediaOf(attachment: BoardAttachment): BoardTypedMedia | null {
   const { kind, source } = attachment
-  if (kind !== 'audio' && kind !== 'midi') return null
+  if (kind !== 'audio' && kind !== 'midi' && kind !== 'video' && kind !== 'youtube') return null
   if (source.kind === 'url') {
     return { kind, label: source.name || source.url, source: { kind: 'url', url: source.url } }
   }
+  // A YouTube entry is a link to a video hosted elsewhere. A stored file is
+  // not one, so it stays out rather than becoming a card that cannot play.
+  if (kind === 'youtube') return null
   return {
     kind,
     label: source.name || `sha256:${source.sha256.slice(0, 12)}`,
@@ -478,7 +481,10 @@ function typedMediaOf(attachment: BoardAttachment): BoardTypedMedia | null {
   }
 }
 
-/** Keeps the audio and MIDI entries; other kinds and malformed entries are not drawn here. */
+/**
+ * Keeps the audio, MIDI, video and YouTube entries; other kinds and malformed
+ * entries are not drawn here.
+ */
 export function boardTypedMedia(
   entries: readonly BoardAttachmentDecode[] | undefined,
 ): readonly BoardTypedMedia[] {

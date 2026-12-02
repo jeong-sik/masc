@@ -78,19 +78,14 @@ let cost_24h_change_read_spacing_s = 30.0
 let cost_24h_keepalive_interval_s =
   Server_model_metrics_stream.max_cached_staleness_s *. 0.5
 
-let cost_24h_needs_shell_refresh previous (obs : Server_model_metrics_stream.cost_24h_observation) =
-  if obs.read_failed
-  then false
-  else
-    (* If the 24h cache entry was evicted or stale before this refresh, Shell
-       may have published [null] in the interim; re-signal even when the dollar
-       total itself did not change. *)
-    (obs.cache_was_absent && Option.is_some obs.cost_usd)
-    ||
-    match previous, obs.cost_usd with
-    | None, Some _ -> true
-    | None, None -> false
-    | Some prev_opt, next_opt -> not (Option.equal Float.equal prev_opt next_opt)
+let cost_24h_needs_shell_refresh
+    (previous : Server_model_metrics_stream.cost_24h_observation option)
+    (obs : Server_model_metrics_stream.cost_24h_observation) =
+  (* Shell may have published [null] after cache eviction, even if the value
+     restored by this refresh is the same as before. *)
+  (obs.cache_was_absent && Option.is_some obs.cost_usd)
+  || not (Option.equal Float.equal
+       (Option.bind previous (fun prev -> prev.cost_usd)) obs.cost_usd)
 
 let cost_24h_next_deadline ~now (obs : Server_model_metrics_stream.cost_24h_observation) =
   let keepalive = now +. cost_24h_keepalive_interval_s in
@@ -231,7 +226,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
           Dashboard_snapshot.publish_telemetry_prepared prepared;
           announce `Telemetry;
           if observation.read_failed then raise Telemetry_read_failed));
-      let last_cost_24h : float option option ref = ref None in
+      let last_cost_24h = ref None in
       let cost_24h_config =
         { (worker_config "dashboard 24h cost sources" cost_24h_refresh_timeout_s) with
           change_read_spacing_s = cost_24h_change_read_spacing_s } in
@@ -239,13 +234,21 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
         ~config:cost_24h_config
         ~compute:(fun () ->
           Eio.Promise.await shell_settled;
-          offload (fun () -> (!readers).cost_24h ~now:(Eio.Time.now clock) config))
-        ~next_deadline:(fun obs -> cost_24h_next_deadline ~now:(Eio.Time.now clock) obs)
-        ~on_result:(fun obs -> if is_current () then (
+          offload (fun () ->
+            let observed_at = Eio.Time.now clock in
+            observed_at, (!readers).cost_24h ~now:observed_at config))
+        ~next_deadline:(fun (_, obs) -> cost_24h_next_deadline ~now:(Eio.Time.now clock) obs)
+        ~on_result:(fun (observed_at, obs) -> if is_current () then (
           if obs.Server_model_metrics_stream.read_failed then raise Cost_24h_read_failed;
-          let should_signal = cost_24h_needs_shell_refresh !last_cost_24h obs in
-          last_cost_24h := Some obs.cost_usd;
-          if should_signal then signal Shell)))
+          let previous = !last_cost_24h in
+          last_cost_24h := Some obs;
+          if cost_24h_needs_shell_refresh previous obs then signal Shell;
+          (* The read must have sampled the window at or past the previous
+             edge. A read that finished past it may still include the old row. *)
+          let previous_warmer_deadline = Option.bind previous (fun prev -> prev.next_change_at) in
+          if Mcp_server.settle_model_metrics_24h_deadlines scope
+               ~now:observed_at ~previous_warmer_deadline
+          then announce `Model_metrics)))
 ;;
 
 module For_testing = struct

@@ -1,6 +1,6 @@
 /**
- * Playback for the audio and MIDI entries of a Board post's typed
- * `attachments` argument (`meta.attachments`). These are not workspace
+ * Playback for the audio, MIDI, video and YouTube entries of a Board post's
+ * typed `attachments` argument (`meta.attachments`). These are not workspace
  * attachments: an entry is an https URL or a Tool_blob_store sha256, so they
  * do not go through `<AttachmentGallery>` and its same-origin media paths.
  *
@@ -12,11 +12,19 @@
  *   duration is known, pressing it seeks and the played bars follow the
  *   playback position.
  * - midi: `<MidiScorePlayer>`, after the reader asks for the bytes.
+ * - youtube: a URL only, drawn with the shared `<YoutubeEmbedCard>`. Nothing
+ *   is requested from YouTube until the reader presses play, and the URL goes
+ *   through the same strict parser as Markdown embeds; one it rejects stays a
+ *   plain link card.
+ * - video: `<video controls playsInline>`. A URL is fetched by the browser
+ *   only when the reader presses play; stored bytes load on request like
+ *   audio, and no waveform is drawn for them.
  * - stored bytes: `GET /api/v1/artifact-bytes/<sha256>`, which needs admin.
  *
  * Single-user installations only. The multi-account dashboard does not serve
- * the artifact route, and its CSP (`media-src 'self' blob:`) blocks external
- * media, so there the card says it cannot play.
+ * the artifact route, and its CSP (`default-src 'none'`, `media-src 'self'
+ * blob:`) blocks both external media and the YouTube iframe, so there the
+ * card says it cannot play.
  */
 
 import { html } from 'htm/preact'
@@ -24,7 +32,9 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { BoardTypedMedia } from '../../api/board'
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
 import { authSession, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { parseYoutubeUrl } from '../../lib/keeper-media'
 import { MidiScorePlayer } from '../common/alphatab-score'
+import { YoutubeEmbedCard } from './attachment-cards'
 import { formatAttachmentBytes } from './validation'
 
 // Decoding draws the whole file into PCM memory, so stored audio above this
@@ -117,6 +127,44 @@ async function fetchMediaBytes(source: BoardTypedMedia['source'], signal: AbortS
   return response.arrayBuffer()
 }
 
+function BoardTypedYoutubeCard({
+  label,
+  url,
+  playable,
+}: {
+  readonly label: string
+  readonly url: string
+  readonly playable: boolean
+}) {
+  const target = parseYoutubeUrl(url)
+  // The embed is an iframe to YouTube, which the multi-account CSP blocks.
+  if (playable && target) {
+    return html`
+      <div data-testid="board-typed-youtube">
+        <${YoutubeEmbedCard} videoId=${target.videoId} startSec=${target.startSec} label=${label} />
+      </div>
+    `
+  }
+  return html`
+    <div class="att-card att-youtube-card" data-testid="board-typed-youtube">
+      <div class="att-card-head">
+        <span class="att-audio-badge mono">YOUTUBE</span>
+        <div class="att-card-info">
+          <div class="att-card-title">${label}</div>
+        </div>
+        <div class="att-card-actions">
+          <a class="btn-ghost btn-compact" href=${url} target="_blank" rel="noopener noreferrer">원본 열기</a>
+        </div>
+      </div>
+      <div class="att-card-meta">
+        ${target
+          ? '다중 계정 설치에서는 여기서 재생할 수 없습니다.'
+          : 'YouTube 영상 주소로 읽히지 않아 여기서 재생할 수 없습니다.'}
+      </div>
+    </div>
+  `
+}
+
 function BoardTypedMediaCard({
   media,
   workspaceEpoch,
@@ -142,8 +190,16 @@ function BoardTypedMediaCard({
 
   const { kind, label, source } = media
   const playable = authSession.value.kind !== 'multi_account_signed_in'
-  const directUrl = playable && kind === 'audio' && source.kind === 'url' ? source.url : null
-  const audioSrc = playable ? directUrl ?? objectUrl : null
+  if (kind === 'youtube') {
+    // `typedMediaOf` lets only a URL through for YouTube.
+    return source.kind === 'url'
+      ? html`<${BoardTypedYoutubeCard} label=${label} url=${source.url} playable=${playable} />`
+      : null
+  }
+  // Audio and video play from a URL or from the loaded bytes; MIDI is a score.
+  const stream = kind === 'audio' || kind === 'video'
+  const directUrl = playable && stream && source.kind === 'url' ? source.url : null
+  const mediaSrc = playable && stream ? directUrl ?? objectUrl : null
 
   function syncPlayback() {
     const audio = audioRef.current
@@ -198,7 +254,7 @@ function BoardTypedMediaCard({
         setObjectUrl(URL.createObjectURL(new Blob([buffer])))
         // The bytes are already in memory, so the waveform adds no request.
         // The Blob made its own copy, so decoding may detach `buffer`.
-        if (source.kind === 'artifact' && source.bytes <= WAVEFORM_MAX_FILE_BYTES) {
+        if (kind === 'audio' && source.kind === 'artifact' && source.bytes <= WAVEFORM_MAX_FILE_BYTES) {
           // `decodeAudioData` is not cancellable: aborting the load only
           // drops the draw below, the decode itself still runs to completion.
           void decodeWaveformPeaks(buffer).then((peaks) => {
@@ -227,13 +283,13 @@ function BoardTypedMediaCard({
   return html`
     <div class="att-card att-audio-card" data-testid=${`board-typed-${kind}`}>
       <div class="att-card-head">
-        <span class="att-audio-badge mono">${kind === 'midi' ? 'MIDI' : 'AUDIO'}</span>
+        <span class="att-audio-badge mono">${kind === 'midi' ? 'MIDI' : kind === 'video' ? 'VIDEO' : 'AUDIO'}</span>
         <div class="att-card-info">
           <div class="att-card-title">${label}</div>
           ${size && html`<div class="att-card-meta mono">${size}</div>`}
         </div>
         <div class="att-card-actions">
-          ${playable && !audioSrc && !bytes && html`
+          ${playable && !mediaSrc && !bytes && html`
             <button type="button" class="btn-ghost btn-compact" disabled=${loading} onClick=${load}>
               ${loading ? '불러오는 중…' : '불러오기'}
             </button>
@@ -245,12 +301,12 @@ function BoardTypedMediaCard({
       </div>
       ${!playable && html`<div class="att-card-meta">다중 계정 설치에서는 여기서 재생할 수 없습니다.</div>`}
       ${error && html`<div class="ap-error" role="alert">${error}</div>`}
-      ${audioSrc && html`
+      ${kind === 'audio' && mediaSrc && html`
         <audio
           ref=${audioRef}
           class="att-audio-player"
           controls
-          src=${audioSrc}
+          src=${mediaSrc}
           preload=${directUrl ? 'none' : 'metadata'}
           onError=${() => {
             // The load is over: a decode still running must not draw bars for
@@ -265,6 +321,21 @@ function BoardTypedMediaCard({
           onPlaying=${() => setError(null)}
           onTimeUpdate=${syncPlayback}
           onDurationChange=${syncPlayback}
+        />
+      `}
+      ${kind === 'video' && mediaSrc && html`
+        <video
+          class="att-video-el"
+          controls
+          playsInline
+          src=${mediaSrc}
+          preload=${directUrl ? 'none' : 'metadata'}
+          onError=${() => {
+            // The load is over; dropping the blob brings the load button back.
+            request.current?.abort()
+            setError('브라우저가 이 비디오를 재생하지 못했습니다.')
+            setObjectUrl(null)
+          }}
         />
       `}
       ${wave && html`

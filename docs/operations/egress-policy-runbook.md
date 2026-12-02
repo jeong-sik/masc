@@ -2,11 +2,10 @@
 
 The operator runbook for `network_mode = "policy"`.
 
-`network_mode` used to be a switch. `none` gives a keeper no network, and
-`inherit` gives it the whole internet, so a keeper that needs one host gets
-every host. `policy` is the mode in between: the guest reaches a proxy this
-server owns and nothing else, and the proxy judges each destination against
-that keeper's allowlist.
+On Docker and supported microVM backends, `none` disables external networking
+and `inherit` uses the runtime's network. On Apple Container, `policy` routes
+guest egress through a MASC proxy that checks each destination against the
+Keeper's allowlist.
 
 The lane is fail-closed at the network, not at an environment variable. A
 subprocess that opens its own socket does not get out, because the guest is
@@ -25,6 +24,10 @@ on a host-only network with no route except the proxy.
 Each refusal names what has to be measured before it can be lifted. A mode
 that is policy on one backend and advice on another is worse than one that
 says no, so none of them fall back to `inherit`.
+
+For `remote_ssh`, set egress rules on the endpoint. See
+[Choose a Keeper sandbox](../KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox)
+for the execution and isolation boundaries.
 
 ## 1. Declare what the keeper may reach
 

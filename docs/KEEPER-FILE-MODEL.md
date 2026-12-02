@@ -65,7 +65,11 @@ Current `[keeper]` fields:
 
 Any other TOML key fails closed as `unknown keeper TOML keys`.
 
-`microvm_backend` is valid only with `sandbox_profile = "microvm"`.
+`sandbox_image` is required for `docker` and `microvm`. `microvm_backend`
+belongs to the `microvm` profile and must be explicit on Linux.
+`remote_endpoint` is required for `remote_ssh` and names a table under
+`[exec.ssh.endpoints]` in `runtime.toml`. See
+[Choose a Keeper sandbox](KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox).
 
 `mention_targets` are exact direct-address tokens. `board_interests` are
 semantic topics for targetless Board discovery; `[]` (and omission for a new

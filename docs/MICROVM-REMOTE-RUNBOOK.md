@@ -1,6 +1,8 @@
 # MicroVM Remote Lane Runbook
 
-게스트가 자기 작업 트리를 가지는 구조의 운영 절차.
+MASC가 직접 띄우는 microVM의 운영 절차입니다. Docker와 SSH까지 비교하려면
+[샌드박스 프로필 선택](KEEPER-USER-MANUAL.ko.md#샌드박스-프로필-선택)을 보세요.
+운영자가 띄운 Linux VM은 [SSH 엔드포인트](operations/ssh-endpoints-runbook.md#appendix-a-local-microvm-as-the-endpoint)로 연결할 수 있습니다.
 
 ## 어느 런타임이 게스트를 주는가 (RFC-0405)
 
@@ -14,12 +16,16 @@ microvm_backend = "apple_container"   # | "microsandbox" | "nerdctl_kata"
 
 | 값 | CLI | 어디서 |
 |---|---|---|
-| `apple_container` | `container` | macOS 26+ (기본값) |
+| `apple_container` | `container` | Apple Silicon, macOS 26 이상 (macOS 기본값) |
 | `microsandbox` | `msb` | macOS · Linux(KVM) · Windows(WHP) |
-| `nerdctl_kata` | `nerdctl` + `--runtime io.containerd.kata.v2` | Linux (containerd) |
+| `nerdctl_kata` | `nerdctl` + `--runtime io.containerd.kata.v2` | Linux (containerd, Kata가 요구하는 가상화 지원) |
 
 생략하면 macOS 는 `apple_container` 를 쓰고, **그 밖의 호스트는 부팅을 거절한다**
 (`microvm_backend_unresolved`). 선언한 것과 다른 격리를 조용히 주지 않는다.
+
+Linux에서 Keeper를 만드는 방법은
+[설치 가이드](INSTALL.ko.md#이미지와-linuxmicrovm의-경계)와
+[Kata용 Keeper TOML 예시](KEEPER-USER-MANUAL.ko.md#linux에서-kata-microvm으로-keeper-실행)에 있습니다.
 
 ### 백엔드별 부팅과 작업 볼륨 계약
 
@@ -67,10 +73,10 @@ CLI 문법과 볼륨 동작이 다르므로 `container` 만 다른 이름으로 
 
 | # | 항목 | 없으면 |
 |---|------|--------|
-| 1 | `container` CLI 1.3+ 와 실행 중인 container system | `microvm_cli_unavailable` / `microvm_image_probe_failed` |
-| 2 | Keeper 의 `sandbox_image` 이름에 이미지 목록(`<base-path>/.masc/config/sandbox-image-builds.toml`)이 `apple_container` 빌드를 올려 두었고, 그 태그가 container 이미지 저장소에 있음 (`container image inspect <목록의 reference>`) | 목록에 없으면 `sandbox_image_unresolved`, 저장소에 없으면 `microvm_image_missing` |
-| 3 | 정적 arm64 shim: `<base>/.masc/microvm/shim/masc-exec-shim` (실행 권한). 옆의 `masc-exec-shim.sha256` 은 설치기가 쓴 릴리즈 해시이며, 있으면 부팅이 바이너리와 맞춰 본다 | `microvm_shim_missing` — 부팅 거부. 해시가 다르면 `microvm_shim_hash_mismatch` — 부팅 거부. shim 이 이 서버와 다른 소스 신원을 적었거나 아무것도 적지 않았으면 `microvm_shim_other_source` — 붙어 있는 게스트를 멈추지도, 새로 띄우지도 않는다 |
-| 4 | 디스크 여유. 볼륨 상한은 `MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE` (기본 256g, sparse) | `microvm_work_volume_create_failed` |
+| 1 | Apple은 `container` CLI 1.3+와 실행 중인 container system. Linux는 `nerdctl`, 실행 중인 containerd, `io.containerd.kata.v2`를 제공하는 Kata shim | `microvm_cli_unavailable` / `microvm_image_probe_failed` |
+| 2 | Keeper의 `sandbox_image` 이름으로 선택한 런타임의 빌드가 이미지 목록(`<base-path>/.masc/config/sandbox-image-builds.toml`)에 등록되어 있고, 태그가 그 런타임의 이미지 저장소에 있음 | 목록에 없으면 `sandbox_image_unresolved`, 저장소에 없으면 `microvm_image_missing` |
+| 3 | 게스트 CPU에 맞는 정적 shim이 `<base>/.masc/microvm/shim/masc-exec-shim`에 있고 실행 가능. `masc-exec-shim.sha256`이 있으면 부팅 전에 해시를 대조함 | shim이 없으면 `microvm_shim_missing`, 해시가 다르면 `microvm_shim_hash_mismatch`, 서버와 소스 신원이 다르거나 없으면 `microvm_shim_other_source`. 마지막 경우 기존 게스트의 상태도 건드리지 않음 |
+| 4 | 디스크 여유. Apple 작업 볼륨은 `MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE` (기본 256g, sparse)를 상한으로 쓰고, Kata 작업 볼륨은 호스트 파일시스템의 용량을 씀 | `microvm_work_volume_create_failed` |
 
 shim 설정(`masc-exec-shim.conf`)은 서버가 시작할 때 같은 디렉터리에 다시
 쓴다. 시작 실패 뒤 shim을 설치하면 다음 endpoint 접속에서 다시 준비한다. 실행 중
@@ -136,7 +142,8 @@ GitHub identity 스냅샷, 작업 볼륨(`masc-keeper-work-<keeper>` →
 shim 은 서버 릴리즈의 자산이고, 설치기가 놓는다. 릴리즈마다
 `masc-exec-shim-linux-arm64` 와 `masc-exec-shim-linux-amd64` 가 서버 바이너리
 옆에 올라오고, 릴리즈 워크플로가 같은 아키텍처의 러너에서 정적으로 빌드해
-`--probe` 까지 확인한 것이다. 게스트는 arm64 다. shim 이 정적으로 링크한
+`--probe` 까지 확인한 것이다. Apple Silicon과 Linux ARM64 게스트는 `arm64`,
+x86-64 Kata 게스트는 `amd64`를 쓴다. shim 이 정적으로 링크한
 OCaml 패키지와 musl 의 라이선스 고지는 같은 릴리즈의
 `masc-exec-shim-licenses-linux-<arch>.tar.gz` 에 들어 있다.
 
@@ -174,7 +181,8 @@ workspace 에 shim 이 있는데 빌드한 서버(`main_eio.exe`)에서 소스 �
 서버가 shim 을 찾는 자리는 `<base path>/.masc/microvm/shim` 이다
 (`Config_dir_resolver.microvm_shim_dir`). 아래 명령은 그 경로를 `MASC_BASE_PATH`
 에서 만든다 — 서버를 띄울 때 쓰는 값과 같아야 하고, 다르면 shim 을 깔아도 서버가
-못 찾는다.
+못 찾는다. 수동 설치와 빌드 예시는 arm64 기준이다. x86-64 Kata 게스트에는 아래
+자산 이름과 빌드할 때의 `--arch`를 모두 `amd64`로 바꾼다.
 
 ```bash
 shim_dir="${MASC_BASE_PATH:?set it to the same base path the server runs with}/.masc/microvm/shim"
@@ -186,8 +194,9 @@ install -m 755 /tmp/shim/masc-exec-shim-linux-arm64 "$shim_dir/masc-exec-shim"
 grep ' masc-exec-shim-linux-arm64$' /tmp/shim/SHA256SUMS > "$shim_dir/masc-exec-shim.sha256"
 ```
 
-게스트 agent 는 이 디렉터리의 shim 이다. 그래서 shim 은 서버와 같은 소스에서
-빌드돼야 한다. 서버와 shim 은 `lib/build_commit/probe-commit.sh` 가 만든 같은 모듈
+Apple Container의 게스트 agent는 이 디렉터리의 shim이다. Kata에서는 서버가
+요청마다 게스트 안에서 shim을 실행한다. 두 백엔드 모두 서버와 같은 소스에서
+빌드한 shim이 필요하다. 서버와 shim 은 `lib/build_commit/probe-commit.sh` 가 만든 같은 모듈
 (`Source_identity`)을 링크하고, 두 바이너리에는
 `MASC_SOURCE_IDENTITY=<commit>/clean;` 또는
 `MASC_SOURCE_IDENTITY=<commit>/modified:<digest>;` 가 글자 그대로 들어 있다.

@@ -1119,7 +1119,7 @@ describe('official-client local claim refusal', () => {
 })
 describe('Keeper portrait projection', () => {
   it('preserves equipped snapshots and reports corrupt or absent equipment without dropping the Keeper', () => {
-    const equipment = { face: 'glasses', neck: 'medal', head: 'crown', hand: 'book', base: 'dish_oak' }
+    const equipment = { face: 'glasses', neck: 'medal', head: 'crown', hand: 'book', base: 'dish_oak', back: 'moth_wings' }
     const ready = normalizeKeepers([{ name: 'equipped', status: 'active', portrait: { state: 'ready', equipment } }])[0]
     expect(ready?.portrait).toEqual({ state: 'ready', equipment })
     for (const portrait of [undefined, { state: 'ready', equipment: { ...equipment, head: 'book' } }, { state: 'unavailable', reason: 'ledger corrupt' }]) {

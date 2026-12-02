@@ -135,6 +135,7 @@ function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRost
       head: 'crown',
       hand: 'empty_hand',
       base: 'no_dish',
+      back: 'bare_back',
     },
     chat_control_token: 'ctrl-tok-1',
     active_turn: null,
@@ -427,6 +428,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       head: 'bare_head',
       hand: 'empty_hand',
       base: 'no_dish',
+      back: 'bare_back',
     })
     const parsed = new URL(url, 'http://localhost')
     expect(parsed.pathname).toBe('/api/v1/keepers/code-reviewer-sister/portrait.png')
@@ -438,6 +440,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       head: 'bare_head',
       hand: 'empty_hand',
       base: 'no_dish',
+      back: 'bare_back',
     })
 
     expect(formatObserved(formatCandleMilli('987654321000'))).toBe('987,654,321.000')
@@ -2620,11 +2623,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           status: 'ready',
           keeper: 'code-reviewer-sister',
           account_revision: '1',
+          equipment: makeRosterKeeper().portrait_equipment,
           balance_milli: '12500',
           owned_items: ['glasses'],
           catalog: [
             { id: 'glasses', slot: 'face', price_status: 'priced', price_milli: '5000' },
             { id: 'crown', slot: 'head', price_status: 'priced', price_milli: '9000' },
+            { id: 'leaf_wings', slot: 'back', price_status: 'priced', price_milli: '12501' },
           ],
         })
       }
@@ -2661,8 +2666,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(policyNote?.classList.contains('kp-notice')).toBe(true)
     expect(policyNote?.classList.contains('kp-pill')).toBe(false)
     // Must NOT spoof /mcp purchase; clicking preview updates portrait img to bare `?preview=crown` via authenticated blob fetch
-    const previewBtns = pc.getAllByRole('button', { name: '미리보기' })
-    fireEvent.click(previewBtns[1]!)
+    fireEvent.click(pc.getByRole('button', { name: '왕관 미리보기' }))
     await waitFor(() => {
       const img = pc.container.querySelector('img.kp-portrait-preview') as HTMLImageElement | null
       expect(img).not.toBeNull()
@@ -2670,6 +2674,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(img?.getAttribute('src')).toMatch(/^blob:/)
     })
     expect(requestedUrls.some((u) => u.includes('preview=crown'))).toBe(true)
+    fireEvent.input(pc.getByRole('combobox', { name: '카탈로그 필터' }), { target: { value: 'back' } })
+    await waitFor(() => expect(pc.queryByRole('button', { name: '왕관 미리보기' })).toBeNull())
+    expect(pc.getByText(/0.001 C 부족/)).toBeTruthy()
+    fireEvent.click(pc.getByRole('button', { name: '나뭇잎 날개 미리보기' }))
+    await waitFor(() => expect(requestedUrls.some(u => {
+      const params = new URL(u, 'http://localhost').searchParams
+      return params.get('preview') === 'leaf_wings' && JSON.parse(params.get('expected_equipment') ?? '{}').back === 'bare_back'
+    })).toBe(true))
     expect(requestedUrls.some((u) => u === '/mcp')).toBe(false)
     pc.unmount()
 

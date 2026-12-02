@@ -15125,9 +15125,9 @@ let test_ux_batch2_modals_settings_overlays () =
     }
   in
   let m_mention_done =
-    match Update_nav.resolve_composer_popup m_mention with
-    | Update_nav.Composer_popup_mention { items = cand :: _; _ } ->
-        Update_nav.apply_popup_completion cand m_mention
+    match Composer_popup.resolve m_mention with
+    | Composer_popup.Composer_popup_mention { items = cand :: _; _ } ->
+        Composer_popup.apply cand m_mention
     | _ -> m_mention
   in
   Alcotest.(check (option string))
@@ -25331,10 +25331,10 @@ let test_keeper_lifecycle_controls_and_guards () =
   let m_coll_popup = type_in_composer ~now:t0 m_coll_p0 "/down al" in
   Alcotest.(check bool)
     "Slash arg popup still includes keepers inside collapsed companies" true
-    (match Update_nav.resolve_composer_popup m_coll_popup with
-    | Update_nav.Composer_popup_slash { items; _ } ->
+    (match Composer_popup.resolve m_coll_popup with
+    | Composer_popup.Composer_popup_slash { items; _ } ->
         List.exists
-          (fun (c : Update_nav.popup_candidate) ->
+          (fun (c : Composer_popup.candidate) ->
             String.equal c.trigger "/down alpha")
           items
     | _ -> false);
@@ -26179,9 +26179,9 @@ let test_slash_popup_keeps_draft_arguments () =
       (Cmd.flatten cmds)
   in
   let at_word = draft "/down alpha" ~cursor:5 in
-  (match Update_nav.resolve_composer_popup at_word with
-   | Update_nav.Composer_popup_slash _ -> ()
-   | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
+  (match Composer_popup.resolve at_word with
+   | Composer_popup.Composer_popup_slash _ -> ()
+   | Composer_popup.Composer_popup_none | Composer_popup.Composer_popup_mention _ ->
        Alcotest.fail "the cursor on the command word opens the command popup");
   let _, down_cmds =
     Update.step ~now:t0 at_word (Msg.Key_event (key Keymap.Input.Enter))
@@ -26207,13 +26207,13 @@ let test_slash_popup_keeps_draft_arguments () =
     Update.step ~now:t0 at_word (Msg.Key_event (key Keymap.Input.Down))
   in
   let second_name =
-    match Update_nav.resolve_composer_popup moved with
-    | Update_nav.Composer_popup_slash { items; selected = Some selected; _ } -> (
+    match Composer_popup.resolve moved with
+    | Composer_popup.Composer_popup_slash { items; selected = Some selected; _ } -> (
         match List.nth_opt items selected with
-        | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> spec.name
+        | Some { kind = Composer_popup.Popup_slash_cmd spec; _ } -> spec.name
         | Some _ | None -> Alcotest.fail "Down highlights a command")
-    | Update_nav.Composer_popup_slash { selected = None; _ }
-    | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
+    | Composer_popup.Composer_popup_slash { selected = None; _ }
+    | Composer_popup.Composer_popup_none | Composer_popup.Composer_popup_mention _ ->
         Alcotest.fail "the command popup stays open after Down"
   in
   let completed, _ =
@@ -26461,9 +26461,9 @@ let test_hidden_score_command () =
         fst (Update.step ~now:t0 acc (Msg.Key_event (char_key (String.make 1 ch)))))
       focused text
   in
-  (match Update_nav.resolve_composer_popup (typed "/score") with
-   | Update_nav.Composer_popup_none -> ()
-   | Update_nav.Composer_popup_slash _ | Update_nav.Composer_popup_mention _ ->
+  (match Composer_popup.resolve (typed "/score") with
+   | Composer_popup.Composer_popup_none -> ()
+   | Composer_popup.Composer_popup_slash _ | Composer_popup.Composer_popup_mention _ ->
        Alcotest.fail "a typed /score must not open a popup of listed commands");
   let _, enter_cmds =
     Update.step ~now:t0 (typed "/score") (Msg.Key_event (key Keymap.Input.Enter))

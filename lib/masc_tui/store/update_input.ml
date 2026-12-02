@@ -3528,14 +3528,14 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               let popup_handled =
                 if not (Drafts.is_focused m.drafts) then None
                 else
-                  match Update_nav.resolve_composer_popup m with
-                  | Update_nav.Composer_popup_none -> None
-                  | Update_nav.Composer_popup_slash { items; context; selected; _ }
-                  | Update_nav.Composer_popup_mention { items; context; selected; _ } -> (
+                  match Composer_popup.resolve m with
+                  | Composer_popup.Composer_popup_none -> None
+                  | Composer_popup.Composer_popup_slash { items; context; selected; _ }
+                  | Composer_popup.Composer_popup_mention { items; context; selected; _ } -> (
                       let len = List.length items in
                       let select index =
                         Option.map
-                          (fun (item : Update_nav.popup_candidate) ->
+                          (fun (item : Composer_popup.candidate) ->
                             ({ m with drafts = Drafts.choose_popup ~context ~trigger:item.trigger m.drafts }, []))
                           (List.nth_opt items index)
                       in
@@ -3570,7 +3570,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             | None -> Some (Update_actions.missing_composer_choice ~now m, [])
                             | Some index ->
                                 Option.map
-                                  (fun cand -> (Update_nav.apply_popup_completion cand m, []))
+                                  (fun cand -> (Composer_popup.apply cand m, []))
                                   (List.nth_opt items index))
                         | Keymap.Input.Char _
                         | Keymap.Input.Enter

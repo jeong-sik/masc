@@ -947,9 +947,9 @@ let test_graphics_overlay_lifecycle () =
     Update.step ~now:now0 m_focused (Msg.Key_event (key_char "/"))
   in
   check bool "composer slash popup active" true
-    (match Update_nav.resolve_composer_popup m_slash with
-    | Update_nav.Composer_popup_slash _ -> true
-    | Update_nav.Composer_popup_none | Update_nav.Composer_popup_mention _ ->
+    (match Composer_popup.resolve m_slash with
+    | Composer_popup.Composer_popup_slash _ -> true
+    | Composer_popup.Composer_popup_none | Composer_popup.Composer_popup_mention _ ->
         false);
   let s_popup =
     App.step_memory_graphic ~active:s2.next_state ~probe:kitty_probe
@@ -978,9 +978,9 @@ let test_graphics_overlay_lifecycle () =
     Update.step ~now:now0 m_focused (Msg.Key_event (key_char "@"))
   in
   check bool "composer mention popup active" true
-    (match Update_nav.resolve_composer_popup m_mention with
-    | Update_nav.Composer_popup_mention _ -> true
-    | Update_nav.Composer_popup_none | Update_nav.Composer_popup_slash _ ->
+    (match Composer_popup.resolve m_mention with
+    | Composer_popup.Composer_popup_mention _ -> true
+    | Composer_popup.Composer_popup_none | Composer_popup.Composer_popup_slash _ ->
         false);
   let s_mention =
     App.step_memory_graphic ~active:s2.next_state ~probe:kitty_probe

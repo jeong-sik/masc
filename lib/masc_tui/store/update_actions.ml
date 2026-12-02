@@ -4220,34 +4220,34 @@ and submit_slash_text ~now (m : Model.t) trimmed =
 and submit_composer ~now ~mode (m : Model.t) =
   let draft = Drafts.current_draft m.drafts in
   let trimmed = String.trim draft.text in
-  match Update_nav.resolve_composer_popup m with
-  | Update_nav.Composer_popup_slash { selected = None; _ }
-  | Update_nav.Composer_popup_mention { selected = None; _ } ->
+  match Composer_popup.resolve m with
+  | Composer_popup.Composer_popup_slash { selected = None; _ }
+  | Composer_popup.Composer_popup_mention { selected = None; _ } ->
       (missing_composer_choice ~now m, [])
-  | Update_nav.Composer_popup_slash { query; items; selected = Some selected; navigated; _ } -> (
+  | Composer_popup.Composer_popup_slash { query; items; selected = Some selected; navigated; _ } -> (
       match List.nth_opt items selected with
-      | Some { kind = Update_nav.Popup_slash_cmd spec; _ } -> (
+      | Some { kind = Composer_popup.Popup_slash_cmd spec; _ } -> (
           match
-            Update_nav.command_popup_enter
+            Composer_popup.command_popup_enter
               ~navigated trimmed
           with
-          | Update_nav.Submit_draft -> submit_slash_text ~now m trimmed
-          | Update_nav.Complete_word args ->
+          | Composer_popup.Submit_draft -> submit_slash_text ~now m trimmed
+          | Composer_popup.Complete_word args ->
               ( {
                   m with
                   drafts =
                     Drafts.set_current_text (spec.name ^ " " ^ args) m.drafts;
                 }
               , [] )
-          | Update_nav.Use_choice ->
-              if Update_nav.slash_spec_requires_arg spec then
+          | Composer_popup.Use_choice ->
+              if Composer_popup.slash_spec_requires_arg spec then
                 ( {
                     m with
                     drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts;
                   }
                 , [] )
               else submit_slash_text ~now m spec.name)
-      | Some { kind = Update_nav.Popup_slash_arg { spec; full_text; _ }; _ } ->
+      | Some { kind = Composer_popup.Popup_slash_arg { spec; full_text; _ }; _ } ->
           let keep_bare_optional_arg =
             String.equal (String.trim query) ""
             && (not navigated)
@@ -4306,7 +4306,7 @@ and submit_composer ~now ~mode (m : Model.t) =
             else if
               not navigated && selected = 0
               && List.exists
-                   (fun (cand : Update_nav.popup_candidate) ->
+                   (fun (cand : Composer_popup.candidate) ->
                      String.equal
                        (String.lowercase_ascii cand.trigger)
                        (String.lowercase_ascii trimmed))
@@ -4315,12 +4315,12 @@ and submit_composer ~now ~mode (m : Model.t) =
             else full_text
           in
           submit_slash_text ~now m target_text
-      | Some { kind = Update_nav.Popup_mention _; _ } | None -> (m, []))
-  | Update_nav.Composer_popup_mention { items; selected = Some selected; _ } -> (
+      | Some { kind = Composer_popup.Popup_mention _; _ } | None -> (m, []))
+  | Composer_popup.Composer_popup_mention { items; selected = Some selected; _ } -> (
       match List.nth_opt items selected with
-      | Some cand -> (Update_nav.apply_popup_completion cand m, [])
+      | Some cand -> (Composer_popup.apply cand m, [])
       | None -> (m, []))
-  | Update_nav.Composer_popup_none -> (
+  | Composer_popup.Composer_popup_none -> (
       if
         String.equal trimmed "" && draft.attachments = []
         && draft.uploading_count <= 0
@@ -5607,8 +5607,8 @@ and execute_action ~now (m : Model.t) action =
           else if Model.sidebar_has_focus m || Model.sidebar_drawer_open m then
             (Update_nav.exit_sidebar_focus m, [])
           else if Drafts.is_focused m.drafts then
-            match Update_nav.resolve_composer_popup m with
-            | Update_nav.Composer_popup_slash _
+            match Composer_popup.resolve m with
+            | Composer_popup.Composer_popup_slash _
               when String.equal (String.trim (Drafts.current_draft m.drafts).text) "/" ->
                 (* Single Esc escapes a bare '/' slash-command peek cleanly:
                    clears the lone '/' while preserving any draft attachments
@@ -5617,10 +5617,10 @@ and execute_action ~now (m : Model.t) action =
                   m.drafts |> Drafts.clear_current_draft_text |> Drafts.set_focus false
                 in
                 ({ m with drafts }, [])
-            | Update_nav.Composer_popup_slash _
-            | Update_nav.Composer_popup_mention _ ->
+            | Composer_popup.Composer_popup_slash _
+            | Composer_popup.Composer_popup_mention _ ->
                 ({ m with drafts = Drafts.dismiss_popup m.drafts }, [])
-            | Update_nav.Composer_popup_none ->
+            | Composer_popup.Composer_popup_none ->
                 ({ m with drafts = Drafts.set_focus false m.drafts }, [])
           else if Model.is_keeper_config_active m
                   && Config_store.is_editing_field m.config

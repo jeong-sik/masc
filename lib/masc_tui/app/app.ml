@@ -310,9 +310,9 @@ let plan_inspector_graphic_place_with ~active ~in_tmux ~desired ~full_repaint =
       if String.equal bytes "" then ("", None) else (bytes, Some next)
 
 let composer_popup_open (model : Model.t) =
-  match Update_nav.resolve_composer_popup model with
-  | Update_nav.Composer_popup_none -> false
-  | Update_nav.Composer_popup_slash _ | Update_nav.Composer_popup_mention _ ->
+  match Composer_popup.resolve model with
+  | Composer_popup.Composer_popup_none -> false
+  | Composer_popup.Composer_popup_slash _ | Composer_popup.Composer_popup_mention _ ->
       true
 
 let cached_png_digest_ref : (string * string) option ref = ref None

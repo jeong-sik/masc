@@ -2135,8 +2135,8 @@ let test_dynamic_rendered_hint_contracts () =
 let test_journeys_slash_palette_filter () =
   let base = populated_model () in
   let selected m =
-    match Update_nav.resolve_composer_popup m with
-    | Update_nav.Composer_popup_slash { selected = Some selected; _ } -> selected
+    match Composer_popup.resolve m with
+    | Composer_popup.Composer_popup_slash { selected = Some selected; _ } -> selected
     | _ -> Alcotest.fail "expected a slash popup"
   in
   (* J1: Composer '/' popup wrap, PgDn, Home/End, Enter executes cleanly *)
@@ -3207,8 +3207,8 @@ let test_journeys_tab_multipane_dives_safety () =
   in
   Alcotest.(check bool) "R5b cursor before @alp does NOT open mention popup"
     true
-    (match Update_nav.resolve_composer_popup m_p5b_mid with
-     | Update_nav.Composer_popup_none -> true
+    (match Composer_popup.resolve m_p5b_mid with
+     | Composer_popup.Composer_popup_none -> true
      | _ -> false);
   let m_p5b_end, _ = step m_p5b_mid (mk_key Keymap.Input.End) in
   Alcotest.(check int) "R5b End moves cursor to end (not hijacked by popup)" 12

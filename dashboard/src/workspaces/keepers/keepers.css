@@ -14,12 +14,35 @@
 @media (max-width: 767px) {
   .kp-root {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(180px, 34dvh) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  [data-keeper-pane="list"] .kp-stage,
+  [data-keeper-pane="detail"] .kp-roster,
+  [data-keeper-pane="detail"] > .kgb-bar {
+    display: none;
+  }
+
+  [data-keeper-pane="detail"] .kp-stage {
+    overflow-y: auto;
+  }
+
+  [data-keeper-pane="detail"] .kp-hero {
+    flex: none;
+  }
+
+  [data-keeper-pane="detail"] .kp-body {
+    min-height: min(100%, clamp(14rem, 38dvh, 22rem));
+  }
+
+  [data-keeper-pane="detail"] .kp-composer {
+    position: static;
   }
 }
 
 /* ── Left 260px Virtualized Roster ── */
 .kp-roster {
+  container: keeper-roster / inline-size;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--line-1);
@@ -289,6 +312,49 @@
 
 .kp-roster-line > .kp-pill {
   flex-shrink: 0;
+}
+
+@container keeper-roster (max-width: 260px) {
+  .kp-roster-row:has(.kp-roster-text) {
+    height: auto;
+    min-height: 60px;
+  }
+
+  .kp-roster-text {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .kp-roster-line {
+    display: contents;
+  }
+
+  .kp-roster-name,
+  .kp-roster-state {
+    grid-column: 1 / -1;
+  }
+
+  .kp-roster-name {
+    grid-row: 1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .kp-roster-state {
+    grid-row: 2;
+  }
+
+  .kp-roster-line > .kp-pill {
+    grid-area: 3 / 1;
+    justify-self: start;
+  }
+
+  .kp-roster-side {
+    grid-area: 3 / 2;
+    justify-self: end;
+    max-width: 100%;
+  }
 }
 
 /* The state of a row: how long its turn has run, kept whole, then what the
@@ -681,10 +747,10 @@
   min-width: 0;
 }
 
-@media (min-width: 768px) {
-  .kp-tabs[data-mobile-only="true"] {
-    display: none;
-  }
+/* A named route already exposes these tabs in the app shell. On the
+   desktop list route the default detail still needs its own navigation. */
+[data-keeper-pane="detail"] .kp-tabs {
+  display: none;
 }
 
 .kp-tab {

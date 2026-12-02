@@ -395,6 +395,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     <div
       class="kp-root"
       data-workspace="keepers"
+      data-keeper-pane=${props.entityId ? 'detail' : 'list'}
       data-keepers-mode="multi_account"
       data-testid="ma-personal-keepers-workspace"
     >
@@ -599,7 +600,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                   </div>
                 `}
 
-                <nav class="kp-tabs" role="tablist" aria-label="Keeper 상세 탭" data-mobile-only="true">
+                <nav class="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
                   ${MULTI_ACCOUNT_KEEPER_ENTITY_TABS.map((tab) => html`
                     <button
                       key=${tab}

@@ -272,7 +272,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       </span>
                       <span class="kp-roster-text">
                         <span class="kp-roster-line">
-                          <span class="kp-roster-name">${k.name}</span>
+                          <span class="kp-roster-name" title=${k.name}>${k.name}</span>
                           <span class="kp-pill" data-ctx="true" data-tone=${contextPillTone(ctxObs)} title=${ctxDetail.tooltip}>
                             Ctx ${ctxLabel}
                           </span>

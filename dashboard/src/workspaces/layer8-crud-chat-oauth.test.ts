@@ -1321,6 +1321,96 @@ candidates = ["safe.model"]
     expect(panel()).toContain('running')
   })
 
+  it.each(['complete', 'disconnect'] as const)('keeps the latest login receipt when the stream ends with %s', async (streamEnd) => {
+    const encoder = new TextEncoder()
+    const receipt = { login_id: 'login-ordered', integration_id: 'codex_subscription' }
+    let loginStream!: ReadableStreamDefaultController<Uint8Array>
+    const reads: { signal: AbortSignal | null; respond: (response: Response) => void }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/dashboard/provider-usage') return jsonResponse({ scopes: [] })
+      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
+        return jsonResponse({ state: 'unavailable', reason: 'none' })
+      }
+      if (url === '/api/v1/runtime/resolved') {
+        return jsonResponse({ default_route: 'default', runtimes: [], lanes: [], assignments: [] })
+      }
+      if (url === '/api/v1/setup/inventory') {
+        return jsonResponse({
+          integrations: [{
+            id: 'codex_subscription', display_name: 'Codex', enabled: true, credential_kind: 'login',
+          }],
+        })
+      }
+      if (url === '/api/v1/setup/accounts/login?auth_hints=1') {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            loginStream = controller
+            controller.enqueue(encoder.encode(
+              `event: started\ndata: ${JSON.stringify({ ...receipt, status: 'running' })}\n\n`,
+            ))
+          },
+        })
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url === '/api/v1/setup/accounts/login/login-ordered') {
+        return new Promise<Response>((respond) => {
+          reads.push({ signal: init?.signal ?? null, respond })
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: false,
+      authMethods: { google: false, github: false, dev_token: false },
+      workspaceId: 'default',
+    }
+    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
+    let loginButton!: HTMLButtonElement
+    await vi.waitFor(() => {
+      const toggle = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')
+      if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click()
+      loginButton = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'CLI OAuth')!
+      expect(loginButton).toBeDefined()
+    })
+    loginButton.click()
+    await vi.waitFor(() => expect(panel()?.textContent).toContain('상태: running'))
+    const refresh = () => panel()!.querySelector<HTMLButtonElement>('[data-label="영수증 상태 새로고침"]')!.click()
+
+    refresh()
+    await vi.waitFor(() => expect(reads).toHaveLength(1))
+    refresh()
+    await vi.waitFor(() => expect(reads).toHaveLength(2))
+    reads[1]!.respond(jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' }))
+    await vi.waitFor(() => expect(panel()?.textContent).toContain('상태: complete'))
+    reads[0]!.respond(jsonResponse({ ...receipt, status: 'running' }))
+    await flushUi()
+    expect(reads[0]!.signal?.aborted).toBe(true)
+    expect(panel()?.textContent).toContain('상태: complete')
+
+    refresh()
+    await vi.waitFor(() => expect(reads).toHaveLength(3))
+    if (streamEnd === 'complete') {
+      loginStream.enqueue(encoder.encode(
+        `event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`,
+      ))
+    }
+    loginStream.close()
+    await vi.waitFor(() => expect(panel()?.textContent).not.toContain('(SSE 실시간)'))
+    expect(panel()?.textContent).toContain('상태: complete')
+    expect(reads[2]!.signal?.aborted).toBe(streamEnd === 'complete')
+    reads[2]!.respond(streamEnd === 'complete'
+      ? jsonResponse({ error: 'outdated receipt read' }, 503)
+      : jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' }))
+    await flushUi()
+    expect(panel()?.textContent).toContain('상태: complete')
+    expect(container.textContent).not.toContain('outdated receipt read')
+  })
+
   it('(C-2 & C-3) Keeper OAuth loads keepers via /gate/keepers & shell groups fallback, strict postMessage, GitHub complete+attach, Config callback URL, and Account return_to', async () => {
     const popupMock = { closed: false, close: vi.fn(), location: { href: '' } }
     vi.spyOn(window, 'open').mockImplementation(() => popupMock as unknown as Window)

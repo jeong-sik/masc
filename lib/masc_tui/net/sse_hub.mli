@@ -1,8 +1,8 @@
 (** Declarative GET SSE subscription hub running on {!Io_domain}.
 
-    Manages at most 2 persistent streams ({!Stream_spec.Observer} and
-    {!Stream_spec.Fleet}) plus at most 1 view-scoped GET stream (model metrics,
-    tool series, or system logs; POST-only keeper chat streaming runs via
+    Manages an account or host observer and {!Stream_spec.Fleet} plus at most 1
+    view-scoped GET stream (model metrics, tool series, system logs, or a machine
+    screen; POST-only keeper chat streaming runs via
     {!Http_client.post_stream}). Each stream runs in its own child [Eio.Switch]
     on {!Io_domain}, validates replay cursors via {!Sse_wire} /
     {!Wire_observer}, resets reconnect backoff after live healthy sessions,
@@ -16,6 +16,7 @@ open Masc_tui_protocol
 module Stream_spec : sig
   type kind =
     | Observer
+    | Host_observer
     | Fleet
     | Model_metrics
     | Tool_metrics_series
@@ -35,6 +36,7 @@ module Stream_spec : sig
   val equal : t -> t -> bool
 
   val default_observer : t
+  val host_observer : t
   val default_fleet : t
   val model_metrics : t
   val tool_metrics_series : t
@@ -49,14 +51,14 @@ type sync_diff = {
 }
 
 val max_persistent_streams : int
-(** [2] ([Observer] + [Fleet]). *)
+(** [2] (one observer and [Fleet]). *)
 
 val max_view_scoped_streams : int
 (** [1]. *)
 
 val validate_desired : Stream_spec.t list -> (Stream_spec.t list, string) result
-(** Deduplicate desired stream specs and enforce at most 2 persistent streams
-    and at most 1 view-scoped stream. *)
+(** Deduplicate desired stream specs and enforce at most one observer,
+    at most 2 persistent streams, and at most 1 view-scoped stream. *)
 
 val diff_streams :
   active:Stream_spec.t list -> desired:Stream_spec.t list -> sync_diff
@@ -101,9 +103,13 @@ val create :
   endpoint:Http_client.endpoint ->
   t
 
-val update_endpoint : t -> Http_client.endpoint -> unit
+val update_endpoint :
+  ?account_observer_endpoint:Http_client.endpoint ->
+  ?host_endpoint:Http_client.endpoint ->
+  t -> Http_client.endpoint -> unit
 (** Update the target endpoint / workspace guard headers for subsequent stream
-    connections. *)
+    connections. The optional endpoints scope account Observer, and host
+    Observer and Machine streams, to their respective credentials. *)
 
 val sync_streams :
   t -> on_event:(hub_event -> unit) -> Stream_spec.t list -> (sync_diff, string) result

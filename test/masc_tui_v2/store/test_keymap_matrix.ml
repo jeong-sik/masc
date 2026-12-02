@@ -4824,7 +4824,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                  (function
                    | Subscriptions.Stream_machine subscription ->
                        subscription.source = source
-                   | (Subscriptions.Stream_observer | Subscriptions.Stream_fleet
+                   | (Subscriptions.Stream_observer | Subscriptions.Stream_host_observer | Subscriptions.Stream_fleet
                      | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
                      | Subscriptions.Stream_logs _) -> false)
                  streams
@@ -4917,7 +4917,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
      && has_cmd
           (function
             | Cmd.Sync_streams { streams; _ } ->
-                Subscriptions.equal_plan [Subscriptions.Stream_observer; Subscriptions.Stream_fleet] streams
+                Subscriptions.equal_plan [Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet] streams
             | _ -> false)
           unsubscribe);
   let reopened, _ = step closed (mk_key Keymap.Input.Enter) in

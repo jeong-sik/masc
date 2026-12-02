@@ -286,7 +286,6 @@ let supervise_keepalive
            direct transition the matrix does not contain. Regression guard:
            [test_supervise_keepalive_retains_sweep_owned_entries]. *)
         | Keeper_state_machine.Running
-        | Keeper_state_machine.Failing
         | Keeper_state_machine.Draining
         | Keeper_state_machine.Paused
         | Keeper_state_machine.Stopped

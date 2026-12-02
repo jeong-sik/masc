@@ -1185,7 +1185,6 @@ let display_of_phase_event = function
   | Keeper_state_machine.Paused ->
     Some { ld_phase = Keeper_state_machine.Paused; ld_paused = Some true }
   | Keeper_state_machine.Offline
-  | Keeper_state_machine.Failing
   | Keeper_state_machine.Draining
   | Keeper_state_machine.Restarting ->
     None
@@ -1278,7 +1277,6 @@ let control_status_override_of_lifecycle_event row event =
   | Keeper_lifecycle_events.Custom_event _
   | Keeper_lifecycle_events.Phase_event
       ( Keeper_state_machine.Offline
-      | Keeper_state_machine.Failing
       | Keeper_state_machine.Draining
       | Keeper_state_machine.Paused
       | Keeper_state_machine.Crashed

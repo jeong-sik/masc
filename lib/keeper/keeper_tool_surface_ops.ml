@@ -459,16 +459,16 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
                 ])
           | None, None -> None)
       in
-      (* Shown exactly while health reads failing: a phase that can run turns
-         and a failure observation. *)
+      (* Shown exactly while health reads failing: the Running phase and a
+         failure observation. *)
       let failing_since =
         match lifecycle with
         | Some
-            { Keeper_registry.Lifecycle_reading.phase = Running | Failing
+            { Keeper_registry.Lifecycle_reading.phase = Running
             ; failure = Keeper_registry.Failure_observed { since = Some at }
             } -> `Float at
         | Some
-            { Keeper_registry.Lifecycle_reading.phase = Running | Failing
+            { Keeper_registry.Lifecycle_reading.phase = Running
             ; failure =
                 (Keeper_registry.Failure_observed { since = None }
                 | Keeper_registry.No_failure_observed)

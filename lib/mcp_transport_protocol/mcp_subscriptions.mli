@@ -120,7 +120,8 @@ val shut_down : reason:string -> ended
 (** The server ends every open subscription on its own initiative, at
     shutdown. Each stream leaves the registry at once, then gets a [Closing]
     with {!cancellation} and {!completion}, after any delivery already being
-    written to it. A subscription registered afterwards gets the same
-    [Closing] right after its acknowledgement. Cancellation is re-raised. *)
+    written to it. A subscription registered afterwards through
+    {!register_after_ack}, as every transport does, gets the same [Closing]
+    right after its acknowledgement. Cancellation is re-raised. *)
 
 val reset_for_test : unit -> unit

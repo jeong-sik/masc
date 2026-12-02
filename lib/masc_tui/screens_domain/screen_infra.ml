@@ -3024,7 +3024,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
           ~theme
           ~left_title:(Printf.sprintf "[EVT/%s] observer SSE" kind_lbl)
           ~right_meta:local_ts
-          ?subtitle:(if band_h >= 2 then Some (kp ^ " · /mcp?sse_kind=observer") else None)
+          ?subtitle:(if band_h >= 2 then Some (kp ^ " · " ^ Wire_observer.observer_stream_path) else None)
           ();
         let content =
           Rect.make ~x:det_inner.x ~y:(det_inner.y + band_h) ~w:det_inner.w

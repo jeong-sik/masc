@@ -4387,7 +4387,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
                 (List.length late_rows)))
         with
         hotkey =
-          if Rbac.can_single_user_token_admin model.auth_session then
+          if Rbac.can_admin model.auth_session then
             Some "/gate ack-uncertain · /gate restore-late"
           else None;
       }

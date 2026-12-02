@@ -377,7 +377,6 @@ type server_health = {
   binary_commit : string option;
   uptime_display : string option;
   uptime_sec : float option;
-  account_mode : Rbac.account_mode;
   auth_methods : Rbac.auth_methods;
   scope : health_scope;
   gc : server_gc_stats option;
@@ -393,19 +392,15 @@ let decode_auth_methods json =
       let* google = optional_bool_field obj "google" in
       let* github = optional_bool_field obj "github" in
       let* dev_token = optional_bool_field obj "dev_token" in
+      let* local_operator = optional_bool_field obj "local_operator" in
       Ok
         {
           Rbac.google = Option.value ~default:false google;
           github = Option.value ~default:false github;
           dev_token = Option.value ~default:false dev_token;
+          local_operator = Option.value ~default:false local_operator;
         }
   | Some bad -> field_type_error "auth_methods" "an object or null" bad
-
-let decode_account_mode json =
-  match assoc_member_opt "account_mode" json with
-  | None | Some `Null -> Ok Rbac.Single_user
-  | Some (`String raw) -> Rbac.account_mode_of_string raw
-  | Some bad -> field_type_error "account_mode" "a string or null" bad
 
 let first_nonblank_str objs keys =
   let rec loop_objs = function
@@ -429,7 +424,6 @@ let decode_server_health json =
     | `Assoc _ -> Ok ()
     | bad -> field_type_error "/health" "an object" bad
   in
-  let* account_mode = decode_account_mode json in
   let* auth_methods = decode_auth_methods json in
   let* build = optional_object_field json "build" in
   let* paths = optional_object_field json "paths" in
@@ -586,7 +580,6 @@ let decode_server_health json =
       binary_commit;
       uptime_display;
       uptime_sec;
-      account_mode;
       auth_methods;
       scope;
       gc;

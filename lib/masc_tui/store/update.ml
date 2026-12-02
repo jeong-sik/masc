@@ -219,15 +219,10 @@ let apply_server_health ~now (m : Model.t)
         | None ->
             m.nav.overlay
       in
-      let auth_session, auth_probe_req =
-        match health.account_mode with
-        | Rbac.Single_user ->
-            ( Rbac.Probing_single_user { auth_methods = health.auth_methods }
-            , Cmd.Get_dashboard_shell )
-        | Rbac.Multi_account ->
-            ( Rbac.Probing_multi_account { auth_methods = health.auth_methods }
-            , Cmd.Get_auth_whoami )
+      let auth_session =
+        Rbac.Probing_identity { auth_methods = health.auth_methods }
       in
+      let auth_probe_req = Cmd.Get_auth_whoami in
       let next =
         {
           m with
@@ -889,9 +884,7 @@ let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
       in
       let rows_refused =
         Personal_memory_store.holds_rows after.personal_memory
-        && not
-             (Rbac.is_allowed after.auth_session
-                Rbac.Single_user_token_admin_only)
+        && not (Rbac.is_allowed after.auth_session Rbac.Admin_only)
       in
       if
         identity_left || rows_refused
@@ -1205,7 +1198,7 @@ let step_unguarded ~now m msg =
           && (not next0.nav.filter_focused)
           && Nav.equal_workspace next0.nav.workspace Nav.Keepers
           && Model.is_personal_keepers_mode next0
-          && Rbac.is_allowed next0.auth_session Rbac.Multi_account_own_keeper
+          && Rbac.is_allowed next0.auth_session Rbac.Manage_own_keeper
           && Option.equal String.equal
                (Personal_keepers_store.delete_target_conversation_id
                   next0.personal_keepers)

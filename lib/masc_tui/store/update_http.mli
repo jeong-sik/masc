@@ -43,9 +43,10 @@ val revert_runtime_token_to_default :
   now:Clock.Mono.t ->
   Model.t ->
   Model.t * Cmd.t list
-(** Clear any runtime bearer override and reload the default file/env token
-    ([$MASC_TOKEN] / [.masc/auth/admin.token]) with a fresh epoch bump,
-    disallowed/personal state purge, SSE drain, and [/health] re-probe. *)
+(** Clear any runtime bearer override and reload the default discovered
+    credential ([$MASC_TOKEN] / [.masc/auth/local-operator.session]) with a
+    fresh epoch bump, disallowed/personal state purge, SSE drain, and [/health]
+    re-probe. *)
 
 val apply_auth_session_transition :
   now:Clock.Mono.t ->
@@ -58,8 +59,7 @@ val apply_auth_session_transition :
     restricted cache purge, and SSE stream resync). *)
 
 val maybe_recheck_auth : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
-(** Issue a throttled background session re-probe ([Get_dashboard_shell] in
-    single-user mode or [Get_auth_whoami] in multi-account mode) after an
+(** Issue a throttled background session re-probe ([Get_auth_whoami]) after an
     unexpected 403/401 on an authenticated session. *)
 
 val apply_http_reply :

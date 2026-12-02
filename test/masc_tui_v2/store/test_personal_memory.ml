@@ -585,22 +585,9 @@ let test_a_withdrawn_confirmation_sends_nothing () =
 
 let now = Clock.Mono.of_ns 1_000_000_000L
 
-let worker : Rbac.auth_session =
-  Rbac.Single_user_local
-    { auth_methods = Rbac.default_auth_methods
-    ; auth_enabled = true
-    ; require_token = true
-    ; token_present = true
-    ; token_valid = true
-    ; effective_agent = Some "worker"
-    ; role = Rbac.Worker
-    ; effective_admin = false
-    ; can_keeper_msg = true
-    ; auth_error_code = None
-    ; auth_error_detail = None
-    }
+let worker : Rbac.auth_session = Rbac.worker_session
 
-let memory_tab ?(auth_session = Rbac.single_user_local_admin) () =
+let memory_tab ?(auth_session = Rbac.admin_session) () =
   let base = Model.initial ~auth_session () in
   { base with
     fleet =

@@ -36,7 +36,7 @@ let open_personal_memory ~keeper (m : Model.t) =
   let m =
     { m with knowledge = Knowledge_store.close_memory_diagram m.knowledge }
   in
-  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> personal_memory_refused ~keeper reason m
   | Rbac.Allowed ->
       let personal_memory, generation =
@@ -48,7 +48,7 @@ let reread_personal_memory (m : Model.t) =
   match Personal_memory_store.view m.personal_memory with
   | None -> (m, [])
   | Some view -> (
-      match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+      match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason ->
           personal_memory_refused ~keeper:view.keeper reason m
       | Rbac.Allowed -> (
@@ -504,7 +504,7 @@ let fetches_for_overlay ~force (m : Model.t) =
       else []
   | Some Nav.Account ->
       if
-        Rbac.is_allowed m.auth_session Rbac.Multi_account_own_provider
+        Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
         && (force || Option.is_none m.account.own_provider_forbidden)
       then
         []
@@ -1133,7 +1133,7 @@ let fetches_for_workspace ~force (m : Model.t) =
       if Model.is_personal_keepers_mode m then
         let pk = m.personal_keepers in
         let keepers_allowed =
-          Rbac.is_allowed m.auth_session Rbac.Multi_account_own_keeper
+          Rbac.is_allowed m.auth_session Rbac.Manage_own_keeper
         in
         let keepers_req =
           if
@@ -1145,7 +1145,7 @@ let fetches_for_workspace ~force (m : Model.t) =
         in
         let provider_req =
           if
-            Rbac.is_allowed m.auth_session Rbac.Multi_account_own_provider
+            Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
             && (force || Option.is_none m.account.own_provider_forbidden)
             && needs_fetch ~force m.account.provider_accounts
           then [ Cmd.Get_auth_provider_accounts ]

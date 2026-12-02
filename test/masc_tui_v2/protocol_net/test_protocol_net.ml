@@ -100,11 +100,25 @@ let test_wire_common () =
     parse_json {|{ "version": "0.78.0", "paths": { "effective_base_path": "/srv/masc" } }|}
   in
   ignore (expect_err "reject missing masc_root" (Wire_common.decode_server_health missing_root) : string);
-  (* Reject unknown account_mode string, accept Single_user / Multi_account *)
-  let bad_health =
-    parse_json {|{ "account_mode": "multi", "version": "0.78.0", "live": true }|}
+  (* Ignore absent account_mode AND accept "account_mode": "Multi_account" *)
+  let absent_mode_health =
+    parse_json
+      {|{
+        "version": "0.78.0",
+        "live": true,
+        "ready": true,
+        "auth_methods": { "google": false, "github": true, "dev_token": false, "local_operator": true }
+      }|}
   in
-  ignore (expect_err "reject unknown account_mode" (Wire_common.decode_server_health bad_health) : string);
+  let absent_health =
+    expect_ok "health without account_mode"
+      (Wire_common.decode_server_health absent_mode_health)
+  in
+  Alcotest.(check string) "absent-mode health version" "0.78.0" absent_health.version;
+  Alcotest.(check bool) "absent-mode health auth_methods.github" true
+    absent_health.auth_methods.github;
+  Alcotest.(check bool) "absent-mode health auth_methods.local_operator" true
+    absent_health.auth_methods.local_operator;
   let ma_health_json =
     parse_json
       {|{
@@ -112,17 +126,17 @@ let test_wire_common () =
         "live": true,
         "ready": true,
         "account_mode": "Multi_account",
-        "auth_methods": { "google": true, "github": false, "dev_token": true }
+        "auth_methods": { "google": true, "github": false, "dev_token": false, "local_operator": true }
       }|}
   in
   let ma_health =
     expect_ok "multi-account health" (Wire_common.decode_server_health ma_health_json)
   in
-  Alcotest.(check bool) "health account_mode is Multi_account" true
-    (Rbac.equal_account_mode ma_health.account_mode Rbac.Multi_account);
+  Alcotest.(check string) "ma health version" "0.78.0" ma_health.version;
   Alcotest.(check bool) "health auth_methods.google" true ma_health.auth_methods.google;
   Alcotest.(check bool) "health auth_methods.github" false ma_health.auth_methods.github;
-  Alcotest.(check bool) "health auth_methods.dev_token" true ma_health.auth_methods.dev_token;
+  Alcotest.(check bool) "health auth_methods.dev_token" false ma_health.auth_methods.dev_token;
+  Alcotest.(check bool) "health auth_methods.local_operator" true ma_health.auth_methods.local_operator;
   let bad_methods =
     parse_json
       {|{ "version": "0.78.0", "account_mode": "Multi_account", "auth_methods": "broken" }|}
@@ -163,73 +177,46 @@ let test_wire_common () =
     (Rbac.equal_principal_kind whoami_svc.principal.kind Rbac.Service);
   Alcotest.(check bool) "whoami service binding" true
     (Rbac.equal_binding_kind whoami_svc.binding.kind Rbac.Service_credential);
+  let whoami_player_json =
+    parse_json
+      {|{
+        "principal": { "kind": "human", "id": "usr-play" },
+        "role": "player",
+        "binding": { "kind": "session", "id": "ses-play" }
+      }|}
+  in
+  let whoami_player =
+    expect_ok "whoami player" (Wire_common.decode_auth_whoami whoami_player_json)
+  in
+  Alcotest.(check bool) "whoami player role" true
+    (Rbac.equal_role whoami_player.role Rbac.Player);
   List.iter
     (fun (label, raw) ->
       ignore (expect_err label (Wire_common.decode_auth_whoami (parse_json raw)) : string))
     [
       ("whoami unknown role", {|{"principal":{"kind":"human","id":"u1"},"role":"root","binding":{"kind":"pat","id":"p1"}}|});
+      ("whoami rejected reader role", {|{"principal":{"kind":"human","id":"u1"},"role":"reader","binding":{"kind":"pat","id":"p1"}}|});
       ("whoami unknown principal kind", {|{"principal":{"kind":"bot","id":"u1"},"role":"worker","binding":{"kind":"pat","id":"p1"}}|});
       ("whoami unknown binding kind", {|{"principal":{"kind":"human","id":"u1"},"role":"worker","binding":{"kind":"cookie","id":"p1"}}|});
       ("whoami missing principal", {|{"role":"admin","binding":{"kind":"session","id":"s1"}}|});
       ("whoami empty principal id", {|{"principal":{"kind":"human","id":""},"role":"admin","binding":{"kind":"session","id":"s1"}}|});
       ("whoami non-object", {|["oops"]|});
     ];
-  (* /api/v1/dashboard/shell auth summary strict decoder *)
-  let shell_auth_json =
+  (* /api/v1/dashboard/shell decoder ignores legacy auth object *)
+  let shell_json =
     parse_json
       {|{
         "generated_at": "2026-11-26T12:00:00Z",
-        "counts": { "agents": 1, "tasks": 0, "tasks_done_24h": 0, "keepers": 0, "total_runtimes": 0 },
-        "auth": {
-          "enabled": true,
-          "require_token": true,
-          "token_present": true,
-          "token_valid": true,
-          "effective_agent": "alice",
-          "effective_role": "worker",
-          "effective_admin": false,
-          "can_keeper_msg": true,
-          "auth_error_code": null,
-          "auth_error_detail": null
-        }
+        "counts": { "agents": 1, "tasks": 2, "tasks_done_24h": 0, "keepers": 3, "total_runtimes": 4 }
       }|}
   in
   let shell_w =
-    expect_ok "dashboard shell with auth"
-      (Wire_fleet.decode_dashboard_shell ~observed_at:t0 shell_auth_json)
+    expect_ok "dashboard shell without legacy auth"
+      (Wire_fleet.decode_dashboard_shell ~observed_at:t0 shell_json)
   in
-  (match shell_w.auth with
-  | Some a ->
-      Alcotest.(check bool) "shell auth enabled" true a.enabled;
-      Alcotest.(check bool) "shell auth require_token" true a.require_token;
-      Alcotest.(check bool) "shell auth token_valid" true a.token_valid;
-      Alcotest.(check (option bool)) "shell auth effective_admin" (Some false) a.effective_admin;
-      Alcotest.(check (option string)) "shell auth agent" (Some "alice") a.effective_agent;
-      Alcotest.(check bool) "shell auth role worker" true
-        (Option.equal Rbac.equal_role a.effective_role (Some Rbac.Worker))
-  | None -> Alcotest.fail "expected Some shell.auth");
-  let bad_shell_auth =
-    parse_json
-      {|{
-        "counts": { "agents": 0, "tasks": 0, "tasks_done_24h": 0, "keepers": 0, "total_runtimes": 0 },
-        "auth": { "enabled": true, "require_token": true, "token_present": true, "token_valid": true, "effective_role": "godmode", "effective_admin": false }
-      }|}
-  in
-  ignore
-    (expect_err "reject unknown shell.auth.effective_role"
-       (Wire_fleet.decode_dashboard_shell ~observed_at:t0 bad_shell_auth)
-     : string);
-  let bad_shell_auth_shape =
-    parse_json
-      {|{
-        "counts": { "agents": 0, "tasks": 0, "tasks_done_24h": 0, "keepers": 0, "total_runtimes": 0 },
-        "auth": "oops"
-      }|}
-  in
-  ignore
-    (expect_err "reject non-object shell.auth"
-       (Wire_fleet.decode_dashboard_shell ~observed_at:t0 bad_shell_auth_shape)
-     : string);
+  Alcotest.(check int) "shell counts.agents" 1 shell_w.counts.agents;
+  Alcotest.(check int) "shell counts.keepers" 3 shell_w.counts.keepers;
+  Alcotest.(check int) "shell counts.total_runtimes" 4 shell_w.counts.total_runtimes;
   (* api_error with observed_workspace_sha256 *)
   let err_json =
     parse_json

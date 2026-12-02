@@ -136,7 +136,7 @@ let test_host_disk_commit_republishes_shell_before_announcing () =
                       | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing
                       | Keeper_costs | Workspace_health | Runtime_probe | Runtime_metrics | Lanes
                       | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
-                      | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats
+                      | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Candle_ledger
                       | Dashboard_observation _) | Error _ -> ())
                 | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
             Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);

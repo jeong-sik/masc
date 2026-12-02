@@ -2914,7 +2914,8 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
         | Ok (Observed.Value { data; freshness; _ }) ->
             Keeper_wardrobe.draw ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
               ~freshness grid ~rect data
-        | Ok obs ->
+        | Ok ((Observed.Loading _ | Observed.Absent | Observed.Unreported
+              | Observed.Failed _) as obs) ->
             let h = min 2 rect.h in
             Ops_common.draw_observed_empty grid ~rect:{ rect with h } ~theme ~lang:model.lang obs
               ~empty_msg:(Say.make ~ko:"옷장 정보 없음" ~en:"Wardrobe unavailable");

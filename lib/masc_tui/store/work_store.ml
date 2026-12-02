@@ -338,7 +338,9 @@ let step_wardrobe_preview target direction t =
       let index = List.find_index ((=) t.preview_item) choices |> Option.value ~default:0 in
       let delta = match direction with Keymap.Prev -> -1 | Keymap.Next -> 1 in
       { t with preview_item = List.nth choices ((index + delta + length) mod length) }
-  | Observed.Value _ | Observed.Failed _ | Observed.Loading _
+  | Observed.Value { data = (Wire_wardrobe.Off _ | Wire_wardrobe.Disabled _); _ }
+  | Observed.Value { data = Wire_wardrobe.Ready _; freshness = Observed.Stale; _ }
+  | Observed.Failed _ | Observed.Loading _
   | Observed.Absent | Observed.Unreported -> t
 
 let apply_candle_ledger ~observed_at candle_ledger t =

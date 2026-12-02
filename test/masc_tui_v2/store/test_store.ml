@@ -11005,7 +11005,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let target : Wire_wardrobe.target = { keeper; workspace = "/ws" } in
   let ws : Wire_common.workspace_identity =
     { base_path = target.workspace; masc_root = "/ws/.masc"; instance_id = None; workspace_sha256 = None } in
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let model = { base with
     server_identity = { base.server_identity with workspace = Some ws };
     fleet = base.fleet |> Fleet_store.select_keeper keeper

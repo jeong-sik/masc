@@ -8,6 +8,7 @@
   board_policy_admission
   board_comment_admission
   board_target_admission
+  board_write_target
   board_deletion
   board_deletion_source
   board_votes_source
@@ -32,6 +33,7 @@
   board_policy_admission
   board_comment_admission
   board_target_admission
+  board_write_target
   board_deletion
   board_deletion_source
   board_votes_source

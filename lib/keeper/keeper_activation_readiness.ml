@@ -199,7 +199,6 @@ let classify_owner_execution_with
                { phase =
                    ( Keeper_state_machine.Offline
                    | Keeper_state_machine.Running
-                   | Keeper_state_machine.Failing
                    | Keeper_state_machine.Draining
                    | Keeper_state_machine.Crashed
                    | Keeper_state_machine.Restarting )
@@ -210,7 +209,6 @@ let classify_owner_execution_with
                { phase =
                    ( Keeper_state_machine.Offline
                    | Keeper_state_machine.Running
-                   | Keeper_state_machine.Failing
                    | Keeper_state_machine.Draining
                    | Keeper_state_machine.Crashed
                    | Keeper_state_machine.Restarting )

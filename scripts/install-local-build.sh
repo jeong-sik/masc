@@ -28,7 +28,11 @@
 # which holds only the shim the latest rebuild replaced. The sidecar of a
 # replaced release shim is removed: it is the sha256 of the old bytes, and
 # the server refuses a shim whose sidecar names other bytes. All of this happens
-# before any binary is replaced. A failed build (build-shim.sh needs Docker), an architecture
+# before any binary is replaced. When the shim must be rebuilt, a checkout
+# that is no longer the source of main_eio.exe stops the install with exit
+# status 1 before Docker runs, and the refusal names the --from command that
+# builds where other sessions do not pull.
+# A failed build (build-shim.sh needs Docker), an architecture
 # this cannot build or a built shim of another source stops the install with
 # exit status 1. Until the server is published, rollback restores the shim,
 # its checksum sidecar and the previous-shim file. A build refusal gives
@@ -559,6 +563,37 @@ checkout_guest_shim() (
     echo "guest exec shim in $shim_dir already declares this build's source identity $required_source"
     exit 0
   fi
+  # The new shim declares the identity of $repo as it is when build-shim.sh
+  # starts, so a checkout that no longer is the source of main_eio.exe can only
+  # build a shim this server refuses. That happens when another session pulls
+  # the shared checkout during the Dune build, or when --build-dir holds
+  # another checkout's build. Stop here, before Docker prepares an image and
+  # builds a shim that the check below refuses.
+  # The --from command keeps the operator's other options, as the --from
+  # re-exec forwards them; --skip-build and --build-dir name another build.
+  from_command=("$repo/scripts/install-local-build.sh" --from origin/main)
+  skip_value=false
+  for arg in ${install_args[@]+"${install_args[@]}"}; do
+    if [ "$skip_value" = true ]; then
+      skip_value=false
+      continue
+    fi
+    case "$arg" in
+      --skip-build) ;;
+      --build-dir|--from) skip_value=true ;;
+      *) from_command+=("$arg") ;;
+    esac
+  done
+  from_hint=$(printf 'git -C %q fetch origin main &&' "$repo"; printf ' %q' "${from_command[@]}")
+  remove_hint="A workspace that runs no microVM Keeper needs no shim: remove $shim and install again."
+  if ! checkout_source=$(dashboard_checkout_source_identity "$repo"); then
+    echo "install-local-build: guest exec shim $shim declares $installed_source, and a shim built from $repo cannot declare $required_source, the source of $build_dir/main_eio.exe, because $repo declares no source identity; nothing installed. $remove_hint" >&2
+    exit 1
+  fi
+  if [ "$checkout_source" != "$required_source" ]; then
+    echo "install-local-build: guest exec shim $shim declares $installed_source and must be rebuilt to declare $required_source, the source of $build_dir/main_eio.exe, but $repo is now $checkout_source, so a shim built from it would be refused too; nothing installed. The checkout changed after main_eio.exe was built, or that build comes from another checkout. $remove_hint Otherwise install from the deploy worktree, which only --from moves: $from_hint" >&2
+    exit 1
+  fi
   guest_arch_status=0
   guest_arch=$(guest_arch_of "$shim") || guest_arch_status=$?
   if [ "$guest_arch_status" -eq 0 ]; then
@@ -643,7 +678,7 @@ checkout_guest_shim() (
   # into place, not from the build directory, which build-shim.sh leaves
   # writable by everyone.
   if ! built_source=$(source_identity_of "$staged") || [ "$built_source" != "$required_source" ]; then
-    refuse "The shim built from $repo declares $built_source instead: the checkout changed after $build_dir/main_eio.exe was built, or that build comes from another checkout. Build again without --skip-build"
+    refuse "The shim built from $repo declares $built_source instead: the checkout changed after $build_dir/main_eio.exe was built, or that build comes from another checkout. Install again with --from origin/main, which builds in the deploy worktree that only --from moves"
   fi
   # One copy of the shim being replaced, so installs do not pile up copies.
   # Files that other hands left here are not this step's to remove.

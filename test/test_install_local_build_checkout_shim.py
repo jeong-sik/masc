@@ -57,6 +57,20 @@ fi
 cp "$top/fixture-shim-$arch" "$top/$out/masc-exec-shim-linux-$arch"
 '''
 
+# Stands in for lib/build_commit/probe-commit.sh, which asks git. With
+# --print-env it prints the lines for the source written in
+# fixture-checkout-source at the checkout root, and fails as a checkout with no
+# source identity when that file is missing.
+FAKE_PROBE = '''#!/bin/sh
+[ "$1" = --print-env ] || { echo "unexpected arguments $*" >&2; exit 2; }
+top=$(pwd -P)
+[ -f "$top/fixture-checkout-source" ] || { echo "fixture: no source identity" >&2; exit 2; }
+source=$(cat "$top/fixture-checkout-source")
+printf 'MASC_BUILD_COMMIT=%s\\n' "${source%%/*}"
+printf 'MASC_BUILD_COMMIT_UNIX_TS=0\\n'
+printf 'MASC_BUILD_SOURCE_STATE=%s\\n' "${source#*/}"
+'''
+
 
 # The literal a binary built from [source] carries (RFC
 # host-and-shim-share-one-build-identity).
@@ -127,12 +141,16 @@ def elf(machine, source, little_endian=True):
     return header + declaration + b"\nshim\n"
 
 
-# A checkout that holds the real install-local-build.sh and the stand-in
-# build-shim.sh, which builds [built] for each guest architecture.
-def checkout(root, built=lambda machine: elf(machine, BUILD_SOURCE), build_fails=False):
+# A git checkout that holds the real install-local-build.sh, the stand-in
+# build-shim.sh, which builds [built] for each guest architecture, and the
+# stand-in probe, which says the checkout is [source]. The install reads a
+# checkout's source only at the top of a git work tree.
+def checkout(root, built=lambda machine: elf(machine, BUILD_SOURCE), build_fails=False,
+             source: str | None = BUILD_SOURCE):
     repo = root / "checkout"
     scripts = repo / "scripts"
     (scripts / "lib").mkdir(parents=True)
+    subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
     (scripts / "remote-ssh").mkdir()
     shutil.copy2(local_build.SCRIPT, scripts / local_build.SCRIPT.name)
     shutil.copy2(local_build.REPO / "scripts/lib/install-dashboard-beside-binary.sh", scripts / "lib")
@@ -140,6 +158,11 @@ def checkout(root, built=lambda machine: elf(machine, BUILD_SOURCE), build_fails
     stub = scripts / "remote-ssh/build-shim.sh"
     stub.write_text(FAKE_BUILD_SHIM)
     stub.chmod(0o755)
+    probe = repo / "lib/build_commit/probe-commit.sh"
+    probe.parent.mkdir(parents=True)
+    probe.write_text(FAKE_PROBE)
+    if source is not None:
+        (repo / "fixture-checkout-source").write_text(source)
     for machine, arch in GUEST_ARCHES:
         (repo / f"fixture-shim-{arch}").write_bytes(built(machine))
     if build_fails:
@@ -444,6 +467,7 @@ dashboard_install_replace() {
             later = root / "later"
             later.mkdir()
             (repo / "fixture-shim-arm64").write_bytes(elf(EM_AARCH64, LATER_SOURCE))
+            (repo / "fixture-checkout-source").write_text(LATER_SOURCE)
             second = install(root, repo, build_naming(later, source=LATER_SOURCE), base)
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(len(build_calls(repo)), 2)
@@ -482,7 +506,37 @@ dashboard_install_replace() {
             self.assertTrue(result.stderr.rstrip("\n").endswith(f"&& mv {quoted}.partial {quoted}"),
                             result.stderr)
 
-    # The checkout changed after the server was built: its shim would be
+    # 2026-12-02: another session pulled the shared checkout a minute into the
+    # Dune build, so main_eio.exe declared the commit before the pull and the
+    # checkout the one after it. The install prepared a builder image and
+    # built a shim for ten minutes before the identity check refused it. A
+    # checkout that is not the server's source, or that declares none, is
+    # refused before build-shim.sh runs, and the refusal names --from.
+    def test_a_checkout_that_is_not_the_servers_source_is_refused_before_any_build(self):
+        for label, source in (("moved checkout", LATER_SOURCE), ("no identity", None)):
+            with self.subTest(label), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                repo = checkout(root, source=source)
+                old = elf(EM_AARCH64, OTHER_SOURCE)
+                base, shim, _ = workspace_with_shim(root, content=old, sidecar=None)
+                result = install(root, repo, build_naming(root), base)
+                self.refused(old, result, root, repo, shim)
+                self.assertEqual(build_calls(repo), [])
+                if source is None:
+                    self.assertIn(f"{repo} declares no source identity", result.stderr)
+                else:
+                    self.assertIn(f"rebuilt to declare {BUILD_SOURCE}", result.stderr)
+                    self.assertIn(f"but {repo} is now {source}", result.stderr)
+                    # The command keeps the operator's options and drops the
+                    # ones that name another build.
+                    # printf %q escapes the space in the fixture's workspace path.
+                    quoted_base = str(base).replace(" ", "\\ ")
+                    self.assertIn(f"--from origin/main --prefix {root / 'prefix'} --base-path {quoted_base}",
+                                  result.stderr)
+                    self.assertNotIn("--from origin/main --skip-build", result.stderr)
+                self.assertIn(f"remove {shim} and install again", result.stderr)
+
+    # The checkout changed after the identity check passed: its shim would be
     # refused like the old one.
     def test_a_built_shim_of_another_source_installs_nothing(self):
         for label, source in (("another source", OTHER_SOURCE), ("no declaration", None)):

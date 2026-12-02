@@ -6,6 +6,11 @@ open Masc_tui_store
 
 module H = Domain_helpers
 
+let can_edit_runtime auth_session =
+  match Rbac_policy.decide_editor_target auth_session Cmd.Edit_runtime_toml with
+  | Rbac.Allowed -> true
+  | Rbac.Denied _ -> false
+
 (* --- 1. Sub-Tab 1: Quotas & Credits (Signal-First, Strictly Observation-Only) --- *)
 
 let compact_window_label = function
@@ -1409,7 +1414,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         Say.make ~ko:"[u] 미보고 · [e] 로그인 입력"
           ~en:"[u] Unreported · [e] Login Input"
     | Some _ | None ->
-        if Rbac.is_allowed auth_session Rbac.Single_user_token_admin_only then
+        if can_edit_runtime auth_session then
           Say.make ~ko:"[u] 미보고 · [Ctrl+E] 런타임 추가·편집"
             ~en:"[u] Unreported · [Ctrl+E] Add/edit runtimes"
         else Say.make ~ko:"[u] 미보고" ~en:"[u] Unreported"
@@ -3518,7 +3523,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
     in
     let keys =
       Say.resolve lang
-        (if Rbac.is_allowed model.auth_session Rbac.Single_user_token_admin_only then
+        (if can_edit_runtime model.auth_session then
            Say.make ~ko:"[a]배정 [K]키 [l]로그인 [Ctrl+E]런타임 편집" ~en:"[a]Assign [K]Key [l]Login [Ctrl+E]Edit runtimes"
          else Say.make ~ko:"[a]배정 [K]키 [l]로그인" ~en:"[a]Assign [K]Key [l]Login")
     in

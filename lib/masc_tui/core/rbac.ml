@@ -85,7 +85,7 @@ type deny_reason =
   | Human_credential_required
   | Requires_worker_or_admin
   | Session_credential_required
-  | Requires_host_machine
+  | Requires_host_runtime
 
 type access_verdict =
   | Allowed
@@ -264,7 +264,7 @@ let decide_signed_in ~(principal : principal) ~role
       match binding.kind with
       | Host (Host_required_bearer _) -> Allowed
       | Host (Host_local _ | Host_bearer _) -> Denied (Auth_required Token_required)
-      | Session | Pat | Service_credential -> Denied Requires_host_machine)
+      | Session | Pat | Service_credential -> Denied Requires_host_runtime)
 
 let decide (session : auth_session) (req : route_access) : access_verdict =
   match (session, req) with
@@ -552,9 +552,9 @@ let deny_reason_say = function
       Say.make
         ~ko:"이 스트림은 세션 쿠키 자격 증명이 필요합니다 (PAT/서비스 토큰 불가)"
         ~en:"This stream requires a session cookie credential (PAT/service token denied)"
-  | Requires_host_machine ->
-      Say.make ~ko:"머신 관전은 호스트 런타임에서 열 수 있습니다"
-        ~en:"Machine spectating is available on host runtimes"
+  | Requires_host_runtime ->
+      Say.make ~ko:"이 기능은 토큰 인증이 필수인 호스트 런타임에서 사용할 수 있습니다"
+        ~en:"This action requires a host runtime with mandatory bearer authentication"
 
 let auth_gate_title = function
   | Signed_out _ ->
@@ -715,5 +715,5 @@ let short_deny_reason_say = function
       Say.make ~ko:"Worker/Admin 필요" ~en:"worker/admin required"
   | Session_credential_required ->
       Say.make ~ko:"세션 쿠키 필요" ~en:"session cookie required"
-  | Requires_host_machine ->
+  | Requires_host_runtime ->
       Say.make ~ko:"호스트 런타임 필요" ~en:"host runtime required"

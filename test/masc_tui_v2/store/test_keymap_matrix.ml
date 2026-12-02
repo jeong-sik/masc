@@ -9748,11 +9748,31 @@ let test_p1_shortcut_and_classifier_regressions () =
        (Cmd.flatten wiki_cmds));
 
   let runtime = { m0 with nav = { m0.nav with workspace = Nav.Runtime } } in
-  let _, editor_cmds = step runtime (char_key ~ctrl:true "e") in
-  Alcotest.(check bool) "Ctrl+E from Runtime opens the server config editor" true
-    (List.exists (function
-       | Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml -> true
-       | _ -> false) (Cmd.flatten editor_cmds));
+  let opens_runtime_editor model =
+    let _, cmds = step model (char_key ~ctrl:true "e") in
+    List.exists
+      (function
+        | Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml -> true
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  let host_admin =
+    Rbac.Signed_in
+      {
+        principal = { kind = Rbac.Host_agent; id = "host-admin" };
+        role = Rbac.Admin;
+        binding =
+          {
+            kind = Rbac.Host (Rbac.Host_required_bearer { effective_admin = true });
+            id = "host-bearer";
+          };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  Alcotest.(check bool) "Ctrl+E opens the Runtime editor for a host Admin" true
+    (opens_runtime_editor { runtime with auth_session = host_admin });
+  Alcotest.(check bool) "Ctrl+E denies Runtime editing for an account Admin" false
+    (opens_runtime_editor runtime);
 
   let cases =
     Infra_store.

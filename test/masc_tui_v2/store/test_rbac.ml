@@ -297,7 +297,7 @@ let test_exhaustive_decision_matrix () =
     (fun r ->
       let expected =
         if Rbac.equal_route_access r Rbac.Machine_play then
-          Rbac.Denied Rbac.Requires_host_machine
+          Rbac.Denied Rbac.Requires_host_runtime
         else Rbac.Allowed
       in
       check_verdict "admin_session" expected (Rbac.decide Rbac.admin_session r))
@@ -325,7 +325,7 @@ let test_exhaustive_decision_matrix () =
       Rbac.Own_keeper_sandbox_read;
     ];
   check_verdict "admin PAT cannot watch the host machine"
-    (Rbac.Denied Rbac.Requires_host_machine)
+    (Rbac.Denied Rbac.Requires_host_runtime)
     (Rbac.decide Rbac.admin_pat Rbac.Machine_play);
 
   List.iter (fun session ->
@@ -378,7 +378,7 @@ let test_exhaustive_decision_matrix () =
     (Rbac.decide Rbac.service_worker Rbac.Workspace_write);
   check_verdict "service_worker Own_keeper_sandbox_read" Rbac.Allowed
     (Rbac.decide Rbac.service_worker Rbac.Own_keeper_sandbox_read);
-  check_verdict "service_worker Machine_play" (Rbac.Denied Rbac.Requires_host_machine)
+  check_verdict "service_worker Machine_play" (Rbac.Denied Rbac.Requires_host_runtime)
     (Rbac.decide Rbac.service_worker Rbac.Machine_play);
 
   (* The account router has no machine viewer. *)
@@ -386,7 +386,7 @@ let test_exhaustive_decision_matrix () =
     (Rbac.decide Rbac.player_session Rbac.Always_public);
   check_verdict "player_session Identity_probe" Rbac.Allowed
     (Rbac.decide Rbac.player_session Rbac.Identity_probe);
-  check_verdict "player_session Machine_play" (Rbac.Denied Rbac.Requires_host_machine)
+  check_verdict "player_session Machine_play" (Rbac.Denied Rbac.Requires_host_runtime)
     (Rbac.decide Rbac.player_session Rbac.Machine_play);
   check_verdict "player_session Admin_only"
     (Rbac.Denied Rbac.Requires_admin)

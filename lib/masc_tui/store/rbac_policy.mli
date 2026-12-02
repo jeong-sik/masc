@@ -10,7 +10,6 @@ val route_access_of_post_request : Cmd.post_request -> Rbac.route_access
 val route_access_of_put_request : Cmd.put_request -> Rbac.route_access
 val route_access_of_delete_request : Cmd.delete_request -> Rbac.route_access
 val route_access_of_stream_post_request : Cmd.stream_post_request -> Rbac.route_access
-val route_access_of_editor_target : Cmd.editor_target -> Rbac.route_access
 val route_access_of_stream_id : Subscriptions.stream_id -> Rbac.route_access
 
 val route_access_of_workspace : Nav.workspace -> Rbac.route_access

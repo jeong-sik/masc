@@ -127,7 +127,7 @@ type deny_reason =
   | Human_credential_required
   | Requires_worker_or_admin
   | Session_credential_required
-  | Requires_host_machine
+  | Requires_host_runtime
 
 type access_verdict =
   | Allowed

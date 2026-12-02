@@ -2790,6 +2790,267 @@ let test_9format_document_preview_and_slash_page () =
   check int "Role_tool retains full document preview rows despite standalone md content"
     expected_doc_h (rows_with_doc - rows_empty)
 
+(* --- 17. HTML Artifact Workspace <img src> -> Screen_knowledge -> Document_graphics --- *)
+
+let test_html_artifact_workspace_images_and_graphics () =
+  let png = make_test_png_2x2 () in
+  let hex_a = String.make 64 'a' in
+  let hex_b = String.make 64 'b' in
+  let att_path = "/api/v1/attachments/att_" ^ hex_a in
+  let media_path = "/api/v1/media/" ^ hex_b in
+  let html_body =
+    Printf.sprintf
+      {|<html><body>
+          <h1>Telemetry Artifact</h1>
+          <img alt="Telemetry" src="%s?max_px=640" />
+          <img alt="MediaPlot" src="./api/v1/media/%s" />
+          <img alt="BlockedExt" src="https://evil.invalid/leak.png" />
+          <img alt="BlockedTrav" src="../api/v1/attachments/att_%s" />
+        </body></html>|}
+      att_path hex_b hex_a
+  in
+  let art_entry : Wire_knowledge.artifact_entry =
+    {
+      id = "artifact-0123456789abcdef0123456789abcdef";
+      revision = 2;
+      title = "Telemetry Report";
+      summary = "HTML report with workspace images";
+      author = "keeper-a";
+      created_at_unix = 1700000000.0;
+      body =
+        {
+          sha256 = hex_a;
+          bytes = String.length html_body;
+          mime = "text/html";
+        };
+    }
+  in
+  let rev_summary : Wire_knowledge.artifact_revision_summary =
+    {
+      revision = 2;
+      title = "Telemetry Report";
+      summary = "HTML report with workspace images";
+      format = `Html;
+      author = "keeper-a";
+      created_at_unix = Some 1700000000.0;
+      sha256 = hex_a;
+      bytes = String.length html_body;
+      mime_type = "text/html";
+      preview = None;
+      task_id = None;
+      goal_id = None;
+    }
+  in
+  let detail : Wire_knowledge.published_artifact_detail =
+    {
+      artifact = art_entry;
+      content = html_body;
+      revisions = [ rev_summary ];
+      sharing = None;
+    }
+  in
+  let m0 =
+    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+      ~cols:140 ~rows:40 ()
+  in
+  let m_html =
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Knowledge };
+      knowledge =
+        m0.knowledge
+        |> Knowledge_store.set_tab Nav.Knowledge_artifacts
+        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art_entry ]
+        |> Knowledge_store.apply_artifact_detail ~observed_at:t0 detail;
+    }
+  in
+  let render_artifact model =
+    let g = Cell_grid.create ~cols:140 ~rows:40 in
+    Screen_knowledge.render ~model ~cache:(Card.Cache.create ())
+      ~rect:(Rect.make ~x:0 ~y:0 ~w:140 ~h:40) g;
+    g
+  in
+  let retained_paths_of grid =
+    Cell_grid.document_placements grid
+    |> List.filter_map (fun (p : Cell_grid.document_placement) ->
+           match p.image with
+           | Cell_grid.Retained_image { path; mime_type = _ } ->
+               Some (path, p.rect.h)
+           | Cell_grid.Mermaid _
+           | Cell_grid.Pele_scene _
+           | Cell_grid.Embedded_png _
+           | Cell_grid.Retained_png _ ->
+               None)
+  in
+  let g_doc = render_artifact m_html in
+  check (list (pair string int))
+    "HTML artifact registers exactly the 2 canonical workspace images"
+    [
+      (att_path, Html_doc.default_workspace_image_rows);
+      (media_path, Html_doc.default_workspace_image_rows);
+    ]
+    (retained_paths_of g_doc);
+
+  (* Raw source mode clears inline placements *)
+  let m_raw =
+    {
+      m_html with
+      knowledge = Knowledge_store.toggle_artifact_view_mode m_html.knowledge;
+    }
+  in
+  check int "Raw_source mode registers 0 image placements" 0
+    (List.length (Cell_grid.document_placements (render_artifact m_raw)));
+
+  (* Scrolling past the first image keeps only the second canonical image *)
+  let m_mid_scroll =
+    {
+      m_html with
+      knowledge = { m_html.knowledge with detail_scroll_offset = 10 };
+    }
+  in
+  check (list (pair string int))
+    "Scrolling past first image retains only second workspace image"
+    [ (media_path, Html_doc.default_workspace_image_rows) ]
+    (retained_paths_of (render_artifact m_mid_scroll));
+
+  (* Scrolling past the HTML body into trailing revisions leaves 0 overlapping placements *)
+  let m_scrolled =
+    {
+      m_html with
+      knowledge = { m_html.knowledge with detail_scroll_offset = 40 };
+    }
+  in
+  check int "Scrolled-past HTML artifact registers 0 image placements" 0
+    (List.length (Cell_grid.document_placements (render_artifact m_scrolled)));
+
+  (* Defense-in-depth Document_graphics transport guard *)
+  check bool "is_safe_retained_path accepts /api/v1/attachments/" true
+    (Document_graphics.is_safe_retained_path att_path);
+  check bool "is_safe_retained_path accepts /api/v1/media/" true
+    (Document_graphics.is_safe_retained_path media_path);
+  check bool "is_safe_retained_path rejects https://" false
+    (Document_graphics.is_safe_retained_path "https://evil.invalid/x.png");
+  check bool "is_safe_retained_path rejects .. traversal" false
+    (Document_graphics.is_safe_retained_path "/api/v1/attachments/../secret");
+  check bool "is_safe_retained_path rejects whitespace/control" false
+    (Document_graphics.is_safe_retained_path (media_path ^ " evil"));
+
+  let endpoint =
+    Masc_tui_net.Http_client.make_endpoint ~host:"localhost" ~port:1 ()
+  in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let kitty_probe =
+    { Probe.empty_observation with graphics = Some Probe.Graphics_supported }
+  in
+  let drain_two doc ~probe ~term_program ~in_tmux grid =
+    let fetched = ref [] in
+    let step () =
+      let ready, sig_u = Eio.Promise.create () in
+      ignore
+        (Document_graphics.prepare doc ~sw ~now:t0 ~base_path:"" ~endpoint
+           ~fetch_retained:(fun _ ~path ~max_body_bytes:_ ->
+             fetched := path :: !fetched;
+             Ok png)
+           ~on_ready:(fun () -> Eio.Promise.resolve sig_u ())
+           ~term_program ~in_tmux ~probe ~theme:Theme.default grid);
+      Eio.Time.with_timeout_exn env#clock 1.0 (fun () ->
+          Eio.Promise.await ready)
+    in
+    step ();
+    step ();
+    let prepared =
+      Document_graphics.prepare doc ~sw ~now:t0 ~base_path:"" ~endpoint
+        ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ -> Ok png)
+        ~on_ready:(fun () -> ())
+        ~term_program ~in_tmux ~probe ~theme:Theme.default grid
+    in
+    (List.rev !fetched, prepared.placements)
+  in
+
+  (* Kitty mode *)
+  let kitty_doc = Document_graphics.create () in
+  let kitty_paths, kitty_pl =
+    drain_two kitty_doc ~probe:kitty_probe ~term_program:None ~in_tmux:false
+      g_doc
+  in
+  check (list string) "HTML artifact Kitty fetches ?format=png for both images"
+    [ att_path ^ "?format=png"; media_path ^ "?format=png" ]
+    kitty_paths;
+  check int "Kitty prepares 2 placements" 2 (List.length kitty_pl);
+  let kitty_out =
+    Document_graphics.after_present kitty_doc ~in_tmux:false ~full_repaint:true
+      kitty_pl
+  in
+  check bool "Kitty emits APC f=100 for HTML artifact images" true
+    (contains_sub ~needle:"\x1b_Gf=100" ~haystack:kitty_out);
+
+  (* iTerm2 mode *)
+  let it2_doc = Document_graphics.create () in
+  let it2_paths, it2_pl =
+    drain_two it2_doc ~probe:Probe.empty_observation
+      ~term_program:(Some "iTerm.app") ~in_tmux:false g_doc
+  in
+  check (list string) "HTML artifact iTerm2 fetches canonical paths"
+    [ att_path; media_path ] it2_paths;
+  check int "iTerm2 prepares 2 placements" 2 (List.length it2_pl);
+  let it2_out =
+    Document_graphics.after_present it2_doc ~in_tmux:false ~full_repaint:true
+      it2_pl
+  in
+  check bool "iTerm2 emits OSC 1337 File sequence" true
+    (contains_sub ~needle:"\x1b]1337;File=" ~haystack:it2_out);
+
+  (* Halfblock fallback mode *)
+  let g_hb = render_artifact m_html in
+  let hb_doc = Document_graphics.create () in
+  let hb_paths, hb_pl =
+    drain_two hb_doc ~probe:Probe.empty_observation ~term_program:None
+      ~in_tmux:true g_hb
+  in
+  check (list string)
+    "HTML artifact Halfblock fetches ?format=png&max_px=240 for both images"
+    [
+      att_path ^ "?format=png&max_px=240";
+      media_path ^ "?format=png&max_px=240";
+    ]
+    hb_paths;
+  check int "Halfblock prepares 2 placements" 2 (List.length hb_pl);
+  List.iter
+    (Document_graphics.mask_fallback ~bg_rgb:0x000000 g_hb
+       ~style:(Style.make ()))
+    hb_pl;
+  check bool "Halfblock paints Unicode upper half-block glyphs onto grid" true
+    (contains_sub ~needle:Halfblock.upper_half_block ~haystack:(grid_all_text g_hb));
+
+  (* Bogus external Retained_image placed directly on grid must never fetch *)
+  let g_unsafe = Cell_grid.create ~cols:20 ~rows:4 in
+  let unsafe_rows =
+    {
+      Cell_grid.source =
+        Cell_grid.Retained_image
+          { path = "https://evil.invalid/ssrf.png"; mime_type = None };
+      count = 1;
+    }
+  in
+  Cell_grid.register_document_image_part g_unsafe
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:20 ~h:1)
+    { Cell_grid.rows = unsafe_rows; index = 0; left_inset = 0 };
+  let unsafe_doc = Document_graphics.create () in
+  let unsafe_fetches = ref 0 in
+  let unsafe_prepared =
+    Document_graphics.prepare unsafe_doc ~sw ~now:t0 ~base_path:"" ~endpoint
+      ~fetch_retained:(fun _ ~path:_ ~max_body_bytes:_ ->
+        incr unsafe_fetches;
+        Ok png)
+      ~on_ready:(fun () -> ())
+      ~probe:kitty_probe ~theme:Theme.default g_unsafe
+  in
+  check int "Unsafe external Retained_image triggers 0 fetches" 0
+    !unsafe_fetches;
+  check int "Unsafe external Retained_image yields 0 placements" 0
+    (List.length unsafe_prepared.placements)
+
 let () =
   run "masc_tui_v2_vision_attachments"
     [
@@ -2827,5 +3088,7 @@ let () =
             test_9format_documents_sniff_rendition_wire_and_markdown_embed;
           test_case "9-format inline document preview, Embed_document dedupe, /page <n>" `Quick
             test_9format_document_preview_and_slash_page;
+          test_case "HTML artifact workspace <img src> -> Screen_knowledge -> Document_graphics" `Quick
+            test_html_artifact_workspace_images_and_graphics;
         ] );
     ]

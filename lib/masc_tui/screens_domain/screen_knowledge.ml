@@ -2438,9 +2438,15 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                 let rev_skip = Int.max 0 (-start_in_doc) in
                 let dy = ref (doc_r.y + Int.max 0 start_in_doc) in
                 let bg = Color.of_rgb theme.surface_1 in
+                let clear_style = H.secondary_style ~theme () in
                 List.iter
                   (fun (tone, ln) ->
                     if !dy < Rect.bottom doc_r then begin
+                      let row_rect =
+                        Rect.make ~x:doc_r.x ~y:!dy ~w:doc_r.w ~h:1
+                      in
+                      Cell_grid.fill_rect ~clip:doc_r grid ~rect:row_rect
+                        ~style:clear_style ();
                       (match tone with
                        | Update_nav.Line_section ->
                            Card.draw_hairline ~pad_x:0 ~bg ~label:ln grid
@@ -2501,10 +2507,13 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                 | `Document, `Html ->
                     Html_doc.draw grid ~rect:doc_r ~theme ~lang
                       ~scroll:(Int.max 0 scroll)
+                      ~clamp_scroll:(rev_lines = [])
                       ?search_query:
                         (if String.equal search_q "" then None
                          else Some search_q)
-                      ?active_match_line raw_body
+                      ?active_match_line
+                      ~image_rows:Html_doc.default_workspace_image_rows
+                      raw_body
                 | `Document, `Markdown -> (
                     match json_pretty_lines with
                     | Some lines ->

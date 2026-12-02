@@ -397,6 +397,32 @@ let with_pixel_budget ~cached visible =
   in
   (pixels_left, List.rev accepted)
 
+let has_unsafe_retained_char s =
+  let len = String.length s in
+  let rec loop i =
+    if i = len then false
+    else
+      let c = s.[i] in
+      let code = Char.code c in
+      if code <= 0x20 || code = 0x7F || Char.equal c '\\' then true
+      else loop (i + 1)
+  in
+  loop 0
+
+let contains_dot_dot s =
+  let len = String.length s in
+  let rec loop i =
+    if i + 1 >= len then false
+    else if Char.equal s.[i] '.' && Char.equal s.[i + 1] '.' then true
+    else loop (i + 1)
+  in
+  loop 0
+
+let is_safe_retained_path path =
+  Wire_attachment.is_attachment_path path
+  && (not (has_unsafe_retained_char path))
+  && not (contains_dot_dot path)
+
 let fetch_path_for_mode ~mode ~path ~mime_type =
   if Wire_attachment.is_document_page_path path then
     match mode with
@@ -483,13 +509,17 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
                      , mode ) )
            | Embedded_png image, _ -> Some (rect, Stand_in, Embedded (image, mode))
            | Retained_png path, _ ->
-               let fetch_path =
-                 fetch_path_for_mode ~mode ~path ~mime_type:(Some "image/png")
-               in
-               Some (rect, Stand_in, Retained { endpoint; fetch_path; mode })
+               if not (is_safe_retained_path path) then None
+               else
+                 let fetch_path =
+                   fetch_path_for_mode ~mode ~path ~mime_type:(Some "image/png")
+                 in
+                 Some (rect, Stand_in, Retained { endpoint; fetch_path; mode })
            | Retained_image { path; mime_type }, _ ->
-               let fetch_path = fetch_path_for_mode ~mode ~path ~mime_type in
-               Some (rect, Stand_in, Retained { endpoint; fetch_path; mode }))
+               if not (is_safe_retained_path path) then None
+               else
+                 let fetch_path = fetch_path_for_mode ~mode ~path ~mime_type in
+                 Some (rect, Stand_in, Retained { endpoint; fetch_path; mode }))
   in
   let visible =
     List.mapi

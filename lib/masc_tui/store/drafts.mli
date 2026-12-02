@@ -112,6 +112,9 @@ val equal_delivery_mode : delivery_mode -> delivery_mode -> bool
 val equal_tx_state : tx_state -> tx_state -> bool
 val absence_notice : pending_message -> Say.t
 val tx_state_label : tx_state -> Say.t option
+(** Pending-turn label for a draft transmission state. Delegates shared states
+    to {!Masc_tui_ui.Composer.pending_tx_label} (SSOT) and defines only the
+    {!Drafts}-specific {!No_operation_record} label locally. *)
 
 val target_keeper_key : t -> string
 val draft_for : keeper:string -> t -> keeper_draft

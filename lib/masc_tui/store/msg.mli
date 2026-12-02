@@ -846,6 +846,11 @@ type t =
       is_btw : bool;
       result : (unit, http_error) result;
     }
+  | Memory_diagram_progressed of {
+      epoch : Epoch.t;
+      request_id : int;
+      phase : Knowledge_store.memory_diagram_phase;
+    }
   | Memory_diagram_rendered of {
       epoch : Epoch.t;
       request_id : int;

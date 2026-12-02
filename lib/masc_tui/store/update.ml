@@ -489,6 +489,14 @@ let step_raw ~now (m : Model.t) = function
       else
         Update_sse.apply_chat_stream_done ~now ~keeper ~request_id ~is_btw
           ~result m
+  | Msg.Memory_diagram_progressed { epoch; request_id; phase } ->
+      if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
+      else
+        let knowledge =
+          Knowledge_store.apply_memory_diagram_progress ~request_id phase
+            m.knowledge
+        in
+        ({ m with knowledge }, [])
   | Msg.Memory_diagram_rendered
       { epoch; request_id; keeper; event_identity; kind; mode; result } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
@@ -785,7 +793,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
     let knowledge =
       let k0 =
         match after.knowledge.memory_diagram with
-        | Some { render = Knowledge_store.Diagram_rendering; _ } ->
+        | Some { render = Knowledge_store.Diagram_rendering _; _ } ->
             Knowledge_store.close_memory_diagram after.knowledge
         | Some
             { render =
@@ -1297,6 +1305,7 @@ let arrival_of_msg : Msg.t -> Typing_guard.arrival = function
   | Msg.Chat_stream_chunk _
   | Msg.Chat_stream_decode_warning _
   | Msg.Chat_stream_done _
+  | Msg.Memory_diagram_progressed _
   | Msg.Memory_diagram_rendered _
   | Msg.Voice_event _
   | Msg.Stream_gap _

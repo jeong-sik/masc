@@ -27,7 +27,11 @@ type tui_preferences = {
   coalesce_queued_input : bool option;
   send_on_stop : bool option;
   audio_input_device : string option;
+  pele_timeout_s : float option;
 }
+
+val default_pele_timeout_s : float
+(** Explicit Memory diagrams have no elapsed-time deadline by default. *)
 
 type tui_preference_change =
   | Pref_theme of string option

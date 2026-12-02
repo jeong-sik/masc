@@ -102,8 +102,15 @@ type memory_diagram_payload =
       note : string option;
     }
 
+type memory_diagram_phase =
+  | Preparing_diagram
+  | Starting_renderer
+  | Preparing_image
+  | Loading_fonts
+  | Rasterizing
+
 type memory_diagram_render =
-  | Diagram_rendering  (** The render job is running. *)
+  | Diagram_rendering of { phase : memory_diagram_phase; started_at : Clock.Mono.t }
   | Diagram_rendered of memory_diagram_payload
   | Diagram_render_failed of string
       (** The render job's reason. [r] starts a new job. *)
@@ -481,6 +488,11 @@ val memory_diagram_matches_scope :
 val scroll_memory_diagram : max_scroll:int -> delta:int -> t -> t
 val memory_diagram_rendered : memory_diagram_state -> memory_diagram_payload option
 (** The finished diagram; [None] while the job runs or after it failed. *)
+
+val apply_memory_diagram_progress :
+  request_id:int -> memory_diagram_phase -> t -> t
+(** Advance the active request to the last confirmed phase. Ignore stale or
+    regressing progress and keep the original start time. *)
 
 val apply_memory_diagram_result :
   request_id:int ->

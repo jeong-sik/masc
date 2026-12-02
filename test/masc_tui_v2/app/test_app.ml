@@ -860,6 +860,7 @@ let test_cmd_executor_dispatch_and_cancellation () =
                  | Msg.Chat_stream_chunk _
                  | Msg.Chat_stream_done _
                  | Msg.Chat_stream_decode_warning _
+                 | Msg.Memory_diagram_progressed _
                  | Msg.Memory_diagram_rendered _
                  | Msg.Github_login_chunk _
                  | Msg.Github_login_done _
@@ -1854,6 +1855,7 @@ let test_remote_editor_escape_hatch_blocked () =
                 | Msg.Chat_stream_chunk _
                 | Msg.Chat_stream_done _
                 | Msg.Chat_stream_decode_warning _
+                | Msg.Memory_diagram_progressed _
                 | Msg.Memory_diagram_rendered _
                 | Msg.Github_login_chunk _
                 | Msg.Github_login_done _
@@ -2763,6 +2765,7 @@ let test_bus_key_hash_and_stream_frames () =
             | Msg.Chat_stream_chunk _
             | Msg.Chat_stream_done _
             | Msg.Chat_stream_decode_warning _
+            | Msg.Memory_diagram_progressed _
             | Msg.Memory_diagram_rendered _
             | Msg.Github_login_chunk _
             | Msg.Github_login_done _
@@ -2884,6 +2887,7 @@ let test_bus_key_hash_and_stream_frames () =
   | Msg.Chat_stream_chunk _
   | Msg.Chat_stream_done _
   | Msg.Chat_stream_decode_warning _
+  | Msg.Memory_diagram_progressed _
   | Msg.Memory_diagram_rendered _
   | Msg.Github_login_chunk _
   | Msg.Github_login_done _

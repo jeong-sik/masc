@@ -116,8 +116,15 @@ type memory_diagram_payload =
       note : string option;
     }
 
+type memory_diagram_phase =
+  | Preparing_diagram
+  | Starting_renderer
+  | Preparing_image
+  | Loading_fonts
+  | Rasterizing
+
 type memory_diagram_render =
-  | Diagram_rendering  (** The render job is running. *)
+  | Diagram_rendering of { phase : memory_diagram_phase; started_at : Clock.Mono.t }
   | Diagram_rendered of memory_diagram_payload
   | Diagram_render_failed of string
       (** The render job's reason. [r] starts a new job. *)
@@ -1566,7 +1573,22 @@ let scroll_memory_diagram ~max_scroll ~delta t =
 let memory_diagram_rendered d =
   match d.render with
   | Diagram_rendered p -> Some p
-  | Diagram_rendering | Diagram_render_failed _ -> None
+  | Diagram_rendering _ | Diagram_render_failed _ -> None
+
+let apply_memory_diagram_progress ~request_id phase t =
+  let rank = function
+    | Preparing_diagram -> 0
+    | Starting_renderer -> 1
+    | Preparing_image -> 2
+    | Loading_fonts -> 3
+    | Rasterizing -> 4
+  in
+  match t.memory_diagram with
+  | Some ({ render = Diagram_rendering current; _ } as diagram)
+    when Int.equal request_id diagram.request_id && rank phase > rank current.phase ->
+      let render = Diagram_rendering { current with phase } in
+      { t with memory_diagram = Some { diagram with render } }
+  | Some _ | None -> t
 
 let apply_memory_diagram_result ~request_id ~keeper ~event_identity ~kind ~mode
     result t =

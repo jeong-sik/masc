@@ -3,7 +3,7 @@ rfc: "native-keeper-chat-clients"
 title: "macOS·iOS·Linux·Android 앱은 ATD 정의 하나에서 만든 타입으로 Keeper 대화를 읽는다"
 status: Draft
 created: 2026-11-28
-updated: 2026-12-02
+updated: 2026-12-03
 author: claude
 related: []
 ---
@@ -22,6 +22,10 @@ related: []
   - macOS 앱을 먼저 만든다. iOS 는 같은 SwiftUI 코드로 그 뒤에 만든다.
   - Linux 앱도 만든다. OCaml 과 GTK 로 만든다.
   - macOS 앱이 서버를 품는 일은 macOS 대화 앱 다음에 새 RFC 로 다룬다(§3).
+- 2026-12-03 운영자가 더 정했다.
+  - 앱은 진행 중인 답을 TUI 규칙대로 그린다(§1.4, D5).
+  - 단계 2 는 그 규칙이 읽는 CUSTOM payload 를 모두 타입으로 만든다(D1).
+  - TUI 와 Dashboard 의 규칙을 맞추는 일은 다른 RFC 로 다룬다(§3).
 - 먼저 있는 결정:
   - 대화 스트림은 AG-UI 모양의 SSE 다. frame 은 `type` 필드를 가진 평평한 JSON 객체다. 모양은 `lib/keeper_chat_wire/keeper_chat_wire.atd` 에 있고, 서버 타입 `Ag_ui.event` 는 그 생성 타입이다(`lib/ag_ui/ag_ui.ml:32`).
   - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 `since_seq` 의 이벤트부터(포함) 다시 보내고, 클라이언트가 frame 위치로 거른다(RFC-agui-1-0-conformance D2). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4284-4319`).
@@ -103,6 +107,30 @@ related: []
 - markdown 은 `marked` 와 DOMPurify 로 그리고, 결과를 256개 LRU 로 캐시한다.
 - 대화 화면과 대화 스트림의 성능 시험은 없다.
 
+### 1.4 진행 중인 답을 그리는 규칙
+
+좌표는 2026-12-03 `b1c54de7` 에서 읽었다.
+
+- TUI 와 Dashboard 는 frame 을 그릴 것으로 바꾸는 규칙을 각자 손으로 쓴다.
+  - TUI: `lib/masc_tui/store/fleet_store.ml`. Keeper 마다 진행 중 버퍼 하나를 둔다.
+  - Dashboard: `dashboard/src/workspaces/keepers/keeper-chat-tab.ts:1111-1689`(`createAssistantStreamCallbacks`). 보낸 메시지마다 assistant 항목 하나를 둔다.
+- 두 클라이언트 모두 글을 `messageId` 로 묶지 않는다. text·thinking 을 하나씩 두고 이어 붙인다. `TEXT_MESSAGE_START`·`TEXT_MESSAGE_END` 와 `REASONING_*` 경계 frame 은 그리는 데 쓰지 않는다(`wire_fleet.ml:4048-4054`).
+- 받을 bytes 는 `metadata.masc` 의 response owner(`content_generation`, `stream_scope`)로 고른다. 지나간 owner 의 bytes 는 버린다(`fleet_store.ml:1640-1647`). owner 필드는 단계 1 에서 타입이 됐다(`keeper_chat_wire.atd` `response_identity`).
+- CUSTOM 여럿이 그려지는 모양을 바꾼다. 무시하면 다르게 그려진다. 예:
+  - `KEEPER_STREAM_MESSAGE_START`: 새 owner 를 받아들인다.
+  - `KEEPER_RUNTIME_ATTEMPT_STARTED`: 재시도할 때 text·thinking 을 비운다.
+  - `KEEPER_REPLY_DETAILS`: text 를 reply 전체로 바꾼다(`fleet_store.ml:2396-2418`).
+  - `KEEPER_TOOL_CALL_ARGS_REPLACED`: 도구 인자 글 전체를 바꾼다.
+  - 이것들을 무시하는 앱은 실패한 시도의 글을 답에 섞어 그린다.
+- TUI 가 `value` 를 읽는 CUSTOM 은 20개다(`wire_fleet.ml:3651-4005`). `KEEPER_TURN_STARTED`·`KEEPER_EXTERNAL_EFFECT_COMPLETED` 는 이름만 본다.
+- `KEEPER_TURN_FAILED` 는 둘 다 그리지 않는다(`wire_fleet.ml:3660`, `keepers-api.ts:2187-2189`). 턴이 아니라 run 이 `RUN_FINISHED`·`RUN_ERROR` 로 끝나기 때문이다.
+- 진행 중 항목은 기록 쪽 행이 받아 간다. 기록 행 provenance 의 operation id(또는 `KEEPER_CHAT_BATCH_BOUND` 의 id)에 terminal result 가 있으면 진행 중 항목을 숨긴다. TUI 는 `chat_transcript.ml:1288-1301`, Dashboard 는 `chat-blocks.ts:1017-1024` 에서 한다.
+- 두 클라이언트는 19곳에서 다르게 그린다. 예:
+  - `KEEPER_TURN_STARTED` 때 TUI 만 text 를 비운다.
+  - 같은 도구의 `TOOL_CALL_START` 가 다시 오면 TUI 는 새 행을 만들고, Dashboard 는 그 행을 고친다.
+  - 끝날 때 열린 도구를 TUI 는 「결과 미확인」으로, Dashboard 는 completed·interrupted 로 보인다.
+  - 취소된 run 을 TUI 는 오류로 보이지 않고, Dashboard 는 실패로 보인다.
+
 ## 2. 제안
 
 ### D1. 첫 버전이 쓰는 모양을 ATD 파일 하나에 적는다
@@ -113,7 +141,14 @@ related: []
 - 기록 쪽과 행.
 - `chat/stream` 요청 본문. `admission_intent` 를 포함한다.
 - AG-UI frame. type-field variant 이고, 이벤트 종류마다 그 종류의 필드만 가진다.
-- 첫 버전이 그리는 CUSTOM payload: `KEEPER_ATTACHMENT`, `KEEPER_TURN_FAILED`. 나머지 CUSTOM 은 열린 variant 로 받는다(D2).
+- TUI 규칙(§1.4)이 `value` 를 읽는 CUSTOM payload. `KEEPER_TOOL_CALL_ARGS_REPLACED` 는 단계 1 에서 타입이 됐고, 단계 2 는 나머지 19개를 더한다.
+  - 글: `KEEPER_STREAM_MESSAGE_START`, `KEEPER_STREAM_MESSAGE_STOP`, `KEEPER_MODEL_CONTENT_ACTIVITY`, `KEEPER_THINKING_SNAPSHOT`, `KEEPER_REPLY_DETAILS`.
+  - 시도: `KEEPER_RUNTIME_ATTEMPT_STARTED`, `KEEPER_PROVIDER_RETRY`, `KEEPER_CONTINUATION_CHECKPOINT`, `KEEPER_STREAM_PROTOCOL_ERROR`.
+  - 도구: `KEEPER_TOOL_CALL_ADMITTED`, `KEEPER_TOOL_APPROVAL_REQUESTED`, `KEEPER_TOOL_APPROVAL_SETTLED`, `KEEPER_TOOL_RESULT_READY`, `KEEPER_NATIVE_TOOL_START`, `KEEPER_NATIVE_TOOL_END`, `KEEPER_NATIVE_TOOL_PROGRESS`.
+  - 기록과 미디어: `KEEPER_CHAT_BATCH_BOUND`, `KEEPER_ATTACHMENT`, `KEEPER_MEDIA_DELTA`.
+  - 서버는 이 payload 를 `lib/server/server_keeper_chat_agui_projection.ml:293-583` 에서 만든다.
+  - TUI 는 몇 필드를 camel·snake 두 이름으로 읽는다. 예: `executionId`·`execution_id`, `isError`·`is_error`(`wire_fleet.ml:3700-3711`). ATD 에는 서버 encoder 가 쓰는 이름 하나만 적는다.
+  - 나머지 CUSTOM 은 열린 variant 로 받는다(D2). `KEEPER_TURN_FAILED` 는 그리지 않으므로 타입을 만들지 않는다(§1.4).
   - 수락은 따로 frame 이 아니다. `RUN_STARTED` 의 `metadata.masc` 이고, 단계 1 에서 타입이 됐다.
 - 첨부 meta.
 
@@ -221,6 +256,9 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 - markdown 은 끝난 메시지만 main thread 밖에서 한 번 바꾼다. 스트리밍 중인 메시지는 delta 를 화면 한 frame 에 한 번 모아 붙인다. token 마다 layout 을 다시 하지 않는다.
 - 이미지는 보일 크기 × 화면 배율에 맞는 `max_px` 파생본을 받는다. ETag 로 캐시한다.
 - SSE 는 앱이 앞에 있고 턴이 도는 동안만 연다. 뒤로 가면 닫고, 돌아오면 `since_seq` 로 이어 받는다. 주기적으로 묻지(polling) 않는다.
+- 진행 중인 답은 TUI 규칙(`fleet_store.ml`)대로 그린다. TUI 는 앱과 같은 길로 이어 받는다. frame 위치로 거르고, 끊기면 `since_seq` 로 다시 POST 한다(D3).
+  - owner 를 고르는 일, 재시도 때 비우는 일, `KEEPER_REPLY_DETAILS` 로 바꾸는 일, 도구 키(scope·block occurrence), 끝날 때 열린 도구를 「결과 미확인」으로 보이는 일, 기록 행으로 넘기는 일을 모두 따른다.
+  - Dashboard 와 다르게 그리는 곳은 앱 PR 본문에 적는다. 둘을 맞추는 일은 이 RFC 밖이다(§3).
 
 ## 3. 하지 않는 것
 
@@ -232,6 +270,9 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 - macOS 시스템 통합: 알림 센터, 메뉴 막대, 단축어(App Intents), Spotlight, 공유. 2026-11-28 운영자가 바란다고 했다. 첫 버전 대화 화면이 자리 잡은 뒤 다음 RFC 에서 다룬다.
 - 실기기 설치와 TestFlight. 이 Mac 에는 코드 서명 인증서가 없다.
 - Dashboard·TUI 를 생성 타입으로 옮기기. D1·D2 가 자리 잡은 뒤 따로 한다.
+- TUI 와 Dashboard 가 진행 중인 답을 다르게 그리는 19곳을 맞추기(§1.4). 2026-12-03 운영자가 다른 RFC 로 미뤘다. 후보는 둘이다.
+  - 규칙 하나와 공용 fixture(frame 을 넣으면 그릴 항목이 나오는 쌍)를 두고, 모든 클라이언트가 그 fixture 를 통과한다.
+  - 서버가 그릴 상태를 타입 있는 stream 으로 보낸다.
 
 ## 4. 단계
 
@@ -251,7 +292,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
    - 층 1-g: `apps/android/wire` 생성물과 어긋남 rule.
    - 확인: 대상별 `dune build --root .`, fixture 비교 테스트, 생성기 거절 테스트(모르는 annotation, 두 언어가 담지 못하는 이름), Swift·Kotlin 생성물의 fixture decode(로컬 `swift test`·`gradle :wire:test`), 기존 Dashboard·TUI 테스트 통과.
 2. **나머지 응답 모양**
-   - 대상: 기록 쪽과 행, `chat/stream` 요청 본문, 첨부 meta, 첫 버전이 그리는 CUSTOM payload(`KEEPER_ATTACHMENT`, `KEEPER_TURN_FAILED`), Keeper 목록 행(`detailed=false`).
+   - 대상: 기록 쪽과 행, `chat/stream` 요청 본문, 첨부 meta, TUI 규칙이 읽는 CUSTOM payload 19개(D1), Keeper 목록 행(`detailed=false`).
    - 모양마다 단계 1 과 같은 순서로 간다. 지금 출력을 fixture 로 남기고, 서버 표현을 생성 타입으로 바꾸고, 생성물을 다시 만든다.
    - 기록 행은 최상위 field 가 22개다(기록 쪽은 `stream_contract` 를 뺀다). `blocks`·`surface`·`speaker`·`audio`·`approval_lifecycle` 은 각자 encoder 가 있다. 앱이 그리지 않는 하위 값은 ATD 에서 `json` 으로 두고, 그 값을 만드는 모듈이 계속 쓴다. Dashboard·TUI 가 읽는 바이트는 바뀌지 않는다.
    - 요청 본문: 서버 parser 는 모양을 읽은 뒤 trim, 빈 값, 연결 문맥 조건을 본다. 생성 reader 는 모양만 읽고, 그 뒤 검사는 그대로 둔다. 거절 문구가 바뀌는지는 fixture 로 본다.

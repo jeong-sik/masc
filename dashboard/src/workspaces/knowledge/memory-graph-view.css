@@ -878,3 +878,128 @@
 .mg-node[data-scope-match='context']:not(.is-selected) {
   opacity: 0.72;
 }
+
+/* World atlas. Territory rules, text and routes carry the diagram. */
+.mg-shell--atlas .mg-stage-wrap {
+  border-radius: 0;
+  border-inline: 0;
+}
+
+.mg-world-map .mg-atlas-territory .mg-atlas-territory-box {
+  fill: color-mix(in oklch, var(--territory) 4%, var(--atlas-surface));
+  stroke: none;
+}
+
+.mg-world-map .mg-atlas-territory.is-compressed .mg-atlas-territory-box {
+  fill: color-mix(in oklch, var(--territory) 13%, var(--atlas-surface));
+}
+
+.mg-world-map .mg-atlas-territory[role='button']:hover .mg-atlas-territory-box {
+  fill: color-mix(in oklch, var(--territory) 11%, var(--atlas-surface));
+}
+
+.mg-world-map .mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-box {
+  stroke: var(--atlas-ink);
+  stroke-width: 2;
+}
+
+.mg-world-map .mg-atlas-category-mark {
+  fill: var(--territory);
+}
+
+.mg-world-map .mg-atlas-territory-rule {
+  stroke: color-mix(in oklch, var(--territory) 32%, var(--atlas-rule));
+}
+
+.mg-shell--atlas .mg-world-map .mg-node .mg-node-rect {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+
+.mg-world-map .mg-node:is(:hover, .is-selected) {
+  --atlas-node-paper: color-mix(in oklch, var(--atlas-blue) 6%, var(--atlas-surface));
+}
+
+.mg-shell--atlas .mg-world-map .mg-node:is(:hover, .is-selected) .mg-node-rect {
+  fill: var(--atlas-node-paper);
+  stroke: none;
+}
+
+.mg-shell--atlas .mg-world-map .mg-node:focus-visible .mg-node-rect {
+  stroke: var(--atlas-ink);
+  stroke-width: 2;
+}
+
+.mg-world-map .mg-node :is(.mg-node-title, .mg-node-tag) {
+  stroke: var(--atlas-node-paper, var(--atlas-surface));
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.mg-world-map .mg-node .mg-node-tag {
+  fill: var(--fg-2);
+  letter-spacing: 0;
+}
+
+.mg-world-map .mg-node.is-selected .mg-node-title {
+  fill: var(--atlas-blue);
+  font-weight: 700;
+}
+
+.mg-shell--atlas .mg-world-map .mg-edge-path {
+  stroke-width: 1.1;
+  opacity: 0.63;
+}
+
+.mg-shell--atlas .mg-world-map .mg-edge-path.is-active {
+  stroke-width: 1.65;
+  opacity: 1;
+}
+
+.mg-shell--atlas .mg-world-map .mg-edge-path.is-dimmed {
+  opacity: 0.2;
+}
+
+.mg-atlas-edge-label {
+  fill: var(--atlas-ink);
+  stroke: var(--atlas-surface);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  font: 600 10.5px var(--font-mono);
+  pointer-events: none;
+}
+
+.mg-shell--atlas .mg-inspector {
+  border: 0;
+  border-block-start: 1px solid var(--atlas-rule);
+  border-radius: 0;
+  background: transparent;
+  padding: 0.75rem 0;
+}
+
+.mg-shell--atlas .mg-inspector .mg-inspector-claim {
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.mg-shell--atlas .mg-inspector .mg-link-btn {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--atlas-ink);
+  padding: 0.25rem 0;
+}
+
+.mg-shell--atlas .mg-inspector .mg-link-btn:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.mg-shell--atlas .mg-inspector .mg-inspector-meta .kn-badge {
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+}

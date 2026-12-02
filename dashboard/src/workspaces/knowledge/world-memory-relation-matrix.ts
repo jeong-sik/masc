@@ -1,7 +1,7 @@
 import './world-memory-relation-matrix.css'
 import { html } from 'htm/preact'
 import { useMemo, useState } from 'preact/hooks'
-import { toneForCategory, type GraphEdgePath, type GraphNodeBox, type MemoryGraphLayout } from './memory-graph-model'
+import type { GraphEdgePath, GraphNodeBox, MemoryGraphLayout } from './memory-graph-model'
 
 interface RelationMatrixProps {
   readonly layout: MemoryGraphLayout
@@ -65,10 +65,6 @@ function projectMatrix(layout: MemoryGraphLayout, changedClaimIds: ReadonlySet<s
   return { categories: [...categories].sort((a, b) => a.localeCompare(b)), cells, cellsByClaimId, maxCount }
 }
 
-function CategoryLabel({ category }: { readonly category: string }) {
-  return html`<span class=${`wm-matrix-category mg-atlas-territory--${toneForCategory(category)}`}>${categoryName(category)}</span>`
-}
-
 interface PagerProps {
   readonly label: string
   readonly page: number
@@ -83,9 +79,9 @@ function MatrixPager({ label, page, total, pageSize, onChange }: PagerProps) {
   return html`
     <div class="wm-matrix-pager" role="group" aria-label=${label}>
       <span aria-live="polite">${label} ${NUMBER.format(page * pageSize + 1)}–${NUMBER.format(end)} / ${NUMBER.format(total)}</span>
-      <button type="button" class="mg-zoom-btn" aria-disabled=${page === 0}
+      <button type="button" class="wm-matrix-page-control" aria-disabled=${page === 0}
         onClick=${() => { if (page > 0) onChange(page - 1) }}>이전</button>
-      <button type="button" class="mg-zoom-btn" aria-disabled=${end === total}
+      <button type="button" class="wm-matrix-page-control" aria-disabled=${end === total}
         onClick=${() => { if (end < total) onChange(page + 1) }}>다음</button>
     </div>
   `
@@ -103,13 +99,11 @@ function MatrixEvidence({
   const start = activePage * RELATION_PAGE_SIZE
 
   return html`
-    <div class="wm-matrix-evidence">
-      <p class="wm-matrix-evidence-title">
-        <${CategoryLabel} category=${cell.sourceCategory} />
-        <span aria-hidden="true">→</span>
-        <${CategoryLabel} category=${cell.resultCategory} />
+    <section class="wm-matrix-evidence" aria-label="관계 근거">
+      <h5 class="wm-matrix-evidence-title">
+        <span>${categoryName(cell.sourceCategory)} → ${categoryName(cell.resultCategory)}</span>
         <strong>${NUMBER.format(cell.relations.length)}건</strong>
-      </p>
+      </h5>
       <ul class="wm-matrix-relations" aria-label="선택한 카테고리 사이의 관계">
         ${cell.relations.slice(start, start + RELATION_PAGE_SIZE).map(({ edge, source, result }) => html`
           <li key=${edge.id}>
@@ -128,7 +122,7 @@ function MatrixEvidence({
       </ul>
       <${MatrixPager} label="관계 목록" page=${activePage} total=${cell.relations.length}
         pageSize=${RELATION_PAGE_SIZE} onChange=${setPage} />
-    </div>
+    </section>
   `
 }
 
@@ -164,24 +158,35 @@ export function WorldMemoryRelationMatrix({ layout, changedClaimIds, selectedCla
             <div class="wm-matrix-scroll" role="region" aria-label="출처와 결과 카테고리 표" tabIndex="0">
               <table aria-label="방향 있는 카테고리 관계 행렬">
                 <thead><tr>
-                  <th scope="col" class="wm-matrix-axis"><span>출처 ↓</span><span>결과 →</span></th>
-                  ${columns.map((category) => html`<th scope="col" key=${category}><${CategoryLabel} category=${category} /></th>`)}
+                  <th scope="col" class="wm-matrix-axis"><span>결과 →</span><span>출처 ↓</span></th>
+                  ${columns.map((category) => html`
+                    <th scope="col" key=${category} data-chosen=${category === chosen?.resultCategory}>
+                      ${categoryName(category)}
+                    </th>
+                  `)}
                 </tr></thead>
                 <tbody>${axes(activeRow).map((sourceCategory) => html`
                   <tr key=${sourceCategory}>
-                    <th scope="row"><${CategoryLabel} category=${sourceCategory} /></th>
+                    <th scope="row" data-chosen=${sourceCategory === chosen?.sourceCategory}>${categoryName(sourceCategory)}</th>
                     ${columns.map((resultCategory) => {
                       const key = cellKey(sourceCategory, resultCategory)
                       const cell = matrix.cells.get(key)
-                      if (!cell) return html`<td key=${key}><span class="wm-matrix-tally is-empty">0</span></td>`
+                      if (!cell) return html`
+                        <td key=${key}>
+                          <span class="wm-matrix-zero" aria-hidden="true">–</span><span class="sr-only">0</span>
+                        </td>
+                      `
                       const count = cell.relations.length
-                      const strength = 12 + (44 * Math.sqrt(count / matrix.maxCount))
+                      const magnitude = Math.sqrt(count / matrix.maxCount)
                       return html`<td key=${key}>
                         <button type="button" class=${`wm-matrix-tally${relatedCells?.has(cell) ? ' contains-memory' : ''}`}
                           aria-pressed=${cell.key === chosen?.key}
                           aria-label=${`${categoryName(sourceCategory)}에서 ${categoryName(resultCategory)}까지 ${NUMBER.format(count)}건`}
-                          style=${{ '--wm-matrix-strength': `${strength}%` }}
-                          onClick=${() => setChosenKey(cell.key)}>${NUMBER.format(count)}</button>
+                          style=${{ '--wm-matrix-dot-scale': magnitude }}
+                          onClick=${() => setChosenKey(cell.key)}>
+                          <span class="wm-matrix-dot" aria-hidden="true"></span>
+                          <span class="wm-matrix-number">${NUMBER.format(count)}</span>
+                        </button>
                       </td>`
                     })}
                   </tr>
@@ -194,13 +199,14 @@ export function WorldMemoryRelationMatrix({ layout, changedClaimIds, selectedCla
               <${MatrixPager} label="결과 카테고리" page=${activeColumn} total=${matrix.categories.length}
                 pageSize=${AXIS_PAGE_SIZE} onChange=${setColumnPage} />
             </div>
+            <p class="wm-matrix-key">큰 점일수록 관계가 많습니다. ‘–’는 0건입니다.</p>
           </div>
           ${chosen
             ? html`<${MatrixEvidence} key=${chosen.key} cell=${chosen} selectedClaimId=${selectedClaimId} onSelectClaim=${onSelectClaim} />`
             : html`<p class="wm-matrix-evidence wm-matrix-instruction">관계가 있는 칸을 선택하면 두 기억과 근거를 확인할 수 있습니다.</p>`}
         </div>
       `}
-      <p class="wm-matrix-key">진한 칸일수록 관계가 많습니다. 충돌 기록은 하단의 충돌 검사에서 확인할 수 있습니다.</p>
+      <p class="wm-matrix-conflicts">충돌 기록은 하단의 충돌 검사에서 확인할 수 있습니다.</p>
     </section>
   `
 }

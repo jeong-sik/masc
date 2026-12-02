@@ -35,8 +35,10 @@ const CHRONOLOGY_VIEWS = [
 ] as const
 const WINDOW_LABELS = { '24h': '24시간', '7d': '7일', '30d': '30일' } satisfies Record<TimeWindow, string>
 const NUMBER = new Intl.NumberFormat('ko-KR')
-const DATE_SHORT = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric' })
+const DATE_DAY = new Intl.NumberFormat('ko-KR', { minimumIntegerDigits: 2 })
+const DATE_MONTH = new Intl.DateTimeFormat('ko-KR', { month: 'long' })
 const DATE_CONTEXT = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', weekday: 'long' })
+const FULL_DATE = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'full' })
 const TIME = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const AXIS_TIME = new Intl.DateTimeFormat('ko-KR', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -283,15 +285,14 @@ export function WorldMemoryChronology({
       ${status === 'ready' && (events.length === 0
         ? html`<p class="wc-empty" role="status">이 기간에 기록된 변경이 없습니다.</p>`
         : html`
-          <div class="wc-period wc-views" role="group" aria-label="연대기 보기">
-            ${CHRONOLOGY_VIEWS.map(([value, label]) => html`
-              <button type="button" key=${value} aria-pressed=${value === view} onClick=${() => onViewChange(value)}>${label}</button>
-            `)}
-          </div>
-          ${axis && html`<${ChronologyAxis} axis=${axis} />`}
           <div class="wc-controls">
-            <span class="wc-results" role="status">${view === 'list' ? '최신순 · ' : ''}${NUMBER.format(matches.length)}건</span>
+            <div class="wc-period wc-views" role="group" aria-label="연대기 보기">
+              ${CHRONOLOGY_VIEWS.map(([value, label]) => html`
+                <button type="button" key=${value} aria-pressed=${value === view} onClick=${() => onViewChange(value)}>${label}</button>
+              `)}
+            </div>
             <div class="wc-filters">
+              <span class=${kind || category ? "wc-filter-count" : "sr-only"} role="status">${NUMBER.format(matches.length)}건</span>
               <label class="sr-only" for="wc-chronology-kind">변경 유형</label>
               <select id="wc-chronology-kind" value=${kind} onChange=${(event: Event) => {
                 const selected = (event.currentTarget as HTMLSelectElement).value
@@ -314,6 +315,7 @@ export function WorldMemoryChronology({
               `}
             </div>
           </div>
+          ${axis && html`<${ChronologyAxis} axis=${axis} />`}
           ${view !== 'list' && filteredChronology && html`
             <${view === 'lanes' ? WorldMemoryKeeperLanes : WorldMemoryTimeSlices}
               chronology=${filteredChronology} window=${window}
@@ -336,8 +338,9 @@ export function WorldMemoryChronology({
                 ${days.map(({ key, date, events: dayEvents }) => html`
                   <section class="wc-day" key=${key}>
                     <h5 class="wc-day-heading">
-                      ${date ? html`<time dateTime=${key}>
-                        <strong>${DATE_SHORT.format(date)}</strong><span>${DATE_CONTEXT.format(date)}</span>
+                      ${date ? html`<time dateTime=${key} aria-label=${FULL_DATE.format(date)}>
+                        <span class="wc-date-numeral"><strong>${DATE_DAY.format(date.getDate())}</strong><span>${DATE_MONTH.format(date)}</span></span>
+                        <span class="wc-date-context">${DATE_CONTEXT.format(date)}</span>
                       </time>` : html`<strong>날짜 미상</strong>`}
                     </h5>
                     <ol class="wc-entries" role="list">

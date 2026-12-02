@@ -52,6 +52,7 @@ it('counts public directed graph relations and preserves their source when openi
   `
   const { rerender } = render(matrix(null))
   const cell = screen.getByRole('button', { name: 'evidence에서 lesson까지 2건' })
+  expect(screen.getAllByRole('cell', { name: '0', exact: true })).toHaveLength(3)
   expect(screen.queryByRole('button', { name: /lesson에서 evidence까지/ })).toBeNull()
   fireEvent.click(cell)
   expect(screen.getAllByText('원래 근거를 다시 측정')).toHaveLength(2)

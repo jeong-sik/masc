@@ -31,7 +31,7 @@ const EXACT_TIME = new Intl.DateTimeFormat(DATE_LOCALE, {
   second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
 })
 const NUMBER = new Intl.NumberFormat(DATE_LOCALE)
-const MIN_MARK_SPACING = 1 / 24
+const MIN_MARK_SPACING = 1 / 19
 const PAGE_SIZE = 12
 const DEFAULT_ANGLE = -24
 const SLICE_COUNTS = { '24h': 4, '7d': 4, '30d': 5 } satisfies Record<TimeWindow, number>
@@ -192,7 +192,9 @@ function TimeTicks({ domain }: { readonly domain: DateDomain }) {
         const date = new Date((domain.start + fraction * (domain.end - domain.start)) * 1000)
         return html`<time key=${fraction} style=${{ '--position': `${fraction * 100}%` }}
           data-align=${fraction === 0 ? 'start' : fraction === 1 ? 'end' : 'center'}
-          dateTime=${date.toISOString()} title=${AXIS_TIME.format(date)}>${TICK_DATE.format(date)} ${TICK_TIME.format(date)}</time>`
+          dateTime=${date.toISOString()} title=${AXIS_TIME.format(date)}>
+          <strong>${TICK_DATE.format(date)}</strong> <span>${TICK_TIME.format(date)}</span>
+        </time>`
       })}
     </div>
   `
@@ -241,7 +243,9 @@ export function WorldMemoryKeeperLanes(props: TimeViewProps) {
             </div>
             ${visibleLanes.map(({ keeper: laneKeeper, changes, marks }) => html`
               <div class="wt-lane-row" key=${laneKeeper === null ? 'unknown' : `keeper:${laneKeeper}`}>
-                <div class="wt-keeper"><strong>${keeperLabel(laneKeeper)}</strong><span>${NUMBER.format(changes.length)}건</span></div>
+                <div class="wt-keeper" data-active=${laneKeeper === keeper?.keeper}>
+                  <strong>${keeperLabel(laneKeeper)}</strong><span>${NUMBER.format(changes.length)}건</span>
+                </div>
                 <div class="wt-lane-track">
                   ${marks.map((mark) => {
                     const { position, changes: samples } = mark
@@ -308,6 +312,20 @@ function sliceLabel({ start, end }: TimeSlice): string {
     : `${AXIS_TIME.format(start * 1000)} – ${AXIS_TIME.format(end * 1000)}`
 }
 
+function sliceMark(kind: ChangeKind, [x, y]: Point): string {
+  const point = `M${x.toFixed(1)} ${y.toFixed(1)}`
+  switch (kind) {
+    case 'added': return `${point}m-2.8 0a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0z`
+    case 'updated': return `${point}m0 -4l4 4 -4 4 -4 -4z`
+    case 'retracted': return `${point}m-3 -3l6 6m0 -6l-6 6`
+    case 'edge_added': return `${point}m-4 0h8`
+    case 'index_upserted': return `${point}m-3 -3h6v6h-6z`
+    case 'digest_committed': return `${point}m0 -4l4 7h-8z`
+  }
+}
+
+const SLICE_TICK_FRACTIONS = [0.25, 0.5, 0.75]
+
 function TimeSlicePlot({ slices, active, angle, props, onSlice }: {
   readonly slices: readonly TimeSlice[]
   readonly active: number
@@ -315,53 +333,72 @@ function TimeSlicePlot({ slices, active, angle, props, onSlice }: {
   readonly props: TimeViewProps
   readonly onSlice: (index: number) => void
 }) {
-  const width = 650
-  const height = 315
-  const halfWidth = 180
-  const halfDepth = 78
-  const distance = slices.length > 1 ? 145 / (slices.length - 1) : 0
+  const width = 620
+  const height = 290
+  const halfWidth = 173
+  const halfDepth = 70
+  const distance = slices.length > 1 ? 137 / (slices.length - 1) : 0
   const radians = angle * Math.PI / 180
   const cos = Math.cos(radians)
   const sin = Math.sin(radians)
   const project = (x: number, depth: number, elevation: number): Point => [
-    width / 2 + x * cos + depth * sin,
-    height * (slices.length > 1 ? 0.74 : 0.5) + 0.37 * (-x * sin + depth * cos) - elevation,
+    width * 0.45 + x * cos + depth * sin,
+    height * (slices.length > 1 ? 0.73 : 0.5) + 0.37 * (-x * sin + depth * cos) - elevation,
   ]
+  const timePosition = (fraction: number) => (fraction - 0.5) * halfWidth * 1.8
+  const levels = slices.map((slice, index) => ({ slice, y: project(0, 0, index * distance)[1] }))
+  const railX = width - 99
   return html`
     <svg class="wt-slices-stage" aria-hidden="true" viewBox=${`0 0 ${width} ${height}`}>
       ${slices.map((slice, index) => {
         const elevation = index * distance
-        const topLeft = project(-halfWidth, -halfDepth, elevation)
-        const topRight = project(halfWidth, -halfDepth, elevation)
-        const frame = [topLeft, topRight, project(halfWidth, halfDepth, elevation), project(-halfWidth, halfDepth, elevation)]
+        const frame = [
+          project(-halfWidth, -halfDepth, elevation), project(halfWidth, -halfDepth, elevation),
+          project(halfWidth, halfDepth, elevation), project(-halfWidth, halfDepth, elevation),
+        ]
         const marks = new Map<ChangeKind, Set<string>>()
         const selectedMarks = new Set<string>()
         for (const change of slice.changes) {
           const kindIndex = CHANGE_KINDS.indexOf(change.kind)
           const fraction = relativeTime(change.timestampSec, slice)
           const depth = (kindIndex / (CHANGE_KINDS.length - 1) - 0.5) * (halfDepth * 1.6)
-          const [x, y] = project((fraction - 0.5) * halfWidth * 1.8, depth, elevation)
-          const position = `M${x.toFixed(1)} ${y.toFixed(1)}h.01`
+          const point = project(timePosition(fraction), depth, elevation)
           let kind = marks.get(change.kind)
           if (!kind) {
             kind = new Set()
             marks.set(change.kind, kind)
           }
-          kind.add(position)
-          if (changeSelected(change, props)) selectedMarks.add(position)
+          kind.add(sliceMark(change.kind, point))
+          if (changeSelected(change, props)) {
+            const [x, y] = point
+            selectedMarks.add(`M${(x - 6).toFixed(1)} ${(y - 6).toFixed(1)}h4m4 0h4v4m0 4v4h-4m-4 0h-4v-4m0 -4v-4`)
+          }
         }
         return html`
           <g key=${index} data-active=${active === index}>
             <polygon class="wt-slice-plane" points=${frame.map((point) => point.join(',')).join(' ')}
               onClick=${() => onSlice(index)} />
+            ${active === index && SLICE_TICK_FRACTIONS.map((fraction) => {
+              const x = timePosition(fraction)
+              const [x1, y1] = project(x, -halfDepth, elevation)
+              const [x2, y2] = project(x, halfDepth, elevation)
+              return html`<line key=${fraction} class="wt-slice-guide" x1=${x1} y1=${y1} x2=${x2} y2=${y2} />`
+            })}
             ${selectedMarks.size > 0 && html`<path class="wt-slice-highlight" d=${[...selectedMarks].join('')} />`}
             ${[...marks].map(([kind, paths]) => html`
               <path key=${kind} class="wt-slice-marks" data-kind=${kind} d=${[...paths].join('')} />
             `)}
-            <text x=${topRight[0] + 9} y=${topRight[1]} class="wt-slice-order">${index + 1}</text>
           </g>
         `
       })}
+      <line class="wt-slice-rail" x1=${railX} y1=${levels[0]?.y} x2=${railX} y2=${levels.at(-1)?.y} />
+      ${levels.map(({ slice, y }, index) => html`
+        <g class="wt-slice-level" key=${index} data-active=${active === index}>
+          <line x1=${railX - 6} x2=${railX + 5} y1=${y} y2=${y} />
+          <text x=${railX + 14} y=${y + 4}
+            class="wt-slice-order">${index + 1} <tspan>${TICK_DATE.format(slice.start * 1000)}</tspan></text>
+        </g>
+      `)}
     </svg>
   `
 }
@@ -391,9 +428,8 @@ export function WorldMemoryTimeSlices(props: TimeViewProps) {
       <figcaption class="wt-title">
         <div>
           <h5>3D 시간 단면</h5>
-          <p>위로 갈수록 최근입니다. 단면을 선택하면 그 시간대의 변경을 확인할 수 있습니다.</p>
+          <p>위로 갈수록 최근입니다. 각 단면의 가로축은 시각, 깊이는 변경 유형입니다.</p>
         </div>
-        <span class="wt-stamp">실험</span>
       </figcaption>
       ${slices.length > 0 && html`
         <${TimeSlicePlot} slices=${slices} active=${active} angle=${angle} props=${props} onSlice=${choose} />
@@ -407,7 +443,7 @@ export function WorldMemoryTimeSlices(props: TimeViewProps) {
         <div class="wt-slice-periods" role="group" aria-label="단면 시간 구간">
           ${slices.map((slice, index) => html`
             <button type="button" key=${index} aria-pressed=${index === active} onClick=${() => choose(index)}>
-              <strong>${index + 1}</strong><span>${sliceLabel(slice)}<small>${NUMBER.format(slice.changes.length)}건</small></span>
+              <strong>${index + 1}</strong><span>${sliceLabel(slice)}</span><small>${NUMBER.format(slice.changes.length)}건</small>
             </button>
           `)}
         </div>
